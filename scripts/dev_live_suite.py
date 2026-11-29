@@ -74,6 +74,8 @@ class Oidc(_Loose):
 
 class Lakehouse(_Loose):
     audience: str
+    #: The scope the provider reads the audience from, where it reads one (Dex); a provider that reads none names none.
+    audienceScope: str = ""
 
 
 class Org(_Loose):
@@ -200,6 +202,7 @@ def main() -> None:
             "LANCE_E2E_OIDC_CLIENT_SECRET_FILE": str(suite_secret_file),
             "LANCE_E2E_OIDC_AUDIENCE": values.auth.oidc.audience,
             "LANCE_E2E_LAKEHOUSE_AUDIENCE": values.auth.lakehouse.audience,
+            "LANCE_E2E_LAKEHOUSE_AUDIENCE_SCOPE": values.auth.lakehouse.audienceScope,
             "LANCE_E2E_WORKBENCH_CLIENT_ID": values.auth.oidc.client.id,
             "LANCE_E2E_WORKBENCH_CLIENT_SECRET_FILE": str(workbench_secret_file),
         }

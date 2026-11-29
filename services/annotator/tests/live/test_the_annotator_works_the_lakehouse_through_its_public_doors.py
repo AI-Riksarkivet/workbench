@@ -177,7 +177,7 @@ def drive(tenant: Tenant) -> Iterator[Drive]:
 
     # The item carries the version of the corpus's row table the person selected from, as the app captures it, which
     # the publish names as its input.
-    selected = lance.dataset(namespace_client=person.namespace(), table_id=[tenant.media, "chunks"]).version
+    selected = lance.dataset(namespace_client=person.namespace(), table_id=[*tenant.media.split("$"), "chunks"]).version
     key = "/".join(map(str, UNIT))
     dataset = f"{SOURCE}~{tenant.media}"
     source = {"kind": "chunks", "keys": [key], "where": dataset, "dataset_version": selected}

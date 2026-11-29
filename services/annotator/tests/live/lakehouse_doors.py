@@ -41,6 +41,9 @@ DEX_CLIENT = os.environ.get("LANCE_E2E_OIDC_CLIENT_ID", "")
 DEX_CLIENT_SECRET_FILE = os.environ.get("LANCE_E2E_OIDC_CLIENT_SECRET_FILE", "")
 DEX_AUDIENCE = os.environ.get("LANCE_E2E_OIDC_AUDIENCE", "")
 LAKEHOUSE_AUDIENCE = os.environ.get("LANCE_E2E_LAKEHOUSE_AUDIENCE", "")
+#: The scope the workbench's client asks beside the audience, where the provider reads the audience from one (Dex), as
+#: the annotator is configured with it (`WORKBENCH_LAKEHOUSE_AUDIENCE_SCOPE`); empty where the provider reads none.
+LAKEHOUSE_AUDIENCE_SCOPE = os.environ.get("LANCE_E2E_LAKEHOUSE_AUDIENCE_SCOPE", "")
 #: Dex's cross-client scopes, one per audience (`audience:server:client_id:<id>`), beside the claims rask and the
 #: workbench name a person by (`federated:id`).
 DEX_SCOPE = f"openid email federated:id audience:server:client_id:{DEX_AUDIENCE} audience:server:client_id:{LAKEHOUSE_AUDIENCE}"
@@ -104,7 +107,10 @@ class Identity:
         """The workbench's confidential client signed in for itself, with the grant and audience the annotator asks for
         (`workbench.governed.token_exchange.LakehouseTokens.for_service`)."""
         credentials = (WORKBENCH_CLIENT, _secret(WORKBENCH_CLIENT_SECRET_FILE))
-        answer = requests.post(f"{DEX}/token", data={"grant_type": "client_credentials", "audience": LAKEHOUSE_AUDIENCE}, auth=credentials, timeout=20)
+        form = {"grant_type": "client_credentials", "audience": LAKEHOUSE_AUDIENCE}
+        if LAKEHOUSE_AUDIENCE_SCOPE:
+            form["scope"] = f"openid {LAKEHOUSE_AUDIENCE_SCOPE}"
+        answer = requests.post(f"{DEX}/token", data=form, auth=credentials, timeout=20)
         answer.raise_for_status()
         return cls(str(answer.json()["access_token"]))
 
