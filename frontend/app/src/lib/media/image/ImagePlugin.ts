@@ -1,4 +1,5 @@
 import { ColorMatrixFilter, ImageSource, Sprite, Texture, type Application } from 'pixi.js';
+import type { FrameMeter } from '#lib/gpu/perf.ts';
 
 /** The part of the picture the view shows, in image pixels. */
 export interface ViewportBounds {
@@ -60,6 +61,9 @@ export class ImagePlugin {
 	private colorFilter: ColorMatrixFilter | null = null;
 
 	onViewportChange?: (bounds: ViewportBounds) => void;
+	/** The performance readout's meter (`#lib/gpu/perf.ts`): a redraw of the stage is timed from its top. Null while the
+	 *  readout is off, which adds nothing. */
+	meter: FrameMeter | null = null;
 	/** Called with the canvas's size each time the picture is fitted to it. */
 	onFit?: (width: number, height: number) => void;
 	canPan?: () => boolean;
@@ -213,8 +217,10 @@ export class ImagePlugin {
 	/** Upload the video's current frame to the picture's texture and draw it. */
 	showVideoFrame(): void {
 		if (!this.video || !this.sprite) return;
+		this.meter?.prepare();
 		this.sprite.texture.source.update();
 		this.app.render();
+		this.meter?.prepared();
 	}
 
 	/** True once the person zoomed or panned away from the fit: a resize then keeps their view instead of refitting. */
@@ -266,11 +272,13 @@ export class ImagePlugin {
 	}
 
 	private applyTransform(): void {
+		this.meter?.prepare();
 		this.app.stage.scale.set(this.zoom);
 		this.app.stage.position.set(this.panX, this.panY);
 		this.onViewportChange?.(this.getViewportBounds());
 		// Render on demand — no continuous ticker
 		this.app.render();
+		this.meter?.prepared();
 	}
 
 	private get canvas(): HTMLCanvasElement {

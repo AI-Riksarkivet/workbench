@@ -162,8 +162,9 @@
 
 	function onstage(ready: ImageStageContext): () => void {
 		stage = ready;
-		const { app, image } = ready;
+		const { app, image, meter } = ready;
 		const shapes = new ArrowDataPlugin(app);
+		shapes.meter = meter;
 		const im = new InteractionManager(app, shapes);
 		arrow = shapes;
 		interaction = im;
@@ -738,6 +739,7 @@
 					label={itemName}
 					controls
 					fitPadding={8}
+					perfName="labeling canvas (video)"
 					canPan={() => interaction?.currentTool === 'pan'}
 					onready={onstage}
 					onerror={(failure) => onerror?.(failure.message)}

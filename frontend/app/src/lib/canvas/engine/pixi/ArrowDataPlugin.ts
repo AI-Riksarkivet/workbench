@@ -1,4 +1,5 @@
 import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js';
+import type { FrameMeter } from '#lib/gpu/perf.ts';
 import type { Table } from 'apache-arrow';
 import type { ViewportBounds } from './types.js';
 import { isAxisAlignedRect, pointInPolygon } from '../interaction/geometry.js';
@@ -134,6 +135,10 @@ export function linkPath(
 
 export class ArrowDataPlugin {
 	private app: Application;
+	/** The performance readout's meter (`#lib/gpu/perf.ts`), told what each sync drew under `meterName`; null while
+	 *  the readout is off, which adds nothing. */
+	meter: FrameMeter | null = null;
+	meterName = 'shapes';
 	private container: Container;
 	private colorFn: ColorFn;
 	private style: AnnotationStyle;
@@ -430,6 +435,8 @@ export class ArrowDataPlugin {
 
 	sync(): void {
 		if (!this.table || !this.dirty) return;
+		// The frame this rebuild leads to is timed from here (`#lib/gpu/perf.ts`): the rebuild is its cost.
+		this.meter?.prepare();
 		this.dirty = false;
 
 		const table = this.table;
@@ -681,6 +688,7 @@ export class ArrowDataPlugin {
 
 		// ── Phase 6: Raster mask overlay sprites ──
 		this.syncMasks();
+		if (this.meter) this.countDrawn(this.meter, grouped);
 
 		this.highlightGraphics.clear();
 		// Redrawn on every sync rather than only when the links change: an endpoint's GEOMETRY moves
@@ -688,6 +696,40 @@ export class ArrowDataPlugin {
 		// where a shape used to be is worse than no edge at all.
 		this.drawLinks();
 		this.app.render();
+		this.meter?.prepared();
+	}
+
+	/** What the sync drew, for the performance readout: the shapes past the culling, by kind, the vertices of their
+	 *  polygons, and the Graphics objects they were batched into (one per group and colour). */
+	private countDrawn(meter: FrameMeter, grouped: Map<string, Map<number, number[]>>): void {
+		let boxes = 0;
+		let polygons = 0;
+		let vertices = 0;
+		let masks = 0;
+		let other = 0;
+		let graphics = 0;
+		for (const colours of grouped.values()) {
+			graphics += colours.size;
+			for (const rows of colours.values()) {
+				for (const i of rows) {
+					const kind = this.shapeTypeStr[i];
+					const poly = this.polygonCache[i];
+					if (kind === 'mask') masks += 1;
+					else if (kind === 'point' || kind === 'line' || kind === 'baseline') other += 1;
+					else if (poly && poly.length >= 6 && !this.trackOverrides.has(i)) {
+						polygons += 1;
+						vertices += poly.length / 2;
+					} else boxes += 1;
+				}
+			}
+		}
+		const name = this.meterName;
+		meter.count(`${name}: boxes`, boxes);
+		meter.count(`${name}: polygons`, polygons);
+		meter.count(`${name}: polygon vertices`, vertices);
+		meter.count(`${name}: masks`, masks);
+		meter.count(`${name}: points and lines`, other);
+		meter.count(`${name}: graphics objects`, graphics);
 	}
 
 	/** Typed edges between annotations — the canvas half of a relation.
@@ -824,7 +866,7 @@ export class ArrowDataPlugin {
 					sprite.position.set(geo.x, geo.y);
 					sprite.width = geo.w;
 					sprite.height = geo.h;
-					this.app.render();
+					this.requestRender();
 				} catch {
 					/* texture decode failed — leave empty */
 				}
@@ -978,7 +1020,23 @@ export class ArrowDataPlugin {
 		return hits.map((h) => h.index);
 	}
 
+	/** A render asked for in this animation frame, or 0. */
+	private renderFrame = 0;
+
+	/** Render once in the next animation frame, however many ask before it: a page's masks decode one by one, and
+	 *  each asking for a render of the whole stage of its own made an item with hundreds of masks render hundreds of
+	 *  times while it opened. */
+	private requestRender(): void {
+		if (this.renderFrame !== 0) return;
+		this.renderFrame = requestAnimationFrame(() => {
+			this.renderFrame = 0;
+			this.app.render();
+		});
+	}
+
 	destroy(): void {
+		if (this.renderFrame !== 0) cancelAnimationFrame(this.renderFrame);
+		this.renderFrame = 0;
 		for (const [, c] of this.groupContainers) {
 			c.destroy({ children: true });
 		}

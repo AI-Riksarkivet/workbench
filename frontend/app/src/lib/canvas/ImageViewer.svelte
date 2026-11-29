@@ -81,15 +81,18 @@
 	});
 
 	/** Over the picture: the shapes, then the tools; a drag pans only while the pan tool is chosen. */
-	function onready({ app, image }: ImageStageContext): () => void {
+	function onready({ app, image, meter }: ImageStageContext): () => void {
 		const compared = new ArrowDataPlugin(app, (kind) => GHOST[kind] ?? 0x94a3b8, {
 			fillAlpha: 0,
 			strokeWidth: 2.5,
 			strokeAlpha: 0.95,
 		});
+		compared.meter = meter;
+		compared.meterName = 'compared';
 		compared.setViewport(image.getViewportBounds());
 		ghost = compared;
 		const shapes = new ArrowDataPlugin(app);
+		shapes.meter = meter;
 		const im = new InteractionManager(app, shapes);
 		arrow = shapes;
 		interaction = im;
@@ -132,6 +135,7 @@
 <ImageStage
 	url={imageUrl}
 	controls={false}
+	perfName="labeling canvas"
 	canPan={() => interaction?.currentTool === 'pan'}
 	{onready}
 	onerror={(failure) => onerror?.(failure.message)}

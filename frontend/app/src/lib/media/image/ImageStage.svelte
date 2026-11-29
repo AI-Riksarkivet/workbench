@@ -1,11 +1,31 @@
 <script lang="ts" module>
+	import { Container, Graphics, Sprite } from 'pixi.js';
+	import type { FrameMeter } from '#lib/gpu/perf.ts';
 	import type { Application } from './pixi.ts';
 	import type { ImagePlugin, ViewportBounds } from './ImagePlugin.ts';
 
-	/** The stage a layer draws over: the Pixi application and the picture's plugin, the picture loaded and fitted. */
+	/** The stage a layer draws over: the Pixi application and the picture's plugin, the picture loaded and fitted, and
+	 *  the performance readout's meter, which a layer counts what it draws into (null while the readout is off). */
 	export interface ImageStageContext {
 		app: Application;
 		image: ImagePlugin;
+		meter: FrameMeter | null;
+	}
+
+	/** The scene graph's objects, counted by walking it: pixi 8 reports no counts of its own. */
+	function census(root: Container): Record<string, number> {
+		let sprites = 0;
+		let graphics = 0;
+		let containers = 0;
+		const walk = (node: Container): void => {
+			if (!node.visible) return;
+			if (node instanceof Sprite) sprites += 1;
+			else if (node instanceof Graphics) graphics += 1;
+			else containers += 1;
+			for (const child of node.children) walk(child);
+		};
+		walk(root);
+		return { 'scene sprites': sprites, 'scene graphics': graphics, 'scene containers': containers };
 	}
 
 	/** Why the stage shows no picture: no WebGPU here, or the picture did not load. */
@@ -28,8 +48,10 @@
 	// `data-fitted` is the size, in CSS pixels, the picture was last fitted to. While it differs from the box the
 	// stage is laid out in, a resize is still on its way to the view, and a point read off the box is not yet the
 	// picture's. `aria-busy` is on while a picture is loading.
-	import { onMount, type Snippet } from 'svelte';
+	import { onMount, untrack, type Snippet } from 'svelte';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
+	import { perfMeter } from '#lib/gpu/perf.ts';
+	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import { Application as PixiApplication } from './pixi.ts';
 	import { ImagePlugin as Plugin } from './ImagePlugin.ts';
 	import ZoomControls from './ZoomControls.svelte';
@@ -47,6 +69,7 @@
 		onready,
 		onerror,
 		onviewport,
+		perfName = 'image stage',
 		children,
 	}: {
 		/** The picture's address: a signed link, which serves without a token. */
@@ -69,6 +92,8 @@
 		onready?: (stage: ImageStageContext) => (() => void) | void;
 		onerror?: (failure: ImageStageFailure) => void;
 		onviewport?: (bounds: ViewportBounds) => void;
+		/** What the performance readout names this stage (`perf=1`): the labeling canvas names itself. */
+		perfName?: string;
 		/** Drawn over the stage, inside its box. */
 		children?: Snippet;
 	} = $props();
@@ -80,6 +105,8 @@
 	let plugin = $state.raw<Plugin | null>(null);
 	let scale = $state(1);
 	let loading = $state(true);
+	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null adds nothing. */
+	const meter = perfMeter(untrack(() => perfName));
 
 	const zoom: Zoomable = {
 		get scale() {
@@ -146,6 +173,10 @@
 			hostEl.appendChild(canvas);
 			initialized = true;
 			renderer = app.renderer.name;
+			if (meter) {
+				meter.attachPixi(app);
+				meter.census = () => census(app.stage);
+			}
 
 			// Render on demand only.
 			app.ticker.stop();
@@ -167,6 +198,7 @@
 			resizeObs.observe(containerEl);
 
 			image = new Plugin(app);
+			image.meter = meter;
 			image.fitPadding = fitPadding;
 			// The zoom controls float over the bottom of the stage: a fitted picture is kept clear of them.
 			if (controls) image.fitBottom = 40;
@@ -189,7 +221,7 @@
 				loading = false;
 				if (destroyed) return;
 			} else if (!(await show(image, url)) || destroyed) return;
-			layerCleanup = onready?.({ app, image });
+			layerCleanup = onready?.({ app, image, meter });
 		}
 
 		start().catch(async (err: unknown) => {
@@ -208,6 +240,7 @@
 			layerCleanup?.();
 			image?.destroy();
 			plugin = null;
+			meter?.dispose();
 			if (initialized) app.destroy(true, { children: true });
 		};
 	});
@@ -279,5 +312,9 @@
 	{@render children?.()}
 	{#if controls && plugin !== null}
 		<ZoomControls target={zoom} class={controlsClass} />
+	{/if}
+	{#if meter && plugin !== null}
+		<!-- Top right: the zoom controls float along the bottom. -->
+		<PerfReadout {meter} class="absolute top-2 right-2 z-20" />
 	{/if}
 </div>

@@ -48,6 +48,49 @@ test('the atlas draws its points under the CSP, revalidates them by ETag, and a 
 	expect(await violations()).toEqual([]);
 });
 
+test('the performance readout is on the atlas only with perf=1, and counts the frames a pan draws', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	const readout = page.getByTestId('perf-readout');
+
+	// Without the switch nothing of it exists.
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	await expect(page.getByText('60 pts')).toBeVisible();
+	const canvas = page.locator('canvas').first();
+	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
+	await expect(readout).toHaveCount(0);
+
+	// With it, the atlas carries one, and a pan's frames are counted (their timing is the GPU's and is not asserted).
+	await page.goto('/datasets/lake~acme%24letters?max=atlas&perf=1');
+	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(readout).toHaveCount(1);
+	await expect(readout).toHaveAttribute('data-canvas', 'atlas');
+	await expect
+		.poll(async () => Number(await readout.getAttribute('data-frames')))
+		.toBeGreaterThan(0);
+	// No page transition covers the map, which would take the drag.
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	const before = Number(await readout.getAttribute('data-frames'));
+	const box = (await canvas.boundingBox())!;
+	await page.keyboard.down('Shift');
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2 + 40, { steps: 8 });
+	await page.mouse.up();
+	await page.keyboard.up('Shift');
+	await expect
+		.poll(async () => Number(await readout.getAttribute('data-frames')))
+		.toBeGreaterThan(before);
+
+	// Its panel says what it measured.
+	await readout.click();
+	const panel = page.getByTestId('perf-panel');
+	await expect(panel).toContainText('Frame time, ms');
+	await expect(panel).toContainText('points: 60');
+});
+
 /** How many coloured pixels a page screenshot holds inside `clip`: the points are coloured, the background grey. */
 async function colouredIn(
 	page: Page,
@@ -288,6 +331,8 @@ type AtlasStats = {
 	thumbsDrawn: number;
 	thumbsWanted: number;
 	thumbsFailed: number;
+	/** The camera the frame was drawn with: device pixels per data unit, among the rest. */
+	camera: { scale: number };
 };
 const atlasStats = (page: Page): Promise<AtlasStats | undefined> =>
 	page.evaluate(() => (window as unknown as { __atlasStats?: AtlasStats }).__atlasStats);
@@ -306,6 +351,8 @@ test('the atlas’s pictures switch draws the points in view as their frames, sa
 	const canvas = page.locator('canvas').first();
 	// The two groups lie at the canvas's left and right edges, outside the middle `drawnPixels` reads.
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
+	// No page transition covers the map: while one runs, the wheel and the pointer go to the document root.
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
 
 	// The two groups lie at x = -40 and 40, the fit spanning 83 units across the width the overlays leave free:
 	// zoomed in on the first, the second is far out of view.
@@ -313,7 +360,14 @@ test('the atlas’s pictures switch draws the points in view as their frames, sa
 	const across = (0.9 * (box.width - 40)) / 83;
 	const group = { x: box.x + box.width / 2 - 40 * across, y: box.y + box.height / 2 };
 	await page.mouse.move(group.x, group.y);
-	for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -400);
+	// Six steps of the wheel (about eleven times the fit), each seen on the camera before the next: a wheel event is
+	// dispatched without waiting for the page, and one still on its way when Shift is held below arrives as a sideways
+	// scroll, which does not zoom.
+	for (let i = 0; i < 6; i++) {
+		const before = (await atlasStats(page))!.camera.scale;
+		await page.mouse.wheel(0, -400);
+		await expect.poll(async () => (await atlasStats(page))?.camera.scale).toBeGreaterThan(before);
+	}
 	// Brought to the middle (a shift-drag pans), clear of the toolbar and the canvas's edge.
 	await page.keyboard.down('Shift');
 	await page.mouse.down();

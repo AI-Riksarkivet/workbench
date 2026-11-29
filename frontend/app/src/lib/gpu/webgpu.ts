@@ -19,6 +19,7 @@ import {
 	type TgpuVertexLayout,
 	type VertexFlag,
 } from 'typegpu';
+import { perfEnabled } from './perf.ts';
 
 // TypeGPU can compile its buffer writers with `new Function`, after probing whether it may; under the app's CSP (no
 // 'unsafe-eval') the probe alone is a violation, so it is told never to, and writes through its plain writer.
@@ -38,7 +39,11 @@ export async function acquireGpuCanvas(
 	if (!navigator.gpu) return { ok: false, reason };
 	let root: TgpuRoot;
 	try {
-		root = await tgpu.init();
+		// The performance readout's GPU time needs the device made with `timestamp-query` (`perf.ts`); asked for only
+		// while the readout is on, and only where the adapter offers it, so the default device is the same as ever.
+		root = await tgpu.init(
+			perfEnabled() ? { device: { optionalFeatures: ['timestamp-query'] } } : undefined,
+		);
 	} catch {
 		return { ok: false, reason };
 	}

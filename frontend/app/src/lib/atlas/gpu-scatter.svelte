@@ -30,6 +30,9 @@
 		writeVertices,
 		type VertexBuffer,
 	} from '#lib/gpu/webgpu.ts';
+	import { perfMeter } from '#lib/gpu/perf.ts';
+	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
+	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { ThumbLayer, type DrawnThumb } from './atlas-thumb-layer.ts';
 	import { ThumbLoader, type ThumbsInput, type ThumbWant } from './atlas-thumb-loader.ts';
 	import {
@@ -72,6 +75,10 @@
 	 *
 	 * Camera is data-space pan/zoom (cursor-anchored wheel). The lasso draws on a
 	 * separate 2D overlay so the GPU surface is never disturbed mid-gesture.
+	 *
+	 * `data-ready` on the canvas is true once the map has drawn and no page transition covers it: while one runs the
+	 * browser hit-tests every pointer and wheel event to the document root (`#lib/view-transition.svelte.ts`), so a
+	 * gesture made then never reaches the map.
 	 */
 
 	type Mode = 'lasso' | 'pan';
@@ -131,6 +138,10 @@
 
 	const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 1.5);
 
+	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
+	const meter = perfMeter('atlas');
+	$effect(() => () => meter?.dispose());
+
 	let gpuCanvas = $state<HTMLCanvasElement | null>(null);
 	let overlayCanvas = $state<HTMLCanvasElement | null>(null);
 	let gpuError = $state<string | null>(null);
@@ -157,6 +168,8 @@
 	let ready = false; // device + pipeline initialised
 	/** Bumped each time a device is set up, so what is built on it (the pictures) is built again. */
 	let gpuGeneration = $state(0);
+	/** Whether the map has drawn on the device it holds: with no page transition covering it, it takes the pointer. */
+	let drawnOnce = $state(false);
 
 	// identity tracking so we re-upload only when a prop's buffer actually swaps
 	let lastXBits: Uint16Array | null = null;
@@ -371,6 +384,7 @@
 		const canvas = gpuCanvas;
 		if (!gpu || !canvas) return;
 		const { root, context, pipeline, uniforms } = gpu;
+		meter?.begin();
 		const resW = Math.max(1, Math.round(width * dpr));
 		const resH = Math.max(1, Math.round(height * dpr));
 		if (canvas.width !== resW) canvas.width = resW;
@@ -398,6 +412,7 @@
 			colorAttachments: [
 				{ view: context, clearValue: clearRgb(background), loadOp: 'clear', storeOp: 'store' },
 			],
+			timestampWrites: meter?.timestampWrites(),
 		});
 		let drawn = 0;
 		if (count > 0 && posBuffer && colorBuffer && stateBuffer) {
@@ -412,14 +427,24 @@
 		thumbLayer?.draw(pass);
 		pass.end();
 		encoder.submit();
-		// Test hook: expose how many instanced points and pictures the last frame drew, so an e2e check can
-		// assert the WebGPU scatter actually rendered (pointsDrawn > 0) and which pictures it drew.
+		if (!drawnOnce) drawnOnce = true;
+		if (meter) {
+			const pictures = thumbLayer?.count ?? 0;
+			meter.end();
+			meter.count('points', drawn);
+			meter.count('pictures', pictures);
+			meter.calls((drawn > 0 ? 1 : 0) + (pictures > 0 ? 1 : 0));
+		}
+		// Test hook: expose how many instanced points and pictures the last frame drew, and with which camera, so an
+		// e2e check can assert the WebGPU scatter actually rendered (pointsDrawn > 0), which pictures it drew, and wait
+		// for a gesture to have reached the camera.
 		if (typeof window !== 'undefined') {
 			(window as unknown as { __atlasStats?: AtlasStats }).__atlasStats = {
 				pointsDrawn: drawn,
 				thumbsDrawn: thumbLayer?.count ?? 0,
 				thumbsWanted: cells.length,
 				thumbsFailed: failedShown,
+				camera: { x: center[0], y: center[1], scale },
 			};
 		}
 	}
@@ -440,7 +465,10 @@
 		thumbsDrawn: number;
 		thumbsWanted: number;
 		thumbsFailed: number;
+		camera: Camera;
 	};
+	/** The camera the frame was drawn with: its centre in data units and its device pixels per data unit. */
+	type Camera = { x: number; y: number; scale: number };
 	let thumbLayer: ThumbLayer | null = null;
 	let loader: ThumbLoader | null = null;
 	let lru: TileLru | null = null;
@@ -682,6 +710,7 @@
 				return;
 			}
 			gpu = h;
+			meter?.attachRoot(h.root, canvas);
 			// A device lost while drawing (a driver reset, the browser reclaiming the GPU) is said, with a way
 			// to draw again; one this component destroyed on unmount is not.
 			void h.root.device.lost.then((info) => {
@@ -714,6 +743,7 @@
 			gpu?.coverBits.buffer.destroy();
 			gpu?.root.destroy();
 			gpu = null;
+			drawnOnce = false;
 			posBuffer = null;
 			colorBuffer = null;
 			stateBuffer = null;
@@ -1011,6 +1041,7 @@
 		style:width="{width}px"
 		style:height="{height}px"
 		style:cursor
+		data-ready={drawnOnce && !viewTransitions.running ? 'true' : 'false'}
 		onpointerdown={onPointerDown}
 		onpointermove={onPointerMove}
 		onpointerup={onPointerUp}
@@ -1030,6 +1061,10 @@
 		style:background-image="radial-gradient(rgba(130,130,130,0.14) 1px, transparent 1.5px)"
 		style:background-size="22px 22px"
 	></div>
+	{#if meter}
+		<!-- Bottom right: the map's toolbar is top left, its legend top right and its status bar bottom left. -->
+		<PerfReadout {meter} class="absolute right-3 bottom-3 z-20" />
+	{/if}
 	{#if markerScreen}
 		<!-- highlight ring for the active hit (the point shown in the player / table) -->
 		<div

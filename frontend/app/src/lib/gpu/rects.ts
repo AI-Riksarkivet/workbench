@@ -8,6 +8,7 @@
  * sized in device pixels by the caller's `resize`. Drawn on demand: nothing animates unless the caller draws again.
  */
 import { d, tgpu, type TgpuRenderPipeline, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import type { FrameMeter } from './perf.ts';
 import { acquireGpuCanvas, writeVertices, type VertexBuffer } from './webgpu.ts';
 
 /** One rectangle: its corners (x0, y0, x1, y1), then its colour (r, g, b, a in [0, 1]). */
@@ -31,13 +32,19 @@ export class RectRenderer {
 		private readonly context: GPUCanvasContext,
 		private readonly pipeline: TgpuRenderPipeline,
 		private readonly view: TgpuUniform<typeof View>,
+		private readonly meter: FrameMeter | null,
 	) {}
 
-	/** A renderer on `canvas`, or the reason there is none (no WebGPU here). */
-	static async create(canvas: HTMLCanvasElement): Promise<RectRenderer | { reason: string }> {
+	/** A renderer on `canvas`, or the reason there is none (no WebGPU here). `meter` times its frames while the
+	 *  performance readout is on (`perf.ts`); null, it adds nothing. */
+	static async create(
+		canvas: HTMLCanvasElement,
+		meter: FrameMeter | null = null,
+	): Promise<RectRenderer | { reason: string }> {
 		const gpu = await acquireGpuCanvas(canvas);
 		if (!gpu.ok) return { reason: gpu.reason };
 		const { root, context, format } = gpu;
+		meter?.attachRoot(root, canvas);
 		const view = root.createUniform(View);
 		const vertex = tgpu.vertexFn({
 			in: { corner: d.builtin.vertexIndex, rect: d.vec4f, colour: d.vec4f },
@@ -70,14 +77,15 @@ export class RectRenderer {
 		});
 		// Built now rather than on the first draw, as a raw `createRenderPipeline` was.
 		pipeline.initSync();
-		return new RectRenderer(root, context, pipeline, view);
+		return new RectRenderer(root, context, pipeline, view, meter);
 	}
 
 	/** Draw `rects` (`RECT_FLOATS` floats each, `count` of them) over a canvas `width` x `height` CSS pixels, cleared to
 	 *  transparent first. */
 	draw(rects: Float32Array, count: number, width: number, height: number): void {
 		if (this.destroyed || width <= 0 || height <= 0) return;
-		const { root } = this;
+		const { root, meter } = this;
+		meter?.begin();
 		if (count > this.capacity) {
 			this.instances?.destroy();
 			this.capacity = Math.max(1024, 2 ** Math.ceil(Math.log2(count)));
@@ -97,10 +105,16 @@ export class RectRenderer {
 					storeOp: 'store',
 				},
 			],
+			timestampWrites: meter?.timestampWrites(),
 		});
 		if (count > 0 && this.bound) this.bound.with(pass).draw(6, count);
 		pass.end();
 		encoder.submit();
+		if (meter) {
+			meter.end();
+			meter.count('rectangles', count);
+			meter.calls(count > 0 ? 1 : 0);
+		}
 	}
 
 	/** Release the device: a time axis that unmounts gives its GPU back. */

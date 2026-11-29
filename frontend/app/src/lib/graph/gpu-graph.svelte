@@ -34,6 +34,8 @@
 		writeVertices,
 		type VertexBuffer,
 	} from '#lib/gpu/webgpu.ts';
+	import { perfMeter } from '#lib/gpu/perf.ts';
+	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	/**
 	 * gpu-graph — a self-contained WebGPU node-link renderer for the KG explorer.
 	 *
@@ -94,6 +96,10 @@
 	const PICK_RADIUS = 14; // css px — nearest-node hit radius
 	const DIMMED_ALPHA = 0.16;
 	const EDGE_RGB: [number, number, number] = [0.55, 0.58, 0.64]; // slate
+
+	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
+	const meter = perfMeter('graph');
+	$effect(() => () => meter?.dispose());
 
 	let gpuCanvas = $state<HTMLCanvasElement | null>(null);
 	let gpuError = $state<string | null>(null);
@@ -354,6 +360,7 @@
 		const canvas = gpuCanvas;
 		if (!gpu || !canvas) return;
 		const { root, context, nodePipeline, edgePipeline, uniforms } = gpu;
+		meter?.begin();
 		const resW = Math.max(1, Math.round(width * dpr));
 		const resH = Math.max(1, Math.round(height * dpr));
 		if (canvas.width !== resW) canvas.width = resW;
@@ -374,6 +381,7 @@
 			colorAttachments: [
 				{ view: context, clearValue: clearRgb(background), loadOp: 'clear', storeOp: 'store' },
 			],
+			timestampWrites: meter?.timestampWrites(),
 		});
 		if (edgeCount > 0 && edgeBuffer) {
 			edgePipeline.with(edgeLayout, edgeBuffer).with(pass).draw(6, edgeCount);
@@ -389,6 +397,14 @@
 		}
 		pass.end();
 		encoder.submit();
+		if (meter) {
+			const edgesDrawn = edgeCount > 0 && edgeBuffer ? edgeCount : 0;
+			const nodesDrawn = nodeCount > 0 && posBuffer ? nodeCount : 0;
+			meter.end();
+			meter.count('nodes', nodesDrawn);
+			meter.count('edges', edgesDrawn);
+			meter.calls((edgesDrawn > 0 ? 1 : 0) + (nodesDrawn > 0 ? 1 : 0));
+		}
 	}
 
 	function screenToData(cssX: number, cssY: number): [number, number] {
@@ -429,6 +445,7 @@
 				return;
 			}
 			gpu = h;
+			meter?.attachRoot(h.root, canvas);
 			// A device lost while drawing (a driver reset, the browser reclaiming the GPU) is said, with a way
 			// to draw again; one this component destroyed on unmount is not.
 			void h.root.device.lost.then((info) => {
@@ -657,6 +674,10 @@
 		style:background-image="radial-gradient(rgba(130,130,130,0.12) 1px, transparent 1.5px)"
 		style:background-size="24px 24px"
 	></div>
+	{#if meter}
+		<!-- Top right: the panels lay their legend and their controls along the bottom. -->
+		<PerfReadout {meter} class="absolute top-2 right-2 z-20" />
+	{/if}
 	{#if markerScreen}
 		<div
 			class="border-primary pointer-events-none absolute z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"

@@ -18,8 +18,11 @@
  * A list is the parameter repeated rather than one value joined by a separator, so no value needs a
  * separator escaped and the query stays as `URLSearchParams` writes it.
  *
- * Every other parameter (`project`, `table`) is the page's own and is kept as it is. Pure, so the round
- * trip is testable without a browser.
+ * Every other parameter (`project`, `table`) is the page's own and is kept as it is. So is `perf`, the performance
+ * readout's switch (`#lib/gpu/perf.ts`): read once when the app starts, it is not a part of the view, so it is never
+ * read here, never written into a saved view (which keeps a `DockLink`) or a shared view's link (which names the view
+ * alone), and never stripped from the address it was typed into. Pure, so the round trip is testable without a
+ * browser.
  */
 import { readSetups, SETUP_PARAMS, writeSetups, type Setups } from '#lib/plain/setup.ts';
 import { isPanelId, type PanelId } from './layout.ts';

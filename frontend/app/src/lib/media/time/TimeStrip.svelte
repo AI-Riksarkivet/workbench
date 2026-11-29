@@ -10,6 +10,8 @@
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { appearance } from '@riksarkivet/ui/appearance';
 	import { RectRenderer, rgba } from '#lib/gpu/rects.ts';
+	import { perfMeter } from '#lib/gpu/perf.ts';
+	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import { formatClock } from './timeline.ts';
 	import {
 		hitTest,
@@ -77,6 +79,8 @@
 	let renderer = $state.raw<RectRenderer | null>(null);
 	let failure = $state<string | null>(null);
 	let colours: StripColours | null = null;
+	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
+	const meter = perfMeter('time strip');
 
 	const wave = $derived(waveHeight);
 	const height = $derived(stripHeight(rows, wave));
@@ -107,7 +111,7 @@
 		let alive = true;
 		void (async () => {
 			if (!canvas) return;
-			const made = await RectRenderer.create(canvas);
+			const made = await RectRenderer.create(canvas, meter);
 			if (!alive) {
 				if (made instanceof RectRenderer) made.destroy();
 				return;
@@ -119,6 +123,7 @@
 			alive = false;
 			renderer?.destroy();
 			renderer = null;
+			meter?.dispose();
 		};
 	});
 
@@ -346,5 +351,9 @@
 				{/each}
 			</ul>
 		</div>
+		{#if meter && renderer}
+			<!-- Top right, over the ruler: the zoomed stretch's label moves left of it while it is shown. -->
+			<PerfReadout {meter} class={`absolute top-0 z-20 ${zoomed ? 'right-24' : 'right-1'}`} />
+		{/if}
 	</div>
 </div>

@@ -292,6 +292,7 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
 | The pinned PostgreSQL for the suite and the local stack | `make postgres` (the server tree exported through Dagger to `.localbin/postgres`, `scripts/postgres-server.sh`) |
 | Frontend gates | `make frontend-check` (check, lint, fmt:check, vitest, knip); the app's Playwright suite `make app-e2e`, or `dagger call app-end-to-end` |
 | The app with hot reload | `make app-dev` (vite on :5173, `/api` proxied to `WORKBENCH_EDGE_URL`, the local stack's edge on :8700 by default) |
+| What a canvas costs | add `perf=1` to the address (kept for the tab until `perf=0`): each WebGPU canvas shows a readout of its frame time, what it drew and, where the adapter offers timestamp queries, the GPU's own time (`#lib/gpu/perf.ts`; nothing is measured with it off), with "Copy readings" for an issue. `uv run python scripts/stress_items.py` makes pictures of 50, 500 and 5,000 annotations and a video with tracks on the local stack only. `docs/PERFORMANCE.md` says what each number means; a software adapter's numbers say nothing about a real GPU |
 | Build an image | `make image NAME=<stem>` (= `dagger call image --name=<stem>`) |
 | The CI gates locally | `dagger call lint`, `dagger call test`, `dagger call frontend-check`, `dagger call app-end-to-end` |
 
