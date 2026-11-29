@@ -142,6 +142,7 @@
 			q: isPlain ? plain.rows.q : explore.spec.q || null,
 			node: isPlain && plain.node ? { of: plain.node.of, id: plain.node.key } : null,
 			thumbs: picturesShown,
+			placement: crossFilter.picturePlacement,
 		};
 	}
 
@@ -284,7 +285,10 @@
 		} else if (held.q && held.q !== explore.spec.q) {
 			explore.apply({ ...explore.spec, q: held.q });
 		}
-		if (view !== null) crossFilter.setPictures(id, held.thumbs && canShowPictures);
+		if (view !== null) {
+			crossFilter.setPictures(id, held.thumbs && canShowPictures);
+			crossFilter.picturePlacement = held.placement;
+		}
 		layout = held.layout;
 		return missing;
 	}
@@ -384,6 +388,7 @@
 			t: time ? time.start : (linked?.t ?? null),
 			entity: isPlain ? null : graphExplorer.selectedId,
 			thumbs: picturesShown,
+			placement: crossFilter.picturePlacement,
 			panels: shownPanels(shown).filter(isPanelId),
 			max:
 				shown.maximizedView !== undefined && isPanelId(shown.maximizedView)

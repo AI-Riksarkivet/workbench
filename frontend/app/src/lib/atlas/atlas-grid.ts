@@ -51,13 +51,15 @@ export function buildGrid(xs: Float32Array, ys: Float32Array): SpatialGrid {
 }
 
 /** Nearest point index to data `(qx, qy)`: scan the target cell + widening
- *  neighbour rings until a hit within the pick radius; `null` past it. */
+ *  neighbour rings until a hit within the pick radius; `null` past it. A point
+ *  `skip` names (one not drawn) is never found. */
 export function nearestIndex(
 	grid: SpatialGrid,
 	xs: Float32Array,
 	ys: Float32Array,
 	qx: number,
 	qy: number,
+	skip: (i: number) => boolean = () => false,
 ): number | null {
 	const g = grid;
 	const unit = 1 / Math.max(g.invW, g.invH); // ~one grid cell in data units
@@ -76,6 +78,7 @@ export function nearestIndex(
 				if (r > 0 && gx > x0 && gx < x1 && gy > y0 && gy < y1) continue; // interior already scanned
 				const bucket = g.cells[gy * g.cols + gx]!;
 				for (const i of bucket) {
+					if (skip(i)) continue;
 					const dx = xs[i]! - qx;
 					const dy = ys[i]! - qy;
 					const d = dx * dx + dy * dy;

@@ -331,8 +331,10 @@ type AtlasStats = {
 	thumbsDrawn: number;
 	thumbsWanted: number;
 	thumbsFailed: number;
+	thumbPlacement: 'grid' | 'points';
+	thumbsOffCentre: number;
 	/** The camera the frame was drawn with: device pixels per data unit, among the rest. */
-	camera: { scale: number };
+	camera: { x: number; y: number; scale: number };
 };
 const atlasStats = (page: Page): Promise<AtlasStats | undefined> =>
 	page.evaluate(() => (window as unknown as { __atlasStats?: AtlasStats }).__atlasStats);
@@ -410,6 +412,106 @@ test('the atlas’s pictures switch draws the points in view as their frames, sa
 	await pictures.click();
 	await expect(page).not.toHaveURL(/thumbs=1/);
 	await expect.poll(async () => (await atlasStats(page))?.thumbsDrawn).toBe(0);
+	expect(await violations()).toEqual([]);
+});
+
+test('the atlas’s pictures drawn at their points leave the grid’s cell centres, say so in the address, and stay so after a reload', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/signed-media\//,
+		'one of the reels’ frames is one the viewer cannot serve',
+	);
+	test.setTimeout(60_000);
+	await signIn(context, person('Grace'));
+	const violations = await watchCsp(page);
+	await page.goto('/datasets/lake~acme%24reels?max=atlas&thumbs=1');
+	await expect(page.getByText('32 pts')).toBeVisible();
+	const canvas = page.locator('canvas').first();
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	const placement = page.getByRole('group', { name: 'Picture placement' });
+	const grid = placement.getByRole('button', { name: 'Grid' });
+	const atPoints = placement.getByRole('button', { name: 'At points' });
+	await expect(grid).toHaveAttribute('aria-pressed', 'true');
+
+	// Zoomed on the first group past the zoom floor (four times the fit) until a cell is two units, a power of two
+	// between 72 and 144 css px: each such cell stands for four points a unit apart, none of them at its centre.
+	const box = (await canvas.boundingBox())!;
+	const across = (0.9 * (box.width - 40)) / 83;
+	await page.mouse.move(box.x + box.width / 2 - 40 * across, box.y + box.height / 2);
+	// One wheel step at a time, each seen on the camera before the next.
+	const fitted = (await atlasStats(page))!.camera.scale;
+	while ((await atlasStats(page))!.camera.scale < Math.max(4 * fitted, 36)) {
+		const before = (await atlasStats(page))!.camera.scale;
+		await page.mouse.wheel(0, -400);
+		await expect.poll(async () => (await atlasStats(page))?.camera.scale).toBeGreaterThan(before);
+	}
+	expect((await atlasStats(page))!.camera.scale).toBeLessThan(72);
+	// Data (x, y) on the page, with the camera the last frame was drawn with (the map draws at one device px per css px).
+	const onScreen = (camera: { x: number; y: number; scale: number }, dx: number, dy: number) => ({
+		x: box.x + box.width / 2 + (dx - camera.x) * camera.scale,
+		y: box.y + box.height / 2 + (dy - camera.y) * camera.scale,
+	});
+	// The group's middle brought to the canvas's (a shift-drag pans), clear of the toolbar and the canvas's edge.
+	const from = onScreen((await atlasStats(page))!.camera, -40, 0);
+	await page.keyboard.down('Shift');
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
+	await page.mouse.up();
+	await page.keyboard.up('Shift');
+	// Every picture in view landed or failed.
+	await expect
+		.poll(
+			async () => {
+				const stats = await atlasStats(page);
+				return (
+					stats !== undefined &&
+					stats.thumbsDrawn > 0 &&
+					stats.thumbsDrawn + stats.thumbsFailed === stats.thumbsWanted
+				);
+			},
+			{ timeout: 30_000 },
+		)
+		.toBe(true);
+	expect(await atlasStats(page)).toMatchObject({ thumbPlacement: 'grid', thumbsOffCentre: 0 });
+
+	await atPoints.click();
+	await expect(atPoints).toHaveAttribute('aria-pressed', 'true');
+	await expect(page).toHaveURL(/[?&]thumbs=1&at=points(&|$)/);
+	// Each picture drawn moved off its cell's centre to its point.
+	await expect
+		.poll(async () => {
+			const stats = await atlasStats(page);
+			return stats && stats.thumbPlacement === 'points' && stats.thumbsDrawn > 0
+				? stats.thumbsDrawn - stats.thumbsOffCentre
+				: -1;
+		})
+		.toBe(0);
+
+	// Chunk 5's dot at (-40.5, -0.5) is left out under its cell's picture, which is drawn at chunk 0's point
+	// (-41.5, -1.5) and does not reach it: hovering there finds nothing, as nothing is drawn there; over the picture,
+	// its point is found.
+	const camera = (await atlasStats(page))!.camera;
+	const card = page.getByText(/^cluster #\d+$/);
+	const hidden = onScreen(camera, -40.5, -0.5);
+	await page.mouse.move(hidden.x, hidden.y);
+	await page.mouse.move(hidden.x + 1, hidden.y);
+	await page.waitForTimeout(500);
+	await expect(card).toHaveCount(0);
+	const picture = onScreen(camera, -41.5, -1.5);
+	await page.mouse.move(picture.x, picture.y);
+	await expect(card).toHaveCount(1);
+
+	await page.reload();
+	await expect(page.getByText('32 pts')).toBeVisible();
+	await expect(page).toHaveURL(/[?&]thumbs=1&at=points(&|$)/);
+	await expect(atPoints).toHaveAttribute('aria-pressed', 'true');
+	await expect.poll(async () => (await atlasStats(page))?.thumbPlacement).toBe('points');
 	expect(await violations()).toEqual([]);
 });
 

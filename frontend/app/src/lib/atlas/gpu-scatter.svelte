@@ -40,13 +40,16 @@
 		cellSide,
 		declutter,
 		FILL,
+		pictureAt,
+		placeCells,
 		REST_MS,
 		TILE_CAP,
 		TileLru,
 		ZOOM_FLOOR,
 		type CellGrid,
+		type PlacedCell,
 		type Rect,
-		type ThumbCell,
+		type ThumbPlacement,
 	} from './atlas-thumbs.ts';
 	/**
 	 * gpu-scatter — a self-contained WebGPU point-scatter renderer for the atlas.
@@ -67,10 +70,11 @@
 	 *   • filterAlpha/noiseAlpha — uniforms the shader applies per state.
 	 * A slider drag writes the uniforms only, never a vertex buffer.
 	 *
-	 *   • onHover(dataX, dataY, over) — rAF-throttled cursor → data coords, and the picture under it (its point and
-	 *                                   how many points it stands for)
+	 *   • onHover(dataX, dataY, over, covered) — rAF-throttled cursor → data coords, the picture under it (its point
+	 *                                   and how many points it stands for), and whether a data position lies in a cell
+	 *                                   whose dots are left out under its picture (no dot is drawn there to find)
 	 *   • onHoverEnd()           — pointer left the canvas
-	 *   • onPick(dataX, dataY, over) — a click (drag-free) at data coords, and the picture it hit
+	 *   • onPick(dataX, dataY, over, covered) — a click (drag-free) at data coords, the picture it hit, and the same
 	 *   • onLasso(flatDataXY)    — lasso polygon vertices in DATA coords
 	 *
 	 * Camera is data-space pan/zoom (cursor-anchored wheel). The lasso draws on a
@@ -86,6 +90,8 @@
 	type Insets = { top: number; right: number; bottom: number; left: number };
 	type Box = { left: number; top: number; width: number; height: number };
 	type PictureHit = { index: number; count: number };
+	/** Whether data `(x, y)` lies in a cell whose dots are left out under its picture. */
+	type Covered = (x: number, y: number) => boolean;
 
 	let {
 		xBits,
@@ -108,6 +114,7 @@
 		markerXY = null,
 		insets = { top: 0, right: 0, bottom: 0, left: 0 },
 		thumbs = null,
+		thumbPlacement = 'grid',
 		obstacles = () => [],
 	}: {
 		xBits: Uint16Array; // raw float16 bits, length count — GPU position X
@@ -122,9 +129,9 @@
 		height: number; // css px
 		background: string; // css hex, e.g. '#0a0a0a'
 		/** `over`: the picture under the cursor, whose point a hover and a pick act on as on its dot. */
-		onHover: (dataX: number, dataY: number, over: PictureHit | null) => void;
+		onHover: (dataX: number, dataY: number, over: PictureHit | null, covered: Covered) => void;
 		onHoverEnd: () => void;
-		onPick: (dataX: number, dataY: number, over: PictureHit | null) => void;
+		onPick: (dataX: number, dataY: number, over: PictureHit | null, covered: Covered) => void;
 		onLasso: (polyDataXY: number[]) => void; // flat [x0,y0,x1,y1,...] in DATA coords
 		mode: Mode;
 		markerXY?: [number, number] | null; // active point in DATA coords → highlight ring
@@ -132,6 +139,8 @@
 		insets?: Insets;
 		/** Draw the points as their pictures where they are large enough on screen; null draws dots only. */
 		thumbs?: ThumbsInput | null;
+		/** Where a picture is drawn: at its cell's centre, or at its point's own position. */
+		thumbPlacement?: ThumbPlacement;
 		/** The overlays drawn over the map, in css px from the canvas's top left: no picture is laid out under one. */
 		obstacles?: () => Box[];
 	} = $props();
@@ -444,6 +453,8 @@
 				thumbsDrawn: thumbLayer?.count ?? 0,
 				thumbsWanted: cells.length,
 				thumbsFailed: failedShown,
+				thumbPlacement: placementNow,
+				thumbsOffCentre: offCentre,
 				camera: { x: center[0], y: center[1], scale },
 			};
 		}
@@ -465,26 +476,43 @@
 		thumbsDrawn: number;
 		thumbsWanted: number;
 		thumbsFailed: number;
+		/** Where the pictures drawn are placed, and how many of them away from their cell's centre. */
+		thumbPlacement: ThumbPlacement;
+		thumbsOffCentre: number;
 		camera: Camera;
 	};
 	/** The camera the frame was drawn with: its centre in data units and its device pixels per data unit. */
 	type Camera = { x: number; y: number; scale: number };
+	/** A quad drawn, with where it is drawn and the centre of the cell whose points it stands for (both data units). */
+	type DrawnPicture = DrawnThumb & {
+		rep: number;
+		drawX: number;
+		drawY: number;
+		cellX: number;
+		cellY: number;
+	};
 	let thumbLayer: ThumbLayer | null = null;
 	let loader: ThumbLoader | null = null;
 	let lru: TileLru | null = null;
 	/** The pictures in a tile, by key: which tile and the share of it they fill. */
 	const tileOf = new Map<string, { tile: number; uvW: number; uvH: number }>();
-	/** The cells laid out at the last rest, and the key of each one's picture (null: its point names none). */
-	let cells: ThumbCell[] = [];
+	/** The cells laid out at the last rest, in draw order, and the key of each one's picture (null: its point names
+	 *  none). */
+	let cells: PlacedCell[] = [];
 	let cellKeys: (string | null)[] = [];
-	/** The side of those cells, in data units. */
+	/** The side of those cells, in data units, and the placement they were laid out with. */
 	let cellSideNow = 1;
-	/** What is drawn, with the point each quad stands for, for hover and pick. */
-	let drawnThumbs: (DrawnThumb & { rep: number })[] = [];
+	let placementNow: ThumbPlacement = 'grid';
+	/** What is drawn, in draw order, with the cell and point each quad stands for, for hover, pick and the cover. */
+	let drawnThumbs: DrawnPicture[] = [];
+	/** How many drawn pictures lie away from their cell's centre, for the test hook. */
+	let offCentre = 0;
 	/** How many laid-out cells have a picture that failed, for the test hook. */
 	let failedShown = 0;
 	/** The cell grid of the last layout, for the cover the dot pass reads; null when nothing is laid out. */
 	let coverGrid: CellGrid | null = null;
+	/** The cover as last written for the dot pass (its grid, side and bits); null while it reads none. */
+	let coverRead: { grid: CellGrid; side: number; words: Uint32Array } | null = null;
 	/** Whether what is drawn changed since the last frame, rebuilt once in the next one. */
 	let thumbsDirty = false;
 	let restTimer: ReturnType<typeof setTimeout> | null = null;
@@ -530,6 +558,7 @@
 		cellKeys = [];
 		drawnThumbs = [];
 		failedShown = 0;
+		offCentre = 0;
 		coverGrid = null;
 		thumbsDirty = false;
 		writeCover([]);
@@ -575,18 +604,22 @@
 		const laid = near
 			? declutter(input.grid, input.xs, input.ys, pointState, view, cellSideNow, TILE_CAP)
 			: [];
-		cells = laid.filter((cell) => clearOnScreen(cell));
+		placementNow = thumbPlacement;
+		cells = placeCells(laid, input.xs, input.ys, placementNow).filter((cell) =>
+			clearOnScreen(cell.drawX, cell.drawY),
+		);
 		const wants = cells.map((cell) => input.want(cell.rep));
 		cellKeys = wants.map((w) => w?.key ?? null);
 		loader.want(wants.filter((w): w is ThumbWant => w !== null));
 		markThumbs();
 	}
 
-	/** Whether `cell`'s picture lies wholly on the canvas and under no overlay, so neither it nor its count is cut. */
-	function clearOnScreen(cell: ThumbCell): boolean {
+	/** Whether a picture centred at data `(dataX, dataY)` lies wholly on the canvas and under no overlay, so neither it
+	 *  nor its count is cut. */
+	function clearOnScreen(dataX: number, dataY: number): boolean {
 		const half = (cellSideNow * FILL * scale) / dpr / 2;
-		const x = ((cell.x - center[0]) * scale) / dpr + width / 2;
-		const y = ((cell.y - center[1]) * scale) / dpr + height / 2;
+		const x = ((dataX - center[0]) * scale) / dpr + width / 2;
+		const y = ((dataY - center[1]) * scale) / dpr + height / 2;
 		const box = { left: x - half, top: y - half, right: x + half, bottom: y + half };
 		if (box.left < 0 || box.top < 0 || box.right > width || box.bottom > height) return false;
 		return obstacles().every(
@@ -620,6 +653,19 @@
 			on: fits ? 1 : 0,
 		});
 		gpu.root.device.queue.writeBuffer(gpu.root.unwrap(gpu.coverBits), 0, words);
+		coverRead = grid !== null && fits ? { grid, side: cellSideNow, words } : null;
+	}
+
+	/** Whether data `(x, y)` lies in a cell whose dots the dot pass leaves out, read from the cover written at the last
+	 *  rest as the shader reads it: one lookup, so a hover or a pick asks it of each point it considers. */
+	function coveredAt(x: number, y: number): boolean {
+		if (coverRead === null) return false;
+		const { grid, side, words } = coverRead;
+		const lx = Math.floor(x / side) - grid.c0x;
+		const ly = Math.floor(y / side) - grid.c0y;
+		if (lx < 0 || ly < 0 || lx >= grid.cols || ly >= grid.rows) return false;
+		const idx = ly * grid.cols + lx;
+		return ((words[idx >>> 5]! >>> (idx & 31)) & 1) === 1;
 	}
 
 	function scheduleRest(delay = REST_MS): void {
@@ -631,8 +677,9 @@
 	function rebuildThumbs(): void {
 		if (!thumbLayer || !lru) return;
 		const half = (cellSideNow * FILL) / 2;
-		const next: (DrawnThumb & { rep: number })[] = [];
+		const next: DrawnPicture[] = [];
 		let failed = 0;
+		let away = 0;
 		cells.forEach((cell, index) => {
 			const key = cellKeys[index];
 			if (!key) return;
@@ -642,9 +689,14 @@
 			const wide = held.uvW >= held.uvH;
 			const stride = baseRgb.length >= count * 4 ? 4 : 3;
 			const o = cell.rep * stride;
+			if (cell.drawX !== cell.x || cell.drawY !== cell.y) away += 1;
 			next.push({
-				x: cell.x,
-				y: cell.y,
+				x: cell.drawX,
+				y: cell.drawY,
+				drawX: cell.drawX,
+				drawY: cell.drawY,
+				cellX: cell.x,
+				cellY: cell.y,
 				halfX: wide ? half : (half * held.uvW) / held.uvH,
 				halfY: wide ? (half * held.uvH) / held.uvW : half,
 				tile: held.tile,
@@ -658,18 +710,15 @@
 		});
 		drawnThumbs = next;
 		failedShown = failed;
+		offCentre = away;
 		thumbLayer.setInstances(next);
-		writeCover(next);
+		writeCover(next.map((t) => ({ x: t.cellX, y: t.cellY })));
 	}
 
 	/** The picture drawn over data `(x, y)`: its point and how many it stands for; null when none is. */
 	function thumbAt(x: number, y: number): PictureHit | null {
-		for (const t of drawnThumbs) {
-			if (Math.abs(x - t.x) <= t.halfX && Math.abs(y - t.y) <= t.halfY) {
-				return { index: t.rep, count: t.count };
-			}
-		}
-		return null;
+		const hit = pictureAt(drawnThumbs, x, y);
+		return hit === null ? null : { index: hit.rep, count: hit.count };
 	}
 
 	/** The camera moved: no picture is asked for until it rests, and those whose cell left the view are abandoned. */
@@ -844,6 +893,13 @@
 		void baseRgb;
 		untrack(markThumbs);
 	});
+	// Another placement draws the same cells' pictures elsewhere: laid out again at once, nothing asked for anew.
+	$effect(() => {
+		void thumbPlacement;
+		untrack(() => {
+			if (loader) scheduleRest(0);
+		});
+	});
 
 	// ── pointer gestures ──────────────────────────────────────────────────────
 	type Drag = {
@@ -864,7 +920,12 @@
 	function flushHover(): void {
 		hoverRaf = 0;
 		if (pendingHover)
-			onHover(pendingHover[0], pendingHover[1], thumbAt(pendingHover[0], pendingHover[1]));
+			onHover(
+				pendingHover[0],
+				pendingHover[1],
+				thumbAt(pendingHover[0], pendingHover[1]),
+				coveredAt,
+			);
 	}
 
 	function localCss(e: PointerEvent | WheelEvent): [number, number] {
@@ -925,7 +986,7 @@
 		if (!d.moved) {
 			// a click → pick at data coords
 			const [dx, dy] = screenToData(cx, cy);
-			onPick(dx, dy, thumbAt(dx, dy));
+			onPick(dx, dy, thumbAt(dx, dy), coveredAt);
 			return;
 		}
 		if (d.kind === 'lasso' && d.lassoPts.length >= 3) {

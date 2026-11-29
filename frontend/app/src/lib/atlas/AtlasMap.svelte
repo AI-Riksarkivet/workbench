@@ -38,10 +38,12 @@
 		type Rgb,
 	} from './atlas-colors.ts';
 	import { indicesInPolygon, type Pt } from './atlas-geometry.ts';
-	import { itemKey, pointItem, thumbSource } from './atlas-thumbs.ts';
+	import { itemKey, pointItem, thumbSource, type ThumbPlacement } from './atlas-thumbs.ts';
 	import type { ThumbsInput } from './atlas-thumb-loader.ts';
 	/** The picture under the cursor: its point, and how many points it stands for. */
 	type PictureHit = { index: number; count: number };
+	/** Whether a data position lies in a cell whose dots are left out under its picture. */
+	type Covered = (x: number, y: number) => boolean;
 	import { mediaLinks } from '#lib/api/media.api.ts';
 	import AtlasTooltip from './AtlasTooltip.svelte';
 	import AtlasLegend from './AtlasLegend.svelte';
@@ -460,6 +462,15 @@
 	const pictures = $derived(thumbSource(view));
 	/** Whether the switch is on: only for a dataset that has pictures to show. */
 	const picturesOn = $derived(pictures.role !== null && crossFilter.picturesOn(view.id));
+	/** Where the pictures are drawn, as the placement control offers it. */
+	const placementTabs: readonly { value: ThumbPlacement; label: string; title: string }[] = [
+		{ value: 'grid', label: 'Grid', title: 'Each picture at its cell’s centre, in a tidy grid' },
+		{
+			value: 'points',
+			label: 'At points',
+			title: 'Each picture at its point’s own position, following the shape of the data',
+		},
+	];
 	/** The scatter's input while the switch is on: each point's picture is read from what the points carry. */
 	const thumbs = $derived.by((): ThumbsInput | null => {
 		const source = pictures;
@@ -563,8 +574,13 @@
 	function indicesInLasso(poly: Pt[]): number[] {
 		return x && y ? indicesInPolygon(x, y, poly) : [];
 	}
-	function pickIndex(qx: number, qy: number): number | null {
-		return grid && x && y ? nearestIndex(grid, x, y, qx, qy) : null;
+	/** The dot nearest data `(qx, qy)`; none where the position lies under a cell's picture (its dots are not drawn,
+	 *  and the picture itself, where it reaches, is found before this), and never a dot left out under one. */
+	function pickIndex(qx: number, qy: number, covered: Covered): number | null {
+		const xs = x;
+		const ys = y;
+		if (!grid || !xs || !ys || covered(qx, qy)) return null;
+		return nearestIndex(grid, xs, ys, qx, qy, (i) => covered(xs[i]!, ys[i]!));
 	}
 
 	// ── load the table for a set of indices (1000-cap; full set stays in store) ─
@@ -607,8 +623,13 @@
 
 	// ── GpuScatter callbacks ──────────────────────────────────────────────────
 	// hover → nearest index → tooltip (anchored at cursor)
-	function onScatterHover(dataX: number, dataY: number, over: PictureHit | null): void {
-		const i = over?.index ?? pickIndex(dataX, dataY);
+	function onScatterHover(
+		dataX: number,
+		dataY: number,
+		over: PictureHit | null,
+		covered: Covered,
+	): void {
+		const i = over?.index ?? pickIndex(dataX, dataY, covered);
 		hoverIndex = i;
 		hoverStandsFor = over?.count ?? 1;
 		if (i != null) {
@@ -625,8 +646,9 @@
 		dataX: number,
 		dataY: number,
 		over: PictureHit | null,
+		covered: Covered,
 	): Promise<void> {
-		const i = over?.index ?? pickIndex(dataX, dataY);
+		const i = over?.index ?? pickIndex(dataX, dataY, covered);
 		if (i == null) return;
 		const rowid = pts?.rowid?.[i];
 		if (rowid === undefined) return;
@@ -789,6 +811,7 @@
 					markerXY={activeMarkerXY}
 					insets={fitInsets}
 					{thumbs}
+					thumbPlacement={crossFilter.picturePlacement}
 					{obstacles}
 				/>
 			{/if}
@@ -863,6 +886,27 @@
 						<Images />
 					</Button>
 				</GatedAction>
+				{#if picturesOn}
+					<!-- where the pictures are drawn: a tidy grid, or at their points, following the data's shape -->
+					<div
+						role="group"
+						aria-label="Picture placement"
+						class="border-border flex items-center gap-0.5 rounded-lg border p-0.5"
+					>
+						{#each placementTabs as t (t.value)}
+							<Button
+								variant={crossFilter.picturePlacement === t.value ? 'secondary' : 'ghost'}
+								size="xs"
+								class={crossFilter.picturePlacement === t.value ? '' : 'text-muted-foreground'}
+								aria-pressed={crossFilter.picturePlacement === t.value}
+								title={t.title}
+								onclick={() => (crossFilter.picturePlacement = t.value)}
+							>
+								{t.label}
+							</Button>
+						{/each}
+					</div>
+				{/if}
 
 				<!-- colour by: a function binding straight to the singleton — the design-system
              Select binds a plain string, so the setter narrows it to the store's

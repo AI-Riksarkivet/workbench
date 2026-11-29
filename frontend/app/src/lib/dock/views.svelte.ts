@@ -26,6 +26,7 @@
  */
 import type { ApiResult } from '#lib/api/client.ts';
 import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
+import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import { parseSetups } from '#lib/plain/setup.ts';
 import { told } from '#lib/projects/event-words.ts';
 import { readStoredLayout } from './layout.ts';
@@ -82,6 +83,7 @@ function readView(view: StoredView): ViewRead {
 			node: view.node ?? null,
 			// A view saved before the atlas had pictures holds none: it draws dots.
 			thumbs: view.thumbs === true,
+			placement: readPlacement(view.placement),
 		},
 	};
 }
@@ -100,6 +102,7 @@ function fromShared(view: SharedView): StoredView {
 		q: typeof snapshot.q === 'string' ? snapshot.q : null,
 		node: snapshot.node,
 		thumbs: snapshot.thumbs,
+		placement: snapshot.placement,
 		updated: view.shared_at ?? '',
 	};
 }

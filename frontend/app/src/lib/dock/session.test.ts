@@ -37,6 +37,7 @@ async function start(
 				q: null,
 				node: null,
 				thumbs: false,
+				placement: 'grid',
 			}),
 			onLayout,
 			started: (session) => held.push(session),
@@ -83,6 +84,7 @@ describe('starting the workbench', () => {
 					q: null,
 					node: null,
 					thumbs: false,
+					placement: 'grid',
 				}),
 				onLayout: () => {},
 				started: (session) => {

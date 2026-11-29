@@ -23,6 +23,7 @@
 import type { Hit, AtlasPoints, AtlasSpace } from '@workbench/explorer-api';
 import { activeView } from '@workbench/explorer-api/descriptor';
 import { hitKey } from '#lib/explore/utils.ts';
+import type { ThumbPlacement } from './atlas-thumbs.ts';
 
 /** Colour channel for the scatter (legend + per-point recolour). `cluster` and
  *  `none` are special; any other value is a declared atlas-channel name read
@@ -95,6 +96,9 @@ class CrossFilter {
 	setPictures(dataset: string, on: boolean): void {
 		this.picturesFor = on ? dataset : null;
 	}
+	/** Where the pictures are drawn: at their cells' centres (the default) or at their points; part of the address and
+	 *  the saved views beside the switch. */
+	picturePlacement = $state<ThumbPlacement>('grid');
 	/** Per-colour-mode hidden codes (a code only means something within its own
 	 *  colour channel). Keyed by ColorBy; recoloured to background on the map. */
 	hiddenByMode = $state.raw<Map<ColorBy, Set<number>>>(new Map());

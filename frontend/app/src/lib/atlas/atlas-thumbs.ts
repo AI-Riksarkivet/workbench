@@ -10,6 +10,12 @@
  * representative's, chosen by a rule that ignores the camera (the cell's point nearest its centre, a point that is
  * not dimmed before one that is), so it does not flicker as the camera moves a pixel; the cell says how many points
  * it stands for, and zooming in splits it into four.
+ *
+ * TWO PLACEMENTS, ONE LAYOUT. The reader chooses where a cell's picture is drawn ({@link ThumbPlacement}): on the
+ * grid, at its cell's centre, as above; or at its points, at its representative's own position, so the pictures
+ * follow the shape of the data, and two whose points lie either side of a cell's edge overlap. Which cells draw a
+ * picture, and with which point's, is the same in both ({@link declutter}), so the pictures asked for and the tiles
+ * they take do not change with the placement; only {@link placeCells} reads it.
  */
 import type { AtlasPoints } from '@workbench/explorer-api';
 import type { MediaItem } from '#lib/api/media-links.svelte.ts';
@@ -219,6 +225,62 @@ export function declutter(
 	}
 	out.sort((a, b) => a.d - b.d || a.rep - b.rep);
 	return out.slice(0, limit).map(({ x, y, rep, count }) => ({ x, y, rep, count }));
+}
+
+/** Where a cell's picture is drawn: at its cell's centre, or at its representative point's own position. */
+export type ThumbPlacement = 'grid' | 'points';
+
+/** The placement a link or a saved view names: anything but `points` is the grid. */
+export function readPlacement(value: unknown): ThumbPlacement {
+	return value === 'points' ? 'points' : 'grid';
+}
+
+/** A cell that draws a picture, with the centre the picture is drawn at, in data units. */
+export interface PlacedCell extends ThumbCell {
+	drawX: number;
+	drawY: number;
+}
+
+/**
+ * Where each of `cells` draws its picture, in the order they are drawn. The order is by the picture's centre from
+ * the top down, then by point index: it reads only data, so a pan or a zoom never reorders two pictures and an
+ * overlap never flickers, and the lower of two overlapping pictures lies over the higher, as prints dealt down a
+ * table do. On the grid no two pictures overlap and the order changes nothing that is seen.
+ */
+export function placeCells(
+	cells: readonly ThumbCell[],
+	xs: Float32Array,
+	ys: Float32Array,
+	placement: ThumbPlacement,
+): PlacedCell[] {
+	const placed = cells.map((cell) =>
+		placement === 'points'
+			? { ...cell, drawX: xs[cell.rep] ?? cell.x, drawY: ys[cell.rep] ?? cell.y }
+			: { ...cell, drawX: cell.x, drawY: cell.y },
+	);
+	return placed.sort((a, b) => a.drawY - b.drawY || a.rep - b.rep);
+}
+
+/** A picture as drawn: its centre and half extent in data units. */
+export interface PictureBox {
+	drawX: number;
+	drawY: number;
+	halfX: number;
+	halfY: number;
+}
+
+/** The picture of `drawn` (in draw order) over data `(x, y)`: the one drawn last where several are, as it is the
+ *  one seen; null when none is. */
+export function pictureAt<T extends PictureBox>(
+	drawn: readonly T[],
+	x: number,
+	y: number,
+): T | null {
+	for (let i = drawn.length - 1; i >= 0; i--) {
+		const t = drawn[i]!;
+		if (Math.abs(x - t.drawX) <= t.halfX && Math.abs(y - t.drawY) <= t.halfY) return t;
+	}
+	return null;
 }
 
 /**

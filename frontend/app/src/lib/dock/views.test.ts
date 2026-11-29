@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { LayoutConfig } from 'horizon-layout';
 import { defaultLayout } from './layout.ts';
 import { openWorkbenchStore, viewsOf, type ViewSnapshot } from './store.ts';
-import { DockViews } from './views.svelte.ts';
+import type { SharedView } from '#lib/api/views.api.ts';
+import { DockViews, readSharedView, type SharedViewsDoor } from './views.svelte.ts';
 
 /** A `Storage` over a Map: the test environment has no DOM. */
 function memoryStorage(initial: Record<string, string> = {}): Storage {
@@ -25,17 +26,19 @@ const D = 'archive~field$survey';
 const ATLAS = { place: 'vector', vector: 'embedding', color: 'site' } as const;
 
 /** The sidebar's state model over a store, with what is on screen in `live`. */
-async function viewsOver(storage: Storage, dataset = D) {
+async function viewsOver(storage: Storage, dataset = D, door: SharedViewsDoor | null = null) {
 	const store = await openWorkbenchStore(null, () => storage);
 	const live: {
 		layout: LayoutConfig;
 		view: () => ViewSnapshot;
 		setups: ViewSnapshot['setups'];
 		thumbs: boolean;
+		placement: ViewSnapshot['placement'];
 	} = {
 		layout: defaultLayout(),
 		setups: {},
 		thumbs: false,
+		placement: 'grid',
 		view: () => ({
 			layout: live.layout,
 			table: null,
@@ -43,9 +46,10 @@ async function viewsOver(storage: Storage, dataset = D) {
 			q: null,
 			node: null,
 			thumbs: live.thumbs,
+			placement: live.placement,
 		}),
 	};
-	const views = new DockViews(viewsOf(store, dataset), () => live.view());
+	const views = new DockViews(viewsOf(store, dataset), () => live.view(), door);
 	await views.refresh();
 	return { views, live };
 }
@@ -91,14 +95,16 @@ describe('the named views', () => {
 		});
 	});
 
-	it('keeps a plain table’s set-ups and the atlas’s pictures switch with the view, marks a changed set-up modified, and one view of a dataset default', async () => {
+	it('keeps a plain table’s set-ups and the atlas’s pictures switch with the view, also when shared, marks a changed set-up modified, and one view of a dataset default', async () => {
 		const storage = memoryStorage();
 		const { views, live } = await viewsOver(storage);
 		live.setups = { atlas: ATLAS };
 		live.thumbs = true;
+		live.placement = 'points';
 		await views.saveAs('By site');
 		live.setups = {};
 		live.thumbs = false;
+		live.placement = 'grid';
 		expect(views.dirty).toBe(true);
 		await views.saveAs('Plain');
 		const [plainId, siteId] = views.views.map((v) => v.id);
@@ -109,10 +115,35 @@ describe('the named views', () => {
 		const other = (await viewsOver(storage, 'scans~')).views;
 		expect(reopened.select(siteId ?? '')).toMatchObject({
 			status: 'ok',
-			view: { setups: { atlas: ATLAS }, thumbs: true },
+			view: { setups: { atlas: ATLAS }, thumbs: true, placement: 'points' },
 		});
-		expect(reopened.select(plainId ?? '')).toMatchObject({ view: { thumbs: false } });
+		expect(reopened.select(plainId ?? '')).toMatchObject({
+			view: { thumbs: false, placement: 'grid' },
+		});
 		expect([reopened.defaultId, other.views]).toEqual([plainId, []]);
+
+		// Shared, its snapshot goes to the door as JSON and another reader's copy is read back from what it answers.
+		let kept: SharedView | null = null;
+		const door: SharedViewsDoor = {
+			list: async () => ({ ok: true, data: { views: [], more: false } }),
+			share: async (name, snapshot) => {
+				kept = {
+					view_id: 'shared-1',
+					owner: 'user:barbara',
+					dataset: D,
+					name,
+					snapshot: JSON.parse(JSON.stringify(snapshot)) as Record<string, unknown>,
+					shared_at: '2026-11-29T00:00:00Z',
+				};
+				return { ok: true, data: kept };
+			},
+			stop: async () => ({ ok: true, data: null }),
+		};
+		expect(await (await viewsOver(storage, D, door)).views.share(siteId ?? '')).toBe(true);
+		expect(kept && readSharedView(kept)).toMatchObject({
+			status: 'ok',
+			view: { thumbs: true, placement: 'points' },
+		});
 	});
 
 	it('refuses to apply a stored view whose set-up does not read, and says why', async () => {

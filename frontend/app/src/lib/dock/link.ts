@@ -8,7 +8,9 @@
  * - `row`, once per key field in the descriptor's order (the opened row's key), and `t` (the moment of a
  *   recording it opened at); `doc` with `t` names a moment of a document alone;
  * - `entity`: the knowledge graph's selected entity;
- * - `thumbs`: `1` while the atlas draws its points as their pictures (`crossFilter.picturesOn`);
+ * - `thumbs`: `1` while the atlas draws its points as their pictures (`crossFilter.picturesOn`), and beside it
+ *   `at`: `points` while those pictures are drawn at their points rather than on the grid, absent (and any other
+ *   value read) for the grid (`crossFilter.picturePlacement`);
  * - `panel`, once per panel shown, each brought in front when the link is opened; `max`: the panel maximized;
  * - a table nobody stamped: the Atlas, Graph and Tree set-ups (`#lib/plain/setup.ts`, `ax`, `gs`, `tn`, …), so a
  *   link draws what its sender drew on a browser that never saved it, and `node` with `nodeof` (`graph` or
@@ -25,6 +27,7 @@
  * browser.
  */
 import { readSetups, SETUP_PARAMS, writeSetups, type Setups } from '#lib/plain/setup.ts';
+import { readPlacement, type ThumbPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import { isPanelId, type PanelId } from './layout.ts';
 
 /** The node a plain table's rows are filtered to: picked in its graph or drilled in its tree. */
@@ -48,6 +51,8 @@ export interface DockLink {
 	entity: string | null;
 	/** Whether the atlas draws its points as their pictures. */
 	thumbs: boolean;
+	/** Where those pictures are drawn; written only while they are. */
+	placement: ThumbPlacement;
 	panels: PanelId[];
 	max: PanelId | null;
 	setups: Setups;
@@ -66,6 +71,7 @@ const OWNED = [
 	't',
 	'entity',
 	'thumbs',
+	'at',
 	'panel',
 	'max',
 	'node',
@@ -96,6 +102,7 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 		t: params.has('t') && Number.isFinite(t) ? Math.max(0, t) : null,
 		entity: entity && ENTITY_ID.test(entity) ? entity : null,
 		thumbs: params.get('thumbs') === '1',
+		placement: readPlacement(params.get('at')),
 		panels: [...new Set(panels)],
 		max: max !== null && isPanelId(max) ? max : null,
 		setups,
@@ -122,6 +129,7 @@ export function writeDockLink(params: URLSearchParams, link: DockLink): URLSearc
 	set('t', link.t === null ? null : String(Math.round(link.t * 100) / 100));
 	set('entity', link.entity);
 	set('thumbs', link.thumbs ? '1' : null);
+	set('at', link.thumbs && link.placement === 'points' ? 'points' : null);
 	for (const panel of link.panels) out.append('panel', panel);
 	set('max', link.max);
 	writeSetups(out, link.setups);

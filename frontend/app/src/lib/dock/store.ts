@@ -25,6 +25,7 @@
  * person resets it.
  */
 import type { LayoutConfig } from 'horizon-layout';
+import type { ThumbPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import type { Setups } from '#lib/plain/setup.ts';
 import type { LayoutStore } from './autosave.ts';
 import { readStoredLayout, type LayoutRead } from './layout.ts';
@@ -44,8 +45,9 @@ export interface ViewSnapshot {
 	/** The search the rows were listed by, or the node they were filtered to. */
 	q: string | null;
 	node: LinkedNode | null;
-	/** Whether the atlas draws its points as their pictures. */
+	/** Whether the atlas draws its points as their pictures, and where it draws them. */
 	thumbs: boolean;
+	placement: ThumbPlacement;
 }
 
 /** One saved view. `id` is stable across renames; the sidebar addresses views by it. */
@@ -62,6 +64,8 @@ export interface StoredView {
 	readonly q?: string | null;
 	readonly node?: unknown;
 	readonly thumbs?: unknown;
+	/** Read with `readPlacement` when applied. */
+	readonly placement?: unknown;
 	/** The view the dataset opens with. */
 	readonly isDefault?: boolean;
 	/** ISO-8601, the order the sidebar lists views in. */
@@ -330,6 +334,7 @@ export function viewsOf(
 		q: snapshot.q,
 		node: snapshot.node,
 		thumbs: snapshot.thumbs,
+		placement: snapshot.placement,
 	});
 	return {
 		async list() {

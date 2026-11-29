@@ -19,6 +19,7 @@ export function followLink(
 	// Pictures on the map are for a dataset that declares them; a link asking for them elsewhere says it was not used.
 	const pictures = thumbSource(view);
 	crossFilter.setPictures(view.id, link.thumbs && pictures.role !== null);
+	crossFilter.picturePlacement = link.placement;
 	const picturesProblem =
 		link.thumbs && pictures.role === null
 			? `the atlas’s pictures are for a dataset that declares frames or thumbnails: ${pictures.reason.replace(/\.$/, '')}`

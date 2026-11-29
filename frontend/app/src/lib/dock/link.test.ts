@@ -14,6 +14,7 @@ const EMPTY: DockLink = {
 	setups: {},
 	node: null,
 	thumbs: false,
+	placement: 'grid',
 	setupProblem: null,
 };
 
@@ -36,12 +37,14 @@ describe('a dataset page’s link', () => {
 			},
 			node: { of: 'tree', id: 'a > b' },
 			thumbs: true,
+			placement: 'points',
 			setupProblem: null,
 		};
 		const written = writeDockLink(new URLSearchParams('project=acme&q=old&table=chunks'), link);
 		expect([...written.keys()].slice(0, 2)).toEqual(['project', 'table']);
 		expect(written.getAll('row')).toEqual(['letter/001', '2']);
 		expect(written.toString()).toContain('panel=results&panel=graph');
+		expect(written.toString()).toContain('thumbs=1&at=points');
 		expect(readDockLink(written)).toEqual(link);
 	});
 
