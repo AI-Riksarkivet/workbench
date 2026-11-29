@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Final
 from lance.namespace import DynamicContextProvider, RestNamespace
 from lance_namespace import (
     CreateTableRequest,
+    DescribeTableRequest,
     ErrorCode,
     LanceNamespaceError,
 )
@@ -138,12 +139,21 @@ def translate_catalog_errors() -> Generator[None]:
     try:
         yield
     except LanceNamespaceError as exc:
-        mapped = _BY_CODE.get(exc.code)
-        if mapped is None:
-            log.exception("catalog_unavailable", extra={"code": int(exc.code)})
-            raise ServiceUnavailableError("the catalog is unavailable") from exc
-        error, sentence = mapped
-        raise error(f"{sentence}: {exc}") from exc
+        raise _translated(exc) from exc
+
+
+def _translated(exc: LanceNamespaceError) -> DomainError:
+    """The workbench error that carries the catalog's ``exc``."""
+    mapped = _BY_CODE.get(exc.code)
+    if mapped is None:
+        log.exception("catalog_unavailable", extra={"code": int(exc.code)})
+        return ServiceUnavailableError("the catalog is unavailable")
+    error, sentence = mapped
+    return error(f"{sentence}: {exc}")
+
+
+class CallTimeoutError(ServiceUnavailableError):
+    """A catalog call its caller stopped waiting for: the call may still be running, and may still apply."""
 
 
 def bounded[T](call: Callable[[], T]) -> T:
@@ -157,7 +167,19 @@ def bounded[T](call: Callable[[], T]) -> T:
     try:
         return future.result(timeout=CALL_TIMEOUT_S)
     except TimeoutError as exc:
-        raise ServiceUnavailableError(f"the catalog did not answer within {CALL_TIMEOUT_S:.0f} s") from exc
+        raise CallTimeoutError(f"the catalog did not answer within {CALL_TIMEOUT_S:.0f} s") from exc
+
+
+class CommitOutcomeUnknownError(DomainError):
+    """A write whose outcome its answer does not tell: it may have applied, or may still apply.
+
+    pylance reports as code 18 (`InternalError`) a 500 from the catalog, which rask answers for a commit it cannot prove
+    rolled back, and as much as a gateway's 502 or 504 and a connection reset after the request was sent; a call the
+    caller stopped waiting for (:class:`CallTimeoutError`) is the same. Such a write is never sent again blindly: the
+    object is read back first.
+    """
+
+    title = "Commit Outcome Unknown"
 
 
 class NamespaceCatalogWriteTransport:
@@ -177,8 +199,27 @@ class NamespaceCatalogWriteTransport:
 
         ``mode="exist_ok"`` keeps a table that already exists and answers its version, which is what makes a replayed create
         safe. ``properties`` reach the catalog as the spec's JSON-encoded query parameter.
+
+        Raises:
+            CommitOutcomeUnknownError: The answer was code 18, or none came in time, so the create may have applied: read
+                the table back (:meth:`version`) before sending it again.
         """
         request = CreateTableRequest(id=self._id, mode=mode, properties=dict(properties))
-        with translate_catalog_errors():
+        try:
             response = bounded(lambda: self._namespace.create_table(request, data))
+        except CallTimeoutError as exc:
+            raise CommitOutcomeUnknownError(f"the create's outcome is unknown: {exc}") from exc
+        except LanceNamespaceError as exc:
+            if exc.code == ErrorCode.INTERNAL:
+                raise CommitOutcomeUnknownError("the create's outcome is unknown: the catalog could not say whether its commit applied") from exc
+            raise _translated(exc) from exc
         return response.version
+
+    def version(self) -> int | None:
+        """The version of the table as the catalog holds it now, or ``None`` when it holds none by this id."""
+        try:
+            with translate_catalog_errors():
+                described = bounded(lambda: self._namespace.describe_table(DescribeTableRequest(id=self._id, vend_credentials=False)))
+        except NotFoundError:
+            return None
+        return described.version

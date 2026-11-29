@@ -67,6 +67,10 @@ The catalog converges on the declaration about once a minute, and two things fol
   neither records it as declared nor revokes it when the declaration drops it. For the declaration to own a grant,
   revoke the one made at the door; the next converge writes it.
 
+rask's own install brings what the lakehouse needs of a platform (its catalog's PostgreSQL database, the secret store's
+database secrets engine and the External Secrets Operator's generators that issue the catalog's credentials; § On a
+platform) from rask's fixtures; nothing of it is the workbench's.
+
 The development Dex keeps its state in memory, so every restart signs with new keys and every token signed before is
 unverifiable. Each service's background refresher reads the issuer's key set every 60 s (`KEY_SET_MAX_AGE_SECONDS`,
 `workbench.governed.oidc`), so the viewer, search and the annotator all refuse such a token within about a minute of
@@ -163,6 +167,22 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   client for the app (`app.oidc.clientId`, PKCE, redirect `<publicOrigin>/auth/callback`) and, where the services
   write to or read the lakehouse as themselves, a confidential client (`auth.oidc.client.id`) whose secret is a Secret
   the platform provides (`auth.oidc.client.secret.name`).
+- **What the lakehouse needs of the platform**, where the workbench reads one (rask's `docs/OPERATORS.md` § 1 and § 9, at
+  the commit `docs/rask/PROVENANCE.md` names): its catalog keeps its governance records in a PostgreSQL database of its
+  own, `catalog` by default, which the platform's DBA creates once with its roles; every session to it is a credential
+  the platform's secret store (Vault or OpenBao) issues through its database secrets engine, which the store's operator
+  enables and points at that database; and the External Secrets Operator's `VaultDynamicSecret` generators bring each
+  credential to the catalog's pods. The workbench takes part in none of it, but depends on it: while that database does
+  not answer, every door on a tenant's warehouse answers 503 (code 17, with `Retry-After`), reads included, so the
+  workbench's reads of the lakehouse answer 503 and a publish fails after its attempts, to be published again once the
+  lakehouse is back. A 503 does not prove a write did not land: rask closes its own records to a request it answered
+  503, but a Lance commit the door began after it is not covered (rask ADR 0203, amendment of 2026-11-28). An answer
+  pylance reports as code 18 (the catalog's 500, which rask gives a commit it cannot prove rolled back, a gateway's 502
+  or 504, a connection reset after the request was sent) and a create the annotator stopped waiting for (30 s) leave
+  the outcome unknown. So a publish's create is never sent a second time before the annotator reads the table back at
+  its id: a table that stands gives the publish its version; one that does not is sent again after a 503, and after an
+  unknown outcome, or a read-back that fails, the publish fails saying so, and publishing again converges on the same
+  table.
 - **The workbench's own grant in the lakehouse:** that confidential client, signed in for itself (the machine
   `<idp id>-client~<client id>`), reads the one cell a signed media link names, so it needs `reader` on each warehouse
   whose datasets the viewer signs links for; without it every picture and recording fails to load. The platform's

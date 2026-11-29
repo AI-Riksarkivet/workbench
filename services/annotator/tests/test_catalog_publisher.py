@@ -14,6 +14,9 @@ holds up to the saga:
   only place the human survives.
 - a create the catalog does not take is sent again, which `mode=exist_ok` makes safe, and only
   `CREATE_ATTEMPTS` times.
+- a create is never sent a second time before the table is read back: after a 503, an answer of code 18 or none in
+  time, the publish takes the version of a table that stands, and otherwise sends a 503'd create again or fails
+  saying the outcome is unknown.
 """
 
 from __future__ import annotations
@@ -36,6 +39,8 @@ from annotator.projects import lakehouse
 from annotator.projects.lakehouse import CatalogPublisher
 from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, PublishPlan, PublishRefusal
 from workbench.exceptions import ServiceUnavailableError
+from workbench.lancekit import catalog as catalog_module
+from workbench.lancekit.catalog import CommitOutcomeUnknownError
 
 
 def _plan(rows: int = 1) -> PublishPlan:
@@ -66,13 +71,23 @@ class _Call(BaseModel):
 
 class _Catalog:
     """A catalog whose create door records each request and answers ``version``, after refusing the first
-    ``unavailable`` requests with the spec's 503 code 17 (ServiceUnavailable)."""
+    ``unavailable`` requests with the spec's 503 code 17 (ServiceUnavailable), after answering the first
+    ``outcome_unknown`` ones 500 code 18 (`CommitOutcomeUnknownError`), and after holding the first ``slow`` ones
+    ``slow_s`` seconds before it answers; a refused or held create lands when ``lands``. Its table describe answers 503
+    while ``describe_unavailable``."""
 
     def __init__(self) -> None:
         self.url = ""
         self.calls: list[_Call] = []
         self.version = 7
         self.unavailable = 0
+        self.outcome_unknown = 0
+        self.slow = 0
+        self.slow_s = 0.0
+        self.lands = False
+        self.describe_unavailable = False
+        #: Each table the catalog holds, by its id, with its version; any other is not found.
+        self.tables: dict[str, int] = {}
         #: Each namespace the catalog holds, by its id, with its properties; any other is not found.
         self.namespaces: dict[str, dict[str, str]] = {}
         #: Namespaces the catalog refuses to describe to this caller (403, the spec's PermissionDenied).
@@ -87,10 +102,32 @@ def catalog() -> Iterator[_Catalog]:
     @app.post("/v1/table/{table_id}/create")
     async def create(table_id: str, request: Request) -> JSONResponse:
         door.calls.append(_Call(table_id=table_id, params=dict(request.query_params), headers=dict(request.headers), body=await request.body()))
+        if door.slow:
+            door.slow -= 1
+            if door.lands:
+                door.tables[table_id] = door.version
+            await asyncio.sleep(door.slow_s)
+            return JSONResponse({"version": door.version})
         if door.unavailable:
             door.unavailable -= 1
+            if door.lands:
+                door.tables[table_id] = door.version
             return JSONResponse({"error": "the catalog is not taking writes", "code": 17}, status_code=503)
-        return JSONResponse({"version": door.version})
+        if door.outcome_unknown:
+            door.outcome_unknown -= 1
+            if door.lands:
+                door.tables[table_id] = door.version
+            return JSONResponse({"error": "the commit's outcome is unknown", "code": 18}, status_code=500)
+        door.tables.setdefault(table_id, door.version)
+        return JSONResponse({"version": door.tables[table_id]})
+
+    @app.post("/v1/table/{table_id}/describe")
+    async def describe_table(table_id: str) -> JSONResponse:
+        if door.describe_unavailable:
+            return JSONResponse({"error": "the catalog's database did not answer", "code": 17}, status_code=503)
+        if table_id not in door.tables:
+            return JSONResponse({"error": f"table {table_id} not found", "code": 4}, status_code=404)
+        return JSONResponse({"version": door.tables[table_id]})
 
     @app.post("/v1/namespace/{namespace_id}/describe")
     async def describe(namespace_id: str) -> JSONResponse:
@@ -239,6 +276,46 @@ async def test_a_create_the_catalog_never_takes_fails_after_its_attempts(catalog
             "acme$published$t_1", _plan(), properties={}, run_id="0199a1b2c3d47e5f8a9b0c1d2e3f4a07", inputs=[]
         )
     assert len(catalog.calls) == lakehouse.CREATE_ATTEMPTS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "lands", "describe_unavailable", "expected"),
+    [
+        pytest.param("code-18", True, False, 4, id="code-18-and-it-landed"),
+        pytest.param("code-18", False, False, "is not there yet, though it may still land", id="code-18-and-it-is-not-there"),
+        pytest.param("no-answer-in-time", True, False, 4, id="no-answer-in-time-and-it-landed"),
+        pytest.param("code-17", True, False, 4, id="code-17-and-it-landed"),
+        pytest.param("code-18", True, True, "outcome is unknown.*could not be read back", id="the-read-back-unavailable"),
+    ],
+)
+async def test_a_create_is_read_back_before_it_is_ever_sent_again(
+    catalog: _Catalog, monkeypatch: pytest.MonkeyPatch, answer: str, lands: bool, describe_unavailable: bool, expected: int | str
+) -> None:
+    """Whatever left the first create's outcome uncertain (a 503, whose Lance write may still land; code 18; no answer in
+    time), the table is read back before any second create: one that stands gives its version, and one whose outcome is
+    unknown and is not there, or could not be read, fails the run saying so, for a later publish under the same token
+    and table id to converge with `exist_ok`."""
+    monkeypatch.setattr(catalog_module, "CALL_TIMEOUT_S", 0.2)
+    catalog.lands, catalog.describe_unavailable, catalog.version = lands, describe_unavailable, 4
+    match answer:
+        case "code-18":
+            catalog.outcome_unknown = 1
+        case "code-17":
+            catalog.unavailable = 1
+        case _:
+            catalog.slow, catalog.slow_s = 1, 1.0
+    publisher = CatalogPublisher(catalog.url, source="lake")
+
+    async def publish() -> int:
+        return await publisher.create_table("acme$published$t_1", _plan(), properties={}, run_id="0199a1b2c3d47e5f8a9b0c1d2e3f4a07", inputs=[])
+
+    if isinstance(expected, int):
+        assert await publish() == expected
+    else:
+        with pytest.raises(CommitOutcomeUnknownError, match=expected):
+            await publish()
+    assert len(catalog.calls) == 1, "a create was sent again before the table was read back"
 
 
 @pytest.mark.asyncio

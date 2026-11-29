@@ -15,8 +15,11 @@ creates, and its grant is writer on the target. The version the create returns, 
 and whose commit names the publish as its run, is the publish's reference; blessing it is the tenant's act
 at the catalog's publish door.
 
-A create the catalog does not answer is sent again (:data:`CREATE_ATTEMPTS`), which ``mode=exist_ok``
-makes safe.
+A create is never sent a second time before the table is read back at its id: a 503 (code 17) does not prove the
+create's Lance write will not still land, and an answer pylance reports as code 18, or none in time, says its outcome is
+unknown. A table that stands gives the publish its version. One that does not is sent again after a 503, at most
+:data:`CREATE_ATTEMPTS` times in all, which ``mode=exist_ok`` makes safe; after an unknown outcome the publish fails
+saying so, and a later publish converges on the same table id.
 
 **The saga publishes as the workbench's own identity**: a token addressed to the lakehouse that the
 workbench's confidential client takes with the client-credentials grant, after the annotator's own
@@ -47,9 +50,9 @@ from lance_namespace import DescribeNamespaceRequest, LanceNamespace
 from annotator.core.config import get_annotator_settings
 from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, PublishPlan, PublishRefusal, publish_namespace
 from annotator.projects.saga import LostLease, Publisher, PublishOutcome, run_publish
-from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
+from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseTokens
-from workbench.lancekit.catalog import NamespaceCatalogWriteTransport, connect_catalog, translate_catalog_errors
+from workbench.lancekit.catalog import CommitOutcomeUnknownError, NamespaceCatalogWriteTransport, connect_catalog, translate_catalog_errors
 from workbench.naming import CATALOG_DELIMITER
 from workbench.sources import SOURCE_SEPARATOR
 
@@ -166,7 +169,7 @@ class CatalogPublisher:
         Every row on the path is one the workbench's client may describe once it holds a grant on the target: the
         lakehouse lets a grant beneath a warehouse or namespace see that container (`can_get_metadata` is
         `describer_effective or visible_below from child` on both, where `describer_effective` includes every reader,
-        rask `packages/lakehouse/src/lakehouse/governed/auth/model.fga` at `c5dca08ee`), and serves a describe on a
+        rask `packages/lakehouse/src/lakehouse/governed/auth/model.fga` at `82a5b7e42`), and serves a describe on a
         warehouse's own one-segment name.
 
         Raises:
@@ -197,14 +200,51 @@ def _declares_run_rule(client: LanceNamespace, path: list[str], delimiter: str) 
 
 
 def _create_with_retries(catalog: NamespaceCatalogWriteTransport, body: bytes, properties: dict[str, str]) -> int | None:
-    """The create, sent again after an unavailable answer until :data:`CREATE_ATTEMPTS` are spent."""
-    for attempt in range(1, CREATE_ATTEMPTS):
+    """The create, read back at its id after any answer that did not give its version, and sent again only after a 503
+    whose read-back found no table, until :data:`CREATE_ATTEMPTS` are spent.
+
+    Raises:
+        CommitOutcomeUnknownError: The create's outcome is unknown and the table is not there, or could not be read back.
+        ServiceUnavailableError: Every attempt was answered 503 and no table stands.
+    """
+    attempt = 1
+    while True:
         try:
             return catalog.create(body, mode="exist_ok", properties=properties)
-        except ServiceUnavailableError:
+        except CommitOutcomeUnknownError as exc:
+            version = _read_back(catalog, exc)
+            if version is None:
+                raise CommitOutcomeUnknownError(
+                    f"{exc}, and the table is not there yet, though it may still land: publish again, which converges on the same table"
+                ) from exc
+            logger.warning("the publish's create had an unknown outcome; the table stands at version %d", version)
+            return version
+        except ServiceUnavailableError as exc:
+            version = _read_back(catalog, exc)
+            if version is not None:
+                logger.warning("the catalog answered the publish's create 503, and the table stands at version %d", version)
+                return version
+            if attempt == CREATE_ATTEMPTS:
+                raise
             logger.warning("the catalog did not take the publish's create (attempt %d of %d); sending it again", attempt, CREATE_ATTEMPTS)
             time.sleep(CREATE_BACKOFF_S * 2 ** (attempt - 1))
-    return catalog.create(body, mode="exist_ok", properties=properties)
+            attempt += 1
+
+
+def _read_back(catalog: NamespaceCatalogWriteTransport, cause: DomainError) -> int | None:
+    """The table's version as the catalog holds it, or ``None`` when it answers that no table stands at the id.
+
+    A refusal (403) is not taken for absence: rask answers a missing name 404 only to a caller that sees above it.
+
+    Raises:
+        CommitOutcomeUnknownError: The table could not be read back, so whether ``cause``'s create applied is unknown.
+    """
+    try:
+        return catalog.version()
+    except (ServiceUnavailableError, ForbiddenError) as exc:
+        raise CommitOutcomeUnknownError(
+            f"the publish's create met '{cause}', so whether it applied is unknown, and the table could not be read back: {exc}"
+        ) from exc
 
 
 # --------------------------------------------------------------------------------------------------

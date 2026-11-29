@@ -18,9 +18,11 @@ export interface LineageClient {
 		limit?: number;
 		summary?: boolean;
 	}) => Promise<Events | null>;
-	/** #83 DLQ ops — the transactional-outbox backlog (admin). Status-aware: a 401 on a governed stack
-	 *  must read differently from an empty backlog. */
-	fetchDlq: (limit?: number) => Promise<ApiResult<DlqBacklog>>;
+	/** #83 DLQ ops — the transactional-outbox backlog (admin), one page of it: the next `limit` staged
+	 *  events after the cursor `after`. A page can be short or empty with more behind it; its
+	 *  `next_cursor` is the `after` that reads on, `null` at the end. Status-aware: a 401 on a governed
+	 *  stack must read differently from an empty backlog. */
+	fetchDlq: (opts?: { after?: string; limit?: number }) => Promise<ApiResult<DlqBacklog>>;
 	/** Replay one staged event — a session-only write (its own /api/admin/dlq/{run}/replay BFF route
 	 *  forwards the user's bearer, never the service token). Writer-gated at the lineage service
 	 *  (can_write_data on outputs). */
@@ -46,7 +48,11 @@ export function createLineageClient({
 			const qs = p.toString();
 			return getJSON<Events>(`events${qs ? `?${qs}` : ''}`);
 		},
-		fetchDlq: (limit = 100) => requestJSON<DlqBacklog>('/api', `admin/dlq?limit=${limit}`),
+		fetchDlq: ({ after, limit = 100 } = {}) => {
+			const p = new URLSearchParams({ limit: String(limit) });
+			if (after) p.set('after', after);
+			return requestJSON<DlqBacklog>('/api', `admin/dlq?${p}`);
+		},
 		replayDlq: (runId) =>
 			requestJSON<DlqReplayResponse>('/api', `admin/dlq/${enc(runId)}/replay`, { method: 'POST' }),
 	};
