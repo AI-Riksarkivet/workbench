@@ -1,5 +1,5 @@
 .PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt app-dev app-e2e image claude-bootstrap openfga postgres fga-test fga-model model-protocol chart-check \
-	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback \
+	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
 # Every image and gate also runs through Dagger (`dagger call <fn>`), so CI and a laptop run the same thing.
@@ -16,7 +16,7 @@ PYTEST_WORKERS ?= 8
 
 help:
 	@echo "Targets: install local local-stop test lint fmt typecheck check chart-check frontend-check app-dev app-e2e fga-test fga-model openfga postgres image NAME=<stem> claude-bootstrap"
-	@echo "Dev cluster (docs/DEPLOY.md): deploy-dev undeploy-dev, or one step at a time: dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback"
+	@echo "Dev cluster (docs/DEPLOY.md): deploy-dev undeploy-dev, or one step at a time: dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback; the live lakehouse suite: dev-live-suite"
 
 # The pinned OpenFGA server the offline suite asserts authorization against (tests/openfga.py), exported from the image
 # `.dagger/main.go` pins, so a developer box and `dagger call test` evaluate the model with one server. `dagger core` runs
@@ -222,6 +222,14 @@ dev-readback:
 	@gateway="$$(kubectl --namespace kube-system get gateway traefik-gateway -o jsonpath='{.status.addresses[0].value}')"; \
 		curl -fsS -H 'Host: $(DEV_GATEWAY_HOST)' "http://$$gateway/config.json" >/dev/null \
 		&& echo "the workbench answers at http://$(DEV_GATEWAY_HOST):8080 (through the port-forward to the Gateway)"
+
+# The annotator's live lakehouse suite (services/annotator/tests/live) against the release and the lakehouse beside it,
+# each address and credential derived from `deploy/values-dev.yaml`, `deploy/dex-client.yaml` and the cluster
+# (`scripts/dev_live_suite.py`); it makes and removes its own scratch tenant through the catalog's doors and writes
+# nothing else. Needs the live suite's client at the lakehouse's Dex (docs/DEPLOY.md). LIVE_SUITE_ARGS reach pytest.
+LIVE_SUITE_ARGS ?=
+dev-live-suite:
+	uv run python scripts/dev_live_suite.py $(LIVE_SUITE_ARGS)
 
 undeploy-dev: dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 	@echo "left: the images workbench-media, workbench-annotator and workbench-app in the development registry, and what the lakehouse's install carries for it (docs/DEPLOY.md)"

@@ -41,8 +41,11 @@ in this repository writes to Dex or to the catalog, and no administrator signs i
 each for one of rask's releases:
 
 - `deploy/dex-client.yaml`, for rask's Dex fixture: the public client `workbench-app` (PKCE, redirect
-  `http://workbench.localhost:8080/auth/callback`, and its CORS origin `http://workbench.localhost:8080`) and the
-  confidential client `workbench-services`.
+  `http://workbench.localhost:8080/auth/callback`, and its CORS origin `http://workbench.localhost:8080`), the
+  confidential client `workbench-services`, and the development-only test client `workbench-dev-live-suite` with
+  `trustedPeers: [workbench-dev-live-suite]` on `workbench-app` (the live suite, below). Both confidential clients'
+  secrets are literals in that file, because the fixture takes a confidential client's secret only as a literal: they
+  are development values, and a platform's IdP registers neither the test client nor the peer.
 - `deploy/lakehouse-client.yaml`, for rask's own release: one declared grant, `reader` on the warehouse `acme` for the
   workbench's own identity `dex-client~workbench-services`, which the catalog writes and keeps itself.
 
@@ -70,6 +73,23 @@ The catalog converges on the declaration about once a minute, and two things fol
 rask's own install brings what the lakehouse needs of a platform (its catalog's PostgreSQL database, the secret store's
 database secrets engine and the External Secrets Operator's generators that issue the catalog's credentials; § On a
 platform) from rask's fixtures; nothing of it is the workbench's.
+
+### The live lakehouse suite
+
+`make dev-live-suite` runs the annotator's live suite (`services/annotator/tests/live`) against the release and the
+lakehouse beside it: a scratch tenant made at the catalog's doors, a project over it in the annotator, a person's label,
+a review, a publish into the scratch warehouse read back through the catalog, and the tenant removed again. It signs the
+Dex fixture's demo people in with the password grant through `workbench-dev-live-suite`, asking for both audiences
+(`audience:server:client_id:workbench-app` and `audience:server:client_id:rask-lakehouse`), so one token is taken by the
+workbench's doors and by the lakehouse; no app client and no lakehouse client can give a script that token. Every
+address and both client secrets are derived from `deploy/values-dev.yaml`, `deploy/dex-client.yaml` and the cluster
+(`scripts/dev_live_suite.py`: the Services' ClusterIPs, the Gateway's address as `make dev-readback` reads it); the
+secrets, literals in git, are handed to the suite as files. Arguments for pytest go in `LIVE_SUITE_ARGS`.
+
+It needs the workbench deployed (`make deploy-dev`) and the test client at the lakehouse's Dex, which arrives at the
+lakehouse's next Dex fixture deploy with this file (`K3S_DEX_EXTRA_VALUES`, above). That deploy rolls Dex, whose state
+is in memory, so it ends every token Dex issued before it: everyone signed in to the app signs in again. Run the suite
+after every refresh of the vendored lakehouse contract (`docs/rask/`) and whenever the publish path changes.
 
 The development Dex keeps its state in memory, so every restart signs with new keys and every token signed before is
 unverifiable. Each service's background refresher reads the issuer's key set every 60 s (`KEY_SET_MAX_AGE_SECONDS`,

@@ -1,7 +1,7 @@
 # The workbench's clients at rask's development Dex, supplied to that fixture's release from here (rask's
 # deploy/fixtures/dex `clients` and `allowedOrigins` seams; rask names no client): rask's install is handed this
 # file, `make k3s-up K3S_DEX_EXTRA_VALUES=<a workbench checkout on main>/deploy/dex-client.yaml`. NOT FOR PRODUCTION: a
-# platform's IdP registers the same two clients by its own means.
+# platform's IdP registers the first two clients by its own means, and never the third.
 #
 # - `workbench-app`, the app's public client: PKCE (S256, which the fixture enforces), redirected to the app's callback
 #   on the origin the dev Gateway is reached at. The fixture's audience client trusts every entry here, so the app's
@@ -10,6 +10,13 @@
 #   machine `dex-client~workbench-services` there). Its secret is a DEVELOPMENT-ONLY literal, as the fixture's own
 #   `machineClients` secrets are (rask's deploy/fixtures/dex/chart/values.yaml); the workbench's release renders the
 #   same literal into the Secret `workbench-oidc-client` from its dev overlay (`deploy/values-dev.yaml`, `dev.secrets`).
+# - `workbench-dev-live-suite`, the annotator's live lakehouse suite's client (`services/annotator/tests/live`, run by
+#   `make dev-live-suite`), and nothing else's: a script signs one of the fixture's demo people in through it with the
+#   password grant (which the fixture serves to every client), asking for both audiences, so one token is taken by the
+#   workbench's doors (`workbench-app`, whose `trustedPeers` name this client) and by the lakehouse (whose audience client
+#   trusts every entry here). Its secret is a DEVELOPMENT-ONLY literal in git, as `workbench-services`'s is: the fixture
+#   takes a confidential client's secret only as a literal. A development fixture's value: a platform's IdP registers
+#   neither this client nor the peer on `workbench-app`.
 #
 # `clients` is a map keyed by client id, so this file and any other repository's merge where a list would replace the
 # rest (rask's XC-221).
@@ -21,6 +28,11 @@ clients:
     # cross-origin to the issuer at http://localhost:8080/dex. Named on the entry, where it joins the origins Dex
     # answers CORS for; a top-level `allowedOrigins` list would be replaced by another file's.
     allowedOrigins: [http://workbench.localhost:8080]
+    # Development only: the live suite's client may ask for this client's audience (above).
+    trustedPeers: [workbench-dev-live-suite]
   workbench-services:
     secret: workbench-services-dev-secret
+    redirectURIs: []
+  workbench-dev-live-suite:
+    secret: workbench-dev-live-suite-secret
     redirectURIs: []

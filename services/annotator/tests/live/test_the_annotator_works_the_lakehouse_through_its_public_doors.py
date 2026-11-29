@@ -9,16 +9,17 @@ One drive, against a deployed lakehouse:
 * a scratch tenant's admin seeds a governed media dataset (a chunks table stamped with its descriptor), grants the
   annotating person reader on it, creates the publish target under the run rule (`rask.requires_run`), and grants the
   workbench's client writer on the target and reader on the inputs;
-* the admin creates a project over the dataset; the annotating person, a member of no tenant, is refused it until the
-  admin grants them a role on the project, which is the annotator's own decision;
+* the admin, an admin of the workbench's organisation, creates a project there that publishes into the scratch
+  warehouse; the annotating person, a member of no organisation, cannot see it until the admin grants them a role on
+  the project, which is the annotator's own decision;
 * the admin sends the item and assigns it to the person, who saves an annotation on its unit: the annotator keeps it in
   the task's draft, in its own database, and writes nothing to the lakehouse;
 * the person submits; the admin accepts, freezes the project and publishes it, and the workbench's client
   commits the published table, naming the selected version of the row table as its input;
 * every table the drive wrote is read back through the catalog with pylance's stock client.
 
-Run against a deployed rask lakehouse with the annotator installed beside it, naming the endpoints in the
-`LANCE_E2E_*` variables `lakehouse_doors` reads and `LANCE_E2E_ANNOTATOR_URL`.
+Run against the development estate by `make dev-live-suite`, which names every endpoint and credential
+(`scripts/dev_live_suite.py`); unset, the suite skips.
 """
 
 from __future__ import annotations
@@ -42,6 +43,13 @@ from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY
 
 
 ANNOTATOR = os.environ.get("LANCE_E2E_ANNOTATOR_URL", "").rstrip("/")
+#: The host the annotator's route is published under at the Gateway (`route.hostnames`), when the URL is the Gateway's
+#: own address; empty when the URL's host is that name.
+ANNOTATOR_HOST = os.environ.get("LANCE_E2E_ANNOTATOR_HOST", "")
+#: The deployment's rask source (`workbench.sources`): every dataset the annotator is told of is `<source>~<namespace>`.
+SOURCE = os.environ.get("LANCE_E2E_SOURCE", "")
+#: The workbench's organisation the suite's projects are made in, which the suite's admin administers (`auth.fga.orgs`).
+ORG = os.environ.get("LANCE_E2E_ORG", "")
 #: The annotator's `ANNOTATOR_PUBLISH_NAMESPACE`: the namespace of a project's warehouse a publish naming none lands in.
 PUBLISH_NAMESPACE = os.environ.get("LANCE_E2E_PUBLISH_NAMESPACE", "published")
 SETTLE_SECONDS = float(os.environ.get("LANCE_E2E_SETTLE_SECONDS", "180"))
@@ -50,18 +58,8 @@ pytestmark = [
     pytest.mark.e2e,
     pytest.mark.annotator,
     pytest.mark.skipif(
-        not (
-            ANNOTATOR
-            and CATALOG
-            and lakehouse_doors.DEX
-            and lakehouse_doors.DEX_CLIENT
-            and lakehouse_doors.DEX_AUDIENCE
-            and lakehouse_doors.WORKBENCH_CLIENT
-            and lakehouse_doors.WORKBENCH_CLIENT_SECRET_FILE
-            and lakehouse_doors.LAKEHOUSE_AUDIENCE
-        ),
-        reason="LANCE_E2E_ANNOTATOR_URL, LANCE_E2E_CATALOG_URL, LANCE_E2E_DEX, LANCE_E2E_OIDC_CLIENT_ID, LANCE_E2E_OIDC_AUDIENCE, "
-        "LANCE_E2E_WORKBENCH_CLIENT_ID, LANCE_E2E_WORKBENCH_CLIENT_SECRET_FILE and LANCE_E2E_LAKEHOUSE_AUDIENCE",
+        not all({**lakehouse_doors.SIGN_IN, "LANCE_E2E_ANNOTATOR_URL": ANNOTATOR, "LANCE_E2E_SOURCE": SOURCE, "LANCE_E2E_ORG": ORG}.values()),
+        reason="run by `make dev-live-suite`, which names every LANCE_E2E_* value it needs",
     ),
 ]
 
@@ -76,7 +74,8 @@ class Drive(BaseModel):
     """What the drive did and what came of it, read once it ended."""
 
     project_id: str
-    #: The annotating person's answer for the project before and after the admin granted them a role on it.
+    #: The annotating person's answer for the project before and after the admin granted them a role on it (a project
+    #: someone may not view answers as one that does not exist).
     refused: int
     admitted: int
     #: The principal the catalog names the workbench's client by.
@@ -123,6 +122,8 @@ def _grant(admin: Identity, namespace: str, user: str, relation: str) -> None:
 def _annotator(identity: Identity) -> requests.Session:
     session = requests.Session()
     session.headers["authorization"] = f"Bearer {identity.bearer}"
+    if ANNOTATOR_HOST:
+        session.headers["host"] = ANNOTATOR_HOST
     return session
 
 
@@ -168,7 +169,8 @@ def drive(tenant: Tenant) -> Iterator[Drive]:
     _grant(admin, tenant.media, workbench.principal, "reader")
 
     as_admin, as_person = _annotator(admin), _annotator(person)
-    project_id = str(_answer(as_admin.post(f"{ANNOTATOR}/projects", json={"tenant": tenant.project, "slug": "seals"}, timeout=30), 201)["project_id"])
+    created = as_admin.post(f"{ANNOTATOR}/projects", json={"tenant": ORG, "warehouse": tenant.project, "slug": "seals"}, timeout=30)
+    project_id = str(_answer(created, 201)["project_id"])
     refused = as_person.get(f"{ANNOTATOR}/projects/{project_id}", timeout=30).status_code
     _answer(as_admin.put(f"{ANNOTATOR}/projects/{project_id}/members", json={"user": person.principal, "relation": "annotator"}, timeout=30))
     admitted = as_person.get(f"{ANNOTATOR}/projects/{project_id}", timeout=30).status_code
@@ -177,7 +179,8 @@ def drive(tenant: Tenant) -> Iterator[Drive]:
     # the publish names as its input.
     selected = lance.dataset(namespace_client=person.namespace(), table_id=[tenant.media, "chunks"]).version
     key = "/".join(map(str, UNIT))
-    source = {"kind": "chunks", "keys": [key], "where": tenant.media, "dataset_version": selected}
+    dataset = f"{SOURCE}~{tenant.media}"
+    source = {"kind": "chunks", "keys": [key], "where": dataset, "dataset_version": selected}
     [task_id] = _answer(
         as_admin.post(f"{ANNOTATOR}/projects/{project_id}/items", json={"items": [{"source": source, "media": {"kind": "image"}}]}, timeout=60), 201
     )["task_ids"]
@@ -187,7 +190,7 @@ def drive(tenant: Tenant) -> Iterator[Drive]:
     # The person annotates the unit their task holds: the annotator keeps it in the task's draft, after its own check on
     # the project and the task, and the lakehouse hears nothing of it.
     unit = f"{ANNOTATOR}/api/annotations/{key}"
-    scope = {"project": project_id, "task": task_id, "dataset": tenant.media}
+    scope = {"project": project_id, "task": task_id, "dataset": dataset}
     loaded = as_person.get(unit, params=scope, timeout=60)
     assert loaded.status_code == 200, f"GET {unit} -> {loaded.status_code}: {loaded.text[:300]}"
     save = {"inserts": [{"id": "a1", "shape_type": "bbox", "x": 10, "y": 10, "width": 20, "height": 20, "label": LABEL}]}
@@ -222,17 +225,19 @@ def drive(tenant: Tenant) -> Iterator[Drive]:
 def test_the_annotator_works_the_lakehouse_through_its_public_doors(drive: Drive, tenant: Tenant) -> None:
     """What the annotator must do on a lakehouse, read off the one drive.
 
-    The annotator decides its own project roles: a person of no tenant is refused the project until the admin grants them
-    a role on it. Work in progress stays in the annotator: the person's save is read back from it, and reaches the
+    The annotator decides its own project roles: a person of no organisation cannot see the project until the admin
+    grants them a role on it. Work in progress stays in the annotator: the person's save is read back from it, and reaches the
     lakehouse only in the publish. It holds no store credential: the publish is written through the catalog as
     the workbench's client, so the catalog announces it as that client, and the published rows name who annotated and who
     reviewed from the task's own record. The publish lands in the project's own warehouse, under the run rule, naming the
     selected version of the row table as its input.
     """
-    assert (drive.refused, drive.admitted) == (403, 200)
+    assert (drive.refused, drive.admitted) == (404, 200)
     assert [(row["id"], row["label"]) for row in drive.saved] == [("a1", LABEL)]
     rows = [(row["annotation_id"], row["project_id"], row["label"], row["annotated_by"], row["reviewed_by"]) for row in drive.published]
     assert rows == [("a1", drive.project_id, LABEL, tenant.job.principal, tenant.admin.principal)]
     assert drive.published_table.startswith(f"{tenant.project}${PUBLISH_NAMESPACE}$")
     assert drive.published_commit.get("rask.author") == drive.workbench
-    assert drive.published_commit.get("rask.inputs") == [{"table": [tenant.media, "chunks"], "version": drive.selected}]
+    # The input as the catalog recorded it, compared as one id whatever segments it was split into.
+    inputs = [("$".join(entry["table"]), entry["version"]) for entry in drive.published_commit.get("rask.inputs") or []]
+    assert inputs == [(f"{tenant.media}$chunks", drive.selected)]

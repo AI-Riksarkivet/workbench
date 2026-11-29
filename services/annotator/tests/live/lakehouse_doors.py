@@ -1,11 +1,15 @@
 """The workbench's live harness: a rask lakehouse reached through its public doors only.
 
 What the live suites need of a deployed lakehouse, written against rask's published contract (`docs/rask/`):
-- a person signed in at the deployment's Dex with the password grant, and the workbench's own confidential client signed
-  in for itself with the client-credentials grant, as the annotator signs in to write and publish;
+- a person signed in at the deployment's Dex with the password grant, through the development-only live suite client
+  (`deploy/dex-client.yaml`), whose one token both the workbench's doors and the lakehouse take; and the workbench's own
+  confidential client signed in for itself with the client-credentials grant, as the annotator signs in to publish;
 - the principal the catalog derives for a bearer (`GET /management/v1/me`);
-- a scratch tenant (project, warehouse and a media namespace) made and removed through the catalog's doors;
-- lineage's commit feed, followed forward by cursor (`docs/rask/COMMIT-EVENTS.md`).
+- a scratch tenant (project, warehouse and a media namespace) made and removed through the catalog's doors.
+
+Every value is named by the lane that runs it, `make dev-live-suite` (`scripts/dev_live_suite.py`), which derives each
+from git and the cluster; every credential is read from a file. Unset, the suite has no sign-in to make, and every live
+test skips.
 
 Every request closes its connection: through `kubectl port-forward` a server's close of an idle keep-alive connection
 reaches the client only as its next request fails, and a POST must not be retried (RFC 9112 § 9.3.1).
@@ -15,9 +19,9 @@ from __future__ import annotations
 
 import json
 import os
-import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import lance_namespace
@@ -25,26 +29,44 @@ import requests
 
 
 CATALOG = os.environ.get("LANCE_E2E_CATALOG_URL", "").rstrip("/")
-LINEAGE = os.environ.get("LANCE_E2E_LINEAGE_URL", "").rstrip("/")
 DEX = os.environ.get("LANCE_E2E_DEX", "").rstrip("/")
-DEX_SECRET = os.environ.get("LANCE_E2E_DEX_SECRET", "lance-catalog-secret")
 ADMIN_USER = os.environ.get("LANCE_E2E_USER", "alice@example.com")
 JOB_USER = os.environ.get("LANCE_E2E_PIPELINE_USER", "publisher@rask.internal")
-SETTLE_SECONDS = float(os.environ.get("LANCE_E2E_SETTLE_SECONDS", "120"))
+#: The Dex fixture's one password for its demo people (rask's deploy/fixtures/dex/chart/values.yaml, `passwordHash`).
+PASSWORD = "password"
 
-#: The client a suite signs in as and the audience its token is for, named by the lane that runs it (the workbench's own
-#: registration at its provider, never rask's): unset, the suite has no sign-in to make, and every live test skips.
+#: The client a person signs in through, and the two audiences their token is for: the workbench's own (whose client
+#: trusts this one as a peer) and the lakehouse's (whose audience client trusts every client the workbench declares).
 DEX_CLIENT = os.environ.get("LANCE_E2E_OIDC_CLIENT_ID", "")
+DEX_CLIENT_SECRET_FILE = os.environ.get("LANCE_E2E_OIDC_CLIENT_SECRET_FILE", "")
 DEX_AUDIENCE = os.environ.get("LANCE_E2E_OIDC_AUDIENCE", "")
-DEX_SCOPE = f"openid email federated:id audience:server:client_id:{DEX_AUDIENCE}"
+LAKEHOUSE_AUDIENCE = os.environ.get("LANCE_E2E_LAKEHOUSE_AUDIENCE", "")
+#: Dex's cross-client scopes, one per audience (`audience:server:client_id:<id>`), beside the claims rask and the
+#: workbench name a person by (`federated:id`).
+DEX_SCOPE = f"openid email federated:id audience:server:client_id:{DEX_AUDIENCE} audience:server:client_id:{LAKEHOUSE_AUDIENCE}"
 #: The workbench's confidential client, as the annotator is configured with it (`WORKBENCH_OIDC_CLIENT_ID`,
-#: `WORKBENCH_OIDC_CLIENT_SECRET_FILE`, `WORKBENCH_LAKEHOUSE_AUDIENCE`): the identity every annotation write and publish
-#: is made as.
+#: `WORKBENCH_OIDC_CLIENT_SECRET_FILE`, `WORKBENCH_LAKEHOUSE_AUDIENCE`): the identity every publish is made as.
 WORKBENCH_CLIENT = os.environ.get("LANCE_E2E_WORKBENCH_CLIENT_ID", "")
 WORKBENCH_CLIENT_SECRET_FILE = os.environ.get("LANCE_E2E_WORKBENCH_CLIENT_SECRET_FILE", "")
-LAKEHOUSE_AUDIENCE = os.environ.get("LANCE_E2E_LAKEHOUSE_AUDIENCE", "")
+
+#: Everything a sign-in needs; the suites skip while any is unset.
+SIGN_IN = {
+    "LANCE_E2E_CATALOG_URL": CATALOG,
+    "LANCE_E2E_DEX": DEX,
+    "LANCE_E2E_OIDC_CLIENT_ID": DEX_CLIENT,
+    "LANCE_E2E_OIDC_CLIENT_SECRET_FILE": DEX_CLIENT_SECRET_FILE,
+    "LANCE_E2E_OIDC_AUDIENCE": DEX_AUDIENCE,
+    "LANCE_E2E_LAKEHOUSE_AUDIENCE": LAKEHOUSE_AUDIENCE,
+    "LANCE_E2E_WORKBENCH_CLIENT_ID": WORKBENCH_CLIENT,
+    "LANCE_E2E_WORKBENCH_CLIENT_SECRET_FILE": WORKBENCH_CLIENT_SECRET_FILE,
+}
 
 CLOSE_EACH_REQUEST = "close"
+
+
+def _secret(path: str) -> str:
+    """A client secret, read from its file when it is used."""
+    return Path(path).read_text(encoding="utf-8").strip()
 
 
 def principal_of(bearer: str) -> str:
@@ -66,17 +88,12 @@ class Identity:
 
     @classmethod
     def person(cls, email: str) -> Identity:
-        """A Dex user, signed in with the password grant."""
+        """A Dex user, signed in with the password grant through the live suite's client: its id token names both
+        audiences."""
         answer = requests.post(
             f"{DEX}/token",
-            data={
-                "grant_type": "password",
-                "client_id": DEX_CLIENT,
-                "client_secret": DEX_SECRET,
-                "username": email,
-                "password": "password",
-                "scope": DEX_SCOPE,
-            },
+            data={"grant_type": "password", "username": email, "password": PASSWORD, "scope": DEX_SCOPE},
+            auth=(DEX_CLIENT, _secret(DEX_CLIENT_SECRET_FILE)),
             timeout=20,
         )
         answer.raise_for_status()
@@ -86,8 +103,7 @@ class Identity:
     def workbench(cls) -> Identity:
         """The workbench's confidential client signed in for itself, with the grant and audience the annotator asks for
         (`workbench.governed.token_exchange.LakehouseTokens.for_service`)."""
-        with open(WORKBENCH_CLIENT_SECRET_FILE, encoding="utf-8") as secret:
-            credentials = (WORKBENCH_CLIENT, secret.read().strip())
+        credentials = (WORKBENCH_CLIENT, _secret(WORKBENCH_CLIENT_SECRET_FILE))
         answer = requests.post(f"{DEX}/token", data={"grant_type": "client_credentials", "audience": LAKEHOUSE_AUDIENCE}, auth=credentials, timeout=20)
         answer.raise_for_status()
         return cls(str(answer.json()["access_token"]))
@@ -154,37 +170,6 @@ def provisioned(purpose: str, grants: Sequence[str]) -> Iterator[Tenant]:
     finally:
         left = made.tear_down()
         assert not left, f"the scratch tenant {made.project} was not fully removed: {left}"
-
-
-def lance_facet(row: dict[str, Any]) -> dict[str, Any]:
-    """The `rask_lance` facet of a feed row: on the run of a write, on the dataset of a definition change."""
-    event = row.get("event") or {}
-    carrier = event.get("run") or event.get("dataset") or {}
-    return (carrier.get("facets") or {}).get("rask_lance") or {}
-
-
-def feed_start(identity: Identity) -> int:
-    """Where a reader that has read nothing yet starts following: the newest row it may see, else the oldest held."""
-    body = ok(identity.http.get(f"{LINEAGE}/events", params={"limit": 1}, timeout=30))
-    events = body.get("events") or []
-    return int(events[0]["seq"]) if events else max(int(body.get("oldest_seq") or 1) - 1, 0)
-
-
-def follow(identity: Identity, *, since: int, table: str, until: Callable[[list[dict[str, Any]]], bool]) -> tuple[list[dict[str, Any]], int]:
-    """Follow the feed forward from ``since``, passing `next_cursor` back as `since` every time, until the rows read so
-    far satisfy ``until``; the rows, and the cursor to resume from."""
-    rows: list[dict[str, Any]] = []
-    cursor = since
-    deadline = time.monotonic() + SETTLE_SECONDS
-    while True:
-        body = ok(identity.http.get(f"{LINEAGE}/events", params={"since": cursor, "table": table, "limit": 500}, timeout=30))
-        rows += body["events"]
-        assert int(body["next_cursor"]) >= cursor, f"the cursor moved backwards: {cursor} -> {body['next_cursor']}"
-        cursor = int(body["next_cursor"])
-        if until(rows):
-            return rows, cursor
-        assert time.monotonic() < deadline, f"the feed for {table} did not show what was expected within {SETTLE_SECONDS:.0f} s"
-        time.sleep(2)
 
 
 def rask_properties(properties: Mapping[str, str]) -> dict[str, Any]:
