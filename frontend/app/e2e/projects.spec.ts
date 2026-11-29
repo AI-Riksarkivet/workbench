@@ -1,13 +1,5 @@
-import {
-	expect,
-	test,
-	type BrowserContext,
-	type Locator,
-	type Page,
-	type Request,
-	type Route,
-} from '@playwright/test';
-import { callsOf, person, signIn, watchCsp, type Call } from './session';
+import type { BrowserContext, Locator, Page, Request, Route } from '@playwright/test';
+import { expect, test, callsOf, person, signIn, watchCsp, type Call } from './session';
 import { EDGE } from './ports';
 import type { MockIdentity } from './mock-oidc';
 import { SENT_BACK_NOTE, type Elsewhere, type Fault, type WorkElsewhere } from './mock-projects';
@@ -84,7 +76,12 @@ test('a person in no organisation is told so, and nothing is listed for them', a
 	expect((await annotatorCalls(page, who)).map((call) => call.path)).toEqual(['/me']);
 });
 
-test('a failed list says what failed and tries again', async ({ page, context }) => {
+test('a failed list says what failed and tries again', async ({ consoleGuard, page, context }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/projects/,
+		'the test fails the project list with a 503',
+	);
 	const who = await as(context, 'Viewer');
 	await page.request.post(
 		`${EDGE}/api/viewer/__fault?sub=${encodeURIComponent(who.sub)}&path=/projects&kind=fail`,
@@ -292,9 +289,15 @@ test('a manager edits the labels while labeling, and the edit is gone once the p
 });
 
 test('a manager grants a role by name or by principal, and revoking the last owner is refused in the door’s words', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/projects\/[^/]+\/members/,
+		'the test revokes the last owner, which the annotator refuses',
+	);
 	await as(context, 'Owner');
 	await letters(page);
 	await page.getByTestId('tab-settings').click();
@@ -323,9 +326,15 @@ test('a manager grants a role by name or by principal, and revoking the last own
 });
 
 test('a project the reader cannot see reads the same whether it exists or not', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/annotator\/projects\//,
+		'the test opens a project the reader cannot see',
+	);
 	await as(context, 'Stranger');
 
 	await page.goto('/projects/letters');
@@ -478,9 +487,15 @@ test('assign names a recipient, and the item is theirs', async ({ page, context 
 });
 
 test('a bulk accept fires one gated event per item, and a partial failure names what failed and what landed', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/tasks\/[^/]+\/events/,
+		'the test fails one item’s event with a 503',
+	);
 	const who = await as(context, 'Manager');
 	await page.request.post(
 		`${EDGE}/api/viewer/__fault?sub=${encodeURIComponent(who.sub)}&path=/tasks/judging-b/events&kind=fail`,
@@ -644,9 +659,15 @@ test('a new choice of project starts with no label: a label is never carried int
 });
 
 test('a project created around a selection is made with its classes, and one whose send then fails is retried by sending alone, chosen', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/projects\/[^/]+\/items/,
+		'the test fails the send with a 503',
+	);
 	const who = await as(context, 'Annotator');
 	const dialog = await sendDialog(page);
 	// The first send after the create gets no answer the app can use.
@@ -689,9 +710,11 @@ test('a project created around a selection is made with its classes, and one who
 });
 
 test('a session that ended on the project page signs the person in again, never reading as a hidden project', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(401, /\/api\/annotator\/projects\//, 'the test ends the session');
 	await as(context, 'Manager');
 	await page.goto('/projects');
 	await expect(page.getByRole('link', { name: /Letters/ })).toBeVisible();
@@ -976,9 +999,11 @@ test('a project with no judge lists its review as it does without one, and says 
 });
 
 test('a judge that fails is said unavailable, is asked once per item and no more, and the list still works', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(502, /\/api\/annotator\/api\/judge\//, 'the test makes the judge fail');
 	const who = await as(context, 'Reviewer');
 	await page.goto('/projects/appeals?tab=review');
 
@@ -1011,9 +1036,15 @@ test('a judge that fails is said unavailable, is asked once per item and no more
 });
 
 test('an item refused for itself stays not judged and is asked no more, while the rest are judged and the judge is not called unavailable', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/api\/judge\//,
+		'the test refuses one item’s judgement',
+	);
 	const who = await as(context, 'Reviewer');
 	// The first item leaves review while its judge is asked.
 	await faultOn(page, who, '/api/judge/letter-001/0', 'left-review');
@@ -1262,9 +1293,15 @@ test('the grid undoes and redoes its last label, and clears one, each on the rev
 });
 
 test('a label over a selection one item of which was released meanwhile labels the rest and names the one refused', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test releases an item meanwhile, so its label is refused',
+	);
 	await as(context, 'Annotator');
 	await page.goto('/projects/sorting?tab=label');
 	await expect(cellOf(page, 'sorting-mine')).toBeVisible();
@@ -1732,9 +1769,15 @@ test('an undo keeps the claim it took on an item that had been sent back, and sa
 });
 
 test('a release refused after an undo is said on the item, which stays claimed by you', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/tasks\/[^/]+\/events/,
+		'the test refuses the release',
+	);
 	await as(context, 'Annotator');
 	await page.route(/\/api\/annotator\/tasks\/sorting-00\/events$/, (route) =>
 		route.request().postDataJSON().event === 'release'
@@ -1841,9 +1884,15 @@ const refuseSaves = (page: Page, unit: string) =>
 	);
 
 test('whether a claim the grid took goes back is decided by the claim’s own answer, never by the listing read before', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test changes the items meanwhile, so the labels are refused',
+	);
 	const who = await as(context, 'Annotator');
 	const fired = taskEvents(page);
 
@@ -1880,9 +1929,15 @@ test('whether a claim the grid took goes back is decided by the claim’s own an
 });
 
 test('a label or a keep that finds what it asked already so gives back the claim it took for it', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test has the items already as asked, which the annotator answers 409',
+	);
 	const who = await as(context, 'Annotator');
 	const fired = taskEvents(page);
 	await page.goto('/projects/sorting?tab=label');
@@ -1916,9 +1971,15 @@ test('a label or a keep that finds what it asked already so gives back the claim
 });
 
 test('a redo that claims again and whose undo is then refused gives the claim back, and says so', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/api\/annotations\/[^?]+\/revert/,
+		'the test refuses the undo',
+	);
 	await as(context, 'Annotator');
 	const fired = taskEvents(page);
 	await page.goto('/projects/sorting?tab=label');
@@ -2049,9 +2110,15 @@ test('labels written twice over a selection are undone twice and redone twice, e
 });
 
 test('an undo refused because someone else changed the item is said on it, and the steps after it stay undone and redone', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/api\/annotations\/[^?]+\/revert/,
+		'the test changes the item meanwhile, so the undo is refused',
+	);
 	const who = await as(context, 'Annotator');
 	await page.goto('/projects/sorting?tab=label');
 	await cellOf(page, 'sorting-00').focus();
@@ -2211,9 +2278,13 @@ test('a model that takes words asks every selected item with the one prompt, and
 });
 
 test('a slow, busy or failing model is named on each item it failed for, the answered item keeps its proposal, and the rest are released', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(502, /\/api\/annotator\/api\/assist\//, 'the test’s model fails');
+	consoleGuard.allowRefusal(503, /\/api\/annotator\/api\/assist\//, 'the test’s model is busy');
+	consoleGuard.allowRefusal(504, /\/api\/annotator\/api\/assist\//, 'the test’s model is slow');
 	const who = await as(context, 'Annotator');
 	await faultOn(page, who, '/api/assist/letter-001/1', 'slow');
 	await faultOn(page, who, '/api/assist/letter-002/0', 'busy');
@@ -2296,9 +2367,15 @@ test('Stop ends an ask with what is in flight given up and what is still waiting
 });
 
 test('an item taken meanwhile, or whose work moved since it was read, is refused and named, never overwritten', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/(api\/annotations\/|tasks\/[^/]+\/events)/,
+		'the test takes an item meanwhile and moves another’s work',
+	);
 	await as(context, 'Annotator');
 	const asked = assistAsks(page);
 	await page.goto('/projects/sorting?tab=label');
@@ -2379,9 +2456,15 @@ test('leaving the page while a model is asked gives up the asks in flight and cl
 });
 
 test('an endpoint unavailable for an item, and an answer its classes cannot hold whole or in part, are named on each item, and what fits is kept', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/api\/assist\//,
+		'the test’s endpoint is unavailable for an item',
+	);
 	const who = await as(context, 'Annotator');
 	// The tagger answers sorting-00 a polygon beside its tag and sorting-01 a polygon alone: the items take tags and boxes.
 	await faultOn(page, who, '/api/assist/letter-001/0', 'mixed');
@@ -2424,9 +2507,15 @@ test('an endpoint unavailable for an item, and an answer its classes cannot hold
 });
 
 test('a save whose answer was lost after it landed is reported as saved, keeps its claim, and is undone', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		'ERR_CONNECTION_RESET',
+		/\/api\/annotator\/api\/annotations\//,
+		'the test drops the save’s answer after it landed',
+	);
 	await as(context, 'Annotator');
 	// sorting-01's save reaches the annotator and lands, and its answer never reaches the page.
 	await loseAnswer(page, UNITS['sorting-01']);
@@ -2455,9 +2544,15 @@ test('a save whose answer was lost after it landed is reported as saved, keeps i
 });
 
 test('a lost save another save landed on top of is reported saved, and an undo leaves that item as it now is', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		'ERR_CONNECTION_RESET',
+		/\/api\/annotator\/api\/annotations\//,
+		'the test drops the save’s answer after it landed',
+	);
 	const who = await as(context, 'Annotator');
 	// sorting-01's save lands, another save lands on top of it, and its answer never reaches the page.
 	await faultOn(page, who, '/api/annotations/letter-001/1', 'moved-after');
@@ -2581,9 +2676,15 @@ test('a long run says how far it is and stops when asked, the items in flight fi
 });
 
 test('an item the grid claimed only to label is released again when its label is refused', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test fails the label with a 503',
+	);
 	const who = await as(context, 'Annotator');
 	await page.request.post(
 		`${EDGE}/api/viewer/__fault?sub=${encodeURIComponent(who.sub)}&path=/api/annotations/letter-002/0&kind=fail`,
@@ -2603,9 +2704,15 @@ test('an item the grid claimed only to label is released again when its label is
 });
 
 test('a label or an undo whose answer was lost is judged by what the item now holds, not refused', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		'ERR_CONNECTION_RESET',
+		/\/api\/annotator\/api\/annotations\//,
+		'the test drops the answers of a label and an undo',
+	);
 	await as(context, 'Annotator');
 	await page.goto('/projects/sorting?tab=label');
 	// The write reaches the annotator and lands; its answer never reaches the page.
@@ -3001,9 +3108,16 @@ const CHALLENGE = {
 };
 
 test('only a service’s own refusal of the session asks to sign in again, and a later answer from that door takes the prompt away', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		401,
+		/\/api\/viewer\/api\//,
+		'the test has services refuse the session',
+	);
+	consoleGuard.allowRefusal(403, /\/api\/viewer\/api\//, 'the test has services refuse the reader');
 	await as(context, 'Annotator');
 	let answer: 'as-is' | 'forbidden' | 'relayed' | 'challenged' = 'forbidden';
 	await page.route('**/api/viewer/api/**', (route) => {
@@ -3045,9 +3159,20 @@ test('only a service’s own refusal of the session asks to sign in again, and a
 });
 
 test('an issuer that restarted with a new key asks once to sign in again on the first refused read, keeps the page behind the prompt, and the page read with the new key is let in by a service that could not read the key yet, with no second prompt', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		401,
+		/\/api\/annotator\/projects\//,
+		'the test restarts the issuer with a new key',
+	);
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/viewer\/api\//,
+		'the test’s viewer has not read the new key yet',
+	);
 	const who = await as(context, 'Annotator');
 	const sub = encodeURIComponent(who.sub);
 	const address = '/projects/sorting?tab=label&at=sorting-03#work';
@@ -3137,9 +3262,20 @@ test('an issuer that restarted with a new key asks once to sign in again on the 
 
 for (const trigger of ['a request', 'the tab coming back'] as const)
 	test(`a session past its expiry that was not renewed asks to sign in again, on ${trigger}`, async ({
+		consoleGuard,
 		page,
 		context,
 	}) => {
+		consoleGuard.allowRefusal(
+			400,
+			/\/oidc\/token/,
+			'the test lets the session expire, so its renewal is refused',
+		);
+		consoleGuard.allowRefusal(
+			401,
+			/\/api\//,
+			'the same: each read the page makes on the expired session is refused, whichever lands first',
+		);
 		await as(context, 'Annotator');
 		await page.clock.install();
 		await page.clock.resume();

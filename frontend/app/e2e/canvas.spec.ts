@@ -1,13 +1,6 @@
-import {
-	expect,
-	test,
-	type BrowserContext,
-	type Locator,
-	type Page,
-	type Request,
-} from '@playwright/test';
+import type { BrowserContext, Locator, Page, Request } from '@playwright/test';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
-import { callsOf, person, signIn, watchCsp } from './session';
+import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { EDGE } from './ports';
 import type { MockIdentity } from './mock-oidc';
 
@@ -165,10 +158,6 @@ test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP,
 	const who = await as(context, 'Annotator');
 	const violations = await watchCsp(page);
 	const calls = annotationCalls(page);
-	const errors: string[] = [];
-	page.on('console', (message) => {
-		if (message.type() === 'error') errors.push(message.text());
-	});
 	await page.goto('/projects/pages');
 
 	await page.getByRole('link', { name: `Annotate ${NAME}` }).click();
@@ -192,8 +181,7 @@ test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP,
 	}
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
 	expect(await violations()).toEqual([]);
-	// No draft written yet is an answer, not a failure: nothing on the page logs an error.
-	expect(errors).toEqual([]);
+	// No draft written yet is an answer, not a failure: nothing on the page logs an error (the console guard).
 });
 
 test('a GPU adapter that answers with none after the app started: the canvas says so in the atlas’s words, and offers the way back', async ({
@@ -444,9 +432,15 @@ test('an edit made while a save is in flight, or while its reload is, survives i
 });
 
 test('leaving an item saves it first, and a save that fails keeps the person on it', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test fails the save with a 503',
+	);
 	const who = await as(context, 'Annotator');
 	await openItem(page);
 	const next = page
@@ -474,9 +468,15 @@ test('leaving an item saves it first, and a save that fails keeps the person on 
 });
 
 test('a submit whose save failed says so, and a later save that lands takes the refusal away', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test fails the save with a 503',
+	);
 	const who = await as(context, 'Annotator');
 	await openItem(page);
 	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
@@ -496,9 +496,15 @@ test('a submit whose save failed says so, and a later save that lands takes the 
 });
 
 test('a save refused because the session ended keeps the edits through signing in again', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		401,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test ends the session before the save',
+	);
 	const who = await as(context, 'Annotator');
 	await openItem(page);
 	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
@@ -520,9 +526,15 @@ test('a save refused because the session ended keeps the edits through signing i
 });
 
 test('a service that refuses the session the person just signed in again for is said, without sending them round in a loop', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		401,
+		/\/api\/annotator\/tasks\//,
+		'the test’s service refuses the session',
+	);
 	const who = await as(context, 'Annotator');
 	await fault(page, who, '/tasks/pages-t1', 'unauthorized');
 	const authorizations: string[] = [];
@@ -711,9 +723,15 @@ test('the brush offers its size and output, and the image adjustments reset to n
 });
 
 test('annotations that cannot be read leave the canvas read-only, and say why', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test fails the annotations read with a 503',
+	);
 	const who = await as(context, 'Annotator');
 	await fault(page, who, `/api/annotations/${UNIT}`, 'fail');
 	// The read is held: while it is under way the canvas is loading, and says nothing is unavailable.
@@ -733,9 +751,15 @@ test('annotations that cannot be read leave the canvas read-only, and say why', 
 });
 
 test('a unit key its dataset cannot name is refused on the canvas in the door’s words', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		422,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test opens a unit key its dataset cannot name',
+	);
 	await as(context, 'Annotator');
 	await page.goto('/projects/pages/tasks/pages-bad?project=pages');
 
@@ -859,9 +883,15 @@ test('at 390 and 320 px the inspector goes under the picture and nothing scrolls
 });
 
 test('a picture the viewer could not sign is signed again by Try again', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/viewer\/api\/signed-media/,
+		'the test fails the signing with a 503',
+	);
 	const who = await as(context, 'Annotator');
 	await fault(page, who, '/api/signed-media', 'fail');
 	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
@@ -1475,9 +1505,16 @@ test('a model asked from the canvas proposes shapes, each naming its model, vers
 });
 
 test('an endpoint that does not answer in time, one that fails, and a deployment with none are each said, never as an empty answer', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(502, /\/api\/annotator\/api\/assist\//, 'the test’s endpoint fails');
+	consoleGuard.allowRefusal(
+		504,
+		/\/api\/annotator\/api\/assist\//,
+		'the test’s endpoint does not answer in time',
+	);
 	const who = await as(context, 'Annotator');
 	await openItem(page);
 	const list = page.getByTestId('annotation-list');
@@ -1634,9 +1671,15 @@ test('a verdict on an item reached by skipping ahead goes on to the first item s
 });
 
 test('a verdict whose read of the walk fails goes on to the decided item’s neighbour, never to a pass that reads as done', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/projects\/[^/]+\/tasks/,
+		'the test fails the walk’s read with a 503',
+	);
 	await as(context, 'Reviewer');
 	await page.goto('/projects/judging?tab=review');
 	await page.getByTestId('review-start').click();
@@ -1664,9 +1707,11 @@ test('a verdict whose read of the walk fails goes on to the decided item’s nei
 });
 
 test('back on the review list after a verdict, the judge is asked only about the items still waiting', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(502, /\/api\/annotator\/api\/judge\//, 'the test makes the judge fail');
 	await as(context, 'Reviewer');
 	// The project's judge fails every ask, so the four items stay unread for the next round to ask about.
 	await page.goto('/projects/appeals?tab=review');

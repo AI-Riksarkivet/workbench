@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { textContrast } from './contrast';
 import { serveRecording } from './recording';
-import { person, signIn } from './session';
+import { expect, test, person, signIn } from './session';
 import { EDGE } from './ports';
 
 // The explorer's features on the dataset page, on the built app: browsing before a search, the three
@@ -39,9 +39,20 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 });
 
 test('a recording whose media and transcript both fail says so, and one Try again brings both back', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		500,
+		/\/api\/viewer\/api\/(signed-media|doc-chunks\/)/,
+		'the test fails the media and the transcript reads with a 500',
+	);
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/[^/]+\/peaks/,
+		'the test reads a document as a recording, for which the stand-in has no waveform',
+	);
 	await signIn(context, person('Ada'));
 	// The stand-in's dataset as a timed recording with a transcript.
 	await page.route('**/api/viewer/api/datasets/*/descriptor', async (route) => {
@@ -77,7 +88,16 @@ test('a recording whose media and transcript both fail says so, and one Try agai
 	await expect(player.getByRole('region', { name: 'Transcript' })).toBeVisible();
 });
 
-test("a diarized recording's Speakers tab names it a recording", async ({ page, context }) => {
+test("a diarized recording's Speakers tab names it a recording", async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/[^/]+\/peaks/,
+		'the test reads a document as a recording, for which the stand-in has no waveform',
+	);
 	await signIn(context, person('Ada'));
 	// The stand-in's letters as a diarized recording.
 	await page.route('**/api/viewer/api/datasets/*/descriptor', async (route) => {
@@ -233,9 +253,20 @@ test('a topic link opens the page filtered to it, and the keyboard reaches the s
 });
 
 test('a failed search, a failed browse, a dataset with nothing and a missing dataset each say so', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/datasets\/lake~acme%24nope/,
+		'the test opens a dataset that does not exist',
+	);
+	consoleGuard.allowRefusal(
+		500,
+		/\/api\/search\/api\/search/,
+		'the test fails the search with a 500',
+	);
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24letters');
 	await searchFor(page, 'fail');
@@ -255,9 +286,15 @@ test('a failed search, a failed browse, a dataset with nothing and a missing dat
 });
 
 test('a browse the viewer cannot answer says why and offers to try again', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/viewer\/api\/documents/,
+		'the test fails the browse with a 503',
+	);
 	await signIn(context, person('Broken'));
 	await page.goto('/datasets/lake~acme%24letters');
 	await expect(page.getByRole('alert')).toHaveText(
@@ -289,9 +326,20 @@ test('a filter narrows the results, shows as a pill, and clearing it brings them
 });
 
 test('a thumbnail whose signed link expired is signed again and shown, not hidden', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		'ERR_FAILED',
+		/\/api\/viewer\/api\/signed-media\//,
+		'the test aborts the first load of every image',
+	);
+	consoleGuard.allowRefusal(
+		403,
+		/\/api\/viewer\/api\/signed-media\//,
+		'the test’s links serve two seconds, so a link the cards held when they mount again has expired',
+	);
 	const who = person('Ada');
 	await signIn(context, who);
 	// This person's links serve two seconds (the viewer allows ten and up; the stand-in shortens it so

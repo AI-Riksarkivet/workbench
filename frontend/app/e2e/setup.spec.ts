@@ -1,6 +1,6 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { drawnPixels } from './canvas-pixels';
-import { callsOf, person, signIn, watchCsp } from './session';
+import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 
 // A table nobody stamped feeds the Atlas, the Graph and the Tree once a person picks its columns
 // (`#lib/plain/SetupForm.svelte`, the viewer's derived doors mocked in `mock-services.ts`): the form opens on
@@ -189,10 +189,21 @@ test('a view keeps the set-ups and opens with the dataset, a link draws them in 
 });
 
 test('a view shared by its link opens for another reader as it was saved and is listed for its owner elsewhere; a reader who may not read the dataset is refused with why, a gone table is named, and a view no longer shared says so', async ({
+	consoleGuard,
 	page,
 	context,
 	browser,
 }) => {
+	consoleGuard.allowRefusal(
+		403,
+		/\/api\/annotator\/views\//,
+		'the test opens the view as a reader it is not shared with',
+	);
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/annotator\/views\//,
+		'the test opens a view that was deleted',
+	);
 	const sharer = person('Barbara');
 	await signIn(context, sharer);
 	await page.goto(DATASET);
@@ -319,8 +330,6 @@ test('the demo survey draws its suggested atlas, graph and tree, and a port no c
 }) => {
 	const who = person('Mary');
 	await signIn(context, who);
-	const errors: string[] = [];
-	page.on('pageerror', (error) => errors.push(error.message));
 	await page.goto('/datasets/seeded~field%24survey');
 
 	const graph = await drawSuggested(
@@ -344,7 +353,6 @@ test('the demo survey draws its suggested atlas, graph and tree, and a port no c
 
 	const atlas = await drawSuggested(page, 'Atlas', /^embedding/, '60 of 60 rows');
 	await expect.poll(() => drawnPixels(page, atlas.locator('canvas').first())).toBeGreaterThan(10);
-	expect(errors).toEqual([]);
 	expect((await callsOf(page, who)).filter((c) => c.status !== 200)).toEqual([]);
 });
 

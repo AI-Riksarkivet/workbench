@@ -1,6 +1,6 @@
-import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { EDGE } from './ports';
-import { grantsOf, lakehouseOf, person, signIn } from './session';
+import { expect, test, grantsOf, lakehouseOf, person, signIn } from './session';
 import type { MockIdentity } from './mock-oidc';
 import { APP_CLIENT, LAKEHOUSE_AUDIENCE, audienceScope, type Shape } from './providers';
 
@@ -135,9 +135,14 @@ async function drawABox(page: Page): Promise<void> {
 }
 
 test('a discovery document naming another issuer is refused before any of its endpoints is used', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowUncaught(
+		null,
+		'the test serves discovery naming another issuer; SvelteKit 3.2 rethrows the root layout’s 503 after drawing its static error page (runtime/client/client.js:1742)',
+	);
 	await signIn(context, person('Ada'));
 	const issuerCalls: string[] = [];
 	page.on('request', (req) => {
@@ -155,9 +160,20 @@ test('a discovery document naming another issuer is refused before any of its en
 });
 
 test('an app whose client the provider does not know says so when the person comes back from the provider', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		400,
+		/\/oidc-dex\/auth/,
+		'the test’s provider does not know the app’s client',
+	);
+	consoleGuard.allowRefusal(401, /\/oidc-dex\/token/, 'the same');
+	consoleGuard.allowUncaught(
+		null,
+		'the same, said as the root layout’s 503, which SvelteKit 3.2 rethrows (runtime/client/client.js:1742)',
+	);
 	await page.route('**/config.json', (route) =>
 		route.fulfill({ json: { ...DEX_CONFIG, clientId: 'a-client-nobody-registered' } }),
 	);
@@ -174,9 +190,14 @@ test('an app whose client the provider does not know says so when the person com
 });
 
 test('a deployment that requires bound tokens refuses a provider that offers no DPoP', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowUncaught(
+		null,
+		'the test’s provider binds no tokens where the deployment requires it; SvelteKit 3.2 rethrows the root layout’s 503 (runtime/client/client.js:1742)',
+	);
 	await page.route('**/config.json', (route) =>
 		route.fulfill({ json: { ...DEX_CONFIG, dpop: 'required' } }),
 	);
@@ -225,9 +246,15 @@ for (const issuer of ['keycloak', 'dex', 'dex-sessions'] as const) {
 			});
 
 		test('a session renews in place when its token ends, and sign-out ends it so a reload asks the person', async ({
+			consoleGuard,
 			page,
 			context,
 		}) => {
+			consoleGuard.allowRefusal(
+				400,
+				/\/oidc(-dex)?\/token/,
+				'the test’s tokens live six seconds and the person signs out: the issuer refuses the refresh token the sign-out ended',
+			);
 			const who = await at(issuer, page, context, 'Ada');
 			await context.addCookies([{ name: 'mock_oidc_lifetime', value: '6', url: EDGE }]);
 
@@ -365,8 +392,14 @@ for (const approval of ['skipApprovalScreen', 'approvalScreen'] as const)
 		});
 
 test('a provider that answers prompt=none with its own error page: Back restores the app from the back/forward cache, and it asks the person, never silently again', async ({
+	consoleGuard,
 	playwright,
 }) => {
+	consoleGuard.allowRefusal(
+		400,
+		/\/oidc\/(auth|token)/,
+		'the test’s provider answers prompt=none with an error',
+	);
 	// Playwright starts Chromium with the back/forward cache off; this browser runs with it, so Back restores the page as
 	// a person's browser does.
 	const browser = await playwright.chromium.launch({
@@ -374,6 +407,7 @@ test('a provider that answers prompt=none with its own error page: Back restores
 	});
 	await using _closed = { [Symbol.asyncDispose]: () => browser.close() };
 	const context = await browser.newContext({ baseURL: EDGE });
+	consoleGuard.watch(context);
 	const page = await context.newPage();
 	await context.addCookies([{ name: 'mock_oidc_prompt_none', value: 'error-page', url: EDGE }]);
 	await page.addInitScript(() => {
@@ -400,7 +434,12 @@ test('a provider that answers prompt=none with its own error page: Back restores
 	]);
 });
 
-test('the issuer ends its session only on a sign-out it accepts', async ({ page, context }) => {
+test('the issuer ends its session only on a sign-out it accepts', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(400, /\/oidc\/logout/, 'the test sends a sign-out the issuer refuses');
 	const who = person('Ada');
 	await signIn(context, who);
 	const hint = (iss: string): string =>
@@ -470,9 +509,20 @@ async function tabAt(issuer: Issuer, context: BrowserContext): Promise<Page> {
 
 for (const issuer of ['keycloak', 'dex'] as const)
 	test(`at a ${issuer} provider, a tab still signed in when another signs out drops its tokens and asks the person by the prompt, going nowhere on its own`, async ({
+		consoleGuard,
 		page,
 		context,
 	}) => {
+		consoleGuard.allowRefusal(
+			400,
+			/\/oidc(-dex)?\/token/,
+			'another tab signed out, so this tab’s renewal is refused',
+		);
+		consoleGuard.allowRefusal(
+			401,
+			/\/api\/viewer\/api\/datasets\//,
+			'the same: its session is refused',
+		);
 		await at(issuer, page, context, 'Ada');
 		await page.goto(ADDRESS);
 		await arrive(issuer, page);
@@ -529,9 +579,21 @@ for (const issuer of ['keycloak', 'dex'] as const)
 // unsigned. Refused, a read that was waiting on it must not fall back to the token from before the sign-out.
 for (const refresh of ['answered', 'refused'] as const)
 	test(`at a dex provider, a renewal ${refresh} after another tab signed out signs nothing in this one`, async ({
+		consoleGuard,
 		page,
 		context,
 	}) => {
+		consoleGuard.allowRefusal(
+			401,
+			/\/api\/viewer\/api\/datasets\//,
+			'another tab signed out, so this tab’s session is refused',
+		);
+		if (refresh === 'refused')
+			consoleGuard.allowRefusal(
+				400,
+				/\/oidc(-dex)?\/token/,
+				'the issuer refuses the renewal held across the other tab’s sign-out',
+			);
 		await at('dex', page, context, 'Ada');
 		await context.addCookies([{ name: 'mock_oidc_lifetime', value: '8', url: EDGE }]);
 		await page.goto(ADDRESS);

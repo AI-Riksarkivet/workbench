@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { textContrast } from './contrast';
 import { serveRecording } from './recording';
-import { person, signIn, watchCsp } from './session';
+import { expect, test, person, signIn, watchCsp } from './session';
 
 // The dataset page's viewer, on the built app under its real CSP: a document's pages on the shared WebGPU image stage
 // (Chromium's software adapter, the `webgpu` project in `playwright.config.ts`), and a recording's transport and
@@ -174,9 +174,15 @@ test('a page is zoomed with its controls, the wheel and the keyboard, and fitted
 });
 
 test('media the viewer cannot sign is said plainly in the player, with no image, and a retry shows it', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		500,
+		/\/api\/viewer\/api\/signed-media/,
+		'the test fails the signing with a 500',
+	);
 	await signIn(context, person('Ada'));
 	await page.route('**/api/viewer/api/signed-media', (route) =>
 		route.request().method() === 'POST'
@@ -256,9 +262,15 @@ for (const { kind, noun } of [
 }
 
 test('a video whose link stops serving plays on from a renewed link, which the closing stage leaves on the element', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		403,
+		/\/api\/viewer\/api\/signed-media\//,
+		'the test makes the video’s link stop serving',
+	);
 	await signIn(context, person('Ada'));
 	await asRecording(page, 'video');
 	// Every time the page empties a media element's source (`src = ""`, which stops and unloads it) is recorded.

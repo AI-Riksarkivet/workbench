@@ -195,8 +195,13 @@
 				return;
 			}
 			leaving = true;
-			// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the destination of a navigation already under way
-			await goto(to);
+			try {
+				// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the destination of a navigation already under way
+				await goto(to);
+			} catch {
+				// SvelteKit rejects a `goto` another navigation overtook ("navigation aborted"): that later one is where
+				// the person is going, so this one has nothing left to do.
+			}
 		})();
 	});
 

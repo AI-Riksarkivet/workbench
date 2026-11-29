@@ -1,6 +1,6 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { drawnPixels } from './canvas-pixels';
-import { callsOf, person, signIn, watchCsp } from './session';
+import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 
 // The atlas and the graph drawn by their WebGPU renderers, on Chromium's software adapter
 // (SwiftShader, `--enable-unsafe-webgpu`; the `webgpu` project in `playwright.config.ts`), under the
@@ -338,9 +338,15 @@ const atlasStats = (page: Page): Promise<AtlasStats | undefined> =>
 	page.evaluate(() => (window as unknown as { __atlasStats?: AtlasStats }).__atlasStats);
 
 test('the atlas’s pictures switch draws the points in view as their frames, says so in the address, and a frame that fails leaves its point a dot', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/signed-media\//,
+		'the test makes one frame’s link fail',
+	);
 	// Signing, downloading and decoding the pictures, each drawn on the CPU's adapter beside the suite's other workers.
 	test.setTimeout(60_000);
 	const who = person('Grace');

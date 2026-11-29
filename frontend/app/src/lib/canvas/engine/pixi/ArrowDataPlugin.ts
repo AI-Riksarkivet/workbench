@@ -3,6 +3,19 @@ import type { FrameMeter } from '#lib/gpu/perf.ts';
 import type { Table } from 'apache-arrow';
 import type { ViewportBounds } from './types.js';
 import { isAxisAlignedRect, pointInPolygon } from '../interaction/geometry.js';
+import {
+	bandOf,
+	maskBytes,
+	decodedBytes,
+	MASK_BYTES_BUDGET,
+	MOVING_FOR_MS,
+	planMasks,
+	reachOf,
+	touches,
+	UPLOADS_AT_REST,
+	UPLOADS_WHILE_MOVING,
+	within,
+} from './mask-residency.js';
 
 /** Default color function — consumers can override */
 const DEFAULT_COLOR = 0x8b5cf6; // purple
@@ -149,7 +162,26 @@ export class ArrowDataPlugin {
 
 	// Raster mask overlay layer (rendered below vector annotations)
 	private maskContainer: Container;
+	/** The masks decoded or being decoded, by row, least recently within reach of the view first
+	 *  (`mask-residency.ts`): the order the plan releases them in. */
 	private maskSprites = new Map<number, Sprite>();
+	/** The bitmap each decoded mask's texture holds, closed when its sprite is released. */
+	private maskBitmaps = new Map<Sprite, ImageBitmap>();
+	/** What each decoded mask holds (`decodedBytes`), and their total. */
+	private maskBytes = new Map<number, number>();
+	private keptBytes = 0;
+	/** The rows within the keep band at the last mask pass: none of them is released for the budget. */
+	private lastBand: number[] = [];
+	/** When the view last moved (`performance.now()`), for the uploads a frame takes. */
+	private movedAt = Number.NEGATIVE_INFINITY;
+	/** Decoded masks waiting for their texture, given a few a frame (`takeArrived`). */
+	private maskArrived: { i: number; sprite: Sprite; bitmap: ImageBitmap }[] = [];
+	/** For the performance readout, since the table was loaded: masks decoded, and those decoded again after a release. */
+	private masksDecoded = 0;
+	private masksReDecoded = 0;
+	private everDecoded = new Set<number>();
+	/** For the performance readout: the full syncs a view leaving the shapes' region caused. */
+	private viewSyncs = 0;
 
 	// Highlight layers (always on top)
 	private highlightGraphics: Graphics;
@@ -223,6 +255,10 @@ export class ArrowDataPlugin {
 
 	// Viewport culling
 	private viewportBounds: ViewportBounds | null = null;
+	/** The region the last sync culled the shapes to (the view and one view beyond each edge, `bandOf`); null,
+	 *  everything. A view that leaves it is synced again in the next frame: a pan of up to a whole view rebuilds
+	 *  nothing. */
+	private shapeReach: ViewportBounds | null = null;
 
 	// ── Heatmap ──
 	private heatmapColumn: string | null = null;
@@ -236,6 +272,9 @@ export class ArrowDataPlugin {
 		this.container.label = 'annotations';
 		this.container.cullable = true;
 		app.stage.addChild(this.container);
+		// Decoded masks get their textures right before a render, whoever asked for it: a pan's own render uploads them,
+		// and no render of the stage is added for them while one is coming anyway.
+		app.renderer.runners.prerender.add(this.uploadHook);
 
 		// Mask overlay layer — added first so it renders BELOW vector annotations
 		this.maskContainer = new Container();
@@ -357,9 +396,14 @@ export class ArrowDataPlugin {
 		return this.deletedRows.has(index);
 	}
 
-	/** Update viewport bounds for culling */
+	/** The view moved: in the next frame, the masks within reach of it are decoded and those past the bound released,
+	 *  and the shapes are culled again when the view left the region they were culled to. */
 	setViewport(bounds: ViewportBounds): void {
 		this.viewportBounds = bounds;
+		this.movedAt = performance.now();
+		if (!this.table) return;
+		this.viewMoved = true;
+		this.requestFrame();
 	}
 
 	/**
@@ -490,13 +534,11 @@ export class ArrowDataPlugin {
 				this.maskStr[i] = maskCol ? String(maskCol.get(i) ?? '') : '';
 			}
 
-			// Table changed — drop cached mask sprites; syncMasks() rebuilds them.
-			// Destroy the GPU texture too, or each reload leaks a TextureSource.
-			for (const s of this.maskSprites.values()) {
-				s.destroy({ texture: true, textureSource: true });
-			}
-			this.maskSprites.clear();
-			this.maskContainer.removeChildren();
+			// Table changed — release every mask; syncMasks() decodes those within reach again.
+			this.releaseMasks();
+			this.masksDecoded = 0;
+			this.masksReDecoded = 0;
+			this.everDecoded.clear();
 
 			this.cachedGroupByCol = '';
 		}
@@ -589,7 +631,10 @@ export class ArrowDataPlugin {
 
 		// ── Phase 4: Build per-group, per-color row indices ──
 		const useHeatmap = this.heatmapColumn !== null && this.heatmapColors.length === numRows;
-		const vp = this.viewportBounds;
+		// Culled to the view and one view beyond each edge, so a pan within that finds the shapes drawn; a view that
+		// leaves the region is synced again (`setViewport`).
+		const vp = bandOf(this.viewportBounds);
+		this.shapeReach = vp;
 		const grouped = new Map<string, Map<number, number[]>>();
 
 		for (let i = 0; i < numRows; i++) {
@@ -705,7 +750,6 @@ export class ArrowDataPlugin {
 		let boxes = 0;
 		let polygons = 0;
 		let vertices = 0;
-		let masks = 0;
 		let other = 0;
 		let graphics = 0;
 		for (const colours of grouped.values()) {
@@ -714,8 +758,8 @@ export class ArrowDataPlugin {
 				for (const i of rows) {
 					const kind = this.shapeTypeStr[i];
 					const poly = this.polygonCache[i];
-					if (kind === 'mask') masks += 1;
-					else if (kind === 'point' || kind === 'line' || kind === 'baseline') other += 1;
+					if (kind === 'mask') continue; // counted by the mask pass (`countMasks`)
+					if (kind === 'point' || kind === 'line' || kind === 'baseline') other += 1;
 					else if (poly && poly.length >= 6 && !this.trackOverrides.has(i)) {
 						polygons += 1;
 						vertices += poly.length / 2;
@@ -727,7 +771,6 @@ export class ArrowDataPlugin {
 		meter.count(`${name}: boxes`, boxes);
 		meter.count(`${name}: polygons`, polygons);
 		meter.count(`${name}: polygon vertices`, vertices);
-		meter.count(`${name}: masks`, masks);
 		meter.count(`${name}: points and lines`, other);
 		meter.count(`${name}: graphics objects`, graphics);
 	}
@@ -818,62 +861,154 @@ export class ArrowDataPlugin {
 	}
 
 	/**
-	 * Rebuild raster mask sprites for "mask" rows. Async texture decode from the
-	 * base64 data URL; tinted by the row's color, positioned at its bbox.
+	 * The mask pass (`mask-residency.ts`): decode the masks within the load reach of the view, release the least recently
+	 * within reach of those outside the keep band past the cap, and place every kept one at its row's box, tinted by its
+	 * row's colour. A mask is a texture decoded from the row's PNG, so one arrives a frame or more after it came within
+	 * reach.
 	 */
 	private syncMasks(): void {
 		if (this.shapeTypeStr.length !== this.numRows) return;
+		const reachRegion = reachOf(this.viewportBounds);
+		const bandRegion = bandOf(this.viewportBounds);
+		const reach: number[] = [];
+		const band: number[] = [];
 		for (let i = 0; i < this.numRows; i++) {
-			if (this.shapeTypeStr[i] !== 'mask') continue;
+			if (this.shapeTypeStr[i] !== 'mask' || this.hiddenMask[i]) continue;
+			if (!this.maskStr[i]?.startsWith('data:')) continue;
+			const geo = this.getGeometry(i);
+			if (!touches(geo, bandRegion)) continue;
+			band.push(i);
+			if (touches(geo, reachRegion)) reach.push(i);
+		}
+		this.lastBand = band;
+		const plan = planMasks(reach, band, [...this.maskSprites.keys()], this.maskBytes);
+		for (const i of plan.release) this.releaseMask(i);
+		// The most recently within reach last: the order the next plan releases in.
+		for (const i of reach) {
+			const sprite = this.maskSprites.get(i);
+			if (sprite === undefined) continue;
+			this.maskSprites.delete(i);
+			this.maskSprites.set(i, sprite);
+		}
+		for (const i of plan.load) this.loadMask(i);
+		for (const [i, sprite] of this.maskSprites) this.placeMask(i, sprite);
+		this.countMasks();
+	}
 
-			const existing = this.maskSprites.get(i);
-			if (existing) {
-				// Follow geometry overrides (mask moved/resized via the editor).
-				const geo = this.getGeometry(i);
-				existing.position.set(geo.x, geo.y);
-				if (existing.texture && existing.texture.width > 1) {
-					existing.width = geo.w;
-					existing.height = geo.h;
-				}
-				existing.tint = this.colorFn(this.statusStr[i]!);
-				existing.visible = !this.hiddenMask[i];
+	/** Reserve the row's sprite at once (a second pass does not load it twice) and decode its picture; the bitmap waits
+	 *  for its texture in `maskArrived`. */
+	private loadMask(i: number): void {
+		const sprite = new Sprite();
+		sprite.alpha = 0.45;
+		this.maskSprites.set(i, sprite);
+		this.maskContainer.addChild(sprite);
+		this.placeMask(i, sprite);
+		void decodeMask(this.maskStr[i]!).then((bitmap) => {
+			if (bitmap === null) return; // not a picture the browser decodes: the mask stays empty
+			this.maskArrived.push({ i, sprite, bitmap });
+			this.requestFrame();
+		});
+	}
+
+	/** pixi's prerender step: the decoded masks waiting get their textures, uploaded by this render. */
+	private readonly uploadHook = { prerender: (): void => void this.takeArrived() };
+
+	/** Give decoded masks their texture, each uploaded by the render that follows: `UPLOADS_WHILE_MOVING` while the view
+	 *  moves, `UPLOADS_AT_REST` while it rests. A mask released or reloaded while it decoded is dropped, and past the
+	 *  memory budget the masks outside the keep band are released. How many were given. */
+	private takeArrived(): number {
+		let given = 0;
+		const moving = performance.now() - this.movedAt < MOVING_FOR_MS;
+		const take = moving ? UPLOADS_WHILE_MOVING : UPLOADS_AT_REST;
+		for (const { i, sprite, bitmap } of this.maskArrived.splice(0, take)) {
+			if (sprite.destroyed || this.maskSprites.get(i) !== sprite) {
+				bitmap.close();
 				continue;
 			}
-
-			const data = this.maskStr[i];
-			if (!data || !data.startsWith('data:')) continue;
-
-			// Placeholder sprite reserved synchronously to avoid duplicate loads
-			const sprite = new Sprite();
-			const g0 = this.getGeometry(i);
-			sprite.position.set(g0.x, g0.y);
-			sprite.alpha = 0.45;
-			sprite.tint = this.colorFn(this.statusStr[i]!);
-			sprite.visible = !this.hiddenMask[i];
-			this.maskSprites.set(i, sprite);
-			this.maskContainer.addChild(sprite);
-
-			const img = new Image();
-			img.onload = () => {
-				// The table may have reloaded while decoding — this sprite could be
-				// destroyed or replaced. Bail before touching it (avoids a crash + a
-				// leaked Texture.from(img) orphaned onto a dead sprite).
-				if (sprite.destroyed || this.maskSprites.get(i) !== sprite) return;
-				try {
-					sprite.texture = Texture.from(img);
-					// Re-read geometry on load — it may have been edited meanwhile.
-					const geo = this.getGeometry(i);
-					sprite.position.set(geo.x, geo.y);
-					sprite.width = geo.w;
-					sprite.height = geo.h;
-					this.requestRender();
-				} catch {
-					/* texture decode failed — leave empty */
-				}
-			};
-			img.onerror = () => {};
-			img.src = data;
+			this.maskBitmaps.set(sprite, bitmap);
+			sprite.texture = Texture.from(bitmap);
+			const bytes = decodedBytes(bitmap.width, bitmap.height);
+			this.maskBytes.set(i, bytes);
+			this.keptBytes += bytes;
+			this.masksDecoded += 1;
+			if (this.everDecoded.has(i)) this.masksReDecoded += 1;
+			this.everDecoded.add(i);
+			// Placed again on arrival: its geometry may have been edited meanwhile.
+			this.placeMask(i, sprite);
+			given += 1;
 		}
+		if (this.keptBytes > MASK_BYTES_BUDGET) {
+			const plan = planMasks([], this.lastBand, [...this.maskSprites.keys()], this.maskBytes);
+			for (const i of plan.release) this.releaseMask(i);
+		}
+		if (given > 0) this.countMasks();
+		return given;
+	}
+
+	/** Put a kept mask at its row's box (a geometry override followed), tinted and shown as its row is. */
+	private placeMask(i: number, sprite: Sprite): void {
+		const geo = this.getGeometry(i);
+		sprite.position.set(geo.x, geo.y);
+		if (this.maskBitmaps.has(sprite)) {
+			sprite.width = geo.w;
+			sprite.height = geo.h;
+		}
+		sprite.tint = this.colorFn(this.statusStr[i]!);
+		sprite.visible = !this.hiddenMask[i];
+	}
+
+	/** Release one kept mask: its sprite, its texture and the GPU memory of its source, and its bitmap. */
+	private releaseMask(i: number): void {
+		const sprite = this.maskSprites.get(i);
+		if (sprite === undefined) return;
+		this.maskSprites.delete(i);
+		this.keptBytes -= this.maskBytes.get(i) ?? 0;
+		this.maskBytes.delete(i);
+		this.maskBitmaps.get(sprite)?.close();
+		this.maskBitmaps.delete(sprite);
+		sprite.destroy({ texture: true, textureSource: true });
+	}
+
+	private releaseMasks(): void {
+		// A Map iterated while its visited entries are deleted visits every other one still.
+		for (const i of this.maskSprites.keys()) this.releaseMask(i);
+	}
+
+	/** The masks for the performance readout: drawn (decoded, shown and on the screen), kept, and the memory they hold
+	 *  against the budget it may exceed only within the keep band (`mask-residency.ts`), decoded and decoded again since
+	 *  the table was loaded, and the full syncs a moved view caused. */
+	private countMasks(): void {
+		const meter = this.meter;
+		if (meter === null) return;
+		let drawn = 0;
+		for (const [i, sprite] of this.maskSprites) {
+			if (
+				sprite.visible &&
+				this.maskBitmaps.has(sprite) &&
+				touches(this.getGeometry(i), this.viewportBounds)
+			)
+				drawn += 1;
+		}
+		// The masks on the screen still waiting for their picture: what a pan or a zoom has yet to bring.
+		let waiting = 0;
+		if (this.shapeTypeStr.length === this.numRows) {
+			for (let i = 0; i < this.numRows; i++) {
+				if (this.shapeTypeStr[i] !== 'mask' || this.hiddenMask[i]) continue;
+				if (!this.maskStr[i]?.startsWith('data:')) continue;
+				if (!touches(this.getGeometry(i), this.viewportBounds)) continue;
+				const sprite = this.maskSprites.get(i);
+				if (sprite === undefined || !this.maskBitmaps.has(sprite)) waiting += 1;
+			}
+		}
+		const name = this.meterName;
+		meter.count(`${name}: masks drawn`, drawn);
+		meter.count(`${name}: masks waiting`, waiting);
+		meter.count(`${name}: masks kept`, this.maskSprites.size);
+		meter.count(`${name}: masks kept MiB`, Math.round((this.keptBytes / 2 ** 20) * 10) / 10);
+		meter.count(`${name}: masks budget MiB`, MASK_BYTES_BUDGET / 2 ** 20);
+		meter.count(`${name}: masks decoded`, this.masksDecoded);
+		meter.count(`${name}: masks decoded again`, this.masksReDecoded);
+		meter.count(`${name}: view re-syncs`, this.viewSyncs);
 	}
 
 	/** Shape kind for a row ("rectangle"|"polygon"|"point"|"line"|"baseline"|"mask"|...). */
@@ -1020,23 +1155,48 @@ export class ArrowDataPlugin {
 		return hits.map((h) => h.index);
 	}
 
-	/** A render asked for in this animation frame, or 0. */
+	/** The animation frame asked for, or 0, and what it is for: a render, and a view that moved. */
 	private renderFrame = 0;
+	private renderAsked = false;
+	private viewMoved = false;
 
-	/** Render once in the next animation frame, however many ask before it: a page's masks decode one by one, and
-	 *  each asking for a render of the whole stage of its own made an item with hundreds of masks render hundreds of
-	 *  times while it opened. */
+	/** Render once in the next animation frame, however many ask before it. */
 	private requestRender(): void {
+		this.renderAsked = true;
+		this.requestFrame();
+	}
+
+	/** One frame for everything asked since the last, rendering at most once: a view that left the shapes' region syncs
+	 *  them, or one within it runs the mask pass alone. Decoded masks get their textures in the prerender of whatever
+	 *  render comes next (`uploadHook`), a few each (`takeArrived`): while the view moves, the stage renders
+	 *  each step itself, so this frame adds no render for them; once it rests, this frame renders until none wait. */
+	private requestFrame(): void {
 		if (this.renderFrame !== 0) return;
 		this.renderFrame = requestAnimationFrame(() => {
 			this.renderFrame = 0;
-			this.app.render();
+			const moved = this.viewMoved;
+			const render = this.renderAsked;
+			this.viewMoved = false;
+			this.renderAsked = false;
+			const view = this.viewportBounds;
+			if (moved && view !== null && !within(view, this.shapeReach)) {
+				this.viewSyncs += 1;
+				this.dirty = true;
+				this.sync(); // renders
+			} else {
+				if (moved) this.syncMasks();
+				if (render || (!moved && this.maskArrived.length > 0)) this.app.render();
+			}
+			if (this.maskArrived.length > 0) this.requestFrame();
 		});
 	}
 
 	destroy(): void {
 		if (this.renderFrame !== 0) cancelAnimationFrame(this.renderFrame);
 		this.renderFrame = 0;
+		this.app.renderer.runners.prerender.remove(this.uploadHook);
+		for (const { bitmap } of this.maskArrived.splice(0)) bitmap.close();
+		this.releaseMasks();
 		for (const [, c] of this.groupContainers) {
 			c.destroy({ children: true });
 		}
@@ -1049,5 +1209,18 @@ export class ArrowDataPlugin {
 	/** Get polygon vertices for row i (pre-cached, no Arrow decode) */
 	getPolygonSlice(i: number): number[] | null {
 		return this.polygonCache[i] ?? null;
+	}
+}
+
+/** A mask's picture, decoded to a bitmap pixi's WebGPU renderer uploads as it is (`copyExternalImageToTexture`; an
+ *  `<img>` it would draw into a 2D canvas first, and warn that it did): from its bytes in one step, which the browser
+ *  decodes off the main thread. Null when there are no bytes or the browser cannot decode them. */
+async function decodeMask(data: string): Promise<ImageBitmap | null> {
+	const bytes = maskBytes(data);
+	if (bytes === null) return null;
+	try {
+		return await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+	} catch {
+		return null;
 	}
 }

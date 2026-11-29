@@ -1,5 +1,5 @@
-import { expect, test, type Page, type Request } from '@playwright/test';
-import { person, signIn, watchCsp } from './session';
+import type { Page, Request } from '@playwright/test';
+import { expect, test, person, signIn, watchCsp } from './session';
 
 // The labeling canvas over a recording and a video: the demo's own, whose descriptor, parts, speakers, waveform and film
 // the stand-in viewer answers as the real viewer recorded them (`seeded-answers.json`). One time strip carries the

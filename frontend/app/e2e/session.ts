@@ -1,7 +1,139 @@
-import type { BrowserContext, Page } from '@playwright/test';
+import {
+	expect,
+	test as base,
+	type Browser,
+	type BrowserContext,
+	type ConsoleMessage,
+	type Page,
+} from '@playwright/test';
 import type { LakehouseCall } from './mock-lakehouse';
 import type { MockIdentity } from './mock-oidc';
 import { EDGE } from './ports';
+
+/**
+ * The console warnings a test may leave anywhere, each with why it cannot be removed. Every other warning, every console
+ * error and every uncaught error fails the test that left it, as a violation of the content security policy does where
+ * a spec watches for one. An error a test provokes on purpose is allowed in that test alone (`consoleGuard.allow`).
+ */
+const ALLOWED_WARNINGS: readonly { text: RegExp; why: string; project?: string }[] = [
+	{
+		text: /^WebGPU canvas configured with a different format than is preferred by this device \("rgba8unorm"\)/,
+		why:
+			'Chromium, about pixi 8.19 configuring its canvas as bgra8unorm (GpuRenderTargetAdaptor.mjs:178) and building ' +
+			'every pipeline for that format (GpuStateSystem.mjs:23): the suite’s SwiftShader adapter prefers rgba8unorm, ' +
+			'where a desktop GPU prefers bgra8unorm and Chromium says nothing',
+	},
+	{
+		text: /^No available adapters\.$/,
+		project: 'no-webgpu',
+		why:
+			'Chromium, when `navigator.gpu.requestAdapter()` answers null: the `no-webgpu` project is a browser with no ' +
+			'adapter on purpose, and asking for one is how the app finds it must show the unsupported page',
+	},
+];
+
+/** What a test's console must not show, and how a test widens it. */
+export interface ConsoleGuard {
+	/** Watch a context the guard cannot see by itself: one of a browser the test launched. */
+	watch(context: BrowserContext): void;
+	/**
+	 * Allow, in this test alone, the browser's console error for a response the test provokes on purpose: `status` is
+	 * the HTTP status, or the network failure (`ERR_FAILED` for a request the test aborts), `url` where it was sent.
+	 */
+	allowRefusal(status: number | string, url: RegExp, why: string): void;
+	/** Allow, in this test alone, an uncaught error the test provokes on purpose: `message` matches it, or, for a thrown
+	 *  value that is not an `Error` (SvelteKit's own error of a root layout's load), `null`. */
+	allowUncaught(message: RegExp | null, why: string): void;
+}
+
+interface Allowed {
+	match: (kind: 'error' | 'uncaught', text: string, url: string) => boolean;
+}
+
+function said(why: string): void {
+	if (why.trim() === '') throw new Error('an allowed console error says why it is provoked');
+}
+
+/**
+ * The suite's `test`: every test fails, after its own assertions passed, on a console warning or error or an uncaught
+ * error left by any page of its own context, of a context it opened, or of one it handed to `consoleGuard.watch`.
+ */
+export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
+	consoleGuard: [
+		async ({ context, browser }, use, testInfo) => {
+			const project = testInfo.project.name;
+			const seen: string[] = [];
+			const allowed: Allowed[] = [];
+			const isAllowed = (kind: 'error' | 'uncaught', text: string, url: string): boolean =>
+				allowed.some((allow) => allow.match(kind, text, url));
+			const watch = (watched: BrowserContext): void => {
+				watched.on('console', (message: ConsoleMessage) => {
+					const kind = message.type();
+					if (kind !== 'warning' && kind !== 'error') return;
+					const text = message.text();
+					const { url, lineNumber } = message.location();
+					const ok =
+						kind === 'warning'
+							? ALLOWED_WARNINGS.some(
+									(allow) =>
+										allow.text.test(text) &&
+										(allow.project === undefined || allow.project === project),
+								)
+							: isAllowed('error', text, url);
+					if (!ok) seen.push(`${kind}: ${text}${url ? ` (${url}:${lineNumber})` : ''}`);
+				});
+				watched.on('weberror', (failure) => {
+					const error = failure.error();
+					// A thrown value that is not an Error reaches here with no name and no stack.
+					const text = error.name === '' && !error.stack ? '' : error.message;
+					if (!isAllowed('uncaught', text, ''))
+						seen.push(`uncaught: ${error.stack || error.message}`);
+				});
+			};
+			watch(context);
+			// A context a test opens itself (another person, a fresh session) is watched as its own is.
+			const newContext = browser.newContext.bind(browser);
+			const watching: Browser['newContext'] = async (options) => {
+				const opened = await newContext(options);
+				watch(opened);
+				return opened;
+			};
+			browser.newContext = watching;
+			try {
+				await use({
+					watch,
+					allowRefusal: (status, url, why) => {
+						said(why);
+						const answer =
+							typeof status === 'number'
+								? `the server responded with a status of ${status} `
+								: `net::${status}`;
+						allowed.push({
+							match: (kind, text, at) =>
+								kind === 'error' &&
+								text.startsWith('Failed to load resource: ') &&
+								text.includes(answer) &&
+								url.test(at),
+						});
+					},
+					allowUncaught: (message, why) => {
+						said(why);
+						allowed.push({
+							match: (kind, text) =>
+								kind === 'uncaught' && (message === null ? text === '' : message.test(text)),
+						});
+					},
+				});
+			} finally {
+				browser.newContext = newContext;
+			}
+			expect(seen, 'console warnings and errors').toEqual([]);
+		},
+		{ auto: true },
+	],
+});
+
+export { expect };
 
 /** A person to sign in as, unique to the spec that asks, so the mock services' ledger of one spec's
  *  calls is that spec's alone. */

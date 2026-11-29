@@ -95,17 +95,26 @@ export class ImagePlugin {
 			img.src = url;
 		});
 		if (seq !== this.loadSeq) return;
-
-		if (this.sprite) {
-			this.app.stage.removeChild(this.sprite);
-			// Destroy the texture/source we are replacing to free GPU memory
-			const old = this.sprite.texture;
-			this.sprite.destroy();
-			old.destroy(true);
+		const bitmap = await createImageBitmap(img);
+		if (seq !== this.loadSeq) {
+			bitmap.close();
+			return;
 		}
+		this.showStill(img, bitmap);
+	}
 
-		const texture = Texture.from(img);
-		this.sprite = new Sprite(texture);
+	/** The `ImageBitmap` the still's texture holds, closed when the still is replaced or the stage destroyed. */
+	private bitmap: ImageBitmap | null = null;
+
+	/**
+	 * Show a decoded still as the picture. Its texture holds an `ImageBitmap` of it, which pixi's WebGPU renderer
+	 * hands to `copyExternalImageToTexture` as it is; an `<img>` it would first draw into a 2D canvas and replace,
+	 * warning that it did (pixi's `gpuUploadImageSource`). The `<img>` is kept as the magnetic tool's pixel source.
+	 */
+	private showStill(img: HTMLImageElement, bitmap: ImageBitmap): void {
+		this.dropPicture();
+		this.bitmap = bitmap;
+		this.sprite = new Sprite(Texture.from(bitmap));
 		this.imageWidth = img.naturalWidth;
 		this.imageHeight = img.naturalHeight;
 		this._imageElement = img;
@@ -113,6 +122,19 @@ export class ImagePlugin {
 		// Add as bottom layer on stage
 		this.app.stage.addChildAt(this.sprite, 0);
 		this.fitToViewport();
+	}
+
+	/** Take the picture off the stage and free its texture, its source's GPU memory and the bitmap it held. */
+	private dropPicture(): void {
+		this.stopFrameEvents?.();
+		this.stopFrameEvents = null;
+		if (this.sprite) {
+			this.app.stage.removeChild(this.sprite);
+			this.sprite.destroy({ texture: true, textureSource: true });
+			this.sprite = null;
+		}
+		this.bitmap?.close();
+		this.bitmap = null;
 	}
 
 	/** The loaded still image, or null when the backdrop is a video frame. */
@@ -126,14 +148,6 @@ export class ImagePlugin {
 	 * No extra HTTP request, no separate endpoint.
 	 */
 	async loadFromBytes(bytes: Uint8Array, mimeType = 'image/png'): Promise<void> {
-		if (this.sprite) {
-			this.app.stage.removeChild(this.sprite);
-			// Destroy the texture/source we are replacing to free GPU memory
-			const old = this.sprite.texture;
-			this.sprite.destroy();
-			old.destroy(true);
-		}
-
 		// Ensure we have a proper ArrayBuffer-backed view for the Blob constructor
 		const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 		const blob = new Blob([buffer as ArrayBuffer], { type: mimeType });
@@ -147,14 +161,7 @@ export class ImagePlugin {
 				img.src = url;
 			});
 
-			const texture = Texture.from(img);
-			this.sprite = new Sprite(texture);
-			this.imageWidth = img.naturalWidth;
-			this.imageHeight = img.naturalHeight;
-			this._imageElement = img;
-
-			this.app.stage.addChildAt(this.sprite, 0);
-			this.fitToViewport();
+			this.showStill(img, await createImageBitmap(img));
 		} finally {
 			URL.revokeObjectURL(url);
 		}
@@ -163,6 +170,9 @@ export class ImagePlugin {
 	/** The video drawn as the picture, when the stage shows one. */
 	private video: HTMLVideoElement | null = null;
 
+	/** Stops the element's events that show its first frame (`attachVideo`). */
+	private stopFrameEvents: (() => void) | null = null;
+
 	/**
 	 * Show a video as the picture: its decoded frame is the sprite's texture, through a pixi `ImageSource` over the element,
 	 * whose WebGPU upload copies the element's current frame into the texture (`copyExternalImageToTexture`, the same upload
@@ -170,19 +180,24 @@ export class ImagePlugin {
 	 * `VideoSource`: its `destroy` pauses the element, empties its `src` and reloads it, and the element is the holder's,
 	 * which outlives this stage (a new link to the same video, a stage mounted again). The stage renders on demand (its
 	 * ticker is stopped): the holder calls `showVideoFrame` for each frame it presents (`requestVideoFrameCallback`) and
-	 * after each seek. Resolves once the frame size is known.
+	 * after each seek. Resolves once the element's metadata is read.
+	 *
+	 * The sprite stays hidden until the element has a frame of its own size (`hasFrame`): pixi uploads a texture's source
+	 * the first time a render draws it, and an element with no current frame (metadata only, between sources, or no
+	 * video track) is a copy the GPU refuses and a texture sized to nothing. Its first frame shows the sprite, from the
+	 * holder's call or from the element's own `loadeddata` and `resize`.
 	 */
 	async attachVideo(video: HTMLVideoElement): Promise<void> {
 		const seq = ++this.loadSeq;
-		if (video.readyState < 1 || video.videoWidth === 0) {
+		if (video.readyState < HTMLMediaElement.HAVE_METADATA) {
 			await new Promise<void>((resolve, reject) => {
 				const done = () => {
-					video.removeEventListener('loadeddata', done);
+					video.removeEventListener('loadedmetadata', done);
 					video.removeEventListener('error', fail);
 					resolve();
 				};
 				const fail = () => {
-					video.removeEventListener('loadeddata', done);
+					video.removeEventListener('loadedmetadata', done);
 					video.removeEventListener('error', fail);
 					reject(
 						new Error(
@@ -190,35 +205,54 @@ export class ImagePlugin {
 						),
 					);
 				};
-				video.addEventListener('loadeddata', done);
+				video.addEventListener('loadedmetadata', done);
 				video.addEventListener('error', fail);
 			});
 		}
 		if (seq !== this.loadSeq) return;
-		if (this.sprite) {
-			this.app.stage.removeChild(this.sprite);
-			this.sprite.destroy({ texture: true, textureSource: true });
-		}
+		this.dropPicture();
 		const source = new ImageSource({
 			resource: video,
-			width: video.videoWidth,
-			height: video.videoHeight,
+			width: Math.max(1, video.videoWidth),
+			height: Math.max(1, video.videoHeight),
 			alphaMode: 'premultiply-alpha-on-upload',
 		});
 		this.sprite = new Sprite(new Texture({ source }));
+		this.sprite.visible = false;
 		this.video = video;
 		this.imageWidth = video.videoWidth;
 		this.imageHeight = video.videoHeight;
 		this._imageElement = null; // a video frame: the corner tools' still-image source does not apply
 		this.app.stage.addChildAt(this.sprite, 0);
-		this.fitToViewport();
+		if (video.videoWidth > 0 && video.videoHeight > 0) this.fitToViewport();
+		const show = (): void => this.showVideoFrame();
+		video.addEventListener('loadeddata', show);
+		video.addEventListener('resize', show);
+		this.stopFrameEvents = () => {
+			video.removeEventListener('loadeddata', show);
+			video.removeEventListener('resize', show);
+		};
+		this.showVideoFrame();
 	}
 
-	/** Upload the video's current frame to the picture's texture and draw it. */
+	/** Upload the video's current frame to the picture's texture and draw it; nothing while the element has no frame,
+	 *  and the frame shown last stays. */
 	showVideoFrame(): void {
-		if (!this.video || !this.sprite) return;
+		const video = this.video;
+		const sprite = this.sprite;
+		if (!video || !sprite || !hasFrame(video)) return;
 		this.meter?.prepare();
-		this.sprite.texture.source.update();
+		const source = sprite.texture.source;
+		const width = video.videoWidth;
+		const height = video.videoHeight;
+		if (source.width !== width || source.height !== height || !sprite.visible) {
+			source.resize(width, height);
+			this.imageWidth = width;
+			this.imageHeight = height;
+			sprite.visible = true;
+			if (!this.viewMoved) this.fitToViewport();
+		}
+		source.update();
 		this.app.render();
 		this.meter?.prepared();
 	}
@@ -264,11 +298,7 @@ export class ImagePlugin {
 
 	destroy(): void {
 		this.removeEvents();
-		if (this.sprite) {
-			// Tear down the sprite together with its texture/source to free GPU memory
-			this.sprite.destroy({ texture: true, textureSource: true });
-			this.sprite = null;
-		}
+		this.dropPicture();
 	}
 
 	private applyTransform(): void {
@@ -495,4 +525,13 @@ export class ImagePlugin {
 		this.panY += dy;
 		this.applyTransform();
 	}
+}
+
+/** Whether a video element has a current frame of a size: what an upload of it needs. */
+function hasFrame(video: HTMLVideoElement): boolean {
+	return (
+		video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+		video.videoWidth > 0 &&
+		video.videoHeight > 0
+	);
 }

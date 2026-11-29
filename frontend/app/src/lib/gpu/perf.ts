@@ -23,12 +23,13 @@
  *   none includes the compositor showing the frame on screen. When frames are submitted faster than the GPU finishes
  *   them, each one's render includes the wait behind the ones before it: the backlog, reported as the most frames in
  *   flight at once.
- * - GPU time: the render pass's own begin and end timestamps (`timestamp-query`), where the adapter offers the feature
- *   and the renderer's pass takes timestamp writes (the TypeGPU canvases; pixi's passes take none). Sampled on the
- *   frames whose pass carried the writes: while one read is in flight the next frames carry none.
+ * - GPU time: the render passes' own begin and end timestamps (`timestamp-query`), where the adapter offers the
+ *   feature. A TypeGPU canvas's one pass carries them itself. A pixi stage's device is made with the feature while the
+ *   readout is on (`pixiTimedGpu`), and each render pass of its frame carries them (`PixiPassStamps`), summed. Sampled
+ *   on the frames whose passes carried the writes: while one read is in flight the next frames carry none.
  * - what was drawn and the draw calls: counted by the canvas, where it knows them.
  */
-import type { Application, WebGPURenderer } from 'pixi.js';
+import type { Application, GpuEncoderSystem, WebGPURenderer } from 'pixi.js';
 import type { TgpuQuerySet, TgpuRoot } from 'typegpu';
 import { distribution, frameRate, Ring, WINDOW, type Distribution } from './perf-stats.ts';
 
@@ -210,15 +211,26 @@ export class FrameMeter {
 		}
 	}
 
-	/** A pixi stage: timed by its renderer's own prerender and postrender steps, waited on through its device. */
+	/** A pixi stage: timed by its renderer's own prerender and postrender steps, waited on through its device, and its
+	 *  render passes stamped where the device has `timestamp-query` (`pixiTimedGpu` made it so). */
 	attachPixi(app: Application): void {
 		this.#detach?.();
 		const renderer = app.renderer;
 		this.#renderer = 'pixi';
 		this.#canvas = app.canvas;
-		this.#device = renderer.name === 'webgpu' ? (renderer as WebGPURenderer).gpu.device : null;
-		this.#gpuNote = 'not available: pixi’s render passes take no timestamp writes';
+		const webgpu = renderer.name === 'webgpu' ? (renderer as WebGPURenderer) : null;
+		this.#device = webgpu?.gpu.device ?? null;
 		this.#drawCallsNote = 'pixi 8 reports no draw-call count; what was drawn is counted by the app';
+		const stamps =
+			webgpu !== null && webgpu.gpu.device.features.has('timestamp-query')
+				? new PixiPassStamps(webgpu.gpu.device, webgpu.encoder)
+				: null;
+		this.#gpuNote =
+			stamps !== null
+				? 'timestamp queries: the begin and end of each of pixi’s render passes in the frame, on the GPU, summed'
+				: webgpu === null
+					? 'not available: pixi is not drawing with WebGPU'
+					: 'not available: the adapter does not offer timestamp-query';
 		// Added after pixi's own systems, so `postrender` runs after the encoder system submitted the frame. The frame
 		// began where the app's rebuild did, when one led here (`prepare`), else here.
 		const hook = {
@@ -227,14 +239,19 @@ export class FrameMeter {
 				this.#t0 = this.#prepareAt >= 0 ? this.#prepareAt : now;
 				this.#split = now;
 				this.#prepareAt = -1;
+				stamps?.frameBegins();
 			},
-			postrender: () => this.end(),
+			postrender: () => {
+				this.end();
+				stamps?.frameEnded((ms) => this.#gpu.push(ms));
+			},
 		};
 		renderer.runners.prerender.add(hook);
 		renderer.runners.postrender.add(hook);
 		this.#detach = () => {
 			renderer.runners.prerender.remove(hook);
 			renderer.runners.postrender.remove(hook);
+			stamps?.destroy();
 		};
 	}
 
@@ -361,6 +378,131 @@ export class FrameMeter {
 		this.#device = null;
 		live.delete(this);
 	}
+}
+
+/** The most render passes of one pixi frame that are stamped; a frame with more is not sampled. */
+const PIXI_PASSES = 8;
+
+/**
+ * The GPU's own time for pixi's frames. pixi 8 begins every render pass of a frame through its encoder system
+ * (`GpuRenderTargetAdaptor.startRenderPass` sets the target's `descriptor` and calls `GpuEncoderSystem.beginRenderPass`,
+ * which hands that descriptor to `GPUCommandEncoder.beginRenderPass`), and its descriptor names no `timestampWrites`.
+ * While the readout is on, this stage's encoder system's `beginRenderPass` is wrapped on that one instance to add the
+ * writes to the descriptor it is about to pass, a begin and an end slot per pass; the frame's slots are resolved and
+ * read once pixi has submitted it, and the passes' times are summed. The wrap is removed with the meter.
+ */
+class PixiPassStamps {
+	readonly #device: GPUDevice;
+	readonly #encoder: GpuEncoderSystem;
+	readonly #set: GPUQuerySet;
+	readonly #resolved: GPUBuffer;
+	readonly #read: GPUBuffer;
+	/** Passes stamped in this frame, and whether it had more than there are slots for. */
+	#passes = 0;
+	#overflow = false;
+	/** Whether this frame's passes are stamped: not while the last read is in flight. */
+	#on = false;
+	#reading = false;
+
+	constructor(device: GPUDevice, encoder: GpuEncoderSystem) {
+		this.#device = device;
+		this.#encoder = encoder;
+		this.#set = device.createQuerySet({ type: 'timestamp', count: 2 * PIXI_PASSES });
+		const size = 2 * PIXI_PASSES * BigUint64Array.BYTES_PER_ELEMENT;
+		this.#resolved = device.createBuffer({
+			size,
+			usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
+		});
+		this.#read = device.createBuffer({
+			size,
+			usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+		});
+		const begin = encoder.beginRenderPass;
+		encoder.beginRenderPass = (target) => {
+			this.#stamp(target.descriptor);
+			begin.call(encoder, target);
+		};
+	}
+
+	#stamp(descriptor: GPURenderPassDescriptor): void {
+		if (!this.#on) return;
+		if (this.#passes === PIXI_PASSES) {
+			this.#overflow = true;
+			return;
+		}
+		descriptor.timestampWrites = {
+			querySet: this.#set,
+			beginningOfPassWriteIndex: 2 * this.#passes,
+			endOfPassWriteIndex: 2 * this.#passes + 1,
+		};
+		this.#passes += 1;
+	}
+
+	frameBegins(): void {
+		this.#passes = 0;
+		this.#overflow = false;
+		this.#on = !this.#reading;
+	}
+
+	/** pixi submitted the frame: resolve its stamps and hand the sum of its passes' times, in milliseconds, to `push`. */
+	frameEnded(push: (ms: number) => void): void {
+		const passes = this.#passes;
+		const whole = !this.#overflow;
+		const stamped = this.#on && passes > 0;
+		this.#on = false;
+		if (!stamped) return;
+		const bytes = 2 * passes * BigUint64Array.BYTES_PER_ELEMENT;
+		const commands = this.#device.createCommandEncoder();
+		commands.resolveQuerySet(this.#set, 0, 2 * passes, this.#resolved, 0);
+		commands.copyBufferToBuffer(this.#resolved, 0, this.#read, 0, bytes);
+		this.#device.queue.submit([commands.finish()]);
+		this.#reading = true;
+		this.#read
+			.mapAsync(GPUMapMode.READ, 0, bytes)
+			.then(() => {
+				const stamps = new BigUint64Array(this.#read.getMappedRange(0, bytes));
+				let sum = 0n;
+				for (let pass = 0; pass < passes; pass += 1) {
+					const begin = stamps[2 * pass] ?? 0n;
+					const end = stamps[2 * pass + 1] ?? 0n;
+					if (end > begin) sum += end - begin;
+				}
+				this.#read.unmap();
+				if (whole && sum > 0n) push(Number(sum) / 1e6);
+			})
+			.catch(() => {})
+			.finally(() => (this.#reading = false));
+	}
+
+	/** Take the wrap off the encoder system (its own method shows through again) and free the queries. */
+	destroy(): void {
+		Reflect.deleteProperty(this.#encoder, 'beginRenderPass');
+		this.#set.destroy();
+		this.#resolved.destroy();
+		this.#read.destroy();
+	}
+}
+
+/**
+ * The adapter and device a pixi stage is handed (`Application.init`'s `gpu`) while the readout is on: what pixi asks
+ * for itself (`GpuDeviceSystem._createDeviceAndAdaptor` in pixi 8.19: the default adapter, and of the texture-compression
+ * features the ones it offers) and `timestamp-query` where it offers that, which pixi never asks for. Null while the
+ * readout is off or no adapter is found, and pixi makes its device itself as ever.
+ */
+export async function pixiTimedGpu(): Promise<{ adapter: GPUAdapter; device: GPUDevice } | null> {
+	if (!enabled || !navigator.gpu) return null;
+	const adapter = await navigator.gpu.requestAdapter();
+	if (adapter === null) return null;
+	const wanted: GPUFeatureName[] = [
+		'texture-compression-bc',
+		'texture-compression-astc',
+		'texture-compression-etc2',
+		'timestamp-query',
+	];
+	const device = await adapter.requestDevice({
+		requiredFeatures: wanted.filter((feature) => adapter.features.has(feature)),
+	});
+	return { adapter, device };
 }
 
 const live = new Set<FrameMeter>();

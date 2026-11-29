@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-import { callsOf, person, signIn } from './session';
+import { expect, test, callsOf, person, signIn } from './session';
 
 // A dataset with no workbench descriptor, in a source that is not a lakehouse: listed under its source as a
 // plain table with what could not be opened, and shown in the dock as rows and one row, from its schema. What

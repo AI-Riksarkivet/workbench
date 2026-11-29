@@ -257,7 +257,9 @@ function hexToNum(hex: string): number {
 
 export class AnnotatorController implements Zoomable {
 	// ── engine handle + data ──
-	ctx = $state<PixiContext | null>(null);
+	/** Raw: the viewer that attached it compares it by identity to detach only its own (`ImageViewer`), and a deep
+	 *  proxy of it is never the object it was given. Its engine objects are not reactive state. */
+	ctx = $state.raw<PixiContext | null>(null);
 	table = $state<Table | null>(null);
 
 	// ── mirrored engine state ──

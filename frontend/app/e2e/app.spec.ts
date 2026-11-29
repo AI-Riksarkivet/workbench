@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import {
 	AFTER_THE_WAIT_MS,
 	adapterAnswersLate,
@@ -8,7 +8,7 @@ import {
 } from './adapter';
 import { ACCENT_SURFACES, ACCENT_TINTS, THEME_IDS } from './appearance-lists';
 import { accentOnSurfaces, textContrast } from './contrast';
-import { callsOf, person, signIn, watchCsp } from './session';
+import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { EDGE } from './ports';
 
 // The app's seams on the built app: sign-in with PKCE and DPoP, a valid proof on every call, the CSP
@@ -171,8 +171,6 @@ test('a search answering several rows of one document lists each row', async ({
 	page,
 	context,
 }) => {
-	const errors: string[] = [];
-	page.on('pageerror', (err) => errors.push(err.message));
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24letters');
 
@@ -182,7 +180,6 @@ test('a search answering several rows of one document lists each row', async ({
 	await expect(
 		page.getByRole('list', { name: 'Search results' }).getByRole('listitem'),
 	).toHaveCount(3);
-	expect(errors).toEqual([]);
 });
 
 test('the sidebar starts as the collapsed rail, and opened it stays open across a reload', async ({
@@ -205,9 +202,15 @@ test('the sidebar starts as the collapsed rail, and opened it stays open across 
 });
 
 test('a viewer that cannot be reached is told apart from a dataset that does not exist, and is tried again', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		502,
+		/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor/,
+		'the test routes the descriptor to a 502: a viewer that cannot be reached',
+	);
 	await signIn(context, person('Barbara'));
 	// The edge's answer for a service it cannot reach.
 	await page.route('**/api/viewer/api/datasets/*/descriptor', (route) =>
@@ -234,8 +237,13 @@ test('a viewer that cannot be reached is told apart from a dataset that does not
 });
 
 test('a /config.json the app cannot use is a 503 that says why, and calls no service', async ({
+	consoleGuard,
 	page,
 }) => {
+	consoleGuard.allowUncaught(
+		null,
+		'the test serves an unusable /config.json; SvelteKit 3.2 rethrows the root layout’s 503 after drawing its static error page (runtime/client/client.js:1742)',
+	);
 	const services: string[] = [];
 	page.on('request', (req) => {
 		if (req.url().includes('/api/')) services.push(req.url());
@@ -252,9 +260,19 @@ test('a /config.json the app cannot use is a 503 that says why, and calls no ser
 });
 
 test('a theme and mode picked in the account menu are applied, kept, and on the page before the app runs', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		'ERR_FAILED',
+		/\/_app\//,
+		'the test aborts every request for the app’s code, to show the boot script alone applies the theme',
+	);
+	consoleGuard.allowUncaught(
+		/^Failed to fetch dynamically imported module: /,
+		'the same: the app’s entry is refused on purpose',
+	);
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets');
 	const html = page.locator('html');

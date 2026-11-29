@@ -163,6 +163,7 @@
   },
   "patchedDependencies": {
     "apache-arrow@21.2.0": "patches/apache-arrow@21.2.0.patch",
+    "typegpu@0.12.11": "patches/typegpu@0.12.11.patch",
     "bits-ui@2.18.1": "patches/bits-ui@2.18.1.patch",
     "svelte-adapter-bun@1.0.1": "patches/svelte-adapter-bun@1.0.1.patch",
   },

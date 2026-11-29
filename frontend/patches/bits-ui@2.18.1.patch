@@ -1,5 +1,5 @@
 diff --git a/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js b/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js
-index 924869bdb3eedccf57345314adb7c1a9b2a12b20..413311013ed34bcf5a17b9365069f21419c927f9 100644
+index 924869bdb3eedccf57345314adb7c1a9b2a12b20..61b0a7b0485025a0afc53c71f4d6cb7228539978 100644
 --- a/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js
 +++ b/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js
 @@ -16,6 +16,7 @@ export class DismissibleLayerState {
@@ -10,7 +10,11 @@ index 924869bdb3eedccf57345314adb7c1a9b2a12b20..413311013ed34bcf5a17b9365069f214
      #interceptedEvents = {
          pointerdown: false,
      };
-@@ -27,6 +28,13 @@ export class DismissibleLayerState {
+@@ -24,16 +25,37 @@ export class DismissibleLayerState {
+     #documentObj = undefined;
+     #onFocusOutside;
+     #unsubClickListener = noop;
++    #destroyed = false;
      constructor(opts) {
          this.opts = opts;
          this.#behaviorType = opts.interactOutsideBehavior;
@@ -24,15 +28,61 @@ index 924869bdb3eedccf57345314adb7c1a9b2a12b20..413311013ed34bcf5a17b9365069f214
          this.#interactOutsideProp = opts.onInteractOutside;
          this.#onFocusOutside = opts.onFocusOutside;
          $effect(() => {
-@@ -45,7 +53,7 @@ export class DismissibleLayerState {
-             afterSleep(1, () => {
-                 if (!this.opts.ref.current)
+             this.#documentObj = getOwnerDocument(this.opts.ref.current);
+         });
+         let unsubEvents = noop;
++        // workbench patch: the registration below waits a millisecond (so the press that opened the layer is not
++        // taken for one outside it), and nothing cancelled it. A layer opened and closed within that millisecond (a
++        // tooltip that a focus change opens and the next one closes) ran it after its cleanup and its destroy: the
++        // `ref` it read was a derived of the destroyed component, which Svelte answers with its last value
++        // (`derived_inert`), so the dead layer registered itself and its document listeners, never removed, read that
++        // derived again on every pointer and focus event. The pending registration is cancelled with the layer.
++        let pendingRegistration = undefined;
++        const cancelRegistration = () => {
++            if (pendingRegistration !== undefined)
++                clearTimeout(pendingRegistration);
++            pendingRegistration = undefined;
++        };
+         const cleanup = () => {
++            cancelRegistration();
+             this.#resetState();
+             globalThis.bitsDismissableLayers.delete(this);
+             this.#handleInteractOutside.destroy();
+@@ -42,16 +64,20 @@ export class DismissibleLayerState {
+         watch([() => this.opts.enabled.current, () => this.opts.ref.current], () => {
+             if (!this.opts.enabled.current || !this.opts.ref.current)
+                 return;
+-            afterSleep(1, () => {
+-                if (!this.opts.ref.current)
++            cancelRegistration();
++            pendingRegistration = afterSleep(1, () => {
++                pendingRegistration = undefined;
++                if (this.#destroyed || !this.opts.ref.current)
                      return;
 -                globalThis.bitsDismissableLayers.set(this, this.#behaviorType);
 +                globalThis.bitsDismissableLayers.set(this, this.#behaviorSnapshot);
                  unsubEvents();
                  unsubEvents = this.#addEventListeners();
              });
+             return cleanup;
+         });
+         onDestroyEffect(() => {
++            this.#destroyed = true;
++            cancelRegistration();
+             this.#resetState.destroy();
+             globalThis.bitsDismissableLayers.delete(this);
+             this.#handleInteractOutside.destroy();
+@@ -65,7 +91,9 @@ export class DismissibleLayerState {
+         if (!this.opts.ref.current)
+             return;
+         afterTick(() => {
+-            if (!this.opts.ref.current || this.#isTargetWithinLayer(event.target))
++            // workbench patch: the focus change that closes a layer is often this very event; destroyed meanwhile,
++            // the layer reads nothing of its component.
++            if (this.#destroyed || !this.opts.ref.current || this.#isTargetWithinLayer(event.target))
+                 return;
+             if (event.target && !this.#isFocusInsideDOMTree) {
+                 this.#onFocusOutside.current?.(event);
 diff --git a/dist/bits/utilities/escape-layer/use-escape-layer.svelte.js b/dist/bits/utilities/escape-layer/use-escape-layer.svelte.js
 index bb814cedbc7b8bf349d8666e1558daea077c6c53..bc808e356f1429a71448e11084daa568be83c32f 100644
 --- a/dist/bits/utilities/escape-layer/use-escape-layer.svelte.js

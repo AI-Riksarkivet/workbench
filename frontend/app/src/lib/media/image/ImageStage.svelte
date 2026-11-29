@@ -50,7 +50,7 @@
 	// picture's. `aria-busy` is on while a picture is loading.
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
-	import { perfMeter } from '#lib/gpu/perf.ts';
+	import { perfMeter, pixiTimedGpu } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import { Application as PixiApplication } from './pixi.ts';
 	import { ImagePlugin as Plugin } from './ImagePlugin.ts';
@@ -144,22 +144,36 @@
 		let resizeObs: ResizeObserver | null = null;
 		let initialized = false;
 		let destroyed = false;
+		/** The device made for the readout (`pixiTimedGpu`), destroyed with the stage; null, pixi made its own. */
+		let timed: { adapter: GPUAdapter; device: GPUDevice } | null = null;
 
 		async function start(): Promise<void> {
 			// Sized by a ResizeObserver rather than `resizeTo`, so a resize re-renders with the ticker stopped.
 			const { width, height } = containerEl.getBoundingClientRect();
+			// While the readout is on, pixi is handed a device that can stamp its render passes' times; off, it makes
+			// its own as ever.
+			timed = meter ? await pixiTimedGpu() : null;
+			if (destroyed) {
+				timed?.device.destroy();
+				return;
+			}
 			await app.init({
+				...(timed ? { gpu: timed } : {}),
 				width: Math.max(width, 1),
 				height: Math.max(height, 1),
 				preference: ['webgpu'],
+				// Transparent, so the panel's own surface shows around the picture: `backgroundAlpha < 1` alone makes the
+				// root target transparent (pixi's ViewSystem) and the canvas premultiplied, cleared to rgba(0, 0, 0, 0).
+				// No `background` colour beside it: pixi's BackgroundSystem sets the colour before the alpha, and a
+				// transparent colour met while the alpha is still 1 is warned of as an opaque canvas.
 				backgroundAlpha: 0,
-				background: 'transparent',
 				antialias: true,
 				resolution: window.devicePixelRatio || 1,
 				autoDensity: true,
 			});
 			if (destroyed) {
 				app.destroy(true, { children: true });
+				timed?.device.destroy();
 				return;
 			}
 			const canvas = app.canvas as HTMLCanvasElement;
@@ -225,6 +239,7 @@
 		}
 
 		start().catch(async (err: unknown) => {
+			if (!initialized) timed?.device.destroy();
 			if (destroyed) return;
 			const reason = await gpuUnsupportedReason();
 			onerror?.(
@@ -241,7 +256,10 @@
 			image?.destroy();
 			plugin = null;
 			meter?.dispose();
-			if (initialized) app.destroy(true, { children: true });
+			if (initialized) {
+				app.destroy(true, { children: true });
+				timed?.device.destroy();
+			}
 		};
 	});
 

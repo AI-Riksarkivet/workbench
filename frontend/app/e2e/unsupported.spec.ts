@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './session';
 
 // A browser that cannot run the app (ADR 0018), in the `no-webgpu` project (Chromium with no GPU adapter, whose app
 // starts and stops in its `init` hook) and the `firefox` project (no WebGPU, stopped by `/browser-check.js` before any

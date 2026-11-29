@@ -1,8 +1,8 @@
-import { expect as baseExpect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import type { MockIdentity } from './mock-oidc';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { EDGE } from './ports';
-import { callsOf, person, signIn } from './session';
+import { expect as baseExpect, test, callsOf, person, signIn } from './session';
 
 // A dataset's views as panels of its one dock, the atlas, the graph and the tree, in a browser whose GPU adapter answers
 // with none only after the app has started (`adapterAnswersLate`): the panels that draw with WebGPU refuse plainly and
@@ -193,9 +193,20 @@ test('the tree drills into a branch, and a topic chosen lists its rows in the re
 });
 
 test('each view says when nothing is built yet, and when its door fails', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/datasets\/lake~acme%24nope/,
+		'the test opens a dataset that does not exist',
+	);
+	consoleGuard.allowRefusal(
+		500,
+		/\/api\/viewer\/api\/(atlas\/status|graph\/status|topics)/,
+		'the test fails each view’s door with a 500',
+	);
 	const who = person('Margaret');
 	await signIn(context, who);
 	for (const path of ['/api/atlas/status', '/api/graph/status', '/api/topics']) {
@@ -228,9 +239,15 @@ test('each view says when nothing is built yet, and when its door fails', async 
 });
 
 test('a failed atlas or graph read is tried again, and the panel works once it answers', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		500,
+		/\/api\/viewer\/api\/(atlas|graph)\/status/,
+		'the test fails the atlas and graph reads once',
+	);
 	const who = person('Edsger');
 	await signIn(context, who);
 	for (const [panel, door, after] of [
@@ -329,9 +346,15 @@ test('a reload, or the link sent to someone else, shows the search, the row open
 });
 
 test('a failed graph read is asked once, and Try again asks exactly once more', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
+	consoleGuard.allowRefusal(
+		500,
+		/\/api\/viewer\/api\/graph\/subgraph/,
+		'the test fails the graph read',
+	);
 	const who = person('Barbara');
 	await signIn(context, who);
 	await fault(page, who, '/api/graph/subgraph', 'fail');

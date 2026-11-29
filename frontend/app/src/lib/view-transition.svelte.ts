@@ -16,7 +16,13 @@ export const viewTransitions = {
 /** Count `transition` as running until its animation has finished, skipped or failed. */
 export function track(transition: ViewTransition): void {
 	running += 1;
-	void transition.finished.finally(() => {
+	const ended = (): void => {
 		running -= 1;
-	});
+	};
+	// A transition another one overtook is skipped, and one whose navigation was aborted fails its update (the root
+	// layout's callback awaits the navigation, `+layout.svelte`): both are a navigation's ordinary outcomes, so the three
+	// promises such a transition rejects are handled here rather than left uncaught.
+	void transition.updateCallbackDone.catch(() => {});
+	void transition.ready.catch(() => {});
+	void transition.finished.then(ended, ended);
 }
