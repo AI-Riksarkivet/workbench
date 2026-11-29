@@ -39,6 +39,7 @@
 		"oidc-client-ts": "3.5.0",
 		"pixi.js": "^8.19.0",
 		"tailwindcss": "^4.3.3",
+		"typegpu": "0.12.11",
 		"valibot": "^1.4.2",
 		"yaml": "^2.9.0"
 	},

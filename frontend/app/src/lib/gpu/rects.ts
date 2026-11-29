@@ -2,144 +2,105 @@
  * Coloured rectangles on a WebGPU canvas, drawn as one instanced quad each: what a recording's time axis is made of (the
  * waveform's columns, the lanes, the segments and regions, a track's keyframes, the playhead). Hand-written rather than a
  * plotting library because the waveform must draw with WebGPU (#10) and needs nothing a quad does not give; the bring-up is
- * the canvases' shared one (`webgpu.ts`).
+ * the canvases' shared one (`webgpu.ts`), and the buffers, layouts and pipeline are TypeGPU's, laid out by their schemas.
  *
  * Rectangles are in CSS pixels from the canvas's top left, with straight (not premultiplied) colours; the canvas is
  * sized in device pixels by the caller's `resize`. Drawn on demand: nothing animates unless the caller draws again.
  */
-import { acquireGpuCanvas } from './webgpu.ts';
+import { d, tgpu, type TgpuRenderPipeline, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { acquireGpuCanvas, writeVertices, type VertexBuffer } from './webgpu.ts';
 
-/** Floats per rectangle: x0, y0, x1, y1, then r, g, b, a in [0, 1]. */
-export const RECT_FLOATS = 8;
+/** One rectangle: its corners (x0, y0, x1, y1), then its colour (r, g, b, a in [0, 1]). */
+const Rect = d.struct({ rect: d.vec4f, colour: d.vec4f });
+const rectLayout = tgpu.vertexLayout(d.arrayOf(Rect), 'instance');
 
-const SHADER = /* wgsl */ `
-struct View { size: vec2f };
-@group(0) @binding(0) var<uniform> view: View;
+/** Floats per rectangle, in `Rect`'s order: what a caller packs each rectangle into. */
+export const RECT_FLOATS = d.sizeOf(Rect) / Float32Array.BYTES_PER_ELEMENT;
 
-struct Out {
-	@builtin(position) position: vec4f,
-	@location(0) colour: vec4f,
-};
-
-@vertex
-fn vs(@builtin(vertex_index) corner: u32, @location(0) rect: vec4f, @location(1) colour: vec4f) -> Out {
-	let xs = array<f32, 6>(0.0, 1.0, 0.0, 0.0, 1.0, 1.0);
-	let ys = array<f32, 6>(0.0, 0.0, 1.0, 1.0, 0.0, 1.0);
-	let p = vec2f(mix(rect.x, rect.z, xs[corner]), mix(rect.y, rect.w, ys[corner]));
-	var out: Out;
-	out.position = vec4f(p.x / view.size.x * 2.0 - 1.0, 1.0 - p.y / view.size.y * 2.0, 0.0, 1.0);
-	out.colour = colour;
-	return out;
-}
-
-@fragment
-fn fs(in: Out) -> @location(0) vec4f {
-	return vec4f(in.colour.rgb * in.colour.a, in.colour.a);
-}
-`;
+/** The canvas's size in CSS pixels. */
+const View = d.struct({ size: d.vec2f });
 
 export class RectRenderer {
 	private capacity = 0;
-	private instances: GPUBuffer | null = null;
+	private instances: VertexBuffer<typeof rectLayout> | null = null;
+	private bound: TgpuRenderPipeline | null = null;
 	private destroyed = false;
 
 	private constructor(
-		private readonly device: GPUDevice,
+		private readonly root: TgpuRoot,
 		private readonly context: GPUCanvasContext,
-		private readonly pipeline: GPURenderPipeline,
-		private readonly uniforms: GPUBuffer,
-		private readonly bindGroup: GPUBindGroup,
+		private readonly pipeline: TgpuRenderPipeline,
+		private readonly view: TgpuUniform<typeof View>,
 	) {}
 
 	/** A renderer on `canvas`, or the reason there is none (no WebGPU here). */
 	static async create(canvas: HTMLCanvasElement): Promise<RectRenderer | { reason: string }> {
 		const gpu = await acquireGpuCanvas(canvas);
 		if (!gpu.ok) return { reason: gpu.reason };
-		const { device, ctx, format } = gpu;
-		const module = device.createShaderModule({ code: SHADER });
-		const pipeline = device.createRenderPipeline({
-			layout: 'auto',
-			vertex: {
-				module,
-				entryPoint: 'vs',
-				buffers: [
-					{
-						arrayStride: RECT_FLOATS * 4,
-						stepMode: 'instance',
-						attributes: [
-							{ shaderLocation: 0, offset: 0, format: 'float32x4' },
-							{ shaderLocation: 1, offset: 16, format: 'float32x4' },
-						],
-					},
-				],
-			},
-			fragment: {
-				module,
-				entryPoint: 'fs',
-				targets: [
-					{
-						format,
-						blend: {
-							color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-							alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-						},
-					},
-				],
+		const { root, context, format } = gpu;
+		const view = root.createUniform(View);
+		const vertex = tgpu.vertexFn({
+			in: { corner: d.builtin.vertexIndex, rect: d.vec4f, colour: d.vec4f },
+			out: { position: d.builtin.position, colour: d.vec4f },
+		}) /* wgsl */ `{
+	let xs = array<f32, 6>(0.0, 1.0, 0.0, 0.0, 1.0, 1.0);
+	let ys = array<f32, 6>(0.0, 0.0, 1.0, 1.0, 0.0, 1.0);
+	let p = vec2f(mix(in.rect.x, in.rect.z, xs[in.corner]), mix(in.rect.y, in.rect.w, ys[in.corner]));
+	let position = vec4f(p.x / view.size.x * 2.0 - 1.0, 1.0 - p.y / view.size.y * 2.0, 0.0, 1.0);
+	return Out(position, in.colour);
+}`.$uses({ view });
+		const fragment = tgpu.fragmentFn({
+			in: { colour: d.vec4f },
+			out: d.vec4f,
+		}) /* wgsl */ `{
+	return vec4f(in.colour.rgb * in.colour.a, in.colour.a);
+}`;
+		const pipeline = root.createRenderPipeline({
+			attribs: rectLayout.attrib,
+			vertex,
+			fragment,
+			targets: {
+				format,
+				blend: {
+					color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+					alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+				},
 			},
 			primitive: { topology: 'triangle-list' },
 		});
-		const uniforms = device.createBuffer({
-			size: 16,
-			usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-		});
-		const bindGroup = device.createBindGroup({
-			layout: pipeline.getBindGroupLayout(0),
-			entries: [{ binding: 0, resource: { buffer: uniforms } }],
-		});
-		return new RectRenderer(device, ctx, pipeline, uniforms, bindGroup);
+		// Built now rather than on the first draw, as a raw `createRenderPipeline` was.
+		pipeline.initSync();
+		return new RectRenderer(root, context, pipeline, view);
 	}
 
 	/** Draw `rects` (`RECT_FLOATS` floats each, `count` of them) over a canvas `width` x `height` CSS pixels, cleared to
 	 *  transparent first. */
 	draw(rects: Float32Array, count: number, width: number, height: number): void {
 		if (this.destroyed || width <= 0 || height <= 0) return;
-		const { device } = this;
+		const { root } = this;
 		if (count > this.capacity) {
 			this.instances?.destroy();
 			this.capacity = Math.max(1024, 2 ** Math.ceil(Math.log2(count)));
-			this.instances = device.createBuffer({
-				size: this.capacity * RECT_FLOATS * 4,
-				usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-			});
+			this.instances = root.createBuffer(rectLayout.schemaForCount(this.capacity)).$usage('vertex');
+			this.bound = this.pipeline.with(rectLayout, this.instances);
 		}
-		device.queue.writeBuffer(this.uniforms, 0, new Float32Array([width, height, 0, 0]));
+		this.view.write({ size: d.vec2f(width, height) });
 		if (count > 0 && this.instances)
-			device.queue.writeBuffer(
-				this.instances,
-				0,
-				rects.buffer,
-				rects.byteOffset,
-				count * RECT_FLOATS * 4,
-			);
-		const encoder = device.createCommandEncoder();
+			writeVertices(root, this.instances, rects.subarray(0, count * RECT_FLOATS));
+		const encoder = root.createCommandEncoder();
 		const pass = encoder.beginRenderPass({
 			colorAttachments: [
 				{
-					view: this.context.getCurrentTexture().createView(),
+					view: this.context,
 					clearValue: { r: 0, g: 0, b: 0, a: 0 },
 					loadOp: 'clear',
 					storeOp: 'store',
 				},
 			],
 		});
-		if (count > 0 && this.instances) {
-			pass.setPipeline(this.pipeline);
-			pass.setBindGroup(0, this.bindGroup);
-			pass.setVertexBuffer(0, this.instances);
-			pass.draw(6, count);
-		}
+		if (count > 0 && this.bound) this.bound.with(pass).draw(6, count);
 		pass.end();
-		device.queue.submit([encoder.finish()]);
+		encoder.submit();
 	}
 
 	/** Release the device: a time axis that unmounts gives its GPU back. */
@@ -147,8 +108,8 @@ export class RectRenderer {
 		if (this.destroyed) return;
 		this.destroyed = true;
 		this.instances?.destroy();
-		this.uniforms.destroy();
-		this.device.destroy();
+		this.view.buffer.destroy();
+		this.root.destroy();
 	}
 }
 

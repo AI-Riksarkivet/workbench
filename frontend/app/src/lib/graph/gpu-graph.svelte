@@ -1,11 +1,43 @@
+<script lang="ts" module>
+	import { d, tgpu } from 'typegpu';
+
+	/** The uniforms both pipelines read; their layout is the schema's. */
+	const Uniforms = d.struct({
+		center: d.vec2f,
+		scale: d.f32,
+		lineWidth: d.f32, // device px
+		resolution: d.vec2f,
+		edgeAlpha: d.f32, // 0..1
+		dimmed: d.f32, // 0..1
+		edgeRgb: d.vec3f,
+	});
+
+	/** An edge: its two ends in data coords (ax, ay, bx, by). */
+	const edgeLayout = tgpu.vertexLayout(d.arrayOf(d.vec4f), 'instance');
+	// A node's attributes, each in a buffer of its own so each is re-uploaded alone.
+	const positionLayout = tgpu.vertexLayout(d.arrayOf(d.vec2f), 'instance');
+	/** Diameter, device px. */
+	const sizeLayout = tgpu.vertexLayout(d.arrayOf(d.f32), 'instance');
+	/** The category RGB (alpha byte unused). */
+	const colourLayout = tgpu.vertexLayout(d.disarrayOf(d.unorm8x4), 'instance');
+	/** The state enum in `.x`, its one byte padded to the four a vertex attribute takes. */
+	const stateLayout = tgpu.vertexLayout(d.disarrayOf(d.uint8x4), 'instance');
+</script>
+
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import type { TgpuRenderPipeline, TgpuRoot, TgpuUniform } from 'typegpu';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
-	import { acquireGpuCanvas } from '#lib/gpu/webgpu.ts';
+	import {
+		acquireGpuCanvas,
+		vertexBufferFor,
+		writeVertices,
+		type VertexBuffer,
+	} from '#lib/gpu/webgpu.ts';
 	/**
 	 * gpu-graph — a self-contained WebGPU node-link renderer for the KG explorer.
 	 *
-	 * A sibling of atlas/gpu-scatter: same device/context init, data-space pan +
+	 * A sibling of atlas/gpu-scatter, also drawn through TypeGPU: same device/context init, data-space pan +
 	 * cursor-anchored wheel zoom, coalesced rAF redraw, and instanced-quad node
 	 * sprites. Two differences make it a graph renderer:
 	 *   1. positions arrive as plain Float32Array (node counts are small, ≤ ~2000),
@@ -78,23 +110,12 @@
 	let posTick = $state(0);
 
 	// GPU handles (plain refs; not reactive)
-	let device: GPUDevice | null = null;
-	let ctx: GPUCanvasContext | null = null;
-	let nodePipeline: GPURenderPipeline | null = null;
-	let edgePipeline: GPURenderPipeline | null = null;
-	let uniformBuffer: GPUBuffer | null = null;
-	let nodeBindGroup: GPUBindGroup | null = null;
-	let edgeBindGroup: GPUBindGroup | null = null;
-	let posBuffer: GPUBuffer | null = null;
-	let sizeBuffer: GPUBuffer | null = null;
-	let colorBuffer: GPUBuffer | null = null;
-	let stateBuffer: GPUBuffer | null = null;
-	let edgeBuffer: GPUBuffer | null = null;
-	let posCapacity = 0;
-	let sizeCapacity = 0;
-	let colorCapacity = 0;
-	let stateCapacity = 0;
-	let edgeCapacity = 0;
+	let gpu: GpuHandles | null = null;
+	let posBuffer: VertexBuffer<typeof positionLayout> | null = null;
+	let sizeBuffer: VertexBuffer<typeof sizeLayout> | null = null;
+	let colorBuffer: VertexBuffer<typeof colourLayout> | null = null;
+	let stateBuffer: VertexBuffer<typeof stateLayout> | null = null;
+	let edgeBuffer: VertexBuffer<typeof edgeLayout> | null = null;
 	let nodeCount = 0;
 	let edgeCount = 0;
 	let ready = false;
@@ -114,194 +135,123 @@
 		return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255, a: 1 };
 	}
 
-	// One module, one shared uniform; two pipelines (edges drawn first, beneath).
-	const WGSL = `
-struct U {
-  center : vec2f,      // 0
-  scale : f32,         // 8
-  lineWidth : f32,     // 12 (device px)
-  resolution : vec2f,  // 16
-  edgeAlpha : f32,     // 24 (0..1)
-  dimmed : f32,        // 28 (0..1)
-  edgeRgb : vec3f,     // 32
-};
-@group(0) @binding(0) var<uniform> u : U;
-
-fn toClip(screen : vec2f) -> vec4f {
-  let clip = (screen / u.resolution) * 2.0 - vec2f(1.0, 1.0);
-  return vec4f(clip.x, -clip.y, 0.0, 1.0);   // flip Y (screen is y-down)
-}
-
-// ── edges: one instance per edge, a unit quad expanded into a screen ribbon ──
-@vertex
-fn vsEdge(@builtin(vertex_index) vi : u32, @location(0) seg : vec4f) -> @builtin(position) vec4f {
-  var T = array<f32,6>(0.0, 1.0, 0.0, 0.0, 1.0, 1.0);
-  var S = array<f32,6>(-0.5, -0.5, 0.5, 0.5, -0.5, 0.5);
-  let a = (seg.xy - u.center) * u.scale + u.resolution * 0.5;
-  let b = (seg.zw - u.center) * u.scale + u.resolution * 0.5;
-  var dir = b - a;
-  let len = max(length(dir), 1e-4);
-  dir = dir / len;
-  let perp = vec2f(-dir.y, dir.x);
-  let p = mix(a, b, T[vi]) + perp * (S[vi] * u.lineWidth);
-  return toClip(p);
-}
-
-@fragment
-fn fsEdge() -> @location(0) vec4f {
-  return vec4f(u.edgeRgb * u.edgeAlpha, u.edgeAlpha);  // premultiplied
-}
-
-// ── nodes: instanced round sprites, per-node size + colour + state ───────────
-struct VSOut {
-  @builtin(position) pos : vec4f,
-  @location(0) rgb : vec3f,
-  @location(1) quad : vec2f,
-  @location(2) @interpolate(flat) state : u32,
-};
-
-@vertex
-fn vsNode(@builtin(vertex_index) vi : u32,
-          @location(0) iPos : vec2f,
-          @location(1) iSize : f32,
-          @location(2) iColor : vec4f,
-          @location(3) iState : vec4u) -> VSOut {
-  var C = array<vec2f,6>(
-    vec2f(-0.5,-0.5), vec2f(0.5,-0.5), vec2f(-0.5,0.5),
-    vec2f(-0.5,0.5),  vec2f(0.5,-0.5), vec2f(0.5,0.5));
-  let corner = C[vi];
-  let screen = (iPos - u.center) * u.scale + u.resolution * 0.5;
-  let p = screen + corner * iSize;
-  var o : VSOut;
-  o.pos = toClip(p);
-  o.rgb = iColor.rgb;
-  o.quad = corner;
-  o.state = iState.x;
-  return o;
-}
-
-@fragment
-fn fsNode(@location(0) rgb : vec3f, @location(1) quad : vec2f,
-          @location(2) @interpolate(flat) state : u32) -> @location(0) vec4f {
-  if (state == 3u) { discard; }              // HIDDEN
-  if (dot(quad, quad) > 0.25) { discard; }   // round mask
-  var a : f32 = 1.0;
-  if (state == 2u) { a = u.dimmed; }         // DIMMED
-  return vec4f(rgb * a, a);                   // premultiplied
-}
-`;
-
 	type GpuHandles = {
-		device: GPUDevice;
-		ctx: GPUCanvasContext;
-		nodePipeline: GPURenderPipeline;
-		edgePipeline: GPURenderPipeline;
-		uniformBuffer: GPUBuffer;
-		nodeBindGroup: GPUBindGroup;
-		edgeBindGroup: GPUBindGroup;
+		root: TgpuRoot;
+		context: GPUCanvasContext;
+		nodePipeline: TgpuRenderPipeline;
+		edgePipeline: TgpuRenderPipeline;
+		uniforms: TgpuUniform<typeof Uniforms>;
 	};
 
+	// One shared uniform; two pipelines (edges drawn first, beneath).
 	async function initGpu(canvas: HTMLCanvasElement): Promise<GpuHandles | null> {
 		const acquired = await acquireGpuCanvas(canvas);
 		if (!acquired.ok) {
 			gpuError = acquired.reason;
 			return null;
 		}
-		const { device: dev, ctx: context, format: fmt } = acquired;
-		const blend = {
-			color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-			alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+		const { root, context, format } = acquired;
+		const uniforms = root.createUniform(Uniforms);
+		const target = {
+			format,
+			blend: {
+				color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+				alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+			},
 		} as const;
-		const module = dev.createShaderModule({ code: WGSL });
 
-		const edgePl = dev.createRenderPipeline({
-			layout: 'auto',
-			vertex: {
-				module,
-				entryPoint: 'vsEdge',
-				buffers: [
-					{
-						arrayStride: 16, // vec4f: ax, ay, bx, by (data coords)
-						stepMode: 'instance',
-						attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }],
-					},
-				],
+		const toClip = tgpu.fn([d.vec2f], d.vec4f) /* wgsl */ `(screen) {
+  let clip = (screen / u.resolution) * 2.0 - vec2f(1.0, 1.0);
+  return vec4f(clip.x, -clip.y, 0.0, 1.0);   // flip Y (screen is y-down)
+}`.$uses({ u: uniforms });
+
+		// ── edges: one instance per edge, a unit quad expanded into a screen ribbon ──
+		const vsEdge = tgpu.vertexFn({
+			in: { vi: d.builtin.vertexIndex, seg: d.vec4f },
+			out: { pos: d.builtin.position },
+		}) /* wgsl */ `{
+  var T = array<f32,6>(0.0, 1.0, 0.0, 0.0, 1.0, 1.0);
+  var S = array<f32,6>(-0.5, -0.5, 0.5, 0.5, -0.5, 0.5);
+  let a = (in.seg.xy - u.center) * u.scale + u.resolution * 0.5;
+  let b = (in.seg.zw - u.center) * u.scale + u.resolution * 0.5;
+  var dir = b - a;
+  let len = max(length(dir), 1e-4);
+  dir = dir / len;
+  let perp = vec2f(-dir.y, dir.x);
+  let p = mix(a, b, T[in.vi]) + perp * (S[in.vi] * u.lineWidth);
+  return Out(toClip(p));
+}`.$uses({ u: uniforms, toClip });
+
+		const fsEdge = tgpu.fragmentFn({ in: {}, out: d.vec4f }) /* wgsl */ `{
+  return vec4f(u.edgeRgb * u.edgeAlpha, u.edgeAlpha);  // premultiplied
+}`.$uses({ u: uniforms });
+
+		// ── nodes: instanced round sprites, per-node size + colour + state ───────────
+		const vsNode = tgpu.vertexFn({
+			in: {
+				vi: d.builtin.vertexIndex,
+				iPos: d.vec2f,
+				iSize: d.f32,
+				iColor: d.vec4f,
+				iState: d.vec4u,
 			},
-			fragment: { module, entryPoint: 'fsEdge', targets: [{ format: fmt, blend }] },
+			out: {
+				pos: d.builtin.position,
+				rgb: d.vec3f,
+				quad: d.vec2f,
+				state: d.interpolate('flat', d.u32),
+			},
+		}) /* wgsl */ `{
+  var C = array<vec2f,6>(
+    vec2f(-0.5,-0.5), vec2f(0.5,-0.5), vec2f(-0.5,0.5),
+    vec2f(-0.5,0.5),  vec2f(0.5,-0.5), vec2f(0.5,0.5));
+  let corner = C[in.vi];
+  let screen = (in.iPos - u.center) * u.scale + u.resolution * 0.5;
+  let p = screen + corner * in.iSize;
+  return Out(toClip(p), in.iColor.rgb, corner, in.iState.x);
+}`.$uses({ u: uniforms, toClip });
+
+		const fsNode = tgpu.fragmentFn({
+			in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
+			out: d.vec4f,
+		}) /* wgsl */ `{
+  if (in.state == 3u) { discard; }              // HIDDEN
+  if (dot(in.quad, in.quad) > 0.25) { discard; }   // round mask
+  var a : f32 = 1.0;
+  if (in.state == 2u) { a = u.dimmed; }         // DIMMED
+  return vec4f(in.rgb * a, a);                   // premultiplied
+}`.$uses({ u: uniforms });
+
+		const edgePipeline = root.createRenderPipeline({
+			attribs: { seg: edgeLayout.attrib },
+			vertex: vsEdge,
+			fragment: fsEdge,
+			targets: target,
+			primitive: { topology: 'triangle-list' },
+		});
+		const nodePipeline = root.createRenderPipeline({
+			attribs: {
+				iPos: positionLayout.attrib,
+				iSize: sizeLayout.attrib,
+				iColor: colourLayout.attrib,
+				iState: stateLayout.attrib,
+			},
+			vertex: vsNode,
+			fragment: fsNode,
+			targets: target,
 			primitive: { topology: 'triangle-list' },
 		});
 
-		const nodePl = dev.createRenderPipeline({
-			layout: 'auto',
-			vertex: {
-				module,
-				entryPoint: 'vsNode',
-				buffers: [
-					{
-						arrayStride: 8,
-						stepMode: 'instance',
-						attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }],
-					},
-					{
-						arrayStride: 4,
-						stepMode: 'instance',
-						attributes: [{ shaderLocation: 1, offset: 0, format: 'float32' }],
-					},
-					{
-						arrayStride: 4,
-						stepMode: 'instance',
-						attributes: [{ shaderLocation: 2, offset: 0, format: 'unorm8x4' }],
-					},
-					{
-						arrayStride: 4,
-						stepMode: 'instance',
-						attributes: [{ shaderLocation: 3, offset: 0, format: 'uint8x4' }],
-					},
-				],
-			},
-			fragment: { module, entryPoint: 'fsNode', targets: [{ format: fmt, blend }] },
-			primitive: { topology: 'triangle-list' },
-		});
+		// Build both now rather than on the first draw, as a raw `createRenderPipeline` did.
+		edgePipeline.initSync();
+		nodePipeline.initSync();
 
-		const ubo = dev.createBuffer({
-			size: 48,
-			usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-		});
-		const mk = (pl: GPURenderPipeline) =>
-			dev.createBindGroup({
-				layout: pl.getBindGroupLayout(0),
-				entries: [{ binding: 0, resource: { buffer: ubo } }],
-			});
-
-		return {
-			device: dev,
-			ctx: context,
-			nodePipeline: nodePl,
-			edgePipeline: edgePl,
-			uniformBuffer: ubo,
-			nodeBindGroup: mk(nodePl),
-			edgeBindGroup: mk(edgePl),
-		};
-	}
-
-	function ensure(
-		buf: GPUBuffer | null,
-		byteLength: number,
-		capacity: number,
-	): [GPUBuffer, number] {
-		const dev = device!;
-		const size = Math.max(byteLength, 4); // GPU buffers must be non-empty
-		if (buf && size <= capacity) return [buf, capacity];
-		if (buf) buf.destroy();
-		return [
-			dev.createBuffer({ size, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }),
-			size,
-		];
+		return { root, context, nodePipeline, edgePipeline, uniforms };
 	}
 
 	function uploadPositions(): void {
-		const dev = device;
-		if (!dev) return;
+		if (!gpu) return;
+		const { root } = gpu;
 		const n = Math.min(nodesX.length, nodesY.length);
 		nodeCount = n;
 		const inter = new Float32Array(n * 2);
@@ -309,22 +259,26 @@ fn fsNode(@location(0) rgb : vec3f, @location(1) quad : vec2f,
 			inter[i * 2] = nodesX[i]!;
 			inter[i * 2 + 1] = nodesY[i]!;
 		}
-		[posBuffer, posCapacity] = ensure(posBuffer, inter.byteLength, posCapacity);
-		dev.queue.writeBuffer(posBuffer, 0, inter.buffer, inter.byteOffset, inter.byteLength);
+		posBuffer = vertexBufferFor(positionLayout, posBuffer, n, (schema) =>
+			root.createBuffer(schema).$usage('vertex'),
+		);
+		if (n > 0) writeVertices(root, posBuffer, inter);
 	}
 
 	function uploadSize(): void {
-		const dev = device;
-		if (!dev) return;
+		if (!gpu) return;
+		const { root } = gpu;
 		const n = nodeCount;
 		const arr = nodeSize.length >= n ? nodeSize.subarray(0, n) : new Float32Array(n).fill(10);
-		[sizeBuffer, sizeCapacity] = ensure(sizeBuffer, arr.byteLength, sizeCapacity);
-		dev.queue.writeBuffer(sizeBuffer, 0, arr.buffer, arr.byteOffset, arr.byteLength);
+		sizeBuffer = vertexBufferFor(sizeLayout, sizeBuffer, n, (schema) =>
+			root.createBuffer(schema).$usage('vertex'),
+		);
+		if (n > 0) writeVertices(root, sizeBuffer, arr);
 	}
 
 	function uploadColor(): void {
-		const dev = device;
-		if (!dev) return;
+		if (!gpu) return;
+		const { root } = gpu;
 		const n = nodeCount;
 		const rgba = new Uint8Array(n * 4);
 		for (let i = 0; i < n; i++) {
@@ -332,23 +286,27 @@ fn fsNode(@location(0) rgb : vec3f, @location(1) quad : vec2f,
 			rgba[i * 4 + 1] = nodeRgb[i * 3 + 1] ?? 0;
 			rgba[i * 4 + 2] = nodeRgb[i * 3 + 2] ?? 0;
 		}
-		[colorBuffer, colorCapacity] = ensure(colorBuffer, rgba.byteLength, colorCapacity);
-		dev.queue.writeBuffer(colorBuffer, 0, rgba.buffer, rgba.byteOffset, rgba.byteLength);
+		colorBuffer = vertexBufferFor(colourLayout, colorBuffer, n, (schema) =>
+			root.createBuffer(schema).$usage('vertex'),
+		);
+		if (n > 0) writeVertices(root, colorBuffer, rgba);
 	}
 
 	function uploadState(): void {
-		const dev = device;
-		if (!dev) return;
+		if (!gpu) return;
+		const { root } = gpu;
 		const n = nodeCount;
 		const padded = new Uint8Array(n * 4);
 		for (let i = 0; i < n; i++) padded[i * 4] = nodeState[i] ?? 0;
-		[stateBuffer, stateCapacity] = ensure(stateBuffer, padded.byteLength, stateCapacity);
-		dev.queue.writeBuffer(stateBuffer, 0, padded.buffer, padded.byteOffset, padded.byteLength);
+		stateBuffer = vertexBufferFor(stateLayout, stateBuffer, n, (schema) =>
+			root.createBuffer(schema).$usage('vertex'),
+		);
+		if (n > 0) writeVertices(root, stateBuffer, padded);
 	}
 
 	function uploadEdges(): void {
-		const dev = device;
-		if (!dev) return;
+		if (!gpu) return;
+		const { root } = gpu;
 		const m = Math.floor(edges.length / 2);
 		edgeCount = m;
 		const seg = new Float32Array(m * 4);
@@ -360,8 +318,10 @@ fn fsNode(@location(0) rgb : vec3f, @location(1) quad : vec2f,
 			seg[e * 4 + 2] = nodesX[b] ?? 0;
 			seg[e * 4 + 3] = nodesY[b] ?? 0;
 		}
-		[edgeBuffer, edgeCapacity] = ensure(edgeBuffer, seg.byteLength, edgeCapacity);
-		dev.queue.writeBuffer(edgeBuffer, 0, seg.buffer, seg.byteOffset, seg.byteLength);
+		edgeBuffer = vertexBufferFor(edgeLayout, edgeBuffer, m, (schema) =>
+			root.createBuffer(schema).$usage('vertex'),
+		);
+		if (m > 0) writeVertices(root, edgeBuffer, seg);
 	}
 
 	function fit(): void {
@@ -391,57 +351,44 @@ fn fsNode(@location(0) rgb : vec3f, @location(1) quad : vec2f,
 	}
 
 	function draw(): void {
-		const dev = device;
-		const context = ctx;
 		const canvas = gpuCanvas;
-		if (!dev || !context || !canvas || !nodePipeline || !edgePipeline || !uniformBuffer) return;
+		if (!gpu || !canvas) return;
+		const { root, context, nodePipeline, edgePipeline, uniforms } = gpu;
 		const resW = Math.max(1, Math.round(width * dpr));
 		const resH = Math.max(1, Math.round(height * dpr));
 		if (canvas.width !== resW) canvas.width = resW;
 		if (canvas.height !== resH) canvas.height = resH;
 
-		const u = new Float32Array(12); // 48 bytes
-		u[0] = center[0];
-		u[1] = center[1];
-		u[2] = scale;
-		u[3] = Math.max(1, 2 * dpr); // lineWidth
-		u[4] = resW;
-		u[5] = resH;
-		u[6] = Math.max(0, Math.min(255, edgeAlpha)) / 255;
-		u[7] = DIMMED_ALPHA;
-		u[8] = EDGE_RGB[0];
-		u[9] = EDGE_RGB[1];
-		u[10] = EDGE_RGB[2];
-		dev.queue.writeBuffer(uniformBuffer, 0, u.buffer, u.byteOffset, u.byteLength);
+		uniforms.write({
+			center: d.vec2f(center[0], center[1]),
+			scale,
+			lineWidth: Math.max(1, 2 * dpr),
+			resolution: d.vec2f(resW, resH),
+			edgeAlpha: Math.max(0, Math.min(255, edgeAlpha)) / 255,
+			dimmed: DIMMED_ALPHA,
+			edgeRgb: d.vec3f(...EDGE_RGB),
+		});
 
-		const enc = dev.createCommandEncoder();
-		const pass = enc.beginRenderPass({
+		const encoder = root.createCommandEncoder();
+		const pass = encoder.beginRenderPass({
 			colorAttachments: [
-				{
-					view: context.getCurrentTexture().createView(),
-					clearValue: clearRgb(background),
-					loadOp: 'clear',
-					storeOp: 'store',
-				},
+				{ view: context, clearValue: clearRgb(background), loadOp: 'clear', storeOp: 'store' },
 			],
 		});
-		if (edgeCount > 0 && edgeBuffer && edgeBindGroup) {
-			pass.setPipeline(edgePipeline);
-			pass.setBindGroup(0, edgeBindGroup);
-			pass.setVertexBuffer(0, edgeBuffer);
-			pass.draw(6, edgeCount);
+		if (edgeCount > 0 && edgeBuffer) {
+			edgePipeline.with(edgeLayout, edgeBuffer).with(pass).draw(6, edgeCount);
 		}
-		if (nodeCount > 0 && posBuffer && sizeBuffer && colorBuffer && stateBuffer && nodeBindGroup) {
-			pass.setPipeline(nodePipeline);
-			pass.setBindGroup(0, nodeBindGroup);
-			pass.setVertexBuffer(0, posBuffer);
-			pass.setVertexBuffer(1, sizeBuffer);
-			pass.setVertexBuffer(2, colorBuffer);
-			pass.setVertexBuffer(3, stateBuffer);
-			pass.draw(6, nodeCount);
+		if (nodeCount > 0 && posBuffer && sizeBuffer && colorBuffer && stateBuffer) {
+			nodePipeline
+				.with(positionLayout, posBuffer)
+				.with(sizeLayout, sizeBuffer)
+				.with(colourLayout, colorBuffer)
+				.with(stateLayout, stateBuffer)
+				.with(pass)
+				.draw(6, nodeCount);
 		}
 		pass.end();
-		dev.queue.submit([enc.finish()]);
+		encoder.submit();
 	}
 
 	function screenToData(cssX: number, cssY: number): [number, number] {
@@ -478,22 +425,16 @@ fn fsNode(@location(0) rgb : vec3f, @location(1) quad : vec2f,
 			const h = await initGpu(canvas);
 			if (!h) return;
 			if (cancelled) {
-				h.device.destroy();
+				h.root.destroy();
 				return;
 			}
-			device = h.device;
+			gpu = h;
 			// A device lost while drawing (a driver reset, the browser reclaiming the GPU) is said, with a way
 			// to draw again; one this component destroyed on unmount is not.
-			void h.device.lost.then((info) => {
+			void h.root.device.lost.then((info) => {
 				if (cancelled || info.reason === 'destroyed') return;
 				lostDetail = info.message || 'the browser gave no reason';
 			});
-			ctx = h.ctx;
-			nodePipeline = h.nodePipeline;
-			edgePipeline = h.edgePipeline;
-			uniformBuffer = h.uniformBuffer;
-			nodeBindGroup = h.nodeBindGroup;
-			edgeBindGroup = h.edgeBindGroup;
 			ready = true;
 			uploadPositions();
 			uploadSize();
@@ -515,16 +456,11 @@ fn fsNode(@location(0) rgb : vec3f, @location(1) quad : vec2f,
 				cancelAnimationFrame(drawRaf);
 				drawRaf = 0;
 			}
-			for (const b of [posBuffer, sizeBuffer, colorBuffer, stateBuffer, edgeBuffer, uniformBuffer])
-				b?.destroy();
-			if (device) device.destroy();
-			device = null;
-			ctx = null;
-			nodePipeline = null;
-			edgePipeline = null;
-			uniformBuffer = null;
+			for (const b of [posBuffer, sizeBuffer, colorBuffer, stateBuffer, edgeBuffer]) b?.destroy();
+			gpu?.uniforms.buffer.destroy();
+			gpu?.root.destroy();
+			gpu = null;
 			posBuffer = sizeBuffer = colorBuffer = stateBuffer = edgeBuffer = null;
-			posCapacity = sizeCapacity = colorCapacity = stateCapacity = edgeCapacity = 0;
 			ready = false;
 		};
 	});
