@@ -6,8 +6,8 @@ the frames table from the ``visual`` vector binding (else the ``frames``
 capability), and the doc-key whitelist pattern from ``declared.identity`` —
 that regex is the SQL-injection guard for every interpolated doc key.
 
-Blob reads go through ``ds.take_blobs(..., ids=[rowid])`` — lazy, seekable
-``BlobFile`` handles — so an HTTP Range maps directly to ``seek(start) +
+Blob reads go through ``open_blob(ds, column, rowid, source)`` (`workbench.lancekit.blob_reads`): lazy, seekable
+handles, an external blob only where its source declares, so an HTTP Range maps directly to ``seek(start) +
 read(length)``. ``ids`` are stable logical row ids that survive deletes and
 compaction; positional ``indices`` are not, so they are never used here.
 """
@@ -25,7 +25,6 @@ from typing import Annotated
 import lance
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
-from lance.blob import BlobFile
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -33,6 +32,7 @@ from viewer.api.security import READS_DATASET, CallerDep
 from viewer.services.clips import MAX_CLIP_S, build_clip
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.blob_reads import MediaFile, open_blob
 from workbench.lancekit.descriptor import DocumentBinding
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
@@ -40,6 +40,7 @@ from workbench.lancekit.registry import DatasetHandle, table_dataset
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.frames import frame_row
 from workbench.media.state import AppState, dataset_handle
+from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
 logger = logging.getLogger(__name__)
@@ -94,9 +95,11 @@ def rowid_for_doc(ds: lance.LanceDataset, doc_key: str, doc_id: str) -> int | No
     return int(t.column("_rowid")[0].as_py())
 
 
-def stream_blob_range(ds: lance.LanceDataset, column: str, rowid: int, *, start: int, end: int) -> Iterator[bytes]:
-    """Yield bytes of the inclusive ``[start, end]`` range from a blob column."""
-    blob = ds.take_blobs(column, ids=[rowid])[0]
+def stream_blob_range(
+    ds: lance.LanceDataset, column: str, rowid: int, source: RaskSource | NamespaceSource | TablesSource, *, start: int, end: int
+) -> Iterator[bytes]:
+    """Yield bytes of the inclusive ``[start, end]`` range from a blob column of a table of ``source``."""
+    blob = open_blob(ds, column, rowid, source)
     if blob is None:
         # NOT A RAISE. `payload_size` has already refused a null payload with a 404, before any response
         # object existed. Reaching here means that guard was bypassed — and by now the headers are on the
@@ -116,7 +119,7 @@ def stream_blob_range(ds: lance.LanceDataset, column: str, rowid: int, *, start:
             yield chunk
 
 
-def _handle_size(f: BlobFile) -> int:
+def _handle_size(f: MediaFile) -> int:
     """Length of an open blob handle, leaving the read position at the start.
 
     The `size()` fallback is for handles that predate it; the re-seek is not cosmetic — the fallback
@@ -131,7 +134,7 @@ def _handle_size(f: BlobFile) -> int:
         return size
 
 
-def blob_response(blob: BlobFile, *, mime: str, empty_detail: str) -> Response:
+def blob_response(blob: MediaFile, *, mime: str, empty_detail: str) -> Response:
     """Serve a derivative blob, buffering it only while it stays small.
 
     Takes the OPEN HANDLE rather than `(ds, column, rowid)`: both callers have already taken it and
@@ -156,7 +159,7 @@ def blob_response(blob: BlobFile, *, mime: str, empty_detail: str) -> Response:
     return Response(content=data, media_type=media_type, headers={**_DERIVATIVE_CACHE, **safety})
 
 
-def _stream_handle(blob: BlobFile | BytesIO, size: int) -> Iterator[bytes]:
+def _stream_handle(blob: MediaFile | BytesIO, size: int) -> Iterator[bytes]:
     """Yield a whole payload handle in bounded chunks, closing it when the client goes away.
 
     ``BytesIO`` beside ``BlobFile`` because `pages._take_page` serves a plain ``large_binary``
@@ -223,7 +226,7 @@ def parse_range(header: str, total: int) -> ByteRange | RangeVerdict:
     return ByteRange(start=start, end=min(end, total - 1))
 
 
-def payload_size(ds: lance.LanceDataset, column: str, rowid: int) -> int:
+def payload_size(ds: lance.LanceDataset, column: str, rowid: int, source: RaskSource | NamespaceSource | TablesSource) -> int:
     """Probe a blob's size without reading its contents; refuse a row that has no payload.
 
     ONE PROBE, ONE DECISION. A null payload is a 404 problem+json, like every other absence on this path, and it must
@@ -232,8 +235,7 @@ def payload_size(ds: lance.LanceDataset, column: str, rowid: int) -> int:
     unhandled-ASGI traceback. Merged into the size probe rather than added beside it because `take_blobs` is
     object-store IO on a media route, and a separate guard would double it.
     """
-    blob = ds.take_blobs(column, ids=[rowid])[0]
-    # pylance 10.0.0 puts `None` in a null payload's slot; 9.0.0 omitted the row entirely.
+    blob = open_blob(ds, column, rowid, source)
     if blob is None:
         raise NotFoundError("media not available")
     with blob as f:
@@ -272,12 +274,7 @@ def thumbnail(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetP
     if rowid is None:
         raise NotFoundError("doc_id not found")
     mime = _cell_value(ds, declared.identity.doc_key, doc_id, binding.thumbnail_mime, "image/jpeg")
-    # `[0]` can be None from pylance 10.0.0: `take_blobs` returns a same-length list with `None`
-    # in a null payload's slot, where 9.0.0 omitted the row entirely. Unguarded, `with blob as f:`
-    # raises AttributeError on `__enter__` and this endpoint answers 500 for a document whose
-    # payload is legitimately absent — a 404 is the honest answer and the one every other
-    # absence on this path already gives.
-    blob = ds.take_blobs(binding.thumbnail, ids=[rowid])[0]
+    blob = open_blob(ds, binding.thumbnail, rowid, handle.source)
     if blob is None:
         raise NotFoundError("no thumbnail for doc_id")
     return blob_response(blob, mime=mime, empty_detail="no thumbnail for doc_id")
@@ -299,17 +296,12 @@ def chunk_frame(
     segments = keys.split("/")
     if not all(re.fullmatch(r"-?\d{1,19}", segment) for segment in segments):
         raise ValidationError(f"a frame's key fields after the doc key are integers, not {keys!r}")
-    frame = frame_row(dataset_handle(state, dataset, caller), doc_id, tuple(int(segment) for segment in segments), frame_idx)
-    ds, blob_column, rowid, mime = frame.ds, frame.column, frame.row, frame.mime
-    try:
-        blob = ds.take_blobs(blob_column, ids=[rowid])[0]
-    except Exception as e:
-        logger.warning("frame blob read failed", exc_info=True)
-        raise NotFoundError("no frame for chunk") from e
-    # Same pylance-10 null slot as the sites above; the surrounding try only covers the take itself.
+    handle = dataset_handle(state, dataset, caller)
+    frame = frame_row(handle, doc_id, tuple(int(segment) for segment in segments), frame_idx)
+    blob = open_blob(frame.ds, frame.column, frame.row, handle.source)
     if blob is None:
         raise NotFoundError("no frame for chunk")
-    return blob_response(blob, mime=mime, empty_detail="frame body empty")
+    return blob_response(blob, mime=frame.mime, empty_detail="frame body empty")
 
 
 def _clip_source(state: AppState, dataset: str | None, caller: LakehouseCaller, doc_id: str) -> tuple[DatasetHandle, str, DocumentBinding]:
@@ -358,9 +350,9 @@ async def media_clip(
         rowid = rowid_for_doc(ds, handle.declared.identity.doc_key, doc_id)
         if rowid is None:
             raise NotFoundError("doc_id not found")
-        total = payload_size(ds, binding.media_blob, rowid)
+        total = payload_size(ds, binding.media_blob, rowid, handle.source)
         with path.open("wb") as out:
-            for chunk in stream_blob_range(ds, binding.media_blob, rowid, start=0, end=total - 1):
+            for chunk in stream_blob_range(ds, binding.media_blob, rowid, handle.source, start=0, end=total - 1):
                 out.write(chunk)
 
     # OFF THE LOOP, and refusing rather than queueing: `build_clip` takes a bounded slot and answers 503 with Retry-After
@@ -398,13 +390,7 @@ def media(caller: CallerDep, doc_id: str, request: Request, state: StateDep, dat
         raise NotFoundError("doc_id not found")
 
     mime, safety = served_media_type(_cell_value(ds, doc_key, doc_id, binding.mime, "application/octet-stream"))
-    try:
-        total = payload_size(ds, binding.media_blob, rowid)
-    except OSError as exc:
-        # External-URI media blob that doesn't resolve (dangling file://…): a
-        # 404 through the problem+json contract, not a bare 500 (the sibling
-        # chunk-frame path guards the identical take_blobs the same way).
-        raise NotFoundError("media not available") from exc
+    total = payload_size(ds, binding.media_blob, rowid, handle.source)
     range_hdr = request.headers.get("range")
     if range_hdr:
         rng = parse_range(range_hdr, total)
@@ -412,7 +398,7 @@ def media(caller: CallerDep, doc_id: str, request: Request, state: StateDep, dat
             return Response(status_code=416, headers={**safety, "Content-Range": f"bytes */{total}"})
         if isinstance(rng, ByteRange):
             return StreamingResponse(
-                stream_blob_range(ds, binding.media_blob, rowid, start=rng.start, end=rng.end),
+                stream_blob_range(ds, binding.media_blob, rowid, handle.source, start=rng.start, end=rng.end),
                 status_code=206,
                 media_type=mime,
                 headers={
@@ -426,7 +412,7 @@ def media(caller: CallerDep, doc_id: str, request: Request, state: StateDep, dat
         # RangeVerdict.IGNORE: fall through to the full 200 body.
 
     return StreamingResponse(
-        stream_blob_range(ds, binding.media_blob, rowid, start=0, end=total - 1),
+        stream_blob_range(ds, binding.media_blob, rowid, handle.source, start=0, end=total - 1),
         media_type=mime,
         headers={
             **safety,

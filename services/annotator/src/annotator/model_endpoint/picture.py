@@ -11,6 +11,7 @@ from annotator.corpus import Corpus
 from annotator.model_endpoint import protocol
 from annotator.model_endpoint.client import ModelRefusedAsk
 from workbench.exceptions import NotFoundError
+from workbench.lancekit.blob_reads import open_blob
 from workbench.lancekit.registry import table_dataset
 from workbench.media.frames import frame_row
 
@@ -44,7 +45,7 @@ def picture_of(corpus: Corpus, unit: Unit) -> protocol.ImageContent:
     mime = mime.partition(";")[0].strip().lower()
     if not IMAGE_TYPE.fullmatch(mime):
         raise ModelRefusedAsk(f"a model is shown a picture, and this item's is {mime[:80]!r}")
-    blob = ds.take_blobs(column, ids=[row])[0]
+    blob = open_blob(ds, column, row, handle.source)
     if blob is None:
         raise NotFoundError("this item has no picture a model can be shown")
     with blob as payload:

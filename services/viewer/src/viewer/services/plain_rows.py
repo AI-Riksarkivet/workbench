@@ -32,8 +32,11 @@ from pydantic import BaseModel, Field, JsonValue
 
 from viewer.api.v1.endpoints.pages import sniff_media_type
 from workbench.exceptions import NotFoundError, ValidationError
+from workbench.lancekit.blob_reads import MediaFileMissing, MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
+from workbench.lancekit.confined import OutsideDeclaredMedia
 from workbench.lancekit.introspect import TableInfo
+from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
 #: The most rows one page answers.
@@ -428,10 +431,11 @@ def _ranked(
     return page
 
 
-def read_row(ds: lance.LanceDataset, info: TableInfo, rowid: int) -> Row:
+def read_row(ds: lance.LanceDataset, info: TableInfo, rowid: int, source: RaskSource | NamespaceSource | TablesSource) -> Row:
     """One row: every column through :func:`_projection` with text to :data:`DETAIL_CHARS`, and the media type of each
     blob cell whose first bytes name one, read through Lance's blob API as a size and a :data:`SNIFF_BYTES` range, never
-    whole. A plain binary cell is neither sized nor previewed: Lance reads one only whole.
+    whole. A plain binary cell is neither sized nor previewed: Lance reads one only whole, and a blob cell whose media its
+    source does not admit or that is not there is named no type (`workbench.lancekit.blob_reads`).
 
     Raises:
         NotFoundError: The table holds no such row at this version.
@@ -445,7 +449,11 @@ def read_row(ds: lance.LanceDataset, info: TableInfo, rowid: int) -> Row:
         if column.kind is ColumnKind.BINARY:
             row.cells[column.name] = {"size": None}
         elif column.kind is ColumnKind.BLOB and row.cells.get(column.name) is not None:
-            blob = ds.take_blobs(column.name, ids=[rowid])[0]
+            try:
+                blob = open_blob(ds, column.name, rowid, source)
+            except (MediaFileMissing, MediaFileUnreadable, OutsideDeclaredMedia):
+                # The row is still read; the cell's preview is signed through `/api/signed-media`, which says why.
+                continue
             if blob is None:
                 continue
             try:

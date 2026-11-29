@@ -6,7 +6,9 @@ holds that table alone; and no segment can be read as a path (empty, ``.``, ``..
 character, a delimiter). The declaration is refused at load when a deployment could not be read as written: no source, a
 declaration given twice, two sources of one name, two lakehouses, a key the allow-list does not hold (every documented
 credential spelling among them; `workbench.source_keys`), a credential in a location, a REST lakehouse read as nobody,
-or a default dataset no source holds; and a harmless key the old deny-list refused is accepted. A media service that
+a media entry whose prefix or location is relative, walks up, is not normalised or carries a credential, or whose
+location is not a local path or reaches the filesystem's root or a credential mount, or a default dataset no source
+holds; and a harmless key the old deny-list refused is accepted. A media service that
 signs people in refuses to start beside a source the workbench decides for (its declared readers) unless the
 workbench's own OpenFGA is wired, since unwired every check would allow, and beside a directory stand-in read as nobody,
 which no check is ever asked of.
@@ -119,6 +121,19 @@ def test_a_source_naming_one_table_holds_no_other() -> None:
             id="rest-no-locations",
         ),
         pytest.param({"WORKBENCH_SOURCES": SOURCES, "WORKBENCH_DEFAULT_DATASET": "lake~bronze"}, "not warehouse-qualified", id="default-no-source-holds"),
+        *(
+            pytest.param({"WORKBENCH_SOURCES": [{**SOURCES[1], "media": [{"prefix": prefix, "location": location}]}]}, error, id=f"media-{case}")
+            for case, prefix, location, error in (
+                ("relative", "input/sv", "/media/sv", "is not absolute"),
+                ("walks-up", "/input/../sv", "/media/sv", "walks up a directory"),
+                ("not-normalised", "/input/sv", "/media//sv", "is not normalised"),
+                ("credential", "s3://me:pw@bucket/sv", "/media/sv", "carries a user or password"),
+                ("not-local", "/input/sv", "s3://bucket/sv", "is not a local path"),
+                ("the-root", "/input/sv", "/", "the filesystem's root"),
+                ("under-the-credentials", "/var/run/secrets/viewer", "/var/run/secrets/viewer", "where credentials are mounted"),
+                ("above-the-credentials", "/input/sv", "/run", "where credentials are mounted"),
+            )
+        ),
     ],
 )
 def test_a_declaration_that_cannot_be_read_as_written_fails_the_settings(

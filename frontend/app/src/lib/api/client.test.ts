@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { User, UserManager, WebStorageStateStore, InMemoryWebStorage } from 'oidc-client-ts';
 import { MemoryDPoPStore, sessionSigner } from '../auth.svelte.ts';
-import { authorizedFetch, htuOf, setSigner, writeJSON } from './client.ts';
+import { authorizedFetch, htuOf, readJSON, setSigner, writeJSON } from './client.ts';
 import { WriteKey } from '../write-key.svelte.ts';
 import * as v from 'valibot';
 
@@ -160,5 +160,51 @@ describe('a write', () => {
 		const [one, two] = sent.map((req) => req.headers.get('idempotency-key'));
 		expect(one).toBeTruthy();
 		expect(two).toBe(one);
+	});
+});
+
+describe('a read', () => {
+	/** A service that answers after `ms`, or not at all once the read gives up. */
+	function answeringAfter(ms: number): void {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				(_url: string, init: RequestInit) =>
+					new Promise<Response>((resolve, reject) => {
+						const answer = setTimeout(() => resolve(Response.json({ built: true })), ms);
+						init.signal?.addEventListener('abort', () => {
+							clearTimeout(answer);
+							reject(new DOMException('given up', 'AbortError'));
+						});
+					}),
+			),
+		);
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		// The fallback path, whose timer the fake clock drives; AbortSignal.timeout runs on the real one.
+		vi.stubGlobal('AbortSignal', { ...AbortSignal, timeout: undefined });
+	});
+
+	afterEach(() => vi.useRealTimers());
+
+	it.each([
+		{ name: 'is given up after 8 s by default', timeoutMs: undefined, ok: false },
+		{ name: 'that names a longer wait is answered past 8 s', timeoutMs: 125_000, ok: true },
+	])('$name', async ({ timeoutMs, ok }) => {
+		answeringAfter(9_000);
+
+		const read = readJSON(
+			`${ORIGIN}/api/viewer/peaks`,
+			v.object({ built: v.boolean() }),
+			'the viewer',
+			{
+				timeoutMs,
+			},
+		);
+		await vi.advanceTimersByTimeAsync(9_000);
+
+		expect((await read).ok).toBe(ok);
 	});
 });

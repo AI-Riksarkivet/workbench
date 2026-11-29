@@ -214,17 +214,22 @@ async function failure(res: Response, upstream: string): Promise<ApiResult<never
 		: refused;
 }
 
-/** A read of JSON, given up after {@link FETCH_TIMEOUT_MS}, parsed against `schema`. Never throws. */
+/** What a read is sent with, and how long it is waited for: {@link FETCH_TIMEOUT_MS} unless the read names its own, as
+ *  one the service builds for longer does (a waveform, decoded within the viewer's own 120 s deadline). */
+export type ReadInit = RequestInit & { timeoutMs?: number };
+
+/** A read of JSON, given up after its timeout, parsed against `schema`. Never throws. */
 export async function readJSON<T>(
 	url: string,
 	schema: v.GenericSchema<unknown, T>,
 	upstream: string,
-	init: RequestInit = {},
+	init: ReadInit = {},
 	onResponse?: (res: Response) => void,
 ): Promise<ApiResult<T>> {
+	const { timeoutMs, ...request } = init;
 	let res: Response;
 	try {
-		res = await readFetch(url, init, () => timeoutSignal());
+		res = await readFetch(url, request, () => timeoutSignal(timeoutMs));
 	} catch (err) {
 		return { ok: false, status: 0, detail: `${upstream} is unreachable (${String(err)})` };
 	}

@@ -81,7 +81,13 @@ forwardedAllowIps: 127.0.0.1
 # allow-list in `files/source-keys.json`, and a store is reached on the catalog's vend or the workload's own identity
 # (`storeIdentity`). Every source but a lakehouse read as the person names its `readers`
 # (`{orgs: [<org>], people: [<idp-id>~<subject>]}`), the only people who may read it; with none, nobody may. Each takes
-# a `title` the dataset list shows.
+# a `title` the dataset list shows. A row naming its media outside its table (an External blob) is read only under a
+# location the source declares (its tables' own, or a `media` entry's), never through a link on its way there; a table
+# whose storage bases lie elsewhere is not read. What Lance opens inside a table (its data files and blob sidecars) is
+# read as the volume gives it, links included: only a trusted writer may write a source's volume (docs/DEPLOY.md). A source's `media` lists where media its tables name now lives, each
+# `{prefix: <as the table names it>, location: <a path on the source's claim, under /var/lib/workbench/sources/<name>>}`,
+# the first match applied (a `location` equal to its `prefix` moves nothing and declares where media already lies, a
+# store's too); no location is `/` or reaches /var/run/secrets or /run/secrets.
 sources: []
 
 # DEVELOPMENT ONLY: the workbench's own demo data, read with no lakehouse (`templates/demo.yaml`). On, the release renders

@@ -12,6 +12,10 @@ import { serviceUrl } from './services.ts';
 
 const enc = encodeURIComponent;
 
+/** How long a waveform is waited for: the viewer decodes a cold one within its own deadline (`viewer.services.peaks`
+ *  `DEADLINE_SECONDS`, 120 s; a five-hour film's took 18 s, measured 2026-11-29), past a plain read's 8 s. */
+const PEAKS_WAIT_MS = 125_000;
+
 /** The waveform of `docId`'s sound in `dataset`, or the viewer's reason there is none. */
 export const documentPeaks = query(
 	v.object({ dataset: v.string(), docId: v.string() }),
@@ -20,6 +24,7 @@ export const documentPeaks = query(
 			serviceUrl('viewer', `/api/datasets/${enc(dataset)}/documents/${enc(docId)}/peaks`),
 			PeaksSchema,
 			'the viewer',
+			{ timeoutMs: PEAKS_WAIT_MS },
 		);
 		return answer.ok ? { ok: true, data: waveformOf(answer.data) } : answer;
 	},

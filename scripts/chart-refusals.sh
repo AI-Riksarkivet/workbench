@@ -233,6 +233,27 @@ refuses "names a credential file outside" "${APIS[@]}" "${BASE[@]}" \
 refuses "is not a storage option a source may declare" "${APIS[@]}" "${BASE[@]}" \
   --set 'sources[2].name=t' --set 'sources[2].kind=tables' --set 'sources[2].uri=s3://bucket/t.lance' \
   --set 'sources[2].storage.aws_secret_access_key=x'
+# Where a source's external media now lives (`media`): each entry a prefix its tables name and a local location.
+refuses "sources[1].media[0].location \"s3://media/sv\" is not a local path" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=/old/sv' --set 'sources[1].media[0].location=s3://media/sv'
+refuses "sources[1].media[0].prefix \"/old/../sv\" walks up a directory (..)" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=/old/../sv' --set 'sources[1].media[0].location=/media/sv'
+refuses "sources[1].media[0].location \"/media/sv/\" is not normalised" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=/old/sv' --set 'sources[1].media[0].location=/media/sv/'
+refuses "sources[1].media[0].prefix \"old/sv\" is not absolute" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=old/sv' --set 'sources[1].media[0].location=/var/lib/workbench/sources/demo/sv'
+refuses "sources[1].media[0].to is not one a media entry may declare" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=/old/sv' --set 'sources[1].media[0].location=/var/lib/workbench/sources/demo/sv' --set 'sources[1].media[0].to=/x'
+refuses "sources[1].media[0].location \"/\" is the filesystem's root" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=/old/sv' --set 'sources[1].media[0].location=/'
+refuses "sources[1].media[0].location \"/var/run/secrets/viewer\" reaches /var/run/secrets, where credentials are mounted" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=/var/run/secrets/viewer' --set 'sources[1].media[0].location=/var/run/secrets/viewer'
+refuses "sources[1].media[0].location \"/run\" reaches /run/secrets, where credentials are mounted" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=/old/sv' --set 'sources[1].media[0].location=/run'
+refuses "sources[1].media[0].location \"/media/sv\" is not on the source's claim" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=/old/sv' --set 'sources[1].media[0].location=/media/sv'
+refuses "sources[1].media[0].location: where that media is read now" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[1].media[0].prefix=/old/sv'
 
 if [ "$failed" -gt 0 ]; then
   echo "$failed of $checked checks did not hold as declared" >&2

@@ -64,6 +64,10 @@ const DROPPED = ['content-encoding', 'content-length', 'transfer-encoding', 'con
 Bun.serve({
 	hostname: HOST,
 	port: PORT,
+	// Bun closes a connection idle for 10 s by default, which cut a cold waveform of a five-hour film (built in 18 s,
+	// measured 2026-11-29) as an empty response. Each service bounds its own reads (the waveform's 120 s deadline), so the
+	// stand-in waits as long as they do, as the Gateway's routes name no timeout.
+	idleTimeout: 0,
 	async fetch(req) {
 		const url = new URL(req.url);
 		const match = routes.find(

@@ -40,6 +40,8 @@ class KeyedStore:
     def __init__(self, moto_url: str, admitted: set[str]) -> None:
         self.admitted = admitted
         self.keys: list[str | None] = []
+        #: The path of every request, so a test can say which objects were asked for.
+        self.paths: list[str] = []
         store = self
 
         class _Handler(http.server.BaseHTTPRequestHandler):
@@ -47,6 +49,7 @@ class KeyedStore:
                 signature = re.search(r"Credential=([^/]+)/", self.headers.get("Authorization") or "")
                 key = signature.group(1) if signature else None
                 store.keys.append(key)
+                store.paths.append(self.path)
                 length = int(self.headers.get("content-length") or 0)
                 body = self.rfile.read(length) if length else None
                 if key not in store.admitted:
@@ -97,8 +100,9 @@ def vend(store_url: str, access_key: str, **extra: str) -> dict[str, str]:
 
 
 @contextmanager
-def keyed_store(admitted: set[str], table: pa.Table) -> Generator[tuple[KeyedStore, str]]:
-    """A :class:`KeyedStore` holding ``table`` at ``s3://media-bucket/<uuid>/chunks.lance``; yields the store and that location."""
+def keyed_store(admitted: set[str], table: pa.Table, *, external: bool = False) -> Generator[tuple[KeyedStore, str]]:
+    """A :class:`KeyedStore` holding ``table`` at ``s3://media-bucket/<uuid>/chunks.lance``; yields the store and that location.
+    ``external`` lets a blob of ``table`` name an object by URI outside any registered base (`lance_docs/lance/guide/blob.md`)."""
     moto = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
     moto.start()
     host, port = moto.get_host_and_port()
@@ -115,7 +119,7 @@ def keyed_store(admitted: set[str], table: pa.Table) -> Generator[tuple[KeyedSto
     s3.put_bucket_policy(Bucket=BUCKET, Policy=json.dumps({"Version": "2012-10-17", "Statement": [policy]}))
     # moto keeps its buckets process-wide across servers, so each store writes under a prefix of its own.
     location = f"s3://{BUCKET}/{uuid.uuid4().hex}/chunks.lance"
-    lance.write_dataset(table, location, storage_options=vend(moto_url, "seed"), data_storage_version="2.2")
+    lance.write_dataset(table, location, storage_options=vend(moto_url, "seed"), data_storage_version="2.2", allow_external_blob_outside_bases=external)
     store = KeyedStore(moto_url, admitted)
     try:
         yield store, location

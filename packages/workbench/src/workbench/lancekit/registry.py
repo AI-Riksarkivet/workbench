@@ -13,7 +13,8 @@ On a lakehouse the namespace client presents the caller's own token, asked per c
 cache is keyed on the caller's principal key and the dataset, never on a token, and one caller's handle (and the
 credential its tables were opened on) is never served to another. A handle reuses each open until shortly before its
 vend expires, so a read costs one DescribeTable (one store session minted on rask) per table per vend lifetime rather than
-per request. Refreshing a credential during a long read is
+per request; a lancedb table, pinned at a version its storage bases were checked at, costs one more for each new version
+of the table it is handed out at (`DatasetHandle.open_table`). Refreshing a credential during a long read is
 pylance's: a dataset opened through a namespace client builds a storage options provider that asks the namespace again
 as the credential nears expiry (pylance 13.0.0, ``lance/__init__.py`` ``dataset`` notes and ``LanceDataset.__init__``).
 
@@ -49,13 +50,13 @@ from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, Ser
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded, translate_catalog_errors
-from workbench.lancekit.confined import OutsideDeclaredLocations
+from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, validate_descriptor
 from workbench.lancekit.introspect import TableInfo, dataset_info
 from workbench.media.config import MediaSettings
 from workbench.outage import reads_as_store_outage
 from workbench.source_names import check_segments
-from workbench.sources import NamespaceSource, RaskSource, TablesSource, annotatable, connect_as, qualify, require_admitted
+from workbench.sources import NamespaceSource, RaskSource, TablesSource, annotatable, connect_as, qualify, require_admitted, require_bases_declared
 
 
 logger = logging.getLogger(__name__)
@@ -128,19 +129,23 @@ class CallerSessions(BaseModel):
         )
 
 
-def _open(client: LanceNamespace, table_id: list[str], session: lance.Session) -> lance.LanceDataset:
-    """One table at its latest version, through ``client`` on the storage options its DescribeTable answers.
+def _open(source: RaskSource | NamespaceSource | TablesSource, client: LanceNamespace, table_id: list[str], session: lance.Session) -> lance.LanceDataset:
+    """One table of ``source`` at its latest version, through ``client`` on the storage options its DescribeTable answers,
+    its storage bases where the source admits them (`workbench.sources.require_bases_declared`).
 
     Raises:
         lance_namespace.PermissionDeniedError: The catalog lists the table to the caller and refuses them its data
             (`_raise_if_refused`).
+        OutsideDeclaredBase: The table registers a storage base outside what the source declares.
     """
     try:
-        return bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
+        ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
     except (ValueError, OSError) as exc:
         if not reads_as_absent(exc):
             _raise_if_refused(client, table_id, exc)
         raise
+    require_bases_declared(ds, source, table_id[-1])
+    return ds
 
 
 def _raise_if_refused(client: LanceNamespace, table_id: list[str], failure: Exception) -> None:
@@ -182,6 +187,9 @@ class _Opened(BaseModel):
 
     table: lance.LanceDataset | lancedb.table.Table
     until: float
+    #: For a lancedb table: the dataset its storage bases were held to the source on, at the version the table is pinned
+    #: at, which a reuse asks for the latest version without a DescribeTable.
+    checked: lance.LanceDataset | None = None
 
 
 class DatasetHandle(BaseModel):
@@ -242,15 +250,39 @@ class DatasetHandle(BaseModel):
 
     def open_table(self, table: str) -> lancedb.table.Table:
         """One table as a lancedb table, through the same namespace client and on the same vended storage options, reused
-        as :meth:`dataset`'s open is; the connection reads the latest version on every read (``read_consistency_interval``
-        zero)."""
+        as :meth:`dataset`'s open is, and pinned at the version its storage bases were held to the source
+        (`workbench.sources.require_bases_declared`): every read of what is handed out reads that version, so a writer
+        committing a base after the check is not read behind it.
+
+        The cache keeps, beside the pinned table, the dataset the check ran on. A reuse asks that dataset for the latest
+        version (a manifest listing on its vended credential, no DescribeTable) and hands the table out when it is
+        unchanged. When it is newer, that version is checked on the same dataset (a checkout, no DescribeTable), and
+        only then is a table opened pinned at it (one DescribeTable), so a later request reads new rows, checked. A
+        first open costs two DescribeTables: lancedb's open of the table, and the Lance dataset the check runs on.
+
+        Raises:
+            ForbiddenError: The latest version registers a storage base outside the source.
+        """
         key = ("lancedb", table)
-        cached = self._reusable(key)
-        if isinstance(cached, lancedb.table.Table):
-            return cached
+        entry = self._reusable_entry(key)
         with translate_catalog_errors():
+            if entry is not None and isinstance(entry.table, lancedb.table.Table) and entry.checked is not None:
+                held, pinned = entry.checked, entry.table
+                latest = bounded(lambda: held.latest_version)
+                if latest == held.version:
+                    return pinned
+                checked = bounded(lambda: held.checkout_version(latest))
+                require_bases_declared(checked, self.source, table)
+                opened = bounded(lambda: self.connection.open_table(table, namespace_path=self.namespace, version=latest))
+                # The credential the reuse reads on is the first open's, so its vend still bounds the entry's life.
+                self._keep(key, _Opened(table=opened, until=entry.until, checked=checked))
+                return opened
             opened = bounded(lambda: self.connection.open_table(table, namespace_path=self.namespace))
-        self._remember(key, opened, opened.to_lance().initial_storage_options)
+            checked = bounded(opened.to_lance)
+            # Pinned at the version checked, so the version checked is the version read.
+            bounded(lambda: opened.checkout(checked.version))
+            require_bases_declared(checked, self.source, table)
+        self._keep(key, _Opened(table=opened, until=reusable_until(checked.initial_storage_options), checked=checked))
         return opened
 
     def has_table(self, table: str) -> bool:
@@ -289,8 +321,10 @@ class DatasetHandle(BaseModel):
             try:
                 cached = self._reusable(key)
                 if isinstance(cached, lance.LanceDataset):
-                    return bounded(lambda: cached.checkout_version(cached.latest_version))
-                opened = _open(self.client, self.table_id(table), self.sessions.lance)
+                    latest = bounded(lambda: cached.checkout_version(cached.latest_version))
+                    require_bases_declared(latest, self.source, table)
+                    return latest
+                opened = _open(self.source, self.client, self.table_id(table), self.sessions.lance)
             except (ValueError, OSError) as exc:
                 if reads_as_absent(exc):
                     raise NotFoundError(f"table {table!r} missing from dataset {self.id!r}") from exc
@@ -301,12 +335,20 @@ class DatasetHandle(BaseModel):
         return opened
 
     def _reusable(self, key: tuple[str, str]) -> lance.LanceDataset | lancedb.table.Table | None:
+        entry = self._reusable_entry(key)
+        return entry.table if entry is not None else None
+
+    def _reusable_entry(self, key: tuple[str, str]) -> _Opened | None:
         with self._opened_lock:
             entry = self._opened.get(key)
             if entry is None or entry.until <= time.monotonic():
                 self._opened.pop(key, None)
                 return None
-            return entry.table
+            return entry
+
+    def _keep(self, key: tuple[str, str], opened: _Opened) -> None:
+        with self._opened_lock:
+            self._opened[key] = opened
 
     def _remember(self, key: tuple[str, str], table: lance.LanceDataset | lancedb.table.Table, storage_options: Mapping[str, str] | None) -> None:
         with self._opened_lock:
@@ -488,6 +530,7 @@ def load_dataset_descriptor(
     """
     tables: dict[str, TableInfo] = {}
     unreadable: dict[str, str] = {}
+    outside: dict[str, str] = {}
     transient = False
     stamped: Declared | None = None
     problem: str | None = None
@@ -495,8 +538,12 @@ def load_dataset_descriptor(
     for name in _tables_of(source, listed.names):
         try:
             check_segments([name], source.delimiter)
-            ds = _open(client, [*namespace, name], session)
+            ds = _open(source, client, [*namespace, name], session)
             info = dataset_info(ds, name)
+        except OutsideDeclaredBase as exc:
+            # One table's manifest reaching outside the source: that table is not read, the others are.
+            unreadable[name] = outside[name] = str(exc)
+            continue
         except _REFUSALS:
             # A credential the catalog does not accept, or a source answering outside its declared locations, answers for
             # the whole dataset.
@@ -538,6 +585,12 @@ def load_dataset_descriptor(
         problem = f"its descriptor names {', '.join(needed)}, which {LISTED_NOT_YOURS}"
         declared = None
         callers_answer = True
+    elif declared is not None and (needed := sorted(declared.tables_named().intersection(outside))):
+        problem = "; ".join(outside[name] for name in needed)
+        declared = None
+    elif declared is None and problem is None and outside:
+        # The descriptor may be stamped on a table its source refuses: why it was not read is the dataset's answer.
+        problem = "; ".join(outside.values())
     elif declared is not None and (problems := validate_descriptor(declared, tables)):
         problem = "its descriptor names what the dataset lacks: " + "; ".join(problems)
         declared = None
@@ -774,7 +827,7 @@ class DatasetRegistry:
                     return False
                 for name in gone:
                     try:
-                        _open(client, [*namespace, name], session)
+                        _open(source, client, [*namespace, name], session)
                     except (ValueError, OSError) as exc:
                         if descriptor.unreadable[name] == LISTED_NOT_WRITTEN and reads_as_absent(exc):
                             continue

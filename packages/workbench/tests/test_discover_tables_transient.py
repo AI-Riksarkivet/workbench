@@ -24,6 +24,7 @@ from workbench.governed.deps import ANONYMOUS_CALLER
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import registry
 from workbench.media.config import MediaSettings
+from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
 _DESCRIPTOR = {"identity": {"key_fields": ["doc_id"]}, "search": {"row_table": "chunks"}}
@@ -39,10 +40,10 @@ def test_a_table_that_cannot_be_read_right_now_is_named_so_and_the_dataset_read_
     datasets = _dataset(tmp_path)
     real_open = registry._open
 
-    def _reset(client: LanceNamespace, table_id: list[str], session: lance.Session) -> lance.LanceDataset:
+    def _reset(source: RaskSource | NamespaceSource | TablesSource, client: LanceNamespace, table_id: list[str], session: lance.Session) -> lance.LanceDataset:
         if table_id[-1] == "chunks":
             raise OSError("connection reset by peer at s3://secret-bucket/path")
-        return real_open(client, table_id, session)
+        return real_open(source, client, table_id, session)
 
     monkeypatch.setattr(registry, "_open", _reset)
 

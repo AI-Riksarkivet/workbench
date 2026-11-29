@@ -116,6 +116,19 @@ rendered is the file every service reads (`WORKBENCH_SOURCES_FILE`). */ -}}
 {{- else -}}
 {{- fail (printf "sources[%d].kind %q is rask, namespace or tables" $i (toString $s.kind)) -}}
 {{- end -}}
+{{- range $j, $m := ($s.media | default list) -}}
+{{- if not (kindIs "map" $m) }}{{ fail (printf "sources[%d].media[%d] is a `prefix` and a `location`" $i $j) }}{{ end -}}
+{{- range $k, $_ := $m }}{{ if not (has $k $keys.media) }}{{ fail (printf "sources[%d].media[%d].%s is not one a media entry may declare (allowed: %s)" $i $j $k (join ", " $keys.media)) }}{{ end }}{{ end -}}
+{{- include "workbench.checkMediaLocation" (list (printf "sources[%d].media[%d].prefix" $i $j) (required (printf "sources[%d].media[%d].prefix: the location its tables name" $i $j) $m.prefix) false) -}}
+{{- include "workbench.checkMediaLocation" (list (printf "sources[%d].media[%d].location" $i $j) (required (printf "sources[%d].media[%d].location: where that media is read now" $i $j) $m.location) (ne (toString $m.location) (toString $m.prefix))) -}}
+{{- $at := trimPrefix "file://" (toString $m.location) -}}
+{{- if hasPrefix "/" $at -}}
+{{- if eq $at "/" }}{{ fail (printf "sources[%d].media[%d].location %q is the filesystem's root" $i $j $at) }}{{ end -}}
+{{- range $keys.credentialRoots }}{{ if or (eq $at .) (hasPrefix (printf "%s/" .) $at) (hasPrefix (printf "%s/" $at) .) }}{{ fail (printf "sources[%d].media[%d].location %q reaches %s, where credentials are mounted" $i $j $at .) }}{{ end }}{{ end -}}
+{{- if not (and $s.claim (hasPrefix (printf "%s/" $mount) (printf "%s/" $at))) }}{{ fail (printf "sources[%d].media[%d].location %q is not on the source's claim: a local location lies under %s, which the pod mounts" $i $j $at $mount) }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- if $s.media }}{{ $_ := set $out "media" $s.media }}{{ end -}}
 {{- if and $s.claim (eq $s.kind "rask") }}{{ fail (printf "sources[%d]: a rask lakehouse is reached at its catalog's `uri`, never on a claim" $i) }}{{ end -}}
 {{- if hasKey $s "annotatable" -}}
 {{- if eq $s.kind "rask" }}{{ fail (printf "sources[%d].annotatable: a rask lakehouse's datasets are always annotated" $i) }}{{ end -}}
@@ -135,6 +148,21 @@ rendered is the file every service reads (`WORKBENCH_SOURCES_FILE`). */ -}}
 {{- $where := index . 0 -}}{{- $location := toString (index . 1) -}}
 {{- if regexMatch "^[A-Za-z][A-Za-z0-9+.-]*://[^/]*@" $location }}{{ fail (printf "%s carries a user or password: a source declares no credential" $where) }}{{ end -}}
 {{- if regexMatch "[?#]" $location }}{{ fail (printf "%s carries a query or fragment, as a pre-signed URL does: a source declares no credential" $where) }}{{ end -}}
+{{- end -}}
+
+{{- /* Fails the render when a media location is not absolute, walks up (`..`), is not in its normal form (a `.`
+segment, a doubled or trailing `/`), carries a credential, or, where it must be local (a `location` that moves media
+from its `prefix`), is not a path from `/` or `file:///` (`workbench.source_keys.check_media_location`). */ -}}
+{{- define "workbench.checkMediaLocation" -}}
+{{- $where := index . 0 -}}{{- $location := toString (index . 1) -}}{{- $local := index . 2 -}}
+{{- include "workbench.checkLocation" (list $where $location) -}}
+{{- $scheme := regexFind "^[A-Za-z][A-Za-z0-9+.-]*://" $location -}}
+{{- $rest := trimPrefix $scheme $location -}}
+{{- $path := ternary (regexReplaceAll "^[^/]*" $rest "") $rest (ne $scheme "") -}}
+{{- if and (eq $scheme "") (not (hasPrefix "/" $location)) }}{{ fail (printf "%s %q is not absolute: write a path from / or a URI with its scheme" $where $location) }}{{ end -}}
+{{- if regexMatch "(^|/)\\.\\.(/|$)" $path }}{{ fail (printf "%s %q walks up a directory (..)" $where $location) }}{{ end -}}
+{{- if and (ne $path "/") (regexMatch "//|(^|/)\\.(/|$)|/$" $path) }}{{ fail (printf "%s %q is not normalised" $where $location) }}{{ end -}}
+{{- if and $local (or (and (ne $scheme "") (ne $scheme "file://")) (and (eq $scheme "file://") (not (hasPrefix "/" $rest)))) }}{{ fail (printf "%s %q is not a local path: a source's media is moved to a path from / (or file:///)" $where $location) }}{{ end -}}
 {{- end -}}
 
 {{- /* Fails the render on a storage option not on the allow-list, or a credential file outside its mount root; a per-base

@@ -38,6 +38,7 @@ from lance import blob_array, blob_field
 
 from viewer.api.v1.endpoints import media as media_ep
 from workbench.exceptions import NotFoundError
+from workbench.sources import TablesSource
 
 
 def _dataset(tmp_path: Path, payload: bytes | None) -> lance.LanceDataset:
@@ -62,11 +63,11 @@ def _dataset(tmp_path: Path, payload: bytes | None) -> lance.LanceDataset:
 def test_the_size_probe_reports_a_real_payloads_length(tmp_path: Path) -> None:
     """The probe still answers the size question it exists for."""
     ds = _dataset(tmp_path, b"RIFFsomewavbytes")
-    assert media_ep.payload_size(ds, "media", 0) == len(b"RIFFsomewavbytes")
+    assert media_ep.payload_size(ds, "media", 0, TablesSource(name="docs", uri=ds.uri)) == len(b"RIFFsomewavbytes")
 
 
 def test_a_null_payload_is_refused_BEFORE_a_response_exists(tmp_path: Path) -> None:
     """The route must decide, because it is the last place that can still choose a status."""
     ds = _dataset(tmp_path, None)
     with pytest.raises(NotFoundError):
-        media_ep.payload_size(ds, "media", 0)
+        media_ep.payload_size(ds, "media", 0, TablesSource(name="docs", uri=ds.uri))

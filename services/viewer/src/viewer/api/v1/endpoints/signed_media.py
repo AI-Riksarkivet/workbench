@@ -16,7 +16,9 @@ signed for may still read its source: a shared cache would go on serving the byt
 person stopped being a reader, and only the browser that asked keeps them.
 
 Every cell is served here, External blobs too: presigning an External blob's URI would hand the browser a store URL,
-which needs the store reachable from browsers and a raw S3 client this repository bans.
+which needs the store reachable from browsers and a raw S3 client this repository bans. An External blob is signed and
+served only where its source declares its media, and one that is not there is refused at signing with where it was
+looked for (`workbench.lancekit.blob_reads`), so the player says why.
 """
 
 from __future__ import annotations
@@ -43,7 +45,10 @@ from viewer.services.signed_media import ServiceReads, SignedBlob
 from workbench.exceptions import ForbiddenError, NotFoundError
 from workbench.governed.deps import lakehouse_service_caller
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.blob_reads import MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
+from workbench.lancekit.catalog import translate_catalog_errors
+from workbench.lancekit.confined import OutsideDeclaredLocations, OutsideDeclaredMedia
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
 from workbench.lancekit.registry import DatasetHandle, reason_for, table_dataset
@@ -51,7 +56,7 @@ from workbench.media.deps import StateDep
 from workbench.media.frames import frame_row
 from workbench.media.source_gate import may_read, require_read
 from workbench.media.state import AppState, dataset_handle
-from workbench.sources import connect_source
+from workbench.sources import NamespaceSource, RaskSource, TablesSource, connect_source, require_bases_declared
 
 
 logger = logging.getLogger(__name__)
@@ -151,20 +156,18 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
     else:
         column, mime_column, default_mime = binding.thumbnail, binding.thumbnail_mime, "image/jpeg"
     ds = table_dataset(handle, binding.table)
-    # The blob column at default handling is its descriptor (`lance_docs/lance/format/table/blob.md` § Data File Schema):
-    # one scan answers the row id and whether the cell holds a payload, and reads no payload byte.
-    columns = [column] + ([mime_column] if mime_column else [])
+    columns = [mime_column] if mime_column else []
     found = ds.to_table(columns=columns, filter=eq(declared.identity.doc_key, validate_doc_key(declared, item.doc_id)), with_row_id=True, limit=1)
     if found.num_rows == 0:
         raise NotFoundError("doc_id not found")
-    if not found.column(column)[0].is_valid:
-        raise NotFoundError("no payload for doc_id")
+    row = int(found.column("_rowid")[0].as_py())
+    _require_payload(ds, column, row, "this document", handle.source)
     mime = found.column(mime_column)[0].as_py() if mime_column else None
     return _Cell(
         source=handle.source.name,
         table=handle.table_id(binding.table),
         column=column,
-        row=int(found.column("_rowid")[0].as_py()),
+        row=row,
         version=int(ds.version),
         mime=mime or default_mime,
     )
@@ -172,6 +175,7 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
 
 def _frame_cell(handle: DatasetHandle, item: FrameItem) -> _Cell:
     frame = frame_row(handle, item.doc_id, tuple(item.keys), item.frame_idx)
+    _require_payload(frame.ds, frame.column, frame.row, "this frame", handle.source)
     return _Cell(
         source=handle.source.name, table=handle.table_id(frame.table), column=frame.column, row=frame.row, version=int(frame.ds.version), mime=frame.mime
     )
@@ -183,18 +187,19 @@ def _page_cell(state: AppState, caller: LakehouseCaller, item: PageItem) -> _Cel
     if found.num_rows == 0:
         raise NotFoundError(f"no page with id {item.page_id} in {item.table!r}")
     row = int(found.column("_rowid")[0].as_py())
-    _require_payload(ds, "payload", row, f"row {item.page_id} in {item.table!r}")
     located = state.settings.sources.table_named(item.table)
+    _require_payload(ds, "payload", row, f"row {item.page_id} in {item.table!r}", located.source)
     return _Cell(source=located.source.name, table=located.identifier, column="payload", row=row, version=int(ds.version), mime=None)
 
 
-def _require_payload(ds: lance.LanceDataset, column: str, row: int, what: str) -> None:
-    """Refuse (404) a cell that holds nothing, without reading its bytes: a blob cell by its descriptor, a plain binary
-    cell by its row alone. Lance reads a plain binary cell only whole, even to test it for null (measured 2026-11-16 on
-    pylance 13.0.0: ``IS NOT NULL`` on a 300 MiB cell peaked 634 MiB), so whether it holds bytes, and whether they are
-    few enough to serve, is answered by the serve, which has to read them anyway."""
+def _require_payload(ds: lance.LanceDataset, column: str, row: int, what: str, source: RaskSource | NamespaceSource | TablesSource) -> None:
+    """Refuse a cell that holds nothing (404), without reading its bytes: a blob cell by opening it, which refuses media
+    its source does not admit (403) and a media file that is not there (404, `workbench.lancekit.blob_reads`); a plain
+    binary cell by its row alone. Lance reads a plain binary cell only whole, even to test it for null (measured
+    2026-11-16 on pylance 13.0.0: ``IS NOT NULL`` on a 300 MiB cell peaked 634 MiB), so whether it holds bytes, and
+    whether they are few enough to serve, is answered by the serve, which has to read them anyway."""
     if is_blob_field(ds.schema.field(column)):
-        blob = ds.take_blobs(column, ids=[row])[0]
+        blob = open_blob(ds, column, row, source)
         if blob is None:
             raise NotFoundError(f"{what} holds no {column!r} payload")
         blob.close()
@@ -206,13 +211,14 @@ def _any_cell(state: AppState, caller: LakehouseCaller, item: CellItem) -> _Cell
     """The cell, read as the person at the version named: its column must hold bytes and its row must be there
     (`_require_payload`)."""
     ds = at_version(open_page_table(state, item.table, caller), item.version)
+    located = state.settings.sources.table_named(item.table)
+    require_bases_declared(ds, located.source, item.table)
     if item.column not in ds.schema.names:
         raise NotFoundError(f"{item.table!r} has no column {item.column!r}")
     field = ds.schema.field(item.column)
     if not is_blob_field(field) and not (pa.types.is_binary(field.type) or pa.types.is_large_binary(field.type)):
         raise NotFoundError(f"column {item.column!r} of {item.table!r} holds no bytes to serve")
-    _require_payload(ds, item.column, item.row, f"row {item.row} of {item.table!r}")
-    located = state.settings.sources.table_named(item.table)
+    _require_payload(ds, item.column, item.row, f"row {item.row} of {item.table!r}", located.source)
     return _Cell(source=located.source.name, table=located.identifier, column=item.column, row=item.row, version=int(ds.version), mime=None)
 
 
@@ -233,6 +239,9 @@ def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: Media
                 cell = _document_cell(handle, item) if isinstance(item, DocumentItem) else _frame_cell(handle, item)
         except NotFoundError as exc:
             urls.append(MediaUrl(detail=exc.detail))
+            continue
+        except (OutsideDeclaredMedia, OutsideDeclaredLocations, ForbiddenError, MediaFileUnreadable) as exc:
+            urls.append(MediaUrl(detail=str(exc)))
             continue
         except Exception as exc:
             logger.warning("a media item could not be signed", exc_info=True)
@@ -277,10 +286,12 @@ def _open_cell(state: AppState, caller: LakehouseCaller, signed: SignedBlob) -> 
     source = state.settings.sources.named(signed.source)
     client = partial(connect_source, source, person=caller.token, service=caller.service)
     ds: lance.LanceDataset = _service_reads(state).dataset(client, signed.source, signed.table, signed.version)
+    with translate_catalog_errors():
+        require_bases_declared(ds, source, signed.table[-1])
     if signed.column not in ds.schema.names:
         raise NotFoundError("the media URL names a column the table does not hold")
     if is_blob_field(ds.schema.field(signed.column)):
-        blob = ds.take_blobs(signed.column, ids=[signed.row])[0]
+        blob = open_blob(ds, signed.column, signed.row, source)
         if blob is None:
             raise NotFoundError("no payload for this media URL")
         size, read, close = blob.size(), blob.read_range, blob.close

@@ -315,6 +315,47 @@ ServiceAccount's token for that audience at `/var/run/secrets/workbench/store/to
 names (S3 web identity, or Azure's `azure_federated_token_file`, `lance_docs/lance/guide/object_store.md`); the store
 trusts the cluster's issuer for that role. With none, the store is reached only as the platform otherwise grants the pod.
 
+**External media, and media that moved.** A blob v2 cell may name its media outside its table (an External blob,
+`lance_docs/lance/format/table/blob.md`), usually by a path of the machine that wrote it. The workbench reads such a file
+only under a location the source declares: its tables' own (a `dir` catalog's root, a `tables` source's directory, a
+`namespace` source's `locations`, a lakehouse table's own location) and each `media` entry's `location`. A row naming
+anything else (another directory of the pod, a bucket the source never named) is refused before a byte is read, 403
+"source '<name>' does not admit this item's media: <where> lies outside the locations it declares". A local file
+a row names is opened by the viewer itself, from the top declared location it lies under (one that lies under no other),
+one directory at a time without following a link: a link on the way to it, as a directory or as the file, and anything
+but a regular file (a FIFO, a device) are refused the same way, a location the source declares beneath another one
+included. A declared location whose own path is reached through a link (a claim's mount) still works. A socket, a file the pod may not read and one shorter than its row records
+are a 422 "this item's media file at <where> cannot be read". A table whose manifest registers a storage base (`lance_docs/lance/format/table/layout.md` § Base Path System)
+outside those locations, reached through a link, not there yet or not walkable is not read at all, 403 "source '<name>'
+does not admit table '<table>'"; a shallow clone of a
+table the source declares and a branch (under the table's own root) are read. A lakehouse's bases are rask's to
+register, and are read on the table's own store, never a local path. A file that is not where its row resolves to is a 404 "this item's media file is not at <where>". Both hold on every door that reads a blob
+(the player's signed link and its mint, the waveform, a thumbnail, a frame, a page, assist's picture), and the player
+shows the reason. Where the table names a place the media no longer is, `media` says where it is now: each entry a
+`prefix` the table names and the `location` it is read from (both absolute, normalised, with no credential), the first
+entry whose prefix holds the row's location applied. No `location` is `/`, or at, under or above `/var/run/secrets` or
+`/run/secrets`, where credentials are mounted. A `location` that moves media is a local path on the source's own claim
+(under `/var/lib/workbench/sources/<name>`, which the chart holds it to): pylance 13.0.0's Python API reads an object a table does not name only through a table, so media moved between
+stores is not read yet. An entry whose `location` is its `prefix` moves nothing and declares where media already lies, a
+store prefix included, which Lance then reads on the source's `storage`:
+
+```yaml
+  - name: recordings
+    kind: namespace
+    impl: dir
+    claim: recordings
+    media:
+      - { prefix: /home/ada/lance-audio/input/sv, location: /var/lib/workbench/sources/recordings/input/sv }
+      - { prefix: s3://media/films, location: s3://media/films }
+```
+
+**Who may write a local source's storage.** What a row names is read only as above, and a table's storage bases are
+held to the same locations; but what Lance itself opens inside a table (its manifest, data files and blob sidecars, in the
+table's folder or an admitted base) is read as the filesystem gives it, links included, as is a table folder that is
+itself a link. So only a writer trusted not to plant a link may write a local source's volume (a claim mounted read-only
+into the workbench, written by the pipeline that produces it); a source whose storage anyone else can write is not
+confined by the workbench.
+
 **What is labelled.** A lakehouse's datasets always are. Any other source's are only when git marks it
 `annotatable: true` (owner, 2026-11-17: "Only if marked"); an unmarked one's datasets say "source '<name>' is not marked
 annotatable" on every send control, and the annotator refuses to send from it. A marked source's items record their

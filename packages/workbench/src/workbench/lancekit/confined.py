@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import posixpath
 from typing import Final
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from lance_namespace import (
     DescribeTableRequest,
@@ -45,21 +45,39 @@ class OutsideDeclaredLocations(PermissionDeniedError):
     answers for every dataset read through it, unlike a catalog refusing one table to one caller."""
 
 
+class OutsideDeclaredBase(OutsideDeclaredLocations):
+    """A table's manifest registers a storage base (`lance_docs/lance/format/table/layout.md` § Base Path System) outside
+    the locations its source is declared to read: its data files and blobs there would be read from wherever the base
+    points, so the table is refused, though the source's other tables are read."""
+
+
+class OutsideDeclaredMedia(PermissionDeniedError):
+    """A table's row names external media (`lance_docs/lance/format/table/blob.md` § External Resolution) outside every
+    location its source is declared to read: the source does not admit that read, whoever asks."""
+
+
 MAX_NAMES: Final = 10_000
 
 
-def _normal(location: str) -> tuple[str, str]:
-    """A location as (scheme and authority, normalised path), so ``..`` cannot walk out of a prefix it starts under."""
+def split_location(location: str) -> tuple[str, str]:
+    """A location as (scheme and authority, normalised path), so ``..`` cannot walk out of a prefix it starts under. The
+    path is percent-decoded first, as Lance decodes a URI before it reads it (measured on pylance 13.0.0: a blob at
+    ``file:///a%20b/c`` reads ``/a b/c``), so an encoded ``..`` is normalised too."""
     parts = urlsplit(location if "://" in location else f"file://{location}")
-    return f"{parts.scheme}://{parts.netloc}", posixpath.normpath("/" + parts.path.lstrip("/"))
+    return f"{parts.scheme}://{parts.netloc}", posixpath.normpath("/" + unquote(parts.path).lstrip("/"))
+
+
+def under(path: str, root_path: str) -> bool:
+    """Whether the normalised ``path`` is ``root_path`` or lies below it, whole segments at a time."""
+    return path == root_path or path.startswith(root_path.rstrip("/") + "/")
 
 
 def within(location: str, roots: list[str]) -> bool:
     """Whether ``location`` lies at or under one of ``roots``."""
-    where, path = _normal(location)
+    where, path = split_location(location)
     for root in roots:
-        root_where, root_path = _normal(root)
-        if where == root_where and (path == root_path or path.startswith(root_path.rstrip("/") + "/")):
+        root_where, root_path = split_location(root)
+        if where == root_where and under(path, root_path):
             return True
     return False
 
@@ -135,4 +153,4 @@ class ConfinedNamespace(LanceNamespace):
         return answer
 
 
-__all__ = ["ConfinedNamespace", "OutsideDeclaredLocations", "within"]
+__all__ = ["ConfinedNamespace", "OutsideDeclaredBase", "OutsideDeclaredLocations", "OutsideDeclaredMedia", "split_location", "under", "within"]

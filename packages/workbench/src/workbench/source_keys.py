@@ -24,6 +24,7 @@ copy in ``chart/files/source-keys.json``, and ``make chart-check`` fails when th
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from typing import Final
 from urllib.parse import urlsplit
@@ -96,6 +97,9 @@ NAMESPACE_PROPERTIES: Final = {
     "rest": frozenset({"uri", "delimiter"}),
 }
 
+#: The keys of one entry of a source's ``media``: a location its tables name, and where what lies under it is read.
+MEDIA_KEYS: Final = frozenset({"prefix", "location"})
+
 #: A per-base storage key (object_store.md § Per-Base Configuration): ``base_<id>.<key>`` is held to ``<key>``'s rule.
 _PER_BASE: Final = re.compile(r"^base_\d+\.(.+)$")
 
@@ -148,9 +152,61 @@ def check_location(location: str) -> str:
     return location
 
 
+def check_media_location(location: str, *, local: bool) -> str:
+    """``location`` when it is absolute (a path from ``/`` or a URI with its scheme), spelled in its normal form (no ``.``
+    or ``..`` segment, no doubled or trailing ``/``), carries no credential (:func:`check_location`), and, when ``local``,
+    names a local path (a ``/`` path or a ``file:///`` URI).
+
+    Raises:
+        ValueError: It is relative, walks up, is not normalised, carries a credential, or is not local where it must be.
+    """
+    check_location(location)
+    if "://" in location:
+        scheme, rest = location.split("://", 1)
+        authority, slash, tail = rest.partition("/")
+        path = slash + tail
+    else:
+        scheme, authority, path = "", "", location
+    if not scheme and not path.startswith("/"):
+        raise ValueError(f"media location {location!r} is not absolute: write a path from / or a URI with its scheme")
+    if ".." in path.split("/"):
+        raise ValueError(f"media location {location!r} walks up a directory (..)")
+    if path not in ("", "/") and ("//" in path or posixpath.normpath(path) != path):
+        raise ValueError(f"media location {location!r} is not normalised: write its path as {posixpath.normpath(path)!r}")
+    if local and (scheme not in ("", "file") or authority):
+        raise ValueError(f"media location {location!r} is not a local path: a source's media is moved to a path from / (or file:///)")
+    return location
+
+
+#: Where credentials are projected into a pod: every secret the chart mounts lies under :data:`MOUNT_ROOT`, the kubelet
+#: projects a ServiceAccount's token at ``/var/run/secrets/kubernetes.io``, and ``/var/run`` is a link to ``/run`` on
+#: the images' Debian base, so both spellings are named.
+CREDENTIAL_ROOTS: Final = ("/run/secrets", MOUNT_ROOT.rstrip("/"))
+
+
+def check_media_reach(location: str) -> str:
+    """``location`` when reading media under it reaches no credential: it is not the filesystem's root, and is neither at,
+    under nor above a place credentials are projected (:data:`CREDENTIAL_ROOTS`).
+
+    Raises:
+        ValueError: It is ``/``, or holds or lies within a credential mount.
+    """
+    path = location.removeprefix("file://") if location.startswith("file:///") else location
+    if not path.startswith("/"):
+        return location
+    if path == "/":
+        raise ValueError(f"media location {location!r} is the filesystem's root: name the directory the media lies in")
+    for root in CREDENTIAL_ROOTS:
+        if path == root or path.startswith(root + "/") or root.startswith(path + "/"):
+            raise ValueError(f"media location {location!r} reaches {root}, where credentials are mounted")
+    return location
+
+
 def listing() -> dict[str, object]:
     """The allow-list as the chart reads it."""
     return {
+        "credentialRoots": list(CREDENTIAL_ROOTS),
+        "media": sorted(MEDIA_KEYS),
         "mountRoot": MOUNT_ROOT,
         "storage": sorted(STORAGE_KEYS),
         "mountedFiles": sorted(MOUNTED_FILE_KEYS),

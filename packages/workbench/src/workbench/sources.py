@@ -35,6 +35,10 @@ A dataset is a namespace of a source holding tables, at any depth including the 
 collide and a link names where its data came from. Every segment of an id a request names is checked before any
 catalog sees it (`workbench.source_names`).
 
+WHERE ITS MEDIA LIES. A row may name its media outside its table (an External blob); it is read only under a location the
+source declares (:func:`media_locations`: its tables' own, and each ``media`` entry's), and ``media`` says where media a
+table names under a prefix lives now (:class:`MediaRewrite`, applied by `workbench.lancekit.blob_reads`).
+
 No credential is declared: every property and storage option is held to an allow-list (`workbench.source_keys`), and a
 location carries no user, password, query or fragment. A ``rask`` source's token comes from the person or the
 workbench's client, and a store credential from the catalog's vend or the workload's own identity.
@@ -43,6 +47,7 @@ workbench's client, and a store credential from the catalog's vend or the worklo
 from __future__ import annotations
 
 import json
+import os
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, Self
@@ -53,15 +58,17 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from workbench.exceptions import ForbiddenError, ServiceUnavailableError
 from workbench.governed.principal import PrincipalKey
 from workbench.lancekit.catalog import connect_catalog
-from workbench.lancekit.confined import ConfinedNamespace
+from workbench.lancekit.confined import ConfinedNamespace, OutsideDeclaredBase, split_location, within
+from workbench.lancekit.walk import Escapes, Missing, Unreadable, open_directory_beneath
 from workbench.naming import CATALOG_DELIMITER
-from workbench.source_keys import check_location, check_properties, check_storage
+from workbench.source_keys import check_location, check_media_location, check_media_reach, check_properties, check_storage
 from workbench.source_names import SOURCE_SEPARATOR, check_segments
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    import lance
     from lance_namespace import LanceNamespace
 
     from workbench.governed.token_exchange import LakehouseCaller
@@ -100,6 +107,29 @@ class SourceReaders(BaseModel):
     people: list[PrincipalKey] = Field(default_factory=list)
 
 
+class MediaRewrite(BaseModel):
+    """Where the external media a source's tables name under ``prefix`` is read now: ``location``.
+
+    A blob v2 cell may name an object outside its table (`lance_docs/lance/format/table/blob.md` § External Resolution),
+    by the path of the machine that wrote it. The location is itself a place the source is declared to read media from
+    (:func:`media_locations`); the prefix only matches what the table says, whole path segments at a time. An entry that
+    moves media (its location is not its prefix) moves it to a local path: pylance 13.0.0's Python API reads an object a
+    table does not name only through a table, so a store's object is read only where its row names it.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    prefix: str
+    location: str
+
+    @model_validator(mode="after")
+    def _allowed(self) -> Self:
+        check_media_location(self.prefix, local=False)
+        check_media_location(self.location, local=self.location != self.prefix)
+        check_media_reach(self.location)
+        return self
+
+
 class _Source(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -108,6 +138,9 @@ class _Source(BaseModel):
     title: str = ""
     #: Who may read it, where the workbench decides (:func:`workbench_decides`); none named, nobody reads it.
     readers: SourceReaders = Field(default_factory=SourceReaders)
+    #: Where its tables' external media is read now, the first entry whose prefix matches applied
+    #: (`workbench.lancekit.blob_reads`).
+    media: list[MediaRewrite] = Field(default_factory=list)
 
 
 class RaskSource(_Source):
@@ -364,6 +397,64 @@ def connect_as(source: RaskSource | NamespaceSource | TablesSource, caller: Lake
     return connect_source(source, person=caller.token, service=caller.service)
 
 
+def media_locations(source: RaskSource | NamespaceSource | TablesSource) -> list[str]:
+    """Where an external blob of ``source``'s tables may be read from: the locations its tables are declared to lie under
+    (a lakehouse's REST door declares none: its tables' own locations are what it vends) and each ``media`` location."""
+    if isinstance(source, RaskSource):
+        declared = [str(source.dir)] if source.dir is not None else []
+    elif isinstance(source, NamespaceSource):
+        declared = source.roots
+    else:
+        declared = [source.root]
+    return [*declared, *(rewrite.location for rewrite in source.media)]
+
+
+def _is_local(location: str) -> bool:
+    return split_location(location)[0] == "file://"
+
+
+def _beneath(location: str, roots: list[str]) -> bool:
+    """Whether ``location`` lies under one of ``roots`` as spelled, and, when it is local, is a directory there reached
+    from its top root through no link (`workbench.lancekit.walk`). A local one that is not there, or cannot be walked,
+    is not admitted: the check admits nothing it could not verify."""
+    if not within(location, roots):
+        return False
+    if not _is_local(location):
+        return True
+    try:
+        os.close(open_directory_beneath(split_location(location)[1], roots))
+    except (Escapes, Missing, Unreadable):
+        # Admitted only what was verified: a base not there yet could be made a link once its version is pinned, and
+        # one that cannot be walked could hide one.
+        return False
+    return True
+
+
+def require_bases_declared(ds: lance.LanceDataset, source: RaskSource | NamespaceSource | TablesSource, table: str) -> list[str]:
+    """The storage bases ``ds``'s manifest registers, once each lies where ``source`` admits it: under the locations it
+    declares (:func:`media_locations`) or the table's own root, a local one reached through no link below them. A shallow
+    clone names its source table as a base, and a branch lives under the table's own ``tree/``
+    (`lance_docs/lance/format/table/layout.md` § Base Path System, `branch_tag.md` § Branch Datasets), so a clone of a
+    table the source declares and every branch are read. A lakehouse read at its REST door declares no locations: rask
+    registers a table's bases itself and refuses one a writer plants (rask's
+    `test_a_planted_base_is_refused_and_freezes_nothing`, `test_an_external_blob_base_is_authorized_per_table`), and vends
+    the store credential for each, so a base there is admitted on the table's own scheme, never a local path.
+
+    Raises:
+        OutsideDeclaredBase: A base lies elsewhere (403): the table is not read.
+    """
+    bases = [str(base.path) for base in ds.base_paths().values()]
+    if isinstance(source, RaskSource) and source.uri is not None:
+        scheme = split_location(ds.uri)[0].split("://")[0]
+        outside = [base for base in bases if _is_local(base) or split_location(base)[0].split("://")[0] != scheme]
+    else:
+        reach = [*media_locations(source), ds.uri]
+        outside = [base for base in bases if not _beneath(base, reach)]
+    if outside:
+        raise OutsideDeclaredBase(f"source {source.name!r} does not admit table {table!r}: it registers a storage base outside the locations it declares")
+    return bases
+
+
 def annotatable(source: RaskSource | NamespaceSource | TablesSource) -> str | None:
     """Why a dataset of ``source`` cannot be annotated, or ``None`` when it can: a lakehouse's always can, and any other
     source's only when git marks it ``annotatable``."""
@@ -414,6 +505,7 @@ def connect_source(
 __all__ = [
     "SOURCE_SEPARATOR",
     "Located",
+    "MediaRewrite",
     "NamespaceSource",
     "RaskSource",
     "Source",
@@ -425,7 +517,9 @@ __all__ = [
     "annotatable",
     "connect_as",
     "connect_source",
+    "media_locations",
     "qualify",
     "require_admitted",
+    "require_bases_declared",
     "workbench_decides",
 ]

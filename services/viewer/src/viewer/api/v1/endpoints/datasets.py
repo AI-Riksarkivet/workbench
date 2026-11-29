@@ -37,6 +37,7 @@ from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.registry import DatasetHandle, ListedDataset, Survey, Unlisted
 from workbench.media.deps import StateDep
 from workbench.media.state import dataset_handle
+from workbench.sources import require_bases_declared
 
 
 logger = logging.getLogger(__name__)
@@ -203,8 +204,14 @@ TableParam = Annotated[str, Path(min_length=1, max_length=256)]
 def table_at(handle: DatasetHandle, table: str, version: int | None) -> tuple[lance.LanceDataset, TableInfo]:
     info = handle.descriptor.tables.get(table)
     if info is None:
+        if table in handle.descriptor.unreadable:
+            # Opened again, so a table its source refuses (a storage base outside it) answers that refusal, not absence.
+            handle.dataset(table)
         raise NotFoundError(f"table {table!r} missing from dataset {handle.id!r}")
-    return at_version(handle.dataset(table), version), info
+    ds = at_version(handle.dataset(table), version)
+    if version is not None:
+        require_bases_declared(ds, handle.source, table)
+    return ds, info
 
 
 @router.get("/datasets/{dataset_id}/tables/{table}/rows", dependencies=[READS_DATASET])
@@ -257,7 +264,8 @@ async def table_row(
     """One row in full, at the version its page was read at, with the media type of each binary cell that names one."""
 
     def _read() -> Row:
-        ds, info = table_at(dataset_handle(state, dataset_id, caller), table, version)
-        return read_row(ds, info, rowid)
+        handle = dataset_handle(state, dataset_id, caller)
+        ds, info = table_at(handle, table, version)
+        return read_row(ds, info, rowid, handle.source)
 
     return await run_in_threadpool(_read)

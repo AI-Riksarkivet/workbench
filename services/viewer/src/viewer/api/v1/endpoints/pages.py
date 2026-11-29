@@ -40,7 +40,6 @@ import pyarrow as pa
 from fastapi import APIRouter, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from lance.blob import BlobFile
 from pydantic import BaseModel, computed_field
 
 from viewer.api.security import READS_DATASET, CallerDep
@@ -48,12 +47,13 @@ from viewer.api.v1.endpoints.media import MAX_BUFFERED_BLOB_BYTES, _handle_size,
 from workbench.exceptions import NotFoundError, ServiceUnavailableError, UnauthorizedError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
+from workbench.lancekit.blob_reads import MediaFile, open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import bounded, translate_catalog_errors
 from workbench.lancekit.predicate import eq
 from workbench.media.deps import StateDep
 from workbench.media.state import AppState
-from workbench.sources import connect_as
+from workbench.sources import NamespaceSource, RaskSource, TablesSource, connect_as, require_bases_declared
 
 
 logger = logging.getLogger(__name__)
@@ -183,7 +183,9 @@ def open_page_table(state: AppState, table: str, caller: LakehouseCaller) -> lan
         with translate_catalog_errors():
             # No shared session: one shared across callers serves a later caller the store an earlier caller's live open
             # was vended (`workbench.lancekit.registry.CallerSessions`); this open lives for the request alone.
-            return bounded(lambda: lance.dataset(namespace_client=client, table_id=identifier))
+            ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=identifier))
+            require_bases_declared(ds, located.source, table)
+            return ds
     except UnauthorizedError as exc:
         # "No credential sent" and "credential refused" send a reader in opposite directions, so the detail says which.
         detail = "no bearer was sent (the caller is anonymous)" if caller.token is None else "the caller's bearer was refused"
@@ -227,7 +229,7 @@ def _page_rows(ds: lance.LanceDataset, limit: int) -> tuple[pa.Table, bool]:
     return ds.to_table(columns=columns, limit=limit), descriptors
 
 
-def _take_page(ds: lance.LanceDataset, table: str, page_id: int) -> tuple[BlobFile | BytesIO, int, str]:
+def _take_page(ds: lance.LanceDataset, table: str, page_id: int, source: RaskSource | NamespaceSource | TablesSource) -> tuple[MediaFile | BytesIO, int, str]:
     """Resolve one page's ``id`` to an open payload handle, size and sniffed media type. All blocking IO.
 
     TWO SHAPES, decided by ``ds.schema`` exactly as `_page_rows` decides its listing: ``table`` is a
@@ -269,11 +271,10 @@ def _take_page(ds: lance.LanceDataset, table: str, page_id: int) -> tuple[BlobFi
     if ids.num_rows == 0:
         raise NotFoundError(f"no page with id {page_id} in {table!r}")
     rowid = int(ids.column("_rowid")[0].as_py())
-    blob = ds.take_blobs("payload", ids=[rowid])[0]
+    blob = open_blob(ds, "payload", rowid, source)
     if blob is None:
         # A registered page whose harvest produced no bytes. 404 with the reason, so the UI can say
-        # "this page failed to harvest" instead of rendering a broken image icon. `None` in the slot
-        # is how pylance 10.0.0 reports it; through 9.0.0 the row was omitted from the list entirely.
+        # "this page failed to harvest" instead of rendering a broken image icon.
         raise NotFoundError(f"row {page_id} in {table!r} has no payload")
     size = _handle_size(blob)
     head = blob.read(min(12, size))
@@ -281,7 +282,7 @@ def _take_page(ds: lance.LanceDataset, table: str, page_id: int) -> tuple[BlobFi
     return blob, size, sniff_media_type(head)
 
 
-def _read_all(blob: BlobFile | BytesIO, size: int) -> bytes:
+def _read_all(blob: MediaFile | BytesIO, size: int) -> bytes:
     """The whole payload, for a blob small enough to buffer."""
     with blob as f:
         return f.read(size)
@@ -351,7 +352,7 @@ async def get_page(
     is the null above.
     """
     ds = await run_in_threadpool(open_page_table, state, table, caller)
-    blob, size, sniffed = await run_in_threadpool(_take_page, ds, table, page_id)
+    blob, size, sniffed = await run_in_threadpool(_take_page, ds, table, page_id, state.settings.sources.table_named(table).source)
     media_type, safety = served_media_type(sniffed)
     # Read as the person, so cached for them alone (`media._DERIVATIVE_CACHE` says why).
     headers = {"Cache-Control": "private, max-age=300", "Vary": "Authorization", **safety}

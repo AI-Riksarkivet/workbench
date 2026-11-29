@@ -67,6 +67,7 @@ from viewer.services.plain_rows import ColumnView, columns_of, page_of_rowids
 from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE
 from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.blob_reads import open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.keys import validate_doc_key
@@ -74,6 +75,7 @@ from workbench.lancekit.predicate import eq
 from workbench.media.cache_bounds import keep_shared
 from workbench.media.deps import StateDep
 from workbench.media.state import AppState, dataset_handle
+from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
@@ -375,17 +377,18 @@ async def document_peaks(
     from the document's media blob as a stream and kept per (dataset, documents table, version, document)
     (`viewer.services.peaks`). Read as the caller like every door here, the document id checked against the dataset's
     identity before any read. Answers ``Peaks``; 404 for a dataset with no documents table, a document it does not hold
-    or an empty media cell, 422 for media in a plain binary column or in no container FFmpeg reads, 503 with Retry-After
+    or an empty media cell, and for a media file that is not where its row resolves to (it names where it looked), 403
+    for media outside every location the dataset's source declares, 422 for media in a plain binary column or in no container FFmpeg reads, 503 with Retry-After
     while every build slot is taken."""
 
-    def located() -> tuple[str, str, str, str]:
+    def located() -> tuple[str, str, str, str, RaskSource | NamespaceSource | TablesSource]:
         handle = dataset_handle(state, dataset_id, caller)
         binding = handle.declared.document
         if binding is None:
             raise NotFoundError("the dataset declares no documents table")
-        return binding.table, binding.media_blob, handle.declared.identity.doc_key, validate_doc_key(handle.declared, doc_id)
+        return binding.table, binding.media_blob, handle.declared.identity.doc_key, validate_doc_key(handle.declared, doc_id), handle.source
 
-    table, column, doc_key, doc = await run_in_threadpool(located)
+    table, column, doc_key, doc, source = await run_in_threadpool(located)
     opened = await _open(state, caller, dataset_id, table, None)
 
     def build(ds: lance.LanceDataset, _columns: list[ColumnView], within: Budget) -> bytes:
@@ -394,7 +397,7 @@ async def document_peaks(
         found = ds.to_table(columns=[], filter=eq(doc_key, doc), with_row_id=True, limit=1)
         if found.num_rows == 0:
             raise NotFoundError(f"no document {doc!r}")
-        blob = ds.take_blobs(column, ids=[int(found.column("_rowid")[0].as_py())])[0]
+        blob = open_blob(ds, column, int(found.column("_rowid")[0].as_py()), source)
         if blob is None:
             raise NotFoundError(f"document {doc!r} holds no {column!r} payload")
 

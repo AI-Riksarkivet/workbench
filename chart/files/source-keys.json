@@ -1,4 +1,12 @@
 {
+  "credentialRoots": [
+    "/run/secrets",
+    "/var/run/secrets"
+  ],
+  "media": [
+    "location",
+    "prefix"
+  ],
   "mountRoot": "/var/run/secrets/",
   "mountedFiles": [
     "application_credentials",
