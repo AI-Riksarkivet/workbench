@@ -38,6 +38,8 @@ export interface Call {
 	query?: string;
 	status: number;
 	refused?: string;
+	/** The items a signing request named, `<role>:<doc>:<keys>` each (the reels' frames). */
+	items?: string[];
 }
 
 export async function callsOf(page: Page, who: MockIdentity): Promise<Call[]> {

@@ -1,15 +1,7 @@
 <script lang="ts" module>
 	import { d, tgpu } from 'typegpu';
 
-	/** The uniforms every point reads; their layout is the schema's. */
-	const Uniforms = d.struct({
-		center: d.vec2f, // data coords shown at canvas centre
-		scale: d.f32, // device px per data unit
-		pointSize: d.f32, // point diameter, device px
-		resolution: d.vec2f, // device px
-		filterAlpha: d.f32, // 0..1 opacity for DIMMED points (slider)
-		noiseAlpha: d.f32, // 0..1 opacity for NOISE points
-	});
+	import { ScatterUniforms as Uniforms } from './scatter-uniforms.ts';
 
 	// One instance per point, each attribute in a buffer of its own so each is re-uploaded alone.
 	/** Position: the raw float16 x/y bits; the shader reads them as a vec2f. */
@@ -18,10 +10,19 @@
 	const colourLayout = tgpu.vertexLayout(d.disarrayOf(d.unorm8x4), 'instance');
 	/** State: the membership enum in `.x`, its one byte padded to the four a vertex attribute takes. */
 	const stateLayout = tgpu.vertexLayout(d.disarrayOf(d.uint8x4), 'instance');
+
+	/** The cells a picture is drawn in, whose dots the dot pass leaves out (#45): the laid-out cell grid (its first
+	 *  cell and its size, in units of `side` from the data origin) and a bit per cell. A rest writes these few KiB;
+	 *  no per-point buffer is written for it. */
+	const Cover = d.struct({ origin: d.vec2f, side: d.f32, cols: d.u32, rows: d.u32, on: d.u32 });
+	/** 32,768 cells: a 4K panel at the smallest cell holds under 2,000. */
+	const COVER_WORDS = 1024;
+	const CoverBits = d.arrayOf(d.u32, COVER_WORDS);
 </script>
 
 <script lang="ts">
-	import type { TgpuRenderPipeline, TgpuRoot, TgpuUniform } from 'typegpu';
+	import { untrack } from 'svelte';
+	import type { TgpuReadonly, TgpuRenderPipeline, TgpuRoot, TgpuUniform } from 'typegpu';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import {
 		acquireGpuCanvas,
@@ -29,6 +30,21 @@
 		writeVertices,
 		type VertexBuffer,
 	} from '#lib/gpu/webgpu.ts';
+	import { ThumbLayer, type DrawnThumb } from './atlas-thumb-layer.ts';
+	import { ThumbLoader, type ThumbsInput, type ThumbWant } from './atlas-thumb-loader.ts';
+	import {
+		cellGrid,
+		cellSide,
+		declutter,
+		FILL,
+		REST_MS,
+		TILE_CAP,
+		TileLru,
+		ZOOM_FLOOR,
+		type CellGrid,
+		type Rect,
+		type ThumbCell,
+	} from './atlas-thumbs.ts';
 	/**
 	 * gpu-scatter — a self-contained WebGPU point-scatter renderer for the atlas.
 	 *
@@ -48,9 +64,10 @@
 	 *   • filterAlpha/noiseAlpha — uniforms the shader applies per state.
 	 * A slider drag writes the uniforms only, never a vertex buffer.
 	 *
-	 *   • onHover(dataX, dataY)  — rAF-throttled cursor → data coords
+	 *   • onHover(dataX, dataY, over) — rAF-throttled cursor → data coords, and the picture under it (its point and
+	 *                                   how many points it stands for)
 	 *   • onHoverEnd()           — pointer left the canvas
-	 *   • onPick(dataX, dataY)   — a click (drag-free) at data coords
+	 *   • onPick(dataX, dataY, over) — a click (drag-free) at data coords, and the picture it hit
 	 *   • onLasso(flatDataXY)    — lasso polygon vertices in DATA coords
 	 *
 	 * Camera is data-space pan/zoom (cursor-anchored wheel). The lasso draws on a
@@ -60,6 +77,8 @@
 	type Mode = 'lasso' | 'pan';
 	type FitBounds = { minX: number; minY: number; maxX: number; maxY: number };
 	type Insets = { top: number; right: number; bottom: number; left: number };
+	type Box = { left: number; top: number; width: number; height: number };
+	type PictureHit = { index: number; count: number };
 
 	let {
 		xBits,
@@ -81,6 +100,8 @@
 		mode,
 		markerXY = null,
 		insets = { top: 0, right: 0, bottom: 0, left: 0 },
+		thumbs = null,
+		obstacles = () => [],
 	}: {
 		xBits: Uint16Array; // raw float16 bits, length count — GPU position X
 		yBits: Uint16Array; // raw float16 bits, length count — GPU position Y
@@ -93,14 +114,19 @@
 		width: number; // css px
 		height: number; // css px
 		background: string; // css hex, e.g. '#0a0a0a'
-		onHover: (dataX: number, dataY: number) => void;
+		/** `over`: the picture under the cursor, whose point a hover and a pick act on as on its dot. */
+		onHover: (dataX: number, dataY: number, over: PictureHit | null) => void;
 		onHoverEnd: () => void;
-		onPick: (dataX: number, dataY: number) => void;
+		onPick: (dataX: number, dataY: number, over: PictureHit | null) => void;
 		onLasso: (polyDataXY: number[]) => void; // flat [x0,y0,x1,y1,...] in DATA coords
 		mode: Mode;
 		markerXY?: [number, number] | null; // active point in DATA coords → highlight ring
 		/** Css px the overlays drawn over the map cover at each edge: the fit keeps the points out of them. */
 		insets?: Insets;
+		/** Draw the points as their pictures where they are large enough on screen; null draws dots only. */
+		thumbs?: ThumbsInput | null;
+		/** The overlays drawn over the map, in css px from the canvas's top left: no picture is laid out under one. */
+		obstacles?: () => Box[];
 	} = $props();
 
 	const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 1.5);
@@ -116,6 +142,8 @@
 	let scale = $state(1);
 	/** Whether the reader moved the camera since the last fit: a fit on an overlay's resize never undoes their view. */
 	let moved = false;
+	/** The scale of the last fit, which the pictures' zoom floor is measured from. */
+	let fitScale = 1;
 
 	// ── GPU handles (plain refs; not reactive) ────────────────────────────────
 	let gpu: GpuHandles | null = null;
@@ -127,6 +155,8 @@
 	let stateBuffer: VertexBuffer<typeof stateLayout> | null = null;
 	let count = 0;
 	let ready = false; // device + pipeline initialised
+	/** Bumped each time a device is set up, so what is built on it (the pictures) is built again. */
+	let gpuGeneration = $state(0);
 
 	// identity tracking so we re-upload only when a prop's buffer actually swaps
 	let lastXBits: Uint16Array | null = null;
@@ -145,8 +175,11 @@
 	type GpuHandles = {
 		root: TgpuRoot;
 		context: GPUCanvasContext;
+		format: GPUTextureFormat;
 		pipeline: TgpuRenderPipeline;
 		uniforms: TgpuUniform<typeof Uniforms>;
+		cover: TgpuUniform<typeof Cover>;
+		coverBits: TgpuReadonly<typeof CoverBits>;
 	};
 
 	// Returns the freshly-created handles WITHOUT writing the shared refs. The
@@ -161,6 +194,8 @@
 		}
 		const { root, context, format } = acquired;
 		const uniforms = root.createUniform(Uniforms);
+		const cover = root.createUniform(Cover);
+		const coverBits = root.createReadonly(CoverBits);
 
 		// WebGPU has no point-size primitive: each point is an instanced quad, its corner from the vertex index.
 		const vertex = tgpu.vertexFn({
@@ -176,12 +211,23 @@
     vec2f(-0.5,-0.5), vec2f(0.5,-0.5), vec2f(-0.5,0.5),
     vec2f(-0.5,0.5),  vec2f(0.5,-0.5), vec2f(0.5,0.5));
   let corner = C[in.vi];
+  // A dot whose cell draws a picture is left out: the picture stands for it. Its cell is found as the layout found
+  // it (the same float16 position over the same power-of-two side), and the quad is put outside the clip volume.
+  if (cv.on == 1u) {
+    let cell = floor(in.iPos / cv.side) - cv.origin;
+    if (cell.x >= 0.0 && cell.y >= 0.0 && cell.x < f32(cv.cols) && cell.y < f32(cv.rows)) {
+      let idx = u32(cell.y) * cv.cols + u32(cell.x);
+      if (((bits[idx >> 5u] >> (idx & 31u)) & 1u) == 1u) {
+        return Out(vec4f(2.0, 2.0, 0.0, 1.0), in.iColor.rgb, corner, 3u);
+      }
+    }
+  }
   let screen = (in.iPos - u.center) * u.scale + u.resolution * 0.5;
   let p = screen + corner * u.pointSize;
   let clip = (p / u.resolution) * 2.0 - vec2f(1.0, 1.0);
   // flip Y (screen is y-down)
   return Out(vec4f(clip.x, -clip.y, 0.0, 1.0), in.iColor.rgb, corner, in.iState.x);
-}`.$uses({ u: uniforms });
+}`.$uses({ u: uniforms, cv: cover, bits: coverBits });
 
 		const fragment = tgpu.fragmentFn({
 			in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
@@ -218,7 +264,7 @@
 		// Build it now rather than on the first draw, as a raw `createRenderPipeline` did.
 		pipeline.initSync();
 
-		return { root, context, pipeline, uniforms };
+		return { root, context, format, pipeline, uniforms, cover, coverBits };
 	}
 
 	// ── data → GPU buffers ────────────────────────────────────────────────────
@@ -301,6 +347,7 @@
 		const freeW = Math.max(1, w - insets.left - insets.right);
 		const freeH = Math.max(1, h - insets.top - insets.bottom);
 		scale = 0.9 * Math.min((freeW * dpr) / spanX, (freeH * dpr) / spanY);
+		fitScale = scale;
 		const offsetX = insets.left + freeW / 2 - w / 2;
 		const offsetY = insets.top + freeH / 2 - h / 2;
 		center = [
@@ -340,6 +387,12 @@
 			noiseAlpha: noiseAlpha / 255,
 		});
 
+		// Every picture that landed, and every change to what is drawn, since the last frame: one rebuild.
+		if (thumbsDirty) {
+			thumbsDirty = false;
+			rebuildThumbs();
+		}
+
 		const encoder = root.createCommandEncoder();
 		const pass = encoder.beginRenderPass({
 			colorAttachments: [
@@ -356,13 +409,17 @@
 				.draw(6, count);
 			drawn = count;
 		}
+		thumbLayer?.draw(pass);
 		pass.end();
 		encoder.submit();
-		// Test hook: expose how many instanced points the last frame drew, so an
-		// e2e check can assert the WebGPU scatter actually rendered (pointsDrawn > 0).
+		// Test hook: expose how many instanced points and pictures the last frame drew, so an e2e check can
+		// assert the WebGPU scatter actually rendered (pointsDrawn > 0) and which pictures it drew.
 		if (typeof window !== 'undefined') {
-			(window as unknown as { __atlasStats?: { pointsDrawn: number } }).__atlasStats = {
+			(window as unknown as { __atlasStats?: AtlasStats }).__atlasStats = {
 				pointsDrawn: drawn,
+				thumbsDrawn: thumbLayer?.count ?? 0,
+				thumbsWanted: cells.length,
+				thumbsFailed: failedShown,
 			};
 		}
 	}
@@ -375,6 +432,238 @@
 		const dx = (cssX * dpr - resW * 0.5) / scale + center[0];
 		const dy = (cssY * dpr - resH * 0.5) / scale + center[1];
 		return [dx, dy];
+	}
+
+	// ── pictures (#45): laid out at rest, fetched by the loader, drawn by the thumbnail layer ─────────
+	type AtlasStats = {
+		pointsDrawn: number;
+		thumbsDrawn: number;
+		thumbsWanted: number;
+		thumbsFailed: number;
+	};
+	let thumbLayer: ThumbLayer | null = null;
+	let loader: ThumbLoader | null = null;
+	let lru: TileLru | null = null;
+	/** The pictures in a tile, by key: which tile and the share of it they fill. */
+	const tileOf = new Map<string, { tile: number; uvW: number; uvH: number }>();
+	/** The cells laid out at the last rest, and the key of each one's picture (null: its point names none). */
+	let cells: ThumbCell[] = [];
+	let cellKeys: (string | null)[] = [];
+	/** The side of those cells, in data units. */
+	let cellSideNow = 1;
+	/** What is drawn, with the point each quad stands for, for hover and pick. */
+	let drawnThumbs: (DrawnThumb & { rep: number })[] = [];
+	/** How many laid-out cells have a picture that failed, for the test hook. */
+	let failedShown = 0;
+	/** The cell grid of the last layout, for the cover the dot pass reads; null when nothing is laid out. */
+	let coverGrid: CellGrid | null = null;
+	/** Whether what is drawn changed since the last frame, rebuilt once in the next one. */
+	let thumbsDirty = false;
+	let restTimer: ReturnType<typeof setTimeout> | null = null;
+	/** Pictures decoded while the camera moved, placed when it rests. */
+	const arrived: { key: string; bitmap: ImageBitmap }[] = [];
+
+	/** The data rectangle the canvas shows. */
+	function viewRect(): Rect {
+		const [x0, y0] = screenToData(0, 0);
+		const [x1, y1] = screenToData(width, height);
+		return { minX: x0, minY: y0, maxX: x1, maxY: y1 };
+	}
+
+	function startThumbs(input: ThumbsInput): void {
+		if (!gpu) return;
+		thumbLayer = new ThumbLayer(gpu.root, gpu.format, gpu.uniforms, dpr);
+		lru = new TileLru(TILE_CAP);
+		loader = new ThumbLoader({
+			sign: input.sign,
+			holds: (key) => tileOf.has(key),
+			loaded: (key, bitmap) => {
+				// While the camera moves, a picture waits for it to rest: a gesture's frames upload nothing.
+				if (restTimer !== null) arrived.push({ key, bitmap });
+				else placeAndClose(key, bitmap);
+			},
+			failed: markThumbs,
+		});
+		scheduleRest(0);
+	}
+
+	/** Release every picture: the loader's requests, the tiles and the layer's GPU memory. */
+	function stopThumbs(): void {
+		if (restTimer !== null) clearTimeout(restTimer);
+		restTimer = null;
+		for (const { bitmap } of arrived.splice(0)) bitmap.close();
+		loader?.stop();
+		loader = null;
+		thumbLayer?.destroy();
+		thumbLayer = null;
+		lru = null;
+		tileOf.clear();
+		cells = [];
+		cellKeys = [];
+		drawnThumbs = [];
+		failedShown = 0;
+		coverGrid = null;
+		thumbsDirty = false;
+		writeCover([]);
+		if (ready) requestDraw();
+	}
+
+	/** What is drawn changed: rebuilt once, in the next frame. */
+	function markThumbs(): void {
+		thumbsDirty = true;
+		requestDraw();
+	}
+
+	function placeAndClose(key: string, bitmap: ImageBitmap): void {
+		try {
+			placePicture(key, bitmap);
+		} finally {
+			bitmap.close();
+		}
+	}
+
+	function placePicture(key: string, bitmap: ImageBitmap): void {
+		if (!thumbLayer || !lru) return;
+		const pinned = new Set(cellKeys.filter((k): k is string => k !== null));
+		const claimed = lru.claim(key, pinned);
+		if (claimed === null) return;
+		if (claimed.evicted !== null) tileOf.delete(claimed.evicted);
+		const filled = thumbLayer.upload(claimed.tile, bitmap);
+		tileOf.set(key, { tile: claimed.tile, ...filled });
+		markThumbs();
+	}
+
+	/** The camera rested (or the states changed): lay the cells out again and ask for their pictures. */
+	function rest(): void {
+		restTimer = null;
+		const input = thumbs;
+		if (!input || !loader || !ready) return;
+		for (const { key, bitmap } of arrived.splice(0)) placeAndClose(key, bitmap);
+		cellSideNow = cellSide(scale, dpr);
+		const view = viewRect();
+		// Below the zoom floor nothing is laid out, so the fitted view draws as it does with the switch off.
+		const near = scale >= fitScale * ZOOM_FLOOR;
+		coverGrid = near ? cellGrid(view, cellSideNow) : null;
+		const laid = near
+			? declutter(input.grid, input.xs, input.ys, pointState, view, cellSideNow, TILE_CAP)
+			: [];
+		cells = laid.filter((cell) => clearOnScreen(cell));
+		const wants = cells.map((cell) => input.want(cell.rep));
+		cellKeys = wants.map((w) => w?.key ?? null);
+		loader.want(wants.filter((w): w is ThumbWant => w !== null));
+		markThumbs();
+	}
+
+	/** Whether `cell`'s picture lies wholly on the canvas and under no overlay, so neither it nor its count is cut. */
+	function clearOnScreen(cell: ThumbCell): boolean {
+		const half = (cellSideNow * FILL * scale) / dpr / 2;
+		const x = ((cell.x - center[0]) * scale) / dpr + width / 2;
+		const y = ((cell.y - center[1]) * scale) / dpr + height / 2;
+		const box = { left: x - half, top: y - half, right: x + half, bottom: y + half };
+		if (box.left < 0 || box.top < 0 || box.right > width || box.bottom > height) return false;
+		return obstacles().every(
+			(o) =>
+				box.right <= o.left ||
+				box.left >= o.left + o.width ||
+				box.bottom <= o.top ||
+				box.top >= o.top + o.height,
+		);
+	}
+
+	/** Write the cells whose picture is drawn into the cover the dot pass reads: their dots are left out. */
+	function writeCover(drawn: readonly { x: number; y: number }[]): void {
+		if (!gpu) return;
+		const grid = coverGrid;
+		const words = new Uint32Array(COVER_WORDS);
+		const fits = grid !== null && grid.cols * grid.rows <= COVER_WORDS * 32 && drawn.length > 0;
+		if (grid !== null && fits) {
+			for (const t of drawn) {
+				const lx = Math.floor(t.x / cellSideNow) - grid.c0x;
+				const ly = Math.floor(t.y / cellSideNow) - grid.c0y;
+				const idx = ly * grid.cols + lx;
+				words[idx >>> 5]! |= 1 << (idx & 31);
+			}
+		}
+		gpu.cover.write({
+			origin: d.vec2f(grid?.c0x ?? 0, grid?.c0y ?? 0),
+			side: cellSideNow,
+			cols: grid?.cols ?? 0,
+			rows: grid?.rows ?? 0,
+			on: fits ? 1 : 0,
+		});
+		gpu.root.device.queue.writeBuffer(gpu.root.unwrap(gpu.coverBits), 0, words);
+	}
+
+	function scheduleRest(delay = REST_MS): void {
+		if (restTimer !== null) clearTimeout(restTimer);
+		restTimer = setTimeout(rest, delay);
+	}
+
+	/** The quads for the laid-out cells whose picture is in a tile, written to the layer. */
+	function rebuildThumbs(): void {
+		if (!thumbLayer || !lru) return;
+		const half = (cellSideNow * FILL) / 2;
+		const next: (DrawnThumb & { rep: number })[] = [];
+		let failed = 0;
+		cells.forEach((cell, index) => {
+			const key = cellKeys[index];
+			if (!key) return;
+			if (loader?.hasFailed(key)) failed += 1;
+			const held = tileOf.get(key);
+			if (!held || lru?.use(key) === undefined) return;
+			const wide = held.uvW >= held.uvH;
+			const stride = baseRgb.length >= count * 4 ? 4 : 3;
+			const o = cell.rep * stride;
+			next.push({
+				x: cell.x,
+				y: cell.y,
+				halfX: wide ? half : (half * held.uvW) / held.uvH,
+				halfY: wide ? (half * held.uvH) / held.uvW : half,
+				tile: held.tile,
+				uvW: held.uvW,
+				uvH: held.uvH,
+				state: pointState[cell.rep] ?? 0,
+				count: cell.count,
+				rgb: [baseRgb[o] ?? 0, baseRgb[o + 1] ?? 0, baseRgb[o + 2] ?? 0],
+				rep: cell.rep,
+			});
+		});
+		drawnThumbs = next;
+		failedShown = failed;
+		thumbLayer.setInstances(next);
+		writeCover(next);
+	}
+
+	/** The picture drawn over data `(x, y)`: its point and how many it stands for; null when none is. */
+	function thumbAt(x: number, y: number): PictureHit | null {
+		for (const t of drawnThumbs) {
+			if (Math.abs(x - t.x) <= t.halfX && Math.abs(y - t.y) <= t.halfY) {
+				return { index: t.rep, count: t.count };
+			}
+		}
+		return null;
+	}
+
+	/** The camera moved: no picture is asked for until it rests, and those whose cell left the view are abandoned. */
+	function cameraMoved(): void {
+		if (!loader) return;
+		const view = viewRect();
+		const pad = cellSideNow;
+		const inView = new Set<string>();
+		cells.forEach((cell, index) => {
+			const key = cellKeys[index];
+			if (
+				key &&
+				cell.x + pad >= view.minX &&
+				cell.x - pad <= view.maxX &&
+				cell.y + pad >= view.minY &&
+				cell.y - pad <= view.maxY
+			) {
+				inView.add(key);
+			}
+		});
+		loader.hold((key) => inView.has(key));
+		scheduleRest();
 	}
 
 	// ── lifecycle: init once the canvas mounts ────────────────────────────────
@@ -408,9 +697,11 @@
 			lastState = pointState;
 			fit();
 			requestDraw();
+			gpuGeneration += 1;
 		})();
 		return () => {
 			cancelled = true;
+			stopThumbs();
 			if (drawRaf !== 0) {
 				cancelAnimationFrame(drawRaf);
 				drawRaf = 0;
@@ -419,6 +710,8 @@
 			colorBuffer?.destroy();
 			stateBuffer?.destroy();
 			gpu?.uniforms.buffer.destroy();
+			gpu?.cover.buffer.destroy();
+			gpu?.coverBits.buffer.destroy();
 			gpu?.root.destroy();
 			gpu = null;
 			posBuffer = null;
@@ -490,6 +783,38 @@
 		if (ready) requestDraw();
 	});
 
+	// The camera or the canvas changed: the pictures wait for it to rest.
+	$effect(() => {
+		void center;
+		void scale;
+		void width;
+		void height;
+		untrack(cameraMoved);
+	});
+
+	// The switch: on, the pictures are set up on the scatter's device; off, or another dataset's points, every one
+	// is released.
+	$effect(() => {
+		const input = thumbs;
+		void gpuGeneration;
+		if (!input) return;
+		untrack(() => startThumbs(input));
+		return stopThumbs;
+	});
+
+	// A filter, a selection or what is hidden changes which point each cell shows: laid out again at once; a
+	// recolour only re-frames what is drawn.
+	$effect(() => {
+		void pointState;
+		untrack(() => {
+			if (loader) scheduleRest(0);
+		});
+	});
+	$effect(() => {
+		void baseRgb;
+		untrack(markThumbs);
+	});
+
 	// ── pointer gestures ──────────────────────────────────────────────────────
 	type Drag = {
 		kind: 'pan' | 'lasso';
@@ -508,7 +833,8 @@
 	let pendingHover: [number, number] | null = null;
 	function flushHover(): void {
 		hoverRaf = 0;
-		if (pendingHover) onHover(pendingHover[0], pendingHover[1]);
+		if (pendingHover)
+			onHover(pendingHover[0], pendingHover[1], thumbAt(pendingHover[0], pendingHover[1]));
 	}
 
 	function localCss(e: PointerEvent | WheelEvent): [number, number] {
@@ -569,7 +895,7 @@
 		if (!d.moved) {
 			// a click → pick at data coords
 			const [dx, dy] = screenToData(cx, cy);
-			onPick(dx, dy);
+			onPick(dx, dy, thumbAt(dx, dy));
 			return;
 		}
 		if (d.kind === 'lasso' && d.lassoPts.length >= 3) {

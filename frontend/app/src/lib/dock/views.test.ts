@@ -27,10 +27,23 @@ const ATLAS = { place: 'vector', vector: 'embedding', color: 'site' } as const;
 /** The sidebar's state model over a store, with what is on screen in `live`. */
 async function viewsOver(storage: Storage, dataset = D) {
 	const store = await openWorkbenchStore(null, () => storage);
-	const live: { layout: LayoutConfig; view: () => ViewSnapshot; setups: ViewSnapshot['setups'] } = {
+	const live: {
+		layout: LayoutConfig;
+		view: () => ViewSnapshot;
+		setups: ViewSnapshot['setups'];
+		thumbs: boolean;
+	} = {
 		layout: defaultLayout(),
 		setups: {},
-		view: () => ({ layout: live.layout, table: null, setups: live.setups, q: null, node: null }),
+		thumbs: false,
+		view: () => ({
+			layout: live.layout,
+			table: null,
+			setups: live.setups,
+			q: null,
+			node: null,
+			thumbs: live.thumbs,
+		}),
 	};
 	const views = new DockViews(viewsOf(store, dataset), () => live.view());
 	await views.refresh();
@@ -78,12 +91,14 @@ describe('the named views', () => {
 		});
 	});
 
-	it('keeps a plain table’s set-ups with the view, marks a changed set-up modified, and one view of a dataset default', async () => {
+	it('keeps a plain table’s set-ups and the atlas’s pictures switch with the view, marks a changed set-up modified, and one view of a dataset default', async () => {
 		const storage = memoryStorage();
 		const { views, live } = await viewsOver(storage);
 		live.setups = { atlas: ATLAS };
+		live.thumbs = true;
 		await views.saveAs('By site');
 		live.setups = {};
+		live.thumbs = false;
 		expect(views.dirty).toBe(true);
 		await views.saveAs('Plain');
 		const [plainId, siteId] = views.views.map((v) => v.id);
@@ -94,8 +109,9 @@ describe('the named views', () => {
 		const other = (await viewsOver(storage, 'scans~')).views;
 		expect(reopened.select(siteId ?? '')).toMatchObject({
 			status: 'ok',
-			view: { setups: { atlas: ATLAS } },
+			view: { setups: { atlas: ATLAS }, thumbs: true },
 		});
+		expect(reopened.select(plainId ?? '')).toMatchObject({ view: { thumbs: false } });
 		expect([reopened.defaultId, other.views]).toEqual([plainId, []]);
 	});
 

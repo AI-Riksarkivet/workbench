@@ -44,6 +44,8 @@ export interface ViewSnapshot {
 	/** The search the rows were listed by, or the node they were filtered to. */
 	q: string | null;
 	node: LinkedNode | null;
+	/** Whether the atlas draws its points as their pictures. */
+	thumbs: boolean;
 }
 
 /** One saved view. `id` is stable across renames; the sidebar addresses views by it. */
@@ -59,6 +61,7 @@ export interface StoredView {
 	readonly table?: string | null;
 	readonly q?: string | null;
 	readonly node?: unknown;
+	readonly thumbs?: unknown;
 	/** The view the dataset opens with. */
 	readonly isDefault?: boolean;
 	/** ISO-8601, the order the sidebar lists views in. */
@@ -326,6 +329,7 @@ export function viewsOf(
 		table: snapshot.table,
 		q: snapshot.q,
 		node: snapshot.node,
+		thumbs: snapshot.thumbs,
 	});
 	return {
 		async list() {

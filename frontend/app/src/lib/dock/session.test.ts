@@ -30,7 +30,14 @@ async function start(
 		opening,
 		'lake~acme$letters',
 		{
-			snapshot: () => ({ layout: defaultLayout(), table: null, setups: {}, q: null, node: null }),
+			snapshot: () => ({
+				layout: defaultLayout(),
+				table: null,
+				setups: {},
+				q: null,
+				node: null,
+				thumbs: false,
+			}),
 			onLayout,
 			started: (session) => held.push(session),
 		},
@@ -69,7 +76,14 @@ describe('starting the workbench', () => {
 			Promise.resolve(store),
 			'lake~acme$letters',
 			{
-				snapshot: () => ({ layout: defaultLayout(), table: null, setups: {}, q: null, node: null }),
+				snapshot: () => ({
+					layout: defaultLayout(),
+					table: null,
+					setups: {},
+					q: null,
+					node: null,
+					thumbs: false,
+				}),
 				onLayout: () => {},
 				started: (session) => {
 					order.push('held');

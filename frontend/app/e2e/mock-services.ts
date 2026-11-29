@@ -33,6 +33,7 @@
 // `GET /api/viewer/__keysets?sub=` answers, per service, how many forced reads it made, how many requests waited and
 // how many it told to come back.
 import { readFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 import {
 	Dictionary,
 	Float16,
@@ -78,6 +79,8 @@ export interface Call {
 	status: number;
 	/** Why it was refused, when it was. */
 	refused?: string;
+	/** The items a signing request named, `<role>:<doc>:<keys>` each (the reels' frames). */
+	items?: string[];
 }
 
 const ledger = new Map<string, Call[]>();
@@ -387,6 +390,25 @@ const DATASETS = {
 			],
 			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
 			capabilities: { graph: 'kg' },
+		},
+	},
+	// A film corpus whose points are chunks with a frame each (`frames`), in two groups far apart, so a camera
+	// zoomed into one shows none of the other: the atlas's pictures are asked for only for what is in view.
+	'lake~acme$reels': {
+		tables: {
+			documents: table('documents', 1, 2, ['doc_id', 'title', 'collection', 'mime']),
+			chunks: table('chunks', 32, 2, ['doc_id', 'chunk_id', 'title', 'text']),
+		},
+		capabilities: ['search', 'atlas'],
+		declared: {
+			identity: { doc_key: 'doc_id', key_fields: ['doc_id', 'chunk_id'] },
+			document: { table: 'documents', media_blob: 'media', mime: 'mime', thumbnail: 'thumb' },
+			display: { title: ['title'], body: 'text', metadata: [] },
+			atlas: [
+				{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', source_column: 'v', table: 'chunks' },
+			],
+			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
+			capabilities: { frames: 'chunks.frame' },
 		},
 	},
 	'lake~acme$notes': {
@@ -869,7 +891,71 @@ type Point = Chunk & { cluster: number; x: number; y: number };
 /** The `umap` space's points: in `lake~acme$letters` sixty, every chunk first, then further passages, in
  *  three clusters; in `lake~acme$maps` twenty-four. */
 const pointsOf = (dataset: string | null): Point[] =>
-	dataset === 'lake~acme$maps' ? MAP_POINTS : POINTS;
+	dataset === 'lake~acme$maps' ? MAP_POINTS : dataset === REELS ? REEL_POINTS : POINTS;
+
+const REELS = 'lake~acme$reels';
+/** The reels' points: chunks 0 to 15 on a grid one unit apart about x = -40, chunks 100 to 115 about x = 40. */
+const REEL_POINTS: Point[] = Array.from({ length: 32 }, (_, i) => {
+	const far = i >= 16;
+	const j = i % 16;
+	return {
+		doc: DOCS[0]!,
+		chunk_id: (far ? 100 : 0) + j,
+		cluster: far ? 1 : 0,
+		x: (far ? 40 : -40) + (j % 4) - 1.5,
+		y: Math.floor(j / 4) - 1.5,
+	};
+});
+/** The reel chunk whose frame the viewer cannot serve: its point stays a dot. */
+const REEL_BROKEN_FRAME = 5;
+/** The reels' signed frames: the link names one chunk's frame. */
+const signedReels = new Map<string, { chunk: number; exp: number }>();
+
+/** A `size`-square PNG of one colour: a picture the browser decodes off the main thread (`createImageBitmap`
+ *  decodes no SVG), by the PNG specification's chunks, crc32 and zlib stream. */
+function solidPng(size: number, [r, g, b]: [number, number, number]): Uint8Array {
+	const crcTable = Array.from({ length: 256 }, (_, n) => {
+		let c = n;
+		for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+		return c >>> 0;
+	});
+	const crc = (bytes: Uint8Array): number => {
+		let c = 0xffffffff;
+		for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
+		return (c ^ 0xffffffff) >>> 0;
+	};
+	const chunk = (type: string, data: Uint8Array): Uint8Array => {
+		const out = new Uint8Array(12 + data.length);
+		const view = new DataView(out.buffer);
+		view.setUint32(0, data.length);
+		out.set(new TextEncoder().encode(type), 4);
+		out.set(data, 8);
+		view.setUint32(8 + data.length, crc(out.subarray(4, 8 + data.length)));
+		return out;
+	};
+	const header = new Uint8Array(13);
+	const hv = new DataView(header.buffer);
+	hv.setUint32(0, size);
+	hv.setUint32(4, size);
+	header.set([8, 2, 0, 0, 0], 8); // 8 bits per channel, RGB, no interlace
+	const raw = new Uint8Array(size * (1 + size * 3));
+	for (let y = 0; y < size; y++) {
+		for (let x = 0; x < size; x++) raw.set([r, g, b], y * (1 + size * 3) + 1 + x * 3);
+	}
+	const parts = [
+		new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+		chunk('IHDR', header),
+		chunk('IDAT', new Uint8Array(deflateSync(raw))),
+		chunk('IEND', new Uint8Array()),
+	];
+	const png = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+	let at = 0;
+	for (const part of parts) {
+		png.set(part, at);
+		at += part.length;
+	}
+	return png;
+}
 
 const POINTS: Point[] = Array.from({ length: 60 }, (_, i) => {
 	const chunk: Chunk = CHUNKS[i] ?? { doc: DOCS[i % DOCS.length]!, chunk_id: 100 + i };
@@ -1102,6 +1188,19 @@ Bun.serve({
 				headers: { ...headers, 'content-range': `bytes ${from}-${to}/${media.body.length}` },
 			});
 		}
+		const reelLink = link ? signedReels.get(link[1] ?? '') : undefined;
+		if (link && req.method === 'GET' && reelLink) {
+			if (reelLink.chunk === REEL_BROKEN_FRAME) return json({ detail: 'media not available' }, 404);
+			const hue = (reelLink.chunk * 47) % 256;
+			return new Response(Buffer.from(solidPng(16, [hue, 255 - hue, 128])), {
+				headers: {
+					'content-type': 'image/png',
+					'content-security-policy': "sandbox; default-src 'none'",
+					'x-content-type-options': 'nosniff',
+					'cache-control': 'private, max-age=300, immutable',
+				},
+			});
+		}
 		if (link && req.method === 'GET') {
 			const held = signed.get(link[1] ?? '');
 			if (!held) return json({ detail: 'the media URL is not this viewer’s signature' }, 403);
@@ -1286,6 +1385,31 @@ Bun.serve({
 				dataset: string;
 				items: { role: string; doc_id: string; keys?: number[] }[];
 			};
+			if (body.dataset === REELS) {
+				record(who.sub, {
+					service: 'viewer',
+					method: req.method,
+					path: url.pathname,
+					status: 200,
+					items: body.items.map((item) => `${item.role}:${item.doc_id}:${item.keys?.join('/')}`),
+				});
+				return json(
+					{
+						urls: body.items.map((item) => {
+							const chunk = item.keys?.[0] ?? -1;
+							if (item.role !== 'frame' || !REEL_POINTS.some((p) => p.chunk_id === chunk)) {
+								return { detail: 'frame not extracted yet' };
+							}
+							const token = crypto.randomUUID();
+							const exp = Date.now() / 1000 + 300;
+							signedReels.set(token, { chunk, exp });
+							return { url: `/api/signed-media/${token}`, expires_at: exp };
+						}),
+					},
+					200,
+					{ date },
+				);
+			}
 			ok(200);
 			return json(
 				{
@@ -1566,7 +1690,7 @@ Bun.serve({
 		}
 		if (url.pathname === '/api/atlas/points' && req.method === 'GET') {
 			if (
-				(dataset !== 'lake~acme$letters' && dataset !== 'lake~acme$maps') ||
+				(dataset !== 'lake~acme$letters' && dataset !== 'lake~acme$maps' && dataset !== REELS) ||
 				fault === 'unbuilt'
 			) {
 				ok(400);

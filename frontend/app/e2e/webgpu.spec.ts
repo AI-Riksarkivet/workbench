@@ -283,6 +283,76 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	expect(points.at(-1)?.query).toContain('dataset=lake%7Eacme%24maps');
 });
 
+type AtlasStats = {
+	pointsDrawn: number;
+	thumbsDrawn: number;
+	thumbsWanted: number;
+	thumbsFailed: number;
+};
+const atlasStats = (page: Page): Promise<AtlasStats | undefined> =>
+	page.evaluate(() => (window as unknown as { __atlasStats?: AtlasStats }).__atlasStats);
+
+test('the atlas’s pictures switch draws the points in view as their frames, says so in the address, and a frame that fails leaves its point a dot', async ({
+	page,
+	context,
+}) => {
+	// Signing, downloading and decoding the pictures, each drawn on the CPU's adapter beside the suite's other workers.
+	test.setTimeout(60_000);
+	const who = person('Grace');
+	await signIn(context, who);
+	const violations = await watchCsp(page);
+	await page.goto('/datasets/lake~acme%24reels?max=atlas');
+	await expect(page.getByText('32 pts')).toBeVisible();
+	const canvas = page.locator('canvas').first();
+	// The two groups lie at the canvas's left and right edges, outside the middle `drawnPixels` reads.
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
+
+	// The two groups lie at x = -40 and 40, the fit spanning 83 units across the width the overlays leave free:
+	// zoomed in on the first, the second is far out of view.
+	const box = (await canvas.boundingBox())!;
+	const across = (0.9 * (box.width - 40)) / 83;
+	const group = { x: box.x + box.width / 2 - 40 * across, y: box.y + box.height / 2 };
+	await page.mouse.move(group.x, group.y);
+	for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -400);
+	// Brought to the middle (a shift-drag pans), clear of the toolbar and the canvas's edge.
+	await page.keyboard.down('Shift');
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
+	await page.mouse.up();
+	await page.keyboard.up('Shift');
+
+	const pictures = page.getByRole('button', { name: 'Show pictures' });
+	await expect(pictures).toHaveAttribute('aria-pressed', 'false');
+	await pictures.click();
+	await expect(pictures).toHaveAttribute('aria-pressed', 'true');
+	await expect(page).toHaveURL(/[?&]thumbs=1(&|$)/);
+
+	// Every picture in view is drawn but the one the viewer cannot serve, whose point stays a dot.
+	await expect
+		.poll(
+			async () => {
+				const stats = await atlasStats(page);
+				return stats && stats.thumbsDrawn > 0 && stats.thumbsFailed === 1
+					? stats.thumbsWanted - stats.thumbsDrawn
+					: -1;
+			},
+			{ timeout: 30_000 },
+		)
+		.toBe(1);
+	const asked = (await callsOf(page, who))
+		.filter((call) => call.path === '/api/signed-media')
+		.flatMap((call) => call.items ?? []);
+	expect(asked.length).toBeGreaterThan(1);
+	// Only the group in view: its chunks are 0 to 15, the far group's 100 to 115.
+	expect(asked.filter((item) => Number(item.split(':').at(-1)) >= 100)).toEqual([]);
+
+	// Off again, nothing is drawn as a picture.
+	await pictures.click();
+	await expect(page).not.toHaveURL(/thumbs=1/);
+	await expect.poll(async () => (await atlasStats(page))?.thumbsDrawn).toBe(0);
+	expect(await violations()).toEqual([]);
+});
+
 test('a cluster hidden on the map keeps its legend row legible (WCAG 2.2 1.4.3)', async ({
 	page,
 	context,

@@ -37,6 +37,7 @@ const snap = (layout: LayoutConfig): ViewSnapshot => ({
 	setups: {},
 	q: null,
 	node: null,
+	thumbs: false,
 });
 
 describe('the workbench store', () => {

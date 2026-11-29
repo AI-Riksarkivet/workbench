@@ -13,6 +13,7 @@ const EMPTY: DockLink = {
 	max: null,
 	setups: {},
 	node: null,
+	thumbs: false,
 	setupProblem: null,
 };
 
@@ -34,6 +35,7 @@ describe('a dataset page’s link', () => {
 				tree: { shape: 'path', node: 'path', separator: ' > ' },
 			},
 			node: { of: 'tree', id: 'a > b' },
+			thumbs: true,
 			setupProblem: null,
 		};
 		const written = writeDockLink(new URLSearchParams('project=acme&q=old&table=chunks'), link);

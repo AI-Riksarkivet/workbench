@@ -80,6 +80,8 @@ function readView(view: StoredView): ViewRead {
 			table: typeof view.table === 'string' ? view.table : null,
 			q: typeof view.q === 'string' ? view.q : null,
 			node: view.node ?? null,
+			// A view saved before the atlas had pictures holds none: it draws dots.
+			thumbs: view.thumbs === true,
 		},
 	};
 }
@@ -97,6 +99,7 @@ function fromShared(view: SharedView): StoredView {
 		table: typeof snapshot.table === 'string' ? snapshot.table : null,
 		q: typeof snapshot.q === 'string' ? snapshot.q : null,
 		node: snapshot.node,
+		thumbs: snapshot.thumbs,
 		updated: view.shared_at ?? '',
 	};
 }

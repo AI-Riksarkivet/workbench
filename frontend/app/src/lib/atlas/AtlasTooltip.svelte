@@ -16,12 +16,15 @@
 	let {
 		pts,
 		index,
+		standsFor = 1,
 		x,
 		y,
 	}: {
 		pts: AtlasPoints;
 		/** Hovered point index, or null when nothing is hovered. */
 		index: number | null;
+		/** How many points the hovered picture stands for (1 for a dot). */
+		standsFor?: number;
 		/** Screen position (px, relative to the map container) of the point. */
 		x: number;
 		y: number;
@@ -147,6 +150,11 @@
 			{/if}
 		{:else}
 			<div class="text-muted-foreground italic">loading…</div>
+		{/if}
+		{#if standsFor > 1}
+			<div class="text-muted-foreground mt-1 text-[0.7rem]">
+				This picture stands for {standsFor.toLocaleString()} points; zoom in to separate them.
+			</div>
 		{/if}
 		<div class="text-muted-foreground mt-1 text-[0.7rem]">click to play</div>
 	</div>

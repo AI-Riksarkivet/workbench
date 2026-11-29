@@ -8,6 +8,7 @@
  * - `row`, once per key field in the descriptor's order (the opened row's key), and `t` (the moment of a
  *   recording it opened at); `doc` with `t` names a moment of a document alone;
  * - `entity`: the knowledge graph's selected entity;
+ * - `thumbs`: `1` while the atlas draws its points as their pictures (`crossFilter.picturesOn`);
  * - `panel`, once per panel shown, each brought in front when the link is opened; `max`: the panel maximized;
  * - a table nobody stamped: the Atlas, Graph and Tree set-ups (`#lib/plain/setup.ts`, `ax`, `gs`, `tn`, …), so a
  *   link draws what its sender drew on a browser that never saved it, and `node` with `nodeof` (`graph` or
@@ -42,6 +43,8 @@ export interface DockLink {
 	doc: string | null;
 	t: number | null;
 	entity: string | null;
+	/** Whether the atlas draws its points as their pictures. */
+	thumbs: boolean;
 	panels: PanelId[];
 	max: PanelId | null;
 	setups: Setups;
@@ -59,6 +62,7 @@ const OWNED = [
 	'doc',
 	't',
 	'entity',
+	'thumbs',
 	'panel',
 	'max',
 	'node',
@@ -88,6 +92,7 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 		doc: text(params.get('doc')),
 		t: params.has('t') && Number.isFinite(t) ? Math.max(0, t) : null,
 		entity: entity && ENTITY_ID.test(entity) ? entity : null,
+		thumbs: params.get('thumbs') === '1',
 		panels: [...new Set(panels)],
 		max: max !== null && isPanelId(max) ? max : null,
 		setups,
@@ -113,6 +118,7 @@ export function writeDockLink(params: URLSearchParams, link: DockLink): URLSearc
 	set('doc', link.row === null ? link.doc : null);
 	set('t', link.t === null ? null : String(Math.round(link.t * 100) / 100));
 	set('entity', link.entity);
+	set('thumbs', link.thumbs ? '1' : null);
 	for (const panel of link.panels) out.append('panel', panel);
 	set('max', link.max);
 	writeSetups(out, link.setups);

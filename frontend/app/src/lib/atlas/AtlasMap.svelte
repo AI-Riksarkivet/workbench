@@ -38,6 +38,11 @@
 		type Rgb,
 	} from './atlas-colors.ts';
 	import { indicesInPolygon, type Pt } from './atlas-geometry.ts';
+	import { itemKey, pointItem, thumbSource } from './atlas-thumbs.ts';
+	import type { ThumbsInput } from './atlas-thumb-loader.ts';
+	/** The picture under the cursor: its point, and how many points it stands for. */
+	type PictureHit = { index: number; count: number };
+	import { mediaLinks } from '#lib/api/media.api.ts';
 	import AtlasTooltip from './AtlasTooltip.svelte';
 	import AtlasLegend from './AtlasLegend.svelte';
 	import {
@@ -55,7 +60,8 @@
 	import { Button } from '@riksarkivet/ui';
 	import { Select } from '@riksarkivet/ui/select';
 	import type { SelectOption } from '@riksarkivet/ui/select';
-	import { Loader2, Lasso, X, Hand, Settings2 } from '@lucide/svelte';
+	import { GatedAction } from '@riksarkivet/ui/gated-action';
+	import { Loader2, Lasso, X, Hand, Settings2, Images } from '@lucide/svelte';
 	import { appearance } from '@riksarkivet/ui/appearance';
 
 	let {
@@ -121,9 +127,35 @@
 
 	// hover popover
 	let hoverIndex = $state<number | null>(null);
+	/** How many points the picture under the cursor stands for (1 over a dot). */
+	let hoverStandsFor = $state(1);
 	let hoverX = $state(0);
 	let hoverY = $state(0);
 	let mapEl = $state<HTMLDivElement | null>(null);
+	let toolbarEl = $state<HTMLDivElement | null>(null);
+	let legendEl = $state<HTMLDivElement | null>(null);
+	let statusEl = $state<HTMLDivElement | null>(null);
+
+	/** The overlays drawn over the map (the toolbar, the legend, the status bar), in css px from the map's top left:
+	 *  read when the pictures are laid out, so no picture is drawn under one. */
+	function obstacles(): { left: number; top: number; width: number; height: number }[] {
+		const origin = mapEl?.getBoundingClientRect();
+		if (!origin) return [];
+		const overlays = [toolbarEl, statusEl, ...(legendEl ? [...legendEl.children] : [])];
+		return overlays.flatMap((el) => {
+			const box = el?.getBoundingClientRect();
+			return box && box.width > 0 && box.height > 0
+				? [
+						{
+							left: box.left - origin.left,
+							top: box.top - origin.top,
+							width: box.width,
+							height: box.height,
+						},
+					]
+				: [];
+		});
+	}
 
 	// scatter size
 	let mapW = $state(0);
@@ -423,6 +455,32 @@
 
 	const autoPointSize = $derived(pointSize > 0 ? pointSize : 5);
 
+	// ── pictures (#45) ────────────────────────────────────────────────────────
+	/** What this dataset's points are drawn with when the switch is on, or why they cannot be. */
+	const pictures = $derived(thumbSource(view));
+	/** Whether the switch is on: only for a dataset that has pictures to show. */
+	const picturesOn = $derived(pictures.role !== null && crossFilter.picturesOn(view.id));
+	/** The scatter's input while the switch is on: each point's picture is read from what the points carry. */
+	const thumbs = $derived.by((): ThumbsInput | null => {
+		const source = pictures;
+		const p = pts;
+		const g = grid;
+		const xs = x;
+		const ys = y;
+		if (!picturesOn || source.role === null || !p || !g || !xs || !ys) return null;
+		const dataset = view.id;
+		return {
+			grid: g,
+			xs,
+			ys,
+			want: (i) => {
+				const item = pointItem(source, p, i, view);
+				return item === null ? null : { key: itemKey(item), item };
+			},
+			sign: (item) => mediaLinks.resolve(dataset, item),
+		};
+	});
+
 	// Data-space coords of the active hit's point (the one in the player / table)
 	// so <GpuScatter> can ring it — resolves via the shared key→index map.
 	const activeMarkerXY = $derived.by((): [number, number] | null => {
@@ -549,9 +607,10 @@
 
 	// ── GpuScatter callbacks ──────────────────────────────────────────────────
 	// hover → nearest index → tooltip (anchored at cursor)
-	function onScatterHover(dataX: number, dataY: number): void {
-		const i = pickIndex(dataX, dataY);
+	function onScatterHover(dataX: number, dataY: number, over: PictureHit | null): void {
+		const i = over?.index ?? pickIndex(dataX, dataY);
 		hoverIndex = i;
+		hoverStandsFor = over?.count ?? 1;
 		if (i != null) {
 			hoverX = lastPointerX;
 			hoverY = lastPointerY;
@@ -562,8 +621,12 @@
 	}
 
 	// click a point → load full hit into the shared player
-	async function onScatterPick(dataX: number, dataY: number): Promise<void> {
-		const i = pickIndex(dataX, dataY);
+	async function onScatterPick(
+		dataX: number,
+		dataY: number,
+		over: PictureHit | null,
+	): Promise<void> {
+		const i = over?.index ?? pickIndex(dataX, dataY);
 		if (i == null) return;
 		const rowid = pts?.rowid?.[i];
 		if (rowid === undefined) return;
@@ -725,13 +788,16 @@
 					{mode}
 					markerXY={activeMarkerXY}
 					insets={fitInsets}
+					{thumbs}
+					{obstacles}
 				/>
 			{/if}
 
-			<AtlasTooltip {pts} index={hoverIndex} x={hoverX} y={hoverY} />
+			<AtlasTooltip {pts} index={hoverIndex} standsFor={hoverStandsFor} x={hoverX} y={hoverY} />
 
 			<!-- toolbar -->
 			<div
+				bind:this={toolbarEl}
 				bind:offsetHeight={toolbarH}
 				class="border-border bg-card/85 absolute top-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 rounded-lg border p-1 text-xs shadow-sm backdrop-blur"
 			>
@@ -777,6 +843,26 @@
 						<Hand />
 					</Button>
 				</div>
+
+				<!-- pictures: each point drawn as its own item's picture where it is large enough on screen -->
+				<GatedAction
+					allowed={pictures.role !== null}
+					action="Show pictures"
+					reason={pictures.role === null ? pictures.reason : ''}
+				>
+					<Button
+						variant={picturesOn ? 'secondary' : 'ghost'}
+						size="icon-xs"
+						title={pictures.role === 'frame'
+							? 'Pictures — draw each point as its chunk’s frame where there is room'
+							: 'Pictures — draw each point as its document’s thumbnail where there is room'}
+						aria-label="Show pictures"
+						aria-pressed={picturesOn}
+						onclick={() => crossFilter.setPictures(view.id, !picturesOn)}
+					>
+						<Images />
+					</Button>
+				</GatedAction>
 
 				<!-- colour by: a function binding straight to the singleton — the design-system
              Select binds a plain string, so the setter narrows it to the store's
@@ -862,7 +948,7 @@
 			</div>
 
 			<!-- legend / distribution (clickable → select); below the toolbar on a narrow map -->
-			<div class={[legendOpen ? 'contents' : 'hidden', '@2xl:contents']}>
+			<div bind:this={legendEl} class={[legendOpen ? 'contents' : 'hidden', '@2xl:contents']}>
 				<AtlasLegend
 					{legendMode}
 					{clusterRows}
@@ -882,6 +968,7 @@
 
 			<!-- selection status + actions -->
 			<div
+				bind:this={statusEl}
 				bind:offsetHeight={statusH}
 				class="border-border bg-card/85 absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-lg border p-1 pl-2 text-xs shadow-sm backdrop-blur"
 			>

@@ -62,6 +62,8 @@
 	import { panelGates } from '#lib/explore/pane-capabilities.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
+	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
+	import { thumbSource } from '#lib/atlas/atlas-thumbs.ts';
 	import { titleOf } from '#lib/nav.ts';
 
 	let { data } = $props();
@@ -74,6 +76,10 @@
 	const isPlain = data.facts !== null && !data.facts.stamped;
 	// svelte-ignore state_referenced_locally
 	const view = data.view;
+	/** Whether this dataset's map can draw its points as pictures: a stamped dataset that declares them. */
+	const canShowPictures = !isPlain && view !== null && thumbSource(view).role !== null;
+	/** Whether it does, as its address and its saved views carry it. */
+	const picturesShown = $derived(canShowPictures && crossFilter.picturesOn(id));
 	const gates = $derived(
 		panelGates(view, {
 			rowTable: view?.searchTable(page.url.searchParams.get('table'))?.row_table ?? null,
@@ -135,6 +141,7 @@
 			setups: isPlain ? $state.snapshot(plain.setups) : {},
 			q: isPlain ? plain.rows.q : explore.spec.q || null,
 			node: isPlain && plain.node ? { of: plain.node.of, id: plain.node.key } : null,
+			thumbs: picturesShown,
 		};
 	}
 
@@ -147,7 +154,8 @@
 		link.q !== null ||
 		link.topic !== null ||
 		link.row !== null ||
-		link.entity !== null;
+		link.entity !== null ||
+		(link.thumbs && canShowPictures);
 
 	const store = $derived(session?.store ?? null);
 	const autosave = $derived(session?.autosave ?? null);
@@ -276,6 +284,7 @@
 		} else if (held.q && held.q !== explore.spec.q) {
 			explore.apply({ ...explore.spec, q: held.q });
 		}
+		if (view !== null) crossFilter.setPictures(id, held.thumbs && canShowPictures);
 		layout = held.layout;
 		return missing;
 	}
@@ -374,6 +383,7 @@
 			doc: null,
 			t: time ? time.start : (linked?.t ?? null),
 			entity: isPlain ? null : graphExplorer.selectedId,
+			thumbs: picturesShown,
 			panels: shownPanels(shown).filter(isPanelId),
 			max:
 				shown.maximizedView !== undefined && isPanelId(shown.maximizedView)

@@ -82,6 +82,19 @@ class CrossFilter {
 	space = $state<AtlasSpace>('text');
 	/** Colour channel for the scatter. */
 	colorBy = $state<ColorBy>('cluster');
+	/** The dataset whose map draws its points as their pictures where they are large enough on screen (#45), or
+	 *  null: off by default, for one dataset at a time, and part of that dataset's address and saved views. */
+	picturesFor = $state<string | null>(null);
+
+	/** Whether `dataset`'s map draws pictures. */
+	picturesOn(dataset: string): boolean {
+		return this.picturesFor === dataset;
+	}
+
+	/** Turn `dataset`'s pictures on or off; another dataset's are off either way. */
+	setPictures(dataset: string, on: boolean): void {
+		this.picturesFor = on ? dataset : null;
+	}
 	/** Per-colour-mode hidden codes (a code only means something within its own
 	 *  colour channel). Keyed by ColorBy; recoloured to background on the map. */
 	hiddenByMode = $state.raw<Map<ColorBy, Set<number>>>(new Map());

@@ -377,7 +377,12 @@ Two language-pure planes, as in rask; never blur them.
     nothing), applied through the same checks as a stored view, saying by name a table or column it names that is gone
     (`#lib/dock/view-fit.ts`); the owner's shared views are listed to them alone, in any browser, until they stop sharing. The panels share one selection (`explore`, the atlas's `crossFilter`, `#lib/graph/graph-explorer.svelte.ts`):
     a topic chosen in the tree is the search's `topic=`, an entity picked in the graph searches for its name, and the
-    Atlas lights up the results. The address is the view (`#lib/dock/link.ts`): the search, the topic, the row opened,
+    Atlas lights up the results. With "Show pictures" on (`thumbs=1` in the address and in a saved view), the atlas
+    draws a point as its own item's picture once the camera is close enough: a chunk's own frame where the dataset
+    declares frames, a document's thumbnail where a point is a document (`#lib/atlas/atlas-thumbs.ts`), one picture per
+    screen cell with the count of points it stands for, read through signed media links in bounded batches that a pan
+    abandons (`atlas-thumb-loader.ts`), from one capped texture array drawn by a second TypeGPU pipeline
+    (`atlas-thumb-layer.ts`); a dataset that offers neither shows the switch disabled with that reason. The address is the view (`#lib/dock/link.ts`): the search, the topic, the row opened,
     the graph's entity, a plain table's set-ups and the node its rows are filtered to (validated, bounded, and left out
     with a notice when they are not readable, `#lib/plain/setup.ts`), the panels shown and the one maximized are written
     into it and restored from it. A maximized

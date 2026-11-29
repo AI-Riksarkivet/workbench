@@ -13,6 +13,7 @@ const view: ViewSnapshot = {
 	},
 	q: 'salt',
 	node: { of: 'graph', id: 's:Kalmar' },
+	thumbs: false,
 };
 
 describe('a view held against the dataset it opens on', () => {
@@ -31,7 +32,14 @@ describe('a view held against the dataset it opens on', () => {
 
 	it('keeps only the arrangement of a view whose table the dataset no longer holds, and names the table', () => {
 		const fitted = fitView(view, { other: ['embedding'] });
-		expect(fitted.view).toEqual({ layout, table: null, setups: {}, q: null, node: null });
+		expect(fitted.view).toEqual({
+			layout,
+			table: null,
+			setups: {},
+			q: null,
+			node: null,
+			thumbs: false,
+		});
 		expect(fitted.missing).toEqual([
 			'This view names the table observations, which this dataset no longer holds: its set-ups and search were left out.',
 		]);
@@ -40,7 +48,14 @@ describe('a view held against the dataset it opens on', () => {
 	it('names a table the dataset lists but the reader may not read by the dataset’s reason, never as gone', () => {
 		const refused = 'the catalog lists it, but does not let you read its rows';
 		const fitted = fitView(view, { other: ['embedding'] }, { observations: refused });
-		expect(fitted.view).toEqual({ layout, table: null, setups: {}, q: null, node: null });
+		expect(fitted.view).toEqual({
+			layout,
+			table: null,
+			setups: {},
+			q: null,
+			node: null,
+			thumbs: false,
+		});
 		expect(fitted.missing).toEqual([
 			`This view names the table observations, which you cannot read here (${refused}): its set-ups and search were left out.`,
 		]);
