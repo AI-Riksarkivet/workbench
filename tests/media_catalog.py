@@ -15,9 +15,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import lance
+import lance.namespace
 import lance_namespace
 import pyarrow as pa
-from lance_namespace import CreateNamespaceRequest, LanceNamespace, NamespaceAlreadyExistsError
+from lance_namespace import (
+    CreateNamespaceRequest,
+    DescribeTableRequest,
+    DescribeTableResponse,
+    LanceNamespace,
+    NamespaceAlreadyExistsError,
+    PermissionDeniedError,
+)
 
 
 #: The lakehouse source's name in every suite.
@@ -80,3 +88,24 @@ def write_table(
         ds.update_schema_metadata({"lance_media.descriptor": json.dumps(descriptor)})
         ds = lance.dataset(namespace_client=client, table_id=list(table_id))
     return ds
+
+
+class RefusingCatalog(lance.namespace.DirectoryNamespace):
+    """A catalog that lists every table and refuses the data of the ones named in ``refused``, as a lakehouse answers a
+    caller who may describe a table but not read its rows (rask's `describer` level), measured on rask `c5dca08ee`
+    2026-11-26: a describe that leaves the vend unset (pylance's open) is answered with no credential, so the open fails
+    in the store; one that asks for the vend is refused, 403 code 15. Each describe asked is counted by table."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root=str(root))
+        self.refused: set[str] = set()
+        self.described: list[str] = []
+
+    def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
+        table = (request.id or [""])[-1]
+        self.described.append(table)
+        if table in self.refused and request.vend_credentials:
+            raise PermissionDeniedError(f"can_read_data required on table:{table} to vend credentials")
+        if table in self.refused:
+            raise OSError("LanceError(IO): Failed to get AWS credentials")
+        return super().describe_table(request)

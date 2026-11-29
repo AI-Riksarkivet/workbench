@@ -1,9 +1,10 @@
 /**
  * The datasets the deployment's sources show the reader, and any table's rows: the viewer's
  * `GET /api/datasets` (grouped by source, with what could not be listed; it opens no dataset, so a
- * dataset the reader has not opened comes without its facts), `GET /api/datasets/{id}`
- * (one dataset's facts: its source, tables, whether it carries a workbench descriptor and whether it may
- * be annotated), and the plain table's `GET /api/datasets/{id}/tables/{table}/rows` and `.../rows/{rowid}`,
+ * dataset the reader has not opened comes without its facts), `GET /api/datasets/{id}/summary` (one
+ * dataset opened for the list: its facts, or why it cannot be opened, answered 200), `GET /api/datasets/{id}`
+ * (one dataset's facts as its page reads them: its source, tables, whether it carries a workbench
+ * descriptor and whether it may be annotated; a 404 for one that cannot be opened), and the plain table's `GET /api/datasets/{id}/tables/{table}/rows` and `.../rows/{rowid}`,
  * read from the table's schema alone. A lakehouse is read as the person, whose refusal is final; any
  * other source is read with no token. A dataset's descriptor is read through the explorer's client
  * (`explore.api.ts`'s `datasetView`).
@@ -19,7 +20,7 @@ const TableFacts = v.object({ row_count: v.number(), version: v.number(), n_colu
 const SOURCE_KINDS = ['rask', 'namespace', 'tables'] as const;
 
 /** What opening a dataset read of it: the list carries it for a dataset the reader has opened, and
- *  `datasetFacts` reads it for one they have not. */
+ *  `datasetSummary` reads it for one they have not. */
 const ListedFacts = v.object({
 	stamped: v.boolean(),
 	tables: v.record(v.string(), TableFacts),
@@ -36,8 +37,18 @@ const DatasetSummary = v.object({
 	read_only: v.nullable(v.string()),
 	/** Null until the reader opens the dataset: the listing opens none. */
 	facts: v.nullable(ListedFacts),
+	/** Why the dataset cannot be opened (nothing in it to read, or the catalog refuses every table's rows),
+	 *  once the reader's last open found it so. */
+	unopenable: v.nullable(v.string()),
 });
 export type DatasetSummary = v.InferOutput<typeof DatasetSummary>;
+
+/** One dataset opened for the list: its facts, or why it cannot be opened. */
+const OpenedSummary = v.object({
+	facts: v.nullable(ListedFacts),
+	unopenable: v.nullable(v.string()),
+});
+export type OpenedSummary = v.InferOutput<typeof OpenedSummary>;
 
 const Unlisted = v.object({ id: v.string(), reason: v.string() });
 
@@ -159,6 +170,13 @@ const datasetPath = (id: string): string => `/api/datasets/${encodeURIComponent(
 
 export const fetchDatasets = query(async () =>
 	orFail(await readJSON(serviceUrl('viewer', '/api/datasets'), DatasetsSchema, 'the viewer')),
+);
+
+/** One dataset opened for the list: a dataset that cannot be opened answers why, not a failed request. */
+export const datasetSummary = query(v.string(), async (id) =>
+	orFail(
+		await readJSON(serviceUrl('viewer', `${datasetPath(id)}/summary`), OpenedSummary, 'the viewer'),
+	),
 );
 
 /** One dataset's facts; the dataset's page reads them first, and its descriptor only when it has one. */

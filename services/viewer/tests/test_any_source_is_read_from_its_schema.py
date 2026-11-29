@@ -27,9 +27,10 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from tests.media_catalog import LAKE, namespace_client, write_table
+from tests.media_catalog import LAKE, RefusingCatalog, namespace_client, write_table
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
+from workbench.lancekit import registry
 
 
 _STAMP = {"identity": {"key_fields": ["doc_id"]}, "search": {"row_table": "chunks"}}
@@ -125,36 +126,59 @@ def test_every_source_lists_its_datasets_whatever_their_depth_and_each_opens_as_
     ]
 
 
-def test_a_listed_table_whose_data_is_gone_is_answered_unavailable_once_a_while_and_hides_nothing_else(
-    client: TestClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_a_dataset_that_cannot_be_opened_is_said_so_by_the_lists_own_read_and_refused_at_its_door(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The catalog still lists the table, its versions are gone (a table whose data was removed, as seen live): opened, a
-    dataset holding nothing else to read is a 404 with the reason and from then unlisted with it, one holding other
-    tables opens with that table named, each said in ONE warning line with no traceback, and later listings open
-    neither again."""
+    """Two datasets the catalog lists and nobody can open: one whose tables' versions are gone (a table whose data was
+    removed, as seen live), and one whose every table the lakehouse lists to the caller and refuses them the rows of
+    (rask's describer). The first listing cannot know either, having opened nothing; the list's own read of each answers
+    200 with why, while each one's own door refuses it (404 for the absent, 403 for the refused), and from then every
+    listing carries that reason on the dataset. One holding other tables opens with the gone one named; each gone table is
+    said in ONE warning line with no traceback, and later listings open none of them again."""
     archive = namespace_client(tmp_path / "archive")
     for table in (["wide"], ["a", "b", "c", "observations"]):
         uri = lance.dataset(namespace_client=archive, table_id=table).uri.removeprefix("file://")
         shutil.rmtree(Path(uri) / "_versions")
+    lakehouse = RefusingCatalog(tmp_path / "lake")
+    lakehouse.refused = {"chunks"}
+    real_connect = registry.connect_as
+    monkeypatch.setattr(registry, "connect_as", lambda source, caller: lakehouse if source.name == LAKE else real_connect(source, caller))
     caplog.set_level(logging.WARNING, logger="workbench.lancekit.registry")
 
     cold = client.get("/api/datasets").json()["sources"]
-    door = client.get("/api/datasets/archive~a$b$c")
-    root = client.get("/api/datasets/archive~").json()
+    listed = {dataset: client.get(f"/api/datasets/{dataset}/summary") for dataset in ("archive~a$b$c", "lake~acme$corpus")}
+    doors = {dataset: client.get(f"/api/datasets/{dataset}") for dataset in ("archive~a$b$c", "lake~acme$corpus")}
+    root = client.get("/api/datasets/archive~/summary").json()
     listings = [client.get("/api/datasets").json()["sources"] for _ in range(2)]
 
     gone = "the catalog lists it, but holds no version of it to read: declared and never written, or its data removed"
-    archive_listing = [(s["datasets"], s["unlisted"]) for s in listings[0] if s["name"] == "archive"]
-    assert [(s["name"], [d["id"] for d in s["datasets"]]) for s in cold] == [
-        ("lake", ["lake~acme$corpus"]),
-        ("archive", ["archive~", "archive~a$b$c"]),
-        ("scans", ["scans~"]),
+    refused = "the catalog lists its tables, but does not let you read the rows of any of them"
+    assert [(s["name"], [(d["id"], d["unopenable"]) for d in s["datasets"]]) for s in cold] == [
+        ("lake", [("lake~acme$corpus", None)]),
+        ("archive", [("archive~", None), ("archive~a$b$c", None)]),
+        ("scans", [("scans~", None)]),
     ]
-    assert (door.status_code, gone in door.json()["detail"]) == (404, True)
-    assert (sorted(root["tables"]), root["unreadable"]) == (["at_root"], {"wide": gone})
+    assert {dataset: (r.status_code, r.json()) for dataset, r in listed.items()} == {
+        "archive~a$b$c": (200, {"facts": None, "unopenable": gone}),
+        "lake~acme$corpus": (200, {"facts": None, "unopenable": refused}),
+    }
+    assert {dataset: (r.status_code, r.json()["detail"]) for dataset, r in doors.items()} == {
+        "archive~a$b$c": (404, f"dataset 'archive~a$b$c': {gone}"),
+        "lake~acme$corpus": (403, f"dataset 'lake~acme$corpus': {refused}"),
+    }
+    assert (root["unopenable"], sorted(root["facts"]["tables"]), root["facts"]["unreadable"]) == (None, ["at_root"], {"wide": gone})
     assert listings[0] == listings[1]
-    assert [([(d["id"], sorted(d["facts"]["tables"]), d["facts"]["unreadable"]) for d in datasets], unlisted) for datasets, unlisted in archive_listing] == [
-        ([("archive~", ["at_root"], {"wide": gone})], [{"id": "archive~a$b$c", "reason": gone}])
+    assert [
+        (
+            s["name"],
+            [(d["id"], d["tables"], d["facts"] and d["facts"]["unreadable"], d["unopenable"]) for d in s["datasets"]],
+            s["unlisted"],
+        )
+        for s in listings[0]
+        if s["name"] != "scans"
+    ] == [
+        ("lake", [("lake~acme$corpus", ["chunks"], None, refused)], []),
+        ("archive", [("archive~", ["at_root", "wide"], {"wide": gone}, None), ("archive~a$b$c", ["observations"], None, gone)], []),
     ]
     assert sorted((r.getMessage(), r.exc_info) for r in caplog.records if r.name == "workbench.lancekit.registry") == [
         ("table observations of archive~a$b$c is listed but holds no version to read", None),

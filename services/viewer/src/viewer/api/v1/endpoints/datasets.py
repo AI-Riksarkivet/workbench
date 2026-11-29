@@ -3,9 +3,13 @@
 ``GET /api/datasets`` lists, source by source, every dataset the caller can see: a namespace that holds tables, at any
 depth, with the tables it lists; what could not be listed is listed too, with the reason, never skipped in silence. The
 listing opens no dataset, so its cost is the sources' namespace walk however many tables they hold: a dataset the caller
-has opened is listed with its facts (its tables' counts, whether it carries a workbench descriptor), and one they have
-not is listed without them (``facts`` null) until it is read. ``GET /api/datasets/{id}`` is one dataset's facts, read
-by opening it (a dataset with no descriptor is shown from them, as a plain table), ``GET /api/datasets/{id}/descriptor`` the merged descriptor the
+has opened is listed with its facts (its tables' counts, whether it carries a workbench descriptor), one their last open
+could not open with why (``unopenable``: nothing in it to read, or every table's rows refused them by the catalog), and
+one they have not opened without either until it is read. ``GET /api/datasets/{id}/summary`` is that read, the list's:
+one dataset opened, answered as the listing would show it, 200 with ``unopenable`` for one that cannot be opened.
+``GET /api/datasets/{id}`` is one dataset's facts as its page reads them, read by opening it (a dataset with no
+descriptor is shown from them, as a plain table; one with nothing to read is a 404 with why, one the catalog refuses
+every table of a 403), ``GET /api/datasets/{id}/descriptor`` the merged descriptor the
 stamped views render from, and ``GET /api/datasets/{id}/tables/{table}/rows`` (and ``.../rows/{rowid}``) any table's
 rows from its schema alone (`viewer.services.plain_rows`).
 """
@@ -34,7 +38,16 @@ from viewer.services.plain_rows import (
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.descriptor import DatasetDescriptor
 from workbench.lancekit.introspect import TableInfo
-from workbench.lancekit.registry import DatasetHandle, ListedDataset, Survey, Unlisted
+from workbench.lancekit.registry import (
+    DatasetAbsentError,
+    DatasetHandle,
+    DatasetRefusedError,
+    ListedDataset,
+    Survey,
+    UnknownDatasetError,
+    Unlisted,
+    reason_for,
+)
 from workbench.media.deps import StateDep
 from workbench.media.state import dataset_handle
 from workbench.sources import require_bases_declared
@@ -75,9 +88,19 @@ class DatasetSummary(BaseModel):
     tables: list[str]
     #: Why the dataset cannot be annotated, or ``None`` when it can.
     read_only: str | None = None
-    #: Its facts when the caller has opened it, else ``None``: the listing opens nothing, and ``GET /api/datasets/{id}``
-    #: reads them.
+    #: Its facts when the caller has opened it, else ``None``: the listing opens nothing, and
+    #: ``GET /api/datasets/{id}/summary`` reads them.
     facts: ListedFacts | None = None
+    #: Why it cannot be opened, while the caller's last open found it so: no table of it holds a version to read, or
+    #: the catalog refuses them every table's rows; else ``None``.
+    unopenable: str | None = None
+
+
+class OpenedSummary(BaseModel):
+    """One dataset opened for the list: its facts, or why it cannot be opened (exactly one is set)."""
+
+    facts: ListedFacts | None = None
+    unopenable: str | None = None
 
 
 class SourceListing(BaseModel):
@@ -87,7 +110,7 @@ class SourceListing(BaseModel):
     kind: str
     title: str
     datasets: list[DatasetSummary]
-    #: Namespaces (or the whole source) whose listing failed, and datasets the caller's last open found nothing to read in.
+    #: Namespaces (or the whole source) whose listing failed, and children whose names could not be namespace ids.
     unlisted: list[Unlisted] = Field(default_factory=list)
     #: The walk stopped at its bounds before seeing every namespace.
     truncated: bool = False
@@ -141,6 +164,7 @@ def _summary(source: str, read_only: str | None, dataset: ListedDataset) -> Data
         tables=dataset.tables,
         read_only=read_only,
         facts=None if dataset.descriptor is None else _facts(dataset.descriptor),
+        unopenable=dataset.unopenable,
     )
 
 
@@ -162,9 +186,10 @@ async def list_datasets(caller: CallerDep, state: StateDep) -> DatasetsResponse:
 
     A lakehouse read as the person lists what it lets the caller read, on their own token; any other source is listed
     only to its declared readers (`workbench.media.source_gate`), with what its catalog holds. Each source is surveyed on
-    its own, within a deadline; a source or namespace that cannot be listed or did not answer in time, and a dataset the
-    caller's last open found nothing to read in, is reported with a short reason. No dataset is opened here: the first
-    page after a start answers in the namespace walk's time, and each dataset's facts are read at its own door.
+    its own, within a deadline; a source or namespace that cannot be listed or did not answer in time is reported with a
+    short reason, and a dataset the caller's last open could not open carries why (``unopenable``). No dataset is
+    opened here: the first page after a start answers in the namespace walk's time, and each dataset's facts are read at
+    ``GET /api/datasets/{id}/summary``.
     """
     # Off the loop: listing is catalog calls, and this is the first call every page makes.
     surveys = await run_in_threadpool(state.registry.survey, caller)
@@ -173,7 +198,8 @@ async def list_datasets(caller: CallerDep, state: StateDep) -> DatasetsResponse:
 
 @router.get("/datasets/{dataset_id}", dependencies=[READS_DATASET])
 async def dataset_facts(caller: CallerDep, dataset_id: str, state: StateDep) -> DatasetFacts:
-    """One dataset's facts, read as the caller; 404 for an id no source holds."""
+    """One dataset's facts, read as the caller; 404 for an id no source holds, and for a dataset no table of which holds a
+    version to read, with why; 403 for one every table of which the catalog refuses the caller, with why."""
     descriptor = (await run_in_threadpool(dataset_handle, state, dataset_id, caller)).descriptor
     return DatasetFacts(
         id=descriptor.id,
@@ -186,6 +212,23 @@ async def dataset_facts(caller: CallerDep, dataset_id: str, state: StateDep) -> 
         unreadable=descriptor.unreadable,
         read_only=descriptor.read_only,
     )
+
+
+@router.get("/datasets/{dataset_id}/summary", dependencies=[READS_DATASET])
+async def dataset_summary(caller: CallerDep, dataset_id: str, state: StateDep) -> OpenedSummary:
+    """One dataset opened as the caller, as the list shows it: its facts, or 200 with why it cannot be opened
+    (``unopenable``) for one no table of which holds a version to read, or every table of which the catalog lists to the
+    caller and refuses them the rows of; the list asks this for each dataset it holds no answer for. The reason says only
+    what the caller's own ListTables and opens answered them. The workbench's own source gate stays a 403, and an id no
+    source holds a 404, as at the dataset's own door."""
+    try:
+        descriptor = (await run_in_threadpool(state.registry.get, dataset_id, caller)).descriptor
+    except (DatasetAbsentError, DatasetRefusedError) as exc:
+        return OpenedSummary(unopenable=reason_for(exc))
+    except (UnknownDatasetError, ValueError) as exc:
+        # As `dataset_handle` answers them at every other door.
+        raise NotFoundError(str(exc)) from exc
+    return OpenedSummary(facts=_facts(descriptor))
 
 
 @router.get("/datasets/{dataset_id}/descriptor", dependencies=[READS_DATASET])

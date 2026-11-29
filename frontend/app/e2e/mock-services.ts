@@ -510,6 +510,32 @@ const PLAIN_ROWS = [
 const READ_ONLY = "source 'archive' is not marked annotatable";
 const NOT_WRITTEN =
 	'the catalog lists it, but holds no version of it to read: declared and never written, or its data removed';
+const REFUSED_EVERY_TABLE =
+	'the catalog lists its tables, but does not let you read the rows of any of them';
+/** Lakehouse datasets nobody can open, as the dev estate's `lake~acme$gold` and `beta$locked`, each answered
+ *  the way the real viewer answers them: its own page is refused with why (404 for nothing to read, 403 for
+ *  every table's rows refused by the catalog), and the list's own read of it (`/summary`) answers that reason
+ *  with no failed request. `gold` and `locked` are listed as a fresh viewer lists them, knowing nothing until
+ *  something opens them; `silver` as one the reader opened within the minute, the reason on the listing. */
+const UNOPENABLE: Record<
+	string,
+	{ tables: string[]; listed: string | null; reason: string; status: 403 | 404 }
+> = {
+	'lake~acme$gold': { tables: ['pages'], listed: null, reason: NOT_WRITTEN, status: 404 },
+	'lake~acme$silver': {
+		tables: ['pages', 'words'],
+		listed: NOT_WRITTEN,
+		reason: NOT_WRITTEN,
+		status: 404,
+	},
+	'lake~acme$locked': {
+		tables: ['ledger'],
+		listed: null,
+		reason: REFUSED_EVERY_TABLE,
+		status: 403,
+	},
+};
+
 const PLAIN_FACTS = {
 	id: PLAIN_ID,
 	source: 'archive',
@@ -1254,6 +1280,15 @@ Bun.serve({
 				tables: Object.keys(d.tables),
 				read_only: null,
 				facts: null,
+				unopenable: null,
+			}));
+			const unopenable = Object.entries(UNOPENABLE).map(([id, d]) => ({
+				id,
+				source: 'lake',
+				tables: d.tables,
+				read_only: null,
+				facts: null,
+				unopenable: d.listed,
 			}));
 			const plainSummary = {
 				id: PLAIN_ID,
@@ -1273,10 +1308,11 @@ Bun.serve({
 					problem: null,
 					unreadable: { drafts: NOT_WRITTEN },
 				},
+				unopenable: null,
 			};
 			return json({
 				sources: [
-					{ ...lake, datasets: stamped },
+					{ ...lake, datasets: [...stamped, ...unopenable] },
 					{
 						name: 'archive',
 						kind: 'namespace',
@@ -1309,12 +1345,48 @@ Bun.serve({
 			ok(404);
 			return json({ detail: `not recorded: ${url.pathname}${url.search}` }, 404);
 		}
+		const summary = /^\/api\/datasets\/([^/]+)\/summary$/.exec(url.pathname);
+		if (summary && req.method === 'GET') {
+			const id = decodeURIComponent(summary[1] ?? '');
+			const cannot = UNOPENABLE[id];
+			if (cannot) {
+				ok(200);
+				return json({ facts: null, unopenable: cannot.reason });
+			}
+			if (!isDataset(id)) {
+				ok(404);
+				return json({ detail: `unknown dataset ${id}` }, 404);
+			}
+			ok(200);
+			const tables = Object.entries(DATASETS[id].tables).map(
+				([name, t]) =>
+					[
+						name,
+						{ row_count: t.row_count, version: t.version, n_columns: t.columns.length },
+					] as const,
+			);
+			return json({
+				facts: {
+					stamped: true,
+					tables: Object.fromEntries(tables),
+					capabilities: DATASETS[id].capabilities,
+					problem: null,
+					unreadable: {},
+				},
+				unopenable: null,
+			});
+		}
 		const facts = /^\/api\/datasets\/([^/]+)$/.exec(url.pathname);
 		if (facts && req.method === 'GET') {
 			const id = decodeURIComponent(facts[1] ?? '');
 			if (id === PLAIN_ID) {
 				ok(200);
 				return json(PLAIN_FACTS);
+			}
+			const cannot = UNOPENABLE[id];
+			if (cannot) {
+				ok(cannot.status);
+				return json({ detail: `dataset '${id}': ${cannot.reason}` }, cannot.status);
 			}
 			if (!isDataset(id)) {
 				ok(404);

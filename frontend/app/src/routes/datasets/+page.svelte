@@ -6,14 +6,14 @@
 	 * media dataset; one that carries none is a plain table, shown from its schema. What could not be
 	 * listed or opened is listed too, with the reason. The list opens no dataset, so it answers in the
 	 * time the sources take to name them: a dataset the reader has not opened yet comes with only its
-	 * tables' names, and its card reads the rest at the dataset's own door (`datasetFacts`), which the
-	 * dataset's page then reuses.
+	 * tables' names, and its card reads the rest at the list's own door (`datasetSummary`), which answers
+	 * why a dataset cannot be opened rather than failing, so the list makes no request that fails for it.
 	 */
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Button } from '@riksarkivet/ui/button';
-	import { datasetFacts, fetchDatasets, type DatasetSummary } from '#lib/api/datasets.api.ts';
+	import { datasetSummary, fetchDatasets, type DatasetSummary } from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
 	import { linkWith, projectOf } from '#lib/project.ts';
 	import { titleOf } from '#lib/nav.ts';
@@ -50,11 +50,12 @@
 	const nameOf = (id: string, tables: string[] = []): string =>
 		datasetParts(id).namespace ?? ([...tables].sort().join(', ') || 'the root');
 
-	/** A dataset's facts as its card shows them: the list's, or read at its own door when the list has none. */
-	const factsOf = (dataset: DatasetSummary) =>
-		dataset.facts === null
-			? datasetFacts(dataset.id)
-			: { current: dataset.facts, error: undefined };
+	/** A dataset as its card shows it, its facts or why it cannot be opened: the list's, or read at the
+	 *  list's door when the list holds neither. */
+	const summaryOf = (dataset: DatasetSummary) =>
+		dataset.facts === null && dataset.unopenable === null
+			? datasetSummary(dataset.id)
+			: { current: { facts: dataset.facts, unopenable: dataset.unopenable }, error: undefined };
 
 	const KIND_NAMES = {
 		rask: 'Lakehouse',
@@ -137,13 +138,17 @@
 						aria-label="Datasets in {source.title || source.name}"
 					>
 						{#each source.datasets as dataset (dataset.id)}
-							{@const read = factsOf(dataset)}
-							{@const facts = read.current}
+							{@const read = summaryOf(dataset)}
+							{@const facts = read.current?.facts}
+							{@const unopenable = read.current?.unopenable}
 							<li>
 								<!-- The route id resolved by `pageOf`, with the reader's ?project= after it, which the rule cannot see. -->
 								<!-- eslint-disable svelte/no-navigation-without-resolve -->
+								<!-- A dataset known not to open is not preloaded on hover: its page's read is refused, and
+								     only following the link asks it. -->
 								<a
 									href={pageOf(dataset.id)}
+									data-sveltekit-preload-data={unopenable ? 'off' : undefined}
 									class="hover:bg-accent focus-visible:ring-ring/50 flex h-full flex-col gap-1 rounded-xl border p-4 outline-none focus-visible:ring-3"
 								>
 									<span class="flex items-start justify-between gap-2">
@@ -185,6 +190,10 @@
 												><span class="font-mono">{table}</span> could not be opened: {reason}</span
 											>
 										{/each}
+									{:else if unopenable}
+										<span class="text-muted-foreground text-xs"
+											>{counted(dataset.tables.length, 'table')} · could not be opened: {unopenable}</span
+										>
 									{:else if read.error}
 										<span class="text-muted-foreground text-xs"
 											>{counted(dataset.tables.length, 'table')} · could not be opened: {message(

@@ -352,7 +352,8 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
             listed = {sub: [s["name"] for s in client.get("/api/datasets", headers=bearer(sub)).json()["sources"]] for sub in ("reader", "stranger")}
             opened = {
                 sub: [
-                    client.get(path, headers=bearer(sub)).status_code for path in ("/api/datasets/src~wh%24ns", "/api/datasets/src~wh%24ns/tables/chunks/rows")
+                    client.get(path, headers=bearer(sub)).status_code
+                    for path in ("/api/datasets/src~wh%24ns", "/api/datasets/src~wh%24ns/summary", "/api/datasets/src~wh%24ns/tables/chunks/rows")
                 ]
                 for sub in ("reader", "stranger")
             }
@@ -372,7 +373,7 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
         catalog.close()
         dex.close()
 
-    assert (listed, opened) == ({"reader": ["src"], "stranger": []}, {"reader": [200, 200], "stranger": [403, 403]})
+    assert (listed, opened) == ({"reader": ["src"], "stranger": []}, {"reader": [200, 200, 200], "stranger": [403, 403, 403]})
     assert derived == {"reader": [200] * len(DERIVED_READS), "stranger": [403] * len(DERIVED_READS)}
     assert ({sub: answer.status_code for sub, answer in signing.items()}, served, served_after) == ({"reader": 200, "stranger": 403}, 200, 403)
 

@@ -96,6 +96,9 @@ ABSENT_RECHECK_S: Final = 60.0
 #: lakehouse lists a table to a caller who may only describe it (rask's `describer` access level), and refuses them a
 #: read of its data.
 LISTED_NOT_YOURS: Final = "the catalog lists it, but does not let you read its rows"
+#: Why a dataset every table of which the catalog lists to the caller and refuses them the rows of cannot be opened. It
+#: says only what the caller's own ListTables (the tables) and their own opens (the refusals) answered them.
+LISTED_NONE_YOURS: Final = "the catalog lists its tables, but does not let you read the rows of any of them"
 
 
 class UnknownDatasetError(LookupError):
@@ -104,6 +107,20 @@ class UnknownDatasetError(LookupError):
 
 class DatasetAbsentError(UnknownDatasetError):
     """Every table the catalog lists in the dataset holds no version to read (:data:`LISTED_NOT_WRITTEN`)."""
+
+
+class DatasetRefusedError(ForbiddenError):
+    """The catalog lists every table of the dataset to the caller and refuses them each one's rows
+    (:data:`LISTED_NONE_YOURS`): the catalog's answer, told apart from the workbench's own source gate, whose refusal is a
+    plain :class:`ForbiddenError` (`workbench.sources.require_admitted`)."""
+
+
+#: The answers a dataset that cannot be opened is given, unopened, for :data:`ABSENT_RECHECK_S` after an open found it so.
+type Unopenable = type[DatasetAbsentError] | type[DatasetRefusedError]
+
+
+def _unopenable(kind: Unopenable, dataset_id: str) -> DatasetAbsentError | DatasetRefusedError:
+    return kind(f"dataset {dataset_id!r}: {LISTED_NOT_WRITTEN if kind is DatasetAbsentError else LISTED_NONE_YOURS}")
 
 
 class CallerSessions(BaseModel):
@@ -430,6 +447,7 @@ class SourceDiscovery(BaseModel):
 #: A failure as a person reading the dataset list is told it: a short stable reason, with no location, path or exception
 #: text, which go to the log beside the request's trace.
 _REASONS: Final = (
+    (DatasetRefusedError, LISTED_NONE_YOURS),
     (ForbiddenError, "the catalog does not let you read it"),
     (lance_namespace.PermissionDeniedError, "the catalog does not let you read it"),
     (UnauthorizedError, "the catalog did not accept the credential"),
@@ -612,13 +630,17 @@ def load_dataset_descriptor(
 
 
 class ListedDataset(BaseModel):
-    """One dataset as a listing shows it: the tables discovery found in it, and its descriptor when the caller already
-    holds an open of it. A listing opens no dataset: one not yet opened has no descriptor here, and its facts are read
-    when it is (:meth:`DatasetRegistry.get`)."""
+    """One dataset as a listing shows it: the tables discovery found in it, its descriptor when the caller already
+    holds an open of it, and why it cannot be opened when their last open found it so. A listing opens no
+    dataset: one not yet opened has neither here, and its facts are read when it is (:meth:`DatasetRegistry.get`)."""
 
     id: str
     tables: list[str]
     descriptor: DatasetDescriptor | None = None
+    #: Why it cannot be opened, while the caller's last open found it so, within :data:`ABSENT_RECHECK_S`:
+    #: :data:`LISTED_NOT_WRITTEN` (no table of it holds a version to read) or :data:`LISTED_NONE_YOURS` (the catalog
+    #: refuses the caller every table's rows); else ``None``.
+    unopenable: str | None = None
 
 
 class Survey(BaseModel):
@@ -647,10 +669,11 @@ class DatasetRegistry:
         #: When a cached handle holding a table with nothing to read is opened again, by (caller, dataset): one entry per
         #: cached handle, dropped with it.
         self._recheck: dict[tuple[str, str], float] = {}
-        #: The (caller, dataset)s found holding nothing to read, and until when they are answered so unopened: per caller,
-        #: since what a catalog lists is the caller's answer, and at most as many as the handle cache holds, the least
-        #: recently found dropped first.
-        self._absent: OrderedDict[tuple[str, str], float] = OrderedDict()
+        #: The (caller, dataset)s found holding nothing to read, or every table of which the catalog refuses the caller,
+        #: with until when they are answered so unopened and which answer: per caller, since what a catalog lists and
+        #: refuses is the caller's answer, and at most as many as the handle cache holds, the least recently found dropped
+        #: first.
+        self._unopenable: OrderedDict[tuple[str, str], tuple[float, Unopenable]] = OrderedDict()
         self._sessions: OrderedDict[tuple[str, str], CallerSessions] = OrderedDict()
         self._lock = threading.Lock()
         self._handle_cap = HANDLES_PER_SOURCE * len(settings.sources.items)
@@ -672,8 +695,8 @@ class DatasetRegistry:
         for dataset in found.datasets:
             try:
                 held = self._held(dataset.id, caller)
-            except DatasetAbsentError as exc:
-                found.unlisted.append(Unlisted(id=dataset.id, reason=reason_for(exc)))
+            except (DatasetAbsentError, DatasetRefusedError) as exc:
+                survey.datasets.append(ListedDataset(id=dataset.id, tables=dataset.tables, unopenable=reason_for(exc)))
                 continue
             survey.datasets.append(ListedDataset(id=dataset.id, tables=dataset.tables, descriptor=held))
         return survey
@@ -684,12 +707,11 @@ class DatasetRegistry:
 
         Raises:
             DatasetAbsentError: The caller's last open of it found nothing to read, within :data:`ABSENT_RECHECK_S`.
+            DatasetRefusedError: The caller's last open of it was refused every table, within :data:`ABSENT_RECHECK_S`.
         """
         key = (caller.subject, dataset_id)
         with self._lock:
-            absent_until = self._absent.get(key)
-            if absent_until is not None and absent_until > self._clock():
-                raise DatasetAbsentError(f"dataset {dataset_id!r}: {LISTED_NOT_WRITTEN}")
+            self._raise_if_unopenable(key, dataset_id)
             handle = self._handles.get(key)
             return None if handle is None else handle.descriptor
 
@@ -700,7 +722,7 @@ class DatasetRegistry:
 
         A survey lists and opens nothing: what it costs is each source's ListNamespaces and ListTables walk, whatever the
         datasets found hold. A dataset the caller has opened is listed with its descriptor, one they have not with the
-        tables its namespace lists, and one their last open found nothing to read in is reported so.
+        tables its namespace lists, and one their last open could not open with its tables and why.
         """
         sources = [source for source in self._settings.sources.items if source.name in caller.admitted]
         deadline = self._clock() + DISCOVERY_DEADLINE_S
@@ -730,9 +752,10 @@ class DatasetRegistry:
                 holds no such namespace.
             DatasetAbsentError: No table the catalog lists in it holds a version to read; answered so, unopened, for
                 :data:`ABSENT_RECHECK_S`.
+            DatasetRefusedError: The catalog lists every table of the dataset to the caller and refuses them each one's
+                rows; answered so, unopened, for :data:`ABSENT_RECHECK_S`.
             ForbiddenError: The source is the workbench's to decide and the caller is not one of its readers; asked before
-                the caller's cached handle is served (`workbench.sources.require_admitted`). Or the catalog lists every
-                table of the dataset to the caller and refuses them each one's rows.
+                the caller's cached handle is served (`workbench.sources.require_admitted`).
         """
         try:
             located = self._settings.sources.dataset(dataset_id)
@@ -742,9 +765,7 @@ class DatasetRegistry:
         key = (caller.subject, dataset_id)
         with self._lock:
             now = self._clock()
-            absent_until = self._absent.get(key)
-            if absent_until is not None and absent_until > now:
-                raise DatasetAbsentError(f"dataset {dataset_id!r}: {LISTED_NOT_WRITTEN}")
+            self._raise_if_unopenable(key, dataset_id)
             handle = self._handles.get(key)
             if handle is not None and self._recheck.get(key, now + 1) > now:
                 self._handles.move_to_end(key)
@@ -764,20 +785,24 @@ class DatasetRegistry:
             raise UnknownDatasetError(f"dataset {dataset_id!r} not found: {exc}") from exc
         if not descriptor.tables and not descriptor.unreadable:
             raise UnknownDatasetError(f"dataset {dataset_id!r} holds no table")
-        if not descriptor.tables and set(descriptor.unreadable.values()) == {LISTED_NOT_YOURS}:
-            # Every table it lists is refused to this caller: they are refused the dataset, as a read of it would be.
-            raise ForbiddenError(f"dataset {dataset_id!r}: the catalog does not let you read any of its tables")
         rechecks = not _RECHECKED.isdisjoint(descriptor.unreadable.values())
-        if not descriptor.tables and set(descriptor.unreadable.values()) == {LISTED_NOT_WRITTEN}:
-            # Nothing in it can be read: the dataset is answered as absent, and not opened again for a while.
+        unreadable = set(descriptor.unreadable.values())
+        # Every table it lists refused to this caller (they are refused the dataset, as a read of it would be), or none
+        # holding a version to read (it is answered as absent): either way not opened again for a while.
+        kind: Unopenable | None = None
+        if not descriptor.tables and unreadable == {LISTED_NOT_YOURS}:
+            kind = DatasetRefusedError
+        elif not descriptor.tables and unreadable == {LISTED_NOT_WRITTEN}:
+            kind = DatasetAbsentError
+        if kind is not None:
             with self._lock:
                 self._handles.pop(key, None)
                 self._recheck.pop(key, None)
-                self._absent[key] = self._clock() + ABSENT_RECHECK_S
-                self._absent.move_to_end(key)
-                while len(self._absent) > self._handle_cap:
-                    self._absent.popitem(last=False)
-            raise DatasetAbsentError(f"dataset {dataset_id!r}: {LISTED_NOT_WRITTEN}")
+                self._unopenable[key] = (self._clock() + ABSENT_RECHECK_S, kind)
+                self._unopenable.move_to_end(key)
+                while len(self._unopenable) > self._handle_cap:
+                    self._unopenable.popitem(last=False)
+            raise _unopenable(kind, dataset_id)
         # The lancedb connection shares the namespace client, so lancedb's opens carry the same token and trace context.
         connection = LanceNamespaceDBConnection(namespace_client=client, session=sessions.lancedb, read_consistency_interval=timedelta(0))
         handle = DatasetHandle(
@@ -792,7 +817,7 @@ class DatasetRegistry:
         if descriptor.transient:
             return handle
         with self._lock:
-            self._absent.pop(key, None)
+            self._unopenable.pop(key, None)
             self._handles[key] = handle
             self._handles.move_to_end(key)
             # A dataset holding a table with nothing to read, or one refused to this caller, is asked again after a while,
@@ -806,6 +831,12 @@ class DatasetRegistry:
                 self._recheck.pop(evicted, None)
         logger.info("opened dataset %s (%d tables)", dataset_id, len(descriptor.tables))
         return handle
+
+    def _raise_if_unopenable(self, key: tuple[str, str], dataset_id: str) -> None:
+        """Raise the answer an open of ``key``'s dataset found, while it stands; the caller holds the lock."""
+        found = self._unopenable.get(key)
+        if found is not None and found[0] > self._clock():
+            raise _unopenable(found[1], dataset_id)
 
     @staticmethod
     def _still_gone(

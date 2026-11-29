@@ -8,7 +8,8 @@ test('the dataset list groups the datasets by source and says what could not be 
 	page,
 	context,
 }) => {
-	await signIn(context, person('Edsger'));
+	const who = person('Edsger');
+	await signIn(context, who);
 	await page.goto('/datasets');
 
 	const archive = page.getByRole('region', { name: 'Field archive' });
@@ -20,9 +21,37 @@ test('the dataset list groups the datasets by source and says what could not be 
 	await expect(archive.getByRole('list', { name: 'Not listed' })).toContainText(
 		'sealed could not be read: catalog denied the request',
 	);
-	await expect(
-		page.getByRole('list', { name: 'Datasets in The lakehouse' }).getByRole('link'),
-	).toHaveCount(5);
+	const lake = page.getByRole('list', { name: 'Datasets in The lakehouse' });
+	await expect(lake.getByRole('link')).toHaveCount(8);
+	// Datasets the catalog lists and nobody can open say why, from the listing (silver, opened within the
+	// minute) or the list's own read (gold, locked): no request fails, which the suite's console guard holds.
+	const why = (name: RegExp, tables: string, reason: string) =>
+		expect(lake.getByRole('link', { name })).toContainText(
+			new RegExp(`${tables} · could not be opened: .*${reason}`),
+		);
+	await why(/acme\$gold/, '1 table', 'the catalog lists it, but holds no version of it to read');
+	await why(/acme\$silver/, '2 tables', 'the catalog lists it, but holds no version of it to read');
+	await why(
+		/acme\$locked/,
+		'1 table',
+		'the catalog lists its tables, but does not let you read the rows',
+	);
+	// What the listing already answered is not asked again; what it did not is asked at the list's own door.
+	const summaries = (await callsOf(page, who))
+		.filter((c) => c.path.endsWith('/summary'))
+		.map((c) => c.path);
+	expect(summaries).not.toContain('/api/datasets/lake~acme%24silver/summary');
+	expect(summaries).toContain('/api/datasets/lake~acme%24gold/summary');
+
+	// Hovering a card preloads its page, except one known not to open, whose page's read is refused.
+	await lake.getByRole('link', { name: /acme\$locked/ }).hover();
+	const preloaded = page.waitForRequest((req) =>
+		req.url().endsWith('/api/datasets/lake~acme%24letters'),
+	);
+	await lake.getByRole('link', { name: /acme\$letters/ }).hover();
+	await preloaded;
+	const pages = (await callsOf(page, who)).map((c) => c.path);
+	expect(pages).not.toContain('/api/datasets/lake~acme%24locked');
 });
 
 test('a plain table pages, sorts, searches and ranks its rows, and opens one in full', async ({

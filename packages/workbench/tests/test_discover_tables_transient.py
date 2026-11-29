@@ -17,9 +17,9 @@ from pathlib import Path
 import lance
 import pyarrow as pa
 import pytest
-from lance_namespace import DeclareTableRequest, DescribeTableRequest, DescribeTableResponse, LanceNamespace, PermissionDeniedError
+from lance_namespace import DeclareTableRequest, LanceNamespace
 
-from tests.media_catalog import lakehouse_dir, namespace_client, write_table
+from tests.media_catalog import RefusingCatalog, lakehouse_dir, namespace_client, write_table
 from workbench.governed.deps import ANONYMOUS_CALLER
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import registry
@@ -184,27 +184,6 @@ def _remove(root: Path, table: str) -> None:
     shutil.rmtree(Path(registry.lance.dataset(namespace_client=namespace_client(root), table_id=["wh", "ns", table]).uri.removeprefix("file://")))
 
 
-class _RefusingCatalog(lance.namespace.DirectoryNamespace):
-    """A catalog that lists every table and refuses the data of the ones named in ``refused``, as a lakehouse answers a
-    caller who may describe a table but not read its rows (rask's `describer` level), measured on rask `c5dca08ee`
-    2026-11-26: a describe that leaves the vend unset (pylance's open) is answered with no credential, so the open fails
-    in the store; one that asks for the vend is refused, 403 code 15. Each describe asked is counted by table."""
-
-    def __init__(self, root: Path) -> None:
-        super().__init__(root=str(root))
-        self.refused: set[str] = set()
-        self.described: list[str] = []
-
-    def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
-        table = (request.id or [""])[-1]
-        self.described.append(table)
-        if table in self.refused and request.vend_credentials:
-            raise PermissionDeniedError(f"can_read_data required on table:{table} to vend credentials")
-        if table in self.refused:
-            raise OSError("LanceError(IO): Failed to get AWS credentials")
-        return super().describe_table(request)
-
-
 class _OnCatalog(registry.DatasetRegistry):
     """The registry, reading every source through one catalog the test holds."""
 
@@ -223,7 +202,7 @@ def test_a_table_the_catalog_lists_but_refuses_is_named_with_why_the_rest_opens_
     clock = _Clock()
     write_table(tmp_path, ["wh", "ns", "chunks"], pa.table({"doc_id": ["a"]}))
     write_table(tmp_path, ["wh", "ns", "documents"], pa.table({"doc_id": ["a"]}), descriptor=_DESCRIPTOR)
-    catalog = _RefusingCatalog(tmp_path)
+    catalog = RefusingCatalog(tmp_path)
     catalog.refused = {"chunks"}
     datasets = _OnCatalog(MediaSettings.model_validate({**lakehouse_dir(str(tmp_path))}), catalog, clock)
 
