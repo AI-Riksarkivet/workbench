@@ -19,8 +19,12 @@ spec:
   backoffLimit: 6
   template:
     metadata:
+      # Not the server's labels: the server's NetworkPolicy and Service select on those, and the policy's empty
+      # egress would cut this pod off from DNS and from the server it provisions.
       labels:
-        {{- include "postgres.labels" . | nindent 8 }}
+        app.kubernetes.io/name: postgres-readers
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: workbench
     spec:
       restartPolicy: OnFailure
       automountServiceAccountToken: false
