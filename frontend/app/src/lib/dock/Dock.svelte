@@ -3,8 +3,8 @@
 	 * The dataset page's dock: `horizon-layout` over the workbench's panels, with the controls the library
 	 * leaves to its host — close a tab, open a closed panel, maximize and restore, pop out.
 	 *
-	 * Every panel the workbench has is reached from the one "open a panel" menu on each group; there is
-	 * no other navigation between a dataset's views.
+	 * Every panel the workbench has is reached from the one "open a panel" menu on each group, and from
+	 * the sidebar's rows of the dataset, which bring it in front as that menu does (`dockControl.reveal`).
 	 *
 	 * The whole arrangement is the one bound `layout` value; every control here writes a new value
 	 * through `layout.ts`, and the library validates each against `views` before it draws it.
@@ -37,12 +37,12 @@
 	import UnavailablePanel from './panels/UnavailablePanel.svelte';
 	import {
 		PANELS,
-		PLAIN_TITLES,
 		closePanel,
 		closedPanels,
 		isPanelId,
 		maximizePanel,
 		openPanel,
+		panelTitle,
 		popOut,
 		revealPanel,
 		shownPanels,
@@ -62,8 +62,7 @@
 		gates,
 	}: { layout: LayoutConfig; plain?: boolean; gates: PanelGates } = $props();
 
-	const titleOf = (id: Id): string =>
-		(plain ? PLAIN_TITLES[id] : undefined) ?? PANELS.find((p) => p.id === id)?.title ?? id;
+	const titleOf = (id: Id): string => panelTitle(id, plain);
 
 	const closed = $derived(closedPanels(layout));
 	/** A plain table's view that is not set up yet: its menu item reads "Set up…". */

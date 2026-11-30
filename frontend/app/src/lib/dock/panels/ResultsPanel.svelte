@@ -7,7 +7,9 @@
 	 * What must survive a remount lives in `explore` (the dock's first invariant); the table's columns,
 	 * widths and wrap and the grid's column count are the reader's preferences, kept in this browser.
 	 */
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
+	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import SendToProjectDialog from '#lib/projects/SendToProjectDialog.svelte';
 	import { GatedAction } from '@riksarkivet/ui/gated-action';
@@ -81,6 +83,35 @@
 	);
 	const sendTotal = $derived(explore.mapSelection?.points ?? hits.length);
 	const orgs = $derived((page.data.me?.orgs ?? []).map((o: { org: string }) => o.org));
+	/** Whether the send control below is offered now: the dataset allows it and the list holds what a send takes. */
+	const sendOffered = $derived(
+		sendBlocked === null && (!explore.browsing || browseRows !== null) && hits.length > 0,
+	);
+	/** What to do first, said when the sidebar asked for a send while this list held nothing a send takes. */
+	let sendHint = $state<string | null>(null);
+	/** This panel's root, whose document is the window the panel is shown in. */
+	let panelEl = $state<HTMLElement | undefined>();
+	// The sidebar's "Send to a project" (`dockControl.askSend`) does what the control below does, once this panel is
+	// in front; a page of rows still being read is waited for. With nothing listed to send, the search box takes the
+	// focus and the panel says what to do first.
+	$effect(() => {
+		if (!dockControl.sendAsked) return;
+		if (browseRows !== null && browseRows.current === undefined) return;
+		dockControl.takeSend();
+		if (sendOffered) {
+			sendHint = null;
+			sendOpen = true;
+			return;
+		}
+		sendHint = searchable
+			? 'Search, or select a region of the atlas, then send what is listed here to a project.'
+			: 'Select a region of the atlas, then send what is listed here to a project.';
+		// The panel's own document: a popped-out panel lives in another window's.
+		const own = panelEl?.ownerDocument ?? document;
+		void tick().then(() =>
+			own.querySelector<HTMLInputElement>('input[data-dataset-search]')?.focus(),
+		);
+	});
 
 	const documents = $derived(browsingDocuments ? explore.documents() : null);
 	const docs = $derived(documents?.current?.docs ?? []);
@@ -251,7 +282,11 @@
 
 <!-- A container: the controls fit the PANEL's width, which the dock changes independently of the
      window's (CSS container queries, `@lg` and up). -->
-<section class="@container flex h-full min-h-0 flex-col" aria-labelledby="results-heading">
+<section
+	bind:this={panelEl}
+	class="@container flex h-full min-h-0 flex-col"
+	aria-labelledby="results-heading"
+>
 	<h2 id="results-heading" class="sr-only">Results</h2>
 	<div class="border-border bg-card/40 border-b">
 		{#if searchable}
@@ -271,6 +306,12 @@
 		{/if}
 		{#if searchable}
 			<ActiveFilters bind:spec={explore.spec} onchange={(next) => void explore.runSearch(next)} />
+		{/if}
+		{#if sendHint !== null && !sendOffered}
+			<p class="text-muted-foreground flex items-center gap-2 px-3 pb-2 text-xs" role="status">
+				<span class="flex-1">{sendHint}</span>
+				<Button variant="ghost" size="xs" onclick={() => (sendHint = null)}>Dismiss</Button>
+			</p>
 		{/if}
 		{#if explore.mapSelection}
 			<div class="flex flex-wrap items-center gap-2 px-3 pb-3 text-xs">

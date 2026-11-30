@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
-import { drawnPixels } from './canvas-pixels';
+import { drawnPixels, drawnPixelsClearOf } from './canvas-pixels';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
+import { rail, toggleRail, viewAction } from './rail';
 
 // A table nobody stamped feeds the Atlas, the Graph and the Tree once a person picks its columns
 // (`#lib/plain/SetupForm.svelte`, the viewer's derived doors mocked in `mock-services.ts`): the form opens on
@@ -140,7 +141,12 @@ test('a view keeps the set-ups and opens with the dataset, a link draws them in 
 	await page.getByRole('button', { name: 'New view' }).click();
 	await page.getByLabel('View name').fill('Embedding');
 	await page.getByLabel('View name').press('Enter');
-	await page.getByRole('button', { name: 'Embedding: the default view' }).click();
+	await viewAction(
+		page,
+		'archive~field$survey',
+		'Actions for Embedding',
+		'Embedding: the default view',
+	);
 	const link = page.url();
 
 	// The dataset opened afresh opens with its default view, set-up and all.
@@ -217,14 +223,16 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	await page.getByLabel('View name').fill('Salt atlas');
 	await page.getByLabel('View name').press('Enter');
 
-	await page.getByRole('button', { name: 'Share Salt atlas' }).click();
+	await toggleRail(page);
+	await viewAction(page, 'archive~field$survey', 'Actions for Salt atlas', 'Share Salt atlas');
 	await expect(page.getByRole('status').filter({ hasText: 'Shared: Salt atlas.' })).toBeVisible();
 	const link = await page.getByRole('textbox', { name: 'The link to Salt atlas' }).inputValue();
 	expect(link).toMatch(/\/datasets\/archive~field%24survey\?view=[0-9a-f]{32}$/);
+	// The reader's shared views are rows of the dataset in the rail, marked shared, which a canvas starts as icons.
 	const shared = (on: Page) =>
-		on.getByRole('list', { name: 'Your shared views' }).getByRole('button', {
-			name: /^Salt atlas\s*shared$/,
-		});
+		rail(on)
+			.getByRole('list', { name: 'The dataset archive~field$survey' })
+			.getByRole('link', { name: /^Salt atlas\s*shared$/ });
 	await expect(shared(page)).toBeVisible();
 
 	// The sharer on a browser that never saved it finds it listed, marked shared.
@@ -232,6 +240,7 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	await signIn(elsewhere, sharer);
 	const own = await elsewhere.newPage();
 	await own.goto(DATASET);
+	await toggleRail(own);
 	await expect(shared(own)).toBeVisible();
 	await expect(
 		own.getByText('No saved views of this dataset yet.', { exact: false }),
@@ -288,7 +297,12 @@ test('a view shared by its link opens for another reader as it was saved and is 
 		asked.push(dialog.message());
 		await dialog.accept();
 	});
-	await page.getByRole('button', { name: 'Stop sharing Salt atlas' }).click();
+	await viewAction(
+		page,
+		'archive~field$survey',
+		'Actions for Salt atlas, shared',
+		'Stop sharing Salt atlas',
+	);
 	await expect(
 		page.getByRole('status').filter({ hasText: 'Stopped sharing: Salt atlas.' }),
 	).toBeVisible();
@@ -352,7 +366,10 @@ test('the demo survey draws its suggested atlas, graph and tree, and a port no c
 	await expect(rows.getByRole('status').last()).toHaveText('1–15 of 15 rows at or under Visby');
 
 	const atlas = await drawSuggested(page, 'Atlas', /^embedding/, '60 of 60 rows');
-	await expect.poll(() => drawnPixels(page, atlas.locator('canvas').first())).toBeGreaterThan(10);
+	// Its four clusters lie towards the panel's edges, so the whole canvas is read, clear of what is laid over it.
+	await expect
+		.poll(() => drawnPixelsClearOf(page, atlas.locator('canvas').first(), atlas))
+		.toBeGreaterThan(10);
 	expect((await callsOf(page, who)).filter((c) => c.status !== 200)).toEqual([]);
 });
 

@@ -34,7 +34,11 @@ export type PanelId = (typeof PANELS)[number]['id'];
 
 /** The panels' names on a dataset shown as a plain table: the results and the player hold the table's
  *  rows and the row opened. */
-export const PLAIN_TITLES: Readonly<Record<string, string>> = { results: 'Rows', player: 'Row' };
+const PLAIN_TITLES: Readonly<Record<string, string>> = { results: 'Rows', player: 'Row' };
+
+/** A panel's name as the dock's tabs, its menu and the sidebar say it: a plain table's own where it has one. */
+export const panelTitle = (id: string, plain: boolean): string =>
+	(plain ? PLAIN_TITLES[id] : undefined) ?? PANELS.find((p) => p.id === id)?.title ?? id;
 
 const PANEL_IDS: ReadonlySet<string> = new Set(PANELS.map((p) => p.id));
 

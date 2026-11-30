@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * One dataset: a dock of the workbench's panels over it (Results, Player, Atlas, Graph, Tree), the
-	 * page's one navigation. The arrangement is the dataset's: restored once, autosaved after every change,
+	 * One dataset: a dock of the workbench's panels over it (Results, Player, Atlas, Graph, Tree), which the
+	 * sidebar lists with the dataset's saved views (`dockRail`). The arrangement is the dataset's: restored once, autosaved after every change,
 	 * and can be saved as a named view with a plain table's set-ups and the rows it listed; where both are
 	 * kept is `#lib/dock/store.ts`'s decision alone (this browser, per person). A dataset opened with no
 	 * link that says otherwise opens with its default view, else its last arrangement, else the default
@@ -39,11 +39,15 @@
 	import { auth } from '#lib/auth.svelte.ts';
 	import Dock from '#lib/dock/Dock.svelte';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
-	import ViewSidebar from '#lib/dock/ViewSidebar.svelte';
+	import ViewBar from '#lib/dock/ViewBar.svelte';
+	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
+	import { copyViewLink } from '#lib/dock/view-link.ts';
 	import {
+		PANELS,
 		defaultLayout,
 		isPanelId,
 		maximizePanel,
+		panelTitle,
 		revealPanel,
 		shownPanels,
 		type LayoutFit,
@@ -59,7 +63,7 @@
 	import { told } from '#lib/projects/event-words.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import { panelGates } from '#lib/explore/pane-capabilities.ts';
+	import { panelGates, sendGate } from '#lib/explore/pane-capabilities.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
@@ -192,6 +196,87 @@
 	}
 
 	onMount(() => serviceHealth.subscribe());
+
+	// The sidebar lists this dataset's panels, its saved views and the send (`#lib/nav.ts`), read from this page as it
+	// changes; it is the one list of the saved views (`ViewBar` acts on the one applied).
+	onMount(() =>
+		dockRail.attach({
+			dataset: id,
+			get panels() {
+				return PANELS.map((panel) => ({
+					id: panel.id,
+					title: panelTitle(panel.id, isPlain),
+					unavailable: gates[panel.id],
+				}));
+			},
+			get shown() {
+				const shown = narrow.current ? narrowLayout : layout;
+				return shown === null ? [] : shownPanels(shown).filter(isPanelId);
+			},
+			get views() {
+				if (views === null) return [];
+				return [
+					...views.views.map((v) => ({
+						id: v.id,
+						name: v.name,
+						shared: false,
+						isDefault: v.isDefault,
+					})),
+					...(views.canShare
+						? views.shared.map((v) => ({
+								id: v.id,
+								name: v.name,
+								shared: true,
+								isDefault: false,
+							}))
+						: []),
+				];
+			},
+			get activeView() {
+				return views?.activeId ?? null;
+			},
+			get canShare() {
+				return views?.canShare ?? false;
+			},
+			get busy() {
+				return views?.busy ?? true;
+			},
+			get send() {
+				return sendGate(data.facts);
+			},
+			reveal: (panel) => {
+				if (isPanelId(panel)) dockControl.reveal(panel);
+			},
+			openView: applyView,
+			askSend: () => dockControl.askSend(),
+			toggleDefault: (viewId) => void views?.toggleDefault(viewId),
+			share: (viewId) => void views?.share(viewId),
+			copyLink: (viewId) => {
+				const shared = views?.shared.find((v) => v.id === viewId);
+				if (views && shared) void copyViewLink(views, id, viewId, shared.name);
+			},
+			stopSharing: (viewId) => {
+				const shared = views?.shared.find((v) => v.id === viewId);
+				if (!views || !shared) return;
+				if (
+					!confirm(
+						`Stop sharing ${shared.name}? Its link will open nothing for anyone who holds it.`,
+					)
+				)
+					return;
+				void views.stopSharing(viewId);
+			},
+			remove: (viewId) => void views?.remove(viewId),
+			panelQuery: (panel) => {
+				const shown = narrow.current ? narrowLayout : layout;
+				if (shown === null || !isPanelId(panel))
+					return new URLSearchParams(location.search).toString();
+				const query = addressOf(revealPanel(shown, panel));
+				query.delete('view');
+				return query.toString();
+			},
+		}),
+	);
 
 	onMount(() => {
 		let left = false;
@@ -361,6 +446,20 @@
 		if (shown === null || navigating.type !== null) return;
 		if (explore.dataset !== id || (!isPlain && graphExplorer.dataset !== id)) return;
 		if (isPlain && plain.facts?.id !== id) return;
+		const query = addressOf(shown).toString();
+		if (query === new URLSearchParams(location.search).toString()) return;
+		// The route id is resolved; the query the rule cannot see follows it. A shallow replace: no load runs,
+		// and Back still leaves the dataset.
+		const href = `${resolve('/datasets/[id]', { id: encodeURIComponent(id) })}?${query}${location.hash}`;
+		// oxlint-disable-next-line svelte/no-navigation-without-resolve
+		goto(href, { state: page.state, shallow: true, replace: true }).catch(() => {
+			// Refused only when another navigation overtook it, whose page writes its own address.
+		});
+	});
+
+	/** The page's address for what is on screen with the dock showing `shown`: what the address effect writes, and
+	 *  what a panel's row in the sidebar links to (with that panel brought in front). */
+	function addressOf(shown: LayoutConfig): URLSearchParams {
 		const active = explore.active;
 		/** A row a link opened that still waits for its search keeps its place in the address. */
 		const linked = active === null ? explore.linked : null;
@@ -372,7 +471,7 @@
 		if (isPlain && plain.table !== null && Object.keys(plain.facts?.tables ?? {}).length > 1) {
 			here.set('table', plain.table);
 		}
-		const params = writeDockLink(here, {
+		return writeDockLink(here, {
 			setups: isPlain ? plain.setups : {},
 			node: isPlain && plain.node ? { of: plain.node.of, id: plain.node.key } : null,
 			q: isPlain ? plain.rows.q : searched && explore.spec.q ? explore.spec.q : null,
@@ -395,16 +494,7 @@
 					? shown.maximizedView
 					: null,
 		});
-		const query = params.toString();
-		if (query === new URLSearchParams(location.search).toString()) return;
-		// The route id is resolved; the query the rule cannot see follows it. A shallow replace: no load runs,
-		// and Back still leaves the dataset.
-		const href = `${resolve('/datasets/[id]', { id: encodeURIComponent(id) })}?${query}${location.hash}`;
-		// oxlint-disable-next-line svelte/no-navigation-without-resolve
-		goto(href, { state: page.state, shallow: true, replace: true }).catch(() => {
-			// Refused only when another navigation overtook it, whose page writes its own address.
-		});
-	});
+	}
 
 	/** The person's explicit choice to replace a stored layout that could not be read. */
 	function resetLayout(): void {
@@ -424,10 +514,10 @@
 <!-- The page's heading names the dataset; the dock's panels head themselves one level under it. -->
 <h1 class="sr-only">{id}</h1>
 <div class="wrap">
-	{#if views}
-		<ViewSidebar {views} dataset={id} onselect={applyView} />
-	{/if}
 	<div class="dock">
+		{#if views}
+			<ViewBar {views} dataset={id} />
+		{/if}
 		{#if unreadable}
 			<p class="note problem" role="status">
 				<span>
@@ -467,12 +557,6 @@
 		flex: 1 1 0;
 		min-height: 0;
 		width: 100%;
-	}
-	/* Below a tablet's width the views rail moves above the dock, so the panels keep the full width. */
-	@media (width < 768px) {
-		.wrap {
-			flex-direction: column;
-		}
 	}
 	/* The dock fills a sized flex item; `min-height: 0` lets it shrink below its content. The stacking
 	   context keeps anything the dock positions from painting over the shell's dropdowns. */

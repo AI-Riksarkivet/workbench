@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
-	 * One project, in six tabs whose state is the address (`?tab=`, each tab's filters beside it): its items (the data
+	 * One project, in six screens chosen by the address (`?tab=`, each screen's filters beside it) from the sidebar's rows of
+	 * the project, the chosen one named by its heading: its items (the data
 	 * manager, `DataManager.svelte`), labelling many of the items open to the reader at once (the grid, `LabelGrid.svelte`:
-	 * a tab of its own, because it lists the reader's own work rather than the project's, and its keys are its own), browsing its labeled work, reviewing what waits for the reader, its settings
+	 * a screen of its own, because it lists the reader's own work rather than the project's, and its keys are its own), browsing its labeled work, reviewing what waits for the reader, its settings
 	 * (what is labeled, the review and claim rules, who holds which role) and its publish. The annotator filters, counts
 	 * and pages every list; the page reads the project and each person's part over all its items, and reads them again
 	 * after every action.
@@ -14,10 +15,8 @@
 	import { linkWith } from '#lib/project.ts';
 	import { Badge } from '@riksarkivet/ui/badge';
 	import { Button } from '@riksarkivet/ui/button';
-	import * as Tabs from '@riksarkivet/ui/tabs';
 	import { ArrowLeft, Inbox, Pencil, RefreshCw } from '@lucide/svelte';
 	import { fetchProject, fireProjectEvent, pageTasks } from '#lib/api/projects.api.ts';
-	import { goto } from '$app/navigation';
 	import AdjudicationPanel from '#lib/projects/AdjudicationPanel.svelte';
 	import AnnotatorMetrics from '#lib/projects/AnnotatorMetrics.svelte';
 	import EditOntologyDialog from '#lib/projects/EditOntologyDialog.svelte';
@@ -32,8 +31,10 @@
 	import {
 		ANNOTATOR_HINT,
 		EVENT_LABELS,
+		PROJECT_SCREENS,
 		projectStateVariant,
 		roleSummary,
+		type ProjectScreen,
 	} from '#lib/projects/presentation.ts';
 	import type { LegalEvent } from '#lib/projects/types.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -46,7 +47,7 @@
 	const me = $derived(data.me?.sub ?? null);
 
 	const detailRead = $derived(fetchProject({ projectId }));
-	// The project's index and each person's part over every item: the counts and names the tabs share. Each tab reads
+	// The project's index and each person's part over every item: the counts and names the screens share. Each screen reads
 	// its own page of items.
 	const contributorsRead = $derived(pageTasks({ projectId, details: false, contributors: true }));
 	const answer = $derived(detailRead.current);
@@ -82,25 +83,16 @@
 		refresh();
 	}
 
-	// THE ADDRESS IS THE VIEW: the tab is `?tab=`, and each tab's filters ride beside it (`item-query.ts`). Changing tab
-	// keeps the project and leaves the other tab's filters behind.
-	const TABS = ['items', 'label', 'browse', 'review', 'settings', 'publish'] as const;
-	type Tab = (typeof TABS)[number];
+	// THE ADDRESS IS THE VIEW: the screen is `?tab=`, and each screen's filters ride beside it (`item-query.ts`). The
+	// screens are chosen from the sidebar's rows of the project (`#lib/nav.ts`), whose links keep the project and leave
+	// the other screen's filters behind.
+	type Tab = ProjectScreen;
 	const tab = $derived<Tab>(
-		(TABS as readonly string[]).includes(page.url.searchParams.get('tab') ?? '')
-			? (page.url.searchParams.get('tab') as Tab)
-			: 'items',
+		PROJECT_SCREENS.find((entry) => entry.id === page.url.searchParams.get('tab'))?.id ?? 'items',
 	);
-	function openTab(next: Tab): void {
-		const address = new URLSearchParams();
-		const project = page.url.searchParams.get('project');
-		if (project !== null) address.set('project', project);
-		if (next !== 'items') address.set('tab', next);
-		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the same path, its query changed
-		void goto(`?${address}`, { reset: false });
-	}
-	const TAB_CLASS =
-		'flex min-w-0 flex-col gap-4 focus-visible:ring-ring/50 rounded-md outline-none focus-visible:ring-3';
+	/** The chosen screen's name, which heads it: the sidebar's row for it says the same. */
+	const screenTitle = $derived(PROJECT_SCREENS.find((entry) => entry.id === tab)?.title ?? '');
+	const TAB_CLASS = 'flex min-w-0 flex-col gap-4';
 
 	// Past `frozen` a publish is being prepared against the answer set, so nothing may still change what this project
 	// will publish: editing the ontology and removing an item are both that. The doors enforce each on their own.
@@ -250,18 +242,14 @@
 				<p class="text-destructive text-sm break-words" role="alert">{notice}</p>
 			{/if}
 
-			<Tabs.Root value={tab} onValueChange={(v) => openTab(v as Tab)}>
-				<Tabs.List class="max-w-full overflow-x-auto">
-					<Tabs.Trigger value="items" data-testid="tab-items">Items</Tabs.Trigger>
-					<Tabs.Trigger value="label" data-testid="tab-label">Label</Tabs.Trigger>
-					<Tabs.Trigger value="browse" data-testid="tab-browse">Browse</Tabs.Trigger>
-					<Tabs.Trigger value="review" data-testid="tab-review">Review</Tabs.Trigger>
-					<Tabs.Trigger value="settings" data-testid="tab-settings">Settings</Tabs.Trigger>
-					<Tabs.Trigger value="publish" data-testid="tab-publish">Publish</Tabs.Trigger>
-				</Tabs.List>
+			<!-- The screen the address chooses (`?tab=`), reached from the sidebar's rows of the project; its name heads it. -->
+			<section class="flex min-w-0 flex-col gap-3" aria-labelledby="project-screen">
+				<h2 id="project-screen" class="text-lg font-semibold" data-testid="project-screen">
+					{screenTitle}
+				</h2>
 
-				<Tabs.Content value="items" class={TAB_CLASS}>
-					{#if tab === 'items'}
+				{#if tab === 'items'}
+					<div class={TAB_CLASS}>
 						<AnnotatorMetrics
 							rows={contributors?.contributors ?? []}
 							people={contributors?.people ?? {}}
@@ -280,11 +268,11 @@
 							sampling={project.sampling}
 							onchanged={refresh}
 						/>
-					{/if}
-				</Tabs.Content>
+					</div>
+				{/if}
 
-				<Tabs.Content value="label" class={TAB_CLASS}>
-					{#if tab === 'label'}
+				{#if tab === 'label'}
+					<div class={TAB_CLASS}>
 						<LabelGrid
 							bind:this={labeler}
 							{projectId}
@@ -294,11 +282,11 @@
 							sampling={project.sampling}
 							onchanged={refresh}
 						/>
-					{/if}
-				</Tabs.Content>
+					</div>
+				{/if}
 
-				<Tabs.Content value="browse" class={TAB_CLASS}>
-					{#if tab === 'browse'}
+				{#if tab === 'browse'}
+					<div class={TAB_CLASS}>
 						<BrowsePanel
 							bind:this={browser}
 							{projectId}
@@ -307,11 +295,11 @@
 							classes={classNames}
 							consensusN={project.consensus_n ?? 1}
 						/>
-					{/if}
-				</Tabs.Content>
+					</div>
+				{/if}
 
-				<Tabs.Content value="review" class={TAB_CLASS}>
-					{#if tab === 'review'}
+				{#if tab === 'review'}
+					<div class={TAB_CLASS}>
 						<ReviewPanel
 							bind:this={reviewer}
 							{projectId}
@@ -319,11 +307,11 @@
 							{me}
 							consensusN={project.consensus_n ?? 1}
 						/>
-					{/if}
-				</Tabs.Content>
+					</div>
+				{/if}
 
-				<Tabs.Content value="settings" class="{TAB_CLASS} max-w-3xl">
-					{#if tab === 'settings'}
+				{#if tab === 'settings'}
+					<div class="{TAB_CLASS} max-w-3xl">
 						<SettingsPanel
 							{project}
 							mayManage={held.has('can_manage')}
@@ -398,11 +386,11 @@
 								</p>
 							{/if}
 						</section>
-					{/if}
-				</Tabs.Content>
+					</div>
+				{/if}
 
-				<Tabs.Content value="publish" class="{TAB_CLASS} max-w-3xl">
-					{#if tab === 'publish'}
+				{#if tab === 'publish'}
+					<div class="{TAB_CLASS} max-w-3xl">
 						<PublishPanel
 							{project}
 							listing={contributors}
@@ -418,9 +406,9 @@
 							mayManage={held.has('can_manage')}
 							onchanged={refresh}
 						/>
-					{/if}
-				</Tabs.Content>
-			</Tabs.Root>
+					</div>
+				{/if}
+			</section>
 		</div>
 
 		<SendItemsDialog {projectId} bind:open={sendOpen} onsent={refresh} />

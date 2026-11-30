@@ -395,7 +395,8 @@
 			} catch {
 				// A browser may refuse a seek before the metadata is ready; the bound currentTime corrects it.
 			}
-			el.play().catch(() => {});
+			// Asked of `paused`, the element's one owner (below), never of the element itself.
+			paused = false;
 		};
 		const codes: Record<number, string> = {
 			1: 'MEDIA_ERR_ABORTED',
@@ -423,11 +424,34 @@
 		}
 		offs.push(on(el, 'error', onError));
 
+		// No pause on the way out: another part of the same document plays on from its own start, another document's
+		// source stops the element itself (`emptied`), and a closed viewer takes the element with it.
 		return () => {
 			cancelled = true;
 			for (const off of offs) off();
-			el.pause();
 		};
+	});
+
+	/**
+	 * THE ONE OWNER OF WHETHER THE ELEMENT PLAYS: `paused`, which the transport, the keys, a line of the transcript and a
+	 * newly opened part all write, and which the element's own `play`, `pause` and `emptied` events report back. The
+	 * element is moved only from here, so nothing plays or pauses it behind the state and no stale value pauses what
+	 * was just asked to play (Svelte's `bind:paused` does, when a `play()` lands before its `play` event: its effect
+	 * sees the old value and pauses, and it rethrows the rejected play). A play a later pause interrupts (`AbortError`)
+	 * is that pause's doing and needs nothing; one the browser refuses leaves the state as the element is.
+	 */
+	$effect(() => {
+		const el = mediaEl;
+		if (!el) return;
+		if (paused) {
+			if (!el.paused) el.pause();
+			return;
+		}
+		if (!el.paused) return;
+		el.play().catch((err: unknown) => {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+			paused = el.paused;
+		});
 	});
 </script>
 
@@ -563,7 +587,6 @@
 						bind:this={mediaEl}
 						bind:currentTime
 						bind:duration
-						bind:paused
 						bind:volume
 						bind:muted
 						bind:playbackRate
@@ -572,6 +595,9 @@
 						src={mediaSrc}
 						class="hidden"
 						onseeked={() => videoStage?.image.showVideoFrame()}
+						onplay={() => (paused = false)}
+						onpause={() => (paused = true)}
+						onemptied={() => (paused = true)}
 					>
 						<track kind="captions" />
 					</video>
@@ -609,13 +635,15 @@
 					bind:this={mediaEl}
 					bind:currentTime
 					bind:duration
-					bind:paused
 					bind:volume
 					bind:muted
 					bind:playbackRate
 					preload="metadata"
 					src={mediaSrc}
 					class="hidden"
+					onplay={() => (paused = false)}
+					onpause={() => (paused = true)}
+					onemptied={() => (paused = true)}
 				></audio>
 				{#if shown === null && viewsFailure === null}
 					<div

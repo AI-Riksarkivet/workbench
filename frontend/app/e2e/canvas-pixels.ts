@@ -37,3 +37,79 @@ export async function drawnPixels(
 		[[...png], whole] as const,
 	);
 }
+
+/** A box on a canvas, in its own CSS pixels. */
+interface Box {
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+
+/**
+ * How many pixels of the WHOLE canvas carry colour where nothing of the page is laid over it: every element of
+ * `panel` that paints (a background, a border, an SVG or a line of text) and overlaps the canvas is cut out, a few
+ * pixels wider, so a legend's swatches or a toolbar's accent cannot be counted. What is left is the canvas's own
+ * frame, which only the GPU draws: for a map whose points the layout spreads to its edges, where the middle holds none.
+ */
+export async function drawnPixelsClearOf(
+	page: Page,
+	canvas: Locator,
+	panel: Locator,
+): Promise<number> {
+	await expect(canvas).toBeVisible();
+	const root = await panel.elementHandle();
+	const cut = await canvas.evaluate((target, within): Box[] => {
+		const frame = target.getBoundingClientRect();
+		const boxes: Box[] = [];
+		for (const el of (within ?? document.body).querySelectorAll('*')) {
+			if (el === target || el.contains(target) || el.tagName === 'CANVAS') continue;
+			const style = getComputedStyle(el);
+			if (style.visibility === 'hidden' || style.display === 'none') continue;
+			// A gradient alone is the map's grey dot grid, which never reads as colour; a picture is cut out.
+			const background =
+				style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage.includes('url(');
+			const border = ['Top', 'Right', 'Bottom', 'Left'].some(
+				(side) => parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0,
+			);
+			const text = [...el.childNodes].some(
+				(n) => n.nodeType === 3 && (n.textContent ?? '').trim() !== '',
+			);
+			if (!(background || border || text || el.tagName === 'svg')) continue;
+			const r = el.getBoundingClientRect();
+			const [x, y] = [Math.max(r.left, frame.left), Math.max(r.top, frame.top)];
+			const [right, bottom] = [Math.min(r.right, frame.right), Math.min(r.bottom, frame.bottom)];
+			if (right > x && bottom > y)
+				boxes.push({ x: x - frame.left, y: y - frame.top, w: right - x, h: bottom - y });
+		}
+		return boxes;
+	}, root);
+	const png = await canvas.screenshot();
+	return page.evaluate(
+		async ([bytes, boxes]) => {
+			const bitmap = await createImageBitmap(
+				new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+			);
+			const scratch = new OffscreenCanvas(bitmap.width, bitmap.height);
+			const context = scratch.getContext('2d');
+			if (!context) return 0;
+			context.drawImage(bitmap, 0, 0);
+			const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+			const PAD = 3;
+			const covered = (px: number, py: number): boolean =>
+				boxes.some(
+					(b) => px >= b.x - PAD && px < b.x + b.w + PAD && py >= b.y - PAD && py < b.y + b.h + PAD,
+				);
+			let drawn = 0;
+			for (let py = 0; py < bitmap.height; py += 1) {
+				for (let px = 0; px < bitmap.width; px += 1) {
+					const i = (py * bitmap.width + px) * 4;
+					const rgb = [data[i] ?? 0, data[i + 1] ?? 0, data[i + 2] ?? 0];
+					if (Math.max(...rgb) - Math.min(...rgb) > 60 && !covered(px, py)) drawn += 1;
+				}
+			}
+			return drawn;
+		},
+		[[...png], cut] as const,
+	);
+}

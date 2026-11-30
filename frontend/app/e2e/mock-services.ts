@@ -1092,9 +1092,11 @@ const TOPICS = {
 	],
 };
 
-/** Who asked a door to fail or to have nothing built, by person and path. */
+/** Who asked a door to fail or to have nothing built, by person and path. The path `*` is every door of the person's:
+ *  a session a service no longer believes is refused at each of its doors, never at one alone. */
 const faults = new Map<string, Map<string, Fault>>();
-const faultOf = (sub: string, path: string): Fault | undefined => faults.get(sub)?.get(path);
+const faultOf = (sub: string, path: string): Fault | undefined =>
+	faults.get(sub)?.get(path) ?? faults.get(sub)?.get('*');
 
 function searchStream(hits: Chunk[]): Uint8Array {
 	const rows = hits.map((hit, i) => chunkRow(hit, 1 / (i + 1)));

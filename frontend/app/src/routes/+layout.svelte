@@ -11,7 +11,9 @@
 	import { sessionEnded } from '#lib/reauth.svelte.ts';
 	import { activity } from '#lib/activity.svelte.ts';
 	import { track } from '#lib/view-transition.svelte.ts';
-	import { appSidebar, PAGE_NAMES } from '#lib/nav.ts';
+	import { appSidebar, isCanvas, PAGE_NAMES, type ProjectRows } from '#lib/nav.ts';
+	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
+	import { fetchProject } from '#lib/api/projects.api.ts';
 	import { linkWith, projectOf } from '#lib/project.ts';
 	import type { LayoutData } from './$types';
 
@@ -20,7 +22,36 @@
 	// Every in-app link carries the reader's project (`?project=`), so it survives navigation; on a project's own page
 	// the project is the one its path names.
 	const link = $derived(linkWith(page.params.project ?? projectOf(page.url)));
-	const pageNav = $derived(appSidebar(link));
+	// The sidebar follows where the reader is: the address as the page last wrote it (a dataset's dock writes its view
+	// into the address without a navigation, `page.shallow`), the dataset its dock told it about, and the project its
+	// path names, on its own page and on a task's canvas. The project is the same read instance the project's pages hold,
+	// so where a page reads it too no second request goes out; its answer counts for the session as any read of the
+	// annotator does (`#lib/reauth.svelte.ts`).
+	const address = $derived(
+		page.shallow?.url && page.shallow.url.pathname === page.url.pathname
+			? page.shallow.url
+			: page.url,
+	);
+	const projectId = $derived(page.params.project ?? null);
+	const projectRead = $derived(projectId === null ? null : fetchProject({ projectId }));
+	const projectRows = $derived.by((): ProjectRows | null => {
+		const answer = projectRead?.current;
+		if (projectId === null || !answer?.ok) return null;
+		const { project, permissions } = answer.data;
+		return { project: projectId, name: project.title || project.slug, permissions };
+	});
+	const pageNav = $derived(
+		appSidebar(
+			link,
+			{
+				pathname: address.pathname,
+				search: address.searchParams,
+				dataset: page.params.id ?? null,
+				project: projectId,
+			},
+			{ dataset: dockRail.current, project: projectRows },
+		),
+	);
 
 	/** Up-to-two-letter initials for the avatar. */
 	function initialsOf(name: string): string {
@@ -111,7 +142,8 @@
 		routeId={page.route.id}
 		{user}
 		authEnabled={data.authEnabled}
-		principal={auth.enabled ? (auth.session?.sub ?? null) : null}
+		railKey={data.railKey}
+		canvas={isCanvas(page.route.id)}
 		{pageNav}
 		pages={PAGE_NAMES}
 		activity={activityFeed}

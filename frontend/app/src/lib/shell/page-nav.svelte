@@ -1,10 +1,12 @@
 <script lang="ts">
-	import { ChevronRight } from '@lucide/svelte';
+	import { Check, ChevronRight, ListTree, MoreHorizontal } from '@lucide/svelte';
+	import { goto } from '$app/navigation';
 	import * as Collapsible from '@riksarkivet/ui/collapsible';
+	import * as DropdownMenu from '@riksarkivet/ui/dropdown-menu';
 	import * as Sidebar from '@riksarkivet/ui/sidebar';
 	import { useSidebar } from '@riksarkivet/ui/sidebar';
 	import { mergeProps } from 'bits-ui';
-	import type { PageNav, PageNavGroup, PageNavLeaf } from './nav-config.ts';
+	import type { PageNav, PageNavAction, PageNavGroup, PageNavLeaf } from './nav-config.ts';
 
 	// The app's routes, in sections, all soft navigations inside one router.
 	let { pathname = '', nav = null }: { pathname?: string; nav?: PageNav | null } = $props();
@@ -66,12 +68,41 @@
 	function isActive(leaf: PageNavLeaf, p: string): boolean {
 		return leaf.match(p) || (leaf.children?.some((c) => c.match(p)) ?? false);
 	}
+
+	const keyOf = (leaf: PageNavLeaf): string => leaf.key ?? leaf.title;
+
+	/** What `aria-current` says on the row: only an active one says anything. */
+	const currentOf = (active: boolean, leaf: PageNavLeaf): 'page' | 'true' | undefined =>
+		active ? (leaf.current ?? 'page') : undefined;
+
+	/** A row that acts on its page runs its act on a plain click; a click asking for another tab or window (a
+	 *  modifier, the middle button) is left to the link. */
+	function acted(leaf: PageNavLeaf, e: MouseEvent): void {
+		picked();
+		if (!leaf.onselect || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+			return;
+		e.preventDefault();
+		leaf.onselect();
+	}
+
+	/** A sub-route chosen from the icon rail's menu: its act, or its page. */
+	function chose(leaf: PageNavLeaf): void {
+		if (leaf.onselect) leaf.onselect();
+		else if (leaf.href !== undefined) void goto(leaf.href);
+	}
+
+	/** Whether `leaf` opens a run of rows under a new heading (`section`) in `items`. */
+	function startsSection(items: PageNavLeaf[], index: number): boolean {
+		const section = items[index]?.section;
+		return section !== undefined && items[index - 1]?.section !== section;
+	}
 </script>
 
 {#snippet leafLink(
 	leaf: PageNavLeaf,
 	props: Record<string, unknown>,
 	describedBy: string | undefined,
+	active: boolean,
 )}
 	{#if leaf.unavailable}
 		<!-- SHOWN, not hidden — and not a link. A <span> rather than a disabled <a>: an anchor with an
@@ -84,35 +115,135 @@
 			aria-describedby={describedBy}
 			class="cursor-not-allowed opacity-50 {(props['class'] as string) ?? ''}"
 		>
-			{#if leaf.icon}
-				<leaf.icon />
-			{/if}
-			<span>{leaf.title}</span>
+			{@render label(leaf)}
 		</span>
+	{:else if leaf.href === undefined}
+		<!-- A row with no address of its own acts on the page it is on: a button. -->
+		<button
+			type="button"
+			{...mergeProps(props, {
+				// A button sizes to its content where a link fills the row: it takes the row's width too.
+				class: 'w-full',
+				onpointerdown: (e: PointerEvent) => held(leaf, e),
+				onclick: (e: MouseEvent) => acted(leaf, e),
+			})}
+			aria-current={currentOf(active, leaf)}
+		>
+			{@render label(leaf)}
+		</button>
 	{:else}
 		<a
 			href={leaf.href}
 			{...mergeProps(props, {
 				// Held back from the press on, while the tooltip is still open: once it starts to close it takes no props.
 				onpointerdown: (e: PointerEvent) => held(leaf, e),
-				onclick: picked,
+				onclick: (e: MouseEvent) => acted(leaf, e),
 			})}
+			aria-current={currentOf(active, leaf)}
 		>
-			{#if leaf.icon}
-				<leaf.icon />
-			{/if}
-			<span>{leaf.title}</span>
+			{@render label(leaf)}
 		</a>
 	{/if}
+{/snippet}
+
+{#snippet label(leaf: PageNavLeaf)}
+	{#if leaf.icon}
+		<leaf.icon />
+	{/if}
+	<span>{leaf.title}</span>
+	{#if leaf.tag}
+		<span class="text-sidebar-foreground/70 ms-auto shrink-0 text-[0.625rem] uppercase"
+			>{leaf.tag}</span
+		>
+	{/if}
+{/snippet}
+
+{#snippet actionItem(action: PageNavAction, indented: boolean)}
+	<DropdownMenu.Item disabled={action.disabled} onSelect={action.onselect}>
+		{#snippet child({ props })}
+			<!-- Its own element, so a switch's role and state are set after the menu's props rather than under them. -->
+			<div
+				{...props}
+				aria-label={action.label}
+				role={action.pressed === undefined ? 'menuitem' : 'menuitemcheckbox'}
+				aria-checked={action.pressed}
+				class="{props['class'] as string} {indented ? 'ps-8' : ''}"
+			>
+				<span class="flex-1">{action.title}</span>
+				{#if action.pressed}<Check class="size-3.5" />{/if}
+			</div>
+		{/snippet}
+	</DropdownMenu.Item>
+{/snippet}
+
+{#snippet flyout(leaf: PageNavLeaf, children: PageNavLeaf[])}
+	{@const name = leaf.childrenLabel ?? leaf.title}
+	<!-- The icon rail hides a row's sub-routes (the library's `MenuSub` is not drawn there), so a button under the row
+	     opens them as a menu to its side: reached by Tab like every row, its items by the arrows. -->
+	<Sidebar.MenuItem>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<Sidebar.MenuButton {...props} tooltipContent={name} aria-label={name}>
+						<ListTree />
+						<span>{name}</span>
+					</Sidebar.MenuButton>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content side="right" align="start" class="w-64">
+				<DropdownMenu.Label class="text-muted-foreground text-xs">{name}</DropdownMenu.Label>
+				{#each children as sub, index (keyOf(sub))}
+					{#if startsSection(children, index)}
+						<DropdownMenu.Separator />
+						<DropdownMenu.Label class="text-muted-foreground text-[0.6875rem] uppercase"
+							>{sub.section}</DropdownMenu.Label
+						>
+					{/if}
+					{#if sub.unavailable}
+						<!-- Reached by the arrows like the rest and does nothing when chosen: its name the row's, its
+						     description the reason, shown under the name. -->
+						<DropdownMenu.Item closeOnSelect={false} onSelect={(event) => event.preventDefault()}>
+							{#snippet child({ props })}
+								<div
+									{...props}
+									aria-label={sub.title}
+									aria-disabled="true"
+									aria-describedby="{uid}-why-{keyOf(sub)}"
+									class="data-[highlighted]:bg-accent flex w-full cursor-not-allowed flex-col items-start rounded-sm px-2 py-1.5 text-sm outline-none select-none"
+								>
+									<span class="text-muted-foreground">{sub.title}</span>
+									<span class="text-foreground text-xs leading-snug"
+										>Not available: <span id="{uid}-why-{keyOf(sub)}">{sub.unavailable}</span></span
+									>
+								</div>
+							{/snippet}
+						</DropdownMenu.Item>
+					{:else}
+						<DropdownMenu.Item
+							onSelect={() => chose(sub)}
+							aria-current={currentOf(sub.match(pathname), sub)}
+						>
+							{@render label(sub)}
+						</DropdownMenu.Item>
+						<!-- A row's own actions follow it, indented, each named with the row it acts on. -->
+						{#each sub.actions ?? [] as action (action.label)}
+							{@render actionItem(action, true)}
+						{/each}
+					{/if}
+				{/each}
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+	</Sidebar.MenuItem>
 {/snippet}
 
 {#snippet rows(items: PageNavLeaf[], groupIndex: number)}
 	{@const notes = refusals(items)}
 	<Sidebar.Menu>
-		{#each items as leaf (leaf.title)}
+		{#each items as leaf (keyOf(leaf))}
 			{@const describedBy = leaf.unavailable
 				? noteId(groupIndex, notes.indexOf(leaf.unavailable))
 				: undefined}
+			{@const children = leaf.unavailable ? [] : (leaf.children ?? [])}
 			<Sidebar.MenuItem>
 				<Sidebar.MenuButton
 					tooltipContent={leaf.unavailable ? `${leaf.title}: ${leaf.unavailable}` : leaf.title}
@@ -120,22 +251,71 @@
 					isActive={isActive(leaf, pathname)}
 				>
 					{#snippet child({ props })}
-						{@render leafLink(leaf, props, describedBy)}
+						{@render leafLink(leaf, props, describedBy, isActive(leaf, pathname))}
 					{/snippet}
 				</Sidebar.MenuButton>
-				{#if leaf.children?.length && !leaf.unavailable}
+				{#if children.length > 0}
 					<!-- Sub-routes stay mounted but collapse with the parent, so the rail keeps a stable
 					     height while you move around inside a section. -->
 					<Collapsible.Root open={isActive(leaf, pathname)}>
 						<Collapsible.Content>
-							<Sidebar.MenuSub>
-								{#each leaf.children as sub (sub.title)}
+							<Sidebar.MenuSub aria-label={leaf.childrenLabel ?? leaf.title}>
+								{#each children as sub, index (keyOf(sub))}
+									{@const subNote = sub.unavailable ? `${uid}-sub-${keyOf(sub)}` : undefined}
+									{#if startsSection(children, index)}
+										<li
+											role="presentation"
+											class="text-sidebar-foreground/70 px-2 pt-1 text-[0.6875rem] uppercase"
+										>
+											{sub.section}
+										</li>
+									{/if}
+									{@const actions = sub.unavailable ? [] : (sub.actions ?? [])}
 									<Sidebar.MenuSubItem>
-										<Sidebar.MenuSubButton isActive={sub.match(pathname)}>
+										<Sidebar.MenuSubButton
+											isActive={sub.match(pathname)}
+											class={actions.length > 0 ? 'pe-7' : ''}
+										>
 											{#snippet child({ props })}
-												{@render leafLink(sub, props, undefined)}
+												{@render leafLink(sub, props, subNote, sub.match(pathname))}
 											{/snippet}
 										</Sidebar.MenuSubButton>
+										{#if actions.length > 0}
+											<!-- What may be done to the row's object without opening it: a menu of its own, so acting
+											     on one row never applies it or changes what is on screen. -->
+											<DropdownMenu.Root>
+												<DropdownMenu.Trigger>
+													{#snippet child({ props })}
+														<button
+															{...props}
+															type="button"
+															aria-label={sub.actionsLabel ?? `Actions for ${sub.title}`}
+															class="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-sidebar-ring absolute top-1 right-1 flex size-5 items-center justify-center rounded-md outline-hidden focus-visible:ring-2"
+														>
+															<MoreHorizontal class="size-3.5" />
+														</button>
+													{/snippet}
+												</DropdownMenu.Trigger>
+												<DropdownMenu.Content side="right" align="start" class="w-56">
+													<DropdownMenu.Label class="text-muted-foreground text-xs"
+														>{sub.title}</DropdownMenu.Label
+													>
+													{#each actions as action (action.label)}
+														{@render actionItem(action, false)}
+													{/each}
+												</DropdownMenu.Content>
+											</DropdownMenu.Root>
+										{/if}
+										{#if sub.unavailable}
+											<!-- A sub-route's reason is its own: said under it, and its description. -->
+											<p
+												id={subNote}
+												data-slot="sidebar-refusal"
+												class="text-sidebar-foreground/70 px-2 text-[0.6875rem] leading-snug"
+											>
+												{sub.unavailable}
+											</p>
+										{/if}
 									</Sidebar.MenuSubItem>
 								{/each}
 							</Sidebar.MenuSub>
@@ -143,6 +323,9 @@
 					</Collapsible.Root>
 				{/if}
 			</Sidebar.MenuItem>
+			{#if children.length > 0 && sidebar.state === 'collapsed' && !sidebar.isMobile}
+				{@render flyout(leaf, children)}
+			{/if}
 		{/each}
 	</Sidebar.Menu>
 	{#each notes as note, index (note)}

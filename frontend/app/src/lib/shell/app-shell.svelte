@@ -13,7 +13,7 @@
 	import { gsap } from 'gsap';
 	import type { ActivityFeed, NavUser, PageNav } from './nav-config.ts';
 	import { collapseCrumbs, pathCrumbs, type Crumb } from './breadcrumb.ts';
-	import { rememberOpen, rememberedOpen, sidebarKey } from './sidebar-memory.ts';
+	import { rememberOpen, rememberedOpen, type RailKind } from './sidebar-memory.ts';
 	import { crumbNames } from './crumb-names.svelte.ts';
 
 	// Subtle content settle-in. Runs once when the shell MOUNTS — i.e. on a fresh
@@ -49,7 +49,8 @@
 		// account named after the product.
 		user = null,
 		authEnabled = false,
-		principal = null,
+		railKey = null,
+		canvas = false,
 		pageNav = null,
 		activity = null,
 		pages = null,
@@ -64,8 +65,12 @@
 		/** `null` = no resolved identity: signed out on an auth-on stack, or auth off entirely. */
 		user?: NavUser | null;
 		authEnabled?: boolean;
-		/** Whose sidebar choice is remembered: the signed-in subject, or null where nobody signs in. */
-		principal?: string | null;
+		/** The key the person's rail choices are kept under (`sidebar-memory.ts`'s `railKey`, made by the app's first
+		 *  load), or null where nothing is remembered. */
+		railKey?: string | null;
+		/** Whether the page is a canvas the reader works on (a dataset's dock, a task): the rail starts there as
+		 *  icons, and open on every other page, until the reader opens or collapses it by hand. */
+		canvas?: boolean;
 		/** The sidebar's routes; null renders an empty rail. */
 		pageNav?: PageNav | null;
 		/** The reader's activity for the bell (see `ActivityFeed`). The shell never stores it; `null`
@@ -118,25 +123,23 @@
 	/** A crumb, and whether its path is a page a link can open. */
 	type ShellCrumb = Crumb & { page: boolean; title?: string };
 
-	// Bound, so the trigger and cmd/ctrl+b open and close the rail. It starts as the collapsed icon rail and
-	// opens as the person last left it in this browser (`sidebar-memory.ts`); on a phone the sidebar is the
-	// off-canvas sheet, which this does not touch.
-	let sidebarOpen = $state(false);
-	let memoryKey: string | null = null;
-	$effect(() => {
-		let current = true;
-		void sidebarKey(principal).then((key) => {
-			if (!current) return;
-			memoryKey = key;
-			const remembered = key === null ? null : rememberedOpen(key);
-			if (remembered !== null) sidebarOpen = remembered;
-		});
-		return () => {
-			current = false;
-		};
+	// Bound, so the trigger and cmd/ctrl+b open and close the rail. Until the reader opens or collapses it by hand, it
+	// follows the page: icons on a canvas, which wants the width, open everywhere else, where its rows say where the
+	// reader is. Their choice is remembered in this browser per kind of page (`sidebar-memory.ts`), read as the shell
+	// first renders so the rail is drawn as they left it from the first paint, and holds on every page of that kind; on
+	// a phone the sidebar is the off-canvas sheet, which this does not touch.
+	const kind = $derived<RailKind>(canvas ? 'canvas' : 'page');
+	const remembered = (key: string | null): Record<RailKind, boolean | null> => ({
+		canvas: key === null ? null : rememberedOpen(key, 'canvas'),
+		page: key === null ? null : rememberedOpen(key, 'page'),
 	});
+	// Read again for another person's key, and set by hand in between.
+	let chosen = $derived(remembered(railKey));
+	const sidebarOpen = $derived(chosen[kind] ?? !canvas);
+	/** The reader opened or collapsed the rail by hand: their choice holds on this kind of page, and after a reload. */
 	function remember(open: boolean): void {
-		if (memoryKey !== null) rememberOpen(memoryKey, open);
+		chosen = { ...chosen, [kind]: open };
+		if (railKey !== null) rememberOpen(railKey, kind, open);
 	}
 </script>
 
@@ -166,7 +169,11 @@
 		document.getElementById('main-content')?.focus();
 	}}>Skip to content</a
 >
-<Sidebar.Provider bind:open={sidebarOpen} onOpenChange={remember} class="h-svh overflow-hidden">
+<Sidebar.Provider
+	bind:open={() => sidebarOpen, (open) => (chosen = { ...chosen, [kind]: open })}
+	onOpenChange={remember}
+	class="h-svh overflow-hidden"
+>
 	<!-- The one navigation, on every page. -->
 	<AppSidebar {pathname} {pageNav} />
 	<Sidebar.Inset class="flex min-w-0 flex-col overflow-hidden">

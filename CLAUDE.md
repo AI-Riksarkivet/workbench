@@ -376,15 +376,15 @@ Two language-pure planes, as in rask; never blur them.
     what every proof's `htu` names. Its data layer is `#lib/reads.svelte.ts`; its fetch seam is `#lib/api/client.ts`,
     which `@workbench/explorer-api` also calls through (`#lib/api/explorer.ts` installs it); every media element's
     link comes from one batched loader (`#lib/api/media-links.svelte.ts`); its explorer is `#lib/explore`; its viewers, shared by the explorer's player and the labeling canvas and importing neither, are `#lib/media` (the WebGPU image stage with fit, zoom and pan, whose pixi entry carries `pixi.js/unsafe-eval` for the CSP; a recording's transport, whose scrubber takes an overlay on its time axis; the synced transcript); its dock is
-    `#lib/dock` (horizon-layout 2.0.2, unpatched: its tabs carry the WAI-ARIA semantics and a popout window mirrors the page's stylesheets and `<html>` theme itself). A dataset is ONE dock (`/datasets/[id]`), the
-    page's only navigation: Results, Player, Atlas (`#lib/atlas`), Graph (`#lib/graph`) and Tree (`#lib/topics`) are its
+    `#lib/dock` (horizon-layout 2.0.2, unpatched: its tabs carry the WAI-ARIA semantics and a popout window mirrors the page's stylesheets and `<html>` theme itself). A dataset is ONE dock (`/datasets/[id]`), whose
+    panels the sidebar lists too (`#lib/nav.ts`, below): Results, Player, Atlas (`#lib/atlas`), Graph (`#lib/graph`) and Tree (`#lib/topics`) are its
     panels, each opened from the dock's "open a panel" menu, which lists a panel the dataset cannot feed disabled with its
     reason (`GatedAction`); the reasons are `panelGates` in `#lib/explore/pane-capabilities.ts`, and an open panel the
     dataset cannot feed shows the same reason. On a plain table the Atlas, Graph and Tree are `Plain*Panel.svelte`,
     offered as "Set up…" where the table's columns could feed them (`plainGates`) and holding their set-up in
     `#lib/plain/plain.svelte.ts`; a set-up naming a column the table no longer holds says so and offers to set up again. A
     dataset's layout is kept per dataset (`#lib/dock/store.ts`); one never arranged opens with the default that fits it
-    (`defaultLayout`: only the panels it can feed, the views tabbed together). A dataset's named views (the Views rail,
+    (`defaultLayout`: only the panels it can feed, the views tabbed together). A dataset's named views (listed in the sidebar, each row's menu making it the default, sharing or deleting it without applying it; saved from the bar above the dock, `ViewBar.svelte`;
     `#lib/dock/views.svelte.ts`) are the arrangement, a plain table's set-ups and the search or node its rows listed,
     several per dataset, one of which may be its default, which it opens with when no link says otherwise. A view is kept
     in its owner's browser until they share it (ADR 0022): the annotator's `/views` doors keep a copy and give it a link,
@@ -406,7 +406,7 @@ Two language-pure planes, as in rask; never blur them.
     panel in front. The atlas and the graph draw with WebGPU only (`#lib/gpu`, on TypeGPU), releasing their device when the panel
     unmounts; a browser without it gets their plain refusal and fetches no points. The annotator's project plane
     is `/projects` and `/projects/[project]` (`#lib/projects`, its calls `#lib/api/projects.api.ts`). A project's page is
-    six tabs, the tab and each tab's filters in the address (`?tab=`, `#lib/projects/item-query.ts`): Items (the data
+    six screens, chosen from the sidebar's rows of the project and headed by the chosen one's name (no tab bar), the screen and each screen's filters in the address (`?tab=`, `#lib/projects/item-query.ts`): Items (the data
     manager, `DataManager.svelte`: the annotator filters by state, holder, submitter, reviewer, class, dataset and date,
     sorts and pages a project's items in Postgres, `GET /projects/{id}/tasks` with `annotator.state.task_query` over
     columns `schema.sql` generates from each task's document, answering the page, how many match, each state's count and
@@ -451,7 +451,7 @@ Two language-pure planes, as in rask; never blur them.
     which emits `/appearance-boot.js` that `app.html` loads before the first paint (same-origin, so the CSP needs no
     hash), and to `appearance.start()` in the root layout; every canvas redraws on `appearance.resolved`. The theme CSS
     needs relative colour syntax (`oklch(from …)`): Chromium 119, Firefox 128, Safari 16.4 at least. What the library
-    leaves to its apps is the app's own code: its shell (`#lib/shell`) and `Subject` (`#lib/identity`, a principal shown
+    leaves to its apps is the app's own code: its shell (`#lib/shell`; the sidebar it is given is built by `#lib/nav.ts` from the address and what the open page tells it: two rows named for the act, `#lib/nav-names.ts`, "Explore" and "Annotate", whose pages keep the names Datasets and Projects; inside a dataset its panels, saved views and "Send to a project" (`#lib/dock/dock-rail.svelte.ts`), inside a project its six screens, Review disabled with the page's reason; the rail starts as icons on a canvas page, open elsewhere, until the reader's own choice, kept per kind of page and read before the first paint, `sidebar-memory.ts`) and `Subject` (`#lib/identity`, a principal shown
     shortened with the full value as its tooltip).
     The supported browsers are current Chrome and Edge on a machine with a GPU (ADR 0018). A browser that cannot run
     the app is shown one plain page instead (`#lib/browser-support.ts`): `/browser-check.js` (built from

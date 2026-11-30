@@ -1,6 +1,7 @@
 import type { BrowserContext, Locator, Page, Request } from '@playwright/test';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
+import { openScreen } from './rail';
 import { EDGE } from './ports';
 import type { MockIdentity } from './mock-oidc';
 
@@ -530,13 +531,10 @@ test('a service that refuses the session the person just signed in again for is 
 	page,
 	context,
 }) => {
-	consoleGuard.allowRefusal(
-		401,
-		/\/api\/annotator\/tasks\//,
-		'the test’s service refuses the session',
-	);
+	consoleGuard.allowRefusal(401, /\/api\/annotator\//, 'the test’s service refuses the session');
 	const who = await as(context, 'Annotator');
-	await fault(page, who, '/tasks/pages-t1', 'unauthorized');
+	// An expired session as the annotator refuses it: at every door of its, the task's and the project's alike.
+	await fault(page, who, '*', 'unauthorized');
 	const authorizations: string[] = [];
 	page.on('request', (req) => {
 		if (new URL(req.url()).pathname === '/oidc/auth') authorizations.push(req.url());
@@ -1735,7 +1733,8 @@ test('back on the review list after a verdict, the judge is asked only about the
 			asked.push(url.searchParams.get('task') ?? '');
 	});
 	await page.getByRole('link', { name: "Back to the project's queue" }).click();
-	await page.getByTestId('tab-review').click();
+	await expect(page.getByTestId('project-screen')).toHaveText('Items');
+	await openScreen(page, 'Review');
 
 	await expect(page.getByTestId('review-judge')).toHaveText(
 		'The judge is unavailable: the model endpoint failed (500): stand-in-failing fails every ask',

@@ -1,5 +1,6 @@
 import type { BrowserContext, Locator, Page, Request, Route } from '@playwright/test';
 import { expect, test, callsOf, person, signIn, watchCsp, type Call } from './session';
+import { openScreen } from './rail';
 import { EDGE } from './ports';
 import type { MockIdentity } from './mock-oidc';
 import { SENT_BACK_NOTE, type Elsewhere, type Fault, type WorkElsewhere } from './mock-projects';
@@ -236,9 +237,9 @@ test('a viewer is offered no transition of the project, no publish, and not who 
 		'You can view this project; your role does not let you change it.',
 	);
 	await expect(page.getByRole('button', { name: /Freeze|Send items/ })).toHaveCount(0);
-	await page.getByTestId('tab-settings').click();
+	await openScreen(page, 'Settings');
 	await expect(page.getByTestId('members-not-shown')).toBeVisible();
-	await page.getByTestId('tab-publish').click();
+	await openScreen(page, 'Publish');
 	await expect(page.getByRole('button', { name: 'Publish…' })).toBeDisabled();
 	await expect(page.getByText('Only a manager of the project publishes it.')).toBeVisible();
 });
@@ -249,7 +250,7 @@ test('a manager freezes and publishes a project whose items are all finished', a
 }) => {
 	const who = await as(context, 'Manager');
 	await page.goto('/projects/charters');
-	await page.getByTestId('tab-publish').click();
+	await openScreen(page, 'Publish');
 	await page.getByRole('button', { name: 'Publish…' }).click();
 	const sent = page.waitForRequest(
 		(r) => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/projects/charters/events'),
@@ -277,14 +278,14 @@ test('a manager edits the labels while labeling, and the edit is gone once the p
 }) => {
 	await as(context, 'Manager');
 	await letters(page);
-	await page.getByTestId('tab-settings').click();
+	await openScreen(page, 'Settings');
 	await expect(page.getByTestId('label-taxonomy')).toContainText('letter');
 	await expect(page.getByTestId('edit-ontology-trigger')).toBeVisible();
 
 	await page.getByRole('button', { name: 'Freeze' }).click();
 
 	await expect(page.getByRole('heading', { level: 1, name: /Letters\s*frozen/ })).toBeVisible();
-	await page.getByTestId('tab-settings').click();
+	await openScreen(page, 'Settings');
 	await expect(page.getByTestId('edit-ontology-trigger')).toHaveCount(0);
 });
 
@@ -300,7 +301,7 @@ test('a manager grants a role by name or by principal, and revoking the last own
 	);
 	await as(context, 'Owner');
 	await letters(page);
-	await page.getByTestId('tab-settings').click();
+	await openScreen(page, 'Settings');
 	const members = page.getByTestId('members-panel');
 	await members.getByRole('button', { name: 'Show who has access' }).click();
 	await expect(members.getByTestId('member-row')).toHaveCount(1);
@@ -448,7 +449,7 @@ test('adjudication: a manager picks the canonical replica, the pick is PUT, and 
 }) => {
 	const who = await as(context, 'Manager');
 	await panel(page);
-	await page.getByTestId('tab-publish').click();
+	await openScreen(page, 'Publish');
 	const adjudication = page.getByTestId('adjudication-panel');
 
 	await adjudication.getByRole('button', { name: 'Pick' }).first().click();
@@ -457,7 +458,7 @@ test('adjudication: a manager picks the canonical replica, the pick is PUT, and 
 	await expect(adjudication.getByText('canonical', { exact: true })).toBeVisible();
 	await expect(adjudication.getByRole('button', { name: 'Pick', exact: true })).toHaveCount(0);
 	await expect(adjudication.getByRole('button', { name: 'Re-pick' })).toHaveCount(1);
-	await page.getByTestId('tab-items').click();
+	await openScreen(page, 'Items');
 	const replica = (key: string, by: string) => row(page, key).filter({ hasText: by });
 	await expect(replica('letter-001/0', 'Alma Alpha').getByText('canonical')).toBeVisible();
 	await expect(replica('letter-001/0', 'Bert Beta').getByText('canonical')).toHaveCount(0);
@@ -574,7 +575,7 @@ test('a failed publish says where it failed and why, and a retry publishes', asy
 }) => {
 	await as(context, 'Manager');
 	await page.goto('/projects/minutes');
-	await page.getByTestId('tab-publish').click();
+	await openScreen(page, 'Publish');
 	await expect(
 		page.getByText('the lakehouse refused the table: the namespace is protected'),
 	).toBeVisible();
@@ -1363,7 +1364,7 @@ test('the labelled items are submitted together, each answered, and the items ta
 	const third = grid(page).getByRole('gridcell').nth(2);
 	await expect(third).toHaveAttribute('tabindex', '0');
 	await expect(page).toHaveURL(new RegExp(`[?&]at=${await third.getAttribute('data-task')}`));
-	await page.getByTestId('tab-items').click();
+	await openScreen(page, 'Items');
 	await expect(page.getByTestId('state-in_review')).toHaveText(/in review\s*6$/);
 });
 
@@ -1398,7 +1399,7 @@ test('a reviewer accepts many and sends some back with one note, from the grid',
 	await cellOf(page, 'sorting-review-b').click();
 	await page.getByTestId('grid-bulk-accept').click();
 	await expect(page.getByTestId('grid-empty')).toHaveText('Nothing waits for your review.');
-	await page.getByTestId('tab-items').click();
+	await openScreen(page, 'Items');
 	await expect(page.getByTestId('state-accepted')).toHaveText(/accepted\s*1$/);
 	await expect(page.getByTestId('state-changes_requested')).toHaveText(/changes requested\s*1$/);
 });
@@ -2198,7 +2199,7 @@ test('a save waits on no read past Stop or past leaving the page: the claim goes
 	panel = await openAsk(page);
 	await gridModel(panel, 'stand-in-tagger').getByRole('button', { name: 'Ask' }).click();
 	await expect.poll(() => held.length).toBe(1);
-	await page.getByTestId('tab-items').click();
+	await openScreen(page, 'Items');
 	await expect(grid(page)).toHaveCount(0);
 	await Promise.all(held.map((r) => r.continue().catch(() => {})));
 	await expect
@@ -2441,7 +2442,7 @@ test('leaving the page while a model is asked gives up the asks in flight and cl
 		if (isEvent(res.request())) answered.push(res.url());
 	});
 
-	await page.getByTestId('tab-items').click();
+	await openScreen(page, 'Items');
 	await expect(grid(page)).toHaveCount(0);
 
 	// The four asks in flight give their claims back; no item waiting is claimed, asked or released. Nothing marks the
@@ -3139,9 +3140,9 @@ test('only a service’s own refusal of the session asks to sign in again, and a
 	await page.goto('/projects/sorting?tab=label');
 	await expect(grid(page)).toBeVisible();
 	answer = 'relayed';
-	await page.getByTestId('tab-items').click();
+	await openScreen(page, 'Items');
 	await expect(page.getByRole('row').nth(1)).toBeVisible();
-	await page.getByTestId('tab-label').click();
+	await openScreen(page, 'Label');
 	await expect(grid(page)).toBeVisible();
 	await expect(page.getByTestId('session-prompt')).toHaveCount(0);
 
@@ -3151,9 +3152,9 @@ test('only a service’s own refusal of the session asks to sign in again, and a
 	answer = 'as-is';
 	// A read settled within a second is reused (`reads.svelte.ts`, FRESH_MS); past it, coming back to the tab reads again.
 	await page.waitForTimeout(1100);
-	await page.getByTestId('tab-items').click();
+	await openScreen(page, 'Items');
 	await expect(page.getByRole('row').nth(1)).toBeVisible();
-	await page.getByTestId('tab-label').click();
+	await openScreen(page, 'Label');
 
 	await expect(page.getByTestId('session-prompt')).toHaveCount(0);
 });
@@ -3286,7 +3287,7 @@ for (const trigger of ['a request', 'the tab coming back'] as const)
 
 		// A tab the browser held in the background: its clock moved on, its expiry timer did not run.
 		await page.clock.setSystemTime(Date.now() + 2 * 3600_000);
-		if (trigger === 'a request') await page.getByTestId('tab-items').click();
+		if (trigger === 'a request') await openScreen(page, 'Items');
 		else await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
 		await expect(page.getByTestId('session-prompt')).toBeVisible();

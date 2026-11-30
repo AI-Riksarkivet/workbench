@@ -182,25 +182,6 @@ test('a search answering several rows of one document lists each row', async ({
 	).toHaveCount(3);
 });
 
-test('the sidebar starts as the collapsed rail, and opened it stays open across a reload', async ({
-	page,
-	context,
-}) => {
-	await signIn(context, person('Ada'));
-	await page.goto('/datasets');
-	const sidebar = page.locator('[data-slot="sidebar"][data-state]');
-	await expect(sidebar).toHaveAttribute('data-state', 'collapsed');
-	// Each rail icon keeps its name.
-	await expect(
-		page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Datasets' }),
-	).toBeVisible();
-
-	await page.getByRole('main').getByRole('button', { name: 'Toggle Sidebar' }).click();
-	await expect(sidebar).toHaveAttribute('data-state', 'expanded');
-	await page.reload();
-	await expect(sidebar).toHaveAttribute('data-state', 'expanded');
-});
-
 test('a viewer that cannot be reached is told apart from a dataset that does not exist, and is tried again', async ({
 	consoleGuard,
 	page,

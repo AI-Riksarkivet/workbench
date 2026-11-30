@@ -30,7 +30,7 @@
 		writeItemQuery,
 		type ItemQuery,
 	} from './item-query.ts';
-	import { ANNOTATOR_HINT } from './presentation.ts';
+	import { ANNOTATOR_HINT, reviewRefusal } from './presentation.ts';
 	import { takeVerdict } from './pass-verdict.ts';
 	import type { TaskDetail } from './types.ts';
 
@@ -46,7 +46,8 @@
 		consensusN?: number;
 	} = $props();
 
-	const mayReview = $derived(permissions.includes('can_review'));
+	const refusal = $derived(reviewRefusal(permissions));
+	const mayReview = $derived(refusal === null);
 	// The last verdict of a pass that came back here with nothing left, said once: taken as the tab opens.
 	const told = untrack(() => takeVerdict(projectId));
 	const query = $derived(readItemQuery(page.url.searchParams));
@@ -125,10 +126,8 @@
 {/snippet}
 
 <section class="flex flex-col gap-3" data-testid="review-panel">
-	{#if !mayReview}
-		<p class="text-muted-foreground text-sm" data-testid="review-not-yours">
-			Reviewing is for this project's reviewers and managers.
-		</p>
+	{#if refusal !== null}
+		<p class="text-muted-foreground text-sm" data-testid="review-not-yours">{refusal}</p>
 	{:else if read?.current && !read.current.ok}
 		<LoadFailure
 			what="The items in review could not be read."

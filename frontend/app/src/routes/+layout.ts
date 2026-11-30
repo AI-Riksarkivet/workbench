@@ -3,6 +3,7 @@ import { fetchMe, type Me } from '#lib/api/me.api.ts';
 import { installExplorerTransport } from '#lib/api/explorer.ts';
 import { setUserStateOwner } from '#lib/explore/browser-user-state.ts';
 import { auth, initAuth, login } from '#lib/auth.svelte.ts';
+import { railKey } from '#lib/shell/sidebar-memory.ts';
 import type { LayoutLoad } from './$types';
 
 // A single-page app: every route renders in the browser, from the static `index.html` fallback.
@@ -27,7 +28,8 @@ export const load: LayoutLoad = async ({ fetch, url, untrack }) => {
 	// Whose saved searches this tab keeps: the signed-in person; with sign-in off, the one local person.
 	setUserStateOwner(auth.enabled ? (auth.session?.sub ?? null) : 'local');
 	const path = untrack(() => url.pathname + url.search);
-	if (path.startsWith('/auth/')) return { authEnabled: auth.enabled, me: null, meError: null };
+	if (path.startsWith('/auth/'))
+		return { authEnabled: auth.enabled, me: null, meError: null, railKey: null };
 	if (auth.enabled && !auth.session) {
 		// A load never sees the fragment; the address the browser opened does, and the sign-in round trip
 		// returns to all of it.
@@ -37,8 +39,13 @@ export const load: LayoutLoad = async ({ fetch, url, untrack }) => {
 		// The browser is leaving for the issuer; render nothing meanwhile.
 		await new Promise<never>(() => {});
 	}
-	const me = await fetchMe();
+	// The key the person's sidebar choices are kept under, made here so the shell reads them as it first renders.
+	const [me, rail] = await Promise.all([
+		fetchMe(),
+		railKey(auth.enabled ? (auth.session?.sub ?? null) : null),
+	]);
 	return {
+		railKey: rail,
 		authEnabled: auth.enabled,
 		me: me.ok ? me.data : (null satisfies Me | null),
 		meError: me.ok ? null : me.detail,
