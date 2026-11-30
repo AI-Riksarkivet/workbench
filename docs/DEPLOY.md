@@ -42,12 +42,14 @@ each for one of rask's releases:
 
 - `deploy/dex-client.yaml`, for rask's Dex fixture: the public client `workbench-app` (PKCE, redirect
   `http://workbench.localhost:8080/auth/callback`, and its CORS origin `http://workbench.localhost:8080`), the
-  confidential client `workbench-services`, and the development-only test client `workbench-dev-live-suite` with
-  `trustedPeers: [workbench-dev-live-suite]` on `workbench-app` (the live suite, below). Both confidential clients'
-  secrets are literals in that file, because the fixture takes a confidential client's secret only as a literal: they
-  are development values, and a platform's IdP registers neither the test client nor the peer.
-- `deploy/lakehouse-client.yaml`, for rask's own release: one declared grant, `reader` on the warehouse `acme` for the
-  workbench's own identity `dex-client~workbench-services`, which the catalog writes and keeps itself.
+  confidential client `workbench-services`, the development-only test client `workbench-dev-live-suite` with
+  `trustedPeers: [workbench-dev-live-suite]` on `workbench-app` (the live suite, below), and the development-only demo
+  loader's client `workbench-demo-loader` (the demo in the lakehouse, below). The confidential clients' secrets are
+  literals in that file, because the fixture takes a confidential client's secret only as a literal: they are
+  development values, and a platform's IdP registers neither the test client, the loader nor the peer.
+- `deploy/lakehouse-client.yaml`, for rask's own release: two declared grants, which the catalog writes and keeps
+  itself: `reader` on the warehouse `acme` for the workbench's own identity `dex-client~workbench-services`, and
+  `writer` there for the demo loader's `dex-client~workbench-demo-loader`.
 
 ```bash
 # in rask's checkout: two lists of values files, appended after rask's own
@@ -168,6 +170,41 @@ The demo source is read-only, as every source but a rask lakehouse is, and marke
 sent to a project, labelled and reviewed: each records the table it was read from and the version the sender saw, and
 the work people do on it stays in the annotator's Postgres, as all work in progress does, until the project is
 published.
+
+### The demo in the lakehouse
+
+The same four demo datasets (the page corpus, the recordings, the films and the letters: one definition,
+`scripts/seed_demo_corpus.py`'s `DATASETS`) are loaded into the dev estate's lakehouse too, so a lakehouse dataset can
+be described, sampled, assisted and judged end to end: `lake~acme$workbench_demo$corpus`, `$recordings`, `$films` and
+`$letters`, each a namespace of the warehouse `acme`. `demo.lakehouse.enabled` renders a Job
+`workbench-demo-load-<digest>` (named as the seed's is, by its whole pod template) that runs
+`python -m scripts.load_demo_lakehouse` from the media image as the confidential client `workbench-demo-loader`: it takes
+its own client-credentials token at the dev Dex (its secret the Secret `workbench-demo-loader-client`, rendered from
+`dev.secrets.demoLoaderClientSecret` and mounted as a file), and writes through the catalog's doors: each namespace,
+each table through `CreateTable` (its rows as one Arrow IPC body, written and committed by the catalog in that one
+request), and each dataset's full-text index on its row table's `text` (built with pylance on the table
+opened through the namespace and committed at `version/create`; the catalog's own index doors answer 406). No table carries a descriptor stamp or a `lineage.*`/`rask.*` key;
+each carries the loader's own mark (`workbench.demo_loader` in its schema metadata), by which it tells its tables from
+anyone else's. A person who may write a dataset's tables describes it in the app.
+
+Every run converges: a table's state is read from `DescribeTable` with `check_declared` (absent, declared and holding
+no version, or holding versions), a namespace or table the lakehouse holds is kept, a missing one is created, a missing
+index is built, and a second run writes nothing. A table declared and holding no version (a create stopped between its
+declare and its write, which rask's own create door can leave, as a stock writer can) is filled: `CreateTable` writes its
+first version into the declaration, as rask's create door does for any declared table. It holds no data, so nothing is
+overwritten, and every demo table lives in the namespace the loader creates. A table that holds versions and that the
+loader did not create, or that has since changed (its column names and types, or its row count), is never overwritten,
+dropped, appended to or indexed; a table whose handling raises is named with what it raised. Either way the run writes everything else, names that table, and fails, so the Job
+shows the lakehouse did not converge, and `make dev-release` (which waits for the Job) fails with it; dropping the table
+at the catalog's drop door and running the Job again (any change to its pod template, or deleting the completed Job
+before the next `make dev-release`) loads it again. The Job runs one pod at a time, a retry only once the failed pod has
+ended (`podReplacementPolicy: Failed`), and two runs at once (an upgrade's Job beside an old one still ending) still
+write each table once: the catalog refuses a create of a table that exists, and the refused run reads back the other's.
+
+The grant and the client must be in rask's release before the Job runs (above). The loader's principal is
+`dex-client~workbench-demo-loader` by rask's rule for a client signed in for itself (`<idp id>-client~<client id>`, its
+`lakehouse/governed/principal.py`), as `dex-client~workbench-services` is; the catalog's `GET /management/v1/me` with the
+loader's own token reads it back.
 
 ### Whose grants are whose
 

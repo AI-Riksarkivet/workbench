@@ -23,7 +23,7 @@ or the namespace, is the only way the data goes.
 {{- $selector := dict "app.kubernetes.io/name" "workbench" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "demo-seed" -}}
 {{- $image := printf "%s:%s" $m.image.repository (required "media.image.tag must be set" $m.image.tag) -}}
 {{- $mount := "/var/lib/workbench/demo" -}}
-{{- $args := list "python" "/opt/workbench/seed_demo_corpus.py" "--once" $mount -}}
+{{- $args := list "python" "/opt/workbench/scripts/seed_demo_corpus.py" "--once" $mount -}}
 {{- $pod := include "workbench.demoSeedPod" (dict "release" .Release.Name "selector" $selector "image" $image "pullPolicy" $m.image.pullPolicy "args" $args "resources" $d.resources "mount" $mount "claim" $claim) -}}
 {{- /* The digest is of the whole rendered pod template: any field a Job cannot change in place names a new Job. */ -}}
 {{- $digest := $pod | sha256sum | trunc 10 -}}

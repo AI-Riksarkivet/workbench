@@ -16,3 +16,10 @@ catalog:
         object: warehouse:acme
         relation: reader
         principal: dex-client~workbench-services
+      # The demo loader's own identity (its confidential client signed in for itself, `deploy/dex-client.yaml`) loads
+      # the demo datasets into a namespace of `acme` (the dev overlay's `demo.lakehouse`): `writer` on the warehouse
+      # lets it create that namespace, and it then owns what it creates there. Development only.
+      workbench-demo-loader-writes-acme:
+        object: warehouse:acme
+        relation: writer
+        principal: dex-client~workbench-demo-loader

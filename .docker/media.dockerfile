@@ -90,13 +90,17 @@ COPY --from=builder --link /opt/venv /opt/venv
 COPY .docker/import-gate.py /tmp/import-gate.py
 RUN --network=none /opt/venv/bin/python /tmp/import-gate.py viewer search workbench && rm /tmp/import-gate.py
 
-# ── the demo seeder ──────────────────────────────────────────────────────────
+# ── the demo seeder and the demo loader ──────────────────────────────────────
 # The chart's demo Job (chart/templates/demo.yaml, off by default) fills its demo source's volume with
 # scripts/seed_demo_corpus.py, which needs exactly this venv's closure: PyAV (the films), pylance,
 # lancedb (the FTS indexes), numpy, pillow and workbench. Run once here, offline, into a scratch
-# directory, so an image whose venv could not seed fails its build rather than its Job.
-COPY --chmod=0444 scripts/seed_demo_corpus.py /opt/workbench/seed_demo_corpus.py
-RUN --network=none /opt/venv/bin/python /opt/workbench/seed_demo_corpus.py --once /tmp/seed-gate && rm -rf /tmp/seed-gate
+# directory, so an image whose venv could not seed fails its build rather than its Job. The chart's
+# demo loader Job (chart/templates/demo-lakehouse.yaml, off by default) runs scripts/load_demo_lakehouse.py
+# as `python -m scripts.load_demo_lakehouse` from /opt/workbench, importing the seeder's definitions as
+# `scripts.seed_demo_corpus`, so both keep the repository's layout here; its `--help` imports all of it.
+COPY --chmod=0444 scripts/seed_demo_corpus.py scripts/load_demo_lakehouse.py /opt/workbench/scripts/
+RUN --network=none /opt/venv/bin/python /opt/workbench/scripts/seed_demo_corpus.py --once /tmp/seed-gate && rm -rf /tmp/seed-gate \
+    && cd /opt/workbench && /opt/venv/bin/python -m scripts.load_demo_lakehouse --help >/dev/null
 
 # Strip setuid/setgid bits from the whole shipped filesystem (base account tools passwd/chsh/... +
 # anything in the venv) — no use in a container, residual privesc surface. Own RUN so its `|| true`

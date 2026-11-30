@@ -113,6 +113,34 @@ demo:
   resources:
     requests: { cpu: 100m, memory: 384Mi }
     limits: { cpu: "1", memory: 1Gi }
+  # DEVELOPMENT ONLY: the same demo datasets loaded into the release's rask lakehouse (the `rask` source), through its
+  # catalog's doors, by a Job (`templates/demo-lakehouse.yaml`, `scripts/load_demo_lakehouse.py`) that runs as the
+  # loader's own confidential client: each dataset a namespace under `namespace`, unstamped (a person describes it in the
+  # app). Every run writes only what the lakehouse lacks, and a change to the Job's pod template (its image among it)
+  # runs it again. Independent of `demo.enabled`. The lakehouse grants the loader what it may do (`writer` on the
+  # warehouse, declared in the lakehouse's own release) and the identity provider registers its client; neither is made
+  # here (docs/DEPLOY.md).
+  lakehouse:
+    enabled: false
+    # `<warehouse>$<namespace>`: a warehouse the lakehouse holds, and the namespace of it the datasets are loaded under
+    # (`<namespace>$corpus`, `$recordings`, `$films`, `$letters`). Required while `enabled`.
+    namespace: ""
+    # The loader's confidential client at the identity provider, its secret mounted from a Secret. Required while
+    # `enabled`.
+    client:
+      id: ""
+      secret:
+        name: ""
+        key: client-secret
+    # A failed run is tried again this many times (the Job's own backoff, 10 s doubling), then the Job fails.
+    backoffLimit: 3
+    activeDeadlineSeconds: 600
+    # It builds one dataset at a time in memory (the films encoded there) and sends each table as one request: a full
+    # run peaked at 295 MiB resident and took 2 s against a local catalog (measured 2026-11-30, aarch64, pylance 13.0.0),
+    # so the request covers it and the limit leaves more than three times that.
+    resources:
+      requests: { cpu: 100m, memory: 384Mi }
+      limits: { cpu: "1", memory: 1Gi }
 
 # The workload's own identity at an object store, for a source whose store trusts the cluster's ServiceAccount tokens
 # (S3 web identity, Azure workload identity): with `audience` named, the viewer and search mount their ServiceAccount's
@@ -319,6 +347,9 @@ dev:
     # The workbench's confidential client's secret, as the development identity provider declares the same client: a
     # development-only literal, as rask's Dex fixture declares its own machine clients'. Never set in production.
     oidcClientSecret: ""
+    # The demo loader's client's secret (`demo.lakehouse.client`), the same kind of literal, rendered into the Secret
+    # `demo.lakehouse.client.secret.name` while `demo.lakehouse.enabled`. Never set in production.
+    demoLoaderClientSecret: ""
 
 # The viewer and search (`services/viewer`, `services/search`, the `media` image): each reads datasets through the
 # catalog's doors as the person, and the viewer signs media links with its key. Each is published at its own prefix on

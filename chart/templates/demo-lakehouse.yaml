@@ -1,0 +1,129 @@
+{{- /*
+DEVELOPMENT ONLY (`demo.lakehouse.enabled`): the demo datasets loaded into the release's rask lakehouse, through its
+catalog's doors, as the loader's own confidential client (`scripts/load_demo_lakehouse.py`, which the media image carries
+beside the definitions it loads, `scripts/seed_demo_corpus.py`). Each dataset is a namespace under `demo.lakehouse.namespace`
+(`<warehouse>$<namespace>`, in a warehouse the lakehouse already holds), written unstamped: a person who may write its
+tables describes it in the app. What the loader may do there is the lakehouse's to grant: a `writer` grant on the warehouse
+for the loader's principal, declared in the lakehouse's own release (`deploy/lakehouse-client.yaml`), and the client
+itself registered at the identity provider (`deploy/dex-client.yaml`).
+
+The Job is a plain object of the release, named by the digest of its whole rendered pod template, as the demo seed's
+(`demo.yaml`): a release that changes none of it leaves the completed Job as it is, and one that changes any of it (the
+image, which carries the definitions, among it) runs a new Job. Every run converges: it writes only what the lakehouse
+lacks, never rewrites a table, and fails naming any table at a demo table's name that is not as it would write it.
+
+The loader's token is its own, by client credentials, its secret mounted as a file and never an environment value; its
+pod mounts no ServiceAccount token, and nothing reaches it.
+*/ -}}
+{{- if .Values.demo.lakehouse.enabled }}
+{{- $l := .Values.demo.lakehouse -}}
+{{- $m := .Values.media -}}
+{{- $lake := include "workbench.lakehouse" . | fromJson -}}
+{{- if not (include "workbench.lakehouseAuth" .) }}{{ fail "demo.lakehouse.enabled loads the demo datasets into the release's rask lakehouse as its own client: declare a `rask` source with its `uri`, sign-in on (auth.enabled) and auth.lakehouse.audience" }}{{ end -}}
+{{- $namespace := required "demo.lakehouse.namespace: the <warehouse>$<namespace> the demo datasets are loaded under" $l.namespace -}}
+{{- if not (regexMatch "^[^$]+(\\$[^$]+)+$" $namespace) }}{{ fail (printf "demo.lakehouse.namespace %q is not <warehouse>$<namespace>: the warehouse is the lakehouse's, and the datasets are loaded into a namespace of it" $namespace) }}{{ end -}}
+{{- $selector := dict "app.kubernetes.io/name" "workbench" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "demo-load" -}}
+{{- $image := printf "%s:%s" $m.image.repository (required "media.image.tag must be set" $m.image.tag) -}}
+{{- $secretDir := "/var/run/secrets/workbench/demo-loader" -}}
+{{- $args := list "python" "-m" "scripts.load_demo_lakehouse"
+  "--catalog" $lake.uri
+  "--namespace" $namespace
+  "--issuer" (required "auth.oidc.issuer: the provider's issuer, which a token's iss must equal" .Values.auth.oidc.issuer)
+  "--audience" .Values.auth.lakehouse.audience
+  "--client-id" (required "demo.lakehouse.client.id: the loader's confidential client at the identity provider" $l.client.id)
+  "--client-secret-file" (printf "%s/client-secret" $secretDir) -}}
+{{- with .Values.auth.oidc.discoveryUrl }}{{ $args = concat $args (list "--discovery-url" .) }}{{ end -}}
+{{- with .Values.auth.lakehouse.audienceScope }}{{ $args = concat $args (list "--audience-scope" .) }}{{ end -}}
+{{- $secret := required "demo.lakehouse.client.secret.name: the Secret holding the loader client's secret" $l.client.secret.name -}}
+{{- $pod := include "workbench.demoLoadPod" (dict "release" .Release.Name "selector" $selector "image" $image "pullPolicy" $m.image.pullPolicy "args" $args "resources" $l.resources "secret" $secret "secretKey" $l.client.secret.key "secretDir" $secretDir) -}}
+{{- /* The digest is of the whole rendered pod template: any field a Job cannot change in place names a new Job. */ -}}
+{{- $digest := $pod | sha256sum | trunc 10 -}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-demo-load
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-demo-load-%s" .Release.Name $digest }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  # One pod at a time: a retry's pod is made only once the failed one has fully ended (`podReplacementPolicy: Failed`;
+  # the default makes it as soon as the failed pod starts terminating). Two runs at once still converge (the loader's
+  # docstring), which an upgrade's new Job beside an old one still ending relies on.
+  parallelism: 1
+  completions: 1
+  podReplacementPolicy: Failed
+  backoffLimit: {{ $l.backoffLimit }}
+  activeDeadlineSeconds: {{ $l.activeDeadlineSeconds }}
+  template:
+    {{- $pod | nindent 4 }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# Nothing reaches the loader. It dials the identity provider, the catalog and the store the catalog vends a credential
+# for, as the services do, so its egress is not restricted.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-demo-load
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  policyTypes: [Ingress]
+{{- end }}
+{{- end }}
+
+{{- /* The loader Job's pod template, rendered once: the Job carries it, and its digest names the Job. */}}
+{{- define "workbench.demoLoadPod" -}}
+metadata:
+  labels:
+    {{- toYaml .selector | nindent 4 }}
+spec:
+  restartPolicy: Never
+  serviceAccountName: {{ .release }}-demo-load
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: load
+      image: {{ .image | quote }}
+      imagePullPolicy: {{ .pullPolicy }}
+      # `python -m scripts.load_demo_lakehouse` finds the `scripts` package here, where the image puts it.
+      workingDir: /opt/workbench
+      args:
+        {{- toYaml .args | nindent 8 }}
+      env:
+        # The root filesystem is read-only: anything a library caches goes to the scratch volume.
+        - { name: HOME, value: /tmp }
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        {{- toYaml .resources | nindent 8 }}
+      volumeMounts:
+        - { name: tmp, mountPath: /tmp }
+        - { name: client-secret, mountPath: {{ .secretDir }}, readOnly: true }
+  volumes:
+    - { name: tmp, emptyDir: { sizeLimit: "256Mi" } }
+    # The loader client's secret alone: the kubelet mounts it, so the pod's ServiceAccount needs no grant to read Secrets.
+    - name: client-secret
+      secret:
+        secretName: {{ .secret }}
+        items: [{ key: {{ .secretKey }}, path: client-secret }]
+{{- end }}

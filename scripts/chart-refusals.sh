@@ -255,6 +255,41 @@ refuses "sources[1].media[0].location \"/media/sv\" is not on the source's claim
 refuses "sources[1].media[0].location: where that media is read now" "${APIS[@]}" "${BASE[@]}" \
   --set 'sources[1].media[0].prefix=/old/sv'
 
+# The demo loader (`demo.lakehouse`): its Job renders only while enabled, takes its client's secret as a mounted file and
+# never as an environment value, and is refused while anything it needs is missing.
+loader() {
+  local what="$1" want="$2"
+  shift 2
+  local out job
+  checked=$((checked + 1))
+  out="$(helm template workbench chart -n workbench "$@")"
+  job="$(awk '/^---/ { if (keep) printf "%s", doc; doc = ""; keep = 0; next } { doc = doc $0 "\n" } /^  name: workbench-demo-load-[0-9a-f]{10}$/ { keep = 1 } END { if (keep) printf "%s", doc }' <<<"$out")"
+  if [ "$want" = absent ]; then
+    if [ -n "$job" ] || grep -qF -- "workbench-demo-loader-dev-secret" <<<"$out"; then
+      echo "RENDERED: the demo loader's Job or its Secret ($what)" >&2
+      failed=$((failed + 1))
+    fi
+  elif [ -z "$job" ] || ! grep -qF -- "- /var/run/secrets/workbench/demo-loader/client-secret" <<<"$job" \
+    || grep -qE -- "workbench-demo-loader-dev-secret|secretKeyRef|valueFrom" <<<"$job"; then
+    echo "NOT AS DECLARED: the demo loader's Job is missing, or takes its secret other than as a mounted file ($what)" >&2
+    failed=$((failed + 1))
+  fi
+}
+loader "on in the dev overlay, its secret a file" present "${APIS[@]}" "${BASE[@]}"
+loader "off" absent "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.enabled=false
+refuses "demo.lakehouse.namespace: the <warehouse>\$<namespace> the demo datasets are loaded under" \
+  "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.namespace=
+refuses 'demo.lakehouse.namespace "acme" is not <warehouse>$<namespace>' "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.namespace=acme
+refuses "demo.lakehouse.client.id: the loader's confidential client at the identity provider" \
+  "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.client.id=
+refuses "demo.lakehouse.client.secret.name: the Secret holding the loader client's secret" \
+  "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.client.secret.name=
+refuses "dev.secrets.demoLoaderClientSecret: the development identity provider's secret for the demo loader's client" \
+  "${APIS[@]}" "${BASE[@]}" --set dev.secrets.demoLoaderClientSecret=
+refuses "demo.lakehouse.enabled loads the demo datasets into the release's rask lakehouse as its own client" \
+  "${APIS[@]}" "${BASE[@]}" --set 'sources[0].kind=namespace' --set 'sources[0].impl=dir' --set 'sources[0].properties.root=/data' \
+  --set 'sources[0].readers.orgs[0]=acme' --set 'sources[0].uri=null'
+
 if [ "$failed" -gt 0 ]; then
   echo "$failed of $checked checks did not hold as declared" >&2
   exit 1

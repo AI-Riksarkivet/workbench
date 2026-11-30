@@ -45,6 +45,17 @@ sources:
         - dex~a7d3182d-0d75-4ce6-930f-dcb5c0d9f8ad # dave
 demo:
   enabled: true
+  # The same demo datasets loaded into the dev estate's lakehouse, in a namespace of the warehouse `acme` (owner,
+  # 2026-11-30), as the loader's own client `workbench-demo-loader` (`deploy/dex-client.yaml`), which rask's release
+  # grants `writer` on `warehouse:acme` (`deploy/lakehouse-client.yaml`): `lake~acme$workbench_demo$corpus`,
+  # `$recordings`, `$films` and `$letters`, unstamped, each described in the app by someone who may write it.
+  lakehouse:
+    enabled: true
+    namespace: acme$workbench_demo
+    client:
+      id: workbench-demo-loader
+      secret:
+        name: workbench-demo-loader-client
 # The development stand-in model endpoint (deploy/fixtures/model-stand-in, `make dev-model-stand-in`): it speaks the
 # model protocol and holds no model, so assist is walked here against every way an endpoint behaves.
 models:
@@ -105,6 +116,8 @@ dev:
     enabled: true
     # The same development-only literal `dex-client.yaml` gives the dev Dex for `workbench-services`.
     oidcClientSecret: workbench-services-dev-secret
+    # And the one it gives for `workbench-demo-loader`.
+    demoLoaderClientSecret: workbench-demo-loader-dev-secret
 app:
   image:
     repository: localhost:5000/workbench-app

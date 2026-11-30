@@ -40,6 +40,10 @@ fixture stays reviewable in a diff.
 Then run the media services with the declaration copied into ``<root>`` (`scripts/local-stack.sh` does both). The media
 image carries this file (`.docker/media.dockerfile`), and the chart's demo Job runs it there with ``--once`` into the
 volume its demo source reads (`chart/templates/demo.yaml`).
+
+Each stamped dataset is defined once (:data:`DATASETS`, each a :class:`DemoDataset`), and two writers write it: this seed,
+into its directory catalog with the descriptor stamped, and the lakehouse loader (`scripts/load_demo_lakehouse.py`),
+through a catalog's doors with none.
 """
 
 from __future__ import annotations
@@ -75,9 +79,22 @@ from lance_namespace import (
     TableNotFoundError,
 )
 from PIL import Image, ImageDraw
+from pydantic import BaseModel, ConfigDict
 
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, Declared
 from workbench.naming import CATALOG_DELIMITER
+
+
+class DemoDataset(BaseModel):
+    """One demo dataset as both its writers write it: its tables (in the order they are written), the table whose
+    ``text`` column carries the full-text index, and the descriptor the local seed stamps on that table (the lakehouse
+    loader stamps none: a person describes the dataset there)."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    tables: dict[str, pa.Table]
+    text_table: str
+    declared: Declared
 
 
 #: The warehouse the fixture is written in when the command line names none.
@@ -317,9 +334,11 @@ def _namespace(client: LanceNamespace, namespace: list[str]) -> None:
 def _index_and_stamp(client: LanceNamespace, connection: lancedb.DBConnection, namespace: list[str], row_table: str, declared: Declared) -> None:
     """Index ``row_table.text`` for FTS and stamp ``declared`` on it.
 
-    The FTS index is built through LANCEDB: the search service opens the row table with `lancedb` and runs
-    `tbl.search(MatchQuery(...), query_type="fts")`, which needs an index built by that same stack; an unindexed column
-    answers zero hits for every query, indistinguishable from an empty corpus. The registry reads a dataset's declared
+    The search service opens the row table with `lancedb` and runs `tbl.search(MatchQuery(...), query_type="fts")`,
+    which needs a full-text index on the column: an unindexed column answers zero hits for every query,
+    indistinguishable from an empty corpus. Built here through lancedb; Lance's own ``INVERTED`` index, which the
+    lakehouse loader builds with pylance, serves the same query (measured 2026-11-30, pylance 13.0.0, lancedb 0.40.0).
+    The registry reads a dataset's declared
     roles off the `lance_media.descriptor` schema-metadata stamp of its first table (by name) that carries one, so the
     descriptor rides the data rather than a file beside it; it is stamped on the latest version, which the index made.
     """
@@ -329,9 +348,9 @@ def _index_and_stamp(client: LanceNamespace, connection: lancedb.DBConnection, n
     )
 
 
-def seed_pages(client: LanceNamespace, connection: lancedb.DBConnection, namespace: list[str]) -> None:
-    """The page-image dataset: ``chunks`` (one row per page), ``documents`` (one row per volume) and the descriptor."""
-    _namespace(client, namespace)
+def pages_dataset() -> DemoDataset:
+    """The page-image dataset: ``chunks`` (one row per page, with its score and embedding), ``documents`` (one row per
+    volume), the topic tree, the knowledge graph and the descriptor."""
     rows: list[dict] = []
     for doc_index, document in enumerate(DOCUMENTS):
         for page_no, prose in enumerate(document["pages"]):
@@ -381,7 +400,9 @@ def seed_pages(client: LanceNamespace, connection: lancedb.DBConnection, namespa
     )
     columns = {name: [row[name] for row in rows] for name in chunks.names}
     columns["image"] = lance.blob_array(columns["image"])
-    _fresh_table(client, [*namespace, "chunks"], pa.table(columns, schema=chunks))
+    pages = pa.table(columns, schema=chunks)
+    sampling = _page_sampling_columns(pages)
+    pages = pages.append_column("model_score", sampling.column("model_score")).append_column("embedding", sampling.column("embedding"))
 
     # The doc-level table `document.table` points at: ONE row per document, since `/api/documents` pages it row for row.
     # Its cover and thumbnail are page 0. `document.media_blob`, `mime`, `thumbnail` and `thumbnail_mime` each name a
@@ -406,7 +427,6 @@ def seed_pages(client: LanceNamespace, connection: lancedb.DBConnection, namespa
         "thumb": lance.blob_array([thumbnail(d["title"]) for d in DOCUMENTS]),
         "thumb_mime": ["image/png"] * len(DOCUMENTS),
     }
-    _fresh_table(client, [*namespace, "documents"], pa.table(doc_columns, schema=documents))
 
     # Built through the model the registry reads it with, so a malformed descriptor fails here, at seed time.
     declared = Declared.model_validate(
@@ -440,12 +460,14 @@ def seed_pages(client: LanceNamespace, connection: lancedb.DBConnection, namespa
             "capabilities": {"frames": "chunks.image", "topics": "topics.hierarchy", "graph": "kg_entities"},
             # The column of the graph's chunks a clip is titled by.
             "graph_presets": {"clip_title_column": "title"},
+            "sampling": PAGE_SAMPLING,
         }
     )
-    _seed_topics(client, namespace)
-    _seed_graph(client, namespace)
-    _index_and_stamp(client, connection, namespace, "chunks", declared)
-    add_page_sampling(client, namespace)
+    return DemoDataset(
+        tables={"chunks": pages, "documents": pa.table(doc_columns, schema=documents), "topics": _topics(), **_graph()},
+        text_table="chunks",
+        declared=declared,
+    )
 
 
 #: What the page corpus declares for sampling: the model its score column is by (the stand-in endpoint's scorer, so a
@@ -469,7 +491,7 @@ def _page_confidence(doc_id: str, page_no: int) -> float | None:
     return 0.05 + hashlib.sha256(f"{doc_id}/{page_no}".encode()).digest()[0] % 91 / 100
 
 
-def _page_sampling_columns(batch: pa.RecordBatch) -> pa.RecordBatch:
+def _page_sampling_columns(batch: pa.RecordBatch | pa.Table) -> pa.RecordBatch:
     """A batch of pages' score and embedding: the embedding near its volume's own point, so pages of one volume are
     alike and volumes are apart."""
     doc_ids, pages = batch.column("doc_id").to_pylist(), batch.column("chunk_id").to_pylist()
@@ -497,7 +519,7 @@ def add_page_sampling(client: LanceNamespace, namespace: list[str]) -> bool:
     return True
 
 
-def _seed_topics(client: LanceNamespace, namespace: list[str]) -> None:
+def _topics() -> pa.Table:
     """The page corpus's topic tree: the one row the viewer's topics door reads (`layers`, `n_chunks`, and the hierarchy
     as JSON), each leaf valued by its pages, so the treemap's areas sum to the corpus."""
     counts: dict[str, dict[str, int]] = {}
@@ -512,7 +534,7 @@ def _seed_topics(client: LanceNamespace, namespace: list[str]) -> None:
     pages = sum(len(document["pages"]) for document in DOCUMENTS)
     schema = pa.schema([pa.field("layers", pa.int32()), pa.field("n_chunks", pa.int64()), pa.field("hierarchy", pa.utf8())])
     row = {"layers": 2, "n_chunks": pages, "hierarchy": json.dumps(hierarchy, ensure_ascii=False)}
-    _fresh_table(client, [*namespace, "topics"], pa.Table.from_pylist([row], schema=schema))
+    return pa.Table.from_pylist([row], schema=schema)
 
 
 def _entity_id(name: str) -> str:
@@ -524,7 +546,7 @@ def chunk_id(doc_index: int, page_no: int) -> str:
     return f"{DOCUMENTS[doc_index]['doc_id']}:{page_no}"
 
 
-def _seed_graph(client: LanceNamespace, namespace: list[str]) -> None:
+def _graph() -> dict[str, pa.Table]:
     """The page corpus's knowledge graph, as the viewer's graph doors read it: ``kg_entities``, ``kg_chunks`` (one per page,
     a page having no time span), ``kg_mentions`` (entity → chunk) and ``kg_relationships`` (entity → entity)."""
     chunks = [
@@ -569,14 +591,12 @@ def _seed_graph(client: LanceNamespace, namespace: list[str]) -> None:
             pa.schema([pa.field("source_entity_id", pa.utf8()), pa.field("target_entity_id", pa.utf8()), pa.field("description", pa.utf8())]),
         ),
     }
-    for name, (rows, schema) in tables.items():
-        _fresh_table(client, [*namespace, name], pa.Table.from_pylist(rows, schema=schema))
+    return {name: pa.Table.from_pylist(rows, schema=schema) for name, (rows, schema) in tables.items()}
 
 
-def seed_recordings(client: LanceNamespace, connection: lancedb.DBConnection, namespace: list[str]) -> None:
+def recordings_dataset() -> DemoDataset:
     """The audio dataset: ``segments`` (one timed row per turn), ``recordings`` (one row per recording, its WAV),
     ``turns`` (the speaker turns) and the descriptor."""
-    _namespace(client, namespace)
     segments: list[dict] = []
     turns: list[dict] = []
     for recording in RECORDINGS_FIXTURE:
@@ -610,7 +630,6 @@ def seed_recordings(client: LanceNamespace, connection: lancedb.DBConnection, na
             pa.field("alignments", pa.utf8()),
         ]
     )
-    _fresh_table(client, [*namespace, "segments"], pa.Table.from_pylist(segments, schema=segment_schema))
     turn_schema = pa.schema(
         [
             pa.field("doc_id", pa.utf8()),
@@ -620,7 +639,6 @@ def seed_recordings(client: LanceNamespace, connection: lancedb.DBConnection, na
             pa.field("end", pa.float64()),
         ]
     )
-    _fresh_table(client, [*namespace, "turns"], pa.Table.from_pylist(turns, schema=turn_schema))
     recording_schema = pa.schema(
         [
             pa.field("doc_id", pa.utf8()),
@@ -637,7 +655,6 @@ def seed_recordings(client: LanceNamespace, connection: lancedb.DBConnection, na
         "audio": lance.blob_array([speech([speaker for speaker, _ in r["segments"]]) for r in RECORDINGS_FIXTURE]),
         "mime": ["audio/wav"] * len(RECORDINGS_FIXTURE),
     }
-    _fresh_table(client, [*namespace, "recordings"], pa.table(recordings, schema=recording_schema))
 
     declared = Declared.model_validate(
         {
@@ -656,7 +673,15 @@ def seed_recordings(client: LanceNamespace, connection: lancedb.DBConnection, na
             "capabilities": {"alignments": "segments.alignments", "diarization": "turns"},
         }
     )
-    _index_and_stamp(client, connection, namespace, "segments", declared)
+    return DemoDataset(
+        tables={
+            "segments": pa.Table.from_pylist(segments, schema=segment_schema),
+            "turns": pa.Table.from_pylist(turns, schema=turn_schema),
+            "recordings": pa.table(recordings, schema=recording_schema),
+        },
+        text_table="segments",
+        declared=declared,
+    )
 
 
 #: The video fixture: two films, each shot by shot, every shot :data:`SHOT_SECONDS` long with a line saying what it shows.
@@ -720,10 +745,9 @@ def film(colour: tuple[int, int, int], ground: tuple[int, int, int], seconds: fl
     return out_buffer.getvalue()
 
 
-def seed_films(client: LanceNamespace, connection: lancedb.DBConnection, namespace: list[str]) -> None:
+def films_dataset() -> DemoDataset:
     """The video dataset: ``shots`` (one timed row per shot), ``films`` (one row per film, its WebM) and the
     descriptor."""
-    _namespace(client, namespace)
     shots = [
         {
             "doc_id": f["doc_id"],
@@ -748,7 +772,6 @@ def seed_films(client: LanceNamespace, connection: lancedb.DBConnection, namespa
             pa.field("title", pa.utf8()),
         ]
     )
-    _fresh_table(client, [*namespace, "shots"], pa.Table.from_pylist(shots, schema=shot_schema))
     film_schema = pa.schema(
         [
             pa.field("doc_id", pa.utf8()),
@@ -765,7 +788,6 @@ def seed_films(client: LanceNamespace, connection: lancedb.DBConnection, namespa
         "video": lance.blob_array([film(f["colour"], f["ground"], len(f["shots"]) * SHOT_SECONDS, i) for i, f in enumerate(FILMS_FIXTURE)]),
         "mime": ["video/webm"] * len(FILMS_FIXTURE),
     }
-    _fresh_table(client, [*namespace, "films"], pa.table(films, schema=film_schema))
     declared = Declared.model_validate(
         {
             "identity": {"key_fields": ["doc_id", "speech_id", "chunk_id"], "doc_key": "doc_id"},
@@ -775,20 +797,22 @@ def seed_films(client: LanceNamespace, connection: lancedb.DBConnection, namespa
             "search": {"row_table": "shots", "fts": {"table": "shots", "column": "text"}, "filterable": ["doc_id"]},
         }
     )
-    _index_and_stamp(client, connection, namespace, "shots", declared)
+    return DemoDataset(
+        tables={"shots": pa.Table.from_pylist(shots, schema=shot_schema), "films": pa.table(films, schema=film_schema)},
+        text_table="shots",
+        declared=declared,
+    )
 
 
-def seed_letters(client: LanceNamespace, connection: lancedb.DBConnection, namespace: list[str]) -> None:
+def letters_dataset() -> DemoDataset:
     """The text dataset: ``paragraphs`` (one row per paragraph of a letter) and the descriptor, which declares no
     document: an item of it is its text, labelled as text."""
-    _namespace(client, namespace)
     rows = [
         {"doc_id": letter["doc_id"], "chunk_id": index, "title": letter["title"], "text": text}
         for letter in LETTERS_FIXTURE
         for index, text in enumerate(letter["paragraphs"])
     ]
     schema = pa.schema([pa.field("doc_id", pa.utf8()), pa.field("chunk_id", pa.int64()), pa.field("title", pa.utf8()), pa.field("text", pa.utf8())])
-    _fresh_table(client, [*namespace, "paragraphs"], pa.Table.from_pylist(rows, schema=schema))
     declared = Declared.model_validate(
         {
             "identity": {"key_fields": ["doc_id", "chunk_id"], "doc_key": "doc_id"},
@@ -796,23 +820,33 @@ def seed_letters(client: LanceNamespace, connection: lancedb.DBConnection, names
             "search": {"row_table": "paragraphs", "fts": {"table": "paragraphs", "column": "text"}, "filterable": ["doc_id"]},
         }
     )
-    _index_and_stamp(client, connection, namespace, "paragraphs", declared)
+    return DemoDataset(tables={"paragraphs": pa.Table.from_pylist(rows, schema=schema)}, text_table="paragraphs", declared=declared)
 
 
-#: The stamped datasets of the lakehouse stand-in, by namespace under its warehouse, and the function that writes each.
-STAMPED: dict[str, Callable[[LanceNamespace, lancedb.DBConnection, list[str]], None]] = {
-    PAGES: seed_pages,
-    RECORDINGS: seed_recordings,
-    FILMS: seed_films,
-    LETTERS: seed_letters,
+#: The demo datasets, by their namespace's name, and the definition of each: the one both writers write, the local seed
+#: into its directory catalog (stamped, :func:`seed_dataset`) and the lakehouse loader through a catalog's doors
+#: (unstamped, `scripts/load_demo_lakehouse.py`).
+DATASETS: dict[str, Callable[[], DemoDataset]] = {
+    PAGES: pages_dataset,
+    RECORDINGS: recordings_dataset,
+    FILMS: films_dataset,
+    LETTERS: letters_dataset,
 }
 
 
+def seed_dataset(client: LanceNamespace, connection: lancedb.DBConnection, namespace: list[str], dataset: DemoDataset) -> None:
+    """Write ``dataset`` as a NEW set of tables in ``namespace``, its full-text index and its descriptor stamped last."""
+    _namespace(client, namespace)
+    for name, table in dataset.tables.items():
+        _fresh_table(client, [*namespace, name], table)
+    _index_and_stamp(client, connection, namespace, dataset.text_table, dataset.declared)
+
+
 def seed(client: LanceNamespace, connection: lancedb.DBConnection, warehouse: str) -> list[str]:
-    """Write every stamped dataset into ``warehouse``; their ids in the catalog."""
-    for name, seeder in STAMPED.items():
-        seeder(client, connection, [warehouse, name])
-    return [CATALOG_DELIMITER.join([warehouse, name]) for name in STAMPED]
+    """Write every demo dataset, stamped, into ``warehouse``; their ids in the catalog."""
+    for name, build in DATASETS.items():
+        seed_dataset(client, connection, [warehouse, name], build())
+    return [CATALOG_DELIMITER.join([warehouse, name]) for name in DATASETS]
 
 
 #: The unstamped fixture's namespace in the archive catalog, two levels deep, and its table.
@@ -1056,10 +1090,10 @@ def main() -> None:
     root = args[0]
     properties = {"root": os.path.join(root, "lakehouse")}
     client, connection = lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties)
-    stamped = {name: (seeder, [DEFAULT_WAREHOUSE, name]) for name, seeder in STAMPED.items()}
+    stamped = {name: (build, [DEFAULT_WAREHOUSE, name]) for name, build in DATASETS.items()}
     # Every dataset, by its marker's name, and how to write it.
     writers: dict[str, Callable[[], str]] = {
-        **{f"lakehouse-{name}": partial(_seed_stamped, client, connection, seeder, namespace) for name, (seeder, namespace) in stamped.items()},
+        **{f"lakehouse-{name}": partial(_seed_stamped, client, connection, build, namespace) for name, (build, namespace) in stamped.items()},
         "archive": lambda: f"archive {', '.join(seed_archive(os.path.join(root, 'archive')))} (no descriptor)",
         "loose": lambda: f"{seed_loose(os.path.join(root, 'loose'))} (a bare table)",
         # After the corpus itself: a volume whose corpus an earlier seeder wrote gains the columns in place.
@@ -1068,7 +1102,7 @@ def main() -> None:
     if once:
         with _seeding(root):
             present: dict[str, Callable[[], bool]] = {
-                **{f"lakehouse-{name}": partial(_stamped_present, client, namespace) for name, (_seeder, namespace) in stamped.items()},
+                **{f"lakehouse-{name}": partial(_stamped_present, client, namespace) for name, (_build, namespace) in stamped.items()},
                 "archive": partial(_archive_present, os.path.join(root, "archive")),
                 "loose": lambda: _table_present(os.path.join(root, "loose", f"{SCANS}.lance")),
                 PAGE_SAMPLING_MARKER: partial(_page_sampling_present, client, [DEFAULT_WAREHOUSE, PAGES]),
@@ -1109,10 +1143,8 @@ def _write(root: str, writers: Mapping[str, Callable[[], str]], *, once: bool) -
         print(f"{root} holds every demo dataset ({SEEDED_MARKERS}): nothing written")
 
 
-def _seed_stamped(
-    client: LanceNamespace, connection: lancedb.DBConnection, seeder: Callable[[LanceNamespace, lancedb.DBConnection, list[str]], None], namespace: list[str]
-) -> str:
-    seeder(client, connection, namespace)
+def _seed_stamped(client: LanceNamespace, connection: lancedb.DBConnection, build: Callable[[], DemoDataset], namespace: list[str]) -> str:
+    seed_dataset(client, connection, namespace, build())
     dataset = CATALOG_DELIMITER.join(namespace)
     _print_tables(client, dataset)
     return f"lakehouse {dataset}"

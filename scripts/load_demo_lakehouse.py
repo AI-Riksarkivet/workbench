@@ -1,0 +1,265 @@
+"""Load the demo datasets into a rask lakehouse through its catalog's doors, as the loader's own client. DEVELOPMENT ONLY.
+
+    python -m scripts.load_demo_lakehouse --catalog <the catalog's REST door> --namespace <warehouse>$<namespace> \\
+        --issuer <issuer> [--discovery-url <url>] --audience <the lakehouse's audience> [--audience-scope <scope>] \\
+        --client-id <the loader's client> --client-secret-file <its secret, a file>
+
+The chart's development Job runs it (`chart/templates/demo-lakehouse.yaml`, `demo.lakehouse`), from the media image,
+which carries this file and the definitions it loads. It writes the demo datasets the local stack seeds (the page corpus,
+the recordings, the films and the letters: `scripts/seed_demo_corpus.py`'s `DATASETS`, one definition for both
+writers), each a namespace of its own under ``--namespace`` (``acme$workbench_demo$corpus``, ...), with the same tables,
+columns, rows and blobs, the page corpus's score column and embedding among them, and each dataset's full-text index on
+its row table's ``text``. Each write goes through one of the doors `docs/rask/WRITE-GOVERNANCE.md` names for a client: a
+namespace through `CreateNamespace`, a table through `CreateTable` (its rows as one Arrow IPC body, which the catalog
+writes and commits in that one request, at file format 2.2 with stable row ids), and an index through pylance's
+``create_scalar_index`` on the table opened through the namespace (built on this compute and committed through
+``version/create``: the catalog's own index doors answer 406). A table is created through `CreateTable`, the first door
+that page names, rather than pylance's ``write_dataset`` (``DeclareTable``, the vended credential, ``version/create``):
+one request carries the table's rows and its mark, and leaves the catalog to write and commit them.
+
+It stamps no descriptor: a person who may write a dataset's tables describes it in the app. No table carries a
+``lineage.*`` or ``rask.*`` key, which the catalog refuses from a writer. Each table carries one key of its own in its
+schema metadata, :data:`LOADED_BY`, naming which demo table it is, so the loader can tell its own tables from anyone
+else's; it rides the IPC body's schema, so a table holds it from its first version.
+
+**It converges and writes only what is missing.** A table's state is read from `DescribeTable` with ``check_declared``
+(:func:`table_state`): absent, declared and holding no version, or holding versions. An absent table is created. A
+declared table holding no version is filled: `CreateTable` writes its first version into the declaration, as rask's
+create door does for every declared table (its own create declares and then writes, so a catalog stopped between the two
+leaves one, as does a stock writer stopped between its declare and its commit). Filling it overwrites nothing, since it
+holds no data, and every demo table lives in the namespace the loader itself creates. A table of the loader's that lacks
+its full-text index gets it. A table that holds versions and is not as the loader writes it (no mark, other columns,
+another row count; :func:`columns` says what columns must agree on) is never overwritten, dropped, appended to or
+indexed. Every table is judged on its own: one that is left, or whose handling fails, is named on stderr and the run goes
+on with the rest, then exits 1, so the Job says the lakehouse did not converge. A second run over a loaded lakehouse
+writes nothing and exits 0.
+
+Two runs at once (an upgrade's Job beside a previous one still ending) cannot double-write: `CreateTable` in create mode
+refuses a table that holds a version, a namespace's create one that exists, and Lance's commit one index of two built at
+once, and the run that is refused reads back what the other wrote and judges it as it judges anything already there.
+
+The warehouse, the first segment of ``--namespace``, is the lakehouse's own and is never created here. The token is the
+loader's own, by client credentials at its issuer, its secret read from the mounted file (`LakehouseTokens.for_service`),
+and asked for before every catalog call (`connect_catalog`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from enum import StrEnum
+from typing import Final
+
+import lance
+import pyarrow as pa
+from lance.commit import CommitConflictError
+from lance_namespace import (
+    ConcurrentModificationError,
+    CreateNamespaceRequest,
+    CreateTableRequest,
+    DescribeTableRequest,
+    LanceNamespace,
+    NamespaceAlreadyExistsError,
+    NamespaceExistsRequest,
+    NamespaceNotFoundError,
+    TableAlreadyExistsError,
+    TableNotFoundError,
+)
+from pydantic import BaseModel, Field
+
+from scripts.seed_demo_corpus import DATASETS
+from workbench.governed.token_exchange import LakehouseTokens
+from workbench.lancekit.catalog import connect_catalog
+from workbench.naming import CATALOG_DELIMITER
+
+
+#: The schema-metadata key each table the loader creates carries, its value ``<dataset>/<table>``: its own mark, which
+#: no catalog reserves and no reader of the table needs.
+LOADED_BY: Final = "workbench.demo_loader"
+#: The column of a dataset's row table its full-text index is on.
+TEXT: Final = "text"
+
+
+class TableState(StrEnum):
+    """A table's state, as the catalog's version list tells it."""
+
+    ABSENT = "absent"
+    DECLARED = "declared"
+    VERSIONED = "versioned"
+
+
+class LoadReport(BaseModel):
+    """What one run did: each write it made, and each table it left as it is or could not handle and why, each said as it
+    happens (on stdout and stderr), so the Job's log shows how far a run that was cut short came."""
+
+    written: list[str] = Field(default_factory=list)
+    left: list[str] = Field(default_factory=list)
+
+    def wrote(self, line: str) -> None:
+        self.written.append(line)
+        print(line, flush=True)
+
+    def leave(self, line: str) -> None:
+        self.left.append(line)
+        print(line, file=sys.stderr, flush=True)
+
+
+def load(client: LanceNamespace, namespace: list[str]) -> LoadReport:
+    """Bring each demo dataset under ``namespace`` to its definition, writing only what is missing.
+
+    A dataset or table whose handling raises is named in the report with what it raised, and the run goes on with the
+    rest: one bad table never hides the others."""
+    report = LoadReport()
+    _ensure_namespace(client, namespace)
+    for name, build in DATASETS.items():
+        dataset = build()
+        try:
+            _ensure_namespace(client, [*namespace, name])
+        except Exception as exc:  # one dataset's failure is reported, and the others are still loaded
+            report.leave(f"failed: {CATALOG_DELIMITER.join([*namespace, name])}: {type(exc).__name__}: {exc}")
+            continue
+        for table, data in dataset.tables.items():
+            table_id = [*namespace, name, table]
+            try:
+                _converge(client, table_id, f"{name}/{table}", data, indexed=table == dataset.text_table, report=report)
+            except Exception as exc:  # one table's failure is reported, and the others are still loaded
+                report.leave(f"failed: {CATALOG_DELIMITER.join(table_id)}: {type(exc).__name__}: {exc}")
+    return report
+
+
+def _converge(client: LanceNamespace, table_id: list[str], mark: str, data: pa.Table, *, indexed: bool, report: LoadReport) -> None:
+    """Bring the table at ``table_id`` to ``data``, marked ``mark``, and its full-text index when ``indexed``."""
+    named = CATALOG_DELIMITER.join(table_id)
+    state = table_state(client, table_id)
+    if state is not TableState.VERSIONED:
+        # A declared table holding no version holds nothing to overwrite: `CreateTable` writes its first version into
+        # the declaration, as the catalog's create door does for any declared table.
+        marked = data.replace_schema_metadata({**(data.schema.metadata or {}), LOADED_BY: mark})
+        try:
+            client.create_table(CreateTableRequest(id=table_id, mode="create"), _ipc(marked))
+        except (TableAlreadyExistsError, ConcurrentModificationError):
+            # Another run wrote it since it was read (a catalog refuses the create as existing, or as concurrent with the
+            # other's): judged below as any table that holds a version.
+            if table_state(client, table_id) is not TableState.VERSIONED:
+                raise
+        else:
+            filled = " into its declaration, which held no version" if state is TableState.DECLARED else ""
+            report.wrote(f"created {named} ({data.num_rows} rows){filled}")
+    ds = lance.dataset(namespace_client=client, table_id=table_id)
+    if (why := _not_as_defined(ds, mark, data)) is not None:
+        report.leave(f"left as it is: {named}: {why}")
+        return
+    if indexed and not _text_indexed(ds):
+        try:
+            ds.create_scalar_index(TEXT, "INVERTED")
+        except CommitConflictError:
+            # Another run's index committed first: it is there now, or this raises.
+            if not _text_indexed(lance.dataset(namespace_client=client, table_id=table_id)):
+                raise
+        else:
+            report.wrote(f"indexed {named} on {TEXT}")
+
+
+def _text_indexed(ds: lance.LanceDataset) -> bool:
+    return any(index.field_names == [TEXT] for index in ds.describe_indices())
+
+
+def table_state(client: LanceNamespace, table_id: list[str]) -> TableState:
+    """The state of the table at ``table_id``: absent, declared and holding no version, or holding versions.
+
+    Asked of `DescribeTable` with ``check_declared``, which the spec answers with ``is_only_declared``
+    (`lance_docs/ns_catalog/spec.yaml` DescribeTableRequest; rask's describe judges it from the store, and lance's `dir`
+    catalog answers it too, measured 2026-11-30 on pylance 13.0.0). Only a 404 is absent: any other refusal (a 403)
+    raises, and the table is reported as failed."""
+    try:
+        described = client.describe_table(DescribeTableRequest(id=table_id, check_declared=True, vend_credentials=False))
+    except TableNotFoundError:
+        return TableState.ABSENT
+    return TableState.DECLARED if described.is_only_declared else TableState.VERSIONED
+
+
+def _ipc(table: pa.Table) -> bytes:
+    """``table`` as the Arrow IPC stream `CreateTable` takes as its body."""
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    return sink.getvalue().to_pybytes()
+
+
+def _ensure_namespace(client: LanceNamespace, namespace: list[str]) -> None:
+    """Create each level of ``namespace`` below its warehouse that the catalog lacks."""
+    for depth in range(2, len(namespace) + 1):
+        try:
+            client.namespace_exists(NamespaceExistsRequest(id=namespace[:depth]))
+        except NamespaceNotFoundError:
+            try:
+                client.create_namespace(CreateNamespaceRequest(id=namespace[:depth]))
+            except (NamespaceAlreadyExistsError, ConcurrentModificationError):
+                # Another run created it between the two calls: it is there, or this raises.
+                client.namespace_exists(NamespaceExistsRequest(id=namespace[:depth]))
+
+
+#: The Arrow extension name Lance gives a blob v2 column (`lance_docs/lance/guide/blob.md` § Version Compatibility).
+BLOB_V2: Final = "lance.blob.v2"
+
+
+def columns(schema: pa.Schema) -> list[tuple[str, str]]:
+    """What a table's columns must agree on with its definition: each one's name and type, and nothing a writer or the
+    store adds (field and schema metadata, encodings). A blob v2 column is its extension name, whether it reads as
+    Lance's extension type or as its storage struct marked by ``ARROW:extension:name``, as a reader without the
+    extension registered sees it."""
+    return [(field.name, BLOB_V2 if _is_blob(field) else str(field.type)) for field in schema]
+
+
+def _is_blob(field: pa.Field) -> bool:
+    return getattr(field.type, "extension_name", None) == BLOB_V2 or (field.metadata or {}).get(b"ARROW:extension:name") == BLOB_V2.encode()
+
+
+def _not_as_defined(ds: lance.LanceDataset, mark: str, data: pa.Table) -> str | None:
+    """Why the table ``ds`` is not the loader's table ``mark`` as ``data`` defines it, or ``None`` when it is."""
+    carried = (ds.schema.metadata or {}).get(LOADED_BY.encode())
+    if carried != mark.encode():
+        return f"the loader did not create it (no {LOADED_BY} mark)" if carried is None else f"its {LOADED_BY} mark names {carried.decode()!r}"
+    if columns(ds.schema) != columns(data.schema):
+        return "its columns are not its definition's"
+    if (rows := ds.count_rows()) != data.num_rows:
+        return f"it holds {rows} rows, and its definition {data.num_rows}"
+    return None
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="load_demo_lakehouse", description="Load the demo datasets into a lakehouse through its catalog's doors.")
+    parser.add_argument("--catalog", required=True, help="the catalog's REST door")
+    parser.add_argument("--namespace", required=True, help="<warehouse>$<namespace>: the namespace the datasets are loaded under")
+    parser.add_argument("--issuer", required=True, help="the identity provider's issuer")
+    parser.add_argument("--discovery-url", default=None, help="where the provider's discovery is read, when not at the issuer")
+    parser.add_argument("--audience", required=True, help="the lakehouse's audience")
+    parser.add_argument("--audience-scope", default=None, help="the scope the provider issues that audience for (Dex)")
+    parser.add_argument("--client-id", required=True, help="the loader's confidential client")
+    parser.add_argument("--client-secret-file", required=True, help="the file holding its secret")
+    args = parser.parse_args()
+    namespace = args.namespace.split(CATALOG_DELIMITER)
+    if len(namespace) < 2 or not all(namespace):
+        parser.error(f"--namespace {args.namespace!r} is not <warehouse>{CATALOG_DELIMITER}<namespace>")
+    tokens = LakehouseTokens(
+        issuer=args.issuer,
+        audience=args.audience,
+        client_id=args.client_id,
+        client_secret_file=args.client_secret_file,
+        audience_scope=args.audience_scope,
+        discovery_url=args.discovery_url,
+    )
+    try:
+        report = load(connect_catalog(args.catalog, token=tokens.for_service), namespace)
+    except Exception as exc:  # the namespace every dataset is under could not be made: said in one line
+        raise SystemExit(f"load_demo_lakehouse: {CATALOG_DELIMITER.join(namespace)}: {type(exc).__name__}: {exc}") from exc
+    finally:
+        tokens.close()
+    if report.left:
+        raise SystemExit(1)
+    if not report.written:
+        print(f"{args.namespace} holds every demo dataset: nothing written")
+
+
+if __name__ == "__main__":
+    main()

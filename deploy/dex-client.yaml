@@ -17,6 +17,12 @@
 #   trusts every entry here). Its secret is a DEVELOPMENT-ONLY literal in git, as `workbench-services`'s is: the fixture
 #   takes a confidential client's secret only as a literal. A development fixture's value: a platform's IdP registers
 #   neither this client nor the peer on `workbench-app`.
+# - `workbench-demo-loader`, the demo loader's confidential client (`chart/templates/demo-lakehouse.yaml`, run while the
+#   dev overlay's `demo.lakehouse.enabled`), and nothing else's: its own client-credentials token for the lakehouse (the
+#   machine `dex-client~workbench-demo-loader` there, which `deploy/lakehouse-client.yaml` grants `writer` on the
+#   warehouse `acme`), with which it loads the demo datasets through the catalog's doors. Its secret is a
+#   DEVELOPMENT-ONLY literal in git, as `workbench-services`'s is, and the dev overlay renders the same literal into the
+#   Secret `workbench-demo-loader-client` (`dev.secrets.demoLoaderClientSecret`). A platform's IdP registers no such client.
 #
 # `clients` is a map keyed by client id, so this file and any other repository's merge where a list would replace the
 # rest (rask's XC-221).
@@ -35,4 +41,7 @@ clients:
     redirectURIs: []
   workbench-dev-live-suite:
     secret: workbench-dev-live-suite-secret
+    redirectURIs: []
+  workbench-demo-loader:
+    secret: workbench-demo-loader-dev-secret
     redirectURIs: []
