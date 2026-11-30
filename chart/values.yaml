@@ -287,6 +287,18 @@ auth:
     #     admins: [keycloak~3f1c...]
     #     members: [keycloak~9a02...]
 
+# Where the annotator publishes a project's accepted labels: a new table per publish in the project organisation's
+# namespace of the lakehouse warehouse `warehouse` (`<warehouse>$<organisation>`), which the publish creates when
+# missing. The warehouse is the workbench's own: the lakehouse's values declare it, and the workbench's
+# (`deploy/lakehouse-client.yaml`) grant its service identity `writer` there and nowhere else. A publish is written in
+# batches of at most `batchBytes` of Arrow body each (the catalog refuses a body over 256 MiB; each batch is held whole
+# in the annotator and the catalog while written), and `keyLifetimeSeconds` is how long the lakehouse keeps a write's
+# `Idempotency-Key` (its `LANCE_IDEMPOTENCY_LIFETIME_SECONDS`), past which a batch is judged by reading the table.
+publish:
+  warehouse: annotations
+  batchBytes: 16777216
+  keyLifetimeSeconds: 86400
+
 # The model endpoint assist asks, by the workbench's model protocol (docs/model-protocol.md, ADR 0023 and 0030). The
 # workbench deploys no model: it is given an address and calls it. No `url`: this release has no assist, and says so.
 models:

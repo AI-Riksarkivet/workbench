@@ -1,0 +1,153 @@
+# The published labels
+
+What a publish writes to the lakehouse, so a pipeline can train on it with no workbench: one Lance table per publish,
+its columns below. The schema is `PUBLISHED_LABELS_SCHEMA` in `services/annotator/src/annotator/projects/publish.py`,
+and that file is the truth where this page and it disagree.
+
+## Where it is
+
+A project's publishes land in its organisation's namespace of the lakehouse warehouse the workbench publishes to,
+`<warehouse>$<organisation>`: the chart's `publish.warehouse` (the annotator's `ANNOTATOR_PUBLISH_WAREHOUSE`, default
+`annotations`), so `annotations$acme` for the organisation `acme`. The publish creates the namespace when it is missing.
+One namespace per organisation, directly under the warehouse: it is the unit a reader is granted (below), and a level
+more (`annotations$acme$published`) would name nothing a grant needs. An organisation's id is a lakehouse name (lowercase
+letters, digits and hyphens, 3-63), or its projects cannot be published, and the publish says so. The workbench's
+service identity holds `writer` on the warehouse and on nothing else (`deploy/lakehouse-client.yaml`).
+
+Each publish is a new table, `<warehouse>$<organisation>$<project slug>_<first 12 of the publish id>`. A project
+published again after it was reopened is a new table; the project records the newest (`project.published.table_id`).
+A publish that failed and could not be resumed was abandoned (`abandon_publish`); the partial table it left is named on
+the project (`project.abandoned_publishes`) and never reaches its `annotation.row_count`.
+
+## Who reads it
+
+A person reads an organisation's published labels on their own grant: `reader` on its namespace, which reaches every
+table under it (rask's `model.fga` at `a4b14703c`: a table's `reader_effective` is `reader or writer_effective or
+reader_effective from parent`, its parent the namespace, and `can_read_data` is `reader_effective`). People cannot be
+declared in values; a person's role is made at the catalog's access door by someone who may grant it (`can_grant_reader`
+on the namespace: who manages its grants, the warehouse's administrator), and no upgrade revokes it:
+
+```bash
+curl -X POST "$CATALOG/management/v1/namespace/annotations%24acme/access/grant" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"user": "dex~<the person'"'"'s subject>", "relation": "reader"}'
+```
+
+The `user` is the person's principal as the lakehouse names them (`<idp id>~<subject>`; the catalog's
+`GET /management/v1/me` answers a signed-in person's own). A pipeline's service identity is granted the same way, or
+declared on the warehouse in its own values. The workbench grants nobody anything there.
+
+Every write of a publish names its run: the run id is the publish id as a UUID, the job `annotator` /
+`annotate.publish`, and its inputs are the lakehouse tables its items were read from, at the versions the items were
+sent from. The lakehouse records it on every version the publish committed
+(`GET /management/v1/table/{id}/provenance?version=<v>`), and the annotator reads that back once the publish is
+written and shows it on the project's Publish screen.
+
+## Whole or partial
+
+A publish is written in batches of at most `ANNOTATOR_PUBLISH_BATCH_BYTES` of Arrow body (16 MiB), cut when it first
+runs and kept by every later run of it: the table's create carries the first, and each further batch is an insert, one
+version each. Between two batches a reader sees a partial table (owner, 2026-11-30). A table holds the whole publish
+once it holds `annotation.row_count` rows, a key its schema carries from its first version:
+
+```python
+ds = lance.dataset(namespace_client=ns, table_id=table_id)
+whole = ds.count_rows() == int(ds.schema.metadata[b"annotation.row_count"])
+```
+
+The version the last batch committed is the project's `published.version`; a pipeline that pins a version reads at it.
+
+The schema's metadata also carries `annotation.project_id`, `annotation.publish_id`, `annotation.task_count`,
+`annotation.accepted_count`, `annotation.skipped_count`, `annotation.batch_count`, `annotation.review_required`,
+`annotation.label_classes` (comma-separated, sorted) and `annotation.task_kind` (the ontology's kind; empty for none).
+
+## The rows
+
+One row per label, and one row per item that has none:
+
+- an **accepted** item contributes one row per label (a shape a person drew, changed or kept), or, with none, one row
+  whose `shape_type` is `none`;
+- a **skipped** item contributes one row, `shape_type` `none` and `task_outcome` `skipped`, and none of its draft's shapes.
+
+A model's proposal nobody kept, and a shape a person turned down, are not labels and are never published.
+
+### Columns every row carries
+
+| column | type | what it holds |
+| --- | --- | --- |
+| `project_id`, `project_slug`, `publish_id`, `task_id` | string | which project, publish and item (task) the row comes from |
+| `task_outcome` | string | `accepted` or `skipped` |
+| `item_source_kind` | string | how the item was sent: `chunks`, `scope` or `corpus` |
+| `item_dataset` | string | the dataset the item was sent from (`<source>~<namespace>`) |
+| `item_keys` | list of string | every key the send named for the item, in order: the row of `item_table` the labels belong to, by the dataset's key columns |
+| `item_table` | string | the table the item's row was read from (`<source>~<id>`), null where the send captured none |
+| `item_table_version` | int64 | that table's version the item was sent from |
+| `item_table_uuid` | string | the lakehouse's identity of that table (`rask.uuid`), which a table made again under the same name does not share; null for another source |
+| `annotated_by`, `annotated_at` | string, timestamp | who submitted the item and when; `''` for an item skipped before anyone submitted it |
+| `reviewed_by`, `reviewed_at`, `review_action` | string, timestamp, string | who reviewed it, when, and how (`accepted`, `fix_and_accept`); `''` and `none` where review was waived |
+| `lead_time_seconds` | float32 | how long the item took to label |
+| `published_at` | timestamp | the publish's instant, the same on every row |
+
+### The label
+
+| column | type | what it holds |
+| --- | --- | --- |
+| `annotation_id` | string | the label's id, which `parent_id` and `links` refer to; `''` on a `none` row |
+| `shape_type` | string | `bbox`, `polygon`, `mask`, `keypoint`, `polyline`, `segment`, `tag`, `text`, or `none` |
+| `label` | string | its class |
+| `attributes` | JSON | the class's typed attributes as the ontology declares them (`{}` for none), filterable with `json_get_*` |
+| `links` | JSON | the relations leaving this label, `[{"name", "to"}]`, `to` an `annotation_id` of the same publish |
+| `group` | string | a group the label belongs to: a video track's id |
+| `difficult` | bool | marked difficult |
+| `source` | string | where the shape came from: `human`, `model`, `bulk` (pre-labelled at send), `import`; `''` on a `none` row |
+| `model_id` | string | for a `model` row, the model that proposed it, as the deployment's model endpoint names it |
+| `model_version`, `confidence` | string, float32 | that model's version and its score for the proposal |
+| `accepted_by` | string | who stands behind the label: the person who drew or last changed it, or who kept the model's proposal |
+| `accepted_kind` | string | `person`; `model-auto` is reserved for a model's proposal accepted with no person, which no publish writes today |
+| `created_at`, `updated_at` | timestamp | when the label was made and last changed |
+
+### By modality
+
+**Image shapes** (`shape_type` `bbox`, `polygon`, `mask`, `keypoint`, `polyline`). Coordinates are the item picture's
+pixels, the origin its top-left corner:
+
+- `bbox`: `x`, `y` (top-left), `width`, `height`, and `rotation`, the oriented box's angle in radians (as the canvas draws it; 0 for none);
+- `polygon`, `polyline`, `keypoint`: `polygon` is the points flattened, `[x0, y0, x1, y1, ...]`, and `x`, `y`, `width`,
+  `height` their bounding box;
+- `mask`: `mask` is a PNG data URL (`data:image/png;base64,...`) the size of the row's box (`width` by `height`), its
+  pixel (i, j) the item's pixel (`x` + i, `y` + j), painted where its alpha is non-zero. A semantic or instance mask is
+  one row per class or instance.
+
+**Recording segments** (audio, `shape_type` `segment`): `t_start` and `t_end`, seconds from the recording's start;
+`label` the segment's class (a speaker, a part).
+
+**Video tracks and keyframes** (`shape_type` `bbox`, `group` the track): each row is one keyframe of a track, its box at
+`t_start` seconds. Between two keyframes of one `group` the box is interpolated linearly; a keyframe of no area (`width`
+or `height` 0) ends the track until the next. A region in time with no box is a `segment` row, as for a recording.
+
+**Text spans** (`shape_type` `text`): a row with `text` and no `parent_id` is a line or an item's own text; a span is a
+row whose `parent_id` names that row's `annotation_id`, with `char_start` and `char_end` the span's offsets into its
+`text` in Unicode code points, the end exclusive. A tag on a whole item is a `tag` row with its `label`.
+
+## Reading it
+
+`scripts/read_published.py` reads a published table with stock pylance, signed in as a person:
+
+```bash
+uv run python -m scripts.read_published --catalog http://localhost:8080/api/catalog \
+    --table 'annotations$acme$<table>' --issuer http://localhost:8080/dex --out labels.parquet
+```
+
+It signs in by the authorization code grant with PKCE on the public client `workbench-reader` (`deploy/dex-client.yaml`),
+redirected to `http://127.0.0.1:8765/callback`, asking for the lakehouse's audience; connects with
+`lance_namespace.connect("rest", ...)`; and opens the table with `lance.dataset(namespace_client=..., table_id=...)`,
+saying whether it is whole.
+
+**Where the store is reached.** pylance merges a reader's own `storage_options` under the ones the catalog vends, the
+vended taking precedence, and the lakehouse vends the store's endpoint in them; so a reader reaches the store at the
+address the catalog vends, whatever it passes. On the development estate that is the store's NodePort on the node's own
+address (rask's `DEV_VENDED_ENDPOINT`, `http://<node InternalIP>:30900`): read on the node's host, or from a machine that
+routes to that address. A `kubectl port-forward` of the store to a laptop's loopback is not used, since the vended
+address replaces it.
+
+A reader needs `reader` on their organisation's namespace (§ Who reads it).

@@ -23,6 +23,11 @@
 #   warehouse `acme`), with which it loads the demo datasets through the catalog's doors. Its secret is a
 #   DEVELOPMENT-ONLY literal in git, as `workbench-services`'s is, and the dev overlay renders the same literal into the
 #   Secret `workbench-demo-loader-client` (`dev.secrets.demoLoaderClientSecret`). A platform's IdP registers no such client.
+# - `workbench-reader`, a public client for a person reading what the workbench published with stock pylance
+#   (`scripts/read_published.py`): the authorization code grant with PKCE (S256, which the fixture enforces; it serves no
+#   device grant), redirected to the script's loopback listener. Its token names the lakehouse's audience
+#   (`audience:server:client_id:rask-lakehouse`, the audience client trusting every entry here), so the lakehouse reads
+#   as the person, on their own grants. Development only: a platform's IdP registers its own reader client.
 #
 # `clients` is a map keyed by client id, so this file and any other repository's merge where a list would replace the
 # rest (rask's XC-221).
@@ -45,3 +50,8 @@ clients:
   workbench-demo-loader:
     secret: workbench-demo-loader-dev-secret
     redirectURIs: []
+  workbench-reader:
+    public: true
+    # The fixed loopback port `scripts/read_published.py` listens on (`--port`): Dex matches a public client's redirect
+    # against its registered list once it names one, so the port is part of the registration.
+    redirectURIs: [http://127.0.0.1:8765/callback]

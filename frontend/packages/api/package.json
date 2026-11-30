@@ -17,14 +17,6 @@
 			"types": "./src/client.ts",
 			"default": "./src/client.ts"
 		},
-		"./generated/lineage": {
-			"types": "./src/generated/lineage.ts",
-			"default": "./src/generated/lineage.ts"
-		},
-		"./lineage": {
-			"types": "./src/lineage/index.ts",
-			"default": "./src/lineage/index.ts"
-		},
 		"./live": "./src/live.svelte.ts",
 		"./observability": {
 			"types": "./src/observability.ts",

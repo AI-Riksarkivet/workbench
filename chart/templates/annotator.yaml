@@ -118,6 +118,10 @@ spec:
             - { name: ANNOTATOR_STATE_PASSWORD_FILE, value: /var/run/secrets/annotator/state-password/password }
             - { name: ANNOTATOR_STATE_STATEMENT_TIMEOUT_SECONDS, value: {{ $state.statementTimeoutSeconds | quote }} }
             - { name: ANNOTATOR_STATE_LOCK_TIMEOUT_SECONDS, value: {{ $state.lockTimeoutSeconds | quote }} }
+            # Where a publish lands, and the byte budget each of its writes is cut to (`publish`).
+            - { name: ANNOTATOR_PUBLISH_WAREHOUSE, value: {{ .Values.publish.warehouse | quote }} }
+            - { name: ANNOTATOR_PUBLISH_BATCH_BYTES, value: {{ .Values.publish.batchBytes | int64 | quote }} }
+            - { name: ANNOTATOR_LAKEHOUSE_KEY_LIFETIME_SECONDS, value: {{ .Values.publish.keyLifetimeSeconds | int64 | quote }} }
             {{- with $state.descriptorReader.user }}
             # The role the viewer and search read the descriptors people set as: granted SELECT on that table alone.
             - { name: ANNOTATOR_STATE_DESCRIPTOR_READER, value: {{ . | quote }} }

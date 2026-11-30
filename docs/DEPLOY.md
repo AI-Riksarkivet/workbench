@@ -80,7 +80,8 @@ platform) from rask's fixtures; nothing of it is the workbench's.
 
 `make dev-live-suite` runs the annotator's live suite (`services/annotator/tests/live`) against the release and the
 lakehouse beside it: a scratch tenant made at the catalog's doors, a project over it in the annotator, a person's label,
-a review, a publish into the scratch warehouse read back through the catalog, and the tenant removed again. It signs the
+a review, a publish into the publish warehouse read back through the catalog with its provenance, and the tenant removed
+again (the published table stays: the tenant's admin holds no grant in the publish warehouse). It signs the
 Dex fixture's demo people in with the password grant through `workbench-dev-live-suite`, asking for both audiences
 (`audience:server:client_id:workbench-app` and `audience:server:client_id:rask-lakehouse`), so one token is taken by the
 workbench's doors and by the lakehouse; no app client and no lakehouse client can give a script that token. Every
@@ -211,9 +212,15 @@ loader's own token reads it back.
 The workbench's services read datasets as the person: under Dex, the person's own token is passed on (it names the
 lakehouse's audience), so what a person may read is their own grants, made by their project's administrator at rask's
 doors. Nothing the workbench declares grants people anything. `deploy/lakehouse-client.yaml` declares for the
-workbench's own identity only what it uses as itself: reading the one cell a signed media link names. It writes
-nothing in the lakehouse while people label; a publish writes the project's table in its target namespace, which the
-project's administrator grants it (`writer` there) at rask's doors.
+workbench's own identity only what it uses as itself: reading the one cell a signed media link names, and writing a
+publish into the warehouse the workbench publishes to (`writer` on `warehouse:annotations`, the chart's
+`publish.warehouse`; ADR 0038), each organisation's into its own namespace, `annotations$<organisation>`, whose readers
+its administrator grants at the catalog's access door (`docs/PUBLISHED-LABELS.md` § Who reads it). It writes nothing
+in the lakehouse while people label. A publish names the tables its items were read from as its run's inputs, which the
+lakehouse takes only from a writer that may read them, so the workbench's identity reads every warehouse a project's
+items come from (`reader` on `warehouse:acme` here); a publish naming one it may not read is refused before it writes,
+saying which. The `annotations` warehouse itself is declared
+with the lakehouse's warehouses; what a published table holds and how a pipeline reads it is `docs/PUBLISHED-LABELS.md`.
 
 ## On a platform
 

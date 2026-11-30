@@ -5,13 +5,15 @@
 	//     `annotated_by` / `reviewed_by` are written into every row (publish.py's contract);
 	//  2. a RUNNING publish shows the saga's actual step (`publish_progress`, narrated by the saga
 	//     itself), never just a spinner;
-	//  3. `publish_failed` shows the recorded error AND the step it died at, with a retry that
-	//     reuses the same publish token (the saga's idempotency contract).
+	//  3. `publish_failed` shows the recorded error, the step it died at and what stands in the
+	//     lakehouse (the batches written), with a retry that reuses the same publish token and writes
+	//     only the batches still missing (the saga's idempotency contract);
+	//  4. a published project says whether the lakehouse's lineage holds the publish's run and inputs,
+	//     as the annotator read it back from the provenance door.
 	import { Badge } from '@riksarkivet/ui/badge';
 	import { Button } from '@riksarkivet/ui/button';
 	import { Card } from '@riksarkivet/ui/card';
 	import { Dialog } from '@riksarkivet/ui/dialog';
-	import { Input } from '@riksarkivet/ui/input';
 	import { Rocket, RotateCcw } from '@lucide/svelte';
 
 	import { fireProjectEvent } from '#lib/api/projects.api.ts';
@@ -40,9 +42,6 @@
 	} = $props();
 
 	let confirmOpen = $state(false);
-	// Empty sends no target, and the service publishes into its default namespace of the project's own warehouse; a
-	// named one must be a namespace of that warehouse, which the service holds it to.
-	let namespace = $state('');
 	let firing = $state(false);
 	let error = $state('');
 
@@ -51,19 +50,20 @@
 	const annotators = $derived(
 		contributors.filter((c) => c.submitted > 0).map((c) => personName(c.principal, people)),
 	);
+	const written = $derived(
+		project.pending_writes
+			? project.pending_writes.planned.filter((batch) => batch.version != null)
+			: [],
+	);
 	const reviewers = $derived(
 		contributors.filter((c) => c.reviewed > 0).map((c) => personName(c.principal, people)),
 	);
 
-	async function publish(): Promise<void> {
+	async function fire(event: 'publish' | 'abandon_publish'): Promise<void> {
 		if (firing) return;
 		firing = true;
 		error = '';
-		const result = await fireProjectEvent({
-			projectId: project.project_id,
-			event: 'publish',
-			targetNamespace: namespace.trim() || undefined,
-		});
+		const result = await fireProjectEvent({ projectId: project.project_id, event });
 		firing = false;
 		if (result.ok) {
 			confirmOpen = false;
@@ -78,8 +78,8 @@
 	<div>
 		<h2 class="text-sm font-semibold">Publish to the lakehouse</h2>
 		<p class="text-muted-foreground text-xs">
-			One governed table per publish, created through the catalog — nothing lands before every item
-			is terminal.
+			One governed table per publish, written through the catalog in batches — nothing lands before
+			every item is terminal.
 		</p>
 	</div>
 	<div class="flex flex-col gap-3 text-sm">
@@ -90,10 +90,26 @@
 					<span class="ml-1 font-mono text-xs">{project.published.table_id}</span>
 				</p>
 				<p class="text-muted-foreground text-xs">
-					version {project.published.version} · tag
-					<span class="font-mono">{project.published.tag}</span> · by {project.published
-						.published_by}
+					{project.published.rows} rows · version {project.published.version} · by
+					{project.published.published_by}
 				</p>
+				{#if project.published.lineage?.holds}
+					<p class="text-xs" data-testid="publish-lineage">
+						<Badge variant="success">lineage</Badge>
+						The lakehouse records this publish's run on every version it wrote{project.published.lineage.inputs.length > 0
+							? `, read from ${project.published.lineage.inputs.join(', ')}`
+							: ''}.
+					</p>
+				{:else if project.published.lineage}
+					<p class="text-xs" data-testid="publish-lineage">
+						<Badge variant="warning">lineage</Badge>
+						{project.published.lineage.problem}
+					</p>
+				{:else}
+					<p class="text-muted-foreground text-xs" data-testid="publish-lineage">
+						The lakehouse's lineage of this publish has not been read back yet.
+					</p>
+				{/if}
 			</div>
 		{:else if project.state === 'publishing'}
 			<div class="flex items-center gap-2">
@@ -101,6 +117,13 @@
 				<!-- The saga narrates its step onto the project document; this is that narration, not a
 				     spinner. The page's poll keeps it current. -->
 				<span class="text-muted-foreground text-xs">{project.publish_progress ?? 'starting…'}</span>
+				{#if project.publish_progress_at}
+					<!-- A live run renews its lease while any step runs and records each step as it starts, so a step
+					     shown long ago is a stalled call, which ends in a failure the page then shows. -->
+					<span class="text-muted-foreground text-xs" data-testid="publish-progress-at">
+						since {new Date(project.publish_progress_at).toLocaleTimeString()}
+					</span>
+				{/if}
 			</div>
 		{:else if project.state === 'publish_failed'}
 			<div class="flex flex-col gap-2">
@@ -111,22 +134,35 @@
 					{/if}
 				</p>
 				<p class="text-destructive text-xs">{project.publish_error}</p>
-				{#if project.pending_target_namespace}
-					<p class="text-muted-foreground text-xs">
-						The retry reuses the same publish token and must target
-						<span class="font-mono">{project.pending_target_namespace}</span>.
+				{#if project.pending_writes}
+					<p class="text-muted-foreground text-xs" data-testid="publish-written">
+						{written.length} of {project.pending_writes.batches} batches written to
+						<span class="font-mono">{project.pending_writes.table_id}</span>{written.length > 0
+							? ` (version ${written[written.length - 1]?.version})`
+							: ''}. A retry writes only the rest.
 					</p>
 				{/if}
 				<Button
 					size="sm"
 					class="w-fit"
 					disabled={firing || !mayPublish}
-					onclick={() => {
-						namespace = project.pending_target_namespace ?? '';
-						void publish();
-					}}
+					onclick={() => void fire('publish')}
 				>
 					<RotateCcw class="size-3.5" /> Retry publish
+				</Button>
+				<p class="text-muted-foreground text-xs">
+					A publish that cannot be resumed (the deployment publishes elsewhere now, or its batches
+					would be sent otherwise) is abandoned: its partial table stays in the lakehouse, named
+					below, and the next publish writes a new one.
+				</p>
+				<Button
+					size="sm"
+					variant="outline"
+					class="w-fit"
+					disabled={firing || !mayPublish}
+					onclick={() => void fire('abandon_publish')}
+				>
+					Abandon this publish
 				</Button>
 				{#if error}<p class="text-destructive text-xs">{error}</p>{/if}
 			</div>
@@ -158,6 +194,19 @@
 				</p>
 			{/if}
 		{/if}
+		{#if project.abandoned_publishes.length > 0}
+			<div class="flex flex-col gap-1" data-testid="publish-abandoned">
+				<p class="text-xs font-medium">Abandoned publishes</p>
+				{#each project.abandoned_publishes as abandoned (abandoned.publish_id)}
+					<p class="text-muted-foreground text-xs">
+						<span class="font-mono">{abandoned.table_id}</span> — {abandoned.batches_written} of
+						{abandoned.batches} batches{abandoned.version != null
+							? `, version ${abandoned.version}`
+							: ''}, never whole.
+					</p>
+				{/each}
+			</div>
+		{/if}
 	</div>
 </Card>
 
@@ -181,27 +230,18 @@
 					? reviewers.join(', ')
 					: 'nobody (review waived or pending)'}.
 			</p>
-			<label class="flex flex-col gap-1 text-sm">
-				<span>Target namespace</span>
-				<Input
-					bind:value={namespace}
-					class="font-mono"
-					placeholder="the default namespace of the project's warehouse"
-				/>
-				<span class="text-muted-foreground text-xs">
-					Empty publishes into the project's default namespace; a named one is a namespace of the
-					project's own warehouse, written as warehouse$namespace. Crossing two doors: publish
-					rights here, table-create rights there.
-				</span>
-			</label>
+			<p class="text-muted-foreground text-xs">
+				It lands as a new table in the lakehouse's annotations warehouse, written by the workbench
+				and naming you as the person it is for.
+			</p>
 			{#if error}
 				<p class="text-destructive text-sm">{error}</p>
 			{/if}
 		</div>
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (confirmOpen = false)}>Cancel</Button>
-			<Button disabled={firing} onclick={() => void publish()}>
-				{firing ? 'Publishing…' : namespace.trim() ? `Publish to ${namespace.trim()}` : 'Publish'}
+			<Button disabled={firing} onclick={() => void fire('publish')}>
+				{firing ? 'Publishing…' : 'Publish'}
 			</Button>
 		</div>
 	</Dialog.Content>

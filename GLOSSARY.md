@@ -324,8 +324,9 @@ _Avoid_: request changes and "Accept with my fixes" (both shown in the UI today;
 
 **Publish**:
 Writing a frozen project's accepted work out of the workbench, once, as a whole. Today the one target is a table in the
-lakehouse, written as the workbench's own client into `<warehouse>$published`; a Lance table on S3 and export files are
-wanted too.
+lakehouse, written as the workbench's own client into `annotations$<organisation>` (the organisation's namespace of the
+deployment's publish warehouse, ADR 0038), a new table each time, in keyed batches; a Lance table on S3 and export files are wanted too. Its columns are
+`docs/PUBLISHED-LABELS.md`.
 _Lives in_: `annotator.projects.lakehouse.PublishRunner`; the Publish tab; ADR 0013.
 _Avoid_: export (one of the targets), sync, promote
 

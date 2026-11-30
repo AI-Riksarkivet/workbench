@@ -2,21 +2,22 @@
 
 The annotator is a client of the lakehouse like Label Studio would be: it keeps its projects, tasks and roles in its own
 state, reads a governed media table through the catalog as the person, keeps the work people do in its own database,
-and publishes as the workbench's own confidential client, which a project admin granted writer on the publish target through the catalog's
-grant door. Which principal that client is, the catalog says (`GET /management/v1/me` on its client-credentials token).
-One drive, against a deployed lakehouse:
+and publishes as the workbench's own confidential client into the warehouse the deployment publishes to, on which the
+workbench's values declare that client writer (`deploy/lakehouse-client.yaml`). Which principal that client is, the
+catalog says (`GET /management/v1/me` on its client-credentials token). One drive, against a deployed lakehouse:
 
 * a scratch tenant's admin seeds a governed media dataset (a chunks table stamped with its descriptor), grants the
-  annotating person reader on it, creates the publish target under the run rule (`rask.requires_run`), and grants the
-  workbench's client writer on the target and reader on the inputs;
-* the admin, an admin of the workbench's organisation, creates a project there that publishes into the scratch
-  warehouse; the annotating person, a member of no organisation, cannot see it until the admin grants them a role on
-  the project, which is the annotator's own decision;
+  annotating person reader on it, and grants the workbench's client reader on it, the publish's input;
+* the admin, an admin of the workbench's organisation, creates a project; the annotating person, a member of no
+  organisation, cannot see it until the admin grants them a role on the project, which is the annotator's own decision;
 * the admin sends the item and assigns it to the person, who saves an annotation on its unit: the annotator keeps it in
   the task's draft, in its own database, and writes nothing to the lakehouse;
 * the person submits; the admin accepts, freezes the project and publishes it, and the workbench's client
   commits the published table, naming the selected version of the row table as its input;
-* every table the drive wrote is read back through the catalog with pylance's stock client.
+* every table the drive wrote is read back through the catalog with pylance's stock client, and the published
+  version's provenance through the lakehouse's lineage door, which the annotator also read back and kept.
+
+The published table stays in the publish warehouse when the scratch tenant is torn down: its admin holds no grant there.
 
 Run against the development estate by `make dev-live-suite`, which names every endpoint and credential
 (`scripts/dev_live_suite.py`); unset, the suite skips.
@@ -50,8 +51,8 @@ ANNOTATOR_HOST = os.environ.get("LANCE_E2E_ANNOTATOR_HOST", "")
 SOURCE = os.environ.get("LANCE_E2E_SOURCE", "")
 #: The workbench's organisation the suite's projects are made in, which the suite's admin administers (`auth.fga.orgs`).
 ORG = os.environ.get("LANCE_E2E_ORG", "")
-#: The annotator's `ANNOTATOR_PUBLISH_NAMESPACE`: the namespace of a project's warehouse a publish naming none lands in.
-PUBLISH_NAMESPACE = os.environ.get("LANCE_E2E_PUBLISH_NAMESPACE", "published")
+#: The annotator's `ANNOTATOR_PUBLISH_WAREHOUSE`: a project's publish lands in its organisation's namespace of it.
+PUBLISH_WAREHOUSE = os.environ.get("LANCE_E2E_PUBLISH_WAREHOUSE", "annotations")
 SETTLE_SECONDS = float(os.environ.get("LANCE_E2E_SETTLE_SECONDS", "180"))
 
 pytestmark = [
@@ -84,10 +85,13 @@ class Drive(BaseModel):
     saved: list[dict[str, Any]]
     #: The version of the corpus's row table the person selected the item from.
     selected: int
-    #: The published table, read back as the admin, and what its commit carries.
+    #: The published table, read back as the workbench, what its commit carries, the lakehouse's provenance of its
+    #: version, and the lineage the annotator kept on the project.
     published_table: str
     published: list[dict[str, Any]]
     published_commit: dict[str, Any]
+    provenance: dict[str, Any]
+    lineage: dict[str, Any]
 
 
 def _stream(table: pa.Table) -> bytes:
@@ -161,15 +165,12 @@ def drive(tenant: Tenant) -> Iterator[Drive]:
     """The drive, and the project archived after it: its state is the annotator's, which the tenant's teardown never reaches."""
     admin, person = tenant.admin, tenant.job
     workbench = lakehouse_doors.Identity.workbench()
-    target = f"{tenant.project}${PUBLISH_NAMESPACE}"
-    ok(admin.http.post(f"{CATALOG}/v1/namespace/{target}/create", json={"properties": {"rask.requires_run": "true"}}))
     _seed_corpus(tenant)
-    # A project admin hands the workbench's client what its publish needs, and nothing more.
-    _grant(admin, target, workbench.principal, "writer")
+    # The publish names the corpus as its input, which the lakehouse takes only from a writer that may read it.
     _grant(admin, tenant.media, workbench.principal, "reader")
 
     as_admin, as_person = _annotator(admin), _annotator(person)
-    created = as_admin.post(f"{ANNOTATOR}/projects", json={"tenant": ORG, "warehouse": tenant.project, "slug": "seals"}, timeout=30)
+    created = as_admin.post(f"{ANNOTATOR}/projects", json={"tenant": ORG, "slug": "seals"}, timeout=30)
     project_id = str(_answer(created, 201)["project_id"])
     refused = as_person.get(f"{ANNOTATOR}/projects/{project_id}", timeout=30).status_code
     _answer(as_admin.put(f"{ANNOTATOR}/projects/{project_id}/members", json={"user": person.principal, "relation": "annotator"}, timeout=30))
@@ -205,9 +206,10 @@ def drive(tenant: Tenant) -> Iterator[Drive]:
     project = _published(as_admin, project_id)
     assert project["state"] == "published", f"the publish failed: {project.get('publish_error') or project}"
     published_table = str(project["published"]["table_id"])
-    tenant.tables.append(published_table)
+    version = int(project["published"]["version"])
 
-    published, published_commit = _commit(admin, published_table)
+    published, published_commit = _commit(workbench, published_table)
+    provenance = ok(workbench.http.get(f"{CATALOG}/management/v1/table/{published_table}/provenance", params={"version": version}))
     yield Drive(
         project_id=project_id,
         refused=refused,
@@ -218,6 +220,8 @@ def drive(tenant: Tenant) -> Iterator[Drive]:
         published_table=published_table,
         published=published,
         published_commit=published_commit,
+        provenance=provenance,
+        lineage=project["published"]["lineage"],
     )
     _answer(as_admin.post(f"{ANNOTATOR}/projects/{project_id}/events", json={"event": "archive"}, timeout=30))
 
@@ -229,15 +233,19 @@ def test_the_annotator_works_the_lakehouse_through_its_public_doors(drive: Drive
     grants them a role on it. Work in progress stays in the annotator: the person's save is read back from it, and reaches the
     lakehouse only in the publish. It holds no store credential: the publish is written through the catalog as
     the workbench's client, so the catalog announces it as that client, and the published rows name who annotated and who
-    reviewed from the task's own record. The publish lands in the project's own warehouse, under the run rule, naming the
-    selected version of the row table as its input.
+    reviewed from the task's own record. The publish lands in the deployment's publish warehouse, naming the selected
+    version of the row table as its input, and the lakehouse's lineage holds its run and that input, as the annotator
+    read it back.
     """
     assert (drive.refused, drive.admitted) == (404, 200)
     assert [(row["id"], row["label"]) for row in drive.saved] == [("a1", LABEL)]
     rows = [(row["annotation_id"], row["project_id"], row["label"], row["annotated_by"], row["reviewed_by"]) for row in drive.published]
     assert rows == [("a1", drive.project_id, LABEL, tenant.job.principal, tenant.admin.principal)]
-    assert drive.published_table.startswith(f"{tenant.project}${PUBLISH_NAMESPACE}$")
+    assert drive.published_table.startswith(f"{PUBLISH_WAREHOUSE}${ORG}$")
     assert drive.published_commit.get("rask.author") == drive.workbench
     # The input as the catalog recorded it, compared as one id whatever segments it was split into.
     inputs = [("$".join(entry["table"]), entry["version"]) for entry in drive.published_commit.get("rask.inputs") or []]
     assert inputs == [(f"{tenant.media}$chunks", drive.selected)]
+    held = [(entry["name"], entry["version"]) for entry in drive.provenance["inputs"]]
+    assert (drive.provenance["job"], held) == ("annotate.publish", [(f"{tenant.media}$chunks", drive.selected)])
+    assert (drive.lineage["holds"], drive.lineage["problem"]) == (True, None)

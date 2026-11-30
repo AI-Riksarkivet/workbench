@@ -53,7 +53,10 @@ const PROJECT_EDGES: Record<string, Record<string, [string, string]>> = {
 		publish: ['publishing', 'can_publish'],
 		archive: ['archived', 'can_manage'],
 	},
-	publish_failed: { publish: ['publishing', 'can_publish'] },
+	publish_failed: {
+		publish: ['publishing', 'can_publish'],
+		abandon_publish: ['frozen', 'can_publish'],
+	},
 	published: { archive: ['archived', 'can_manage'] },
 };
 const TASK_EDGES: Record<string, Record<string, [string, string]>> = {
@@ -249,6 +252,9 @@ interface Project {
 	publish_error: string | null;
 	publish_progress: string | null;
 	pending_target_namespace: string | null;
+	pending_writes?: Record<string, unknown> | null;
+	abandoned_publishes?: Record<string, unknown>[];
+	published?: Record<string, unknown> | null;
 	judge_model: string;
 	sampling: Strategy;
 	sampling_model: string;
@@ -495,6 +501,7 @@ function project(id: string, over: Partial<Project>): Project {
 		publish_error: null,
 		publish_progress: null,
 		pending_target_namespace: null,
+		abandoned_publishes: [],
 		judge_model: '',
 		sampling: 'off',
 		sampling_model: '',
@@ -567,10 +574,41 @@ function seed(sub: string): World {
 	const minutes = project('minutes', {
 		title: 'Minutes',
 		state: 'publish_failed',
-		publish_error: 'the lakehouse refused the table: the namespace is protected',
-		publish_progress: 'creating the table',
+		publish_error:
+			'the catalog is unavailable (annotations$acme$minutes_0a1b2c3d4e5f stands at version 2, holding 2 of 4 batches; publishing again writes the rest)',
+		publish_progress: 'writing batch 3 of 4 to annotations$acme$minutes_0a1b2c3d4e5f',
+		pending_writes: {
+			table_id: 'annotations$acme$minutes_0a1b2c3d4e5f',
+			batches: 4,
+			rows: 40,
+			planned: [
+				{ index: 0, start: 0, end: 10, digest: 'd0', version: 1 },
+				{ index: 1, start: 10, end: 20, digest: 'd1', version: 2 },
+				{ index: 2, start: 20, end: 30, digest: 'd2', version: null },
+				{ index: 3, start: 30, end: 40, digest: null, version: null },
+			],
+		},
 	});
 	projects.set(minutes.project_id, minutes);
+	// A publish that failed past resuming, to abandon.
+	const ledgers = project('ledgers', {
+		title: 'Ledgers',
+		state: 'publish_failed',
+		publish_error:
+			'batch 2 of 2 encodes to other bytes than were first sent under its key, which the catalog refuses: abandon this publish on the Publish screen (its partial table stays, named on the project) and publish again',
+		publish_progress: 'writing batch 2 of 2 to annotations$acme$ledgers_9f8e7d6c5b4a',
+		pending_writes: {
+			table_id: 'annotations$acme$ledgers_9f8e7d6c5b4a',
+			batches: 2,
+			rows: 20,
+			planned: [
+				{ index: 0, start: 0, end: 10, digest: 'd0', version: 1 },
+				{ index: 1, start: 10, end: 20, digest: 'd1', version: null },
+			],
+		},
+	});
+	projects.set(ledgers.project_id, ledgers);
+	tasks.set('ledgers-t1', task('ledgers', 'ledgers-t1', 'accepted', 'letter-002/0'));
 	tasks.set('minutes-t1', task('minutes', 'minutes-t1', 'accepted', 'letter-002/0'));
 	const charters = project('charters', { title: 'Charters', state: 'frozen' });
 	projects.set(charters.project_id, charters);
@@ -1833,8 +1871,53 @@ export async function projectsDoor(
 					},
 					409,
 				);
+			if (event === 'abandon_publish') {
+				const writes = p.pending_writes as {
+					table_id: string;
+					batches: number;
+					planned: { version: number | null }[];
+				};
+				const written = writes.planned.filter((b) => b.version != null);
+				p.abandoned_publishes = [
+					...(p.abandoned_publishes ?? []),
+					{
+						publish_id: '9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c',
+						table_id: writes.table_id,
+						version: written.at(-1)?.version ?? null,
+						batches_written: written.length,
+						batches: writes.batches,
+						abandoned_at: new Date().toISOString(),
+						abandoned_by: 'user:manager',
+					},
+				];
+				p.pending_writes = null;
+				p.publish_error = p.publish_progress = null;
+			}
 			p.state = event === 'publish' ? 'published' : edge[0];
-			if (event === 'publish') p.publish_error = p.publish_progress = null;
+			if (event === 'publish') {
+				p.publish_error = p.publish_progress = null;
+				const table = 'annotations$' + p.tenant + '$' + p.slug + '_0a1b2c3d4e5f';
+				p.published = {
+					table_id: table,
+					namespace: 'annotations$' + p.tenant,
+					version: 4,
+					publish_id: '0a1b2c3d4e5f60718293a4b5c6d7e8f9',
+					published_at: new Date().toISOString(),
+					published_by: 'user:manager',
+					rows: 40,
+					versions: [1, 2, 3, 4],
+					inputs: ['lake~acme$letters$chunks'],
+					lineage: {
+						read_at: new Date().toISOString(),
+						run_id: '0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9',
+						versions: [1, 2, 3, 4],
+						inputs: ['lake~acme$letters$chunks'],
+						holds: true,
+						problem: null,
+					},
+				};
+				p.pending_writes = null;
+			}
 			return answer(withCounts(world, p));
 		}
 		if (rest === '/ontology' && req.method === 'PATCH') {

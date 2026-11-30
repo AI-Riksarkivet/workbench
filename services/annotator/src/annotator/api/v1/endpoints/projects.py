@@ -39,7 +39,6 @@ from annotator.text import Text
 from workbench.exceptions import NotFoundError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.fga import Authorizer, Grant, user_object
-from workbench.naming import CONTROL_ID_PATTERN
 
 
 logger = logging.getLogger(__name__)
@@ -65,8 +64,6 @@ class CreateProjectRequest(BaseModel):
     """The create payload. `tenant` is the authz parent, so it is required and never inferred."""
 
     tenant: Annotated[Text, Field(min_length=1, max_length=256)]
-    #: The lakehouse warehouse publishes land in; empty means the warehouse named like the tenant.
-    warehouse: str = Field(default="", pattern=rf"^(?:{CONTROL_ID_PATTERN})?$")
     slug: Annotated[Text, Field(min_length=1, max_length=128)]
     title: Annotated[Text, Field(max_length=TITLE_MAX)] = ""
     description: Annotated[Text, Field(max_length=DESCRIPTION_MAX)] = ""
@@ -104,7 +101,6 @@ async def create_annotation_project(
     # Its creation is stamped by the store, on the database's clock.
     project = AnnotationProject(
         tenant=payload.tenant,
-        warehouse=payload.warehouse,
         slug=payload.slug,
         title=payload.title,
         description=payload.description,

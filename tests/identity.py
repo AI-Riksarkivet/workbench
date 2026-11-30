@@ -11,7 +11,11 @@ token client reach it over HTTP as they reach a real provider, in one of two sha
   client-credentials token issued for an audience only to a client asking for `audience:server:client_id:<audience>`,
   with `aud: [<audience>, <client>]`, `azp` the client and `sub` Dex's encoding of the client id.
 
-Each request it answered is kept in `requests`.
+Each request it answered is kept in `requests`. Both shapes also sign a person in by the authorization code grant with
+PKCE (S256) on a public client (:data:`READER_CLIENT_ID`), redirecting to its registered loopback address
+(``reader_redirect``) with no form to fill: the person is :data:`READER_SUBJECT`, and a request asking for the
+lakehouse's audience scope is answered with an id token naming that audience, as Dex's audience client answers a client
+it trusts.
 
 `BrowserKey` is the key a browser binds its token to (RFC 9449): its thumbprint goes in the token's `cnf.jkt`, and it
 signs one proof per request.
@@ -46,6 +50,9 @@ LAKEHOUSE_AUDIENCE: Final = "lakehouse"
 CLIENT_ID: Final = "workbench-services"
 CLIENT_SECRET: Final = "client-secret-for-tests"
 IDP_ID: Final = "keycloak"
+#: The public client a person signs in through with PKCE, and the person it signs in.
+READER_CLIENT_ID: Final = "workbench-reader"
+READER_SUBJECT: Final = "the-reader"
 #: Dex's cross-client scope for the lakehouse's audience, which the dev Dex's audience client issues to a trusted client.
 LAKEHOUSE_AUDIENCE_SCOPE: Final = f"audience:server:client_id:{LAKEHOUSE_AUDIENCE}"
 
@@ -94,6 +101,9 @@ class Provider:
         #: The paths of the documents it was asked for: discovery and its key set.
         self.fetches: list[str] = []
         self.refuse_exchange = False
+        #: The loopback address the reader client is registered to be redirected to.
+        self.reader_redirect = ""
+        self._codes: dict[str, dict[str, str]] = {}
         provider = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -110,13 +120,21 @@ class Provider:
 
             def do_GET(self) -> None:
                 provider.fetches.append(self.path)
-                if self.path == "/.well-known/openid-configuration":
+                if self.path.startswith("/auth?"):
+                    status, location = provider._authorize({k: v[0] for k, v in parse_qs(self.path.partition("?")[2]).items()})
+                    self.send_response(status)
+                    if location:
+                        self.send_header("location", location)
+                    self.send_header("content-length", "0")
+                    self.end_headers()
+                elif self.path == "/.well-known/openid-configuration":
                     self._answer(
                         200,
                         {
                             "issuer": provider.issuer,
                             "jwks_uri": f"{provider.issuer}/jwks",
                             "token_endpoint": f"{provider.issuer}/token",
+                            "authorization_endpoint": f"{provider.issuer}/auth",
                             "id_token_signing_alg_values_supported": ["RS256"],
                             "grant_types_supported": ["authorization_code", "client_credentials", "refresh_token", TOKEN_EXCHANGE],
                         }
@@ -166,7 +184,30 @@ class Provider:
             body["cnf"] = {"jkt": jkt}
         return jwt.encode(body, self._key, algorithm="RS256", headers={"kid": self._kid})
 
+    def _authorize(self, query: Mapping[str, str]) -> tuple[int, str]:
+        """The authorization endpoint for the reader client: the code, at its registered redirect, or a refusal."""
+        if (query.get("client_id"), query.get("redirect_uri"), query.get("response_type")) != (READER_CLIENT_ID, self.reader_redirect, "code"):
+            return 400, ""
+        if query.get("code_challenge_method") != "S256" or not query.get("code_challenge"):
+            return 400, ""
+        code = uuid.uuid4().hex
+        self._codes[code] = dict(query)
+        return 302, f"{self.reader_redirect}?code={code}&state={query.get('state', '')}"
+
+    def _code_grant(self, form: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+        asked = self._codes.pop(form.get("code") or "", None)
+        if asked is None or (form.get("client_id"), form.get("redirect_uri")) != (READER_CLIENT_ID, asked["redirect_uri"]):
+            return 400, {"error": "invalid_grant"}
+        challenge = base64.urlsafe_b64encode(hashlib.sha256((form.get("code_verifier") or "").encode()).digest()).rstrip(b"=").decode()
+        if challenge != asked["code_challenge"]:
+            return 400, {"error": "invalid_grant", "error_description": "the code verifier does not match its challenge"}
+        audience = [LAKEHOUSE_AUDIENCE, READER_CLIENT_ID] if LAKEHOUSE_AUDIENCE_SCOPE in asked.get("scope", "").split() else READER_CLIENT_ID
+        token = self.mint(READER_SUBJECT, audience=audience, azp=READER_CLIENT_ID)
+        return 200, {"id_token": token} | self._issued(token)
+
     def _token(self, form: Mapping[str, str], authorization: str) -> tuple[int, dict[str, Any]]:
+        if form.get("grant_type") == "authorization_code":
+            return self._code_grant(form)
         expected = "Basic " + base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
         if authorization != expected:
             return 401, {"error": "invalid_client"}

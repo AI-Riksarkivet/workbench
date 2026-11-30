@@ -31,13 +31,13 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import pyarrow as pa
 from pydantic import BaseModel, Field
 
-from annotator.projects.models import AnnotationProject, Draft, Link, Shape, Task, TaskState, labels_of
-from workbench.naming import CATALOG_DELIMITER, is_safe_project
+from annotator.projects.models import MODEL_SOURCE, AnnotationProject, Draft, Link, Shape, Task, TaskState, labels_of
+from workbench.arrow_ipc import encode_arrow_stream
 from workbench.source_names import SOURCE_SEPARATOR
 
 
@@ -48,6 +48,11 @@ _SHAPES_FROM: Final[frozenset[TaskState]] = frozenset({TaskState.ACCEPTED})
 #: domain, not a null — a consumer filters `shape_type != 'none'` for shapes and reads `task_outcome`
 #: for coverage, and neither query has to reason about nullability.
 NO_SHAPE: Final[str] = "none"
+
+#: What `accepted_kind` says: a label a person stands behind, or a model's proposal accepted with no person
+#: (`docs/PUBLISHED-LABELS.md`). Every label in a draft is one a person made or kept, so a publish here writes `person`.
+type AcceptedKind = Literal["person", "model-auto"]
+PERSON: Final[AcceptedKind] = "person"
 
 #: The published table's Arrow schema (§7.1) — the DATA CONTRACT, and the reason a publish can create
 #: a correctly-typed table even when a project published nothing but skip sentinels. Without an
@@ -69,13 +74,18 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         # the send capture — informational strings, copied at send time
         ("item_source_kind", pa.string()),
         ("item_dataset", pa.string()),
-        ("item_key_path", pa.string()),
+        # Every key the send named for the item, in its order: the row of `item_table` (or the unit inside it) the labels
+        # belong to, as the dataset's own key columns name it.
+        ("item_keys", pa.list_(pa.string())),
         # The table the item's row was read from (`<source>~<id>`, any source the item came from) and the version the
         # sender saw, as the send recorded and checked them (`ItemSource.table`, `dataset_version`); null where the
         # send captured none. Only a lakehouse's are also the publish's lineage inputs (`publish_inputs`), so these
         # columns are where a source outside the lakehouse is named at all.
         ("item_table", pa.string()),
         ("item_table_version", pa.int64()),
+        # The lakehouse's identity of `item_table` (DescribeTable's `rask.uuid`) as the send read it: a table made again
+        # under the same name does not share it. Null for a source that gives no identity.
+        ("item_table_uuid", pa.string()),
         # the label
         ("annotation_id", pa.string()),
         ("shape_type", pa.string()),  # bbox|polygon|mask|segment|tag|text|none
@@ -87,6 +97,8 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         ("polygon", pa.list_(pa.float32())),
         ("t_start", pa.float32()),
         ("t_end", pa.float32()),
+        # A raster mask: a PNG data URL (`data:image/png;base64,...`) the size of the row's box, its pixel (i, j) the
+        # item's pixel (x + i, y + j), painted where its alpha is non-zero (`docs/PUBLISHED-LABELS.md`).
         ("mask", pa.string()),
         ("label", pa.string()),
         ("text", pa.string()),
@@ -113,9 +125,16 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         ("group", pa.string()),
         ("difficult", pa.bool_()),
         # who made it — server-stamped, never client-claimed
-        ("source", pa.string()),  # human | model | propagated
+        ("source", pa.string()),  # human | model | bulk | import | propagated; '' on a sentinel
+        ("model_id", pa.string()),  # the model a `model` row came from, as the deployment's endpoint names it
         ("model_version", pa.string()),
         ("confidence", pa.float32()),
+        # Who stands behind the label: the person who drew it or last changed it, or who kept a model's proposal.
+        ("accepted_by", pa.string()),
+        # `person`, or `model-auto` for a model's proposal accepted with no person (`docs/PUBLISHED-LABELS.md`).
+        ("accepted_kind", pa.string()),
+        ("created_at", pa.timestamp("us", tz="UTC")),
+        ("updated_at", pa.timestamp("us", tz="UTC")),
         ("annotated_by", pa.string()),
         ("annotated_at", pa.timestamp("us", tz="UTC")),
         ("reviewed_by", pa.string()),  # '' when review_required = False
@@ -232,9 +251,10 @@ def _row(
         "task_outcome": attribution.outcome,
         "item_source_kind": source.kind,
         "item_dataset": source.where or "",
-        "item_key_path": source.keys[0] if source.keys else "",
+        "item_keys": list(source.keys),
         "item_table": source.table,
         "item_table_version": source.dataset_version if source.table else None,
+        "item_table_uuid": source.table_uuid if source.table else None,
         "annotation_id": shape.shape_id if shape else "",
         "shape_type": shape.shape_type if shape else NO_SHAPE,
         "x": shape.x if shape else None,
@@ -255,9 +275,14 @@ def _row(
         "links": _json_links(shape, links),
         "group": shape.group if shape else None,
         "difficult": bool(shape.difficult) if shape else False,
-        "source": (shape.source or "human") if shape else "",
+        "source": _source_kind(shape),
+        "model_id": _model_id(shape),
         "model_version": shape.model_version if shape else None,
         "confidence": shape.confidence if shape else None,
+        "accepted_by": (shape.reviewer or "") if shape else "",
+        "accepted_kind": PERSON if shape else None,
+        "created_at": shape.created_at if shape else None,
+        "updated_at": shape.updated_at if shape else None,
         # Server-stamped provenance. Read off the TASK, so a client payload cannot reach it.
         # `reviewed_by` is '' rather than null when review was waived (§7.1) — the column says "no
         # reviewer", which is a fact, instead of "unknown", which is not what happened.
@@ -269,6 +294,20 @@ def _row(
         "lead_time_seconds": task.lead_time_seconds,
         "published_at": published_at,
     }
+
+
+def _source_kind(shape: Shape | None) -> str:
+    """Where a row's shape came from, the model's name apart (`model_id`): a model's shape is stored as `model:<name>`."""
+    if shape is None:
+        return ""
+    source = shape.source or "human"
+    return "model" if source.startswith(MODEL_SOURCE) else source
+
+
+def _model_id(shape: Shape | None) -> str | None:
+    if shape is None or not (shape.source or "").startswith(MODEL_SOURCE):
+        return None
+    return (shape.source or "").removeprefix(MODEL_SOURCE)
 
 
 def _json_links(shape: Shape | None, links: list[Link] | None) -> str:
@@ -408,15 +447,21 @@ def publish_inputs(plan: PublishPlan, lakehouse: str) -> PublishInputs:
     return PublishInputs(tables=sorted(tables), uncaptured=uncaptured, outside=outside)
 
 
-def table_properties(project: AnnotationProject, plan: PublishPlan) -> dict[str, str]:
-    """The properties stamped on the table at create (§7.1). All strings — Lance table properties are
-    a string→string map, so the numbers are rendered rather than left to a serializer's discretion."""
+def table_metadata(project: AnnotationProject, plan: PublishPlan, *, batches: int) -> dict[str, str]:
+    """The keys every batch's Arrow schema carries as its metadata, so the table's schema holds them from its first
+    version, where any stock reader finds them (`lance.dataset(...).schema.metadata`; `docs/PUBLISHED-LABELS.md`). All
+    strings, as schema metadata is a bytes map: the numbers are rendered here rather than left to a serializer.
+
+    ``annotation.row_count`` is how a pipeline tells a whole publish from one still being written: a publish of several
+    batches commits one version per batch, and its table holds every row only once it holds this many."""
     return {
         "annotation.project_id": project.project_id,
         "annotation.publish_id": plan.publish_id,
         "annotation.task_count": str(len(plan.attributions)),
         "annotation.accepted_count": str(plan.accepted_count),
         "annotation.skipped_count": str(plan.skipped_count),
+        "annotation.row_count": str(len(plan.rows)),
+        "annotation.batch_count": str(batches),
         "annotation.review_required": str(project.review_required).lower(),
         "annotation.label_classes": ",".join(sorted(c.name for c in project.ontology.classes)),
         # §7.1: a downstream consumer must know what SHAPE of labels this table holds. `kind` is a
@@ -427,33 +472,46 @@ def table_properties(project: AnnotationProject, plan: PublishPlan) -> dict[str,
     }
 
 
-def publish_namespace(warehouse: str, leaf: str) -> str:
-    """The namespace ``leaf`` of ``warehouse`` a publish lands in: ``acme$published``.
-
-    A name's first segment is its warehouse (`docs/rask/COMMIT-EVENTS.md`), so the target is a namespace inside the
-    project's warehouse; one with no warehouse names nothing rask serves. The door authorizes this same string and the
-    `publish` transition pins the table id from it, so it is composed here and nowhere else.
-
-    Raises:
-        ValueError: ``warehouse`` is not an id rask could have issued.
-    """
-    if not is_safe_project(warehouse):
-        raise ValueError(f"warehouse {warehouse!r} is not a lakehouse warehouse id")
-    return f"{warehouse}{CATALOG_DELIMITER}{leaf}"
+#: What one row costs on the wire beyond its values: an offset per string and list column, its validity bits and the
+#: fixed-width columns. Measured 2026-11-30 (pyarrow 25.0.0): 5,000 rows of short values encode to 221 bytes a row, so this
+#: overstates a row's share and a batch encodes under its budget.
+ROW_OVERHEAD_BYTES: Final = 256
 
 
-def require_in_warehouse(target: str, warehouse: str) -> str:
-    """``target``, when it names a namespace inside ``warehouse``.
+def row_bytes(row: dict[str, Any]) -> int:
+    """What one row is estimated to cost in a batch's Arrow body: its values' bytes and :data:`ROW_OVERHEAD_BYTES`."""
+    size = ROW_OVERHEAD_BYTES
+    for value in row.values():
+        if isinstance(value, str):
+            size += len(value.encode())
+        elif isinstance(value, list):
+            size += sum(len(v.encode()) + 4 if isinstance(v, str) else 4 for v in value)
+    return size
 
-    A project publishes into its own warehouse only: a target outside it would land the project's labels where its
-    grants and its readers are not.
 
-    Raises:
-        ValueError: ``target`` is not ``<warehouse>$<namespace>[$...]`` with every segment non-empty.
-    """
-    segments = target.split(CATALOG_DELIMITER)
-    if len(segments) < 2 or not all(segments) or segments[0] != warehouse:
-        raise ValueError(
-            f"the publish target {target!r} is not a namespace in the project's warehouse {warehouse!r} (name it {warehouse}{CATALOG_DELIMITER}<namespace>)"
-        )
-    return target
+def batch_bounds(rows: Sequence[dict[str, Any]], budget: int) -> list[tuple[int, int]]:
+    """The plan's rows cut into consecutive ``(start, end)`` batches, each estimated to encode within ``budget`` bytes.
+
+    Decided by the rows alone, so every run of one publish cuts the same batches and each is written once under its own
+    key. A row past the budget on its own is a batch of its own; a plan has at least one batch."""
+    bounds: list[tuple[int, int]] = []
+    start, size = 0, 0
+    for index, row in enumerate(rows):
+        cost = row_bytes(row)
+        if index > start and size + cost > budget:
+            bounds.append((start, index))
+            start, size = index, 0
+        size += cost
+    bounds.append((start, len(rows)))
+    return bounds
+
+
+def encode_batch(rows: Sequence[dict[str, Any]], metadata: dict[str, str]) -> bytes:
+    """One batch of rows as the Arrow-IPC stream body a catalog write door takes, typed by the published schema (so an
+    all-sentinel batch still carries every column's type) and carrying the table's metadata.
+
+    Built from the rows alone, never from a slice of a larger table, whose buffers encode differently: measured 2026-11-30
+    on pyarrow 25.0.0, the same rows encode to the same bytes in one process and across processes (three runs under
+    different hash seeds, one SHA-256), which is what lets a later run send a batch again under the key it was first
+    sent with (`annotator.projects.saga`)."""
+    return encode_arrow_stream(pa.Table.from_pylist(list(rows), schema=PUBLISHED_LABELS_SCHEMA.with_metadata(metadata)))

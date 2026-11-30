@@ -21,6 +21,7 @@ from pydantic import Field, model_validator
 from annotator.model_endpoint.client import ModelEndpoint
 from workbench.descriptors import DescriptorReads
 from workbench.media.config import GovernedMediaSettings
+from workbench.naming import CATALOG_DELIMITER, CONTROL_ID_PATTERN, is_safe_project
 from workbench.sources import annotatable
 
 
@@ -34,9 +35,21 @@ class AnnotatorSettings(GovernedMediaSettings):
     #: room for a body whose content could never be kept; the media apps' 32 MiB is for uploads the annotator takes none of.
     max_body_bytes: int = Field(default=16 * 1024 * 1024, ge=0, alias="WORKBENCH_MAX_BODY_BYTES")
 
-    #: The namespace of a project's warehouse a publish lands in when it names none: `<warehouse>$<this>`. One segment;
-    #: the lakehouse gives the name no meaning, so a project's admin creates it, under the run rule if they choose.
-    publish_namespace: str = Field(default="published", pattern=r"^[A-Za-z0-9_-]{1,64}$", alias="ANNOTATOR_PUBLISH_NAMESPACE")
+    #: The lakehouse warehouse every publish lands in: one of its own, which the deployment's values declare with the
+    #: workbench's service identity as its writer (`deploy/lakehouse-client.yaml`), so the workbench holds a write grant
+    #: there and nowhere else. A project's publish lands in its organisation's namespace of it, `<warehouse>$<org>`
+    #: (:meth:`publish_target`), which the publish creates when missing, so one organisation's readers are granted that
+    #: namespace and read no other's labels.
+    publish_warehouse: str = Field(default="annotations", pattern=rf"^{CONTROL_ID_PATTERN}$", alias="ANNOTATOR_PUBLISH_WAREHOUSE")
+    #: The most bytes one publish write's Arrow body is cut to (`annotator.projects.publish.batch_bounds`), decided when a
+    #: publish first runs and kept by every later run of it. The catalog refuses a body over 256 MiB; a batch is held
+    #: whole in this process and the catalog's while it is written, within `workbench.lancekit.catalog.WRITE_TIMEOUT_S`.
+    publish_batch_bytes: int = Field(default=16 * 1024 * 1024, ge=1, le=128 * 1024 * 1024, alias="ANNOTATOR_PUBLISH_BATCH_BYTES")
+    #: How long the lakehouse keeps an `Idempotency-Key`'s record, past which a resend under it runs as a new request:
+    #: rask's `LANCE_IDEMPOTENCY_LIFETIME_SECONDS`, 86,400 by default (rask `services/catalog/src/catalog/core/config.py`
+    #: at `28ac5c505`; the published contract states the key's semantics, not its lifetime). A batch first sent longer
+    #: ago than this less an hour is not resent on its key's word: the table is read to tell whether it landed.
+    lakehouse_key_lifetime_seconds: int = Field(default=86_400, ge=7_200, alias="ANNOTATOR_LAKEHOUSE_KEY_LIFETIME_SECONDS")
 
     #: The model endpoint assist asks, by the workbench's model protocol (`annotator.model_endpoint`, ADR 0023). The
     #: workbench deploys no model: unset, this deployment has no assist, and says so.
@@ -72,11 +85,14 @@ class AnnotatorSettings(GovernedMediaSettings):
     #: the database. Unset, no other service is granted a read.
     state_descriptor_reader: str | None = Field(default=None, pattern=r"^[a-z_][a-z0-9_]{0,62}$", alias="ANNOTATOR_STATE_DESCRIPTOR_READER")
 
-    #: How long a publish run's lease on its project lasts past each renewal. Renewed between the saga's steps, so it is
-    #: set to outlast the longest single step, the catalog create (up to `CREATE_ATTEMPTS` calls of pylance's REST client,
-    #: whose own request timeout is not measured here). A step that outlasts it anyway lets a second run start beside
-    #: the first, which the saga's idempotency by publish token makes safe (`annotator.projects.saga`).
-    publish_lease_seconds: int = Field(default=300, ge=30, le=3600, alias="ANNOTATOR_PUBLISH_LEASE_SECONDS")
+    #: How long a publish run's lease on its project lasts past each renewal. A live run renews it every third of it by
+    #: a heartbeat whatever step it is in (`PublishRunner`), and before each step, send and wait, so the lease lapses
+    #: only when its process stops renewing (frozen, or cut off from the database); every write of such a run is then
+    #: fenced out (`PublishFence`) and another replica's re-drive takes the publish over within a lease and a sweep. Each
+    #: step records its start (`publish_progress_at`, shown on the Publish screen), and every call it makes is bounded:
+    #: a send by 120 s (`workbench.lancekit.catalog.WRITE_TIMEOUT_S`), a wait on a key an unfinished request holds by
+    #: 160 s (`IN_FLIGHT_WAITS_S`), a store statement by its timeout.
+    publish_lease_seconds: int = Field(default=300, ge=240, le=3600, alias="ANNOTATOR_PUBLISH_LEASE_SECONDS")
     #: How often each replica looks for publishes no live run holds, with jitter of up to a fifth either way.
     publish_redrive_seconds: float = Field(default=30.0, gt=0, le=600, alias="ANNOTATOR_PUBLISH_REDRIVE_SECONDS")
     #: The most publish runs one replica drives at once. Each run takes a pooled connection only for one store call at a
@@ -97,6 +113,21 @@ class AnnotatorSettings(GovernedMediaSettings):
         if self.model_endpoint_url is not None and self.model_endpoint_token_file is None:
             raise ValueError("ANNOTATOR_MODEL_ENDPOINT_URL needs ANNOTATOR_MODEL_ENDPOINT_TOKEN_FILE: the token the annotator presents to the endpoint")
         return self
+
+    def publish_target(self, organisation: str) -> str:
+        """The namespace ``organisation``'s publishes land in: ``<ANNOTATOR_PUBLISH_WAREHOUSE>$<organisation>``.
+
+        Raises:
+            ValueError: ``organisation`` is not a name a lakehouse namespace may take.
+        """
+        if not is_safe_project(organisation):
+            raise ValueError(f"organisation {organisation!r} is not a name a lakehouse namespace takes (lowercase letters, digits and hyphens, 3-63)")
+        return f"{self.publish_warehouse}{CATALOG_DELIMITER}{organisation}"
+
+    @property
+    def key_trusted_seconds(self) -> float:
+        """How long after a write was first sent its key is trusted to answer a resend: the lifetime less an hour."""
+        return float(self.lakehouse_key_lifetime_seconds - 3_600)
 
     @property
     def model_endpoint(self) -> ModelEndpoint:

@@ -27,9 +27,9 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.catalog import bounded
 from workbench.lancekit.descriptor import Declared
-from workbench.lancekit.registry import DatasetHandle
+from workbench.lancekit.registry import TABLE_UUID_PROPERTY, DatasetHandle
 from workbench.media.state import dataset_handle
-from workbench.sources import RaskSource, annotatable, connect_as
+from workbench.sources import NamespaceSource, RaskSource, TablesSource, annotatable, connect_as
 
 
 if TYPE_CHECKING:
@@ -71,8 +71,9 @@ def resolve(state: AppState, dataset_id: str | None, caller: LakehouseCaller) ->
     return Corpus(id=handle.id, declared=handle.descriptor.declared, handle=handle)
 
 
-def _is_table(client: lance_namespace.LanceNamespace, identifier: list[str]) -> bool:
-    """Whether the catalog holds ``identifier`` as a table; a nested namespace of the same depth answers no.
+def _table_uuid(client: lance_namespace.LanceNamespace, source: RaskSource | NamespaceSource | TablesSource, identifier: list[str]) -> str | None:
+    """The table the catalog holds at ``identifier``, by the identity its source gives it (`table_identity`: a
+    lakehouse's ``rask.uuid``, none elsewhere), or :class:`lance_namespace.TableNotFoundError` when it holds no table there.
 
     Asked with DescribeTable, which the spec answers TableNotFound for anything but a table, asking no credential (a
     classification reads no bytes) and bounded like every catalog call (`workbench.lancekit.catalog.bounded`, whose
@@ -80,11 +81,8 @@ def _is_table(client: lance_namespace.LanceNamespace, identifier: list[str]) -> 
     NamespaceExists are not: measured 2026-11-14 on lance-namespace's ``dir`` catalog (pylance 13.0.0), each answers
     yes for a nested namespace's id and for a table's id alike.
     """
-    try:
-        bounded(lambda: client.describe_table(lance_namespace.DescribeTableRequest(id=identifier, vend_credentials=False)))
-    except lance_namespace.TableNotFoundError:
-        return False
-    return True
+    described = bounded(lambda: client.describe_table(lance_namespace.DescribeTableRequest(id=identifier, vend_credentials=False)))
+    return (described.properties or {}).get(TABLE_UUID_PROPERTY) if isinstance(source, RaskSource) else None
 
 
 def not_annotatable(state: AppState, names: list[str]) -> list[str]:
@@ -101,11 +99,21 @@ def not_annotatable(state: AppState, names: list[str]) -> list[str]:
     return reasons
 
 
+class InputTable(BaseModel):
+    """The table an item's captured version is a version of: its qualified name, and the identity its source gives it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    #: A lakehouse's ``rask.uuid`` for it, as DescribeTable answered the sender; None where the source gives none.
+    uuid: str | None = None
+
+
 class Inputs(BaseModel):
     """What the caller's sources show of the names a send carries: each one's input table, and why each plain dataset's
     items cannot be sent."""
 
-    found: dict[str, str | None]
+    found: dict[str, InputTable | None]
     plain: dict[str, str]
 
 
@@ -123,18 +131,25 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
     asked.
     """
     sources = state.settings.sources
-    found: dict[str, str | None] = {}
+    found: dict[str, InputTable | None] = {}
     plain: dict[str, str] = {}
     for name in names:
         try:
             located = sources.locate(name)
             client = connect_as(located.source, caller)
-            if len(located.identifier) >= (3 if isinstance(located.source, RaskSource) else 1) and _is_table(client, located.identifier):
-                found[name] = name
-            else:
+            table: InputTable | None = None
+            if len(located.identifier) >= (3 if isinstance(located.source, RaskSource) else 1):
+                try:
+                    table = InputTable(name=name, uuid=_table_uuid(client, located.source, located.identifier))
+                except lance_namespace.TableNotFoundError:
+                    table = None
+            if table is None:
                 corpus = resolve(state, name, caller)
                 search = corpus.declared.search
-                found[name] = corpus.handle.qualified_table(search.row_table) if search else None
+                if search:
+                    row_table = corpus.handle.table_id(search.row_table)
+                    table = InputTable(name=corpus.handle.qualified_table(search.row_table), uuid=_table_uuid(client, located.source, row_table))
+            found[name] = table
         except NoDescriptor as exc:
             plain[name] = str(exc)
         except (

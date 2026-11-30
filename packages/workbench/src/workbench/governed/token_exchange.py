@@ -43,6 +43,7 @@ from typing import Final
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from workbench.deadline import request_within
 from workbench.exceptions import ServiceUnavailableError, UnauthorizedError
 from workbench.governed.dpop import challenge
 from workbench.governed.settings import LakehouseDelegation
@@ -257,7 +258,7 @@ class LakehouseTokens:
     def _endpoint(self) -> str:
         if self._token_endpoint is None:
             try:
-                answer = self._http.get(self._discovery)
+                answer = request_within(self._http, "GET", self._discovery, seconds=HTTP_TIMEOUT_SECONDS)
                 answer.raise_for_status()
                 endpoint = _Discovery.model_validate_json(answer.content).token_endpoint
             except (httpx.HTTPError, ValidationError) as exc:
@@ -281,7 +282,7 @@ class LakehouseTokens:
     def _ask(self, form: dict[str, str], *, exchange: bool) -> _Cached:
         grant = "token_exchange" if exchange else "client_credentials"
         try:
-            answer = self._http.post(self._endpoint(), data=form, auth=(self._client_id, self._secret()))
+            answer = request_within(self._http, "POST", self._endpoint(), seconds=HTTP_TIMEOUT_SECONDS, data=form, auth=(self._client_id, self._secret()))
         except httpx.HTTPError as exc:
             log.error("token_request_unreachable", extra={"grant": grant})
             raise ServiceUnavailableError("the identity provider could not be reached") from exc

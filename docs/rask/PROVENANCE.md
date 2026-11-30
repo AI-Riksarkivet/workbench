@@ -9,15 +9,14 @@ The workbench is a client of a rask lakehouse and reaches it only through what r
 
 Data goes through stock `lance_namespace` and pylance on credentials the catalog vends.
 
-These four files are copied unchanged from `AI-Riksarkivet/rask` at `e2e5813ff` (`docs/`, 2026-11-30), the commit the
-development estate's lakehouse image (`lance-rest-catalog:e2e5813ff`) is built from. Links inside
+These four files are copied unchanged from `AI-Riksarkivet/rask` at `a4b14703c` (`docs/`, 2026-11-30), the commit the
+development estate's lakehouse image (`lance-rest-catalog:a4b14703c`) is built from. Links inside
 them that point at rask's own tree (`adr/`, `lance_docs/`) resolve in rask's repository, not here. Refresh them with:
 
 ```bash
 for f in catalog-openapi.json lineage-openapi.json COMMIT-EVENTS.md WRITE-GOVERNANCE.md; do
   git -C <rask checkout> show <sha>:docs/$f > docs/rask/$f
 done
-bun --cwd=frontend run gen:types
 ```
 
 where `<sha>` is the commit the development estate's lakehouse image is built from (its `lance-rest-catalog` tag), so

@@ -44,14 +44,60 @@ export const LegalEventSchema = v.object({
 });
 export type LegalEvent = v.InferOutput<typeof LegalEventSchema>;
 
+/** What the lakehouse's lineage holds of a publish, as the annotator read it back from the provenance door. */
+const PublishLineageSchema = v.object({
+	read_at: v.string(),
+	run_id: v.string(),
+	versions: v.optional(v.array(v.number()), []),
+	/** The run's inputs the lakehouse recorded, by qualified name. */
+	inputs: v.optional(v.array(v.string()), []),
+	/** Whether every version the publish wrote is recorded as its run's commit, with the inputs it named. */
+	holds: v.boolean(),
+	problem: v.nullish(v.string()),
+});
+
 const PublishRecordSchema = v.object({
 	table_id: v.string(),
 	namespace: v.string(),
+	/** The version at which the table holds every published row. */
 	version: v.number(),
-	tag: v.nullish(v.string()),
 	publish_id: v.string(),
 	published_at: v.string(),
 	published_by: v.string(),
+	rows: v.optional(v.number(), 0),
+	versions: v.optional(v.array(v.number()), []),
+	inputs: v.optional(v.array(v.string()), []),
+	lineage: v.nullish(PublishLineageSchema),
+});
+
+/** What a publish in progress has written, batch by batch: what stands when it fails part way. */
+const PublishWritesSchema = v.object({
+	table_id: v.string(),
+	batches: v.number(),
+	rows: v.number(),
+	planned: v.optional(
+		v.array(
+			v.object({
+				index: v.number(),
+				start: v.number(),
+				end: v.number(),
+				digest: v.nullish(v.string()),
+				version: v.nullish(v.number()),
+			}),
+		),
+		[],
+	),
+});
+
+/** A publish given up after it failed: the partial table it left in the lakehouse, which no publish marked whole. */
+const AbandonedPublishSchema = v.object({
+	publish_id: v.string(),
+	table_id: v.string(),
+	version: v.nullish(v.number()),
+	batches_written: v.number(),
+	batches: v.number(),
+	abandoned_at: v.string(),
+	abandoned_by: v.string(),
 });
 
 /** One typed field an annotation of its owning class must (or may) answer. */
@@ -165,7 +211,11 @@ export const ProjectSchema = v.object({
 	published: v.nullish(PublishRecordSchema),
 	publish_error: v.nullish(v.string()),
 	publish_progress: v.nullish(v.string()),
+	/** When the publish last recorded a step: how long it has shown no progress. */
+	publish_progress_at: v.nullish(v.string()),
 	pending_target_namespace: v.nullish(v.string()),
+	pending_writes: v.nullish(PublishWritesSchema),
+	abandoned_publishes: v.optional(v.array(AbandonedPublishSchema), []),
 	/** The model that judges the project's submissions, as the deployment's model endpoint names it; empty: none. */
 	judge_model: v.optional(v.string(), ''),
 	/** How the project's queue is ordered (ADR 0034): by its sampling model's doubt (`least_sure`), by how unlike the

@@ -1,31 +1,24 @@
 """The lakehouse side of the publish saga — the concrete :class:`~annotator.projects.saga.Publisher`.
 
-Posts through the catalog's REST API over the stock Lance Namespace SDK, the stack the media plane's
-merge transport uses (`workbench.lancekit.catalog`) — **the annotator never writes Lance directly**
-(§7.1): the catalog is what places the new table in its namespace's authorization graph and emits the
-``CREATE`` RunEvent.
+Posts through the catalog's REST API over the stock Lance Namespace SDK (`workbench.lancekit.catalog`) — **the annotator
+never writes Lance directly** (§7.1): the catalog is what places the new table in its namespace's authorization graph
+and records every commit's run on lineage.
 
-Retry safety maps onto the catalog's own contract: ``create`` posts ``mode=exist_ok``. Fresh id ⇒ the
-catalog creates and emits the event. Replayed id ⇒ the catalog KEEPS the existing table and returns its
-version — exactly the "existing table with this id is success" the saga relies on.
+Every write carries an ``Idempotency-Key`` (`docs/rask/catalog-openapi.json`, the keyed doors: the namespace's create,
+the table's create and its insert). A resend of the same bytes under the key is answered with the first request's
+answer and commits nothing; another body under it is refused (code 13). So a write whose answer did not say whether it
+applied (a 503, code 18, none in time) is sent again exactly as it was, at most :data:`WRITE_ATTEMPTS` times in all: the
+catalog either answers the commit that landed or makes it now. The table's create also posts ``mode=exist_ok``, which
+keeps a table this publish already made.
 
-The publish tags nothing. A tag in the lakehouse is a publication pointer, created and moved by an owner
-or a publisher, and the workbench's identity is neither: a service is never made the owner of what it
-creates, and its grant is writer on the target. The version the create returns, which the project records
-and whose commit names the publish as its run, is the publish's reference; blessing it is the tenant's act
-at the catalog's publish door.
+The publish tags nothing. A tag in the lakehouse is a publication pointer, created and moved by an owner or a publisher,
+and the workbench's identity is neither: a service is never made the owner of what it creates, and its grant is writer
+on the publish warehouse. The version the last batch committed, which the project records, is the publish's reference.
 
-A create is never sent a second time before the table is read back at its id: a 503 (code 17) does not prove the
-create's Lance write will not still land, and an answer pylance reports as code 18, or none in time, says its outcome is
-unknown. A table that stands gives the publish its version. One that does not is sent again after a 503, at most
-:data:`CREATE_ATTEMPTS` times in all, which ``mode=exist_ok`` makes safe; after an unknown outcome the publish fails
-saying so, and a later publish converges on the same table id.
-
-**The saga publishes as the workbench's own identity**: a token addressed to the lakehouse that the
-workbench's confidential client takes with the client-credentials grant, after the annotator's own
-`can_publish` check passed. The lakehouse decides whether that identity may write the target, and
-``x-lance-originator`` names the person the publish is for, so the commit's run names them. The saga
-outlives the person's request, so it never acts on their token.
+**The saga publishes as the workbench's own identity**: a token addressed to the lakehouse that the workbench's
+confidential client takes with the client-credentials grant, after the annotator's own `can_publish` check passed. The
+lakehouse decides whether that identity may write the target, and ``x-lance-originator`` names the person the publish
+is for, so the commit's run names them. The saga outlives the person's request, so it never acts on their token.
 
 :class:`PublishRunner` drives the saga: the `publish` door hands it the project once the transition commits, and each
 replica's re-drive claims any publishing project whose run stopped. A run holds a lease on its project's row, so one
@@ -40,19 +33,34 @@ import logging
 import os
 import random
 import socket
-import time
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine
-from typing import TYPE_CHECKING, Any
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import quote
 
-from lance_namespace import DescribeNamespaceRequest, LanceNamespace
+import httpx
+import lance
+import lance_namespace
+from lance_namespace import CreateNamespaceRequest, DescribeNamespaceRequest, LanceNamespace
 
 from annotator.core.config import get_annotator_settings
-from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, PublishPlan, PublishRefusal, publish_namespace
-from annotator.projects.saga import LostLease, Publisher, PublishOutcome, run_publish
-from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError
+from annotator.projects.models import PublishFence, PublishFenced
+from annotator.projects.publish import PublishRefusal
+from annotator.projects.saga import LostLease, Publisher, PublishOutcome, PublishRun, VersionProvenance, run_publish
+from workbench.deadline import request_within
+from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseTokens
-from workbench.lancekit.catalog import CommitOutcomeUnknownError, NamespaceCatalogWriteTransport, connect_catalog, translate_catalog_errors
+from workbench.lancekit.catalog import (
+    CALL_TIMEOUT_S,
+    CommitOutcomeUnknownError,
+    KeyInFlightError,
+    NamespaceCatalogWriteTransport,
+    NamespaceExistsError,
+    bounded,
+    connect_catalog,
+    create_namespace,
+    translate_catalog_errors,
+)
 from workbench.naming import CATALOG_DELIMITER
 from workbench.sources import SOURCE_SEPARATOR
 
@@ -65,40 +73,46 @@ logger = logging.getLogger(__name__)
 
 #: The catalog Context headers that name a write's run and its inputs (`docs/rask/WRITE-GOVERNANCE.md`,
 #: `docs/rask/COMMIT-EVENTS.md`): the run is the commit's OpenLineage parent, a UUID run id with its job's namespace and
-#: name.
+#: name, all three or none.
 RUN_ID_HEADER = "x-rask-run-id"
 JOB_NAMESPACE_HEADER = "x-rask-job-namespace"
 JOB_HEADER = "x-rask-job"
 INPUTS_HEADER = "x-rask-inputs"
+#: The header a keyed write door reads its key from.
+IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
 #: The namespace property under which the catalog requires every data write beneath to name its run and inputs.
 REQUIRES_RUN_PROPERTY = "rask.requires_run"
 #: The job a publish is a run of.
 PUBLISH_JOB = ("annotator", "annotate.publish")
+#: The whole of one call to a table's management door (its provenance, what the workbench may do on an input), from
+#: its connect to its answer's last byte (`workbench.deadline.request_within`): a catalog trickling its answer is cut
+#: here like one that does not answer.
+MANAGEMENT_DEADLINE_S: Final = CALL_TIMEOUT_S
+#: What the lakehouse names the permission to read a table's rows (`docs/rask/catalog-openapi.json`, MyPermissionsResponse).
+CAN_READ_DATA: Final = "can_read_data"
 
-#: Attempts at the publish's create before it fails the saga run. A dropped connection or an unanswered call is retried
-#: here rather than failing the publish, and retrying is safe by construction, not by hope: `create` posts
-#: `mode=exist_ok`, the property this module's retry-safety argument rests on. pylance 13.0.0's REST client retries
-#: nothing itself (measured 2026-11-02: one attempt against a reset connection, then an error).
-CREATE_ATTEMPTS = 3
+#: Attempts at one write before it fails the saga run. A dropped connection or an unanswered call is sent again here
+#: rather than failing the publish, and sending it again is safe by construction: the same bytes under the same key
+#: (module docstring). pylance 13.0.0's REST client retries nothing itself (measured 2026-11-02: one attempt against a
+#: reset connection, then an error).
+WRITE_ATTEMPTS = 3
 #: The pause before the second attempt, doubled before each later one.
-CREATE_BACKOFF_S = 0.5
-
-
-def _arrow_stream_bytes(plan: PublishPlan) -> bytes:
-    """The plan's rows as an Arrow-IPC stream body for the catalog's create. Explicit schema, so an
-    all-sentinel publish still produces correctly-typed columns."""
-    import pyarrow as pa  # noqa: PLC0415 - heavy import, publish path only
-
-    from workbench.arrow_ipc import encode_arrow_stream  # noqa: PLC0415 - keeps pyarrow off module import
-
-    return encode_arrow_stream(pa.Table.from_pylist(plan.rows, schema=PUBLISHED_LABELS_SCHEMA))
+WRITE_BACKOFF_S = 0.5
+#: Extends the run's publish lease, raising `LostLease` once the run holds none.
+type Renew = Callable[[], Awaitable[None]]
+#: The waits before each resend of a write the catalog answered 409 code 14, an earlier request under its key not
+#: finished. pylance's error carries no response headers, so no `Retry-After` can be read (and rask's problem mapping sets
+#: one on a 503 only: `lakehouse/problems/ns_errors.py` at `a4b14703c`); these together outlast the 300 s lease rask
+#: holds an unanswered claim for (`catalog/services/idempotency_records.py` `LEASE`), after which a resend takes the key
+#: over and is answered from the commit the first attempt stamped, or runs.
+IN_FLIGHT_WAITS_S: tuple[float, ...] = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0)
 
 
 class CatalogPublisher:
     """`saga.Publisher` over the catalog's REST API, through the stock Lance Namespace SDK.
 
-    The create is a blocking SDK call, so it runs in a worker thread; a namespace is built per call, carrying that call's
-    bearer and context headers."""
+    Each call is a blocking SDK call, so it runs in a worker thread; a namespace client is built per call, carrying that
+    call's bearer and context headers."""
 
     def __init__(
         self,
@@ -140,52 +154,125 @@ class CatalogPublisher:
         """
         return {"x-lance-originator": self._originator} if self._originator else {}
 
-    async def create_table(
-        self,
-        table_id: str,
-        plan: PublishPlan,
-        *,
-        properties: dict[str, str],
-        run_id: str,
-        inputs: list[tuple[str, int]],
-    ) -> int:
-        """Create (or converge on) the published table; return its version."""
-        body = await asyncio.to_thread(_arrow_stream_bytes, plan)
-        headers = {**self._headers(), RUN_ID_HEADER: run_id, JOB_NAMESPACE_HEADER: PUBLISH_JOB[0], JOB_HEADER: PUBLISH_JOB[1]}
-        if inputs:
-            headers[INPUTS_HEADER] = json.dumps([{"table": self._in_lakehouse(table), "version": version} for table, version in inputs])
-        catalog = NamespaceCatalogWriteTransport(
-            connect_catalog(self._base_url, token=self._token, delimiter=self._delimiter, headers=headers),
-            table_id.split(self._delimiter),
-        )
-        version = await asyncio.to_thread(_create_with_retries, catalog, body, properties)
-        return version or 1
+    def _client(self, headers: dict[str, str] | None = None) -> LanceNamespace:
+        return connect_catalog(self._base_url, token=self._token, delimiter=self._delimiter, headers={**self._headers(), **(headers or {})})
+
+    async def create_namespace(self, namespace: str, *, key: str, renew: Renew | None = None) -> None:
+        """Create ``namespace`` with ``ExistOk`` under ``key``, declaring no property; one the catalog answers exists
+        (code 2, and only that) is success too, as some catalogs answer an ``ExistOk`` create of an existing namespace
+        (lance-namespace's ``dir``, measured 2026-11-30 on pylance 13.0.0)."""
+        client = self._client({IDEMPOTENCY_KEY_HEADER: key})
+        request = CreateNamespaceRequest(id=namespace.split(self._delimiter), mode="ExistOk")
+        await _sent_again(f"the namespace {namespace}'s create", lambda: _create_namespace(client, request), renew)
+
+    async def write_batch(self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Renew | None = None) -> int:
+        """Write one batch under ``key``: the table's create (``exist_ok``) or an insert. Answers its version."""
+        headers = {IDEMPOTENCY_KEY_HEADER: key, RUN_ID_HEADER: run.run_id, JOB_NAMESPACE_HEADER: PUBLISH_JOB[0], JOB_HEADER: PUBLISH_JOB[1]}
+        if run.inputs:
+            headers[INPUTS_HEADER] = json.dumps([{"table": self._in_lakehouse(table), "version": version} for table, version in run.inputs])
+        door = NamespaceCatalogWriteTransport(self._client(headers), table_id.split(self._delimiter))
+        what = f"the create of {table_id}" if create else f"an insert into {table_id}"
+
+        def write() -> int | None:
+            return door.create(body, mode="exist_ok") if create else door.insert(body)
+
+        version = await _sent_again(what, write, renew)
+        if version is None:
+            raise CommitOutcomeUnknownError(f"{what} was answered with no version, so what it committed is unknown")
+        return version
+
+    async def table_rows(self, table_id: str) -> tuple[int, int] | None:
+        """The table's latest version and how many rows it holds, read with stock pylance through the catalog as the
+        workbench, on the credential it vends; None when the catalog holds no table at ``table_id``."""
+        return await asyncio.to_thread(self._table_rows, table_id)
+
+    def _table_rows(self, table_id: str) -> tuple[int, int] | None:
+        client = self._client()
+        try:
+            dataset = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id.split(self._delimiter)))
+        except lance_namespace.TableNotFoundError:
+            return None
+        return dataset.version, bounded(dataset.count_rows)
 
     async def requires_run(self, namespace: str) -> bool:
         """Whether any namespace on ``namespace``'s path, the warehouse first, declares the run rule, read as the catalog
         reads it (`docs/rask/WRITE-GOVERNANCE.md`): ``rask.requires_run = "true"`` among its properties. A namespace that
-        does not exist declares nothing; the create then answers its own refusal.
-
-        Every row on the path is one the workbench's client may describe once it holds a grant on the target: the
-        lakehouse lets a grant beneath a warehouse or namespace see that container (`can_get_metadata` is
-        `describer_effective or visible_below from child` on both, where `describer_effective` includes every reader,
-        rask `packages/lakehouse/src/lakehouse/governed/auth/model.fga` at `82a5b7e42`), and serves a describe on a
-        warehouse's own one-segment name.
+        does not exist declares nothing.
 
         Raises:
             PublishRefusal: The catalog refused to describe a namespace on the path, so whether the target requires a run
                 cannot be told; the publish is refused rather than guessed.
         """
         path = namespace.split(self._delimiter)
-        client = connect_catalog(self._base_url, token=self._token, delimiter=self._delimiter, headers=self._headers())
-        return await asyncio.to_thread(_declares_run_rule, client, path, self._delimiter)
+        return await asyncio.to_thread(_declares_run_rule, self._client(), path, self._delimiter)
+
+    async def unreadable(self, tables: list[str]) -> list[str]:
+        """Of ``tables``, those the workbench's identity may not read, asked at the lakehouse's own door as that identity:
+        ``POST /management/v1/table/{id}/access/my-permissions`` (`docs/rask/catalog-openapi.json`). A table it will not
+        even describe to the workbench (401, 403, 404) is one it may not read.
+
+        Raises:
+            ServiceUnavailableError: The lakehouse did not answer, so whether it would take the inputs cannot be told.
+        """
+        return await asyncio.to_thread(self._unreadable, tables)
+
+    def _unreadable(self, tables: list[str]) -> list[str]:
+        refused: list[str] = []
+        with httpx.Client(follow_redirects=False) as http:
+            for table in tables:
+                answer = self._management(http, "post", self._in_lakehouse(table), "access/my-permissions", {})
+                if answer.status_code in (401, 403, 404) or answer.json().get("permissions", {}).get(CAN_READ_DATA) is not True:
+                    refused.append(table)
+        return refused
+
+    async def provenance(self, table_id: str, version: int) -> VersionProvenance | None:
+        """``GET /management/v1/table/{id}/provenance?version=`` as the workbench (`docs/rask/catalog-openapi.json`,
+        VersionProvenance): None where the lakehouse recorded no commit of that version (404)."""
+        return await asyncio.to_thread(self._provenance, table_id, version)
+
+    def _provenance(self, table_id: str, version: int) -> VersionProvenance | None:
+        with httpx.Client(follow_redirects=False) as http:
+            answer = self._management(http, "get", table_id.split(self._delimiter), "provenance", {"version": str(version)})
+        if answer.status_code == 404:
+            return None
+        body = answer.json()
+        return VersionProvenance(
+            version=body["version"],
+            run_id=body.get("run_id"),
+            inputs=sorted(f"{self._source}{SOURCE_SEPARATOR}{entry['name']}" for entry in body.get("inputs", [])),
+            complete=body.get("complete", True),
+        )
+
+    def _management(self, http: httpx.Client, method: str, table_id: list[str], door: str, params: dict[str, str]) -> httpx.Response:
+        """One call to a table's management door as the workbench, its id written with the catalog's delimiter.
+
+        Raises:
+            ServiceUnavailableError: No answer, or one other than 200 and the refusals 401, 403 and 404.
+        """
+        identifier = quote(self._delimiter.join(table_id), safe="")
+        headers = {**self._headers(), **({"Authorization": f"Bearer {self._token()}"} if self._token is not None else {})}
+        url = f"{self._base_url.rstrip('/')}/management/v1/table/{identifier}/{door}"
+        try:
+            answer = request_within(http, method.upper(), url, seconds=MANAGEMENT_DEADLINE_S, params={"delimiter": self._delimiter, **params}, headers=headers)
+        except httpx.HTTPError as exc:
+            raise ServiceUnavailableError(f"the lakehouse did not answer at {door}") from exc
+        if answer.status_code not in (200, 401, 403, 404):
+            raise ServiceUnavailableError(f"the lakehouse answered {answer.status_code} at {door} of {self._delimiter.join(table_id)}")
+        return answer
+
+
+def _create_namespace(client: LanceNamespace, request: CreateNamespaceRequest) -> None:
+    try:
+        create_namespace(client, request)
+    except NamespaceExistsError:
+        logger.info("namespace %s exists already", request.id)
 
 
 def _declares_run_rule(client: LanceNamespace, path: list[str], delimiter: str) -> bool:
     for depth in range(1, len(path) + 1):
         try:
             with translate_catalog_errors():
-                described = client.describe_namespace(DescribeNamespaceRequest(id=path[:depth]))
+                described = bounded(lambda depth=depth: client.describe_namespace(DescribeNamespaceRequest(id=path[:depth])))
         except NotFoundError:
             continue
         except ForbiddenError as exc:
@@ -199,52 +286,44 @@ def _declares_run_rule(client: LanceNamespace, path: list[str], delimiter: str) 
     return False
 
 
-def _create_with_retries(catalog: NamespaceCatalogWriteTransport, body: bytes, properties: dict[str, str]) -> int | None:
-    """The create, read back at its id after any answer that did not give its version, and sent again only after a 503
-    whose read-back found no table, until :data:`CREATE_ATTEMPTS` are spent.
+async def _sent_again[T](what: str, write: Callable[[], T], renew: Renew | None) -> T:
+    """``write`` (a blocking call, run off the loop), sent again as it was, the same bytes under the same key, after an
+    answer that did not say whether it applied, until :data:`WRITE_ATTEMPTS` are spent; and after a 409 code 14 (an
+    earlier request under the key not finished) once the next wait of that episode of 409s has passed
+    (:data:`IN_FLIGHT_WAITS_S`, from its first again for each episode, an episode beginning after any other answer).
+
+    ``renew`` extends the run's publish lease before every send and every wait, and raises `LostLease` once the run holds
+    none, so no send or wait outlasts the lease: the longest stretch between two renewals is one send
+    (`WRITE_TIMEOUT_S`) or one wait (the longest of :data:`IN_FLIGHT_WAITS_S`).
 
     Raises:
-        CommitOutcomeUnknownError: The create's outcome is unknown and the table is not there, or could not be read back.
-        ServiceUnavailableError: Every attempt was answered 503 and no table stands.
+        CommitOutcomeUnknownError: The last attempt's outcome is unknown.
+        ServiceUnavailableError: The last attempt was refused 503.
+        KeyInFlightError: The key was still held by an unfinished request after every wait of an episode.
     """
     attempt = 1
+    waits: Iterator[float] | None = None
     while True:
+        if renew is not None:
+            await renew()
         try:
-            return catalog.create(body, mode="exist_ok", properties=properties)
-        except CommitOutcomeUnknownError as exc:
-            version = _read_back(catalog, exc)
-            if version is None:
-                raise CommitOutcomeUnknownError(
-                    f"{exc}, and the table is not there yet, though it may still land: publish again, which converges on the same table"
-                ) from exc
-            logger.warning("the publish's create had an unknown outcome; the table stands at version %d", version)
-            return version
-        except ServiceUnavailableError as exc:
-            version = _read_back(catalog, exc)
-            if version is not None:
-                logger.warning("the catalog answered the publish's create 503, and the table stands at version %d", version)
-                return version
-            if attempt == CREATE_ATTEMPTS:
+            return await asyncio.to_thread(write)
+        except KeyInFlightError as exc:
+            waits = waits if waits is not None else iter(IN_FLIGHT_WAITS_S)
+            wait = next(waits, None)
+            if wait is None:
                 raise
-            logger.warning("the catalog did not take the publish's create (attempt %d of %d); sending it again", attempt, CREATE_ATTEMPTS)
-            time.sleep(CREATE_BACKOFF_S * 2 ** (attempt - 1))
+            logger.warning("%s met an earlier request under its key that has not finished; sending it again in %.0f s", what, wait, exc_info=exc)
+        except (CommitOutcomeUnknownError, ServiceUnavailableError) as exc:
+            waits = None
+            if attempt == WRITE_ATTEMPTS:
+                raise
+            wait = WRITE_BACKOFF_S * 2 ** (attempt - 1)
+            logger.warning("%s met '%s' (attempt %d of %d); sending it again under its key", what, exc, attempt, WRITE_ATTEMPTS)
             attempt += 1
-
-
-def _read_back(catalog: NamespaceCatalogWriteTransport, cause: DomainError) -> int | None:
-    """The table's version as the catalog holds it, or ``None`` when it answers that no table stands at the id.
-
-    A refusal (403) is not taken for absence: rask answers a missing name 404 only to a caller that sees above it.
-
-    Raises:
-        CommitOutcomeUnknownError: The table could not be read back, so whether ``cause``'s create applied is unknown.
-    """
-    try:
-        return catalog.version()
-    except (ServiceUnavailableError, ForbiddenError) as exc:
-        raise CommitOutcomeUnknownError(
-            f"the publish's create met '{cause}', so whether it applied is unknown, and the table could not be read back: {exc}"
-        ) from exc
+        if renew is not None:
+            await renew()
+        await asyncio.sleep(wait)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -265,8 +344,11 @@ class PublishRunner:
     the saga's steps and releases it when it ends, and holds no connection between store calls. At most `concurrency`
     runs go at once in one replica; a publish beyond that waits for the next sweep, here or in another replica.
 
-    Two runs of one publish can overlap only when a lease lapsed under a step slower than the lease: the saga's
-    idempotency by publish token makes that safe (`annotator.projects.saga`).
+    A run's lease is renewed by a heartbeat every third of the lease for as long as the run lasts, whatever step it is in
+    (building a plan, encoding a batch, a write and its waits), besides the renewal before each step, send and wait; so a
+    live process never loses its lease to a slow step. Two runs of one publish overlap only when a process stops
+    renewing (frozen, or cut off from the database): every write of the stale one is then fenced out
+    (`annotator.projects.models.PublishFence`), and each write's key makes the overlap safe in the lakehouse.
     """
 
     def __init__(
@@ -278,10 +360,13 @@ class PublishRunner:
         redrive_seconds: float,
         concurrency: int,
         publisher_for: PublisherFactory | None = None,
+        heartbeat_seconds: float | None = None,
     ) -> None:
         self._store = store
         self._tokens = tokens
         self._lease_seconds = lease_seconds
+        #: How often a run's heartbeat renews its lease: a third of the lease unless named.
+        self._heartbeat_seconds = heartbeat_seconds if heartbeat_seconds is not None else lease_seconds / 3
         self._redrive_seconds = redrive_seconds
         self._concurrency = concurrency
         self._publisher_for = publisher_for or self._catalog_publisher
@@ -320,7 +405,7 @@ class PublishRunner:
             return []
         self._reserved += free
         try:
-            claimed = await self._store.claim_publish(self.owner, self._lease_seconds, limit=free)
+            claimed = await self._store.claim_publish(self.owner, self._lease_seconds, limit=free, holding=list(self._runs))
         finally:
             self._reserved -= free
         for project_id in claimed:
@@ -358,8 +443,20 @@ class PublishRunner:
             if not await self._store.renew_publish(project_id, self.owner, self._lease_seconds):
                 raise LostLease(f"the publish lease on project {project_id} is no longer {self.owner}'s")
 
+        async def heartbeat() -> None:
+            while True:
+                await asyncio.sleep(self._heartbeat_seconds)
+                try:
+                    await renew()
+                except LostLease:
+                    logger.info("the publish lease on project %s lapsed; the run's next write is fenced out", project_id)
+                    return
+                except Exception:
+                    logger.warning("the publish lease on project %s could not be renewed this beat", project_id, exc_info=True)
+
+        beating = asyncio.get_running_loop().create_task(heartbeat())
         try:
-            outcome = await self.run(project_id, renew=renew)
+            outcome = await self.run(project_id, renew=renew, owner=self.owner)
             if outcome is not None:
                 logger.info(
                     "published project %s: table %s v%d (%d rows, %d shapes)%s",
@@ -370,20 +467,22 @@ class PublishRunner:
                     outcome.shapes,
                     " [converged]" if outcome.already_published else "",
                 )
-        except LostLease:
+        except (LostLease, PublishFenced):
             logger.info("the publish of project %s moved to another run", project_id)
         except Exception:
             # `run_publish` already fired `publish_failed` with the reason, a resting state the publish door retries
             # from. This log is the operator-facing trace.
             logger.exception("publish saga failed for project %s", project_id)
         finally:
+            beating.cancel()
+            await asyncio.gather(beating, return_exceptions=True)
             try:
                 await self._store.release_publish(project_id, self.owner)
             except Exception:
                 # The lease then lapses at its expiry instead; whatever ended the run above stays what is reported.
                 logger.warning("could not release the publish lease on project %s; it lapses at its expiry", project_id, exc_info=True)
 
-    async def run(self, project_id: str, *, renew: Callable[[], Awaitable[None]] | None = None) -> PublishOutcome | None:
+    async def run(self, project_id: str, *, renew: Callable[[], Awaitable[None]] | None = None, owner: str | None = None) -> PublishOutcome | None:
         """Run the saga for one project.
 
         Reads the pinned target namespace and the person the publish is for off the project — the door authorized THAT
@@ -393,7 +492,8 @@ class PublishRunner:
         if project is None:
             logger.warning("a publish of project %s was started, and the project does not exist", project_id)
             return None
-        namespace = project.pending_target_namespace or publish_namespace(project.publish_warehouse, get_annotator_settings().publish_namespace)
+        settings = get_annotator_settings()
+        namespace = project.pending_target_namespace or settings.publish_target(project.tenant)
         subject = project.pending_publish_by or "system"
 
         publisher = self._publisher_for(subject)
@@ -406,11 +506,22 @@ class PublishRunner:
                     event="publish_failed",
                     actor=subject,
                     error="no rask lakehouse source is read over its REST door, so a publish has no catalog to post to",
+                    fence=PublishFence(publish_id=project.pending_publish_id, owner=owner),
                 )
             except Exception:
                 logger.exception("could not record the missing-catalog failure for project %s", project_id)
             return None
-        return await run_publish(store=self._store, project_id=project_id, publisher=publisher, namespace=namespace, subject=subject, renew=renew)
+        return await run_publish(
+            store=self._store,
+            project_id=project_id,
+            publisher=publisher,
+            namespace=namespace,
+            subject=subject,
+            batch_bytes=settings.publish_batch_bytes,
+            key_trusted_seconds=settings.key_trusted_seconds,
+            renew=renew,
+            owner=owner,
+        )
 
     def _catalog_publisher(self, subject: str) -> Publisher | None:
         """The publisher over the catalog's REST door, as the workbench's own confidential client (its token asked per

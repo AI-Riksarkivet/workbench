@@ -14,7 +14,6 @@ and ordering comes from `created_at` and the task id, so a ULID dependency would
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Final, Literal
@@ -25,7 +24,6 @@ from pydantic import BaseModel, Field
 from annotator.model_endpoint.protocol import NAME_PATTERN
 from annotator.projects.ontology import LabelOntology
 from annotator.text import MAX_ID, MAX_NAME, Text
-from workbench.naming import CONTROL_ID_PATTERN
 
 
 def new_id() -> str:
@@ -101,6 +99,10 @@ class ItemSource(BaseModel):
     #: sender (`annotator.corpus.input_tables`); None for a dataset that declares no search. Only this table is ever a
     #: publish's input.
     table: Text | None = None
+    #: The identity the lakehouse gives `table` (DescribeTable's ``rask.uuid``) as the sender's read answered it at send,
+    #: written by the server beside `table`; None for a source that gives none. A table made again under the same name
+    #: has another, so a published row names exactly the table its item was read from.
+    table_uuid: Text | None = None
 
 
 #: The most keys one sent item's source names.
@@ -261,15 +263,116 @@ class Adjudication(BaseModel):
     at: datetime
 
 
+class PublishBatch(BaseModel):
+    """One batch of a publish's rows, planned once when the publish first runs and written once under its own key."""
+
+    index: int = Field(ge=0)
+    #: The plan's rows ``[start, end)`` the batch holds, fixed at planning: every later run sends these, whatever its
+    #: byte budget is then, so no row is written twice or skipped.
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    #: The SHA-256 of the Arrow body first sent under the batch's key, None until it is first sent. A resend under that
+    #: key must carry the same bytes (the catalog refuses another body under a used key), so a later run re-encodes the
+    #: batch and sends it only when it encodes to these.
+    digest: str | None = None
+    #: When the batch was first sent, on the database's clock: past the lakehouse's key lifetime a resend is not judged
+    #: by the key any more, so the table is read instead (`annotator.projects.saga`).
+    first_sent_at: datetime | None = None
+    #: The version the batch's write committed, once its answer was had; None while it is unsent or unanswered.
+    version: int | None = None
+
+    @property
+    def rows(self) -> int:
+        return self.end - self.start
+
+
+class PublishWrites(BaseModel):
+    """What a publish in progress has written: what stands when a run is cut short, and where the next run resumes."""
+
+    table_id: str
+    batches: int = Field(ge=1)
+    rows: int = Field(ge=0)
+    #: Every batch of the publish, planned when it first ran.
+    planned: list[PublishBatch] = Field(default_factory=list)
+
+    @property
+    def written(self) -> list[PublishBatch]:
+        """The batches whose write was answered, in order."""
+        return [batch for batch in self.planned if batch.version is not None]
+
+    def standing(self) -> str:
+        """What stands, in words a failure carries."""
+        written = self.written
+        if not written:
+            return f"nothing was written to {self.table_id} yet"
+        return f"{self.table_id} stands at version {written[-1].version}, holding {len(written)} of {self.batches} batches"
+
+
+class PublishFence(BaseModel):
+    """What a publish run's every write to its project is held to (`AnnotatorStore` fenced calls): the project is still
+    `publishing` the publish ``publish_id``, and, for a run under a lease, ``owner`` still holds that lease."""
+
+    model_config = {"frozen": True}
+
+    #: The publish the run drives: the project's `pending_publish_id` when the run started (None when it carries none).
+    publish_id: str | None
+    #: The lease holder the run claimed under (`PublishRunner.owner`); None for a run driven with no lease, as the
+    #: saga's own tests drive it.
+    owner: str | None = None
+
+
+class PublishFenced(Exception):
+    """A publish run's write to its project was refused by its fence: the project left `publishing`, moved to another
+    publish, or another run holds the lease now. The run stops, having changed nothing."""
+
+
+class AbandonedPublish(BaseModel):
+    """A publish given up after it failed (`abandon_publish`): the table it was writing, kept where it stands, which no
+    publish marked whole (it holds fewer rows than its `annotation.row_count`)."""
+
+    publish_id: str
+    table_id: str
+    #: The version the table stood at, and the batches it held of how many; None and 0 when nothing was written.
+    version: int | None = None
+    batches_written: int = 0
+    batches: int = 0
+    abandoned_at: datetime
+    abandoned_by: str
+
+
+class PublishLineage(BaseModel):
+    """What the lakehouse's lineage holds of a publish, read back from its provenance door once the publish was written."""
+
+    read_at: datetime
+    #: The run the publish named on every write.
+    run_id: str
+    #: The versions the publish wrote, each read back.
+    versions: list[int] = Field(default_factory=list)
+    #: The inputs the lakehouse recorded for the run, by name, as it showed them to the workbench.
+    inputs: list[str] = Field(default_factory=list)
+    #: Whether every version the publish wrote is recorded as a commit of its run, with the inputs it named.
+    holds: bool = False
+    #: Why it does not hold, or why it could not be read.
+    problem: str | None = None
+
+
 class PublishRecord(BaseModel):
     """Set ONCE, only by the publish workflow (§4.1)."""
 
     table_id: str
     namespace: str
+    #: The table's version once the publish's last batch was written: the version at which it holds every row.
     version: int
     publish_id: str
     published_at: datetime
     published_by: str
+    rows: int = 0
+    #: The version each batch committed, in order.
+    versions: list[int] = Field(default_factory=list)
+    #: The lakehouse tables the publish named as its run's inputs, by qualified name.
+    inputs: list[str] = Field(default_factory=list)
+    #: The lakehouse's lineage of the publish, once read back.
+    lineage: PublishLineage | None = None
 
 
 #: The bound on a task's two append-only histories.
@@ -421,22 +524,12 @@ class ProjectSettings(BaseModel):
     sampling_model: Annotated[str, Field(max_length=128, pattern=MODEL_PATTERN)] | None = None
 
 
-def publish_warehouse_of(project: Mapping[str, object]) -> str:
-    """The warehouse a publish of a stored project document lands in: its own, else the one named like its tenant."""
-    return str(project.get("warehouse") or project.get("tenant") or "")
-
-
 class AnnotationProject(BaseModel):
     """§4.1. `tenant` is the authz parent — the object a role is checked on is `project:<project_id>`, and creating one
     is checked as `can_create_project` on `org:<tenant>`, in the workbench's own store."""
 
     project_id: str = Field(default_factory=new_id)
     tenant: str
-    #: The lakehouse warehouse this project's publishes land in (`<warehouse>$<ANNOTATOR_PUBLISH_NAMESPACE>` unless a publish
-    #: names another namespace in it). A rask project can hold
-    #: several warehouses, so the warehouse is the project creator's choice; empty means the warehouse named like the
-    #: tenant, which is the one rask's tenant set-up makes for a project (`docs/rask/COMMIT-EVENTS.md`).
-    warehouse: str = Field(default="", pattern=rf"^(?:{CONTROL_ID_PATTERN})?$")
     slug: str
     title: str = ""
     description: str = ""
@@ -493,30 +586,33 @@ class AnnotationProject(BaseModel):
     #: and the "a replay is byte-identical" property the whole idempotency argument rests on would be
     #: false in exactly the case it is supposed to cover.
     pending_publish_at: datetime | None = None
-    #: The TARGET namespace, pinned with the token. The endpoint authorized the publish against this
-    #: namespace (§6.2 door 2), and the table id derives from it — so a crash-recovered saga reads it
-    #: here rather than guessing, and a retry naming a different namespace is refused (a different
-    #: namespace means a different table id, i.e. a second table for one logical publish).
+    #: The TARGET namespace, pinned with the token: the deployment's (`AnnotatorSettings.publish_target`, the organisation's namespace) when the
+    #: publish started. The table id derives from it, so a crash-recovered saga reads it here rather than from settings
+    #: that may have changed since, and a retry under another target is refused (a different namespace means a
+    #: different table id, i.e. a second table for one logical publish).
     pending_target_namespace: str | None = None
     #: Who is driving the publish — re-stated on every `publish` fire (a retry may be driven by
     #: someone else, and `PublishRecord.published_by` should name the person whose action produced
     #: the publish that succeeded). Rows are unaffected: no published column carries this value, so
     #: updating it per retry does not break the byte-identical-replay property.
     pending_publish_by: str | None = None
+    #: What the pending publish has written so far, batch by batch: kept across a failure, so the next run of the same
+    #: publish resumes at the first batch not written, and cleared when a new publish starts or this one succeeds.
+    pending_writes: PublishWrites | None = None
+    #: Every publish given up after it failed, oldest first: each partial table it left in the lakehouse, findable here.
+    abandoned_publishes: list[AbandonedPublish] = Field(default_factory=list)
     #: The saga's current step while PUBLISHING — A4's "surface where a publish is, not just a
     #: spinner". Written by `note_progress`, cleared when a publish starts (retry) or succeeds; on
     #: `publish_failed` it is KEPT: it names the step that was running when the attempt died.
     publish_progress: str | None = None
+    #: When `publish_progress` was last written, on the database's clock: how long a publishing project has shown no
+    #: progress, which the Publish screen says.
+    publish_progress_at: datetime | None = None
 
     @property
     def authz_object(self) -> str:
         """The object this project's roles are checked on."""
         return f"project:{self.project_id}"
-
-    @property
-    def publish_warehouse(self) -> str:
-        """The warehouse a publish of this project lands in."""
-        return publish_warehouse_of({"warehouse": self.warehouse, "tenant": self.tenant})
 
     @property
     def org_object(self) -> str:

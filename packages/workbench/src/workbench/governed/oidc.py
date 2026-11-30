@@ -48,17 +48,15 @@ Security posture (see CHANGELOG in the task notes):
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import math
-import socket
 import ssl
 import threading
 import time
 from collections.abc import Callable, Collection
 from pathlib import Path
-from typing import Annotated, Any, Final
+from typing import Annotated, Final
 from urllib.parse import urlsplit
 
 import httpx
@@ -66,6 +64,7 @@ import jwt
 from lance_namespace import UnauthenticatedError
 from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError
 
+from workbench.deadline import Watchdog
 from workbench.exceptions import ServiceUnavailableError
 
 
@@ -260,69 +259,11 @@ class _ReadCut(OSError):
     ``OSError``, so it is charged to the provider wherever a read that could not complete is."""
 
 
-class _Watchdog:
-    """Shuts down every connection a read opened once its deadline passes, from outside the read.
-
-    A timeout per socket operation cannot bound a peer that sends one header line, one TLS record or one body byte at a
-    time, each inside it; so the deadline is enforced by this timer rather than by anything the peer does. Each
-    connection is reported by httpcore's ``trace`` extension as soon as its TCP connect completes, before any TLS or
-    HTTP byte is exchanged; the watchdog keeps a duplicate of its socket (`socket.dup`: the same connection, a file
-    descriptor of its own, so it stays usable after TLS takes the original socket object over) and, at the deadline,
-    shuts the connection down (``SHUT_RDWR``), which wakes a read blocked in the TLS handshake, the status line, the
-    headers or the body with an error in the reading thread. A connection that completes after the deadline is shut
-    down at once. The connect itself is bounded by its timeout (at most what is left of the deadline, per address the
-    name resolves to); a name lookup is bounded by nothing here (`ABANDONED_READS`).
-    """
-
-    def __init__(self, deadline: float) -> None:
-        self._lock = threading.Lock()
-        self._sockets: list[socket.socket] = []
-        self.cut = False
-        self._timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._cut)
-        self._timer.daemon = True
-
-    def __enter__(self) -> _Watchdog:
-        self._timer.start()
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        self._timer.cancel()
-        with self._lock:
-            for sock in self._sockets:
-                sock.close()
-            self._sockets.clear()
-
-    def trace(self, event: str, info: dict[str, Any]) -> None:
-        """httpcore's trace callback: keeps each connection the moment it is made."""
-        if not event.endswith(".connect_tcp.complete"):
-            return
-        raw = info["return_value"].get_extra_info("socket")
-        if not isinstance(raw, socket.socket):
-            return
-        held = raw.dup()
-        with self._lock:
-            self._sockets.append(held)
-            if self.cut:
-                self._shut(held)
-
-    def _cut(self) -> None:
-        with self._lock:
-            self.cut = True
-            for sock in self._sockets:
-                self._shut(sock)
-
-    @staticmethod
-    def _shut(sock: socket.socket) -> None:
-        # A connection already closed by its reader has nothing left to wake.
-        with contextlib.suppress(OSError):
-            sock.shutdown(socket.SHUT_RDWR)
-
-
 def _read_document(url: str, credential: _FetchCredential, deadline: float) -> bytes:
     """The body ``url`` answers with a 2xx, read whole by ``deadline`` (`time.monotonic`) and within
     `MAX_DOCUMENT_BYTES`, or an error; on either cut the connection is closed.
 
-    The deadline is enforced from outside the read (`_Watchdog`), so nothing the peer does extends it: a thread reading
+    The deadline is enforced from outside the read (`workbench.deadline.Watchdog`), so nothing the peer does extends it: a thread reading
     ends within about a second of the deadline in the TLS handshake, the status line and headers, and the body. The
     connect is bounded per address the name resolves to (at most what was left of the deadline for each), and a name
     lookup by nothing here. Streamed raw, so the cap is checked as each chunk arrives and is counted on the bytes the peer
@@ -338,7 +279,7 @@ def _read_document(url: str, credential: _FetchCredential, deadline: float) -> b
         raise _ReadCut(f"no time was left to read {url}")
     timeout = min(HTTP_FETCH_TIMEOUT_SECONDS, left)
     headers = credential.headers() | {"Accept-Encoding": "identity"}
-    with _Watchdog(deadline) as watchdog:
+    with Watchdog(deadline) as watchdog:
         try:
             with (
                 httpx.Client(timeout=timeout, verify=credential.verify(), follow_redirects=False) as client,

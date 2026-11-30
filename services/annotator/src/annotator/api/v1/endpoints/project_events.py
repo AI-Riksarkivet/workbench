@@ -8,8 +8,9 @@ cannot drift from the model.
 `can_publish` on `project:<project_id>` in the workbench's own store; the publish then writes as the
 workbench's own identity, and the lakehouse decides whether that identity may create the table in the
 target namespace (and, under the run rule the namespace may declare, whether the run names its inputs). The
-target is a namespace of the project's own warehouse. The person needs no lakehouse write grant, and the commit
-names them as the run's originator.
+target is the deployment's: the project organisation's namespace of the warehouse the workbench writes its publishes
+to (`AnnotatorSettings.publish_target`), never a person's choice. The person needs no lakehouse write grant, and the
+commit names them as the run's originator.
 
 The third precondition — every task terminal — is NOT checked here. It lives in the state store's `publish`
 transition (`annotator.state.store`), on the task rows its transaction holds, so it holds for any caller.
@@ -31,7 +32,7 @@ from annotator.api.v1.endpoints.tasks import caller_facts, reads_work
 from annotator.api.v1.responses import DropReceipt, JudgeState, SamplingState, SendReceipt, TaskListing
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import get_annotator_settings
-from annotator.corpus import input_tables, not_annotatable, unheld_versions
+from annotator.corpus import InputTable, input_tables, not_annotatable, unheld_versions
 from annotator.judgement import NO_JUDGE
 from annotator.model_endpoint.client import NO_ENDPOINT, ModelEndpoint
 from annotator.people import RECORDS_PERSON
@@ -44,7 +45,6 @@ from annotator.projects.machines import (
 )
 from annotator.projects.models import AnnotationProject, Chosen, ItemSource, MediaRef, SamplingStrategy, SentSource, Shape, ShapeType, Task, TaskState, new_id
 from annotator.projects.ontology import ShapeLike, membership_violation
-from annotator.projects.publish import publish_namespace, require_in_warehouse
 from annotator.sampling import SAMPLING_OFF, SCORED, NoSuchProposal, why_unavailable
 from annotator.state.store import AnnotatorStore
 from annotator.state.task_query import (
@@ -61,8 +61,8 @@ from annotator.state.task_query import (
     TaskSort,
     principals_in,
 )
-from annotator.text import MAX_MASK, MAX_TEXT, Id, Name, Text
-from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError, ValidationError
+from annotator.text import MAX_MASK, MAX_TEXT, Id, Text
+from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.fga import Grant
 from workbench.governed.token_exchange import LakehouseCaller
@@ -95,9 +95,6 @@ class ProjectEventRequest(BaseModel):
     """
 
     event: Annotated[Text, Field(min_length=1, max_length=64)]
-    #: Empty means the project's default target (`<warehouse>$<ANNOTATOR_PUBLISH_NAMESPACE>`), resolved by the door
-    #: once it has loaded the project; a named one must be a namespace of the project's own warehouse.
-    target_namespace: Name = ""
 
 
 class PredictionShape(BaseModel):
@@ -190,7 +187,7 @@ async def fire_project_event(
     """
     obj = f"project:{project_id}"
     # VIEW FIRST, before the project is read: which relation an event needs depends on the project's state, and every
-    # answer below (absent, illegal from this state, no publish warehouse, the relation a 403 names) says something of
+    # answer below (absent, illegal from this state, the relation a 403 names) says something of
     # it. Someone who may not view the project gets one refusal whatever the project is.
     await require_view(checker, subject, obj, unseen_project(project_id))
     if payload.event in SYSTEM_ONLY_EVENTS:
@@ -199,19 +196,13 @@ async def fire_project_event(
     current = await _project(store, project_id)
     _target, permission = project_transition(current.state, payload.event)
 
-    # RESOLVED ONCE, here, and pinned with the publish token, so the write lands in the namespace this request named.
+    # RESOLVED ONCE, here, and pinned with the publish token, so every run of this publish writes where it started.
     target: str | None = None
     if payload.event == "publish":
-        warehouse = current.publish_warehouse
         try:
-            target = publish_namespace(warehouse, get_annotator_settings().publish_namespace)
+            target = get_annotator_settings().publish_target(current.tenant)
         except ValueError as exc:
-            raise ConflictError(f"annotation project {project_id} names no publish warehouse: {exc}") from exc
-        if payload.target_namespace:
-            try:
-                target = require_in_warehouse(payload.target_namespace, warehouse)
-            except ValueError as exc:
-                raise ValidationError(str(exc)) from exc
+            raise ConflictError(f"annotation project {project_id} cannot be published: {exc}") from exc
         await _check(checker, subject, "can_publish", obj, AnnotatorAuditAction.PROJECT_PUBLISH)
         # Labeling needs no lakehouse, and a publish is the one thing that does: refused here, before the project moves,
         # so its work stays as it is and the reason is the answer to the click.
@@ -298,7 +289,7 @@ async def drop_task(
     return DropReceipt.model_validate(result.model_dump())
 
 
-def _refuse_unknown_datasets(state: AppState, payload: SendItemsRequest, caller: LakehouseCaller) -> dict[str, str | None]:
+def _refuse_unknown_datasets(state: AppState, payload: SendItemsRequest, caller: LakehouseCaller) -> dict[str, InputTable | None]:
     """Refuse the WHOLE send if any item names a media dataset that does not resolve; else each source's input table.
 
     Removal (`DELETE .../tasks/{id}`) is the escape hatch; this is the thing that stops the trap
@@ -330,7 +321,7 @@ def _refuse_unknown_datasets(state: AppState, payload: SendItemsRequest, caller:
     return found
 
 
-def _refuse_unheld_versions(state: AppState, payload: SendItemsRequest, tables: dict[str, str | None], caller: LakehouseCaller) -> None:
+def _refuse_unheld_versions(state: AppState, payload: SendItemsRequest, tables: dict[str, InputTable | None], caller: LakehouseCaller) -> None:
     """Refuse the WHOLE send (409) when an item names a version its table does not have.
 
     The version an item carries is the sender's: the row table's version they were looking at, which the publish then
@@ -339,7 +330,7 @@ def _refuse_unheld_versions(state: AppState, payload: SendItemsRequest, tables: 
     no table is never an input, and the send drops it. Unverifiable is a 503, as `_refuse_unknown_datasets` is.
     """
     captured = {
-        (table, item.source.dataset_version)
+        (table.name, item.source.dataset_version)
         for item in payload.items
         if item.source.dataset_version is not None and (table := tables.get(item.source.where or "")) is not None
     }
@@ -450,7 +441,14 @@ async def send_items(
         # The input table is the server's to name, whatever the sender put there, and a version is kept only as a version
         # of that table, which `_refuse_unheld_versions` checked the catalog holds.
         table = tables.get(item.source.where or "")
-        source = ItemSource.model_validate(item.source.model_dump() | {"table": table, "dataset_version": item.source.dataset_version if table else None})
+        source = ItemSource.model_validate(
+            item.source.model_dump()
+            | {
+                "table": table.name if table else None,
+                "table_uuid": table.uuid if table else None,
+                "dataset_version": item.source.dataset_version if table else None,
+            }
+        )
         # Every replica of a group gets the SAME suggestion: consensus asks several people the same question.
         tasks.append(
             Task(task_id=item.task_id or new_id(), project_id=project_id, source=source, media=item.media, prediction=predictions[index], chosen=chosen[index])

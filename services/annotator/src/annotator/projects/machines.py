@@ -118,6 +118,10 @@ PROJECT_EDGES: Final[dict[tuple[ProjectState, str], tuple[ProjectState, str | No
     (ProjectState.FROZEN, "open"): (ProjectState.LABELING, "can_manage"),
     (ProjectState.FROZEN, "publish"): (ProjectState.PUBLISHING, "can_publish"),
     (ProjectState.PUBLISH_FAILED, "publish"): (ProjectState.PUBLISHING, "can_publish"),
+    # Gives the failed publish up: its token, its target and what it wrote are let go (the partial table is kept on the
+    # project as abandoned), so the next `publish` mints a new token and writes a new table. The way out of a publish
+    # the saga cannot resume (its batches encode otherwise, the deployment's target moved).
+    (ProjectState.PUBLISH_FAILED, "abandon_publish"): (ProjectState.FROZEN, "can_publish"),
     (ProjectState.PUBLISHING, "publish_succeeded"): (ProjectState.PUBLISHED, None),
     (ProjectState.PUBLISHING, "publish_failed"): (ProjectState.PUBLISH_FAILED, None),
     (ProjectState.FROZEN, "archive"): (ProjectState.ARCHIVED, "can_manage"),

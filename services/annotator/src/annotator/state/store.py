@@ -33,7 +33,7 @@ written the next time the row is locked.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from http import HTTPStatus
@@ -68,6 +68,7 @@ from annotator.projects.models import (
     PROPOSED,
     REVIEW_ACTIONS,
     TERMINAL_TASK_STATES,
+    AbandonedPublish,
     Adjudication,
     AnnotationProject,
     Draft,
@@ -75,7 +76,12 @@ from annotator.projects.models import (
     Link,
     ProjectSettings,
     ProjectState,
+    PublishBatch,
+    PublishFence,
+    PublishFenced,
+    PublishLineage,
     PublishRecord,
+    PublishWrites,
     ReviewNote,
     Shape,
     Task,
@@ -418,6 +424,25 @@ class AnnotatorStore:
     # Projects
     # ---------------------------------------------------------------------------------------------
 
+    async def _lock_fenced(self, conn: Connection, project_id: str, fence: PublishFence) -> AnnotationProject:
+        """Lock the project for a publish run's write, only while the run's fence holds, compared in the statement that
+        locks the row: the project is `publishing` the fence's publish and, for a leased run, its owner holds a lease
+        that has not lapsed on the database's clock.
+
+        Raises:
+            PublishFenced: The fence does not hold.
+        """
+        row = await (
+            await conn.execute(
+                "SELECT document FROM projects WHERE project_id = %s AND state = 'publishing' AND document->>'pending_publish_id' IS NOT DISTINCT FROM %s "
+                "AND (%s::text IS NULL OR (publish_owner = %s AND publish_lease_until > clock_timestamp())) FOR NO KEY UPDATE",
+                (project_id, fence.publish_id, fence.owner, fence.owner),
+            )
+        ).fetchone()
+        if row is None:
+            raise PublishFenced(f"project {project_id} is not publishing {fence.publish_id} under {fence.owner or 'any run'} any more")
+        return _project(row[0])
+
     async def _lock_project(self, conn: Connection, project_id: str, *, write: bool) -> AnnotationProject:
         query = (
             "SELECT document FROM projects WHERE project_id = %s FOR NO KEY UPDATE"
@@ -485,10 +510,12 @@ class AnnotatorStore:
     # The publish lease
     # ---------------------------------------------------------------------------------------------
 
-    async def claim_publish(self, owner: str, lease_seconds: int, *, project_id: str | None = None, limit: int = 1) -> list[str]:
+    async def claim_publish(self, owner: str, lease_seconds: int, *, project_id: str | None = None, limit: int = 1, holding: Collection[str] = ()) -> list[str]:
         """Claim the publish lease of publishing projects no live run holds, for ``owner``, until ``lease_seconds`` past
         the database's clock; answer the ids claimed. Named, it claims that one project or none; otherwise up to ``limit``,
-        skipping rows another claim holds this moment, so replicas sweeping together never claim one project twice."""
+        skipping rows another claim holds this moment, so replicas sweeping together never claim one project twice.
+        ``holding`` are the projects the claimant still has a run of, which it never claims: a run on its way out would
+        renew and release the new lease under the same owner."""
         if limit < 1:
             return []
         async with self._transaction() as conn:
@@ -498,10 +525,10 @@ class AnnotatorStore:
                     "WHERE project_id IN ("
                     "  SELECT project_id FROM projects"
                     "  WHERE state = 'publishing' AND (publish_lease_until IS NULL OR publish_lease_until <= clock_timestamp())"
-                    "    AND (%s::text IS NULL OR project_id = %s)"
+                    "    AND (%s::text IS NULL OR project_id = %s) AND NOT (project_id = ANY(%s))"
                     "  ORDER BY publish_lease_until NULLS FIRST, project_id LIMIT %s FOR UPDATE SKIP LOCKED"
                     ") RETURNING project_id",
-                    (owner, lease_seconds, project_id, project_id, limit),
+                    (owner, lease_seconds, project_id, project_id, list(holding), limit),
                 )
             ).fetchall()
             return sorted(str(row[0]) for row in rows)
@@ -527,16 +554,26 @@ class AnnotatorStore:
                 (project_id, owner),
             )
 
-    async def _update_project(self, project_id: str, change: Callable[[Connection, AnnotationProject], Any]) -> AnnotationProject:
-        """Lock the project for writing, apply ``change`` (which may refuse), write it, and answer it with its counts."""
+    async def _update_project(
+        self, project_id: str, change: Callable[[Connection, AnnotationProject], Any], *, fence: PublishFence | None = None
+    ) -> AnnotationProject:
+        """Lock the project for writing (only while ``fence`` holds, when given), apply ``change`` (which may refuse), write
+        it, and answer it with its counts."""
         async with self._transaction() as conn:
-            project = await self._lock_project(conn, project_id, write=True)
+            project = await (self._lock_project(conn, project_id, write=True) if fence is None else self._lock_fenced(conn, project_id, fence))
             await change(conn, project)
             await self._write_project(conn, project)
             return (await self._with_counts(conn, [project]))[0]
 
     async def fire_project(
-        self, project_id: str, *, event: str, actor: str | None, target_namespace: str | None = None, error: str | None = None
+        self,
+        project_id: str,
+        *,
+        event: str,
+        actor: str | None,
+        target_namespace: str | None = None,
+        error: str | None = None,
+        fence: PublishFence | None = None,
     ) -> AnnotationProject:
         """Apply one edge of `PROJECT_EDGES`.
 
@@ -562,24 +599,45 @@ class AnnotatorStore:
                     project.pending_publish_id = new_id()
                     project.pending_publish_at = await _clock(conn)
                     project.pending_target_namespace = requested
+                    project.pending_writes = None
                 elif project.pending_target_namespace and requested != project.pending_target_namespace:
                     raise IllegalTransition(
                         "project",
                         project.state,
-                        f"publish (pending publish targets {project.pending_target_namespace!r}, not {requested!r} — the retry must restate the pinned target)",
+                        f"publish (the pending publish targets {project.pending_target_namespace!r}, not {requested!r}: abandon the pending publish "
+                        "to publish where the deployment publishes now)",
                     )
                 # Re-stated per attempt: the record names the person whose action produced the publish that succeeded.
                 project.pending_publish_by = actor or project.pending_publish_by
                 project.publish_error = None
-                project.publish_progress = None
+                project.publish_progress = project.publish_progress_at = None
             elif event == "publish_failed":
                 # `publish_progress` is kept: it names the step that was running when the attempt died.
                 project.publish_error = error or "publish failed"
             elif event == "publish_succeeded":
-                project.publish_progress = None
+                project.publish_progress = project.publish_progress_at = None
+                project.pending_writes = None
+            elif event == "abandon_publish":
+                writes = project.pending_writes
+                if project.pending_publish_id is not None and writes is not None:
+                    written = writes.written
+                    project.abandoned_publishes.append(
+                        AbandonedPublish(
+                            publish_id=project.pending_publish_id,
+                            table_id=writes.table_id,
+                            version=written[-1].version if written else None,
+                            batches_written=len(written),
+                            batches=writes.batches,
+                            abandoned_at=await _clock(conn),
+                            abandoned_by=actor or "system",
+                        )
+                    )
+                project.pending_publish_id = project.pending_publish_at = project.pending_target_namespace = None
+                project.pending_writes = None
+                project.publish_error = project.publish_progress = project.publish_progress_at = None
             project.state = target
 
-        return await self._update_project(project_id, change)
+        return await self._update_project(project_id, change, fence=fence)
 
     async def set_ontology(self, project_id: str, ontology: LabelOntology) -> AnnotationProject:
         """Replace the ontology while the project still takes work. An item sent and not started yet takes it too; one
@@ -672,9 +730,13 @@ class AnnotatorStore:
 
         return await self._update_project(project_id, change)
 
-    async def record_publish(self, project_id: str, record: PublishRecord) -> PublishRecord:
-        """Write the publish record, once (§4.1): a second call answers the first, so a resumed publish never records a
-        second, contradictory provenance."""
+    async def record_publish(self, project_id: str, fence: PublishFence, record: PublishRecord) -> PublishRecord:
+        """Write the publish record, once (§4.1), under the run's fence: a second call answers the first, so a resumed
+        publish never records a second, contradictory provenance.
+
+        Raises:
+            PublishFenced: The run's fence does not hold.
+        """
         stored: list[PublishRecord] = []
 
         async def change(_conn: Connection, project: AnnotationProject) -> None:
@@ -682,18 +744,89 @@ class AnnotatorStore:
                 project.published = record
             stored.append(project.published)
 
-        await self._update_project(project_id, change)
+        await self._update_project(project_id, change, fence=fence)
         return stored[0]
 
-    async def note_progress(self, project_id: str, step: str) -> None:
-        """Record the publish's current step, only while it is publishing: a note from a run that has since finished
-        must not scribble on its result."""
+    async def plan_publish(self, project_id: str, fence: PublishFence, writes: PublishWrites) -> PublishWrites:
+        """The batches of the run's publish: those first planned, kept from its first run, or ``writes`` when none were,
+        recorded now. Every later run writes the batches planned here, whatever it would cut now.
+
+        Raises:
+            PublishFenced: The run's fence does not hold.
+        """
+        kept: list[PublishWrites] = []
 
         async def change(_conn: Connection, project: AnnotationProject) -> None:
-            if project.state is ProjectState.PUBLISHING:
-                project.publish_progress = step
+            if project.pending_writes is None:
+                project.pending_writes = writes
+            kept.append(project.pending_writes)
 
-        await self._update_project(project_id, change)
+        await self._update_project(project_id, change, fence=fence)
+        return kept[0]
+
+    async def intend_batch(self, project_id: str, fence: PublishFence, index: int, digest: str) -> tuple[PublishBatch, float]:
+        """Record that batch ``index`` is about to be sent with a body of ``digest``, before it is: its digest and the
+        instant are set the first time only. Answers the batch as first recorded, whose digest a resend under its key must
+        match, and how many seconds ago it was first sent, on the database's clock.
+
+        Raises:
+            PublishFenced: The run's fence does not hold.
+            IllegalTransition: The publish planned no such batch.
+        """
+        kept: list[tuple[PublishBatch, float]] = []
+
+        async def change(conn: Connection, project: AnnotationProject) -> None:
+            writes = project.pending_writes
+            batch = next((b for b in writes.planned if b.index == index), None) if writes else None
+            if batch is None:
+                raise IllegalTransition("project", project.state, f"send batch {index} of publish {fence.publish_id} (it is not one the publish planned)")
+            now = await _clock(conn)
+            if batch.first_sent_at is None:
+                batch.digest, batch.first_sent_at = digest, now
+            kept.append((batch.model_copy(), (now - batch.first_sent_at).total_seconds()))
+
+        await self._update_project(project_id, change, fence=fence)
+        return kept[0]
+
+    async def record_batch(self, project_id: str, fence: PublishFence, index: int, version: int) -> None:
+        """Record the version batch ``index`` committed: the next run starts after it.
+
+        Raises:
+            PublishFenced: The run's fence does not hold.
+        """
+
+        async def change(_conn: Connection, project: AnnotationProject) -> None:
+            for batch in project.pending_writes.planned if project.pending_writes else []:
+                if batch.index == index:
+                    batch.version = version
+
+        await self._update_project(project_id, change, fence=fence)
+
+    async def record_lineage(self, project_id: str, fence: PublishFence, lineage: PublishLineage) -> None:
+        """Keep what the lakehouse's lineage answered of the recorded publish.
+
+        Raises:
+            PublishFenced: The run's fence does not hold.
+        """
+
+        async def change(_conn: Connection, project: AnnotationProject) -> None:
+            if project.published is not None and project.published.publish_id == fence.publish_id:
+                project.published.lineage = lineage
+
+        await self._update_project(project_id, change, fence=fence)
+
+    async def note_progress(self, project_id: str, fence: PublishFence, step: str) -> None:
+        """Record the publish's current step, under the run's fence: a note from a run that no longer drives the publish
+        must not scribble on it.
+
+        Raises:
+            PublishFenced: The run's fence does not hold.
+        """
+
+        async def change(conn: Connection, project: AnnotationProject) -> None:
+            project.publish_progress, project.publish_progress_at = step, await _clock(conn)
+
+        await self._update_project(project_id, change, fence=fence)
 
     # ---------------------------------------------------------------------------------------------
     # Sending and dropping tasks

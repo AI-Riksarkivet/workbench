@@ -24,9 +24,11 @@ from annotator.projects.ontology import LabelClass, LabelOntology
 from annotator.projects.publish import (
     NO_SHAPE,
     PUBLISHED_COLUMNS,
+    ROW_OVERHEAD_BYTES,
     PublishRefusal,
+    batch_bounds,
     build_plan,
-    table_properties,
+    table_metadata,
 )
 
 
@@ -202,18 +204,38 @@ def test_a_replayed_publish_produces_an_identical_plan() -> None:
 # --------------------------------------------------------------------------------------------------
 
 
-def test_table_properties_are_all_strings() -> None:
-    """Lance table properties are a string→string map. Rendering the numbers here means no serializer
-    downstream gets to decide how a bool or an int is spelled."""
-    plan = _plan([(_task("t0", TaskState.ACCEPTED), _draft("t0", 1)), (_task("t1", TaskState.SKIPPED), None)])
-    props = table_properties(_project(), plan)
+def test_table_metadata_is_strings_naming_the_ontology_and_how_many_rows_make_the_table_whole() -> None:
+    """Schema metadata is a string map, so the numbers are rendered here; `annotation.row_count` is how a pipeline tells
+    a whole publish from one whose later batches are not committed yet, and the ontology says what shape of labels it
+    holds."""
+    project = _project(ontology=LabelOntology(kind="reading-order", classes=[LabelClass(name="ship"), LabelClass(name="person")]))
+    plan = _plan([(_task("t0", TaskState.ACCEPTED), _draft("t0", 2)), (_task("t1", TaskState.SKIPPED), None)], project)
 
-    assert all(isinstance(v, str) for v in props.values())
-    assert props["annotation.task_count"] == "2"
-    assert props["annotation.accepted_count"] == "1"
-    assert props["annotation.skipped_count"] == "1"
-    assert props["annotation.review_required"] == "true"
-    assert props["annotation.label_classes"] == "person,ship"
+    metadata = table_metadata(project, plan, batches=3)
+
+    assert {key: metadata[key] for key in metadata if key not in ("annotation.project_id", "annotation.publish_id")} == {
+        "annotation.task_count": "2",
+        "annotation.accepted_count": "1",
+        "annotation.skipped_count": "1",
+        "annotation.row_count": "3",
+        "annotation.batch_count": "3",
+        "annotation.review_required": "true",
+        "annotation.label_classes": "person,ship",
+        "annotation.task_kind": "reading-order",
+    }
+
+
+@pytest.mark.parametrize(
+    ("sizes", "budget", "bounds"),
+    [
+        pytest.param([10, 10, 10], 10_000, [(0, 3)], id="all-within-one-batch"),
+        pytest.param([1000, 1000, 1000], 2 * (1000 + ROW_OVERHEAD_BYTES), [(0, 2), (2, 3)], id="the-budget-reached-starts-the-next"),
+    ],
+)
+def test_batches_are_cut_to_the_byte_budget(sizes: list[int], budget: int, bounds: list[tuple[int, int]]) -> None:
+    rows = [{"text": "x" * size} for size in sizes]
+
+    assert batch_bounds(rows, budget) == bounds
 
 
 # --------------------------------------------------------------------------------------------------
@@ -221,17 +243,51 @@ def test_table_properties_are_all_strings() -> None:
 # --------------------------------------------------------------------------------------------------
 
 
-def test_the_plan_converts_to_arrow_under_the_declared_schema() -> None:
-    """The real proof of the row contract. Asserting key NAMES only catches a renamed column; this
-    catches a wrong TYPE — a str where a float32 is declared, a naive datetime where a tz-aware one
-    is — which otherwise surfaces as an opaque conversion error at write time in a cluster."""
+def test_the_plan_converts_to_arrow_under_the_declared_schema_with_what_a_pipeline_trains_on() -> None:
+    """The real proof of the row contract: a wrong TYPE (a str where a float32 is declared, a naive datetime where a
+    tz-aware one is) otherwise surfaces as an opaque conversion error at write time in a cluster. And each row says, with
+    no workbench to ask, which item it labels (every key and the table's identity), where its shape came from (a model
+    apart from its name and version), and who stands behind it."""
     import pyarrow as pa
 
     from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA
 
+    made, kept = datetime(2026, 7, 27, 9, 0, tzinfo=UTC), datetime(2026, 7, 27, 10, 0, tzinfo=UTC)
+    draft = Draft(
+        task_id="t0",
+        project_id="p1",
+        author="gina",
+        shapes=[
+            Shape(
+                shape_id="drawn",
+                shape_type="bbox",
+                x=1,
+                y=2,
+                width=3,
+                height=4,
+                label="ship",
+                source="human",
+                reviewer="gina",
+                created_at=made,
+                updated_at=made,
+            ),
+            Shape(
+                shape_id="kept",
+                shape_type="bbox",
+                label="person",
+                source="model:detector",
+                model_version="v7",
+                confidence=0.9,
+                reviewer="carol",
+                created_at=made,
+                updated_at=kept,
+            ),
+        ],
+    )
+    source = {"kind": "chunks", "keys": ["doc-1", "page-3"], "where": "lake~acme$media", "table": "lake~acme$media$pages", "table_uuid": "u-pages"}
     plan = _plan(
         [
-            (_task("t0", TaskState.ACCEPTED), _draft("t0", 2)),
+            (_task("t0", TaskState.ACCEPTED, source=source | {"dataset_version": 24}), draft),
             (_task("t1", TaskState.SKIPPED), _draft("t1", 4)),
             (_task("t2", TaskState.ACCEPTED, reviewed_by=None, reviewed_at=None, review_action=None), None),
         ]
@@ -239,13 +295,28 @@ def test_the_plan_converts_to_arrow_under_the_declared_schema() -> None:
 
     table = pa.Table.from_pylist(plan.rows, schema=PUBLISHED_LABELS_SCHEMA)
 
-    assert table.num_rows == len(plan.rows) == 4  # 2 shapes + 1 sentinel + 1 empty-accepted
     assert table.schema == PUBLISHED_LABELS_SCHEMA
-    # t0's two shapes and t2's sentinel are annotated; t1 was SKIPPED from a claim and so has no
-    # submitter at all — '' rather than null, because "nobody submitted this" is a fact, and a null
-    # would be readable as "unknown", which is a different and false claim.
+    columns = (
+        "annotation_id",
+        "item_keys",
+        "item_table_uuid",
+        "source",
+        "model_id",
+        "model_version",
+        "accepted_by",
+        "accepted_kind",
+        "created_at",
+        "updated_at",
+    )
+    assert [tuple(row[c] for c in columns) for row in table.select(list(columns)).to_pylist()] == [
+        ("drawn", ["doc-1", "page-3"], "u-pages", "human", None, None, "gina", "person", made, made),
+        ("kept", ["doc-1", "page-3"], "u-pages", "model", "detector", "v7", "carol", "person", made, kept),
+        ("", ["key/t1"], None, "", None, None, "", None, None, None),
+        ("", ["key/t2"], None, "", None, None, "", None, None, None),
+    ]
+    # t1 was SKIPPED from a claim and so has no submitter at all — '' rather than null, because "nobody submitted this"
+    # is a fact, and a null would be readable as "unknown", which is a different and false claim.
     assert table.column("annotated_by").to_pylist() == ["gina", "gina", "", "gina"]
-    assert table.column("task_outcome").to_pylist() == ["accepted", "accepted", "skipped", "accepted"]
     assert table.column("reviewed_by").to_pylist()[-1] == "", "a waived review must be '' in Arrow too, not null"
 
 
@@ -371,22 +442,6 @@ def test_a_pick_naming_another_groups_member_refuses_the_publish() -> None:
 
     with pytest.raises(PublishRefusal, match="not a member"):
         build_plan(project, pairs, publish_id="tok", published_at=NOW)
-
-
-def test_the_ontology_is_stamped_into_properties() -> None:
-    """§7.1: a downstream consumer must know what SHAPE of labels the table holds."""
-    from annotator.projects.publish import table_properties
-
-    project = AnnotationProject(
-        project_id="p1",
-        tenant="acme",
-        slug="vasa",
-        ontology=LabelOntology(kind="reading-order", classes=[LabelClass(name="line", tools=["bbox"])]),
-    )
-    pairs = [(_pin_task("t0", "demo", 24), None)]
-    plan = build_plan(project, pairs, publish_id="tok", published_at=NOW)
-
-    assert table_properties(project, plan)["annotation.task_kind"] == "reading-order"
 
 
 # --------------------------------------------------------------------------------------------------

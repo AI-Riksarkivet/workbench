@@ -28,7 +28,7 @@ from workbench.media.state import AppState
 
 
 SUBJECT = "henry"
-TARGET = "acme$published"
+TARGET = "annotations$acme"
 
 
 class _Door:
@@ -171,40 +171,36 @@ def test_with_no_lakehouse_declared_a_publish_says_there_is_nowhere_to_publish_a
     assert project is not None and project.state is ProjectState.FROZEN
 
 
-@pytest.mark.parametrize(
-    ("named", "status", "pinned"),
-    [
-        pytest.param(None, 200, TARGET, id="none-named-is-the-default-of-its-warehouse"),
-        pytest.param("acme$labels$v2", 200, "acme$labels$v2", id="a-namespace-of-its-warehouse"),
-        pytest.param("labels", 400, None, id="a-bare-name-is-no-warehouse"),
-        pytest.param("other$labels", 400, None, id="another-warehouse"),
-    ],
-)
-def test_a_publish_lands_in_its_projects_own_warehouse(wired: Any, named: str | None, status: int, pinned: str | None) -> None:
-    """The target pinned with the token is a namespace of the project's own warehouse: the default one when the request
-    names none, the one it names when that is inside it, and anything else is refused before the project moves."""
+def test_a_publish_lands_in_the_deployments_publish_warehouse_whatever_the_request_names(wired: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The target pinned with the token is the project organisation's namespace of the warehouse the deployment
+    publishes to, which the workbench alone writes: a namespace a request names plays no part."""
     door = wired(ALL_PUBLISH_DOORS)
     _seed(door, ProjectState.FROZEN)
+    monkeypatch.setenv("ANNOTATOR_PUBLISH_WAREHOUSE", "labels-of-record")
+    get_annotator_settings.cache_clear()
 
-    r = door.client.post("/projects/p1/events", json={"event": "publish", **({"target_namespace": named} if named else {})})
+    r = door.client.post("/projects/p1/events", json={"event": "publish", "target_namespace": "acme$elsewhere"})
 
     project = door.project()
-    assert r.status_code == status, r.text
-    assert project is not None and project.pending_target_namespace == pinned
-    if pinned is None:
-        assert project.state is ProjectState.FROZEN
+    assert r.status_code == 200, r.text
+    assert project is not None and project.pending_target_namespace == "labels-of-record$acme"
 
 
-def test_publish_without_the_projects_publish_role_is_403(wired: Any) -> None:
+@pytest.mark.parametrize(
+    ("state", "event"),
+    [pytest.param(ProjectState.FROZEN, "publish", id="publish"), pytest.param(ProjectState.PUBLISH_FAILED, "abandon_publish", id="abandon")],
+)
+def test_publishing_or_abandoning_a_publish_without_the_projects_publish_role_is_403(wired: Any, state: ProjectState, event: str) -> None:
     door = wired({"can_view"})
-    _seed(door, ProjectState.FROZEN)
+    _seed(door, state)
+    before = door.project()
 
-    r = door.client.post("/projects/p1/events", json={"event": "publish"})
+    r = door.client.post("/projects/p1/events", json={"event": event})
 
     project = door.project()
     assert r.status_code == 403
     assert "can_publish" in r.json()["detail"], "the refusal must name the role that is missing"
-    assert project is not None and (project.state, project.pending_publish_id) == (ProjectState.FROZEN, None)
+    assert project is not None and before is not None and (project.state, project.pending_publish_id) == (state, before.pending_publish_id)
 
 
 def test_a_store_precondition_failure_is_409_not_500(wired: Any) -> None:

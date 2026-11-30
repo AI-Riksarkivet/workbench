@@ -1,0 +1,325 @@
+"""A lakehouse that keeps the parts of rask's published contract a publish relies on, over a real directory catalog.
+
+The catalog's REST doors are pylance's own (`lance.namespace.RestAdapter` over lance-namespace's ``dir`` catalog, what a
+stock ``RestNamespace`` speaks), so every row is written and read by real pylance. In front of them, on a real socket,
+:class:`StandInLakehouse` keeps what rask adds and the adapter lacks (`docs/rask/catalog-openapi.json`):
+
+- the ``Idempotency-Key`` of the keyed doors a publish writes through (a namespace's create, a table's create and its
+  insert), as rask keeps it (`api/idempotency.py`, `services/idempotency_records.py` at `28ac5c505`): under the caller's
+  subject; a resend of the same request (its digest over the body bytes, the query and the run headers) on the same door
+  and object is answered with the first answer and applies nothing; the key sent with another request, door or object
+  is refused 400 (code 13); a resend while the first is unanswered and inside its 300 s lease is refused 409 (code 14)
+  with ``Retry-After``, and one after the lease is answered from what the first committed, or runs where it committed
+  nothing; a record older than the key's lifetime is gone, and a resend under it runs as a new request;
+- the version a write committed, in its answer (the adapter answers none);
+- the provenance of each version a write made, as its run and inputs named it (`GET /management/v1/table/{id}/provenance`);
+  a create that kept an existing table commits nothing and is recorded nowhere;
+- what the caller may do on a table (`POST /management/v1/table/{id}/access/my-permissions`), from the tables a test
+  says the writer may not read.
+
+A test can lose the answer of a write that applied (answered 500 code 18, which pylance reports as an outcome it cannot
+tell) and refuse every write past a count (503 code 17, applying nothing), so a publish can be cut short anywhere. It
+checks no bearer and vends no credential: those are read back on the development estate's live run.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import threading
+import time
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+
+import httpx
+import jwt
+import lance
+import uvicorn
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
+from lance.namespace import RestAdapter
+from lance_namespace import DescribeNamespaceRequest
+from pydantic import BaseModel, Field
+
+from workbench.lancekit.catalog import connect_catalog
+
+
+#: The doors a write goes through that take a key, by the last segment of their path.
+KEYED_DOORS = {("namespace", "create"), ("table", "create"), ("table", "insert")}
+
+
+class Write(BaseModel):
+    """One request a keyed door received."""
+
+    #: ``<kind>/<door>``: ``namespace/create``, ``table/create`` or ``table/insert``.
+    door: str
+    object_id: str
+    key: str | None
+    digest: str
+    #: Whether it applied (reached the catalog), rather than being replayed or refused.
+    applied: bool
+
+
+class Input(BaseModel):
+    """One table a write's run named as read (`x-rask-inputs`)."""
+
+    table: list[str]
+    version: int
+
+
+class Provenance(BaseModel):
+    """What a version's commit named."""
+
+    table: str
+    version: int
+    run_id: str | None
+    job_namespace: str | None
+    job: str | None
+    inputs: list[Input] = Field(default_factory=list)
+
+
+class _Kept(BaseModel):
+    """A key's record, as rask keeps it under (caller, key): the door and object it is bound to, the request's digest,
+    and the answer once there is one."""
+
+    door: str
+    object_id: str
+    digest: str
+    claimed_at: float
+    #: When the record was last written, from which its lifetime runs.
+    written_at: float
+    status: int | None = None
+    body: bytes = b""
+    #: What the attempt's write committed and answered, kept as soon as it landed, before its answer is given: what a
+    #: takeover after the lease is answered from, as rask answers a row write's takeover from the commit its key stamped.
+    landed_status: int | None = None
+    landed_body: bytes = b""
+
+
+#: The run headers rask's digest of a keyed request covers besides its body and query (`api/idempotency.py`
+#: `_DIGESTED_HEADERS` at `28ac5c505`).
+DIGESTED_HEADERS = ("x-rask-run-id", "x-rask-job-namespace", "x-rask-job", "x-rask-inputs")
+
+
+def request_digest(body: bytes, *, query: list[tuple[str, str]], headers: dict[str, str]) -> str:
+    """rask's digest of a keyed request (`api/idempotency.py` `request_digest` at `28ac5c505`): the sorted compact JSON of
+    every query parameter and each run header present, a newline, then the body's bytes."""
+    pairs = sorted([["query", name, value] for name, value in query] + [["header", name, headers[name]] for name in DIGESTED_HEADERS if name in headers])
+    digest = hashlib.sha256(json.dumps(pairs, separators=(",", ":"), ensure_ascii=False).encode())
+    digest.update(b"\n")
+    digest.update(body)
+    return digest.hexdigest()
+
+
+def caller_scope(authorization: str | None) -> str:
+    """The scope a caller's keys live under: rask's is a hash of the verified subject, so the stand-in reads the subject
+    off the bearer (unverified, as it verifies nothing), and a caller with none is the one anonymous scope."""
+    if not authorization:
+        return "anonymous"
+    token = authorization.removeprefix("Bearer ")
+    try:
+        subject = str(jwt.decode(token, options={"verify_signature": False}).get("sub"))
+    except jwt.PyJWTError:
+        subject = token
+    return hashlib.blake2s(subject.encode(), digest_size=8).hexdigest()
+
+
+class StandInLakehouse:
+    """The stand-in's state and its fault switches; :func:`stand_in_lakehouse` serves it."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.url = ""
+        self.writes: list[Write] = []
+        self.provenance: dict[tuple[str, int], Provenance] = {}
+        #: The ``Authorization`` every catalog request carried, in order (none is checked).
+        self.bearers: list[str | None] = []
+        #: Tables (catalog ids) the caller may not read.
+        self.unreadable: set[str] = set()
+        #: How many of the next writes on each door (``table/create``, ``table/insert``) apply and have their answer lost.
+        self.lose_answers: dict[str, int] = {}
+        #: Refuse every write to a table once this many have applied.
+        self.refuse_after: int | None = None
+        #: How many of the next writes on each door apply and then hold their answer, and for how many seconds: their
+        #: key stays in flight meanwhile, so a resend under it is answered 409 code 14.
+        self.slow_answers: dict[str, tuple[int, float]] = {}
+        #: How many of the next writes on each door hold, before they apply, for how many seconds: their key is claimed and
+        #: nothing is written meanwhile, so a resend under it is answered 409 code 14 and finds nothing applied yet.
+        self.slow_requests: dict[str, tuple[int, float]] = {}
+        #: How many of the next writes on each door hold, for how many seconds, and are then refused 503 code 17 having
+        #: applied nothing: a request the catalog took and could not serve.
+        self.held_refusals: dict[str, tuple[int, float]] = {}
+        #: rask's lease on an unanswered claim (300 s) and a key record's lifetime (`LANCE_IDEMPOTENCY_LIFETIME_SECONDS`,
+        #: 86,400 s by default), each at `28ac5c505`.
+        self.key_lease_s = 300.0
+        self.key_lifetime_s = 86_400.0
+        #: Seconds added to the stand-in's clock, so a test can let a key's lifetime pass.
+        self.clock_offset = 0.0
+        self._keys: dict[tuple[str, str], _Kept] = {}
+        self._adapter_url = ""
+
+    def applied(self, door: str | None = None) -> list[Write]:
+        """The writes that reached the catalog, on ``door`` or on any."""
+        return [w for w in self.writes if w.applied and (door is None or w.door == door)]
+
+    def table(self, table_id: str) -> lance.LanceDataset:
+        """A table as stock pylance reads it through the catalog's doors."""
+        return lance.dataset(namespace_client=connect_catalog(self.url, token=None), table_id=table_id.split("$"))
+
+    def _version(self, table_id: str) -> int | None:
+        try:
+            return lance.dataset(namespace_client=connect_catalog(self._adapter_url, token=None), table_id=table_id.split("$")).version
+        except Exception:  # noqa: BLE001 - any failure to open is "no table there"
+            return None
+
+    def _namespace_exists(self, namespace_id: str) -> bool:
+        try:
+            connect_catalog(self._adapter_url, token=None).describe_namespace(DescribeNamespaceRequest(id=namespace_id.split("$")))
+        except Exception:  # noqa: BLE001 - any failure to describe is "no namespace there"
+            return False
+        return True
+
+    def _app(self) -> FastAPI:
+        app = FastAPI()
+        lakehouse = self
+
+        @app.post("/management/v1/table/{table_id}/access/my-permissions")
+        async def permissions(table_id: str) -> JSONResponse:
+            return JSONResponse({"object": f"table:{table_id}", "subject": "stand-in", "permissions": {"can_read_data": table_id not in lakehouse.unreadable}})
+
+        @app.get("/management/v1/table/{table_id}/provenance")
+        async def provenance(table_id: str, version: int) -> JSONResponse:
+            held = lakehouse.provenance.get((table_id, version))
+            if held is None:
+                return JSONResponse({"error": f"no commit of version {version} of {table_id} is recorded", "code": 11}, status_code=404)
+            return JSONResponse(
+                {
+                    "table": table_id,
+                    "uuid": f"uuid-{table_id}",
+                    "version": version,
+                    "operation": "create_table" if version == 1 else "insert",
+                    "committed_at": "2026-11-30T00:00:00Z",
+                    "run_id": held.run_id,
+                    "job_namespace": held.job_namespace,
+                    "job": held.job,
+                    "inputs": [
+                        {"uuid": f"uuid-{'$'.join(entry.table)}", "name": "$".join(entry.table), "standing": True, "version": entry.version}
+                        for entry in held.inputs
+                    ],
+                    "complete": True,
+                }
+            )
+
+        @app.api_route("/v1/{kind}/{object_id}/{door}", methods=["GET", "POST"])
+        async def door(kind: str, object_id: str, door: str, request: Request) -> Response:
+            body = await request.body()
+            lakehouse.bearers.append(request.headers.get("authorization"))
+            if request.method == "POST" and (kind, door) in KEYED_DOORS:
+                return await lakehouse._keyed(kind, object_id, door, request, body)
+            return await lakehouse._forward(request, body)
+
+        return app
+
+    async def _forward(self, request: Request, body: bytes) -> Response:
+        async with httpx.AsyncClient(timeout=60) as http:
+            answer = await http.request(
+                request.method,
+                f"{self._adapter_url}{request.url.path}",
+                params=request.query_params,
+                content=body,
+                headers={k: v for k, v in request.headers.items() if k.lower() == "content-type"},
+            )
+        return Response(answer.content, status_code=answer.status_code, media_type=answer.headers.get("content-type"))
+
+    def _now(self) -> float:
+        return time.monotonic() + self.clock_offset
+
+    async def _keyed(self, kind: str, object_id: str, door: str, request: Request, body: bytes) -> Response:
+        key = request.headers.get("idempotency-key")
+        digest = request_digest(body, query=list(request.query_params.multi_items()), headers={k.lower(): v for k, v in request.headers.items()})
+        where = f"{kind}/{door}"
+        record = (caller_scope(request.headers.get("authorization")), key) if key is not None else None
+        now = self._now()
+        if record is not None and (kept := self._keys.get(record)) is not None and now - kept.written_at > self.key_lifetime_s:
+            del self._keys[record]
+        if record is not None and (kept := self._keys.get(record)) is not None:
+            self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=False))
+            if (kept.door, kept.object_id) != (where, object_id) or kept.digest != digest:
+                return JSONResponse({"error": f"idempotency key {key} was used for a different request", "code": 13}, status_code=400)
+            if kept.status is not None:
+                return Response(kept.body, status_code=kept.status, media_type="application/json")
+            if now - kept.claimed_at < self.key_lease_s:
+                return JSONResponse(
+                    {"error": f"idempotency key {key!r} is held by an attempt that has not finished", "code": 14}, status_code=409, headers={"Retry-After": "5"}
+                )
+            if kept.landed_status is not None:
+                return Response(kept.landed_body, status_code=kept.landed_status, media_type="application/json")
+            del self._keys[record]
+        if self.refuse_after is not None and kind == "table" and len(self.applied("table/create") + self.applied("table/insert")) >= self.refuse_after:
+            self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=False))
+            return JSONResponse({"error": "the catalog is not taking writes", "code": 17}, status_code=503)
+        if record is not None:
+            self._keys[record] = _Kept(door=where, object_id=object_id, digest=digest, claimed_at=now, written_at=now)
+        if where == "table/create" and not self._namespace_exists(object_id.rpartition("$")[0]):
+            # The directory catalog makes a table's directory whatever its namespace; rask refuses a create in none.
+            self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=False))
+            return JSONResponse({"error": f"namespace {object_id.rpartition('$')[0]} not found", "code": 1}, status_code=404)
+        if (refused := self.held_refusals.get(where)) is not None and refused[0] > 0:
+            self.held_refusals[where] = (refused[0] - 1, refused[1])
+            await asyncio.sleep(refused[1])
+            self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=False))
+            return JSONResponse({"error": "the catalog could not take the write", "code": 17}, status_code=503)
+        if (held := self.slow_requests.get(where)) is not None and held[0] > 0:
+            self.slow_requests[where] = (held[0] - 1, held[1])
+            await asyncio.sleep(held[1])
+        before = self._version(object_id) if kind == "table" else None
+        answer = await self._forward(request, body)
+        self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=True))
+        content = bytes(answer.body)
+        if kind == "table" and 200 <= answer.status_code < 300:
+            after = self._version(object_id)
+            content = json.dumps({**json.loads(content or b"{}"), "version": after}).encode()
+            if after is not None and after != before:
+                self.provenance[(object_id, after)] = Provenance(
+                    table=object_id,
+                    version=after,
+                    run_id=request.headers.get("x-rask-run-id"),
+                    job_namespace=request.headers.get("x-rask-job-namespace"),
+                    job=request.headers.get("x-rask-job"),
+                    inputs=[Input.model_validate(entry) for entry in json.loads(request.headers.get("x-rask-inputs") or "[]")],
+                )
+        if record is not None:
+            self._keys[record] = self._keys[record].model_copy(update={"landed_status": answer.status_code, "landed_body": content})
+        if (slow := self.slow_answers.get(where)) is not None and slow[0] > 0:
+            self.slow_answers[where] = (slow[0] - 1, slow[1])
+            await asyncio.sleep(slow[1])
+        if record is not None:
+            self._keys[record] = self._keys[record].model_copy(update={"status": answer.status_code, "body": content, "written_at": self._now()})
+        if self.lose_answers.get(where, 0) > 0:
+            self.lose_answers[where] -= 1
+            return JSONResponse({"error": "the commit's outcome is unknown", "code": 18}, status_code=500)
+        return Response(content, status_code=answer.status_code, media_type="application/json")
+
+
+@contextmanager
+def stand_in_lakehouse(root: Path) -> Generator[StandInLakehouse]:
+    """Serve a stand-in lakehouse over a directory catalog at ``root`` on the loopback, until the block ends."""
+    lakehouse = StandInLakehouse(root)
+    with RestAdapter("dir", {"root": str(root)}, port=0) as adapter:
+        lakehouse._adapter_url = f"http://127.0.0.1:{adapter.port}"
+        server = uvicorn.Server(uvicorn.Config(lakehouse._app(), host="127.0.0.1", port=0, log_level="warning"))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not server.started:
+            if not thread.is_alive() or time.monotonic() > deadline:
+                raise RuntimeError("the stand-in lakehouse did not start")
+            time.sleep(0.01)
+        lakehouse.url = f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+        try:
+            yield lakehouse
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)

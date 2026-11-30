@@ -5,9 +5,9 @@ Python SDK `lance_docs/ns_catalog/namespace/index.md` names for engines and fram
 the same doors answer from lance-namespace's stock ``dir`` catalog (`workbench.sources`). It depends on a lakehouse
 only through that spec.
 
-A table is read by opening it through the namespace (:mod:`workbench.lancekit.registry`). The one write a client
-makes, a publish's create, goes through the catalog's door, :class:`NamespaceCatalogWriteTransport`, so the catalog
-governs it (its authorization, its run rule and its announcement on lineage). Every error the SDK raises is one of the spec's
+A table is read by opening it through the namespace (:mod:`workbench.lancekit.registry`). The writes a client makes, a
+publish's create and inserts, go through the catalog's doors, :class:`NamespaceCatalogWriteTransport`, so the catalog
+governs them (its authorization, its run rule and its announcement on lineage). Every error the SDK raises is one of the spec's
 typed errors, and :func:`translate_catalog_errors` maps its code onto the workbench's DomainError hierarchy.
 
 pylance 13.0.0's ``RestNamespace`` bounds no call (measured 2026-11-02): a catalog that accepts a connection and never
@@ -28,9 +28,10 @@ from typing import TYPE_CHECKING, Final
 
 from lance.namespace import DynamicContextProvider, RestNamespace
 from lance_namespace import (
+    CreateNamespaceRequest,
     CreateTableRequest,
-    DescribeTableRequest,
     ErrorCode,
+    InsertIntoTableRequest,
     LanceNamespaceError,
 )
 from opentelemetry import propagate
@@ -47,6 +48,11 @@ log = logging.getLogger(__name__)
 
 #: How long a caller waits on one catalog call, the bound the spec's generated client was given per request.
 CALL_TIMEOUT_S: Final = 30.0
+#: How long a caller waits on one write door's call: a write carries a batch of up to its byte budget
+#: (`ANNOTATOR_PUBLISH_BATCH_BYTES`, 16 MiB), which the catalog decodes, writes to the store and commits. Measured
+#: 2026-11-30 on the loopback (pylance 13.0.0's client to a server that decodes the stream and writes it with Lance):
+#: a 30 MiB body took 0.1 s end to end, so 120 s leaves a 16 MiB batch room on a link down to about 150 KB/s.
+WRITE_TIMEOUT_S: Final = 120.0
 #: The threads catalog calls run on. Bounded so a catalog that holds its connections open holds at most these: further
 #: calls wait in the queue and their callers time out, rather than each taking a thread of its own.
 _CALLS: Final = ThreadPoolExecutor(max_workers=16, thread_name_prefix="catalog-call")
@@ -156,18 +162,19 @@ class CallTimeoutError(ServiceUnavailableError):
     """A catalog call its caller stopped waiting for: the call may still be running, and may still apply."""
 
 
-def bounded[T](call: Callable[[], T]) -> T:
-    """``call`` on :data:`_CALLS`, its caller waiting :data:`CALL_TIMEOUT_S` at most.
+def bounded[T](call: Callable[[], T], *, timeout: float | None = None) -> T:
+    """``call`` on :data:`_CALLS`, its caller waiting ``timeout`` (:data:`CALL_TIMEOUT_S`) at most.
 
     The call runs in a copy of the caller's context, so what it reads of the caller's context variables (the current
     span, which :class:`TraceContext` sends on) is the caller's, not the pool thread's.
     """
+    timeout = CALL_TIMEOUT_S if timeout is None else timeout
     context = contextvars.copy_context()
     future: Future[T] = _CALLS.submit(lambda: context.run(call))
     try:
-        return future.result(timeout=CALL_TIMEOUT_S)
+        return future.result(timeout=timeout)
     except TimeoutError as exc:
-        raise CallTimeoutError(f"the catalog did not answer within {CALL_TIMEOUT_S:.0f} s") from exc
+        raise CallTimeoutError(f"the catalog did not answer within {timeout:.0f} s") from exc
 
 
 class CommitOutcomeUnknownError(DomainError):
@@ -175,51 +182,81 @@ class CommitOutcomeUnknownError(DomainError):
 
     pylance reports as code 18 (`InternalError`) a 500 from the catalog, which rask answers for a commit it cannot prove
     rolled back, and as much as a gateway's 502 or 504 and a connection reset after the request was sent; a call the
-    caller stopped waiting for (:class:`CallTimeoutError`) is the same. Such a write is never sent again blindly: the
-    object is read back first.
+    caller stopped waiting for (:class:`CallTimeoutError`) is the same. Such a write is sent again only as the same
+    request under the same ``Idempotency-Key``, which the catalog answers with the first request's response where that
+    one landed (`docs/rask/catalog-openapi.json`, the keyed doors).
     """
 
     title = "Commit Outcome Unknown"
 
 
+class KeyInFlightError(ConflictError):
+    """The catalog answered a keyed write 409 code 14 (`ConcurrentModification`): an earlier request under the same key
+    has not finished (rask's `InFlightError`, held until it answers or its claim's 300 s lease runs out, which a claim
+    whose request was answered 5xx keeps too: rask `api/idempotency.py` `release_if_refused` at `a4b14703c`), or the
+    catalog could not tell how an earlier attempt ended. Either way the same request is sent again under the same key once it has
+    waited: the catalog answers it from the first attempt's outcome, or runs it."""
+
+
+class NamespaceExistsError(ConflictError):
+    """The catalog answered a namespace's create that the namespace exists (code 2, `NamespaceAlreadyExists`): the one
+    answer that means so, never code 14 (:class:`KeyInFlightError`)."""
+
+
+def create_namespace(namespace: LanceNamespace, request: CreateNamespaceRequest) -> None:
+    """A namespace's create through its door, a keyed write like the table's (:func:`_committed`).
+
+    Raises:
+        NamespaceExistsError: The namespace exists.
+        KeyInFlightError: An earlier request under the key has not finished.
+        CommitOutcomeUnknownError: The answer was code 18, or none came in time.
+    """
+    _committed("namespace's create", lambda: namespace.create_namespace(request))
+
+
 class NamespaceCatalogWriteTransport:
-    """The catalog's create door for one table, through the stock SDK."""
+    """The catalog's write doors for one table, through the stock SDK: its create and its insert.
+
+    Each write is the namespace client's own request, so the context headers it carries (the run, the person it is for,
+    the ``Idempotency-Key`` that makes a resend of the same bytes safe) are the client's: build one per write.
+    """
 
     def __init__(self, namespace: LanceNamespace, table_id: list[str]) -> None:
         self._namespace = namespace
         self._id = list(table_id)
 
-    @property
-    def namespace(self) -> LanceNamespace:
-        """The namespace client the doors are reached through, with the identity and context headers it carries."""
-        return self._namespace
-
-    def create(self, data: bytes, *, mode: str, properties: Mapping[str, str]) -> int | None:
+    def create(self, data: bytes, *, mode: str) -> int | None:
         """Create the table from an Arrow IPC stream body, answering the version the catalog committed.
 
-        ``mode="exist_ok"`` keeps a table that already exists and answers its version, which is what makes a replayed create
-        safe. ``properties`` reach the catalog as the spec's JSON-encoded query parameter.
+        ``mode="exist_ok"`` keeps a table that already exists and answers its version.
 
         Raises:
-            CommitOutcomeUnknownError: The answer was code 18, or none came in time, so the create may have applied: read
-                the table back (:meth:`version`) before sending it again.
+            CommitOutcomeUnknownError: The answer was code 18, or none came in time, so the create may have applied.
         """
-        request = CreateTableRequest(id=self._id, mode=mode, properties=dict(properties))
-        try:
-            response = bounded(lambda: self._namespace.create_table(request, data))
-        except CallTimeoutError as exc:
-            raise CommitOutcomeUnknownError(f"the create's outcome is unknown: {exc}") from exc
-        except LanceNamespaceError as exc:
-            if exc.code == ErrorCode.INTERNAL:
-                raise CommitOutcomeUnknownError("the create's outcome is unknown: the catalog could not say whether its commit applied") from exc
-            raise _translated(exc) from exc
-        return response.version
+        request = CreateTableRequest(id=self._id, mode=mode)
+        return _committed("create", lambda: self._namespace.create_table(request, data)).version
 
-    def version(self) -> int | None:
-        """The version of the table as the catalog holds it now, or ``None`` when it holds none by this id."""
-        try:
-            with translate_catalog_errors():
-                described = bounded(lambda: self._namespace.describe_table(DescribeTableRequest(id=self._id, vend_credentials=False)))
-        except NotFoundError:
-            return None
-        return described.version
+    def insert(self, data: bytes) -> int | None:
+        """Append an Arrow IPC stream body's rows to the table, answering the version the catalog committed.
+
+        Raises:
+            CommitOutcomeUnknownError: The answer was code 18, or none came in time, so the insert may have applied.
+        """
+        request = InsertIntoTableRequest(id=self._id)
+        return _committed("insert", lambda: self._namespace.insert_into_table(request, data)).version
+
+
+def _committed[T](what: str, call: Callable[[], T]) -> T:
+    """``call``, a write, bounded; an answer that does not say whether it applied is :class:`CommitOutcomeUnknownError`."""
+    try:
+        return bounded(call, timeout=WRITE_TIMEOUT_S)
+    except CallTimeoutError as exc:
+        raise CommitOutcomeUnknownError(f"the {what}'s outcome is unknown: {exc}") from exc
+    except LanceNamespaceError as exc:
+        if exc.code == ErrorCode.INTERNAL:
+            raise CommitOutcomeUnknownError(f"the {what}'s outcome is unknown: the catalog could not say whether its commit applied") from exc
+        if exc.code == ErrorCode.CONCURRENT_MODIFICATION:
+            raise KeyInFlightError(f"the {what} met an earlier request under its key that has not finished: {exc}") from exc
+        if exc.code == ErrorCode.NAMESPACE_ALREADY_EXISTS:
+            raise NamespaceExistsError(f"the {what} found it exists: {exc}") from exc
+        raise _translated(exc) from exc

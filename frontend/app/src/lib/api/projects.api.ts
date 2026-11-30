@@ -328,25 +328,12 @@ export const createProject = command(
 	},
 );
 
-/** Fire a project transition (open, freeze, publish, archive). `targetNamespace` rides only when named. */
+/** Fire a project transition (open, freeze, publish, archive). A publish lands where the deployment publishes. */
 export const fireProjectEvent = command(
 	(input: { projectId: string; event: string }) => `${input.event} project ${input.projectId}`,
 	'unchecked',
-	({
-		projectId,
-		event,
-		targetNamespace,
-	}: {
-		projectId: string;
-		event: string;
-		targetNamespace?: string;
-	}): Promise<ApiResult<Project>> =>
-		send(
-			'POST',
-			`/projects/${enc(projectId)}/events`,
-			{ event, ...(targetNamespace ? { target_namespace: targetNamespace } : {}) },
-			ProjectSchema,
-		),
+	({ projectId, event }: { projectId: string; event: string }): Promise<ApiResult<Project>> =>
+		send('POST', `/projects/${enc(projectId)}/events`, { event }, ProjectSchema),
 );
 
 /** Replace the project's whole ontology; refused once the project is past labeling. */

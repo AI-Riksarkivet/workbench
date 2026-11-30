@@ -18,12 +18,23 @@ import pytest_asyncio
 
 from annotator.core.config import AnnotatorSettings
 from annotator.projects.machines import IllegalTransition
-from annotator.projects.models import AnnotationProject, ProjectState, PublishRecord, Shape, Task, TaskState
+from annotator.projects.models import (
+    AnnotationProject,
+    ProjectState,
+    PublishBatch,
+    PublishFence,
+    PublishFenced,
+    PublishRecord,
+    PublishWrites,
+    Shape,
+    Task,
+    TaskState,
+)
 from annotator.state.store import AnnotatorStore
 from workbench.exceptions import ConflictError
 
 
-TARGET = "acme$published"
+TARGET = "annotations$acme"
 
 
 @pytest_asyncio.fixture
@@ -122,54 +133,99 @@ async def test_an_empty_project_cannot_be_published(store: AnnotatorStore) -> No
 
 
 @pytest.mark.asyncio
+async def test_an_abandoned_publish_is_named_on_the_project_and_the_next_publish_takes_a_new_token_and_target(store: AnnotatorStore) -> None:
+    """The way out of a publish that cannot be resumed, a target that moved among them: its token, target and writes are
+    let go, and the partial table it left is kept on the project, where it can be found."""
+    project_id = await _with_tasks(store, TaskState.ACCEPTED)
+    first = await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
+    assert first.pending_publish_id is not None
+    table = f"{TARGET}$t_{first.pending_publish_id[:12]}"
+    planned = [PublishBatch(index=0, start=0, end=1), PublishBatch(index=1, start=1, end=2)]
+    fence = PublishFence(publish_id=first.pending_publish_id)
+    await store.plan_publish(project_id, fence, PublishWrites(table_id=table, batches=2, rows=2, planned=planned))
+    await store.intend_batch(project_id, fence, 0, "d0")
+    await store.record_batch(project_id, fence, 0, 1)
+    await store.note_progress(project_id, fence, "writing batch 2 of 2")
+    await store.fire_project(project_id, event="publish_failed", actor="henry", error="the target moved")
+
+    abandoned = await store.fire_project(project_id, event="abandon_publish", actor="maria")
+    moved = await store.fire_project(project_id, event="publish", actor="maria", target_namespace="annotations$gold")
+
+    assert (abandoned.state, abandoned.pending_publish_id, abandoned.pending_writes, abandoned.publish_error) == (ProjectState.FROZEN, None, None, None)
+    assert (abandoned.publish_progress, abandoned.publish_progress_at) == (None, None)
+    [kept] = abandoned.abandoned_publishes
+    assert (kept.publish_id, kept.table_id, kept.version, kept.batches_written, kept.batches, kept.abandoned_by) == (
+        first.pending_publish_id,
+        table,
+        1,
+        1,
+        2,
+        "maria",
+    )
+    assert moved.pending_target_namespace == "annotations$gold"
+    assert moved.pending_publish_id not in (None, first.pending_publish_id)
+
+
+@pytest.mark.asyncio
 async def test_a_failed_publish_rests_and_its_retry_reuses_the_token_and_the_pinned_target(store: AnnotatorStore) -> None:
     """The table id derives from the token and the target, so a retry pointed elsewhere would make a second table."""
     project_id = await _with_tasks(store, TaskState.ACCEPTED)
     first = await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
+    await store.note_progress(project_id, PublishFence(publish_id=first.pending_publish_id), "writing batch 1 of 1")
     failed = await store.fire_project(project_id, event="publish_failed", actor="henry", error="the target refused the write")
 
-    with pytest.raises(IllegalTransition, match="pending publish targets"):
+    with pytest.raises(IllegalTransition, match="abandon the pending publish"):
         await store.fire_project(project_id, event="publish", actor="henry", target_namespace="acme$gold")
     retried = await store.fire_project(project_id, event="publish", actor="maria", target_namespace=TARGET)
 
     assert (failed.state, failed.publish_error) == (ProjectState.PUBLISH_FAILED, "the target refused the write")
     assert (retried.state, retried.publish_error, retried.pending_publish_by) == (ProjectState.PUBLISHING, None, "maria")
+    assert (failed.publish_progress, retried.publish_progress, retried.publish_progress_at) == ("writing batch 1 of 1", None, None), (
+        "a retry showed the dead attempt's step"
+    )
     assert (retried.pending_publish_id, retried.pending_publish_at) == (first.pending_publish_id, first.pending_publish_at)
 
 
 @pytest.mark.asyncio
 async def test_the_publish_record_is_written_once_so_a_replay_cannot_contradict_it(store: AnnotatorStore) -> None:
     project_id = await _with_tasks(store, TaskState.ACCEPTED)
-    await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
+    published = await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
+    fence = PublishFence(publish_id=published.pending_publish_id)
     record = PublishRecord(
         table_id="acme$published$charters", namespace=TARGET, version=7, publish_id="pub-1", published_at=datetime(2026, 7, 28, tzinfo=UTC), published_by="gina"
     )
 
-    await store.record_publish(project_id, record)
-    second = await store.record_publish(project_id, record.model_copy(update={"version": 99, "published_by": "someone-else"}))
+    await store.record_publish(project_id, fence, record)
+    second = await store.record_publish(project_id, fence, record.model_copy(update={"version": 99, "published_by": "someone-else"}))
 
     assert (second.version, second.published_by) == (7, "gina")
 
 
 @pytest.mark.asyncio
-async def test_progress_notes_are_recorded_only_while_publishing(store: AnnotatorStore) -> None:
-    """A note from a run that has since finished must not scribble on its result."""
+@pytest.mark.parametrize("moved", ["the-publish-ended", "another-run-holds-the-lease", "its-lease-lapsed"])
+async def test_a_publish_runs_write_is_refused_once_its_fence_no_longer_holds(store: AnnotatorStore, moved: str) -> None:
+    """A run's every write is held to its fence in the statement that writes: the project still publishing its publish
+    under the lease it claimed. One that lost either writes nothing, so it can neither record a failure over another
+    run's work nor scribble on a publish that ended."""
     project_id = await _with_tasks(store, TaskState.ACCEPTED)
-    await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
-    await store.note_progress(project_id, "creating table")
-    noted = await store.get_project(project_id)
-    await store.fire_project(project_id, event="publish_succeeded", actor="henry")
+    published = await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
+    assert await store.claim_publish("run-a", 300, project_id=project_id) == [project_id]
+    fence = PublishFence(publish_id=published.pending_publish_id, owner="run-a")
+    await store.note_progress(project_id, fence, "writing batch 1 of 2")
+    match moved:
+        case "the-publish-ended":
+            await store.fire_project(project_id, event="publish_failed", actor="henry", error="refused", fence=fence)
+        case "another-run-holds-the-lease":
+            await store.release_publish(project_id, "run-a")
+            assert await store.claim_publish("run-b", 300, project_id=project_id) == [project_id]
+        case _:
+            await store.renew_publish(project_id, "run-a", 0)
+    before = await store.get_project(project_id)
 
-    await store.note_progress(project_id, "stale step")
+    with pytest.raises(PublishFenced):
+        await store.note_progress(project_id, fence, "stale step")
 
-    after = await store.get_project(project_id)
-    assert noted is not None and noted.publish_progress == "creating table"
-    assert after is not None and after.publish_progress is None
-
-
-# --------------------------------------------------------------------------------------------------
-# Sending tasks
-# --------------------------------------------------------------------------------------------------
+    assert before is not None and await store.get_project(project_id) == before
 
 
 @pytest.mark.asyncio

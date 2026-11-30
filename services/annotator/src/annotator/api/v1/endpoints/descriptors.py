@@ -37,6 +37,7 @@ from annotator.api.security import AuthorizerDep, CallerDep, CurrentSubject
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.people import RECORDS_PERSON
 from annotator.state.store import AnnotatorStore
+from workbench.deadline import request_within
 from workbench.descriptors import PersonDescriptor
 from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError
 from workbench.governed.audit import AuditOutcome, audit
@@ -89,12 +90,17 @@ def _lakehouse_refuses(source: RaskSource, caller: LakehouseCaller, tables: dict
         raise ServiceUnavailableError("the lakehouse cannot be asked who may write its tables")
     headers = {"Authorization": f"Bearer {caller.token()}"}
     refused: list[str] = []
-    with httpx.Client(timeout=CALL_TIMEOUT_S, follow_redirects=False) as http:
+    with httpx.Client(follow_redirects=False) as http:
         for table, table_id in tables.items():
             identifier = quote(source.delimiter.join(table_id), safe="")
             try:
-                answer = http.post(
-                    f"{source.uri.rstrip('/')}/management/v1/table/{identifier}/access/my-permissions", params={"delimiter": source.delimiter}, headers=headers
+                answer = request_within(
+                    http,
+                    "POST",
+                    f"{source.uri.rstrip('/')}/management/v1/table/{identifier}/access/my-permissions",
+                    seconds=CALL_TIMEOUT_S,
+                    params={"delimiter": source.delimiter},
+                    headers=headers,
                 )
             except httpx.HTTPError as exc:
                 raise ServiceUnavailableError("the lakehouse did not answer who may write its tables") from exc

@@ -569,21 +569,42 @@ test('annotations made elsewhere are imported into the item the reader holds', a
 	});
 });
 
-test('a failed publish says where it failed and why, and a retry publishes', async ({
+test('a failed publish says what stands, and a retry publishes and reads its lineage back', async ({
 	page,
 	context,
 }) => {
 	await as(context, 'Manager');
 	await page.goto('/projects/minutes');
 	await openScreen(page, 'Publish');
-	await expect(
-		page.getByText('the lakehouse refused the table: the namespace is protected'),
-	).toBeVisible();
-	await expect(page.getByText('at: creating the table')).toBeVisible();
+	await expect(page.getByText(/^the catalog is unavailable/)).toBeVisible();
+	await expect(page.getByText('at: writing batch 3 of 4')).toBeVisible();
+	await expect(page.getByTestId('publish-written')).toHaveText(
+		'2 of 4 batches written to annotations$acme$minutes_0a1b2c3d4e5f (version 2). A retry writes only the rest.',
+	);
 
 	await page.getByRole('button', { name: 'Retry publish' }).click();
 
 	await expect(page.getByRole('heading', { level: 1, name: /Minutes\s*published/ })).toBeVisible();
+	await expect(page.getByTestId('publish-lineage')).toContainText(
+		"The lakehouse records this publish's run on every version it wrote, read from lake~acme$letters$chunks.",
+	);
+});
+
+test('a publish that cannot be resumed is abandoned, its partial table named on the project', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	await page.goto('/projects/ledgers');
+	await openScreen(page, 'Publish');
+	await expect(page.getByText(/encodes to other bytes than were first sent/)).toBeVisible();
+
+	await page.getByRole('button', { name: 'Abandon this publish' }).click();
+
+	await expect(page.getByTestId('publish-abandoned')).toContainText(
+		'annotations$acme$ledgers_9f8e7d6c5b4a — 1 of 2 batches, version 1, never whole.',
+	);
+	await expect(page.getByRole('button', { name: 'Publish…' })).toBeVisible();
 });
 
 test('a lease that has lapsed reads as expired, never as held', async ({ page, context }) => {
