@@ -395,6 +395,12 @@ async def test_the_annotator_serves_without_the_reader_role_says_so_and_grants_i
         pytest.param(
             {k: v for k, v in ANSWERS.items() if k != "search.key_fields"}, 422, "search.key_fields: name the columns that make a row's key", id="no-key"
         ),
+        pytest.param(
+            {k: v for k, v in ANSWERS.items() if k != "vectors.chunks.text_embedding.model"},
+            422,
+            "vectors.chunks.text_embedding.model: the vectors rows are compared by name the model that made them",
+            id="no-embedding-model",
+        ),
     ],
 )
 def test_an_answer_the_suggestion_does_not_take_is_refused_naming_its_choice(people: _People, answers: dict[str, Any], status: int, detail: str) -> None:

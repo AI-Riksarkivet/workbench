@@ -5,9 +5,11 @@
  *
  * The answers are kept as the annotator's door reads them (`workbench.lancekit.declaring`): keyed by the choice's path,
  * a path left out keeps what the suggestion filled in, and null leaves an optional role out. Choosing another document
- * table, row table or score column swaps in that candidate's own dependent roles, so the answers given to the roles of
- * the one left behind are dropped (the door refuses an answer to a role of an option nobody chose). What is required
- * is what the door refuses without: the row table, its key, and the model behind a chosen score column.
+ * table, row table, score column or graph swaps in that candidate's own dependent roles, so the answers given to the
+ * roles of the one left behind are dropped (the door refuses an answer to a role of an option nobody chose). What is
+ * required is what the door refuses without: the row table, its key, and the model behind a chosen score column or the
+ * vectors rows are compared by. What else the tables hold (the frames, word alignments, speaker turns, a topic tree, a
+ * knowledge graph) is a group of its own, whatever each one's state.
  *
  * A candidate that would make the descriptor name a table the reader may not write (the annotator's standing,
  * `writable`) is not offered: it is listed as unavailable with why, a role it filled in is left out (or, where required,
@@ -21,6 +23,7 @@ import type {
 	AnswerValue,
 	ChoiceState,
 	DocumentOption,
+	GraphOption,
 	MetadataField,
 	Reason,
 	ScoreOption,
@@ -32,10 +35,15 @@ import type {
 const REASON_TEXT: Readonly<Record<Reason, string>> = {
 	descriptor: 'The dataset’s own descriptor names it.',
 	'full-text-index': 'A full-text index is built on it.',
-	'filter-index': 'A filter index (BTree or Bitmap) is built on them.',
+	'filter-index':
+		'A filter index (BTree or Bitmap) is built on them; any other column offered filters as well, if more slowly.',
+	'filter-columns':
+		'No filter index is built: any of these columns can filter the rows, which to offer is yours to say.',
 	'primary-key': 'The table was created with it as its primary key.',
 	'blob-column': 'The one column of blobs outside the frames.',
 	'mime-column-name': 'Named after its blob column.',
+	'mime-column-beside':
+		'The one media type column beside the one blob column no other is named after.',
 	'mime-sample': 'The media types read from a sample of the rows name this kind.',
 	'no-mime-sample': 'No media type column to read a sample from: every kind is offered.',
 	'thumbnail-name': 'A blob column named as a thumbnail.',
@@ -48,7 +56,17 @@ const REASON_TEXT: Readonly<Record<Reason, string>> = {
 	'shared-id-column': 'An id column named alike in the row table and the document table.',
 	'start-end-names': 'Two number columns named as a start and an end.',
 	'full-text-column': 'The column the full-text index is built on.',
-	'text-columns': 'The text columns: which ones name a row is yours to say.',
+	'text-columns':
+		'No table says which column names it, and one may be a body: choose it from the text columns.',
+	'detail-columns': 'The text and number columns: which ones are shown beside it is yours to say.',
+	'alignment-sample': 'A sample of its values reads as timed segments, each with its words.',
+	'turn-columns':
+		'A table with the speaker turns’ columns, of the types the speakers’ timeline reads.',
+	'topic-tree-columns': 'A JSON column beside a topic tree’s layer and chunk counts.',
+	'graph-tables':
+		'An entities, chunks, mentions and relationships table of one prefix, each with the columns the graph reads.',
+	'graph-chunk-columns':
+		'The graph’s chunk table’s own text columns, beside the ones the graph reads: no table says which one names a clip.',
 	'embedding-functions-hint': 'LanceDB’s embedding functions name it.',
 	'vector-columns': 'The vector columns.',
 	'only-a-person-knows': 'No table says which model made it: only you or its writer know.',
@@ -104,8 +122,21 @@ export type Field =
 			/** The value the suggestion filled in names a table the reader may not write: the save leaves it out. */
 			forcedOut: boolean;
 	  })
-	| (Base & { kind: 'many'; options: Option[]; value: string[]; required: boolean })
-	| (Base & { kind: 'model'; value: string; required: boolean })
+	| (Base & {
+			kind: 'many';
+			options: Option[];
+			value: string[];
+			required: boolean;
+			/** The label each ticked column is shown with, where the field's columns carry one (the details). */
+			labels: Record<string, string> | null;
+	  })
+	| (Base & {
+			kind: 'model';
+			value: string;
+			required: boolean;
+			/** Why a required model is asked for, while it is not named. */
+			note: string | null;
+	  })
 	| (Base & { kind: 'fact'; text: string; by: 'lance' | 'descriptor' | null });
 
 export interface DescribeForm {
@@ -115,6 +146,9 @@ export interface DescribeForm {
 	suggested: Field[];
 	/** What the tables (or the dataset's own descriptor) state, and what nothing in them fits. */
 	stated: Field[];
+	/** What else the tables hold (frames, word alignments, speaker turns, a topic tree, a knowledge graph), each as its
+	 *  state gives it. */
+	capabilities: Field[];
 	/** The titles of the required choices still without an answer. */
 	missing: string[];
 	/** Why the reader cannot describe the dataset at all, when every table its items could be is one they may not write. */
@@ -172,6 +206,11 @@ const searchKey: Keyed<SearchOption> = {
 	key: (s) => s.row_table,
 	label: (s) => s.row_table,
 	table: (s) => s.row_table,
+};
+const graphKey: Keyed<GraphOption> = {
+	key: (g) => g.entities,
+	label: (g) => g.entities,
+	table: (g) => g.entities,
 };
 const scoreKey: Keyed<ScoreOption> = {
 	key: (s) => `${s.table}.${s.column}`,
@@ -255,6 +294,9 @@ function one<T>(
 const fieldName = (value: string | MetadataField): string =>
 	typeof value === 'string' ? value : value.field;
 
+/** Whether a field's columns are shown with a label each: the details beside a row or a document. */
+const labelled = (path: string): boolean => path.endsWith('.metadata');
+
 /** A choice of columns as a field: read-only where stated or absent, else ticked among its candidates. */
 function many(
 	path: string,
@@ -288,6 +330,9 @@ function many(
 		options,
 		value: picked.map(fieldName),
 		required,
+		labels: labelled(path)
+			? Object.fromEntries(picked.map((p) => (typeof p === 'string' ? [p, p] : [p.field, p.label])))
+			: null,
 		reason: reasonOf(choice.reason),
 	};
 }
@@ -299,6 +344,7 @@ function model(
 	choice: AnyChoice<string>,
 	answers: Answers,
 	required = false,
+	why: string | null = null,
 ): Field {
 	if (choice.state === 'stated' || choice.state === 'absent')
 		return fact(
@@ -318,6 +364,7 @@ function model(
 		kind: 'model',
 		value,
 		required,
+		note: required && value.trim() === '' ? why : null,
 		reason: reasonOf(choice.reason),
 	};
 }
@@ -369,6 +416,8 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 				answers,
 				writable,
 			),
+			many('document.title', 'A document’s title', document.title, answers),
+			many('document.metadata', 'Details shown with a document', document.metadata, answers),
 		);
 	}
 	const search = chosen('search', suggestion.search, searchKey, answers, writable);
@@ -398,11 +447,31 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 			),
 			one('search.time', 'Start and end', search.time, spanKey, answers, writable),
 			one('search.body', 'Body text', search.body, plainKey, answers, writable),
-			many('search.title', 'Title', search.title, answers),
+			many('search.title', 'A row’s title', search.title, answers),
+			one('search.caption', 'A row’s caption', search.caption, plainKey, answers, writable),
 			many('search.metadata', 'Details shown with a row', search.metadata, answers),
+			one('search.alignments', 'Word alignments', search.alignments, plainKey, answers, writable),
 		);
 	}
-	out.push(one('frames', 'Frames', suggestion.frames, columnKey, answers, writable));
+	out.push(
+		one('frames', 'Frames', suggestion.frames, columnKey, answers, writable),
+		one('diarization', 'Speaker turns', suggestion.diarization, plainKey, answers, writable),
+		one('topics', 'Topic tree', suggestion.topics, columnKey, answers, writable),
+		one('graph', 'Knowledge graph', suggestion.graph, graphKey, answers, writable),
+	);
+	const graph = chosen('graph', suggestion.graph, graphKey, answers, writable);
+	if (graph !== null)
+		out.push(
+			one(
+				'graph.clip_title',
+				'A clip’s title in the graph',
+				graph.clip_title,
+				plainKey,
+				answers,
+				writable,
+			),
+		);
+	const embeddings = chosen('embeddings', suggestion.embeddings, columnKey, answers, writable);
 	out.push(
 		one(
 			'embeddings',
@@ -419,7 +488,15 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 		const source = v.source.value === null ? '' : `, embedding ${v.source.value}`;
 		out.push(
 			fact(`vectors.${name}`, name, 'stated', `${v.dim} numbers${metric}${source}`, null, 'lance'),
-			model(`vectors.${name}.model`, `Model behind ${name}`, v.model, answers),
+			// What sampling measures in the vectors rows are compared by records the model that made them.
+			model(
+				`vectors.${name}.model`,
+				`Model behind ${name}`,
+				v.model,
+				answers,
+				embeddings === name,
+				EMBEDDINGS_NEED_A_MODEL,
+			),
 		);
 	}
 	const scores = chosen('scores', suggestion.scores, scoreKey, answers, writable);
@@ -453,6 +530,21 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 	return out;
 }
 
+/** Why the model behind the vectors rows are compared by is required, said where a description (one saved before it
+ *  was, too) names none: nothing is left out unless the person leaves it out. */
+const EMBEDDINGS_NEED_A_MODEL =
+	'Required: a novelty or a proposal sampling measures in these vectors records the model that made them, so one measured after the vectors are made again by another model is told apart. Name the model, or leave these vectors out under “The vectors rows are compared by”.';
+
+/** The choices that name what else the tables hold, shown as a group of their own. */
+const CAPABILITIES = new Set([
+	'frames',
+	'search.alignments',
+	'diarization',
+	'topics',
+	'graph',
+	'graph.clip_title',
+]);
+
 /** Whether a required field still lacks an answer. */
 function lacking(field: Field): boolean {
 	// The row table is the one role a descriptor cannot do without: nothing in the tables fitting it cannot be saved.
@@ -470,19 +562,28 @@ export function describeForm(
 	writable: Writable = null,
 ): DescribeForm {
 	const all = fields(suggestion, answers, writable);
-	const asked = all.filter((f) => f.kind !== 'fact' && f.state === 'asked');
-	const suggested = all.filter((f) => f.kind !== 'fact' && f.state === 'suggested');
-	const stated = all.filter((f) => f.kind === 'fact');
+	const roles = all.filter((f) => !CAPABILITIES.has(f.path));
+	const asked = roles.filter((f) => f.kind !== 'fact' && f.state === 'asked');
+	const suggested = roles.filter((f) => f.kind !== 'fact' && f.state === 'suggested');
+	const stated = roles.filter((f) => f.kind === 'fact');
+	const capabilities = all.filter((f) => CAPABILITIES.has(f.path));
 	const rows = all.find((f) => f.path === 'search');
 	const blocked =
 		rows?.kind === 'one' && rows.options.length === 0 && rows.unavailable.length > 0
 			? 'Every table whose rows could be the items is one you may not write, so you cannot describe this dataset.'
 			: null;
-	return { asked, suggested, stated, missing: all.filter(lacking).map((f) => f.title), blocked };
+	return {
+		asked,
+		suggested,
+		stated,
+		capabilities,
+		missing: all.filter(lacking).map((f) => f.title),
+		blocked,
+	};
 }
 
 /** The choices whose answer swaps in another candidate's dependent roles. */
-const SWAPS = ['document', 'search', 'scores'];
+const SWAPS = ['document', 'search', 'scores', 'graph'];
 
 /** The answers with `path` answered `value`; choosing another candidate drops what its dependent roles were answered. */
 export function answer(answers: Answers, path: string, value: AnswerValue): Answers {
@@ -499,16 +600,22 @@ export function optionAnswer(field: Field, option: string): AnswerValue {
 	return option;
 }
 
-/** What the columns ticked in `field` answer: metadata fields keep the labels they were given, else their own name. */
-export function columnsAnswer(field: Field, columns: string[], answers: Answers): AnswerValue {
-	if (field.path !== 'search.metadata') return columns;
-	const given = answers[field.path];
-	const labels = new Map(
-		Array.isArray(given)
-			? given.flatMap((g) => (typeof g === 'string' ? [] : [[g.field, g.label] as const]))
-			: [],
-	);
-	return columns.map((c) => ({ field: c, label: labels.get(c) ?? c }));
+/** What the columns ticked in `field` answer: details keep the labels they are shown with, else their own name. */
+export function columnsAnswer(field: Field, columns: string[]): AnswerValue {
+	if (field.kind !== 'many' || field.labels === null) return columns;
+	const labels = field.labels;
+	return columns.map((c) => ({ field: c, label: labels[c] ?? c }));
+}
+
+/** What `field`'s details answer with `column` shown under `label`: the person's words, or the column's own name where
+ *  they leave it blank. */
+export function labelAnswer(
+	field: Field & { kind: 'many' },
+	column: string,
+	label: string,
+): AnswerValue {
+	const labels = { ...field.labels, [column]: label.trim() === '' ? column : label };
+	return field.value.map((c) => ({ field: c, label: labels[c] ?? c }));
 }
 
 /**

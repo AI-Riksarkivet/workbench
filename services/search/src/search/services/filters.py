@@ -10,29 +10,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from workbench.lancekit.capability_tables import TOPIC_FILTER
 from workbench.lancekit.predicate import eq
-
-
-# The one filterable with non-equality semantics: a topic name exact-matches ANY
-# of the row table's nested topic layer columns (``topic_l0`` … ``topic_lN``),
-# so a treemap node at any depth filters the rows tagged with that name.
-TOPIC_FILTER = "topic"
-_TOPIC_LAYER_PREFIX = "topic_l"
-
-
-def topic_layer_columns(schema_names: Sequence[str]) -> list[str]:
-    """``topic_l0 … topic_l{N-1}`` present on a table, broadest layer first.
-
-    Vendored from ``packages/ratch/features/topic_tree.py`` (``topic_layer_columns``)
-    because the backend may not import the pipeline package (§4.4); kept
-    byte-equivalent in behavior so the search topic filter can't drift from the
-    layers the topic tree/atlas were built on. The ``isdigit`` guard skips
-    non-layer columns that merely share the prefix.
-    """
-    return sorted(
-        (c for c in schema_names if c.startswith(_TOPIC_LAYER_PREFIX) and c.removeprefix(_TOPIC_LAYER_PREFIX).isdigit()),
-        key=lambda c: int(c.removeprefix(_TOPIC_LAYER_PREFIX)),
-    )
 
 
 def extract_filters(params: Mapping[str, str], filterable: Sequence[str]) -> dict[str, str]:

@@ -45,6 +45,7 @@ from viewer.schemas.graph import (
     GraphStatusResponse,
     SubgraphResponse,
 )
+from workbench.lancekit import capability_tables
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
 
@@ -62,22 +63,21 @@ router = APIRouter(prefix="/api/graph", tags=["graph"])
 #: The graph capability's entities table always ends with this suffix; the
 #: sibling tables replace it (``kg_entities`` → ``kg_chunks`` / ``kg_mentions``
 #: / ``kg_relationships``) — the KG adapter's naming contract.
-_ENTITIES_SUFFIX = "entities"
+_ENTITIES_SUFFIX = capability_tables.GRAPH_ENTITIES_SUFFIX
 
-# The kg_* tables' column names are the graph capability's writer-guaranteed
-# contract (the LightRAG adapter always produces exactly these), NOT corpus
-# schema — so they stay module constants instead of descriptor lookups.
-_ENTITY_ID_COL = "entity_id"
-_ENTITY_NAME_COL = "name"
-_ENTITY_TYPE_COL = "entity_type"
-_ENTITY_MENTIONS_COL = "mention_count"
-_CHUNK_ID_COL = "chunk_id"
-_CHUNK_DOC_COL = "doc_id"
-_MENTION_SOURCE_COL = "source_entity_id"
-_MENTION_TARGET_COL = "target_chunk_id"
-_REL_SOURCE_COL = "source_entity_id"
-_REL_TARGET_COL = "target_entity_id"
-_REL_DESCRIPTION_COL = "description"
+# The kg_* tables' column names are the graph capability's writer-guaranteed contract (the LightRAG adapter always
+# produces exactly these), NOT corpus schema: one definition, which the descriptor suggestion checks the tables by.
+_ENTITY_ID_COL = capability_tables.ENTITY_ID
+_ENTITY_NAME_COL = capability_tables.ENTITY_NAME
+_ENTITY_TYPE_COL = capability_tables.ENTITY_TYPE
+_ENTITY_MENTIONS_COL = capability_tables.ENTITY_MENTIONS
+_CHUNK_ID_COL = capability_tables.CHUNK_ID
+_CHUNK_DOC_COL = capability_tables.CHUNK_DOC
+_MENTION_SOURCE_COL = capability_tables.MENTION_SOURCE
+_MENTION_TARGET_COL = capability_tables.MENTION_TARGET
+_REL_SOURCE_COL = capability_tables.RELATIONSHIP_SOURCE
+_REL_TARGET_COL = capability_tables.RELATIONSHIP_TARGET
+_REL_DESCRIPTION_COL = capability_tables.RELATIONSHIP_DESCRIPTION
 
 #: entity_id is sha1(name)[:16] — 16 lowercase hex chars. Validated before any
 #: Cypher interpolation so a crafted id can't break out of the single-quoted
@@ -155,9 +155,9 @@ def _kg_tables(declared: Declared) -> _KgTables | None:
     prefix = entities[: -len(_ENTITIES_SUFFIX)]
     return _KgTables(
         entities=entities,
-        chunks=f"{prefix}chunks",
-        mentions=f"{prefix}mentions",
-        relationships=f"{prefix}relationships",
+        chunks=f"{prefix}{capability_tables.GRAPH_CHUNKS_SUFFIX}",
+        mentions=f"{prefix}{capability_tables.GRAPH_MENTIONS_SUFFIX}",
+        relationships=f"{prefix}{capability_tables.GRAPH_RELATIONSHIPS_SUFFIX}",
     )
 
 

@@ -15,9 +15,9 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from search.services.constants import DURATION_COLUMN
-from search.services.filters import topic_layer_columns
 from search.services.spec import SearchMode
 from workbench.exceptions import NotFoundError, ValidationError
+from workbench.lancekit.capability_tables import topic_layer_columns
 from workbench.lancekit.descriptor import Declared, FtsBinding, VectorBinding
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.registry import DatasetHandle

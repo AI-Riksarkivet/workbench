@@ -68,6 +68,7 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
         entity = client.get(f"/api/graph/entity/{archive['entity_id']}", params={"dataset": pages}).json()
         paragraphs = [client.get("/api/rows", params={"dataset": letters, "page": page, "per_page": 2}).json() for page in (1, 2)]
         no_documents = client.get("/api/documents", params={"dataset": letters}).json()
+        film_gallery = client.get("/api/documents", params={"dataset": films}).json()["items"]
 
     assert listed == ["lake~demo$corpus", "lake~demo$films", "lake~demo$letters", "lake~demo$recordings"]
     kinds = {d: (r.status_code, (r.json().get("declared", {}).get("document") or {}).get("kind")) for d, r in described.items()}
@@ -96,6 +97,11 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
     assert sorted((n["name"], n["direction"]) for n in entity["neighbors"]) == [("Domboken", "out"), ("Landshövdingen", "in"), ("Protokoll", "out")]
     # The letters hold no document to list: an item of theirs is a paragraph, and their rows are browsed as hits.
     assert no_documents["total"] == 0
+    # A document is listed by the title its descriptor names, though no detail names it, with the details it is given.
+    assert film_gallery == [
+        {"doc_id": "f1a07c3e9d2b4e68", "title": "Lastbåten lägger till 1958", "duration": 6.0},
+        {"doc_id": "a93e5d1f0c7b2846", "title": "Vagnen över bron 1964", "duration": 6.0},
+    ]
     assert [(p["total"], [(r["doc_id"], r["chunk_id"], r["text"][:24]) for r in p["items"]]) for p in paragraphs] == [
         (3, [("a7e3c19d04b25f86", 0, "Landshövdingen Erik Spar"), ("a7e3c19d04b25f86", 1, "Han ber att tullen i Kal")]),
         (3, [("5d0b8f2e6c1a9437", 0, "Brukspatron Anna Lind me")]),

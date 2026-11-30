@@ -243,8 +243,13 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await expect(stated).toContainText('2 numbers, compared by cosine, embedding text');
 
 	await answerFilms(dialog);
-	// The row table chosen swaps in its own roles: its full-text index is stated, its span suggested.
-	await expect(stated).toContainText('Filter columns');
+	// The row table chosen swaps in its own roles: its full-text index stated, its span and its indexed filter columns
+	// suggested.
+	await expect(
+		suggested
+			.getByRole('group', { name: 'Filter columns' })
+			.getByRole('checkbox', { name: 'doc_topic' }),
+	).toBeChecked();
 	await expect(
 		suggested
 			.getByRole('group', { name: 'Start and end' })

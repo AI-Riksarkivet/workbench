@@ -38,9 +38,35 @@ def lakehouse(tmp_path: Path) -> Path:
         root, ["acme", "clips", "videos"], pa.table({"id": ["v1"], "media_mime": ["video/webm"], "media_blob": lance.blob_array([b"webm"])}, schema=clip)
     )
     write_table(root, ["acme", "clips", "chunks"], pa.table({"id": ["c1"], "video_id": ["v1"], "text": ["hej"]})).create_scalar_index("text", "INVERTED")
+    _write_lookalikes(root)
     stamp = {"identity": {"key_fields": ["doc_id"]}, "search": {"row_table": "chunks"}, "display": {"body": "text"}}
     write_table(root, ["acme", "stamped", "chunks"], pa.table({"doc_id": ["d1"], "text": ["god dag"]}), descriptor=stamp)
     return root
+
+
+def _write_lookalikes(root: Path) -> None:
+    """Tables that look like what a rule fills in and are not: each its own dataset under ``acme$near``."""
+    # A key column that is not a whole number need not be the document's: here it is the segment's own.
+    write_table(root, ["acme", "segments", "segments"], pa.table({"segment_id": ["s1"], "doc_id": [7], "start": [0.0], "end": [1.0], "text": ["hej"]}))
+    # The only text column is a body, not what names a row.
+    write_table(root, ["acme", "turns", "turns"], pa.table({"doc_id": [7], "speaker_id": ["a"], "transcript": ["god dag"]}))
+    # A media type column beside the one blob, whose values name no kind a player takes: the source the image was made from.
+    pages = pa.schema([pa.field("page_id", pa.utf8()), lance.blob_field("image"), pa.field("source_mime", pa.utf8()), pa.field("ocr_text", pa.utf8())])
+    write_table(
+        root,
+        ["acme", "pages", "pages"],
+        pa.table({"page_id": ["p1"], "image": lance.blob_array([b"png"]), "source_mime": ["application/pdf"], "ocr_text": ["text"]}, schema=pages),
+    )
+    # Each capability's near miss: segments without their words, turns whose start is text, a topic tree with two JSON
+    # columns, and a graph whose mentions name no chunk.
+    near = ["acme", "near"]
+    write_table(root, ["acme", "spans", "items"], pa.table({"item_id": ["i1"], "spans": ['[{"start": 0.0, "end": 1.0}]']}))
+    write_table(root, [*near, "turns"], pa.table({"doc_id": ["d1"], "turn_id": [0], "speaker_label": ["A"], "start": ["0"], "end": [1.0]}))
+    write_table(root, [*near, "topics"], pa.table({"layers": [2], "n_chunks": [3], "hierarchy": ["{}"], "flat": ["{}"]}))
+    write_table(root, [*near, "kg_entities"], pa.table({"entity_id": ["e"], "name": ["n"], "entity_type": ["t"], "mention_count": [1]}))
+    write_table(root, [*near, "kg_chunks"], pa.table({"chunk_id": ["c"], "doc_id": ["d"], "start_s": [0.0], "end_s": [1.0], "text": ["t"]}))
+    write_table(root, [*near, "kg_mentions"], pa.table({"source_entity_id": ["e"]}))
+    write_table(root, [*near, "kg_relationships"], pa.table({"source_entity_id": ["e"], "target_entity_id": ["e"], "description": ["d"]}))
 
 
 @pytest.fixture
@@ -77,13 +103,32 @@ def _chunks_search() -> dict[str, object]:
     return {
         "row_table": "chunks",
         "fts": stated({"table": "chunks", "column": "text"}, "full-text-index"),
-        "filterable": stated(["doc_id", "doc_topic"], "filter-index"),
+        # The indexed columns are filled in; any other column a filter's equality can be asked of is offered beside them.
+        "filterable": {
+            **suggested(["doc_id", "doc_topic"], "filter-index"),
+            "candidates": ["doc_id", "chunk_id", "namn", "doc_topic", "atlas_cluster", "atlas_cap_cluster"],
+        },
         "key_fields": asked("id-column-name", "doc_id", "chunk_id"),
         "doc_key": suggested("doc_id", "shared-id-column"),
         "time": suggested({"start": "start", "end": "end"}, "start-end-names"),
         "body": suggested("text", "full-text-column"),
         "title": asked("text-columns", "namn", "doc_topic"),
-        "metadata": asked("text-columns", "namn", "doc_topic"),
+        "caption": asked("text-columns", "namn", "doc_topic"),
+        "metadata": asked(
+            "detail-columns",
+            "namn",
+            "start",
+            "end",
+            "doc_topic",
+            "score",
+            "atlas_x",
+            "atlas_y",
+            "atlas_cluster",
+            "atlas_cap_x",
+            "atlas_cap_y",
+            "atlas_cap_cluster",
+        ),
+        "alignments": ABSENT,
     }
 
 
@@ -102,6 +147,9 @@ def test_a_dataset_with_no_descriptor_is_suggested_one_stated_filled_in_or_asked
                 "kind": suggested("video", "mime-sample"),
                 "thumbnail": suggested("thumbnail", "thumbnail-name"),
                 "thumbnail_mime": suggested("thumbnail_mime", "mime-column-name"),
+                # Which column names a document, and which details are shown beside it, is the person's.
+                "title": asked("text-columns", "namn"),
+                "metadata": asked("detail-columns", "namn"),
             },
             "blob-column",
         ),
@@ -111,13 +159,15 @@ def test_a_dataset_with_no_descriptor_is_suggested_one_stated_filled_in_or_asked
             {
                 "row_table": "chunk_frames",
                 "fts": stated({"table": "chunk_frames", "column": "caption"}, "full-text-index"),
-                "filterable": ABSENT,
+                "filterable": asked("filter-columns", "doc_id", "chunk_id", "frame_idx"),
                 "key_fields": asked("id-column-name", "doc_id", "chunk_id"),
                 "doc_key": suggested("doc_id", "shared-id-column"),
                 "time": ABSENT,
                 "body": suggested("caption", "full-text-column"),
-                "title": asked("text-columns"),
-                "metadata": asked("text-columns"),
+                "title": ABSENT,
+                "caption": ABSENT,
+                "metadata": asked("detail-columns", "frame_idx"),
+                "alignments": ABSENT,
             },
             _chunks_search(),
         ),
@@ -126,6 +176,9 @@ def test_a_dataset_with_no_descriptor_is_suggested_one_stated_filled_in_or_asked
             {"name": "atlas_cap", "table": "chunks", "x": "atlas_cap_x", "y": "atlas_cap_y", "cluster": "atlas_cap_cluster"},
         ],
         "frames": suggested("chunk_frames.frame_blob", "frame-index-column"),
+        "diarization": ABSENT,
+        "topics": ABSENT,
+        "graph": ABSENT,
         "vectors": [
             {
                 "table": "chunks",
@@ -181,6 +234,37 @@ def test_a_dataset_that_carries_a_descriptor_is_answered_from_it_every_role_stat
             "time": ABSENT,
             "body": stated("text", "descriptor", by="descriptor"),
             "title": ABSENT,
+            "caption": ABSENT,
             "metadata": ABSENT,
+            "alignments": ABSENT,
         },
+    )
+
+
+def test_what_only_looks_like_a_role_is_asked_or_left_out_never_filled_in(client: TestClient) -> None:
+    segments, turns, pages, spans, near = (_suggestion(client, f"acme${name}") for name in ("segments", "turns", "pages", "spans", "near"))
+    page = pages["document"]["value"]
+
+    assert (
+        segments["search"]["value"]["doc_key"],
+        turns["search"]["value"]["doc_key"],
+        turns["search"]["value"]["title"],
+        page["mime"],
+        page["kind"]["state"],
+        page["title"],
+        spans["search"]["value"]["alignments"],
+        near["diarization"],
+        near["topics"],
+        near["graph"],
+    ) == (
+        asked("id-column-name", "segment_id", "doc_id"),
+        asked("id-column-name", "doc_id", "speaker_id"),
+        asked("text-columns", "transcript"),
+        asked("not-media-types", "source_mime"),
+        "asked",
+        asked("text-columns", "ocr_text"),
+        ABSENT,
+        ABSENT,
+        asked("topic-tree-columns", "topics.hierarchy", "topics.flat"),
+        ABSENT,
     )

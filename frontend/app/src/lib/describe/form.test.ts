@@ -6,6 +6,7 @@ import {
 	answer,
 	columnsAnswer,
 	describeForm,
+	labelAnswer,
 	optionAnswer,
 	requestBody,
 } from './form.ts';
@@ -48,6 +49,8 @@ const FILMS = v.parse(SuggestionSchema, {
 			kind: suggested('video', 'mime-sample'),
 			thumbnail: suggested('thumbnail', 'thumbnail-name'),
 			thumbnail_mime: suggested('thumbnail_mime', 'mime-column-name'),
+			title: asked('text-columns', 'namn'),
+			metadata: asked('detail-columns', 'namn'),
 		},
 		'blob-column',
 	),
@@ -56,28 +59,41 @@ const FILMS = v.parse(SuggestionSchema, {
 		{
 			row_table: 'chunk_frames',
 			fts: stated({ table: 'chunk_frames', column: 'caption' }, 'full-text-index'),
-			filterable: ABSENT,
+			filterable: asked('filter-columns', 'doc_id', 'chunk_id', 'frame_idx'),
 			key_fields: asked('id-column-name', 'doc_id', 'chunk_id'),
 			doc_key: suggested('doc_id', 'shared-id-column'),
 			time: ABSENT,
 			body: suggested('caption', 'full-text-column'),
-			title: asked('text-columns'),
-			metadata: asked('text-columns'),
+			title: ABSENT,
+			caption: ABSENT,
+			metadata: asked('detail-columns', 'frame_idx'),
+			alignments: ABSENT,
 		},
 		{
 			row_table: 'chunks',
 			fts: stated({ table: 'chunks', column: 'text' }, 'full-text-index'),
-			filterable: stated(['doc_id', 'doc_topic'], 'filter-index'),
+			filterable: {
+				...suggested(['doc_id', 'doc_topic'], 'filter-index'),
+				candidates: ['doc_id', 'chunk_id', 'namn', 'doc_topic'],
+			},
 			key_fields: asked('id-column-name', 'doc_id', 'chunk_id'),
 			doc_key: suggested('doc_id', 'shared-id-column'),
 			time: suggested({ start: 'start', end: 'end' }, 'start-end-names'),
 			body: suggested('text', 'full-text-column'),
 			title: asked('text-columns', 'namn', 'doc_topic'),
-			metadata: asked('text-columns', 'namn', 'doc_topic'),
+			caption: asked('text-columns', 'namn', 'doc_topic'),
+			metadata: asked('detail-columns', 'namn', 'doc_topic', 'score'),
+			alignments: ABSENT,
 		},
 	),
 	atlas: [{ name: 'atlas', table: 'chunks', x: 'atlas_x', y: 'atlas_y', cluster: 'atlas_cluster' }],
 	frames: suggested('chunk_frames.frame_blob', 'frame-index-column'),
+	diarization: ABSENT,
+	topics: ABSENT,
+	graph: suggested(
+		{ entities: 'kg_entities', clip_title: asked('graph-chunk-columns', 'namn') },
+		'graph-tables',
+	),
 	vectors: [
 		{
 			table: 'chunks',
@@ -99,6 +115,8 @@ describe('the describe form', () => {
 	it('groups what is asked, what is suggested and what the tables state, and counts what is required', () => {
 		const form = describeForm(FILMS, {});
 		expect(paths(form.asked)).toEqual([
+			'document.title',
+			'document.metadata',
 			'search',
 			'embeddings',
 			'vectors.chunks.text_embedding.model',
@@ -110,9 +128,16 @@ describe('the describe form', () => {
 			'document.mime',
 			'document.thumbnail',
 			'document.thumbnail_mime',
-			'frames',
 		]);
 		expect(paths(form.stated)).toEqual(['vectors.chunks.text_embedding', 'atlas.atlas']);
+		// What else the tables hold is a group of its own, whatever each one's state.
+		expect(paths(form.capabilities)).toEqual([
+			'frames',
+			'diarization',
+			'topics',
+			'graph',
+			'graph.clip_title',
+		]);
 		expect(form.missing).toEqual(['The table whose rows are the items']);
 		expect(form.suggested[0]).toMatchObject({
 			value: 'documents.media_blob',
@@ -128,7 +153,15 @@ describe('the describe form', () => {
 		let answers = answer({}, 'search', 'chunks');
 		answers = answer(answers, 'search.key_fields', ['doc_id', 'chunk_id']);
 		const chunks = describeForm(FILMS, answers);
-		expect(paths(chunks.stated)).toContain('search.filterable');
+		expect(chunks.suggested.find((f) => f.path === 'search.filterable')).toMatchObject({
+			value: ['doc_id', 'doc_topic'],
+			options: [
+				{ value: 'doc_id' },
+				{ value: 'chunk_id' },
+				{ value: 'namn' },
+				{ value: 'doc_topic' },
+			],
+		});
 		expect(chunks.suggested.find((f) => f.path === 'search.time')).toMatchObject({
 			value: '["start","end"]',
 			options: [{ label: 'start – end' }, { value: LEAVE_OUT }],
@@ -159,6 +192,23 @@ describe('the describe form', () => {
 		const left = answer({ ...chosen, 'scores.model': 'scorer-2' }, 'scores', null);
 		expect(left).toEqual({ search: 'chunks', 'search.key_fields': ['doc_id'], scores: null });
 		expect(describeForm(FILMS, left).missing).toEqual([]);
+		// The vectors rows are compared by record their model too: chosen, it is required.
+		// A description saved before this was required names the vectors and no model: the form says why it is asked, and
+		// leaves nothing out on its own.
+		const saved = { ...left, embeddings: 'chunks.text_embedding' };
+		const form = describeForm(FILMS, saved);
+		expect(form.missing).toEqual(['Model behind chunks.text_embedding']);
+		expect(form.asked.find((f) => f.path === 'vectors.chunks.text_embedding.model')).toMatchObject({
+			required: true,
+			note: expect.stringContaining('records the model that made them'),
+		});
+		expect(requestBody(FILMS, saved).answers.embeddings).toBe('chunks.text_embedding');
+		const named = { ...saved, 'vectors.chunks.text_embedding.model': 'text-encoder-1' };
+		expect(
+			describeForm(FILMS, named).asked.find(
+				(f) => f.path === 'vectors.chunks.text_embedding.model',
+			),
+		).toMatchObject({ value: 'text-encoder-1', note: null });
 	});
 
 	it('sends only the answers to the choices shown, in the door’s shapes', () => {
@@ -168,7 +218,7 @@ describe('the describe form', () => {
 		answers = answer(
 			answers,
 			'search.metadata',
-			columnsAnswer(of('search.metadata'), ['doc_topic'], answers),
+			columnsAnswer(of('search.metadata'), ['doc_topic']),
 		);
 		answers = answer(answers, 'embeddings', 'chunks.text_embedding');
 		answers = answer(answers, 'vectors.chunks.text_embedding.model', '  text-encoder-1 ');
@@ -205,9 +255,17 @@ describe('the describe form', () => {
 		const form = describeForm({ ...FILMS, declared_by: 'person', answers: saved }, saved);
 		const metadata = form.asked.find((f) => f.path === 'search.metadata')!;
 		expect(metadata).toMatchObject({ value: ['doc_topic'] });
-		expect(columnsAnswer(metadata, ['doc_topic', 'namn'], saved)).toEqual([
+		expect(columnsAnswer(metadata, ['doc_topic', 'namn'])).toEqual([
 			{ field: 'doc_topic', label: 'Topic' },
 			{ field: 'namn', label: 'namn' },
+		]);
+		// A label is the person's to edit, and left blank it is the column's own name.
+		if (metadata.kind !== 'many') throw new Error('details are ticked');
+		expect(labelAnswer(metadata, 'doc_topic', 'Ämne')).toEqual([
+			{ field: 'doc_topic', label: 'Ämne' },
+		]);
+		expect(labelAnswer(metadata, 'doc_topic', ' ')).toEqual([
+			{ field: 'doc_topic', label: 'doc_topic' },
 		]);
 	});
 });

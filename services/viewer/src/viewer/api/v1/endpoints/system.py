@@ -185,7 +185,9 @@ def documents(
     pagination: PaginationDep,
     dataset: DatasetParam = None,
 ) -> DocumentsPage:
-    """Documents gallery: the declared doc-level display fields, paged."""
+    """Documents gallery: the declared doc-level display fields, paged: a document's key, the titles and details the
+    descriptor names that its table holds (the gallery names a document by its title, never by a column it was not
+    given), and its duration."""
     per_page = pagination.page_size
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
@@ -195,6 +197,7 @@ def documents(
         return DocumentsPage.model_validate(build_page([], total=0, params=pagination).model_dump())
     wanted = [
         declared.identity.doc_key,
+        *declared.display.title,
         *[m.field for m in declared.display.metadata],
         DURATION_COLUMN,
     ]

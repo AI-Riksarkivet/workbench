@@ -5,7 +5,11 @@ from the browser. Each answer is keyed by the path of the choice it answers (:da
 ``vectors.<table>.<column>.model``) and may fill an asked choice or replace a suggested one, with one of its candidates
 where candidates are listed, or with null to leave an optional role out; a model, which no table states, is free text. A
 stated choice is never a person's to answer. A choice not answered keeps what the suggestion filled in, and an asked one
-stays out, except the row table and its key, without which there is no descriptor.
+stays out, except the row table and its key, without which there is no descriptor, and the model behind a score column or
+the vectors rows are compared by, which what sampling measures records.
+
+A descriptor's titles and details are one list each, read in every table that holds the column (`Display`): the row
+table's and the document table's are answered apart, as the form shows them, and joined in that order.
 """
 
 from __future__ import annotations
@@ -37,7 +41,8 @@ from workbench.lancekit.suggestion import Answers, AnswerValue, Choice, ChoiceSt
 #: Every choice a person answers by its path, besides each vector's model (``vectors.<table>.<column>.model``) and each
 #: atlas (``atlas.<name>``, which only null answers: it leaves that atlas out, as a person who may not write its table must). A
 #: document is answered by ``<table>.<blob column>``, the row table by its name, the full-text index by its column, a span
-#: by ``[start, end]``, the frames, the embeddings and a score column by ``<table>.<column>``.
+#: by ``[start, end]``, the frames, the topic tree, the embeddings and a score column by ``<table>.<column>``, the speaker
+#: turns by their table, the graph by its entities table, and the alignments and the graph's clip title by their column.
 CHOICES: Final = frozenset(
     {
         "document",
@@ -45,15 +50,24 @@ CHOICES: Final = frozenset(
         "document.mime",
         "document.thumbnail",
         "document.thumbnail_mime",
+        "document.title",
+        "document.metadata",
         "search",
         "search.fts",
+        "search.filterable",
         "search.key_fields",
         "search.doc_key",
         "search.time",
         "search.body",
         "search.title",
+        "search.caption",
         "search.metadata",
+        "search.alignments",
         "frames",
+        "diarization",
+        "topics",
+        "graph",
+        "graph.clip_title",
         "embeddings",
         "scores",
         "scores.model",
@@ -134,6 +148,21 @@ def _model(path: str, choice: Choice[str], answers: Answers) -> str | None:
     return answer.strip() if isinstance(answer, str) else None
 
 
+def _joined[T](first: list[T], then: list[T], key: Callable[[T], str]) -> list[T]:
+    """``first`` and then what ``then`` adds to it, each key once."""
+    seen: set[str] = set()
+    joined: list[T] = []
+    for item in (*first, *then):
+        if key(item) not in seen:
+            seen.add(key(item))
+            joined.append(item)
+    return joined
+
+
+def _field_of(field: MetadataField) -> str:
+    return field.field
+
+
 def _span(time: TimeBinding) -> list[str]:
     return [time.start, time.end]
 
@@ -160,6 +189,8 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
 
     document = _one("document", suggestion.document, answers, lambda d: f"{d.table}.{d.media_blob}")
     binding: DocumentBinding | None = None
+    document_title: list[str] = []
+    document_metadata: list[MetadataField] = []
     if document is None:
         _left_out(answers, "document", "no document table is chosen")
     else:
@@ -171,6 +202,8 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
             thumbnail=_one("document.thumbnail", document.thumbnail, answers, str),
             thumbnail_mime=_one("document.thumbnail_mime", document.thumbnail_mime, answers, str),
         )
+        document_title = _columns("document.title", document.title, answers)
+        document_metadata = _metadata("document.metadata", document.metadata, answers)
 
     search = _one("search", suggestion.search, answers, lambda s: s.row_table)
     if search is None:
@@ -183,6 +216,11 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
     vector_models = {path: _model(path, facts.model, answers) for path, facts in models.items()}
 
     embeddings = _one("embeddings", suggestion.embeddings, answers, str)
+    embedding_model = vector_models.get(f"vectors.{embeddings}.model") if embeddings is not None else None
+    if embeddings is not None and embedding_model is None:
+        # A novelty and a proposal record the model whose space they were measured in: one measured in vectors nobody
+        # named cannot be told from one measured after the vectors were made again by another model.
+        raise AnswerRefused(f"vectors.{embeddings}.model", "the vectors rows are compared by name the model that made them")
     scores = _one("scores", suggestion.scores, answers, lambda s: f"{s.table}.{s.column}")
     if scores is None:
         _left_out(answers, "scores", "no score column is chosen")
@@ -193,20 +231,34 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
         scores=None if scores is None or score_model is None else ScoreBinding(table=scores.table, column=scores.column, model=score_model),
         embeddings=None
         if embeddings is None
-        else EmbeddingBinding(table=embeddings.partition(".")[0], column=embeddings.partition(".")[2], model=vector_models.get(f"vectors.{embeddings}.model")),
+        else EmbeddingBinding(table=embeddings.partition(".")[0], column=embeddings.partition(".")[2], model=embedding_model),
     )
-    frames = _one("frames", suggestion.frames, answers, str)
-    return Declared(
+    graph = _one("graph", suggestion.graph, answers, lambda g: g.entities)
+    if graph is None:
+        _left_out(answers, "graph", "no knowledge graph is chosen")
+    clip_title = _one("graph.clip_title", graph.clip_title, answers, str) if graph is not None else None
+    alignments = _one("search.alignments", search.alignments, answers, str)
+    capabilities = {
+        "frames": _one("frames", suggestion.frames, answers, str),
+        "alignments": None if alignments is None else f"{search.row_table}.{alignments}",
+        "diarization": _one("diarization", suggestion.diarization, answers, str),
+        "topics": _one("topics", suggestion.topics, answers, str),
+        "graph": None if graph is None else graph.entities,
+    }
+    declared = Declared(
         identity=Identity(key_fields=key_fields, **({"doc_key": doc_key} if doc_key else {})),
         document=binding,
         time=_one("search.time", search.time, answers, _span),
         display=Display(
-            title=_columns("search.title", search.title, answers),
+            title=_joined(_columns("search.title", search.title, answers), document_title, str),
             body=_one("search.body", search.body, answers, str),
-            metadata=_metadata("search.metadata", search.metadata, answers),
+            caption=_one("search.caption", search.caption, answers, str),
+            metadata=_joined(_metadata("search.metadata", search.metadata, answers), document_metadata, _field_of),
         ),
-        searches=[Search(row_table=search.row_table, fts=fts, filterable=list(search.filterable.value or []))],
+        searches=[Search(row_table=search.row_table, fts=fts, filterable=_columns("search.filterable", search.filterable, answers))],
         atlas=[AtlasSpace(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for path, a in atlases.items() if path not in answers],
         sampling=sampling if sampling.scores or sampling.embeddings else None,
-        capabilities={"frames": frames} if frames else {},
+        capabilities={name: target for name, target in capabilities.items() if target},
     )
+    # The column a graph's clip is titled by is read from the descriptor's `graph_presets`, beside its typed roles.
+    return declared.model_copy(update={"graph_presets": {"clip_title_column": clip_title}}) if clip_title else declared

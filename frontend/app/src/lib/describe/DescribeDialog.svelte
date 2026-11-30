@@ -1,9 +1,11 @@
 <script lang="ts">
 	/**
 	 * "Describe this dataset": the form a person answers to say what a plain dataset's tables hold, built from what the
-	 * tables tell (`#lib/describe/form.ts`). Three groups, in order: what is asked (the person chooses), what is
-	 * suggested (filled in where one candidate fits, to confirm or change), and what the tables state (shown, never
-	 * asked, closed until opened). It opens only for a reader the annotator says may set the description
+	 * tables tell (`#lib/describe/form.ts`). Four groups, in order: what is asked (the person chooses), what is
+	 * suggested (filled in where one candidate fits, to confirm or change), what else the tables hold (frames, word
+	 * alignments, speaker turns, a topic tree, a knowledge graph: each chosen, confirmed or shown as its state gives it),
+	 * and what the tables state (shown, never asked, closed until opened). A detail ticked is shown under a label the
+	 * person may edit. It opens only for a reader the annotator says may set the description
 	 * (`descriptorStanding`), pre-filled from the answers of the record a person set. The save is the annotator's to
 	 * judge all the same: a refused answer is marked on its choice, a save that lost a race with another (409) reads the
 	 * record and the suggestion again, any other refusal is said as the door says it, and the answers stay as the
@@ -29,6 +31,7 @@
 		answer,
 		columnsAnswer,
 		describeForm,
+		labelAnswer,
 		optionAnswer,
 		requestBody,
 		type Field,
@@ -71,7 +74,11 @@
 
 	function tick(field: Field & { kind: 'many' }, column: string, on: boolean): void {
 		const columns = on ? [...field.value, column] : field.value.filter((c) => c !== column);
-		set(field.path, columnsAnswer(field, columns, answers));
+		set(field.path, columnsAnswer(field, columns));
+	}
+
+	function relabel(field: Field & { kind: 'many' }, column: string, label: string): void {
+		set(field.path, labelAnswer(field, column, label));
 	}
 
 	function toggle(next: boolean): void {
@@ -189,6 +196,22 @@
 					</label>
 				{/each}
 			</div>
+			{#if field.labels && field.value.length > 0}
+				{@const labels = field.labels}
+				<div class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
+					{#each field.value as column (column)}
+						<label for="{id}-label-{column}" class="font-mono text-xs">{column}</label>
+						<Input
+							id="{id}-label-{column}"
+							value={labels[column] ?? column}
+							oninput={(e: Event) =>
+								relabel(field, column, (e.currentTarget as HTMLInputElement).value)}
+							aria-label="Label shown for {column}"
+							maxlength={128}
+						/>
+					{/each}
+				</div>
+			{/if}
 			{#if invalid}
 				<p id="{id}-error" class="text-destructive text-xs" role="alert">{refusal?.detail}</p>
 			{/if}
@@ -201,6 +224,9 @@
 					>{:else}<span class="text-muted-foreground ml-1 font-normal"> · optional</span>{/if}
 			</label>
 			{#if field.reason}<p class="text-muted-foreground text-xs">{field.reason}</p>{/if}
+			{#if field.note}<p id="{id}-note" class="text-xs" data-testid="model-note">
+					{field.note}
+				</p>{/if}
 			<Input
 				{id}
 				value={field.value}
@@ -208,7 +234,7 @@
 				placeholder="The model’s name and version"
 				maxlength={256}
 				aria-invalid={invalid}
-				aria-describedby={invalid ? `${id}-error` : undefined}
+				aria-describedby={invalid ? `${id}-error` : field.note ? `${id}-note` : undefined}
 			/>
 			{#if invalid}
 				<p id="{id}-error" class="text-destructive text-xs" role="alert">{refusal?.detail}</p>
@@ -283,6 +309,21 @@
 						{/each}
 					</section>
 				{/if}
+				<section class="part capabilities" aria-labelledby="describe-capabilities">
+					<h3 id="describe-capabilities" class="text-sm font-semibold">
+						What else the tables hold
+					</h3>
+					{#each form.capabilities as field (field.path)}
+						{#if field.kind === 'fact'}
+							<p class="text-xs" data-choice={field.path}>
+								<span class="text-muted-foreground">{field.title}:</span>
+								<span class="font-mono break-words">{field.text}</span>
+							</p>
+						{:else}
+							{@render control(field)}
+						{/if}
+					{/each}
+				</section>
 				<details class="part stated" open={readOnly}>
 					<summary class="cursor-pointer text-sm font-semibold">
 						{readOnly ? 'The description' : 'Read from the tables'} ({form.stated.length})
@@ -352,7 +393,8 @@
 		border-left-color: var(--primary);
 		background: color-mix(in oklab, var(--primary) 5%, transparent);
 	}
-	.suggested {
+	.suggested,
+	.capabilities {
 		border-left-color: var(--muted-foreground);
 	}
 	.stated {

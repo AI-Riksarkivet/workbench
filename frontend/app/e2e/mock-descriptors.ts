@@ -140,24 +140,42 @@ const FILMS_ATLAS = [
 const CHUNKS_SEARCH = {
 	row_table: 'chunks',
 	fts: stated({ table: 'chunks', column: 'text' }, 'full-text-index'),
-	filterable: stated(['doc_id', 'doc_topic'], 'filter-index'),
+	// The indexed columns filled in, any other a filter's equality can be asked of offered beside them.
+	filterable: {
+		...suggested(['doc_id', 'doc_topic'], 'filter-index'),
+		candidates: ['doc_id', 'chunk_id', 'namn', 'doc_topic', 'atlas_cluster'],
+	},
 	key_fields: asked('id-column-name', 'doc_id', 'chunk_id'),
 	doc_key: suggested('doc_id', 'shared-id-column'),
 	time: suggested({ start: 'start', end: 'end' }, 'start-end-names'),
 	body: suggested('text', 'full-text-column'),
 	title: asked('text-columns', 'namn', 'doc_topic'),
-	metadata: asked('text-columns', 'namn', 'doc_topic'),
+	caption: asked('text-columns', 'namn', 'doc_topic'),
+	metadata: asked(
+		'detail-columns',
+		'namn',
+		'start',
+		'end',
+		'doc_topic',
+		'score',
+		'atlas_x',
+		'atlas_y',
+		'atlas_cluster',
+	),
+	alignments: ABSENT,
 };
 const FRAMES_SEARCH = {
 	row_table: 'chunk_frames',
 	fts: stated({ table: 'chunk_frames', column: 'caption' }, 'full-text-index'),
-	filterable: ABSENT,
+	filterable: asked('filter-columns', 'doc_id', 'chunk_id', 'frame_idx'),
 	key_fields: asked('id-column-name', 'doc_id', 'chunk_id'),
 	doc_key: suggested('doc_id', 'shared-id-column'),
 	time: ABSENT,
 	body: suggested('caption', 'full-text-column'),
-	title: asked('text-columns'),
-	metadata: asked('text-columns'),
+	title: ABSENT,
+	caption: ABSENT,
+	metadata: asked('detail-columns', 'frame_idx'),
+	alignments: ABSENT,
 };
 
 /** The films' suggestion, with the answers of the person who described them when one did. */
@@ -173,12 +191,17 @@ function filmsSuggestion(record: PersonDescriptor | null): Json {
 				kind: suggested('video', 'mime-sample'),
 				thumbnail: suggested('thumbnail', 'thumbnail-name'),
 				thumbnail_mime: suggested('thumbnail_mime', 'mime-column-name'),
+				title: asked('text-columns', 'namn'),
+				metadata: asked('detail-columns', 'namn'),
 			},
 			'blob-column',
 		),
 		search: asked('full-text-tables', FRAMES_SEARCH, CHUNKS_SEARCH),
 		atlas: FILMS_ATLAS,
 		frames: suggested('chunk_frames.frame_blob', 'frame-index-column'),
+		diarization: ABSENT,
+		topics: ABSENT,
+		graph: ABSENT,
 		vectors: [
 			{
 				table: 'chunks',
@@ -232,6 +255,8 @@ export function stampedSuggestion(dataset: string, declared: Declared): Json {
 				kind: ABSENT,
 				thumbnail: given(document.thumbnail),
 				thumbnail_mime: ABSENT,
+				title: ABSENT,
+				metadata: ABSENT,
 			},
 		),
 		search: given(
@@ -244,11 +269,16 @@ export function stampedSuggestion(dataset: string, declared: Declared): Json {
 				time: ABSENT,
 				body: given(display?.body),
 				title: givenList(display?.title),
+				caption: ABSENT,
 				metadata: givenList(display?.metadata),
+				alignments: ABSENT,
 			},
 		),
 		atlas: declared.atlas.map(({ name, table, x, y, cluster }) => ({ name, table, x, y, cluster })),
 		frames: given(declared.capabilities?.frames),
+		diarization: given(declared.capabilities?.diarization),
+		topics: given(declared.capabilities?.topics),
+		graph: ABSENT,
 		vectors: [],
 		embeddings: ABSENT,
 		scores: ABSENT,
@@ -322,15 +352,24 @@ const CHOICES = new Set([
 	'document.mime',
 	'document.thumbnail',
 	'document.thumbnail_mime',
+	'document.title',
+	'document.metadata',
 	'search',
 	'search.fts',
+	'search.filterable',
 	'search.key_fields',
 	'search.doc_key',
 	'search.time',
 	'search.body',
 	'search.title',
+	'search.caption',
 	'search.metadata',
+	'search.alignments',
 	'frames',
+	'diarization',
+	'topics',
+	'graph',
+	'graph.clip_title',
 	'embeddings',
 	'scores',
 	'scores.model',
@@ -350,8 +389,8 @@ function declare(answers: Record<string, unknown>): Response | Json {
 	if (row !== undefined && option === null)
 		return refused('search', `${repr(String(row))} is not among its candidates`);
 	if (option === null) return refused('search', 'name the table whose rows are the items');
-	for (const path of ['search.fts', 'search.filterable'])
-		if (path in answers) return refused(path, "stated by Lance, not a person's to answer");
+	if ('search.fts' in answers)
+		return refused('search.fts', "stated by Lance, not a person's to answer");
 	const keys = answers['search.key_fields'];
 	if (!Array.isArray(keys) || keys.length === 0)
 		return refused('search.key_fields', "name the columns that make a row's key");
@@ -366,6 +405,15 @@ function declare(answers: Record<string, unknown>): Response | Json {
 			return refused('scores.model', 'a score column names the model that wrote it');
 		if (model.length > 256)
 			return refused('scores.model', 'names the model in at most 256 characters');
+	}
+	const compared = answers.embeddings;
+	if (typeof compared === 'string') {
+		const named = answers[`vectors.${compared}.model`];
+		if (typeof named !== 'string' || named.trim() === '')
+			return refused(
+				`vectors.${compared}.model`,
+				'the vectors rows are compared by name the model that made them',
+			);
 	}
 	const time = answers['search.time'];
 	return {
@@ -396,7 +444,7 @@ function declare(answers: Record<string, unknown>): Response | Json {
 			{
 				row_table: option.row_table,
 				fts: (option.fts as Json).value,
-				filterable: (option.filterable as Json).value ?? [],
+				filterable: answers['search.filterable'] ?? (option.filterable as Json).value ?? [],
 			},
 		],
 		atlas: FILMS_ATLAS,

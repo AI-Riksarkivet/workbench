@@ -23,9 +23,11 @@ export const REASONS = [
 	'descriptor',
 	'full-text-index',
 	'filter-index',
+	'filter-columns',
 	'primary-key',
 	'blob-column',
 	'mime-column-name',
+	'mime-column-beside',
 	'mime-sample',
 	'no-mime-sample',
 	'thumbnail-name',
@@ -39,6 +41,12 @@ export const REASONS = [
 	'start-end-names',
 	'full-text-column',
 	'text-columns',
+	'detail-columns',
+	'alignment-sample',
+	'turn-columns',
+	'topic-tree-columns',
+	'graph-tables',
+	'graph-chunk-columns',
 	'embedding-functions-hint',
 	'vector-columns',
 	'score-column-name',
@@ -88,6 +96,9 @@ const DocumentOption = v.object({
 	kind: choice(MediaKind),
 	thumbnail: choice(v.string()),
 	thumbnail_mime: choice(v.string()),
+	/** What names a document, and the details shown beside it, in the documents' list. */
+	title: listChoice(v.string()),
+	metadata: listChoice(MetadataField),
 });
 export type DocumentOption = v.InferOutput<typeof DocumentOption>;
 
@@ -100,7 +111,10 @@ const SearchOption = v.object({
 	time: choice(Span),
 	body: choice(v.string()),
 	title: listChoice(v.string()),
+	caption: choice(v.string()),
 	metadata: listChoice(MetadataField),
+	/** The row table's column of word alignments, as the `alignments` capability names it. */
+	alignments: choice(v.string()),
 });
 export type SearchOption = v.InferOutput<typeof SearchOption>;
 
@@ -116,6 +130,10 @@ const VectorFacts = v.object({
 	model: choice(v.string()),
 });
 export type VectorFacts = v.InferOutput<typeof VectorFacts>;
+
+/** A knowledge graph, by its entities table, and the column of its chunks a clip is titled by. */
+const GraphOption = v.object({ entities: v.string(), clip_title: choice(v.string()) });
+export type GraphOption = v.InferOutput<typeof GraphOption>;
 
 const AtlasOption = v.object({
 	name: v.string(),
@@ -143,6 +161,9 @@ export const SuggestionSchema = v.object({
 	search: choice(SearchOption),
 	atlas: v.array(AtlasOption),
 	frames: choice(v.string()),
+	diarization: choice(v.string()),
+	topics: choice(v.string()),
+	graph: choice(GraphOption),
 	vectors: v.array(VectorFacts),
 	embeddings: choice(v.string()),
 	scores: choice(ScoreOption),

@@ -23,7 +23,7 @@ from search.api.dependencies import EmbedderFactoryDep, RerankerFactoryDep, Stat
 from search.api.security import READS_DATASET, CallerDep, FanOut
 from search.core.config import search_settings
 from search.core.rate_limit import SEARCH_LIMIT, SEARCH_SCOPE, limiter
-from search.services.filters import TOPIC_FILTER, extract_filters
+from search.services.filters import extract_filters
 from search.services.fuse import reciprocal_rank_fusion
 from search.services.result_cache import run_cached
 from search.services.service import run_search
@@ -34,6 +34,7 @@ from search.services.vector import vector_search
 from workbench.arrow_rows import arrow_rows_response
 from workbench.exceptions import DomainError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.capability_tables import TOPIC_FILTER
 from workbench.lancekit.registry import DatasetHandle
 from workbench.media.state import AppState, dataset_handle
 

@@ -18,6 +18,7 @@ from fastapi import APIRouter
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.schemas.diarization import DiarizationResponse, SpeakerTurn
 from workbench.exceptions import ValidationError
+from workbench.lancekit import capability_tables
 from workbench.lancekit.predicate import eq
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
@@ -25,14 +26,13 @@ from workbench.media.state import dataset_handle
 
 router = APIRouter(prefix="/api/diarization", tags=["diarization"])
 
-# The turns table's column names are the diarization capability's
-# writer-guaranteed contract (the diarize writer always produces exactly
-# these, non-null), NOT corpus schema — so they stay module constants.
-_TURN_DOC = "doc_id"
-_TURN_ID = "turn_id"
-_TURN_SPEAKER = "speaker_label"
-_TURN_START = "start"
-_TURN_END = "end"
+# The turns table's column names are the diarization capability's writer-guaranteed contract (the diarize writer always
+# produces exactly these, non-null), NOT corpus schema: one definition, which the descriptor suggestion checks a table by.
+_TURN_DOC = capability_tables.TURN_DOC
+_TURN_ID = capability_tables.TURN_ID
+_TURN_SPEAKER = capability_tables.TURN_SPEAKER
+_TURN_START = capability_tables.TURN_START
+_TURN_END = capability_tables.TURN_END
 
 
 def _not_built(doc_id: str) -> DiarizationResponse:

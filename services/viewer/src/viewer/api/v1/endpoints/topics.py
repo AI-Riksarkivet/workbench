@@ -20,18 +20,18 @@ from fastapi import APIRouter
 
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.schemas.topics import TopicsResponse
+from workbench.lancekit import capability_tables
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
 
 
 router = APIRouter(prefix="/api/topics", tags=["topics"])
 
-# Single-row writer contract of the topics capability: build_topic_tree always
-# writes exactly one row with these two columns non-null (the hierarchy column
-# name itself comes from the capability declaration).
-_LAYERS = "layers"
-_N_CHUNKS = "n_chunks"
-_DEFAULT_HIERARCHY_COLUMN = "hierarchy"
+# Single-row writer contract of the topics capability: build_topic_tree always writes exactly one row with these two
+# columns non-null (the hierarchy column name itself comes from the capability declaration).
+_LAYERS = capability_tables.TOPIC_LAYERS
+_N_CHUNKS = capability_tables.TOPIC_CHUNKS
+_DEFAULT_HIERARCHY_COLUMN = capability_tables.TOPIC_HIERARCHY
 
 #: The bucket a noise row (stored as NULL) is shown in, so every path reaches full depth and only true leaves carry a
 #: value (d3 sums leaf values up, and a branch that also held one would be counted twice). Served on every answer, so
