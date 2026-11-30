@@ -227,8 +227,15 @@ for database in annotator flows; do
     pg createdb -h "$LOOPBACK" -p "$STATE_PORT" -U postgres "$database"
   fi
 done
+# The role the viewer and search read the descriptors people set as (SELECT on that one table, which the annotator
+# grants at its start), as the deployment's Postgres fixture makes it; the loopback trusts it, so it has no password.
+if [ "$(pg psql -h "$LOOPBACK" -p "$STATE_PORT" -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'descriptor_reader'")" != 1 ]; then
+  pg psql -q -h "$LOOPBACK" -p "$STATE_PORT" -U postgres -c "CREATE ROLE descriptor_reader LOGIN CONNECTION LIMIT 16"
+fi
 export ANNOTATOR_STATE_HOST="$LOOPBACK" ANNOTATOR_STATE_PORT="$STATE_PORT" ANNOTATOR_STATE_DATABASE=annotator \
-  ANNOTATOR_STATE_USER=postgres ANNOTATOR_STATE_SSLMODE=disable
+  ANNOTATOR_STATE_USER=postgres ANNOTATOR_STATE_SSLMODE=disable ANNOTATOR_STATE_DESCRIPTOR_READER=descriptor_reader
+export WORKBENCH_DESCRIPTORS_HOST="$LOOPBACK" WORKBENCH_DESCRIPTORS_PORT="$STATE_PORT" \
+  WORKBENCH_DESCRIPTORS_DATABASE=annotator WORKBENCH_DESCRIPTORS_USER=descriptor_reader WORKBENCH_DESCRIPTORS_SSLMODE=disable
 export WORKBENCH_FLOWS_STATE_HOST="$LOOPBACK" WORKBENCH_FLOWS_STATE_PORT="$STATE_PORT" WORKBENCH_FLOWS_STATE_DATABASE=flows \
   WORKBENCH_FLOWS_STATE_USER=postgres WORKBENCH_FLOWS_STATE_SSLMODE=disable
 
