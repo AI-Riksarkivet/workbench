@@ -53,6 +53,7 @@
 		type LayoutFit,
 	} from '#lib/dock/layout.ts';
 	import { followLink } from '#lib/dock/follow-link.ts';
+	import { followDatasetLink } from '#lib/dock/open-dataset.ts';
 	import { readDockLink, writeDockLink, type DockLink } from '#lib/dock/link.ts';
 	import { startWorkbench, type WorkbenchSession } from '#lib/dock/session.ts';
 	import { openWorkbenchStore, type ViewSnapshot } from '#lib/dock/store.ts';
@@ -69,6 +70,11 @@
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { thumbSource } from '#lib/atlas/atlas-thumbs.ts';
 	import { titleOf } from '#lib/nav.ts';
+	import DescribeBar from '#lib/describe/DescribeBar.svelte';
+	import DescribeDialog from '#lib/describe/DescribeDialog.svelte';
+	import { describing, personal } from '#lib/describe/describe.svelte.ts';
+	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
+	import { failureText } from '#lib/failure.ts';
 
 	let { data } = $props();
 	// The layout mounts this page afresh for each dataset: the id, the dataset's shape and its gates are
@@ -98,15 +104,27 @@
 		gates,
 	});
 	/**
-	 * The link this page opened on. Back or Forward to an entry whose address this page wrote (a shallow entry)
-	 * loads the page at the address it first opened at (`page.url`, which the load followed); the entry's own
-	 * address is `page.shallow.url`, and that is the view to show: it is followed here, over the load's.
+	 * The link this page opened on, followed as the page mounts (`followDatasetLink`): the load only read it. Back or
+	 * Forward to an entry whose address this page wrote (a shallow entry) loads the page at the address it first opened
+	 * at (`page.url`, which the load read); the entry's own address is `page.shallow.url`, and that is the view to show:
+	 * it is followed here, over the load's.
 	 */
 	const opened = untrack((): DockLink => {
 		const entry = page.shallow?.url;
-		return entry && view && entry.search !== page.url.search
-			? followLink(view, entry.searchParams)
-			: data.link;
+		if (entry && view && entry.search !== page.url.search)
+			return followLink(view, entry.searchParams);
+		followDatasetLink(data, data.link);
+		return data.link;
+	});
+	/** The link last followed. A link to this same dataset runs the load again without remounting the page: the new link
+	 *  is followed as it lands, after the layout opened what its load read again (`DatasetScope`). */
+	// svelte-ignore state_referenced_locally
+	let followed = data.link;
+	$effect.pre(() => {
+		const link = data.link;
+		if (link === followed) return;
+		followed = link;
+		untrack(() => followDatasetLink(data, link));
 	});
 
 	/** `base` with the panels a link named brought in front, and the one it maximized maximized. */
@@ -244,6 +262,10 @@
 			get send() {
 				return sendGate(data.facts);
 			},
+			get describe() {
+				return describeRow();
+			},
+			askDescribe: () => (describing.open = id),
 			reveal: (panel) => {
 				if (isPanelId(panel)) dockControl.reveal(panel);
 			},
@@ -496,6 +518,30 @@
 		});
 	}
 
+	/** Whether the reader may set this dataset's description, as the annotator answers it; none for one its pipeline or
+	 *  the deployment describes, which is only read. */
+	const standing = $derived(
+		data.facts !== null && personal(data.facts.declared_by) ? descriptorStanding(id) : null,
+	);
+
+	/** The sidebar's row for the dataset's description: describe a plain table, edit a person's description, read one
+	 *  its pipeline or the deployment gives; one the reader may not set is disabled with the annotator's reason. */
+	function describeRow(): { title: string; unavailable: string | null } | null {
+		const facts = data.facts;
+		if (facts === null) return null;
+		if (standing === null) return { title: 'Description', unavailable: null };
+		const title = facts.stamped ? 'Edit description' : 'Describe this dataset';
+		const held = standing.current;
+		if (held === undefined)
+			return {
+				title,
+				unavailable: standing.error
+					? `whether you may describe it could not be read: ${failureText(standing.error)}`
+					: 'reading whether you may describe it',
+			};
+		return { title, unavailable: held.may_set ? null : held.refusal };
+	}
+
 	/** The person's explicit choice to replace a stored layout that could not be read. */
 	function resetLayout(): void {
 		const fresh = firstLayout();
@@ -515,6 +561,10 @@
 <h1 class="sr-only">{id}</h1>
 <div class="wrap">
 	<div class="dock">
+		{#if data.facts}
+			<DescribeBar facts={data.facts} />
+			<DescribeDialog dataset={id} declaredBy={data.facts.declared_by} />
+		{/if}
 		{#if views}
 			<ViewBar {views} dataset={id} />
 		{/if}

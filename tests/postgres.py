@@ -12,6 +12,7 @@ and durability off (`fsync`): a test's data lives as long as the test. Every tes
 from __future__ import annotations
 
 import os
+import signal
 import socket
 import subprocess
 import time
@@ -104,7 +105,9 @@ class PostgresServer:
         return name
 
     def close(self) -> None:
-        self._process.terminate()
+        # A fast shutdown (SIGINT): it ends the sessions still open, where SIGTERM's smart one waits for every client, a
+        # connection pool an app left idle among them.
+        self._process.send_signal(signal.SIGINT)
         self._process.wait(timeout=20)
 
 
@@ -116,6 +119,14 @@ class StateDatabase:
         self.port = server.port
         self.user = server.user
         self.database = server.create_database()
+
+    def reader(self) -> str:
+        """A role of this database's own that logs in and holds no privilege, as the platform makes the role the viewer
+        and search read the descriptors people set as; the annotator's schema grants it what it may read."""
+        role = f"reader_{self.database.removeprefix('test_')}"[:63]
+        with psycopg.connect(host=self.host, port=self.port, user=self.user, dbname=self.database, autocommit=True) as conn:
+            conn.execute(f'CREATE ROLE "{role}" LOGIN'.encode())
+        return role
 
     def env(self) -> dict[str, str]:
         """The annotator's state settings for this database: a loopback server, so no TLS and no password."""

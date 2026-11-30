@@ -1,0 +1,540 @@
+/**
+ * The "Describe this dataset" form, from the suggestion the viewer answers (`#lib/api/descriptors.api.ts`) and the
+ * answers a person gave so far: which choices are asked, which are suggested, and what the tables state, each as a
+ * field the form draws; how many required choices remain; and the request body a save sends.
+ *
+ * The answers are kept as the annotator's door reads them (`workbench.lancekit.declaring`): keyed by the choice's path,
+ * a path left out keeps what the suggestion filled in, and null leaves an optional role out. Choosing another document
+ * table, row table or score column swaps in that candidate's own dependent roles, so the answers given to the roles of
+ * the one left behind are dropped (the door refuses an answer to a role of an option nobody chose). What is required
+ * is what the door refuses without: the row table, its key, and the model behind a chosen score column.
+ *
+ * A candidate that would make the descriptor name a table the reader may not write (the annotator's standing,
+ * `writable`) is not offered: it is listed as unavailable with why, a role it filled in is left out (or, where required,
+ * left for the person), an atlas on such a table is left out, and the save sends those leavings-out, so a save of the
+ * form names only tables the reader may write, as the door judges it.
+ *
+ * Pure, so every rule is testable without a browser.
+ */
+import type {
+	Answers,
+	AnswerValue,
+	ChoiceState,
+	DocumentOption,
+	MetadataField,
+	Reason,
+	ScoreOption,
+	SearchOption,
+	Suggestion,
+} from '#lib/api/descriptors.api.ts';
+
+/** Each rule a suggestion names, as the sentence the form shows beside the choice it gave. */
+const REASON_TEXT: Readonly<Record<Reason, string>> = {
+	descriptor: 'The dataset’s own descriptor names it.',
+	'full-text-index': 'A full-text index is built on it.',
+	'filter-index': 'A filter index (BTree or Bitmap) is built on them.',
+	'primary-key': 'The table was created with it as its primary key.',
+	'blob-column': 'The one column of blobs outside the frames.',
+	'mime-column-name': 'Named after its blob column.',
+	'mime-sample': 'The media types read from a sample of the rows name this kind.',
+	'no-mime-sample': 'No media type column to read a sample from: every kind is offered.',
+	'thumbnail-name': 'A blob column named as a thumbnail.',
+	'frame-index-column': 'A blob beside a frame index column.',
+	'full-text-tables': 'The tables a full-text index makes searchable.',
+	'vector-tables': 'The tables a vector index makes searchable.',
+	'every-table': 'No table carries an index, so every table is offered.',
+	'id-column-name': 'Columns named as ids.',
+	'scalar-columns': 'No column is named as an id, so every plain column is offered.',
+	'shared-id-column': 'An id column named alike in the row table and the document table.',
+	'start-end-names': 'Two number columns named as a start and an end.',
+	'full-text-column': 'The column the full-text index is built on.',
+	'text-columns': 'The text columns: which ones name a row is yours to say.',
+	'embedding-functions-hint': 'LanceDB’s embedding functions name it.',
+	'vector-columns': 'The vector columns.',
+	'only-a-person-knows': 'No table says which model made it: only you or its writer know.',
+	'several-key-columns':
+		'Its table holds several key columns, so its rows may be parts of a document rather than documents.',
+	'not-media-types': 'A sample of its values does not read as media types.',
+	'not-an-image': 'A sample of its values does not name an image.',
+	'integer-span':
+		'Two whole-number columns named as a start and an end: offsets, frames or milliseconds as likely as seconds.',
+	'unrelated-key': 'A key both tables hold, but whose name points at no document table.',
+	'score-column-name':
+		'A number column named as a score or confidence: whether a model wrote it is yours to say.',
+};
+
+/** The option that leaves an optional role out (null on the wire): no column is named so. */
+export const LEAVE_OUT = '∅';
+
+export interface Option {
+	value: string;
+	label: string;
+}
+
+/** A candidate the reader may not pick, and why. */
+export interface Unavailable {
+	label: string;
+	reason: string;
+}
+
+/** Which tables the reader may write, by name (the standing's `writable`); null where every table may be named. */
+export type Writable = Readonly<Record<string, boolean>> | null;
+
+const mayWrite = (writable: Writable, table: string): boolean =>
+	writable === null || writable[table] === true;
+const notYours = (table: string): string => `You may not write ${table}, which it would name.`;
+
+interface Base {
+	/** The choice's path, as the door keys its answer. */
+	path: string;
+	title: string;
+	state: ChoiceState;
+	/** The sentence for the rule that gave it, or null for a role nothing fits. */
+	reason: string | null;
+}
+
+/** One choice as the form draws it. */
+export type Field =
+	| (Base & {
+			kind: 'one';
+			options: Option[];
+			unavailable: Unavailable[];
+			value: string | null;
+			required: boolean;
+			/** The value the suggestion filled in names a table the reader may not write: the save leaves it out. */
+			forcedOut: boolean;
+	  })
+	| (Base & { kind: 'many'; options: Option[]; value: string[]; required: boolean })
+	| (Base & { kind: 'model'; value: string; required: boolean })
+	| (Base & { kind: 'fact'; text: string; by: 'lance' | 'descriptor' | null });
+
+export interface DescribeForm {
+	/** What the person must choose, or may, where only they know. */
+	asked: Field[];
+	/** Filled in where exactly one candidate fits, for the person to confirm or change. */
+	suggested: Field[];
+	/** What the tables (or the dataset's own descriptor) state, and what nothing in them fits. */
+	stated: Field[];
+	/** The titles of the required choices still without an answer. */
+	missing: string[];
+	/** Why the reader cannot describe the dataset at all, when every table its items could be is one they may not write. */
+	blocked: string | null;
+}
+
+/** A choice of the suggestion, whatever its value's type. */
+interface AnyChoice<T> {
+	state: ChoiceState;
+	value: T | null;
+	candidates: T[];
+	stated_by: 'lance' | 'descriptor' | null;
+	reason: Reason | null;
+}
+
+interface AnyListChoice<T> {
+	state: ChoiceState;
+	value: T[] | null;
+	candidates: string[];
+	stated_by: 'lance' | 'descriptor' | null;
+	reason: Reason | null;
+}
+
+const reasonOf = (reason: Reason | null): string | null =>
+	reason === null ? null : REASON_TEXT[reason];
+
+const fact = (
+	path: string,
+	title: string,
+	state: ChoiceState,
+	text: string,
+	reason: Reason | null,
+	by: 'lance' | 'descriptor' | null,
+): Field => ({ path, title, state, kind: 'fact', text, by, reason: reasonOf(reason) });
+
+const NOTHING_FITS = 'Nothing in the tables fits';
+
+/** The key a candidate is answered by, and how the form shows it. */
+interface Keyed<T> {
+	key: (value: T) => string;
+	label: (value: T) => string;
+	/** The table a candidate makes the descriptor name, where it names one of its own. */
+	table?: (value: T) => string;
+}
+
+const plainKey: Keyed<string> = { key: (s) => s, label: (s) => s };
+/** A `<table>.<column>` candidate, which names its table. */
+const columnKey: Keyed<string> = { ...plainKey, table: (s) => s.split('.')[0] ?? s };
+const documentKey: Keyed<DocumentOption> = {
+	key: (d) => `${d.table}.${d.media_blob}`,
+	label: (d) => `${d.table}.${d.media_blob}`,
+	table: (d) => d.table,
+};
+const searchKey: Keyed<SearchOption> = {
+	key: (s) => s.row_table,
+	label: (s) => s.row_table,
+	table: (s) => s.row_table,
+};
+const scoreKey: Keyed<ScoreOption> = {
+	key: (s) => `${s.table}.${s.column}`,
+	label: (s) => `${s.table}.${s.column}`,
+	table: (s) => s.table,
+};
+const ftsKey: Keyed<{ column: string }> = {
+	key: (f) => f.column,
+	label: (f) => f.column,
+};
+/** A span is answered by `[start, end]`; its option's value is that list written as JSON. */
+const spanKey: Keyed<{ start: string; end: string }> = {
+	key: (t) => JSON.stringify([t.start, t.end]),
+	label: (t) => `${t.start} – ${t.end}`,
+};
+
+/** The option a wire answer picks (a span's list is written back as its JSON). */
+function optionOf(answer: AnswerValue): string | null {
+	if (answer === null) return LEAVE_OUT;
+	if (typeof answer === 'string') return answer;
+	return JSON.stringify(answer);
+}
+
+/** Whether the reader may pick `value`: it names no table, or one they may write. */
+const available = <T>(keyed: Keyed<T>, value: T, writable: Writable): boolean =>
+	keyed.table === undefined || mayWrite(writable, keyed.table(value));
+
+/** A single choice as a field: read-only where stated or absent, else picked from its candidates. */
+function one<T>(
+	path: string,
+	title: string,
+	choice: AnyChoice<T>,
+	keyed: Keyed<T>,
+	answers: Answers,
+	writable: Writable,
+	required = false,
+): Field {
+	if (choice.state === 'stated' || choice.state === 'absent')
+		return fact(
+			path,
+			title,
+			choice.state,
+			choice.value === null ? NOTHING_FITS : keyed.label(choice.value),
+			choice.reason,
+			choice.stated_by,
+		);
+	const offered = [...choice.candidates, ...(choice.value === null ? [] : [choice.value])];
+	const options = offered
+		.filter((c) => available(keyed, c, writable))
+		.map((c) => ({ value: keyed.key(c), label: keyed.label(c) }));
+	const unavailable = offered
+		.filter((c) => !available(keyed, c, writable))
+		.map((c) => ({ label: keyed.label(c), reason: notYours(keyed.table?.(c) ?? '') }));
+	if (!required) options.push({ value: LEAVE_OUT, label: 'Leave it out' });
+	const filled = choice.value !== null && !(path in answers);
+	const forcedOut = filled && choice.value !== null && !available(keyed, choice.value, writable);
+	const value =
+		path in answers
+			? optionOf(answers[path] ?? null)
+			: choice.value === null
+				? null
+				: forcedOut
+					? required
+						? null
+						: LEAVE_OUT
+					: keyed.key(choice.value);
+	return {
+		path,
+		title,
+		state: choice.state,
+		kind: 'one',
+		options,
+		unavailable,
+		value,
+		required,
+		forcedOut,
+		reason: reasonOf(choice.reason),
+	};
+}
+
+const fieldName = (value: string | MetadataField): string =>
+	typeof value === 'string' ? value : value.field;
+
+/** A choice of columns as a field: read-only where stated or absent, else ticked among its candidates. */
+function many(
+	path: string,
+	title: string,
+	choice: AnyListChoice<string | MetadataField>,
+	answers: Answers,
+	required = false,
+): Field {
+	const value = choice.value ?? [];
+	if (choice.state === 'stated' || choice.state === 'absent')
+		return fact(
+			path,
+			title,
+			choice.state,
+			value.length === 0 ? NOTHING_FITS : value.map(fieldName).join(', '),
+			choice.reason,
+			choice.stated_by,
+		);
+	const answer = answers[path];
+	const picked: (string | MetadataField)[] =
+		path in answers ? (Array.isArray(answer) ? answer : []) : value;
+	const options = [...new Set([...choice.candidates, ...value.map(fieldName)])].map((c) => ({
+		value: c,
+		label: c,
+	}));
+	return {
+		path,
+		title,
+		state: choice.state,
+		kind: 'many',
+		options,
+		value: picked.map(fieldName),
+		required,
+		reason: reasonOf(choice.reason),
+	};
+}
+
+/** A model: no table states it, so it is the person's own words. */
+function model(
+	path: string,
+	title: string,
+	choice: AnyChoice<string>,
+	answers: Answers,
+	required = false,
+): Field {
+	if (choice.state === 'stated' || choice.state === 'absent')
+		return fact(
+			path,
+			title,
+			choice.state,
+			choice.value ?? 'Not named',
+			choice.reason,
+			choice.stated_by,
+		);
+	const answer = answers[path];
+	const value = path in answers ? (typeof answer === 'string' ? answer : '') : (choice.value ?? '');
+	return {
+		path,
+		title,
+		state: choice.state,
+		kind: 'model',
+		value,
+		required,
+		reason: reasonOf(choice.reason),
+	};
+}
+
+/** The candidate a choice takes: the answer's, the value filled in where it is not answered (when the reader may pick
+ *  it), or none. */
+function chosen<T>(
+	path: string,
+	choice: AnyChoice<T>,
+	keyed: Keyed<T>,
+	answers: Answers,
+	writable: Writable,
+): T | null {
+	if (!(path in answers))
+		return choice.value !== null && available(keyed, choice.value, writable) ? choice.value : null;
+	const answer = answers[path];
+	if (typeof answer !== 'string') return null;
+	return (
+		[...choice.candidates, ...(choice.value === null ? [] : [choice.value])].find(
+			(c) => keyed.key(c) === answer,
+		) ?? null
+	);
+}
+
+/** Every field the suggestion and the answers give, in the form's order. */
+function fields(suggestion: Suggestion, answers: Answers, writable: Writable): Field[] {
+	const out: Field[] = [];
+	const document = chosen('document', suggestion.document, documentKey, answers, writable);
+	out.push(
+		one(
+			'document',
+			'The table that holds each item’s media',
+			suggestion.document,
+			documentKey,
+			answers,
+			writable,
+		),
+	);
+	if (document !== null) {
+		out.push(
+			one('document.kind', 'Kind of media', document.kind, plainKey, answers, writable),
+			one('document.mime', 'Media type column', document.mime, plainKey, answers, writable),
+			one('document.thumbnail', 'Thumbnail', document.thumbnail, plainKey, answers, writable),
+			one(
+				'document.thumbnail_mime',
+				'Thumbnail’s media type column',
+				document.thumbnail_mime,
+				plainKey,
+				answers,
+				writable,
+			),
+		);
+	}
+	const search = chosen('search', suggestion.search, searchKey, answers, writable);
+	out.push(
+		one(
+			'search',
+			'The table whose rows are the items',
+			suggestion.search,
+			searchKey,
+			answers,
+			writable,
+			true,
+		),
+	);
+	if (search !== null) {
+		out.push(
+			one('search.fts', 'Full-text search', search.fts, ftsKey, answers, writable),
+			many('search.filterable', 'Filter columns', search.filterable, answers),
+			many('search.key_fields', 'A row’s key', search.key_fields, answers, true),
+			one(
+				'search.doc_key',
+				'How a row names its document',
+				search.doc_key,
+				plainKey,
+				answers,
+				writable,
+			),
+			one('search.time', 'Start and end', search.time, spanKey, answers, writable),
+			one('search.body', 'Body text', search.body, plainKey, answers, writable),
+			many('search.title', 'Title', search.title, answers),
+			many('search.metadata', 'Details shown with a row', search.metadata, answers),
+		);
+	}
+	out.push(one('frames', 'Frames', suggestion.frames, columnKey, answers, writable));
+	out.push(
+		one(
+			'embeddings',
+			'The vectors rows are compared by',
+			suggestion.embeddings,
+			columnKey,
+			answers,
+			writable,
+		),
+	);
+	for (const v of suggestion.vectors) {
+		const name = `${v.table}.${v.column}`;
+		const metric = v.metric === null ? '' : `, compared by ${v.metric}`;
+		const source = v.source.value === null ? '' : `, embedding ${v.source.value}`;
+		out.push(
+			fact(`vectors.${name}`, name, 'stated', `${v.dim} numbers${metric}${source}`, null, 'lance'),
+			model(`vectors.${name}.model`, `Model behind ${name}`, v.model, answers),
+		);
+	}
+	const scores = chosen('scores', suggestion.scores, scoreKey, answers, writable);
+	out.push(
+		one(
+			'scores',
+			'A model’s confidence in each row',
+			suggestion.scores,
+			scoreKey,
+			answers,
+			writable,
+		),
+	);
+	if (scores !== null)
+		out.push(
+			model('scores.model', `Model behind ${scoreKey.label(scores)}`, scores.model, answers, true),
+		);
+	for (const a of suggestion.atlas)
+		out.push(
+			fact(
+				`atlas.${a.name}`,
+				`Atlas ${a.name}`,
+				'stated',
+				mayWrite(writable, a.table)
+					? `${a.table}: ${a.x}, ${a.y}, coloured by ${a.cluster}`
+					: `Left out: ${notYours(a.table)}`,
+				null,
+				null,
+			),
+		);
+	return out;
+}
+
+/** Whether a required field still lacks an answer. */
+function lacking(field: Field): boolean {
+	// The row table is the one role a descriptor cannot do without: nothing in the tables fitting it cannot be saved.
+	if (field.kind === 'fact') return field.path === 'search' && field.state === 'absent';
+	if (!field.required) return false;
+	if (field.kind === 'one') return field.value === null || field.value === LEAVE_OUT;
+	if (field.kind === 'many') return field.value.length === 0;
+	return field.value.trim() === '';
+}
+
+/** The form a suggestion and the answers so far give, for a reader who may write the tables `writable` marks. */
+export function describeForm(
+	suggestion: Suggestion,
+	answers: Answers,
+	writable: Writable = null,
+): DescribeForm {
+	const all = fields(suggestion, answers, writable);
+	const asked = all.filter((f) => f.kind !== 'fact' && f.state === 'asked');
+	const suggested = all.filter((f) => f.kind !== 'fact' && f.state === 'suggested');
+	const stated = all.filter((f) => f.kind === 'fact');
+	const rows = all.find((f) => f.path === 'search');
+	const blocked =
+		rows?.kind === 'one' && rows.options.length === 0 && rows.unavailable.length > 0
+			? 'Every table whose rows could be the items is one you may not write, so you cannot describe this dataset.'
+			: null;
+	return { asked, suggested, stated, missing: all.filter(lacking).map((f) => f.title), blocked };
+}
+
+/** The choices whose answer swaps in another candidate's dependent roles. */
+const SWAPS = ['document', 'search', 'scores'];
+
+/** The answers with `path` answered `value`; choosing another candidate drops what its dependent roles were answered. */
+export function answer(answers: Answers, path: string, value: AnswerValue): Answers {
+	const next: Answers = { ...answers, [path]: value };
+	if (SWAPS.includes(path) && JSON.stringify(answers[path]) !== JSON.stringify(value))
+		for (const key of Object.keys(next)) if (key.startsWith(`${path}.`)) delete next[key];
+	return next;
+}
+
+/** What an option picked in `field` answers on the wire: null to leave out, a span's `[start, end]`, else itself. */
+export function optionAnswer(field: Field, option: string): AnswerValue {
+	if (option === LEAVE_OUT) return null;
+	if (field.path === 'search.time') return JSON.parse(option) as string[];
+	return option;
+}
+
+/** What the columns ticked in `field` answer: metadata fields keep the labels they were given, else their own name. */
+export function columnsAnswer(field: Field, columns: string[], answers: Answers): AnswerValue {
+	if (field.path !== 'search.metadata') return columns;
+	const given = answers[field.path];
+	const labels = new Map(
+		Array.isArray(given)
+			? given.flatMap((g) => (typeof g === 'string' ? [] : [[g.field, g.label] as const]))
+			: [],
+	);
+	return columns.map((c) => ({ field: c, label: labels.get(c) ?? c }));
+}
+
+/**
+ * The body a save sends: only the answers to the choices the form shows now (none to a stated role, none to a role of
+ * an option nobody chose), each model in the person's words trimmed, a model left blank not answered, and a null for
+ * each role and atlas that would name a table the reader may not write.
+ */
+export function requestBody(
+	suggestion: Suggestion,
+	answers: Answers,
+	writable: Writable = null,
+): { answers: Answers } {
+	const all = fields(suggestion, answers, writable);
+	const open = new Set(all.filter((f) => f.kind !== 'fact').map((f) => f.path));
+	const body: Answers = {};
+	// What names a table the reader may not write is left out on the wire, as the form shows it.
+	for (const f of all) if (f.kind === 'one' && f.forcedOut && !f.required) body[f.path] = null;
+	for (const a of suggestion.atlas)
+		if (!mayWrite(writable, a.table)) body[`atlas.${a.name}`] = null;
+	for (const [path, value] of Object.entries(answers)) {
+		if (!open.has(path)) continue;
+		if (path.endsWith('.model') && typeof value === 'string') {
+			if (value.trim() !== '') body[path] = value.trim();
+			continue;
+		}
+		body[path] = value;
+	}
+	return { answers: body };
+}

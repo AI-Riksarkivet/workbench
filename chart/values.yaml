@@ -39,6 +39,8 @@ route:
     - /tasks
     # saved views shared by their link: shared, opened as a read of their dataset, and unshared by their owner
     - /views
+    # the descriptor a person who may write a dataset's tables sets, and clears
+    - /descriptors
   # The Gateway the routes attach to. Required while `enabled`.
   parentRefs: []
   # The hosts the routes answer for; empty answers every host the Gateway serves. A route naming a host wins over one
@@ -144,6 +146,15 @@ state:
   # database cancels it and the request answers 503. The schema the annotator applies at start is exempt.
   statementTimeoutSeconds: 30
   lockTimeoutSeconds: 10
+  # The role the viewer and search read the descriptors people set as, from this database: the annotator's schema
+  # grants it SELECT on that table alone, and each of the two pods mounts its password (verified against `ca`). Like the
+  # annotator's own role, the platform makes it; `user` empty, neither reads them, and a dataset only a person
+  # described is a plain table there.
+  descriptorReader:
+    user: ""
+    password:
+      name: ""
+      key: password
 
 # The pods' grace period, the preStop drain, and the lifespan teardown after uvicorn's drain.
 lifecycle:

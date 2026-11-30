@@ -42,7 +42,7 @@ from string import Template
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import psycopg.errors
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
@@ -100,6 +100,7 @@ from annotator.state.task_query import (
     work_of,
 )
 from annotator.text import storable_json, storable_text
+from workbench.descriptors import PersonDescriptor
 from workbench.exceptions import ConflictError, DomainError, NotFoundError, ServiceUnavailableError
 
 
@@ -312,6 +313,11 @@ async def apply_schema(pool: AsyncConnectionPool[Any]) -> None:
         await conn.execute(schema.encode())
 
 
+#: How the descriptor reader's grant stands (`/readyz`'s `descriptor_reader` component): no reader configured, granted,
+#: or the reason it is not yet.
+READER_OFF, READER_GRANTED = "off", "granted"
+
+
 def _project(document: dict[str, Any]) -> AnnotationProject:
     try:
         return AnnotationProject.model_validate(document)
@@ -343,6 +349,30 @@ class AnnotatorStore:
     def __init__(self, pool: AsyncConnectionPool[Any], settings: AnnotatorSettings) -> None:
         self._pool = pool
         self._settings = settings
+        #: Whether the role the viewer and search read the descriptors as holds its grant (:meth:`grant_descriptor_reads`).
+        self.descriptor_reader = READER_OFF if settings.state_descriptor_reader is None else "not granted yet"
+
+    async def grant_descriptor_reads(self) -> None:
+        """Grant the descriptor reader SELECT on the descriptors table, which only its owner, this role, can grant once the
+        table exists; once granted, nothing more is asked. The role is the platform's to make (docs/DEPLOY.md): one not
+        made yet is logged and reported in `/readyz`, the annotator serves on, and the grant is tried again at the start
+        of the next descriptor save or clear, until it holds."""
+        reader = self._settings.state_descriptor_reader
+        if reader is None or self.descriptor_reader == READER_GRANTED:
+            return
+        try:
+            async with self._pool.connection() as conn, conn.transaction():
+                await conn.execute(sql.SQL("GRANT SELECT ON descriptors TO {}").format(sql.Identifier(reader)))
+        except psycopg.errors.UndefinedObject:
+            self.descriptor_reader = f"role {reader} does not exist: the viewer and search read no descriptor a person set"
+            logger.warning("the role %s the descriptors are read as does not exist: the viewer and search read no descriptor a person set", reader)
+            return
+        except psycopg.Error as exc:
+            # Whatever else the database answers, the save or the start goes on, and the grant is asked again next time.
+            self.descriptor_reader = f"the grant to {reader} failed ({type(exc).__name__}): asked again at the next save or clear"
+            logger.warning("the grant to the descriptor reader %s failed", reader, exc_info=True)
+            return
+        self.descriptor_reader = READER_GRANTED
 
     @classmethod
     async def open(cls, settings: AnnotatorSettings) -> AnnotatorStore:
@@ -362,7 +392,9 @@ class AnnotatorStore:
         except BaseException:
             await pool.close()
             raise
-        return cls(pool, settings)
+        store = cls(pool, settings)
+        await store.grant_descriptor_reads()
+        return store
 
     async def close(self) -> None:
         await self._pool.close()
@@ -887,6 +919,46 @@ class AnnotatorStore:
         async with self._transaction() as conn:
             cursor = await conn.execute("DELETE FROM shared_views WHERE view_id = %s AND owner = %s", (view_id, owner))
         return cursor.rowcount == 1
+
+    async def set_descriptor(self, record: PersonDescriptor, *, expected: int | None) -> PersonDescriptor | None:
+        """Keep ``record`` as its dataset's under a new revision and the database's clock, only while the dataset's
+        record is still the one at revision ``expected`` (``None``: none). None when it is not: another save or clear came
+        first, and nothing was written."""
+        async with self._transaction() as conn:
+            row = await (await conn.execute("SELECT nextval('descriptor_revisions'), clock_timestamp()")).fetchone()
+            assert row is not None, "SELECT answers its row"
+            kept = record.model_copy(update={"revision": int(row[0]), "set_at": row[1]})
+            values = (kept.source, kept.revision, kept.set_by, kept.set_at, Jsonb(kept.model_dump(mode="json")), kept.dataset)
+            if expected is None:
+                cursor = await conn.execute(
+                    "INSERT INTO descriptors (source, revision, set_by, set_at, document, dataset) VALUES (%s, %s, %s, %s, %s, %s) "
+                    "ON CONFLICT (dataset) DO NOTHING",
+                    values,
+                )
+            else:
+                cursor = await conn.execute(
+                    "UPDATE descriptors SET source = %s, revision = %s, set_by = %s, set_at = %s, document = %s WHERE dataset = %s AND revision = %s",
+                    (*values, expected),
+                )
+        return kept if cursor.rowcount == 1 else None
+
+    async def descriptor(self, dataset: str) -> PersonDescriptor | None:
+        """``dataset``'s record, or None when nobody set one."""
+        async with self._transaction() as conn:
+            row = await (await conn.execute("SELECT document FROM descriptors WHERE dataset = %s", (dataset,))).fetchone()
+        return None if row is None else PersonDescriptor.model_validate(row[0])
+
+    async def clear_descriptor(self, dataset: str, *, expected: int) -> int | None:
+        """Forget ``dataset``'s record while it is still the one at revision ``expected``: the clear's own revision, drawn
+        from the records' sequence so a reader told it knows it is newer than any record it held, or None when the record
+        was not that one."""
+        async with self._transaction() as conn:
+            cursor = await conn.execute("DELETE FROM descriptors WHERE dataset = %s AND revision = %s", (dataset, expected))
+            if cursor.rowcount != 1:
+                return None
+            row = await (await conn.execute("SELECT nextval('descriptor_revisions')")).fetchone()
+        assert row is not None, "SELECT answers its row"
+        return int(row[0])
 
     async def names_of(self, principals: Iterable[str]) -> dict[str, str]:
         """The kept name of each of ``principals`` that has one."""

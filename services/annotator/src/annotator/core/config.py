@@ -14,16 +14,21 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal, Self
+from typing import ClassVar, Literal, Self
 
 from pydantic import Field, model_validator
 
 from annotator.model_endpoint.client import ModelEndpoint
+from workbench.descriptors import DescriptorReads
 from workbench.media.config import GovernedMediaSettings
 from workbench.sources import annotatable
 
 
 class AnnotatorSettings(GovernedMediaSettings):
+    #: A descriptor that cannot be checked is a 503 here, never a plain table: the doors labelling a dataset's items
+    #: would otherwise answer, mid-labelling, that it has no descriptor.
+    descriptor_outage_reads_plain: ClassVar[bool] = False
+
     #: The largest request body the annotator reads. An item's whole work is held to 8 MiB (`state.store.MAX_DRAFT_BYTES`)
     #: and an import to this same bound once inflated, so a body twice that leaves room for JSON's own overhead and no
     #: room for a body whose content could never be kept; the media apps' 32 MiB is for uploads the annotator takes none of.
@@ -61,6 +66,11 @@ class AnnotatorSettings(GovernedMediaSettings):
     state_statement_timeout_seconds: float = Field(default=30.0, gt=0, le=3600, alias="ANNOTATOR_STATE_STATEMENT_TIMEOUT_SECONDS")
     #: How long one statement may wait for another request's lock before the database cancels it.
     state_lock_timeout_seconds: float = Field(default=10.0, gt=0, le=3600, alias="ANNOTATOR_STATE_LOCK_TIMEOUT_SECONDS")
+
+    #: The role the viewer and search read the descriptors people set as (`workbench.descriptors`): the schema the
+    #: annotator applies grants it SELECT on that table and on nothing else. The role itself is the platform's, made with
+    #: the database. Unset, no other service is granted a read.
+    state_descriptor_reader: str | None = Field(default=None, pattern=r"^[a-z_][a-z0-9_]{0,62}$", alias="ANNOTATOR_STATE_DESCRIPTOR_READER")
 
     #: How long a publish run's lease on its project lasts past each renewal. Renewed between the saga's steps, so it is
     #: set to outlast the longest single step, the catalog create (up to `CREATE_ATTEMPTS` calls of pylance's REST client,
@@ -109,6 +119,21 @@ class AnnotatorSettings(GovernedMediaSettings):
         if self.state_sslmode == "disable" and self.state_host not in {"127.0.0.1", "::1", "localhost"}:
             raise ValueError(f"ANNOTATOR_STATE_SSLMODE=disable is for a database on the loopback; {self.state_host} is not")
         return self
+
+    def descriptor_reads(self) -> DescriptorReads | None:
+        """The annotator reads the descriptors it keeps on its own state credential."""
+        if self.state_host is None:
+            return None
+        return DescriptorReads(
+            host=self.state_host,
+            port=self.state_port,
+            database=self.state_database,
+            user=self.state_user,
+            password_file=self.state_password_file,
+            sslmode=self.state_sslmode,
+            ca_file=self.state_ca_file,
+            application_name="annotator",
+        )
 
 
 @lru_cache

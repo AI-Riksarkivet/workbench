@@ -1,4 +1,4 @@
-import { Bookmark, ClipboardList, Inbox, PanelsTopLeft, Telescope } from '@lucide/svelte';
+import { Bookmark, ClipboardList, FileText, Inbox, PanelsTopLeft, Telescope } from '@lucide/svelte';
 import type { PageNav, PageNavAction, PageNavLeaf } from '#lib/shell/nav-config.ts';
 import { PROJECT_SCREENS, reviewRefusal } from '#lib/projects/presentation.ts';
 import { EXPLORE, ANNOTATE } from './nav-names.ts';
@@ -50,6 +50,12 @@ export interface DatasetRows {
 	busy: boolean;
 	/** Why the dataset's rows cannot be sent to a project (`sendGate`), or null. */
 	send: string | null;
+	/** The row that opens the dataset's description (to describe a plain table, edit a person's description, or read
+	 *  one its pipeline or the deployment gives), titled for what it does, with why the reader may not use it (the
+	 *  annotator's refusal); null while the page has no facts. */
+	describe: { title: string; unavailable: string | null } | null;
+	/** Open the dataset's description, as the page's own button does. */
+	askDescribe(): void;
 	/** Bring a panel in front, as the dock's own menu does. */
 	reveal(panel: string): void;
 	/** Apply a saved view. */
@@ -122,7 +128,23 @@ function datasetRows(link: (path: string) => string, rows: DatasetRows): PageNav
 		icon: Inbox,
 		...(rows.send === null ? {} : { unavailable: rows.send }),
 	};
-	return [...panels, ...views, send];
+	const describe: PageNavLeaf[] =
+		rows.describe === null
+			? []
+			: [
+					{
+						title: rows.describe.title,
+						key: 'describe',
+						section: 'Description',
+						onselect: () => rows.askDescribe(),
+						match: () => false,
+						icon: FileText,
+						...(rows.describe.unavailable === null
+							? {}
+							: { unavailable: rows.describe.unavailable }),
+					},
+				];
+	return [...panels, ...views, ...describe, send];
 }
 
 /** What may be done to one saved view without applying it: one kept here is made the default, shared or deleted; a

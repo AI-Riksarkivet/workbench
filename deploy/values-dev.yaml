@@ -121,5 +121,10 @@ state:
     name: workbench-postgres-annotator
   ca:
     name: workbench-postgres-ca
+  # The fixture's reader role (its `readers`), which the viewer and search read the descriptors people set as.
+  descriptorReader:
+    user: descriptor_reader
+    password:
+      name: workbench-postgres-descriptor-reader
 networkPolicy:
   enabled: true

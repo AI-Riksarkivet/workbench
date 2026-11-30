@@ -188,7 +188,16 @@ export function timedFetch(input: string, init: RequestInit = {}): Promise<Respo
  *  (`#lib/reauth.svelte.ts`), never a 401 a service only relays. */
 export type ApiResult<T> =
 	| { ok: true; data: T }
-	| { ok: false; status: number; detail: string; type?: string; sessionRefused?: true };
+	| {
+			ok: false;
+			status: number;
+			detail: string;
+			type?: string;
+			/** The problem's extension members (RFC 9457 § 3.2), where it carries any: what a refusal names beside its
+			 *  detail (the answer a descriptor's door refused, `choice`). */
+			extensions?: Record<string, unknown>;
+			sessionRefused?: true;
+	  };
 
 /** Lift `detail` out of an error body (FastAPI's `{detail}` and problem+json's `detail` alike). */
 function detailFrom(body: unknown, fallback: string): string {
@@ -204,11 +213,26 @@ function problemType(body: unknown): string | undefined {
 	return typeof body.type === 'string' ? body.type.slice(body.type.indexOf('#') + 1) : undefined;
 }
 
+/** The members of a problem body beside the standard ones (RFC 9457 § 3.2), or none. */
+function extensionsOf(body: unknown): Record<string, unknown> | undefined {
+	if (body === null || typeof body !== 'object' || Array.isArray(body)) return undefined;
+	const standard = new Set(['type', 'title', 'status', 'detail', 'instance']);
+	const extra = Object.entries(body).filter(([key]) => !standard.has(key));
+	return extra.length > 0 ? Object.fromEntries(extra) : undefined;
+}
+
 async function failure(res: Response, upstream: string): Promise<ApiResult<never>> {
 	const body: unknown = await res.json().catch(() => ({}));
 	const detail = detailFrom(body, `${upstream} answered ${res.status}`);
 	const type = problemType(body);
-	const refused = { ok: false as const, status: res.status, detail, ...(type ? { type } : {}) };
+	const extensions = extensionsOf(body);
+	const refused = {
+		ok: false as const,
+		status: res.status,
+		detail,
+		...(type ? { type } : {}),
+		...(extensions ? { extensions } : {}),
+	};
 	return res.status === 401 && res.headers.has('www-authenticate')
 		? { ...refused, sessionRefused: true }
 		: refused;

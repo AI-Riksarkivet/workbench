@@ -11,14 +11,8 @@ import lance
 from pydantic import BaseModel, ConfigDict
 
 from workbench.exceptions import NotFoundError
-from workbench.lancekit.keys import chunk_key_filter, validate_doc_key
+from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
 from workbench.lancekit.registry import DatasetHandle, table_dataset
-
-
-#: The frame-index column of a frames table. A reserved contract name (like
-#: ``_rowid``), not corpus knowledge: frame keys are identity.key_fields plus
-#: this column, and it is matched in Python (see chunk_frame) per the planner bug.
-FRAME_INDEX_COLUMN = "frame_idx"
 
 
 def _frames_binding(handle: DatasetHandle) -> tuple[str, str, str | None] | None:
@@ -94,4 +88,4 @@ def frame_row(handle: DatasetHandle, doc_id: str, keys: tuple[int, ...], frame_i
     return FrameRow(table=table, ds=ds, column=blob_column, row=int(keyed.column("_rowid")[row].as_py()), mime=mime)
 
 
-__all__ = ["FRAME_INDEX_COLUMN", "FrameRow", "frame_row"]
+__all__ = ["FrameRow", "frame_row"]

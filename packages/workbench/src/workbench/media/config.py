@@ -11,11 +11,12 @@ Every name is a ``WORKBENCH_*`` one; what only one service reads is that service
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Self
+from typing import ClassVar, Literal, Self
 
 from pydantic import Field, PrivateAttr, model_validator
 
 from workbench.config import Settings as ServiceSettings
+from workbench.descriptors import DescriptorReads
 from workbench.governed.settings import GovernedAuthSettings, LakehouseTokenSettings
 from workbench.sources import RaskSource, Source, SourceIdentity, Sources, workbench_decides
 
@@ -30,6 +31,21 @@ class MediaSettings(ServiceSettings):
     rerank_url: str = Field(default="http://127.0.0.1:8002", alias="WORKBENCH_RERANK_URL")
     #: Where a dataset's descriptor may be given as a file (`<dataset id>.json`) instead of stamped on its table.
     descriptor_dir: Path = Field(default=Path("config/descriptors"), alias="WORKBENCH_DESCRIPTOR_DIR")
+    #: The annotator's PostgreSQL, where the descriptors people set are kept (`workbench.descriptors`), read as a role that
+    #: may only select them. Unset, no person's descriptor is read here and every dataset without a file or a stamp is a
+    #: plain table. Names only: the password is a mounted file, read on every connection.
+    descriptors_host: str | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_HOST")
+    #: What this service answers while the descriptors' database cannot be reached: a dataset it cannot check is shown
+    #: as a plain table (reading data never waits on that database), or the read is refused 503 with Retry-After. The
+    #: service's choice, never a deployment's: the viewer and search show; the annotator, whose doors would read a
+    #: missing descriptor as "this dataset cannot be labelled", refuses.
+    descriptor_outage_reads_plain: ClassVar[bool] = True
+    descriptors_port: int = Field(default=5432, ge=1, le=65535, alias="WORKBENCH_DESCRIPTORS_PORT")
+    descriptors_database: str = Field(default="annotator", min_length=1, alias="WORKBENCH_DESCRIPTORS_DATABASE")
+    descriptors_user: str = Field(default="descriptor_reader", min_length=1, alias="WORKBENCH_DESCRIPTORS_USER")
+    descriptors_password_file: Path | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_PASSWORD_FILE")
+    descriptors_sslmode: Literal["disable", "verify-full"] = Field(default="verify-full", alias="WORKBENCH_DESCRIPTORS_SSLMODE")
+    descriptors_ca_file: Path | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_CA_FILE")
     #: The request-body ceiling for the media apps.
     #:
     #: Search takes a query image as a MULTIPART UPLOAD, and a file part is spooled to a SpooledTemporaryFile in FULL
@@ -65,6 +81,33 @@ class MediaSettings(ServiceSettings):
     @property
     def sources(self) -> Sources:
         return self._sources
+
+    @model_validator(mode="after")
+    def _descriptor_reads_verify_their_server(self) -> Self:
+        if self.descriptors_host is None:
+            return self
+        if self.descriptors_sslmode == "verify-full" and self.descriptors_ca_file is None:
+            raise ValueError(
+                "WORKBENCH_DESCRIPTORS_SSLMODE=verify-full needs WORKBENCH_DESCRIPTORS_CA_FILE: the CA the database's certificate is checked against"
+            )
+        if self.descriptors_sslmode == "disable" and self.descriptors_host not in {"127.0.0.1", "::1", "localhost"}:
+            raise ValueError(f"WORKBENCH_DESCRIPTORS_SSLMODE=disable is for a database on the loopback; {self.descriptors_host} is not")
+        return self
+
+    def descriptor_reads(self) -> DescriptorReads | None:
+        """How this service reads the descriptors people set, or ``None`` when it reads none."""
+        if self.descriptors_host is None:
+            return None
+        return DescriptorReads(
+            host=self.descriptors_host,
+            port=self.descriptors_port,
+            database=self.descriptors_database,
+            user=self.descriptors_user,
+            password_file=self.descriptors_password_file,
+            sslmode=self.descriptors_sslmode,
+            ca_file=self.descriptors_ca_file,
+            application_name="workbench-media",
+        )
 
     @property
     def reads_lakehouse(self) -> bool:

@@ -114,7 +114,7 @@ export function plainPanes(columns: readonly PlainColumn[], readOnly: string | n
 				},
 		send:
 			readOnly ??
-			'this dataset declares no workbench descriptor, so its rows have no identity a task can name',
+			'nothing describes this dataset yet, so its rows have no identity a task can name: describe it first',
 	};
 }
 

@@ -1,0 +1,534 @@
+"""A person who may write every table a descriptor names sets a plain dataset's descriptor, and every reader reads it.
+
+The annotator's descriptor doors (`annotator.api.v1.endpoints.descriptors`) and send door over its real PostgreSQL, on a
+lance-namespace directory catalog written with real pylance and declared as a source the workbench decides for, read by
+the organisation acme, the people's standing in the pinned OpenFGA (root `conftest.py::openfga_store`). The viewer reads
+the record as a role of its own the annotator's schema grants reading the descriptors table and nothing else.
+
+acme: olga administers it, alice belongs to it, rex belongs to it, annotates project p1 and is refused one table by the archive's catalog; mallory
+belongs nowhere.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pyarrow as pa
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from lance_namespace import (
+    DescribeTableRequest,
+    DescribeTableResponse,
+    DropTableRequest,
+    LanceNamespace,
+    ListTablesRequest,
+    ListTablesResponse,
+    TableNotFoundError,
+)
+from psycopg_pool import ConnectionPool, PoolTimeout
+from pydantic import SecretStr
+
+from annotator.annotations import tags
+from annotator.api.security import authenticate, current_subject, get_authorizer
+from annotator.api.v1.endpoints import descriptors, project_events
+from annotator.core.config import AnnotatorSettings
+from annotator.projects.models import AnnotationProject, ItemSource, MediaRef, ProjectState, Task, TaskState
+from annotator.state.store import AnnotatorStore
+from tests.films import write_films, write_frames
+from tests.media_catalog import RefusingCatalog, namespace_client, write_table
+from tests.openfga import OpenFgaStore
+from tests.postgres import StateDatabase
+from viewer.core.config import ViewerSettings, get_viewer_settings
+from viewer.main import create_viewer_app
+from workbench.exceptions import register_handlers
+from workbench.governed import fga
+from workbench.governed.identity import Caller
+from workbench.governed.oidc import IDToken
+from workbench.governed.principal import Principal
+from workbench.lancekit import registry
+from workbench.media.state import AppState
+
+
+FILMS = "archive~acme$films"
+#: The films again, in a lakehouse stand-in whose catalog answers each table's uuid.
+LAKE_FILMS = "lake~acme$films"
+STAMPED = "archive~acme$stamped"
+#: olga's answers to what the films' suggestion asks: the chunks are the items, keyed by document and chunk.
+ANSWERS: dict[str, Any] = {
+    "search": "chunks",
+    "search.key_fields": ["doc_id", "chunk_id"],
+    "search.title": ["namn"],
+    "search.metadata": [{"field": "doc_topic", "label": "Topic"}],
+    "embeddings": "chunks.text_embedding",
+    "vectors.chunks.text_embedding.model": "text-encoder-1",
+    "scores": "chunks.score",
+    "scores.model": "scorer-2",
+}
+
+
+#: The name olga's token carries, which the annotator keeps and shows for her.
+NAMES = {"keycloak~olga": {"name": "Olga Ek"}}
+
+
+class _Uuids(RefusingCatalog):
+    """A directory catalog answering each table's uuid as a lakehouse does, so a table made again is told apart,
+    refusing the rows of the tables in ``refused`` as the lakehouse refuses a caller whose grant was taken back, and
+    leaving those in ``hidden`` out altogether, as it lists a caller only what they may describe."""
+
+    def __init__(self, root: Path, uuids: dict[str, str]) -> None:
+        super().__init__(root)
+        self.uuids = uuids
+        self.hidden: set[str] = set()
+
+    def list_tables(self, request: ListTablesRequest) -> ListTablesResponse:
+        listed = super().list_tables(request)
+        return listed.model_copy(update={"tables": [t for t in listed.tables if t not in self.hidden]})
+
+    def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
+        if (request.id or [""])[-1] in self.hidden:
+            raise TableNotFoundError("Table not found")
+        described = super().describe_table(request)
+        table = (request.id or [""])[-1]
+        return described.model_copy(update={"properties": {**(described.properties or {}), "rask.uuid": self.uuids.get(table, f"{table}-1")}})
+
+
+class _People:
+    def __init__(
+        self, annotator: TestClient, viewer: TestClient, who: list[str], lake: _Uuids, reader_lake: _Uuids, archive: RefusingCatalog, reads: dict[str, Any]
+    ) -> None:
+        self.annotator, self.viewer, self._who, self.lake, self.reads = annotator, viewer, who, lake, reads
+        #: The lake's catalog as the viewer's reader (signed out, `anon`) reaches it: a grant taken back is theirs alone.
+        self.reader_lake = reader_lake
+        #: The archive's catalog as everyone but rex reaches it.
+        self.archive = archive
+
+    def as_(self, person: str) -> TestClient:
+        self._who[0] = f"keycloak~{person}"
+        return self.annotator
+
+    def media(self, dataset: str) -> Any:
+        """The dataset's facts as the viewer serves them to a reader."""
+        return self.viewer.get(f"/api/datasets/{dataset}").json()
+
+
+def _sources(root: Path) -> list[dict[str, object]]:
+    return [
+        {
+            "kind": "namespace",
+            "name": "archive",
+            "impl": "dir",
+            "properties": {"root": str(root / "archive")},
+            "annotatable": True,
+            "readers": {"orgs": ["acme"]},
+        },
+        {"kind": "rask", "name": "lake", "dir": str(root / "lake"), "identity": "none"},
+    ]
+
+
+@pytest.fixture
+def people(
+    openfga_store: OpenFgaStore, state_settings: AnnotatorSettings, state_database: StateDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[_People]:
+    write_films(tmp_path / "archive", ["acme", "films"])
+    write_films(tmp_path / "lake", ["acme", "films"])
+    write_table(tmp_path / "archive", ["acme", "stamped", "chunks"], pa.table({"doc_id": ["d1"]}), descriptor={"identity": {"key_fields": ["doc_id"]}})
+    openfga_store.write(
+        ("user:keycloak~olga", "admin", "org:acme"),
+        ("user:keycloak~alice", "member", "org:acme"),
+        ("user:keycloak~rex", "member", "org:acme"),
+        ("org:acme#member", "reader", "source:archive"),
+        ("org:acme", "org", "project:p1"),
+        ("user:keycloak~rex", "annotator", "project:p1"),
+    )
+    reader = state_database.reader()
+    settings = AnnotatorSettings.model_validate({**state_database.env(), "WORKBENCH_SOURCES": _sources(tmp_path), "ANNOTATOR_STATE_DESCRIPTOR_READER": reader})
+    # The archive's catalog lists rex every table and refuses him the frames' rows; the lake's answers each table's uuid.
+    archive, refusing, lake = (
+        RefusingCatalog(tmp_path / "archive"),
+        RefusingCatalog(tmp_path / "archive"),
+        _Uuids(tmp_path / "lake", uuids := {}),
+    )
+    refusing.refused = {"chunk_frames"}
+
+    reader_lake = _Uuids(tmp_path / "lake", uuids)
+
+    def connect(source: Any, caller: Any) -> LanceNamespace:
+        if source.name == "lake":
+            return reader_lake if caller.subject == "anon" else lake
+        return refusing if caller.subject == "keycloak~rex" else archive
+
+    monkeypatch.setattr(registry, "connect_as", connect)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        app.state.resources = AppState(settings=settings)
+        app.state.authz = fga.Authorizer(
+            fga.make_client(openfga_store.url, credential_file=None, store_id=openfga_store.store_id, model_id=openfga_store.model_id)
+        )
+        app.state.store = await AnnotatorStore.open(settings)
+        await app.state.store.create_project(AnnotationProject(project_id="p1", tenant="acme", slug="films", state=ProjectState.LABELING))
+        yield
+        app.state.resources.registry.close()
+        await app.state.store.close()
+        await app.state.authz.close()
+
+    who = ["anon"]
+    app = FastAPI(lifespan=lifespan)
+    register_handlers(app)
+    app.include_router(descriptors.router)
+    app.include_router(project_events.router)
+    app.include_router(tags.router)
+    app.dependency_overrides[current_subject] = lambda: who[0]
+    app.dependency_overrides[authenticate] = lambda: Caller(
+        principal=Principal.parse(who[0]),
+        claims=IDToken.model_validate({"iss": "i", "sub": who[0], "aud": "workbench", "exp": 1, "iat": 1, **NAMES.get(who[0], {})}),
+        access_token=SecretStr("t"),
+    )
+    app.dependency_overrides[get_authorizer] = _authz_of
+    reads: dict[str, Any] = {
+        "WORKBENCH_DESCRIPTORS_HOST": state_database.host,
+        "WORKBENCH_DESCRIPTORS_PORT": state_database.port,
+        "WORKBENCH_DESCRIPTORS_DATABASE": state_database.database,
+        "WORKBENCH_DESCRIPTORS_USER": reader,
+        "WORKBENCH_DESCRIPTORS_SSLMODE": "disable",
+    }
+    viewer_settings = ViewerSettings.model_validate({"WORKBENCH_SOURCES": _sources(tmp_path), **reads})
+    viewer = create_viewer_app(viewer_settings)
+    viewer.dependency_overrides[get_viewer_settings] = lambda: viewer_settings
+    with TestClient(app) as annotator, TestClient(viewer) as viewer_client:
+        yield _People(annotator, viewer_client, who, lake, reader_lake, archive, reads)
+
+
+def _authz_of(request: Request) -> fga.Authorizer:
+    return request.app.state.authz
+
+
+def _send(client: TestClient, dataset: str) -> Any:
+    return client.post("/projects/p1/items", json={"items": [{"source": {"kind": "chunks", "keys": ["d1/0"], "where": dataset}, "media": {"kind": "video"}}]})
+
+
+def test_an_administrator_describes_a_plain_dataset_and_every_reader_reads_it_as_media(people: _People, state_database: StateDatabase) -> None:
+    plain_send = _send(people.as_("olga"), FILMS)
+    set_ = people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    media = people.media(FILMS)
+    sent = _send(people.as_("olga"), FILMS)
+
+    assert (plain_send.status_code, plain_send.json()["detail"]) == (
+        409,
+        f"nothing was sent: dataset {FILMS!r} has no descriptor it can use: it is shown as a plain table, and its items cannot be sent or labelled "
+        "until someone who may write its tables describes it",
+    )
+    assert set_.status_code == 200, set_.text
+    record = people.viewer.get(f"/api/datasets/{FILMS}/descriptor").json()
+    assert (set_.json()["set_by"], set_.json()["answers"], record["declared"]["identity"], record["declared"]["document"]) == (
+        "Olga Ek",
+        ANSWERS,
+        {"key_fields": ["doc_id", "chunk_id"], "doc_key": "doc_id", "doc_key_pattern": r"^[A-Za-z0-9_-]{1,64}$"},
+        {"table": "documents", "media_blob": "media_blob", "kind": "video", "mime": "media_mime", "thumbnail": "thumbnail", "thumbnail_mime": "thumbnail_mime"},
+    )
+    assert (record["declared"]["sampling"], record["declared"]["capabilities"]) == (
+        {
+            "scores": {"table": "chunks", "column": "score", "model": "scorer-2"},
+            "embeddings": {"table": "chunks", "column": "text_embedding", "model": "text-encoder-1"},
+        },
+        {"frames": "chunk_frames.frame_blob"},
+    )
+    assert (media["stamped"], media["declared_by"], media["problem"]) == (True, "person", None)
+    assert sent.status_code == 201, sent.text
+    # The viewer's role reads the descriptors and nothing else the annotator keeps.
+    reads = people.reads
+    with (
+        psycopg.connect(
+            host=reads["WORKBENCH_DESCRIPTORS_HOST"],
+            port=reads["WORKBENCH_DESCRIPTORS_PORT"],
+            dbname=reads["WORKBENCH_DESCRIPTORS_DATABASE"],
+            user=reads["WORKBENCH_DESCRIPTORS_USER"],
+        ) as conn,
+        pytest.raises(psycopg.errors.InsufficientPrivilege),
+    ):
+        conn.execute(b"SELECT 1 FROM projects")
+
+
+def _standing(client: TestClient, dataset: str) -> tuple[int, Any]:
+    answer = client.get(f"/descriptors/{dataset}")
+    body = answer.json()
+    return answer.status_code, body if answer.status_code != 200 else {**body, "record": body["record"] and body["record"]["set_by"]}
+
+
+def test_only_who_may_clear_a_record_replaces_it_and_each_is_told_beforehand_what_a_save_would_answer(people: _People) -> None:
+    """olga's record names documents, chunks and chunk_frames. alice may read every table and write none; rex is refused
+    chunk_frames. A save naming only documents and chunks replaces the record for neither: each is answered what their
+    clear is, and the form's read tells each so before they fill it in."""
+    before = _standing(people.as_("olga"), FILMS)
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    narrower = {**ANSWERS, "frames": None}
+    puts = {person: people.as_(person).put(f"/descriptors/{FILMS}", json={"answers": narrower}) for person in ("alice", "rex", "mallory")}
+    clears = {person: people.as_(person).delete(f"/descriptors/{FILMS}") for person in ("alice", "rex")}
+    standings = {person: _standing(people.as_(person), FILMS) for person in ("olga", "alice", "rex")}
+    stamped = _standing(people.as_("olga"), STAMPED)
+    rex_send = _send(people.as_("rex"), FILMS)
+
+    may_not = "only an administrator of an organisation that reads source 'archive' may describe its datasets"
+    not_yours = f"no descriptor a person set applies to dataset {FILMS!r}"
+    every = {"chunk_frames": True, "chunks": True, "documents": True}
+    assert before == (200, {"record": None, "may_set": True, "refusal": None, "may_clear": False, "writable": every})
+    assert {person: (r.status_code, r.json()["detail"]) for person, r in puts.items()} == {
+        "alice": (403, may_not),
+        # rex may write nothing: his save is refused as it would be with no record, saying nothing of the one he cannot see.
+        "rex": (403, may_not),
+        "mallory": (403, "keycloak~mallory may not read source 'archive'"),
+    }
+    assert {person: (r.status_code, r.json()["detail"]) for person, r in clears.items()} == {"alice": (403, may_not), "rex": (404, not_yours)}
+    assert standings == {
+        "olga": (200, {"record": "Olga Ek", "may_set": True, "refusal": None, "may_clear": True, "writable": every}),
+        "alice": (200, {"record": "Olga Ek", "may_set": False, "refusal": may_not, "may_clear": False, "writable": dict.fromkeys(every, False)}),
+        # rex is refused chunk_frames: he is answered as for a dataset with no record.
+        "rex": (200, {"record": None, "may_set": False, "refusal": may_not, "may_clear": False, "writable": {"chunks": False, "documents": False}}),
+    }
+    assert people.as_("olga").get(f"/descriptors/{FILMS}").json()["record"]["answers"] == ANSWERS
+    assert stamped == (
+        200,
+        {
+            "record": None,
+            "may_set": False,
+            "refusal": f"dataset {STAMPED!r} is described by the pipeline's stamp, which is used: a person's descriptor would never be",
+            "may_clear": False,
+            "writable": {},
+        },
+    )
+    assert (rex_send.status_code, rex_send.json()["detail"]) == (
+        409,
+        f"nothing was sent: dataset {FILMS!r} has no descriptor it can use: it is shown as a plain table, and its items cannot be sent or labelled "
+        "until someone who may write its tables describes it",
+    )
+
+
+def _tag(client: TestClient) -> Any:
+    body = {"adds": [{"doc_id": "d1", "keys": [0], "labels": ["speech"]}], "removes": []}
+    return client.post("/annotations/tags", params={"project": "p1", "task": "t1", "dataset": FILMS}, json=body)
+
+
+def test_reading_data_never_waits_on_the_descriptors_database_and_labelling_waits_for_it(people: _People, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While the database is away the viewer serves a described dataset as held until its check is due, then as a plain
+    table, and one first opened then as a plain table: never a refusal. The annotator, whose doors would otherwise answer
+    that the dataset has no descriptor, answers 503 until the database is back, and then labels as before."""
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    task = Task(
+        task_id="t1",
+        project_id="p1",
+        state=TaskState.CLAIMED,
+        assignee="keycloak~olga",
+        source=ItemSource(kind="chunks", keys=["d1/0"], where=FILMS),
+        media=MediaRef(kind="video"),
+    )
+    portal = people.annotator.portal
+    assert portal is not None, "the client runs no app"
+    portal.call(people.annotator.app.state.store.send_tasks, "p1", [task])
+    held, tagged = people.media(FILMS)["stamped"], _tag(people.as_("olga"))
+    reachable = ConnectionPool.connection
+
+    def away(*_: Any, **__: Any) -> Any:
+        raise PoolTimeout("couldn't get a connection after 2.00 sec")
+
+    monkeypatch.setattr(ConnectionPool, "connection", away)
+    still = people.media(FILMS)["stamped"]
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    due, first = people.viewer.get(f"/api/datasets/{FILMS}"), people.viewer.get(f"/api/datasets/{LAKE_FILMS}")
+    sent_away, tagged_away = _send(people.as_("olga"), FILMS), _tag(people.as_("olga"))
+    monkeypatch.setattr(ConnectionPool, "connection", reachable)
+    sent_back, tagged_back = _send(people.as_("olga"), FILMS), _tag(people.as_("olga"))
+
+    assert (held, tagged.status_code, still) == (True, 200, True), tagged.text
+    assert [(r.status_code, r.json()["stamped"]) for r in (due, first)] == [(200, False), (200, False)]
+    assert (sent_away.status_code, tagged_away.status_code, tagged_away.headers.get("retry-after")) == (503, 503, "5")
+    assert (sent_back.status_code, tagged_back.status_code) == (201, 200), (sent_back.text, tagged_back.text)
+
+
+def test_the_saver_and_every_reader_who_names_the_revision_see_a_save_and_a_clear_at_once(people: _People) -> None:
+    """The viewer holds the films as a plain table; olga's save answers its revision, and a read naming it is answered
+    with the record, before the viewer's own check is due; her clear's revision makes them plain again at once."""
+    plain = people.media(FILMS)["stamped"]
+    revision = people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS}).json()["revision"]
+    unnamed = people.media(FILMS)["stamped"]
+    named = people.viewer.get(f"/api/datasets/{FILMS}", params={"descriptor_revision": revision}).json()["stamped"]
+    cleared = people.as_("olga").delete(f"/descriptors/{FILMS}").json()["revision"]
+    after = people.viewer.get(f"/api/datasets/{FILMS}", params={"descriptor_revision": cleared}).json()["stamped"]
+
+    assert (plain, unnamed, named, cleared > revision, after) == (False, False, True, True, False)
+
+
+@pytest.mark.asyncio
+async def test_the_annotator_serves_without_the_reader_role_says_so_and_grants_it_once_the_role_exists(
+    state_settings: AnnotatorSettings, state_database: StateDatabase, caplog: pytest.LogCaptureFixture
+) -> None:
+    role = f"later_{state_database.database.removeprefix('test_')}"[:63]
+    settings = state_settings.model_copy(update={"state_descriptor_reader": role})
+
+    store = await AnnotatorStore.open(settings)
+    try:
+        project = await store.create_project(AnnotationProject(project_id="p9", tenant="acme", slug="films"))
+        before = store.descriptor_reader
+        with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
+            conn.execute(f'CREATE ROLE "{role}" LOGIN'.encode())
+        await store.grant_descriptor_reads()
+        after = store.descriptor_reader
+    finally:
+        await store.close()
+
+    missing = f"role {role} does not exist: the viewer and search read no descriptor a person set"
+    assert (project.project_id, before, after) == ("p9", missing, "granted")
+    assert [r.getMessage() for r in caplog.records if r.name == "annotator.state.store"] == [
+        f"the role {role} the descriptors are read as does not exist: the viewer and search read no descriptor a person set"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answers", "status", "detail"),
+    [
+        pytest.param({**ANSWERS, "search.fts": "text"}, 422, "search.fts: stated by Lance, not a person's to answer", id="stated"),
+        pytest.param({**ANSWERS, "search": "documents"}, 422, "search: 'documents' is not among its candidates", id="not-a-candidate"),
+        pytest.param(
+            {k: v for k, v in ANSWERS.items() if k != "search.key_fields"}, 422, "search.key_fields: name the columns that make a row's key", id="no-key"
+        ),
+    ],
+)
+def test_an_answer_the_suggestion_does_not_take_is_refused_naming_its_choice(people: _People, answers: dict[str, Any], status: int, detail: str) -> None:
+    response = people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": answers})
+
+    assert (response.status_code, response.json()["detail"], response.json()["choice"]) == (status, detail, detail.partition(":")[0])
+
+
+def test_a_stamped_dataset_keeps_its_stamp_and_a_cleared_one_is_plain_again(people: _People, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The viewer asks whether the record it holds is current on every read, not after its usual bound.
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    stamped = people.as_("olga").put(f"/descriptors/{STAMPED}", json={"answers": ANSWERS})
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    described = people.media(FILMS)["stamped"]
+    cleared = people.as_("olga").delete(f"/descriptors/{FILMS}")
+
+    assert (stamped.status_code, stamped.json()["detail"]) == (
+        409,
+        f"dataset {STAMPED!r} is described by the pipeline's stamp, which is used: a person's descriptor would never be",
+    )
+    assert (described, cleared.status_code, people.media(FILMS)["stamped"]) == (True, 200, False)
+
+
+def test_a_named_table_made_again_under_its_name_no_longer_carries_the_record(people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    people.as_("olga").put(f"/descriptors/{LAKE_FILMS}", json={"answers": ANSWERS})
+    before = people.media(LAKE_FILMS)["stamped"]
+    namespace_client(tmp_path / "lake").drop_table(DropTableRequest(id=["acme", "films", "chunk_frames"]))
+    write_frames(tmp_path / "lake", ["acme", "films"])
+    people.lake.uuids["chunk_frames"] = "chunk_frames-2"
+
+    after = people.media(LAKE_FILMS)
+
+    assert (before, after["stamped"], after["problem"]) == (
+        True,
+        False,
+        "the descriptor a person set names 'chunk_frames', which was made again since it was set, so it no longer applies",
+    )
+
+
+def test_a_save_judged_on_a_record_that_changed_since_is_not_kept(people: _People) -> None:
+    store: AnnotatorStore = people.annotator.app.state.store
+    portal = people.annotator.portal
+    assert portal is not None, "the client runs no app"
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    first = portal.call(store.descriptor, FILMS)
+    assert first is not None
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": {**ANSWERS, "search.title": ["doc_topic"]}})
+
+    stale = portal.call(lambda: store.set_descriptor(first, expected=first.revision))
+
+    assert (stale, people.as_("olga").get(f"/descriptors/{FILMS}").json()["record"]["answers"]["search.title"]) == (None, ["doc_topic"])
+
+
+def test_a_record_naming_a_dropped_table_is_dead_and_who_may_write_the_rest_clears_or_redescribes_it(
+    people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The archive is read by the workbench as itself, so its listing says chunk_frames is gone. Every reader then sees
+    a plain table and no reason; olga, who may write the tables that remain, is told the record is dead, and describes the
+    dataset again; alice, who may write none, is answered as before."""
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    before = people.media(FILMS)["stamped"]
+    alice_before = _standing(people.as_("alice"), FILMS)
+    namespace_client(tmp_path / "archive").drop_table(DropTableRequest(id=["acme", "films", "chunk_frames"]))
+
+    reads = [people.media(FILMS) for _ in range(2)]
+    olga = people.as_("olga").get(f"/descriptors/{FILMS}").json()
+    alice = _standing(people.as_("alice"), FILMS)
+    again = people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": {**ANSWERS, "frames": None}})
+    after = people.media(FILMS)["stamped"]
+
+    assert (before, [(r["stamped"], r["problem"], sorted(r["tables"])) for r in reads]) == (True, [(False, None, ["chunks", "documents"])] * 2)
+    assert (olga["record"]["dead"], olga["may_set"], olga["may_clear"]) == (True, True, True)
+    assert alice == (200, {**alice_before[1], "writable": {"chunks": False, "documents": False}})
+    assert (again.status_code, after) == (200, True), again.text
+
+
+def test_its_setter_clears_a_record_whatever_its_tables_and_no_one_else_a_record_they_cannot_see(people: _People) -> None:
+    """rex is refused chunk_frames, so olga's record does not apply to him: his save meets it as a lost race and his clear
+    as no record; olga clears her own while a table it names is refused to her too."""
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    rex_put = people.as_("rex").put(f"/descriptors/{FILMS}", json={"answers": {**ANSWERS, "frames": None}})
+    rex_clear = people.as_("rex").delete(f"/descriptors/{FILMS}")
+    kept = people.as_("olga").get(f"/descriptors/{FILMS}").json()["record"]["revision"]
+    people.archive.refused = {"chunk_frames"}
+
+    cleared = people.as_("olga").delete(f"/descriptors/{FILMS}")
+
+    assert (rex_put.status_code, rex_put.json()["detail"]) == (
+        403,
+        "only an administrator of an organisation that reads source 'archive' may describe its datasets",
+    )
+    assert (rex_clear.status_code, rex_clear.json()["detail"]) == (404, f"no descriptor a person set applies to dataset {FILMS!r}")
+    assert (cleared.status_code, cleared.json()["revision"] > kept) == (200, True), cleared.text
+
+
+@pytest.mark.parametrize("taken", ["refused", "hidden"])
+def test_a_reader_whose_grant_on_a_named_table_is_taken_back_sees_the_plain_rest_and_nothing_of_the_record(
+    people: _People, monkeypatch: pytest.MonkeyPatch, taken: str
+) -> None:
+    """Refused its rows, or left out of their listing altogether (which, from their own reads, a dropped table also is)."""
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    people.as_("olga").put(f"/descriptors/{LAKE_FILMS}", json={"answers": ANSWERS})
+    before = people.media(LAKE_FILMS)["stamped"]
+    setattr(people.reader_lake, taken, {"chunk_frames"})
+
+    after = people.media(LAKE_FILMS)
+
+    assert (before, after["stamped"], after["problem"], sorted(after["tables"])) == (True, False, None, ["chunks", "documents"])
+
+
+def test_a_restart_of_the_database_ends_no_reader_session_that_matters(people: _People, state_database: StateDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reader's pooled connections are ended under it, as a restart ends them: the next check takes a fresh one."""
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    before = people.media(FILMS)["stamped"]
+    with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
+        ended = conn.execute(
+            b"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = %s", (people.reads["WORKBENCH_DESCRIPTORS_USER"],)
+        ).fetchone()
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+
+    after = people.media(FILMS)["stamped"]
+
+    assert (before, ended is not None and ended[0] >= 1, after) == (True, True, True)
+
+
+def test_a_listing_cut_at_its_bound_establishes_no_table_gone(people: _People, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The archive's listing is cut at two of its three tables: the third may lie past the cut, so olga's record naming
+    it is not dead, only out of her view."""
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    monkeypatch.setattr(registry, "LISTING_NAMES", 2)
+    people.annotator.app.state.resources.registry.forget(FILMS)
+
+    standing = people.as_("olga").get(f"/descriptors/{FILMS}").json()
+
+    assert (standing["record"]["dead"], standing["may_set"], standing["may_clear"]) == (False, False, True)

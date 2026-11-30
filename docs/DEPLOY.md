@@ -254,6 +254,36 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   PostgreSQL 17. Who reaches the server is the platform's policy. `state.statementTimeoutSeconds` (30) and
   `state.lockTimeoutSeconds` (10) bound how long one statement may run, and wait for another request's lock, before
   the database cancels it and the request answers 503 with the reason; the schema applied at start is exempt.
+- **Who may describe a dataset:** a person sets a dataset's descriptor at the annotator's `PUT /descriptors/<dataset>`
+  only where neither the deployment's descriptor file nor its writer's stamp describes it. On a lakehouse read as the
+  person, they must hold `can_write_data` on every table the descriptor names (and every table the one it replaces
+  names), as the lakehouse answers them at its `my-permissions` door. On any source the workbench decides for (a
+  lance-namespace catalog, a bare table, a lakehouse read as the workbench), whose data it only reads, an administrator
+  of an organisation the source's `readers.orgs` names may (owner, 2026-11-30): where two organisations read one source,
+  an admin of either sets the description both read. On a lakehouse's directory stand-in, which runs only with sign-in
+  off, the one local person may. Whoever set a description may always clear it (`DELETE /descriptors/<dataset>`), while they may read the dataset at all, even once they may write none of its tables and others read the dataset by it (owner, 2026-11-30). A
+  description naming a table that no longer exists applies to nobody; where the workbench itself can establish that
+  the table is gone (a source it reads as itself or as nobody: its own listing, read to its end, lacks the table), whoever may write the
+  tables it names that remain may clear it or describe the dataset again. On a lakehouse read as the person it cannot:
+  the lakehouse answers a table the asker may not see exactly as one that is not there, to the workbench's own
+  identity as to anyone, so there only the description's setter can clear it.
+- **A description nobody can clear** (its setter gone, a named table dropped from a lakehouse read as the person): put a
+  descriptor file for the dataset in `WORKBENCH_DESCRIPTOR_DIR` (`<dataset id>.json`, in git with the deployment). The
+  file overrides a person's description whatever its state, for every reader, and no person can set one beside it.
+- **The descriptor reader:** the descriptors people set are kept in the annotator's database (table `descriptors`), and
+  the viewer and search read them as a role of their own, `state.descriptorReader.user` (the development fixture's
+  `descriptor_reader`), with its password in the Secret `state.descriptorReader.password`, verified against `state.ca`
+  like the annotator. The platform's DBA makes that role once: `LOGIN`, a password, `CONNECT` on the annotator's
+  database, and a `CONNECTION LIMIT` of at least twice the viewer's and search's replicas together (each pod holds at
+  most two connections; the fixture sets 16), nothing more. Its one grant, `SELECT ON descriptors`, is the annotator's
+  to give, since only the table's owner can: its schema gives it at every start, and again at the next descriptor save
+  or clear while it does not hold. A role not made yet stops nothing: the annotator logs a warning, reports it in
+  `/readyz` (`descriptor_reader`) and serves, and the viewer and search show a dataset only a person described as a
+  plain table until the grant holds. Left empty, no reader is configured and the same holds. The viewer and search show
+  a save or a clear to the person who made it at once (the app names its revision on its next reads) and to every
+  other reader within 30 s; while the database cannot be reached they serve what they held, and a dataset whose
+  descriptor cannot be checked is shown as a plain table, never refused. The annotator answers 503 then instead, so
+  labelling never reads a described dataset as one with no descriptor.
 - **What the platform keeps for the annotator** (ADR 0036): its PostgreSQL holds people's unpublished work (every
   project's tasks, drafts, claims, verdicts and the last saves each item can be undone to) until a project is
   published, and nothing else holds it. So the platform backs that database up, and its backup schedule is how much

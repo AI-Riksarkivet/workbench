@@ -90,8 +90,10 @@ class AppState(BaseModel):
     search_cache_lock: Any = Field(default_factory=threading.Lock)
 
 
-def dataset_handle(state: AppState, dataset_id: str | None, caller: LakehouseCaller) -> DatasetHandle:
-    """Resolve a dataset by id, as the caller, through the registry (``None`` is the configured default).
+def dataset_handle(state: AppState, dataset_id: str | None, caller: LakehouseCaller, *, known_revision: int | None = None) -> DatasetHandle:
+    """Resolve a dataset by id, as the caller, through the registry (``None`` is the configured default). A
+    ``known_revision`` is the revision of the dataset's person-set descriptor the caller saw a save or a clear answer
+    (`workbench.lancekit.registry.DatasetRegistry.get`).
 
     ``caller`` is the person the catalog reads the dataset for, on their own token; the handle is theirs alone.
     The one resolution path every media route shares; an unknown id or an invalid descriptor is a ``NotFoundError``, so
@@ -101,7 +103,7 @@ def dataset_handle(state: AppState, dataset_id: str | None, caller: LakehouseCal
     from workbench.lancekit.registry import UnknownDatasetError
 
     try:
-        return state.registry.get(dataset_id, caller) if dataset_id else state.registry.default(caller)
+        return state.registry.get(dataset_id, caller, known_revision=known_revision) if dataset_id else state.registry.default(caller)
     except UnknownDatasetError as exc:
         raise NotFoundError(str(exc)) from exc
     except ValueError as exc:  # invalid/missing descriptor — a config problem, not a 500

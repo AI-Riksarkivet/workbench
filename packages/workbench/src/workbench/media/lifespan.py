@@ -89,6 +89,7 @@ async def media_lifespan(
         # What `attach_auth` opened: the OpenFGA client (aiohttp-backed, so collected unclosed it leaves a half-open
         # connection per replica) and the token client's HTTP pool. Disposal lives beside the builder.
         await auth_dispose(app)
+        state.registry.close()
         for resource in closes(state):
             close = getattr(resource, "close", None)
             if close is not None:

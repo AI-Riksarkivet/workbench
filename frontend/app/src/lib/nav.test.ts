@@ -37,6 +37,8 @@ const dataset = (over: Partial<DatasetRows> = {}): DatasetRows => ({
 	canShare: true,
 	busy: false,
 	send: null,
+	describe: null,
+	askDescribe: vi.fn(),
 	reveal: vi.fn(),
 	openView: vi.fn(),
 	askSend: vi.fn(),

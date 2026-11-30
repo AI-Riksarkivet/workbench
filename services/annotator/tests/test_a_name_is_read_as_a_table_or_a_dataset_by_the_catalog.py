@@ -43,6 +43,7 @@ def catalog(tmp_path: Path) -> AppState:
 def test_input_tables_reads_each_name_as_the_catalog_holds_it(catalog: AppState) -> None:
     names = ["lake~acme$media$chunks", "lake~acme$media", "lake~acme$media$nested", "acme"]
 
-    found = corpus.input_tables(catalog, names, ANONYMOUS_CALLER)
+    inputs = corpus.input_tables(catalog, names, ANONYMOUS_CALLER)
 
-    assert found == {"lake~acme$media$chunks": "lake~acme$media$chunks", "lake~acme$media": "lake~acme$media$chunks"}
+    assert inputs is not None
+    assert inputs.found == {"lake~acme$media$chunks": "lake~acme$media$chunks", "lake~acme$media": "lake~acme$media$chunks"}

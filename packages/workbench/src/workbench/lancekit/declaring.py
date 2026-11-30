@@ -1,0 +1,212 @@
+"""A person's answers to a dataset's suggested descriptor, built into a `Declared` (:func:`declare`).
+
+The suggestion (`workbench.lancekit.suggestion`) is made again from the tables whenever answers are built, never taken
+from the browser. Each answer is keyed by the path of the choice it answers (:data:`CHOICES`; a vector's model by
+``vectors.<table>.<column>.model``) and may fill an asked choice or replace a suggested one, with one of its candidates
+where candidates are listed, or with null to leave an optional role out; a model, which no table states, is free text. A
+stated choice is never a person's to answer. A choice not answered keeps what the suggestion filled in, and an asked one
+stays out, except the row table and its key, without which there is no descriptor.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from http import HTTPStatus
+from typing import Final
+
+from pydantic import TypeAdapter
+from pydantic import ValidationError as PydanticValidationError
+
+from workbench.exceptions import DomainError
+from workbench.lancekit.descriptor import (
+    AtlasSpace,
+    Declared,
+    Display,
+    DocumentBinding,
+    EmbeddingBinding,
+    Identity,
+    MetadataField,
+    SamplingBinding,
+    ScoreBinding,
+    Search,
+    TimeBinding,
+)
+from workbench.lancekit.suggestion import Answers, AnswerValue, Choice, ChoiceState, DescriptorSuggestion, ListChoice, Origin
+
+
+#: Every choice a person answers by its path, besides each vector's model (``vectors.<table>.<column>.model``) and each
+#: atlas (``atlas.<name>``, which only null answers: it leaves that atlas out, as a person who may not write its table must). A
+#: document is answered by ``<table>.<blob column>``, the row table by its name, the full-text index by its column, a span
+#: by ``[start, end]``, the frames, the embeddings and a score column by ``<table>.<column>``.
+CHOICES: Final = frozenset(
+    {
+        "document",
+        "document.kind",
+        "document.mime",
+        "document.thumbnail",
+        "document.thumbnail_mime",
+        "search",
+        "search.fts",
+        "search.key_fields",
+        "search.doc_key",
+        "search.time",
+        "search.body",
+        "search.title",
+        "search.metadata",
+        "frames",
+        "embeddings",
+        "scores",
+        "scores.model",
+    }
+)
+
+_METADATA: Final = TypeAdapter(list[MetadataField])
+
+
+class AnswerRefused(DomainError):
+    """An answer the suggestion does not take: it names no choice, answers a stated one, or picks no candidate."""
+
+    status_code = HTTPStatus.UNPROCESSABLE_CONTENT
+    title = "Unprocessable Content"
+    problem_type = "about:blank#answer-refused"
+
+    def __init__(self, choice: str, why: str) -> None:
+        super().__init__(f"{choice}: {why}", extensions={"choice": choice})
+
+
+def _unanswerable(path: str, choice: Choice | ListChoice) -> None:
+    if choice.state is ChoiceState.STATED:
+        by = "Lance" if choice.stated_by is Origin.LANCE else "the dataset's descriptor"
+        raise AnswerRefused(path, f"stated by {by}, not a person's to answer")
+
+
+def _one[T](path: str, choice: Choice[T], answers: Answers, key: Callable[[T], AnswerValue]) -> T | None:
+    """The value ``choice`` takes: the answer's candidate, the value filled in where it is not answered, or none."""
+    if path not in answers:
+        return choice.value
+    _unanswerable(path, choice)
+    answer = answers[path]
+    if answer is None:
+        return None
+    offered = [*choice.candidates, *([choice.value] if choice.value is not None else [])]
+    found = next((candidate for candidate in offered if key(candidate) == answer), None)
+    if found is None:
+        raise AnswerRefused(path, f"{answer!r} is not among its candidates")
+    return found
+
+
+def _columns(path: str, choice: ListChoice[str], answers: Answers) -> list[str]:
+    if path not in answers:
+        return list(choice.value or [])
+    _unanswerable(path, choice)
+    answer = answers[path]
+    if answer is None:
+        return []
+    if not isinstance(answer, list) or not all(isinstance(column, str) for column in answer):
+        raise AnswerRefused(path, "names a list of columns")
+    offered = {*choice.candidates, *(choice.value or [])}
+    if stray := [column for column in answer if column not in offered]:
+        raise AnswerRefused(path, f"{', '.join(map(str, stray))} not among its candidates")
+    return [str(column) for column in answer]
+
+
+def _metadata(path: str, choice: ListChoice[MetadataField], answers: Answers) -> list[MetadataField]:
+    if path not in answers:
+        return list(choice.value or [])
+    _unanswerable(path, choice)
+    try:
+        fields = _METADATA.validate_python(answers[path] or [])
+    except PydanticValidationError as exc:
+        raise AnswerRefused(path, "names a list of fields, each with its label") from exc
+    if stray := [field.field for field in fields if field.field not in choice.candidates]:
+        raise AnswerRefused(path, f"{', '.join(stray)} not among its candidates")
+    return fields
+
+
+def _model(path: str, choice: Choice[str], answers: Answers) -> str | None:
+    """A model: no table states it, so the answer is the person's own words."""
+    if path not in answers:
+        return choice.value
+    _unanswerable(path, choice)
+    answer = answers[path]
+    if answer is not None and (not isinstance(answer, str) or not answer.strip() or len(answer) > 256):
+        raise AnswerRefused(path, "names the model in at most 256 characters")
+    return answer.strip() if isinstance(answer, str) else None
+
+
+def _span(time: TimeBinding) -> list[str]:
+    return [time.start, time.end]
+
+
+def _left_out(answers: Answers, prefix: str, why: str) -> None:
+    """Refuse an answer to a role of an option nobody chose."""
+    if stray := sorted(path for path in answers if path.startswith(f"{prefix}.")):
+        raise AnswerRefused(stray[0], why)
+
+
+def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
+    """The descriptor ``answers`` give ``suggestion``'s dataset; `validate_descriptor` judges it against the tables next.
+
+    Raises:
+        AnswerRefused: An answer names no choice, answers a stated one, or picks what is not a candidate; or the row
+            table or its key is left unnamed.
+    """
+    models = {f"vectors.{v.table}.{v.column}.model": v for v in suggestion.vectors}
+    atlases = {f"atlas.{a.name}": a for a in suggestion.atlas}
+    if stray := sorted(set(answers) - CHOICES - set(models) - set(atlases)):
+        raise AnswerRefused(stray[0], "names no choice")
+    if kept := sorted(path for path in atlases if path in answers and answers[path] is not None):
+        raise AnswerRefused(kept[0], "an atlas is kept unless answered null, which leaves it out")
+
+    document = _one("document", suggestion.document, answers, lambda d: f"{d.table}.{d.media_blob}")
+    binding: DocumentBinding | None = None
+    if document is None:
+        _left_out(answers, "document", "no document table is chosen")
+    else:
+        binding = DocumentBinding(
+            table=document.table,
+            media_blob=document.media_blob,
+            kind=_one("document.kind", document.kind, answers, lambda kind: kind),
+            mime=_one("document.mime", document.mime, answers, str),
+            thumbnail=_one("document.thumbnail", document.thumbnail, answers, str),
+            thumbnail_mime=_one("document.thumbnail_mime", document.thumbnail_mime, answers, str),
+        )
+
+    search = _one("search", suggestion.search, answers, lambda s: s.row_table)
+    if search is None:
+        raise AnswerRefused("search", "name the table whose rows are the items")
+    key_fields = _columns("search.key_fields", search.key_fields, answers)
+    if not key_fields:
+        raise AnswerRefused("search.key_fields", "name the columns that make a row's key")
+    fts = _one("search.fts", search.fts, answers, lambda f: f.column)
+    doc_key = _one("search.doc_key", search.doc_key, answers, str)
+    vector_models = {path: _model(path, facts.model, answers) for path, facts in models.items()}
+
+    embeddings = _one("embeddings", suggestion.embeddings, answers, str)
+    scores = _one("scores", suggestion.scores, answers, lambda s: f"{s.table}.{s.column}")
+    if scores is None:
+        _left_out(answers, "scores", "no score column is chosen")
+    score_model = _model("scores.model", scores.model, answers) if scores is not None else None
+    if scores is not None and score_model is None:
+        raise AnswerRefused("scores.model", "a score column names the model that wrote it")
+    sampling = SamplingBinding(
+        scores=None if scores is None or score_model is None else ScoreBinding(table=scores.table, column=scores.column, model=score_model),
+        embeddings=None
+        if embeddings is None
+        else EmbeddingBinding(table=embeddings.partition(".")[0], column=embeddings.partition(".")[2], model=vector_models.get(f"vectors.{embeddings}.model")),
+    )
+    frames = _one("frames", suggestion.frames, answers, str)
+    return Declared(
+        identity=Identity(key_fields=key_fields, **({"doc_key": doc_key} if doc_key else {})),
+        document=binding,
+        time=_one("search.time", search.time, answers, _span),
+        display=Display(
+            title=_columns("search.title", search.title, answers),
+            body=_one("search.body", search.body, answers, str),
+            metadata=_metadata("search.metadata", search.metadata, answers),
+        ),
+        searches=[Search(row_table=search.row_table, fts=fts, filterable=list(search.filterable.value or []))],
+        atlas=[AtlasSpace(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for path, a in atlases.items() if path not in answers],
+        sampling=sampling if sampling.scores or sampling.embeddings else None,
+        capabilities={"frames": frames} if frames else {},
+    )

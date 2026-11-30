@@ -431,7 +431,6 @@ def seed_pages(client: LanceNamespace, connection: lancedb.DBConnection, namespa
                     "x": "atlas_x",
                     "y": "atlas_y",
                     "cluster": "atlas_cluster",
-                    "source_column": "text",
                     "channels": [{"name": "volume", "column": "title"}, {"name": "topic", "column": "topic_l0"}],
                 }
             ],

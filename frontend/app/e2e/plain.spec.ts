@@ -1,4 +1,6 @@
+import type { Locator, Page } from '@playwright/test';
 import { expect, test, callsOf, person, signIn } from './session';
+import { rail } from './rail';
 
 // A dataset with no workbench descriptor, in a source that is not a lakehouse: listed under its source as a
 // plain table with what could not be opened, and shown in the dock as rows and one row, from its schema. What
@@ -22,7 +24,7 @@ test('the dataset list groups the datasets by source and says what could not be 
 		'sealed could not be read: catalog denied the request',
 	);
 	const lake = page.getByRole('list', { name: 'Datasets in The lakehouse' });
-	await expect(lake.getByRole('link')).toHaveCount(8);
+	await expect(lake.getByRole('link')).toHaveCount(9);
 	// Datasets the catalog lists and nobody can open say why, from the listing (silver, opened within the
 	// minute) or the list's own read (gold, locked): no request fails, which the suite's console guard holds.
 	const why = (name: RegExp, tables: string, reason: string) =>
@@ -120,4 +122,305 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	await expect(page.getByRole('status').filter({ hasText: /^Send to a project — / })).toBeHidden();
 	await send.hover();
 	await expect(page.getByRole('status').filter({ hasText: /^Send to a project — / })).toBeVisible();
+});
+
+// ── describing a plain dataset (`#lib/describe`, the annotator's `/descriptors` doors) ──────────────────────────────
+// The films (`mock-descriptors.ts`) are a plain dataset of three tables whose suggestion holds every state: what Lance
+// states, what one candidate fits, what a person is asked, and what nothing fits.
+
+const FILMS = '/datasets/lake~acme%24films';
+
+/** The rail's menu of the open dataset (the rail starts as icons on a dataset's page). */
+async function datasetMenu(page: Page, dataset: string): Promise<Locator> {
+	await rail(page)
+		.getByRole('button', { name: `The dataset ${dataset}` })
+		.click();
+	return page.getByRole('menu');
+}
+
+/** Answer what the films ask: the chunks are the items, keyed by document and chunk, and the score column is a
+ *  model's confidence, named with its model. */
+async function answerFilms(dialog: Locator): Promise<void> {
+	const asked = dialog.getByRole('region', { name: 'Asked: choose these' });
+	await asked
+		.getByRole('group', { name: /The table whose rows are the items/ })
+		.getByText('chunks', { exact: true })
+		.click();
+	const key = asked.getByRole('group', { name: /A row’s key/ });
+	await key.getByRole('checkbox', { name: 'doc_id' }).click();
+	await key.getByRole('checkbox', { name: 'chunk_id' }).click();
+	await asked
+		.getByRole('group', { name: /A model’s confidence/ })
+		.getByText('chunks.score', { exact: true })
+		.click();
+	await asked.getByLabel(/Model behind chunks\.score/).fill('scorer-2');
+}
+
+test('a candidate naming a table the reader may not write is shown unavailable, and the save leaves it out', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Partial'));
+	await page.goto(FILMS);
+	const menu = await datasetMenu(page, 'lake~acme$films');
+	await menu.getByRole('menuitem', { name: 'Describe this dataset' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+
+	const rows = dialog.getByRole('list', {
+		name: 'The table whose rows are the items: not available to you',
+	});
+	await expect(rows.getByRole('listitem')).toHaveText(
+		'chunk_frames · You may not write chunk_frames, which it would name.',
+	);
+	await expect(
+		dialog.getByRole('list', { name: 'Frames: not available to you' }).getByRole('listitem'),
+	).toHaveText('chunk_frames.frame_blob · You may not write chunk_frames, which it would name.');
+	await answerFilms(dialog);
+	await dialog.getByRole('button', { name: 'Save description' }).click();
+
+	await expect(dialog).toBeHidden();
+	await expect(page.getByTestId('describe-bar')).toContainText('Described by Partial');
+});
+
+test('a description naming a table that no longer exists is offered to be described again or cleared', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Heir'));
+	await page.goto(FILMS);
+
+	const bar = page.getByTestId('describe-bar');
+	await expect(bar).toContainText(
+		'The description Ada set names a table that no longer exists, so it applies to nobody',
+	);
+	await expect(bar.getByRole('button', { name: 'Describe again' })).toBeVisible();
+	page.once('dialog', (confirm) => void confirm.accept());
+	await bar.getByRole('button', { name: 'Clear', exact: true }).click();
+
+	await expect(bar.getByRole('button', { name: 'Describe this dataset' })).toBeVisible();
+	await expect(bar).not.toContainText('no longer exists');
+});
+
+/** A problem body as the annotator's door answers it (`workbench.exceptions._problem`). */
+const problemBody = (status: number, title: string, type: string, detail: string, extra = {}) =>
+	JSON.stringify({ type: `about:blank#${type}`, title, status, detail, ...extra });
+
+test('a writer describes a plain dataset by answering what is asked, and it is explored as media', async ({
+	page,
+	context,
+}) => {
+	const who = person('Olga');
+	await signIn(context, who);
+	await page.goto(FILMS);
+
+	const bar = page.getByTestId('describe-bar');
+	await expect(bar).toContainText('Shown as a table.');
+	const menu = await datasetMenu(page, 'lake~acme$films');
+	await expect(menu.getByRole('menuitem', { name: 'Send to a project' })).toHaveAttribute(
+		'aria-disabled',
+		'true',
+	);
+	await menu.getByRole('menuitem', { name: 'Describe this dataset' }).click();
+
+	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+	const save = dialog.getByRole('button', { name: 'Save description' });
+	await expect(save).toBeDisabled();
+	await expect(save).toHaveAccessibleDescription(
+		'1 required choice left: The table whose rows are the items',
+	);
+	// Suggested: filled in, with why; read from the tables: closed until opened, never asked.
+	const suggested = dialog.getByRole('region', { name: /^Suggested/ });
+	await expect(
+		suggested.getByRole('group', { name: 'Kind of media' }).getByRole('radio', { name: 'video' }),
+	).toBeChecked();
+	await expect(suggested).toContainText(
+		'The media types read from a sample of the rows name this kind.',
+	);
+	const stated = dialog.locator('details');
+	await expect(stated).not.toHaveAttribute('open');
+	await stated.locator('summary').click();
+	await expect(stated).toContainText('chunks.text_embedding');
+	await expect(stated).toContainText('2 numbers, compared by cosine, embedding text');
+
+	await answerFilms(dialog);
+	// The row table chosen swaps in its own roles: its full-text index is stated, its span suggested.
+	await expect(stated).toContainText('Filter columns');
+	await expect(
+		suggested
+			.getByRole('group', { name: 'Start and end' })
+			.getByRole('radio', { name: 'start – end' }),
+	).toBeChecked();
+	await expect(save).toHaveAccessibleDescription('Every required choice is answered.');
+	await save.click();
+
+	await expect(dialog).toBeHidden();
+	// The page is the media view now, without a reload: the plain table's rows are gone.
+	await expect(page.getByRole('region', { name: 'Rows' })).toHaveCount(0);
+	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toBeVisible();
+	await expect(bar).toContainText(`Described by ${who.name}`);
+	await expect(bar.getByRole('button', { name: 'Edit description' })).toBeVisible();
+	const after = await datasetMenu(page, 'lake~acme$films');
+	await expect(after.getByRole('menuitem', { name: 'Send to a project' })).toHaveAttribute(
+		'aria-disabled',
+		'false',
+	);
+	await page.keyboard.press('Escape');
+	const put = (await callsOf(page, who)).filter((c) => c.method === 'PUT');
+	expect(put.map((c) => [c.path, c.status])).toEqual([['/descriptors/lake~acme%24films', 200]]);
+});
+
+test('a refused save keeps the answers: a refused answer is marked on its choice, a lost race reads again', async ({
+	page,
+	context,
+	consoleGuard,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto(FILMS);
+	await page.getByRole('button', { name: 'Describe this dataset' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+	await answerFilms(dialog);
+
+	// The table lost a column between the read and the save, then someone else saved first: the door's two refusals,
+	// answered to the spec's first two saves.
+	consoleGuard.allowRefusal(
+		422,
+		/\/descriptors\//,
+		'the spec answers a save as the door refuses a stale key',
+	);
+	consoleGuard.allowRefusal(
+		409,
+		/\/descriptors\//,
+		'the spec answers a save as the door answers a lost race',
+	);
+	const answers = [
+		{
+			status: 422,
+			body: problemBody(
+				422,
+				'Unprocessable Content',
+				'answer-refused',
+				'search.key_fields: chunk_id not among its candidates',
+				{
+					choice: 'search.key_fields',
+				},
+			),
+		},
+		{
+			status: 409,
+			body: problemBody(
+				409,
+				'Conflict',
+				'conflicterror',
+				"the description of dataset 'lake~acme$films' could not be saved: another description of it stands or has just changed. Read it again; if none shows, ask whoever manages the dataset",
+			),
+		},
+	];
+	await page.route('**/api/annotator/descriptors/**', (route) => {
+		const next = route.request().method() === 'PUT' ? answers.shift() : undefined;
+		return next
+			? route.fulfill({ ...next, contentType: 'application/problem+json' })
+			: route.fallback();
+	});
+	const save = dialog.getByRole('button', { name: 'Save description' });
+	await save.click();
+
+	const key = dialog.getByRole('group', { name: /A row’s key/ });
+	await expect(key.getByRole('alert')).toHaveText(
+		'search.key_fields: chunk_id not among its candidates',
+	);
+	await expect(key).toHaveAccessibleDescription(
+		'search.key_fields: chunk_id not among its candidates',
+	);
+	await expect(key.getByRole('checkbox', { name: 'chunk_id' })).toBeChecked();
+
+	await save.click();
+	await expect(dialog.getByTestId('describe-refused')).toContainText(
+		'This description could not be saved: the dataset’s description changed while you were editing, or one you cannot see is in place.',
+	);
+	await expect(key.getByRole('checkbox', { name: 'chunk_id' })).toBeChecked();
+	await expect(dialog.getByLabel(/Model behind chunks\.score/)).toHaveValue('scorer-2');
+	await save.click();
+	await expect(dialog).toBeHidden();
+});
+
+test('a reader who may not write the tables is told why, and offered no form', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Reader'));
+	await page.goto(FILMS);
+	const why =
+		'you may read chunk_frames, chunks, documents but not write it, and only someone who may write every table a descriptor names may set it';
+	const bar = page.getByTestId('describe-bar');
+	await expect(bar.getByTestId('describe-refusal')).toHaveText(why);
+	await expect(bar.getByRole('button', { name: 'Describe this dataset' })).toHaveCount(0);
+	const menu = await datasetMenu(page, 'lake~acme$films');
+	const row = menu.getByRole('menuitem', { name: 'Describe this dataset' });
+	await expect(row).toHaveAttribute('aria-disabled', 'true');
+	await expect(row).toHaveAccessibleDescription(why);
+});
+
+test('a person’s description is edited from its answers, the page follows it at once, and it is cleared back to a plain table', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.goto(FILMS);
+	await page.getByRole('button', { name: 'Describe this dataset' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+	await answerFilms(dialog);
+	await dialog.getByRole('button', { name: 'Save description' }).click();
+	await expect(dialog).toBeHidden();
+	// The chunks are the items, and the films' atlas is over the chunks: the Atlas is fed.
+	const atlas = async (): Promise<Locator> =>
+		(await datasetMenu(page, 'lake~acme$films')).getByRole('menuitem', {
+			name: 'Atlas',
+			exact: true,
+		});
+	await expect(await atlas()).not.toHaveAttribute('aria-disabled', 'true');
+	await page.keyboard.press('Escape');
+
+	const bar = page.getByTestId('describe-bar');
+	await bar.getByRole('button', { name: 'Edit description' }).click();
+	const key = dialog.getByRole('group', { name: /A row’s key/ });
+	await expect(key.getByRole('checkbox', { name: 'chunk_id' })).toBeChecked();
+	await expect(dialog.getByLabel(/Model behind chunks\.score/)).toHaveValue('scorer-2');
+	// The frames become the items: no atlas is over them, so the page's own gate closes the Atlas, with no reload.
+	await dialog
+		.getByRole('group', { name: /The table whose rows are the items/ })
+		.getByText('chunk_frames', { exact: true })
+		.click();
+	await key.getByRole('checkbox', { name: 'doc_id' }).click();
+	await key.getByRole('checkbox', { name: 'chunk_id' }).click();
+	await dialog.getByRole('button', { name: 'Save description' }).click();
+	await expect(dialog).toBeHidden();
+	const closed = await atlas();
+	await expect(closed).toHaveAttribute('aria-disabled', 'true');
+	await expect(closed).toHaveAccessibleDescription(
+		'this dataset declares no atlas projection for the table in view',
+	);
+	await page.keyboard.press('Escape');
+
+	page.once('dialog', (confirm) => void confirm.accept());
+	await bar.getByRole('button', { name: 'Clear description' }).click();
+	await expect(bar).toContainText('Shown as a table.');
+	await expect(page.getByRole('region', { name: 'Rows' })).toBeVisible();
+});
+
+test('a dataset its pipeline describes shows its description read-only', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await page.goto('/datasets/lake~acme%24letters');
+	await expect(page.getByTestId('describe-bar')).toHaveCount(0);
+	const menu = await datasetMenu(page, 'lake~acme$letters');
+	await menu.getByRole('menuitem', { name: 'Description' }).click();
+
+	const dialog = page.getByRole('dialog', { name: 'How this dataset is described' });
+	await expect(dialog).toContainText('The pipeline that wrote lake~acme$letters describes it');
+	await expect(dialog.getByRole('button', { name: 'Save description' })).toHaveCount(0);
+	await expect(dialog.locator('details')).toHaveAttribute('open');
+	await expect(dialog).toContainText('chunks');
+	await expect(dialog).toContainText('Its description states it.');
 });

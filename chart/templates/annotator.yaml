@@ -118,6 +118,10 @@ spec:
             - { name: ANNOTATOR_STATE_PASSWORD_FILE, value: /var/run/secrets/annotator/state-password/password }
             - { name: ANNOTATOR_STATE_STATEMENT_TIMEOUT_SECONDS, value: {{ $state.statementTimeoutSeconds | quote }} }
             - { name: ANNOTATOR_STATE_LOCK_TIMEOUT_SECONDS, value: {{ $state.lockTimeoutSeconds | quote }} }
+            {{- with $state.descriptorReader.user }}
+            # The role the viewer and search read the descriptors people set as: granted SELECT on that table alone.
+            - { name: ANNOTATOR_STATE_DESCRIPTOR_READER, value: {{ . | quote }} }
+            {{- end }}
             {{- with .Values.models.endpoint }}
             {{- if .url }}
             # The model endpoint assist asks (ADR 0023): called as this pod, on its own ServiceAccount token for the

@@ -38,7 +38,6 @@ const VIEW = new DatasetView(
 					x: 'x',
 					y: 'y',
 					cluster: 'topic',
-					source_column: 'v',
 					table: 'chunks',
 					channels: [{ name: 'collection', column: 'collection' }],
 				},

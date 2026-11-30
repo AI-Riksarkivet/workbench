@@ -14,6 +14,7 @@ import { error } from '@sveltejs/kit';
 import { query } from '#lib/reads.svelte.ts';
 import { readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
+import { descriptorRevisionQuery } from './descriptor-revision.ts';
 
 const TableFacts = v.object({ row_count: v.number(), version: v.number(), n_columns: v.number() });
 
@@ -88,6 +89,8 @@ const DatasetFacts = v.object({
 	source: v.string(),
 	kind: v.picklist(SOURCE_KINDS),
 	stamped: v.boolean(),
+	/** Who declared its descriptor (the deployment's file, its writer's stamp, or a person), when it has one. */
+	declared_by: v.nullish(v.picklist(['file', 'stamp', 'person']), null),
 	tables: v.record(v.string(), TableInfo),
 	capabilities: v.array(v.string()),
 	problem: v.nullable(v.string()),
@@ -181,7 +184,13 @@ export const datasetSummary = query(v.string(), async (id) =>
 
 /** One dataset's facts; the dataset's page reads them first, and its descriptor only when it has one. */
 export const datasetFacts = query(v.string(), async (id) =>
-	orFail(await readJSON(serviceUrl('viewer', datasetPath(id)), DatasetFacts, 'the viewer')),
+	orFail(
+		await readJSON(
+			serviceUrl('viewer', datasetPath(id) + descriptorRevisionQuery(id)),
+			DatasetFacts,
+			'the viewer',
+		),
+	),
 );
 
 /** The query string one page of rows asks with: a search, a similarity ranking, or a sort. */

@@ -85,7 +85,6 @@ const SearchSchema = v.object({
 			v.object({
 				table: v.string(),
 				column: v.string(),
-				language: v.optional(v.string(), 'English'),
 			}),
 		),
 		null,
@@ -106,7 +105,6 @@ const AtlasSpaceSchema = v.object({
 	x: v.string(),
 	y: v.string(),
 	cluster: v.string(),
-	source_column: v.string(),
 	table: v.string(),
 	channels: v.optional(v.array(AtlasChannelSchema), []),
 });

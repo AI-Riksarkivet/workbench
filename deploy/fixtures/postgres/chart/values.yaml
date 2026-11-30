@@ -12,6 +12,14 @@ storage: 2Gi
 # passwords, so `make dev-undeploy-postgres` removes the claim with them; a first start that failed part-way needs the
 # same before it is tried again.
 databases: [annotator, openfga]
+# Roles that log in to one database and own nothing there, made (and their passwords set) again on every install and
+# upgrade by the Job `<release>-readers`, so one added later converges without a new data directory; what each may read
+# there is granted by the database's owner. `descriptor_reader` is the role the workbench's viewer and search read the
+# descriptors people set as (the workbench release's `state.descriptorReader`); its password is generated into the
+# Secret `<release>-<secret>`. `connections` is the role's CONNECTION LIMIT: each viewer and search pod holds at most two
+# (`workbench.descriptors.POOL_SIZE`), so 16 serves four replicas of each.
+readers:
+  - { role: descriptor_reader, secret: descriptor-reader, database: annotator, connections: 16 }
 resources:
   requests: { cpu: 50m, memory: 128Mi }
   limits: { cpu: "1", memory: 512Mi }

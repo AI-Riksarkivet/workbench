@@ -52,7 +52,14 @@ registers a storage base outside those same locations is refused at its open (`w
 a lakehouse's bases only on its own store), and a reused lancedb open is pinned at the version that check saw. What Lance
 itself opens inside a table (its manifest, data files and blob sidecars, in the table or an admitted base) is read as the
 filesystem gives it, links included: a writer with file access to a local source's storage is trusted not to plant
-links, an operator's requirement (`docs/DEPLOY.md`). A dataset with no `lance_media.descriptor` (or an invalid one) is shown from its
+links, an operator's requirement (`docs/DEPLOY.md`). A dataset's descriptor is, in this order, the deployment's file
+(`WORKBENCH_DESCRIPTOR_DIR`), the pipeline's `lance_media.descriptor` stamp, or the one a person set
+(`workbench.descriptors`): the viewer suggests it role by role from the tables (`GET /api/datasets/{id}/descriptor/suggestion`,
+`workbench.lancekit.suggestion`), and the annotator keeps a person's answers (`GET`, `PUT`, `DELETE /descriptors/{dataset}`,
+built by `workbench.lancekit.declaring`), set only by someone who may write every table it names (`docs/DEPLOY.md`
+§ Who may describe a dataset), and every service applies it after the caller's own opens of each table it names
+(`workbench.lancekit.registry`, a save seen at once by its saver through `?descriptor_revision=` and by everyone within
+30 s). A dataset with none (or an invalid one) is shown from its
 schema as a plain table (`viewer.services.plain_rows`, the dock's Rows and Row panels, `#lib/plain`): paging, sorting where
 Lance orders a column, text search only where a full-text index is, similar rows only where a vector index is, a blob
 cell's image or audio previewed through a signed media URL, every read bounded (a page's depth, a sort's keys, a cell's
@@ -170,6 +177,7 @@ The settings, one `WORKBENCH_*` name each (`workbench.governed.settings`); every
 | `WORKBENCH_LAKEHOUSE_DELEGATION` | `exchange` (default) or `forward`: how the primary issuer's people's reads reach the lakehouse; `forward` needs `WORKBENCH_DPOP_REQUIRED=false`. A further issuer names its own in its `WORKBENCH_OIDC_PROVIDERS` entry (`lakehouse`, with its own client), or its people's reads are refused: a token is exchanged only at the issuer that signed it. Under `forward` a read presents the person's latest token, never one past its own `exp` (`token_exchange.PersonTokens`) |
 | `WORKBENCH_SOURCES_FILE` | the sources declaration (`{"sources": [...]}`, `workbench.sources`), a file the chart renders from `sources` (`<release>-sources`); a relative local path in it is read beside the file. `WORKBENCH_SOURCES` gives the list inline (tests). No source names a credential: a property or storage option off the allow-list (`workbench.source_keys`) is refused at load, by name |
 | `WORKBENCH_DEFAULT_DATASET`, `WORKBENCH_DESCRIPTOR_DIR` | the dataset a request naming none reads (`<source>~<namespace>`; the annotator's must be annotatable), and where a dataset's descriptor may be given as a file |
+| `WORKBENCH_DESCRIPTORS_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_SSLMODE`, `_CA_FILE`, `_PASSWORD_FILE` | the viewer's and search's read of the descriptors people set, in the annotator's PostgreSQL, as a role that may select that table alone (`workbench.descriptors`); the annotator grants it to `ANNOTATOR_STATE_DESCRIPTOR_READER` and reads them on its own state credential |
 | `WORKBENCH_CORS_ORIGINS`, `WORKBENCH_DOCS`, `WORKBENCH_MAX_BODY_BYTES`, `WORKBENCH_AUDIT_ENABLED` | what the app factory (`workbench.app.make_service_app`) builds every service with: the origins besides the app's own a browser may call from (none by default), the interactive docs (off), the request-body cap (64 MiB; the viewer and search 32, the annotator 16), the audit trail (on) |
 | `WORKBENCH_OTEL_ENABLED`, `WORKBENCH_OTEL_TOKEN_FILE` | whether a service exports its traces, metrics and logs (the audit trail on its own scope, `workbench.audit`, which the platform's gateway may route to a table of its own) over OTLP/HTTP to the `OTEL_EXPORTER_OTLP_*` endpoint, as its own `service.name`; and the mounted projected token each export presents, read when it is sent (`workbench.otel`) |
 | `ANNOTATOR_MODEL_ENDPOINT_URL`, `_TOKEN_FILE`, `_TIMEOUT_SECONDS` | the model endpoint assist asks by the workbench's model protocol (`docs/model-protocol.md`, ADR 0023, 0030 and 0032: a Ray Serve deployment; the chart's `models.endpoint`), the mounted file holding the token the annotator presents to it as itself (a credential: a projected ServiceAccount token for the endpoint's audience, read on every call, required with a URL), and how long an ask may take (default 30 s); no URL, no assist, said to the person |

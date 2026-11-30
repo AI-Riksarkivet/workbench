@@ -10,7 +10,8 @@ one dataset opened, answered as the listing would show it, 200 with ``unopenable
 ``GET /api/datasets/{id}`` is one dataset's facts as its page reads them, read by opening it (a dataset with no
 descriptor is shown from them, as a plain table; one with nothing to read is a 404 with why, one the catalog refuses
 every table of a 403), ``GET /api/datasets/{id}/descriptor`` the merged descriptor the
-stamped views render from, and ``GET /api/datasets/{id}/tables/{table}/rows`` (and ``.../rows/{rowid}``) any table's
+stamped views render from, ``GET /api/datasets/{id}/descriptor/suggestion`` the descriptor its tables tell, role by role
+(`workbench.lancekit.suggestion`), and ``GET /api/datasets/{id}/tables/{table}/rows`` (and ``.../rows/{rowid}``) any table's
 rows from its schema alone (`viewer.services.plain_rows`).
 """
 
@@ -36,7 +37,7 @@ from viewer.services.plain_rows import (
     read_row,
 )
 from workbench.exceptions import NotFoundError
-from workbench.lancekit.descriptor import DatasetDescriptor
+from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.registry import (
     DatasetAbsentError,
@@ -48,8 +49,10 @@ from workbench.lancekit.registry import (
     Unlisted,
     reason_for,
 )
+from workbench.lancekit.suggestion import DescriptorSuggestion
 from workbench.media.deps import StateDep
 from workbench.media.state import dataset_handle
+from workbench.media.suggestions import descriptor_suggestion
 from workbench.sources import require_bases_declared
 
 
@@ -134,6 +137,8 @@ class DatasetFacts(BaseModel):
     source: str
     kind: str
     stamped: bool
+    #: Who declared its descriptor (git's file, its writer's stamp, or a person), when it has one.
+    declared_by: DeclaredBy | None = None
     tables: dict[str, TableInfo]
     capabilities: list[str] = Field(default_factory=list)
     problem: str | None = None
@@ -196,16 +201,22 @@ async def list_datasets(caller: CallerDep, state: StateDep) -> DatasetsResponse:
     return DatasetsResponse(sources=[_listing(survey) for survey in surveys])
 
 
+#: The revision of a dataset's person-set descriptor the caller saw a save or a clear answer, which a read holding an
+#: older one checks before it answers (`workbench.lancekit.registry.DatasetRegistry.get`).
+KnownRevision = Annotated[int | None, Query(ge=1, le=2**62)]
+
+
 @router.get("/datasets/{dataset_id}", dependencies=[READS_DATASET])
-async def dataset_facts(caller: CallerDep, dataset_id: str, state: StateDep) -> DatasetFacts:
+async def dataset_facts(caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None) -> DatasetFacts:
     """One dataset's facts, read as the caller; 404 for an id no source holds, and for a dataset no table of which holds a
     version to read, with why; 403 for one every table of which the catalog refuses the caller, with why."""
-    descriptor = (await run_in_threadpool(dataset_handle, state, dataset_id, caller)).descriptor
+    descriptor = (await run_in_threadpool(lambda: dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision))).descriptor
     return DatasetFacts(
         id=descriptor.id,
         source=descriptor.source,
         kind=descriptor.kind,
         stamped=descriptor.declared is not None,
+        declared_by=descriptor.declared_by,
         tables=descriptor.tables,
         capabilities=_capabilities(descriptor),
         problem=descriptor.problem,
@@ -232,13 +243,23 @@ async def dataset_summary(caller: CallerDep, dataset_id: str, state: StateDep) -
 
 
 @router.get("/datasets/{dataset_id}/descriptor", dependencies=[READS_DATASET])
-async def dataset_descriptor(caller: CallerDep, dataset_id: str, state: StateDep) -> DatasetDescriptor:
+async def dataset_descriptor(caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None) -> DatasetDescriptor:
     """The full merged descriptor (discovered tables + declared roles), read as the caller; 404 via the domain handler
     for an unknown id or one that declares no descriptor, and the lakehouse's own refusal for one it will not open."""
-    handle = await run_in_threadpool(dataset_handle, state, dataset_id, caller)
+    handle = await run_in_threadpool(lambda: dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision))
     if handle.descriptor.declared is None:
         raise NotFoundError(f"dataset {dataset_id!r} declares no workbench descriptor: it is shown as a plain table")
     return handle.descriptor
+
+
+@router.get("/datasets/{dataset_id}/descriptor/suggestion", dependencies=[READS_DATASET])
+async def suggested_descriptor(caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None) -> DescriptorSuggestion:
+    """The descriptor a dataset's tables tell, read as the caller: each role stated where Lance states it, filled in
+    where exactly one candidate fits, and asked, with its candidates, where two fit or only a person knows, each with the
+    rule that said so. Only the tables the caller may read are read, and a table they may not is named nowhere in it. A
+    dataset git's file or its writer's stamp declares is answered from that, every role stated by it; one a person
+    described carries their answers."""
+    return await run_in_threadpool(lambda: descriptor_suggestion(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision)))
 
 
 TableParam = Annotated[str, Path(min_length=1, max_length=256)]

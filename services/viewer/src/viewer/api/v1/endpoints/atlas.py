@@ -40,12 +40,11 @@ from workbench.arrow_rows import arrow_rows_response
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import AtlasSpace, Declared
-from workbench.lancekit.keys import chunk_key_filter, validate_doc_key
+from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
 from workbench.lancekit.predicate import and_, eq, isin, or_
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 from workbench.media.cache_bounds import keep_shared
 from workbench.media.deps import DatasetParam, StateDep
-from workbench.media.frames import FRAME_INDEX_COLUMN
 from workbench.media.state import AppState, dataset_handle
 
 

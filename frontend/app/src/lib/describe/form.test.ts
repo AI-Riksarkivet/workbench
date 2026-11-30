@@ -1,0 +1,213 @@
+import { describe, expect, it } from 'vitest';
+import * as v from 'valibot';
+import { SuggestionSchema } from '#lib/api/descriptors.api.ts';
+import {
+	LEAVE_OUT,
+	answer,
+	columnsAnswer,
+	describeForm,
+	optionAnswer,
+	requestBody,
+} from './form.ts';
+
+// The owner's video corpus in miniature, as the viewer suggests it
+// (`services/viewer/tests/test_a_dataset_is_suggested_the_descriptor_its_tables_tell.py`).
+const ABSENT = { state: 'absent', value: null, candidates: [], stated_by: null, reason: null };
+const stated = <T>(value: T, reason: string) => ({
+	state: 'stated',
+	value,
+	candidates: [],
+	stated_by: 'lance',
+	reason,
+});
+const suggested = <T>(value: T, reason: string) => ({
+	state: 'suggested',
+	value,
+	candidates: [],
+	stated_by: null,
+	reason,
+});
+const asked = <T>(reason: string, ...candidates: T[]) => ({
+	state: 'asked',
+	value: null,
+	candidates,
+	stated_by: null,
+	reason,
+});
+const model = asked<string>('only-a-person-knows');
+
+// Read through the door's own schema, so the fixture is a body the viewer could answer.
+const FILMS = v.parse(SuggestionSchema, {
+	dataset: 'lake~acme$films',
+	declared_by: null,
+	document: suggested(
+		{
+			table: 'documents',
+			media_blob: 'media_blob',
+			mime: suggested('media_mime', 'mime-column-name'),
+			kind: suggested('video', 'mime-sample'),
+			thumbnail: suggested('thumbnail', 'thumbnail-name'),
+			thumbnail_mime: suggested('thumbnail_mime', 'mime-column-name'),
+		},
+		'blob-column',
+	),
+	search: asked(
+		'full-text-tables',
+		{
+			row_table: 'chunk_frames',
+			fts: stated({ table: 'chunk_frames', column: 'caption' }, 'full-text-index'),
+			filterable: ABSENT,
+			key_fields: asked('id-column-name', 'doc_id', 'chunk_id'),
+			doc_key: suggested('doc_id', 'shared-id-column'),
+			time: ABSENT,
+			body: suggested('caption', 'full-text-column'),
+			title: asked('text-columns'),
+			metadata: asked('text-columns'),
+		},
+		{
+			row_table: 'chunks',
+			fts: stated({ table: 'chunks', column: 'text' }, 'full-text-index'),
+			filterable: stated(['doc_id', 'doc_topic'], 'filter-index'),
+			key_fields: asked('id-column-name', 'doc_id', 'chunk_id'),
+			doc_key: suggested('doc_id', 'shared-id-column'),
+			time: suggested({ start: 'start', end: 'end' }, 'start-end-names'),
+			body: suggested('text', 'full-text-column'),
+			title: asked('text-columns', 'namn', 'doc_topic'),
+			metadata: asked('text-columns', 'namn', 'doc_topic'),
+		},
+	),
+	atlas: [{ name: 'atlas', table: 'chunks', x: 'atlas_x', y: 'atlas_y', cluster: 'atlas_cluster' }],
+	frames: suggested('chunk_frames.frame_blob', 'frame-index-column'),
+	vectors: [
+		{
+			table: 'chunks',
+			column: 'text_embedding',
+			dim: 2,
+			metric: 'cosine',
+			source: suggested('text', 'embedding-functions-hint'),
+			model,
+		},
+	],
+	embeddings: asked('vector-columns', 'chunks.text_embedding', 'chunks.caption_embedding'),
+	scores: asked('score-column-name', { table: 'chunks', column: 'score', model }),
+	answers: null,
+});
+
+const paths = (fields: { path: string }[]): string[] => fields.map((f) => f.path);
+
+describe('the describe form', () => {
+	it('groups what is asked, what is suggested and what the tables state, and counts what is required', () => {
+		const form = describeForm(FILMS, {});
+		expect(paths(form.asked)).toEqual([
+			'search',
+			'embeddings',
+			'vectors.chunks.text_embedding.model',
+			'scores',
+		]);
+		expect(paths(form.suggested)).toEqual([
+			'document',
+			'document.kind',
+			'document.mime',
+			'document.thumbnail',
+			'document.thumbnail_mime',
+			'frames',
+		]);
+		expect(paths(form.stated)).toEqual(['vectors.chunks.text_embedding', 'atlas.atlas']);
+		expect(form.missing).toEqual(['The table whose rows are the items']);
+		expect(form.suggested[0]).toMatchObject({
+			value: 'documents.media_blob',
+			reason: 'The one column of blobs outside the frames.',
+			options: [
+				{ value: 'documents.media_blob', label: 'documents.media_blob' },
+				{ value: LEAVE_OUT, label: 'Leave it out' },
+			],
+		});
+	});
+
+	it('swaps in the dependent roles of the row table chosen, dropping what the other one was answered', () => {
+		let answers = answer({}, 'search', 'chunks');
+		answers = answer(answers, 'search.key_fields', ['doc_id', 'chunk_id']);
+		const chunks = describeForm(FILMS, answers);
+		expect(paths(chunks.stated)).toContain('search.filterable');
+		expect(chunks.suggested.find((f) => f.path === 'search.time')).toMatchObject({
+			value: '["start","end"]',
+			options: [{ label: 'start – end' }, { value: LEAVE_OUT }],
+		});
+		expect(chunks.missing).toEqual([]);
+
+		answers = answer(answers, 'search', 'chunk_frames');
+		expect(answers).toEqual({ search: 'chunk_frames' });
+		const frames = describeForm(FILMS, answers);
+		expect(frames.suggested.find((f) => f.path === 'search.body')).toMatchObject({
+			value: 'caption',
+		});
+		expect(frames.stated.find((f) => f.path === 'search.time')).toMatchObject({
+			state: 'absent',
+			text: 'Nothing in the tables fits',
+		});
+		expect(frames.missing).toEqual(['A row’s key']);
+	});
+
+	it('a score column chosen requires its model, and leaving it out again drops both', () => {
+		const chosen = answer(
+			{ search: 'chunks', 'search.key_fields': ['doc_id'] },
+			'scores',
+			'chunks.score',
+		);
+		expect(paths(describeForm(FILMS, chosen).asked)).toContain('scores.model');
+		expect(describeForm(FILMS, chosen).missing).toEqual(['Model behind chunks.score']);
+		const left = answer({ ...chosen, 'scores.model': 'scorer-2' }, 'scores', null);
+		expect(left).toEqual({ search: 'chunks', 'search.key_fields': ['doc_id'], scores: null });
+		expect(describeForm(FILMS, left).missing).toEqual([]);
+	});
+
+	it('sends only the answers to the choices shown, in the door’s shapes', () => {
+		let answers = answer({}, 'search', 'chunks');
+		const of = (path: string) => describeForm(FILMS, answers).asked.find((f) => f.path === path)!;
+		answers = answer(answers, 'search.key_fields', ['doc_id', 'chunk_id']);
+		answers = answer(
+			answers,
+			'search.metadata',
+			columnsAnswer(of('search.metadata'), ['doc_topic'], answers),
+		);
+		answers = answer(answers, 'embeddings', 'chunks.text_embedding');
+		answers = answer(answers, 'vectors.chunks.text_embedding.model', '  text-encoder-1 ');
+		answers = answer(answers, 'scores.model', '');
+		const time = describeForm(FILMS, answers).suggested.find((f) => f.path === 'search.time')!;
+		answers = answer(
+			answers,
+			'search.time',
+			optionAnswer(time, time.kind === 'one' ? time.value! : ''),
+		);
+		answers = answer(answers, 'frames', optionAnswer(time, LEAVE_OUT));
+		// A stated role is never a person's to answer.
+		answers = { ...answers, 'search.fts': 'text' };
+
+		expect(requestBody(FILMS, answers)).toEqual({
+			answers: {
+				search: 'chunks',
+				'search.key_fields': ['doc_id', 'chunk_id'],
+				'search.metadata': [{ field: 'doc_topic', label: 'doc_topic' }],
+				'search.time': ['start', 'end'],
+				embeddings: 'chunks.text_embedding',
+				'vectors.chunks.text_embedding.model': 'text-encoder-1',
+				frames: null,
+			},
+		});
+	});
+
+	it('pre-fills an edit from the answers a person saved, the labels they gave kept', () => {
+		const saved = {
+			search: 'chunks',
+			'search.key_fields': ['doc_id', 'chunk_id'],
+			'search.metadata': [{ field: 'doc_topic', label: 'Topic' }],
+		};
+		const form = describeForm({ ...FILMS, declared_by: 'person', answers: saved }, saved);
+		const metadata = form.asked.find((f) => f.path === 'search.metadata')!;
+		expect(metadata).toMatchObject({ value: ['doc_topic'] });
+		expect(columnsAnswer(metadata, ['doc_topic', 'namn'], saved)).toEqual([
+			{ field: 'doc_topic', label: 'Topic' },
+			{ field: 'namn', label: 'namn' },
+		]);
+	});
+});

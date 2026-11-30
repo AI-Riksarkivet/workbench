@@ -319,9 +319,12 @@ def _refuse_unknown_datasets(state: AppState, payload: SendItemsRequest, caller:
     names = sorted({item.source.where for item in payload.items if item.source.where})
     if not names:
         return {}  # every item takes the backend default, which resolves by construction
-    found = input_tables(state, names, caller)
-    if found is None:
+    inputs = input_tables(state, names, caller)
+    if inputs is None:
         raise ServiceUnavailableError("the catalog could not be consulted about the items' datasets, so nothing was sent: try again")
+    if inputs.plain:
+        raise ConflictError("nothing was sent: " + "; ".join(inputs.plain[name] for name in sorted(inputs.plain)))
+    found = inputs.found
     if unseen := [name for name in names if name not in found]:
         raise ConflictError(f"dataset(s) {unseen} do not exist or cannot be read — an item naming one could never be opened, claimed or completed")
     return found

@@ -12,6 +12,12 @@ from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.predicate import and_, eq
 
 
+#: The frame-index column of a frames table. A reserved contract name (like ``_rowid``), not corpus knowledge: frame keys
+#: are identity.key_fields plus this column, and it is matched in Python (see `workbench.media.frames.frame_row`) per the
+#: planner bug.
+FRAME_INDEX_COLUMN = "frame_idx"
+
+
 def validate_doc_key(declared: Declared, doc_id: str) -> str:
     """Whitelist-validate a doc key against the descriptor's pattern — validation
     ONLY, returning the raw key.

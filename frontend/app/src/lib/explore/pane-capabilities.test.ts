@@ -169,7 +169,7 @@ function descriptor(extra: Record<string, unknown> = {}): unknown {
 			display: { title: ['label'], body: 'caption', caption: null, metadata: [] },
 			search: {
 				row_table: 'items',
-				fts: { table: 'items', column: 'caption', language: 'English' },
+				fts: { table: 'items', column: 'caption' },
 				vectors: {},
 				filterable: [],
 				rerank: false,
@@ -189,7 +189,6 @@ const ATLAS_SPACE = {
 	x: 'atlas_x',
 	y: 'atlas_y',
 	cluster: 'atlas_cluster',
-	source_column: 'semantic_vec',
 	table: 'items',
 	channels: [],
 };

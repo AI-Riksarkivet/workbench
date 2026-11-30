@@ -46,7 +46,7 @@ const TRANSCRIPTS = {
 		},
 		search: {
 			row_table: 'chunks',
-			fts: { table: 'chunks', column: 'text', language: 'Swedish' },
+			fts: { table: 'chunks', column: 'text' },
 			vectors: {
 				semantic: { table: 'chunks', column: 'semantic_vec', dim: 2048, query_encoder: 'text' },
 				visual: {
@@ -72,7 +72,6 @@ const TRANSCRIPTS = {
 				x: 'atlas_x',
 				y: 'atlas_y',
 				cluster: 'atlas_cluster',
-				source_column: 'semantic_vec',
 				table: 'chunks',
 				channels: [
 					{ name: 'language', column: 'language' },
@@ -108,7 +107,7 @@ const IMAGES = {
 		},
 		search: {
 			row_table: 'items',
-			fts: { table: 'items', column: 'caption', language: 'English' },
+			fts: { table: 'items', column: 'caption' },
 			vectors: {},
 			filterable: ['label'],
 			rerank: false,

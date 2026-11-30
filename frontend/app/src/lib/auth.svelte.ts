@@ -49,6 +49,7 @@ import * as v from 'valibot';
 import { readConfig } from './config.ts';
 import { ENDED, setSigner, type Signer } from './api/client.ts';
 import { setServices } from './api/services.ts';
+import { forgetDescriptorRevisions } from './api/descriptor-revision.ts';
 import { setCanvasSettings } from './canvas/settings.ts';
 import { sameOriginPath } from './return-path.ts';
 
@@ -115,6 +116,8 @@ function dropTokens(): void {
 	generation++;
 	user = null;
 	auth.tokensHeld = false;
+	// What this tab saw saved was the person's; the next one to sign in reads afresh.
+	forgetDescriptorRevisions();
 }
 
 /** Hold `fresh` as this tab's session. */

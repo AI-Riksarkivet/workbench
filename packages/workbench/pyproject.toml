@@ -16,6 +16,8 @@ dependencies = [
     "lance-namespace>=0.11.1,<0.12",
     # `workbench.lancekit.registry` opens every dataset it serves with a lancedb connection.
     "lancedb>=0.40.0",
+    # The descriptors people set, read by every service from the annotator's PostgreSQL (`workbench.descriptors`).
+    "psycopg[binary,pool]>=3.2",
     "openfga-sdk>=0.10.4",
     # Floors at the first releases without the advisories of 2026-11-06: PyJWT's authentication bypass and
     # redirect-following key-set fetch, and aiohttp, urllib3, certifi and cryptography behind them.

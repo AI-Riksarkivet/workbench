@@ -301,3 +301,17 @@ CREATE TABLE IF NOT EXISTS shared_views (
     shared_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS shared_views_of_owner ON shared_views (owner, dataset, shared_at);
+
+-- A dataset's descriptor as a person who may write every table it names set it (`annotator.api.v1.endpoints.descriptors`,
+-- `workbench.descriptors`): their answers, the descriptor built from them, and the identity each named table had, as one
+-- document. Every service reads it (the viewer and search as a role that may only select from this table). `revision`
+-- is drawn from one sequence, so a record set again after a clear never repeats a revision a reader holds.
+CREATE SEQUENCE IF NOT EXISTS descriptor_revisions;
+CREATE TABLE IF NOT EXISTS descriptors (
+    dataset  text        PRIMARY KEY CHECK (char_length(dataset) BETWEEN 1 AND 512),
+    source   text        NOT NULL CHECK (char_length(source) BETWEEN 1 AND 64),
+    revision bigint      NOT NULL CHECK (revision >= 1),
+    set_by   text        NOT NULL CHECK (char_length(set_by) BETWEEN 1 AND 512),
+    set_at   timestamptz NOT NULL,
+    document jsonb       NOT NULL CHECK (jsonb_typeof(document) = 'object')
+);

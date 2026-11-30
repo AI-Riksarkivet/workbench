@@ -23,6 +23,8 @@ class AnnotatorAuditAction(StrEnum):
     ANNOTATOR_ASSIST = "annotator.assist"
     ANNOTATOR_JUDGE = "annotator.judge"
     ANNOTATOR_SAMPLE = "annotator.sample"
+    DESCRIPTOR_CLEAR = "descriptor.clear"
+    DESCRIPTOR_SET = "descriptor.set"
     VIEW_SHARE = "view.share"
     VIEW_UNSHARE = "view.unshare"
     ANNOTATOR_AUTHORIZE = "annotator.authorize"

@@ -7,8 +7,10 @@ the namespace with the person's bearer (the media registry, :mod:`workbench.lanc
 is refused at the catalog. Any other source is read with no token through its confined namespace, after the workbench's
 own check that the person reads it (`workbench.media.source_gate`). The annotator holds no store credential.
 
-A dataset's declared roles (row identity, the document binding) come from the `lance_media.descriptor` stamp on one of
-its tables, checked against the tables before a route uses them.
+A dataset's declared roles (row identity, the document binding) come from the deployment's descriptor file, the
+`lance_media.descriptor` stamp on one of its tables, or the descriptor a person who may write its tables set
+(`workbench.descriptors`), checked against the tables before a route uses them. One with none is a plain table, whose
+items cannot be sent or labelled until someone describes it (:class:`NoDescriptor`).
 """
 
 from __future__ import annotations
@@ -48,6 +50,10 @@ class Corpus(BaseModel):
     handle: DatasetHandle
 
 
+class NoDescriptor(ConflictError):
+    """A dataset with no descriptor: its items name no key the annotator could open them by."""
+
+
 def resolve(state: AppState, dataset_id: str | None, caller: LakehouseCaller) -> Corpus:
     """One media dataset, as the caller. Blocking (catalog calls, a manifest read per table), so an async route runs it in
     the threadpool."""
@@ -56,7 +62,13 @@ def resolve(state: AppState, dataset_id: str | None, caller: LakehouseCaller) ->
         # A source git does not mark annotatable (`workbench.sources.annotatable`) is never sent to a project, labelled
         # or published, so no write can follow from reading it.
         raise ConflictError(f"dataset {handle.id!r} cannot be annotated: {handle.descriptor.read_only}")
-    return Corpus(id=handle.id, declared=handle.declared, handle=handle)
+    if handle.descriptor.declared is None:
+        why = f" ({handle.descriptor.problem})" if handle.descriptor.problem else ""
+        raise NoDescriptor(
+            f"dataset {handle.id!r} has no descriptor it can use{why}: it is shown as a plain table, and its items cannot be sent or labelled "
+            "until someone who may write its tables describes it"
+        )
+    return Corpus(id=handle.id, declared=handle.descriptor.declared, handle=handle)
 
 
 def _is_table(client: lance_namespace.LanceNamespace, identifier: list[str]) -> bool:
@@ -89,7 +101,15 @@ def not_annotatable(state: AppState, names: list[str]) -> list[str]:
     return reasons
 
 
-def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> dict[str, str | None] | None:
+class Inputs(BaseModel):
+    """What the caller's sources show of the names a send carries: each one's input table, and why each plain dataset's
+    items cannot be sent."""
+
+    found: dict[str, str | None]
+    plain: dict[str, str]
+
+
+def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> Inputs | None:
     """For each of ``names`` its source shows the caller, the table an item's captured version is a version of.
 
     A name is qualified by its source (`workbench.sources`) and, in a lakehouse, written with its warehouse first. A name
@@ -98,11 +118,13 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
     whose version a sender captures (the zone's `rowTableVersion`). Every item thus records its table and version, from
     any source marked annotatable; a publish names a lakehouse's as its lineage inputs, which a target under the run rule
     requires, and writes every item's into its rows (`annotator.projects.publish`). None for a dataset that declares no
-    search. A name missing from the answer is one the caller cannot open on the canvas: absent, refused, of a source not
-    marked annotatable, or a dataset with no valid descriptor. None when a catalog could not be asked.
+    search. A dataset with no descriptor is answered in ``plain`` with why. A name missing from both is one the caller
+    cannot open on the canvas: absent, refused, or of a source not marked annotatable. None when a catalog could not be
+    asked.
     """
     sources = state.settings.sources
     found: dict[str, str | None] = {}
+    plain: dict[str, str] = {}
     for name in names:
         try:
             located = sources.locate(name)
@@ -113,6 +135,8 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
                 corpus = resolve(state, name, caller)
                 search = corpus.declared.search
                 found[name] = corpus.handle.qualified_table(search.row_table) if search else None
+        except NoDescriptor as exc:
+            plain[name] = str(exc)
         except (
             ValueError,
             lance_namespace.TableNotFoundError,
@@ -126,7 +150,7 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
         except (lance_namespace.LanceNamespaceError, ServiceUnavailableError):
             logger.warning("send could not ask the catalog about %s; not refusing on a check that did not run", name)
             return None
-    return found
+    return Inputs(found=found, plain=plain)
 
 
 def unheld_versions(state: AppState, captured: set[tuple[str, int]], caller: LakehouseCaller) -> list[str] | None:

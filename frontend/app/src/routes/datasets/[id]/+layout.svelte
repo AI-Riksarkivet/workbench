@@ -2,12 +2,14 @@
 	/**
 	 * One dataset: its dock (`/datasets/[id]`, named by the dataset's id), whose panels are every view of the
 	 * dataset (`#lib/dock`). What the layout adds is the dataset's failure states: a viewer that could not be
-	 * reached, told apart from a dataset the reader cannot see.
+	 * reached, told apart from a dataset the reader cannot see; and the one place a dataset is opened for the explorer
+	 * and the plain table, `DatasetScope`, around the page it renders, so only a load's result that is shown opens one.
 	 */
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { invalidateAll } from '$app/navigation';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import DatasetScope from '#lib/dock/DatasetScope.svelte';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { projectOf } from '#lib/project.ts';
 
@@ -15,6 +17,12 @@
 	const id = $derived(data.id);
 	const project = $derived(projectOf(page.url));
 	const isPlain = $derived(data.facts !== null && !data.facts.stamped);
+	/** What the dataset is described as, by content: a description saved again changes what feeds each panel (its atlas,
+	 *  graph, tree, frames and pictures, a row's key), so its dock is mounted afresh as a plain table described is. The
+	 *  same description read again (another `?table=`, a refresh) is the same dock. */
+	const described = $derived(
+		data.view === null ? '' : JSON.stringify(data.view.descriptor.declared),
+	);
 </script>
 
 {#if data.failure !== null && data.unreachable}
@@ -47,8 +55,11 @@
 	</div>
 {:else if data.view !== null || isPlain}
 	<!-- Another dataset mounts its dock afresh: no panel's state or late answer outlives the dataset it was
-	     read for, and the dataset's own layout is restored for it. -->
-	{#key data.id}
-		{@render children()}
+	     read for, and the dataset's own layout is restored for it. So does one described, described anew or cleared on
+	     its page, whose panels are fed otherwise now. -->
+	{#key `${data.id}\n${isPlain}\n${described}`}
+		<DatasetScope opened={data}>
+			{@render children()}
+		</DatasetScope>
 	{/key}
 {/if}

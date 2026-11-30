@@ -52,6 +52,15 @@ import { SHAPES, shapeOf } from './providers';
 import { annotationsDoor, assistDoor } from './mock-annotations';
 import { viewsDoor } from './mock-views';
 import {
+	FILMS_ID,
+	FILMS_TABLES,
+	descriptorsDoor,
+	filmsDeclared,
+	viewerRecord,
+	stampedSuggestion,
+	suggestionOf,
+} from './mock-descriptors';
+import {
 	draftOf,
 	isFault,
 	orgsOf,
@@ -366,9 +375,7 @@ const DATASETS = {
 				caption: 'caption',
 				metadata: [{ field: 'collection', label: 'Collection' }],
 			},
-			atlas: [
-				{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', source_column: 'v', table: 'chunks' },
-			],
+			atlas: [{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', table: 'chunks' }],
 			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
 			capabilities: { graph: 'kg', topics: 'topics.tree' },
 		},
@@ -385,9 +392,7 @@ const DATASETS = {
 			identity: { doc_key: 'doc_id', key_fields: ['doc_id', 'chunk_id'] },
 			document: { table: 'documents', media_blob: 'media', mime: 'mime', thumbnail: 'thumb' },
 			display: { title: ['title'], body: 'text', metadata: [] },
-			atlas: [
-				{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', source_column: 'v', table: 'chunks' },
-			],
+			atlas: [{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', table: 'chunks' }],
 			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
 			capabilities: { graph: 'kg' },
 		},
@@ -404,9 +409,7 @@ const DATASETS = {
 			identity: { doc_key: 'doc_id', key_fields: ['doc_id', 'chunk_id'] },
 			document: { table: 'documents', media_blob: 'media', mime: 'mime', thumbnail: 'thumb' },
 			display: { title: ['title'], body: 'text', metadata: [] },
-			atlas: [
-				{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', source_column: 'v', table: 'chunks' },
-			],
+			atlas: [{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', table: 'chunks' }],
 			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
 			capabilities: { frames: 'chunks.frame' },
 		},
@@ -591,6 +594,24 @@ function plainPage(params: URLSearchParams): unknown {
 		offset,
 		limit,
 		rows: rows.slice(offset, offset + limit),
+	};
+}
+
+/** The films' facts for one person: a plain table until they describe it, then media a person described. */
+function filmsFacts(sub: string, url: URL) {
+	const described = viewerRecord(sub, url) !== null;
+	return {
+		id: FILMS_ID,
+		source: 'lake',
+		kind: 'rask',
+		stamped: described,
+		declared_by: described ? 'person' : null,
+		tables: FILMS_TABLES,
+		capabilities: described ? ['search'] : [],
+		problem: null,
+		unreadable: {},
+		read_only: null,
+		setup_limits: { vector_max_dim: 2048 },
 	};
 }
 
@@ -1312,9 +1333,17 @@ Bun.serve({
 				},
 				unopenable: null,
 			};
+			const films = {
+				id: FILMS_ID,
+				source: 'lake',
+				tables: Object.keys(FILMS_TABLES),
+				read_only: null,
+				facts: null,
+				unopenable: null,
+			};
 			return json({
 				sources: [
-					{ ...lake, datasets: [...stamped, ...unopenable] },
+					{ ...lake, datasets: [...stamped, films, ...unopenable] },
 					{
 						name: 'archive',
 						kind: 'namespace',
@@ -1350,6 +1379,25 @@ Bun.serve({
 		const summary = /^\/api\/datasets\/([^/]+)\/summary$/.exec(url.pathname);
 		if (summary && req.method === 'GET') {
 			const id = decodeURIComponent(summary[1] ?? '');
+			if (id === FILMS_ID) {
+				ok(200);
+				const facts = filmsFacts(who.sub, url);
+				return json({
+					facts: {
+						stamped: facts.stamped,
+						tables: Object.fromEntries(
+							Object.entries(FILMS_TABLES).map(([name, t]) => [
+								name,
+								{ row_count: t.row_count, version: t.version, n_columns: t.columns.length },
+							]),
+						),
+						capabilities: facts.capabilities,
+						problem: null,
+						unreadable: {},
+					},
+					unopenable: null,
+				});
+			}
 			const cannot = UNOPENABLE[id];
 			if (cannot) {
 				ok(200);
@@ -1385,6 +1433,10 @@ Bun.serve({
 				ok(200);
 				return json(PLAIN_FACTS);
 			}
+			if (id === FILMS_ID) {
+				ok(200);
+				return json(filmsFacts(who.sub, url));
+			}
 			const cannot = UNOPENABLE[id];
 			if (cannot) {
 				ok(cannot.status);
@@ -1400,6 +1452,7 @@ Bun.serve({
 				source: 'lake',
 				kind: 'rask',
 				stamped: true,
+				declared_by: 'stamp',
 				tables: DATASETS[id].tables,
 				capabilities: DATASETS[id].capabilities,
 				problem: null,
@@ -1416,6 +1469,29 @@ Bun.serve({
 			if (plainRows[3] === undefined) return json(plainPage(url.searchParams));
 			const row = PLAIN_ROWS[Number(plainRows[3])];
 			return row ? json(row) : json({ detail: 'no such row' }, 404);
+		}
+		if (plainRows && req.method === 'GET' && decodeURIComponent(plainRows[1] ?? '') === FILMS_ID) {
+			const name = decodeURIComponent(plainRows[2] ?? '');
+			const info = name in FILMS_TABLES ? FILMS_TABLES[name as keyof typeof FILMS_TABLES] : null;
+			if (info === null || plainRows[3] !== undefined) {
+				ok(404);
+				return json({ detail: 'no such row' }, 404);
+			}
+			ok(200);
+			return json({
+				table: info.name,
+				qualified: `${FILMS_ID}$${info.name}`,
+				version: info.version,
+				columns: info.columns.map((c) =>
+					column(c.name, c.arrow_type, c.is_blob ? 'blob' : c.vector_dim ? 'vector' : 'text', {
+						dim: c.vector_dim,
+					}),
+				),
+				total: 0,
+				offset: 0,
+				limit: Number(url.searchParams.get('limit') ?? 50),
+				rows: [],
+			});
 		}
 		const derived =
 			/^\/api\/datasets\/([^/]+)\/tables\/([^/]+)\/(profile|atlas|graph|tree)(?:\/(check|rows))?$/.exec(
@@ -1439,9 +1515,29 @@ Bun.serve({
 			}
 			return arrow(plainAtlas(params));
 		}
+		const suggestion = /^\/api\/datasets\/([^/]+)\/descriptor\/suggestion$/.exec(url.pathname);
+		if (suggestion && req.method === 'GET') {
+			const id = decodeURIComponent(suggestion[1] ?? '');
+			const films = suggestionOf(who.sub, id, url);
+			if (films) {
+				ok(200);
+				return json(films);
+			}
+			if (!isDataset(id)) {
+				ok(404);
+				return json({ detail: `unknown dataset ${id}` }, 404);
+			}
+			ok(200);
+			return json(stampedSuggestion(id, DATASETS[id].declared));
+		}
 		const descriptor = /^\/api\/datasets\/([^/]+)\/descriptor$/.exec(url.pathname);
 		if (descriptor && req.method === 'GET') {
 			const id = decodeURIComponent(descriptor[1] ?? '');
+			const described = id === FILMS_ID ? viewerRecord(who.sub, url) : null;
+			if (described) {
+				ok(200);
+				return json({ id, tables: FILMS_TABLES, declared: filmsDeclared(described) });
+			}
 			if (!isDataset(id)) {
 				ok(404);
 				return json({ detail: `unknown dataset ${id}` }, 404);
@@ -1534,7 +1630,8 @@ Bun.serve({
 				ok(503);
 				return json({ detail: 'the documents table could not be opened' }, 503);
 			}
-			if (!isDataset(dataset)) {
+			// The films once a person described them list no document here: the spec reads their description, not their media.
+			if (!isDataset(dataset) && !(dataset === FILMS_ID && viewerRecord(who.sub, url))) {
 				ok(404);
 				return json({ detail: 'unknown dataset' }, 404);
 			}
@@ -1764,7 +1861,11 @@ Bun.serve({
 		}
 		if (url.pathname === '/api/atlas/points' && req.method === 'GET') {
 			if (
-				(dataset !== 'lake~acme$letters' && dataset !== 'lake~acme$maps' && dataset !== REELS) ||
+				(dataset !== 'lake~acme$letters' &&
+					dataset !== 'lake~acme$maps' &&
+					dataset !== REELS &&
+					// The films once described draw the letters' points: what the spec reads is the Atlas's gate.
+					!(dataset === FILMS_ID && viewerRecord(who.sub, url) !== null)) ||
 				fault === 'unbuilt'
 			) {
 				ok(400);
@@ -1910,6 +2011,14 @@ Bun.serve({
 			endpoint,
 		});
 		if (projects) return projects;
+		const described = await descriptorsDoor(
+			req,
+			url,
+			{ sub: who.sub, name: who.name },
+			(dataset) => isDataset(dataset),
+			ok,
+		);
+		if (described) return described;
 		const shared = await viewsDoor(req, url, { sub: who.sub, name: who.name, record: ok });
 		if (shared) return shared;
 		ok(404);

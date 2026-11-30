@@ -16,6 +16,7 @@ FixedSizeList column with the declared dimension.
 from __future__ import annotations
 
 import logging
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, computed_field, model_validator
@@ -26,6 +27,21 @@ from workbench.lancekit.introspect import TableInfo
 logger = logging.getLogger(__name__)
 
 DESCRIPTOR_METADATA_KEY = b"lance_media.descriptor"
+
+
+class DeclaredBy(StrEnum):
+    """Who declared a dataset's roles, in the order one is preferred to the next."""
+
+    #: The deployment's descriptor file (`WORKBENCH_DESCRIPTOR_DIR`): git's word.
+    FILE = "file"
+    #: The ``lance_media.descriptor`` stamp its writer left on a table.
+    STAMP = "stamp"
+    #: A person who may write every table it names, kept by the workbench (`workbench.descriptors`).
+    PERSON = "person"
+
+
+#: Which element a player hands a document's media to.
+type MediaKind = Literal["image", "audio", "video"]
 
 
 class Identity(BaseModel):
@@ -46,7 +62,7 @@ class DocumentBinding(BaseModel):
 
     table: str
     media_blob: str
-    kind: Literal["image", "audio", "video"] | None = None
+    kind: MediaKind | None = None
     mime: str | None = None
     thumbnail: str | None = None
     thumbnail_mime: str | None = None
@@ -110,9 +126,11 @@ class SamplingBinding(BaseModel):
 
 
 class FtsBinding(BaseModel):
+    """A full-text indexed column. A query is tokenized by the index's own settings, its language among them, so the
+    binding names none (measured on pylance 13.0.0: a Swedish index stems the query `flickor`, an English one does not)."""
+
     table: str
     column: str
-    language: str = "English"
 
 
 class Search(BaseModel):
@@ -152,7 +170,6 @@ class AtlasSpace(BaseModel):
     x: str
     y: str
     cluster: str
-    source_column: str
     table: str
     channels: list[AtlasChannel] = Field(default_factory=list)
 
@@ -256,6 +273,8 @@ class DatasetDescriptor(BaseModel):
     kind: str
     tables: dict[str, TableInfo]
     declared: Declared | None
+    #: Who declared ``declared``; ``None`` with it.
+    declared_by: DeclaredBy | None = None
     #: Why the declared roles could not be used, when a stamp or override exists and is invalid.
     problem: str | None = None
     #: The tables the catalog lists here that could not be opened, each with the reason a person can read.
@@ -264,6 +283,14 @@ class DatasetDescriptor(BaseModel):
     read_only: str | None = None
     #: A table could not be read right now: the descriptor is not kept, and the next request reads the dataset again.
     transient: bool = Field(default=False, exclude=True)
+    #: The catalog's listing of its tables was cut at the workbench's bound: a table it leaves out may still exist.
+    listing_truncated: bool = Field(default=False, exclude=True)
+    #: The revision of the person's record the dataset was read with (`workbench.descriptors`), applied or not.
+    record_revision: int | None = Field(default=None, exclude=True)
+    #: The answers of the person whose record declared the roles (`workbench.lancekit.declaring`), when one did.
+    person_answers: dict[str, Any] | None = Field(default=None, exclude=True)
+    #: The identity each table it names had when that person set it (`workbench.descriptors.PersonDescriptor.tables`).
+    person_tables: dict[str, str | None] = Field(default_factory=dict, exclude=True)
 
     def capability_available(self, name: str) -> bool:
         if self.declared is None:

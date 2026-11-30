@@ -95,6 +95,14 @@ def _cached_search(
     )
 
 
+def _known_revision(request: Request) -> int | None:
+    """The revision of the dataset's person-set descriptor the caller saw a save or a clear answer
+    (``?descriptor_revision=``), which a read holding an older one checks before it answers
+    (`workbench.lancekit.registry.DatasetRegistry.get`); anything but a positive integer names none."""
+    named = request.query_params.get("descriptor_revision", "")
+    return int(named) if named.isdigit() and 0 < int(named) < 2**62 else None
+
+
 def _spec_from_query(request: Request) -> SearchSpec:
     """Bind ``SearchSpec`` from the flat query string OURSELVES — never via FastAPI's
     query-param-model pattern (``Annotated[SearchSpec, Query()]``).
@@ -141,7 +149,7 @@ def _search_rows(
         # An empty list means the caller asked to fan out and may read NONE of them: an empty result
         # is the same shorter-list answer, not an error.
         return _fused_search(state, corpus, request, spec, get_embedder, get_reranker, caller) if corpus else []
-    handle = dataset_handle(state, spec.dataset, caller)
+    handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request))
     filters = extract_filters(request.query_params, _filterable(handle, spec.table))
     # Empty-input short-circuit: only the topic facet triggers filter-only
     # browse (the Tree page contract); other filters without a query stay [].
@@ -255,7 +263,7 @@ async def search_post(
         if len(image_bytes) > _MAX_IMAGE_BYTES:
             raise ValidationError(f"image upload exceeds {_MAX_IMAGE_BYTES // (1024 * 1024)} MB")
     # First resolution opens the Lance DB (blocking IO) — keep the loop free.
-    handle = await run_in_threadpool(dataset_handle, state, dataset, caller)
+    handle = await run_in_threadpool(lambda: dataset_handle(state, dataset, caller, known_revision=_known_revision(request)))
     form = await request.form()  # already parsed by FastAPI; cached by Starlette
     form_values = {k: v for k, v in form.items() if isinstance(v, str)}
     filters = extract_filters(form_values, _filterable(handle, table))
