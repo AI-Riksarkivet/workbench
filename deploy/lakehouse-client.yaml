@@ -16,14 +16,6 @@ catalog:
         object: warehouse:acme
         relation: reader
         principal: dex-client~workbench-services
-      # The workbench's own identity writes every publish of a project's accepted labels (the annotator's publish, as
-      # the workbench after its own `can_publish` check, naming the person in the commit) into the warehouse the
-      # workbench publishes to (the chart's `publish.warehouse`), and holds no write grant anywhere else. The warehouse
-      # itself is declared with the lakehouse's projects and warehouses, not here.
-      workbench-services-publishes-annotations:
-        object: warehouse:annotations
-        relation: writer
-        principal: dex-client~workbench-services
       # The demo loader's own identity (its confidential client signed in for itself, `deploy/dex-client.yaml`) loads
       # the demo datasets into a namespace of `acme` (the dev overlay's `demo.lakehouse`): `writer` on the warehouse
       # lets it create that namespace, and it then owns what it creates there. Development only.
