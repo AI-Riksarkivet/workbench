@@ -35,11 +35,12 @@ from tests.identity import (
     CLIENT_SECRET,
     IDP_ID,
     LAKEHOUSE_AUDIENCE,
-    LAKEHOUSE_AUDIENCE_SCOPE,
+    LAKEHOUSE_SA_AUDIENCE,
     TOKEN_EXCHANGE,
     WORKBENCH_AUDIENCE,
     BrowserKey,
     Provider,
+    ServiceAccountIssuer,
 )
 from tests.media_catalog import lakehouse_rest, write_table
 from tests.openfga import OpenFgaStore
@@ -57,8 +58,9 @@ CHUNKS = "/api/doc-chunks/a?dataset=lake~wh%24ns"
 
 
 class _AdmitsTheLakehousesAudience(MutableMapping[str, Any]):
-    """The catalog's answer per bearer: a local table's storage options to a token addressed to the lakehouse, and the
-    spec's refusal to any other. ``vend_seconds`` makes each vend expire that soon, so the client describes the table
+    """The catalog's answer per bearer: a local table's storage options to a token addressed to the lakehouse (a person's
+    for its audience, or a pod's projected token for the audience it verifies ServiceAccounts for), and the spec's
+    refusal to any other. ``vend_seconds`` makes each vend expire that soon, so the client describes the table
     again on its next open, as it does once a vend nears its expiry."""
 
     def __init__(self, vend_seconds: int | None = None) -> None:
@@ -67,7 +69,7 @@ class _AdmitsTheLakehousesAudience(MutableMapping[str, Any]):
     def __getitem__(self, bearer: str) -> Any:
         aud = jwt.decode(bearer, options={"verify_signature": False}).get("aud")
         audiences = [aud] if isinstance(aud, str) else list(aud or [])
-        if LAKEHOUSE_AUDIENCE not in audiences:
+        if LAKEHOUSE_AUDIENCE not in audiences and LAKEHOUSE_SA_AUDIENCE not in audiences:
             return "refuse"
         return {} if self._vend_seconds is None else {"expires_at_millis": str(int((time.time() + self._vend_seconds) * 1000))}
 
@@ -93,8 +95,11 @@ def provider(request: pytest.FixtureRequest) -> Iterator[Provider]:
 
 
 def _settings(provider: Provider, catalog: VendingCatalog, secret: Path, **over: object) -> ViewerSettings:
+    """The viewer at ``provider``: exchanging at a Keycloak-shaped one with the client secret at ``secret``, passing the
+    person's token on at a Dex-shaped one, which needs no client."""
+    secret.write_text(CLIENT_SECRET)
     shape = {
-        "keycloak": {},
+        "keycloak": {"WORKBENCH_OIDC_CLIENT_ID": CLIENT_ID, "WORKBENCH_OIDC_CLIENT_SECRET_FILE": str(secret)},
         "dex": {"WORKBENCH_DPOP_REQUIRED": False, "WORKBENCH_LAKEHOUSE_DELEGATION": "forward"},
     }[provider.shape]
     return ViewerSettings.model_validate(
@@ -107,8 +112,6 @@ def _settings(provider: Provider, catalog: VendingCatalog, secret: Path, **over:
             "WORKBENCH_OIDC_IDP_ID": IDP_ID,
             "WORKBENCH_OIDC_ALLOW_INSECURE": True,
             "WORKBENCH_LAKEHOUSE_AUDIENCE": LAKEHOUSE_AUDIENCE,
-            "WORKBENCH_OIDC_CLIENT_ID": CLIENT_ID,
-            "WORKBENCH_OIDC_CLIENT_SECRET_FILE": str(secret),
         }
         | shape
         | over
@@ -137,9 +140,7 @@ def test_a_persons_read_reaches_the_lakehouse_exchanged_or_passed_on_as_the_prov
 ) -> None:
     table = write_table(tmp_path, ["wh", "ns", "chunks"], _ROWS, descriptor=_DESCRIPTOR)
     catalog = VendingCatalog(table.uri, _AdmitsTheLakehousesAudience())
-    secret = tmp_path / "client-secret"
-    secret.write_text(CLIENT_SECRET)
-    settings = _settings(provider, catalog, secret)
+    settings = _settings(provider, catalog, tmp_path / "client-secret")
     monkeypatch.setattr(main_mod, "get_viewer_settings", lambda: settings)
     main_mod.app.dependency_overrides[get_viewer_settings] = lambda: settings
     browser = BrowserKey()
@@ -182,9 +183,7 @@ def test_a_token_passed_on_must_name_the_lakehouse_and_no_key_or_the_read_is_nev
     dex = Provider("dex")
     table = write_table(tmp_path, ["wh", "ns", "chunks"], _ROWS, descriptor=_DESCRIPTOR)
     catalog = VendingCatalog(table.uri, _AdmitsTheLakehousesAudience())
-    secret = tmp_path / "client-secret"
-    secret.write_text(CLIENT_SECRET)
-    settings = _settings(dex, catalog, secret)
+    settings = _settings(dex, catalog, tmp_path / "client-secret")
     monkeypatch.setattr(main_mod, "get_viewer_settings", lambda: settings)
     main_mod.app.dependency_overrides[get_viewer_settings] = lambda: settings
     browser = BrowserKey()
@@ -248,12 +247,13 @@ def test_a_token_is_exchanged_only_at_the_issuer_that_signed_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     request: pytest.FixtureRequest,
+    cluster: ServiceAccountIssuer,
 ) -> None:
     primary, further = Provider(), Provider()
     table = write_table(tmp_path, ["wh", "ns", "chunks"], _ROWS, descriptor=_DESCRIPTOR)
     catalog = VendingCatalog(table.uri, _AdmitsTheLakehousesAudience())
     secret = tmp_path / "client-secret"
-    secret.write_text(CLIENT_SECRET)
+    own = cluster.project(tmp_path / "identity" / "token", "workbench-viewer", audience=LAKEHOUSE_SA_AUDIENCE)
     entry: dict[str, object] = {"issuer": further.issuer, "idp_id": "further", "allow_insecure": True}
     if lakehouse is not None:
         entry["lakehouse"] = lakehouse | {"client_secret_file": str(secret)}
@@ -269,7 +269,9 @@ def test_a_token_is_exchanged_only_at_the_issuer_that_signed_it(
             "WORKBENCH_FGA_STORE": openfga_store.name,
             "WORKBENCH_FGA_MODEL_ID": openfga_store.model_id,
         }
-    settings = _settings(primary, catalog, secret, WORKBENCH_OIDC_PROVIDERS=[entry], WORKBENCH_SOURCES=[source], **store)
+    settings = _settings(
+        primary, catalog, secret, WORKBENCH_OIDC_PROVIDERS=[entry], WORKBENCH_SOURCES=[source], WORKBENCH_LAKEHOUSE_TOKEN_FILE=str(own), **store
+    )
     browser = BrowserKey()
     token = further.mint("ada", jkt=browser.jkt)
     try:
@@ -300,7 +302,7 @@ DERIVED_READS: list[tuple[str, dict[str, str]]] = [
 
 @pytest.mark.parametrize("kind", ["namespace", "lakehouse-read-as-the-workbench"])
 def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
-    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, openfga_store: OpenFgaStore
+    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, openfga_store: OpenFgaStore, cluster: ServiceAccountIssuer
 ) -> None:
     """A lance-namespace source knows nobody, and a lakehouse read as the workbench sees only the workbench: the
     workbench's own OpenFGA decides who reads either (`reader` on `source:<name>`, from git). A declared reader lists,
@@ -325,21 +327,20 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
         if kind == "namespace"
         else {"kind": "rask", "name": "src", "uri": catalog.url, "identity": "service", "readers": readers}
     )
-    secret = tmp_path / "client-secret"
-    secret.write_text(CLIENT_SECRET)
+    own = cluster.project(tmp_path / "identity" / "token", "workbench-viewer", audience=LAKEHOUSE_SA_AUDIENCE)
     key = tmp_path / "media-url-key"
     key.write_text(base64.b64encode(secrets.token_bytes(32)).decode())
     settings = _settings(
         dex,
         catalog,
-        secret,
+        tmp_path / "client-secret",
         WORKBENCH_SOURCES=[source],
         WORKBENCH_FGA_ENABLED=True,
         WORKBENCH_FGA_API_URL=openfga_store.url,
         WORKBENCH_FGA_STORE=openfga_store.name,
         WORKBENCH_FGA_MODEL_ID=openfga_store.model_id,
         VIEWER_MEDIA_URL_KEY_FILE=str(key),
-        WORKBENCH_LAKEHOUSE_AUDIENCE_SCOPE=LAKEHOUSE_AUDIENCE_SCOPE,
+        WORKBENCH_LAKEHOUSE_TOKEN_FILE=str(own),
     )
     openfga_store.write((user_object(f"{IDP_ID}~reader"), "reader", "source:src"))
 

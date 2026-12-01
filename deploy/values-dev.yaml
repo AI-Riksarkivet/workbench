@@ -46,16 +46,12 @@ sources:
 demo:
   enabled: true
   # The same demo datasets loaded into the dev estate's lakehouse, in a namespace of the warehouse `acme` (owner,
-  # 2026-11-30), as the loader's own client `workbench-demo-loader` (`deploy/dex-client.yaml`), which rask's release
-  # grants `writer` on `warehouse:acme` (`deploy/lakehouse-client.yaml`): `lake~acme$workbench_demo$corpus`,
-  # `$recordings`, `$films` and `$letters`, unstamped, each described in the app by someone who may write it.
+  # 2026-11-30), as the loader's own pod (ServiceAccount `workbench-demo-load`), which rask's release grants `writer` on
+  # `warehouse:acme` (`deploy/lakehouse-client.yaml`): `lake~acme$workbench_demo$corpus`, `$recordings`, `$films` and
+  # `$letters`, unstamped, each described in the app by someone who may write it.
   lakehouse:
     enabled: true
     namespace: acme$workbench_demo
-    client:
-      id: workbench-demo-loader
-      secret:
-        name: workbench-demo-loader-client
 # The development stand-in model endpoint (deploy/fixtures/model-stand-in, `make dev-model-stand-in`): it speaks the
 # model protocol and holds no model, so assist is walked here against every way an endpoint behaves.
 models:
@@ -91,21 +87,16 @@ auth:
     connectors: { local: dex }
     publicOrigin: http://workbench.localhost:8080
     dpopRequired: false
-    client:
-      id: workbench-services
-      secret:
-        name: workbench-oidc-client
+  # The person's own token is passed on, so no exchange client exists. Each pod's own identity at the lakehouse is its
+  # projected ServiceAccount token for rask's `rask-catalog` (the chart's default `auth.lakehouse.identity`).
   lakehouse:
     audience: rask-lakehouse
-    audienceScope: audience:server:client_id:rask-lakehouse
     delegation: forward
-  # The workbench's own OpenFGA, the development fixture `deploy/fixtures/openfga` in this namespace, and the preshared
-  # key it generates.
+  # The workbench's own OpenFGA, the development fixture `deploy/fixtures/openfga` in this namespace, which admits each
+  # pod's projected token for `workbench-openfga` (the chart's default `auth.fga.identity`) from the ServiceAccounts its
+  # allow-list names.
   fga:
     apiUrl: http://workbench-openfga:8080
-    credential:
-      name: workbench-openfga
-      key: preshared-key
     # The dev Dex's alice (rask's estate admin, `scripts/dex_principal.py` in rask) administers `acme`.
     orgs:
       acme:
@@ -114,10 +105,6 @@ auth:
 dev:
   secrets:
     enabled: true
-    # The same development-only literal `dex-client.yaml` gives the dev Dex for `workbench-services`.
-    oidcClientSecret: workbench-services-dev-secret
-    # And the one it gives for `workbench-demo-loader`.
-    demoLoaderClientSecret: workbench-demo-loader-dev-secret
 app:
   image:
     repository: localhost:5000/workbench-app

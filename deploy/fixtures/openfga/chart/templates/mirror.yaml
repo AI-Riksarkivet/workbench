@@ -1,0 +1,88 @@
+{{- /*
+The issuer mirror (`values.yaml` `mirror`): the cluster's ServiceAccount issuer's discovery document and key set, served
+unauthenticated at http://<release>-issuer-mirror:<port> for this OpenFGA, which fetches both with no credential. It
+fetches them with its own pod's token for the API server's audience (a projection with no audience names the API
+server's) and the cluster's CA, re-read at every fetch, and caches nothing (`scripts/issuer_mirror.py`).
+*/ -}}
+{{- $name := printf "%s-issuer-mirror" .Release.Name -}}
+{{- $selector := dict "app.kubernetes.io/name" "openfga-issuer-mirror" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/part-of" "workbench" -}}
+{{- $m := .Values.mirror -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - { name: http, port: {{ $m.port }}, targetPort: http }
+  selector:
+    {{- toYaml $selector | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $selector | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mirror
+          image: "{{ $m.image.repository }}:{{ required "mirror.image.tag: the media image the mirror runs from (make dev-openfga names the commit's)" $m.image.tag }}"
+          imagePullPolicy: {{ $m.image.pullPolicy }}
+          # `python -m scripts.issuer_mirror` finds the `scripts` package here, where the media image puts it.
+          workingDir: /opt/workbench
+          args: ["python", "-m", "scripts.issuer_mirror"]
+          env:
+            - { name: WORKBENCH_ISSUER_MIRROR_UPSTREAM, value: {{ $m.upstream | quote }} }
+            - { name: WORKBENCH_ISSUER_MIRROR_PUBLIC_URL, value: {{ printf "http://%s:%v" $name $m.port | quote }} }
+            - { name: WORKBENCH_ISSUER_MIRROR_TOKEN_FILE, value: /var/run/secrets/issuer-mirror/token }
+            - { name: WORKBENCH_ISSUER_MIRROR_CA_FILE, value: /var/run/secrets/issuer-mirror/ca.crt }
+            - { name: WORKBENCH_ISSUER_MIRROR_PORT, value: {{ $m.port | quote }} }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          ports:
+            - { name: http, containerPort: {{ $m.port }} }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 20
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          volumeMounts:
+            - { name: fetch, mountPath: /var/run/secrets/issuer-mirror, readOnly: true }
+      volumes:
+        # The mirror's own token for the API server's audience, and the cluster's CA its certificate is verified against.
+        - name: fetch
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, expirationSeconds: 600 }
+              - configMap: { name: kube-root-ca.crt, items: [{ key: ca.crt, path: ca.crt }] }

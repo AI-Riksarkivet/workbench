@@ -21,7 +21,7 @@ from collections.abc import Iterator
 import pytest
 import respx
 
-from tests.identity import Provider
+from tests.identity import Provider, ServiceAccountIssuer
 from tests.openfga import OpenFgaServer, OpenFgaStore, openfga_binary
 from tests.postgres import PostgresServer, StateDatabase, postgres_tree
 
@@ -83,6 +83,14 @@ def state_database(postgres: PostgresServer) -> StateDatabase:
 def oidc_provider() -> Iterator[Provider]:
     """An OIDC provider on a loopback port that issues DPoP-bound tokens and answers token exchanges."""
     running = Provider()
+    yield running
+    running.close()
+
+
+@pytest.fixture
+def cluster() -> Iterator[ServiceAccountIssuer]:
+    """A cluster's ServiceAccount token issuer on a loopback port, answering its documents only to a token it signed."""
+    running = ServiceAccountIssuer()
     yield running
     running.close()
 

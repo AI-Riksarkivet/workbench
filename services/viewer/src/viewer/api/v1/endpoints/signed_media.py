@@ -4,9 +4,9 @@
 The batch door is a door like any other: a verified person, and every cell it names resolved as that person, from their
 own catalog read of the table at the version it names, so a cell the catalog does not let them read is never named.
 The link is then the permission (owner decision on #9): the GET reads exactly the signed cell, at the signed version, as
-the viewer's own identity on its client-credentials token (`workbench.governed.deps.lakehouse_service_caller`), for as
-long as the signature is valid (`viewer.services.signed_media`). No person's token is held for it, so any replica serves
-it, and the workbench's client must hold a read grant on what its people may sign.
+the viewer's own identity, its pod's projected ServiceAccount token (`workbench.governed.deps.lakehouse_service_caller`),
+for as long as the signature is valid (`viewer.services.signed_media`). No person's token is held for it, so any replica
+serves it, and the viewer's ServiceAccount must hold a read grant on what its people may sign.
 
 Every answer is sandboxed (``Content-Security-Policy: sandbox; default-src 'none'``, ``X-Content-Type-Options:
 nosniff``), and a stored type a browser would run is served as an attachment (`media.served_media_type`). The response

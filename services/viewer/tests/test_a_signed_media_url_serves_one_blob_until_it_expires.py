@@ -12,7 +12,6 @@ import base64
 import secrets
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
 
 import pyarrow as pa
 import pytest
@@ -26,7 +25,7 @@ from viewer.api import security
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 from viewer.services import signed_media
-from workbench.governed.token_exchange import LakehouseCaller, LakehouseTokens
+from workbench.governed.token_exchange import LakehouseCaller, ServiceToken
 
 
 _DOCUMENTS = {"identity": {"key_fields": ["doc_id"]}, "document": {"table": "docs", "media_blob": "media", "mime": "mime"}}
@@ -109,23 +108,17 @@ def test_an_altered_or_expired_url_is_refused(tmp_path: Path, monkeypatch: pytes
     assert refused.headers["content-type"] == "application/problem+json"
 
 
-class _ServiceOnly:
-    """The viewer's confidential client on a replica that never saw the person: its own token, and no exchange to make."""
-
-    def for_service(self) -> str:
-        return "service-token"
-
-    def for_person(self, subject: str) -> str:
-        raise AssertionError(f"a signed GET asked for {subject}'s token")
-
-
 def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     descriptor = {**_DOCUMENTS, "document": {**_DOCUMENTS["document"], "table": "chunks"}}
     location = write_table(tmp_path, ["wh", "corpus", "chunks"], _docs(), descriptor=descriptor).uri
     catalog = VendingCatalog(location, {"person-token": {}, "service-token": {}})
+    # The other replica's pod token, as its projection mounts it: the viewer's own identity, and no person's.
+    own_token = tmp_path / "identity" / "token"
+    own_token.parent.mkdir()
+    own_token.write_text("service-token\n")
     signer, other_replica = (_app(tmp_path, lakehouse_rest(catalog.url)) for _ in range(2))
     signer.dependency_overrides[security._deps.lakehouse_caller] = lambda: LakehouseCaller(subject="keycloak~ada", token=lambda: "person-token")
-    other_replica.state.lakehouse_tokens = cast("LakehouseTokens", _ServiceOnly())
+    other_replica.state.service_token = ServiceToken(path=own_token)
     try:
         with TestClient(signer) as client:
             url = str(_sign(client, [{"role": "media", "doc_id": "d1"}])[0]["url"])

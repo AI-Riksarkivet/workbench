@@ -1,8 +1,9 @@
 """Put a service's sign-in and authorization in place on ``app.state``, once, from its lifespan.
 
 ``app.state.oidc`` verifies a person's token addressed to the workbench and ``app.state.dpop`` the proof that comes with
-it; ``app.state.authz`` asks the workbench's own OpenFGA store; ``app.state.lakehouse_tokens`` exchanges a person's token
-for one addressed to the lakehouse (under `LakehouseDelegation.EXCHANGE`) and takes the workbench's own. Each is ``None`` when its settings leave it off.
+it; ``app.state.authz`` asks the workbench's own OpenFGA store; ``app.state.delegations`` makes each issuer's people's
+lakehouse reads (an exchange at that issuer under `LakehouseDelegation.EXCHANGE`); ``app.state.service_token`` is the
+pod's own projected token for the lakehouse. Each is ``None`` (or empty) when its settings leave it off.
 
 A failure to BUILD one is logged and leaves it ``None``: the door that needs it then answers 503, never a permissive
 fallback, which would turn a broken authorization layer into an open one. Nothing is built at import. The store alone
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
 
     from workbench.governed.fga import Authorizer
     from workbench.governed.settings import OidcProvider
-    from workbench.governed.token_exchange import Delegation, LakehouseTokens, PersonTokens
+    from workbench.governed.token_exchange import Delegation, PersonTokens
 
 
 log = logging.getLogger(__name__)
@@ -74,11 +75,12 @@ class _FgaSettings(Protocol):
 async def attach_auth(app: FastAPI, settings: _AuthSettings, *, service: str) -> None:
     """Build what ``settings`` turn on onto ``app.state``; see the module docstring. Call before the lifespan yields."""
     from workbench.governed.dpop import DpopVerifier
-    from workbench.governed.token_exchange import PersonTokens
+    from workbench.governed.token_exchange import PersonTokens, ServiceToken
 
     app.state.oidc = None
     app.state.authz = None
-    app.state.lakehouse_tokens = None
+    token_file = getattr(settings, "lakehouse_token_file", None)
+    app.state.service_token = ServiceToken(path=token_file) if token_file is not None else None
     app.state.delegations = {}
     app.state.person_tokens = PersonTokens()
     app.state.dpop = DpopVerifier(window_seconds=settings.dpop_window_seconds)
@@ -108,9 +110,7 @@ async def attach_auth(app: FastAPI, settings: _AuthSettings, *, service: str) ->
         except Exception:
             log.exception("%s: OIDC verifier failed to build; every authenticated route will answer 503", service)
             app.state.oidc = None
-        app.state.lakehouse_tokens, app.state.delegations = _lakehouse_clients(settings, providers, app.state.person_tokens)
-        if app.state.lakehouse_tokens is None:
-            log.warning("%s: no confidential client named; a lakehouse that authenticates refuses every read made as this service", service)
+        app.state.delegations = _delegations(settings, providers, app.state.person_tokens)
     app.state.authz_resolving = None
     if isinstance(settings, _FgaSettings) and settings.fga_enabled:
         app.state.authz = await _build_authorizer(settings, service)
@@ -150,29 +150,13 @@ async def _resolve_until_found(app: FastAPI, settings: _FgaSettings, service: st
             return
 
 
-def _lakehouse_clients(settings: object, providers: list[OidcProvider], people: PersonTokens) -> tuple[LakehouseTokens | None, dict[str, Delegation]]:
-    """The workbench's own client at the primary issuer, for the service's own token, and each issuer's delegation: an
-    exchange is made only at the issuer that signed the token, by the client named for that issuer."""
+def _delegations(settings: object, providers: list[OidcProvider], people: PersonTokens) -> dict[str, Delegation]:
+    """Each issuer's delegation: an exchange is made only at the issuer that signed the token, by the client named for
+    that issuer."""
     from workbench.governed.settings import LakehouseDelegation
     from workbench.governed.token_exchange import Delegation, LakehouseTokens
 
     audience: str | None = getattr(settings, "lakehouse_audience", None)
-    client_id: str | None = getattr(settings, "oidc_client_id", None)
-    secret_file: str | None = getattr(settings, "oidc_client_secret_file", None)
-    primary = providers[0]
-    own = (
-        LakehouseTokens(
-            issuer=primary.issuer,
-            audience=audience,
-            client_id=client_id,
-            client_secret_file=secret_file,
-            people=people,
-            audience_scope=getattr(settings, "lakehouse_audience_scope", None),
-            discovery_url=primary.discovery_url,
-        )
-        if audience and client_id and secret_file
-        else None
-    )
     delegations: dict[str, Delegation] = {}
     for provider in providers:
         plan = provider.lakehouse
@@ -180,21 +164,16 @@ def _lakehouse_clients(settings: object, providers: list[OidcProvider], people: 
             continue
         tokens: LakehouseTokens | None = None
         if plan.delegation is LakehouseDelegation.EXCHANGE and audience and plan.client_id and plan.client_secret_file:
-            tokens = (
-                own
-                if provider is primary and own is not None
-                else LakehouseTokens(
-                    issuer=provider.issuer,
-                    audience=audience,
-                    client_id=plan.client_id,
-                    client_secret_file=plan.client_secret_file,
-                    people=people,
-                    audience_scope=plan.audience_scope,
-                    discovery_url=provider.discovery_url,
-                )
+            tokens = LakehouseTokens(
+                issuer=provider.issuer,
+                audience=audience,
+                client_id=plan.client_id,
+                client_secret_file=plan.client_secret_file,
+                people=people,
+                discovery_url=provider.discovery_url,
             )
         delegations[provider.issuer.rstrip("/")] = Delegation(mode=plan.delegation, tokens=tokens)
-    return own, delegations
+    return delegations
 
 
 async def dispose(app: object) -> None:
@@ -213,7 +192,6 @@ async def dispose(app: object) -> None:
     authz = getattr(state, "authz", None)
     if authz is not None:
         await authz.close()
-    clients = [getattr(state, "lakehouse_tokens", None)] + [plan.tokens for plan in getattr(state, "delegations", {}).values()]
-    for tokens in {id(tokens): tokens for tokens in clients if tokens is not None}.values():
+    for tokens in [plan.tokens for plan in getattr(state, "delegations", {}).values() if plan.tokens is not None]:
         with suppress(Exception):
             tokens.close()

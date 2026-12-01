@@ -1,10 +1,11 @@
 """Per-service settings — the shared media-library config plus the annotator's own knobs.
 
 The annotator is a client of the lakehouse: it reads governed tables through the catalog's doors as the person, on a
-token it exchanges for them, and publishes a project's accepted work as the workbench's own confidential client, naming
-the person in the commit. The work people do before that is its own, in its own Postgres (`state_*`), so it labels
-with no lakehouse at all; only a publish needs one. So its settings name the catalog and that client (`LakehouseTokenSettings`), and never a store
-credential: a corpus is opened on the credential the catalog vends.
+token it exchanges for them or passes on, and publishes a project's accepted work as its own pod, on its projected
+ServiceAccount token, naming the person in the commit. The work people do before that is its own, in its own Postgres
+(`state_*`), so it labels with no lakehouse at all; only a publish needs one. So its settings name the catalog, the
+delegation and that token's file (`LakehouseTokenSettings`), and never a store credential: a corpus is opened on the
+credential the catalog vends.
 
 It mixes in :class:`GovernedAuthSettings` for the person it serves: every entity the annotator keeps (projects, tasks,
 claims, drafts) is keyed on who owns or claims it, and what they may do is the workbench's own store's answer.

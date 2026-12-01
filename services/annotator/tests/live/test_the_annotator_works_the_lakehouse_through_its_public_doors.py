@@ -2,17 +2,17 @@
 
 The annotator is a client of the lakehouse like Label Studio would be: it keeps its projects, tasks and roles in its own
 state, reads a governed media table through the catalog as the person, keeps the work people do in its own database,
-and publishes as the workbench's own confidential client into the warehouse the deployment publishes to, on which the
-workbench's values declare that client writer (`deploy/lakehouse-client.yaml`). Which principal that client is, the
-catalog says (`GET /management/v1/me` on its client-credentials token). One drive, against a deployed lakehouse:
+and publishes as its own pod, on its ServiceAccount's projected token, into the warehouse the deployment publishes to, on
+which the workbench's values declare that ServiceAccount writer (`deploy/lakehouse-client.yaml`). Which principal that
+is, the catalog says (`GET /management/v1/me` on that token). One drive, against a deployed lakehouse:
 
 * a scratch tenant's admin seeds a governed media dataset (a chunks table stamped with its descriptor), grants the
-  annotating person reader on it, and grants the workbench's client reader on it, the publish's input;
+  annotating person reader on it, and grants the annotator's ServiceAccount reader on it, the publish's input;
 * the admin, an admin of the workbench's organisation, creates a project; the annotating person, a member of no
   organisation, cannot see it until the admin grants them a role on the project, which is the annotator's own decision;
 * the admin sends the item and assigns it to the person, who saves an annotation on its unit: the annotator keeps it in
   the task's draft, in its own database, and writes nothing to the lakehouse;
-* the person submits; the admin accepts, freezes the project and publishes it, and the workbench's client
+* the person submits; the admin accepts, freezes the project and publishes it, and the annotator's ServiceAccount
   commits the published table, naming the selected version of the row table as its input;
 * every table the drive wrote is read back through the catalog with pylance's stock client, and the published
   version's provenance through the lakehouse's lineage door, which the annotator also read back and kept.
@@ -79,7 +79,7 @@ class Drive(BaseModel):
     #: someone may not view answers as one that does not exist).
     refused: int
     admitted: int
-    #: The principal the catalog names the workbench's client by.
+    #: The principal the catalog names the annotator's ServiceAccount by.
     workbench: str
     #: The person's work as the canvas read it back from the annotator after their save.
     saved: list[dict[str, Any]]

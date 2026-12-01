@@ -31,8 +31,10 @@ from annotator.projects.models import AnnotationProject, ProjectState, PublishFe
 from annotator.projects.publish import PublishRefusal, build_plan, row_bytes
 from annotator.projects.saga import PublishRun, VersionProvenance, run_id_of, run_publish, table_id_for
 from annotator.state.store import AnnotatorStore
+from tests.identity import ServiceAccountIssuer
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from workbench.exceptions import ServiceUnavailableError
+from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit import catalog as catalog_module
 from workbench.lancekit.catalog import CommitOutcomeUnknownError, connect_catalog
 
@@ -606,13 +608,23 @@ async def test_a_publish_retried_before_the_failed_run_let_go_of_its_lease_gets_
 # --------------------------------------------------------------------------------------------------
 
 
+#: The annotator's ServiceAccount, which the lakehouse's grant on the publish warehouse names.
+ANNOTATOR_ACCOUNT = "workbench-annotator"
+
+
 @pytest.fixture
-def lakehouse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[StandInLakehouse]:
-    """The stand-in lakehouse over a directory catalog that holds the publish warehouse, as the estate declares it."""
+def lakehouse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cluster: ServiceAccountIssuer) -> Iterator[StandInLakehouse]:
+    """The stand-in lakehouse over a directory catalog that holds the publish warehouse, as the estate declares it,
+    admitting only the cluster's ServiceAccount tokens for its audience, as rask does."""
     monkeypatch.setattr(lakehouse_module, "WRITE_BACKOFF_S", 0.0)
-    with stand_in_lakehouse(tmp_path / "lakehouse") as running:
-        connect_catalog(running.url, token=None).create_namespace(CreateNamespaceRequest(id=["annotations"]))
+    with stand_in_lakehouse(tmp_path / "lakehouse", cluster) as running:
+        connect_catalog(running.inside, token=None).create_namespace(CreateNamespaceRequest(id=["annotations"]))
         yield running
+
+
+def _annotator_pod(running: StandInLakehouse) -> ServiceToken:
+    """The annotator pod's own token for the lakehouse, as its projection mounts it."""
+    return running.projected(ANNOTATOR_ACCOUNT, running.root.parent / "annotator-token" / "token")
 
 
 #: Each row a batch of its own: four labelled items publish in four batches, a create and three inserts.
@@ -623,7 +635,7 @@ FOUR_ITEMS = [(f"t{i}", TaskState.ACCEPTED, 1, PAGES, 24) for i in range(4)]
 async def _publish_over_http(
     store: AnnotatorStore, project_id: str, running: StandInLakehouse, *, batch_bytes: int = ROW_BY_ROW, key_trusted_seconds: float = KEY_TRUSTED
 ) -> Any:
-    publisher = CatalogPublisher(running.url, source="lake", originator="henry")
+    publisher = CatalogPublisher(running.url, source="lake", originator="henry", token=_annotator_pod(running).read)
     return await run_publish(
         store=store,
         project_id=project_id,
@@ -653,6 +665,7 @@ async def test_a_publish_of_several_batches_writes_each_once_and_the_lakehouse_h
     assert len({w.key for w in published}) == 5, "two writes shared a key"
     assert record.lineage is not None and (record.lineage.holds, record.lineage.inputs, record.lineage.problem) == (True, [PAGES], None)
     assert {(p.version, p.run_id) for p in lakehouse.provenance.values()} == {(v, run_id_of(record.publish_id)) for v in (1, 2, 3, 4)}
+    assert set(lakehouse.principals) == {f"kubernetes~system:serviceaccount:workbench:{ANNOTATOR_ACCOUNT}"}, "the publish is written as the annotator's pod"
 
 
 @pytest.mark.asyncio
@@ -784,7 +797,7 @@ async def test_a_run_that_lost_its_lease_and_then_fails_never_fails_the_retry_an
     project_id = await _publishing(store, *FOUR_ITEMS)
 
     def publisher(subject: str) -> CatalogPublisher:
-        return CatalogPublisher(lakehouse.url, source="lake", originator=subject)
+        return CatalogPublisher(lakehouse.url, source="lake", originator=subject, token=_annotator_pod(lakehouse).read)
 
     def runner(lease: int, heartbeat: float | None = None) -> PublishRunner:
         return PublishRunner(store, None, lease_seconds=lease, redrive_seconds=30, concurrency=1, publisher_for=publisher, heartbeat_seconds=heartbeat)

@@ -1,0 +1,35 @@
+# The OpenFGA server's config file, read at start from /etc/openfga (`templates/config.yaml` ships it as a ConfigMap,
+# unchanged, and the suite starts the pinned OpenFGA on it: packages/workbench/tests/test_the_store_admits_only_the_workbenchs_pods.py).
+# It holds no credential.
+#
+# The datastore: a database of the development PostgreSQL (`deploy/fixtures/postgres`, its default release name), the
+# server verified against its CA and the role's password read from a PostgreSQL password file, both mounted at
+# /etc/openfga-database (`values.yaml` `database`), so the config names no password. Postgres, not the in-memory engine:
+# the tuples a project's creation and its members' changes write are the workbench's record of who holds which role,
+# which no model writer re-creates, so a restart must keep them.
+datastore:
+  engine: postgres
+  uri: "postgres://openfga@workbench-postgres:5432/openfga?sslmode=verify-full&sslrootcert=/etc/openfga-database/ca.crt&passfile=/etc/openfga-database/pgpass"
+# Who the server admits: a token the cluster's ServiceAccount issuer signed for `audience` whose subject is on
+# `subjects`. Each client presents its pod's projected token for that audience (the workbench chart's
+# `auth.fga.identity`), which the kubelet rotates, so no client holds a secret. The keys are read from this release's
+# issuer mirror (`templates/mirror.yaml`; the chart refuses an `issuer` that is not its Service), and the tokens' `iss`,
+# the cluster's issuer (k3s's default; `kubectl get --raw /.well-known/openid-configuration` names it), is its alias.
+authn:
+  method: oidc
+  oidc:
+    issuer: http://workbench-openfga-issuer-mirror:8080
+    issuerAliases:
+      - https://kubernetes.default.svc.cluster.local
+    audience: workbench-openfga
+    # The workbench release `make deploy-dev` installs (`workbench`, in namespace `workbench`): its annotator, viewer
+    # and search, and its model writer Job.
+    subjects:
+      - system:serviceaccount:workbench:workbench-annotator
+      - system:serviceaccount:workbench:workbench-viewer
+      - system:serviceaccount:workbench:workbench-search
+      - system:serviceaccount:workbench:workbench-model-writer
+playground:
+  enabled: false
+http:
+  addr: 0.0.0.0:8080

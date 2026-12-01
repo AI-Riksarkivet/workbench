@@ -2,8 +2,8 @@
 
 What the live suites need of a deployed lakehouse, written against rask's published contract (`docs/rask/`):
 - a person signed in at the deployment's Dex with the password grant, through the development-only live suite client
-  (`deploy/dex-client.yaml`), whose one token both the workbench's doors and the lakehouse take; and the workbench's own
-  confidential client signed in for itself with the client-credentials grant, as the annotator signs in to publish;
+  (`deploy/dex-client.yaml`), whose one token both the workbench's doors and the lakehouse take; and the annotator's own
+  identity, a token of its ServiceAccount for the lakehouse's audience, as its pod's projection mounts one to publish;
 - the principal the catalog derives for a bearer (`GET /management/v1/me`);
 - a scratch tenant (project, warehouse and a media namespace) made and removed through the catalog's doors.
 
@@ -41,16 +41,12 @@ DEX_CLIENT = os.environ.get("LANCE_E2E_OIDC_CLIENT_ID", "")
 DEX_CLIENT_SECRET_FILE = os.environ.get("LANCE_E2E_OIDC_CLIENT_SECRET_FILE", "")
 DEX_AUDIENCE = os.environ.get("LANCE_E2E_OIDC_AUDIENCE", "")
 LAKEHOUSE_AUDIENCE = os.environ.get("LANCE_E2E_LAKEHOUSE_AUDIENCE", "")
-#: The scope the workbench's client asks beside the audience, where the provider reads the audience from one (Dex), as
-#: the annotator is configured with it (`WORKBENCH_LAKEHOUSE_AUDIENCE_SCOPE`); empty where the provider reads none.
-LAKEHOUSE_AUDIENCE_SCOPE = os.environ.get("LANCE_E2E_LAKEHOUSE_AUDIENCE_SCOPE", "")
 #: Dex's cross-client scopes, one per audience (`audience:server:client_id:<id>`), beside the claims rask and the
 #: workbench name a person by (`federated:id`).
 DEX_SCOPE = f"openid email federated:id audience:server:client_id:{DEX_AUDIENCE} audience:server:client_id:{LAKEHOUSE_AUDIENCE}"
-#: The workbench's confidential client, as the annotator is configured with it (`WORKBENCH_OIDC_CLIENT_ID`,
-#: `WORKBENCH_OIDC_CLIENT_SECRET_FILE`, `WORKBENCH_LAKEHOUSE_AUDIENCE`): the identity every publish is made as.
-WORKBENCH_CLIENT = os.environ.get("LANCE_E2E_WORKBENCH_CLIENT_ID", "")
-WORKBENCH_CLIENT_SECRET_FILE = os.environ.get("LANCE_E2E_WORKBENCH_CLIENT_SECRET_FILE", "")
+#: A token of the annotator's ServiceAccount for the lakehouse's audience, in a file, as the pod's projection mounts it
+#: (`WORKBENCH_LAKEHOUSE_TOKEN_FILE`): the identity every publish is made as.
+WORKBENCH_TOKEN_FILE = os.environ.get("LANCE_E2E_WORKBENCH_TOKEN_FILE", "")
 
 #: Everything a sign-in needs; the suites skip while any is unset.
 SIGN_IN = {
@@ -60,15 +56,14 @@ SIGN_IN = {
     "LANCE_E2E_OIDC_CLIENT_SECRET_FILE": DEX_CLIENT_SECRET_FILE,
     "LANCE_E2E_OIDC_AUDIENCE": DEX_AUDIENCE,
     "LANCE_E2E_LAKEHOUSE_AUDIENCE": LAKEHOUSE_AUDIENCE,
-    "LANCE_E2E_WORKBENCH_CLIENT_ID": WORKBENCH_CLIENT,
-    "LANCE_E2E_WORKBENCH_CLIENT_SECRET_FILE": WORKBENCH_CLIENT_SECRET_FILE,
+    "LANCE_E2E_WORKBENCH_TOKEN_FILE": WORKBENCH_TOKEN_FILE,
 }
 
 CLOSE_EACH_REQUEST = "close"
 
 
 def _secret(path: str) -> str:
-    """A client secret, read from its file when it is used."""
+    """A credential, read from its file when it is used."""
     return Path(path).read_text(encoding="utf-8").strip()
 
 
@@ -104,15 +99,9 @@ class Identity:
 
     @classmethod
     def workbench(cls) -> Identity:
-        """The workbench's confidential client signed in for itself, with the grant and audience the annotator asks for
-        (`workbench.governed.token_exchange.LakehouseTokens.for_service`)."""
-        credentials = (WORKBENCH_CLIENT, _secret(WORKBENCH_CLIENT_SECRET_FILE))
-        form = {"grant_type": "client_credentials", "audience": LAKEHOUSE_AUDIENCE}
-        if LAKEHOUSE_AUDIENCE_SCOPE:
-            form["scope"] = f"openid {LAKEHOUSE_AUDIENCE_SCOPE}"
-        answer = requests.post(f"{DEX}/token", data=form, auth=credentials, timeout=20)
-        answer.raise_for_status()
-        return cls(str(answer.json()["access_token"]))
+        """The annotator's own identity: its ServiceAccount's token for the lakehouse's audience, read from its file as
+        the pod reads its projection (`workbench.governed.token_exchange.ServiceToken`)."""
+        return cls(_secret(WORKBENCH_TOKEN_FILE))
 
     def namespace(self) -> lance_namespace.LanceNamespace:
         """The stock client an outside pipeline gets."""

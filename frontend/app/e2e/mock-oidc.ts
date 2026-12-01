@@ -38,9 +38,9 @@
 // `bearer` whose audiences are the clients its scopes ask for beside the client itself, with `federated_claims` for
 // `federated:id`, and a refresh token only for `offline_access`.
 //
-// The services' own calls (`mock-lakehouse.ts`) reach `/token` as the workbench's confidential client: an RFC 8693
-// exchange of a person's token (Keycloak-shaped only; Dex refuses one of its own tokens) and the client-credentials
-// grant. `GET /__grants?sub=` answers the grants issued for one person, in order.
+// The services' calls (`mock-lakehouse.ts`) reach `/token` as the workbench's exchange client for one grant: an
+// RFC 8693 exchange of a person's token (Keycloak-shaped only; Dex refuses one of its own tokens). `GET /__grants?sub=`
+// answers the grants issued for one person, in order.
 //
 // THE SIGNING KEY IS PER PERSON, so a spec can restart the issuer under one person alone: a person's tokens name the key
 // `/keys?sub=` publishes for them (`FIRST_KEY` until a spec says otherwise), and `POST /__rotate?sub=&kid=` replaces it,
@@ -52,8 +52,8 @@ import { MOCK_OIDC_PORT } from './ports';
 import {
 	APP_CLIENT,
 	LAKEHOUSE_AUDIENCE,
-	SERVICE_CLIENT,
-	SERVICE_SECRET,
+	EXCHANGE_CLIENT,
+	EXCHANGE_SECRET,
 	SHAPES,
 	audienceScope,
 	type Shape,
@@ -222,33 +222,14 @@ function tokensFor(shape: Shape, issuer: string, grant: Grant): Response {
 	});
 }
 
-/** The confidential client's Basic credentials, as the token endpoint checks them. */
-const SERVICE_BASIC = `Basic ${Buffer.from(`${SERVICE_CLIENT}:${SERVICE_SECRET}`).toString('base64')}`;
+/** The exchange client's Basic credentials, as the token endpoint checks them. */
+const EXCHANGE_BASIC = `Basic ${Buffer.from(`${EXCHANGE_CLIENT}:${EXCHANGE_SECRET}`).toString('base64')}`;
 
-/** A grant the workbench's services ask for as their confidential client: an exchange, or their own token. */
+/** The exchange the workbench's services ask for as their exchange client. */
 function serviceGrant(shape: Shape, issuer: string, form: URLSearchParams, req: Request): Response {
-	if (req.headers.get('authorization') !== SERVICE_BASIC)
+	if (req.headers.get('authorization') !== EXCHANGE_BASIC)
 		return json({ error: 'invalid_client' }, 401);
 	const now = Math.floor(Date.now() / 1000);
-	if (form.get('grant_type') === 'client_credentials') {
-		const scoped = (form.get('scope') ?? '').split(' ').includes(audienceScope(LAKEHOUSE_AUDIENCE));
-		const aud =
-			shape === 'keycloak'
-				? [form.get('audience') ?? SERVICE_CLIENT]
-				: scoped
-					? [LAKEHOUSE_AUDIENCE, SERVICE_CLIENT]
-					: [SERVICE_CLIENT];
-		const sub = shape === 'keycloak' ? `service-account-${SERVICE_CLIENT}` : SERVICE_CLIENT;
-		const token = mintToken({
-			iss: issuer,
-			aud,
-			sub,
-			name: SERVICE_CLIENT,
-			email: '',
-			exp: now + 300,
-		});
-		return json({ access_token: token, token_type: 'bearer', expires_in: 300 });
-	}
 	// Dex exchanges a token only for the upstream connector `connector_id` names, never one of its own.
 	if (shape === 'dex') return refused('invalid_request', 'Requested connector does not exist.');
 	const subject = readToken(form.get('subject_token') ?? '');
@@ -341,12 +322,7 @@ Bun.serve({
 				response_types_supported: ['code'],
 				subject_types_supported: ['public'],
 				id_token_signing_alg_values_supported: ['none'],
-				grant_types_supported: [
-					'authorization_code',
-					'client_credentials',
-					'refresh_token',
-					TOKEN_EXCHANGE,
-				],
+				grant_types_supported: ['authorization_code', 'refresh_token', TOKEN_EXCHANGE],
 				...(shape === 'keycloak' ? { dpop_signing_alg_values_supported: ['ES256'] } : {}),
 				code_challenge_methods_supported: ['S256'],
 			});
@@ -415,8 +391,7 @@ Bun.serve({
 		if (url.pathname === '/token' && req.method === 'POST') {
 			const form = new URLSearchParams(await req.text());
 			const type = form.get('grant_type');
-			if (type === TOKEN_EXCHANGE || type === 'client_credentials')
-				return serviceGrant(shape, issuer, form, req);
+			if (type === TOKEN_EXCHANGE) return serviceGrant(shape, issuer, form, req);
 			if (type !== 'authorization_code' && type !== 'refresh_token')
 				return refused('unsupported_grant_type', `no ${type} grant`);
 			// The client is authenticated before the grant is read (Dex v2.46.1 `authenticateClient`).

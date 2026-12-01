@@ -5,11 +5,9 @@ token client reach it over HTTP as they reach a real provider, in one of two sha
 
 - `keycloak`: it advertises DPoP, and its token endpoint holds the RFC 8693 request to the rules a provider applies: the
   grant type, a subject token it issued and can verify, its type, the audience asked for, and the confidential client's
-  authentication; a client-credentials request is answered for the client itself.
-- `dex`: as Dex v2.46.1 behaves (the development cluster's Dex, its discovery read 2026-11-16): no DPoP in discovery, the
-  token-exchange grant advertised but refused for one of its own tokens (Dex exchanges only an upstream connector's), a
-  client-credentials token issued for an audience only to a client asking for `audience:server:client_id:<audience>`,
-  with `aud: [<audience>, <client>]`, `azp` the client and `sub` Dex's encoding of the client id.
+  authentication.
+- `dex`: as Dex v2.46.1 behaves (the development cluster's Dex, its discovery read 2026-11-16): no DPoP in discovery, and
+  the token-exchange grant advertised but refused for one of its own tokens (Dex exchanges only an upstream connector's).
 
 Each request it answered is kept in `requests`. Both shapes also sign a person in by the authorization code grant with
 PKCE (S256) on a public client (:data:`READER_CLIENT_ID`), redirecting to its registered loopback address
@@ -19,6 +17,13 @@ it trusts.
 
 `BrowserKey` is the key a browser binds its token to (RFC 9449): its thumbprint goes in the token's `cnf.jkt`, and it
 signs one proof per request.
+
+`ServiceAccountIssuer` is a cluster's ServiceAccount token issuer as k3s serves it (read on the development cluster
+2026-12-01): tokens whose `iss` is the cluster's issuer, `sub` `system:serviceaccount:<ns>:<sa>`, and an `aud` the pod's
+projection names, which it writes to a file as the kubelet does; discovery and the key set on a loopback port, answered
+only to a bearer it signed for the API server's own audience (k3s answers 401 to anyone else). It verifies a token as
+rask's doors do (`lakehouse.governed.machine_identity` at rask `17734e3b9`): signature, issuer, one audience, expiry,
+and a lifetime no longer than the door admits, naming the principal `kubernetes~<sub>`.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ import time
 import uuid
 from collections.abc import Collection, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Final, Literal
 from urllib.parse import parse_qs
 
@@ -47,7 +53,7 @@ TOKEN_EXCHANGE: Final = "urn:ietf:params:oauth:grant-type:token-exchange"
 ACCESS_TOKEN: Final = "urn:ietf:params:oauth:token-type:access_token"
 WORKBENCH_AUDIENCE: Final = "workbench"
 LAKEHOUSE_AUDIENCE: Final = "lakehouse"
-CLIENT_ID: Final = "workbench-services"
+CLIENT_ID: Final = "workbench-exchange"
 CLIENT_SECRET: Final = "client-secret-for-tests"
 IDP_ID: Final = "keycloak"
 #: The public client a person signs in through with PKCE, and the person it signs in.
@@ -55,12 +61,6 @@ READER_CLIENT_ID: Final = "workbench-reader"
 READER_SUBJECT: Final = "the-reader"
 #: Dex's cross-client scope for the lakehouse's audience, which the dev Dex's audience client issues to a trusted client.
 LAKEHOUSE_AUDIENCE_SCOPE: Final = f"audience:server:client_id:{LAKEHOUSE_AUDIENCE}"
-
-
-def dex_client_subject(client_id: str) -> str:
-    """Dex's `sub` for a client signed in for itself (`IDTokenSubject{user_id = <client id>}`, base64url, unpadded)."""
-    raw = client_id.encode()
-    return base64.urlsafe_b64encode(b"\x0a" + bytes([len(raw)]) + raw).rstrip(b"=").decode()
 
 
 def remember_verified(tokens: LakehouseTokens, subject: str, token: str) -> None:
@@ -86,6 +86,119 @@ class BrowserKey:
         body.update(claims)
         head = {"typ": "dpop+jwt", "alg": "ES256", "jwk": self._key.as_dict(private=False)} | dict(header or {})
         return jws.serialize_compact(head, json.dumps({k: v for k, v in body.items() if v is not None}).encode(), self._key, algorithms=[str(head["alg"])])
+
+
+#: The issuer a cluster's ServiceAccount tokens name (k3s's default), and the API server's own audience.
+CLUSTER_ISSUER: Final = "https://kubernetes.default.svc.cluster.local"
+API_AUDIENCE: Final = CLUSTER_ISSUER
+#: The audience rask's catalog verifies a ServiceAccount token for (`RASK_SA_AUDIENCE`), and the longest lifetime it
+#: admits one minted with (`RASK_SA_MAX_TOKEN_SECONDS`), as the dev estate runs it.
+LAKEHOUSE_SA_AUDIENCE: Final = "rask-catalog"
+LAKEHOUSE_SA_MAX_SECONDS: Final = 3600
+#: What a projected token lives for in the chart's pods.
+PROJECTED_SECONDS: Final = 600
+
+
+class ServiceAccountRefusedError(Exception):
+    """A bearer a ServiceAccount door refuses; its message says why."""
+
+
+class ServiceAccountIssuer:
+    """A cluster's ServiceAccount token issuer on a loopback port; see the module docstring."""
+
+    def __init__(self) -> None:
+        self._key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self._kid = uuid.uuid4().hex[:8]
+        self.issuer = CLUSTER_ISSUER
+        #: The bearer each document request carried, in order (``""`` for none).
+        self.fetches: list[tuple[str, str]] = []
+        issuer = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                del format, args
+
+            def _answer(self, status: int, body: dict[str, Any]) -> None:
+                payload = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def do_GET(self) -> None:
+                bearer = (self.headers.get("authorization") or "").removeprefix("Bearer ")
+                issuer.fetches.append((self.path, bearer))
+                try:
+                    issuer.verify(bearer, audience=API_AUDIENCE, max_lifetime=86_400)
+                except ServiceAccountRefusedError:
+                    self._answer(401, {"kind": "Status", "status": "Failure", "reason": "Unauthorized", "code": 401})
+                    return
+                if self.path == "/.well-known/openid-configuration":
+                    self._answer(
+                        200,
+                        {
+                            "issuer": issuer.issuer,
+                            "jwks_uri": f"{issuer.address}/openid/v1/jwks",
+                            "response_types_supported": ["id_token"],
+                            "subject_types_supported": ["public"],
+                            "id_token_signing_alg_values_supported": ["RS256"],
+                        },
+                    )
+                elif self.path == "/openid/v1/jwks":
+                    public = RSAAlgorithm.to_jwk(issuer._key.public_key(), as_dict=True)
+                    self._answer(200, {"keys": [public | {"kid": issuer._kid, "use": "sig", "alg": "RS256"}]})
+                else:
+                    self._answer(404, {})
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.address = f"http://127.0.0.1:{self._server.server_address[1]}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def mint(self, account: str, *, audience: str, lifetime: int = PROJECTED_SECONDS, namespace: str = "workbench") -> str:
+        """A token for the ServiceAccount ``namespace``/``account`` at ``audience``, as a projection names it."""
+        now = int(time.time())
+        body = {
+            "iss": self.issuer,
+            "sub": f"system:serviceaccount:{namespace}:{account}",
+            "aud": [audience],
+            "iat": now,
+            "nbf": now,
+            "exp": now + lifetime,
+            "kubernetes.io": {"namespace": namespace, "serviceaccount": {"name": account}},
+        }
+        return jwt.encode(body, self._key, algorithm="RS256", headers={"kid": self._kid})
+
+    def project(self, path: Path, account: str, *, audience: str, lifetime: int = PROJECTED_SECONDS, namespace: str = "workbench") -> Path:
+        """Write a fresh token to ``path``, as the kubelet writes (and rewrites) a projected token's file."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self.mint(account, audience=audience, lifetime=lifetime, namespace=namespace), encoding="utf-8")
+        return path
+
+    def verify(self, token: str, *, audience: str, max_lifetime: int = LAKEHOUSE_SA_MAX_SECONDS) -> str:
+        """The principal ``token`` proves at a door verifying for ``audience``.
+
+        Raises:
+            ServiceAccountRefusedError: the token is not this issuer's, not for ``audience``, expired, minted for longer
+                than ``max_lifetime``, or names no ServiceAccount.
+        """
+        try:
+            claims = jwt.decode(
+                token, self._key.public_key(), algorithms=["RS256"], audience=audience, issuer=self.issuer, options={"require": ["exp", "iat", "sub"]}
+            )
+        except jwt.PyJWTError as exc:
+            raise ServiceAccountRefusedError(str(exc)) from exc
+        if claims["exp"] - claims["iat"] > max_lifetime:
+            raise ServiceAccountRefusedError(f"minted for {claims['exp'] - claims['iat']} s, past {max_lifetime} s")
+        namespace, _, name = str(claims["sub"]).removeprefix("system:serviceaccount:").partition(":")
+        if not str(claims["sub"]).startswith("system:serviceaccount:") or not namespace or not name:
+            raise ServiceAccountRefusedError(f"{claims['sub']!r} names no ServiceAccount")
+        return f"kubernetes~{claims['sub']}"
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
 
 
 class Provider:
@@ -136,7 +249,7 @@ class Provider:
                             "token_endpoint": f"{provider.issuer}/token",
                             "authorization_endpoint": f"{provider.issuer}/auth",
                             "id_token_signing_alg_values_supported": ["RS256"],
-                            "grant_types_supported": ["authorization_code", "client_credentials", "refresh_token", TOKEN_EXCHANGE],
+                            "grant_types_supported": ["authorization_code", "refresh_token", TOKEN_EXCHANGE],
                         }
                         | ({"dpop_signing_alg_values_supported": ["ES256"]} if provider.shape == "keycloak" else {}),
                     )
@@ -211,13 +324,6 @@ class Provider:
         expected = "Basic " + base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
         if authorization != expected:
             return 401, {"error": "invalid_client"}
-        if form.get("grant_type") == "client_credentials":
-            if self.shape == "dex":
-                if LAKEHOUSE_AUDIENCE_SCOPE not in (form.get("scope") or "").split():
-                    return 200, self._issued(self.mint(dex_client_subject(CLIENT_ID), audience=CLIENT_ID))
-                token = self.mint(dex_client_subject(CLIENT_ID), audience=[LAKEHOUSE_AUDIENCE, CLIENT_ID], azp=CLIENT_ID)
-                return 200, self._issued(token)
-            return 200, self._issued(self.mint(f"service-account-{CLIENT_ID}", audience=form.get("audience") or LAKEHOUSE_AUDIENCE))
         if self.shape == "dex" and form.get("grant_type") == TOKEN_EXCHANGE:
             # Dex exchanges a token only for the upstream connector named by `connector_id`, never one of its own.
             return 400, {"error": "invalid_request", "error_description": "Requested connector does not exist."}

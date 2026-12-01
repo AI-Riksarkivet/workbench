@@ -30,7 +30,7 @@ from workbench.governed.fga import Authorizer, Grant
 from workbench.governed.identity import Caller, PersonVerifier
 from workbench.governed.oidc import ProviderUnavailableError
 from workbench.governed.settings import LakehouseDelegation
-from workbench.governed.token_exchange import Delegation, LakehouseCaller, LakehouseTokens, PersonTokens
+from workbench.governed.token_exchange import Delegation, LakehouseCaller, PersonTokens, ServiceToken
 
 
 #: The subject when authentication is off. Named so a grep for who can act without a token finds one place.
@@ -97,7 +97,8 @@ def _public_url(request: Request, settings: AuthDepsSettings) -> str:
     return f"{public_url.rstrip('/')}{path}"
 
 
-#: The principal key the lakehouse sees this service read as, on its own client-credentials token.
+#: The principal key every per-caller cache keys this service's own reads on (the lakehouse names it by its
+#: ServiceAccount, `kubernetes~system:serviceaccount:<ns>:<sa>`).
 SERVICE_SUBJECT: Final = "workbench-service"
 
 
@@ -127,21 +128,18 @@ def _passed_on(settings: AuthDepsSettings, caller: Caller, people: PersonTokens)
 
 
 def lakehouse_service_caller(request: Request, settings: AuthDepsSettings) -> LakehouseCaller:
-    """This service as the lakehouse reads it: its own client-credentials token (`LakehouseTokens.for_service`), or no
-    token where no lakehouse catalog is read over its REST door. No person's token is held or used.
+    """This service as the lakehouse reads it: the pod's own projected token (`ServiceToken`), or no token where no
+    lakehouse catalog is read over its REST door. No person's token is held or used.
 
     Raises:
-        ServiceUnavailableError: the service reads a lakehouse catalog and names no confidential client.
+        ServiceUnavailableError: the service reads a lakehouse catalog and mounts no token of its own.
     """
-    tokens: LakehouseTokens | None = getattr(request.app.state, "lakehouse_tokens", None)
-    if tokens is None:
+    own: ServiceToken | None = getattr(request.app.state, "service_token", None)
+    if own is None:
         if getattr(settings, "reads_lakehouse", False):
-            raise ServiceUnavailableError(
-                "this service names no confidential client to read the lakehouse as itself: set WORKBENCH_OIDC_CLIENT_ID, "
-                "WORKBENCH_OIDC_CLIENT_SECRET_FILE and WORKBENCH_LAKEHOUSE_AUDIENCE"
-            )
+            raise ServiceUnavailableError("this service mounts no token of its own to read the lakehouse as itself: set WORKBENCH_LAKEHOUSE_TOKEN_FILE")
         return LakehouseCaller(subject=SERVICE_SUBJECT)
-    return LakehouseCaller(subject=SERVICE_SUBJECT, token=tokens.for_service, service=tokens.for_service)
+    return LakehouseCaller(subject=SERVICE_SUBJECT, token=own.read, service=own.read)
 
 
 class AuthDeps:
@@ -237,10 +235,10 @@ def make_auth_deps(settings_dep: Any) -> AuthDeps:
 
     def _as_lakehouse_caller(request: Request, settings: AuthDepsSettings, caller: Caller | None) -> LakehouseCaller:
         person = _as_person(request, settings, caller)
-        own: LakehouseTokens | None = getattr(request.app.state, "lakehouse_tokens", None)
+        own: ServiceToken | None = getattr(request.app.state, "service_token", None)
         # The workbench's own token rides beside the person's, for a lakehouse source the deployment reads as the
         # workbench (`workbench.sources.SourceIdentity.SERVICE`); a source of any other kind is sent neither.
-        return person if own is None else person.model_copy(update={"service": own.for_service})
+        return person if own is None else person.model_copy(update={"service": own.read})
 
     def _as_person(request: Request, settings: AuthDepsSettings, caller: Caller | None) -> LakehouseCaller:
         if caller is None:

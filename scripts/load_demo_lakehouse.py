@@ -1,8 +1,7 @@
-"""Load the demo datasets into a rask lakehouse through its catalog's doors, as the loader's own client. DEVELOPMENT ONLY.
+"""Load the demo datasets into a rask lakehouse through its catalog's doors, as the loader's own pod. DEVELOPMENT ONLY.
 
     python -m scripts.load_demo_lakehouse --catalog <the catalog's REST door> --namespace <warehouse>$<namespace> \\
-        --issuer <issuer> [--discovery-url <url>] --audience <the lakehouse's audience> [--audience-scope <scope>] \\
-        --client-id <the loader's client> --client-secret-file <its secret, a file>
+        --token-file <the pod's projected ServiceAccount token for the lakehouse's audience>
 
 The chart's development Job runs it (`chart/templates/demo-lakehouse.yaml`, `demo.lakehouse`), from the media image,
 which carries this file and the definitions it loads. It writes the demo datasets the local stack seeds (the page corpus,
@@ -39,8 +38,9 @@ refuses a table that holds a version, a namespace's create one that exists, and 
 once, and the run that is refused reads back what the other wrote and judges it as it judges anything already there.
 
 The warehouse, the first segment of ``--namespace``, is the lakehouse's own and is never created here. The token is the
-loader's own, by client credentials at its issuer, its secret read from the mounted file (`LakehouseTokens.for_service`),
-and asked for before every catalog call (`connect_catalog`).
+loader's own: its pod's projected ServiceAccount token for the lakehouse's audience, which the lakehouse names
+`kubernetes~system:serviceaccount:<ns>:<sa>`, read from its file before every catalog call (`ServiceToken`,
+`connect_catalog`), so a token the kubelet rotated during a run is the next call's.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from __future__ import annotations
 import argparse
 import sys
 from enum import StrEnum
+from pathlib import Path
 from typing import Final
 
 import lance
@@ -68,7 +69,7 @@ from lance_namespace import (
 from pydantic import BaseModel, Field
 
 from scripts.seed_demo_corpus import DATASETS
-from workbench.governed.token_exchange import LakehouseTokens
+from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit.catalog import connect_catalog
 from workbench.naming import CATALOG_DELIMITER
 
@@ -231,30 +232,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="load_demo_lakehouse", description="Load the demo datasets into a lakehouse through its catalog's doors.")
     parser.add_argument("--catalog", required=True, help="the catalog's REST door")
     parser.add_argument("--namespace", required=True, help="<warehouse>$<namespace>: the namespace the datasets are loaded under")
-    parser.add_argument("--issuer", required=True, help="the identity provider's issuer")
-    parser.add_argument("--discovery-url", default=None, help="where the provider's discovery is read, when not at the issuer")
-    parser.add_argument("--audience", required=True, help="the lakehouse's audience")
-    parser.add_argument("--audience-scope", default=None, help="the scope the provider issues that audience for (Dex)")
-    parser.add_argument("--client-id", required=True, help="the loader's confidential client")
-    parser.add_argument("--client-secret-file", required=True, help="the file holding its secret")
+    parser.add_argument("--token-file", required=True, type=Path, help="the pod's projected ServiceAccount token for the lakehouse's audience")
     args = parser.parse_args()
     namespace = args.namespace.split(CATALOG_DELIMITER)
     if len(namespace) < 2 or not all(namespace):
         parser.error(f"--namespace {args.namespace!r} is not <warehouse>{CATALOG_DELIMITER}<namespace>")
-    tokens = LakehouseTokens(
-        issuer=args.issuer,
-        audience=args.audience,
-        client_id=args.client_id,
-        client_secret_file=args.client_secret_file,
-        audience_scope=args.audience_scope,
-        discovery_url=args.discovery_url,
-    )
+    own = ServiceToken(path=args.token_file)
     try:
-        report = load(connect_catalog(args.catalog, token=tokens.for_service), namespace)
+        report = load(connect_catalog(args.catalog, token=own.read), namespace)
     except Exception as exc:  # the namespace every dataset is under could not be made: said in one line
         raise SystemExit(f"load_demo_lakehouse: {CATALOG_DELIMITER.join(namespace)}: {type(exc).__name__}: {exc}") from exc
-    finally:
-        tokens.close()
     if report.left:
         raise SystemExit(1)
     if not report.written:

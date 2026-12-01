@@ -1,8 +1,9 @@
 {{- /*
 The viewer and search, from the one `media` image: each reads a lakehouse through the catalog's doors as the person, on
 the token `auth.lakehouse.delegation` says (exchanged, or the person's own passed on), and the viewer also reads a signed
-media link's one cell as itself. Every other source is read only by its declared `readers`, which the workbench's own
-OpenFGA decides, so beside such a source each carries the store's settings and its credential, as the annotator does.
+media link's one cell as itself, on its pod's projected token. Every other source is read only by its declared
+`readers`, which the workbench's own OpenFGA decides, so beside such a source each carries the store's settings and its
+pod's token for it, as the annotator does.
 Each is published at its own prefix on the Gateway the annotator's route attaches to, rewritten to the service's root, so
 the prefix is what the browser's DPoP proofs name.
 */ -}}
@@ -15,9 +16,6 @@ the prefix is what the browser's DPoP proofs name.
 {{- if $s.enabled }}
 {{- $name := printf "%s-%s" $r $service -}}
 {{- $selector := dict "app.kubernetes.io/name" "workbench" "app.kubernetes.io/instance" $r "app.kubernetes.io/component" $service -}}
-{{- /* The viewer reads a signed link's cell as itself, so it holds the confidential client; search reads only as the
-person, so it holds it only where it exchanges the person's token. */ -}}
-{{- $client := and (include "workbench.lakehouseAuth" $) (or (eq $service "viewer") (eq $.Values.auth.lakehouse.delegation "exchange")) }}
 {{- $store := and $.Values.auth.enabled (include "workbench.decidesASource" $) }}
 ---
 apiVersion: v1
@@ -124,11 +122,8 @@ spec:
             {{- end }}
             {{- if $.Values.auth.enabled }}
             {{- include "workbench.oidcEnv" (list $ (include "workbench.publicUrl" (list $ $s.prefix))) | nindent 12 }}
-            {{- if $client }}
-            {{- include "workbench.lakehouseEnv" $ | nindent 12 }}
-            {{- else if include "workbench.lakehouseAuth" $ }}
-            - { name: WORKBENCH_LAKEHOUSE_AUDIENCE, value: {{ required "auth.lakehouse.audience: the lakehouse's audience" $.Values.auth.lakehouse.audience | quote }} }
-            - { name: WORKBENCH_LAKEHOUSE_DELEGATION, value: {{ $.Values.auth.lakehouse.delegation | quote }} }
+            {{- if include "workbench.lakehouseAuth" $ }}
+            {{- include "workbench.lakehouseEnv" (list $ $service) | nindent 12 }}
             {{- end }}
             {{- if $store }}
             {{- include "workbench.fgaEnv" $ | nindent 12 }}
@@ -161,11 +156,11 @@ spec:
             {{- if eq $service "viewer" }}
             - { name: media-url-key, mountPath: /var/run/secrets/viewer/media-url-key, readOnly: true }
             {{- end }}
-            {{- if $client }}
-            - { name: oidc-client, mountPath: /var/run/secrets/workbench/oidc-client, readOnly: true }
+            {{- if $.Values.auth.enabled }}
+            {{- include "workbench.lakehouseMount" (list $ $service) | nindent 12 }}
             {{- end }}
-            {{- if and $store $.Values.auth.fga.credential.name }}
-            - { name: fga-credential, mountPath: /var/run/secrets/workbench/fga, readOnly: true }
+            {{- if $store }}
+            {{- include "workbench.fgaMount" $ | nindent 12 }}
             {{- end }}
             {{- if $.Values.storeIdentity.audience }}
             - { name: store-identity, mountPath: /var/run/secrets/workbench/store, readOnly: true }
@@ -185,18 +180,11 @@ spec:
             secretName: {{ required "media.viewer.mediaUrlKey.name: the Secret holding the viewer's media-URL signing key" $s.mediaUrlKey.name }}
             items: [{ key: {{ $s.mediaUrlKey.key }}, path: media-url-key }]
         {{- end }}
-        {{- if $client }}
-        - name: oidc-client
-          secret:
-            secretName: {{ required "auth.oidc.client.secret.name: the Secret holding the workbench client's secret" $.Values.auth.oidc.client.secret.name }}
-            items: [{ key: {{ $.Values.auth.oidc.client.secret.key }}, path: client-secret }]
+        {{- if $.Values.auth.enabled }}
+        {{- include "workbench.lakehouseVolume" (list $ $service) | nindent 8 }}
         {{- end }}
-        {{- if and $store $.Values.auth.fga.credential.name }}
-        # The workbench store's preshared key alone, mounted by the kubelet.
-        - name: fga-credential
-          secret:
-            secretName: {{ $.Values.auth.fga.credential.name }}
-            items: [{ key: {{ $.Values.auth.fga.credential.key }}, path: preshared-key }]
+        {{- if $store }}
+        {{- include "workbench.fgaVolume" $ | nindent 8 }}
         {{- end }}
         {{- with $.Values.storeIdentity.audience }}
         # The pod's own identity at a store that trusts the cluster's tokens, for that audience alone.

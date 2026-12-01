@@ -59,7 +59,7 @@ async def _open_state(app: FastAPI, state: AppState) -> None:
     store = await AnnotatorStore.open(settings)
     runner = PublishRunner(
         store,
-        getattr(app.state, "lakehouse_tokens", None),
+        getattr(app.state, "service_token", None),
         lease_seconds=settings.publish_lease_seconds,
         redrive_seconds=settings.publish_redrive_seconds,
         concurrency=settings.publish_concurrency,

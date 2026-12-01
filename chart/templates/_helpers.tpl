@@ -221,13 +221,32 @@ store as the annotator does, and with sign-in on a service declaring one refuses
 {{- end -}}
 
 {{- /* The workbench's own OpenFGA store, as the annotator, its model writer, and the viewer and search beside a source the
-workbench authorizes (`workbench.decidesASource`) reach it. */ -}}
+workbench authorizes (`workbench.decidesASource`) reach it: each presents its pod's projected ServiceAccount token for
+the store's audience (`auth.fga.identity`), which the kubelet issues and rotates and the client reads at every request. */ -}}
 {{- define "workbench.fgaEnv" -}}
 - { name: WORKBENCH_FGA_ENABLED, value: "true" }
 - { name: WORKBENCH_FGA_API_URL, value: {{ required "auth.fga.apiUrl: the platform's OpenFGA" .Values.auth.fga.apiUrl | quote }} }
 - { name: WORKBENCH_FGA_STORE, value: {{ .Values.auth.fga.store | quote }} }
-{{- if .Values.auth.fga.credential.name }}
-- { name: WORKBENCH_FGA_CREDENTIAL_FILE, value: /var/run/secrets/workbench/fga/preshared-key }
+{{- if .Values.auth.fga.identity.audience }}
+- { name: WORKBENCH_FGA_CREDENTIAL_FILE, value: /var/run/secrets/workbench/fga/token }
+{{- end }}
+{{- end -}}
+
+{{- define "workbench.fgaMount" -}}
+{{- if .Values.auth.fga.identity.audience }}
+- { name: fga-identity, mountPath: /var/run/secrets/workbench/fga, readOnly: true }
+{{- end }}
+{{- end -}}
+
+{{- define "workbench.fgaVolume" -}}
+{{- with .Values.auth.fga.identity }}
+{{- if .audience }}
+# The pod's own identity at the workbench's OpenFGA, for that audience alone.
+- name: fga-identity
+  projected:
+    sources:
+      - serviceAccountToken: { path: token, audience: {{ .audience | quote }}, expirationSeconds: {{ .expirationSeconds }} }
+{{- end }}
 {{- end }}
 {{- end -}}
 
@@ -292,24 +311,73 @@ the app refuse a provider that offers no DPoP, and never lets it sign in without
 {{- $mode -}}
 {{- end -}}
 
-{{- /* How a person's read reaches the lakehouse, and the workbench's confidential client for its own token. */ -}}
+{{- /* Whether a service reads or writes the lakehouse as itself, on its pod's own token: the annotator (a publish), the
+viewer (a signed media link's cell), and any service where the lakehouse source is read as the workbench. `list root
+service`. */ -}}
+{{- define "workbench.lakehouseAsItself" -}}
+{{- $root := index . 0 -}}{{- $service := index . 1 -}}
+{{- if include "workbench.lakehouseAuth" $root -}}
+{{- $lake := include "workbench.lakehouse" $root | fromJson -}}
+{{- if or (has $service (list "annotator" "viewer")) (eq ($lake.identity | default "person") "service") }}true{{ end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* How a person's read reaches the lakehouse (exchanged by the workbench's client at the issuer, or passed on), and the
+service's own identity there, its pod's projected token (`auth.lakehouse.identity`). `list root service`. */ -}}
 {{- define "workbench.lakehouseEnv" -}}
-{{- $l := .Values.auth.lakehouse -}}
+{{- $root := index . 0 -}}{{- $service := index . 1 -}}
+{{- $l := $root.Values.auth.lakehouse -}}
 {{- if not (has $l.delegation (list "exchange" "forward")) }}{{ fail (printf "auth.lakehouse.delegation=%v: exchange (the provider exchanges its own tokens, RFC 8693) or forward (the person's token already names the lakehouse's audience)" $l.delegation) }}{{ end -}}
-{{- if and (eq $l.delegation "forward") .Values.auth.oidc.dpopRequired }}{{ fail "auth.lakehouse.delegation=forward passes the person's token on, which a DPoP-bound token never is: set auth.oidc.dpopRequired=false for a provider that binds no token, or exchange" }}{{ end -}}
-- { name: WORKBENCH_OIDC_CLIENT_ID, value: {{ required "auth.oidc.client.id: the workbench's confidential client" .Values.auth.oidc.client.id | quote }} }
-- { name: WORKBENCH_OIDC_CLIENT_SECRET_FILE, value: /var/run/secrets/workbench/oidc-client/client-secret }
+{{- if and (eq $l.delegation "forward") $root.Values.auth.oidc.dpopRequired }}{{ fail "auth.lakehouse.delegation=forward passes the person's token on, which a DPoP-bound token never is: set auth.oidc.dpopRequired=false for a provider that binds no token, or exchange" }}{{ end -}}
 - { name: WORKBENCH_LAKEHOUSE_AUDIENCE, value: {{ required "auth.lakehouse.audience: the lakehouse's audience" $l.audience | quote }} }
 - { name: WORKBENCH_LAKEHOUSE_DELEGATION, value: {{ $l.delegation | quote }} }
-{{- with $l.audienceScope }}
-- { name: WORKBENCH_LAKEHOUSE_AUDIENCE_SCOPE, value: {{ . | quote }} }
+{{- if eq $l.delegation "exchange" }}
+- { name: WORKBENCH_OIDC_CLIENT_ID, value: {{ required "auth.oidc.client.id: the workbench's confidential client, which exchanges a person's token at the issuer" $root.Values.auth.oidc.client.id | quote }} }
+- { name: WORKBENCH_OIDC_CLIENT_SECRET_FILE, value: /var/run/secrets/workbench/oidc-client/client-secret }
+{{- end }}
+{{- if include "workbench.lakehouseAsItself" (list $root $service) }}
+- { name: WORKBENCH_LAKEHOUSE_TOKEN_FILE, value: /var/run/secrets/workbench/lakehouse/token }
+{{- end }}
+{{- end -}}
+
+{{- define "workbench.lakehouseMount" -}}
+{{- $root := index . 0 -}}{{- $service := index . 1 -}}
+{{- if include "workbench.lakehouseAuth" $root }}
+{{- if eq $root.Values.auth.lakehouse.delegation "exchange" }}
+- { name: oidc-client, mountPath: /var/run/secrets/workbench/oidc-client, readOnly: true }
+{{- end }}
+{{- if include "workbench.lakehouseAsItself" (list $root $service) }}
+- { name: lakehouse-identity, mountPath: /var/run/secrets/workbench/lakehouse, readOnly: true }
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- define "workbench.lakehouseVolume" -}}
+{{- $root := index . 0 -}}{{- $service := index . 1 -}}
+{{- if include "workbench.lakehouseAuth" $root }}
+{{- if eq $root.Values.auth.lakehouse.delegation "exchange" }}
+# The exchange client's secret alone, which the issuer requires and rotates (docs/DEPLOY.md § Credentials).
+- name: oidc-client
+  secret:
+    secretName: {{ required "auth.oidc.client.secret.name: the Secret holding the exchange client's secret" $root.Values.auth.oidc.client.secret.name }}
+    items: [{ key: {{ $root.Values.auth.oidc.client.secret.key }}, path: client-secret }]
+{{- end }}
+{{- if include "workbench.lakehouseAsItself" (list $root $service) }}
+{{- with $root.Values.auth.lakehouse.identity }}
+# The pod's own identity at the lakehouse, for that audience alone.
+- name: lakehouse-identity
+  projected:
+    sources:
+      - serviceAccountToken: { path: token, audience: {{ required "auth.lakehouse.identity.audience: the audience the lakehouse verifies a pod's token for" .audience | quote }}, expirationSeconds: {{ .expirationSeconds }} }
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end -}}
 
 {{- define "annotator.authEnv" -}}
 {{ include "workbench.oidcEnv" (list . (include "workbench.publicUrl" (list . .Values.route.prefix))) }}
 {{- if include "workbench.lakehouseAuth" . }}
-{{ include "workbench.lakehouseEnv" . }}
+{{ include "workbench.lakehouseEnv" (list . "annotator") }}
 {{- end }}
 {{ include "workbench.fgaEnv" . }}
 {{- end -}}

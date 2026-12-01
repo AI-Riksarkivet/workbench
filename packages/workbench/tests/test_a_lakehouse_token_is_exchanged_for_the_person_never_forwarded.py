@@ -2,8 +2,9 @@
 
 Against the loopback provider (`tests.identity.Provider`) over a real socket: the service authenticates as its own
 confidential client with the secret its mounted file holds, the request carries the RFC 8693 parameters, the answer is
-cached for the person until shortly before it expires, a refusal is the person's to fix (401), and the workbench's own
-token for its writes is a client-credentials grant, asking for the audience's scope at a provider that reads one (Dex).
+cached for the person until shortly before it expires, a refusal of the person's token is theirs to fix (401), a
+refusal of the client is the service's outage (503), and a provider reached in-cluster at another address than its
+public issuer is asked there.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from pathlib import Path
 import jwt
 import pytest
 
-from tests.identity import CLIENT_ID, CLIENT_SECRET, LAKEHOUSE_AUDIENCE, LAKEHOUSE_AUDIENCE_SCOPE, BrowserKey, Provider, remember_verified
+from tests.identity import CLIENT_ID, CLIENT_SECRET, LAKEHOUSE_AUDIENCE, BrowserKey, Provider, remember_verified
 from workbench.exceptions import ServiceUnavailableError, UnauthorizedError
 from workbench.governed.token_exchange import EXPIRY_MARGIN_SECONDS, LakehouseTokens, PersonTokens
 
@@ -76,42 +77,35 @@ def test_a_persons_token_is_exchanged_once_per_lifetime_as_rfc_8693_asks(oidc_pr
     )
 
 
-def test_a_refused_exchange_is_the_persons_401_and_the_service_takes_its_own_token(oidc_provider: Provider, tmp_path: Path) -> None:
+def test_a_refused_exchange_is_the_persons_401(oidc_provider: Provider, tmp_path: Path) -> None:
     tokens = _tokens(oidc_provider, tmp_path, _Clock())
     remember_verified(tokens, "keycloak~gina", oidc_provider.mint("gina"))
     oidc_provider.refuse_exchange = True
 
     with pytest.raises(UnauthorizedError, match="refused to exchange") as refused:
         tokens.for_person("keycloak~gina")
-    own = jwt.decode(tokens.for_service(), options={"verify_signature": False})
 
     # The person's session to renew, challenged as the door challenges it, so the app asks them to sign in again.
     assert 'error_description="the session must be renewed"' in (refused.value.headers or {}).get("WWW-Authenticate", "")
-    assert (own["sub"], own["aud"]) == (f"service-account-{CLIENT_ID}", LAKEHOUSE_AUDIENCE)
-    assert [r["grant_type"] for r in oidc_provider.requests] == ["urn:ietf:params:oauth:grant-type:token-exchange", "client_credentials"]
 
 
-def test_at_a_dex_reached_in_cluster_the_services_own_token_is_asked_there_with_the_audiences_scope(tmp_path: Path) -> None:
-    """The development cluster's Dex: its documents name the public issuer the browser reaches (`localhost:8080/dex`),
-    which a pod cannot reach, so the token is asked at the in-cluster address the discovery was fetched from."""
-    dex = Provider("dex", public_issuer="http://localhost:9/dex")
+def test_a_provider_reached_in_cluster_is_asked_for_the_exchange_there(tmp_path: Path) -> None:
+    """A provider whose documents name the public issuer the browser reaches, which a pod cannot reach: the exchange is
+    asked at the in-cluster address the discovery was fetched from."""
+    provider = Provider(public_issuer="http://localhost:9/realms/corp")
     secret = tmp_path / "client-secret"
     secret.write_text(CLIENT_SECRET)
     tokens = LakehouseTokens(
-        issuer=dex.issuer,
-        audience=LAKEHOUSE_AUDIENCE,
-        client_id=CLIENT_ID,
-        client_secret_file=str(secret),
-        audience_scope=LAKEHOUSE_AUDIENCE_SCOPE,
-        discovery_url=dex.address,
+        issuer=provider.issuer, audience=LAKEHOUSE_AUDIENCE, client_id=CLIENT_ID, client_secret_file=str(secret), discovery_url=provider.address
     )
+    remember_verified(tokens, "keycloak~gina", provider.mint("gina"))
     try:
-        own = jwt.decode(tokens.for_service(), options={"verify_signature": False})
+        exchanged = jwt.decode(tokens.for_person("keycloak~gina"), options={"verify_signature": False})
     finally:
         tokens.close()
-        dex.close()
+        provider.close()
 
-    assert (own["aud"], own["azp"]) == ([LAKEHOUSE_AUDIENCE, CLIENT_ID], CLIENT_ID)
+    assert (exchanged["sub"], exchanged["aud"]) == ("gina", LAKEHOUSE_AUDIENCE)
 
 
 @pytest.mark.parametrize(

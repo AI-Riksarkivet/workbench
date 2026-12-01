@@ -13,9 +13,10 @@ export type Shape = 'keycloak' | 'dex';
 
 /** The workbench's own public client. */
 export const APP_CLIENT = 'workbench-app';
-/** The workbench's confidential client, which its services exchange and take their own token with. */
-export const SERVICE_CLIENT = 'workbench-services';
-export const SERVICE_SECRET = 'workbench-services-e2e-secret';
+/** The workbench's exchange client at a Keycloak-shaped issuer: its services exchange a person's token with it, and
+ * do nothing else with it. */
+export const EXCHANGE_CLIENT = 'workbench-exchange';
+export const EXCHANGE_SECRET = 'workbench-exchange-e2e-secret';
 /** The lakehouse's audience. */
 export const LAKEHOUSE_AUDIENCE = 'rask-lakehouse';
 /** Dex's cross-client scope for an audience. */

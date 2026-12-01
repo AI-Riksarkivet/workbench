@@ -27,7 +27,7 @@ make deploy-dev          # every step below, in order; each is safe to run again
 | --- | --- | --- |
 | `make dev-images` | builds `media`, `annotator` and `frontend` through Dagger (the shared engine) and publishes them as `workbench-media`, `workbench-annotator`, `workbench-app` tagged with the commit (`git rev-parse --short=12 HEAD`) to `172.17.0.1:5000`; refuses a dirty tree | the tags stay in the registry until rask's `make registry-gc` |
 | `make dev-postgres` | release `workbench-postgres` (`deploy/fixtures/postgres`) in `workbench`, creating the namespace: one PostgreSQL 17 standing in for a platform's (it needs the External Secrets Operator), with a database and a role each for the annotator's state and OpenFGA's tuples, every password generated in the cluster, and a certificate of its own so clients verify it (`<release>-ca`); only the namespace's pods reach it, over TLS | `make dev-undeploy-postgres`, which removes the claim too: the passwords are made again at the next install, and the server takes them only on an empty data directory |
-| `make dev-openfga` | release `workbench-openfga` (`deploy/fixtures/openfga`) in `workbench`: OpenFGA v1.18.3 on the database `openfga` of that PostgreSQL, reading its password from the fixture's password file, its preshared key generated in the cluster. Its config is made once: a change to its database values needs `make dev-undeploy-openfga` first | `make dev-undeploy-openfga` |
+| `make dev-openfga` | release `workbench-openfga` (`deploy/fixtures/openfga`) in `workbench`: OpenFGA v1.18.3 on the database `openfga` of that PostgreSQL, reading its password from the fixture's password file, admitting only a token the cluster's ServiceAccount issuer signed for `workbench-openfga` whose subject is on its allow-list (the release's annotator, viewer, search and model writer), and its issuer mirror (`workbench-openfga-issuer-mirror`, the media image at the commit running `scripts/issuer_mirror.py`), through which it reads the cluster's keys. Its config is one file (`chart/files/config.yaml`), which the suite also starts OpenFGA on; a changed one rolls the server. Its policies admit only the release's annotator, viewer and search pods (and the model writer) to the HTTP API (not gRPC 8081 or metrics 2112), and only the server to the mirror, whose egress is DNS and the API server | `make dev-undeploy-openfga` |
 | `make dev-model-stand-in` | release `workbench-model-stand-in` (`deploy/fixtures/model-stand-in`) in `workbench`: the annotator's image at the commit, run as the stand-in model endpoint (`python -m annotator.model_endpoint.stand_in`), which speaks the model protocol and holds no model; `deploy/values-dev.yaml` names it as `models.endpoint.url` | `make dev-undeploy-model-stand-in` |
 | `make dev-release` | release `workbench` from `chart/` with `deploy/values-dev.yaml` and the commit's image tags (`--reset-values`, nothing read back from a release): the four workloads, the HTTPRoutes under `workbench.localhost`, the NetworkPolicies, the model writer job, the development Secrets, and the demo source (below) | `make dev-undeploy-release` (the demo claim stays, until the namespace goes) |
 | `make dev-readback` | waits for every Deployment and the PostgreSQL fixture in `workbench` and asks the Gateway for the app's `/config.json` under `workbench.localhost` | none needed |
@@ -42,14 +42,18 @@ each for one of rask's releases:
 
 - `deploy/dex-client.yaml`, for rask's Dex fixture: the public client `workbench-app` (PKCE, redirect
   `http://workbench.localhost:8080/auth/callback`, and its CORS origin `http://workbench.localhost:8080`), the
-  confidential client `workbench-services`, the development-only test client `workbench-dev-live-suite` with
-  `trustedPeers: [workbench-dev-live-suite]` on `workbench-app` (the live suite, below), and the development-only demo
-  loader's client `workbench-demo-loader` (the demo in the lakehouse, below). The confidential clients' secrets are
-  literals in that file, because the fixture takes a confidential client's secret only as a literal: they are
-  development values, and a platform's IdP registers neither the test client, the loader nor the peer.
-- `deploy/lakehouse-client.yaml`, for rask's own release: two declared grants, which the catalog writes and keeps
-  itself: `reader` on the warehouse `acme` for the workbench's own identity `dex-client~workbench-services`, and
-  `writer` there for the demo loader's `dex-client~workbench-demo-loader`.
+  development-only test client `workbench-dev-live-suite` with `trustedPeers: [workbench-dev-live-suite]` on
+  `workbench-app` (the live suite, below), and the public reader client `workbench-reader`. The test client's secret is
+  a literal in that file, because the fixture takes a confidential client's secret only as a literal: a development
+  value, and a platform's IdP registers neither the test client nor the peer. No workbench service holds a client
+  there: each presents its pod's projected ServiceAccount token (§ Credentials).
+- `deploy/lakehouse-client.yaml`, for rask's own release: three declared grants, which the catalog writes and keeps
+  itself, each to a ServiceAccount of the release, the principal rask names a pod's projected token by
+  (`kubernetes~system:serviceaccount:<namespace>:<account>`): `reader` on the warehouse `acme` for the viewer
+  (`…:workbench:workbench-viewer`), which reads a signed media link's cell as itself, and for the annotator
+  (`…:workbench:workbench-annotator`), which reads the tables a publish names as its inputs, and `writer` there for the
+  demo loader's Job (`…:workbench:workbench-demo-load`). The annotator's `writer` on the publish warehouse `annotations`
+  (`…:workbench:workbench-annotator`) returns once rask can declare that warehouse (rask #883).
 
 ```bash
 # in rask's checkout: two lists of values files, appended after rask's own
@@ -84,10 +88,12 @@ a review, a publish into the publish warehouse read back through the catalog wit
 again (the published table stays: the tenant's admin holds no grant in the publish warehouse). It signs the
 Dex fixture's demo people in with the password grant through `workbench-dev-live-suite`, asking for both audiences
 (`audience:server:client_id:workbench-app` and `audience:server:client_id:rask-lakehouse`), so one token is taken by the
-workbench's doors and by the lakehouse; no app client and no lakehouse client can give a script that token. Every
-address and both client secrets are derived from `deploy/values-dev.yaml`, `deploy/dex-client.yaml` and the cluster
-(`scripts/dev_live_suite.py`: the Services' ClusterIPs, the Gateway's address as `make dev-readback` reads it); the
-secrets, literals in git, are handed to the suite as files. Arguments for pytest go in `LIVE_SUITE_ARGS`.
+workbench's doors and by the lakehouse; no app client and no lakehouse client can give a script that token. It
+publishes as the annotator does, on a token of the annotator's ServiceAccount for the lakehouse's audience
+(`kubectl create token workbench-annotator --audience rask-catalog --duration 600s`, a TokenRequest the API server signs
+and stores nothing of). Every address and credential is derived from `deploy/values-dev.yaml`, `deploy/dex-client.yaml`
+and the cluster (`scripts/dev_live_suite.py`: the Services' ClusterIPs, the Gateway's address as `make dev-readback`
+reads it); the test client's secret, a literal in git, and the token are handed to the suite as files. Arguments for pytest go in `LIVE_SUITE_ARGS`.
 
 It needs the workbench deployed (`make deploy-dev`) and the test client at the lakehouse's Dex, which arrives at the
 lakehouse's next Dex fixture deploy with this file (`K3S_DEX_EXTRA_VALUES`, above). That deploy rolls Dex, whose state
@@ -179,9 +185,9 @@ The same four demo datasets (the page corpus, the recordings, the films and the 
 be described, sampled, assisted and judged end to end: `lake~acme$workbench_demo$corpus`, `$recordings`, `$films` and
 `$letters`, each a namespace of the warehouse `acme`. `demo.lakehouse.enabled` renders a Job
 `workbench-demo-load-<digest>` (named as the seed's is, by its whole pod template) that runs
-`python -m scripts.load_demo_lakehouse` from the media image as the confidential client `workbench-demo-loader`: it takes
-its own client-credentials token at the dev Dex (its secret the Secret `workbench-demo-loader-client`, rendered from
-`dev.secrets.demoLoaderClientSecret` and mounted as a file), and writes through the catalog's doors: each namespace,
+`python -m scripts.load_demo_lakehouse` from the media image as its own pod: it presents its ServiceAccount's projected
+token for the lakehouse's audience (`workbench-demo-load`, `auth.lakehouse.identity`), read from its file at every
+call, and writes through the catalog's doors: each namespace,
 each table through `CreateTable` (its rows as one Arrow IPC body, written and committed by the catalog in that one
 request), and each dataset's full-text index on its row table's `text` (built with pylance on the table
 opened through the namespace and committed at `version/create`; the catalog's own index doors answer 406). No table carries a descriptor stamp or a `lineage.*`/`rask.*` key;
@@ -202,24 +208,24 @@ before the next `make dev-release`) loads it again. The Job runs one pod at a ti
 ended (`podReplacementPolicy: Failed`), and two runs at once (an upgrade's Job beside an old one still ending) still
 write each table once: the catalog refuses a create of a table that exists, and the refused run reads back the other's.
 
-The grant and the client must be in rask's release before the Job runs (above). The loader's principal is
-`dex-client~workbench-demo-loader` by rask's rule for a client signed in for itself (`<idp id>-client~<client id>`, its
-`lakehouse/governed/principal.py`), as `dex-client~workbench-services` is; the catalog's `GET /management/v1/me` with the
-loader's own token reads it back.
+The grant must be in rask's release before the Job runs (above). The loader's principal is
+`kubernetes~system:serviceaccount:workbench:workbench-demo-load` by rask's rule for a pod's token (its
+`catalog/api/security.py`); the catalog's `GET /management/v1/me` with a token of that account reads it back.
 
 ### Whose grants are whose
 
 The workbench's services read datasets as the person: under Dex, the person's own token is passed on (it names the
 lakehouse's audience), so what a person may read is their own grants, made by their project's administrator at rask's
 doors. Nothing the workbench declares grants people anything. `deploy/lakehouse-client.yaml` declares for the
-workbench's own identity only what it uses as itself: reading the one cell a signed media link names, and writing a
-publish into the warehouse the workbench publishes to (`writer` on `warehouse:annotations`, the chart's
-`publish.warehouse`; ADR 0038), each organisation's into its own namespace, `annotations$<organisation>`, whose readers
+workbench's own pods, each by its ServiceAccount, only what each uses as itself: the viewer reading the one cell a
+signed media link names, and the annotator writing a publish into the warehouse the workbench publishes to (`writer` on
+`warehouse:annotations`, the chart's `publish.warehouse`; ADR 0038; returning with rask #883), each organisation's into
+its own namespace, `annotations$<organisation>`, whose readers
 its administrator grants at the catalog's access door (`docs/PUBLISHED-LABELS.md` § Who reads it). It writes nothing
 in the lakehouse while people label. A publish names the tables its items were read from as its run's inputs, which the
-lakehouse takes only from a writer that may read them, so the workbench's identity reads every warehouse a project's
-items come from (`reader` on `warehouse:acme` here); a publish naming one it may not read is refused before it writes,
-saying which. The `annotations` warehouse itself is declared
+lakehouse takes only from a writer that may read them, so the annotator's ServiceAccount reads every warehouse a
+project's items come from (`reader` on each, beside its `writer` on the publish warehouse); a publish naming one it may
+not read is refused before it writes, saying which. The `annotations` warehouse itself is declared
 with the lakehouse's warehouses; what a published table holds and how a pipeline reads it is `docs/PUBLISHED-LABELS.md`.
 
 ## On a platform
@@ -228,9 +234,9 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
 
 - **Sign-in:** `auth.oidc.issuer`, `idpId` (the lakehouse's idp id for the same issuer, so a grant in either names the
   same person), `audience`, `publicOrigin`, and `dpopRequired` (on where the provider binds tokens). Register a public
-  client for the app (`app.oidc.clientId`, PKCE, redirect `<publicOrigin>/auth/callback`) and, where the services
-  write to or read the lakehouse as themselves, a confidential client (`auth.oidc.client.id`) whose secret is a Secret
-  the platform provides (`auth.oidc.client.secret.name`).
+  client for the app (`app.oidc.clientId`, PKCE, redirect `<publicOrigin>/auth/callback`) and, where people's reads are
+  exchanged (`auth.lakehouse.delegation: exchange`), the exchange client (`auth.oidc.client.id`) whose secret is a
+  Secret the platform provides (`auth.oidc.client.secret.name`; § Credentials).
 - **What the lakehouse needs of the platform**, where the workbench reads one (rask's `docs/OPERATORS.md` § 1 and § 9, at
   the commit `docs/rask/PROVENANCE.md` names): its catalog keeps its governance records in a PostgreSQL database of its
   own, `catalog` by default, which the platform's DBA creates once with its roles; every session to it is a credential
@@ -247,11 +253,13 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   its id: a table that stands gives the publish its version; one that does not is sent again after a 503, and after an
   unknown outcome, or a read-back that fails, the publish fails saying so, and publishing again converges on the same
   table.
-- **The workbench's own grant in the lakehouse:** that confidential client, signed in for itself (the machine
-  `<idp id>-client~<client id>`), reads the one cell a signed media link names, so it needs `reader` on each warehouse
-  whose datasets the viewer signs links for; without it every picture and recording fails to load. The platform's
-  lakehouse install declares it, as the development estate's does (`deploy/lakehouse-client.yaml`: one
-  `catalog.declared.grants` entry per warehouse), or an administrator makes it at the catalog's access doors.
+- **The workbench's own grants in the lakehouse:** each pod's ServiceAccount is its principal there
+  (`kubernetes~system:serviceaccount:<namespace>:<release>-<component>`). The viewer's reads the one cell a signed media
+  link names, so it needs `reader` on each warehouse whose datasets the viewer signs links for; without it every picture
+  and recording fails to load. The annotator's needs `writer` on the publish warehouse and `reader` on each warehouse a
+  project's items come from. The platform's lakehouse install declares them, as the development estate's does
+  (`deploy/lakehouse-client.yaml`: one `catalog.declared.grants` entry each), or an administrator makes them at the
+  catalog's access doors.
 - **Staying signed in across a reload:** `app.oidc.silentSignIn` (on by default) makes the app's first sign-in in a
   tab ask with `prompt=none`, so an issuer holding the person's login session signs them in again with no form. The
   provider must keep a login session of its own and answer `prompt=none` from it (OIDC Core § 3.1.2.1), returning
@@ -283,8 +291,8 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   and `auth.lakehouse.delegation` how a person's read reaches it (`exchange` at a provider that exchanges its own tokens,
   `forward` where it does not), and further issuers each name their own (`auth.oidc.providers[].lakehouse`). Only the
   lakehouse is sent a token and published to.
-- **Authorization:** `auth.fga.apiUrl`, `auth.fga.store`, and the Secret holding the preshared key
-  (`auth.fga.credential`).
+- **Authorization:** `auth.fga.apiUrl` and `auth.fga.store`; the store admits each client by its pod's projected token
+  for `auth.fga.identity.audience` (§ Credentials).
 - **Models:** the workbench deploys none (ADR 0023). `models.endpoint.url` names the model endpoint assist asks: a Ray Serve deployment that speaks the workbench's model protocol, at its route prefix behind Serve's HTTP proxy (`http://<rayservice>-serve-svc:8000/<route prefix>`; ADR 0032, `docs/model-protocol.md` § A Ray Serve deployment); `models.endpoint.audience` is the audience of the ServiceAccount token the annotator presents to it (projected, an hour, read on every call), which the deployment verifies itself against the cluster issuer, with its subject the annotator's ServiceAccount (`system:serviceaccount:<namespace>:<release>-annotator`), since Serve verifies no token; `models.endpoint.timeoutSeconds` is how long an ask may take. With no `url` the release has no assist and the canvas says so. Each model's weights carry their own licence, checked before use.
 - **Secrets:** `media.viewer.mediaUrlKey` names the viewer's signing key; `dev.secrets.enabled` stays off, so git holds
   no secret's value.
@@ -341,6 +349,23 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   the publish completes as it would have. The development fixture has one instance and no backup.
 - **Routes:** `route.parentRefs` and `route.hostnames`; `networkPolicy.enabled` for the release's own policies.
 
+### Credentials
+
+Every credential a workbench pod holds is a file, read when it is used, never an environment value. `make chart-check`
+renders the development overlay and a platform's values and lists every Secret volume and projected token each workload
+mounts with how it is renewed (`scripts/mounted_credentials.py`), and fails on a Secret it names no renewal for or one
+taken through the environment. Per credential, what a platform must provide, and what the workbench does where it
+cannot:
+
+| Credential | Who presents it, to whom | What the platform provides | Where it cannot |
+| --- | --- | --- | --- |
+| A pod's own identity at the lakehouse | the viewer (a signed link's cell), the annotator (a publish), any service reading a lakehouse source as the workbench, the demo loader; to the lakehouse's catalog | a lakehouse that verifies the cluster's ServiceAccount tokens for one audience (`auth.lakehouse.identity.audience`, rask's `RASK_SA_AUDIENCE`, `rask-catalog`) against the cluster's issuer and admits a token minted for the chart's `expirationSeconds` (600; rask admits up to `RASK_SA_MAX_TOKEN_SECONDS`, 3600), and grants to those accounts | nothing to fall back to: a lakehouse that trusts no cluster token refuses every read and write made as the workbench, while people's own reads go on |
+| A pod's own identity at the workbench's OpenFGA | the annotator, the viewer and search beside a source the workbench decides, the model writer Job; to OpenFGA | an OpenFGA with `authn.method: oidc` for `auth.fga.identity.audience` (`workbench-openfga`), the cluster's issuer (`authn.oidc.issuer`, or an issuer mirror and the issuer as an alias where the issuer serves discovery only to a bearer, as k3s does: `deploy/fixtures/openfga`), and its `subjects` the release's accounts (`system:serviceaccount:<namespace>:<release>-annotator`, `-viewer`, `-search`, `-model-writer`). OpenFGA reads its config only at start, so a changed allow-list needs a restart of OpenFGA, never of the workbench | an OpenFGA that offers only a preshared key takes no pod token, and the chart mounts no preshared key: with `auth.fga.identity.audience: ""` the workbench presents nothing, and such a store is left to admit the workbench's pods by the network alone, which no production install should accept |
+| A person's token, exchanged | the annotator, the viewer and search, under `auth.lakehouse.delegation: exchange`; to the issuer's token endpoint, as `auth.oidc.client.id` | an issuer that exchanges its own tokens for the lakehouse's audience (RFC 8693; Keycloak), a confidential client registered there, and its secret in a Secret (`auth.oidc.client.secret`). Where the issuer requires a client secret for it (Dex v2.46.1 authenticates a client by `client_secret_basic` or `client_secret_post` only), the secret is the issuer's to rotate: rotate it at the issuer, let the platform's secret operator refresh the Secret, and the next exchange reads the new file, with no restart. An issuer that authenticates a client by a signed assertion (`private_key_jwt`, or a federated one from the pod's identity) could replace the secret; the workbench does not offer that yet | `forward`: where the issuer binds no token and the sign-in asks for the lakehouse's audience (Dex), the person's own token is passed on and no client exists |
+| Telemetry, the model endpoint, a store | each service; to the OTLP gateway (`otel.identity`), the model endpoint (`models.endpoint.audience`), an object store (`storeIdentity`) | each a projected ServiceAccount token for its audience, verified against the cluster's issuer | none named: no token is presented, and a gateway or endpoint that asks for one refuses |
+| The annotator's and the descriptor reader's database passwords | the annotator, the viewer and search; to the state database | a Secret each today (`state.password`, `state.descriptorReader.password`), read at each new connection | pending #34 change 2: a login per lease from the platform's secret store |
+| The media-URL signing key | the viewer | a Secret (`media.viewer.mediaUrlKey`), read at each signing and verification | pending #34 change 3: the platform's secret store signs the links |
+
 ## Without rask, or beside it
 
 The workbench reads any Lance data a release declares, read-only, beside a lakehouse or with none:
@@ -375,7 +400,7 @@ read by nobody. Every read of such a source is checked as it resolves the source
 whatever else the request names (the dataset list omits it; a descriptor, a page of rows, a row, a search, a page, a
 signed link's mint and its serve refuse it, 403), and a signed link stops serving once the person it was signed for is
 no longer a reader. What such a read answers is cached by the reader's own browser alone (`Cache-Control: private`). The viewer and search ask the same store as the annotator: beside such a
-source the chart gives each of them `auth.fga` (the store's settings and its preshared key, mounted), and a service that
+source the chart gives each of them `auth.fga` (the store's settings and its pod's projected token for it), and a service that
 signs people in refuses to start beside such a source without the store, rather than let every check allow, and refuses a
 `rask` directory stand-in (`identity: none`) outright. A store or model not there by the boot deadline is looked for again
 while the service runs, its doors answering 503 until it is found. Only with sign-in off (the local stack, where

@@ -33,6 +33,9 @@ spec:
       {{- toYaml $selector | nindent 6 }}
   template:
     metadata:
+      annotations:
+        # The server reads its config only at start: a changed one (its allow-list among it) rolls the pod.
+        checksum/config: {{ .Files.Get "files/config.yaml" | sha256sum | trunc 16 }}
       labels:
         {{- toYaml $selector | nindent 8 }}
     spec:
@@ -77,8 +80,8 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
         - name: config
-          secret:
-            secretName: {{ .Values.secretName }}
+          configMap:
+            name: {{ .Release.Name }}-config
             items: [{ key: config.yaml, path: config.yaml }]
         # What the server reaches its database with: the role's password file and the CA its certificate is verified
         # against, each alone from its Secret.

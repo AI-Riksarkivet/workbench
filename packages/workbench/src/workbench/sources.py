@@ -5,7 +5,7 @@ values and the local stack writes from a file), each by a name and a kind:
 
 - ``rask``: a rask lakehouse. Its catalog is the lakehouse's REST door (``uri``), reached through pylance's
   ``RestNamespace`` with the identity the source names: the person's own token under the deployment's delegation, the
-  workbench's own client-credentials token, or none. ``dir`` names a directory catalog laid out as rask lays its catalog
+  service's own projected ServiceAccount token, or none. ``dir`` names a directory catalog laid out as rask lays its catalog
   out (``<warehouse>$<namespace>``), a stand-in for development and the offline suite with nobody to authenticate.
 - ``namespace``: any lance-namespace implementation, by the name or class path ``lance_namespace.connect`` takes and its
   properties (`lance_docs/ns_catalog/namespace/index.md`; the directory and REST ones are native).
@@ -92,7 +92,7 @@ class SourceIdentity(StrEnum):
 
     #: The person, on their own token under the deployment's delegation (exchanged, or passed on).
     PERSON = "person"
-    #: The workbench's own confidential client: every person reads what the workbench's grants admit.
+    #: The service's own identity, its pod's projected token: every person reads what the workbench's grants admit.
     SERVICE = "service"
     #: Nobody: a directory catalog standing in for a lakehouse in development, which authenticates no one.
     NONE = "none"
@@ -489,7 +489,7 @@ def connect_source(
         if source.uri is None:
             raise TypeError("a rask source's validator admits none without a catalog")
         if source.identity is SourceIdentity.SERVICE and service is None:
-            raise ServiceUnavailableError(f"source {source.name!r} is read as the workbench, and this service names no confidential client")
+            raise ServiceUnavailableError(f"source {source.name!r} is read as the workbench, and this service mounts no token of its own")
         token = service if source.identity is SourceIdentity.SERVICE else person
         return connect_catalog(source.uri, token=token, delimiter=source.delimiter, headers=headers)
     if headers:

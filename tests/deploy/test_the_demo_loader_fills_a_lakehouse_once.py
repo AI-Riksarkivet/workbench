@@ -1,12 +1,11 @@
 """The demo loader fills a lakehouse with the demo datasets through its catalog's doors, and converges on them.
 
 The chart's development Job (`chart/templates/demo-lakehouse.yaml`) runs `python -m scripts.load_demo_lakehouse` as the
-loader's own confidential client against rask's catalog. Here the catalog is pylance's REST adapter over a directory
-catalog (`lance.namespace.RestAdapter`: the REST doors a stock `RestNamespace` speaks) and the identity provider is the
-Dex-shaped loopback one (`tests/identity.py`), so the loader runs as the Job runs it: a process that takes its own
-client-credentials token and writes with stock pylance. What the adapter does not do is rask's: it checks no bearer,
-vends no credential, judges no commit at `version/create` and keeps no ownership, so those are read back on the
-development estate's live run.
+loader's own pod against rask's catalog. Here the catalog is the stand-in lakehouse (`tests/stand_in_lakehouse.py`:
+pylance's REST adapter over a directory catalog, admitting only a cluster's ServiceAccount token for the catalog's
+audience, as rask does), so the loader runs as the Job runs it: a process that presents its projected token, read from
+its file, and writes with stock pylance. What the stand-in does not do is rask's: it vends no credential, judges no
+commit at `version/create` and keeps no ownership, so those are read back on the development estate's live run.
 """
 
 from __future__ import annotations
@@ -20,12 +19,12 @@ from urllib.parse import urlsplit
 import lance
 import pyarrow as pa
 import pytest
-from lance.namespace import RestAdapter
 from lance_namespace import CreateNamespaceRequest, DeclareTableRequest, DescribeTableRequest, DropTableRequest, LanceNamespace, ListTablesRequest
 
 from scripts.load_demo_lakehouse import LOADED_BY, TableState, columns, table_state
 from scripts.seed_demo_corpus import DATASETS, DemoDataset
-from tests.identity import CLIENT_ID, CLIENT_SECRET, LAKEHOUSE_AUDIENCE, LAKEHOUSE_AUDIENCE_SCOPE, Provider
+from tests.identity import ServiceAccountIssuer
+from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from workbench.lancekit.catalog import connect_catalog
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY
 
@@ -36,33 +35,26 @@ NAMESPACE = ["acme", "workbench_demo"]
 NEVER_WRITTEN = ("lineage.", "rask.", DESCRIPTOR_METADATA_KEY.decode())
 
 
+#: The loader Job's ServiceAccount (`<release>-demo-load`), which the lakehouse's writer grant on `acme` names.
+LOADER_ACCOUNT = "workbench-demo-load"
+
+
 @pytest.fixture
-def catalog(tmp_path: Path) -> Iterator[str]:
+def lakehouse(tmp_path: Path, cluster: ServiceAccountIssuer) -> Iterator[StandInLakehouse]:
     """The catalog's REST door over a directory catalog that holds the warehouse `acme`, as a lakehouse holds it."""
-    with RestAdapter("dir", {"root": str(tmp_path / "lakehouse")}, port=0) as adapter:
-        uri = f"http://127.0.0.1:{adapter.port}"
-        connect_catalog(uri, token=None).create_namespace(CreateNamespaceRequest(id=["acme"]))
-        yield uri
+    with stand_in_lakehouse(tmp_path / "lakehouse", cluster) as running:
+        connect_catalog(running.inside, token=None).create_namespace(CreateNamespaceRequest(id=["acme"]))
+        yield running
 
 
 @pytest.fixture
-def dex() -> Iterator[Provider]:
-    running = Provider("dex")
-    yield running
-    running.close()
-
-
-@pytest.fixture
-def command(catalog: str, dex: Provider, tmp_path: Path) -> list[str]:
-    """The loader's command line as the Job runs it, its client's secret a file."""
-    secret = tmp_path / "client-secret"
-    secret.write_text(CLIENT_SECRET, encoding="utf-8")
+def command(lakehouse: StandInLakehouse, tmp_path: Path) -> list[str]:
+    """The loader's command line as the Job runs it, its pod's projected token a file."""
+    token = lakehouse.projected(LOADER_ACCOUNT, tmp_path / "identity" / "token")
     # fmt: off
     return [
         sys.executable, "-m", "scripts.load_demo_lakehouse",
-        "--catalog", catalog, "--namespace", "$".join(NAMESPACE),
-        "--issuer", dex.issuer, "--audience", LAKEHOUSE_AUDIENCE, "--audience-scope", LAKEHOUSE_AUDIENCE_SCOPE,
-        "--client-id", CLIENT_ID, "--client-secret-file", str(secret),
+        "--catalog", lakehouse.url, "--namespace", "$".join(NAMESPACE), "--token-file", str(token.path),
     ]
     # fmt: on
 
@@ -74,8 +66,8 @@ def load(command: list[str]) -> Callable[[], subprocess.CompletedProcess[str]]:
 
 
 @pytest.fixture
-def client(catalog: str) -> LanceNamespace:
-    return connect_catalog(catalog, token=None)
+def client(lakehouse: StandInLakehouse) -> LanceNamespace:
+    return connect_catalog(lakehouse.inside, token=None)
 
 
 @pytest.fixture(scope="module")
@@ -97,7 +89,7 @@ def _blobs(schema: pa.Schema) -> list[str]:
 
 
 def test_a_first_load_writes_the_four_datasets_unstamped_and_a_second_writes_nothing(
-    load: Callable[[], subprocess.CompletedProcess[str]], client: LanceNamespace, dex: Provider, definitions: dict[str, DemoDataset]
+    load: Callable[[], subprocess.CompletedProcess[str]], client: LanceNamespace, lakehouse: StandInLakehouse, definitions: dict[str, DemoDataset]
 ) -> None:
     first = load()
     loaded = _versions(client, definitions)
@@ -126,7 +118,7 @@ def test_a_first_load_writes_the_four_datasets_unstamped_and_a_second_writes_not
     chunks = _table(client, "corpus", "chunks").to_table(columns=["model_score", "embedding"])
     assert (chunks.column("model_score").null_count, chunks.num_rows) == (1, 10)
     assert chunks.schema.field("embedding").type == pa.list_(pa.float32(), 16)
-    assert [(r["grant_type"], LAKEHOUSE_AUDIENCE_SCOPE in r["scope"].split()) for r in dex.requests] == [("client_credentials", True)] * 2
+    assert set(lakehouse.principals) == {f"kubernetes~system:serviceaccount:workbench:{LOADER_ACCOUNT}"}, "the loader wrote as its own pod"
     assert (second.returncode, second.stdout.strip(), second.stderr) == (0, "acme$workbench_demo holds every demo dataset: nothing written", "")
     assert _versions(client, definitions) == loaded
 

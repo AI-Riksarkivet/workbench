@@ -70,7 +70,18 @@ def test_the_check_is_skipped_when_oidc_is_off() -> None:
         pytest.param(
             {"WORKBENCH_LAKEHOUSE_DELEGATION": "forward", "WORKBENCH_DPOP_REQUIRED": False}, "needs WORKBENCH_LAKEHOUSE_AUDIENCE", id="passed-on-to-no-audience"
         ),
-        pytest.param({"WORKBENCH_OIDC_CLIENT_ID": "workbench-services"}, "set together", id="a-client-with-no-secret"),
+        pytest.param({"WORKBENCH_OIDC_CLIENT_ID": "workbench-exchange"}, "set together", id="a-client-with-no-secret"),
+        pytest.param(
+            {
+                "WORKBENCH_LAKEHOUSE_DELEGATION": "forward",
+                "WORKBENCH_DPOP_REQUIRED": False,
+                "WORKBENCH_LAKEHOUSE_AUDIENCE": "lakehouse",
+                "WORKBENCH_OIDC_CLIENT_ID": "workbench-exchange",
+                "WORKBENCH_OIDC_CLIENT_SECRET_FILE": "/var/run/secrets/workbench/oidc-client/client-secret",
+            },
+            "forward never does",
+            id="an-exchange-client-beside-forward",
+        ),
         pytest.param(
             {"WORKBENCH_OIDC_ALLOW_INSECURE": True, "WORKBENCH_OIDC_PROVIDERS": [{"issuer": "http://other.test", "idp_id": "other"}]},
             "other.test must use HTTPS",

@@ -13,8 +13,8 @@ image's model exists before its pods look for it, and a service never writes a m
   `workbench.sources`) names for it: an organisation's members (``org:<org>#member``) and people. A source that
   names none holds none, so nobody reads it where the workbench decides; a source git no longer declares loses them.
 
-Run again with nothing changed, it writes nothing. The store's preshared key is read from the mounted
-``WORKBENCH_FGA_CREDENTIAL_FILE``, never from the environment.
+Run again with nothing changed, it writes nothing. It authenticates to the store as its own Job's pod: the projected
+ServiceAccount token in the mounted ``WORKBENCH_FGA_CREDENTIAL_FILE``, read at every request, never from the environment.
 """
 
 from __future__ import annotations

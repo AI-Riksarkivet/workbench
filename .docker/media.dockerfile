@@ -97,10 +97,13 @@ RUN --network=none /opt/venv/bin/python /tmp/import-gate.py viewer search workbe
 # directory, so an image whose venv could not seed fails its build rather than its Job. The chart's
 # demo loader Job (chart/templates/demo-lakehouse.yaml, off by default) runs scripts/load_demo_lakehouse.py
 # as `python -m scripts.load_demo_lakehouse` from /opt/workbench, importing the seeder's definitions as
-# `scripts.seed_demo_corpus`, so both keep the repository's layout here; its `--help` imports all of it.
-COPY --chmod=0444 scripts/seed_demo_corpus.py scripts/load_demo_lakehouse.py /opt/workbench/scripts/
+# `scripts.seed_demo_corpus`, so both keep the repository's layout here; its `--help` imports all of it. The
+# development OpenFGA's issuer mirror (deploy/fixtures/openfga) runs scripts/issuer_mirror.py as
+# `python -m scripts.issuer_mirror` from the same place; importing it proves its closure is here.
+COPY --chmod=0444 scripts/seed_demo_corpus.py scripts/load_demo_lakehouse.py scripts/issuer_mirror.py /opt/workbench/scripts/
 RUN --network=none /opt/venv/bin/python /opt/workbench/scripts/seed_demo_corpus.py --once /tmp/seed-gate && rm -rf /tmp/seed-gate \
-    && cd /opt/workbench && /opt/venv/bin/python -m scripts.load_demo_lakehouse --help >/dev/null
+    && cd /opt/workbench && /opt/venv/bin/python -m scripts.load_demo_lakehouse --help >/dev/null \
+    && /opt/venv/bin/python -c "import scripts.issuer_mirror"
 
 # Strip setuid/setgid bits from the whole shipped filesystem (base account tools passwd/chsh/... +
 # anything in the venv) — no use in a container, residual privesc surface. Own RUN so its `|| true`

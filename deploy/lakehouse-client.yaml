@@ -9,17 +9,28 @@
 catalog:
   declared:
     grants:
-      # The workbench's own identity (its confidential client signed in for itself, `deploy/dex-client.yaml`) reads the
-      # one cell a signed media link names, so it holds `reader` on each warehouse whose datasets the viewer signs
-      # links for. People's reads are their own grants, which nothing here makes.
-      workbench-services-reads-acme:
+      # Each grant names a pod's ServiceAccount, the principal the catalog names its projected token by
+      # (`kubernetes~system:serviceaccount:<namespace>:<account>`, rask's `catalog/api/security.py`), in the namespace
+      # and release `make deploy-dev` installs (`workbench`). People's reads are their own grants, which nothing here
+      # makes. The annotator's `writer` on the publish warehouse `annotations` returns once rask can declare that
+      # warehouse (rask #883).
+      #
+      # The viewer reads the one cell a signed media link names as itself, so it holds `reader` on each warehouse whose
+      # datasets it signs links for.
+      workbench-viewer-reads-acme:
         object: warehouse:acme
         relation: reader
-        principal: dex-client~workbench-services
-      # The demo loader's own identity (its confidential client signed in for itself, `deploy/dex-client.yaml`) loads
-      # the demo datasets into a namespace of `acme` (the dev overlay's `demo.lakehouse`): `writer` on the warehouse
-      # lets it create that namespace, and it then owns what it creates there. Development only.
-      workbench-demo-loader-writes-acme:
+        principal: kubernetes~system:serviceaccount:workbench:workbench-viewer
+      # The annotator reads, as itself, the tables a publish names as its inputs, which the lakehouse takes only from a
+      # writer that may read them: `reader` on each warehouse a project's items come from.
+      workbench-annotator-reads-acme:
+        object: warehouse:acme
+        relation: reader
+        principal: kubernetes~system:serviceaccount:workbench:workbench-annotator
+      # The demo loader Job's pod loads the demo datasets into a namespace of `acme` (the dev overlay's
+      # `demo.lakehouse`): `writer` on the warehouse lets it create that namespace, and it then owns what it creates
+      # there. Development only.
+      workbench-demo-load-writes-acme:
         object: warehouse:acme
         relation: writer
-        principal: dex-client~workbench-demo-loader
+        principal: kubernetes~system:serviceaccount:workbench:workbench-demo-load

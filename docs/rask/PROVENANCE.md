@@ -9,8 +9,8 @@ The workbench is a client of a rask lakehouse and reaches it only through what r
 
 Data goes through stock `lance_namespace` and pylance on credentials the catalog vends.
 
-These four files are copied unchanged from `AI-Riksarkivet/rask` at `a4b14703c` (`docs/`, 2026-11-30), the commit the
-development estate's lakehouse image (`lance-rest-catalog:a4b14703c`) is built from. Links inside
+These four files are copied unchanged from `AI-Riksarkivet/rask` at `17734e3b9` (`docs/`, 2026-12-01), the commit the
+development estate's lakehouse image (`lance-rest-catalog:17734e3b9`, helm revision 173) is built from. Links inside
 them that point at rask's own tree (`adr/`, `lance_docs/`) resolve in rask's repository, not here. Refresh them with:
 
 ```bash

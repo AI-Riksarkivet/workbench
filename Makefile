@@ -127,7 +127,7 @@ image:
 CHART_APIS = --api-versions generators.external-secrets.io/v1alpha1/Password
 CHART_STATE = --set state.host=pg.example --set state.password.name=wb-state --set state.ca.name=pg-ca
 CHART_PLATFORM = --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
-	--set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \
+	--set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \
 	--set auth.fga.apiUrl=https://fga.example --set media.viewer.mediaUrlKey.name=wb-media --set 'route.parentRefs[0].name=gw'
 CHART_NO_LAKEHOUSE = --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
 	--set 'sources[0].name=archive' --set 'sources[0].kind=namespace' --set 'sources[0].impl=dir' --set 'sources[0].claim=archive' --set 'sources[0].annotatable=true' \
@@ -161,12 +161,17 @@ chart-check:
 	bash scripts/chart-refusals.sh
 	helm lint deploy/fixtures/postgres/chart
 	helm template workbench-postgres deploy/fixtures/postgres/chart -n workbench $(CHART_APIS) >/dev/null
-	helm lint deploy/fixtures/openfga/chart
+	helm lint deploy/fixtures/openfga/chart --set mirror.image.tag=dev
 	helm lint deploy/fixtures/model-stand-in/chart --set image.tag=dev
 	helm template workbench-model-stand-in deploy/fixtures/model-stand-in/chart -n workbench --set image.tag=dev >/dev/null
-	helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench $(CHART_APIS) >/dev/null
-	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench $(CHART_APIS) --set database.host= >/dev/null 2>&1 \
-		|| { echo "the OpenFGA fixture renders with no database host" >&2; exit 1; }
+	helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev >/dev/null
+	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev --set database.credential.name= >/dev/null 2>&1 \
+		|| { echo "the OpenFGA fixture renders with no database password file" >&2; exit 1; }
+	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev --set mirror.port=9090 >/dev/null 2>&1 \
+		|| { echo "the OpenFGA fixture renders reading its keys from a mirror it does not run" >&2; exit 1; }
+	bash scripts/fixture-policies.sh
+	uv run python scripts/mounted_credentials.py --render "development=$(CHART_APIS) -f deploy/values-dev.yaml" \
+		--render "platform=$(CHART_APIS) $(CHART_STATE) $(CHART_PLATFORM)"
 
 # ── The development cluster (docs/DEPLOY.md) ──────────────────────────────────────────────────────────────────────────
 # One entry point, `make deploy-dev`, and each step its own target, each safe to run again. Values come from git alone
@@ -204,10 +209,11 @@ dev-postgres:
 	$(DEV_HELM) upgrade --install $(DEV_POSTGRES_RELEASE) deploy/fixtures/postgres/chart --create-namespace --reset-values \
 		--description "workbench fixture: not for production" --wait --timeout 10m
 
-# The workbench's own OpenFGA (deploy/fixtures/openfga), before the release: its model writer runs against it.
+# The workbench's own OpenFGA (deploy/fixtures/openfga), before the release: its model writer runs against it. Its issuer
+# mirror runs from the media image at this commit (`dev-images` first).
 dev-openfga:
 	$(DEV_HELM) upgrade --install $(DEV_OPENFGA_RELEASE) deploy/fixtures/openfga/chart --create-namespace --reset-values \
-		--description "workbench fixture: not for production" --wait --timeout 10m
+		--set-string mirror.image.tag=$(DEV_TAG) --description "workbench fixture: not for production" --wait --timeout 10m
 
 # The stand-in model endpoint (deploy/fixtures/model-stand-in), from the annotator's image at this commit: what the
 # release's `models.endpoint.url` names in development.

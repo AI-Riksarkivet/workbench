@@ -15,9 +15,9 @@ The publish tags nothing. A tag in the lakehouse is a publication pointer, creat
 and the workbench's identity is neither: a service is never made the owner of what it creates, and its grant is writer
 on the publish warehouse. The version the last batch committed, which the project records, is the publish's reference.
 
-**The saga publishes as the workbench's own identity**: a token addressed to the lakehouse that the workbench's
-confidential client takes with the client-credentials grant, after the annotator's own `can_publish` check passed. The
-lakehouse decides whether that identity may write the target, and ``x-lance-originator`` names the person the publish
+**The saga publishes as the annotator's own identity**: its pod's projected ServiceAccount token for the lakehouse's
+audience, read at each call, after the annotator's own `can_publish` check passed. The lakehouse decides whether that
+identity (`kubernetes~system:serviceaccount:<ns>:<sa>`) may write the target, and ``x-lance-originator`` names the person the publish
 is for, so the commit's run names them. The saga outlives the person's request, so it never acts on their token.
 
 :class:`PublishRunner` drives the saga: the `publish` door hands it the project once the transition commits, and each
@@ -49,7 +49,7 @@ from annotator.projects.publish import PublishRefusal
 from annotator.projects.saga import LostLease, Publisher, PublishOutcome, PublishRun, VersionProvenance, run_publish
 from workbench.deadline import request_within
 from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
-from workbench.governed.token_exchange import LakehouseTokens
+from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit.catalog import (
     CALL_TIMEOUT_S,
     CommitOutcomeUnknownError,
@@ -354,7 +354,7 @@ class PublishRunner:
     def __init__(
         self,
         store: AnnotatorStore,
-        tokens: LakehouseTokens | None,
+        own: ServiceToken | None,
         *,
         lease_seconds: int,
         redrive_seconds: float,
@@ -363,7 +363,7 @@ class PublishRunner:
         heartbeat_seconds: float | None = None,
     ) -> None:
         self._store = store
-        self._tokens = tokens
+        self._own = own
         self._lease_seconds = lease_seconds
         #: How often a run's heartbeat renews its lease: a third of the lease unless named.
         self._heartbeat_seconds = heartbeat_seconds if heartbeat_seconds is not None else lease_seconds / 3
@@ -524,8 +524,8 @@ class PublishRunner:
         )
 
     def _catalog_publisher(self, subject: str) -> Publisher | None:
-        """The publisher over the catalog's REST door, as the workbench's own confidential client (its token asked per
-        call; one that cannot be had fails the call it was for, which surfaces as `publish_failed` with the reason)."""
+        """The publisher over the catalog's REST door, as the annotator's own pod (its projected token read per call; one
+        that cannot be read fails the call it was for, which surfaces as `publish_failed` with the reason)."""
         lakehouse = get_annotator_settings().sources.lakehouse
         if lakehouse is None or lakehouse.uri is None:
             return None
@@ -533,6 +533,6 @@ class PublishRunner:
             lakehouse.uri,
             source=lakehouse.name,
             delimiter=lakehouse.delimiter,
-            token=self._tokens.for_service if self._tokens is not None else None,
+            token=self._own.read if self._own is not None else None,
             originator=subject,
         )

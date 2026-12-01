@@ -6,18 +6,37 @@ replicas: 1
 resources:
   requests: { cpu: 50m, memory: 128Mi }
   limits: { cpu: "1", memory: 512Mi }
-# The datastore. Postgres, not OpenFGA's in-memory engine: the tuples a project's creation and its members' changes
-# write are the workbench's record of who holds which role, which no model writer re-creates, so a restart must keep
-# them. A database of the development PostgreSQL (`deploy/fixtures/postgres`), by its address: the server is verified
-# against `ca`, and the role's password is read from `credential`, a PostgreSQL password file, so the server's config
-# names none. The names below are that fixture's under its default release name. The config is made once, with the key:
-# a change here reaches a release only after `make dev-undeploy-openfga`.
+# What the server reaches its database with, mounted at /etc/openfga-database beside the config (`files/config.yaml`
+# names the database itself): the role's PostgreSQL password file and the CA its certificate is verified against, the
+# development PostgreSQL's Secrets under its default release name.
 database:
-  host: workbench-postgres
-  port: 5432
-  name: openfga
-  user: openfga
   credential: { name: workbench-postgres-openfga, key: pgpass }
   ca: { name: workbench-postgres-ca, key: ca.crt }
-# The Secret this release generates: the preshared key a client presents (`preshared-key`), and the server's config.
-secretName: workbench-openfga
+# The issuer mirror (`templates/mirror.yaml`, `scripts/issuer_mirror.py` in the workbench's media image): the k3s API
+# server answers its discovery document and key set only to a bearer (401 to anyone else), and OpenFGA v1.18.3 fetches
+# both with no credential and will not start without them. The mirror fetches them with its own pod's token for the API
+# server's audience and the cluster's CA, and serves them unauthenticated. A platform's cluster whose issuer serves
+# discovery to anyone needs none: its OpenFGA names that issuer.
+mirror:
+  image:
+    repository: localhost:5000/workbench-media
+    # The media image of the commit `make dev-openfga` deploys (`DEV_TAG`). Required.
+    tag: ""
+    pullPolicy: IfNotPresent
+  # Where the mirror fetches the issuer's documents: the API server's in-cluster address.
+  upstream: https://kubernetes.default.svc.cluster.local
+  port: 8080
+  resources:
+    requests: { cpu: 10m, memory: 96Mi }
+    limits: { memory: 256Mi }
+# The fixture's own policies (`templates/network-policy.yaml`). OpenFGA listens on its HTTP API (`port`), on gRPC (8081)
+# and for metrics (2112); only the HTTP API is admitted, and only from `clients`: the workbench release's annotator,
+# viewer and search, and its model writer Job, which carries the annotator's labels. The workbench's client speaks HTTP
+# alone (openfga-sdk over `auth.fga.apiUrl`), and every port still authenticates every call. The issuer mirror admits
+# only this OpenFGA, and reaches only DNS and the API server (`apiServerPorts`: the `kubernetes` Service's 443 and the
+# port behind it, k3s's 6443; a NetworkPolicy matches after the Service is translated, so both are named).
+networkPolicy:
+  clients:
+    labels: { app.kubernetes.io/name: workbench, app.kubernetes.io/instance: workbench }
+    components: [annotator, viewer, search]
+  apiServerPorts: [443, 6443]

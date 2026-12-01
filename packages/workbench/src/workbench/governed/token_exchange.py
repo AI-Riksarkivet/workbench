@@ -1,4 +1,4 @@
-"""Tokens addressed to the lakehouse: a person's by token exchange (RFC 8693), the workbench's own by client credentials.
+"""Tokens addressed to the lakehouse: a person's by token exchange (RFC 8693), the workbench's own as its pod.
 
 Where the provider exchanges its own tokens for another audience (`LakehouseDelegation.EXCHANGE`), a workbench service
 that reads the lakehouse as a person never forwards the person's token. That token is addressed to the workbench and may
@@ -15,17 +15,19 @@ lakehouse, for the same person ("on behalf of"), authenticating as its own confi
 Where the provider exchanges no such token (Dex), the deployment passes the person's own token on instead
 (`LakehouseDelegation.FORWARD`, `workbench.governed.deps`). Either way the token a read presents is the person's
 LATEST verified one (`PersonTokens`), and none outlives its own `exp`. A token is exchanged only at the issuer that
-signed it, by the client the deployment names there (`OidcProvider.lakehouse`), so no other provider is ever handed it.
+signed it, by the client the deployment names there (`OidcProvider.lakehouse`), so no other provider is handed it.
 
 The answer is cached per person and subject token until shortly before it expires, and never past the subject token's
 own `exp`; a cache entry is only ever reached by the person's own principal key, so a token exchanged for one person is
-never presented for another. The workbench's own
-identity, which writes annotations after the workbench's own role check, takes a client-credentials token for the same
-audience, cached the same way; it also asks for the audience's scope where the provider reads the audience from one
-(Dex's `audience:server:client_id:<audience>`, which the audience client issues only to a client it trusts).
+never presented for another. The exchange client's secret is read from its mounted file on every request to the
+provider, never from the environment, so a secret the issuer rotated is used by the next exchange. The provider's token
+endpoint is read from its discovery document.
 
-The client secret is read from its mounted file on every request to the provider, never from the environment, so a
-rotated secret is used by the next exchange. The provider's token endpoint is read from its discovery document.
+The workbench's own identity, with which a service writes a publish after the workbench's own role check, reads a cell
+a signed media link names, or reads a lakehouse the deployment reads as the workbench, is the pod's: its projected
+ServiceAccount token for the lakehouse's audience (`ServiceToken`), which the kubelet issues and rotates and the
+lakehouse verifies against the cluster's issuer as the principal `kubernetes~system:serviceaccount:<ns>:<sa>`. It is
+read from its file at every call, so no copy outlives a rotation, and the workbench holds no secret for it.
 
 No maintained Python library offers an RFC 8693 client: Authlib 1.9.5's ``authlib.oauth2.rfc8693`` is an empty
 package, and httpx-oauth 0.17.0 has no token-exchange grant. The request is a form POST over httpx.
@@ -66,7 +68,7 @@ HTTP_TIMEOUT_SECONDS: Final = 10.0
 class LakehouseCaller(BaseModel):
     """The person a lakehouse read is made as: their principal key, which every per-caller cache is keyed on, a function
     answering their current token addressed to the lakehouse (``None`` with authentication off), one answering the
-    workbench's own, for a source the deployment reads as the workbench (``None`` where no client is configured), and the
+    workbench's own, for a source the deployment reads as the workbench (``None`` where the pod mounts no token), and the
     names of the sources they may read as the workbench's own store answered (every source it does not decide among them;
     `workbench.media.source_gate.admit`). A caller nobody admitted reads no source the workbench decides for
     (`workbench.sources.require_admitted`) and lists none."""
@@ -157,8 +159,7 @@ class PersonTokens:
 
 
 class LakehouseTokens:
-    """Tokens addressed to ``audience``: each person's by exchange at ``issuer``, the issuer that signed their token, and
-    this service's own by client credentials.
+    """Tokens addressed to ``audience``: each person's by exchange at ``issuer``, the issuer that signed their token.
 
     Synchronous on purpose: the lakehouse is read through pylance's namespace client, which asks for its headers from
     a worker thread, and an async route reaches this through ``asyncio.to_thread``.
@@ -172,7 +173,6 @@ class LakehouseTokens:
         client_id: str,
         client_secret_file: str,
         people: PersonTokens | None = None,
-        audience_scope: str | None = None,
         discovery_url: str | None = None,
         http: httpx.Client | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -181,7 +181,6 @@ class LakehouseTokens:
         self._fetch_base = (discovery_url or issuer).rstrip("/")
         self._discovery = f"{self._fetch_base}/.well-known/openid-configuration"
         self._audience = audience
-        self._audience_scope = audience_scope
         self._client_id = client_id
         self._secret_file = client_secret_file
         self._http = http or httpx.Client(timeout=HTTP_TIMEOUT_SECONDS)
@@ -192,7 +191,6 @@ class LakehouseTokens:
         #: Each person's exchanged token, keyed by the subject token it was exchanged for: a person who renews their
         #: sign-in is exchanged again, and no entry outlives the subject token it came from.
         self._exchanged: dict[str, tuple[str, _Cached]] = {}
-        self._own: _Cached | None = None
 
     def remember(self, subject: str, token: str, expires_at: float) -> None:
         """Keep ``token``, which this issuer signed for ``subject``, as the subject token of their next exchange."""
@@ -228,7 +226,6 @@ class LakehouseTokens:
                 "requested_token_type": ACCESS_TOKEN_TYPE,
                 "audience": self._audience,
             },
-            exchange=True,
         )
         # The exchanged token is handed out no longer than the token it was exchanged for lives.
         until = min(fresh.until, self._clock() + held.expires_at - self.people.now())
@@ -237,19 +234,6 @@ class LakehouseTokens:
             self._exchanged[subject] = (held.token, _Cached(token=fresh.token, until=until))
             while len(self._exchanged) > CACHE_CAPACITY:
                 del self._exchanged[next(iter(self._exchanged))]
-        return fresh.token
-
-    def for_service(self) -> str:
-        """This service's own token addressed to the lakehouse (client credentials), cached until shortly before expiry."""
-        with self._lock:
-            if self._own is not None and self._own.until > self._clock():
-                return self._own.token
-        form = {"grant_type": "client_credentials", "audience": self._audience}
-        if self._audience_scope:
-            form["scope"] = f"openid {self._audience_scope}"
-        fresh = self._ask(form, exchange=False)
-        with self._lock:
-            self._own = fresh
         return fresh.token
 
     def close(self) -> None:
@@ -279,15 +263,14 @@ class LakehouseTokens:
             raise ServiceUnavailableError(f"the client secret at {self._secret_file} is empty")
         return secret
 
-    def _ask(self, form: dict[str, str], *, exchange: bool) -> _Cached:
-        grant = "token_exchange" if exchange else "client_credentials"
+    def _ask(self, form: dict[str, str]) -> _Cached:
         try:
             answer = request_within(self._http, "POST", self._endpoint(), seconds=HTTP_TIMEOUT_SECONDS, data=form, auth=(self._client_id, self._secret()))
         except httpx.HTTPError as exc:
-            log.error("token_request_unreachable", extra={"grant": grant})
+            log.error("token_exchange_unreachable")
             raise ServiceUnavailableError("the identity provider could not be reached") from exc
         error = _error_code(answer)
-        if exchange and answer.status_code == 400 and error == "invalid_grant":
+        if answer.status_code == 400 and error == "invalid_grant":
             # RFC 6749 § 5.2: `invalid_grant` is the one error about the grant itself, here the person's subject token
             # (expired, revoked, not exchangeable): the person signs in again. Its description is never logged, as it may
             # echo the token.
@@ -297,16 +280,44 @@ class LakehouseTokens:
             # Every other refusal (`invalid_client`, `unauthorized_client`, `unsupported_grant_type`, `invalid_request`,
             # `invalid_scope`, RFC 8693's `invalid_target`, a 401) is this service's client or its configuration: an
             # outage of the service, never the person's fault.
-            log.error("token_request_failed", extra={"grant": grant, "status": answer.status_code, "error": error})
+            log.error("token_exchange_failed", extra={"status": answer.status_code, "error": error})
             raise ServiceUnavailableError("the identity provider did not issue a token")
         try:
             issued = _TokenResponse.model_validate_json(answer.content)
         except ValidationError as exc:
             raise ServiceUnavailableError("the identity provider answered with no token") from exc
-        if issued.token_type.lower() != "bearer" or (exchange and issued.issued_token_type not in (None, ACCESS_TOKEN_TYPE)):
-            log.error("token_request_unusable", extra={"grant": grant, "token_type": issued.token_type, "issued_token_type": issued.issued_token_type})
+        if issued.token_type.lower() != "bearer" or issued.issued_token_type not in (None, ACCESS_TOKEN_TYPE):
+            log.error("token_exchange_unusable", extra={"token_type": issued.token_type, "issued_token_type": issued.issued_token_type})
             raise ServiceUnavailableError("the identity provider issued a token this service cannot present")
         return _Cached(token=issued.access_token, until=self._clock() + issued.expires_in - EXPIRY_MARGIN_SECONDS)
+
+
+class ServiceToken(BaseModel):
+    """This service's own token for the lakehouse: the pod's projected ServiceAccount token for the lakehouse's audience,
+    at ``path``.
+
+    Read at every call and never kept: the kubelet replaces the file at 80% of the token's lifetime, so a copy taken
+    once is refused by the lakehouse within its expiry.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    path: Path
+
+    def read(self) -> str:
+        """The token as the file holds it now.
+
+        Raises:
+            ServiceUnavailableError: the file cannot be read or is empty: the pod's identity is missing, the
+                deployment's fault and never the person's.
+        """
+        try:
+            token = self.path.read_text().strip()
+        except OSError as exc:
+            raise ServiceUnavailableError(f"this service's own token at {self.path} could not be read") from exc
+        if not token:
+            raise ServiceUnavailableError(f"this service's own token at {self.path} is empty")
+        return token
 
 
 class Delegation(BaseModel):

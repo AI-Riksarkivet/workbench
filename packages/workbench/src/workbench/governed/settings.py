@@ -6,8 +6,9 @@ Three mixins, because the services have three needs:
   DPoP proof: required unless the deployment says its provider binds no token (`WORKBENCH_DPOP_REQUIRED`).
 * `FgaSettings`: the workbench's own OpenFGA store, found by its name, and the model this image carries in it.
 * `LakehouseTokenSettings`: how a person's read reaches the lakehouse (exchanged at a provider that serves RFC 8693 for
-  its tokens, or the person's own token passed on where it already names the lakehouse's audience), and the workbench's
-  own confidential client, with which a service exchanges and takes its own token for the writes it makes as itself.
+  its tokens, by the workbench's confidential client there, or the person's own token passed on where it already names
+  the lakehouse's audience), and the pod's own projected ServiceAccount token, which a service presents for what it
+  reads and writes as itself.
 
 `GovernedAuthSettings` composes the first two with their coupling: authorization asks about a person, so it needs one
 authenticated. Every credential is a mounted file (``*_FILE``), never a value in the environment.
@@ -19,6 +20,7 @@ Mix into a ``pydantic-settings`` ``BaseSettings`` subclass; they are plain mixin
 from __future__ import annotations
 
 from enum import StrEnum
+from pathlib import Path
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -80,8 +82,6 @@ class ProviderDelegation(BaseModel):
     delegation: LakehouseDelegation
     client_id: str | None = None
     client_secret_file: str | None = None
-    #: The scope the client asks for beside the `audience` parameter (Dex's `audience:server:client_id:<audience>`).
-    audience_scope: str | None = None
 
     @model_validator(mode="after")
     def _a_client_to_exchange_with(self) -> Self:
@@ -140,7 +140,8 @@ class FgaSettings:
     fga_store: str = Field(default=DEFAULT_STORE_NAME, min_length=1, alias="WORKBENCH_FGA_STORE")
     #: A model id to pin. Unset, a service checks against the model its own image carries, found by its body.
     fga_model_id: str | None = Field(default=None, alias="WORKBENCH_FGA_MODEL_ID")
-    #: The mounted secret file holding the store's preshared key, read on every request. Unset sends no credential,
+    #: The mounted file holding the token presented to the store, read on every request: the pod's projected
+    #: ServiceAccount token for the audience the store verifies (OpenFGA's `authn.oidc`). Unset sends no credential,
     #: which only an OpenFGA authenticating nobody admits.
     fga_credential_file: str | None = Field(default=None, alias="WORKBENCH_FGA_CREDENTIAL_FILE")
 
@@ -258,33 +259,40 @@ class OidcSettings:
         client_id, secret_file = getattr(self, "oidc_client_id", None), getattr(self, "oidc_client_secret_file", None)
         if delegation is LakehouseDelegation.EXCHANGE and not (client_id and secret_file):
             return None
-        return ProviderDelegation(
-            delegation=delegation, client_id=client_id, client_secret_file=secret_file, audience_scope=getattr(self, "lakehouse_audience_scope", None)
-        )
+        return ProviderDelegation(delegation=delegation, client_id=client_id, client_secret_file=secret_file)
 
 
 class LakehouseTokenSettings:
-    """How a person's read reaches the lakehouse, and the workbench's confidential client for its own token."""
+    """How a person's read reaches the lakehouse, and this service's own identity there."""
 
-    #: The lakehouse's audience: the `audience` of every exchange and of the workbench's own client-credentials token,
-    #: and the audience a passed-on person's token must name.
+    #: The lakehouse's audience for a person's token: the `audience` of every exchange, and the audience a passed-on
+    #: person's token must name.
     lakehouse_audience: str | None = Field(default=None, alias="WORKBENCH_LAKEHOUSE_AUDIENCE")
-    #: The scope the workbench's own client asks for beside the `audience` parameter to be issued a token for the
-    #: lakehouse, where the provider reads the audience from a scope (Dex's `audience:server:client_id:<audience>`).
-    lakehouse_audience_scope: str | None = Field(default=None, alias="WORKBENCH_LAKEHOUSE_AUDIENCE_SCOPE")
+    #: The mounted projected ServiceAccount token this service presents to the lakehouse as itself, for the audience the
+    #: lakehouse verifies the cluster's tokens for (rask's `rask-catalog`), read at every call (`ServiceToken`). Unset,
+    #: the service makes no read or write as itself.
+    lakehouse_token_file: Path | None = Field(default=None, alias="WORKBENCH_LAKEHOUSE_TOKEN_FILE")
     #: `exchange` (the default) or `forward` for the primary issuer's people (`WORKBENCH_OIDC_ISSUER`); a further issuer
     #: names its own (`OidcProvider.lakehouse`). See `LakehouseDelegation`.
     lakehouse_delegation: LakehouseDelegation = Field(default=LakehouseDelegation.EXCHANGE, alias="WORKBENCH_LAKEHOUSE_DELEGATION")
+    #: The workbench's confidential client at the primary issuer, which exchanges a person's token there and does nothing
+    #: else; only where the issuer requires a client secret for its exchange, which the issuer rotates.
     oidc_client_id: str | None = Field(default=None, alias="WORKBENCH_OIDC_CLIENT_ID")
     #: The mounted secret file holding the client's secret, read on every request to the provider.
     oidc_client_secret_file: str | None = Field(default=None, alias="WORKBENCH_OIDC_CLIENT_SECRET_FILE")
 
     @model_validator(mode="after")
     def _validate_client(self) -> Self:
-        # A service that only passes people's tokens on names the audience alone, and holds no client secret it never uses.
+        # The client exists for the primary issuer's exchange alone: a service that passes people's tokens on holds no
+        # client secret it never uses.
         client = [self.oidc_client_id, self.oidc_client_secret_file]
         if any(client) and not (all(client) and self.lakehouse_audience):
             raise ValueError("WORKBENCH_OIDC_CLIENT_ID and WORKBENCH_OIDC_CLIENT_SECRET_FILE are set together, and with WORKBENCH_LAKEHOUSE_AUDIENCE")
+        if any(client) and self.lakehouse_delegation is not LakehouseDelegation.EXCHANGE:
+            raise ValueError(
+                "WORKBENCH_OIDC_CLIENT_ID and WORKBENCH_OIDC_CLIENT_SECRET_FILE exchange a person's token, "
+                "which WORKBENCH_LAKEHOUSE_DELEGATION=forward never does"
+            )
         return self
 
 

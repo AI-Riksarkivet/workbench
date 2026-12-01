@@ -7,7 +7,7 @@
 
 import { readToken, type TokenClaims } from './dpop';
 import { MOCK_OIDC_PORT } from './ports';
-import { LAKEHOUSE_AUDIENCE, SERVICE_CLIENT, SERVICE_SECRET, SHAPES, shapeOf } from './providers';
+import { LAKEHOUSE_AUDIENCE, EXCHANGE_CLIENT, EXCHANGE_SECRET, SHAPES, shapeOf } from './providers';
 
 /** One call the lakehouse's door admitted or refused. */
 export interface LakehouseCall {
@@ -39,7 +39,7 @@ function door(
 	return admitted;
 }
 
-/** Ask the issuer `iss` names, as the workbench's confidential client, for `form`'s grant. */
+/** Ask the issuer `iss` names, as the workbench's exchange client, for `form`'s grant. */
 async function ask(
 	iss: string,
 	host: string,
@@ -48,7 +48,7 @@ async function ask(
 	const res = await fetch(`http://localhost:${MOCK_OIDC_PORT}/token`, {
 		method: 'POST',
 		headers: {
-			authorization: `Basic ${Buffer.from(`${SERVICE_CLIENT}:${SERVICE_SECRET}`).toString('base64')}`,
+			authorization: `Basic ${Buffer.from(`${EXCHANGE_CLIENT}:${EXCHANGE_SECRET}`).toString('base64')}`,
 			'content-type': 'application/x-www-form-urlencoded',
 			'x-forwarded-host': host,
 			'x-forwarded-prefix': SHAPES[shapeOf(iss)].prefix,

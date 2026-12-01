@@ -68,9 +68,9 @@ carries() {
 # A source the workbench authorizes itself (the overlay's `demo`, read only by its declared readers) is read by the
 # viewer and search only through the workbench's own OpenFGA: with sign-in on and no store they refuse to start.
 carries "the workbench's store, on" 'WORKBENCH_FGA_ENABLED, value: "true"' "${APIS[@]}" "${BASE[@]}"
-carries "the store's preshared key, as a file" "WORKBENCH_FGA_CREDENTIAL_FILE, value: /var/run/secrets/workbench/fga/preshared-key" \
+carries "the pod's token for the store, as a file" "WORKBENCH_FGA_CREDENTIAL_FILE, value: /var/run/secrets/workbench/fga/token" \
   "${APIS[@]}" "${BASE[@]}"
-carries "the store's preshared key, mounted" "name: fga-credential, mountPath: /var/run/secrets/workbench/fga, readOnly: true" \
+carries "the pod's token for the store, projected for its audience" 'serviceAccountToken: { path: token, audience: "workbench-openfga"' \
   "${APIS[@]}" "${BASE[@]}"
 
 # configures <what> <text> <helm args beyond the base...>: the app's /config.json renders that text.
@@ -92,7 +92,7 @@ configures() {
 # A reload signs the person in again from the provider's session where the provider keeps one (on by default), and the
 # development overlay turns it off for rask's dev Dex, which keeps none.
 configures "silent sign-in, on by default" 'silentSignIn\":true' "${APIS[@]}" --set auth.oidc.issuer=https://id.example \
-  --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example --set auth.oidc.client.secret.name=wb-client \
+  --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example --set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client \
   --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' \
   --set 'sources[0].uri=https://lakehouse.example' --set auth.fga.apiUrl=https://fga.example \
   --set state.host=pg.example --set state.password.name=wb-state --set state.ca.name=pg-ca \
@@ -146,8 +146,6 @@ refuses "state.ca.name: the Secret holding the CA the state database's certifica
   "${APIS[@]}" "${BASE[@]}" --set state.ca.name=
 refuses "media.viewer.mediaUrlKey.name: the Secret holding the viewer's media-URL signing key" \
   "${APIS[@]}" "${BASE[@]}" --set media.viewer.mediaUrlKey.name=
-refuses "dev.secrets.oidcClientSecret: the development identity provider's secret" \
-  "${APIS[@]}" "${BASE[@]}" --set dev.secrets.oidcClientSecret=
 
 # The routes and the network.
 refuses "route.parentRefs must name the Gateway" "${APIS[@]}" "${BASE[@]}" --set route.parentRefs=null
@@ -177,8 +175,16 @@ refuses "auth.oidc.providers: https://other.example passes its people's tokens o
   --set 'auth.oidc.providers[0].issuer=https://other.example' --set 'auth.oidc.providers[0].lakehouse.delegation=forward'
 refuses "auth.oidc.connectors names people by Dex's federated_claims, which a token carries only when app.oidc.scopes asks for federated:id" \
   "${APIS[@]}" "${BASE[@]}" --set 'app.oidc.scopes={openid}'
-refuses "auth.oidc.client.secret.name: the Secret holding the workbench client's secret" \
-  "${APIS[@]}" "${BASE[@]}" --set auth.oidc.client.secret.name=
+# An exchange is made by the issuer's client, whose secret the platform provides; passing the person's token on needs none.
+EXCHANGE=(--set auth.lakehouse.delegation=exchange --set auth.oidc.dpopRequired=true --set app.oidc.dpop=required)
+refuses "auth.oidc.client.id: the workbench's confidential client, which exchanges a person's token at the issuer" \
+  "${APIS[@]}" "${BASE[@]}" "${EXCHANGE[@]}"
+refuses "auth.oidc.client.secret.name: the Secret holding the exchange client's secret" \
+  "${APIS[@]}" "${BASE[@]}" "${EXCHANGE[@]}" --set auth.oidc.client.id=workbench-exchange
+every "no exchange client where the person's token is passed on" absent "oidc-client" "${APIS[@]}" "${BASE[@]}"
+# Each pod's own identity at the lakehouse is its projected token, and it is mounted where a service acts as itself.
+refuses "auth.lakehouse.identity.audience: the audience the lakehouse verifies a pod's token for" \
+  "${APIS[@]}" "${BASE[@]}" --set auth.lakehouse.identity.audience=
 refuses "auth.fga.apiUrl: the platform's OpenFGA" "${APIS[@]}" "${BASE[@]}" --set auth.fga.apiUrl=
 refuses "otel.endpoint: the OTLP/HTTP endpoint telemetry is sent to" "${APIS[@]}" "${BASE[@]}" --set otel.endpoint=
 refuses "models.endpoint.audience: the audience the model endpoint verifies a caller's token for" \
@@ -255,8 +261,9 @@ refuses "sources[1].media[0].location \"/media/sv\" is not on the source's claim
 refuses "sources[1].media[0].location: where that media is read now" "${APIS[@]}" "${BASE[@]}" \
   --set 'sources[1].media[0].prefix=/old/sv'
 
-# The demo loader (`demo.lakehouse`): its Job renders only while enabled, takes its client's secret as a mounted file and
-# never as an environment value, and is refused while anything it needs is missing.
+# The demo loader (`demo.lakehouse`): its Job renders only while enabled, presents its pod's projected token for the
+# lakehouse's audience, read from its file, mounts no Secret and takes none through its environment, and is refused while
+# anything it needs is missing.
 loader() {
   local what="$1" want="$2"
   shift 2
@@ -265,28 +272,23 @@ loader() {
   out="$(helm template workbench chart -n workbench "$@")"
   job="$(awk '/^---/ { if (keep) printf "%s", doc; doc = ""; keep = 0; next } { doc = doc $0 "\n" } /^  name: workbench-demo-load-[0-9a-f]{10}$/ { keep = 1 } END { if (keep) printf "%s", doc }' <<<"$out")"
   if [ "$want" = absent ]; then
-    if [ -n "$job" ] || grep -qF -- "workbench-demo-loader-dev-secret" <<<"$out"; then
-      echo "RENDERED: the demo loader's Job or its Secret ($what)" >&2
+    if [ -n "$job" ]; then
+      echo "RENDERED: the demo loader's Job ($what)" >&2
       failed=$((failed + 1))
     fi
-  elif [ -z "$job" ] || ! grep -qF -- "- /var/run/secrets/workbench/demo-loader/client-secret" <<<"$job" \
-    || grep -qE -- "workbench-demo-loader-dev-secret|secretKeyRef|valueFrom" <<<"$job"; then
-    echo "NOT AS DECLARED: the demo loader's Job is missing, or takes its secret other than as a mounted file ($what)" >&2
+  elif [ -z "$job" ] || ! grep -qF -- "- /var/run/secrets/workbench/lakehouse/token" <<<"$job" \
+    || ! grep -qF -- 'serviceAccountToken: { path: token, audience: "rask-catalog"' <<<"$job" \
+    || grep -qE -- "secretName:|secretKeyRef|valueFrom" <<<"$job"; then
+    echo "NOT AS DECLARED: the demo loader's Job is missing, or presents other than its pod's projected token ($what)" >&2
     failed=$((failed + 1))
   fi
 }
-loader "on in the dev overlay, its secret a file" present "${APIS[@]}" "${BASE[@]}"
+loader "on in the dev overlay, its pod's token a file" present "${APIS[@]}" "${BASE[@]}"
 loader "off" absent "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.enabled=false
 refuses "demo.lakehouse.namespace: the <warehouse>\$<namespace> the demo datasets are loaded under" \
   "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.namespace=
 refuses 'demo.lakehouse.namespace "acme" is not <warehouse>$<namespace>' "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.namespace=acme
-refuses "demo.lakehouse.client.id: the loader's confidential client at the identity provider" \
-  "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.client.id=
-refuses "demo.lakehouse.client.secret.name: the Secret holding the loader client's secret" \
-  "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.client.secret.name=
-refuses "dev.secrets.demoLoaderClientSecret: the development identity provider's secret for the demo loader's client" \
-  "${APIS[@]}" "${BASE[@]}" --set dev.secrets.demoLoaderClientSecret=
-refuses "demo.lakehouse.enabled loads the demo datasets into the release's rask lakehouse as its own client" \
+refuses "demo.lakehouse.enabled loads the demo datasets into the release's rask lakehouse as its own pod" \
   "${APIS[@]}" "${BASE[@]}" --set 'sources[0].kind=namespace' --set 'sources[0].impl=dir' --set 'sources[0].properties.root=/data' \
   --set 'sources[0].readers.orgs[0]=acme' --set 'sources[0].uri=null'
 

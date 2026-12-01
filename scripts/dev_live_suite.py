@@ -4,20 +4,20 @@
 
 Every value the suite needs is derived here, from git and from the cluster, never typed by whoever runs it:
 - from the dev overlay (`deploy/values-dev.yaml`): the lakehouse source's name and catalog address, the issuer's
-  in-cluster address (`auth.oidc.discoveryUrl`), the workbench's audience, the lakehouse's, the workbench's confidential
-  client and its development secret (`dev.secrets.oidcClientSecret`), the organisation the suite's projects are made in
-  (`auth.fga.orgs`, whose admins name the fixture's alice, the suite's admin) and the Gateway and host the annotator is
-  routed under;
+  in-cluster address (`auth.oidc.discoveryUrl`), the workbench's audience, the lakehouse's for a person's token and for
+  a pod's (`auth.lakehouse.identity.audience`), the organisation the suite's projects are made in (`auth.fga.orgs`, whose
+  admins name the fixture's alice, the suite's admin) and the Gateway and host the annotator is routed under;
 - from the Dex declaration (`deploy/dex-client.yaml`): the live suite's client, the one client `workbench-app` trusts
   as a peer, and its secret;
 - from the cluster: each Service's ClusterIP (the k3s service network is routable from the host, as rask's own live
-  lanes reach it), the Gateway's address as `make dev-readback` reads it, and the annotator's public base from the
-  app's `/config.json` there.
+  lanes reach it), the Gateway's address as `make dev-readback` reads it, the annotator's public base from the app's
+  `/config.json` there, and a token of the annotator's ServiceAccount for the lakehouse's audience, 600 s long, as its
+  pod's projection mounts one (`kubectl create token`, a TokenRequest: the API server signs it and stores nothing).
 
-The two client secrets are development-only literals in git by the Dex fixture's design (it takes a confidential
-client's secret only as a literal); they are written to files in a private temporary directory, removed afterwards,
-because the harness reads every credential from a file. Nothing here writes to the cluster, to Dex or to the catalog:
-the suite makes and removes its own scratch tenant through the catalog's doors.
+The live suite's client secret is a development-only literal in git by the Dex fixture's design (it takes a confidential
+client's secret only as a literal); it and the token are written to files in a private temporary directory, removed
+afterwards, because the harness reads every credential from a file. Nothing here writes an object to the cluster, to Dex
+or to the catalog: the suite makes and removes its own scratch tenant through the catalog's doors.
 """
 
 from __future__ import annotations
@@ -62,20 +62,19 @@ class Route(_Loose):
     hostnames: list[str]
 
 
-class OidcClient(_Loose):
-    id: str
-
-
 class Oidc(_Loose):
     discoveryUrl: str
     audience: str
-    client: OidcClient
+
+
+class Identity(_Loose):
+    audience: str
 
 
 class Lakehouse(_Loose):
     audience: str
-    #: The scope the provider reads the audience from, where it reads one (Dex); a provider that reads none names none.
-    audienceScope: str = ""
+    #: The pods' own identity at the lakehouse: the audience their projected tokens name.
+    identity: Identity
 
 
 class Org(_Loose):
@@ -92,21 +91,12 @@ class Auth(_Loose):
     fga: Fga
 
 
-class DevSecrets(_Loose):
-    oidcClientSecret: str
-
-
-class Dev(_Loose):
-    secrets: DevSecrets
-
-
 class DevValues(_Loose):
     """What `deploy/values-dev.yaml` declares that the suite needs."""
 
     sources: list[Source]
     route: Route
     auth: Auth
-    dev: Dev
 
 
 class DexClient(_Loose):
@@ -189,8 +179,11 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="workbench-live-suite-") as credentials:
         suite_secret_file = Path(credentials, "suite-client-secret")
         suite_secret_file.write_text(suite_secret, encoding="utf-8")
-        workbench_secret_file = Path(credentials, "workbench-client-secret")
-        workbench_secret_file.write_text(values.dev.secrets.oidcClientSecret, encoding="utf-8")
+        # The annotator's ServiceAccount is `<release>-annotator`, the release `make deploy-dev` installs (`workbench`).
+        audience = values.auth.lakehouse.identity.audience
+        annotator_token = kubectl("--namespace", "workbench", "create", "token", "workbench-annotator", "--audience", audience, "--duration", "600s")
+        workbench_token_file = Path(credentials, "annotator-token")
+        workbench_token_file.write_text(annotator_token, encoding="utf-8")
         environment = os.environ | {
             "LANCE_E2E_ANNOTATOR_URL": f"http://{gateway}{annotator}",
             "LANCE_E2E_ANNOTATOR_HOST": host,
@@ -202,9 +195,7 @@ def main() -> None:
             "LANCE_E2E_OIDC_CLIENT_SECRET_FILE": str(suite_secret_file),
             "LANCE_E2E_OIDC_AUDIENCE": values.auth.oidc.audience,
             "LANCE_E2E_LAKEHOUSE_AUDIENCE": values.auth.lakehouse.audience,
-            "LANCE_E2E_LAKEHOUSE_AUDIENCE_SCOPE": values.auth.lakehouse.audienceScope,
-            "LANCE_E2E_WORKBENCH_CLIENT_ID": values.auth.oidc.client.id,
-            "LANCE_E2E_WORKBENCH_CLIENT_SECRET_FILE": str(workbench_secret_file),
+            "LANCE_E2E_WORKBENCH_TOKEN_FILE": str(workbench_token_file),
         }
         for name in sorted(key for key in environment if key.startswith("LANCE_E2E_") and not key.endswith("_FILE")):
             print(f"  {name}={environment[name]}")

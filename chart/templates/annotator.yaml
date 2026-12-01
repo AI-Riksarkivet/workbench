@@ -86,13 +86,9 @@ spec:
             - { name: state-password, mountPath: /var/run/secrets/annotator/state-password, readOnly: true }
             - { name: state-ca, mountPath: /var/run/secrets/annotator/state-ca, readOnly: true }
             {{- include "workbench.sourcesMount" . | nindent 12 }}
-            {{- if include "workbench.lakehouseAuth" . }}
-            - { name: oidc-client, mountPath: /var/run/secrets/workbench/oidc-client, readOnly: true }
-            {{- end }}
+            {{- include "workbench.lakehouseMount" (list . "annotator") | nindent 12 }}
             {{- if .Values.auth.enabled }}
-            {{- if .Values.auth.fga.credential.name }}
-            - { name: fga-credential, mountPath: /var/run/secrets/workbench/fga, readOnly: true }
-            {{- end }}
+            {{- include "workbench.fgaMount" . | nindent 12 }}
             {{- end }}
             {{- if .Values.models.endpoint.url }}
             - { name: model-endpoint-identity, mountPath: /var/run/secrets/workbench/model-endpoint, readOnly: true }
@@ -169,20 +165,9 @@ spec:
             secretName: {{ required "state.password.name: the Secret holding the state database's password" $state.password.name }}
             items: [{ key: {{ $state.password.key }}, path: password }]
         {{- include "workbench.sourcesVolume" . | nindent 8 }}
-        {{- if include "workbench.lakehouseAuth" . }}
-        # The workbench's confidential client's secret: the token exchange and its own token for the lakehouse.
-        - name: oidc-client
-          secret:
-            secretName: {{ required "auth.oidc.client.secret.name: the Secret holding the workbench client's secret" .Values.auth.oidc.client.secret.name }}
-            items: [{ key: {{ .Values.auth.oidc.client.secret.key }}, path: client-secret }]
-        {{- end }}
+        {{- include "workbench.lakehouseVolume" (list . "annotator") | nindent 8 }}
         {{- if .Values.auth.enabled }}
-        {{- with .Values.auth.fga.credential.name }}
-        - name: fga-credential
-          secret:
-            secretName: {{ . }}
-            items: [{ key: {{ $.Values.auth.fga.credential.key }}, path: preshared-key }]
-        {{- end }}
+        {{- include "workbench.fgaVolume" . | nindent 8 }}
         {{- end }}
         # The certificate authority the state database's certificate is verified against, alone.
         - name: state-ca

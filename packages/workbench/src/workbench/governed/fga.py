@@ -155,10 +155,11 @@ def canonical_model(model: Any) -> str:
 
 
 class _FileCredential(CredentialConfiguration):
-    """The OpenFGA credential read from its mounted secret file on every request the SDK sends.
+    """The OpenFGA credential read from its mounted file on every request the SDK sends: the pod's projected
+    ServiceAccount token for the store's audience, which OpenFGA verifies against the cluster's issuer (``authn.oidc``).
 
-    The SDK reads ``api_token`` each time it builds a request's ``Authorization`` header, so a rotated secret is
-    presented by the next request; a copy taken at construction would stop authenticating at the first rotation.
+    The SDK reads ``api_token`` each time it builds a request's ``Authorization: Bearer`` header, so the token the
+    kubelet rotated is presented by the next request; a copy taken at construction would be refused once it expired.
     """
 
     def __init__(self, path: str) -> None:

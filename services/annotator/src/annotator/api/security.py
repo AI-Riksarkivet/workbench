@@ -20,14 +20,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Annotated, Any
 
-from fastapi import Depends, Query, Request
+from fastapi import Depends, Query
 
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
-from workbench.exceptions import ForbiddenError, ServiceUnavailableError
+from workbench.exceptions import ForbiddenError
 from workbench.governed.deps import ANONYMOUS_SUBJECT, FgaChecker, make_auth_deps
 from workbench.governed.fga import Authorizer, Grant
 from workbench.governed.identity import Caller
-from workbench.governed.token_exchange import LakehouseCaller, LakehouseTokens
+from workbench.governed.token_exchange import LakehouseCaller
 from workbench.media.deps import StateDep
 from workbench.media.source_gate import admit
 
@@ -49,7 +49,6 @@ __all__ = [
     "CurrentSubject",
     "CurrentToken",
     "ProjectParam",
-    "ServiceTokenDep",
     "SettingsDep",
     "authenticate",
     "current_subject",
@@ -84,23 +83,6 @@ async def _admitted_caller(caller: Annotated[LakehouseCaller, Depends(_deps.lake
 
 #: The person every corpus read is made as, carrying the sources the workbench's store admits them to.
 CallerDep = Annotated[LakehouseCaller, Depends(_admitted_caller)]
-
-
-def service_token(request: Request, settings: SettingsDep) -> LakehouseTokens | None:
-    """The workbench's own tokens for the lakehouse, for an annotation write it makes as itself after its own check.
-
-    ``None`` with authentication off (the directory catalog authenticates nobody); 503 when it is on and the annotator
-    names no confidential client, since a write with no credential is refused by any lakehouse that authenticates.
-    """
-    if not settings.oidc_enabled:
-        return None
-    tokens: LakehouseTokens | None = getattr(request.app.state, "lakehouse_tokens", None)
-    if tokens is None and settings.reads_lakehouse:
-        raise ServiceUnavailableError("the annotator names no confidential client to write the lakehouse as itself")
-    return tokens
-
-
-ServiceTokenDep = Annotated[LakehouseTokens | None, Depends(service_token)]
 
 
 #: The project a corpus read or an annotation write is made for, named by the request: its roles decide.

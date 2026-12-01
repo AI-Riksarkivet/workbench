@@ -114,24 +114,17 @@ demo:
     requests: { cpu: 100m, memory: 384Mi }
     limits: { cpu: "1", memory: 1Gi }
   # DEVELOPMENT ONLY: the same demo datasets loaded into the release's rask lakehouse (the `rask` source), through its
-  # catalog's doors, by a Job (`templates/demo-lakehouse.yaml`, `scripts/load_demo_lakehouse.py`) that runs as the
-  # loader's own confidential client: each dataset a namespace under `namespace`, unstamped (a person describes it in the
-  # app). Every run writes only what the lakehouse lacks, and a change to the Job's pod template (its image among it)
-  # runs it again. Independent of `demo.enabled`. The lakehouse grants the loader what it may do (`writer` on the
-  # warehouse, declared in the lakehouse's own release) and the identity provider registers its client; neither is made
-  # here (docs/DEPLOY.md).
+  # catalog's doors, by a Job (`templates/demo-lakehouse.yaml`, `scripts/load_demo_lakehouse.py`) that runs as its own
+  # pod: each dataset a namespace under `namespace`, unstamped (a person describes it in the app). Every run writes only
+  # what the lakehouse lacks, and a change to the Job's pod template (its image among it) runs it again. Independent of
+  # `demo.enabled`. It presents its pod's projected ServiceAccount token (`<release>-demo-load`, for
+  # `auth.lakehouse.identity.audience`), and the lakehouse grants that account what it may do (`writer` on the
+  # warehouse, declared in the lakehouse's own release; docs/DEPLOY.md).
   lakehouse:
     enabled: false
     # `<warehouse>$<namespace>`: a warehouse the lakehouse holds, and the namespace of it the datasets are loaded under
     # (`<namespace>$corpus`, `$recordings`, `$films`, `$letters`). Required while `enabled`.
     namespace: ""
-    # The loader's confidential client at the identity provider, its secret mounted from a Secret. Required while
-    # `enabled`.
-    client:
-      id: ""
-      secret:
-        name: ""
-        key: client-secret
     # A failed run is tried again this many times (the Job's own backoff, 10 s doubling), then the Job fails.
     backoffLimit: 3
     activeDeadlineSeconds: 600
@@ -234,9 +227,9 @@ auth:
     # Further issuers people sign in at, each `{issuer, idp_id, discovery_url, subject_claims, connectors,
     # client_marker, allow_insecure, lakehouse}` (rask's `auth.oidc.providers`, plus the two the workbench needs):
     # `allow_insecure` admits an http issuer, for a development provider only; `lakehouse` is how its people's reads
-    # reach the lakehouse, `{delegation: exchange, client_id, client_secret_file, audience_scope}` (a token is only ever
-    # exchanged at the issuer that signed it, by the client named for it there) or `{delegation: forward}`; without it,
-    # its people's lakehouse reads are refused.
+    # reach the lakehouse, `{delegation: exchange, client_id, client_secret_file}` (a token is only ever exchanged at the
+    # issuer that signed it, by the client named for it there) or `{delegation: forward}`; without it, its people's
+    # lakehouse reads are refused.
     providers: []
     # The origin the browser addresses the workbench by (`https://workbench.example`): each service's public URL is it
     # and the service's route prefix, which a DPoP proof's `htu` names. Required.
@@ -247,27 +240,34 @@ auth:
     dpopRequired: true
     # How far a DPoP proof's `iat` may lie from now, and how long its `jti` is remembered against a replay.
     dpopWindowSeconds: 60
-    # The workbench's confidential client at the provider: it exchanges a person's token for one addressed to the
-    # lakehouse (where `auth.lakehouse.delegation` is exchange) and takes its own for the writes it makes as itself.
-    # Its secret is mounted from a Secret.
+    # The workbench's confidential client at the provider, rendered only where `auth.lakehouse.delegation` is exchange:
+    # it exchanges a person's token for one addressed to the lakehouse (RFC 8693), and does nothing else. The issuer
+    # requires a client secret for the exchange, so the secret is the issuer's to rotate (docs/DEPLOY.md § Credentials);
+    # it is mounted from a Secret and read at every exchange. Under `forward` no client exists.
     client:
-      id: workbench-services
+      id: ""
       secret:
-        # The Secret holding the client's secret, which the platform's secret operator provides. Required.
+        # The Secret holding the client's secret, which the platform's secret operator provides. Required with exchange.
         name: ""
         key: client-secret
   # The lakehouse, as the services reach it.
   lakehouse:
-    # The lakehouse's audience (rask's `auth.oidc.audience`): the audience of every token the services present to it.
-    # Required.
+    # The lakehouse's audience for a person's token (rask's `auth.oidc.audience`): the audience of every exchange, and
+    # the one a passed-on token must name. Required.
     audience: ""
-    # The scope the workbench's own client asks for to be issued a token for that audience, where the provider reads
-    # the audience from a scope (Dex: `audience:server:client_id:<audience>`); empty asks with the `audience` parameter.
-    audienceScope: ""
     # How a person's read reaches the lakehouse: `exchange` (RFC 8693 at the provider, which must exchange its own
     # tokens: Keycloak) or `forward` (the person's token, which the sign-in asked for the lakehouse's audience too, is
     # passed on unchanged: Dex). `forward` needs `auth.oidc.dpopRequired: false`.
     delegation: exchange
+    # The pods' own identity at the lakehouse, for what a service reads and writes as itself (the viewer's signed media
+    # links, the annotator's publish, a lakehouse source read as the workbench, the demo loader): each pod's projected
+    # ServiceAccount token for this audience, issued and rotated by the kubelet, valid `expirationSeconds`, read at every
+    # call. The lakehouse verifies it against the cluster's issuer and names the pod
+    # `kubernetes~system:serviceaccount:<namespace>:<release>-<component>`, the principal its grants name (rask's
+    # `RASK_SA_AUDIENCE` is `rask-catalog`, and it admits a token minted for at most `RASK_SA_MAX_TOKEN_SECONDS`, 3600).
+    identity:
+      audience: rask-catalog
+      expirationSeconds: 600
   # The workbench's own OpenFGA store, on the platform's OpenFGA, by reference.
   fga:
     # The platform's OpenFGA. Required.
@@ -275,11 +275,14 @@ auth:
     # The store's name: the model writer creates it, and the annotator finds it by it, as do the viewer and search beside
     # a source the workbench authorizes itself (any but a lakehouse read as the person).
     store: workbench
-    # The Secret holding the store's preshared key, mounted as a file; empty presents none, which only an OpenFGA
-    # authenticating nobody admits.
-    credential:
-      name: ""
-      key: preshared-key
+    # Each client's identity at the store (the annotator, the viewer and search beside a source the workbench decides,
+    # and the model writer, each its own ServiceAccount): its pod's projected ServiceAccount token for this audience,
+    # issued and rotated by the kubelet, read at every request, which the store verifies by OIDC against the cluster's
+    # issuer and a subject allow-list of those accounts (OpenFGA's `authn.oidc`). Empty presents none, which only an
+    # OpenFGA authenticating nobody admits.
+    identity:
+      audience: workbench-openfga
+      expirationSeconds: 600
     # The organisations git declares: who administers each and who belongs to it, by principal key. The model writer
     # makes the store hold exactly these, and nothing else grants an organisation role.
     orgs: {}
@@ -350,18 +353,13 @@ app:
     requests: { cpu: 10m, memory: 32Mi }
     limits: { cpu: 200m, memory: 128Mi }
 
-# DEVELOPMENT ONLY: the Secrets the release mounts, made in the cluster rather than by hand, so an install from git is
-# complete (`templates/dev-secrets.yaml`). Off, the release names Secrets the platform provides (`auth.oidc.client.secret`,
-# `media.viewer.mediaUrlKey`, `auth.fga.credential`), and git holds none of their values.
+# DEVELOPMENT ONLY: the Secret the release mounts that the platform would provide, made in the cluster rather than by
+# hand, so an install from git is complete (`templates/dev-secrets.yaml`): the media-URL signing key. Off, the release
+# names Secrets the platform provides (`media.viewer.mediaUrlKey`, and `auth.oidc.client.secret` under an exchange), and
+# git holds none of their values.
 dev:
   secrets:
     enabled: false
-    # The workbench's confidential client's secret, as the development identity provider declares the same client: a
-    # development-only literal, as rask's Dex fixture declares its own machine clients'. Never set in production.
-    oidcClientSecret: ""
-    # The demo loader's client's secret (`demo.lakehouse.client`), the same kind of literal, rendered into the Secret
-    # `demo.lakehouse.client.secret.name` while `demo.lakehouse.enabled`. Never set in production.
-    demoLoaderClientSecret: ""
 
 # The viewer and search (`services/viewer`, `services/search`, the `media` image): each reads datasets through the
 # catalog's doors as the person, and the viewer signs media links with its key. Each is published at its own prefix on

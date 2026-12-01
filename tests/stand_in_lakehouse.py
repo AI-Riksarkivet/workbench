@@ -18,8 +18,14 @@ stock ``RestNamespace`` speaks), so every row is written and read by real pylanc
   says the writer may not read.
 
 A test can lose the answer of a write that applied (answered 500 code 18, which pylance reports as an outcome it cannot
-tell) and refuse every write past a count (503 code 17, applying nothing), so a publish can be cut short anywhere. It
-checks no bearer and vends no credential: those are read back on the development estate's live run.
+tell) and refuse every write past a count (503 code 17, applying nothing), so a publish can be cut short anywhere.
+
+Given a cluster's ServiceAccount issuer (`tests.identity.ServiceAccountIssuer`), it admits a caller as rask admits a
+service (`catalog/api/security.py` at rask `17734e3b9`): a bearer that issuer signed for the catalog's audience
+(`rask-catalog`), unexpired and minted for no longer than an hour, is the principal
+`kubernetes~system:serviceaccount:<ns>:<sa>`; any other bearer, a client's token from an identity provider among them,
+and a request with none, is refused 401 before it reaches a door. Without one it checks no bearer. It vends no
+credential: that is read back on the development estate's live run.
 """
 
 from __future__ import annotations
@@ -29,7 +35,7 @@ import hashlib
 import json
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -43,6 +49,8 @@ from lance.namespace import RestAdapter
 from lance_namespace import DescribeNamespaceRequest
 from pydantic import BaseModel, Field
 
+from tests.identity import LAKEHOUSE_SA_AUDIENCE, ServiceAccountIssuer, ServiceAccountRefusedError
+from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit.catalog import connect_catalog
 
 
@@ -129,9 +137,15 @@ def caller_scope(authorization: str | None) -> str:
 class StandInLakehouse:
     """The stand-in's state and its fault switches; :func:`stand_in_lakehouse` serves it."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, accounts: ServiceAccountIssuer | None = None) -> None:
         self.root = root
         self.url = ""
+        self._accounts = accounts
+        #: The principal each request was admitted as, in order, while a ServiceAccount issuer is given.
+        self.principals: list[str] = []
+        #: The directory catalog's own REST door behind the stand-in's: a test arranges and reads back through it, as the
+        #: lakehouse's own operator would, outside the doors a caller is held to.
+        self.inside = ""
         self.writes: list[Write] = []
         self.provenance: dict[tuple[str, int], Provenance] = {}
         #: The ``Authorization`` every catalog request carried, in order (none is checked).
@@ -158,7 +172,13 @@ class StandInLakehouse:
         #: Seconds added to the stand-in's clock, so a test can let a key's lifetime pass.
         self.clock_offset = 0.0
         self._keys: dict[tuple[str, str], _Kept] = {}
-        self._adapter_url = ""
+
+    def projected(self, account: str, at: Path) -> ServiceToken:
+        """The token file the cluster projects into ``account``'s pod at ``at``, for the catalog's audience, as the pod
+        reads it."""
+        if self._accounts is None:
+            raise TypeError("a stand-in that admits every caller has no ServiceAccount issuer to project a token from")
+        return ServiceToken(path=self._accounts.project(at, account, audience=LAKEHOUSE_SA_AUDIENCE))
 
     def applied(self, door: str | None = None) -> list[Write]:
         """The writes that reached the catalog, on ``door`` or on any."""
@@ -166,24 +186,41 @@ class StandInLakehouse:
 
     def table(self, table_id: str) -> lance.LanceDataset:
         """A table as stock pylance reads it through the catalog's doors."""
-        return lance.dataset(namespace_client=connect_catalog(self.url, token=None), table_id=table_id.split("$"))
+        return lance.dataset(namespace_client=connect_catalog(self.inside, token=None), table_id=table_id.split("$"))
 
     def _version(self, table_id: str) -> int | None:
         try:
-            return lance.dataset(namespace_client=connect_catalog(self._adapter_url, token=None), table_id=table_id.split("$")).version
+            return lance.dataset(namespace_client=connect_catalog(self.inside, token=None), table_id=table_id.split("$")).version
         except Exception:  # noqa: BLE001 - any failure to open is "no table there"
             return None
 
     def _namespace_exists(self, namespace_id: str) -> bool:
         try:
-            connect_catalog(self._adapter_url, token=None).describe_namespace(DescribeNamespaceRequest(id=namespace_id.split("$")))
+            connect_catalog(self.inside, token=None).describe_namespace(DescribeNamespaceRequest(id=namespace_id.split("$")))
         except Exception:  # noqa: BLE001 - any failure to describe is "no namespace there"
             return False
         return True
 
+    def _admits(self, authorization: str | None) -> JSONResponse | None:
+        """``None`` when the caller is admitted; the catalog's 401 when a ServiceAccount issuer is given and the bearer is
+        not a token it signed for the catalog's audience."""
+        if self._accounts is None:
+            return None
+        bearer = (authorization or "").removeprefix("Bearer ")
+        try:
+            self.principals.append(self._accounts.verify(bearer, audience=LAKEHOUSE_SA_AUDIENCE))
+        except ServiceAccountRefusedError as exc:
+            return JSONResponse({"error": f"Invalid or expired token: {exc}", "code": 3}, status_code=401)
+        return None
+
     def _app(self) -> FastAPI:
         app = FastAPI()
         lakehouse = self
+
+        @app.middleware("http")
+        async def authenticate(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+            refused = lakehouse._admits(request.headers.get("authorization"))
+            return refused if refused is not None else await call_next(request)
 
         @app.post("/management/v1/table/{table_id}/access/my-permissions")
         async def permissions(table_id: str) -> JSONResponse:
@@ -220,13 +257,19 @@ class StandInLakehouse:
                 return await lakehouse._keyed(kind, object_id, door, request, body)
             return await lakehouse._forward(request, body)
 
+        @app.api_route("/v1/{path:path}", methods=["GET", "POST"])
+        async def other(request: Request) -> Response:
+            """Every other door of the catalog's, as the directory catalog answers it (a listing, a describe)."""
+            lakehouse.bearers.append(request.headers.get("authorization"))
+            return await lakehouse._forward(request, await request.body())
+
         return app
 
     async def _forward(self, request: Request, body: bytes) -> Response:
         async with httpx.AsyncClient(timeout=60) as http:
             answer = await http.request(
                 request.method,
-                f"{self._adapter_url}{request.url.path}",
+                f"{self.inside}{request.url.path}",
                 params=request.query_params,
                 content=body,
                 headers={k: v for k, v in request.headers.items() if k.lower() == "content-type"},
@@ -304,11 +347,12 @@ class StandInLakehouse:
 
 
 @contextmanager
-def stand_in_lakehouse(root: Path) -> Generator[StandInLakehouse]:
-    """Serve a stand-in lakehouse over a directory catalog at ``root`` on the loopback, until the block ends."""
-    lakehouse = StandInLakehouse(root)
+def stand_in_lakehouse(root: Path, accounts: ServiceAccountIssuer | None = None) -> Generator[StandInLakehouse]:
+    """Serve a stand-in lakehouse over a directory catalog at ``root`` on the loopback, until the block ends, admitting
+    only ``accounts``' ServiceAccount tokens for the catalog's audience when it is given."""
+    lakehouse = StandInLakehouse(root, accounts)
     with RestAdapter("dir", {"root": str(root)}, port=0) as adapter:
-        lakehouse._adapter_url = f"http://127.0.0.1:{adapter.port}"
+        lakehouse.inside = f"http://127.0.0.1:{adapter.port}"
         server = uvicorn.Server(uvicorn.Config(lakehouse._app(), host="127.0.0.1", port=0, log_level="warning"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()

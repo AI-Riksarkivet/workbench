@@ -5,7 +5,10 @@ PATH and `make openfga` exports it to `.localbin/openfga` from the same image. M
 skips, so a lane without it reports the gap.
 
 It runs with OpenFGA's check and iterator caches on, as a platform's OpenFGA may for scale, so a test that revokes and
-checks again proves the read asked past them.
+checks again proves the read asked past them. It authenticates nobody unless a test gives it a config file (``config``,
+the OpenFGA config the development fixture ships, `deploy/fixtures/openfga/chart/files/config.yaml`), which the server
+reads from its working directory; the flags here, the in-memory datastore and the loopback ports among them, take
+precedence over the file's.
 """
 
 from __future__ import annotations
@@ -17,9 +20,12 @@ import socket
 import subprocess
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import httpx
+import yaml
 
 from workbench.governed import fga
 
@@ -41,7 +47,12 @@ def openfga_binary() -> str:
 class OpenFgaServer:
     """One OpenFGA process; two free ports are picked and a port another worker took in between is retried."""
 
-    def __init__(self, binary: str, log_dir: Path) -> None:
+    def __init__(self, binary: str, log_dir: Path, *, config: Mapping[str, Any] | None = None) -> None:
+        """``config``: an OpenFGA config file's content, written where the server reads it; none authenticates nobody."""
+        workdir = log_dir / "openfga-config"
+        workdir.mkdir(parents=True, exist_ok=True)
+        if config is not None:
+            (workdir / "config.yaml").write_text(yaml.safe_dump(dict(config)), encoding="utf-8")
         failures: list[str] = []
         for attempt in range(3):
             http_port, grpc_port = _free_port(), _free_port()
@@ -63,6 +74,7 @@ class OpenFgaServer:
                     "--list-objects-iterator-cache-enabled",
                     "--list-objects-iterator-cache-ttl=1h",
                 ],
+                cwd=workdir,
                 stdout=subprocess.DEVNULL,
                 stderr=log.open("wb"),
             )
@@ -72,6 +84,7 @@ class OpenFgaServer:
                 try:
                     if httpx.get(f"{url}/healthz", timeout=1).status_code == 200:
                         self._process, self.url = process, url
+                        self.grpc_address = f"127.0.0.1:{grpc_port}"
                         return
                 except httpx.TransportError:
                     pass
