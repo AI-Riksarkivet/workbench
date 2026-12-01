@@ -504,6 +504,16 @@ export const TaskListingSchema = v.object({
 	/** With `include=sampling`: the project's sampling and how many of the filter's items it has numbers for. */
 	sampling: v.optional(SamplingStateSchema),
 	people: PeopleSchema,
+	/** A find-similar listing's: the item its items are like, the vectors compared (`<table>.<column>`) and the model
+	 *  that made them, and how many of the dataset's rows nearest it were narrowed to the project's items. */
+	similar: v.optional(
+		v.object({
+			task_id: v.string(),
+			vectors: v.string(),
+			model: v.nullable(v.string()),
+			compared: v.number(),
+		}),
+	),
 });
 export type TaskListing = v.InferOutput<typeof TaskListingSchema>;
 

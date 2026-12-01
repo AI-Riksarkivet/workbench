@@ -192,7 +192,9 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
     ``vectors`` gives each document an embedding the dataset declares (made by `EMBEDDER`), for sampling or with
     ``searchable`` as a vector binding of its search, and ``confidences`` a score column it declares as ``scored_by``'s,
     null for a document it leaves out. With ``default_dataset`` the dataset is the deployment's default and t1 names
-    none, as an item sent with no `where` does."""
+    none, as an item sent with no `where` does. With ``vectors_apart`` the identity's key fields leave out the doc key, the embeddings
+    are a table of their own, `vectors`, naming each row by those key fields alone, and each document's unit is a chunk of
+    its own."""
     key_fields = ["doc_id", "speech_id", "chunk_id"]
     schema = pa.schema(
         [
@@ -222,16 +224,26 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
         scored_by: str = "",
         searchable: bool = False,
         default_dataset: bool = False,
+        vectors_apart: bool = False,
     ) -> TestClient:
         docs = [DOC, *more_docs]
-        keys = {"doc_id": docs, "speech_id": pa.array([0] * len(docs), pa.int64()), "chunk_id": pa.array([19] * len(docs), pa.int64())}
-        descriptor: dict[str, object] = {"identity": {"key_fields": key_fields}, "capabilities": {"frames": "frames.frame"}}
+        # Apart, each document's unit is a chunk of its own (19, 20, …), so the key fields name a row without the doc key.
+        chunks = [19 + n if vectors_apart else 19 for n in range(len(docs))]
+        keys = {"doc_id": docs, "speech_id": pa.array([0] * len(docs), pa.int64()), "chunk_id": pa.array(chunks, pa.int64())}
+        # Apart, the identity names a row by its key fields alone, the doc key beside them (`Identity.doc_key`).
+        identity = {"key_fields": key_fields[1:], "doc_key": "doc_id"} if vectors_apart else {"key_fields": key_fields}
+        descriptor: dict[str, object] = {"identity": identity, "capabilities": {"frames": "frames.frame"}}
         columns: dict[str, object] = dict(keys)
         sampling: dict[str, object] = {}
         if vectors is not None:
             dim = len(next(iter(vectors.values())))
-            columns["embedding"] = pa.array([vectors[doc] for doc in docs], pa.list_(pa.float32(), dim))
-            binding = {"table": "chunks", "column": "embedding", "model": EMBEDDER}
+            embedding = pa.array([vectors[doc] for doc in docs], pa.list_(pa.float32(), dim))
+            if vectors_apart:
+                apart = {"speech_id": keys["speech_id"], "chunk_id": keys["chunk_id"], "embedding": embedding}
+                write_table(tmp_path, ["acme", "proj1", "vectors"], pa.table(apart))
+            else:
+                columns["embedding"] = embedding
+            binding = {"table": "vectors" if vectors_apart else "chunks", "column": "embedding", "model": EMBEDDER}
             if searchable:
                 descriptor["search"] = {"row_table": "chunks", "vectors": {"image": binding | {"dim": dim, "query_encoder": "image"}}}
             else:
@@ -287,7 +299,7 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
                     "task_id": f"t{n}",
                     "state": TaskState.UNASSIGNED,
                     "assignee": None,
-                    "source": ItemSource(kind="chunks", keys=[f"{doc}/0/19"], where=DATASET),
+                    "source": ItemSource(kind="chunks", keys=[f"{doc}/0/{chunks[n - 1]}"], where=DATASET),
                 }
             )
             for n, doc in enumerate(more_docs, start=2)

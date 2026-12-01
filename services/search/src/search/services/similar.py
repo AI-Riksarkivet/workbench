@@ -6,7 +6,7 @@ is the missing step: a row key in, that row's own vector out, its neighbours bac
 
 `open_browse.md` §3 calls it the highest value-per-unit-work selector, and the reason is that it
 costs no new machinery: the vectors are declared (`Search.vectors`), the retrieval already exists
-(`vector.vector_search`), and the atlas lasso becomes a second CALLER of this rather than a second
+(`workbench.lancekit.nearest.vector_search`), and the atlas lasso becomes a second CALLER of this rather than a second
 mechanism.
 
 Pure by construction — key parsing, seed lookup and self-exclusion are the parts worth pinning, and
@@ -21,10 +21,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from search.services.query_errors import is_caller_input_error
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.keys import chunk_key_filter
+from workbench.lancekit.query_errors import is_caller_input_error
 
 
 logger = logging.getLogger(__name__)

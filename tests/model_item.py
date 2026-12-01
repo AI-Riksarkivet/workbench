@@ -48,4 +48,5 @@ class Build(Protocol):
         scored_by: str = "",
         searchable: bool = False,
         default_dataset: bool = False,
+        vectors_apart: bool = False,
     ) -> TestClient: ...

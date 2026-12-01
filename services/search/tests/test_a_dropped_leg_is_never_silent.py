@@ -15,7 +15,7 @@ plane, both turning a genuine failure into a normal-looking 200:
     captions".
 
 The split applied here is the one `frames.py` and `vector.py` already carry
-(:mod:`search.services.query_errors`): a failure the REQUEST caused — the marker phrase
+(:mod:`workbench.lancekit.query_errors`): a failure the REQUEST caused — the marker phrase
 ``Invalid user input``, or a domain :class:`ValidationError` a leg's own classifier already
 raised — drops that leg from the fusion and is LOGGED; anything else is the workbench's fault and
 propagates, so an outage is answered as an outage. Dropping every attempted leg is not "no hits"
@@ -29,6 +29,7 @@ answers — it degrades an enrichment, not the result set.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -92,8 +93,13 @@ class _Table:
 
 
 class _Vec:
+    """A query vector as an embedder answers it: iterable, and listed by `tolist` like a numpy array."""
+
     def tolist(self) -> list[float]:
         return [0.1, 0.2]
+
+    def __iter__(self) -> Iterator[float]:
+        return iter(self.tolist())
 
 
 _SEMANTIC = VectorBinding(table="chunks", column="v", dim=2, query_encoder="text")

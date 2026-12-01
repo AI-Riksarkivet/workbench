@@ -1,0 +1,72 @@
+"""Find similar lists the project's items most like one, from that item's own stored vector, as the grid lists items.
+
+The annotator's real doors over HTTP on a real PostgreSQL, reading a real Lance dataset whose embeddings are two numbers
+a row (`VECTORS`), so every neighbour's place is worked out by hand. Its units are named by a string doc key and two
+integer key fields (`<doc>/0/19`), one doc key zero-padded, each spelled as its item was sent.
+"""
+
+from __future__ import annotations
+
+from typing import cast
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from annotator.projects.models import Shape
+from annotator.similar import no_vectors
+from annotator.state.store import AnnotatorStore
+from tests.model_item import DATASET, DOC, EMBEDDER, Build
+
+
+#: The documents of tasks t2 to t5, beside t1's (`DOC`).
+MORE_DOCS = ("b" * 16, "c" * 16, "d" * 16, "0" * 15 + "5")
+#: From t1's (1, 0): t2 at 0.005, t5 at 0.293, t3 at 1 and t4 at 2.
+VECTORS = {DOC: [1.0, 0.0], MORE_DOCS[0]: [1.0, 0.1], MORE_DOCS[1]: [0.0, 1.0], MORE_DOCS[2]: [-1.0, 0.0], MORE_DOCS[3]: [0.7, 0.7]}
+#: What the Label grid asks of a labeler's pass: the items open to them, with their work.
+GRID = {"open_to": "anon", "include": ["details", "work"]}
+
+
+def _submit(client: TestClient, task_id: str) -> None:
+    """``task_id`` claimed by the local person, tagged and submitted: in review, no longer open to their labeling."""
+    assert client.portal is not None
+    store: AnnotatorStore = cast("FastAPI", client.app).state.store
+    assert client.post(f"/tasks/{task_id}/events", json={"event": "claim"}).status_code == 200
+    tag = Shape(shape_id=f"s-{task_id}", shape_type="tag", label="seal")
+    client.portal.call(lambda: store.change_draft(task_id, author="anon", change=lambda _draft, _now: ([tag], []), base_revision=0))
+    assert client.post(f"/tasks/{task_id}/events", json={"event": "submit"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("searchable", "apart"),
+    [
+        pytest.param(True, False, id="search-binding"),
+        pytest.param(False, False, id="sampling-embeddings"),
+        # The vectors' table names its rows by the key fields alone: the doc key is read beside them from the row table.
+        pytest.param(False, True, id="vectors-without-the-doc-key"),
+    ],
+)
+def test_the_items_like_one_are_the_projects_items_open_to_the_person_nearest_first(client_for: Build, searchable: bool, apart: bool) -> None:
+    client = client_for(None, tools_of={"seal": ["tag"]}, more_docs=MORE_DOCS, vectors=VECTORS, searchable=searchable, vectors_apart=apart)
+    # t2, the nearest, is in review: no longer the person's to label. t3 is no longer an item of the project, its row
+    # still in the dataset.
+    _submit(client, "t2")
+    assert client.delete("/projects/p1/tasks/t3").status_code == 200
+
+    similar = client.get("/projects/p1/tasks/t1/similar", params=GRID)
+
+    assert similar.status_code == 200, similar.text
+    body = similar.json()
+    assert [d["task_id"] for d in body["details"]] == ["t5", "t4"]
+    assert [d["work"]["revision"] for d in body["details"]] == [0, 0]
+    vectors = "vectors.embedding" if apart else "chunks.embedding"
+    assert (body["matched"], body["similar"]) == (2, {"task_id": "t1", "vectors": vectors, "model": EMBEDDER, "compared": 4})
+
+
+def test_a_dataset_that_declares_no_embeddings_says_no_item_of_it_can_be_found_like_another(client_for: Build) -> None:
+    client = client_for(None, more_docs=MORE_DOCS)
+
+    similar = client.get("/projects/p1/tasks/t1/similar", params=GRID)
+
+    assert (similar.status_code, similar.headers["content-type"]) == (409, "application/problem+json")
+    assert (similar.json()["type"], similar.json()["detail"]) == ("about:blank#nothing-to-compare", no_vectors(DATASET))

@@ -12,8 +12,8 @@ column — arrives as ``RuntimeError`` (lancedb) or ``ValueError`` (pylance) who
 :func:`is_caller_input_error` is deliberately the only thing in this module: a wider net (catching
 ``ValueError``, or matching "not found") would put the service's own faults back behind a 400.
 
-The same message-classification shape `target.py` already uses for its open-table split, in one
-place so the six call sites cannot drift apart.
+The same message-classification shape search's `target.py` uses for its open-table split, in one
+place so every call site, in search and in the annotator, reads a failure by one rule.
 """
 
 from __future__ import annotations

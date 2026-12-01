@@ -31,21 +31,16 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from pydantic import BaseModel, ConfigDict
 
-from search.services.constants import (
-    VECTOR_MAX_NPROBES,
-    VECTOR_NPROBES,
-    VECTOR_REFINE_FACTOR,
-)
 from search.services.filters import build_where_clause
 from search.services.frames import frame_fts_search, frame_search
 from search.services.fuse import reciprocal_rank_fusion
 from search.services.postprocess import postprocess_hits
-from search.services.query_errors import is_caller_input_error
 from search.services.rerank import rerank_by_text
 from search.services.spec import SearchMode, SearchSpec
 from search.services.target import SearchTarget, resolve_target
-from search.services.vector import vector_search
 from workbench.exceptions import ServiceUnavailableError, ValidationError
+from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR, vector_search
+from workbench.lancekit.query_errors import is_caller_input_error
 
 
 if TYPE_CHECKING:
@@ -291,7 +286,7 @@ def _drop_or_raise(leg: str, exc: Exception) -> None:
 
     A leg the REQUEST cannot drive is dropped and the fusion carries on: an unbuilt space, a
     wrong-dimension query vector, a predicate naming a column that leg's table lacks. Those arrive
-    either as Lance's marker phrase (:func:`~search.services.query_errors.is_caller_input_error`) or
+    either as Lance's marker phrase (:func:`~workbench.lancekit.query_errors.is_caller_input_error`) or
     already classified into a domain :class:`ValidationError` by ``vector_search`` /
     ``frames_to_row_hits``. One space the caller cannot drive must not 400 a search the other legs
     can still answer.

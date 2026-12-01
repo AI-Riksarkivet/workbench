@@ -16,6 +16,7 @@ import * as v from 'valibot';
 import { parseVersions, signaturesOf, type AnnotationVersion } from '@workbench/labeling/history';
 import type { SavePayload } from '@workbench/labeling/annotations-client';
 import { proposalsFrom } from '#lib/canvas/proposal-rows.ts';
+import { ownText, type OwnText, type TextRow } from '#lib/projects/grid-text.ts';
 import { readBytes, readJSON, writeJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 
@@ -171,6 +172,17 @@ export async function proposalsOf(
 	const now = await loadAnnotations(url, signal);
 	if (!now.ok) return now;
 	return { ok: true, data: { ids: proposalsFrom(now.data.table.toArray(), source) } };
+}
+
+/** The row of the unit's work that holds the item's own text (null: none does yet, so its dataset row's body is all
+ *  there is), and the revision the work was read at. */
+export async function ownTextOf(
+	url: string,
+): Promise<ApiResult<{ revision: number; own: OwnText | null }>> {
+	const now = await loadAnnotations(url);
+	if (!now.ok) return now;
+	const rows = now.data.table.toArray().map((row: { toJSON(): TextRow }) => row.toJSON());
+	return { ok: true, data: { revision: now.data.version, own: ownText(rows) } };
 }
 
 /** The revision the unit's work is at now when its rows are those it held at ``before`` (0: before its first save, no

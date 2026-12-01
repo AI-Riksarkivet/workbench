@@ -19,14 +19,16 @@ client error still gets its 400, and keeping the 400 is only correct if the outa
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from search.services import frames, service, similar, vector
+from search.services import frames, service, similar
 from search.services.spec import SearchSpec
 from search.services.target import SearchTarget
 from workbench.exceptions import ValidationError
+from workbench.lancekit import nearest
 from workbench.lancekit.descriptor import FtsBinding, VectorBinding
 
 
@@ -80,8 +82,13 @@ class _Table:
 
 
 class _Vec:
+    """A query vector as an embedder answers it: iterable, and listed by `tolist` like a numpy array."""
+
     def tolist(self) -> list[float]:
         return [0.1, 0.2]
+
+    def __iter__(self) -> Iterator[float]:
+        return iter(self.tolist())
 
 
 def _target(exc: Exception, **over: Any) -> SearchTarget:
@@ -150,7 +157,7 @@ def _outage_propagates(call: Any) -> None:  # noqa: ANN401 — any zero-arg call
 
 class TestVectorSearch:
     def _search(self, exc: Exception) -> list[dict[str, Any]]:
-        return vector.vector_search(_Table(exc, ["v"]), _Vec(), "v", payload_columns=["doc_id"], n=5, where="n = 1")
+        return nearest.vector_search(_Table(exc, ["v"]), [0.0], "v", payload_columns=["doc_id"], n=5, where="n = 1")
 
     def test_an_outage_is_not_a_400(self) -> None:
         _outage_propagates(lambda: self._search(OUTAGE))

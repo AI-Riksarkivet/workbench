@@ -30,11 +30,11 @@ from search.services.service import run_search
 from search.services.similar import SimilarSpec, drop_seed, key_predicate, seed_vector
 from search.services.spec import PostSearchSpec, SearchMode, SearchSpec
 from search.services.target import resolve_target
-from search.services.vector import vector_search
 from workbench.arrow_rows import arrow_rows_response
 from workbench.exceptions import DomainError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.capability_tables import TOPIC_FILTER
+from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.registry import DatasetHandle
 from workbench.media.state import AppState, dataset_handle
 
@@ -306,7 +306,7 @@ def _run_similar(state: AppState, spec: SimilarSpec, dataset: str | None, table:
 
     hits = vector_search(
         vec_tbl,
-        _AsList(vec),
+        vec,
         binding.column,
         payload_columns=target.payload_columns,
         n=spec.fetch_n,
@@ -315,18 +315,6 @@ def _run_similar(state: AppState, spec: SimilarSpec, dataset: str | None, table:
     # The seed is its own nearest neighbour at distance 0. Dropped AFTER the search rather than
     # excluded in the WHERE, because a prefilter on the key would also cost the index.
     return drop_seed(hits, spec.key, target.key_fields)[: spec.n]
-
-
-class _AsList:
-    """`vector_search` calls `.tolist()` on its query vector (it is written for numpy). The seed
-    vector arrives as a plain list, so this adapts it rather than making the shared retrieval
-    module care which of the two it was handed."""
-
-    def __init__(self, values: list[float]) -> None:
-        self._values = values
-
-    def tolist(self) -> list[float]:
-        return self._values
 
 
 @router.get("/search/similar", dependencies=[READS_DATASET])

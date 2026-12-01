@@ -22,14 +22,27 @@ import logging
 from enum import StrEnum
 from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Path, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from pydantic import AwareDatetime, BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from annotator.annotations.access import work_unit
 from annotator.api.dependencies import EndpointDep, PublishRunnerDep, StoreDep
-from annotator.api.security import CAN_REVIEW, AuthorizerDep, CallerDep, Checker, CheckerDep, CurrentSubject, lacking, require_view, unseen_project
-from annotator.api.v1.endpoints.tasks import caller_facts, reads_work
-from annotator.api.v1.responses import DropReceipt, JudgeState, SamplingState, SendReceipt, TaskListing
+from annotator.api.security import (
+    CAN_REVIEW,
+    READS_DATASET,
+    AuthorizerDep,
+    CallerDep,
+    Checker,
+    CheckerDep,
+    CurrentSubject,
+    lacking,
+    require_view,
+    unseen_project,
+    unseen_task,
+)
+from annotator.api.v1.endpoints.tasks import TaskId, caller_facts, reads_work
+from annotator.api.v1.responses import DropReceipt, JudgeState, SamplingState, SendReceipt, SimilarTo, TaskListing
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import get_annotator_settings
 from annotator.corpus import InputTable, input_tables, not_annotatable, unheld_versions
@@ -46,6 +59,7 @@ from annotator.projects.machines import (
 from annotator.projects.models import AnnotationProject, Chosen, ItemSource, MediaRef, SamplingStrategy, SentSource, Shape, ShapeType, Task, TaskState, new_id
 from annotator.projects.ontology import ShapeLike, membership_violation
 from annotator.sampling import SAMPLING_OFF, SCORED, NoSuchProposal, why_unavailable
+from annotator.similar import neighbours
 from annotator.state.store import AnnotatorStore
 from annotator.state.task_query import (
     MAX_FILTER,
@@ -53,6 +67,7 @@ from annotator.state.task_query import (
     DateField,
     ItemWork,
     JudgeCounts,
+    Near,
     PageExtras,
     SamplingCounts,
     SortOrder,
@@ -539,15 +554,12 @@ def _details(tasks: list[Task], facts: list[CallerFacts], page: TaskPage, *, sub
     return details
 
 
-# `exclude_unset`: the plain listing publishes FOUR keys; each `include` adds its own.
-@router.get("/{project_id}/tasks", response_model_exclude_unset=True)
-async def list_project_tasks(
-    project_id: ProjectId,
-    checker: CheckerDep,
-    subject: CurrentSubject,
-    store: StoreDep,
-    endpoint: EndpointDep,
-    include: Annotated[list[TaskInclude] | None, Query(max_length=len(TaskInclude))] = None,
+TaskIncludes = Annotated[list[TaskInclude] | None, Query(max_length=len(TaskInclude))]
+PageLimit = Annotated[int, Query(ge=1, le=200)]
+PageOffset = Annotated[int, Query(ge=0, le=MAX_OFFSET)]
+
+
+async def task_filter(
     state: Annotated[list[TaskState] | None, Query(max_length=len(TaskState))] = None,
     assignee: TextFilter = None,
     reviewer: TextFilter = None,
@@ -565,27 +577,9 @@ async def list_project_tasks(
     date: DateField = DateField.UPDATED,
     since: AwareDatetime | None = None,
     until: AwareDatetime | None = None,
-    sort: TaskSort = TaskSort.ITEM,
-    order: SortOrder = SortOrder.ASC,
-    limit: Annotated[int, Query(ge=1, le=200)] = 100,
-    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
-    around: TextFilter = None,
-) -> TaskListing:
-    """The task index plus the publish precondition, and with ``include=details`` one filtered, sorted page of the items.
-
-    The index and the precondition are read over every task whatever the filter (a page that changed `may_publish`
-    would be a far worse bug than an unpaged listing). ``include=details`` filters, orders and pages in Postgres
-    (`annotator.state.task_query`): ``matched`` items match, ``state_counts`` is what each state would leave under the
-    other filters, ``offset`` is where the page starts, and with ``around`` the page is the one holding that item near its
-    middle, at ``position``. Each item comes with its ``legal_events``, what the caller may fire on it now
-    (`machines.caller_events`), the single source every screen renders its actions from, and with ``include=work`` its
-    ``work`` (its draft's revision and whole-item tags, from the same snapshot). ``include=contributors`` adds each
-    person's part over all items. Every principal the answer names is in ``people`` with the name they last wrote under,
-    where one is kept (`annotator.people`).
-    """
-    await require_view(checker, subject, f"project:{project_id}", unseen_project(project_id))
-    includes = set(include or [])
-    filters = TaskFilter(
+) -> TaskFilter:
+    """Which of a project's items a listing answers, from its query (`task_query.TaskFilter`)."""
+    return TaskFilter(
         states=list(dict.fromkeys(state or [])),
         assignee=assignee,
         reviewer=reviewer,
@@ -604,15 +598,42 @@ async def list_project_tasks(
         since=since,
         until=until,
     )
+
+
+FilterDep = Annotated[TaskFilter, Depends(task_filter)]
+
+
+class PageAsk(BaseModel):
+    """The page a listing answers of a filter: in which order, how many from where, or the page around one item."""
+
+    sort: TaskSort = TaskSort.ITEM
+    order: SortOrder = SortOrder.ASC
+    limit: int = 100
+    offset: int = 0
+    around: str | None = None
+
+
+async def _listing(
+    store: AnnotatorStore,
+    checker: Checker,
+    subject: str,
+    endpoint: ModelEndpoint,
+    project_id: str,
+    filters: TaskFilter,
+    ask: PageAsk,
+    includes: set[TaskInclude],
+) -> dict[str, Any]:
+    """The listing of ``project_id`` under ``filters``, as `list_project_tasks` answers it (its docstring), before its
+    model: the caller may view the project."""
     details_asked = TaskInclude.DETAILS in includes
     index, page, tasks, contributors = await store.task_page(
         project_id,
         filters,
-        sort=sort,
-        order=order,
-        limit=limit,
-        offset=offset,
-        around=around,
+        sort=ask.sort,
+        order=ask.order,
+        limit=ask.limit,
+        offset=ask.offset,
+        around=ask.around,
         extras=PageExtras(
             work=details_asked and TaskInclude.WORK in includes,
             judge=details_asked and TaskInclude.JUDGE in includes,
@@ -649,4 +670,80 @@ async def list_project_tasks(
         named |= {c.principal for c in contributors}
     if named:
         listing["people"] = await store.names_of(sorted(named)[:MAX_NAMED])
+    return listing
+
+
+# `exclude_unset`: the plain listing publishes FOUR keys; each `include` adds its own.
+@router.get("/{project_id}/tasks", response_model_exclude_unset=True)
+async def list_project_tasks(
+    project_id: ProjectId,
+    checker: CheckerDep,
+    subject: CurrentSubject,
+    store: StoreDep,
+    endpoint: EndpointDep,
+    filters: FilterDep,
+    include: TaskIncludes = None,
+    sort: TaskSort = TaskSort.ITEM,
+    order: SortOrder = SortOrder.ASC,
+    limit: PageLimit = 100,
+    offset: PageOffset = 0,
+    around: TextFilter = None,
+) -> TaskListing:
+    """The task index plus the publish precondition, and with ``include=details`` one filtered, sorted page of the items.
+
+    The index and the precondition are read over every task whatever the filter (a page that changed `may_publish`
+    would be a far worse bug than an unpaged listing). ``include=details`` filters, orders and pages in Postgres
+    (`annotator.state.task_query`): ``matched`` items match, ``state_counts`` is what each state would leave under the
+    other filters, ``offset`` is where the page starts, and with ``around`` the page is the one holding that item near its
+    middle, at ``position``. Each item comes with its ``legal_events``, what the caller may fire on it now
+    (`machines.caller_events`), the single source every screen renders its actions from, and with ``include=work`` its
+    ``work`` (its draft's revision and whole-item tags, from the same snapshot). ``include=contributors`` adds each
+    person's part over all items. Every principal the answer names is in ``people`` with the name they last wrote under,
+    where one is kept (`annotator.people`).
+    """
+    await require_view(checker, subject, f"project:{project_id}", unseen_project(project_id))
+    ask = PageAsk(sort=sort, order=order, limit=limit, offset=offset, around=around)
+    listing = await _listing(store, checker, subject, endpoint, project_id, filters, ask, set(include or []))
+    return TaskListing.model_validate(listing)
+
+
+@router.get("/{project_id}/tasks/{task_id}/similar", response_model_exclude_unset=True, dependencies=[READS_DATASET])
+async def list_similar_tasks(
+    project_id: ProjectId,
+    task_id: TaskId,
+    caller: CallerDep,
+    state: StateDep,
+    checker: CheckerDep,
+    subject: CurrentSubject,
+    store: StoreDep,
+    endpoint: EndpointDep,
+    filters: FilterDep,
+    include: TaskIncludes = None,
+    limit: PageLimit = 100,
+    offset: PageOffset = 0,
+    around: TextFilter = None,
+) -> TaskListing:
+    """The project's items most like ``task_id``'s, nearest first, as `list_project_tasks` lists them under the same
+    filters, with ``similar`` saying what they were found in.
+
+    The query is the item's own stored vector, in the vectors its dataset declares for it (`annotator.similar`): the
+    `MAX_NEIGHBOURS` rows of the dataset nearest it are asked of Lance, read as the caller, and narrowed to the project's
+    items the filters keep (for a labeler, `open_to` them), so a project's item farther out than that is not listed.
+    Asked in this order: 404 unless the caller may view the project and the item is its; 403 unless they may read the
+    item's dataset; 409 (`nothing-to-compare`) where the dataset declares no vectors or the item holds none.
+    """
+    await require_view(checker, subject, f"project:{project_id}", unseen_project(project_id))
+    seed = await store.get_task(task_id)
+    unit = work_unit(seed) if seed is not None and seed.project_id == project_id else None
+    if seed is None or unit is None:
+        raise NotFoundError(unseen_task(task_id))
+    dataset = seed.source.where or state.settings.default_dataset
+    if dataset is None:
+        raise NotFoundError(unseen_task(task_id))
+    await require_read(state.settings.sources, checker, subject, [dataset])
+    near = await run_in_threadpool(neighbours, state, caller, dataset, unit)
+    narrowed = filters.model_copy(update={"near": Near(dataset=near.dataset, default=state.settings.default_dataset, units=near.units)})
+    ask = PageAsk(limit=limit, offset=offset, around=around)
+    listing = await _listing(store, checker, subject, endpoint, project_id, narrowed, ask, set(include or []))
+    listing["similar"] = SimilarTo(task_id=task_id, vectors=near.vectors, model=near.model, compared=len(near.units)).model_dump(mode="json")
     return TaskListing.model_validate(listing)

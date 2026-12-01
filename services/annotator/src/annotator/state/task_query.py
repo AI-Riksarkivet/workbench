@@ -46,6 +46,8 @@ MAX_OFFSET: Final = 100_000
 MAX_DATASETS: Final = 200
 #: The longest value a text filter takes (a principal, a class name, a dataset id, a group id).
 MAX_FILTER: Final = 512
+#: The most units a listing is narrowed to by `Near`, as many as a find-similar asks of its dataset.
+MAX_NEAR: Final = 200
 
 
 class TaskSort(StrEnum):
@@ -119,7 +121,7 @@ _ITEMS: Final = sql.SQL(
     "SELECT t.task_id, t.replica_of, "
     "CASE WHEN t.state = 'claimed' AND t.lease_expires_at <= now() THEN 'unassigned' ELSE t.state END AS state, "
     "CASE WHEN t.state = 'claimed' AND t.lease_expires_at <= now() THEN NULL ELSE t.assignee END AS assignee, "
-    "t.dataset, t.submitted_by, t.reviewed_by, t.review_action, t.holders, t.predicted, "
+    "t.dataset, t.unit, t.submitted_by, t.reviewed_by, t.review_action, t.holders, t.predicted, "
     "t.sent_at, t.submitted_at, t.reviewed_at, t.updated_at, "
     # Whether a judge flagged the item's submission of now; NULL where none has read it. A statement that does not name
     # the column never runs the subquery.
@@ -146,6 +148,15 @@ _MIX_PLACE: Final = sql.SQL(
     "CASE WHEN doubt IS NOT NULL THEN 2 * row_number() OVER (PARTITION BY doubt IS NOT NULL ORDER BY doubt DESC, task_id) - 1 END, "
     "CASE WHEN novelty IS NOT NULL THEN 2 * row_number() OVER (PARTITION BY novelty IS NOT NULL ORDER BY novelty DESC, task_id) END)"
 )
+
+
+class Near(BaseModel):
+    """The units of one dataset a listing is narrowed to, in the order it lists them: a find-similar's neighbours,
+    nearest first (`annotator.similar`). An item sent naming no dataset is one of the deployment's ``default``."""
+
+    dataset: str
+    default: str | None = None
+    units: list[str] = Field(max_length=MAX_NEAR)
 
 
 class TaskFilter(BaseModel):
@@ -183,6 +194,8 @@ class TaskFilter(BaseModel):
     date_field: DateField = DateField.UPDATED
     since: AwareDatetime | None = None
     until: AwareDatetime | None = None
+    #: Only the items of these units, listed in their order whatever the sort.
+    near: Near | None = None
 
     def clauses(self, *, with_states: bool = True) -> sql.Composed:
         """The filter as SQL over `_ITEMS`' columns, its values bound; ``with_states=False`` leaves the state out (the
@@ -222,6 +235,12 @@ class TaskFilter(BaseModel):
             parts.append(sql.SQL("{} >= {}").format(column, sql.Literal(self.since)))
         if self.until is not None:
             parts.append(sql.SQL("{} < {}").format(column, sql.Literal(self.until)))
+        if self.near is not None:
+            parts.append(
+                sql.SQL("unit = ANY({}::text[]) AND coalesce(dataset, {}::text) = {}").format(
+                    sql.Literal(self.near.units), sql.Literal(self.near.default), sql.Literal(self.near.dataset)
+                )
+            )
         return sql.SQL(" AND ").join(parts)
 
 
@@ -430,7 +449,10 @@ async def _strategy_of(conn: Connection, project_id: str) -> SamplingStrategy:
     return SamplingStrategy(row[0]) if row is not None and row[0] is not None else SamplingStrategy.OFF
 
 
-def _order(sort: TaskSort, order: SortOrder, strategy: SamplingStrategy) -> sql.Composed:
+def _order(sort: TaskSort, order: SortOrder, strategy: SamplingStrategy, near: Near | None) -> sql.Composed:
+    if near is not None:
+        # The neighbours' own order, nearest first, whatever was asked; an item's replicas by task id.
+        return sql.SQL("array_position({}::text[], unit), task_id ASC").format(sql.Literal(near.units))
     direction = sql.SQL("DESC") if order is SortOrder.DESC else sql.SQL("ASC")
     if sort is TaskSort.SAMPLING and strategy in _SAMPLING_ORDER:
         rank, within = _SAMPLING_ORDER[strategy]
@@ -463,7 +485,7 @@ async def page_of(
     items = _ITEMS.format(project=sql.Literal(project_id))
     where = filters.clauses()
     strategy = await _strategy_of(conn, project_id) if sort is TaskSort.SAMPLING else SamplingStrategy.OFF
-    ordering = _order(sort, order, strategy)
+    ordering = _order(sort, order, strategy, filters.near)
     # The items the filter matches, each with its place in the mixed order where the listing is ordered by it: a place
     # counts over the matched items, so it is worked out after the filter and before the page is cut.
     listed = sql.SQL("SELECT items.*, {} AS mix_place FROM items WHERE {}").format(
@@ -554,12 +576,14 @@ def principals_in(documents: Iterable[dict[str, Any]]) -> set[str]:
 
 __all__ = [
     "MAX_FILTER",
+    "MAX_NEAR",
     "MAX_OFFSET",
     "MAX_WORK_TAGS",
     "Contributor",
     "DateField",
     "ItemWork",
     "JudgeCounts",
+    "Near",
     "PageExtras",
     "SamplingCounts",
     "SortOrder",

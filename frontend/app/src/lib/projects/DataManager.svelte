@@ -663,8 +663,14 @@
 					class="text-foreground cursor-pointer truncate group-open:whitespace-normal"
 					title={notes.map((n) => `${personName(n.by, people)}: ${n.message}`).join('\n')}
 				>
-					<span class="font-medium">{personName(latest.by, people)}:</span>
-					{latest.message}{notes.length > 1 ? ` (${notes.length} notes)` : ''}
+					<!-- Open, the list below says every note, the latest among them, so the summary no longer repeats it. -->
+					<span class="group-open:hidden"
+						><span class="font-medium">{personName(latest.by, people)}:</span>
+						{latest.message}{notes.length > 1 ? ` (${notes.length} notes)` : ''}</span
+					>
+					<span class="text-muted-foreground hidden group-open:inline"
+						>{notes.length === 1 ? 'The note' : `${notes.length} notes`}</span
+					>
 				</summary>
 				<ul class="mt-1 flex flex-col gap-1 whitespace-normal">
 					{#each notes as n, i (i)}

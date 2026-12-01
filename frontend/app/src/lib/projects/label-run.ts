@@ -68,6 +68,7 @@ import {
 	type Change,
 	type Intent,
 } from './label-grid.ts';
+import { textSave, type OwnText, type Transcription } from './grid-text.ts';
 import type { TaskDetail } from './types.ts';
 
 /** How many items are written at once: enough to hide a round trip, few enough to leave the annotator's pool to others. */
@@ -165,6 +166,8 @@ export interface Doors {
 	revisionHolding(task: TaskDetail, ids: readonly string[]): Promise<number | null>;
 	/** The item as the annotator answers it now, with its work, or null when it cannot be read. */
 	reread(task: TaskDetail): Promise<TaskDetail | null>;
+	/** The row of the item's work holding its own text (null: none does yet), and the revision it was read at. */
+	ownText(task: TaskDetail): Promise<ApiResult<{ revision: number; own: OwnText | null }>>;
 	/** The revision the item's work is at now when it holds what it held before the save that wrote ``revision`` (that
 	 *  save is undone), else null. */
 	undone(task: TaskDetail, revision: number): Promise<number | null>;
@@ -438,6 +441,47 @@ export function settleEach(
 		control,
 		NOT_STARTED,
 	);
+}
+
+/** What a text edit writes: the item's text as the grid ``read`` it, made ``text``. */
+export interface TextEdit {
+	read: Transcription;
+	text: string;
+}
+
+/** Correct ``task``'s own text as ``edit`` says (`grid-text.ts`), on the revision the editor read it at: claimed first
+ *  where it is open, as a label is. Work someone changed since the editor read it is refused by the door, never
+ *  overwritten, unless it now holds that very text (then this save, or another, landed). The item's outcome. */
+export async function editText(
+	task: TaskDetail,
+	edit: TextEdit,
+	{ doors, control }: Run,
+): Promise<Outcome> {
+	const [outcome = NOT_STARTED] = await pooled(
+		[task],
+		async (item): Promise<Outcome> => {
+			const may = labelable(item);
+			if (may.kind === 'no') return { status: 'refused', reason: may.reason };
+			if (edit.text === edit.read.text) return { status: 'unchanged' };
+			const took = await taken(item, may.kind, doors);
+			if (!took.ok) return took.outcome;
+			const base = edit.read.revision;
+			const saved = await doors.save(item, textSave(edit.read, edit.text));
+			if (saved.ok) return doneBy(saved.data.version, took.value);
+			return refusedOr(took.value, saved, {
+				verb: 'not saved',
+				landed: async () => {
+					const now = await doors.ownText(item);
+					if (!now.ok || now.data.own?.text !== edit.text) return null;
+					const at = now.data.revision;
+					return { ...doneBy(at, took.value), revision: at === base + 1 ? at : null };
+				},
+			});
+		},
+		control,
+		NOT_STARTED,
+	);
+	return outcome;
 }
 
 /** How a summary groups an ask the model did not answer: by what failed (the problem's `type`), never by the words the

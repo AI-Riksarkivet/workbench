@@ -111,6 +111,17 @@ class SamplingState(BaseModel):
     unmeasured: int
 
 
+class SimilarTo(BaseModel):
+    """What a find-similar listing was found by (`GET /projects/{id}/tasks/{task}/similar`): the item it is like, the
+    vectors compared (`<table>.<column>`) and the model that made them, and how many of the dataset's rows nearest it
+    were narrowed to the project's items."""
+
+    task_id: str
+    vectors: str
+    model: str | None
+    compared: int
+
+
 class TaskListing(BaseModel):
     """`GET /projects/{id}/tasks` — the index and the publish precondition, and the page the filter asked for, from ONE
     snapshot.
@@ -139,6 +150,8 @@ class TaskListing(BaseModel):
     sampling: SamplingState | None = None
     #: Each principal this answer names → the name they last wrote under (`annotator.people`), where one is kept.
     people: dict[str, str] = Field(default_factory=dict)
+    #: A find-similar listing's: what its items are like, and in which vectors.
+    similar: SimilarTo | None = None
 
 
 class SendReceipt(BaseModel):

@@ -236,8 +236,12 @@ span surface (`TextViewer`, `TextSpanSurface`, `DocumentTextLane`, `span-render`
 multi-key pairwise preference view (`CompareView` over `?keys=`; a task opens its first unit), the few-shot propagate
 panel and its jobs door (`PropagatePanel`, `propagate`: batch derivers belong to flows, D4), and the zone-wide `/assist`
 registry page (the canvas's panel lists the models). Its bulk grid is the Label tab; not ported from it, by decision: its
-model-filled recipe columns (a batch deriver, flows' D4), its similarity anchor (the dataset's own similar search finds
-neighbours to send) and its inline transcription edit (the canvas's). The release
+model-filled recipe columns (a batch deriver, flows' D4). The grid's find-similar (F) lists the project's items nearest the
+one in focus, from that item's own stored vector in its dataset's search vector binding, else `sampling.embeddings`
+(`annotator.similar`, `GET /projects/{id}/tasks/{task}/similar`: the 200 nearest rows asked of Lance through the one
+nearest-neighbour query search also asks, `workbench.lancekit.nearest`, narrowed in Postgres to the project's items the
+listing's filters keep); its in-cell text edit (F2, `#lib/projects/grid-text.ts`) is the canvas's own text through the
+canvas's save door, on the revision the field was read at, undone by the grid's undo. The release
 runs on the development cluster (`make deploy-dev`, docs/DEPLOY.md), and each landed step's comment on #9 names the
 revision it was read back on. Two live copies of one session must never drive the same worktree: before resuming an agent
 after a restart, check `~/.claude/sessions/*.json` for a second process with the same session id.

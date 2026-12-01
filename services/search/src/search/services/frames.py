@@ -5,7 +5,7 @@ caption text), dedups to one best frame per row key, then fetches the matching
 row-table payload rows and re-orders them to the frame ranking. Backs visual /
 scene / scene_fts search and the frame legs of ``all``. A join that fails on the CALLER'S predicate
 raises a domain :class:`ValidationError` (real error logged, never interpolated) while an estate fault
-propagates as a 500 (:mod:`search.services.query_errors`), and a ranker that cannot run
+propagates as a 500 (:mod:`workbench.lancekit.query_errors`), and a ranker that cannot run
 raises :class:`ServiceUnavailableError` rather than degrading to ``[]`` — see
 :func:`_ranked_or_fallback`. Genuine ABSENCE (no frames extracted, no caption column) is answered
 ``[]`` by each function's own guard, before any ranking is attempted.
@@ -18,15 +18,11 @@ from typing import TYPE_CHECKING, Any
 
 from lancedb.query import MatchQuery
 
-from search.services.constants import (
-    VECTOR_MAX_NPROBES,
-    VECTOR_NPROBES,
-    VECTOR_REFINE_FACTOR,
-)
 from search.services.postprocess import RowKey, row_key
-from search.services.query_errors import is_caller_input_error
 from workbench.exceptions import ServiceUnavailableError, ValidationError
+from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR
 from workbench.lancekit.predicate import eq
+from workbench.lancekit.query_errors import is_caller_input_error
 
 
 #: Cap on OR-of-ANDs composite-key clauses in the frame→row join — Lance's

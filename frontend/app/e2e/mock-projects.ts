@@ -1449,10 +1449,45 @@ export async function projectsDoor(
 				permissions: READER.filter(may).sort(),
 			});
 		}
-		if (rest === '/tasks' && req.method === 'GET') {
+		// The listing, or with `/tasks/<task>/similar` the project's items most like that task's, nearest first, under the
+		// same filters (`project_events.list_similar_tasks`): ranked by the cosine distance of their unit's embedding from
+		// the task's own in what its dataset declares (`SAMPLING_DECLARED`), the task's own unit left out.
+		const likeOf = /^\/tasks\/([^/]+)\/similar$/.exec(rest);
+		if ((rest === '/tasks' || likeOf) && req.method === 'GET') {
 			const refused = unseen();
 			if (refused) return refused;
 			const all = [...world.tasks.values()].filter((t) => t.project_id === id);
+			let near: { units: string[]; vectors: string; model: string; task: string } | null = null;
+			if (likeOf) {
+				const seed = world.tasks.get(decodeURIComponent(likeOf[1] ?? ''));
+				const unit = seed?.source.keys[0];
+				if (!seed || seed.project_id !== id || !unit)
+					return answer({ detail: `No task ${likeOf[1]} that you can see` }, 404);
+				const dataset = seed.source.where ?? '';
+				const declared = SAMPLING_DECLARED[dataset]?.embeddings;
+				if (!declared)
+					return answer(
+						{
+							type: 'about:blank#nothing-to-compare',
+							detail: `${dataset} declares no embeddings (no vector binding of its search, no sampling.embeddings), so no item of it can be found like another`,
+						},
+						409,
+					);
+				const from = declared.of[unit];
+				if (!from)
+					return answer(
+						{
+							type: 'about:blank#nothing-to-compare',
+							detail: `item ${unit} of ${dataset} holds no vector in ${declared.vectors} to compare by`,
+						},
+						409,
+					);
+				const units = Object.entries(declared.of)
+					.filter(([key]) => key !== unit)
+					.sort(([, a], [, b]) => distance(from, a) - distance(from, b))
+					.map(([key]) => key);
+				near = { units, vectors: declared.vectors, model: declared.model, task: seed.task_id };
+			}
 			const terminal = all.filter((t) => TERMINAL.has(t.state)).length;
 			const frozen = p !== undefined && ['publishing', 'published', 'archived'].includes(p.state);
 			const q = url.searchParams;
@@ -1584,8 +1619,12 @@ export async function projectsDoor(
 									? (t.sent_at ?? null)
 									: t.task_id;
 			const desc = q.get('order') === 'desc';
+			const inNear = (t: Task): boolean =>
+				near === null ||
+				(near.units.includes(t.source.keys[0] ?? '') &&
+					t.source.where === world.tasks.get(near.task)?.source.where);
 			const matched = all
-				.filter((t) => matches(t, true))
+				.filter((t) => matches(t, true) && inNear(t))
 				.sort((a, b) => {
 					const ka = keyOf(a);
 					const kb = keyOf(b);
@@ -1686,6 +1725,11 @@ export async function projectsDoor(
 						}
 					: null;
 			};
+			// The neighbours' own order, nearest first, whatever was asked; an item's replicas by task id.
+			if (near !== null) {
+				const place = (t: Task): number => near?.units.indexOf(t.source.keys[0] ?? '') ?? -1;
+				matched.sort((a, b) => place(a) - place(b) || a.task_id.localeCompare(b.task_id));
+			}
 			const limit = Number(q.get('limit') ?? 100);
 			let offset = Number(q.get('offset') ?? 0);
 			const around = q.get('around');
@@ -1694,7 +1738,7 @@ export async function projectsDoor(
 			const pageOf = matched.slice(offset, offset + limit);
 			const stateCounts: Record<string, number> = Object.fromEntries(ORDER.map((st) => [st, 0]));
 			for (const t of all)
-				if (matches(t, false)) stateCounts[t.state] = (stateCounts[t.state] ?? 0) + 1;
+				if (matches(t, false) && inNear(t)) stateCounts[t.state] = (stateCounts[t.state] ?? 0) + 1;
 			const contributors = new Map<
 				string,
 				{
@@ -1743,6 +1787,16 @@ export async function projectsDoor(
 				total: all.length,
 				terminal,
 				may_publish: all.length > 0 && terminal === all.length,
+				...(near !== null
+					? {
+							similar: {
+								task_id: near.task,
+								vectors: near.vectors,
+								model: near.model,
+								compared: near.units.length,
+							},
+						}
+					: {}),
 				...(include.includes('details')
 					? {
 							details: pageOf.map((t) => ({

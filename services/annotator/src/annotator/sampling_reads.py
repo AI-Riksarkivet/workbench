@@ -21,7 +21,7 @@ from annotator.sampling import doubt_of, no_embeddings, novelties
 from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import EmbeddingBinding
-from workbench.lancekit.predicate import or_
+from workbench.lancekit.predicate import and_, eq, or_
 from workbench.lancekit.registry import table_dataset
 
 
@@ -92,10 +92,14 @@ def _cells(corpus: Corpus, table: str, column: str, units: list[Unit]) -> tuple[
     """``column`` of each of ``units``' rows in ``table`` that holds a value, by unit key, and the table's version."""
     ds = table_dataset(corpus.handle, table)
     found: dict[str, object] = {}
+    info = corpus.handle.descriptor.tables.get(table)
     for chunk in batched(units, KEYS_PER_SCAN, strict=False):
-        key_of = {tuple(unit.values.values()): unit.key for unit in chunk}
-        fields = list(chunk[0].values)
-        rows = ds.to_table(columns=[*fields, column], filter=or_(*(unit.where for unit in chunk))).to_pylist()
+        # The identity fields the table holds: one naming a row by its key fields alone, without the doc key, is read by
+        # those, which identify its rows.
+        fields = [field for field in chunk[0].values if info is None or info.column(field) is not None]
+        key_of = {tuple(unit.values[field] for field in fields): unit.key for unit in chunk}
+        where = or_(*(and_(*(eq(field, unit.values[field]) for field in fields)) for unit in chunk))
+        rows = ds.to_table(columns=[*fields, column], filter=where).to_pylist()
         for row in rows:
             key = key_of.get(tuple(row[field] for field in fields))
             if key is not None and row[column] is not None:

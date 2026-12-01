@@ -197,11 +197,12 @@ describe('the grid’s view in the address', () => {
 			size: 100,
 			at: 't-9',
 			queue: 'plain' as const,
+			like: 't-3',
 		};
 		const written = writeGridQuery(query, new URLSearchParams({ tab: 'label', size: '7' }));
 
 		expect(written.toString()).toBe(
-			'tab=label&pass=review&label=map&page=3&size=100&at=t-9&queue=plain',
+			'tab=label&pass=review&label=map&page=3&size=100&at=t-9&queue=plain&like=t-3',
 		);
 		expect(readGridQuery(written)).toEqual(query);
 	});

@@ -224,6 +224,8 @@ test('a reviewer requests changes with a note, and the note is read on the item�
 	await expect(note.locator('summary')).toContainText('Reviewer: Check the class');
 	await note.locator('summary').click();
 	await expect(note.getByRole('listitem')).toContainText(SENT_BACK_NOTE);
+	// Open, the note is said once: in the list, not again in the summary above it.
+	await expect(note.getByText(SENT_BACK_NOTE).filter({ visible: true })).toHaveCount(1);
 });
 
 test('a viewer is offered no transition of the project, no publish, and not who holds it', async ({
@@ -1222,6 +1224,23 @@ test('someone who may not change the judge reads the judge the project names, ne
 
 // THE BULK-LABELING GRID (`?tab=label`): the `sorting` project's items open to the reader, labelled from the keyboard.
 const grid = (page: Page) => page.getByTestId('label-grid');
+/** Every text the element ``selector`` shows from now on, each time it changes, until it leaves the page. */
+async function watchText(page: Page, selector: string): Promise<() => Promise<string[]>> {
+	await page.evaluate((sel) => {
+		const seen: string[] = [];
+		(window as unknown as { shownTexts: string[] }).shownTexts = seen;
+		const note = (): void => {
+			const text = document.querySelector(sel)?.textContent?.trim();
+			if (text && seen.at(-1) !== text) seen.push(text);
+		};
+		new MutationObserver(note).observe(document.body, {
+			subtree: true,
+			childList: true,
+			characterData: true,
+		});
+	}, selector);
+	return () => page.evaluate(() => (window as unknown as { shownTexts: string[] }).shownTexts);
+}
 const cellOf = (page: Page, task: string) =>
 	page.locator(`[data-testid="grid-cell"][data-task="${task}"]`);
 const labelsOf = (page: Page, task: string) => cellOf(page, task).getByTestId('grid-cell-labels');
@@ -1279,7 +1298,31 @@ test('the grid labels items by keyboard alone, each claimed and saved on its own
 	await page.goto('/projects/sorting?tab=label&at=sorting-theirs');
 	await expect(cellOf(page, 'sorting-00')).toHaveAttribute('tabindex', '0');
 	await expect(page).toHaveURL(/[?&]at=sorting-00/);
+	// An address reached in the app, with the grid already open and an item in focus, names the item to focus too; and
+	// one naming an item no longer listed gives way to the item at the focus's place, in the address as well.
+	await cellOf(page, 'sorting-03').click();
+	await inApp(page, '/projects/sorting?tab=label&at=sorting-07&via=one');
+	await expect(cellOf(page, 'sorting-07')).toHaveAttribute('tabindex', '0');
+	await inApp(page, '/projects/sorting?tab=label&at=sorting-theirs&via=two');
+	await expect(page).toHaveURL(/[?&]at=sorting-07(&|$)/);
+	await expect(cellOf(page, 'sorting-07')).toHaveAttribute('tabindex', '0');
 });
+
+/** Follow a link to ``href`` inside the app, as a click on one does: the page is not loaded again. */
+async function inApp(page: Page, href: string): Promise<void> {
+	await page.evaluate((to) => {
+		const link = document.createElement('a');
+		link.href = to;
+		document.body.append(link);
+		link.click();
+		link.remove();
+	}, href);
+	// Each link names itself (`via=`), which the grid keeps among the address's other names: the navigation is over once
+	// the address carries it.
+	await page.waitForURL(
+		(url) => url.searchParams.get('via') === new URL(href, url).searchParams.get('via'),
+	);
+}
 
 test('the grid undoes and redoes its last label, and clears one, each on the revision the item was left at', async ({
 	page,
@@ -1446,7 +1489,11 @@ test('a label that would replace what another label carries is asked about once,
 	await expect(page.getByTestId('grid-ask-count')).toContainText('1 of 3 items carries');
 	// Skipping is the default: the question opens on it, and Enter takes it.
 	await expect(page.getByTestId('grid-ask-skip')).toBeFocused();
+	const shown = await watchText(page, '[data-testid="grid-ask"]');
 	await page.keyboard.press('Enter');
+	await expect(page.getByTestId('grid-ask')).toHaveCount(0);
+	// While it closes, the question stays the one asked: never an empty one, nor a count of none.
+	expect((await shown()).filter((text) => !text.startsWith('Label map: replace'))).toEqual([]);
 
 	await expect(page.getByTestId('grid-notice')).toContainText(
 		'Labelled map: 2 changed, 1 not attempted.',
@@ -2108,7 +2155,7 @@ test('labels written twice over a selection are undone twice and redone twice, e
 	const notice = page.getByTestId('grid-notice');
 	// Both directions are named where the keys are said.
 	await expect(page.getByTestId('grid-keys-help')).toHaveText(
-		'Arrows move, Shift with an arrow selects, Space picks one, Ctrl+A the page; 1–9 label the selection (or the item in focus, then the next), Alt with a digit adds a label beside the others, Delete clears, Alt+A keeps and Alt+R removes every proposal, Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes, Enter opens the item on the canvas, Escape clears the selection.',
+		'Arrows move, Shift with an arrow selects, Space picks one, Ctrl+A the page; 1–9 label the selection (or the item in focus, then the next), Alt with a digit adds a label beside the others, Delete clears, Alt+A keeps and Alt+R removes every proposal, Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes, F lists the items most like the one in focus, F2 edits its text in its cell, Enter opens the item on the canvas, Escape clears the selection.',
 	);
 
 	await page.keyboard.press('1');
@@ -2680,11 +2727,16 @@ test('a long run says how far it is and stops when asked, the items in flight fi
 	await expect(page.getByTestId('grid-progress')).toContainText('Labelling letter: 0 of 25');
 	await page.getByTestId('grid-stop').click();
 
-	// Only the four in flight when Stop was pressed finish, and a stop is no failure.
+	// Only the four in flight when Stop was pressed finish, which is where it is said to have stopped, and a stop is no
+	// failure.
 	await expect(page.getByTestId('grid-notice')).toContainText(
-		'Labelled letter: stopped at 0 of 25; 4 changed, 21 not attempted.',
+		'Labelled letter: stopped at 4 of 25; 4 changed, 21 not attempted.',
 		{ timeout: 10_000 },
 	);
+	// The keys are the grid's again: the focus came back to it from the Stop button, so Escape clears the selection.
+	await expect(cellOf(page, 'sorting-00')).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(grid(page).locator('[aria-selected="true"]')).toHaveCount(0);
 	await expect(page.getByTestId('grid-notice').locator('[data-tone]')).toHaveAttribute(
 		'data-tone',
 		'stopped',
@@ -2695,6 +2747,159 @@ test('a long run says how far it is and stops when asked, the items in flight fi
 	await expect(labelsOf(page, 'sorting-03')).toHaveText('letter');
 	await expect(labelsOf(page, 'sorting-04')).toHaveText('no label');
 	await expect(cellOf(page, 'sorting-04').getByText('unassigned', { exact: true })).toBeVisible();
+});
+
+test('one key lists the items most like the one in focus, nearest first, of those open to the reader, and a dataset with no embeddings says so', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/similar\?/,
+		'the maps dataset declares no embeddings to compare by',
+	);
+	await as(context, 'Annotator');
+	await page.goto('/projects/sorting?tab=label');
+	await cellOf(page, 'sorting-00').focus();
+
+	await page.keyboard.press('f');
+
+	// From the first page of the harbour letter (`letter-001/0`), its second page is nearest, then the harvest letter,
+	// then the map; none of the item's own page, and not the one another annotator holds.
+	await expect(page).toHaveURL(/[?&]like=sorting-00/);
+	await expect(page.getByTestId('grid-similar')).toContainText(
+		'Items most like A letter from the harbour · page 1, nearest first: found in pages.embedding (stand-in-embedder)',
+	);
+	const listed = grid(page).getByRole('gridcell');
+	await expect(listed).toHaveCount(19);
+	await expect(listed.first()).toHaveAttribute('data-task', 'sorting-01');
+	await expect(listed.nth(6)).toHaveAttribute('data-task', 'sorting-02');
+	await expect(listed.last()).toHaveAttribute('data-task', 'sorting-mine');
+	// A digit labels what it lists, as in every pass.
+	await listed.first().focus();
+	await page.keyboard.press('2');
+	await expect(labelsOf(page, 'sorting-01')).toHaveText('map');
+	await page.getByTestId('grid-similar-all').click();
+	await expect(grid(page).getByRole('gridcell')).toHaveCount(25);
+
+	// The maps dataset declares no embeddings: the button finds nothing, and says why.
+	await page.goto('/projects/unscored?tab=label');
+	await page.getByTestId('grid-find-similar').click();
+	await expect(page.getByTestId('grid-similar-none')).toContainText(
+		'lake~acme$maps declares no embeddings (no vector binding of its search, no sampling.embeddings)',
+	);
+});
+
+test('a page’s text is corrected in its cell through the item’s own save, typed keys staying in the field, and Ctrl+Z puts the text back through the server', async ({
+	page,
+	context,
+}) => {
+	const who = await as(context, 'Annotator');
+	await page.goto('/projects/sorting?tab=label');
+	await cellOf(page, 'sorting-00').focus();
+
+	await page.keyboard.press('F2');
+	const field = page.getByRole('textbox', {
+		name: 'The text of A letter from the harbour · page 1',
+	});
+	await expect(field).toHaveValue('The ships came into the harbour at dawn.');
+	await expect(field).toBeFocused();
+	// A digit, an `f`, Delete and Ctrl+A are the field's: no label, no find-similar, no selection of the grid.
+	await page.keyboard.press('Control+a');
+	await page.keyboard.type('1 fine ship came in at dawn.');
+	await page.keyboard.press('Delete');
+	// An Enter that confirms an input method's candidate is the composition's, not a save: the text may not be in yet.
+	await field.dispatchEvent('keydown', {
+		key: 'Enter',
+		isComposing: true,
+		bubbles: true,
+		cancelable: true,
+	});
+	await field.dispatchEvent('keydown', {
+		key: 'Enter',
+		keyCode: 229,
+		bubbles: true,
+		cancelable: true,
+	});
+	await expect(page.getByTestId('grid-notice')).not.toContainText('Saved the text');
+	await expect(field).toBeFocused();
+	await page.keyboard.press('Enter');
+
+	await expect(page.getByTestId('grid-notice')).toHaveText('Saved the text: 1 changed.');
+	await expect(cellOf(page, 'sorting-00')).toBeFocused();
+	await expect(labelsOf(page, 'sorting-00')).toHaveText('no label');
+	await expect(page).not.toHaveURL(/like=/);
+	const saves = (await annotatorCalls(page, who)).filter(
+		(c) => c.method === 'POST' && c.path === '/api/annotations/letter-001/0',
+	);
+	expect(saves.map((c) => c.status)).toEqual([200]);
+	await page.keyboard.press('F2');
+	await expect(field).toHaveValue('1 fine ship came in at dawn.');
+	await page.keyboard.press('Escape');
+
+	await page.keyboard.press('Control+z');
+	await expect(page.getByTestId('grid-notice')).toHaveText(
+		'Undone step 1 of 1 (Saved the text): 1 changed.',
+	);
+	await page.keyboard.press('F2');
+	await expect(field).toHaveValue('The ships came into the harbour at dawn.');
+});
+
+test('a text edited where the item’s work moved since its field opened is refused, never overwritten, and the typed text stays', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test moves the item’s work in another tab',
+	);
+	await as(context, 'Annotator');
+	await page.goto('/projects/sorting?tab=label');
+	await cellOf(page, 'sorting-mine').focus();
+	await page.keyboard.press('F2');
+	const field = page.getByRole('textbox', { name: 'The text of A map of the harbour · page 1' });
+	await expect(field).toHaveValue('Soundings along the harbour mouth.');
+	// In another tab (the mock keeps one world per person), the item is labelled meanwhile.
+	const other = await context.newPage();
+	await other.goto('/projects/sorting?tab=label');
+	const there = other.locator('[data-testid="grid-cell"][data-task="sorting-mine"]');
+	await there.focus();
+	await other.keyboard.press('1');
+	await expect(there.getByTestId('grid-cell-labels')).toHaveText('letter');
+
+	await field.fill('Soundings at the mouth.');
+	await field.press('Enter');
+
+	await expect(page.getByTestId('grid-text-refused')).toContainText(
+		'not saved: annotations changed on the server (loaded v0, now v1)',
+	);
+	await expect(field).toHaveValue('Soundings at the mouth.');
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	await page.keyboard.press('F2');
+	await expect(field).toHaveValue('Soundings along the harbour mouth.');
+});
+
+test('a letter’s own text is corrected in its cell, and its cell reads the corrected text', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.goto('/projects/notes?tab=label');
+	await cellOf(page, 'notes-t1').focus();
+
+	await page.keyboard.press('F2');
+	const field = page.getByRole('textbox', { name: /^The text of / });
+	await expect(field).toHaveValue('The ships came into the harbour at dawn.');
+	await field.fill('The ships came in at dawn.');
+	await field.press('Enter');
+
+	await expect(page.getByTestId('grid-notice')).toHaveText('Saved the text: 1 changed.');
+	await expect(cellOf(page, 'notes-t1').getByTestId('grid-excerpt')).toHaveText(
+		'The ships came in at dawn.',
+	);
 });
 
 test('an item the grid claimed only to label is released again when its label is refused', async ({

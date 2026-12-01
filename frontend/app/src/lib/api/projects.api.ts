@@ -94,6 +94,12 @@ export const fetchCandidates = query(
  *  (`#lib/projects/item-query.ts` builds it from the page's address), `around` the item the page is read around (a
  *  canvas walking a pass), and `contributors` adds each person's part over the whole project. The browser never reads
  *  more than one page: what it shows past it, the annotator counts. */
+/** The listing of a project's items, or of those most like ``similarTo``'s (null: every item the filter keeps). */
+const listingPath = (projectId: string, similarTo: string | null | undefined): string =>
+	similarTo
+		? `/projects/${enc(projectId)}/tasks/${enc(similarTo)}/similar`
+		: `/projects/${enc(projectId)}/tasks`;
+
 export const pageTasks = query(
 	'unchecked',
 	({
@@ -107,6 +113,7 @@ export const pageTasks = query(
 		work = false,
 		judge = false,
 		sampling = false,
+		similarTo,
 	}: {
 		projectId: string;
 		filter?: string;
@@ -121,6 +128,8 @@ export const pageTasks = query(
 		judge?: boolean;
 		/** With the details, what sampling knows of each item, and the project's sampling state. */
 		sampling?: boolean;
+		/** The project's items most like this one's, nearest first, under the same filter (the annotator's find-similar). */
+		similarTo?: string | null;
 	}): Promise<ApiResult<TaskListing>> => {
 		const params = new URLSearchParams(filter);
 		if (details) params.append('include', 'details');
@@ -131,7 +140,11 @@ export const pageTasks = query(
 		params.set('limit', String(limit));
 		params.set('offset', String(offset));
 		if (around !== undefined) params.set('around', around);
-		return readJSON(at(`/projects/${enc(projectId)}/tasks?${params}`), TaskListingSchema, UPSTREAM);
+		return readJSON(
+			at(`${listingPath(projectId, similarTo)}?${params}`),
+			TaskListingSchema,
+			UPSTREAM,
+		);
 	},
 );
 
@@ -179,7 +192,8 @@ export async function allMatching(
 		work = false,
 		judge = false,
 		sampling = false,
-	}: { work?: boolean; judge?: boolean; sampling?: boolean } = {},
+		similarTo = null,
+	}: { work?: boolean; judge?: boolean; sampling?: boolean; similarTo?: string | null } = {},
 ): Promise<ApiResult<{ tasks: TaskDetail[]; capped: boolean }>> {
 	const tasks: TaskDetail[] = [];
 	let matched = 0;
@@ -192,7 +206,7 @@ export async function allMatching(
 		params.set('limit', '200');
 		params.set('offset', String(tasks.length));
 		const result = await readJSON(
-			at(`/projects/${enc(projectId)}/tasks?${params}`),
+			at(`${listingPath(projectId, similarTo)}?${params}`),
 			TaskListingSchema,
 			UPSTREAM,
 		);

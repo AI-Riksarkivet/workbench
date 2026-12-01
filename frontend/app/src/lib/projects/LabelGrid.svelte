@@ -20,7 +20,7 @@
 	//
 	// role="grid": the cells are laid out in rows and columns and the keys move in both (arrows, Home/End, Page Up/Down),
 	// with a cell's own link to the canvas inside it, which the grid pattern allows and a listbox's options do not.
-	import { goto, replaceState } from '$app/navigation';
+	import { afterNavigate, goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -29,6 +29,7 @@
 	import { Button } from '@riksarkivet/ui/button';
 	import { Dialog } from '@riksarkivet/ui/dialog';
 	import { Select } from '@riksarkivet/ui/select';
+	import { Textarea } from '@riksarkivet/ui/textarea';
 	import { AudioLines, ExternalLink, Redo2, Undo2 } from '@lucide/svelte';
 
 	import { linkWith } from '#lib/project.ts';
@@ -38,6 +39,7 @@
 	import {
 		annotationsUrl,
 		heldAsAt,
+		ownTextOf,
 		proposalsOf,
 		revertSave,
 		revisionHolding,
@@ -71,6 +73,7 @@
 		markerText,
 		settleWording,
 		stepWording,
+		textWording,
 		type Wording,
 	} from './event-words.ts';
 	import { taskImageUrl } from './task-media.ts';
@@ -106,9 +109,11 @@
 		type GridQuery,
 		type Intent,
 	} from './label-grid.ts';
+	import type { Transcription } from './grid-text.ts';
 	import {
 		applyIntent,
 		askEach,
+		editText,
 		pooled,
 		redoEach,
 		settleEach,
@@ -160,6 +165,7 @@
 			work: true,
 			judge: true,
 			sampling: samples,
+			similarTo: query.like,
 		}),
 	);
 	const answer = $derived(read.current);
@@ -272,6 +278,12 @@
 		const index = id === null ? -1 : tasks.findIndex((t) => t.task_id === id);
 		return index >= 0 ? index : Math.max(0, Math.min(lastIndex, tasks.length - 1));
 	});
+	// An address the person navigated to (a link, Back or Forward) names the item to focus: the grid's own focus gives
+	// way to it, or an item focused before would hide the address's, and a gone one would stay in the address. The grid's
+	// own writes of the address replace its entry, which is no navigation.
+	afterNavigate(() => {
+		focusId = null;
+	});
 	let anchor = $state(0);
 	const selection = new SvelteSet<string>();
 	let known = $state.raw(new Map<string, TaskDetail>());
@@ -312,6 +324,11 @@
 	// another's now) gives way to the item at the focus's place: the first listed on arrival, the one now where the focus
 	// was during a session, so a person working by keyboard goes on where they were. In place, with no navigation.
 	const addressed = $derived(focusId ?? query.at);
+	// The place of the item the address names, kept while it is listed: where its successor stands once it is gone.
+	$effect(() => {
+		const index = addressed === null ? -1 : tasks.findIndex((t) => t.task_id === addressed);
+		if (index >= 0) lastIndex = index;
+	});
 	const goneAt = $derived(
 		listing && addressed !== null && !tasks.some((t) => t.task_id === addressed) ? addressed : null,
 	);
@@ -357,7 +374,11 @@
 	let selectingAll = $state(false);
 	async function selectAllMatching(): Promise<void> {
 		selectingAll = true;
-		const result = await allMatching(projectId, filter, { work: true, judge: true });
+		const result = await allMatching(projectId, filter, {
+			work: true,
+			judge: true,
+			similarTo: query.like,
+		});
 		selectingAll = false;
 		if (!result.ok) {
 			notice = { tone: 'error', text: result.detail, ...NO_GROUPS };
@@ -429,8 +450,6 @@
 	type Stop = 'waits' | 'gives-up';
 	let run = $state<{ what: string; done: number; total: number; stop: Stop } | null>(null);
 	let stopAsked = $state(false);
-	/** How many items had settled when the person pressed Stop: the summary says the run stopped there. */
-	let stoppedAt = $state<number | null>(null);
 	/** Aborted by Stop, and when the grid goes (the page is left): what a run gives up rather than waits for. */
 	let runAbort: AbortController | null = null;
 	/** Aborted when the grid goes: the run in flight stops starting items, and the work queued behind it is dropped, so
@@ -462,7 +481,6 @@
 	 *  were, for after signing in. */
 	function control(what: string, total: number, stop: Stop): Control {
 		stopAsked = false;
-		stoppedAt = null;
 		run = { what, done: 0, total, stop };
 		const abort = new AbortController();
 		runAbort = abort;
@@ -474,10 +492,12 @@
 			signal: abort.signal,
 		};
 	}
+	/** Stop the run, the focus back on the item in focus: the button is disabled by the press, which would leave the
+	 *  focus on the page's body, where the next digit or Escape reaches no grid. */
 	function stop(): void {
 		stopAsked = true;
-		stoppedAt = run?.done ?? null;
 		runAbort?.abort();
+		cells.get(focusAt)?.focus();
 	}
 
 	interface Entry {
@@ -505,6 +525,7 @@
 		settle: (task, action, revision) => settleProposals(unitUrl(task), action, revision),
 		revert: (task, revision) => revertSave(unitUrl(task), revision),
 		reread: (task) => readItem(projectId, task.task_id),
+		ownText: (task) => ownTextOf(unitUrl(task)),
 		undone: (task, revision) => heldAsAt(unitUrl(task), revision - 1),
 		assist: (task, ask, signal) => requestAssist(unitOf(task), ask, signal),
 		proposals: (task, source, signal) => proposalsOf(unitUrl(task), source, signal),
@@ -605,9 +626,9 @@
 			refused.length > 0 ? `${refused.length} refused` : null,
 			skipped.length > 0 ? `${skipped.length} not attempted` : null,
 		].filter(Boolean);
-		// A run the person stopped says where it stopped, and is no failure: what was not started is as it was. Nor are
-		// the items they chose to keep as they are.
-		const stopped = stoppedAt !== null && skipped.length > 0;
+		// A run the person stopped says how far it got, counted by what finished, and is no failure: what was not started
+		// is as it was. Nor are the items they chose to keep as they are.
+		const stopped = stopAsked && skipped.length > 0;
 		const unchosen = skipped.some((s) => !stopped && !s.reason.startsWith('kept'));
 		notice = {
 			tone:
@@ -617,7 +638,7 @@
 						? 'stopped'
 						: 'ok',
 			text: stopped
-				? `${what}: stopped at ${stoppedAt} of ${targets.length}; ${parts.join(', ')}.`
+				? `${what}: stopped at ${targets.length - skipped.length} of ${targets.length}; ${parts.join(', ')}.`
 				: `${what}: ${parts.join(', ')}.`,
 			refused: grouped(refused),
 			skipped: grouped(skipped),
@@ -659,7 +680,11 @@
 			redos = [];
 		}
 		if (known.size > 0) {
-			const fresh = await allMatching(projectId, filter, { work: true, judge: true });
+			const fresh = await allMatching(projectId, filter, {
+				work: true,
+				judge: true,
+				similarTo: query.like,
+			});
 			if (fresh.ok) known = new Map(fresh.data.tasks.map((t) => [t.task_id, t]));
 		}
 		await settle();
@@ -667,13 +692,16 @@
 
 	// ASKED ONCE: a label that would discard what another label carries (its text, attributes or links, or a model's
 	// proposal) is asked about before anything is written, naming how many items; keeping them is the default.
+	// The question stays as it was asked while its dialog closes, so the closing dialog never shows an empty one.
 	let asking = $state<{ count: number; total: number; what: string } | null>(null);
+	let askOpen = $state(false);
 	let answer$: ((choice: 'skip' | 'replace' | 'cancel') => void) | null = null;
 	function ask(count: number, total: number, what: string): Promise<'skip' | 'replace' | 'cancel'> {
 		asking = { count, total, what };
+		askOpen = true;
 		return new Promise((resolve) => {
 			answer$ = (choice) => {
-				asking = null;
+				askOpen = false;
 				answer$ = null;
 				resolve(choice);
 			};
@@ -777,6 +805,7 @@
 			undos = undos.slice(0, -1);
 			if (back) redos = [...redos, back];
 			await settle();
+			await readTexts(edited(entry));
 		});
 	}
 	/** Redo the last label undone, each item by the annotator's own undo of the undo. */
@@ -789,8 +818,12 @@
 			redos = redos.slice(0, -1);
 			if (back) undos = [...undos, back];
 			await settle();
+			await readTexts(edited(entry));
 		});
 	}
+	/** The items of ``entry`` whose own text the grid shows as it edited it: read again once the entry is replayed. */
+	const edited = (entry: Entry): TaskDetail[] =>
+		entry.written.map((w) => w.task).filter((t) => heldTexts.has(t.task_id));
 
 	/** The items an action acts on: the selection, or the focused item when nothing is selected. */
 	function targetIds(): string[] {
@@ -901,6 +934,17 @@
 			selectRange(0, tasks.length - 1);
 			return;
 		}
+		if (!ctrl && !e.altKey && !e.shiftKey && e.code === 'KeyF') {
+			e.preventDefault();
+			findSimilar();
+			return;
+		}
+		if (e.key === 'F2' && !ctrl && !e.altKey) {
+			e.preventDefault();
+			const task = tasks[focusAt];
+			if (task) void openText(task);
+			return;
+		}
 		// Alt+A keeps and Alt+R removes every proposal of the selection (or the item in focus), as the canvas's do. Read from
 		// the physical key, so they hold where Alt makes a letter of its own.
 		if (e.altKey && !ctrl && !e.shiftKey && (e.code === 'KeyA' || e.code === 'KeyR')) {
@@ -931,6 +975,105 @@
 				void goto(link(taskCanvasHref(task, projectId)));
 				return;
 			}
+		}
+	}
+
+	// FIND SIMILAR: the project's items most like the one in focus, nearest first, in the grid under the same pass and
+	// filters (the annotator's find-similar, from the item's own stored vector). The item they are like is named by the
+	// address (`like=`); its name is kept for the line above the grid while this page holds it.
+	const likeNames = new SvelteMap<string, string>();
+	function findSimilar(): void {
+		const task = tasks[focusAt];
+		if (!task) return;
+		likeNames.set(task.task_id, described(task).name);
+		showList({ ...query, like: task.task_id, page: 1 });
+	}
+	const similar = $derived(query.like === null ? null : (listing?.similar ?? null));
+
+	// AN ITEM'S OWN TEXT, edited in its cell (`grid-text.ts`): opened on what its work holds, read from the annotator,
+	// else its dataset row's body; saved through the canvas's own save door on the revision it was read at, the item
+	// claimed first where it is open, so a change someone made since is refused, never overwritten; undone by the grid's
+	// undo, the annotator's own undo of that save. Keys typed in the field are the field's.
+	let editing = $state<{
+		taskId: string;
+		read: Transcription;
+		text: string;
+		refused: string | null;
+	} | null>(null);
+	/** Each item's own text as last read from its work, where the grid edited it or undid an edit of it. */
+	const heldTexts = new SvelteMap<string, string>();
+	/** The item's dataset row's body, or null where its dataset names none for it (or it is not read yet). */
+	function bodyOf(task: TaskDetail): string | null {
+		const row = rowFor(task, rowIndex);
+		const view = task.source.where ? viewReads.get(task.source.where)?.current : undefined;
+		return row && view ? view.body(row) || null : null;
+	}
+	async function openText(task: TaskDetail): Promise<void> {
+		const name = described(task).name;
+		const may = labelable(task);
+		if (may.kind === 'no') {
+			notice = {
+				tone: 'error',
+				text: `The text of ${name} is not yours to edit: ${may.reason}.`,
+				...NO_GROUPS,
+			};
+			return;
+		}
+		const read = await ownTextOf(unitUrl(task));
+		if (!read.ok) {
+			notice = {
+				tone: 'error',
+				text: `The text of ${name} could not be read: ${read.detail}`,
+				...NO_GROUPS,
+			};
+			return;
+		}
+		const text = read.data.own?.text ?? bodyOf(task);
+		if (text === null) {
+			notice = {
+				tone: 'error',
+				text: `${name} has no text to edit: its dataset names none for it.`,
+				...NO_GROUPS,
+			};
+			return;
+		}
+		editing = { taskId: task.task_id, read: { ...read.data, text }, text, refused: null };
+	}
+	function closeText(): void {
+		editing = null;
+		cells.get(focusAt)?.focus();
+	}
+	function saveText(): void {
+		const open = editing;
+		if (!open) return;
+		enqueue(async () => {
+			const [task] = current([open.taskId]);
+			if (!task) return;
+			const outcome = await editText(
+				task,
+				{ read: open.read, text: open.text },
+				runOf(textWording, 1),
+			);
+			await finish(textWording, [task], [outcome]);
+			if (outcome.status === 'refused') {
+				const refused = outcome.reason.startsWith('not saved')
+					? outcome.reason
+					: `not saved: ${outcome.reason}`;
+				if (editing?.taskId === open.taskId) editing = { ...editing, refused };
+				return;
+			}
+			if (outcome.status === 'done') heldTexts.set(task.task_id, open.text);
+			if (editing?.taskId === open.taskId) closeText();
+		});
+	}
+	/** Read again the own text of each of ``items`` the grid has edited, after a write or an undo of one. */
+	async function readTexts(items: readonly TaskDetail[]): Promise<void> {
+		for (const task of items) {
+			const read = await ownTextOf(unitUrl(task));
+			if (!read.ok) continue;
+			const text = read.data.own?.text ?? bodyOf(task);
+			if (text === null) heldTexts.delete(task.task_id);
+			else heldTexts.set(task.task_id, text);
 		}
 	}
 
@@ -1110,10 +1253,53 @@
 				onclose={() => cells.get(focusAt)?.focus()}
 			/>
 		{/if}
+		{#if tasks.length > 0}
+			<Button
+				variant="outline"
+				size="sm"
+				aria-keyshortcuts="F"
+				data-testid="grid-find-similar"
+				title="List the items most like the one in focus, nearest first"
+				onclick={findSimilar}
+			>
+				Find similar {@render keyHint('F')}
+			</Button>
+			<Button
+				variant="outline"
+				size="sm"
+				aria-keyshortcuts="F2"
+				data-testid="grid-edit-text"
+				title="Edit the text of the item in focus in its cell"
+				onclick={() => {
+					const task = tasks[focusAt];
+					if (task) void openText(task);
+				}}
+			>
+				Edit text {@render keyHint('F2')}
+			</Button>
+		{/if}
 		<span class="text-muted-foreground ml-auto text-xs tabular-nums" data-testid="grid-count">
 			{matched.toLocaleString()} item{matched === 1 ? '' : 's'}
 		</span>
 	</div>
+
+	{#if query.like !== null}
+		<div class="flex flex-wrap items-center gap-2 text-sm" data-testid="grid-similar">
+			<p>
+				Items most like {likeNames.get(query.like) ?? query.like}, nearest first{similar
+					? `: found in ${similar.vectors}${similar.model ? ` (${similar.model})` : ''} among the ${similar.compared} nearest of its dataset.`
+					: '.'}
+			</p>
+			<Button
+				variant="ghost"
+				size="xs"
+				data-testid="grid-similar-all"
+				onclick={() => showList({ ...query, like: null, page: 1 })}
+			>
+				All items
+			</Button>
+		</div>
+	{/if}
 
 	{#if samplingState && samplingSaid}
 		{@const unasked = unaskedLine(samplingState)}
@@ -1279,8 +1465,8 @@
 			Arrows move, Shift with an arrow selects, Space picks one, Ctrl+A the page; 1–9 label the
 			selection (or the item in focus, then the next), Alt with a digit adds a label beside the
 			others, Delete clears, Alt+A keeps and Alt+R removes every proposal, Ctrl+Z undoes and
-			Ctrl+Shift+Z or Ctrl+Y redoes, Enter opens the item on the canvas, Escape clears the
-			selection.
+			Ctrl+Shift+Z or Ctrl+Y redoes, F lists the items most like the one in focus, F2 edits its text
+			in its cell, Enter opens the item on the canvas, Escape clears the selection.
 		</p>
 	{/if}
 
@@ -1425,7 +1611,11 @@
 		{/if}
 	</div>
 
-	{#if answer && !answer.ok}
+	{#if answer && !answer.ok && query.like !== null && answer.status === 409}
+		<p class="text-muted-foreground border px-4 py-6 text-sm" data-testid="grid-similar-none">
+			No item can be found like this one: {answer.detail}
+		</p>
+	{:else if answer && !answer.ok}
 		<LoadFailure
 			what="The project's items could not be read."
 			detail={answer.detail}
@@ -1436,9 +1626,11 @@
 		<p class="text-muted-foreground text-sm" role="status">Reading the items…</p>
 	{:else if tasks.length === 0}
 		<p class="text-muted-foreground border px-4 py-6 text-sm" data-testid="grid-empty">
-			{query.pass === 'review'
-				? 'Nothing waits for your review.'
-				: 'Nothing is open to your labeling: every item is held by someone, or finished.'}
+			{query.like !== null
+				? 'No item of this project open to you is among the nearest to it.'
+				: query.pass === 'review'
+					? 'Nothing waits for your review.'
+					: 'Nothing is open to your labeling: every item is held by someone, or finished.'}
 		</p>
 	{:else}
 		<div
@@ -1503,7 +1695,7 @@
 									class="bg-muted text-foreground h-28 overflow-hidden px-2 py-1.5 text-xs leading-snug"
 									data-testid="grid-excerpt"
 								>
-									{about.text ?? 'Reading its text…'}
+									{excerpt(heldTexts.get(task.task_id) ?? about.text ?? '') || 'Reading its text…'}
 								</p>
 							{:else if task.media?.kind === 'audio'}
 								<div
@@ -1669,6 +1861,61 @@
 										</span>
 									{/if}
 								</div>
+								{#if editing?.taskId === task.task_id}
+									{@const editor = editing}
+									<!-- The field takes every key and click typed in it: none reaches the grid. -->
+									<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+									<div
+										class="flex flex-col gap-1 select-text"
+										data-testid="grid-text-editor"
+										onclick={(e) => e.stopPropagation()}
+										onpointerdown={(e) => e.stopPropagation()}
+									>
+										<Textarea
+											class="min-h-24 text-xs"
+											aria-label={`The text of ${about.name}`}
+											value={editor.text}
+											{@attach (node: HTMLElement) => node.focus()}
+											oninput={(e) => {
+												if (editing) editing = { ...editing, text: e.currentTarget.value };
+											}}
+											onkeydown={(e) => {
+												e.stopPropagation();
+												// A key that confirms an input method's candidate belongs to the composition (229 where a browser
+												// reports it by code alone): its text is not in the field yet.
+												if (e.isComposing || e.keyCode === 229) return;
+												if (e.key === 'Escape') {
+													e.preventDefault();
+													closeText();
+												} else if (
+													(e.key === 'Enter' && !e.shiftKey) ||
+													((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's')
+												) {
+													e.preventDefault();
+													saveText();
+												}
+											}}
+										/>
+										{#if editor.refused}
+											<p
+												class="text-destructive text-[11px]"
+												role="alert"
+												data-testid="grid-text-refused"
+											>
+												{editor.refused}. Your text is still here: close it and edit again to start
+												from what the item holds now.
+											</p>
+										{/if}
+										<div class="flex gap-1">
+											<Button size="xs" data-testid="grid-text-save" onclick={saveText}>Save</Button
+											>
+											<Button size="xs" variant="ghost" onclick={closeText}>Cancel</Button>
+										</div>
+										<p class="text-muted-foreground text-[11px]">
+											Enter saves (Shift+Enter for a new line), Escape cancels.
+										</p>
+									</div>
+								{/if}
 							</div>
 						</div>
 					{/each}
@@ -1710,7 +1957,7 @@
 </div>
 
 <Dialog.Root
-	open={asking !== null}
+	open={askOpen}
 	onOpenChange={(open) => {
 		if (!open) answer$?.('cancel');
 	}}

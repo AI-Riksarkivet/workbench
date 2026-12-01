@@ -400,6 +400,8 @@ export interface GridQuery {
 	at: string | null;
 	/** While the project samples, the items in its strategy's order (`sampling`) or in item order (`plain`). */
 	queue: 'sampling' | 'plain';
+	/** The item whose likes are listed, nearest first (find similar), or null for every item the pass keeps. */
+	like: string | null;
 }
 
 export const DEFAULT_GRID: GridQuery = {
@@ -410,9 +412,10 @@ export const DEFAULT_GRID: GridQuery = {
 	size: 50,
 	at: null,
 	queue: 'sampling',
+	like: null,
 };
 
-const GRID_KEYS = ['pass', 'dataset', 'label', 'page', 'size', 'at', 'queue'] as const;
+const GRID_KEYS = ['pass', 'dataset', 'label', 'page', 'size', 'at', 'queue', 'like'] as const;
 /** The longest value the address's text names take, as the annotator bounds its filters. */
 const MAX_TEXT = 512;
 /** The deepest page the address may name: the annotator reads at most 100,000 items deep. */
@@ -437,6 +440,7 @@ export function readGridQuery(params: Params): GridQuery {
 		size: sized,
 		at: text(params.get('at')),
 		queue: params.get('queue') === 'plain' ? 'plain' : 'sampling',
+		like: text(params.get('like')),
 	};
 }
 
@@ -452,6 +456,7 @@ export function writeGridQuery(query: GridQuery, base: Params): URLSearchParams 
 		['size', String(query.size), String(DEFAULT_GRID.size)],
 		['at', query.at, null],
 		['queue', query.queue, DEFAULT_GRID.queue],
+		['like', query.like, null],
 	];
 	for (const [key, value, fallback] of fields)
 		if (value !== null && value !== fallback) out.set(key, value);

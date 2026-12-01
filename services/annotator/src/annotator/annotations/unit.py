@@ -9,12 +9,13 @@ before any read or write, rather than answering a 404 for a path the route shape
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from http import HTTPStatus
 
 from pydantic import BaseModel
 
 from workbench.exceptions import DomainError, ValidationError
-from workbench.lancekit.descriptor import Declared
+from workbench.lancekit.descriptor import Declared, Identity
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import and_, eq
@@ -62,11 +63,16 @@ def _column_type(declared: Declared, tables: dict[str, TableInfo], field: str) -
     return None
 
 
+def unit_fields(identity: Identity) -> list[str]:
+    """The identity fields a unit key names, in its order: the doc key, then the other key fields as declared."""
+    return [identity.doc_key, *(f for f in identity.key_fields if f != identity.doc_key)]
+
+
 def parse_unit(declared: Declared, tables: dict[str, TableInfo], key: str) -> Unit:
     """`key` read against the dataset's identity, or a `UnitKeyError` naming what does not fit."""
     identity = declared.identity
     segments = key.split("/")
-    fields = [identity.doc_key, *(f for f in identity.key_fields if f != identity.doc_key)]
+    fields = unit_fields(identity)
     if len(segments) != len(fields):
         raise UnitKeyError(f"unit key {key!r} has {len(segments)} part(s), and this dataset names a unit by {len(fields)}: {'/'.join(fields)}")
     try:
@@ -89,3 +95,17 @@ def parse_unit(declared: Declared, tables: dict[str, TableInfo], key: str) -> Un
         else:
             raise UnitKeyError(f"unit key {key!r}: {field} is {arrow_type}, which a unit key cannot name")
     return Unit(key=key, values=values)
+
+
+def unit_of_row(declared: Declared, tables: dict[str, TableInfo], values: Mapping[str, object]) -> Unit:
+    """The unit a row's identity values name, its key spelled as an item's is when it is sent (each part the value's
+    text: an integer in decimal, a string as it is) and read by `parse_unit`, which holds it to the same rule: so a
+    neighbour's key is the key the project's item of that row was sent with. A value no unit key can name (a float, a
+    date, a null) is a `UnitKeyError`, as it is when a key naming it is read."""
+    segments: list[str] = []
+    for field in unit_fields(declared.identity):
+        value = values.get(field)
+        if isinstance(value, bool) or not isinstance(value, int | str):
+            raise UnitKeyError(f"{field} {value!r} is not a value a unit key can name")
+        segments.append(str(value))
+    return parse_unit(declared, tables, "/".join(segments))

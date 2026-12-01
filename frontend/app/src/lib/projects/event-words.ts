@@ -62,6 +62,9 @@ export const settleWording = (action: 'keep' | 'remove'): Wording =>
 		? { running: 'Keeping the proposals', done: 'Kept the proposals' }
 		: { running: 'Removing the proposals', done: 'Removed the proposals' };
 
+/** The words of correcting an item's own text. */
+export const textWording: Wording = { running: 'Saving the text', done: 'Saved the text' };
+
 /** The words of asking the model called ``model``. */
 export const askWording = (model: string): Wording => ({
 	running: `Asking ${model}`,

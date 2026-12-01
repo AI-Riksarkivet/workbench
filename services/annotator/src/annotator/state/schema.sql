@@ -145,6 +145,8 @@ $$fn$$;
 -- so it reads as no instant (NULL: it sorts last and falls outside every range) rather than as a guess.
 SELECT annotator_declare_function('annotator_instant', 'text', 'timestamptz', $$body$$SELECT CASE WHEN $$1 ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$$' THEN $$1::timestamptz END$$body$$);
 SELECT annotator_declare_generated('tasks', 'dataset', 'text', $$x$$document #>> '{source,where}'$$x$$);
+-- The unit an item's work is held on (its source's first key), which a find-similar narrows a listing to.
+SELECT annotator_declare_generated('tasks', 'unit', 'text', $$x$$document #>> '{source,keys,0}'$$x$$);
 SELECT annotator_declare_generated('tasks', 'submitted_by', 'text', $$x$$document ->> 'submitted_by'$$x$$);
 SELECT annotator_declare_generated('tasks', 'reviewed_by', 'text', $$x$$document ->> 'reviewed_by'$$x$$);
 SELECT annotator_declare_generated('tasks', 'review_action', 'text', $$x$$document ->> 'review_action'$$x$$);
@@ -161,6 +163,8 @@ SELECT annotator_declare_generated('tasks', 'updated_at', 'timestamptz', $$x$$co
 -- index rather than the project's rows. The listing's other filters and sorts read the project's rows through
 -- `tasks_of_project` (measured on 100,000 items in one project: tens of milliseconds a statement, `task_query`).
 CREATE INDEX IF NOT EXISTS tasks_by_dataset ON tasks (project_id, dataset);
+-- What a find-similar narrows a listing by: the project's items of at most 200 units (`task_query.Near`).
+CREATE INDEX IF NOT EXISTS tasks_by_unit ON tasks (project_id, unit);
 CREATE INDEX IF NOT EXISTS tasks_of_group ON tasks (project_id, replica_of, task_id) WHERE replica_of IS NOT NULL;
 
 -- One draft per task: its work in progress, the whole shape set, replaced on each save, guarded by its revision.
