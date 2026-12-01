@@ -375,10 +375,12 @@ test('the rows a search answered are sent to a project, labelled, and appear in 
 		source: { where: 'lake~acme$letters', dataset_version: 3 },
 		prediction: [{ shape_type: 'tag', label: 'letter' }],
 	});
-	await expect(dialog.getByTestId('send-done')).toContainText(`Sent ${items.length} items.`);
+	// The project already holds every row the search answered: a row is one item of a project, so none is added again.
+	await expect(dialog.getByTestId('send-done')).toContainText(
+		`Sent ${items.length} items: 0 new, ${items.length} already in the project.`,
+	);
 	await dialog.getByRole('link', { name: 'Open the project' }).click();
-	// The seeded item and the sent one share the key: two rows, the sent one with its suggested label.
-	await expect(row(page, items[0]!.source.keys[0]!)).toHaveCount(2);
+	await expect(row(page, items[0]!.source.keys[0]!)).toHaveCount(1);
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
 });
 
@@ -2750,15 +2752,9 @@ test('a long run says how far it is and stops when asked, the items in flight fi
 });
 
 test('one key lists the items most like the one in focus, nearest first, of those open to the reader, and a dataset with no embeddings says so', async ({
-	consoleGuard,
 	page,
 	context,
 }) => {
-	consoleGuard.allowRefusal(
-		409,
-		/\/similar\?/,
-		'the maps dataset declares no embeddings to compare by',
-	);
 	await as(context, 'Annotator');
 	await page.goto('/projects/sorting?tab=label');
 	await cellOf(page, 'sorting-00').focus();
@@ -2783,12 +2779,13 @@ test('one key lists the items most like the one in focus, nearest first, of thos
 	await page.getByTestId('grid-similar-all').click();
 	await expect(grid(page).getByRole('gridcell')).toHaveCount(25);
 
-	// The maps dataset declares no embeddings: the button finds nothing, and says why.
+	// The maps dataset declares no embeddings: the button finds nothing, says why and only that, and no request failed.
 	await page.goto('/projects/unscored?tab=label');
 	await page.getByTestId('grid-find-similar').click();
-	await expect(page.getByTestId('grid-similar-none')).toContainText(
-		'lake~acme$maps declares no embeddings (no vector binding of its search, no sampling.embeddings)',
+	await expect(page.getByTestId('grid-similar')).toHaveText(
+		/^No item can be found like .*: lake~acme\$maps declares no embeddings \(no vector binding of its search, no sampling\.embeddings\), so no item of it can be found like another\.\s*All items$/,
 	);
+	await expect(page.getByTestId('grid-empty')).toHaveCount(0);
 });
 
 test('a page’s text is corrected in its cell through the item’s own save, typed keys staying in the field, and Ctrl+Z puts the text back through the server', async ({
@@ -2897,6 +2894,11 @@ test('a letter’s own text is corrected in its cell, and its cell reads the cor
 	await field.press('Enter');
 
 	await expect(page.getByTestId('grid-notice')).toHaveText('Saved the text: 1 changed.');
+	await expect(cellOf(page, 'notes-t1').getByTestId('grid-excerpt')).toHaveText(
+		'The ships came in at dawn.',
+	);
+	// Read again, the cell says what its work holds, as the field opens on it, not its dataset row's text.
+	await page.reload();
 	await expect(cellOf(page, 'notes-t1').getByTestId('grid-excerpt')).toHaveText(
 		'The ships came in at dawn.',
 	);
@@ -3282,7 +3284,10 @@ test('the send dialog proposes N items by the strategy, the person unticks one, 
 		'letter-001/1',
 	]);
 	expect(sent.proposal).toMatch(/^proposal-/);
-	await expect(dialog.getByTestId('send-done')).toHaveText(/Sent 2 items\./);
+	// The project already holds both pages (`triage-00`, `triage-01`): the send adds no second item of either, and says so.
+	await expect(dialog.getByTestId('send-done')).toContainText(
+		'Sent 2 items: 0 new, 2 already in the project.',
+	);
 });
 
 test('a manager chooses the sampling strategy and a model that proposes, and both are saved', async ({

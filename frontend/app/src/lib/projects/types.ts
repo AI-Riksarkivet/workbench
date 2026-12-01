@@ -458,6 +458,8 @@ export const TaskDetailSchema = v.object({
 				),
 				tags_cut: v.boolean(),
 				proposals: v.number(),
+				/** The beginning of the item's own text where its work holds it (a correction of its row's text). */
+				text: v.nullish(v.string()),
 			}),
 		),
 	),
@@ -509,9 +511,11 @@ export const TaskListingSchema = v.object({
 	similar: v.optional(
 		v.object({
 			task_id: v.string(),
-			vectors: v.string(),
+			vectors: v.nullable(v.string()),
 			model: v.nullable(v.string()),
 			compared: v.number(),
+			/** Why no item can be found like it (the dataset declares no vectors, or it holds none); empty when found. */
+			reason: v.optional(v.string(), ''),
 		}),
 	),
 });
@@ -589,6 +593,8 @@ export type SamplingReads = v.InferOutput<typeof SamplingReadsSchema>;
 export const SendReceiptSchema = v.object({
 	sent: v.number(),
 	created: v.number(),
+	/** How many of the items sent the project already held (by their id, or their unit), so added nothing. */
+	already: v.optional(v.number(), 0),
 	task_ids: v.array(v.string()),
 });
 export type SendReceipt = v.InferOutput<typeof SendReceiptSchema>;

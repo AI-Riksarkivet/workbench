@@ -16,6 +16,7 @@ would place the item in a range it was not sent in.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -170,7 +171,7 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
         ["b-submitted"],
     )
     assert {d["task_id"]: d["work"] for d in whole["details"]} == {
-        "a-untouched": {"revision": 0, "tags": [], "tags_cut": False, "proposals": 0},
+        "a-untouched": {"revision": 0, "tags": [], "tags_cut": False, "proposals": 0, "text": None},
         "b-submitted": {
             "revision": 1,
             "tags": [
@@ -179,8 +180,9 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
             ],
             "tags_cut": False,
             "proposals": 1,
+            "text": None,
         },
-        "c-no-offset": {"revision": 2, "tags": [], "tags_cut": False, "proposals": 0},
+        "c-no-offset": {"revision": 2, "tags": [], "tags_cut": False, "proposals": 0, "text": None},
     }, "each draft the earlier release wrote answers its work from the column the upgrade added"
     untouched = next(d for d in whole["details"] if d["task_id"] == "a-untouched")
     assert (len(untouched["source"]["keys"]), len(untouched["source"]["where"])) == (70, 600)
@@ -188,6 +190,48 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
     assert [p["ontology"]["classes"][0]["colour"] for p in listed.json()["projects"]] == ["c" * 100]
     assert read.json()["project"]["ontology"]["classes"][0]["colour"] == "c" * 100
     assert [(link["from_shape"], link["to_shape"], len(link["name"])) for link in draft.json()["links"]] == [("s1", LONG_ID, 600)]
+
+
+def test_items_an_earlier_release_sent_twice_keep_every_one_with_work_lose_the_empty_ones_and_take_no_third(
+    state_database: StateDatabase, state_settings: AnnotatorSettings
+) -> None:
+    _fill_as_the_previous_release(state_database, FIXTURES / "schema_at_the_data_manager.sql")
+    # One row sent four times before a project held one item of a row: claimed, drawn on, and twice never touched.
+    twice = {"kind": "chunks", "keys": ["dup/0"], "where": "lake~acme$pages"}
+    with _connect(state_database) as conn:
+        for task_id, state, holders in (
+            ("d-held", "claimed", ["dex~ann"]),
+            ("d-worked", "unassigned", []),
+            ("d-empty-a", "unassigned", []),
+            ("d-empty-b", "unassigned", []),
+        ):
+            conn.execute(
+                "INSERT INTO tasks (task_id, project_id, state, assignee, lease_expires_at, replica_of, document) VALUES (%s, 'p1', %s, NULL, NULL, NULL, %s)",
+                (task_id, state, json.dumps(_task(task_id, state, source=twice, holders=holders))),
+            )
+        # The same key in another dataset is another row: its one item stays, though it carries nothing.
+        other = {**twice, "where": "lake~acme$other"}
+        conn.execute(
+            "INSERT INTO tasks (task_id, project_id, state, assignee, lease_expires_at, replica_of, document) VALUES ('d-other', 'p1', 'unassigned', NULL, NULL, NULL, %s)",
+            (json.dumps(_task("d-other", "unassigned", source=other)),),
+        )
+        drawn = {"task_id": "d-worked", "project_id": "p1", "author": "dex~bo", "revision": 1, "links": [], "origin": "human", "shapes": []}
+        conn.execute("INSERT INTO drafts (task_id, revision, document) VALUES ('d-worked', 1, %s)", (json.dumps(drawn),))
+
+    async def upgrade_and_send_it_again() -> list[str]:
+        store = await AnnotatorStore.open(state_settings)
+        try:
+            again = Task.model_validate({"task_id": "d-again", "project_id": "p1", "source": twice, "media": {"kind": "image"}})
+            return await store.send_tasks("p1", [again])
+        finally:
+            await store.close()
+
+    created = asyncio.run(upgrade_and_send_it_again())
+    asyncio.run(_open_and_close(state_settings))
+
+    with _connect(state_database) as conn:
+        kept = conn.execute("SELECT task_id, unit_twin FROM tasks WHERE unit = 'dup/0' ORDER BY task_id").fetchall()
+    assert (kept, created) == ([("d-held", 0), ("d-other", 0), ("d-worked", 1)], [])
 
 
 async def _open_and_close(settings: AnnotatorSettings) -> None:

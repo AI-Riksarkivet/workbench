@@ -386,13 +386,16 @@ class ItemWork(BaseModel):
     tags: list[WorkTag]
     tags_cut: bool
     proposals: int
+    #: The beginning of the item's own text where its work holds it (at most 500 characters, `annotator_own_text`): what
+    #: its text reads now, which a cell shows in place of its dataset row's. None while its work holds none.
+    text: str | None = None
 
 
 #: Each listed item's draft revision, its first tags and its count of proposals, read from the drafts' generated
 #: `work_tags` and `proposals` columns (`schema.sql`, `annotator_work_tags`) so a listing never reads a draft's whole document; an item with no draft has no row here.
 _WORK: Final = (
     "SELECT d.task_id, d.revision, jsonb_path_query_array(d.work_tags, '$[0 to $last]', jsonb_build_object('last', %(cap)s - 1)), "
-    "jsonb_array_length(d.work_tags), d.proposals "
+    "jsonb_array_length(d.work_tags), d.proposals, d.own_text "
     "FROM drafts d WHERE d.task_id = ANY(%(ids)s)"
 )
 
@@ -402,9 +405,13 @@ async def work_of(conn: Connection, task_ids: list[str]) -> dict[str, ItemWork]:
     rows = await (await conn.execute(_WORK, {"ids": task_ids, "cap": MAX_WORK_TAGS})).fetchall()
     return {
         str(task_id): ItemWork(
-            revision=int(revision), tags=[WorkTag.model_validate(t) for t in tags], tags_cut=int(count) > MAX_WORK_TAGS, proposals=int(proposals)
+            revision=int(revision),
+            tags=[WorkTag.model_validate(t) for t in tags],
+            tags_cut=int(count) > MAX_WORK_TAGS,
+            proposals=int(proposals),
+            text=own_text,
         )
-        for task_id, revision, tags, count, proposals in rows
+        for task_id, revision, tags, count, proposals, own_text in rows
     }
 
 

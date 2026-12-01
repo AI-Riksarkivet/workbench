@@ -22,6 +22,7 @@ from annotator.api.v1.endpoints import project_events as ev
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.projects.models import AnnotationProject, ProjectState, Task, TaskState
 from annotator.state.store import AnnotatorStore
+from annotator.state.task_query import SortOrder, TaskFilter, TaskSort
 from tests.media_catalog import lakehouse_dir
 from workbench.media.deps import get_state
 from workbench.media.state import AppState
@@ -396,6 +397,39 @@ def test_send_with_consensus_writes_n_replicas_per_item(wired: Any) -> None:
     assert r.status_code == 201, r.text
     assert (r.json()["sent"], r.json()["created"]) == (1, 3)
     assert [(t.task_id, t.replica_of, t.source.keys) for t in stored] == [(f"item1-r{k}", "item1", ["k1"]) for k in (1, 2, 3)]
+
+
+@pytest.mark.parametrize("consensus", [pytest.param(1, id="single"), pytest.param(3, id="consensus")])
+def test_a_row_the_project_holds_is_not_sent_again_and_the_send_says_how_many_were_there(wired: Any, consensus: int) -> None:
+    door = wired({"can_send_items"})
+    _seed(door, ProjectState.LABELING, tasks={}, consensus_n=consensus)
+
+    def item(task_id: str, unit: str) -> dict[str, Any]:
+        return {"task_id": task_id, "source": {"kind": "chunks", "keys": [unit]}, "media": {"kind": "image"}}
+
+    first = door.client.post("/projects/p1/items", json={"items": [item("a", "k1"), item("b", "k2")]})
+    # k1 again under a new id, and k3 twice in one send.
+    again = door.client.post("/projects/p1/items", json={"items": [item("c", "k1"), item("d", "k3"), item("e", "k3")]})
+
+    assert [(r.status_code, r.json()["sent"], r.json()["created"], r.json()["already"]) for r in (first, again)] == [
+        (201, 2, 2 * consensus, 0),
+        (201, 3, consensus, 2),
+    ]
+    held = door.store(lambda s: s.task_page("p1", TaskFilter(), sort=TaskSort.ITEM, order=SortOrder.ASC, limit=100, offset=0))
+    assert sorted(t.source.keys[0] for t in held[2]) == sorted(["k1", "k2", "k3"] * consensus)
+
+
+def test_one_key_in_two_datasets_is_two_rows_and_both_are_items_of_the_project(wired: Any) -> None:
+    door = wired({"can_send_items"})
+    _seed(door, ProjectState.LABELING, tasks={})
+
+    def of(task_id: str, dataset: str) -> Task:
+        return _task(task_id, source={"kind": "chunks", "keys": ["k1"], "where": dataset})
+
+    created = door.store(lambda s: s.send_tasks("p1", [of("a", "lake~acme$pages"), of("b", "demo~demo$pages")]))
+    again = door.store(lambda s: s.send_tasks("p1", [of("c", "demo~demo$pages")]))
+
+    assert (created, again) == (["a", "b"], [])
 
 
 def test_send_refuses_when_items_times_consensus_would_exceed_the_cap(wired: Any) -> None:

@@ -60,13 +60,15 @@ def test_the_items_like_one_are_the_projects_items_open_to_the_person_nearest_fi
     assert [d["task_id"] for d in body["details"]] == ["t5", "t4"]
     assert [d["work"]["revision"] for d in body["details"]] == [0, 0]
     vectors = "vectors.embedding" if apart else "chunks.embedding"
-    assert (body["matched"], body["similar"]) == (2, {"task_id": "t1", "vectors": vectors, "model": EMBEDDER, "compared": 4})
+    assert (body["matched"], body["similar"]) == (2, {"task_id": "t1", "vectors": vectors, "model": EMBEDDER, "compared": 4, "reason": ""})
 
 
-def test_a_dataset_that_declares_no_embeddings_says_no_item_of_it_can_be_found_like_another(client_for: Build) -> None:
+def test_a_dataset_that_declares_no_embeddings_lists_no_item_and_says_why(client_for: Build) -> None:
     client = client_for(None, more_docs=MORE_DOCS)
 
     similar = client.get("/projects/p1/tasks/t1/similar", params=GRID)
 
-    assert (similar.status_code, similar.headers["content-type"]) == (409, "application/problem+json")
-    assert (similar.json()["type"], similar.json()["detail"]) == ("about:blank#nothing-to-compare", no_vectors(DATASET))
+    assert similar.status_code == 200, similar.text
+    body = similar.json()
+    assert (body["details"], body["matched"]) == ([], 0)
+    assert body["similar"] == {"task_id": "t1", "vectors": None, "model": None, "compared": 0, "reason": no_vectors(DATASET)}

@@ -481,7 +481,7 @@ def test_a_person_is_named_by_what_their_own_token_carried_when_they_last_signed
     granted = door.as_("alice").put(f"/projects/{project}/members", json={"user": "keycloak~bob", "relation": "annotator"})
     door.as_("alice").put(f"/projects/{project}/members", json={"user": "keycloak~rex", "relation": "annotator"})
     _task(door, project, "t1", state="unassigned", assignee=None)
-    _task(door, project, "t2", state="unassigned", assignee=None)
+    _task(door, project, "t2", state="unassigned", assignee=None, source={"kind": "chunks", "keys": [OTHER_UNIT], "where": DATASET})
     door.as_("bob").get("/tasks/t1")
     before_signing_in = door.as_("alice").get(f"/projects/{project}/members").json()["people"]
 

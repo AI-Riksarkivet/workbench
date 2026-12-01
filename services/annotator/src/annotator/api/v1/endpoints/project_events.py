@@ -45,7 +45,7 @@ from annotator.api.v1.endpoints.tasks import TaskId, caller_facts, reads_work
 from annotator.api.v1.responses import DropReceipt, JudgeState, SamplingState, SendReceipt, SimilarTo, TaskListing
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import get_annotator_settings
-from annotator.corpus import InputTable, input_tables, not_annotatable, unheld_versions
+from annotator.corpus import InputTable, input_tables, item_dataset, not_annotatable, unheld_versions
 from annotator.judgement import NO_JUDGE
 from annotator.model_endpoint.client import NO_ENDPOINT, ModelEndpoint
 from annotator.people import RECORDS_PERSON
@@ -59,7 +59,7 @@ from annotator.projects.machines import (
 from annotator.projects.models import AnnotationProject, Chosen, ItemSource, MediaRef, SamplingStrategy, SentSource, Shape, ShapeType, Task, TaskState, new_id
 from annotator.projects.ontology import ShapeLike, membership_violation
 from annotator.sampling import SAMPLING_OFF, SCORED, NoSuchProposal, why_unavailable
-from annotator.similar import neighbours
+from annotator.similar import NothingToCompare, neighbours
 from annotator.state.store import AnnotatorStore
 from annotator.state.task_query import (
     MAX_FILTER,
@@ -320,7 +320,7 @@ def _refuse_unknown_datasets(state: AppState, payload: SendItemsRequest, caller:
     An UNVERIFIABLE source refuses the send (503): the check is whether the sender may read what they send, and a check
     that did not run proves nothing (zero trust fails closed). The sender tries again once the catalog answers.
     """
-    if read_only := not_annotatable(state, sorted({item.source.where or state.settings.default_dataset or "" for item in payload.items} - {""})):
+    if read_only := not_annotatable(state, sorted({item_dataset(item.source.where, state.settings.default_dataset) or "" for item in payload.items} - {""})):
         raise ConflictError("nothing was sent: " + "; ".join(read_only))
     names = sorted({item.source.where for item in payload.items if item.source.where})
     if not names:
@@ -425,7 +425,7 @@ async def send_items(
     # The roles first: the refusals below say whether the project exists and which state it is in.
     await require_view(checker, subject, f"project:{project_id}", unseen_project(project_id))
     await _check(checker, subject, "can_send_items", f"project:{project_id}", AnnotatorAuditAction.PROJECT_SEND)
-    named = {item.source.where or state.settings.default_dataset or "" for item in payload.items} - {""}
+    named = {item_dataset(item.source.where, state.settings.default_dataset) or "" for item in payload.items} - {""}
     await require_read(state.settings.sources, checker, subject, sorted(named))
     project = await _project(store, project_id)
     if project.state not in PROJECT_SEND_STATES:
@@ -462,6 +462,8 @@ async def send_items(
                 "table": table.name if table else None,
                 "table_uuid": table.uuid if table else None,
                 "dataset_version": item.source.dataset_version if table else None,
+                # The dataset by its name, the default's too: one item of a row whether the sender named it or not.
+                "where": item_dataset(item.source.where, state.settings.default_dataset),
             }
         )
         # Every replica of a group gets the SAME suggestion: consensus asks several people the same question.
@@ -476,11 +478,13 @@ async def send_items(
     # `can_send_items` is the model's `can_bind_corpus`, so no second check is asked. Written once the tasks are, and
     # idempotent, so a send retried after a failure here binds what the first one could not.
     if authz is not None:
-        corpora = sorted({item.source.where or state.settings.default_dataset or "" for item in payload.items} - {""})
+        corpora = sorted({item_dataset(item.source.where, state.settings.default_dataset) or "" for item in payload.items} - {""})
         await authz.write(Grant(user=f"project:{project_id}", relation="project", object=f"corpus:{name}") for name in corpora)
 
     audit(AnnotatorAuditAction.PROJECT_SEND, AuditOutcome.SUCCESS, subject=subject, resource=project_id)
-    return SendReceipt(sent=len(payload.items), created=len(created), task_ids=created)
+    made = set(created)
+    already = sum(1 for task in tasks if task.task_id not in made and not any(c.startswith(f"{task.task_id}-r") for c in made))
+    return SendReceipt(sent=len(payload.items), created=len(created), already=already, task_ids=created)
 
 
 class TaskInclude(StrEnum):
@@ -730,20 +734,28 @@ async def list_similar_tasks(
     `MAX_NEIGHBOURS` rows of the dataset nearest it are asked of Lance, read as the caller, and narrowed to the project's
     items the filters keep (for a labeler, `open_to` them), so a project's item farther out than that is not listed.
     Asked in this order: 404 unless the caller may view the project and the item is its; 403 unless they may read the
-    item's dataset; 409 (`nothing-to-compare`) where the dataset declares no vectors or the item holds none.
+    item's dataset. Where the dataset declares no vectors, or the item holds none, it lists no item and ``similar``
+    says why: a state of the dataset, not a refused request.
     """
     await require_view(checker, subject, f"project:{project_id}", unseen_project(project_id))
     seed = await store.get_task(task_id)
     unit = work_unit(seed) if seed is not None and seed.project_id == project_id else None
     if seed is None or unit is None:
         raise NotFoundError(unseen_task(task_id))
-    dataset = seed.source.where or state.settings.default_dataset
+    dataset = item_dataset(seed.source.where, state.settings.default_dataset)
     if dataset is None:
         raise NotFoundError(unseen_task(task_id))
     await require_read(state.settings.sources, checker, subject, [dataset])
-    near = await run_in_threadpool(neighbours, state, caller, dataset, unit)
-    narrowed = filters.model_copy(update={"near": Near(dataset=near.dataset, default=state.settings.default_dataset, units=near.units)})
     ask = PageAsk(limit=limit, offset=offset, around=around)
+    try:
+        near = await run_in_threadpool(neighbours, state, caller, dataset, unit)
+    except NothingToCompare as nothing:
+        # A state of the dataset the read describes: the listing of no item, and why.
+        narrowed = filters.model_copy(update={"near": Near(dataset=dataset, default=state.settings.default_dataset, units=[])})
+        listing = await _listing(store, checker, subject, endpoint, project_id, narrowed, ask, set(include or []))
+        listing["similar"] = SimilarTo(task_id=task_id, vectors=None, model=None, compared=0, reason=str(nothing)).model_dump(mode="json")
+        return TaskListing.model_validate(listing)
+    narrowed = filters.model_copy(update={"near": Near(dataset=near.dataset, default=state.settings.default_dataset, units=near.units)})
     listing = await _listing(store, checker, subject, endpoint, project_id, narrowed, ask, set(include or []))
     listing["similar"] = SimilarTo(task_id=task_id, vectors=near.vectors, model=near.model, compared=len(near.units)).model_dump(mode="json")
     return TaskListing.model_validate(listing)

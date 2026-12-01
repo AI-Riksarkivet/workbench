@@ -260,7 +260,8 @@
 		const view = task.source.where ? viewReads.get(task.source.where)?.current : undefined;
 		const fallback = task.source.keys[0] ?? task.task_id;
 		if (!row || !view) return { name: fallback, text: null, seconds: null };
-		const body = task.media?.kind === 'text' ? view.body(row) : '';
+		// What the editor opens on: the item's own text where its work holds it (the listing's `work.text`), else its row's.
+		const body = task.media?.kind === 'text' ? (task.work?.text ?? view.body(row)) : '';
 		return {
 			name: itemName(view, row),
 			text: body ? excerpt(body) : null,
@@ -805,7 +806,6 @@
 			undos = undos.slice(0, -1);
 			if (back) redos = [...redos, back];
 			await settle();
-			await readTexts(edited(entry));
 		});
 	}
 	/** Redo the last label undone, each item by the annotator's own undo of the undo. */
@@ -818,12 +818,8 @@
 			redos = redos.slice(0, -1);
 			if (back) undos = [...undos, back];
 			await settle();
-			await readTexts(edited(entry));
 		});
 	}
-	/** The items of ``entry`` whose own text the grid shows as it edited it: read again once the entry is replayed. */
-	const edited = (entry: Entry): TaskDetail[] =>
-		entry.written.map((w) => w.task).filter((t) => heldTexts.has(t.task_id));
 
 	/** The items an action acts on: the selection, or the focused item when nothing is selected. */
 	function targetIds(): string[] {
@@ -1000,8 +996,6 @@
 		text: string;
 		refused: string | null;
 	} | null>(null);
-	/** Each item's own text as last read from its work, where the grid edited it or undid an edit of it. */
-	const heldTexts = new SvelteMap<string, string>();
 	/** The item's dataset row's body, or null where its dataset names none for it (or it is not read yet). */
 	function bodyOf(task: TaskDetail): string | null {
 		const row = rowFor(task, rowIndex);
@@ -1062,21 +1056,9 @@
 				if (editing?.taskId === open.taskId) editing = { ...editing, refused };
 				return;
 			}
-			if (outcome.status === 'done') heldTexts.set(task.task_id, open.text);
 			if (editing?.taskId === open.taskId) closeText();
 		});
 	}
-	/** Read again the own text of each of ``items`` the grid has edited, after a write or an undo of one. */
-	async function readTexts(items: readonly TaskDetail[]): Promise<void> {
-		for (const task of items) {
-			const read = await ownTextOf(unitUrl(task));
-			if (!read.ok) continue;
-			const text = read.data.own?.text ?? bodyOf(task);
-			if (text === null) heldTexts.delete(task.task_id);
-			else heldTexts.set(task.task_id, text);
-		}
-	}
-
 	function onclick(e: MouseEvent, index: number): void {
 		if (e.shiftKey) selectRange(anchor, index);
 		else if (e.ctrlKey || e.metaKey) toggle(index);
@@ -1284,12 +1266,20 @@
 	</div>
 
 	{#if query.like !== null}
+		{@const like = likeNames.get(query.like) ?? query.like}
 		<div class="flex flex-wrap items-center gap-2 text-sm" data-testid="grid-similar">
-			<p>
-				Items most like {likeNames.get(query.like) ?? query.like}, nearest first{similar
-					? `: found in ${similar.vectors}${similar.model ? ` (${similar.model})` : ''} among the ${similar.compared} nearest of its dataset.`
-					: '.'}
-			</p>
+			{#if similar?.reason}
+				<!-- Nothing can be compared: the reason alone, with no list to head. -->
+				<p class="text-muted-foreground" data-testid="grid-similar-none">
+					No item can be found like {like}: {similar.reason}.
+				</p>
+			{:else}
+				<p>
+					Items most like {like}, nearest first{similar
+						? `: found in ${similar.vectors}${similar.model ? ` (${similar.model})` : ''} among the ${similar.compared} nearest of its dataset.`
+						: '.'}
+				</p>
+			{/if}
 			<Button
 				variant="ghost"
 				size="xs"
@@ -1611,11 +1601,7 @@
 		{/if}
 	</div>
 
-	{#if answer && !answer.ok && query.like !== null && answer.status === 409}
-		<p class="text-muted-foreground border px-4 py-6 text-sm" data-testid="grid-similar-none">
-			No item can be found like this one: {answer.detail}
-		</p>
-	{:else if answer && !answer.ok}
+	{#if answer && !answer.ok}
 		<LoadFailure
 			what="The project's items could not be read."
 			detail={answer.detail}
@@ -1624,6 +1610,8 @@
 		/>
 	{:else if !listing}
 		<p class="text-muted-foreground text-sm" role="status">Reading the items…</p>
+	{:else if tasks.length === 0 && similar?.reason}
+		<!-- Said above, where the list it would head is. -->
 	{:else if tasks.length === 0}
 		<p class="text-muted-foreground border px-4 py-6 text-sm" data-testid="grid-empty">
 			{query.like !== null
@@ -1695,7 +1683,7 @@
 									class="bg-muted text-foreground h-28 overflow-hidden px-2 py-1.5 text-xs leading-snug"
 									data-testid="grid-excerpt"
 								>
-									{excerpt(heldTexts.get(task.task_id) ?? about.text ?? '') || 'Reading its text…'}
+									{about.text ?? 'Reading its text…'}
 								</p>
 							{:else if task.media?.kind === 'audio'}
 								<div

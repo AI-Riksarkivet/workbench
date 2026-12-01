@@ -50,6 +50,13 @@ class Corpus(BaseModel):
     handle: DatasetHandle
 
 
+def item_dataset(where: str | None, default: str | None) -> str | None:
+    """The dataset an item is of: the one its source names, else the deployment's default (an item sent naming none). The
+    one rule every door reads an item's dataset by, and the name a send writes into the item's source, so a project's
+    item of a row is keyed by one spelling of its dataset (`tasks_one_item_per_row`)."""
+    return where or default
+
+
 class NoDescriptor(ConflictError):
     """A dataset with no descriptor: its items name no key the annotator could open them by."""
 

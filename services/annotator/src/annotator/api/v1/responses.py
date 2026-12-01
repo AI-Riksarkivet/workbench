@@ -114,12 +114,15 @@ class SamplingState(BaseModel):
 class SimilarTo(BaseModel):
     """What a find-similar listing was found by (`GET /projects/{id}/tasks/{task}/similar`): the item it is like, the
     vectors compared (`<table>.<column>`) and the model that made them, and how many of the dataset's rows nearest it
-    were narrowed to the project's items."""
+    were narrowed to the project's items; or, where nothing can be compared (the dataset declares no vectors, or the item
+    holds none), why, beside an empty page."""
 
     task_id: str
-    vectors: str
+    vectors: str | None
     model: str | None
     compared: int
+    #: Why no item can be found like this one; empty when the listing found them.
+    reason: str = ""
 
 
 class TaskListing(BaseModel):
@@ -163,6 +166,8 @@ class SendReceipt(BaseModel):
 
     sent: int
     created: int
+    #: How many of the items sent the project already held (by their task id, or their unit), so added nothing.
+    already: int
     task_ids: list[str]
 
 

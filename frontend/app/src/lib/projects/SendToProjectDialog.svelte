@@ -157,7 +157,7 @@
 	let newOrg = $derived(orgs[0] ?? '');
 	let sending = $state(false);
 	let error = $state('');
-	let done = $state<{ projectId: string; sent: number; created: number } | null>(null);
+	let done = $state<{ projectId: string; sent: number; already: number } | null>(null);
 
 	const refusal = $derived(sendRefusal({ fetched: keys.length, total }));
 	const count = $derived(`${total.toLocaleString()} item${total === 1 ? '' : 's'}`);
@@ -175,7 +175,7 @@
 		sending = false;
 		// The door's own words: a 403 names the missing role, a 409 a project no longer taking items.
 		if (result.ok) {
-			done = { projectId, sent: result.data.sent, created: result.data.created };
+			done = { projectId, sent: result.data.sent, already: result.data.already };
 			discardProposal();
 		} else error = result.detail;
 	}
@@ -216,11 +216,10 @@
 	}
 
 	/** What a send did, and nothing it did not. */
-	function outcome(sent: number, created: number): string {
+	function outcome(sent: number, already: number): string {
 		const items = `${sent} item${sent === 1 ? '' : 's'}`;
-		if (created === sent) return `Sent ${items}.`;
-		const already = sent - created;
-		return `Sent ${items}: ${created} new, ${already} already in the project.`;
+		if (already === 0) return `Sent ${items}.`;
+		return `Sent ${items}: ${sent - already} new, ${already} already in the project.`;
 	}
 
 	const projectHref = (id: string): string =>
@@ -243,7 +242,7 @@
 		{#if done}
 			<div class="flex flex-col gap-2 text-sm" role="status" data-testid="send-done">
 				<p>
-					{outcome(done.sent, done.created)}
+					{outcome(done.sent, done.already)}
 				</p>
 				<!-- `projectHref` resolves the route id. -->
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->

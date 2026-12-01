@@ -1457,7 +1457,13 @@ export async function projectsDoor(
 			const refused = unseen();
 			if (refused) return refused;
 			const all = [...world.tasks.values()].filter((t) => t.project_id === id);
-			let near: { units: string[]; vectors: string; model: string; task: string } | null = null;
+			let near: {
+				units: string[];
+				vectors: string | null;
+				model: string | null;
+				task: string;
+				reason: string;
+			} | null = null;
 			if (likeOf) {
 				const seed = world.tasks.get(decodeURIComponent(likeOf[1] ?? ''));
 				const unit = seed?.source.keys[0];
@@ -1465,28 +1471,33 @@ export async function projectsDoor(
 					return answer({ detail: `No task ${likeOf[1]} that you can see` }, 404);
 				const dataset = seed.source.where ?? '';
 				const declared = SAMPLING_DECLARED[dataset]?.embeddings;
-				if (!declared)
-					return answer(
-						{
-							type: 'about:blank#nothing-to-compare',
-							detail: `${dataset} declares no embeddings (no vector binding of its search, no sampling.embeddings), so no item of it can be found like another`,
-						},
-						409,
-					);
-				const from = declared.of[unit];
-				if (!from)
-					return answer(
-						{
-							type: 'about:blank#nothing-to-compare',
-							detail: `item ${unit} of ${dataset} holds no vector in ${declared.vectors} to compare by`,
-						},
-						409,
-					);
-				const units = Object.entries(declared.of)
-					.filter(([key]) => key !== unit)
-					.sort(([, a], [, b]) => distance(from, a) - distance(from, b))
-					.map(([key]) => key);
-				near = { units, vectors: declared.vectors, model: declared.model, task: seed.task_id };
+				const from = declared?.of[unit];
+				// Nothing to compare is a state of the dataset the answer says, beside a list of no item.
+				const nothing = (reason: string) => ({
+					units: [],
+					vectors: null,
+					model: null,
+					task: seed.task_id,
+					reason,
+				});
+				near = !declared
+					? nothing(
+							`${dataset} declares no embeddings (no vector binding of its search, no sampling.embeddings), so no item of it can be found like another`,
+						)
+					: !from
+						? nothing(
+								`item ${unit} of ${dataset} holds no vector in ${declared.vectors} to compare by`,
+							)
+						: {
+								units: Object.entries(declared.of)
+									.filter(([key]) => key !== unit)
+									.sort(([, a], [, b]) => distance(from, a) - distance(from, b))
+									.map(([key]) => key),
+								vectors: declared.vectors,
+								model: declared.model,
+								task: seed.task_id,
+								reason: '',
+							};
 			}
 			const terminal = all.filter((t) => TERMINAL.has(t.state)).length;
 			const frozen = p !== undefined && ['publishing', 'published', 'archived'].includes(p.state);
@@ -1584,10 +1595,15 @@ export async function projectsDoor(
 									}
 								: null,
 					}));
+				const own = (draft?.rows ?? []).find(
+					(r) => r.shape_type === 'text' && !r.parent_id && r.source === 'dataset',
+				);
 				return {
 					revision: draft?.revision ?? 0,
 					tags: tags.slice(0, 64),
 					tags_cut: tags.length > 64,
+					// The beginning of the item's own text (`annotator_own_text`).
+					text: typeof own?.text === 'string' ? own.text.slice(0, 500) : null,
 					proposals: (draft?.rows ?? []).filter((r) => r.status === 'prediction').length,
 				};
 			};
@@ -1794,6 +1810,7 @@ export async function projectsDoor(
 								vectors: near.vectors,
 								model: near.model,
 								compared: near.units.length,
+								reason: near.reason,
 							},
 						}
 					: {}),
@@ -2238,7 +2255,18 @@ export async function projectsDoor(
 					`nothing was sent: ${proposalId} is not a proposal you were given for this project, or it is more than a day old. Ask for the proposal again`,
 				);
 			const created: string[] = [];
+			let already = 0;
+			// One item of a unit a project: a row it already holds adds nothing (`tasks_one_item_per_unit`).
+			const held = (where: string | null | undefined, unit: string | undefined): boolean =>
+				[...world.tasks.values()].some(
+					(t) =>
+						t.project_id === id && t.source.where === (where ?? null) && t.source.keys[0] === unit,
+				);
 			for (const item of items) {
+				if (held(item.source.where, item.source.keys[0])) {
+					already += 1;
+					continue;
+				}
 				const tid = `${id}-${crypto.randomUUID().slice(0, 8)}`;
 				world.tasks.set(
 					tid,
@@ -2262,7 +2290,10 @@ export async function projectsDoor(
 				);
 				created.push(tid);
 			}
-			return answer({ sent: items.length, created: created.length, task_ids: created }, 201);
+			return answer(
+				{ sent: items.length, created: created.length, already, task_ids: created },
+				201,
+			);
 		}
 		// The members' names keyed by the principal each grant names, as the service answers them.
 		const named = (users: Iterable<string>): Record<string, string> =>

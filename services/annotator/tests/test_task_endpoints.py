@@ -127,7 +127,8 @@ def _task(**kw: Any) -> Task:
     base: dict[str, Any] = {
         "task_id": "t1",
         "project_id": PROJECT_ID,
-        "source": ItemSource(kind="chunks", keys=["t1"]),
+        # Each task its own unit: a project holds one item of a unit.
+        "source": ItemSource(kind="chunks", keys=[kw.get("task_id", "t1")]),
         "media": MediaRef(kind="image"),
     }
     base.update(kw)

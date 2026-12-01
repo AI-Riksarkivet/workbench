@@ -21,7 +21,6 @@ from pydantic import BaseModel
 from annotator.annotations.unit import UnitKeyError, unit_fields, unit_of_row
 from annotator.corpus import Corpus, resolve
 from annotator.sampling_reads import embeddings, units_of
-from workbench.exceptions import ConflictError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import EmbeddingBinding
 from workbench.lancekit.nearest import vector_search
@@ -38,10 +37,9 @@ if TYPE_CHECKING:
 MAX_NEIGHBOURS: Final = 200
 
 
-class NothingToCompare(ConflictError):
-    """The dataset declares no vectors to compare its items in, or the item holds none."""
-
-    problem_type = "about:blank#nothing-to-compare"
+class NothingToCompare(Exception):
+    """The dataset declares no vectors to compare its items in, or the item holds none: what a find-similar answers in its
+    body, beside an empty page, since it is a state of the dataset, not a refused request."""
 
 
 class Neighbours(BaseModel):

@@ -33,7 +33,14 @@ async def store(state_settings: AnnotatorSettings) -> AsyncIterator[AnnotatorSto
 
 
 def _task(**kw: Any) -> Task:
-    base: dict[str, Any] = {"task_id": "t1", "project_id": "p1", "source": ItemSource(kind="chunks", keys=["doc_1"]), "media": MediaRef(kind="image")}
+    # Each task its own unit: a project holds one item of a unit.
+    task_id = kw.get("task_id", "t1")
+    base: dict[str, Any] = {
+        "task_id": task_id,
+        "project_id": "p1",
+        "source": ItemSource(kind="chunks", keys=[f"doc_{task_id}"]),
+        "media": MediaRef(kind="image"),
+    }
     base.update(kw)
     return Task(**base)
 

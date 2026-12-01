@@ -305,9 +305,9 @@ def _sql_list(values: Iterable[str]) -> str:
     return ", ".join(f"'{value}'" for value in values)
 
 
-async def apply_schema(pool: AsyncConnectionPool[Any]) -> None:
+async def apply_schema(pool: AsyncConnectionPool[Any], default_dataset: str | None) -> None:
     """Apply `schema.sql`, every statement of which is safe to re-run, in one transaction under `SCHEMA_LOCK`, its state
-    checks filled from the enums the models use."""
+    checks filled from the enums the models use, and the deployment's default dataset its items naming none are of."""
     template = Template(resources.files("annotator.state").joinpath("schema.sql").read_text())
     schema = template.substitute(project_states=_sql_list(ProjectState), task_states=_sql_list(TaskState))
     async with pool.connection() as conn, conn.transaction():
@@ -316,6 +316,7 @@ async def apply_schema(pool: AsyncConnectionPool[Any]) -> None:
         await conn.execute("SET LOCAL statement_timeout = 0")
         await conn.execute("SET LOCAL lock_timeout = 0")
         await conn.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEMA_LOCK,))
+        await conn.execute("SELECT set_config('annotator.default_dataset', %s, true)", (default_dataset or "",))
         await conn.execute(schema.encode())
 
 
@@ -394,7 +395,7 @@ class AnnotatorStore:
         )
         await pool.open(wait=True, timeout=30)
         try:
-            await apply_schema(pool)
+            await apply_schema(pool, settings.default_dataset)
         except BaseException:
             await pool.close()
             raise
@@ -844,8 +845,9 @@ class AnnotatorStore:
         settings of the one it comes after. A task already a replica is written as it is (a caller that names its own
         groups). ``cap`` bounds the tasks one send makes, replicas included, counted against the consensus read here.
 
-        Idempotent on the task id: one already in this project is left as it is (a re-send must not reset a claim
-        somebody holds). One that belongs to ANOTHER project, or a replica of a consensus group another project holds,
+        Idempotent on the task id and on the unit: a task already in this project, or one of a unit (and replica) the
+        project already holds, is left out and the one there left as it is (a re-send must not reset a claim somebody
+        holds, nor make a second item of one row; the unique index `tasks_one_item_per_row`). One that belongs to ANOTHER project, or a replica of a consensus group another project holds,
         refuses the whole send and nothing is written.
 
         Rows are written in key order, groups then tasks, each sorted by id: two sends naming overlapping ids in
@@ -879,7 +881,7 @@ class AnnotatorStore:
                 row = await (
                     await conn.execute(
                         "INSERT INTO tasks (task_id, project_id, state, assignee, lease_expires_at, replica_of, document) "
-                        "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (task_id) DO NOTHING RETURNING task_id",
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING task_id",
                         values,
                     )
                 ).fetchone()
@@ -892,6 +894,12 @@ class AnnotatorStore:
                         f"the item {task.task_id} this send names already belongs to another project — it is not sent here",
                         extensions={"task": task.task_id},
                     )
+            # A group whose every replica the project already held (its unit's) is no group of anything.
+            await conn.execute(
+                "DELETE FROM replica_groups g WHERE g.project_id = %s AND g.replica_of = ANY(%s) "
+                "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.replica_of = g.replica_of)",
+                (project_id, sorted({t.replica_of for t in ordered if t.replica_of})),
+            )
             return created
 
     async def drop_task(self, project_id: str, task_id: str) -> DropReceipt:

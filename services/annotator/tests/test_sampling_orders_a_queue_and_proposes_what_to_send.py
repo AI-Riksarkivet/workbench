@@ -314,6 +314,9 @@ def test_a_send_names_a_proposal_and_each_item_records_whether_sampling_or_the_p
     proposed = _propose(client, 3)
     assert proposed.status_code == 200, proposed.text
     proposal = proposed.json()
+    # The candidates' rows are sent anew, as items the project no longer holds: it holds one item of a unit.
+    for task_id in ("t2", "t4", "t5"):
+        assert client.delete(f"/projects/p1/tasks/{task_id}").status_code == 200
     items = [_item("s2", _unit("t2")), _item("s4", _unit("t4")), _item("s5", _unit("t5"))]
     sent = client.post("/projects/p1/items", json={"items": items, "proposal": proposal["proposal_id"]})
 

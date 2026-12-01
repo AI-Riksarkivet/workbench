@@ -30,7 +30,7 @@ from annotator.annotations.unit import parse_unit
 from annotator.api.dependencies import EndpointDep, StoreDep
 from annotator.api.security import CAN_ANNOTATE, READS_DATASET, CallerDep, CheckerDep, CurrentSubject, lacking, require_view, unseen_project
 from annotator.audit_actions import AnnotatorAuditAction
-from annotator.corpus import resolve
+from annotator.corpus import item_dataset, resolve
 from annotator.model_endpoint import protocol
 from annotator.model_endpoint.client import ModelEndpointUnavailable, ModelRefusedAsk
 from annotator.model_endpoint.picture import picture_of
@@ -212,7 +212,7 @@ async def read_samples(
     tasks = [task for task in await store.get_tasks(project_id, payload.task_ids) if work_unit(task) is not None]
     by_dataset: dict[str, list[Task]] = {}
     for task in tasks:
-        if (dataset := task.source.where or state.settings.default_dataset) is not None:
+        if (dataset := item_dataset(task.source.where, state.settings.default_dataset)) is not None:
             by_dataset.setdefault(dataset, []).append(task)
     await require_read(state.settings.sources, checker, subject, sorted(by_dataset))
     scores = project.sampling in SCORED

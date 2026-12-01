@@ -259,8 +259,8 @@ def test_each_items_work_is_answered_as_its_tags_and_revision_where_the_reader_m
 
     assert {d["task_id"]: d["work"] for d in body["details"]} == {
         "g-r1": None,
-        "w-many": {"revision": 1, "tags": [_plain(f"t{i:02d}") for i in range(64)], "tags_cut": True, "proposals": 0},
-        "w-none": {"revision": 0, "tags": [], "tags_cut": False, "proposals": 0},
+        "w-many": {"revision": 1, "tags": [_plain(f"t{i:02d}") for i in range(64)], "tags_cut": True, "proposals": 0, "text": None},
+        "w-none": {"revision": 0, "tags": [], "tags_cut": False, "proposals": 0, "text": None},
         "w-tags": {
             "revision": 1,
             "tags": [
@@ -272,6 +272,7 @@ def test_each_items_work_is_answered_as_its_tags_and_revision_where_the_reader_m
             ],
             "tags_cut": False,
             "proposals": 2,
+            "text": None,
         },
     }
 

@@ -1,5 +1,6 @@
 """The Label grid's text edit, at the annotator's own doors: an open item's work is read, the item claimed, and its own text
-written on the revision that read answered; a change landing between that read and the save refuses it.
+written on the revision that read answered; a change landing between that read and the save refuses it; and the listing
+the grid reads says what the item's text now reads.
 
 The annotator's real doors over HTTP on a real PostgreSQL, reading a real Lance dataset.
 """
@@ -37,3 +38,6 @@ def test_a_claim_leaves_the_revision_so_a_text_saved_on_it_lands_and_a_change_si
     assert (opened, saved.status_code, saved.json()) == (0, 200, {"saved": 1, "version": 1})
     assert (moved.status_code, stale.status_code) == (200, 409)
     assert [s["text"] for s in client.get("/tasks/t2/draft").json()["shapes"]] == ["Soundings."]
+    # What the grid's listing says the item's text now reads: the work's, not the dataset row's.
+    listed = client.get("/projects/p1/tasks", params={"open_to": "anon", "include": ["details", "work"]}).json()["details"]
+    assert {d["task_id"]: d["work"]["text"] for d in listed} == {"t1": None, "t2": "Soundings."}

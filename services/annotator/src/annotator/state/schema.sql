@@ -147,6 +147,9 @@ SELECT annotator_declare_function('annotator_instant', 'text', 'timestamptz', $$
 SELECT annotator_declare_generated('tasks', 'dataset', 'text', $$x$$document #>> '{source,where}'$$x$$);
 -- The unit an item's work is held on (its source's first key), which a find-similar narrows a listing to.
 SELECT annotator_declare_generated('tasks', 'unit', 'text', $$x$$document #>> '{source,keys,0}'$$x$$);
+-- Which replica of its group a task is (`{group}-r{k}` gives `k`), empty for an item that is no replica: a project's
+-- unit is one item, and on a consensus project one of each replica.
+SELECT annotator_declare_generated('tasks', 'replica', 'text', $$x$$coalesce(substr(document ->> 'task_id', length(document ->> 'replica_of') + 3), '')$$x$$);
 SELECT annotator_declare_generated('tasks', 'submitted_by', 'text', $$x$$document ->> 'submitted_by'$$x$$);
 SELECT annotator_declare_generated('tasks', 'reviewed_by', 'text', $$x$$document ->> 'reviewed_by'$$x$$);
 SELECT annotator_declare_generated('tasks', 'review_action', 'text', $$x$$document ->> 'review_action'$$x$$);
@@ -163,8 +166,6 @@ SELECT annotator_declare_generated('tasks', 'updated_at', 'timestamptz', $$x$$co
 -- index rather than the project's rows. The listing's other filters and sorts read the project's rows through
 -- `tasks_of_project` (measured on 100,000 items in one project: tens of milliseconds a statement, `task_query`).
 CREATE INDEX IF NOT EXISTS tasks_by_dataset ON tasks (project_id, dataset);
--- What a find-similar narrows a listing by: the project's items of at most 200 units (`task_query.Near`).
-CREATE INDEX IF NOT EXISTS tasks_by_unit ON tasks (project_id, unit);
 CREATE INDEX IF NOT EXISTS tasks_of_group ON tasks (project_id, replica_of, task_id) WHERE replica_of IS NOT NULL;
 
 -- One draft per task: its work in progress, the whole shape set, replaced on each save, guarded by its revision.
@@ -202,6 +203,15 @@ SELECT annotator_declare_function('annotator_work_tags', 'jsonb', 'jsonb', $$bod
      FROM jsonb_array_elements(coalesce($$1 -> 'shapes', '[]'::jsonb)) WITH ORDINALITY AS e(t, n)
      WHERE t ->> 'shape_type' = 'tag'$$body$$);
 SELECT annotator_declare_generated('drafts', 'work_tags', 'jsonb', $$x$${{annotator_work_tags}}(document)$$x$$);
+-- The beginning of the item's own text (its `text` shape with no parent that holds its dataset row's text once corrected,
+-- `source: dataset`), so a listing says what an item's text now reads without reading its draft: at most 500 characters,
+-- more than a grid cell shows; NULL while no shape holds it.
+SELECT annotator_declare_function('annotator_own_text', 'jsonb', 'text', $$body$$SELECT left(t ->> 'text', 500)
+     FROM jsonb_array_elements(coalesce($$1 -> 'shapes', '[]'::jsonb)) AS e(t)
+     WHERE t ->> 'shape_type' = 'text' AND coalesce(t ->> 'parent_id', '') = '' AND t ->> 'source' = 'dataset'
+     LIMIT 1$$body$$);
+SELECT annotator_declare_generated('drafts', 'own_text', 'text', $$x$${{annotator_own_text}}(document)$$x$$);
+
 -- How many proposals the draft holds that no person kept or removed (shapes of any type whose status is `prediction`):
 -- what a listing says of an item, since an item holding one cannot be submitted (ADR 0019).
 SELECT annotator_declare_generated('drafts', 'proposals', 'integer', $$x$$jsonb_array_length(jsonb_path_query_array(document, '$$.shapes[*] ? (@.status == "prediction")'))$$x$$);
@@ -319,3 +329,45 @@ CREATE TABLE IF NOT EXISTS descriptors (
     set_at   timestamptz NOT NULL,
     document jsonb       NOT NULL CHECK (jsonb_typeof(document) = 'object')
 );
+
+-- A project holds one item of a row: of a unit of a dataset (and on a consensus project one of each replica). A send of
+-- a row the project already holds adds nothing (`AnnotatorStore.send_tasks`, `ON CONFLICT DO NOTHING`). The dataset is
+-- the item's own name for it, canonical: a send writes the dataset an item comes from into its source
+-- (`annotator.corpus.item_dataset`: its `where`, else the deployment's default), and an item an earlier release sent
+-- naming none is given the deployment's default here (`annotator.default_dataset`, which `apply_schema` sets for this
+-- transaction), so "the default" and the default's name are one value. Applied last, once every table it reads exists.
+UPDATE tasks SET document = jsonb_set(document, '{source,where}', to_jsonb(current_setting('annotator.default_dataset', true)))
+WHERE dataset IS NULL AND unit IS NOT NULL AND coalesce(current_setting('annotator.default_dataset', true), '') <> '';
+-- Sends made before the rule could add an item of a row twice. Once, before the rule is first enforced, those are
+-- settled without losing anyone's work: of each project's items of one row (items that are no replica), the duplicates
+-- that carry nothing (open, never held, never submitted, no draft, no score, no novelty, no verdict) are removed, the
+-- oldest kept where none carries anything; every one that carries something stays, and the ones past the first are
+-- numbered (`unit_twin` 1, 2, …) so they stay listed until a manager removes one. A send always writes twin 0.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS unit_twin integer NOT NULL DEFAULT 0;
+DROP INDEX IF EXISTS tasks_by_unit;
+DO $$do$$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'tasks' AND indexname = 'tasks_one_item_per_row') THEN
+        WITH carried AS (
+            SELECT t.task_id, t.project_id, t.dataset, t.unit, t.sent_at,
+                (t.state = 'unassigned' AND t.holders = '[]'::jsonb AND t.submitted_by IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.task_id = t.task_id)
+                    AND NOT EXISTS (SELECT 1 FROM samplings s WHERE s.task_id = t.task_id)
+                    AND NOT EXISTS (SELECT 1 FROM novelties n WHERE n.task_id = t.task_id)
+                    AND NOT EXISTS (SELECT 1 FROM judgements j WHERE j.task_id = t.task_id)) AS empty
+            FROM tasks t WHERE t.unit IS NOT NULL AND t.replica_of IS NULL
+        ), ranked AS (
+            SELECT task_id, empty, row_number() OVER (PARTITION BY project_id, dataset, unit ORDER BY empty, sent_at, task_id) AS place FROM carried
+        )
+        DELETE FROM tasks t USING ranked r WHERE t.task_id = r.task_id AND r.place > 1 AND r.empty;
+        UPDATE tasks t SET unit_twin = r.place - 1
+        FROM (
+            SELECT task_id, row_number() OVER (PARTITION BY project_id, dataset, unit, replica ORDER BY sent_at, task_id) AS place
+            FROM tasks WHERE unit IS NOT NULL
+        ) r
+        WHERE t.task_id = r.task_id AND r.place > 1;
+        -- NULLS NOT DISTINCT: an item of no dataset (a deployment with no default) is one item of its unit too.
+        CREATE UNIQUE INDEX tasks_one_item_per_row ON tasks (project_id, dataset, unit, replica, unit_twin) NULLS NOT DISTINCT WHERE unit IS NOT NULL;
+    END IF;
+END
+$$do$$;
