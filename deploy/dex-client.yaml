@@ -28,6 +28,9 @@ clients:
   workbench-app:
     public: true
     redirectURIs: [http://workbench.localhost:8080/auth/callback]
+    # Where the app's sign-out lands (its `post_logout_redirect_uri`, the origin's root): Dex refuses a redirect its
+    # client did not register, and then neither lands nor ends the session.
+    postLogoutRedirectURIs: [http://workbench.localhost:8080/]
     # The app is served from its own origin, so its discovery read, key read, code exchange and refresh are
     # cross-origin to the issuer at http://localhost:8080/dex. Named on the entry, where it joins the origins Dex
     # answers CORS for; a top-level `allowedOrigins` list would be replaced by another file's.

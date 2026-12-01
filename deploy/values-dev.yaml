@@ -110,9 +110,9 @@ app:
     repository: localhost:5000/workbench-app
   oidc:
     scopes: [openid, profile, email, offline_access, federated:id, "audience:server:client_id:rask-lakehouse"]
-    # rask's dev Dex (v2.46.1) runs without `DEX_SESSIONS_ENABLED`, so it keeps no login session to sign anyone in from
-    # without its form (docs/DEPLOY.md). On once the fixture turns its sessions on.
-    silentSignIn: false
+    # rask's dev Dex keeps a login session (its fixture sets `DEX_SESSIONS_ENABLED` and a `sessions:` block), so a reload
+    # signs the person in again without its form while that session lasts (docs/DEPLOY.md).
+    silentSignIn: true
 # The annotator's state: the database `annotator` of the development PostgreSQL (`deploy/fixtures/postgres`), on the
 # Secrets that fixture makes.
 state:

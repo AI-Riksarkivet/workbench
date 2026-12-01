@@ -134,27 +134,18 @@ the pace was spent by another token, or the read it joined began before the key 
 that started after it asked found no such key.
 
 A reload can sign the person in again from the issuer's own login session, with no form (`prompt=none`, ADR 0020,
-`app.oidc.silentSignIn`), but only at an issuer that keeps one. The dev Dex, v2.46.1 as rask's fixture runs it, keeps
-none: its sessions (with `prompt=none` answered from them, `id_token_hint`, and RP-initiated logout at an
-`end_session_endpoint`) arrived in v2.46.0 behind the feature flag `DEX_SESSIONS_ENABLED`, off by default, and the
-fixture sets none. Without it Dex does not act on `prompt=none` at login (v2.46.1 `server/authflow/login.go:102`): it
-shows its form, then decides consent (`server/authflow/dispatch.go`). The fixture's `skipApprovalScreen: true` issues the
-code then; with Dex's default (`false`) consent is never stored without sessions, so a request that carried
-`prompt=none` is refused `interaction_required` after the form and the app asks again: two forms on every reload. So
-`deploy/values-dev.yaml` turns silent sign-in **off**, and on the dev cluster today **every reload shows Dex's form
-once**, and after it the person is back at the address they reloaded. Sign-out finds no end-session endpoint in its
-discovery, so it sends `prompt=login`, which shows the form too. To keep the session across a reload there, rask's Dex
-fixture (`deploy/fixtures/dex`, rask's repository) needs:
-
-- the environment variable `DEX_SESSIONS_ENABLED=true` on the `dex` container;
-- a `sessions:` block in its configuration (Dex's defaults are `cookieName: dex_session`, `absoluteLifetime: 24h`,
-  `validIfNotUsedFor: 1h`), whose session cookie Dex sets `HttpOnly`, `SameSite=Lax` and on the issuer's path;
-- its `clients` seam passing each client's `postLogoutRedirectURIs` through, and this repository's
-  `deploy/dex-client.yaml` then naming `postLogoutRedirectURIs: [http://workbench.localhost:8080/]` for `workbench-app`:
-  with sessions on, Dex advertises `end_session_endpoint`, the app's sign-out uses it, and Dex refuses a
-  `post_logout_redirect_uri` its client did not register (an error page, and the session not ended);
-
-and then `app.oidc.silentSignIn: true` in `deploy/values-dev.yaml`.
+`app.oidc.silentSignIn`), but only at an issuer that keeps one. Dex keeps one only with its sessions on: they (with
+`prompt=none` answered from them, `id_token_hint`, and RP-initiated logout at an `end_session_endpoint`) arrived in
+v2.46.0 behind the feature flag `DEX_SESSIONS_ENABLED`, off by default; without it Dex does not act on `prompt=none`
+at login (v2.46.1 `server/authflow/login.go:102`) and shows its form on every reload. rask's dev Dex fixture
+(`deploy/fixtures/dex`, rask's repository, since rask #848) sets the flag and a `sessions:` block (Dex's defaults:
+`cookieName: dex_session`, `absoluteLifetime: 24h`, `validIfNotUsedFor: 1h`; the cookie is `HttpOnly`, `SameSite=Lax`,
+on the issuer's path) and passes each client's `postLogoutRedirectURIs` through. So on the dev cluster
+`deploy/values-dev.yaml` turns silent sign-in **on**: a reload signs the person in again without the form while
+Dex's session lasts, at the address they reloaded. `deploy/dex-client.yaml` names
+`postLogoutRedirectURIs: [http://workbench.localhost:8080/]` for `workbench-app`: the app's sign-out uses Dex's
+`end_session_endpoint`, and Dex refuses a `post_logout_redirect_uri` its client did not register (an error page, and
+the session not ended).
 
 ### The demo source
 

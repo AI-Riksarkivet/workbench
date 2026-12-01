@@ -90,14 +90,14 @@ configures() {
 }
 
 # A reload signs the person in again from the provider's session where the provider keeps one (on by default), and the
-# development overlay turns it off for rask's dev Dex, which keeps none.
+# development overlay keeps it on for rask's dev Dex, whose fixture keeps sessions.
 configures "silent sign-in, on by default" 'silentSignIn\":true' "${APIS[@]}" --set auth.oidc.issuer=https://id.example \
   --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example --set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client \
   --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' \
   --set 'sources[0].uri=https://lakehouse.example' --set auth.fga.apiUrl=https://fga.example \
   --set state.host=pg.example --set state.password.name=wb-state --set state.ca.name=pg-ca \
   --set media.viewer.mediaUrlKey.name=wb-media --set 'route.parentRefs[0].name=gw'
-configures "silent sign-in, off for the dev Dex" 'silentSignIn\":false' "${APIS[@]}" "${BASE[@]}"
+configures "silent sign-in, on for the dev Dex" 'silentSignIn\":true' "${APIS[@]}" "${BASE[@]}"
 
 # every <what> <present|absent> <line> <helm args beyond the base...>: each of the three services' Deployments (the viewer,
 # search, the annotator) renders that line, or none renders it.
