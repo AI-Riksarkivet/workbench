@@ -50,8 +50,10 @@ from pydantic import BaseModel
 DEFAULT_CLIENT: Final = "workbench-reader"
 #: The loopback port the client's redirect names.
 DEFAULT_PORT: Final = 8765
-#: The lakehouse's audience as the development Dex's cross-client scope names it.
-DEFAULT_AUDIENCE_SCOPE: Final = "audience:server:client_id:rask-lakehouse"
+#: The scopes the lakehouse requires of a person's token from the development Dex: `federated:id`, so the token names
+#: the connector the person signed in through (the lakehouse names a person `<connector>~<user id>` and refuses a Dex
+#: token without it), and the lakehouse's audience as Dex's cross-client scope names it.
+DEFAULT_AUDIENCE_SCOPE: Final = "federated:id audience:server:client_id:rask-lakehouse"
 #: How long the person has to sign in before the script gives up.
 SIGN_IN_SECONDS: Final = 300
 #: The schema-metadata key naming how many rows the whole publish holds (`annotator.projects.publish.table_metadata`).

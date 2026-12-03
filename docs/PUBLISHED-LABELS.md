@@ -139,7 +139,8 @@ uv run python -m scripts.read_published --catalog http://localhost:8080/api/cata
 ```
 
 It signs in by the authorization code grant with PKCE on the public client `workbench-reader` (`deploy/dex-client.yaml`),
-redirected to `http://127.0.0.1:8765/callback`, asking for the lakehouse's audience; connects with
+redirected to `http://127.0.0.1:8765/callback`, asking for `federated:id` and the lakehouse's audience (`--audience-scope`
+replaces both for another issuer); connects with
 `lance_namespace.connect("rest", ...)`; and opens the table with `lance.dataset(namespace_client=..., table_id=...)`,
 saying whether it is whole.
 
