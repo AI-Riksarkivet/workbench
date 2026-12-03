@@ -346,6 +346,12 @@ export const SENT_BACK_NOTE =
 
 const worlds = new Map<string, World>();
 
+/** What the project read says of this deployment's exports (`ExportReach`): a store, and the locations it was granted. */
+const EXPORT_REACH = {
+	store: true,
+	grants: ['s3://workbench-exports', 's3://shared-datasets/labels'],
+};
+
 /** The stand-in judge, as the stand-in endpoint serves it (`annotator.model_endpoint.stand_in`). */
 const JUDGE_MODEL = 'stand-in-judge';
 const JUDGE_VERSION = 'stand-in.1';
@@ -1474,6 +1480,7 @@ export async function projectsDoor(
 				people: namesOf([
 					(p as unknown as { auto_accept?: { set_by?: string } }).auto_accept?.set_by,
 				]),
+				exports: EXPORT_REACH,
 			});
 		}
 		// The listing, or with `/tasks/<task>/similar` the project's items most like that task's, nearest first, under the
@@ -1954,18 +1961,18 @@ export async function projectsDoor(
 				};
 			return answer(withCounts(world, p));
 		}
-		// Export targets and exports (ADR 0039), as the annotator's doors answer: the deployment grants
-		// `s3://workbench-exports` and nothing else, and its store refuses the bucket `not-granted`.
+		// Export targets and exports (ADR 0039), as the annotator's doors answer: the deployment grants the locations
+		// `EXPORT_REACH` names and nothing else.
 		if (rest === '/export-targets' && req.method === 'POST') {
 			const hidden = unseen();
 			if (hidden) return hidden;
 			const refused = gate('can_manage');
 			if (refused) return refused;
 			const { kind, location } = (await body()) as { kind: string; location: string };
-			if (location !== 's3://workbench-exports' && !location.startsWith('s3://workbench-exports/'))
+			if (!EXPORT_REACH.grants.some((g) => location === g || location.startsWith(`${g}/`)))
 				return answer(
 					{
-						detail: `the workbench was not granted ${location}: this deployment declares it may write under s3://workbench-exports (ANNOTATOR_EXPORT_GRANTS)`,
+						detail: `the workbench was not granted ${location}: this deployment may export under ${EXPORT_REACH.grants.join(' and ')} only`,
 					},
 					403,
 				);

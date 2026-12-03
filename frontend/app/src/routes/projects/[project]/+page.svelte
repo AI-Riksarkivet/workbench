@@ -420,6 +420,8 @@
 						/>
 						<ExportsPanel
 							{project}
+							reach={detail.exports}
+							settled={!!contributors?.may_publish && (contributors?.total ?? 0) > 0}
 							mayManage={held.has('can_manage')}
 							mayPublish={held.has('can_publish')}
 							onchanged={refresh}

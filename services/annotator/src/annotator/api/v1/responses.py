@@ -43,6 +43,15 @@ class ProjectListing(BaseModel):
     total: int
 
 
+class ExportReach(BaseModel):
+    """Whether this deployment can export a project's labels, and where it was granted to: what the publish screen
+    offers a target from, so nobody guesses a location (ADR 0039)."""
+
+    store: bool
+    #: The locations a target may lie under, ``s3://<bucket>[/<prefix>]``; empty with no store.
+    grants: list[str] = Field(default_factory=list)
+
+
 class ProjectDetail(BaseModel):
     """`GET /projects/{id}` — the project plus the edges a principal may fire out of its state."""
 
@@ -55,6 +64,7 @@ class ProjectDetail(BaseModel):
     #: The kept names of the principals the project names (who last set its automatic acceptance), as every read that
     #: shows a principal answers them (`annotator.people`).
     people: dict[str, str] = Field(default_factory=dict)
+    exports: ExportReach
 
 
 class TaskDetail(Task):

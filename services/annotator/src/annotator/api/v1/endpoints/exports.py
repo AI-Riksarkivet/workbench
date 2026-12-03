@@ -10,6 +10,7 @@ record; one cut short is resumed at its own door, and picks up where its table s
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Annotated
@@ -19,6 +20,7 @@ from pydantic import BaseModel
 
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import Checker, CheckerDep, CurrentSubject, lacking, require_view, unseen_project
+from annotator.api.v1.responses import ExportReach
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.people import RECORDS_PERSON
@@ -30,14 +32,24 @@ from workbench.exceptions import ConflictError, NotFoundError, ServiceUnavailabl
 from workbench.governed.audit import AuditOutcome, audit
 
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/projects", tags=["annotation-projects"], dependencies=RECORDS_PERSON)
 
 ProjectId = Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 TargetId = Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 ExportId = Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 
-#: The refusal every export door gives where the deployment names no store.
-NO_STORE = "this deployment has no S3 store configured to export to (ANNOTATOR_EXPORT_STORE_URL)"
+#: The refusal every export door gives where the deployment names no store: a person's words; the setting is the
+#: operator's, named in the log line beside it.
+NO_STORE = "this deployment has no object store to export to"
+
+
+def export_reach(settings: AnnotatorSettings) -> ExportReach:
+    """Whether this deployment exports, and under which granted locations (none without a store)."""
+    if settings.export_store_url is None:
+        return ExportReach(store=False)
+    return ExportReach(store=True, grants=list(settings.export_grants))
 
 
 class TargetRequest(BaseModel):
@@ -47,6 +59,7 @@ class TargetRequest(BaseModel):
 
 def _store_settings(settings: AnnotatorSettings) -> StoreSettings:
     if settings.export_store_url is None or settings.export_store_token_file is None:
+        logger.info("an export was refused: this deployment names no object store (ANNOTATOR_EXPORT_STORE_URL)")
         raise ConflictError(NO_STORE)
     return StoreSettings(
         url=settings.export_store_url.rstrip("/"),

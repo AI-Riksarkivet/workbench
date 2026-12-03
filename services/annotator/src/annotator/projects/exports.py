@@ -83,8 +83,10 @@ def require_granted(location: str, grants: list[str]) -> None:
         granted = granted_prefix.split("/") if granted_prefix else []
         if granted_bucket == bucket and segments[: len(granted)] == granted:
             return
-    named = ", ".join(grants) if grants else "nowhere"
-    raise not_granted(location, f"this deployment declares it may write under {named} (ANNOTATOR_EXPORT_GRANTS)")
+    if not grants:
+        raise not_granted(location, "this deployment may export nowhere")
+    named = grants[0] if len(grants) == 1 else f"{', '.join(grants[:-1])} and {grants[-1]}"
+    raise not_granted(location, f"this deployment may export under {named} only")
 
 
 #: What of a project's slug an export's name keeps: lowercase letters and digits, every other run of characters one

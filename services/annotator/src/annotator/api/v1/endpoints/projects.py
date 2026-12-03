@@ -21,8 +21,10 @@ from pydantic import BaseModel, Field
 
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import AuthorizerDep, CheckerDep, CurrentSubject, lacking, require_view, unseen_project
+from annotator.api.v1.endpoints.exports import export_reach
 from annotator.api.v1.responses import LegalEvent, ProjectDetail, ProjectListing
 from annotator.audit_actions import AnnotatorAuditAction
+from annotator.core.config import get_annotator_settings
 from annotator.people import RECORDS_PERSON
 from annotator.projects.machines import legal_project_events
 from annotator.projects.models import (
@@ -203,6 +205,7 @@ async def get_project(project_id: ProjectId, checker: CheckerDep, subject: Curre
         legal_events=[LegalEvent.model_validate(e) for e in legal_project_events(project.state)],
         permissions=sorted(relation for relation, allowed in zip(READER_PERMISSIONS, held, strict=True) if allowed),
         people=await store.names_of([project.auto_accept.set_by] if project.auto_accept.set_by else []),
+        exports=export_reach(get_annotator_settings()),
     )
 
 

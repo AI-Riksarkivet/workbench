@@ -310,6 +310,14 @@ export type ProjectList = v.InferOutput<typeof ProjectListSchema>;
  *  place of the principal, the principal its tooltip (`PersonName.svelte`). */
 const PeopleSchema = v.optional(v.record(v.string(), v.string()), {});
 
+/** Whether this deployment can export a project's labels (ADR 0039), and the locations it was granted: the publish
+ *  screen offers a target only under one of them, and offers none with no store. */
+export const ExportReachSchema = v.object({
+	store: v.boolean(),
+	grants: v.array(v.string()),
+});
+export type ExportReach = v.InferOutput<typeof ExportReachSchema>;
+
 export const ProjectDetailSchema = v.object({
 	project: ProjectSchema,
 	legal_events: v.array(LegalEventSchema),
@@ -318,6 +326,7 @@ export const ProjectDetailSchema = v.object({
 	permissions: v.array(v.string()),
 	/** The kept names of the principals the project names (who last set its automatic acceptance). */
 	people: PeopleSchema,
+	exports: ExportReachSchema,
 });
 export type ProjectDetail = v.InferOutput<typeof ProjectDetailSchema>;
 

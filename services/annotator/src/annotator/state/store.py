@@ -926,13 +926,13 @@ class AnnotatorStore:
         or one a run left writing whose lease lapsed) leave the record; what they wrote stays in the store.
 
         Raises:
-            IllegalTransition: The project is in a state no export is taken from, or names no such target.
+            IllegalTransition: The project is in a state no export is taken from, its items are not all terminal, or it
+                names no such target.
         """
         kept: list[ProjectExport] = []
 
         async def change(conn: Connection, project: AnnotationProject) -> None:
-            if project.state not in PROJECT_EXPORT_STATES:
-                raise IllegalTransition("project", project.state, "export", message=f"a project is exported once it is frozen, and this one is {project.state}")
+            await _refuse_unexportable(conn, project)
             target = next((t for t in project.export_targets if t.target_id == target_id), None)
             if target is None:
                 raise IllegalTransition("project", project.state, "export", message=f"the project names no export target {target_id}")
@@ -968,12 +968,14 @@ class AnnotatorStore:
 
         Raises:
             NotFoundError: The project keeps no such export.
-            IllegalTransition: It is written, or a live run holds it.
+            IllegalTransition: It is written, or a live run holds it, or the project is no longer one an export is
+                taken from (`begin_export`).
         """
         kept: list[ProjectExport] = []
 
         async def change(conn: Connection, project: AnnotationProject) -> None:
             export = _export_of(project, export_id)
+            await _refuse_unexportable(conn, project)
             now = await _clock(conn)
             if export.state is ExportState.WRITTEN:
                 raise IllegalTransition("export", export.state, "resume", message=f"export {export_id} is written already")
@@ -2053,6 +2055,23 @@ async def _write_task(conn: Connection, task: Task) -> None:
         "UPDATE tasks SET state = %s, assignee = %s, lease_expires_at = %s, document = %s WHERE task_id = %s",
         (str(task.state), task.assignee, task.lease_expires_at, document, task.task_id),
     )
+
+
+async def _refuse_unexportable(conn: Connection, project: AnnotationProject) -> None:
+    """Refuse an export of a project its publish would refuse: one not frozen (or past), or whose items are not all
+    terminal (§5.1), read from the task rows while the transaction holds the project, so nothing is recorded first."""
+    if project.state not in PROJECT_EXPORT_STATES:
+        raise IllegalTransition("project", project.state, "export", message=f"a project is exported once it is frozen, and this one is {project.state}")
+    index = await _task_index(conn, project.project_id)
+    if not index.total:
+        raise IllegalTransition("project", project.state, "export", message="the project has no items to export")
+    if not index.may_publish:
+        raise IllegalTransition(
+            "project",
+            project.state,
+            "export",
+            message=f"every item must be accepted or skipped before the project is exported: {index.terminal} of {index.total} are",
+        )
 
 
 async def _task_index(conn: Connection, project_id: str) -> TaskIndex:

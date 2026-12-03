@@ -29,7 +29,12 @@ by its `Idempotency-Key`.
 - **Refusal.** The deployment declares where it was granted (`ANNOTATOR_EXPORT_GRANTS`, the chart's `exports.grants`): a
   target outside it is refused when named and when exported to, before anything is written. The store is the
   enforcement, and its own refusal (`AccessDenied` from a write, a refused exchange) reaches the person in the same
-  words: "the workbench was not granted <location>: …". No store configured, an export says so.
+  words: "the workbench was not granted <location>: …". The project read (`GET /projects/{id}`) carries `exports`:
+  whether the deployment names a store, and the grants. The publish screen offers a target only under a grant the
+  person picks (with an optional sub-prefix), and with no store it says "This deployment has no object store to export
+  to" and offers no target. An export, like a publish, is taken only once every item is accepted or skipped (§5.1),
+  refused before any export is recorded, and the publish screen says so instead of offering it. No message a person reads names a setting; the settings are named in this document and in
+  the operator's log line.
 - **A resend is judged by the table.** The batches are planned once and recorded on the export with each body's SHA-256
   (ADR 0038's batching). One run at a time holds the export under a lease on its record. Before each batch the table's
   rows are read: the batch's start, and it is written; its end, and it landed before its answer was had; anything else,

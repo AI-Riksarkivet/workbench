@@ -649,37 +649,60 @@ test('a publish that cannot be resumed is abandoned, its partial table named on 
 	await expect(page.getByRole('button', { name: 'Publish…' })).toBeVisible();
 });
 
-test('a manager names an export target, a location outside the grant is refused, and an export says what it wrote where', async ({
-	consoleGuard,
+test('a manager picks a granted location for an export target, and an export says what it wrote where; with an item unsettled, or no store, the panel says why and offers no export', async ({
 	page,
 	context,
 }) => {
-	consoleGuard.allowRefusal(
-		403,
-		/\/export-targets$/,
-		'a location outside the grant is refused 403, which the panel shows',
-	);
 	await as(context, 'Manager');
 	await page.goto('/projects/minutes');
 	await openScreen(page, 'Publish');
 	const exports = page.getByTestId('exports-panel');
 
-	await exports.getByTestId('export-target-location').fill('s3://elsewhere/labels');
-	await exports.getByTestId('add-export-target').click();
-	await expect(exports.getByTestId('export-error')).toHaveText(
-		'the workbench was not granted s3://elsewhere/labels: this deployment declares it may write under s3://workbench-exports (ANNOTATOR_EXPORT_GRANTS)',
-	);
-
 	await exports.getByLabel('Target kind').click();
 	await page.getByRole('option', { name: 'Hugging Face dataset' }).click();
-	await exports.getByTestId('export-target-location').fill('s3://workbench-exports/minutes');
+	await exports.getByLabel('Granted location').click();
+	await expect(page.getByRole('option')).toHaveText([
+		's3://workbench-exports',
+		's3://shared-datasets/labels',
+	]);
+	await page.getByRole('option', { name: 's3://workbench-exports' }).click();
+	await exports.getByTestId('export-target-prefix').fill('/minutes/');
 	await exports.getByTestId('add-export-target').click();
-	await expect(exports.getByTestId('export-target')).toContainText('Hugging Face dataset');
+	await expect(exports.getByTestId('export-target')).toContainText(
+		/Hugging Face dataset\s+s3:\/\/workbench-exports\/minutes\s/,
+	);
 	await exports.getByTestId('export-to-target').click();
-
 	await expect(exports.getByTestId('export-result')).toHaveText(
 		'exported 40 rows written to s3://workbench-exports/minutes/minutes_5e6f7a8b9c0d',
 	);
+
+	await page.route(/\/api\/annotator\/projects\/minutes\/tasks\?/, async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json();
+		body.may_publish = false;
+		body.terminal = body.total - 1;
+		await route.fulfill({ response: answer, json: body });
+	});
+	await page.reload();
+	await openScreen(page, 'Publish');
+	await expect(exports.getByTestId('export-unsettled')).toHaveText(
+		'Every item must be accepted or skipped before the project is exported.',
+	);
+	await expect(exports.getByTestId('export-to-target')).toBeDisabled();
+
+	await page.route(/\/api\/annotator\/projects\/minutes$/, async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json();
+		body.exports = { store: false, grants: [] };
+		await route.fulfill({ response: answer, json: body });
+	});
+	await page.reload();
+	await openScreen(page, 'Publish');
+	await expect(exports.getByTestId('export-unavailable')).toHaveText(
+		'This deployment has no object store to export to.',
+	);
+	await expect(exports.getByTestId('add-export-target')).toHaveCount(0);
+	await expect(exports.getByTestId('export-unsettled')).toHaveCount(0);
 });
 
 test('a lease that has lapsed reads as expired, never as held', async ({ page, context }) => {

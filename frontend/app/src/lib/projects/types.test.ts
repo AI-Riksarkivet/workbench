@@ -25,6 +25,7 @@ describe('ProjectDetailSchema', () => {
 				{ event: 'publish', to: 'publishing', permission: 'can_publish' },
 			],
 			permissions: ['can_manage', 'can_publish'],
+			exports: { store: true, grants: ['s3://workbench-exports'] },
 		});
 		expect(detail.project.state).toBe('frozen');
 		expect(detail.legal_events.map((e) => e.event)).toContain('publish');

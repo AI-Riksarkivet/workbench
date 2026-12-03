@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from annotator.api.v1.endpoints.exports import router as exports_router
+from annotator.api.v1.endpoints.projects import router as projects_router
 from annotator.core.config import get_annotator_settings
 from annotator.projects import export_store
 from annotator.projects.issued import IssuedProposal, answered
@@ -57,7 +58,7 @@ def exports(
     monkeypatch.setenv("ANNOTATOR_EXPORT_STORE_TOKEN_FILE", str(token))
     monkeypatch.setenv("ANNOTATOR_EXPORT_GRANTS", f'["{GRANTED}", "{NOT_GRANTED_BY_THE_STORE}"]')
     get_annotator_settings.cache_clear()
-    app = state_app(exports_router)
+    app = state_app(exports_router, projects_router)
     with TestClient(app) as client:
         yield client, app.state.store
 
@@ -76,27 +77,32 @@ def _kept(task_id: str) -> Callable[[Draft | None, datetime], tuple[list[Shape],
     return lambda _current, _now: ([box], [])
 
 
-def _frozen(client: TestClient, store: AnnotatorStore, slug: str = "vasa") -> str:
-    """A frozen project of three items: two accepted with a model's box each, one skipped."""
+def _frozen(client: TestClient, store: AnnotatorStore, slug: str = "vasa", *, settled: bool = True) -> str:
+    """A frozen project of three items: two accepted with a model's box each, one skipped; unless ``settled``, the
+    second is frozen while still claimed."""
     portal = client.portal
     assert portal is not None
     project = AnnotationProject(tenant="acme", slug=slug, state=ProjectState.LABELING)
     portal.call(store.create_project, project)
+    # Task ids are unique across projects: an unsettled project's are its own.
+    name = "t" if settled else "u"
     tasks = [
         Task.model_validate(
             {
-                "task_id": f"t{i}",
+                "task_id": f"{name}{i}",
                 "project_id": project.project_id,
-                "source": {"kind": "chunks", "keys": [f"t{i}"], "where": "lake~acme$notes"},
+                "source": {"kind": "chunks", "keys": [f"{name}{i}"], "where": "lake~acme$notes"},
                 "media": {"kind": "image"},
             }
         )
         for i in range(3)
     ]
     portal.call(store.send_tasks, project.project_id, tasks)
-    for task in tasks:
+    for i, task in enumerate(tasks):
         portal.call(lambda t=task.task_id: store.fire_task(t, event="claim", actor="gina"))
-        if task.task_id == "t2":
+        if i == 1 and not settled:
+            continue
+        if i == 2:
             portal.call(lambda t=task.task_id: store.fire_task(t, event="skip", actor="gina"))
             continue
         portal.call(store.issue_proposals, task.task_id, [_proposed(task.task_id)])
@@ -267,19 +273,57 @@ def test_a_hugging_face_export_loads_with_datasets_as_its_card_says(exports: tup
     assert [row["model_version"] for row in rows] == ["v7", "v7", None]
 
 
-def test_a_location_the_workbench_was_not_granted_is_refused_in_plain_words(exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer) -> None:
+def test_an_export_the_workbench_may_not_make_is_refused_in_plain_words(exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer) -> None:
     """Outside the deployment's grant, refused when it is named; inside it but not granted by the store, the store's
-    AccessDenied answered in the same words, and nothing written."""
+    AccessDenied answered in the same words, and nothing written; of a project whose items are not all terminal,
+    refused as its publish is, before any export is recorded."""
     client, store = exports
     project_id = _frozen(client, store)
+    unsettled = _frozen(client, store, slug="minutes", settled=False)
+    early = client.post(f"/projects/{unsettled}/export-targets/{_target(client, unsettled, 'lance', GRANTED)}/exports")
+    empty = AnnotationProject(tenant="acme", slug="empty", state=ProjectState.FROZEN)
+    portal = client.portal
+    assert portal is not None
+    portal.call(store.create_project, empty)
+    hollow = client.post(f"/projects/{empty.project_id}/export-targets/{_target(client, empty.project_id, 'lance', GRANTED)}/exports")
 
     outside = client.post(f"/projects/{project_id}/export-targets", json={"kind": "lance", "location": "s3://workbench-exports/elsewhere"})
     target_id = _target(client, project_id, "huggingface", NOT_GRANTED_BY_THE_STORE)
     refused = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
 
     assert outside.status_code == 403
-    assert outside.json()["detail"].startswith("the workbench was not granted s3://workbench-exports/elsewhere: this deployment declares it may write under")
+    assert outside.json()["detail"] == (
+        f"the workbench was not granted s3://workbench-exports/elsewhere: this deployment may export under {GRANTED} and {NOT_GRANTED_BY_THE_STORE} only"
+    )
     assert refused.status_code == 403
     assert refused.json()["detail"].startswith(f"the workbench was not granted {NOT_GRANTED_BY_THE_STORE}: the store refused")
     assert rustfs.root_client().list_objects_v2(Bucket="not-granted").get("KeyCount") == 0
     assert _project(client, store, project_id).exports[-1].state is ExportState.FAILED
+    assert (early.status_code, early.json()["detail"]) == (409, "every item must be accepted or skipped before the project is exported: 2 of 3 are")
+    assert _project(client, store, unsettled).exports == []
+    assert (hollow.status_code, hollow.json()["detail"]) == (409, "the project has no items to export")
+    assert _project(client, store, empty.project_id).exports == []
+
+
+def test_the_project_read_says_whether_this_deployment_exports_and_where(exports: tuple[TestClient, AnnotatorStore], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The panel offers a target only where this deployment can export, among the locations it was granted; with no
+    store, or with a store and no grant, the read says so, and a target named anyway is refused in words that name no
+    setting."""
+    client, store = exports
+    project_id = _frozen(client, store)
+
+    with_store = client.get(f"/projects/{project_id}").json()["exports"]
+    monkeypatch.setenv("ANNOTATOR_EXPORT_GRANTS", "[]")
+    get_annotator_settings.cache_clear()
+    ungranted = client.get(f"/projects/{project_id}").json()["exports"]
+    nowhere = client.post(f"/projects/{project_id}/export-targets", json={"kind": "lance", "location": GRANTED})
+    monkeypatch.delenv("ANNOTATOR_EXPORT_STORE_URL")
+    get_annotator_settings.cache_clear()
+    without = client.get(f"/projects/{project_id}").json()["exports"]
+    refused = client.post(f"/projects/{project_id}/export-targets", json={"kind": "lance", "location": GRANTED})
+
+    assert with_store == {"store": True, "grants": [GRANTED, NOT_GRANTED_BY_THE_STORE]}
+    assert ungranted == {"store": True, "grants": []}
+    assert (nowhere.status_code, nowhere.json()["detail"]) == (403, f"the workbench was not granted {GRANTED}: this deployment may export nowhere")
+    assert without == {"store": False, "grants": []}
+    assert (refused.status_code, refused.json()["detail"]) == (409, "this deployment has no object store to export to")

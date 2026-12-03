@@ -182,6 +182,10 @@ bare directory matches no file). A copy of the folder on disk loads with `load_d
 its card. `services/annotator/tests/test_exports.py` loads every export this way.
 
 A location outside the deployment's grant (`ANNOTATOR_EXPORT_GRANTS`) is refused before anything is written, and one the
-store refuses is answered in the same words: "the workbench was not granted <location>: …". **Pushing to the Hugging Face
+store refuses is answered in the same words: "the workbench was not granted <location>: …". The project read's
+`exports` (`{"store": …, "grants": [...]}`) says whether this deployment exports and where; the publish screen offers a
+target only under a granted location, and with no store (`ANNOTATOR_EXPORT_STORE_URL` unset) it offers none. As with a
+publish, a project is exported only once every item is accepted or skipped; the door refuses before it records an export.
+**Pushing to the Hugging Face
 Hub is out of scope**: the workbench writes only to the platform's object store, and a person publishes a folder to the
 Hub with their own token if they choose.
