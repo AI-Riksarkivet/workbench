@@ -109,3 +109,57 @@ index bb814cedbc7b8bf349d8666e1558daea077c6c53..bc808e356f1429a71448e11084daa568
                  unsubEvents = this.#addEventListener();
              }
              return () => {
+diff --git a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js b/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js
+--- a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js
++++ b/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js
+@@ -15,6 +15,12 @@
+     #enabledSnapshot = false;
+     #onPointerDownSnapshot = noopPointer;
+     #onPointerUpSnapshot = noopPointer;
++    // rask patch: the layer's node, a PLAIN VALUE the document's pointerdown listener reads. `opts.ref` is a
++    // $derived box: a pointerdown that closes the layer's subtree (a click outside, a dialog's own button) reaches
++    // this listener after the subtree went INERT and before the watch's cleanup removed the listener, so reading
++    // `ref.current` there hits `execute_derived` on an inert owner -> Svelte's `derived_inert` warning. Snapshotted by
++    // the same watch as the other props and dropped with them, it is the node Svelte would have returned, unwarned.
++    #nodeSnapshot = null;
+     constructor(opts) {
+         this.opts = opts;
+         this.domContext = new DOMContext(opts.ref);
+@@ -23,8 +29,10 @@
+             this.opts.enabled.current,
+             this.opts.onPointerDown.current,
+             this.opts.onPointerUp.current,
+-        ], ([enabled, onPointerDown, onPointerUp]) => {
++            this.opts.ref.current,
++        ], ([enabled, onPointerDown, onPointerUp, node]) => {
+             this.#enabledSnapshot = enabled;
++            this.#nodeSnapshot = node;
+             this.#onPointerDownSnapshot = onPointerDown;
+             this.#onPointerUpSnapshot = onPointerUp;
+             if (enabled) {
+@@ -34,6 +42,7 @@
+             }
+             return () => {
+                 this.#enabledSnapshot = false;
++                this.#nodeSnapshot = null;
+                 unsubEvents();
+                 this.#resetSelectionLock();
+                 globalThis.bitsTextSelectionLayers.delete(this);
+@@ -47,7 +56,7 @@
+         this.#onPointerUpSnapshot(e);
+     };
+     #pointerdown = (e) => {
+-        const node = this.opts.ref.current;
++        const node = this.#nodeSnapshot;
+         const target = e.target;
+         if (!isHTMLElement(node) || !isHTMLElement(target) || !this.#enabledSnapshot)
+             return;
+@@ -61,7 +70,7 @@
+         this.#onPointerDownSnapshot(e);
+         if (e.defaultPrevented)
+             return;
+-        this.#unsubSelectionLock = preventTextSelectionOverflow(node, this.domContext.getDocument().body);
++        this.#unsubSelectionLock = preventTextSelectionOverflow(node, node.ownerDocument.body);
+     };
+     #resetSelectionLock = () => {
+         this.#unsubSelectionLock();

@@ -2786,6 +2786,7 @@ test('one key lists the items most like the one in focus, nearest first, of thos
 		/^No item can be found like .*: lake~acme\$maps declares no embeddings \(no vector binding of its search, no sampling\.embeddings\), so no item of it can be found like another\.\s*All items$/,
 	);
 	await expect(page.getByTestId('grid-empty')).toHaveCount(0);
+	await expect(page.getByTestId('grid-count')).toHaveCount(0);
 });
 
 test('a page’s text is corrected in its cell through the item’s own save, typed keys staying in the field, and Ctrl+Z puts the text back through the server', async ({

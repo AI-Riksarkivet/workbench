@@ -1260,9 +1260,12 @@
 				Edit text {@render keyHint('F2')}
 			</Button>
 		{/if}
-		<span class="text-muted-foreground ml-auto text-xs tabular-nums" data-testid="grid-count">
-			{matched.toLocaleString()} item{matched === 1 ? '' : 's'}
-		</span>
+		<!-- A find-similar that found nothing to compare says only why (below), and counts no items. -->
+		{#if !similar?.reason}
+			<span class="text-muted-foreground ml-auto text-xs tabular-nums" data-testid="grid-count">
+				{matched.toLocaleString()} item{matched === 1 ? '' : 's'}
+			</span>
+		{/if}
 	</div>
 
 	{#if query.like !== null}
