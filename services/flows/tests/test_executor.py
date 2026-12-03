@@ -2,7 +2,6 @@
 so every assertion is about the request that would actually reach the cluster."""
 
 import tempfile
-import time
 from pathlib import Path
 
 import httpx
@@ -448,25 +447,14 @@ async def test_a_node_that_raises_ANYTHING_fails_as_state_not_as_a_raise(client:
 
 
 @pytest.mark.asyncio
-async def test_a_CATASTROPHIC_pattern_cannot_stall_the_process(client: httpx.AsyncClient) -> None:
-    """FLOWS-REDOS-ON-LOOP's other half: the input cap never bounded the backtracking.
-
-    The old comment claimed the 256 KiB subject cap was the load-bearing defence, reasoning the
-    blow-up is "O(2^N) in the subject". It is exponential in the PATTERN. Measured with stdlib `re` on
-    `(a+)+$` against `"a"*n + "X"`: 0.30s at n=22, 4.86s at n=26, 76.5s at n=30 — a subject of THIRTY
-    characters, nowhere near the cap. And `asyncio.to_thread` cannot help, because `re` holds the GIL
-    while it backtracks, so one drawn node stalls the whole flows process.
-
-    The node now runs on `regex`, which is not a naive backtracker (0.0003s at every n above) and
-    accepts a `timeout=` as a backstop. This asserts the outcome rather than the mechanism: the node
-    ANSWERS, quickly, whichever of the two saves it.
-    """
+async def test_a_catastrophic_pattern_is_answered_by_the_engine(client: httpx.AsyncClient) -> None:
+    """A nested quantifier is exponential in the PATTERN-matched run, not the subject: stdlib `re` on `(a+)+$` against
+    `"a"*n + "X"` took 0.30 s at n=22, 4.86 s at n=26 and 76.5 s at n=30, holding the GIL, so one drawn node stalled
+    the whole flows process. The node runs on `regex`, which answers it at once (0.0003 s at n=40, measured), so it
+    answers the match (none) rather than failing on its time budget, which a naive backtracker spends at n=40 (stdlib
+    `re` would need about a day)."""
     node = FlowNode(id="r", kind="regex", config={"regexPattern": r"(a+)+$"})
-    started = time.perf_counter()
     async with client:
-        await dispatch(node, [Payload(text="a" * 30 + "X")], None, client=client, serve_url=SERVE, serve_token_file=TOKEN_FILE)
-    elapsed = time.perf_counter() - started
+        answer = await dispatch(node, [Payload(text="a" * 40 + "X")], None, client=client, serve_url=SERVE, serve_token_file=TOKEN_FILE)
 
-    # stdlib `re` needed 76.5s for exactly this input. Two seconds is a ceiling no correct
-    # implementation approaches and a floor no stalled one clears.
-    assert elapsed < 2.0, f"the regex node took {elapsed:.1f}s — the backtracking bound is not holding"
+    assert answer == Payload(text="")

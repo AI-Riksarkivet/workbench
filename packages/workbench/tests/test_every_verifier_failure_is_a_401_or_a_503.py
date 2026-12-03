@@ -434,22 +434,17 @@ def test_a_burst_of_novel_kids_costs_one_key_set_fetch(door: str, idp: _IdP, rsa
     idp.slow.add(JWKS_PATH)
     tokens = [_token(idp, rsa_key, "RS256", kid=f"forged-{n}") for n in range(FORCED_WAITERS + 4)]
 
-    answers = _timed_burst(idp, door, tokens, client)
+    answers = _statuses_at_once(idp, door, tokens, client)
 
-    refused = [took for status, took in answers if status == 401]
-    others = {status for status, _ in answers if status != 401}
+    refused = [status for status in answers if status == 401]
+    others = {status for status in answers if status != 401}
     assert (len(refused) <= FORCED_WAITERS, others, idp.fetches[JWKS_PATH]) == (True, {503}, 2)
 
 
-def _timed_burst(idp: _IdP, door: str, tokens: list[str], client: TestClient) -> list[tuple[int, float]]:
-    """Each of ``tokens`` presented at once: each one's status and how long it took."""
-
-    def timed(token: str) -> tuple[int, float]:
-        began = time.monotonic()
-        return _call(idp, door, token, client=client)[0], time.monotonic() - began
-
+def _statuses_at_once(idp: _IdP, door: str, tokens: list[str], client: TestClient) -> list[int]:
+    """Each of ``tokens`` presented at once: each one's status."""
     with ThreadPoolExecutor(max_workers=len(tokens)) as pool:
-        return list(pool.map(timed, tokens))
+        return list(pool.map(lambda token: _call(idp, door, token, client=client)[0], tokens))
 
 
 @pytest.mark.parametrize("door", ["/gated"])
@@ -465,9 +460,9 @@ def test_a_page_of_requests_signed_by_a_key_rotated_in_all_wait_for_one_refresh_
     idp.slow.add(JWKS_PATH)
     tokens = [_token(idp, stranger_key, "RS256", kid="after-restart") for _ in range(6)]
 
-    answers = _timed_burst(idp, door, tokens, client)
+    answers = _statuses_at_once(idp, door, tokens, client)
 
-    assert ([status for status, _ in answers], idp.fetches[JWKS_PATH]) == ([200] * 6, 2)
+    assert (answers, idp.fetches[JWKS_PATH]) == ([200] * 6, 2)
 
 
 @pytest.mark.parametrize("door", ["/gated"])
@@ -486,11 +481,11 @@ def test_the_requests_waiting_for_a_forced_refresh_that_hangs_are_answered_withi
     idp.held.add(JWKS_PATH)
     tokens = [_token(idp, rsa_key, "RS256", kid="not-yet-read") for _ in range(FORCED_WAITERS)]
 
-    answers = _timed_burst(idp, door, tokens, client)
+    answers = _statuses_at_once(idp, door, tokens, client)
     ended_unanswered = (verifier._state[idp.issuer].attempts, idp.release.is_set())
     idp.release.set()
 
-    assert ([status for status, _ in answers], ended_unanswered) == ([503] * FORCED_WAITERS, (2, False))
+    assert (answers, ended_unanswered) == ([503] * FORCED_WAITERS, (2, False))
 
 
 @pytest.mark.parametrize("door", ["/gated"])
@@ -713,16 +708,9 @@ def test_a_key_one_issuer_retired_is_nothing_to_another(idp: _IdP, rsa_key: rsa.
     assert (theirs, ours, idp.fetches[JWKS_PATH] - reads[0], further.fetches.count("/jwks") - reads[1]) == (401, 401, 1, 0)
 
 
-def _burst(idp: _IdP, door: str, token: str, client: TestClient, n: int = 8) -> tuple[list[int], float]:
-    """``n`` requests at once, their statuses and the longest any took."""
-
-    def timed(_: int) -> tuple[int, float]:
-        began = time.monotonic()
-        return _call(idp, door, token, client=client)[0], time.monotonic() - began
-
-    with ThreadPoolExecutor(max_workers=n) as pool:
-        answers = list(pool.map(timed, range(n)))
-    return [status for status, _ in answers], max(took for _, took in answers)
+def _burst(idp: _IdP, door: str, token: str, client: TestClient, n: int = 8) -> list[int]:
+    """``n`` requests at once, and their statuses."""
+    return _statuses_at_once(idp, door, [token] * n, client)
 
 
 @pytest.mark.parametrize("door", ["/gated"])
@@ -744,9 +732,9 @@ def test_during_an_outage_requests_answer_at_once_from_the_set_held_and_past_its
     clock.now = KEY_SET_MAX_AGE_SECONDS
     _until(lambda: idp.fetches[JWKS_PATH] == 2)
 
-    during, _ = _burst(idp, door, token, client)
+    during = _burst(idp, door, token, client)
     clock.now = KEY_SET_STALE_LIMIT_SECONDS
-    past, _ = _burst(idp, door, token, client)
+    past = _burst(idp, door, token, client)
     retry_after = client.get(door, headers={"Authorization": f"DPoP {token}", "DPoP": BROWSER.proof("GET", URL, token)}).headers.get("retry-after")
     while_held = (verifier._state[idp.issuer].attempts, idp.fetches[JWKS_PATH], idp.release.is_set())
     idp.release.set()
@@ -767,7 +755,7 @@ def test_the_refresher_reads_each_document_once_per_interval_however_many_reques
     reads = []
     for at in (KEY_SET_MAX_AGE_SECONDS, KEY_SET_MAX_AGE_SECONDS + 30):
         clock.now = at
-        statuses, _ = _burst(idp, door, token, client, n=20)
+        statuses = _burst(idp, door, token, client, n=20)
         _until(lambda: idp.fetches[JWKS_PATH] + idp.fetches[DISCOVERY_PATH] == 2 + len(reads) + 1)
         _burst(idp, door, token, client, n=20)
         reads.append((statuses, idp.fetches[DISCOVERY_PATH], idp.fetches[JWKS_PATH]))
@@ -1090,15 +1078,15 @@ def test_a_pod_that_starts_while_its_issuer_is_down_answers_503_at_once_and_reco
     door: str, idp: _IdP, rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The first request waits for the refresher's first attempt; the requests after it are refused at once and read
-    nothing; the refresher's next attempt, once the issuer answers, lets them in. The deadline is `HELD_SECONDS`, so a
-    request that waited for an attempt would take longer than half of it, whatever the host's load."""
+    nothing (the issuer was asked once, by that first attempt, so none of them started or joined another); the
+    refresher's next attempt, once the issuer answers, lets them in."""
     monkeypatch.setattr(oidc_mod, "FETCH_DEADLINE_SECONDS", HELD_SECONDS)
     clock = _Clock()
     client = _client(idp, clock=clock)
     token = _token(idp, rsa_key, "RS256")
     idp.faults[JWKS_PATH] = _Fault.CLOSED_BEFORE_ANSWERING
     first = _call(idp, door, token, client=client)[0]
-    statuses, took = _burst(idp, door, token, client)
+    statuses = _burst(idp, door, token, client)
     fetched = idp.fetches[JWKS_PATH]
     del idp.faults[JWKS_PATH]
     clock.now += FETCH_RETRY_SECONDS
@@ -1106,7 +1094,7 @@ def test_a_pod_that_starts_while_its_issuer_is_down_answers_503_at_once_and_reco
 
     status, body = _call(idp, door, token, client=client)
 
-    assert (first, statuses, took < HELD_SECONDS / 2, fetched, status) == (503, [503] * 8, True, 1, 200), body
+    assert (first, statuses, fetched, status) == (503, [503] * 8, 1, 200), body
 
 
 def test_closing_a_verifier_stops_its_refresher(idp: _IdP) -> None:

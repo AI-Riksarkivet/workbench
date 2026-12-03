@@ -1,7 +1,7 @@
 // The workbench's Dagger module: every image and every gate runs through it, locally and in CI alike.
 //
 //	dagger call image --name=<stem>     build .docker/<stem>.dockerfile from the repository root
-//	dagger call lint                    ruff (check and format) and ty over the Python workspace
+//	dagger call lint                    ruff (check and format), ty, and the vendored rask contract against rask's main
 //	dagger call test                    the offline Python suite (-m "not e2e")
 //	dagger call frontend-check          the frontend workspace's check, lint, fmt:check, vitest and knip
 //	dagger call app-end-to-end          the app's Playwright suite on the built app, behind its edge and mocks
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"dagger/workbench/internal/dagger"
 )
@@ -97,7 +98,12 @@ func (m *Workbench) python(src *dagger.Directory) *dagger.Container {
 		WithExec([]string{"uv", "sync", "--frozen", "--all-packages"})
 }
 
-// Lint runs ruff (check and format --check) and ty over the Python workspace.
+// Lint runs ruff (check and format --check), the import contracts and ty over the Python workspace, then compares the
+// vendored rask contract (docs/rask) with rask's current one (scripts/rask_contract.py). The container reaches no cluster,
+// so it reads rask's main. The function is never cached, and the time it is read at is part of the step, so the
+// comparison runs on every call and is never answered from a cache of an earlier one.
+//
+// +cache="never"
 func (m *Workbench) Lint(
 	ctx context.Context,
 	// +ignore=["**/.venv", ".git", "**/node_modules", "**/.svelte-kit", "**/__pycache__", "**/.ruff_cache"]
@@ -109,6 +115,8 @@ func (m *Workbench) Lint(
 		WithExec([]string{"uv", "run", "--frozen", "ruff", "format", "--check", "."}).
 		WithExec([]string{"uv", "run", "--frozen", "lint-imports"}).
 		WithExec([]string{"uv", "run", "--frozen", "ty", "check"}).
+		WithEnvVariable("RASK_CONTRACT_READ_AT", time.Now().UTC().Format(time.RFC3339Nano)).
+		WithExec([]string{"uv", "run", "--frozen", "python", "scripts/rask_contract.py"}).
 		Stdout(ctx)
 }
 
@@ -134,7 +142,7 @@ func (m *Workbench) Test(
 		WithUser("tester").
 		WithEnvVariable("PYTHONDONTWRITEBYTECODE", "1").
 		WithExec([]string{"/opt/venv/bin/python", "-m", "pytest", "-m", "not e2e", "-n", workers, "--dist", "loadgroup", "-q",
-			"-p", "no:cacheprovider", "--timeout=300", "--timeout-method=thread"}).
+			"-p", "no:cacheprovider"}).
 		Stdout(ctx)
 }
 

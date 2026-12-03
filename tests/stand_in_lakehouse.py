@@ -25,6 +25,9 @@ tell), refuse every write past a count (503 code 17, applying nothing), so a pub
 refuse every request on a door with a reason (400 code 13, applying nothing), as rask's write judge refuses a write and
 its commit judge a stock client's ``version/create`` it was not checked against.
 
+Every request it serves is held to the doors and headers `docs/rask/used-doors.json` declares (`tests.rask_doors`): one
+outside them fails the test when the stand-in closes.
+
 Given a cluster's ServiceAccount issuer (`tests.identity.ServiceAccountIssuer`), it admits a caller as rask admits a
 service (`catalog/api/security.py` at rask `17734e3b9`): a bearer that issuer signed for the catalog's audience
 (`rask-catalog`), unexpired and minted for no longer than an hour, is the principal
@@ -56,6 +59,7 @@ from lance_namespace import DescribeNamespaceRequest
 from pydantic import BaseModel, Field
 
 from tests.identity import LAKEHOUSE_SA_AUDIENCE, ServiceAccountIssuer, ServiceAccountRefusedError
+from tests.rask_doors import DoorLedger
 from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit.catalog import connect_catalog
 
@@ -181,6 +185,8 @@ class StandInLakehouse:
         #: Seconds added to the stand-in's clock, so a test can let a key's lifetime pass.
         self.clock_offset = 0.0
         self._keys: dict[tuple[str, str], _Kept] = {}
+        #: Every request on a door or with a context header `docs/rask/used-doors.json` does not declare.
+        self.doors = DoorLedger()
 
     def projected(self, account: str, at: Path) -> ServiceToken:
         """The token file the cluster projects into ``account``'s pod at ``at``, for the catalog's audience, as the pod
@@ -228,6 +234,7 @@ class StandInLakehouse:
 
         @app.middleware("http")
         async def authenticate(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+            lakehouse.doors.record(request.method, request.scope["raw_path"].decode("latin-1"), request.headers)
             refused = lakehouse._admits(request.headers.get("authorization"))
             return refused if refused is not None else await call_next(request)
 
@@ -390,3 +397,4 @@ def stand_in_lakehouse(root: Path, accounts: ServiceAccountIssuer | None = None)
         finally:
             server.should_exit = True
             thread.join(timeout=10)
+    lakehouse.doors.close()

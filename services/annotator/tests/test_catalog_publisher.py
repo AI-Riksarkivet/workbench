@@ -23,12 +23,12 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 
 import pyarrow as pa
 import pytest
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -36,6 +36,7 @@ from annotator.projects import lakehouse
 from annotator.projects.lakehouse import CatalogPublisher
 from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, PublishRefusal, encode_batch
 from annotator.projects.saga import PublishRun
+from tests.rask_doors import DoorLedger
 from workbench.exceptions import ServiceUnavailableError
 
 
@@ -91,6 +92,12 @@ class _Catalog:
 def catalog() -> Iterator[_Catalog]:
     door = _Catalog()
     app = FastAPI()
+    ledger = DoorLedger()
+
+    @app.middleware("http")
+    async def held_to_the_declared_doors(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        ledger.record(request.method, request.scope["raw_path"].decode("latin-1"), request.headers)
+        return await call_next(request)
 
     @app.post("/v1/table/{table_id}/create")
     async def create(table_id: str, request: Request) -> JSONResponse:
@@ -120,6 +127,7 @@ def catalog() -> Iterator[_Catalog]:
     yield door
     server.should_exit = True
     thread.join(timeout=10)
+    ledger.close()
 
 
 @pytest.mark.asyncio

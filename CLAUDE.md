@@ -324,7 +324,8 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
 | The chart's renders | `make chart-check` (lint, the dev overlay, a platform's, a release with no lakehouse and one with sign-in off, and every misconfiguration the templates refuse, each rendered and failing with its own message: `scripts/chart-refusals.sh`) |
 | Tests (no live stack) | `make test` (= `uv run pytest -m "not e2e" -n 8 --dist loadgroup`: the tests that ask Ray Serve share one Ray on one worker, `xdist_group("ray-serve")`) |
 | One test | `uv run pytest services/<svc>/tests/<file>.py::<test>` |
-| Lint, format, type-check | `make check` |
+| Lint, format, type-check | `make check` (its `make lint` runs `make rask-contract` too: the vendored contract, `docs/rask/`, against the lakehouse as deployed, else rask's `main`, failing when a door `docs/rask/used-doors.json` declares changed; `scripts/rask_contract.py`). With no network it fails (exit 2, "could not be read"): there is no switch to skip it, so every gate run compares |
+| Vendor the lakehouse's current contract | `make rask-contract-refresh`: writes it into `docs/rask/`, then runs `make dev-live-suite` against that lakehouse; record the commit in `docs/rask/PROVENANCE.md` |
 | The authorization model's tests | `make fga-test` (= `dagger call fga-test`); after editing `model.fga`, `make fga-model` |
 | The pinned OpenFGA server for the suite | `make openfga` (exported through Dagger to `.localbin/openfga`) |
 | The pinned PostgreSQL for the suite and the local stack | `make postgres` (the server tree exported through Dagger to `.localbin/postgres`, `scripts/postgres-server.sh`) |
@@ -332,7 +333,7 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
 | Frontend gates | `make frontend-check` (check, lint, fmt:check, vitest, knip); the app's Playwright suite `make app-e2e`, or `dagger call app-end-to-end` |
 | The app with hot reload | `make app-dev` (vite on :5173, `/api` proxied to `WORKBENCH_EDGE_URL`, the local stack's edge on :8700 by default) |
 | What a canvas costs | add `perf=1` to the address (kept for the tab until `perf=0`): each WebGPU canvas shows a readout of its frame time, what it drew and, where the adapter offers timestamp queries, the GPU's own time (`#lib/gpu/perf.ts`; nothing is measured with it off), with "Copy readings" for an issue. `uv run python scripts/stress_items.py` makes pictures of 50, 500 and 5,000 annotations and a video with tracks on the local stack only. `docs/PERFORMANCE.md` says what each number means; a software adapter's numbers say nothing about a real GPU |
-| The live lakehouse suite | `make dev-live-suite`: the annotator's suite against the dev estate's real lakehouse (`services/annotator/tests/live/`), signed in as a person through the development-only client `workbench-dev-live-suite` that `deploy/dex-client.yaml` declares; its addresses and the test client's development secret come from the declaration and the dev overlay, and it publishes on a token of the annotator's ServiceAccount it asks the cluster for (`scripts/dev_live_suite.py`). Run it after a contract refresh and when publish changes |
+| The live lakehouse suite | `make dev-live-suite`: the annotator's suite against the dev estate's real lakehouse (`services/annotator/tests/live/`), signed in as a person through the development-only client `workbench-dev-live-suite` that `deploy/dex-client.yaml` declares; its addresses and the test client's development secret come from the declaration and the dev overlay, and it publishes on a token of the annotator's ServiceAccount it asks the cluster for (`scripts/dev_live_suite.py`). `make rask-contract-refresh` runs it after every refresh; run it too when publish changes. Besides the whole drive, it loses the answer of a publish's create through a loopback proxy and reads back that the resend carried the same key and bytes, the table holds one commit with the run's provenance, and the key has a record bound to that request (another request under it is refused 400, code 13), inside its own scratch tenant |
 | Build an image | `make image NAME=<stem>` (= `dagger call image --name=<stem>`) |
 | The CI gates locally | `dagger call lint`, `dagger call test`, `dagger call frontend-check`, `dagger call app-end-to-end` |
 
@@ -511,7 +512,7 @@ Two language-pure planes, as in rask; never blur them.
   (`ray[serve]` is a dev dependency, in no image; the root `conftest.py` sets `RAY_ENABLE_UV_RUN_RUNTIME_ENV=0` before
   Ray is imported, without which a Ray started under `uv run` never starts a worker).
 - `docs/model-protocol.md` and `docs/model-protocol-openapi.json`: the protocol the workbench calls a model endpoint by, published (`make model-protocol` writes the second from the stand-in, and a test holds them equal).
-- `docs/rask/`: rask's published contract, vendored (`PROVENANCE.md` says from which sha and how to refresh it).
+- `docs/rask/`: rask's published contract, vendored (`PROVENANCE.md` says from which sha, how it is checked against the lakehouse as it runs and how to refresh it), and `used-doors.json`, the doors and terms the workbench uses, which the suite's stand-in lakehouses hold every request to (`tests/rask_doors.py`).
 - `GLOSSARY.md` (the glossary), `docs/adr/` (the decisions) and `docs/agents/` (how the workflow's skills use this
   repository): see § Agent skills.
 - `scripts/`: dev and ops scripts.

@@ -555,8 +555,10 @@ async def test_two_runners_sweeping_one_publish_drive_it_once(store: AnnotatorSt
 @pytest.mark.asyncio
 async def test_more_publishes_than_a_runner_takes_leave_the_pool_to_requests(state_settings: AnnotatorSettings) -> None:
     """A runner claims no more publishes than its bound, and a run holds no connection while the catalog takes its time,
-    so a small pool keeps serving requests while every run is mid-publish."""
-    small = await AnnotatorStore.open(state_settings.model_copy(update={"state_pool_size": 3}))
+    so a pool no larger than the runs in flight still serves every request while each run is mid-publish. (The settings
+    keep the pool above the runner's bound; the copy skips that check, so a run that held a connection would leave
+    the reads none, and they would wait until the publishes answer, which they do not while the reads are asked.)"""
+    small = await AnnotatorStore.open(state_settings.model_copy(update={"state_pool_size": 2}))
     try:
         projects = [await _publishing(small, (f"t{i}", TaskState.ACCEPTED, 1, None, None)) for i in range(5)]
         publisher = _HeldPublisher()
@@ -564,17 +566,18 @@ async def test_more_publishes_than_a_runner_takes_leave_the_pool_to_requests(sta
         claimed = await runner.sweep()
         await _until(lambda: _in_create(publisher, 2), "the claimed runs never reached the catalog")
 
-        started = time.monotonic()
-        reads = await asyncio.wait_for(asyncio.gather(*(small.get_project(p) for p in projects * 4)), timeout=10)
-        took = time.monotonic() - started
+        reads = [asyncio.ensure_future(small.get_project(p)) for p in projects * 4]
+        # A ceiling for a hang, far past any loaded host: the claim is that the reads finish while the runs are held.
+        _, waiting = await asyncio.wait(reads, timeout=60)
+        held_throughout = publisher.in_create
         publisher.answer.set()
         await runner.close()
     finally:
         await small.close()
 
     assert len(claimed) == 2
-    assert all(read is not None for read in reads)
-    assert took < 5, f"20 reads beside two publishes in flight took {took:.1f} s on a pool of 3"
+    assert (len(waiting), held_throughout) == (0, 2), "a request waited for a connection a run held while the catalog took its time"
+    assert all(read.result() is not None for read in reads)
 
 
 async def _in_create(publisher: _HeldPublisher, runs: int) -> bool:

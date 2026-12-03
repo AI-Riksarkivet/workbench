@@ -1,0 +1,18 @@
+{
+  "doors": [
+    {"method": "get", "path": "/v1/namespace/{id}/list", "by": "the dataset registry lists a lakehouse's namespaces (workbench.lancekit.registry)"},
+    {"method": "get", "path": "/v1/namespace/{id}/table/list", "by": "the dataset registry lists a namespace's tables"},
+    {"method": "post", "path": "/v1/namespace/{id}/describe", "by": "a publish reads the run rule on its target's path (annotator.projects.lakehouse)"},
+    {"method": "post", "path": "/v1/namespace/{id}/exists", "by": "the demo loader finds the namespaces it lacks (scripts/load_demo_lakehouse.py)"},
+    {"method": "post", "path": "/v1/namespace/{id}/create", "by": "a publish and the demo loader create a namespace"},
+    {"method": "post", "path": "/v1/table/{id}/describe", "by": "every table opened through the catalog, on the credential it vends (pylance)"},
+    {"method": "post", "path": "/v1/table/{id}/create", "by": "a publish's first batch and the demo loader create a table"},
+    {"method": "post", "path": "/v1/table/{id}/insert", "by": "a publish's later batches"},
+    {"method": "post", "path": "/v1/table/{id}/version/list", "by": "pylance finds the latest version of a table whose versions the catalog manages"},
+    {"method": "post", "path": "/v1/table/{id}/version/describe", "by": "pylance opens a version of a table whose versions the catalog manages"},
+    {"method": "post", "path": "/v1/table/{id}/version/create", "by": "a stock client's own commit of what it wrote (the demo loader's index)"},
+    {"method": "post", "path": "/management/v1/table/{id}/access/my-permissions", "by": "a publish checks its inputs, and the descriptor door its writer"},
+    {"method": "get", "path": "/management/v1/table/{id}/provenance", "by": "a publish reads back the provenance of each version it wrote"}
+  ],
+  "terms": ["x-lance-originator", "x-rask-run-id", "x-rask-job-namespace", "x-rask-job", "x-rask-inputs", "rask.requires_run"]
+}

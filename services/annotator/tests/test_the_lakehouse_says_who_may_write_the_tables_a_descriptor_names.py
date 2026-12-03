@@ -16,7 +16,6 @@ import httpx
 import lance
 import lance.namespace
 import pytest
-import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from lance_namespace import DescribeTableRequest, DescribeTableResponse, ListTablesRequest, ListTablesResponse, TableNotFoundError
@@ -30,6 +29,7 @@ from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.state.store import AnnotatorStore
 from tests.films import write_films
 from tests.postgres import StateDatabase
+from tests.rask_doors import lakehouse_router
 from workbench.exceptions import ForbiddenError, ServiceUnavailableError, register_handlers
 from workbench.governed.identity import Caller
 from workbench.governed.oidc import IDToken
@@ -62,7 +62,7 @@ def _may(write: bool) -> httpx.Response:
 )
 @pytest.mark.asyncio
 async def test_a_table_the_person_may_not_write_refuses_the_save_naming_it(answer: httpx.Response) -> None:
-    with respx.mock(assert_all_mocked=True, assert_all_called=True) as lakehouse:
+    with lakehouse_router(assert_all_called=True) as lakehouse:
         lakehouse.post(_door("chunks"), params={"delimiter": "$"}).mock(return_value=_may(True))
         lakehouse.post(_door("documents"), params={"delimiter": "$"}).mock(return_value=answer)
 
@@ -76,7 +76,7 @@ async def test_a_table_the_person_may_not_write_refuses_the_save_naming_it(answe
 )
 @pytest.mark.asyncio
 async def test_a_lakehouse_that_does_not_answer_refuses_the_save_as_unavailable(failure: httpx.Response | Exception) -> None:
-    with respx.mock(assert_all_mocked=True, assert_all_called=False) as lakehouse:
+    with lakehouse_router(assert_all_called=False) as lakehouse:
         lakehouse.post(_door("chunks"), params={"delimiter": "$"}).mock(side_effect=[failure])
 
         with pytest.raises(ServiceUnavailableError):
@@ -164,7 +164,7 @@ def test_a_writer_of_the_tables_a_descriptor_names_saves_it_and_is_refused_one_n
     tables she may write, one naming the first two is kept, and one naming chunk_frames is refused naming it alone."""
     answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
     dataset = "lake~acme$films"
-    with respx.mock(assert_all_mocked=True, assert_all_called=False) as lakehouse:
+    with lakehouse_router(assert_all_called=False) as lakehouse:
         routes = [
             lakehouse.post(_door(table), params={"delimiter": "$"}).mock(return_value=_may(write))
             for table, write in (("documents", True), ("chunks", True), ("chunk_frames", False))
@@ -198,7 +198,7 @@ def test_a_record_naming_a_table_hidden_from_a_caller_is_none_of_theirs_and_its_
     dataset = "lake~acme$films"
     answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
     lakehouse_door.views["dex~rex"].hidden = {"chunk_frames"}
-    with respx.mock(assert_all_mocked=True, assert_all_called=False) as lakehouse:
+    with lakehouse_router(assert_all_called=False) as lakehouse:
         for table in ("documents", "chunks", "chunk_frames"):
             lakehouse.post(_door(table), params={"delimiter": "$"}).mock(return_value=_may(True))
         rex_before = (lakehouse_door.as_("dex~rex").get(f"/descriptors/{dataset}"), lakehouse_door.as_("dex~rex").delete(f"/descriptors/{dataset}"))
@@ -231,7 +231,7 @@ def test_a_reader_who_may_write_nothing_is_answered_alike_whether_or_not_a_recor
         )
         return [(r.status_code, r.content) for r in tries]
 
-    with respx.mock(assert_all_mocked=True, assert_all_called=False) as lakehouse:
+    with lakehouse_router(assert_all_called=False) as lakehouse:
         for table in ("documents", "chunks", "chunk_frames"):
             lakehouse.post(_door(table), params={"delimiter": "$"}).mock(
                 side_effect=lambda request: _may(not request.headers["authorization"].startswith("Bearer dex~rex"))

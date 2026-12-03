@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt app-dev app-e2e image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -100,11 +100,22 @@ local-stop:
 test: $(OPENFGA_BIN) $(OPENBAO_BIN) $(RUSTFS_BIN) $(POSTGRES_DIR)/bin/postgres
 	uv run pytest -m "not e2e" -n $(PYTEST_WORKERS) --dist loadgroup
 
-lint:
+lint: rask-contract
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run lint-imports
 	bun --cwd=frontend run lint
+
+# The vendored contract (docs/rask) against the lakehouse as deployed, or rask's main with no cluster to ask
+# (scripts/rask_contract.py): a door the workbench uses that changed fails here the day it changes.
+rask-contract:
+	uv run python scripts/rask_contract.py
+
+# Vendor the lakehouse's current contract into docs/rask (record its commit in docs/rask/PROVENANCE.md), then run the
+# live suite against the lakehouse it was read from, so a refresh is proven against the real thing before it lands.
+rask-contract-refresh:
+	uv run python scripts/rask_contract.py --refresh
+	$(MAKE) dev-live-suite
 
 fmt:
 	uv run ruff format .

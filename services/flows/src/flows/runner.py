@@ -33,11 +33,12 @@ import os
 import random
 import socket
 import uuid
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
 import httpx
 from opentelemetry import trace
+from pydantic import BaseModel
 
 from flows import executor
 from flows.graph import topo_waves, upstreams
@@ -49,6 +50,75 @@ from flows.store import FlowsStore, LostLease
 logger = logging.getLogger(__name__)
 
 _tracer = trace.get_tracer("lance.flows")
+
+
+class LeaseSchedule(BaseModel):
+    """When a driver asks to renew its lease on a run, and how long it may wait for each answer, on the event loop's clock.
+
+    The lease runs from when the claim or renewal that set it was ASKED: the database stamps it no earlier. Each renewal
+    is asked a tick (a third of the lease) after the one before was asked, never after it answered, so a database that
+    answers slowly but inside the lease keeps a healthy driver its run. Each may wait only until half a tick before the
+    lease the last renewal that held set would lapse, so a driver whose database stops answering stops its step before
+    another replica may claim the run.
+    """
+
+    lease_seconds: float
+    #: When the claim or renewal that set the lease now held was asked.
+    confirmed: float
+    #: When the last renewal was asked; the claim, before the first.
+    last_asked: float
+
+    @property
+    def tick(self) -> float:
+        return self.lease_seconds / 3
+
+    def next_ask(self) -> float:
+        """When the next renewal is asked."""
+        return self.last_asked + self.tick
+
+    def ask(self, now: float) -> float:
+        """Ask a renewal at ``now``; answers how long it may wait for its answer."""
+        self.last_asked = now
+        return self.confirmed + self.lease_seconds - self.tick / 2 - now
+
+    def held(self) -> None:
+        """The renewal asked last held: the lease now runs from when it was asked."""
+        self.confirmed = self.last_asked
+
+    def may_try_again(self, now: float) -> bool:
+        """Whether, a renewal having failed at ``now``, the next one would still be asked before the lease lapses."""
+        return now - self.confirmed + self.tick < self.lease_seconds - self.tick / 2
+
+
+async def keep_lease(
+    schedule: LeaseSchedule,
+    renew: Callable[[float], Awaitable[bool]],
+    *,
+    running: Callable[[], bool],
+    clock: Callable[[], float],
+    sleep: Callable[[float], Awaitable[None]],
+) -> bool:
+    """Renew the lease ``schedule`` keeps while ``running()``; answer False the moment it is lost, True once the work ends
+    with it held. ``renew(may_wait)`` asks one renewal, answering whether it held, and may take ``may_wait`` seconds (it
+    raises ``TimeoutError`` past them). The next renewal is asked a tick after this one was asked, so the time a renewal
+    takes to answer never pushes the next one later."""
+    while running():
+        await sleep(max(0.0, schedule.next_ask() - clock()))
+        may_wait = schedule.ask(clock())
+        try:
+            held = await renew(may_wait)
+        except TimeoutError:
+            logger.warning("renewing a lease did not answer before it would lapse")
+            held = False
+        except Exception:
+            logger.warning("could not renew a lease; trying again", exc_info=True)
+            if schedule.may_try_again(clock()):
+                continue
+            held = False
+        if not held:
+            return False
+        schedule.held()
+    return True
 
 
 def step_key(run_id: str, node_id: str) -> str:
@@ -258,37 +328,19 @@ class RunRunner:
         )
         lost = False
 
+        async def renew(may_wait: float) -> bool:
+            # Every renewal, its wait for a pooled connection included, is bounded by what is left of the lease: a
+            # database that stops answering must not keep this driver running a step another replica may claim.
+            async with asyncio.timeout(may_wait):
+                return await self._store.renew(run_id, self.owner, self._lease_seconds)
+
         async def heartbeat() -> None:
             nonlocal lost
-            tick = self._lease_seconds / 3
-            # The lease runs from when the claim that took it was ASKED (the database stamps it no earlier), and each
-            # renewal is asked a tick after the one before was asked, not after it answered: a database that answers
-            # slowly but inside the lease keeps a healthy driver its run.
-            confirmed = next_ask = claim_asked
-            while not work.done():
-                next_ask += tick
-                await asyncio.sleep(max(0.0, next_ask - loop.time()))
-                asked = next_ask = loop.time()
-                # Every renewal, its wait for a pooled connection included, is bounded by what is left of the lease
-                # (less half a tick, so the step stops before the lease can lapse): a database that stops answering
-                # must not keep this driver running a step another replica may claim.
-                left = confirmed + self._lease_seconds - tick / 2 - asked
-                try:
-                    async with asyncio.timeout(left):
-                        held = await self._store.renew(run_id, self.owner, self._lease_seconds)
-                except TimeoutError:
-                    logger.warning("renewing the lease on run %s did not answer before it would lapse", run_id)
-                    held = False
-                except Exception:
-                    logger.warning("could not renew the lease on run %s; trying again", run_id, exc_info=True)
-                    if loop.time() - confirmed + tick < self._lease_seconds - tick / 2:
-                        continue
-                    held = False
-                if not held:
-                    lost = True
-                    work.cancel()
-                    return
-                confirmed = asked
+            schedule = LeaseSchedule(lease_seconds=self._lease_seconds, confirmed=claim_asked, last_asked=claim_asked)
+            if not await keep_lease(schedule, renew, running=lambda: not work.done(), clock=loop.time, sleep=asyncio.sleep):
+                logger.warning("the lease on run %s was lost; stopping its step", run_id)
+                lost = True
+                work.cancel()
 
         beating = loop.create_task(heartbeat())
         try:

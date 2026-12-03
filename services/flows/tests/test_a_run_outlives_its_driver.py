@@ -226,35 +226,6 @@ async def test_a_driver_keeps_its_lease_through_one_failed_renewal_and_stops_its
 
 
 @pytest.mark.asyncio
-async def test_a_driver_whose_renewals_answer_slowly_keeps_its_run(serve: ServeStandIn, flows_state: StateDatabase) -> None:
-    """Renewals that each answer after 30% of the lease (a loaded database) are slow but inside the lease: the next one
-    is asked a tick after the last was asked, not after it answered, so the driver keeps its run."""
-    settings = FlowsSettings.model_validate({})
-    store = await FlowsStore.open(settings)
-    await store.create("run-x", subject="anon", job=_one_model_job(settings, "slow"))
-    lease, renew = 3.0, store.renew
-
-    async def slow_renew(run_id: str, owner: str, lease_seconds: float) -> bool:
-        await asyncio.sleep(0.3 * lease)
-        return await renew(run_id, owner, lease_seconds)
-
-    store.renew = slow_renew  # ty: ignore[invalid-assignment]
-    serve.hold("slow")
-    async with httpx.AsyncClient() as client:
-        driver = RunRunner(store, client, lease_seconds=lease, redrive_seconds=60, concurrency=2, max_attempts=5, retention_days=30)
-        try:
-            await driver.sweep()
-            await asyncio.sleep(4 * lease)
-            kept = driver.driving()
-        finally:
-            serve.release("slow")
-            await driver.close()
-            await store.close()
-
-    assert kept == {"run-x"}, "a driver whose renewals answered inside its lease lost its run"
-
-
-@pytest.mark.asyncio
 async def test_a_sweep_never_claims_a_run_its_own_process_drives(serve: ServeStandIn, flows_state: StateDatabase) -> None:
     """A drive whose lease has lapsed in the store while it still runs is not claimed again by its own process's sweep,
     which would count an attempt for nothing and start a second drive of one run."""

@@ -11,6 +11,7 @@ starts runs its workers on this interpreter (``RAY_ENABLE_UV_RUN_RUNTIME_ENV``).
 
 from __future__ import annotations
 
+import faulthandler
 import json
 import logging
 import os
@@ -39,6 +40,22 @@ os.environ.setdefault("WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED", "true")
 # `uv run` on an uploaded copy of the working directory instead, where none starts (measured on Ray 2.60.0). Ray reads
 # this once, when it is first imported, so it is set here, before any test module imports it.
 os.environ.setdefault("RAY_ENABLE_UV_RUN_RUNTIME_ENV", "0")
+
+
+#: The hang limit's backstop, past `pyproject.toml`'s `timeout` (300 s): a test still running then ends its process, with
+#: every thread's stack on stderr, which under xdist fails that worker's test and lets the run continue. pytest-timeout's
+#: signal is handled only by the main thread between bytecodes, so it never reaches a test whose main thread waits on
+#: another that holds the interpreter lock in C (`re` backtracking in a thread the event loop handed it to): measured
+#: 2026-12-04, such a test ran past the limit until it was killed. faulthandler's watchdog is a thread of C that needs
+#: no lock.
+HANG_EXIT_SECONDS = 360
+
+
+@pytest.fixture(autouse=True)
+def _a_hang_ends_its_process() -> Iterator[None]:
+    faulthandler.dump_traceback_later(HANG_EXIT_SECONDS, exit=True)
+    yield
+    faulthandler.cancel_dump_traceback_later()
 
 
 @pytest.fixture

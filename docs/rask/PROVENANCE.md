@@ -10,16 +10,36 @@ The workbench is a client of a rask lakehouse and reaches it only through what r
 
 Data goes through stock `lance_namespace` and pylance on credentials the catalog vends.
 
-These three files are copied unchanged from `AI-Riksarkivet/rask` at `dfbcf625e` (`docs/`, 2026-12-03), the commit the
-development estate's lakehouse image (`lance-rest-catalog:dfbcf625e`, helm revision 183) is built from: rask on pylance
+These three files are copied unchanged from `AI-Riksarkivet/rask` at `2bedfbaac` (`docs/`, 2026-12-03), the commit the
+development estate's lakehouse image (`lance-rest-catalog:2bedfbaac`, helm revision 185) is built from: rask on pylance
 15.0.0, whose `version/create` takes a pylance-15 client's scalar index (manifest writer flag 2^18). Links inside
-them that point at rask's own tree (`adr/`, `lance_docs/`) resolve in rask's repository, not here. Refresh them with:
+them that point at rask's own tree (`adr/`, `lance_docs/`) resolve in rask's repository, not here.
+
+## Checked against the lakehouse as it runs
+
+The lakehouse keeps changing, so no version is pinned: every `make lint` (so `make check`) and `dagger call lint` runs
+`scripts/rask_contract.py`, which compares these files with the lakehouse's current contract. It reads the development
+estate's catalog when the cluster answers (kubectl's current context, the one `make deploy-dev` deploys with, named in
+the output; the catalog's own `/openapi.json`, and the prose at the commit its image's tag names), and rask's `main` on
+GitHub otherwise, saying so and why: no cluster, a catalog that does not answer, or an image whose tag names no commit.
+A run that can read neither fails (exit 2, "could not be read"), and so does a document it cannot read as a contract;
+with no network `make check` and `dagger call lint` fail, and there is no switch to skip the check, so every gate run
+compares. `dagger call lint` is never answered from Dagger's cache.
+
+`used-doors.json` declares what the workbench uses: the doors it calls (method and path) and the terms it sends or reads
+(the `x-rask-*` and `x-lance-*` headers, `rask.requires_run`). A used door that changed fails the check, compared at the
+schema level (parameters, request body, responses, every `$ref` resolved, prose keys dropped); a section of a prose file
+that changed and names a used term fails it too. Any other change is listed and passes. The suite's stand-in lakehouses
+fail the test that sent them a request on a door, or with a context header, the file does not declare
+(`tests/rask_doors.py`), so a call the workbench starts making fails the suite until it is declared here, and so
+checked.
+
+## Refreshing
 
 ```bash
-for f in catalog-openapi.json COMMIT-EVENTS.md WRITE-GOVERNANCE.md; do
-  git -C <rask checkout> show <sha>:docs/$f > docs/rask/$f
-done
+make rask-contract-refresh
 ```
 
-where `<sha>` is the commit the development estate's lakehouse image is built from (its `lance-rest-catalog` tag), so
-the contract is the one the estate answers by. Then record the new sha here.
+writes the current contract over these files (refused when what the catalog serves is not rask's `docs/` at its
+image's commit) and then runs the live suite (`make dev-live-suite`) against that lakehouse. Record the new commit and
+the helm revision here.

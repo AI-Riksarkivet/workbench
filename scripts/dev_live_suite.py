@@ -3,7 +3,8 @@
     make dev-live-suite [LIVE_SUITE_ARGS="-k ..."]
 
 Every value the suite needs is derived here, from git and from the cluster, never typed by whoever runs it:
-- from the dev overlay (`deploy/values-dev.yaml`): the lakehouse source's name and catalog address, the issuer's
+- from the release's values as `make deploy-dev` gives them to Helm, the chart's defaults (`chart/values.yaml`) under the
+  dev overlay (`deploy/values-dev.yaml`), merged as Helm merges them: the lakehouse source's name and catalog address, the issuer's
   in-cluster address (`auth.oidc.discoveryUrl`), the workbench's audience, the lakehouse's for a person's token and for
   a pod's (`auth.lakehouse.identity.audience`), the organisation the suite's projects are made in (`auth.fga.orgs`, whose
   admins name the fixture's alice, the suite's admin) and the Gateway and host the annotator is routed under;
@@ -92,7 +93,7 @@ class Auth(_Loose):
 
 
 class DevValues(_Loose):
-    """What `deploy/values-dev.yaml` declares that the suite needs."""
+    """What the dev release's values (`chart/values.yaml` under `deploy/values-dev.yaml`) declare that the suite needs."""
 
     sources: list[Source]
     route: Route
@@ -144,8 +145,18 @@ def service_address(url: str) -> str:
     return f"{parts.scheme}://{ip}:{parts.port}{parts.path}".rstrip("/")
 
 
+def merged(defaults: object, overlay: object) -> object:
+    """``overlay`` over ``defaults`` as Helm merges a values file over a chart's: maps key by key, anything else replaced."""
+    if isinstance(defaults, dict) and isinstance(overlay, dict):
+        return {key: merged(defaults[key], value) if key in defaults else value for key, value in overlay.items()} | {
+            key: value for key, value in defaults.items() if key not in overlay
+        }
+    return overlay
+
+
 def main() -> None:
-    values = DevValues.model_validate(yaml.safe_load((ROOT / "deploy/values-dev.yaml").read_text(encoding="utf-8")))
+    chart = yaml.safe_load((ROOT / "chart/values.yaml").read_text(encoding="utf-8"))
+    values = DevValues.model_validate(merged(chart, yaml.safe_load((ROOT / "deploy/values-dev.yaml").read_text(encoding="utf-8"))))
     dex = DexClients.model_validate(yaml.safe_load((ROOT / "deploy/dex-client.yaml").read_text(encoding="utf-8")))
 
     lakes = [source for source in values.sources if source.kind == "rask"]

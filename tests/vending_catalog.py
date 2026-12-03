@@ -28,6 +28,8 @@ import lance
 import pyarrow as pa
 from moto.server import ThreadedMotoServer
 
+from tests.rask_doors import DoorLedger
+
 
 BUCKET = "media-bucket"
 #: The store's region; any value a SigV4 signature can name.
@@ -133,13 +135,15 @@ class VendingCatalog:
 
     ``answers`` maps a bearer to the storage options vended to it, to ``"refuse"`` (the spec's PermissionDenied, 403) or
     to ``"fail"`` (the spec's ServiceUnavailable, 503). Every request lands in ``calls`` as (operation, bearer,
-    traceparent).
+    traceparent), and is held to the doors and headers `docs/rask/used-doors.json` declares (`tests.rask_doors`): one
+    outside them fails :meth:`close`.
     """
 
     def __init__(self, location: str, answers: MutableMapping[str, Any]) -> None:
         self.location = location
         self.answers = answers
         self.calls: list[tuple[str, str | None, str | None]] = []
+        self.doors = DoorLedger()
         catalog = self
 
         class _Handler(http.server.BaseHTTPRequestHandler):
@@ -148,6 +152,7 @@ class VendingCatalog:
                 if length:
                     self.rfile.read(length)
                 bearer = self.headers.get("Authorization")
+                catalog.doors.record(self.command, self.path.partition("?")[0], dict(self.headers.items()))
                 catalog.calls.append((operation, bearer, self.headers.get("traceparent")))
                 return bearer
 
@@ -185,3 +190,4 @@ class VendingCatalog:
 
     def close(self) -> None:
         self._server.shutdown()
+        self.doors.close()
