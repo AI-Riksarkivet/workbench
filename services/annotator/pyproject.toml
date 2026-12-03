@@ -10,7 +10,7 @@ dependencies = [
     "pydantic>=2.7",
     "uvicorn[standard]>=0.30",
     "httpx>=0.27",
-    "pylance[otel]>=13.0.0",
+    "pylance[otel]>=13.0.0,<15",
     "pyarrow",
     "shapely>=2.0",
     # The annotator's own state store (`annotator.state`): psycopg 3 with its connection pool. The binary extra carries

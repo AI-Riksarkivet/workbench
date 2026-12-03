@@ -10,7 +10,7 @@ dependencies = [
     "pydantic-settings>=2.5",
     "httpx>=0.27",
     "pyarrow",
-    "pylance[otel]>=13.0.0",
+    "pylance[otel]>=13.0.0,<15",
     # The stock Lance Namespace SDK every source is opened through (`lance_namespace.connect`); pylance 13.0.0 requires
     # >=0.11.1,<0.12.
     "lance-namespace>=0.11.1,<0.12",
