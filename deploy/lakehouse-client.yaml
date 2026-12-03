@@ -3,17 +3,35 @@
 # main>/deploy/lakehouse-client.yaml`, beside `deploy/dex-client.yaml` for its Dex fixture (`K3S_DEX_EXTRA_VALUES`).
 # NOT FOR PRODUCTION: a platform's lakehouse install is handed the same entry from the platform's own values.
 #
-# `catalog.declared.grants` is a map keyed by a name each file chooses (rask's XC-221), so this entry merges with the
-# lakehouse's own and with any other repository's, and removing this file revokes exactly this grant. The catalog writes
-# a declared grant itself and converges on it, so no administrator signs in to make it.
+# `catalog.declared.projects`, `.warehouses` and `.grants` are maps keyed by id or by a name each file chooses (rask's
+# XC-221 and #883), so these entries merge with the lakehouse's own and with any other repository's. The catalog writes
+# what is declared itself and converges on it, so no administrator signs in to make it. Removing this file revokes the
+# grants and releases the project and warehouse: their records, bucket and published tables stay, and deleting them is
+# a door call by an admin, not a values change.
 catalog:
   declared:
+    # The workbench's own project, beside the lakehouse's: it holds the warehouse labels are published to. No person is
+    # its admin here; on the development estate `auth.bootstrapAdmin` administers a project that names none.
+    projects:
+      workbench: {}
+    # The warehouse every publish writes into (the chart's `publish.warehouse`); the catalog creates its bucket
+    # (`annotations`, the id) when it establishes the warehouse.
+    warehouses:
+      annotations:
+        project: workbench
     grants:
       # Each grant names a pod's ServiceAccount, the principal the catalog names its projected token by
       # (`kubernetes~system:serviceaccount:<namespace>:<account>`, rask's `catalog/api/security.py`), in the namespace
       # and release `make deploy-dev` installs (`workbench`). People's reads are their own grants, which nothing here
-      # makes. The annotator's `writer` on the publish warehouse `annotations` returns once rask can declare that
-      # warehouse (rask #883).
+      # makes.
+      #
+      # The annotator writes every publish of a project's accepted labels as itself, after its own `can_publish` check
+      # and naming the person in the commit, into the publish warehouse, and holds no write grant anywhere else but the
+      # development demo's below.
+      workbench-annotator-publishes-annotations:
+        object: warehouse:annotations
+        relation: writer
+        principal: kubernetes~system:serviceaccount:workbench:workbench-annotator
       #
       # The viewer reads the one cell a signed media link names as itself, so it holds `reader` on each warehouse whose
       # datasets it signs links for.
