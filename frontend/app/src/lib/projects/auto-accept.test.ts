@@ -30,6 +30,7 @@ describe('automatic acceptance', () => {
 		[{ checked: true, check: null }, 'check of an automatic acceptance'],
 		[{ checked: true, check: { overturned: false } }, 'automatic acceptance upheld'],
 		[{ checked: true, check: { overturned: true } }, 'automatic acceptance overturned'],
+		[{ checked: false, check: null, closed_at: '2026-12-03T10:00:00Z' }, null],
 	])('marks an item accepted as %j with %s', (acceptance, said) => {
 		expect(autoMark(acceptance)).toBe(said);
 	});

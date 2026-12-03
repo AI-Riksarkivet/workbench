@@ -1469,6 +1469,9 @@ export async function projectsDoor(
 				project: withCounts(world, p),
 				legal_events: legalProject(p.state),
 				permissions: READER.filter(may).sort(),
+				people: namesOf([
+					(p as unknown as { auto_accept?: { set_by?: string } }).auto_accept?.set_by,
+				]),
 			});
 		}
 		// The listing, or with `/tasks/<task>/similar` the project's items most like that task's, nearest first, under the
@@ -1944,7 +1947,7 @@ export async function projectsDoor(
 			if (b.auto_accept !== undefined)
 				(p as unknown as Record<string, unknown>).auto_accept = {
 					...(b.auto_accept as Record<string, unknown>),
-					set_by: sub.replace(/^user:/, ''),
+					set_by: sub,
 					set_at: new Date().toISOString(),
 				};
 			return answer(withCounts(world, p));

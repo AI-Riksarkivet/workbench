@@ -271,18 +271,21 @@ export const ProjectListSchema = v.object({
 });
 export type ProjectList = v.InferOutput<typeof ProjectListSchema>;
 
+/** Each principal an answer names → the name they last wrote under in the annotator, where one is kept: shown in
+ *  place of the principal, the principal its tooltip (`PersonName.svelte`). */
+const PeopleSchema = v.optional(v.record(v.string(), v.string()), {});
+
 export const ProjectDetailSchema = v.object({
 	project: ProjectSchema,
 	legal_events: v.array(LegalEventSchema),
 	/** The project permissions the READER holds (`can_manage`, `can_review`, …): an action is offered only to someone
 	 *  its door would let through, and the door still decides. */
 	permissions: v.array(v.string()),
+	/** The kept names of the principals the project names (who last set its automatic acceptance). */
+	people: PeopleSchema,
 });
 export type ProjectDetail = v.InferOutput<typeof ProjectDetailSchema>;
 
-/** Each principal an answer names → the name they last wrote under in the annotator, where one is kept: shown in
- *  place of the principal, the principal its tooltip (`PersonName.svelte`). */
-const PeopleSchema = v.optional(v.record(v.string(), v.string()), {});
 export type People = Record<string, string>;
 
 const ReviewNoteSchema = v.object({
@@ -455,6 +458,8 @@ export const TaskDetailSchema = v.object({
 			checked: v.boolean(),
 			models: v.array(v.object({ model: v.string(), version: v.nullable(v.string()) })),
 			check: v.nullable(v.object({ by: v.string(), at: v.string(), overturned: v.boolean() })),
+			/** When a manager reopened the item into people's work: no longer the model's. */
+			closed_at: v.nullish(v.string()),
 		}),
 	),
 	/** Everyone who ever held the item, in order. */

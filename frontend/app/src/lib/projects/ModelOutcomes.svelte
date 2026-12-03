@@ -18,7 +18,8 @@
 	<p class="text-muted-foreground text-xs">
 		What people did with each model version's proposals, and how often a person's check of an
 		automatic acceptance overturned the model (sent the item back, or changed or removed a label it
-		accepted).
+		accepted). Accepted by model counts the labels it accepted that still stand: one a check
+		overturned, or a manager reopened, is counted where people left it.
 	</p>
 	{#if failure !== null}
 		<p class="text-destructive text-xs">The model counts could not be read: {failure}</p>
@@ -35,7 +36,9 @@
 					<th class="py-1 text-right font-medium">Changed</th>
 					<th class="py-1 text-right font-medium">Removed</th>
 					<th class="py-1 text-right font-medium">Waiting</th>
-					<th class="py-1 text-right font-medium">Accepted by model</th>
+					<th class="py-1 text-right font-medium" data-testid="outcome-auto-header"
+						>Accepted by model (standing)</th
+					>
 					<th class="py-1 text-right font-medium">Checked</th>
 					<th class="py-1 text-right font-medium">Overturned</th>
 				</tr>

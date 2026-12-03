@@ -809,6 +809,24 @@ test('the data manager filters, counts and sorts in the annotator, and its addre
 	context,
 }) => {
 	await as(context, 'Manager');
+	// One item in review was taken by the project's automatic acceptance and drawn for a check: its row says so, as the
+	// other screens do.
+	await page.route(/\/projects\/judging\/tasks\?/, async (route) => {
+		const answer = await route.fetch();
+		const body = (await answer.json()) as { details?: Record<string, unknown>[] };
+		const drawn = body.details?.find((d) => d.state === 'in_review');
+		if (drawn)
+			drawn.auto_acceptance = {
+				at: '2026-12-01T09:00:00Z',
+				asked_by: 'user:alpha',
+				threshold: 0.9,
+				sample_rate: 0.1,
+				checked: true,
+				models: [{ model: 'stand-in-detector', version: 'stand-in.1' }],
+				check: null,
+			};
+		await route.fulfill({ response: answer, json: body });
+	});
 	await page.goto('/projects/judging');
 	await expect(page.getByTestId('state-in_review')).toContainText('3');
 	await expect(page.getByTestId('state-accepted')).toContainText('1');
@@ -834,6 +852,7 @@ test('the data manager filters, counts and sorts in the annotator, and its addre
 	await expect(rows.first().getByTitle('user:someone-else')).toHaveText('Sam Else');
 	await expect(rows.nth(1)).toContainText('Bert Beta');
 	await expect(rows.nth(2)).toContainText('Alma Alpha');
+	await expect(rows.getByTestId('auto-accepted')).toHaveText(['check of an automatic acceptance']);
 });
 
 test('select all matching reads the filter a page at a time up to its cap and says so, and a date range reads the days it names', async ({
@@ -954,6 +973,8 @@ test('a manager changes the settings, switches on automatic acceptance, and read
 	await expect(outcome.getByTestId('outcome-changed')).toHaveText('3');
 	await expect(outcome.getByTestId('outcome-removed')).toHaveText('1');
 	await expect(outcome.getByTestId('outcome-auto')).toHaveText('16');
+	// The labels a model accepted that still stand, beside the checks that overturned others.
+	await expect(page.getByTestId('outcome-auto-header')).toHaveText('Accepted by model (standing)');
 	await expect(outcome.getByTestId('outcome-overturn-rate')).toHaveText('1 (25 %)');
 	await expect(page.getByTestId('settings-auto-accept-said')).toContainText(
 		'Off unless a manager switches it on.',
@@ -980,7 +1001,10 @@ test('a manager changes the settings, switches on automatic acceptance, and read
 		instructions: 'Tag a page that is a letter, and only those.',
 		auto_accept: { enabled: true, threshold: 0.9, sample_rate: 0.05 },
 	});
-	await expect(page.getByTestId('settings-auto-accept-said')).toContainText('Last changed by');
+	// Named as the rest of the app names a person, not by their principal.
+	await expect(page.getByTestId('settings-auto-accept-said')).toContainText(
+		'Last changed by Manager on',
+	);
 	await expect(page.getByRole('heading', { level: 1, name: /Harbour letters/ })).toBeVisible();
 	await expect(page.getByTestId('instructions')).toContainText('and only those');
 	await expect(page).toHaveURL(/tab=settings/);

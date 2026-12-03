@@ -327,6 +327,7 @@
 					<div class="{TAB_CLASS} max-w-3xl">
 						<SettingsPanel
 							{project}
+							people={detail.people}
 							mayManage={held.has('can_manage')}
 							holdsItems={(contributors?.total ?? 0) > 0}
 							onsaved={refresh}

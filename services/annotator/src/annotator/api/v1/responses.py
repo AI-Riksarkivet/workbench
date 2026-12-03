@@ -52,6 +52,9 @@ class ProjectDetail(BaseModel):
     #: from the workbench's store: a page offers an action only to someone its door would let through, and the door
     #: still checks on its own.
     permissions: list[str]
+    #: The kept names of the principals the project names (who last set its automatic acceptance), as every read that
+    #: shows a principal answers them (`annotator.people`).
+    people: dict[str, str] = Field(default_factory=dict)
 
 
 class TaskDetail(Task):

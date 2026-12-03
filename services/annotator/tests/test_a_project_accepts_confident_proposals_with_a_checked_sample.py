@@ -86,6 +86,11 @@ def test_a_manager_sets_automatic_acceptance_and_the_project_says_who_and_when(c
         "set_by": "mia",
     }
     assert stored["set_at"] is not None
+    # Shown by the name the person last signed in under, as every read that names a principal answers it.
+    portal = client.portal
+    assert portal is not None
+    portal.call(_store(client).remember_person, "mia", "Mia Holm")
+    assert client.get("/projects/p1").json()["people"] == {"mia": "Mia Holm"}
     (record,) = [r.__dict__ for r in caplog.records if r.name == "workbench.audit"]
     assert (record["audit.subject"], record["audit.auto_accept"], record["audit.auto_accept_threshold"], record["audit.auto_accept_sample_rate"]) == (
         "mia",

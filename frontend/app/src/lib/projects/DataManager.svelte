@@ -87,6 +87,7 @@
 		TaskState,
 	} from './types.ts';
 	import { standsBehind } from './auto-accept.ts';
+	import AutoMark from './AutoMark.svelte';
 
 	let {
 		projectId,
@@ -633,7 +634,10 @@
 {/snippet}
 
 {#snippet stateCell(task: TaskDetail)}
-	<Badge variant={taskStateVariant(task.state)}>{task.state.replace('_', ' ')}</Badge>
+	<span class="inline-flex flex-wrap items-center gap-1">
+		<Badge variant={taskStateVariant(task.state)}>{task.state.replace('_', ' ')}</Badge>
+		<AutoMark acceptance={task.auto_acceptance} />
+	</span>
 {/snippet}
 
 {#snippet leaseCell(task: TaskDetail)}

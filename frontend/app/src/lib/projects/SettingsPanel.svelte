@@ -15,17 +15,21 @@
 	import { judges, listModels, proposes } from '#lib/api/assist.api.ts';
 	import { updateProjectSettings, type ProjectSettings } from '#lib/api/projects.api.ts';
 	import { autoAcceptChange, percent } from './auto-accept.ts';
+	import { personName } from './people.ts';
 	import { sentence } from './presentation.ts';
 	import { STRATEGY_LABELS } from './sampling.ts';
-	import type { Project, SamplingStrategy } from './types.ts';
+	import type { People, Project, SamplingStrategy } from './types.ts';
 
 	let {
 		project,
+		people = {},
 		mayManage,
 		holdsItems,
 		onsaved,
 	}: {
 		project: Project;
+		/** The names of the principals the project names, the principal itself where none is kept. */
+		people?: People;
 		mayManage: boolean;
 		/** Whether any item was sent: the consensus is fixed from then on. */
 		holdsItems: boolean;
@@ -131,7 +135,7 @@
 	const lastChanged = $derived.by(() => {
 		const { set_by, set_at } = project.auto_accept;
 		if (!set_by) return 'Off unless a manager switches it on.';
-		return `Last changed by ${set_by}${set_at ? ` on ${new Date(set_at).toLocaleString()}` : ''}.`;
+		return `Last changed by ${personName(set_by, people)}${set_at ? ` on ${new Date(set_at).toLocaleString()}` : ''}.`;
 	});
 
 	async function save(): Promise<void> {

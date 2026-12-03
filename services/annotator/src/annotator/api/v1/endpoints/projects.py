@@ -202,6 +202,7 @@ async def get_project(project_id: ProjectId, checker: CheckerDep, subject: Curre
         project=project,
         legal_events=[LegalEvent.model_validate(e) for e in legal_project_events(project.state)],
         permissions=sorted(relation for relation, allowed in zip(READER_PERMISSIONS, held, strict=True) if allowed),
+        people=await store.names_of([project.auto_accept.set_by] if project.auto_accept.set_by else []),
     )
 
 
