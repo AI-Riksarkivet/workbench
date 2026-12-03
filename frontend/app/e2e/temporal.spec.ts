@@ -1,9 +1,13 @@
 import type { Page, Request } from '@playwright/test';
+import { drawnPixels } from './canvas-pixels';
+import { ipc } from './mock-annotations';
 import { expect, test, person, signIn, watchCsp } from './session';
 
 // The labeling canvas over a recording and a video: the demo's own, whose descriptor, parts, speakers, waveform and film
 // the stand-in viewer answers as the real viewer recorded them (`seeded-answers.json`). One time strip carries the
-// waveform, the parts, the regions and each track's keyframes; on a video the frame above it is the shared image stage.
+// waveform, the speakers on one lane, the parts, the regions and, on a video, ONE objects lane (the selected track's
+// keyframes, or every track's as ticks); the frame above it is the shared image stage, and the tracks are listed at the
+// side, each with its own controls.
 
 const strip = (page: Page) => page.getByTestId('time-strip');
 
@@ -41,7 +45,7 @@ test('a recording opens on its waveform, a dragged region takes a class from the
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	expect(await rowSummary(page, 'parts')).toEqual({ spans: 3, markers: 0 });
-	expect(await rowSummary(page, 'speaker:Speaker A')).toEqual({ spans: 2, markers: 0 });
+	expect((await rowSummary(page, 'speakers')).spans).toBeGreaterThanOrEqual(2);
 
 	// The waveform lane is 144 px under an 18 px ruler, read once the view stands still on the item's own stretch.
 	await expect(strip(page)).toHaveAttribute('data-view', '1.50-4.50');
@@ -125,7 +129,7 @@ test('a region is marked from the keys, its end nudged 10 ms and the nudge undon
 	]);
 });
 
-test('a video’s frame is drawn by the image stage, and a box drawn on it becomes a track, stepped and keyframed from the frame, listed once', async ({
+test('a video’s box becomes a track, listed once by its class and number with its own controls; keyframed, stepped and put outside from visible buttons; the clock reads to the frame; and the playhead outlives a reload', async ({
 	page,
 	context,
 }) => {
@@ -137,6 +141,16 @@ test('a video’s frame is drawn by the image stage, and a box drawn on it becom
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	expect(await rowSummary(page, 'parts')).toEqual({ spans: 2, markers: 0 });
+	await expect(page.getByTestId('clock-frame')).toHaveText(/^frame \d+$/);
+
+	// On a video the keys help states the rule and lists each key once, with its meaning there.
+	await page.getByRole('button', { name: 'Canvas keys' }).click();
+	const help = page.getByRole('dialog');
+	await expect(help.getByTestId('keys-rule')).toContainText('move in time');
+	await expect(help).toContainText('Step a frame back or on');
+	await expect(help).not.toContainText('Move the cursor on the canvas');
+	await page.keyboard.press('Escape');
+	await expect(help).toBeHidden();
 
 	const box = await frame.boundingBox();
 	if (!box) throw new Error('the frame has no box');
@@ -152,7 +166,8 @@ test('a video’s frame is drawn by the image stage, and a box drawn on it becom
 	await page.mouse.move(b.x, b.y, { steps: 4 });
 	await page.mouse.up();
 	await page.keyboard.press('2');
-	await expect(strip(page).locator('[data-row^="track:"]')).toHaveAttribute('data-markers', '1');
+	const objects = strip(page).locator('[data-row="objects"]');
+	await expect(objects).toHaveAttribute('data-markers', '1');
 	// Each control has a name of its own: no other button's name contains the Select tool's.
 	await expect(page.getByRole('button', { name: 'Select' })).toHaveCount(1);
 
@@ -162,25 +177,33 @@ test('a video’s frame is drawn by the image stage, and a box drawn on it becom
 	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 	expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 	await page.keyboard.press('Shift+ArrowRight');
-	await expect(page.getByTestId('clock')).toContainText('0:01');
+	await expect(page.getByTestId('clock')).toContainText('0:01.00');
 	const c = at(0.375, 0.45);
 	const d = at(0.55, 0.45);
 	await page.mouse.move(c.x, c.y);
 	await page.mouse.down();
 	await page.mouse.move(d.x, d.y, { steps: 4 });
 	await page.mouse.up();
-	await expect(strip(page).locator('[data-row^="track:"]')).toHaveAttribute('data-markers', '2');
+	await expect(objects).toHaveAttribute('data-markers', '2');
 	// T copies the box to the next frame as a keyframe and steps there.
 	await page.keyboard.press('t');
-	await expect(strip(page).locator('[data-row^="track:"]')).toHaveAttribute('data-markers', '3');
+	await expect(objects).toHaveAttribute('data-markers', '3');
 
-	// One object, one entry: the list, its count and the layers count the track once, with its keyframes.
+	// One object, one entry, named by its class and number, with its controls; the time line keeps one objects lane.
 	await page.keyboard.press('Escape');
 	const list = page.getByTestId('annotation-list');
-	await expect(list.getByRole('button')).toHaveCount(1);
+	await expect(list.getByTestId('track-number')).toHaveText(['1']);
+	await expect(list.getByRole('button', { name: /^cart #1 .*keyframes/ })).toHaveCount(1);
 	await expect(list.getByTestId('track-entry')).toHaveText(
 		/^track · 3 keyframes · 0:00\.0–0:01\.\d$/,
 	);
+	for (const control of [
+		'Keyframe cart #1 here',
+		'cart #1 outside the picture here',
+		'Hide cart #1',
+		'Lock cart #1',
+	])
+		await expect(list.getByRole('button', { name: control, exact: true })).toBeVisible();
 	await expect(page.getByTestId('shape-count')).toHaveText('1');
 	await expect(page.getByTestId('layer-panel').getByText('1', { exact: true })).toBeVisible();
 
@@ -197,4 +220,140 @@ test('a video’s frame is drawn by the image stage, and a box drawn on it becom
 		],
 	);
 	expect(new Set(body.inserts.map((r) => r.group)).size).toBe(1);
+
+	// The inspector names the track as the list does and lists its keyframes; a press goes to one, and the transport's
+	// keyframe buttons step between them.
+	await list.getByRole('button', { name: /^cart #1 .*keyframes/ }).click();
+	await expect(page.getByTestId('detail-name')).toHaveText(/^cart #1 · track · 3 keyframes$/);
+	await expect(page.getByTestId('detail-track')).toHaveText('cart #1');
+	const keyframes = page.getByTestId('detail-keyframes').getByRole('button');
+	await expect(keyframes).toHaveCount(3);
+	await keyframes.first().click();
+	await expect(page.getByTestId('clock')).toContainText('0:00.00');
+	await page.getByRole('button', { name: 'Next keyframe', exact: true }).click();
+	await expect(page.getByTestId('clock')).toContainText('0:01.00');
+
+	const unfocus = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	// A locked track takes no edit from any control or key: Delete leaves its keyframe and says why.
+	await page.getByRole('button', { name: 'Lock cart #1', exact: true }).click();
+	await unfocus();
+	await page.keyboard.press('Delete');
+	await expect(page.getByText('cart #1 is locked: unlock it to change it.')).toBeVisible();
+	await expect(keyframes).toHaveCount(3);
+	await page.getByRole('button', { name: 'Unlock cart #1', exact: true }).click();
+
+	// A frame past the last keyframe, the selection is the keyframe whose stretch holds the playhead (the last), not
+	// the track's first: Delete removes that one, and the track keeps its start.
+	await keyframes.last().click();
+	await page.getByRole('button', { name: 'Next frame', exact: true }).click();
+	await unfocus();
+	await page.keyboard.press('Delete');
+	await expect(list.getByTestId('track-entry')).toHaveText(
+		/^track · 2 keyframes · 0:00\.0–0:01\.0$/,
+	);
+	await page.keyboard.press('Control+z');
+	await page.keyboard.press('Escape');
+	await expect(list.getByTestId('track-entry')).toHaveText(/^track · 3 keyframes · /);
+	await list.getByRole('button', { name: /^cart #1 .*keyframes/ }).click();
+
+	// Outside the picture from its button, a frame on: said, the button turns to bring it back, and the keyframe list
+	// marks it.
+	await page.getByRole('button', { name: 'Next frame', exact: true }).click();
+	await page.getByRole('button', { name: 'Next frame', exact: true }).click();
+	await page.getByRole('button', { name: 'Outside the picture here', exact: true }).click();
+	await expect(page.getByText(/^cart #1 leaves the picture at /)).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Back in the picture here', exact: true }),
+	).toHaveAttribute('aria-pressed', 'true');
+	await expect(keyframes.last()).toContainText('outside');
+
+	// Saved, then reloaded: the playhead comes back to the frame it was on (the tab's session storage, per item).
+	const kept = saved(page, 'f1a07c3e9d2b4e68/0/0');
+	await page.keyboard.press('Control+s');
+	await kept;
+	await expect(page.getByTestId('temporal-save')).toContainText('saved');
+	const before = await page.getByTestId('clock-frame').textContent();
+	await page.reload();
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(page.getByTestId('clock-frame')).toHaveText(before ?? '');
+});
+
+test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps the picture’s size while a box is drawn, and keeps one objects lane', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	// 20 tracks, their keyframes 50 boxes between them: each track at 0 s, 1 s and (every third) 2 s.
+	const rows = Array.from({ length: 20 }, (_, track) =>
+		[0, 1, 2].slice(0, track % 2 === 0 ? 3 : 2).map((t) => ({ track, t })),
+	)
+		.flat()
+		.slice(0, 50)
+		.map(({ track, t }, i) => ({
+			id: `b${i}`,
+			shape_type: 'bbox',
+			x: 4 + (track % 5) * 60 + t * 4,
+			y: 4 + Math.floor(track / 5) * 40,
+			width: 40,
+			height: 30,
+			rotation: 0,
+			polygon: [],
+			t_start: t,
+			t_end: t,
+			text: '',
+			parent_id: '',
+			char_start: null,
+			char_end: null,
+			label: 'cart',
+			status: 'accepted',
+			source: 'human',
+			reviewer: '',
+			confidence: null,
+			uncertainty: null,
+			model_version: '',
+			group: `trk-${track}`,
+			metadata: '',
+			links: '',
+		}));
+	expect(rows).toHaveLength(50);
+	await page.route('**/api/annotations/**', async (route) => {
+		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
+			return route.fallback();
+		await route.fulfill({
+			body: Buffer.from(ipc(rows, [])),
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '0',
+			},
+		});
+	});
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	const stage = page.getByTestId('video-frame').getByTestId('pixi-canvas');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(page.getByTestId('annotation-list').getByTestId('track-number')).toHaveCount(20);
+
+	// The picture is drawn with its boxes: the stage's coloured pixels, read off a screenshot. pixi below 8.23 lost the
+	// whole frame once a box's graphics went unbatched (about 13 boxes), and this read none.
+	await expect.poll(() => drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
+
+	// One objects lane, whatever the count: with none selected, every keyframe a tick on it.
+	await expect(strip(page).locator('[data-row="objects"]')).toHaveAttribute('data-markers', '50');
+	const canvas = await page.getByTestId('temporal-canvas').boundingBox();
+	const timeline = await page.getByTestId('temporal-timeline').boundingBox();
+	expect(canvas && timeline && timeline.height / canvas.height).toBeLessThanOrEqual(0.46);
+
+	// A box drawn over the frame leaves the picture's size and place as they were.
+	const picture = await stage.getAttribute('data-picture');
+	const box = await stage.boundingBox();
+	if (!box) throw new Error('the stage has no box');
+	await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+	await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.75, { steps: 4 });
+	await expect(stage).toHaveAttribute('data-picture', picture ?? '');
+	await page.mouse.up();
+	await page.keyboard.press('1');
+	await expect(page.getByTestId('shape-count')).toHaveText('21');
+	await expect(stage).toHaveAttribute('data-picture', picture ?? '');
+	expect(await drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
 });

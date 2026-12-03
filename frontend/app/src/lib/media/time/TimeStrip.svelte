@@ -40,6 +40,7 @@
 		rows = [],
 		playing = false,
 		clock,
+		ticker,
 		onseek,
 		onpointer,
 		label = 'Time line',
@@ -57,8 +58,12 @@
 		waveHeight?: number;
 		rows?: readonly StripRow[];
 		playing?: boolean;
-		/** The playhead as the element has it now, read each frame while it plays. */
+		/** The playhead as the element has it now, read on each tick while it plays. */
 		clock?: () => number;
+		/** What paces the playhead while it plays: called with a tick, it calls it on each beat until the function it
+		 *  returns is called. A video passes its presented frames, so the strip is drawn no more often than the picture;
+		 *  without one, every animation frame. */
+		ticker?: (tick: () => void) => () => void;
 		onseek?: (t: number) => void;
 		/** A press, a move with it held, and its release, with what they are over. True when the caller took the press, so
 		 *  it does not seek. */
@@ -108,7 +113,7 @@
 	$effect(() => {
 		void appearance.resolved;
 		colours = readColours();
-		untrack(draw);
+		untrack(scheduleDraw);
 	});
 
 	onMount(() => {
@@ -131,8 +136,10 @@
 		};
 	});
 
-	// The element's time, and every frame while it plays (written by the follow loop below).
-	let playhead = $derived(currentTime);
+	// The element's time; while it plays, the time read on each tick of the follow loop below, so the element's own
+	// time updates (a few a second) draw nothing the ticks do not.
+	let ticked = $state<number | null>(null);
+	const playhead = $derived(playing && ticked !== null ? ticked : currentTime);
 
 	function draw(): void {
 		const r = renderer;
@@ -149,26 +156,46 @@
 		r.draw(rects, count, width, height);
 	}
 
-	// Drawn again whenever what it shows changes: the view, the rows, the waveform, the playhead, the size.
+	// Drawn again whenever what it shows changes: the view, the rows, the waveform, the playhead, the size. Several
+	// changes in one frame (a tick, the element's time, a row) are one draw, at the next animation frame.
+	let pending = 0;
+	function scheduleDraw(): void {
+		if (pending !== 0) return;
+		pending = requestAnimationFrame(() => {
+			pending = 0;
+			draw();
+		});
+	}
+	onMount(() => () => cancelAnimationFrame(pending));
 	$effect(() => {
 		void [view, rows, waveform, wave, playhead, width, height, renderer];
-		draw();
+		scheduleDraw();
 	});
 
-	// While it plays the playhead is read every frame, and the view moves on when the playhead leaves it.
-	$effect(() => {
-		if (!playing || !clock) return;
-		const read = clock;
+	/** Every animation frame: the beat a strip with no ticker of its own is paced by. */
+	const everyFrame = (tick: () => void): (() => void) => {
 		let frame = 0;
-		const tick = () => {
+		const loop = () => {
+			tick();
+			frame = requestAnimationFrame(loop);
+		};
+		frame = requestAnimationFrame(loop);
+		return () => cancelAnimationFrame(frame);
+	};
+
+	// While it plays the playhead is read on each tick, and the view moves on when the playhead leaves it.
+	$effect(() => {
+		if (!playing || !clock) {
+			ticked = null;
+			return;
+		}
+		const read = clock;
+		return (ticker ?? everyFrame)(() => {
 			const t = read();
-			playhead = t;
+			ticked = t;
 			const next = follow(view, t, duration, 0.05);
 			if (next !== view) view = next;
-			frame = requestAnimationFrame(tick);
-		};
-		frame = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(frame);
+		});
 	});
 
 	// A recording whose length becomes known (or changes) is shown whole, unless its holder has already chosen a stretch

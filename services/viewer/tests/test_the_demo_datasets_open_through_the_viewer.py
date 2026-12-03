@@ -69,6 +69,8 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
         paragraphs = [client.get("/api/rows", params={"dataset": letters, "page": page, "per_page": 2}).json() for page in (1, 2)]
         no_documents = client.get("/api/documents", params={"dataset": letters}).json()
         film_gallery = client.get("/api/documents", params={"dataset": films}).json()["items"]
+        one_film = client.get("/api/documents/a93e5d1f0c7b2846", params={"dataset": films})
+        no_film = client.get("/api/documents/0000000000000000", params={"dataset": films})
 
     assert listed == ["lake~demo$corpus", "lake~demo$films", "lake~demo$letters", "lake~demo$recordings"]
     kinds = {d: (r.status_code, (r.json().get("declared", {}).get("document") or {}).get("kind")) for d, r in described.items()}
@@ -101,6 +103,9 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
         {"doc_id": "f1a07c3e9d2b4e68", "title": "Lastbåten lägger till 1958", "duration": 6.0},
         {"doc_id": "a93e5d1f0c7b2846", "title": "Vagnen över bron 1964", "duration": 6.0},
     ]
+    # One document by its key, as a link opens it, with the fields the gallery lists it by; a key it holds none by is 404.
+    assert (one_film.status_code, one_film.json()) == (200, film_gallery[1])
+    assert no_film.status_code == 404
     assert [(p["total"], [(r["doc_id"], r["chunk_id"], r["text"][:24]) for r in p["items"]]) for p in paragraphs] == [
         (3, [("a7e3c19d04b25f86", 0, "Landshövdingen Erik Spar"), ("a7e3c19d04b25f86", 1, "Han ber att tullen i Kal")]),
         (3, [("5d0b8f2e6c1a9437", 0, "Brukspatron Anna Lind me")]),

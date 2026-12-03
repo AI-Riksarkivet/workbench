@@ -13,6 +13,7 @@ import {
 	getDatasetView,
 	getDiarization,
 	getDocChunks,
+	getDocument,
 	getHealth,
 	listColumns,
 	listDocuments,
@@ -48,6 +49,12 @@ export const rowsPage = query(
 export const documentChunks = query(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	({ docId }) => getDocChunks(docId),
+);
+
+/** One document's display fields, for an item opened from a link (its key alone). */
+export const documentRow = query(
+	v.object({ dataset: v.string(), docId: v.string() }),
+	({ docId }) => getDocument(docId),
 );
 
 /** One document's speaker turns, where the dataset declares diarization. */

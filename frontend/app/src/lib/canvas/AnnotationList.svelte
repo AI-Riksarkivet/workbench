@@ -9,6 +9,7 @@
 	import { statusDot, statusWord } from './statusStyle.ts';
 	import { provenanceOf } from './annotation-rows.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
+	import TrackControls from './temporal/TrackControls.svelte';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
@@ -61,17 +62,27 @@
 							? controller.toggleSelect(r.index)
 							: controller.select(r.index)}
 				>
-					<span
-						class={cn(
-							'mt-1 size-2.5 shrink-0 rounded-sm',
-							!r.label && 'border-muted-foreground border border-dashed',
-						)}
-						style:background-color={r.label
-							? (controller.classColour.get(r.label) ?? undefined)
-							: undefined}
-						title={r.label || 'no class'}
-						aria-hidden="true"
-					></span>
+					{#if track}
+						<!-- A track's number on its class's colour: two objects of one class told apart at a glance. -->
+						<span
+							class="mt-0.5 inline-flex h-4 min-w-6 shrink-0 items-center justify-center rounded-sm px-1 font-mono text-[10px] leading-none font-semibold text-white tabular-nums"
+							style:background-color={controller.classColour.get(track.label) ?? '#64748b'}
+							aria-hidden="true"
+							data-testid="track-number">{controller.trackNumbers.get(track.group)}</span
+						>
+					{:else}
+						<span
+							class={cn(
+								'mt-1 size-2.5 shrink-0 rounded-sm',
+								!r.label && 'border-muted-foreground border border-dashed',
+							)}
+							style:background-color={r.label
+								? (controller.classColour.get(r.label) ?? undefined)
+								: undefined}
+							title={r.label || 'no class'}
+							aria-hidden="true"
+						></span>
+					{/if}
 					<!-- One primary line at the estate's text-sm, meta beneath at text-xs — the same
 					     two-step scale the data/admin lists use, replacing this zone's old
 					     text-[10px]/text-[11px] one-offs. -->
@@ -84,12 +95,14 @@
 										!(r.shape === 'text' && r.parentId === '') &&
 										'text-muted-foreground italic',
 								)}
-								>{r.label ||
-									(r.shape === 'text' && r.parentId === ''
-										? 'Text'
-										: controller.allowsUnlabelled
-											? r.shape || 'annotation'
-											: 'No class yet')}</span
+								>{track
+									? controller.trackName(track.group)
+									: r.label ||
+										(r.shape === 'text' && r.parentId === ''
+											? 'Text'
+											: controller.allowsUnlabelled
+												? r.shape || 'annotation'
+												: 'No class yet')}</span
 							>
 							<span
 								class={cn('size-2 shrink-0 rounded-full', statusDot(r.status))}
@@ -134,6 +147,9 @@
 						{/if}
 					</span>
 				</button>
+				{#if track}
+					<TrackControls {controller} {track} class="pr-2 pb-1 pl-10" />
+				{/if}
 			</li>
 		{:else}
 			<li class="text-muted-foreground px-3 py-6 text-center text-sm">No annotations</li>

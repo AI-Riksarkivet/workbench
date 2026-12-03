@@ -1,5 +1,5 @@
 import { Graphics } from 'pixi.js';
-import { computeRect } from '../interaction/geometry.js';
+import { computeRect, keepInFrame, type Rect } from '../interaction/geometry.js';
 import {
 	type CommitShape,
 	type InteractionContext,
@@ -34,8 +34,7 @@ export class RectTool implements Tool {
 	onPointerMove(x: number, y: number): void {
 		if (!this.drawing) return;
 
-		const { shift, ctrl } = this.ctx.getModifiers();
-		const r = computeRect(this.originX, this.originY, x, y, shift, ctrl);
+		const r = this.rectTo(x, y);
 
 		this.preview.clear();
 		this.preview.rect(r.x, r.y, r.w, r.h);
@@ -48,8 +47,7 @@ export class RectTool implements Tool {
 		if (!this.drawing) return;
 		this.drawing = false;
 
-		const { shift, ctrl } = this.ctx.getModifiers();
-		const r = computeRect(this.originX, this.originY, x, y, shift, ctrl);
+		const r = this.rectTo(x, y);
 
 		this.preview.clear();
 		this.ctx.requestRender(); // render-on-demand: repaint so the rubber-band doesn't ghost
@@ -67,6 +65,14 @@ export class RectTool implements Tool {
 			height: r.h,
 			polygon: [r.x, r.y, r.x + r.w, r.y, r.x + r.w, r.y + r.h, r.x, r.y + r.h],
 		});
+	}
+
+	/** The box from the press to (`x`, `y`), held within the picture: an edge dragged past it stops at it. */
+	private rectTo(x: number, y: number): Rect {
+		const { shift, ctrl } = this.ctx.getModifiers();
+		const r = computeRect(this.originX, this.originY, x, y, shift, ctrl);
+		const frame = this.ctx.getFrame();
+		return frame ? keepInFrame(r, frame, 'cut') : r;
 	}
 
 	onDoubleClick(_x: number, _y: number): void {

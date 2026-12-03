@@ -420,7 +420,7 @@ class PixiPassStamps {
 		const begin = encoder.beginRenderPass;
 		encoder.beginRenderPass = (target) => {
 			this.#stamp(target.descriptor);
-			begin.call(encoder, target);
+			return begin.call(encoder, target);
 		};
 	}
 

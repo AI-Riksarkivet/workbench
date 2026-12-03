@@ -153,6 +153,26 @@ export function presence(track: Track, end: number): { start: number; end: numbe
 }
 
 /**
+ * The keyframe before (`direction` -1) or after (+1) the moment `t`, for the transport's previous and next keyframe: a
+ * keyframe within `tolerance` of `t` is the one the playhead is on, and neither. Null where there is none that way.
+ */
+export function keyframeBeside(
+	track: Track,
+	t: number,
+	direction: -1 | 1,
+	tolerance: number,
+): Keyframe | null {
+	if (direction < 0) {
+		for (let i = track.keyframes.length - 1; i >= 0; i -= 1) {
+			const kf = track.keyframes[i];
+			if (kf && kf.t < t - tolerance) return kf;
+		}
+		return null;
+	}
+	return track.keyframes.find((kf) => kf.t > t + tolerance) ?? null;
+}
+
+/**
  * A fresh track id. Random rather than counted: two annotators working the same item would both mint `track-1`, and
  * their objects would merge on save, since sharing a group is what makes two rows one object.
  */

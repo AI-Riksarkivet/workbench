@@ -124,13 +124,21 @@ export class ImagePlugin {
 		this.fitToViewport();
 	}
 
-	/** Take the picture off the stage and free its texture, its source's GPU memory and the bitmap it held. */
+	/**
+	 * Take the picture off the stage and free its texture, its source's GPU memory and the bitmap it held. The source is
+	 * unloaded, not destroyed: pixi keeps every batch's texture bind group in a module-wide cache it never prunes
+	 * (`getTextureBatchBindGroup`), and from 8.23 a source or sampler destroyed while such a group holds it is warned
+	 * about as a bug. Unloading frees its GPU texture all the same and re-keys the group; the source object itself is
+	 * left to the garbage collector with its resource let go.
+	 */
 	private dropPicture(): void {
 		this.stopFrameEvents?.();
 		this.stopFrameEvents = null;
 		if (this.sprite) {
 			this.app.stage.removeChild(this.sprite);
-			this.sprite.destroy({ texture: true, textureSource: true });
+			const source = this.sprite.texture.source;
+			this.sprite.destroy({ texture: true, textureSource: false });
+			source.unload();
 			this.sprite = null;
 		}
 		this.bitmap?.close();

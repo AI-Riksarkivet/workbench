@@ -72,6 +72,8 @@
 	const bands = $derived(bandsOf(visible));
 	/** A text item has no picture: no drawing tool, adjustment or polygon applies to it. */
 	const pictured = $derived(kind !== 'text');
+	/** An item with time, where P goes to the previous region (`temporal/time-keys.ts`): converting has no key there. */
+	const timed = $derived(kind === 'audio' || kind === 'video');
 </script>
 
 <!-- `overflow-x-auto` because a wide ontology can outrun a narrow canvas, and a bar that WRAPS moves the canvas down
@@ -302,10 +304,10 @@
 				variant="ghost"
 				size="icon-sm"
 				aria-label="Convert to polygon"
-				aria-keyshortcuts="P"
+				aria-keyshortcuts={timed ? undefined : 'P'}
 				title={controller.convertible
-					? 'Convert to polygon (P)'
-					: 'Convert to polygon (P): select a box first'}
+					? `Convert to polygon${timed ? '' : ' (P)'}`
+					: `Convert to polygon${timed ? '' : ' (P)'}: select a box first`}
 				disabled={!controller.convertible}
 				onclick={() => controller.convertToPolygon()}
 			>

@@ -6,7 +6,19 @@
 	import { cn } from '@riksarkivet/ui/utils';
 	import type { Zoomable } from './zoom.ts';
 
-	let { target, class: className }: { target: Zoomable; class?: string } = $props();
+	let {
+		target,
+		keys = true,
+		class: className,
+	}: {
+		target: Zoomable;
+		/** Whether the picture's zoom keys (+ − 0 1) are its own where it is, so each title names its key; on a recording's
+		 *  frame those keys move in time, and the titles name none. */
+		keys?: boolean;
+		class?: string;
+	} = $props();
+
+	const key = (k: string): string => (keys ? ` (${k})` : '');
 
 	const percent = $derived(`${Math.round(target.scale * 100)}%`);
 </script>
@@ -23,7 +35,7 @@
 	<Button
 		variant="ghost"
 		size="icon-xs"
-		title="Zoom out (−)"
+		title={`Zoom out${key('−')}`}
 		aria-label="Zoom out"
 		onclick={() => target.zoomOut()}
 	>
@@ -37,7 +49,7 @@
 	<Button
 		variant="ghost"
 		size="icon-xs"
-		title="Zoom in (+)"
+		title={`Zoom in${key('+')}`}
 		aria-label="Zoom in"
 		onclick={() => target.zoomIn()}
 	>
@@ -47,7 +59,7 @@
 	<Button
 		variant="ghost"
 		size="icon-xs"
-		title="Fit to view (0)"
+		title={`Fit to view${key('0')}`}
 		aria-label="Fit to view"
 		onclick={() => target.resetView()}
 	>
@@ -57,7 +69,7 @@
 		variant="ghost"
 		size="xs"
 		class="px-1.5 text-xs tabular-nums"
-		title="Actual size, 100% (1)"
+		title={`Actual size, 100%${key('1')}`}
 		aria-label="Actual size"
 		onclick={() => target.actualSize()}
 	>

@@ -354,3 +354,33 @@ export function traceMaskContour(
 
 	return out;
 }
+
+/** The picture's size, in image pixels: what a box is kept within. */
+export interface Frame {
+	width: number;
+	height: number;
+}
+
+/**
+ * A box kept within the picture. `cut` (drawing it, dragging an edge or a corner) keeps the part inside, so the edge
+ * stops at the picture's; `shift` (moving it whole) keeps its size and slides it back in, shrinking it only where it is
+ * larger than the picture. A picture of no size yet (a video before its first frame) keeps the box as it is.
+ */
+export function keepInFrame(r: Rect, frame: Frame, mode: 'cut' | 'shift'): Rect {
+	if (!(frame.width > 0 && frame.height > 0)) return r;
+	if (mode === 'shift') {
+		const w = Math.min(r.w, frame.width);
+		const h = Math.min(r.h, frame.height);
+		return {
+			x: Math.min(Math.max(0, r.x), frame.width - w),
+			y: Math.min(Math.max(0, r.y), frame.height - h),
+			w,
+			h,
+		};
+	}
+	const x0 = Math.min(Math.max(0, r.x), frame.width);
+	const y0 = Math.min(Math.max(0, r.y), frame.height);
+	const x1 = Math.min(Math.max(0, r.x + r.w), frame.width);
+	const y1 = Math.min(Math.max(0, r.y + r.h), frame.height);
+	return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}

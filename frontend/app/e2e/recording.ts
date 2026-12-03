@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 // A real recording for the specs that play one: the stand-in viewer's signed links serve pictures, and an element
 // handed a picture fails to decode it.
@@ -42,6 +43,43 @@ export async function serveRecording(page: Page, seconds = 30): Promise<void> {
 			body: wav.subarray(from, to + 1),
 			contentType: 'audio/wav',
 			headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${wav.length}` },
+		});
+	});
+}
+
+/** The demo's film as the viewer served it (`seeded-answers.json`): six seconds of real VP8 frames. */
+function seededFilm(): Buffer {
+	const recorded = JSON.parse(
+		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
+	) as Record<string, { bytes?: string }>;
+	return Buffer.from(recorded['/__media/f1a07c3e9d2b4e68']?.bytes ?? '', 'base64');
+}
+
+/** The film with its header's Duration (EBML id 0x4489, an 8-byte float in TimecodeScale units: milliseconds) set to
+ *  `seconds`: the element reads the length from the header, so the film plays its six seconds of frames as a recording
+ *  of any length, the same bytes on every run. */
+function filmLasting(seconds: number): Buffer {
+	const film = Buffer.from(seededFilm());
+	const at = film.indexOf(Buffer.from([0x44, 0x89, 0x88]));
+	if (at < 0) throw new Error('the film has no 8-byte Duration');
+	film.writeDoubleBE(seconds * 1000, at + 3);
+	return film;
+}
+
+/** Every signed link the element asks for in byte ranges serves the demo's film, said to last `seconds`; a picture's
+ *  link (a row's thumbnail, which asks for no range) is the stand-in's. Registered after `serveRecording`, it wins. */
+export async function serveFilm(page: Page, seconds: number): Promise<void> {
+	const film = filmLasting(seconds);
+	await page.route('**/api/viewer/api/signed-media/*', (route) => {
+		const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
+		if (!range) return route.fallback();
+		const from = Number(range[1]);
+		const to = range[2] ? Math.min(Number(range[2]), film.length - 1) : film.length - 1;
+		return route.fulfill({
+			status: 206,
+			body: film.subarray(from, to + 1),
+			contentType: 'video/webm',
+			headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${film.length}` },
 		});
 	});
 }

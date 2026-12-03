@@ -48,7 +48,7 @@
 	import { canvasSettings } from './settings.ts';
 	import type { StreamPosition } from './task-stream.ts';
 	import { TOOL_DEFS, TOOL_KEYS, gestureOf, isCvTool } from './tool-defs.ts';
-	import { TIME_KEYS, TIME_LETTERS } from './temporal/time-keys.ts';
+	import { TIME_KEYS, TIME_LETTERS, timeKeyDoes } from './temporal/time-keys.ts';
 
 	let {
 		task,
@@ -679,10 +679,11 @@
 			</div>
 		</div>
 	{/if}
-	<!-- The canvas's outcomes (a save, a relabel, a refusal, why it is read-only), said in a live region. -->
+	<!-- The canvas's outcomes (a save, a relabel, a refusal, why it is read-only), said in a live region of one fixed
+	     line, so a notice coming or going never moves the canvas above it (the picture would be fitted again). -->
 	<div
 		class={cn(
-			'flex min-h-6 shrink-0 flex-wrap items-center gap-2 border-t px-3 py-1 text-xs',
+			'flex h-7 shrink-0 items-center gap-2 overflow-hidden border-t px-3 text-xs whitespace-nowrap',
 			controller.notice?.tone === 'error' ? 'text-destructive' : 'text-muted-foreground',
 		)}
 		role="status"
@@ -691,7 +692,9 @@
 		{#if controller.readOnly !== null && controller.notice === null}
 			<span data-testid="canvas-read-only">{controller.readOnly}</span>
 		{:else}
-			{controller.notice?.text ?? ''}
+			<span class="min-w-0 truncate" title={controller.notice?.text}
+				>{controller.notice?.text ?? ''}</span
+			>
 		{/if}
 	</div>
 </div>
@@ -699,25 +702,38 @@
 <Dialog.Root bind:open={helpOpen}>
 	<Dialog.Content class="sm:max-w-lg" data-testid="canvas-keys-help">
 		<Dialog.Title>Canvas keys</Dialog.Title>
+		{#if media.kind === 'audio' || media.kind === 'video'}
+			<p class="text-muted-foreground text-sm" data-testid="keys-rule">
+				On a {media.kind === 'video' ? 'video' : 'recording'} the arrows, Space and + − 0 move in time,
+				wherever the focus is on the item.{media.kind === 'video'
+					? ' The picture zooms and pans with its own buttons, the wheel and the Pan tool.'
+					: ''}
+			</p>
+		{/if}
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-			<dt class="font-mono">←↑↓→</dt>
-			<dd>Move the cursor on the canvas (Shift: ten steps); with Pan, move the view</dd>
-			<dt class="font-mono">Space</dt>
-			<dd>Press at the cursor: a click tool's click; a drag tool's stroke starts and ends</dd>
+			{#if media.kind === 'image' || media.kind === 'text'}
+				<dt class="font-mono">←↑↓→</dt>
+				<dd>Move the cursor on the canvas (Shift: ten steps); with Pan, move the view</dd>
+				<dt class="font-mono">Space</dt>
+				<dd>Press at the cursor: a click tool's click; a drag tool's stroke starts and ends</dd>
+			{/if}
 			<dt class="font-mono">Enter · Esc · ⌫</dt>
 			<dd>Finish a polygon · cancel the stroke · undo its last vertex</dd>
-			<dt class="font-mono">+ · − · 0</dt>
-			<dd>Zoom in · zoom out · fit the picture</dd>
+			{#if media.kind === 'image' || media.kind === 'text'}
+				<dt class="font-mono">+ · − · 0</dt>
+				<dd>Zoom in · zoom out · fit the picture</dd>
+			{/if}
 			{#each TOOL_DEFS as t (t.tool)}
 				{#if !(media.kind !== 'image' && TIME_LETTERS.has(t.key.toLowerCase()))}
 					<dt class="font-mono">{t.key}</dt>
 					<dd>{t.label}</dd>
 				{/if}
 			{/each}
-			{#if media.kind !== 'image'}
-				{#each TIME_KEYS.filter((k) => media.kind === 'video' || !k.video) as k (k.keys)}
+			{#if media.kind === 'audio' || media.kind === 'video'}
+				{@const timeKind = media.kind}
+				{#each TIME_KEYS.filter((k) => timeKind === 'video' || !k.video) as k (k.keys)}
 					<dt class="font-mono">{k.keys}</dt>
-					<dd>{k.does}</dd>
+					<dd>{timeKeyDoes(k, timeKind)}</dd>
 				{/each}
 			{/if}
 			<dt class="font-mono">1 – 9</dt>
@@ -746,7 +762,7 @@
 			<dd>Reviewing: accept the item · accept it with your fixes · send it back with a note</dd>
 			<dt class="font-mono">Page Up · Page Down</dt>
 			<dd>The previous · next item of the walk you are on</dd>
-			<dt class="font-mono">J · K</dt>
+			<dt class="font-mono">J · K · ↓ ↑</dt>
 			<dd>Next · previous annotation</dd>
 			<dt class="font-mono">Ctrl+Z · Ctrl+Shift+Z or Ctrl+Y</dt>
 			<dd>Undo · redo</dd>

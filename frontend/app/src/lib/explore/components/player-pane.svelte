@@ -19,7 +19,7 @@
 	} from '@workbench/explorer-api';
 	import { frameLink, mediaLink, resolveFrame, resolveMedia } from '#lib/explore/media.ts';
 	import { linkMayHaveExpired, resumeAfterSwap } from '#lib/explore/media-source.ts';
-	import { documentChunks, speakerTurns } from '#lib/api/explore.api.ts';
+	import { documentChunks, documentRow, speakerTurns } from '#lib/api/explore.api.ts';
 	import { fmtTime, hitKey, mediaNoun, queryTerms } from '#lib/explore/utils.ts';
 	import { partIndexOf, turnedTo } from '#lib/explore/doc-parts.ts';
 	import {
@@ -29,6 +29,8 @@
 		Maximize2,
 		Minimize2,
 		MousePointerClick,
+		PanelRightClose,
+		PanelRightOpen,
 	} from '@lucide/svelte';
 	import { Button } from '@riksarkivet/ui';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
@@ -40,6 +42,7 @@
 	} from '#lib/media/image/ImageStage.svelte';
 	import MediaTransport from '#lib/media/time/MediaTransport.svelte';
 	import TimeStrip from '#lib/media/time/TimeStrip.svelte';
+	import { presentedFrames } from '#lib/media/time/ticker.ts';
 	import { partsLabel, type StripRow } from '#lib/media/time/strip.ts';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
@@ -88,8 +91,19 @@
 	);
 	const pageCount = $derived(page >= 0 ? docChunks.length : 0);
 	/** The row the still shows: the page's own keys over the opened row's document and dataset. */
+	// The open row with its document's own fields under it. A row opened from an address is built from its keys alone
+	// (`explore.openLinked`) and would be named by its id, with no details: its document's fields are read then (the
+	// gallery's, `documentRow`, where the dataset declares a document; else its first row's), and anything the hit
+	// itself says wins.
+	const untitled = $derived(
+		hit !== null && view.titleFields.every((field) => hit[field] == null || hit[field] === ''),
+	);
+	const docRead = $derived(
+		untitled && docKey && view.descriptor.declared.document ? documentRow(docKey) : null,
+	);
+	const described = $derived(hit ? { ...docChunks[0], ...docRead?.current, ...hit } : hit);
 	const shownRow = $derived(
-		hit && page >= 0 && docChunks[page] ? { ...hit, ...docChunks[page] } : hit,
+		described && page >= 0 && docChunks[page] ? { ...described, ...docChunks[page] } : described,
 	);
 
 	function goToPage(i: number): void {
@@ -300,6 +314,26 @@
 	let tab = $state<'transcript' | 'speakers'>('transcript');
 	const shown = $derived(shownTab(tab, panes));
 
+	// Whether the reader folded the synced views away to give the picture their width: theirs, kept in this browser.
+	const FOLD_KEY = 'workbench.player.views-folded';
+	let folded = $state(readFolded());
+	function readFolded(): boolean {
+		try {
+			return localStorage.getItem(FOLD_KEY) === '1';
+		} catch {
+			return false;
+		}
+	}
+	function toggleFolded(): void {
+		folded = !folded;
+		try {
+			if (folded) localStorage.setItem(FOLD_KEY, '1');
+			else localStorage.removeItem(FOLD_KEY);
+		} catch {
+			// A browser that keeps no storage folds for this page only.
+		}
+	}
+
 	/** Jump there and play: a transcript line, a speaker's turn. */
 	const seekTo = (t: number) => {
 		if (!mediaEl) return;
@@ -323,7 +357,7 @@
 	);
 
 	// ── the header: what is open, and where in it ──
-	const title = $derived(hit ? view.title(hit) : '');
+	const title = $derived(described ? view.title(described) : '');
 	const position = $derived.by((): string => {
 		if (mediaKind === 'image') return pageCount > 1 ? `Page ${page + 1} of ${pageCount}` : '';
 		if (!plays) return '';
@@ -511,14 +545,19 @@
 		data-testid="viewer"
 		{onkeydown}
 	>
-		<header class="border-border flex shrink-0 items-center gap-2 border-b py-1.5 pr-1.5 pl-3">
-			<div class="min-w-0 flex-1">
-				<h2 class="truncate text-sm leading-5 font-medium" {title} data-testid="viewer-title">
+		<!-- One line: the title, and where in it the reader is, so the picture keeps the height. -->
+		<header class="border-border flex shrink-0 items-center gap-2 border-b py-0.5 pr-1 pl-3">
+			<div class="flex min-w-0 flex-1 items-baseline gap-2">
+				<h2
+					class="min-w-0 truncate text-sm leading-5 font-medium"
+					{title}
+					data-testid="viewer-title"
+				>
 					{title}
 				</h2>
 				{#if position}
 					<p
-						class="text-muted-foreground truncate text-xs leading-4 tabular-nums"
+						class="text-muted-foreground shrink-0 text-xs leading-4 whitespace-nowrap tabular-nums"
 						data-testid="viewer-position"
 					>
 						{position}
@@ -557,7 +596,7 @@
 		     transcript and the speakers keep a height of their own wherever the dock puts the player. The media's element
 		     comes from the dataset's OWN declaration (a page-image dataset never gets a <video>), and it fills the height
 		     the header, the transport and the synced views leave. -->
-		<div class={['body', synced && 'beside']}>
+		<div class={['body', synced && 'beside', synced && folded && 'folded']}>
 			{#if linkFailure !== null}
 				<div class="media min-h-40 flex-1">
 					{@render failure("This item's media could not be loaded.", linkFailure)}
@@ -627,7 +666,8 @@
 									video={mediaEl}
 									label={title}
 									keyboard
-									fitPadding={8}
+									fitPadding={4}
+									reserveControls={false}
 									onready={onVideoStage}
 									onerror={onStageError}
 								/>
@@ -681,17 +721,18 @@
 						{@render failure("This item's media could not be played.", mediaError)}
 					</div>
 				{/if}
-				<div class="strip-row border-border shrink-0 border-t px-3 pt-1.5">
+				<div class="strip-row border-border shrink-0 border-t px-2 pt-1">
 					<TimeStrip
 						{duration}
 						{currentTime}
 						bind:view={stripView}
 						waveform={wave}
 						{waveNote}
-						waveHeight={mediaKind === 'audio' ? 72 : 40}
+						waveHeight={mediaKind === 'audio' ? 72 : 28}
 						rows={stripRows}
 						playing={!paused}
 						clock={() => mediaEl?.currentTime ?? 0}
+						ticker={mediaEl instanceof HTMLVideoElement ? presentedFrames(mediaEl) : undefined}
 						onseek={(t) => (currentTime = t)}
 						label={`Time line of the ${noun}`}
 					/>
@@ -705,6 +746,7 @@
 						bind:playbackRate
 						{duration}
 						{noun}
+						compact={mediaKind === 'video'}
 					/>
 				</div>
 			{/if}
@@ -712,16 +754,33 @@
 			{#if synced}
 				<section
 					class={[
-						'views border-border flex min-h-32 flex-col border-t',
-						mediaKind === 'video' ? 'flex-[2]' : 'flex-1',
+						'views border-border flex flex-col border-t',
+						folded ? 'shrink-0' : ['min-h-32', mediaKind === 'video' ? 'flex-[2]' : 'flex-1'],
 					]}
 					aria-label="Synced views"
+					data-folded={folded}
 				>
-					{#if panes.tabs}
-						<div
-							class="flex shrink-0 items-center gap-1 px-2 pt-1.5"
-							data-testid="viewer-bridge-bar"
+					{#snippet foldButton()}
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label={folded ? 'Show the synced views' : 'Fold the synced views away'}
+							aria-expanded={!folded}
+							title={folded
+								? 'Show the transcript and speakers'
+								: 'Fold them away: the picture takes their room'}
+							data-testid="views-fold"
+							onclick={toggleFolded}
 						>
+							{#if folded}<PanelRightOpen class="size-3.5" />{:else}<PanelRightClose
+									class="size-3.5"
+								/>{/if}
+						</Button>
+					{/snippet}
+					{#if folded}
+						<div class="flex shrink-0 items-start p-1">{@render foldButton()}</div>
+					{:else}
+						<div class="flex shrink-0 items-center gap-1 px-2 pt-1" data-testid="viewer-bridge-bar">
 							{#if panes.transcript}
 								<Button
 									variant={shown === 'transcript' ? 'secondary' : 'ghost'}
@@ -744,9 +803,13 @@
 									Speakers
 								</Button>
 							{/if}
+							<span class="flex-1"></span>
+							{@render foldButton()}
 						</div>
 					{/if}
-					{#if viewsFailure !== null && linkFailure === null}
+					{#if folded}
+						<!-- Folded: the views keep their place in the layout, and only their control shows. -->
+					{:else if viewsFailure !== null && linkFailure === null}
 						{@render failure(viewsFailure.what, viewsFailure.detail)}
 					{:else if shown === 'speakers'}
 						<div class="flex min-h-0 flex-1 flex-col" data-testid="viewer-sync-body">
@@ -825,16 +888,17 @@
 	.body {
 		display: contents;
 	}
-	/* In a short, wide panel (the dock's default puts the player above the views) one column cannot hold the picture,
-	   the strip, the transport and the synced views at once: the views take a column of their own, the panel's whole
-	   height under the header, and the picture, the strip and the transport share the other, in the same order. A body
-	   with no synced views (a page, a video full screen) stays one column. */
-	@container player-viewer (max-height: 36rem) and (min-width: 40rem) {
+	/* In a short or a wide panel (the dock's default gives the player most of the right-hand column) one column cannot
+	   hold the picture, the strip, the transport and the synced views at once without drawing the picture small: the
+	   views take a narrow column of their own, the panel's whole height under the header, and the picture, the strip
+	   and the transport share the rest, in the same order. Folded, the views' column is only their control. A body with
+	   no synced views (a page, a video full screen) stays one column. */
+	@container player-viewer (min-width: 40rem) and ((max-height: 36rem) or (min-aspect-ratio: 4/3)) {
 		.body.beside {
 			display: grid;
 			flex: 1 1 0;
 			min-height: 10rem;
-			grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr);
+			grid-template-columns: minmax(0, 1fr) minmax(13rem, 18rem);
 			grid-template-rows: minmax(0, 1fr) auto auto auto;
 			grid-template-areas: 'media views' 'error views' 'strip views' 'transport views';
 		}
@@ -856,6 +920,9 @@
 			min-height: 0;
 			border-top-width: 0;
 			border-left-width: 1px;
+		}
+		.body.beside.folded {
+			grid-template-columns: minmax(0, 1fr) auto;
 		}
 	}
 </style>

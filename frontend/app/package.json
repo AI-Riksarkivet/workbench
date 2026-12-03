@@ -37,7 +37,7 @@
 		"horizon-layout": "2.0.2",
 		"layerchart": "^2.0.2",
 		"oidc-client-ts": "3.5.0",
-		"pixi.js": "^8.19.0",
+		"pixi.js": "^8.23.0",
 		"tailwindcss": "^4.3.3",
 		"typegpu": "0.12.11",
 		"valibot": "^1.4.2",

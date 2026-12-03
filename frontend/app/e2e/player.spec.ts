@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import { textContrast } from './contrast';
-import { serveRecording } from './recording';
+import { serveFilm, serveRecording } from './recording';
 import { expect, test, person, signIn, watchCsp } from './session';
 
 // The dataset page's viewer, on the built app under its real CSP: a document's pages on the shared WebGPU image stage
@@ -105,11 +105,12 @@ test('a document’s pages are turned with the buttons and the keys, and each pa
 }) => {
 	await signIn(context, person('Ada'));
 	const violations = await watchCsp(page);
-	await page.goto('/datasets/lake~acme%24letters');
-	await open(page, /A letter from the harbour/);
+	// Opened from its address, as a shared link opens it: the row is built from its keys alone, and the player still
+	// names it by the document's title, as the list does, not by its id.
+	await page.goto('/datasets/lake~acme%24letters?row=letter-001&row=0');
 
 	const viewer = player(page);
-	await expect(viewer.getByRole('heading', { name: 'A letter from the harbour' })).toBeVisible();
+	await expect(viewer.getByTestId('viewer-title')).toHaveText('A letter from the harbour');
 	await expect(viewer.getByTestId('viewer-position')).toHaveText('Page 1 of 2');
 	const stage = viewer.getByTestId('pixi-canvas');
 	await expect(stage).toHaveAttribute('data-renderer', 'webgpu');
@@ -308,14 +309,16 @@ test('an hour-long recording’s scrubber has the same thousand positions as a s
 	await expect(scrubber).toHaveAttribute('aria-valuetext', '30:00 of 1:00:00');
 });
 
-test('a diarized video shows its speakers on the time strip, and at the dock’s default size its Speakers and Transcript views are in sight beside the picture', async ({
+test('a diarized 85-minute video at the dock’s default size draws its picture a third of the panel wide or more, its speakers on the time strip, and its Speakers and Transcript views in a narrow column beside the picture that folds away', async ({
 	page,
 	context,
 }) => {
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await signIn(context, person('Ada'));
-	// A knowledge graph declared too, so the dock opens as it does for such a dataset: the player above the views.
+	// A knowledge graph declared too, so the dock opens as it does for such a dataset: the player above the views. The
+	// media is a real film whose header says 85 minutes, as long as the owner's recordings.
 	await asRecording(page, 'video', {}, 30, { diarization: 'turns', graph: 'graph' });
+	await serveFilm(page, 85 * 60);
 	const turns = [
 		{ turn_id: 0, speaker: 'Speaker A', start: 0, end: 2.5 },
 		{ turn_id: 1, speaker: 'Speaker B', start: 2.5, end: 4 },
@@ -333,6 +336,17 @@ test('a diarized video shows its speakers on the time strip, and at the dock’s
 	const strip = viewer.getByTestId('time-strip');
 	await expect(strip.locator('[data-row="speakers"]')).toHaveAttribute('data-spans', '3');
 	await expect(strip.locator('[data-row="parts"]')).toHaveAttribute('data-spans', '2');
+	await expect(viewer.getByTestId('clock')).toContainText('1:25:00');
+
+	// The picture, as the stage draws it (its on-screen size, `data-picture`), is a third of the panel's width or more.
+	const stage = viewer.getByTestId('viewer-media').getByTestId('pixi-canvas');
+	const pictureShare = async (): Promise<number> => {
+		const [w] = ((await stage.getAttribute('data-picture')) ?? '0x0').split('x').map(Number);
+		const panel = await viewer.getByTestId('viewer').boundingBox();
+		return (w ?? 0) / (panel?.width ?? Infinity);
+	};
+	await expect.poll(pictureShare).toBeGreaterThanOrEqual(1 / 3);
+	expect(coloured(await centreColour(page, stage))).toBe(true);
 
 	// The player opens above the views, as the dock's default lays out a dataset with a time axis, in a panel too short
 	// for the picture, the strip, the transport and the synced views in one column: the views take a column of their
@@ -346,6 +360,26 @@ test('a diarized video shows its speakers on the time strip, and at the dock’s
 	expect(beside && panel && beside.height / panel.height).toBeGreaterThan(0.6);
 	await viewer.getByRole('button', { name: 'Transcript', exact: true }).click();
 	await expect(viewer.getByRole('region', { name: 'Transcript' })).toBeVisible();
+	expect(beside && beside.width).toBeLessThanOrEqual(18 * 16 + 1);
+
+	// Folded, the views give the picture their width, and the fold is the reader's in this browser: it holds when the
+	// item is opened again.
+	const media = viewer.getByTestId('viewer-media');
+	const roomBefore = (await media.boundingBox())?.width ?? 0;
+	await viewer.getByTestId('views-fold').click();
+	await expect(views).toHaveAttribute('data-folded', 'true');
+	await expect
+		.poll(async () => (await media.boundingBox())?.width ?? 0)
+		.toBeGreaterThan(roomBefore + 150);
+	expect(await pictureShare()).toBeGreaterThanOrEqual(1 / 3);
+	await page.reload();
+	await open(page, /A letter from the harbour/);
+	await expect(player(page).getByRole('region', { name: 'Synced views' })).toHaveAttribute(
+		'data-folded',
+		'true',
+	);
+	await player(page).getByTestId('views-fold').click();
+	await expect(views).toHaveAttribute('data-folded', 'false');
 
 	// A turn is named under the pointer, and while the strip has the focus the turn at the playhead is said.
 	const element = viewer.locator('video');
@@ -356,8 +390,13 @@ test('a diarized video shows its speakers on the time strip, and at the dock’s
 	await element.evaluate((el: HTMLMediaElement) => (el.currentTime = 3));
 	const box = await strip.boundingBox();
 	if (!box) throw new Error('the strip is not laid out');
-	// The speakers' row lies under the ruler (18 px) and the waveform (40 px): Speaker B speaks from 2.5 s to 4 s of 30.
-	await page.mouse.move(box.x + (box.width * 3.25) / 30, box.y + 18 + 40 + 8);
+	// The strip's view, zoomed in on the first seconds where the turns are: + about the playhead at 3 s.
+	await strip.focus();
+	for (let i = 0; i < 14; i += 1) await page.keyboard.press('+');
+	const [from = 0, to = 1] = ((await strip.getAttribute('data-view')) ?? '').split('-').map(Number);
+	expect(from <= 3.25 && 3.25 <= to).toBe(true);
+	// The speakers' row lies under the ruler (18 px) and the waveform (28 px): Speaker B speaks from 2.5 s to 4 s.
+	await page.mouse.move(box.x + (box.width * (3.25 - from)) / (to - from), box.y + 18 + 28 + 8);
 	await expect(strip.getByTestId('strip-named')).toHaveText('Speaker B · 0:03–0:04');
 	await page.mouse.move(box.x + box.width / 2, box.y - 40);
 	await strip.focus();
@@ -451,7 +490,7 @@ test('a diarized video shows its speakers on the time strip, and at the dock’s
 		expect(least, seen).toBeGreaterThanOrEqual(seen.endsWith('normal') ? 0.15 : 0.1);
 
 	// The keyboard reaches the viewer's parts in the order they are read: the picture, the strip, the transport, then
-	// the synced views, with the views beside the picture and with the player maximized, the views under the transport.
+	// the synced views, at the default size and with the player maximized, where the views keep their narrow column.
 	const order = async (): Promise<string[]> => {
 		await viewer
 			.getByTestId('viewer-media')
@@ -474,7 +513,8 @@ test('a diarized video shows its speakers on the time strip, and at the dock’s
 	};
 	expect(await order()).toEqual(['strip', 'transport', 'views']);
 	await page.getByRole('button', { name: 'Maximize Player' }).click();
-	await expect.poll(async () => (await views.boundingBox())?.width ?? 0).toBeGreaterThan(1000);
+	await expect.poll(pictureShare).toBeGreaterThan(0.5);
+	expect((await views.boundingBox())?.width).toBeLessThanOrEqual(18 * 16 + 1);
 	expect(await order()).toEqual(['strip', 'transport', 'views']);
 });
 

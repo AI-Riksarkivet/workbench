@@ -184,8 +184,10 @@
 	const autosave = $derived(session?.autosave ?? null);
 	const views = $derived(session?.views ?? null);
 
-	/** `/` focuses the search box; Escape closes the open item. Neither while typing in a field. */
+	/** `/` focuses the search box; Escape closes the open item. Neither while typing in a field, nor for a key a layer
+	 *  above the page took (a dialog's Escape closes the dialog alone: its escape layer marks the key taken). */
 	function onKeydown(event: KeyboardEvent): void {
+		if (event.defaultPrevented) return;
 		const target = event.target as HTMLElement | null;
 		const typing =
 			!!target &&

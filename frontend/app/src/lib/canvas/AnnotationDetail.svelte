@@ -8,6 +8,8 @@
 	import { STATUS_MEANING, statusVariant, statusWord } from './statusStyle.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { provenanceOf } from './annotation-rows.ts';
+	import TrackControls from './temporal/TrackControls.svelte';
+	import { formatFrameClock } from '#lib/media/time/timeline.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
@@ -29,14 +31,21 @@
 	const attrValues = $derived(row ? controller.rowAttributes(row.index) : {});
 	/** A model's row, kept or still proposed: it names the model, its version and its score. */
 	const fromModel = $derived(row !== null && row.source.startsWith('model:'));
+	/** The track the selection is a keyframe of, on a video: named, and its keyframes listed to go to. */
+	const track = $derived(controller.selectedTrack);
+	/** A keyframe's moment, to the hundredth. */
+	const at = (t: number): string => formatFrameClock(t, 0).clock;
 </script>
 
 {#if row}
 	<div class="flex flex-col gap-3 p-3" data-testid="annotation-detail">
 		<div class="flex items-center justify-between gap-2">
-			<span class="text-muted-foreground text-xs font-medium"
-				>{row.shape || 'Annotation'}
-				{controller.queuePos.at > 0 ? `#${controller.queuePos.at}` : ''}</span
+			<span class="text-muted-foreground text-xs font-medium" data-testid="detail-name"
+				>{#if track}{controller.trackName(track.group)} · track · {track.keyframes.length} keyframe{track
+						.keyframes.length === 1
+						? ''
+						: 's'}{:else}{row.shape || 'Annotation'}
+					{controller.queuePos.at > 0 ? `#${controller.queuePos.at}` : ''}{/if}</span
 			>
 			<span class="flex items-center gap-1.5">
 				<Badge variant={statusVariant(row.status)} title={STATUS_MEANING}
@@ -71,6 +80,31 @@
 				</Button>
 			</div>
 		</div>
+
+		{#if track}
+			<TrackControls {controller} {track} />
+			<!-- The track's keyframes in time order: a press goes there, the one at the playhead marked. -->
+			<div class="flex flex-col gap-1 text-xs" role="group" aria-labelledby="detail-keyframes">
+				<span id="detail-keyframes" class="text-muted-foreground">Keyframes</span>
+				<ul class="flex flex-wrap gap-1" data-testid="detail-keyframes">
+					{#each track.keyframes as k (k.id)}
+						{@const here = Math.abs(k.t - controller.timeCursor) <= controller.frameTolerance}
+						<li>
+							<Button
+								variant={here ? 'secondary' : 'outline'}
+								size="xs"
+								class="font-mono tabular-nums"
+								aria-current={here ? 'true' : undefined}
+								title={k.outside ? 'It leaves the picture here' : 'Go to this keyframe'}
+								disabled={controller.seekTime === null}
+								onclick={() => controller.seekTime?.(k.t)}
+								>{at(k.t)}{k.outside ? ' · outside' : ''}</Button
+							>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
 
 		<!-- TRANSCRIPTION — the row's text facet, offered per the CLASS's declaration: an OCR
 		     paragraph declares `transcribe`, a detection box does not, and an unconstrained
@@ -147,15 +181,26 @@
 			</div>
 		{/if}
 
-		<label class="flex flex-col gap-1.5 text-xs">
-			<span class="text-muted-foreground">Group</span>
-			<Input
-				disabled={readOnly}
-				value={row.group}
-				placeholder="—"
-				oninput={(e) => controller.updateField(row.index, 'group', e.currentTarget.value)}
-			/>
-		</label>
+		{#if track}
+			<!-- A keyframe's group IS its track: edited on one keyframe it would split that keyframe off into a track of
+			     its own, so the track is named here, as the list names it, and not offered for editing. -->
+			<div class="flex items-center justify-between gap-2 text-xs">
+				<span class="text-muted-foreground">Track</span>
+				<span class="font-medium" title={row.group} data-testid="detail-track"
+					>{controller.trackName(track.group)}</span
+				>
+			</div>
+		{:else}
+			<label class="flex flex-col gap-1.5 text-xs">
+				<span class="text-muted-foreground">Group</span>
+				<Input
+					disabled={readOnly}
+					value={row.group}
+					placeholder="—"
+					oninput={(e) => controller.updateField(row.index, 'group', e.currentTarget.value)}
+				/>
+			</label>
+		{/if}
 
 		{#if attrSpecs.length > 0}
 			<div class="flex flex-col gap-2 border-t pt-3" data-testid="attributes-panel">

@@ -385,6 +385,15 @@ export async function listDocuments(
 	return asJson(r, DocumentsResponseSchema);
 }
 
+/** One document's display fields by its key, as the gallery lists it: what names an item opened from a link, which
+ *  carries its key alone. */
+export async function getDocument(docId: string, fetcher: Fetcher = apiFetch): Promise<Document> {
+	const suffix = activeView().datasetParam();
+	const ds = suffix ? `?dataset=${encodeURIComponent(suffix)}` : '';
+	const r = await fetcher(apiUrl(`/api/documents/${encodeURIComponent(docId)}${ds}`));
+	return asJson(r, DocumentSchema);
+}
+
 // ── Rows (a dataset whose items are its rows: it declares no document) ─────────
 const RowsPageSchema = v.object({
 	total: v.pipe(v.number(), v.integer()),

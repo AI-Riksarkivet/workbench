@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { formatClock, scrubPosition, scrubTime, SCRUB_STEPS, spanAt } from './timeline.ts';
+import {
+	formatClock,
+	formatFrameClock,
+	frameAt,
+	frameMiddle,
+	frameRate,
+	scrubPosition,
+	scrubTime,
+	SCRUB_STEPS,
+	spanAt,
+} from './timeline.ts';
 
 const spans = [
 	{ start: 1, end: 2 },
@@ -60,5 +70,32 @@ describe('the scrubber', () => {
 			SCRUB_STEPS,
 			0,
 		]);
+	});
+});
+
+describe('formatFrameClock', () => {
+	it('reads to the hundredth, with the number of the frame whose span holds the moment, at 25 fps and at 30000/1001', () => {
+		expect(formatFrameClock(2170.8, 25)).toEqual({ clock: '36:10.80', frame: 54270 });
+		expect(formatFrameClock(2170.84, 25)).toEqual({ clock: '36:10.84', frame: 54271 });
+		expect(formatFrameClock(600, 30000 / 1001)).toEqual({ clock: '10:00.00', frame: 17982 });
+	});
+	it('carries a rounding into the seconds and from an hour on reads hours', () => {
+		expect(formatFrameClock(59.996, 25)).toEqual({ clock: '1:00.00', frame: 1499 });
+		expect(formatFrameClock(5.996, 0)).toEqual({ clock: '0:06.00', frame: 0 });
+		expect(formatFrameClock(3725.5, 25)).toEqual({ clock: '1:02:05.50', frame: 93137 });
+	});
+});
+
+describe('a frame step at 30000/1001', () => {
+	it('takes the exact rate from a measured gap, and each step lands inside the next frame, 10 minutes in', () => {
+		const ntsc = 30000 / 1001;
+		expect(frameRate(1001 / 30000 + 0.00002)).toBe(ntsc);
+		expect(frameRate(1 / 12.5)).toBe(12.5);
+		let t = 600;
+		for (let i = 1; i <= 3; i += 1) {
+			t = frameMiddle(t, 1, ntsc);
+			expect(frameAt(t, ntsc)).toBe(17982 + i);
+		}
+		expect(frameAt(frameMiddle(t, -3, ntsc), ntsc)).toBe(17982);
 	});
 });

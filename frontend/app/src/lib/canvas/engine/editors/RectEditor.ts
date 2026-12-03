@@ -3,6 +3,7 @@ import {
 	handleCursor,
 	type HandlePosition,
 	hitTestHandles,
+	keepInFrame,
 	rectHandles,
 	resizeByHandle,
 } from '../interaction/geometry.js';
@@ -133,7 +134,7 @@ export class RectEditor implements Editor {
 		const dy = y - this.dragStartY;
 		const { shift } = this.ctx.getModifiers();
 
-		const r = resizeByHandle(
+		const resized = resizeByHandle(
 			this.origX,
 			this.origY,
 			this.origW,
@@ -143,6 +144,11 @@ export class RectEditor implements Editor {
 			dy,
 			shift,
 		);
+		// Held within the picture: a moved box slides along its edge, a dragged edge stops at it.
+		const frame = this.ctx.getFrame();
+		const r = frame
+			? keepInFrame(resized, frame, this.dragHandle === 'body' ? 'shift' : 'cut')
+			: resized;
 
 		this.cx = r.x;
 		this.cy = r.y;

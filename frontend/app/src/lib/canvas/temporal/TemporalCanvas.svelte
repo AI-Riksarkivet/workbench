@@ -12,15 +12,35 @@
 	// door, draft and versions as a drawn shape, every change on the canvas's one undo stack.
 	//
 	// TRACKS (video). A box drawn on a frame is a track's first keyframe; moved at another moment it gains one there, and
-	// the frames between are interpolated (`./tracks.ts`). Each track has its own lane: its presence, its keyframes as
-	// diamonds (a press seeks there and selects it, a drag retimes it).
+	// the frames between are interpolated (`./tracks.ts`). The tracks are listed at the side, one entry each; the time
+	// line keeps ONE objects lane, whatever their number, so the picture keeps its height: the selected track's lifespan
+	// and keyframes as diamonds (a press seeks there, a drag retimes it), or with none selected every track's keyframes
+	// as ticks (a press selects that track and seeks there).
+	//
+	// THE PLAYHEAD outlives a reload: it is kept in the browser's session storage per item (`playheadKey`), and the
+	// scrubber spans the item's own stretch until the reader asks for the whole recording.
 	//
 	// FRAMES. A video's frame rate is not exposed by the element, so steps assume `FPS` until frames are presented while
 	// it plays, whose `requestVideoFrameCallback` times give the real step. A step seeks by one frame's time and then
 	// reads the presented frame's own time (`mediaTime`), so a variable-rate file pins keyframes to the frame shown, not
 	// to arithmetic.
 	import { onDestroy, onMount, untrack } from 'svelte';
-	import { Magnet, Repeat, Rows3, ZoomIn, ZoomOut } from '@lucide/svelte';
+	import {
+		CopyPlus,
+		Diamond,
+		Expand,
+		LogIn,
+		LogOut,
+		Magnet,
+		Repeat,
+		Rows3,
+		SkipBack,
+		SkipForward,
+		StepBack,
+		StepForward,
+		ZoomIn,
+		ZoomOut,
+	} from '@lucide/svelte';
 	import { Button } from '@riksarkivet/ui/button';
 	import { Input } from '@riksarkivet/ui/input';
 	import { loadAnnotations } from '#lib/api/annotations.api.ts';
@@ -37,17 +57,18 @@
 		type StripSpan,
 		type Rgba,
 	} from '#lib/media/time/strip.ts';
-	import { formatClock } from '#lib/media/time/timeline.ts';
+	import { formatClock, frameMiddle, frameRate } from '#lib/media/time/timeline.ts';
 	import { wholeView, xOf, zoomAt, type TimeView } from '#lib/media/time/view.ts';
 	import { rgba } from '#lib/gpu/rects.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
-	import { speakerRanks, speakerToken } from '#lib/media/time/speakers.ts';
+	import { speakerSpans } from '#lib/media/time/speakers.ts';
+	import { presentedFrames } from '#lib/media/time/ticker.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { ArrowDataPlugin, InteractionManager, type PixiContext } from '../engine/index.ts';
 	import ClassPicker from '../ClassPicker.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import { laneOf, neighbour, snapTargets, snapTo, type Region } from './regions.ts';
-	import { presence } from './tracks.ts';
+	import { boxAt, keyframeBeside, presence } from './tracks.ts';
 	import type { Part } from '../media.ts';
 
 	let {
@@ -121,6 +142,7 @@
 	onDestroy(() => {
 		alive = false;
 		if (controller.timeKeys === timeKey) controller.timeKeys = null;
+		if (controller.seekTime === seek) controller.seekTime = null;
 		if (controller.timeGesture === holdsRegion) controller.timeGesture = null;
 		if (kind === 'video' && controller.ctx !== null && controller.ctx === attachedCtx) {
 			controller.setTrackMode(false);
@@ -144,16 +166,48 @@
 		})();
 	});
 
-	// The view opens on the task's own part, with a little of what is around it.
+	/** The task's own stretch with a little of what is around it: what the view opens on and the scrubber spans. */
+	const clip = $derived.by(() => {
+		if (!focus || !(duration > 0)) return null;
+		const pad = Math.max(0.5, (focus.end - focus.start) * 0.25);
+		return { start: Math.max(0, focus.start - pad), end: Math.min(duration, focus.end + pad) };
+	});
+
+	/** Where this item's playhead is kept for the tab (`sessionStorage`), so a reload comes back to the frame it was on. */
+	const playheadKey = $derived(`workbench.playhead:${annotationsUrl}`);
+	function storedPlayhead(): number | null {
+		try {
+			const raw = sessionStorage.getItem(playheadKey);
+			const t = raw === null ? Number.NaN : Number(raw);
+			return Number.isFinite(t) && t >= 0 && t <= duration ? t : null;
+		} catch {
+			return null;
+		}
+	}
+
+	// The view opens on the task's own part, with a little of what is around it, at the playhead the tab left it on, else
+	// at the part's start.
 	let opened = $state(false);
 	$effect(() => {
 		if (untrack(() => opened) || !(duration > 0)) return;
 		opened = true;
+		const c = untrack(() => clip);
 		const f = untrack(() => focus);
-		if (f) {
-			const pad = Math.max(0.5, (f.end - f.start) * 0.25);
-			view = { start: Math.max(0, f.start - pad), end: Math.min(duration, f.end + pad) };
-			if (media) media.currentTime = f.start;
+		if (c) view = c;
+		const at = untrack(storedPlayhead) ?? f?.start ?? null;
+		if (media && at !== null) media.currentTime = at;
+	});
+	// Kept as it moves, once the view has opened (before that it is the element's 0, not the reader's).
+	$effect(() => {
+		const t = currentTime;
+		if (!opened) return;
+		try {
+			sessionStorage.setItem(
+				untrack(() => playheadKey),
+				String(t),
+			);
+		} catch {
+			// A browser that keeps no session storage keeps no playhead; nothing else depends on it.
 		}
 	});
 
@@ -174,6 +228,8 @@
 		shapes.setViewport(image.getViewportBounds());
 		const ctx: PixiContext = { app, plugins: { image, arrow: shapes, interaction: im } };
 		im.setImageSource(null);
+		// A box is kept within the picture it is drawn on.
+		im.frameOf = () => ({ width: image.imageWidth, height: image.imageHeight });
 		void (async () => {
 			const loaded = await loadAnnotations(annotationsUrl);
 			if (!alive) return;
@@ -214,7 +270,7 @@
 			if (lastFrame && meta.presentedFrames === lastFrame.frames + 1) {
 				const step = meta.mediaTime - lastFrame.mediaTime;
 				if (step > 0.004 && step < 0.25) {
-					fps = Math.round(1 / step);
+					fps = frameRate(step);
 					controller.frameTolerance = 0.5 * step;
 				}
 			}
@@ -274,27 +330,60 @@
 	const labelOf = (index: number): string =>
 		controller.rows.find((r) => r.index === index)?.label ?? '';
 
+	/** The objects lane: the selected track's lifespan and keyframes, or with none selected every track's keyframes as
+	 *  ticks. One lane at any count of tracks, so the time line does not grow as objects are added. */
+	function objectsLane(): StripRow {
+		const track = controller.selectedTrack;
+		if (track) {
+			const c = colour(controller.classColour.get(track.label) ?? '#64748b');
+			return {
+				id: 'objects',
+				label: controller.trackName(track.group),
+				height: 22,
+				edges: true,
+				spans: presence(track, duration).map((p, i) => ({
+					key: `${track.group}:${i}`,
+					start: p.start,
+					end: p.end,
+					colour: c,
+					selected: true,
+				})),
+				markers: track.keyframes.map((k) => ({
+					key: k.id,
+					t: drag?.mode === 'keyframe' && drag.index === k.index ? drag.at : k.t,
+					colour: k.outside ? colour('#64748b') : c,
+					selected: k.index === controller.selectedIndex,
+				})),
+			};
+		}
+		return {
+			id: 'objects',
+			label: controller.tracks.length > 0 ? 'Keyframes' : 'Objects',
+			height: 22,
+			spans: [],
+			markers: controller.tracks.flatMap((t) => {
+				const c = colour(controller.classColour.get(t.label) ?? '#64748b');
+				return t.keyframes.map((k) => ({
+					key: k.id,
+					t: k.t,
+					colour: k.outside ? colour('#64748b') : c,
+					tick: true,
+				}));
+			}),
+		};
+	}
+
 	const stripRows = $derived.by<StripRow[]>(() => {
 		const out: StripRow[] = [];
-		const ranks = speakerRanks(turns);
-		const speakers = [...ranks.keys()];
-		speakers.forEach((speaker, i) =>
+		// Who speaks when, on one lane however many speak, as the player draws them (`speakers.ts`).
+		if (turns.length > 0)
 			out.push({
-				id: `speaker:${speaker}`,
-				label: speaker,
+				id: 'speakers',
+				label: 'Speakers',
 				height: 16,
 				turns: true,
-				spans: turns
-					.filter((t) => t.speaker === speaker)
-					.map((t, j) => ({
-						key: `${speaker}:${j}`,
-						start: t.start,
-						end: t.end,
-						colour: themeRgba(speakerToken(i), '#888888'),
-						label: speaker,
-					})),
-			}),
-		);
+				spans: speakerSpans(turns, (token) => themeRgba(token, '#888888')),
+			});
 		if (parts.length > 0)
 			out.push({
 				id: 'parts',
@@ -307,29 +396,7 @@
 					selected: p.own,
 				})),
 			});
-		for (const track of controller.tracks) {
-			const selected = track.keyframes.some((k) => k.index === controller.selectedIndex);
-			const c = colour(controller.classColour.get(track.label) ?? '#64748b');
-			out.push({
-				id: `track:${track.group}`,
-				label: track.label || 'Track',
-				height: 20,
-				edges: true,
-				spans: presence(track, duration).map((p, i) => ({
-					key: `${track.group}:${i}`,
-					start: p.start,
-					end: p.end,
-					colour: c,
-					selected,
-				})),
-				markers: track.keyframes.map((k) => ({
-					key: k.id,
-					t: drag?.mode === 'keyframe' && drag.index === k.index ? drag.at : k.t,
-					colour: k.outside ? colour('#64748b') : c,
-					selected: k.index === controller.selectedIndex,
-				})),
-			});
-		}
+		if (kind === 'video') out.push(objectsLane());
 		for (let lane = 0; lane < laneCount; lane += 1)
 			out.push({
 				id: `regions:${lane}`,
@@ -408,17 +475,16 @@
 			if (hit.area === 'row' && hit.marker) {
 				const index = Number(controller.rows.find((r) => r.id === hit.marker?.key)?.index);
 				if (Number.isFinite(index)) {
+					// A tick picks its track; a keyframe of the selected track is taken to drag it in time.
+					const ticked = hit.marker.tick === true;
 					controller.select(index);
 					seek(hit.marker.t);
-					if (controller.canEditTime) drag = { mode: 'keyframe', index, at: hit.marker.t };
+					if (!ticked && controller.canEditTime)
+						drag = { mode: 'keyframe', index, at: hit.marker.t };
 				}
 				return true;
 			}
-			if (hit.area === 'row' && hit.row.startsWith('track:') && hit.span) {
-				const group = hit.row.slice('track:'.length);
-				const track = controller.tracks.find((tr) => tr.group === group);
-				const kf = track?.keyframes.find((k) => k.t <= t) ?? track?.keyframes[0];
-				if (kf) controller.select(kf.index);
+			if (hit.area === 'row' && hit.row === 'objects') {
 				seek(t);
 				return true;
 			}
@@ -519,10 +585,11 @@
 	/** One frame's time at the rate measured (or assumed). */
 	const frame = $derived(1 / fps);
 
+	/** Step `n` frames, to the middle of the frame landed on, so the step is inside it whatever the element rounds. */
 	function stepFrames(n: number): void {
 		if (!media) return;
 		media.pause();
-		seek((media.currentTime || 0) + n * frame);
+		seek(frameMiddle(media.currentTime || 0, n, fps));
 	}
 
 	function nudge(edge: 'start' | 'end', delta: number): void {
@@ -641,6 +708,15 @@
 		timeKey(e);
 	}
 
+	/** What a reader who takes no edit sees counted: the tracks on a video and the regions, each said once. */
+	const countLine = $derived.by(() => {
+		const said = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+		const tracks = controller.tracks.length;
+		if (kind !== 'video') return said(regions.length, 'region');
+		if (regions.length === 0) return said(tracks, 'track');
+		return `${said(tracks, 'track')} · ${said(regions.length, 'region')}`;
+	});
+
 	// ── what the selected region says ──
 	const selectedRow = $derived(
 		selectedRegion ? (controller.rows.find((r) => r.index === selectedRegion.index) ?? null) : null,
@@ -661,7 +737,7 @@
 	// The class picker of a region opens over it on the strip.
 	let stripBox = $state<HTMLDivElement | null>(null);
 	/** A recording has nothing else to look at, so its waveform takes the height; under a video it is a lane. */
-	const waveHeight = $derived(kind === 'audio' ? 144 : 56);
+	const waveHeight = $derived(kind === 'audio' ? 144 : 40);
 	const rowTops = $derived(
 		new Map(layout(stripRows, waveHeight).map(({ top, row }) => [row.id, top])),
 	);
@@ -691,8 +767,86 @@
 		regionEl?.focus();
 		controller.timeKeys = timeKey;
 		controller.timeGesture = holdsRegion;
+		controller.seekTime = seek;
 	});
 </script>
+
+<!-- The transport's frame and keyframe controls on a video: each a button for a key of the time canvas. -->
+{#snippet trackControls()}
+	{@const track = controller.selectedTrack}
+	{@const editable =
+		track !== null && controller.canEditTime && !controller.lockedTracks.has(track.group)}
+	{@const out =
+		track !== null && boxAt(track, controller.timeCursor, controller.frameTolerance) === null}
+	<span class="bg-border mx-1 h-4 w-px" aria-hidden="true"></span>
+	<Button
+		variant="ghost"
+		size="icon-xs"
+		aria-label="Previous frame"
+		title="Previous frame (←)"
+		onclick={() => stepFrames(-1)}><StepBack class="size-3.5" /></Button
+	>
+	<Button
+		variant="ghost"
+		size="icon-xs"
+		aria-label="Next frame"
+		title="Next frame (→)"
+		onclick={() => stepFrames(1)}><StepForward class="size-3.5" /></Button
+	>
+	<Button
+		variant="ghost"
+		size="icon-xs"
+		aria-label="Previous keyframe"
+		title={track
+			? `Previous keyframe of ${controller.trackName(track.group)}`
+			: 'Previous keyframe: select a track first'}
+		disabled={!track ||
+			keyframeBeside(track, controller.timeCursor, -1, controller.frameTolerance) === null}
+		onclick={() => controller.stepKeyframe(-1)}><SkipBack class="size-3.5" /></Button
+	>
+	<Button
+		variant="ghost"
+		size="icon-xs"
+		aria-label="Next keyframe"
+		title={track
+			? `Next keyframe of ${controller.trackName(track.group)}`
+			: 'Next keyframe: select a track first'}
+		disabled={!track ||
+			keyframeBeside(track, controller.timeCursor, 1, controller.frameTolerance) === null}
+		onclick={() => controller.stepKeyframe(1)}><SkipForward class="size-3.5" /></Button
+	>
+	<Button
+		variant="ghost"
+		size="icon-xs"
+		aria-label="Keyframe here"
+		title="Pin the selected track's box at this frame, as a keyframe"
+		disabled={!editable}
+		onclick={() => controller.keyframeHere()}><Diamond class="size-3.5" /></Button
+	>
+	<Button
+		variant="ghost"
+		size="icon-xs"
+		aria-label="Copy to the next frame"
+		title="Copy the selected track's box to the next frame, as a keyframe (T)"
+		disabled={!editable || out}
+		onclick={() => {
+			controller.copyToNextFrame(frame);
+			stepFrames(1);
+		}}><CopyPlus class="size-3.5" /></Button
+	>
+	<Button
+		variant={out ? 'secondary' : 'ghost'}
+		size="icon-xs"
+		aria-label={out ? 'Back in the picture here' : 'Outside the picture here'}
+		aria-pressed={out}
+		title={out
+			? 'The selected track is outside the picture here: bring it back in (O)'
+			: 'The selected track leaves the picture here (O)'}
+		disabled={!editable}
+		onclick={() => controller.toggleOutside()}
+		>{#if out}<LogIn class="size-3.5" />{:else}<LogOut class="size-3.5" />{/if}</Button
+	>
+{/snippet}
 
 <!-- The temporal canvas: one focusable region whose keys play, step and edit regions; the strip and the transport are
      its controls. -->
@@ -775,10 +929,14 @@
 	{/if}
 
 	<div
-		class={['flex shrink-0 flex-col', kind === 'video' ? 'border-border border-t' : 'pt-12']}
+		class={[
+			'flex min-h-0 flex-col',
+			kind === 'video' ? 'border-border max-h-[45%] shrink border-t' : 'shrink-0 pt-12',
+		]}
 		bind:this={stripBox}
+		data-testid="temporal-timeline"
 	>
-		<div class="flex items-center gap-1 px-2 py-1 text-xs">
+		<div class="flex shrink-0 items-center gap-1 px-2 py-1 text-xs">
 			<span class="text-muted-foreground min-w-0 flex-1 truncate" data-testid="temporal-status">
 				{#if markedStart !== null}Region from {formatClock(markedStart)}: press ] at its end.
 				{:else if selectedRegion}Region {formatClock(selectedRegion.start)}–{formatClock(selectedRegion.end)}{selectedRow?.label
@@ -788,7 +946,7 @@
 						? 'Draw a box on the frame, or drag on the waveform to mark a region.'
 						: 'Draw a box on the frame: it follows its object through the keyframes you set.'}
 				{:else if controller.canEditTime}Drag on the waveform to mark a region.
-				{:else}{regions.length} region{regions.length === 1 ? '' : 's'}{/if}
+				{:else}{countLine}{/if}
 				{#if controller.saveStatus}<span data-testid="temporal-save"> · {controller.saveStatus}</span>{/if}
 			</span>
 			{#if controller.canEditTime && segmentsAllowed && regions.length === 0 && parts.length > 0}
@@ -831,8 +989,16 @@
 				onclick={() => (view = zoomAt(view, currentTime, 1 / 1.5, duration))}
 				><ZoomOut class="size-3.5" /></Button
 			>
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				aria-label="Show the whole time line"
+				title="The whole recording (0)"
+				onclick={() => (view = wholeView(duration))}><Expand class="size-3.5" /></Button
+			>
 		</div>
-		<div class="px-2">
+		<!-- The lanes scroll inside the time line's share of the canvas, so the picture keeps its place. -->
+		<div class="min-h-0 shrink overflow-y-auto px-2">
 			<TimeStrip
 				{duration}
 				{currentTime}
@@ -843,6 +1009,9 @@
 				{waveHeight}
 				playing={!paused}
 				clock={() => media?.currentTime ?? 0}
+				ticker={kind === 'video' && media instanceof HTMLVideoElement
+					? presentedFrames(media)
+					: undefined}
 				onseek={seek}
 				{onpointer}
 				label={`Time line of the ${noun}`}
@@ -896,8 +1065,16 @@
 			bind:playbackRate
 			{duration}
 			{noun}
-			class="border-border border-t"
-		/>
+			{clip}
+			fps={kind === 'video' ? fps : null}
+			class="border-border shrink-0 border-t"
+		>
+			{#snippet actions()}
+				{#if kind === 'video'}
+					{@render trackControls()}
+				{/if}
+			{/snippet}
+		</MediaTransport>
 	</div>
 	{#if kind === 'audio'}
 		<!-- What the recording says, part by part: a line seeks there, the item's own part is marked. -->

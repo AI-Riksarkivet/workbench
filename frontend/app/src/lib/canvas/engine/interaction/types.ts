@@ -1,5 +1,5 @@
 import type { Application, Graphics } from 'pixi.js';
-import type { HandlePosition } from './geometry.js';
+import type { Frame, HandlePosition } from './geometry.js';
 
 // --- Shared constants ---
 
@@ -91,6 +91,8 @@ export interface InteractionContext {
 	screenToWorld: (sx: number, sy: number) => { x: number; y: number };
 	worldToScreen: (wx: number, wy: number) => { x: number; y: number };
 	getViewportScale: () => number;
+	/** The picture's size in image pixels, which a box is kept within; null where nothing bounds it. */
+	getFrame: () => Frame | null;
 	getModifiers: () => Modifiers;
 	setCursor: (cursor: string) => void;
 	requestRender: () => void;

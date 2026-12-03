@@ -102,7 +102,7 @@ describe('closing and opening a panel', () => {
 				{ tabs: ['results'], activeTabIndex: 0 },
 				{ tabs: ['player'], activeTabIndex: 0 },
 			],
-			splitPoints: [0.48],
+			splitPoints: [0.4],
 		});
 		expect(closedPanels(closed)).toEqual(['atlas', 'graph', 'tree']);
 

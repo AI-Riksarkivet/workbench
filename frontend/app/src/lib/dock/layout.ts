@@ -76,8 +76,10 @@ const tabGroup = (tabs: Id[]): TabGroupConfig => ({
  *
  * - A page corpus (`image`) sets the player in a full-height middle column, since a portrait page fitted
  *   into a short pane is drawn too small to read: the results on the left, the views on the right.
- * - A recording (`time`) has a short player (the transport and the transcript), so the results take the
- *   left half and the player sits above the views on the right.
+ * - A recording (`time`) gives the player most of the right-hand column, above the views, and the results
+ *   the narrower left: a video's picture is what the reader looks at, and a player squeezed under the
+ *   views draws it a thumbnail's size (measured at 1600x1000: a 358 px tall panel left the picture 13 %).
+ *   The views keep a share the person drags back.
  * - A plain table opens its rows and the row opened, nothing else.
  *
  * On a narrow screen (`narrow`) the results take most of the height, full width, and every other panel
@@ -109,7 +111,7 @@ export function defaultLayout(narrow = false, fit: LayoutFit = EVERY_VIEW): Layo
 			root: {
 				direction: 'horizontal',
 				views: [tabGroup(['results']), tabGroup(['player'])],
-				splitPoints: [fit.kind === 'image' ? 0.42 : 0.5],
+				splitPoints: [fit.kind === 'image' ? 0.42 : 0.4],
 			},
 		};
 	}
@@ -130,10 +132,10 @@ export function defaultLayout(narrow = false, fit: LayoutFit = EVERY_VIEW): Layo
 				{
 					direction: 'vertical',
 					views: [tabGroup(['player']), tabGroup(views)],
-					splitPoints: [0.45],
+					splitPoints: [0.72],
 				},
 			],
-			splitPoints: [0.48],
+			splitPoints: [0.4],
 		},
 	};
 }

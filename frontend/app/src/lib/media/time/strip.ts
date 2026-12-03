@@ -30,6 +30,8 @@ export interface StripMarker {
 	t: number;
 	colour: Rgba;
 	selected?: boolean;
+	/** Drawn as a thin tick rather than a diamond: one of many keyframes on a lane that stands for several tracks. */
+	tick?: boolean;
 }
 
 export interface StripRow {
@@ -168,6 +170,10 @@ export function stripRects(opts: {
 			if (m.t < view.start || m.t > view.end) continue;
 			const cx = x(m.t);
 			const cy = top + row.height / 2;
+			if (m.tick) {
+				push(cx - 1, top + 4, cx + 1, top + row.height - 4, m.colour);
+				continue;
+			}
 			const r = m.selected ? 6 : 4.5;
 			// A diamond, in three bands: wide in the middle, narrower above and below.
 			const c = m.selected ? colours.selection : m.colour;

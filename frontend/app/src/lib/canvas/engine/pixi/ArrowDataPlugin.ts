@@ -1016,6 +1016,12 @@ export class ArrowDataPlugin {
 		return this.shapeTypeStr[index] ?? '';
 	}
 
+	/** Whether a row is left undrawn at the last sync: a hidden layer, a local delete, or a track's keyframe that another
+	 *  row stands for or that is outside its lifespan here. Such a row is not clickable, and has no handles. */
+	isHidden(index: number): boolean {
+		return this.hiddenMask[index] === 1;
+	}
+
 	/** Get geometry for a single annotation — checks dirty overlay first */
 	getGeometry(index: number): {
 		x: number;

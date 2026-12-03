@@ -47,7 +47,8 @@
 	//
 	// `data-fitted` is the size, in CSS pixels, the picture was last fitted to. While it differs from the box the
 	// stage is laid out in, a resize is still on its way to the view, and a point read off the box is not yet the
-	// picture's. `aria-busy` is on while a picture is loading.
+	// picture's. `data-picture` is the picture's own size on screen now, in CSS pixels, as zoom and fit leave it.
+	// `aria-busy` is on while a picture is loading.
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { perfMeter, pixiTimedGpu } from '#lib/gpu/perf.ts';
@@ -65,6 +66,7 @@
 		keyboard = false,
 		controls = true,
 		controlsClass,
+		reserveControls = true,
 		fitPadding = 0,
 		onready,
 		onerror,
@@ -86,6 +88,9 @@
 		/** Whether the stage draws its own zoom controls. */
 		controls?: boolean;
 		controlsClass?: string;
+		/** Whether a fitted picture keeps clear of the zoom controls along the bottom. A stage with little height (a
+		 *  video in a dock panel) lets them float over the picture's corner instead, so the picture keeps the height. */
+		reserveControls?: boolean;
 		/** The margin, in CSS pixels, a fitted picture keeps from the stage's edges. */
 		fitPadding?: number;
 		/** Once the first picture is loaded and fitted. What it returns runs before the stage is torn down. */
@@ -102,6 +107,7 @@
 	let hostEl: HTMLDivElement;
 	let renderer = $state<string | null>(null);
 	let fitted = $state<string | null>(null);
+	let picture = $state<string | null>(null);
 	let plugin = $state.raw<Plugin | null>(null);
 	let scale = $state(1);
 	let loading = $state(true);
@@ -215,12 +221,13 @@
 			image.meter = meter;
 			image.fitPadding = fitPadding;
 			// The zoom controls float over the bottom of the stage: a fitted picture is kept clear of them.
-			if (controls) image.fitBottom = 40;
+			if (controls && reserveControls) image.fitBottom = 40;
 			if (canPan) image.canPan = canPan;
 			image.onFit = (w, h) => (fitted = `${w}x${h}`);
 			const loaded = image;
 			image.onViewportChange = (bounds) => {
 				scale = loaded.scale;
+				picture = `${Math.round(loaded.imageWidth * scale)}x${Math.round(loaded.imageHeight * scale)}`;
 				onviewport?.(bounds);
 			};
 			plugin = image;
@@ -319,6 +326,7 @@
 	data-testid="pixi-canvas"
 	data-renderer={renderer}
 	data-fitted={fitted}
+	data-picture={picture}
 	{onkeydown}
 >
 	<div
@@ -329,7 +337,7 @@
 	></div>
 	{@render children?.()}
 	{#if controls && plugin !== null}
-		<ZoomControls target={zoom} class={controlsClass} />
+		<ZoomControls target={zoom} keys={keyboard} class={controlsClass} />
 	{/if}
 	{#if meter && plugin !== null}
 		<!-- Top right: the zoom controls float along the bottom. -->

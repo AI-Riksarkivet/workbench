@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boxAt, presence, tracksFrom, type TrackRow } from './tracks.ts';
+import { boxAt, keyframeBeside, presence, tracksFrom, type TrackRow } from './tracks.ts';
 
 const kf = (id: string, t: number, x: number, over: Partial<TrackRow> = {}): TrackRow => ({
 	id,
@@ -72,5 +72,22 @@ describe('a track', () => {
 			{ start: 0, end: 4 },
 			{ start: 6, end: 8 },
 		]);
+	});
+});
+
+describe('the keyframe beside the playhead', () => {
+	const [track] = tracksFrom([kf('k0', 0, 0), kf('k2', 2, 40), kf('k4', 4, 40)]);
+
+	it('is the one before or after it, the one it is on being neither', () => {
+		if (!track) throw new Error('no track');
+		expect(keyframeBeside(track, 2.01, -1, HALF)?.id).toBe('k0');
+		expect(keyframeBeside(track, 2.01, 1, HALF)?.id).toBe('k4');
+		expect(keyframeBeside(track, 3, -1, HALF)?.id).toBe('k2');
+	});
+
+	it('is none past the first or the last', () => {
+		if (!track) throw new Error('no track');
+		expect(keyframeBeside(track, 0, -1, HALF)).toBeNull();
+		expect(keyframeBeside(track, 4, 1, HALF)).toBeNull();
 	});
 });

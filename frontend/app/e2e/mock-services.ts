@@ -1648,6 +1648,20 @@ Bun.serve({
 				docs: docs.slice((page - 1) * perPage, page * perPage),
 			});
 		}
+		const oneDocument = /^\/api\/documents\/([^/]+)$/.exec(url.pathname);
+		if (oneDocument && req.method === 'GET') {
+			const doc =
+				dataset === 'lake~acme$letters'
+					? DOCS.find((d) => d.doc_id === decodeURIComponent(oneDocument[1] ?? ''))
+					: undefined;
+			if (!doc) {
+				ok(404);
+				return json({ detail: 'no document by that key' }, 404);
+			}
+			ok(200);
+			const { doc_id, title, collection, mime } = doc;
+			return json({ doc_id, title, collection, mime });
+		}
 		if (url.pathname === '/api/rows' && req.method === 'GET') {
 			if (dataset !== 'lake~acme$memos') {
 				ok(404);

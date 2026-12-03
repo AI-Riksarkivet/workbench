@@ -641,12 +641,18 @@ test('an atlas selection is sent to a project whole, each item from the dataset 
 }) => {
 	const who = person('Annotator');
 	await signIn(context, who);
-	await page.goto('/datasets/lake~acme%24letters?project=letters&max=atlas');
+	// An item open as well: Escape on the dialog closes the dialog alone, and the item stays open.
+	await page.goto('/datasets/lake~acme%24letters?project=letters&max=atlas&row=letter-001&row=0');
 	await expect(page.getByText('60 pts')).toBeVisible();
 	await page.getByRole('button', { name: 'Select cluster #0, 20 points' }).click();
 	await expect(page.getByRole('status').filter({ hasText: '20 rows' })).toBeVisible();
 	await page.getByRole('button', { name: 'Send to a project' }).click();
 	const dialog = page.getByTestId('send-to-project');
+	await expect(dialog).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	expect(new URL(page.url()).searchParams.getAll('row')).toEqual(['letter-001', '0']);
+	await page.getByRole('button', { name: 'Send to a project' }).click();
 	await expect(dialog.getByTestId('send-project')).toHaveValue('letters');
 	const posted = page.waitForRequest((req) =>
 		req.url().endsWith('/api/annotator/projects/letters/items'),

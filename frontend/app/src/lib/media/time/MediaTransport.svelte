@@ -9,7 +9,13 @@
 	import { Button } from '@riksarkivet/ui/button';
 	import { Slider } from '@riksarkivet/ui/slider';
 	import { cn } from '@riksarkivet/ui/utils';
-	import { formatClock, SCRUB_STEPS, scrubPosition, scrubTime } from './timeline.ts';
+	import {
+		formatClock,
+		formatFrameClock,
+		SCRUB_STEPS,
+		scrubPosition,
+		scrubTime,
+	} from './timeline.ts';
 
 	let {
 		currentTime = $bindable(0),
@@ -19,6 +25,9 @@
 		muted = $bindable(false),
 		playbackRate = $bindable(1),
 		noun = 'recording',
+		fps = null,
+		clip = null,
+		compact = false,
 		actions,
 		class: className,
 	}: {
@@ -31,13 +40,32 @@
 		playbackRate?: number;
 		/** What the recording is called, for the controls' names ("Seek in the recording"). */
 		noun?: string;
-		/** Controls at the end of the bar (fullscreen). */
+		/** The video's frame rate: the clock then reads to the frame, with the frame's number (labeling a video). */
+		fps?: number | null;
+		/** The stretch the item is about: the scrubber spans it until the reader asks for the whole recording. */
+		clip?: { start: number; end: number } | null;
+		/** One row: the scrubber between the play button and the clock and the volume, for a panel with little height. */
+		compact?: boolean;
+		/** Controls at the end of the bar (fullscreen, a track's keyframe steps). */
 		actions?: Snippet;
 		class?: string;
 	} = $props();
 
 	const known = $derived(Number.isFinite(duration) && duration > 0);
 	const length = $derived(known ? duration : 0);
+
+	/** Whether the scrubber spans the whole recording rather than the item's stretch of it. */
+	let whole = $state(false);
+	/** What the scrubber spans: the clip (held inside the recording) unless the reader asked for the whole. */
+	const span = $derived.by(() => {
+		if (whole || !clip || !known) return { start: 0, end: length };
+		const start = Math.min(Math.max(0, clip.start), length);
+		const end = Math.min(Math.max(start, clip.end), length);
+		return end > start ? { start, end } : { start: 0, end: length };
+	});
+	const clipped = $derived(span.start > 0 || span.end < length);
+	/** The playhead to the frame, while a frame rate is given. */
+	const framed = $derived(fps && fps > 0 ? formatFrameClock(currentTime, fps) : null);
 
 	const SPEEDS = [1, 1.25, 1.5, 2, 0.5, 0.75];
 	const nextSpeed = $derived(SPEEDS[(SPEEDS.indexOf(playbackRate) + 1) % SPEEDS.length] ?? 1);
@@ -73,7 +101,7 @@
 </script>
 
 <div
-	class={cn('@container flex flex-col gap-1.5 px-3 py-2', className)}
+	class={cn('@container flex flex-col', compact ? 'px-2 py-1' : 'gap-1.5 px-3 py-2', className)}
 	role="group"
 	aria-label="Playback"
 	data-testid="media-transport"
@@ -81,19 +109,28 @@
 	<!-- The keys are taken in the capture phase, before the slider's own, so an arrow is five seconds. The slider's
 	     value is a position of a fixed number over the length (`SCRUB_STEPS`), whatever the length is; its value text
 	     says the time. -->
-	<div class="px-0.5" onkeydowncapture={onScrubKeys} role="presentation">
-		<Slider
-			value={scrubPosition(currentTime, length)}
-			min={0}
-			max={SCRUB_STEPS}
-			step={1}
-			disabled={!known}
-			trackClass="h-2"
-			aria-label={`Seek in the ${noun}`}
-			aria-valuetext={`${formatClock(currentTime)} of ${formatClock(length)}`}
-			onValueChange={(position) => seek(scrubTime(position, length))}
-		/>
-	</div>
+	{#snippet scrubber()}
+		<div
+			class="min-w-0 flex-1 px-0.5"
+			onkeydowncapture={onScrubKeys}
+			role="presentation"
+			data-testid="scrubber"
+			data-span={`${span.start.toFixed(2)}-${span.end.toFixed(2)}`}
+		>
+			<Slider
+				value={scrubPosition(currentTime - span.start, span.end - span.start)}
+				min={0}
+				max={SCRUB_STEPS}
+				step={1}
+				disabled={!known}
+				trackClass="h-2"
+				aria-label={clipped ? `Seek in the item's stretch of the ${noun}` : `Seek in the ${noun}`}
+				aria-valuetext={`${formatClock(currentTime)} of ${formatClock(length)}`}
+				onValueChange={(position) => seek(span.start + scrubTime(position, span.end - span.start))}
+			/>
+		</div>
+	{/snippet}
+	{#if !compact}{@render scrubber()}{/if}
 	<div class="flex items-center gap-1">
 		<Button
 			variant="ghost"
@@ -113,11 +150,27 @@
 			class="text-muted-foreground px-1 text-xs whitespace-nowrap tabular-nums"
 			data-testid="clock"
 		>
-			<span class="text-foreground">{formatClock(currentTime)}</span>
+			<span class="text-foreground">{framed ? framed.clock : formatClock(currentTime)}</span>
 			<span aria-hidden="true">/</span><span class="sr-only">of</span>
 			{formatClock(length)}
+			{#if framed}<span class="ml-1" data-testid="clock-frame">frame {framed.frame}</span>{/if}
 		</span>
-		<span class="flex-1"></span>
+		{#if compact}{@render scrubber()}{:else}<span class="flex-1"></span>{/if}
+		{#if clip && known}
+			<!-- The scrubber spans the item's stretch; the whole recording is one press away. -->
+			<Button
+				variant={whole ? 'secondary' : 'ghost'}
+				size="xs"
+				aria-pressed={whole}
+				title={whole
+					? `The scrubber spans the whole ${noun}: press to span the item's stretch`
+					: `The scrubber spans the item's stretch: press to span the whole ${noun}`}
+				data-testid="scrub-whole"
+				onclick={() => (whole = !whole)}
+			>
+				{whole ? `Whole ${noun}` : 'Item only'}
+			</Button>
+		{/if}
 		<Button
 			variant="ghost"
 			size="xs"

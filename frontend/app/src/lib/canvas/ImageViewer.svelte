@@ -100,6 +100,8 @@
 		const ctx: PixiContext = { app, plugins: { image, arrow: shapes, interaction: im } };
 		// The still, for the magnetic tool's corner maps.
 		im.setImageSource(image.imageElement);
+		// A box is kept within the picture it is drawn on.
+		im.frameOf = () => ({ width: image.imageWidth, height: image.imageHeight });
 		void loadLayer(ctx);
 		return () => {
 			im.destroy();

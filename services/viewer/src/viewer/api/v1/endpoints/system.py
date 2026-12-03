@@ -19,10 +19,13 @@ from viewer.api.security import READS_DATASET, CallerDep, CheckerDep, OptionalCa
 from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.pagination import Page, PaginationDep, build_page
 from viewer.schemas.system import ColumnKind, DbFacts, FilterColumn, HealthResponse, VllmPing
+from workbench.exceptions import NotFoundError
 from workbench.governed.deps import ANONYMOUS_SUBJECT
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.introspect import ColumnInfo
-from workbench.lancekit.registry import table_dataset
+from workbench.lancekit.keys import validate_doc_key
+from workbench.lancekit.predicate import eq
+from workbench.lancekit.registry import DatasetHandle, table_dataset
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.source_gate import admit
 from workbench.media.state import AppState, dataset_handle
@@ -188,25 +191,49 @@ def documents(
     """Documents gallery: the declared doc-level display fields, paged: a document's key, the titles and details the
     descriptor names that its table holds (the gallery names a document by its title, never by a column it was not
     given), and its duration."""
-    per_page = pagination.page_size
     handle = dataset_handle(state, dataset, caller)
+    shown = _document_columns(handle)
+    if shown is None:
+        return DocumentsPage.model_validate(build_page([], total=0, params=pagination).model_dump())
+    table, columns = shown
+    ds = table_dataset(handle, table)
+    # `count_rows()` STAYS unconditional. The audit proposed `total if page == 1 else None` and its own
+    # verifier withdrew the cost model: an unfiltered Lance count is answered from fragment metadata,
+    # not a table scan. Making `total` null on every later page would degrade the envelope for an
+    # unproven saving.
+    total = ds.count_rows()
+    tbl = ds.to_table(columns=columns, limit=pagination.page_size, offset=pagination.offset)
+    return DocumentsPage.model_validate(build_page(tbl.to_pylist(), total=total, params=pagination).model_dump())
+
+
+@router.get("/documents/{doc_id}", dependencies=[READS_DATASET])
+def document(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> dict[str, Any]:
+    """One document's display fields, as the gallery lists them: what names an item opened from a link, which
+    carries its key alone. 404 when the dataset declares no document or holds none by that key."""
+    handle = dataset_handle(state, dataset, caller)
+    doc_id = validate_doc_key(handle.declared, doc_id)
+    shown = _document_columns(handle)
+    if shown is None:
+        raise NotFoundError("the dataset declares no document")
+    table, columns = shown
+    rows = table_dataset(handle, table).to_table(columns=columns, filter=eq(handle.declared.identity.doc_key, doc_id), limit=1).to_pylist()
+    if not rows:
+        raise NotFoundError("no document by that key")
+    return rows[0]
+
+
+def _document_columns(handle: DatasetHandle) -> tuple[str, list[str]] | None:
+    """The document table and the columns a document is shown by (its key, the declared titles and details its table
+    holds, its duration), or None when the dataset declares no document."""
     declared = handle.declared
     binding = declared.document
     info = handle.descriptor.tables.get(binding.table) if binding is not None else None
     if binding is None or info is None:
-        return DocumentsPage.model_validate(build_page([], total=0, params=pagination).model_dump())
+        return None
     wanted = [
         declared.identity.doc_key,
         *declared.display.title,
         *[m.field for m in declared.display.metadata],
         DURATION_COLUMN,
     ]
-    columns = [c for c in dict.fromkeys(wanted) if info.column(c) is not None]
-    ds = table_dataset(handle, binding.table)
-    # `count_rows()` STAYS unconditional. The audit proposed `total if page == 1 else None` and its own
-    # verifier withdrew the cost model: an unfiltered Lance count is answered from fragment metadata,
-    # not a table scan. Making `total` null on every later page would degrade the envelope for an
-    # unproven saving.
-    total = ds.count_rows()
-    tbl = ds.to_table(columns=columns, limit=per_page, offset=pagination.offset)
-    return DocumentsPage.model_validate(build_page(tbl.to_pylist(), total=total, params=pagination).model_dump())
+    return binding.table, [c for c in dict.fromkeys(wanted) if info.column(c) is not None]

@@ -48,8 +48,9 @@ const COLUMNS: [string, DataType][] = [
 	['links', new Utf8()],
 ];
 
-/** The rows the canvas reads, each with the links leaving it as its `links` cell (`[{"name", "to_shape"}]`). */
-function ipc(rows: Row[], links: Draft['links']): Uint8Array {
+/** The rows the canvas reads, each with the links leaving it as its `links` cell (`[{"name", "to_shape"}]`). A spec
+ *  answering a task's work itself (`page.route`) builds its body here. */
+export function ipc(rows: Row[], links: Draft['links']): Uint8Array {
 	const leaving = (id: string): string =>
 		JSON.stringify(
 			links.filter((l) => l.from_shape === id).map((l) => ({ name: l.name, to_shape: l.to_shape })),

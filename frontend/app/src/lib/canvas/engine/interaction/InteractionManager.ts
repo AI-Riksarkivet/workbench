@@ -11,7 +11,7 @@ import { PencilTool } from '../tools/PencilTool.js';
 import { PointTool } from '../tools/PointTool.js';
 import { LineTool } from '../tools/LineTool.js';
 import { BrushTool } from '../tools/BrushTool.js';
-import { isAxisAlignedRect } from './geometry.js';
+import { isAxisAlignedRect, type Frame } from './geometry.js';
 import {
 	type CommitShape,
 	CURSOR_DRAW,
@@ -62,6 +62,10 @@ export class InteractionManager {
 	private imageSource: HTMLImageElement | null = null;
 	// Tools whose (a-few-hundred-ms) initWithImage has been fired — one init per image.
 	private readonly cvInitialized = new Set<string>();
+
+	/** The picture's size, read when a box is drawn or edited so it is kept within it (`keepInFrame`); set by the viewer
+	 *  that owns the picture, whose size a video learns only with its first frame. */
+	frameOf: (() => Frame | null) | null = null;
 
 	constructor(app: Application, arrowPlugin: ArrowDataPlugin) {
 		this.app = app;
@@ -244,34 +248,55 @@ export class InteractionManager {
 		this.selectedIndex = index;
 
 		// Attach editor only in edit mode
-		if (index !== null && this._editMode) {
-			const { x, y, w, h, polygon } = this.arrowPlugin.getGeometry(index);
-			const st = this.arrowPlugin.getShapeType(index);
-
-			if (st === 'point') {
-				// Points have no resizable geometry — no editor box.
-			} else if (st === 'mask') {
-				// Raster masks: a bounding-box editor lets you move/resize (and Delete)
-				// the mask. The sprite follows the geometry override (see syncMasks).
-				this.rectEditor.attach(index, x, y, w, h, null);
-				this.activeEditor = this.rectEditor;
-			} else if (
-				st === 'line' ||
-				st === 'baseline' ||
-				(polygon && polygon.length >= 6 && !isAxisAlignedRect(polygon))
-			) {
-				// Open polylines + free-form polygons → vertex editor (NOT a rect resize box).
-				this.polygonEditor.attach(index, x, y, w, h, polygon);
-				this.activeEditor = this.polygonEditor;
-			} else {
-				// Axis-aligned rectangles + oriented boxes → rect resize editor.
-				this.rectEditor.attach(index, x, y, w, h, null);
-				this.activeEditor = this.rectEditor;
-			}
-		}
+		if (index !== null && this._editMode) this.attachEditor(index);
 
 		this.arrowPlugin.highlightSet(this.selectedSet);
 		this.onSelect?.(index);
+	}
+
+	/** Whether a selected shape takes edits; one that does not (a locked track) is selected without handles. Set by the
+	 *  controller. */
+	canEdit: ((index: number) => boolean) | null = null;
+
+	/** The editor for the shape at `index`, at its geometry now: none for a point, for a shape not drawn here (a track
+	 *  outside the picture at the playhead), or for one that takes no edits. */
+	private attachEditor(index: number): void {
+		if (this.arrowPlugin.isHidden(index) || this.canEdit?.(index) === false) return;
+		const { x, y, w, h, polygon } = this.arrowPlugin.getGeometry(index);
+		const st = this.arrowPlugin.getShapeType(index);
+
+		if (st === 'point') {
+			// Points have no resizable geometry — no editor box.
+		} else if (st === 'mask') {
+			// Raster masks: a bounding-box editor lets you move/resize (and Delete)
+			// the mask. The sprite follows the geometry override (see syncMasks).
+			this.rectEditor.attach(index, x, y, w, h, null);
+			this.activeEditor = this.rectEditor;
+		} else if (
+			st === 'line' ||
+			st === 'baseline' ||
+			(polygon && polygon.length >= 6 && !isAxisAlignedRect(polygon))
+		) {
+			// Open polylines + free-form polygons → vertex editor (NOT a rect resize box).
+			this.polygonEditor.attach(index, x, y, w, h, polygon);
+			this.activeEditor = this.polygonEditor;
+		} else {
+			// Axis-aligned rectangles + oriented boxes → rect resize editor.
+			this.rectEditor.attach(index, x, y, w, h, null);
+			this.activeEditor = this.rectEditor;
+		}
+	}
+
+	/**
+	 * The selection's handles again, where its shape is drawn now: a track's box moves with the playhead, and leaves the
+	 * picture at an outside keyframe, where it has none. Nothing changes under a drag in progress.
+	 */
+	refreshEditor(): void {
+		if (this.activeEditor?.isDragging()) return;
+		this.activeEditor?.detach();
+		this.activeEditor = null;
+		if (this.selectedIndex !== null && this._editMode) this.attachEditor(this.selectedIndex);
+		this.arrowPlugin.highlightSet(this.selectedSet);
 	}
 
 	getSelectedIndex(): number | null {
@@ -360,6 +385,7 @@ export class InteractionManager {
 				};
 			},
 			getViewportScale: () => this.app.stage.scale.x,
+			getFrame: () => this.frameOf?.() ?? null,
 			getModifiers: () => this.modifiers,
 			setCursor: (cursor: string) => {
 				this.canvas.style.cursor = cursor;

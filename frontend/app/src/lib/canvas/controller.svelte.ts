@@ -45,7 +45,15 @@ import {
 	regionClasses,
 	submitBlockers,
 } from './classes.ts';
-import { boxAt, newTrackId, tracksFrom, type Track, type TrackRow } from './temporal/tracks.ts';
+import {
+	boxAt,
+	keyframeBeside,
+	newTrackId,
+	tracksFrom,
+	type Track,
+	type TrackRow,
+} from './temporal/tracks.ts';
+import { formatFrameClock } from '#lib/media/time/timeline.ts';
 import { type CompareShape, type DiffEntry, diffVersions } from './compare/compare.ts';
 import {
 	type AssistModel,
@@ -797,6 +805,8 @@ export class AnnotatorController implements Zoomable {
 			this.selectedIndex = index;
 			this._mirrorSelection(im.getSelectedSet());
 		};
+		// A locked track's box is selected without handles: it takes no edit until it is unlocked.
+		im.canEdit = (index) => !this._lockedRow(index);
 		im.onDirtyChange = (hasDirty) => {
 			if (hasDirty) this._geoDirty = true;
 		};
@@ -1194,7 +1204,7 @@ export class AnnotatorController implements Zoomable {
 	 *  from deleteSelected so a child row (a text-span tag's ✕) can be removed without first
 	 *  stealing the selection from the parent being annotated. */
 	deleteRow(i: number): void {
-		if (this.readOnly !== null) return;
+		if (this._refusesEdit(i)) return;
 		const t = this.table;
 		const id = t ? rawField(t, 'id', i) : null;
 		if (id) {
@@ -1284,7 +1294,7 @@ export class AnnotatorController implements Zoomable {
 
 	// ── inline field edits (canvas + overlay) + undo/redo ──
 	updateField(index: number, field: EditableField, value: string): void {
-		if (this.readOnly !== null) return;
+		if (this._refusesEdit(index)) return;
 		const t = this.table;
 		if (!t) return;
 		const before = effectiveField(t, this._overrides, field, index) ?? '';
@@ -2190,6 +2200,137 @@ export class AnnotatorController implements Zoomable {
 		return tracksFrom(rows);
 	});
 
+	/** Each track's number, in the order the tracks appear (`tracksFrom`): with its class, the name it goes by in the
+	 *  list, the inspector, the time line and every notice ("person #3"), so two objects of one class are told apart. */
+	readonly trackNumbers = $derived(new Map(this.tracks.map((t, i) => [t.group, i + 1])));
+
+	/** A track's name: its class and its number. */
+	trackName(group: string): string {
+		const track = this.tracks.find((t) => t.group === group);
+		return `${track?.label || 'Track'} #${this.trackNumbers.get(group) ?? '?'}`;
+	}
+
+	/** The track the selection is a keyframe of, or null. */
+	readonly selectedTrack = $derived.by<Track | null>(() => {
+		const index = this.selectedIndex;
+		if (index === null) return null;
+		return this.tracks.find((t) => t.keyframes.some((k) => k.index === index)) ?? null;
+	});
+
+	/** The tracks the person hid from the picture (they stay listed, and saved as they are), and those they locked
+	 *  against edits; both by group, for this visit. */
+	readonly hiddenTracks = new SvelteSet<string>();
+	readonly lockedTracks = new SvelteSet<string>();
+
+	toggleTrackHidden(group: string): void {
+		if (this.hiddenTracks.has(group)) this.hiddenTracks.delete(group);
+		else this.hiddenTracks.add(group);
+		this._syncTracks();
+	}
+
+	toggleTrackLocked(group: string): void {
+		if (this.lockedTracks.has(group)) this.lockedTracks.delete(group);
+		else this.lockedTracks.add(group);
+		this.ctx?.plugins.interaction.refreshEditor();
+	}
+
+	/** Whether an edit of row `index` is refused: the canvas takes none, or the row is a keyframe of a locked track, said
+	 *  in a notice. The doors every edit of an existing row goes through (`deleteRow`, `updateField`, a retime) ask it, so
+	 *  a lock holds whichever control or key the edit came from. */
+	private _refusesEdit(index: number): boolean {
+		if (this.readOnly !== null) return true;
+		if (!this._lockedRow(index)) return false;
+		const group = this.rows.find((r) => r.index === index)?.group ?? '';
+		this.notice = {
+			tone: 'error',
+			text: `${this.trackName(group)} is locked: unlock it to change it.`,
+		};
+		return true;
+	}
+
+	/** Whether the row is a keyframe of a locked track. */
+	private _lockedRow(index: number): boolean {
+		const group = this.rows.find((r) => r.index === index)?.group;
+		return !!group && this.lockedTracks.has(group);
+	}
+
+	/** The track a keyframe action is for: the one named, else the selection's. Null, with the reason said, when there is
+	 *  none, the canvas takes no edit, or the track is locked. */
+	private _actionTrack(group: string | undefined): Track | null {
+		if (!this.trackMode || this.readOnly !== null) return null;
+		const track = group ? this.tracks.find((t) => t.group === group) : (this.selectedTrack ?? null);
+		if (!track) {
+			this.notice = {
+				tone: 'error',
+				text: 'Select a track first: pick its box or its entry in the list.',
+			};
+			return null;
+		}
+		if (this.lockedTracks.has(track.group)) {
+			this.notice = {
+				tone: 'error',
+				text: `${this.trackName(track.group)} is locked: unlock it to change it.`,
+			};
+			return null;
+		}
+		return track;
+	}
+
+	/** Where the playhead is, to the hundredth, in a notice: the transport's clock. */
+	private _at(t: number): string {
+		return formatFrameClock(t, 0).clock;
+	}
+
+	/** A keyframe of the track at the playhead, as the box is drawn there: the moment its motion is pinned. */
+	keyframeHere(group?: string): void {
+		const track = this._actionTrack(group);
+		if (!track) return;
+		const name = this.trackName(track.group);
+		const at = this.timeCursor;
+		if (this._keyframeNear(track.group, at) !== null) {
+			this.notice = { tone: 'success', text: `${name} already has a keyframe at ${this._at(at)}.` };
+			return;
+		}
+		const box = boxAt(track, at, this.frameTolerance);
+		if (!box) {
+			this.notice = {
+				tone: 'error',
+				text: `${name} is outside the picture at ${this._at(at)}: bring it back in first.`,
+			};
+			return;
+		}
+		const row = track.keyframes[0];
+		this._appendInsert(
+			makeInsertRow({
+				shape_type: 'bbox',
+				x: box.x,
+				y: box.y,
+				width: box.width,
+				height: box.height,
+				t_start: at,
+				t_end: at,
+				label: row?.label ?? track.label,
+				group: track.group,
+			}),
+		);
+		this._syncTracks();
+		this.notice = { tone: 'success', text: `${name}: keyframe at ${this._at(at)}.` };
+	}
+
+	/** The time canvas's seek, which the inspector's keyframes and the transport's keyframe steps go through; set by the
+	 *  canvas that holds the media element. */
+	seekTime = $state.raw<((t: number) => void) | null>(null);
+
+	/** Go to the selected track's keyframe before (-1) or after (+1) the playhead. False when there is none that way. */
+	stepKeyframe(direction: -1 | 1): boolean {
+		const track = this.selectedTrack;
+		if (!track || !this.seekTime) return false;
+		const kf = keyframeBeside(track, this.timeCursor, direction, this.frameTolerance);
+		if (!kf) return false;
+		this.seekTime(kf.t);
+		return true;
+	}
+
 	/** The keyframe of the row's track at the playhead, within half a frame, or null. */
 	private _keyframeNear(group: string, at: number): { index: number } | null {
 		const track = this.tracks.find((tr) => tr.group === group);
@@ -2270,13 +2411,29 @@ export class AnnotatorController implements Zoomable {
 		}
 		const overrides = new Map<number, { x: number; y: number; w: number; h: number }>();
 		const hidden = new Set<number>();
+		const selected = this.selectedIndex;
+		let follow: number | null = null;
 		for (const track of this.tracks) {
-			const box = boxAt(track, this.timeCursor, this.frameTolerance);
+			// A hidden track is drawn nowhere.
+			const box = this.hiddenTracks.has(track.group)
+				? null
+				: boxAt(track, this.timeCursor, this.frameTolerance);
 			// The row that stands for the track: its keyframe at the playhead when there is one, so a drag there edits it.
 			const near = track.keyframes.find(
 				(k) => Math.abs(k.t - this.timeCursor) <= this.frameTolerance,
 			);
-			const shown = near ?? track.keyframes[0];
+			// Else the keyframe whose stretch holds the playhead (the last at or before it), so the inspector, Delete and a
+			// key act on the keyframe the reader is between, not on the track's first.
+			const before = track.keyframes.findLast((k) => k.t <= this.timeCursor + this.frameTolerance);
+			const shown = near ?? before ?? track.keyframes[0];
+			// A selected track stays selected as the playhead moves: the selection follows to the row that stands for it.
+			if (
+				selected !== null &&
+				shown &&
+				shown.index !== selected &&
+				track.keyframes.some((k) => k.index === selected)
+			)
+				follow = shown.index;
 			for (const kf of track.keyframes) if (kf !== shown || box === null) hidden.add(kf.index);
 			if (shown && box)
 				overrides.set(shown.index, { x: box.x, y: box.y, w: box.width, h: box.height });
@@ -2290,14 +2447,16 @@ export class AnnotatorController implements Zoomable {
 		}
 		arrow.setTrackDisplay(overrides, hidden);
 		arrow.sync();
+		// The selection's handles where its box is now, and none where it is outside the picture.
+		const im = this.ctx?.plugins.interaction;
+		if (follow !== null && !this.multiSelect) this._selectRow(follow);
+		else im?.refreshEditor();
 	}
 
 	/** Copy the selected track's box at the playhead to the frame `step` seconds on, as a keyframe there. */
 	copyToNextFrame(step: number): void {
-		const index = this.selectedIndex;
-		if (index === null || !this.trackMode || this.readOnly !== null) return;
-		const row = this.rows.find((r) => r.index === index);
-		const track = row ? this.tracks.find((tr) => tr.group === row.group) : undefined;
+		const track = this._actionTrack(undefined);
+		const row = track ? this.rows.find((r) => r.index === track.keyframes[0]?.index) : undefined;
 		const box = track ? boxAt(track, this.timeCursor, this.frameTolerance) : null;
 		if (!row || !track || !box) return;
 		const at = this.timeCursor + step;
@@ -2354,11 +2513,9 @@ export class AnnotatorController implements Zoomable {
 
 	/** Mark the selected track as leaving the picture at the playhead (an outside keyframe: a box of no area, the
 	 *  track absent from here to its next keyframe), or, on one already outside, bring it back as the box before it. */
-	toggleOutside(): void {
-		const index = this.selectedIndex;
-		if (index === null || !this.trackMode || this.readOnly !== null) return;
-		const row = this.rows.find((r) => r.index === index);
-		const track = row ? this.tracks.find((tr) => tr.group === row.group) : undefined;
+	toggleOutside(group?: string): void {
+		const track = this._actionTrack(group);
+		const row = track ? this.rows.find((r) => r.index === track.keyframes[0]?.index) : undefined;
 		if (!row || !track) return;
 		const at = this.timeCursor;
 		const near = this._keyframeNear(track.group, at);
@@ -2394,10 +2551,19 @@ export class AnnotatorController implements Zoomable {
 			);
 		}
 		this._syncTracks();
+		const now = this.tracks.find((t) => t.group === track.group);
+		const present = now ? boxAt(now, at, this.frameTolerance) !== null : false;
+		this.notice = {
+			tone: 'success',
+			text: present
+				? `${this.trackName(track.group)} is back in the picture at ${this._at(at)}.`
+				: `${this.trackName(track.group)} leaves the picture at ${this._at(at)}: it is not drawn until a keyframe brings it back.`,
+		};
 	}
 
 	/** Move a keyframe to another moment (its lane's drag), on the undo stack. */
 	retimeKeyframe(index: number, at: number): void {
+		if (this._refusesEdit(index)) return;
 		this.updateSegmentTime(index, at, at);
 	}
 
