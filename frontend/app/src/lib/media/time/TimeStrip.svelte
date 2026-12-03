@@ -9,13 +9,15 @@
 	// playing, the view follows the playhead.
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { appearance } from '@riksarkivet/ui/appearance';
-	import { RectRenderer, rgba } from '#lib/gpu/rects.ts';
+	import { RectRenderer } from '#lib/gpu/rects.ts';
+	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import { formatClock } from './timeline.ts';
 	import {
 		hitTest,
 		layout,
+		spanAtTime,
 		RULER,
 		stripHeight,
 		stripRects,
@@ -87,16 +89,18 @@
 	const known = $derived(Number.isFinite(duration) && duration > 0);
 
 	function readColours(): StripColours {
-		const style = getComputedStyle(document.documentElement);
-		const token = (name: string, fallback: string) =>
-			style.getPropertyValue(name).trim() || fallback;
 		return {
-			wave: rgba(token('--primary', '#3b82f6'), 0.85),
-			waveCut: rgba(token('--muted-foreground', '#888'), 0.18),
-			lane: rgba(token('--border', '#ddd'), 1),
-			tick: rgba(token('--muted-foreground', '#888'), 0.7),
-			playhead: rgba(token('--destructive', '#e11d48'), 1),
-			selection: rgba(token('--ring', '#3b82f6'), 1),
+			wave: themeRgba('--primary', '#3b82f6', 0.4),
+			waveRms: themeRgba('--primary', '#3b82f6', 0.9),
+			waveCut: themeRgba('--muted-foreground', '#888', 0.18),
+			// The zero line and the rows' rules are lines a reader must find, so the strong line, not the hairline
+			// `--border`, which is 9 % white on the dark themes.
+			baseline: themeRgba('--field-line', '#888', 0.9),
+			lane: themeRgba('--border-strong', '#ccc', 1),
+			tick: themeRgba('--muted-foreground', '#888', 0.7),
+			playhead: themeRgba('--destructive', '#e11d48', 1),
+			selection: themeRgba('--ring', '#3b82f6', 1),
+			parts: [themeRgba('--block-2', '#93c5fd', 1), themeRgba('--block-3', '#60a5fa', 1)],
 		};
 	}
 
@@ -206,6 +210,7 @@
 		}
 	}
 	function onpointermove(e: PointerEvent): void {
+		hover = point(e);
 		if (!pressed) return;
 		const h = hit(e);
 		if (seeking) onseek?.(Math.min(duration, Math.max(0, h.t)));
@@ -252,6 +257,33 @@
 			: formatClock(whole);
 	}
 
+	// A row of turns names its spans: the one under the pointer, or while the strip has the focus the one at the playhead,
+	// shown over the row, and the one at the playhead said to a screen reader.
+	let hover = $state<{ x: number; y: number } | null>(null);
+	let focused = $state(false);
+	const turnRows = $derived(layout(rows, wave).filter(({ row }) => row.turns));
+	const named = $derived.by(() => {
+		if (hover) {
+			const h = hitTest({ view, width, rows, wave, x: hover.x, y: hover.y, grab: 0 });
+			const at = h.area === 'row' ? turnRows.find(({ row }) => row.id === h.row) : undefined;
+			if (h.area === 'row' && at && h.span?.label) return { span: h.span, top: at.top, x: hover.x };
+		}
+		if (!focused) return null;
+		for (const { row, top } of turnRows) {
+			const span = spanAtTime(row, playhead);
+			if (span?.label) return { span, top, x: xOf(view, playhead, width) };
+		}
+		return null;
+	});
+	const speaking = $derived.by(() => {
+		if (!focused) return '';
+		for (const { row } of turnRows) {
+			const span = spanAtTime(row, playhead);
+			if (span?.label) return `${row.label}: ${span.label}`;
+		}
+		return '';
+	});
+
 	const tickLabels = $derived(width > 0 && known ? ticks(view, width) : []);
 	const rowTops = $derived(new Map(layout(rows, wave).map(({ top, row }) => [row.id, top])));
 	const zoomed = $derived(known && view.end - view.start < duration - 1e-6);
@@ -287,6 +319,9 @@
 		{onpointerdown}
 		{onpointermove}
 		{onpointerup}
+		onpointerleave={() => (hover = null)}
+		onfocus={() => (focused = true)}
+		onblur={() => (focused = false)}
 		onpointercancel={onpointerup}
 		{onwheel}
 		{onkeydown}
@@ -324,6 +359,17 @@
 			</p>
 		{/if}
 		{@render overlay?.({ view, width, top: (row) => rowTops.get(row) ?? 0 })}
+		{#if named}
+			<span
+				class="bg-popover text-popover-foreground border-border pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded border px-1.5 py-0.5 text-[11px] whitespace-nowrap tabular-nums shadow-sm"
+				style:left={`${Math.min(width - 60, Math.max(60, named.x))}px`}
+				style:top={`${named.top}px`}
+				aria-hidden="true"
+				data-testid="strip-named"
+			>
+				{named.span.label} · {formatClock(named.span.start)}–{formatClock(named.span.end)}
+			</span>
+		{/if}
 		{#if zoomed}
 			<span
 				class="bg-background/80 text-muted-foreground pointer-events-none absolute top-0 right-1 rounded px-1 text-[10px] tabular-nums"
@@ -335,6 +381,7 @@
 		<!-- What the canvas draws, for a reader that cannot see it: the stretch shown and each row with what it holds. -->
 		<div class="sr-only" data-testid="strip-summary">
 			<p>{formatClock(view.start)} to {formatClock(view.end)} shown</p>
+			<p aria-live="polite" data-testid="strip-speaking">{speaking}</p>
 			<ul>
 				{#each rows as row (row.id)}
 					<li

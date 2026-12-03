@@ -1,16 +1,27 @@
-"""A recording's waveform: the min and max of its sound per short stretch of time, decoded once from its blob.
+"""A recording's waveform: the levels of its sound per short stretch of time, decoded once from its blob.
 
-The waveform a labeling canvas draws an hour of sound with cannot be the sound itself: an hour of 16 kHz mono is 115 MB of
-samples, which the browser would have to fetch and decode whole (Web Audio's ``decodeAudioData`` takes the whole file and
-answers the whole decoded buffer). So the viewer decodes it here, once, and answers only its peaks: for each bucket of
-``1 / rate`` seconds the smallest and largest sample, as signed bytes. The browser builds its coarser zoom levels from
-these by taking min and max over neighbouring buckets (`#lib/media/time/waveform/peaks.ts`).
+The waveform a labeling canvas draws an hour of sound with cannot be the sound itself: an hour of 48 kHz stereo is 1.4 GB
+of samples, which the browser would have to fetch and decode whole (Web Audio's ``decodeAudioData`` takes the whole file
+and answers the whole decoded buffer). So the viewer decodes it here, once, and answers only its levels: for each bucket
+of ``1 / rate`` seconds the magnitude of its most negative sample, of its most positive sample, and its loudest channel's RMS, each in
+decibels below full scale over :data:`FLOOR_DB` .. 0 and sent as one unsigned byte (0 at or below the floor, 255 at full
+scale). The browser builds its coarser zoom levels from these (`#lib/media/time/waveform/peaks.ts`).
+
+WHY DECIBELS. Sound is heard, and spoken, on a log scale: a quiet speaker at -46 dBFS is 0.5 % of full scale, which a
+linear byte draws as one level of 127 and a lane as a hairline. On decibels over 60 dB it is a quarter of the lane, and
+a shout is still the whole of it. 60 dB is the range a waveform editor shows by default, below which recorded room
+noise sits; a byte gives it 0.24 dB a step. A log scale in decibels states its own range (the answer's ``floor_db``),
+where mu-law's curve has no floor a reader can name. The RMS beside the peaks is what keeps a loud passage readable:
+its peaks fill the lane, and the RMS inside them still rises and falls with the voice.
 
 WHAT IS LIBRARY AND WHAT IS NOT. Demuxing and decoding any container and codec is FFmpeg's, through PyAV (its wheels carry
 the libraries): the blob is handed to it as a file object, read through Lance's blob API in ranges, and decoded packet by
-packet, so a recording is never held whole. Downmixing to one channel and resampling to :data:`DECODE_RATE` is FFmpeg's
-resampler. The reduction of each bucket to its min and max is numpy over the resampled samples, which is the whole of
-what a peaks tool (BBC's audiowaveform) computes; it is a few lines here rather than a second binary in the image.
+packet, so a recording is never held whole. Converting each frame to planar float at the stream's own rate is FFmpeg's
+resampler, which changes no rate: a bucket's extremes and power are taken over the decoded samples themselves, with no
+resampling filter between (measured on a 63-minute AAC soundtrack: 2.1 s of a 3.6 s decode went to resampling to
+8 kHz mono, and none of it is needed for an envelope). The reduction is numpy over a few seconds of frames at a time,
+which is the whole of what a peaks tool (BBC's audiowaveform) computes; it is a few lines here rather than a second
+binary in the image.
 
 BOUNDS, each reported in the answer's ``cut`` when it stopped the decode: the bytes read from the blob
 (:data:`MAX_READ_BYTES`), the length decoded (:data:`MAX_SECONDS`), and the time spent (:data:`DEADLINE_SECONDS`). The
@@ -35,12 +46,9 @@ from av.container import InputContainer
 from pydantic import BaseModel
 
 
-#: The rate the sound is resampled to before its peaks are taken: a peak is the envelope, and 8 kHz keeps every
-#: envelope a person can see at the finest zoom while costing a sixth of 48 kHz to decode into.
-DECODE_RATE: Final = 8_000
 #: Buckets per second for a recording short enough to have them all (`MAX_BUCKETS` / this = one hour).
 FINE_RATE: Final = 100
-#: The most buckets one answer carries: two signed bytes each, so at most 720 KB before base64.
+#: The most buckets one answer carries: three bytes each, so at most 1.08 MB before base64.
 MAX_BUCKETS: Final = 360_000
 #: The most seconds of sound decoded.
 MAX_SECONDS: Final = 4 * 3600
@@ -48,17 +56,22 @@ MAX_SECONDS: Final = 4 * 3600
 MAX_READ_BYTES: Final = 2 * 1024**3
 #: The longest a decode may take.
 DEADLINE_SECONDS: Final = 120.0
+#: The bottom of the scale a level is sent on, in dBFS: a level of 0 is this or quieter, 255 is full scale.
+FLOOR_DB: Final = -60.0
 #: How many packets are decoded between two checks of the deadline and of whether anyone still waits.
 _CHECK_EVERY: Final = 64
+#: How many seconds of decoded frames are reduced at once: numpy over one frame at a time costs more than the decode.
+_REDUCE_SECONDS: Final = 4
 
 
 type Cut = Literal["bytes", "length", "time"]
 
 
 class Peaks(BaseModel):
-    """A recording's waveform peaks.
+    """A recording's waveform levels.
 
-    ``peaks`` is base64 of signed bytes, two per bucket (the bucket's min, then its max, each the sample times 127),
+    ``levels`` is base64 of unsigned bytes, three per bucket: the bucket's most negative sample's magnitude, its most
+    positive sample, and its loudest channel's RMS, each ``255 * (dBFS - floor_db) / -floor_db`` clamped to 0..255,
     ``rate`` buckets per second from time 0. ``decoded`` is how many seconds the buckets cover, which falls short of
     ``duration`` only when ``cut`` says why. ``audio`` is false for a container with no sound: no buckets, and the
     duration still answered so a time axis can be drawn.
@@ -68,7 +81,8 @@ class Peaks(BaseModel):
     decoded: float
     rate: float
     audio: bool
-    peaks: str
+    floor_db: float = FLOOR_DB
+    levels: str
     cut: Cut | None = None
 
 
@@ -107,29 +121,64 @@ class _BoundedReader(io.RawIOBase):
         return n
 
 
-def _samples_per_bucket(duration: float) -> int:
-    """The decoded samples one bucket spans: :data:`FINE_RATE` buckets a second, fewer when that would pass
-    :data:`MAX_BUCKETS` over the recording's ``duration`` (unknown: 0)."""
-    fine = DECODE_RATE // FINE_RATE
+def _samples_per_bucket(duration: float, sample_rate: int) -> int:
+    """The decoded samples one bucket spans at ``sample_rate``: :data:`FINE_RATE` buckets a second, fewer when that
+    would pass :data:`MAX_BUCKETS` over the recording's ``duration`` (unknown: 0)."""
+    fine = max(1, round(sample_rate / FINE_RATE))
     if duration <= 0:
         return fine
-    return max(fine, math.ceil(min(duration, MAX_SECONDS) * DECODE_RATE / MAX_BUCKETS))
+    return max(fine, math.ceil(min(duration, MAX_SECONDS) * sample_rate / MAX_BUCKETS))
 
 
-def _fold(low: np.ndarray, high: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
+class _Buckets(BaseModel, arbitrary_types_allowed=True):
+    """Per bucket: the most negative sample's magnitude, the most positive sample (each 0 when the bucket has none of
+    that sign), and the loudest channel's mean of its squared samples."""
+
+    neg: np.ndarray
+    pos: np.ndarray
+    power: np.ndarray
+
+
+def _reduce(samples: np.ndarray, spb: int) -> _Buckets:
+    """``samples`` (channels by samples, a whole number of buckets of ``spb``) reduced to their buckets: the peaks over
+    every channel's samples, and the power of the loudest channel. A mean over the channels would put speech in the centre
+    channel of a 5.1 mix 7.8 dB below what it is, and its peaks are already the loudest channel's."""
+    buckets = samples.reshape(samples.shape[0], -1, spb)
+    return _Buckets(
+        neg=np.maximum(-buckets.min(axis=(0, 2)), 0.0),
+        pos=np.maximum(buckets.max(axis=(0, 2)), 0.0),
+        power=np.square(buckets).mean(axis=2).max(axis=0),
+    )
+
+
+def _fold(b: _Buckets) -> tuple[_Buckets, int]:
     """The buckets folded by the least whole factor that brings them within :data:`MAX_BUCKETS`, and that factor.
 
     The bucket size is chosen from the length the container declares, which any header can misstate; what was decoded
     is bounded by :data:`MAX_SECONDS`, so the buckets before folding are bounded too, and folding keeps the answer's
     bound whatever the header said. A last group short of the factor is a bucket of its own, as a last partial bucket
-    is."""
-    if low.size <= MAX_BUCKETS:
-        return low, high, 1
-    factor = math.ceil(low.size / MAX_BUCKETS)
-    pad = -low.size % factor
-    folded_low = np.concatenate((low, np.full(pad, np.inf, dtype=low.dtype))).reshape(-1, factor).min(axis=1)
-    folded_high = np.concatenate((high, np.full(pad, -np.inf, dtype=high.dtype))).reshape(-1, factor).max(axis=1)
-    return folded_low, folded_high, factor
+    is: its peaks are its own and its power the mean of what it holds."""
+    if b.neg.size <= MAX_BUCKETS:
+        return b, 1
+    factor = math.ceil(b.neg.size / MAX_BUCKETS)
+    pad = -b.neg.size % factor
+
+    def grouped(values: np.ndarray, fill: float) -> np.ndarray:
+        return np.concatenate((values, np.full(pad, fill, dtype=values.dtype))).reshape(-1, factor)
+
+    return _Buckets(
+        neg=grouped(b.neg, 0.0).max(axis=1),
+        pos=grouped(b.pos, 0.0).max(axis=1),
+        power=np.nanmean(grouped(b.power, np.nan), axis=1),
+    ), factor
+
+
+def _levels(b: _Buckets) -> bytes:
+    """The buckets on the decibel scale, three bytes each (see :class:`Peaks`)."""
+    with np.errstate(divide="ignore"):
+        decibels = np.stack((20 * np.log10(b.neg), 20 * np.log10(b.pos), 10 * np.log10(b.power)), axis=1)
+    scaled = np.round(255 * (decibels - FLOOR_DB) / -FLOOR_DB)
+    return np.clip(np.nan_to_num(scaled, nan=0.0, neginf=0.0), 0, 255).astype(np.uint8).tobytes()
 
 
 def _duration_of(container: InputContainer, stream: AudioStream | None) -> float:
@@ -139,7 +188,7 @@ def _duration_of(container: InputContainer, stream: AudioStream | None) -> float
 
 
 def peaks_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], None] = lambda: None) -> Peaks:
-    """The waveform peaks of the media ``source`` holds.
+    """The waveform levels of the media ``source`` holds.
 
     ``check`` is called between packets and raises to stop the decode (nobody waits for it any more); the bounds above
     stop it too, and say so in ``cut``.
@@ -153,26 +202,45 @@ def peaks_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], No
         stream = container.streams.audio[0] if container.streams.audio else None
         duration = _duration_of(container, stream)
         if stream is None:
-            return Peaks(duration=duration, decoded=0.0, rate=float(FINE_RATE), audio=False, peaks="")
-        spb = _samples_per_bucket(duration)
-        max_samples = MAX_SECONDS * DECODE_RATE
-        resampler = av.AudioResampler(format="flt", layout="mono", rate=DECODE_RATE)
-        lows: list[np.ndarray] = []
-        highs: list[np.ndarray] = []
-        carry = np.zeros(0, dtype=np.float32)
+            return Peaks(duration=duration, decoded=0.0, rate=float(FINE_RATE), audio=False, levels="")
+        sample_rate = stream.codec_context.sample_rate or stream.rate or 48_000
+        spb = _samples_per_bucket(duration, sample_rate)
+        max_samples = MAX_SECONDS * sample_rate
+        # Planar float at the stream's own rate and layout: for most decoders (AAC, Opus, MP3, Vorbis) what they already
+        # give, so a format conversion at most, never a resampling filter. Each channel's plane is read as it lies.
+        planar = av.AudioResampler(format="fltp", layout=stream.codec_context.layout, rate=sample_rate)
+        channels = stream.codec_context.layout.nb_channels or 1
+        reduced: list[_Buckets] = []
+        pending: list[list[np.ndarray]] = [[] for _ in range(channels)]
+        held = 0
         taken = 0
         cut: Cut | None = None
 
-        def take(samples: np.ndarray) -> None:
-            nonlocal carry, taken
-            joined = np.concatenate((carry, samples)) if carry.size else samples
-            whole = joined.size // spb
+        def reduce_pending(*, final: bool) -> None:
+            nonlocal held
+            if held == 0:
+                return
+            joined = np.stack([np.concatenate(plane) for plane in pending])
+            whole = held // spb
             if whole:
-                buckets = joined[: whole * spb].reshape(whole, spb)
-                lows.append(buckets.min(axis=1))
-                highs.append(buckets.max(axis=1))
-            carry = joined[whole * spb :]
-            taken += samples.size
+                reduced.append(_reduce(joined[:, : whole * spb], spb))
+            rest = joined[:, whole * spb :]
+            if final and rest.shape[1]:
+                reduced.append(_reduce(rest, rest.shape[1]))
+                rest = rest[:, :0]
+            for plane, left in zip(pending, rest, strict=True):
+                plane[:] = [left] if left.size else []
+            held = rest.shape[1]
+
+        def keep(frames: list[av.AudioFrame]) -> None:
+            nonlocal held, taken
+            for out in frames:
+                for plane, data in zip(pending, out.planes, strict=True):
+                    plane.append(np.frombuffer(data, dtype=np.float32, count=out.samples))
+                held += out.samples
+                taken += out.samples
+            if held >= _REDUCE_SECONDS * sample_rate:
+                reduce_pending(final=False)
 
         stream.codec_context.thread_type = "AUTO"
         # Every stream's packets come back, so the checks run between a video's packets too: demuxing the sound alone
@@ -188,38 +256,34 @@ def peaks_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], No
             if packet.stream is not stream:
                 continue
             for frame in packet.decode():
-                if not isinstance(frame, av.AudioFrame):
-                    continue
-                for out in resampler.resample(frame):
-                    take(out.to_ndarray()[0].astype(np.float32, copy=False))
+                if isinstance(frame, av.AudioFrame):
+                    keep(planar.resample(frame))
             if taken >= max_samples:
                 cut = "length"
                 break
         else:
-            for out in resampler.resample(None):
-                take(out.to_ndarray()[0].astype(np.float32, copy=False))
+            keep(planar.resample(None))
             if reader.exhausted:
                 cut = "bytes"
-        if carry.size:
-            lows.append(carry.min(keepdims=True))
-            highs.append(carry.max(keepdims=True))
-    low = np.concatenate(lows) if lows else np.zeros(0, dtype=np.float32)
-    high = np.concatenate(highs) if highs else np.zeros(0, dtype=np.float32)
-    low, high, fold = _fold(low, high)
-    pairs = np.empty(low.size * 2, dtype=np.int8)
-    pairs[0::2] = np.clip(np.round(low * 127), -127, 127)
-    pairs[1::2] = np.clip(np.round(high * 127), -127, 127)
-    decoded = min(taken, max_samples) / DECODE_RATE
+        reduce_pending(final=True)
+    empty = np.zeros(0, dtype=np.float32)
+    joined = _Buckets(
+        neg=np.concatenate([b.neg for b in reduced]) if reduced else empty,
+        pos=np.concatenate([b.pos for b in reduced]) if reduced else empty,
+        power=np.concatenate([b.power for b in reduced]) if reduced else empty,
+    )
+    folded, fold = _fold(joined)
+    decoded = min(taken, max_samples) / sample_rate
     return Peaks(
         # The container's own length where it is longer (a film's picture can outlast its sound), else what was decoded:
         # a header can claim any length, and the sound that was there is the length the waveform covers.
         duration=max(duration, decoded),
         decoded=decoded,
-        rate=DECODE_RATE / (spb * fold),
+        rate=sample_rate / (spb * fold),
         audio=True,
-        peaks=base64.b64encode(pairs.tobytes()).decode("ascii"),
+        levels=base64.b64encode(_levels(folded)).decode("ascii"),
         cut=cut,
     )
 
 
-__all__ = ["DEADLINE_SECONDS", "DECODE_RATE", "FINE_RATE", "MAX_BUCKETS", "MAX_READ_BYTES", "MAX_SECONDS", "Peaks", "peaks_of"]
+__all__ = ["DEADLINE_SECONDS", "FINE_RATE", "FLOOR_DB", "MAX_BUCKETS", "MAX_READ_BYTES", "MAX_SECONDS", "Peaks", "peaks_of"]

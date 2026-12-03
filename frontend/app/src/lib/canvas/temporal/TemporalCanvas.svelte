@@ -31,6 +31,7 @@
 	import TranscriptView from '#lib/media/time/TranscriptView.svelte';
 	import {
 		layout,
+		partsLabel,
 		type StripHit,
 		type StripRow,
 		type StripSpan,
@@ -39,6 +40,8 @@
 	import { formatClock } from '#lib/media/time/timeline.ts';
 	import { wholeView, xOf, zoomAt, type TimeView } from '#lib/media/time/view.ts';
 	import { rgba } from '#lib/gpu/rects.ts';
+	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
+	import { speakerRanks, speakerToken } from '#lib/media/time/speakers.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { ArrowDataPlugin, InteractionManager, type PixiContext } from '../engine/index.ts';
 	import ClassPicker from '../ClassPicker.svelte';
@@ -245,7 +248,6 @@
 		}
 		return c;
 	};
-	const SPEAKER_COLOURS = ['#7c3aed', '#0d9488', '#d97706', '#db2777', '#2563eb', '#65a30d'];
 
 	const regions = $derived<Region[]>(
 		controller.rows
@@ -274,32 +276,34 @@
 
 	const stripRows = $derived.by<StripRow[]>(() => {
 		const out: StripRow[] = [];
-		const speakers = [...new Set(turns.map((t) => t.speaker))];
+		const ranks = speakerRanks(turns);
+		const speakers = [...ranks.keys()];
 		speakers.forEach((speaker, i) =>
 			out.push({
 				id: `speaker:${speaker}`,
 				label: speaker,
 				height: 16,
+				turns: true,
 				spans: turns
 					.filter((t) => t.speaker === speaker)
 					.map((t, j) => ({
 						key: `${speaker}:${j}`,
 						start: t.start,
 						end: t.end,
-						colour: colour(SPEAKER_COLOURS[i % SPEAKER_COLOURS.length] ?? '#888', 0.9),
+						colour: themeRgba(speakerToken(i), '#888888'),
+						label: speaker,
 					})),
 			}),
 		);
 		if (parts.length > 0)
 			out.push({
 				id: 'parts',
-				label: kind === 'video' ? 'Shots' : 'Segments',
-				height: 18,
+				label: partsLabel(parts),
+				height: 22,
 				spans: parts.map((p, i) => ({
 					key: `part:${i}`,
 					start: p.start,
 					end: p.end,
-					colour: colour('#94a3b8', p.own ? 1 : 0.6),
 					selected: p.own,
 				})),
 			});
@@ -310,6 +314,7 @@
 				id: `track:${track.group}`,
 				label: track.label || 'Track',
 				height: 20,
+				edges: true,
 				spans: presence(track, duration).map((p, i) => ({
 					key: `${track.group}:${i}`,
 					start: p.start,
@@ -330,6 +335,7 @@
 				id: `regions:${lane}`,
 				label: lane === 0 ? 'Regions' : '',
 				height: 24,
+				edges: true,
 				spans: shown
 					.filter((r) => lanes.get(r.index) === lane)
 					.map((r): StripSpan => {
@@ -363,6 +369,7 @@
 					id: `compared:${lane}`,
 					label: lane === 0 ? (controller.compare?.name ?? 'Compared') : '',
 					height: 20,
+					edges: true,
 					spans: compared
 						.filter((e) => comparedLanes.get(e.theirs?.index ?? 0) === lane)
 						.map((e) => ({

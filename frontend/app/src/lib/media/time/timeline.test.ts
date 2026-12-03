@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatClock, spanAt } from './timeline.ts';
+import { formatClock, scrubPosition, scrubTime, SCRUB_STEPS, spanAt } from './timeline.ts';
 
 const spans = [
 	{ start: 1, end: 2 },
@@ -30,5 +30,35 @@ describe('formatClock', () => {
 	});
 	it('reads 0:00 for a length not yet known', () => {
 		expect(formatClock(Number.NaN)).toBe('0:00');
+	});
+});
+
+describe('the scrubber', () => {
+	// Its positions are a fixed number over any length, so an hour costs the slider what six seconds do.
+	it.each([
+		{ length: 6, middle: 3 },
+		{ length: 3600, middle: 1800 },
+	])(
+		'maps its ends and middle to the start, the middle and the end of $length s',
+		({ length, middle }) => {
+			expect([0, SCRUB_STEPS / 2, SCRUB_STEPS].map((p) => scrubTime(p, length))).toEqual([
+				0,
+				middle,
+				length,
+			]);
+			expect([0, middle, length].map((t) => scrubPosition(t, length))).toEqual([
+				0,
+				SCRUB_STEPS / 2,
+				SCRUB_STEPS,
+			]);
+		},
+	);
+
+	it('holds a time past either end, or a length not yet known, at the ends', () => {
+		expect([scrubPosition(-1, 60), scrubPosition(61, 60), scrubPosition(5, 0)]).toEqual([
+			0,
+			SCRUB_STEPS,
+			0,
+		]);
 	});
 });

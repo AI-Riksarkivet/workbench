@@ -25,6 +25,36 @@
 	--color-highlight: var(--highlight);
 }
 
+/* The speakers' colours (`#lib/media/time/speakers.ts`): the seven who speak longest each have their own, and every
+   other speaker is `--speaker-other`, named on hover and focus wherever turns are drawn, so colour never has to tell
+   apart more speakers than it can. A categorical data palette, which no design-system token expresses. Each mode's set
+   was chosen by search over OKLCH, with the other speakers' grey: every fill stands at 3:1 or more against the panel
+   (WCAG 2.2 § 1.4.11), and every two of the eight are at least 0.16 apart in OKLab (0.18 in dark), and still 0.10 apart
+   (0.11 in dark) as a deuteranope or a protanope sees them (Machado et al. 2009), lightness carrying what hue cannot.
+   Held in the browser by `e2e/player.spec.ts`. The light set is on `.light` too, as the design system's tokens are, so
+   a part of the page held light under a dark root reads the light set. */
+:root,
+.light {
+	--speaker-1: oklch(64% 0.22 30);
+	--speaker-2: oklch(48% 0.16 36);
+	--speaker-3: oklch(60% 0.12 168);
+	--speaker-4: oklch(42% 0.24 264);
+	--speaker-5: oklch(64% 0.1 288);
+	--speaker-6: oklch(40% 0.16 306);
+	--speaker-7: oklch(62% 0.28 312);
+	--speaker-other: var(--muted-foreground);
+}
+
+.dark {
+	--speaker-1: oklch(59% 0.22 12);
+	--speaker-2: oklch(73% 0.18 48);
+	--speaker-3: oklch(87% 0.14 90);
+	--speaker-4: oklch(89% 0.16 174);
+	--speaker-5: oklch(55% 0.1 222);
+	--speaker-6: oklch(57% 0.2 288);
+	--speaker-7: oklch(75% 0.2 318);
+}
+
 /* bits-ui's Popover content fades its opacity in and out; held to the popover surface and the one elevated shadow, so a
    menu never renders faint over the results under it. */
 [data-popover-content][data-state='open'],

@@ -373,8 +373,9 @@ async def document_peaks(
     dataset_id: str,
     doc_id: Annotated[str, Path(min_length=1, max_length=256)],
 ) -> Response:
-    """The waveform of a document's sound (a recording, or a video's soundtrack): each bucket's min and max, decoded once
-    from the document's media blob as a stream and kept per (dataset, documents table, version, document)
+    """The waveform of a document's sound (a recording, or a video's soundtrack): each bucket's peaks and RMS as levels on
+    a decibel scale, decoded once from the document's media blob as a stream and kept per (dataset, documents table,
+    version, document) under the levels' own key, so no answer of another format is ever served from the cache
     (`viewer.services.peaks`). Read as the caller like every door here, the document id checked against the dataset's
     identity before any read. Answers ``Peaks``; 404 for a dataset with no documents table, a document it does not hold
     or an empty media cell, and for a media file that is not where its row resolves to (it names where it looked), 403
@@ -411,4 +412,4 @@ async def document_peaks(
         except av.FFmpegError as exc:
             raise UnreadableMedia(f"document {doc!r}'s media could not be decoded: {exc}") from exc
 
-    return _json(await _answer(request, state, settings, opened, "peaks", doc, build, heavy=True))
+    return _json(await _answer(request, state, settings, opened, "levels-dbfs", doc, build, heavy=True))

@@ -3,9 +3,8 @@ import type { Page } from '@playwright/test';
 // A real recording for the specs that play one: the stand-in viewer's signed links serve pictures, and an element
 // handed a picture fails to decode it.
 
-/** A silent mono WAV, `seconds` long, at 8 kHz: a real recording for the element to play. */
-function silentWav(seconds: number): Buffer {
-	const rate = 8000;
+/** A silent mono WAV, `seconds` long, at `rate` Hz: a real recording for the element to play. */
+function silentWav(seconds: number, rate: number): Buffer {
 	const data = rate * seconds * 2;
 	const wav = Buffer.alloc(44 + data);
 	wav.write('RIFF', 0);
@@ -23,10 +22,11 @@ function silentWav(seconds: number): Buffer {
 	return wav;
 }
 
-/** Every signed link on the page serves a thirty-second silent WAV, in the byte ranges the element asks for, as a media
- *  server does, so it can seek. */
-export async function serveRecording(page: Page): Promise<void> {
-	const wav = silentWav(30);
+/** Every signed link on the page serves a silent WAV, thirty seconds long unless `seconds` says otherwise, in the byte
+ *  ranges the element asks for, as a media server does, so it can seek. A long one is sampled at 3 kHz, the least a
+ *  browser plays, so an hour is 22 MB. */
+export async function serveRecording(page: Page, seconds = 30): Promise<void> {
+	const wav = silentWav(seconds, seconds > 60 ? 3000 : 8000);
 	await page.route('**/api/viewer/api/signed-media/*', (route) => {
 		const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
 		if (!range)

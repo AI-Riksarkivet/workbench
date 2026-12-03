@@ -20,6 +20,24 @@ export function formatClock(seconds: number): string {
 }
 
 /**
+ * The scrubber's positions: a fixed number over any length, so a seek slider costs the same for six seconds as for
+ * four hours (a slider computes something per step it can take, and one step per hundredth of a second over an hour is
+ * 360,000 of them). A thousand is finer than a pixel on any track narrower than a thousand pixels, so a press lands on
+ * the time under the pointer, and the keys step in seconds rather than in positions.
+ */
+export const SCRUB_STEPS = 1000;
+
+const unit = (x: number): number => Math.min(1, Math.max(0, Number.isFinite(x) ? x : 0));
+
+/** The scrubber's position for time `t` of a recording `length` seconds long; 0 while the length is not known. */
+export const scrubPosition = (t: number, length: number): number =>
+	length > 0 ? Math.round(unit(t / length) * SCRUB_STEPS) : 0;
+
+/** The time the scrubber's `position` stands for in a recording `length` seconds long. */
+export const scrubTime = (position: number, length: number): number =>
+	unit(position / SCRUB_STEPS) * Math.max(0, length);
+
+/**
  * The span the playhead at `t` is in: the one whose `[start, end)` holds it, else, in a gap between spans (the
  * silence between two segments), the last one that began before it, so a view that follows the playhead stays
  * where it is. -1 before the first span begins. Spans are in order of their start.

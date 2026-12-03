@@ -1,47 +1,50 @@
 import { describe, expect, it } from 'vitest';
-import { columnsFor, decodePeaks, halve, waveformOf } from './peaks.ts';
+import { columnsFor, decodeLevels, halve, waveformOf } from './peaks.ts';
 
-/** Signed bytes, base64: what the viewer answers. */
-const b64 = (bytes: number[]): string =>
-	btoa(String.fromCharCode(...bytes.map((b) => (b + 256) % 256)));
+/** Bytes, base64: what the viewer answers. */
+const b64 = (bytes: number[]): string => btoa(String.fromCharCode(...bytes));
+
+const answer = (levels: number[], rest: { duration: number; decoded: number; rate: number }) => ({
+	...rest,
+	audio: true,
+	floor_db: -60,
+	levels: b64(levels),
+	cut: rest.decoded < rest.duration ? ('time' as const) : null,
+});
 
 describe('a waveform', () => {
-	it('decodes the answer’s signed bytes to [-1, 1]', () => {
-		expect([...decodePeaks(b64([-127, 127, 0, 64]))]).toEqual([-1, 1, 0, Math.fround(64 / 127)]);
+	it('decodes the answer’s bytes to fractions of its scale', () => {
+		expect([...decodeLevels(b64([0, 255, 51]))]).toEqual([0, 1, Math.fround(0.2)]);
 	});
 
-	it('halves a level by the min of two mins and the max of two maxes, keeping an odd last bucket', () => {
-		const level = { rate: 4, values: new Float32Array([-0.5, 0.25, -0.25, 1, -1, 0.5]) };
-		expect(halve(level)).toEqual({ rate: 2, values: new Float32Array([-0.5, 1, -1, 0.5]) });
+	it('halves a level by the larger of each peak and the RMS of the joined power, keeping an odd last bucket', () => {
+		// Full scale and the floor join to half the power, −3 dB: 1 − 3.0103 / 60 of the scale.
+		const level = { rate: 4, values: new Float32Array([0.5, 0.25, 1, 0.75, 1, 0, 0.1, 0.2, 0.3]) };
+		const halved = halve(level, -60);
+		expect(halved.rate).toBe(2);
+		expect([...halved.values].map((v) => Number(v.toFixed(4)))).toEqual([
+			0.75, 1, 0.9498, 0.1, 0.2, 0.3,
+		]);
 	});
 
 	it('is built down to a level of at most the floor', () => {
-		const answer = {
-			duration: 8,
-			decoded: 8,
-			rate: 1,
-			audio: true,
-			peaks: b64(Array(16).fill(10)),
-			cut: null,
-		};
-		expect(waveformOf(answer, 2).levels.map((l) => l.values.length / 2)).toEqual([8, 4, 2]);
+		const built = waveformOf(answer(Array(24).fill(10), { duration: 8, decoded: 8, rate: 1 }), 2);
+		expect(built.levels.map((l) => l.values.length / 3)).toEqual([8, 4, 2]);
 	});
 
 	it('draws each column from the coarsest level still finer than a column, nothing past what the decode covered', () => {
-		const answer = {
-			duration: 4,
-			decoded: 2,
-			rate: 2,
-			audio: true,
-			peaks: b64([-10, 10, -20, 20, -30, 30, -40, 40]),
-			cut: 'time' as const,
-		};
-		const columns = columnsFor(waveformOf(answer, 1), 0, 4, 4);
-		expect([...columns].map((v) => (Number.isNaN(v) ? 'gap' : Math.round(v * 127)))).toEqual([
-			-20,
-			20,
-			-40,
+		const levels = [10, 20, 0, 40, 30, 0, 50, 60, 0, 80, 70, 0];
+		const built = waveformOf(answer(levels, { duration: 4, decoded: 2, rate: 2 }), 1);
+		const columns = columnsFor(built, 0, 4, 4);
+		expect([...columns].map((v) => (Number.isNaN(v) ? 'gap' : Math.round(v * 255)))).toEqual([
 			40,
+			30,
+			0,
+			80,
+			70,
+			0,
+			'gap',
+			'gap',
 			'gap',
 			'gap',
 			'gap',

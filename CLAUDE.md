@@ -380,11 +380,12 @@ Two language-pure planes, as in rask; never blur them.
     sender cannot state. The demo page corpus carries a score column by the stand-in's `stand-in-scorer` and an
     embedding per page (`scripts/seed_demo_corpus.py`, added in place to a volume seeded before).
   - The viewer answers a document's waveform (`GET /api/datasets/{id}/documents/{doc}/peaks`, `viewer.services.peaks`):
-    its media blob streamed through PyAV (FFmpeg's demuxers and decoders as a library, no ffmpeg binary), resampled to
-    8 kHz mono and reduced to each bucket's min and max as signed bytes, at most 360,000 buckets (100 a second up to an
-    hour), bounded in bytes read, seconds decoded and time (`cut` says which stopped it), kept and built once like a
-    derived view (the derived build slots and the shared cache budget). Measured on an hour: WAV 115 MB in 0.9 s, Opus
-    36 MB in 4.4 s, under 75 MB of memory, a 950 KB answer.
+    its media blob streamed through PyAV (FFmpeg's demuxers and decoders as a library, no ffmpeg binary), decoded at its
+    own rate with no resampling and reduced to each bucket's negative peak, positive peak and RMS as levels on a decibel
+    scale (`levels`, three bytes a bucket over `floor_db`, -60, to 0 dBFS), at most 360,000 buckets (100 a second up to
+    an hour), bounded in bytes read, seconds decoded and time (`cut` says which stopped it), kept and built once like a
+    derived view (the derived build slots and the shared cache budget). Measured 2026-12-01 on a 63-minute AAC
+    soundtrack in a 209 MB MP4: 2.3 s, 50 MB of memory, a 1.4 MB answer; the video plays while it is built.
   - The viewer serves media to `<img>` and `<video>`, which send no token, through short signed URLs
     (`viewer.api.v1.endpoints.signed_media`): `POST /api/signed-media` (DPoP) resolves each cell by the person's own
     read and signs it with the key in `VIEWER_MEDIA_URL_KEY_FILE`; `GET /api/signed-media/{token}` reads exactly that

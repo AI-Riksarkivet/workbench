@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { DiarTurn } from '@workbench/explorer-api';
 	import { fmtTime } from '#lib/explore/utils.ts';
+	import { speakerRanks, speakerToken } from '#lib/media/time/speakers.ts';
 
 	type Props = {
 		turns: DiarTurn[];
@@ -42,13 +43,9 @@
 	});
 	const span = $derived(Math.max(0.001, win.hi - win.lo));
 
-	// Every distinct speaker (first-appearance) — STABLE colour basis, so a speaker
+	// Every speaker ranked by how long they speak — the STABLE colour basis the strip and the canvas share, so a speaker
 	// keeps its colour no matter which lanes are currently shown.
-	const allSpeakers = $derived.by((): string[] => {
-		const out: string[] = [];
-		for (const t of turns) if (!out.includes(t.speaker)) out.push(t.speaker);
-		return out;
-	});
+	const ranks = $derived(speakerRanks(turns));
 	// Lanes = only speakers with a turn in the VISIBLE window — keeps it compact
 	// (Segment scope shows the 1–3 people in this segment; the whole scope shows everyone).
 	const speakers = $derived.by((): string[] => {
@@ -58,21 +55,7 @@
 		return out;
 	});
 
-	// A CATEGORICAL data palette — one hue per speaker — not UI state, so the semantic-token rule
-	// (bg-primary / text-muted-foreground) does not apply: no token set can express "N distinguishable
-	// categories". These are the only raw palette values in the estate, and deliberately so.
-	const PALETTE = [
-		'bg-sky-500',
-		'bg-emerald-500',
-		'bg-amber-500',
-		'bg-violet-500',
-		'bg-rose-500',
-		'bg-teal-500',
-		'bg-orange-500',
-		'bg-indigo-500',
-	];
-	const colorOf = (spk: string): string =>
-		PALETTE[allSpeakers.indexOf(spk) % PALETTE.length] ?? PALETTE[0]!;
+	const colorOf = (spk: string): string => `var(${speakerToken(ranks.get(spk) ?? -1)})`;
 
 	const activeSpeaker = $derived(
 		turns.find((t) => currentTime >= t.start && currentTime < t.end)?.speaker ?? null,
@@ -128,7 +111,7 @@
 			{@const isActiveLane = speaker === activeSpeaker}
 			<div class="flex items-center gap-2">
 				<div class="flex w-20 shrink-0 items-center gap-1 text-[0.7rem] font-medium">
-					<span class="size-1.5 shrink-0 rounded-sm {c}"></span>
+					<span class="size-1.5 shrink-0 rounded-sm" style:background-color={c}></span>
 					<span class="truncate {isActiveLane ? 'text-foreground' : 'text-muted-foreground'}">
 						{speaker}
 					</span>
@@ -152,9 +135,10 @@
 									e.stopPropagation();
 									onSeek(t.start);
 								}}
-								class="absolute top-0 h-full cursor-pointer rounded-sm transition-colors hover:brightness-110 {c} {isCurrent
+								class="absolute top-0 h-full cursor-pointer rounded-sm transition-colors hover:brightness-110 {isCurrent
 									? 'ring-primary ring-1'
-									: 'opacity-70'}"
+									: ''}"
+								style:background-color={c}
 								style="left: {left}%; width: {Math.max(0.4, pct(t.end) - left)}%;"
 							></button>
 						{/if}

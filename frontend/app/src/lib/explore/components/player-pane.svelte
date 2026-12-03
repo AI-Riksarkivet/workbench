@@ -40,8 +40,9 @@
 	} from '#lib/media/image/ImageStage.svelte';
 	import MediaTransport from '#lib/media/time/MediaTransport.svelte';
 	import TimeStrip from '#lib/media/time/TimeStrip.svelte';
-	import { rgba } from '#lib/gpu/rects.ts';
-	import type { StripRow } from '#lib/media/time/strip.ts';
+	import { partsLabel, type StripRow } from '#lib/media/time/strip.ts';
+	import { speakerSpans } from '#lib/media/time/speakers.ts';
+	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { wholeView } from '#lib/media/time/view.ts';
 	import { documentPeaks } from '#lib/api/timeline.api.ts';
 	import TranscriptView, { type TranscriptLine } from '#lib/media/time/TranscriptView.svelte';
@@ -222,23 +223,32 @@
 					: null,
 	);
 	let stripView = $state(wholeView(0));
+	/** The rows under the waveform: the speaker turns on one row, where the dataset declares them; then the parts,
+	 *  named for what they hold (the transcript's lines, or stretches), in the strip's own part tones, the playing one
+	 *  outlined. */
 	const stripRows = $derived.by<StripRow[]>(() => {
-		if (timed.length === 0) return [];
-		const ink = rgba('#94a3b8', 0.8);
-		return [
-			{
-				id: 'parts',
-				label: mediaKind === 'video' ? 'Shots' : 'Segments',
+		const out: StripRow[] = [];
+		if (diarTurns.length > 0)
+			out.push({
+				id: 'speakers',
+				label: 'Speakers',
 				height: 16,
+				turns: true,
+				spans: speakerSpans(diarTurns, (token) => themeRgba(token, '#888888')),
+			});
+		if (timed.length > 0)
+			out.push({
+				id: 'parts',
+				label: partsLabel(lines),
+				height: 22,
 				spans: timed.map((s, i) => ({
 					key: `part:${s.part}`,
 					start: s.start,
 					end: s.end,
-					colour: ink,
 					selected: i === currentSegment,
 				})),
-			},
-		];
+			});
+		return out;
 	});
 
 	// ── a video's frames, drawn by the shared image stage from the hidden element ──
@@ -307,6 +317,10 @@
 	const onFullscreenChange = () => {
 		isFullscreen = root !== null && document.fullscreenElement === root;
 	};
+	/** Whether the synced views are on screen: a recording's, unless a video fills the screen. */
+	const synced = $derived(
+		plays && !(isFullscreen && mediaKind === 'video') && (shown !== null || viewsFailure !== null),
+	);
 
 	// ── the header: what is open, and where in it ──
 	const title = $derived(hit ? view.title(hit) : '');
@@ -489,7 +503,8 @@
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		bind:this={root}
-		class="bg-card text-card-foreground @container flex h-full min-h-0 flex-col overflow-y-auto outline-none"
+		class="bg-card text-card-foreground flex h-full min-h-0 flex-col overflow-y-auto outline-none"
+		style:container="player-viewer / size"
 		role="group"
 		aria-label={`Viewer: ${title}`}
 		tabindex="-1"
@@ -537,233 +552,245 @@
 			{@render fullscreenButton()}
 		</header>
 
-		<!-- The media: the element comes from the dataset's OWN declaration (a page-image dataset never gets a
-		     <video>), and it fills the height the header, the transport and the synced views leave. -->
-		{#if linkFailure !== null}
-			<div class="min-h-40 flex-1">
-				{@render failure("This item's media could not be loaded.", linkFailure)}
-			</div>
-		{:else if mediaKind === 'image'}
-			<div class="bg-muted/40 relative min-h-48 flex-1" data-testid="viewer-media">
-				{#if gpuFailure !== null}
+		<!-- The media, the synced views, the strip and the transport: one column in a tall panel (the views under the
+		     transport), and in a short, wide one the views in a column of their own beside the rest (`.body` below), so the
+		     transcript and the speakers keep a height of their own wherever the dock puts the player. The media's element
+		     comes from the dataset's OWN declaration (a page-image dataset never gets a <video>), and it fills the height
+		     the header, the transport and the synced views leave. -->
+		<div class={['body', synced && 'beside']}>
+			{#if linkFailure !== null}
+				<div class="media min-h-40 flex-1">
+					{@render failure("This item's media could not be loaded.", linkFailure)}
+				</div>
+			{:else if mediaKind === 'image'}
+				<div class="media bg-muted/40 relative min-h-48 flex-1" data-testid="viewer-media">
+					{#if gpuFailure !== null}
+						<div
+							class="text-muted-foreground flex h-full flex-col items-center justify-center gap-1 px-6 text-center text-sm"
+						>
+							<span class="text-destructive">{gpuFailure}</span>
+							<span>Pages are drawn with WebGPU. The metadata and the search work without it.</span>
+						</div>
+					{:else if pictureFailure !== null}
+						{@render failure("This item's media could not be loaded.", pictureFailure)}
+					{:else if frame?.url}
+						<ImageStage
+							url={frame.url}
+							label={pictureLabel}
+							keyboard
+							fitPadding={12}
+							onerror={onStageError}
+						/>
+					{:else}
+						<div
+							class="flex h-full items-center justify-center"
+							role="status"
+							aria-label="Loading the image"
+						>
+							<div class="bg-muted aspect-[3/4] h-3/4 max-h-96 animate-pulse rounded-md"></div>
+						</div>
+					{/if}
+				</div>
+			{:else if plays}
+				{#if mediaKind === 'video'}
 					<div
-						class="text-muted-foreground flex h-full flex-col items-center justify-center gap-1 px-6 text-center text-sm"
+						class={[
+							'media bg-muted relative min-h-40',
+							isFullscreen || shown === null ? 'flex-1' : 'flex-[3]',
+						]}
+						data-testid="viewer-media"
 					>
-						<span class="text-destructive">{gpuFailure}</span>
-						<span>Pages are drawn with WebGPU. The metadata and the search work without it.</span>
-					</div>
-				{:else if pictureFailure !== null}
-					{@render failure("This item's media could not be loaded.", pictureFailure)}
-				{:else if frame?.url}
-					<ImageStage
-						url={frame.url}
-						label={pictureLabel}
-						keyboard
-						fitPadding={12}
-						onerror={onStageError}
-					/>
-				{:else}
-					<div
-						class="flex h-full items-center justify-center"
-						role="status"
-						aria-label="Loading the image"
-					>
-						<div class="bg-muted aspect-[3/4] h-3/4 max-h-96 animate-pulse rounded-md"></div>
-					</div>
-				{/if}
-			</div>
-		{:else if plays}
-			{#if mediaKind === 'video'}
-				<div
-					class={[
-						'bg-muted relative min-h-40',
-						isFullscreen || shown === null ? 'flex-1' : 'flex-[3]',
-					]}
-					data-testid="viewer-media"
-				>
-					<!-- The frames are drawn by the shared image stage, as the labeling canvas draws them, so the picture
+						<!-- The frames are drawn by the shared image stage, as the labeling canvas draws them, so the picture
 					     zooms and pans like a page; the element itself is hidden. -->
-					<video
+						<video
+							bind:this={mediaEl}
+							bind:currentTime
+							bind:duration
+							bind:volume
+							bind:muted
+							bind:playbackRate
+							preload="auto"
+							crossorigin="anonymous"
+							src={mediaSrc}
+							class="hidden"
+							onseeked={() => videoStage?.image.showVideoFrame()}
+							onplay={() => (paused = false)}
+							onpause={() => (paused = true)}
+							onemptied={() => (paused = true)}
+						>
+							<track kind="captions" />
+						</video>
+						{#if mediaEl instanceof HTMLVideoElement && gpuFailure === null}
+							<!-- Remounted per source: another video's frame size is another sprite. -->
+							{#key mediaSrc}
+								<ImageStage
+									video={mediaEl}
+									label={title}
+									keyboard
+									fitPadding={8}
+									onready={onVideoStage}
+									onerror={onStageError}
+								/>
+							{/key}
+						{:else if gpuFailure !== null}
+							<div
+								class="text-muted-foreground flex h-full items-center justify-center px-6 text-center text-sm"
+							>
+								{gpuFailure}: the video's frames are drawn with WebGPU. Its sound and transcript
+								work without it.
+							</div>
+						{/if}
+						{#if isFullscreen && shown === 'transcript'}
+							<div
+								class="bg-card/85 text-card-foreground absolute inset-x-0 bottom-4 mx-auto w-[min(92%,60rem)] rounded-xl px-6 py-3 shadow-lg backdrop-blur"
+							>
+								<TranscriptView {lines} {currentTime} onseek={seekTo} {terms} variant="caption" />
+							</div>
+						{/if}
+					</div>
+				{:else}
+					<!-- Audio has nothing to look at: the element is the transport's, and the transcript takes the height. -->
+					<audio
 						bind:this={mediaEl}
 						bind:currentTime
 						bind:duration
 						bind:volume
 						bind:muted
 						bind:playbackRate
-						preload="auto"
-						crossorigin="anonymous"
+						preload="metadata"
 						src={mediaSrc}
 						class="hidden"
-						onseeked={() => videoStage?.image.showVideoFrame()}
 						onplay={() => (paused = false)}
 						onpause={() => (paused = true)}
 						onemptied={() => (paused = true)}
-					>
-						<track kind="captions" />
-					</video>
-					{#if mediaEl instanceof HTMLVideoElement && gpuFailure === null}
-						<!-- Remounted per source: another video's frame size is another sprite. -->
-						{#key mediaSrc}
-							<ImageStage
-								video={mediaEl}
-								label={title}
-								keyboard
-								fitPadding={8}
-								onready={onVideoStage}
-								onerror={onStageError}
-							/>
-						{/key}
-					{:else if gpuFailure !== null}
+					></audio>
+					{#if shown === null && viewsFailure === null}
 						<div
-							class="text-muted-foreground flex h-full items-center justify-center px-6 text-center text-sm"
+							class="media bg-muted/40 text-muted-foreground flex min-h-24 flex-1 items-center justify-center"
+							data-testid="viewer-media"
 						>
-							{gpuFailure}: the video's frames are drawn with WebGPU. Its sound and transcript work
-							without it.
+							<AudioLines class="size-10 opacity-50" aria-hidden="true" />
 						</div>
 					{/if}
-					{#if isFullscreen && shown === 'transcript'}
-						<div
-							class="bg-card/85 text-card-foreground absolute inset-x-0 bottom-4 mx-auto w-[min(92%,60rem)] rounded-xl px-6 py-3 shadow-lg backdrop-blur"
-						>
-							<TranscriptView {lines} {currentTime} onseek={seekTo} {terms} variant="caption" />
-						</div>
-					{/if}
-				</div>
-			{:else}
-				<!-- Audio has nothing to look at: the element is the transport's, and the transcript takes the height. -->
-				<audio
-					bind:this={mediaEl}
-					bind:currentTime
-					bind:duration
-					bind:volume
-					bind:muted
-					bind:playbackRate
-					preload="metadata"
-					src={mediaSrc}
-					class="hidden"
-					onplay={() => (paused = false)}
-					onpause={() => (paused = true)}
-					onemptied={() => (paused = true)}
-				></audio>
-				{#if shown === null && viewsFailure === null}
-					<div
-						class="bg-muted/40 text-muted-foreground flex min-h-24 flex-1 items-center justify-center"
-						data-testid="viewer-media"
-					>
-						<AudioLines class="size-10 opacity-50" aria-hidden="true" />
-					</div>
 				{/if}
 			{/if}
-			{#if mediaError}
-				<div class="border-border shrink-0 border-t">
-					{@render failure("This item's media could not be played.", mediaError)}
-				</div>
-			{/if}
-			<div class="border-border shrink-0 border-t px-3 pt-1.5">
-				<TimeStrip
-					{duration}
-					{currentTime}
-					bind:view={stripView}
-					waveform={wave}
-					{waveNote}
-					waveHeight={mediaKind === 'audio' ? 72 : 40}
-					rows={stripRows}
-					playing={!paused}
-					clock={() => mediaEl?.currentTime ?? 0}
-					onseek={(t) => (currentTime = t)}
-					label={`Time line of the ${noun}`}
-				/>
-			</div>
-			<MediaTransport
-				bind:currentTime
-				bind:paused
-				bind:volume
-				bind:muted
-				bind:playbackRate
-				{duration}
-				{noun}
-				class="shrink-0"
-			/>
-		{/if}
 
-		{#if plays && !(isFullscreen && mediaKind === 'video') && (shown !== null || viewsFailure !== null)}
-			<section
-				class={[
-					'border-border flex min-h-32 flex-col border-t',
-					mediaKind === 'video' ? 'flex-[2]' : 'flex-1',
-				]}
-				aria-label="Synced views"
-			>
-				{#if panes.tabs}
-					<div class="flex shrink-0 items-center gap-1 px-2 pt-1.5" data-testid="viewer-bridge-bar">
-						{#if panes.transcript}
-							<Button
-								variant={shown === 'transcript' ? 'secondary' : 'ghost'}
-								size="xs"
-								aria-pressed={shown === 'transcript'}
-								data-testid="tab-transcript"
-								onclick={() => (tab = 'transcript')}
-							>
-								Transcript
-							</Button>
-						{/if}
-						{#if panes.speakers}
-							<Button
-								variant={shown === 'speakers' ? 'secondary' : 'ghost'}
-								size="xs"
-								aria-pressed={shown === 'speakers'}
-								data-testid="tab-speakers"
-								onclick={() => (tab = 'speakers')}
-							>
-								Speakers
-							</Button>
-						{/if}
+			{#if plays && linkFailure === null}
+				{#if mediaError}
+					<div class="media-error border-border shrink-0 border-t">
+						{@render failure("This item's media could not be played.", mediaError)}
 					</div>
 				{/if}
-				{#if viewsFailure !== null && linkFailure === null}
-					{@render failure(viewsFailure.what, viewsFailure.detail)}
-				{:else if shown === 'speakers'}
-					<div class="flex min-h-0 flex-1 flex-col" data-testid="viewer-sync-body">
-						{#if diarTurns.length > 0}
-							<div class="shrink-0 px-1.5">
-								<DiarizationTimeline
-									turns={diarTurns}
-									{currentTime}
-									{duration}
-									segmentStart={segmentSpan?.start}
-									segmentEnd={segmentSpan?.end}
-									onSeek={seekTo}
-									{noun}
-								/>
-							</div>
-							<TranscriptView
-								{lines}
-								{currentTime}
-								onseek={seekTo}
-								{terms}
-								class="border-border flex-1 border-t"
-							/>
-						{:else}
-							<p class="text-muted-foreground p-3 text-xs">No speaker turns for this {noun}.</p>
-						{/if}
-					</div>
-				{:else if shown === 'transcript'}
-					<TranscriptView
-						{lines}
+				<div class="strip-row border-border shrink-0 border-t px-3 pt-1.5">
+					<TimeStrip
+						{duration}
 						{currentTime}
-						onseek={seekTo}
-						{terms}
-						empty={chunksRead?.current
-							? `No transcript for this ${noun}.`
-							: 'Reading the transcript…'}
-						class="flex-1"
+						bind:view={stripView}
+						waveform={wave}
+						{waveNote}
+						waveHeight={mediaKind === 'audio' ? 72 : 40}
+						rows={stripRows}
+						playing={!paused}
+						clock={() => mediaEl?.currentTime ?? 0}
+						onseek={(t) => (currentTime = t)}
+						label={`Time line of the ${noun}`}
 					/>
-				{/if}
-			</section>
-		{/if}
+				</div>
+				<div class="transport-row shrink-0">
+					<MediaTransport
+						bind:currentTime
+						bind:paused
+						bind:volume
+						bind:muted
+						bind:playbackRate
+						{duration}
+						{noun}
+					/>
+				</div>
+			{/if}
+
+			{#if synced}
+				<section
+					class={[
+						'views border-border flex min-h-32 flex-col border-t',
+						mediaKind === 'video' ? 'flex-[2]' : 'flex-1',
+					]}
+					aria-label="Synced views"
+				>
+					{#if panes.tabs}
+						<div
+							class="flex shrink-0 items-center gap-1 px-2 pt-1.5"
+							data-testid="viewer-bridge-bar"
+						>
+							{#if panes.transcript}
+								<Button
+									variant={shown === 'transcript' ? 'secondary' : 'ghost'}
+									size="xs"
+									aria-pressed={shown === 'transcript'}
+									data-testid="tab-transcript"
+									onclick={() => (tab = 'transcript')}
+								>
+									Transcript
+								</Button>
+							{/if}
+							{#if panes.speakers}
+								<Button
+									variant={shown === 'speakers' ? 'secondary' : 'ghost'}
+									size="xs"
+									aria-pressed={shown === 'speakers'}
+									data-testid="tab-speakers"
+									onclick={() => (tab = 'speakers')}
+								>
+									Speakers
+								</Button>
+							{/if}
+						</div>
+					{/if}
+					{#if viewsFailure !== null && linkFailure === null}
+						{@render failure(viewsFailure.what, viewsFailure.detail)}
+					{:else if shown === 'speakers'}
+						<div class="flex min-h-0 flex-1 flex-col" data-testid="viewer-sync-body">
+							{#if diarTurns.length > 0}
+								<div class="shrink-0 px-1.5">
+									<DiarizationTimeline
+										turns={diarTurns}
+										{currentTime}
+										{duration}
+										segmentStart={segmentSpan?.start}
+										segmentEnd={segmentSpan?.end}
+										onSeek={seekTo}
+										{noun}
+									/>
+								</div>
+								<TranscriptView
+									{lines}
+									{currentTime}
+									onseek={seekTo}
+									{terms}
+									class="border-border flex-1 border-t"
+								/>
+							{:else}
+								<p class="text-muted-foreground p-3 text-xs">No speaker turns for this {noun}.</p>
+							{/if}
+						</div>
+					{:else if shown === 'transcript'}
+						<TranscriptView
+							{lines}
+							{currentTime}
+							onseek={seekTo}
+							{terms}
+							empty={chunksRead?.current
+								? `No transcript for this ${noun}.`
+								: 'Reading the transcript…'}
+							class="flex-1"
+						/>
+					{/if}
+				</section>
+			{/if}
+		</div>
 
 		{#if metaRows.length && !isFullscreen}
-			<div class="border-border shrink-0 border-t text-xs">
+			<div class="meta border-border shrink-0 border-t text-xs">
 				<button
 					type="button"
 					onclick={() => (showMeta = !showMeta)}
@@ -791,3 +818,44 @@
 		{/if}
 	</div>
 {/if}
+
+<style>
+	/* The body's parts are in reading order: the media, the strip and the transport, then the synced views. In a tall
+	   panel the body is no box of its own and they sit down the viewer's column in that order. */
+	.body {
+		display: contents;
+	}
+	/* In a short, wide panel (the dock's default puts the player above the views) one column cannot hold the picture,
+	   the strip, the transport and the synced views at once: the views take a column of their own, the panel's whole
+	   height under the header, and the picture, the strip and the transport share the other, in the same order. A body
+	   with no synced views (a page, a video full screen) stays one column. */
+	@container player-viewer (max-height: 36rem) and (min-width: 40rem) {
+		.body.beside {
+			display: grid;
+			flex: 1 1 0;
+			min-height: 10rem;
+			grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr);
+			grid-template-rows: minmax(0, 1fr) auto auto auto;
+			grid-template-areas: 'media views' 'error views' 'strip views' 'transport views';
+		}
+		.beside > .media {
+			grid-area: media;
+			min-height: 0;
+		}
+		.beside > .media-error {
+			grid-area: error;
+		}
+		.beside > .strip-row {
+			grid-area: strip;
+		}
+		.beside > .transport-row {
+			grid-area: transport;
+		}
+		.beside > .views {
+			grid-area: views;
+			min-height: 0;
+			border-top-width: 0;
+			border-left-width: 1px;
+		}
+	}
+</style>

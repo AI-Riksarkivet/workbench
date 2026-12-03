@@ -56,13 +56,19 @@ async function asRecording(
 	page: Page,
 	kind: 'audio' | 'video',
 	lines: Record<number, string> = {},
+	seconds = 30,
+	capabilities: Record<string, string> = {},
 ): Promise<void> {
 	await page.route('**/api/viewer/api/datasets/*/descriptor', async (route) => {
 		const answer = await route.fetch();
 		const body = await answer.json();
 		body.declared.document.kind = kind;
 		body.declared.time = { start: 'start', end: 'end' };
-		body.declared.capabilities = { ...body.declared.capabilities, alignments: 'chunks.alignments' };
+		body.declared.capabilities = {
+			...body.declared.capabilities,
+			alignments: 'chunks.alignments',
+			...capabilities,
+		};
 		await route.fulfill({ response: answer, json: body });
 	});
 	await page.route('**/api/viewer/api/doc-chunks/**', async (route) => {
@@ -81,7 +87,7 @@ async function asRecording(
 		});
 		await route.fulfill({ response: answer, json: body });
 	});
-	await serveRecording(page);
+	await serveRecording(page, seconds);
 	// The waveform, as the viewer answered it for one of the demo's recordings (`seeded-answers.json`).
 	const recorded = JSON.parse(
 		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
@@ -260,6 +266,217 @@ for (const { kind, noun } of [
 		await expect(transport.getByRole('button', { name: 'Unmute' })).toBeVisible();
 	});
 }
+
+test('an hour-long recording’s scrubber has the same thousand positions as a short one’s, and a press on its middle seeks to the middle', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await asRecording(page, 'audio', {}, 3600);
+	await page.goto('/datasets/lake~acme%24letters');
+	await open(page, /A letter from the harbour/);
+
+	const viewer = player(page);
+	const element = viewer.locator('audio');
+	const transport = viewer.getByRole('group', { name: 'Playback' });
+	const scrubber = transport.getByRole('slider', { name: 'Seek in the recording' });
+	await expect(scrubber).toHaveAttribute('aria-valuetext', /of 1:00:00$/);
+	await transport.getByRole('button', { name: 'Pause' }).click();
+	await expect(transport.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	// A slider computes something for every position it can take on every change of its value; the scrubber's are a
+	// fixed thousand (`SCRUB_STEPS`) whatever the length.
+	await expect(scrubber).toHaveAttribute('aria-valuemax', '1000');
+
+	// A press on the middle of the scrubber seeks to the middle of the hour.
+	const box = await transport
+		.locator('[data-slot="slider"]')
+		.filter({ has: page.getByRole('slider', { name: 'Seek in the recording' }) })
+		.boundingBox();
+	if (!box) throw new Error('the scrubber is not laid out');
+	// The element's next `seeked` is awaited, armed before the press so it cannot be missed.
+	await element.evaluate((el: HTMLMediaElement) => {
+		const landed = new Promise<number>((done) =>
+			el.addEventListener('seeked', () => done(el.currentTime), { once: true }),
+		);
+		Object.assign(el, { landed });
+	});
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+	const landed = await element.evaluate(
+		(el: HTMLMediaElement) => (el as HTMLMediaElement & { landed: Promise<number> }).landed,
+	);
+	expect(Math.round(landed)).toBe(1800);
+	await expect(scrubber).toHaveAttribute('aria-valuetext', '30:00 of 1:00:00');
+});
+
+test('a diarized video shows its speakers on the time strip, and at the dock’s default size its Speakers and Transcript views are in sight beside the picture', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	// A knowledge graph declared too, so the dock opens as it does for such a dataset: the player above the views.
+	await asRecording(page, 'video', {}, 30, { diarization: 'turns', graph: 'graph' });
+	const turns = [
+		{ turn_id: 0, speaker: 'Speaker A', start: 0, end: 2.5 },
+		{ turn_id: 1, speaker: 'Speaker B', start: 2.5, end: 4 },
+		{ turn_id: 2, speaker: 'Speaker A', start: 4, end: 6 },
+	];
+	await page.route('**/api/viewer/api/diarization/*', (route) =>
+		route.fulfill({
+			json: { built: true, doc_id: 'doc', turns, speakers: ['Speaker A', 'Speaker B'] },
+		}),
+	);
+	await page.goto('/datasets/lake~acme%24letters');
+	await open(page, /A letter from the harbour/);
+
+	const viewer = player(page);
+	const strip = viewer.getByTestId('time-strip');
+	await expect(strip.locator('[data-row="speakers"]')).toHaveAttribute('data-spans', '3');
+	await expect(strip.locator('[data-row="parts"]')).toHaveAttribute('data-spans', '2');
+
+	// The player opens above the views, as the dock's default lays out a dataset with a time axis, in a panel too short
+	// for the picture, the strip, the transport and the synced views in one column: the views take a column of their
+	// own, as tall as the panel under its header, and nothing of the viewer is scrolled out of the panel.
+	const views = viewer.getByRole('region', { name: 'Synced views' });
+	const whole = viewer.getByTestId('viewer');
+	await viewer.getByRole('button', { name: 'Speakers', exact: true }).click();
+	await expect(viewer.getByRole('button', { name: /^Speaker B from / })).toBeVisible();
+	expect(await whole.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+	const [panel, beside] = [await whole.boundingBox(), await views.boundingBox()];
+	expect(beside && panel && beside.height / panel.height).toBeGreaterThan(0.6);
+	await viewer.getByRole('button', { name: 'Transcript', exact: true }).click();
+	await expect(viewer.getByRole('region', { name: 'Transcript' })).toBeVisible();
+
+	// A turn is named under the pointer, and while the strip has the focus the turn at the playhead is said.
+	const element = viewer.locator('video');
+	await viewer
+		.getByRole('group', { name: 'Playback' })
+		.getByRole('button', { name: 'Pause' })
+		.click();
+	await element.evaluate((el: HTMLMediaElement) => (el.currentTime = 3));
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	// The speakers' row lies under the ruler (18 px) and the waveform (40 px): Speaker B speaks from 2.5 s to 4 s of 30.
+	await page.mouse.move(box.x + (box.width * 3.25) / 30, box.y + 18 + 40 + 8);
+	await expect(strip.getByTestId('strip-named')).toHaveText('Speaker B · 0:03–0:04');
+	await page.mouse.move(box.x + box.width / 2, box.y - 40);
+	await strip.focus();
+	await expect(strip.getByTestId('strip-speaking')).toHaveText('Speakers: Speaker B');
+
+	// Each speaker's fill stands at 3:1 or more on the panel it is drawn on, in both modes (WCAG 2.2 § 1.4.11), and every
+	// two speakers' fills, the other speakers' grey among them, stay apart: at least 0.15 in OKLab, and 0.10 as a
+	// deuteranope or a protanope sees them (Machado et al. 2009, full severity, applied to linear sRGB).
+	const palette = await page.evaluate(() => {
+		const context = document
+			.createElement('canvas')
+			.getContext('2d', { willReadFrequently: true })!;
+		const linear = (css: string): number[] => {
+			context.fillStyle = '#000';
+			context.fillStyle = css;
+			context.fillRect(0, 0, 1, 1);
+			return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => {
+				const x = v / 255;
+				return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+			});
+		};
+		const luminance = ([r = 0, g = 0, b = 0]: number[]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+		const oklab = ([r = 0, g = 0, b = 0]: number[]): number[] => {
+			const l = Math.cbrt(0.4122214708 * r + 0.5363619242 * g + 0.0514459929 * b);
+			const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+			const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+			return [
+				0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+				1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+				0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+			];
+		};
+		const seenBy = (matrix: number[][]) => (c: number[]) =>
+			matrix.map((row) =>
+				Math.min(
+					1,
+					Math.max(
+						0,
+						row.reduce((sum, k, i) => sum + k * (c[i] ?? 0), 0),
+					),
+				),
+			);
+		const sights = {
+			normal: (c: number[]) => c,
+			deuteranopia: seenBy([
+				[0.367322, 0.860646, -0.227968],
+				[0.280085, 0.672501, 0.047413],
+				[-0.01182, 0.04294, 0.968881],
+			]),
+			protanopia: seenBy([
+				[0.152286, 1.052583, -0.204868],
+				[0.114503, 0.786281, 0.099216],
+				[-0.003882, -0.048116, 1.051998],
+			]),
+		};
+		const contrast: number[] = [];
+		const apart: Record<string, number> = {};
+		for (const mode of ['light', 'dark']) {
+			const scope = document.createElement('div');
+			scope.className = mode;
+			const probe = document.createElement('span');
+			scope.append(probe);
+			document.body.append(scope);
+			probe.style.backgroundColor = 'var(--card)';
+			const panel = luminance(linear(getComputedStyle(probe).backgroundColor));
+			const fills = ['1', '2', '3', '4', '5', '6', '7', 'other'].map((n) => {
+				probe.style.color = `var(--speaker-${n})`;
+				return linear(getComputedStyle(probe).color);
+			});
+			scope.remove();
+			for (const fill of fills) {
+				const y = luminance(fill);
+				contrast.push((Math.max(y, panel) + 0.05) / (Math.min(y, panel) + 0.05));
+			}
+			for (const [sight, see] of Object.entries(sights)) {
+				const seen = fills.map((f) => oklab(see(f)));
+				let least = Infinity;
+				for (let i = 0; i < seen.length; i += 1)
+					for (let j = i + 1; j < seen.length; j += 1)
+						least = Math.min(
+							least,
+							Math.hypot(...(seen[i] ?? []).map((v, k) => v - (seen[j]?.[k] ?? 0))),
+						);
+				apart[`${mode} ${sight}`] = Number(least.toFixed(3));
+			}
+		}
+		return { contrast: Math.min(...contrast), apart };
+	});
+	expect(palette.contrast).toBeGreaterThanOrEqual(3);
+	for (const [seen, least] of Object.entries(palette.apart))
+		expect(least, seen).toBeGreaterThanOrEqual(seen.endsWith('normal') ? 0.15 : 0.1);
+
+	// The keyboard reaches the viewer's parts in the order they are read: the picture, the strip, the transport, then
+	// the synced views, with the views beside the picture and with the player maximized, the views under the transport.
+	const order = async (): Promise<string[]> => {
+		await viewer
+			.getByTestId('viewer-media')
+			.getByRole('group', { name: 'A letter from the harbour' })
+			.first()
+			.focus();
+		const seen: string[] = [];
+		for (let i = 0; i < 30; i += 1) {
+			await page.keyboard.press('Tab');
+			const zone = await page.evaluate(() => {
+				const at = document.activeElement;
+				if (at?.closest('[data-testid="time-strip"]')) return 'strip';
+				if (at?.closest('[data-testid="media-transport"]')) return 'transport';
+				if (at?.closest('section[aria-label="Synced views"]')) return 'views';
+				return null;
+			});
+			if (zone && !seen.includes(zone)) seen.push(zone);
+		}
+		return seen;
+	};
+	expect(await order()).toEqual(['strip', 'transport', 'views']);
+	await page.getByRole('button', { name: 'Maximize Player' }).click();
+	await expect.poll(async () => (await views.boundingBox())?.width ?? 0).toBeGreaterThan(1000);
+	expect(await order()).toEqual(['strip', 'transport', 'views']);
+});
 
 test('a video whose link stops serving plays on from a renewed link, which the closing stage leaves on the element', async ({
 	consoleGuard,

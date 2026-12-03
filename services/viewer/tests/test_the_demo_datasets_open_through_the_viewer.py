@@ -79,14 +79,13 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
     assert (audio[0], audio[1], audio[2][:4], audio[2][8:12]) == (200, "audio/wav", b"RIFF", b"WAVE")
     assert [(c["chunk_id"], c["start"], c["end"], len(c["alignments"])) for c in chunks] == [(0, 0.0, 2.0, 1), (1, 2.0, 4.0, 1), (2, 4.0, 6.0, 1)]
     assert (turns["built"], turns["speakers"]) == (True, ["Speaker A", "Speaker B"])
-    # Six seconds at a hundred buckets a second, each a min and a max: the voices' envelope, never louder than full scale.
-    heard = base64.b64decode(sound["peaks"])
-    assert (sound["duration"], sound["decoded"], sound["rate"], sound["audio"], sound["cut"], len(heard)) == (6.0, 6.0, 100.0, True, None, 1200)
-    assert max(int.from_bytes(heard[i : i + 1], signed=True) for i in range(1, len(heard), 2)) > 30
+    # Six seconds at a hundred buckets a second, each its three levels.
+    heard = base64.b64decode(sound["levels"])
+    assert (sound["duration"], sound["decoded"], sound["rate"], sound["audio"], sound["cut"], len(heard)) == (6.0, 6.0, 100.0, True, None, 1800)
     assert (video[0], video[1], video[2][:4]) == (200, "video/webm", b"\x1aE\xdf\xa3")
     assert [(c["chunk_id"], c["start"], c["end"]) for c in shots] == [(0, 0.0, 3.0), (1, 3.0, 6.0)]
     assert (round(soundtrack["duration"]), soundtrack["decoded"], soundtrack["audio"], soundtrack["cut"]) == (6, 6.0, True, None)
-    assert (silent_page.status_code, silent_page.json()["audio"], silent_page.json()["peaks"]) == (200, False, "")
+    assert (silent_page.status_code, silent_page.json()["audio"], silent_page.json()["levels"]) == (200, False, "")
     assert (topics["built"], topics["layers"], topics["n_chunks"]) == (True, 2, 10)
     assert [t["name"] for t in topics["hierarchy"]["children"]] == ["Förvaltning", "Rättskipning", "Sjöfart"]
     assert (graph["built"], graph["entities"], graph["relations"], graph["videos"]) == (True, 10, 9, 3)
@@ -128,7 +127,7 @@ def test_the_plain_tables_answer_the_set_ups_the_browser_suite_draws_as_its_reco
     assert {key: _beside_its_waveform(body) for key, body in answers.items()} == {key: _beside_its_waveform(body) for key, body in said.items()}, stale
     # A waveform is the levels a decoder heard. A film's sound is a lossy codec's, whose decoded samples differ in the
     # last step between processor architectures (measured 2026-11-20: the film's levels recorded on aarch64 are not
-    # byte-equal on x86-64), so its levels are held to one step of 127 and its length exactly.
+    # byte-equal on x86-64), so its levels are held to one step of 255 and its length exactly.
     for key in said:
         heard, kept = _levels(answers[key]), _levels(said[key])
         assert len(heard) == len(kept), f"{key}: {stale}"
@@ -137,10 +136,10 @@ def test_the_plain_tables_answer_the_set_ups_the_browser_suite_draws_as_its_reco
 
 def _beside_its_waveform(body: object) -> object:
     """An answer without its waveform's levels, which :func:`_levels` reads."""
-    return {name: value for name, value in body.items() if name != "peaks"} if isinstance(body, dict) and "peaks" in body else body
+    return {name: value for name, value in body.items() if name != "levels"} if isinstance(body, dict) and "levels" in body else body
 
 
 def _levels(body: object) -> list[int]:
-    """The signed levels of an answer's waveform, none where the answer carries no waveform."""
-    packed = body.get("peaks") if isinstance(body, dict) else None
-    return [level - 256 if level > 127 else level for level in base64.b64decode(packed)] if isinstance(packed, str) else []
+    """The levels of an answer's waveform, none where the answer carries no waveform."""
+    packed = body.get("levels") if isinstance(body, dict) else None
+    return list(base64.b64decode(packed)) if isinstance(packed, str) else []

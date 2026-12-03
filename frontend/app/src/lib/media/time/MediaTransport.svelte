@@ -9,7 +9,7 @@
 	import { Button } from '@riksarkivet/ui/button';
 	import { Slider } from '@riksarkivet/ui/slider';
 	import { cn } from '@riksarkivet/ui/utils';
-	import { formatClock } from './timeline.ts';
+	import { formatClock, SCRUB_STEPS, scrubPosition, scrubTime } from './timeline.ts';
 
 	let {
 		currentTime = $bindable(0),
@@ -50,8 +50,10 @@
 		currentTime = Math.min(length, Math.max(0, t));
 	}
 
-	/** The scrubber's arrows step five seconds, as players do, rather than the slider's fine step. */
+	/** The scrubber's keys step in seconds, as players do, never in its positions: an arrow five, a page a minute. Home
+	 *  and End are the slider's own, the start and the end. */
 	const STEP = 5;
+	const PAGE = 60;
 	function onScrubKeys(e: KeyboardEvent): void {
 		const delta =
 			e.key === 'ArrowRight' || e.key === 'ArrowUp'
@@ -59,9 +61,9 @@
 				: e.key === 'ArrowLeft' || e.key === 'ArrowDown'
 					? -STEP
 					: e.key === 'PageUp'
-						? length / 10
+						? PAGE
 						: e.key === 'PageDown'
-							? -length / 10
+							? -PAGE
 							: null;
 		if (delta === null) return;
 		e.preventDefault();
@@ -76,18 +78,20 @@
 	aria-label="Playback"
 	data-testid="media-transport"
 >
-	<!-- The keys are taken in the capture phase, before the slider's own, so an arrow is five seconds. -->
+	<!-- The keys are taken in the capture phase, before the slider's own, so an arrow is five seconds. The slider's
+	     value is a position of a fixed number over the length (`SCRUB_STEPS`), whatever the length is; its value text
+	     says the time. -->
 	<div class="px-0.5" onkeydowncapture={onScrubKeys} role="presentation">
 		<Slider
-			value={known ? Math.min(currentTime, length) : 0}
+			value={scrubPosition(currentTime, length)}
 			min={0}
-			max={known ? length : 1}
-			step={0.01}
+			max={SCRUB_STEPS}
+			step={1}
 			disabled={!known}
 			trackClass="h-2"
 			aria-label={`Seek in the ${noun}`}
 			aria-valuetext={`${formatClock(currentTime)} of ${formatClock(length)}`}
-			onValueChange={seek}
+			onValueChange={(position) => seek(scrubTime(position, length))}
 		/>
 	</div>
 	<div class="flex items-center gap-1">

@@ -13,8 +13,23 @@ function cssColorHex(css: string): string {
 	return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
+/**
+ * A theme token as a concrete colour, resolved the way the page paints it. A custom property's own value is the text it
+ * was declared with, `calc()` and `clamp()` unresolved (the tokens' lightness and chroma are computed from the theme's),
+ * which no canvas parses; a property that takes a colour computes it, so the token is read through one on a probe
+ * element under the root. `fallback` stands where the token is not defined.
+ */
+export function themeColour(token: string, fallback: string): string {
+	const probe = document.createElement('span');
+	probe.style.display = 'none';
+	probe.style.color = `var(${token}, ${fallback})`;
+	document.documentElement.append(probe);
+	const resolved = getComputedStyle(probe).color;
+	probe.remove();
+	return resolved || fallback;
+}
+
 /** The page's `--background` token, as the theme now paints it. */
 export function themeBackground(): string {
-	const token = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
-	return cssColorHex(token || '#000000');
+	return cssColorHex(themeColour('--background', '#000000'));
 }
