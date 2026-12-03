@@ -24,6 +24,7 @@
 	import { Dialog } from '@riksarkivet/ui/dialog';
 	import { ResizableSplit } from '@riksarkivet/ui/resizable-split';
 	import { cn } from '@riksarkivet/ui/utils';
+	import { readItem } from '#lib/api/projects.api.ts';
 	import { beforeSigningInAgain } from '#lib/reauth.svelte.ts';
 	import type { Judgement, TaskDetail } from '#lib/projects/types.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
@@ -156,6 +157,13 @@
 
 	// A save that lands drops what a sign-in kept: the edits are on the server now.
 	controller.onSaved = () => dropPendingEdits(person, keptUnder);
+	// A save whose proposals the project's automatic acceptance took moved the item out of the person's hands (ADR 0031):
+	// the page reads it again, as after a transition the side panel made.
+	controller.onLeftHands = () => {
+		void readItem(task.project_id, task.task_id).then((next) => {
+			if (next) ontaskchange(next);
+		});
+	};
 
 	function onLoaded(): void {
 		const kept = controller.readOnly === null ? keptPendingEdits(person, keptUnder) : null;

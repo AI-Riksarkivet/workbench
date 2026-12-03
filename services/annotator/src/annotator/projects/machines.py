@@ -143,6 +143,11 @@ TASK_EDGES: Final[dict[tuple[TaskState, str], tuple[TaskState, str | None]]] = {
     (TaskState.CLAIMED, "release"): (TaskState.UNASSIGNED, "can_annotate"),
     (TaskState.CLAIMED, "lease_expired"): (TaskState.UNASSIGNED, None),
     (TaskState.CLAIMED, "skip"): (TaskState.SKIPPED, "can_annotate"),
+    # ADR 0031: a project's automatic acceptance, in the transaction that saves a model's proposals onto a claimed item
+    # (`annotator.projects.auto_accept`). Caused by the system: the item is accepted with no person, or drawn for a
+    # person's check and handed to review.
+    (TaskState.CLAIMED, "auto_accept"): (TaskState.ACCEPTED, None),
+    (TaskState.CLAIMED, "auto_check"): (TaskState.IN_REVIEW, None),
     (TaskState.IN_REVIEW, "accept"): (TaskState.ACCEPTED, "can_review"),
     (TaskState.IN_REVIEW, "fix_and_accept"): (TaskState.ACCEPTED, "can_review"),
     (TaskState.IN_REVIEW, "request_changes"): (TaskState.CHANGES_REQUESTED, "can_review"),
@@ -281,7 +286,7 @@ def event_refusal(event: str, task: Task, caller: CallerFacts) -> Refusal | None
     if caller.frozen is not None:
         return Refusal(kind="frozen", reason=f"this project is {caller.frozen} — {event} is rejected; provenance is frozen with the published artifact")
     violation = identity_violation(
-        event=event, subject=caller.subject, assignee=task.assignee, submitted_by=task.submitted_by, subject_can_manage="can_manage" in caller.held
+        event=event, subject=caller.subject, assignee=task.assignee, submitted_by=task.stands_behind, subject_can_manage="can_manage" in caller.held
     )
     if violation is not None:
         return Refusal(kind="identity", reason=violation)

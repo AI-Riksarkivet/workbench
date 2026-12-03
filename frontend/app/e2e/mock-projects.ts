@@ -1353,6 +1353,28 @@ export interface CallOf<F extends string> {
 
 /** Answer one call to the project plane, or null when the path is not one of its doors; a listing's judge says what
  *  `endpoint` false means. */
+/** What became of each project's model proposals, per model version (`GET /projects/{id}/models`), as the annotator
+ *  counts them from the items' work: the letters project's detector had four of its automatic acceptances checked, and
+ *  one overturned. */
+const MODEL_OUTCOMES: Record<string, Record<string, unknown>[]> = {
+	letters: [
+		{
+			model: 'stand-in-detector',
+			version: 'stand-in.1',
+			proposed: 31,
+			waiting: 2,
+			kept: 9,
+			changed: 3,
+			removed: 1,
+			accepted_automatically: 16,
+			checks_waiting: 1,
+			checked: 4,
+			overturned: 1,
+			overturn_rate: 0.25,
+		},
+	],
+};
+
 export async function projectsDoor(
 	req: Request,
 	url: URL,
@@ -1882,6 +1904,11 @@ export async function projectsDoor(
 				...(people.length > 0 ? { people: namesOf(people) } : {}),
 			});
 		}
+		if (rest === '/models' && req.method === 'GET') {
+			const hidden = unseen();
+			if (hidden) return hidden;
+			return answer({ versions: MODEL_OUTCOMES[id] ?? [] });
+		}
 		if (rest === '' && req.method === 'PATCH') {
 			const refused = gate('can_manage');
 			if (refused) return refused;
@@ -1913,6 +1940,13 @@ export async function projectsDoor(
 				'sampling_model',
 			] as const)
 				if (b[key] !== undefined) (p as unknown as Record<string, unknown>)[key] = b[key];
+			// The store stamps who changed the automatic acceptance and when (ADR 0031).
+			if (b.auto_accept !== undefined)
+				(p as unknown as Record<string, unknown>).auto_accept = {
+					...(b.auto_accept as Record<string, unknown>),
+					set_by: sub.replace(/^user:/, ''),
+					set_at: new Date().toISOString(),
+				};
 			return answer(withCounts(world, p));
 		}
 		if (rest === '/events' && req.method === 'POST') {

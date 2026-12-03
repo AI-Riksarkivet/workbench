@@ -33,6 +33,7 @@
 	import BrowsePanel from '#lib/projects/BrowsePanel.svelte';
 	import ReviewPanel from '#lib/projects/ReviewPanel.svelte';
 	import SettingsPanel from '#lib/projects/SettingsPanel.svelte';
+	import ModelOutcomes from '#lib/projects/ModelOutcomes.svelte';
 	import {
 		ANNOTATOR_HINT,
 		EVENT_LABELS,
@@ -330,6 +331,9 @@
 							holdsItems={(contributors?.total ?? 0) > 0}
 							onsaved={refresh}
 						/>
+						{#if held.has('can_manage')}
+							<ModelOutcomes {projectId} />
+						{/if}
 						<section class="flex flex-col gap-2 border-t pt-3" data-testid="settings-labels">
 							<h2 class="text-muted-foreground text-xs font-medium uppercase">Labels</h2>
 							{#if project.ontology.kind}

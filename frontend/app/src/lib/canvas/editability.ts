@@ -6,6 +6,7 @@
  * The holder of a claim edits it, with `can_annotate`; a reviewer edits work in review they did not submit, with
  * `can_review` (a fix before `fix_and_accept`). Everyone else reads.
  */
+import { standsBehind } from '#lib/projects/auto-accept.ts';
 import { personName } from '#lib/projects/people.ts';
 import type { People } from '#lib/projects/types.ts';
 
@@ -13,6 +14,7 @@ export interface EditableTask {
 	state: string;
 	assignee?: string | null;
 	submitted_by?: string | null;
+	auto_acceptance?: { asked_by: string } | null;
 }
 
 /** Null when the reader may edit the item now; otherwise the reason, in words the canvas shows. */
@@ -32,8 +34,10 @@ export function readOnlyReason(
 	if (task.state === 'in_review') {
 		if (!permissions.includes('can_review'))
 			return 'This item is in review: the canvas is read-only.';
-		if (task.submitted_by === me)
-			return 'You submitted this item, and someone else reviews it: the canvas is read-only.';
+		if (standsBehind(task) === me)
+			return task.submitted_by === me
+				? 'You submitted this item, and someone else reviews it: the canvas is read-only.'
+				: 'A model accepted what you asked it on this item, and someone else checks it: the canvas is read-only.';
 		return null;
 	}
 	if (task.state === 'unassigned' || task.state === 'changes_requested')

@@ -9,6 +9,7 @@
 	import { corpusRows } from '#lib/api/projects.api.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
+	import { autoMark } from './auto-accept.ts';
 	import { itemName } from './item-name.ts';
 	import PersonName from './PersonName.svelte';
 	import { taskStateVariant } from './presentation.ts';
@@ -73,6 +74,16 @@
 				<Badge variant="outline">{replica(task)}</Badge>
 			{/if}
 			<Badge variant={taskStateVariant(task.state)}>{task.state.replace('_', ' ')}</Badge>
+			{#if autoMark(task.auto_acceptance)}
+				<!-- Accepted by a model with no person (ADR 0031), or drawn for a person's check of that. -->
+				<Badge
+					variant="outline"
+					title={task.auto_acceptance?.models
+						.map((m) => [m.model, m.version].filter(Boolean).join(' '))
+						.join(', ')}
+					data-testid="auto-accepted">{autoMark(task.auto_acceptance)}</Badge
+				>
+			{/if}
 			<span class="text-muted-foreground ml-auto text-xs">
 				{#if task.submitted_by}
 					by <PersonName principal={task.submitted_by} {people} />

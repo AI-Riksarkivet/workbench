@@ -1838,6 +1838,8 @@ export class AnnotatorController implements Zoomable {
 
 	/** Called after a save lands. */
 	onSaved: (() => void) | null = null;
+	/** Called when a save's proposals were accepted by the project's automatic acceptance: the item is no longer held. */
+	onLeftHands: (() => void) | null = null;
 
 	async save(opts: { auto?: boolean } = {}): Promise<void> {
 		const t = this.table;
@@ -1890,7 +1892,20 @@ export class AnnotatorController implements Zoomable {
 				this._resetOverlays();
 				return;
 			}
-			if (!opts.auto) {
+			if (typeof status === 'object') {
+				// Confident enough, but refused by the item's ontology as a submit would be: the item stays here.
+				this.notice = { tone: 'error', text: `${status.notAccepted}.` };
+			} else if (status === 'accepted' || status === 'check') {
+				// The project's automatic acceptance took the model's proposals (ADR 0031): said even after an autosave, since
+				// the item left the person's hands.
+				this.notice = {
+					tone: 'success',
+					text:
+						status === 'accepted'
+							? 'Every proposal met the project’s threshold: the item is accepted by the model.'
+							: 'Every proposal met the project’s threshold: the item is accepted by the model, and went to review for a person to check.',
+				};
+			} else if (!opts.auto) {
 				// An autosave is silent on success: a message every four idle seconds is noise.
 				this.notice = { tone: 'success', text: 'Annotations saved' };
 			} else if (this.notice?.tone === 'error') {
@@ -1909,6 +1924,7 @@ export class AnnotatorController implements Zoomable {
 			this.applyPending(later);
 			this.lastSavedAt = Date.now();
 			this.onSaved?.();
+			if (status === 'accepted' || status === 'check') this.onLeftHands?.();
 			// A successful save is what clears a halt: a manual one because the conflict has been looked at, an
 			// autosave's because the failure it stopped for has passed.
 			this.autosaveHalted = null;

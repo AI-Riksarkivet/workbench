@@ -39,7 +39,7 @@ from datetime import datetime, timedelta
 from http import HTTPStatus
 from importlib import resources
 from string import Template
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 import psycopg.errors
 from psycopg import AsyncConnection, sql
@@ -49,6 +49,7 @@ from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
 from annotator.judgement import Judgement, Verdict, agreed_with
+from annotator.projects import auto_accept, issued
 from annotator.projects.machines import (
     EDIT_PERMISSION,
     FROZEN_PROJECT_STATES,
@@ -65,12 +66,16 @@ from annotator.projects.machines import (
     unsettled_proposals,
 )
 from annotator.projects.models import (
+    MODEL_SOURCE,
     PROPOSED,
     REVIEW_ACTIONS,
     TERMINAL_TASK_STATES,
     AbandonedPublish,
     Adjudication,
     AnnotationProject,
+    AutoAccept,
+    AutoAcceptSetting,
+    AutoCheck,
     Draft,
     DraftOrigin,
     Link,
@@ -92,6 +97,7 @@ from annotator.projects.models import (
 )
 from annotator.projects.ontology import LabelOntology, LinkLike, ShapeLike, membership_violation, validate_against_ontology
 from annotator.sampling import KEPT_PROPOSALS, Measure, Novelty, Proposal, Sampling, Score
+from annotator.state.outcomes import ModelOutcomes, model_outcomes
 from annotator.state.task_query import (
     Contributor,
     PageExtras,
@@ -657,7 +663,7 @@ class AnnotatorStore:
 
         return await self._update_project(project_id, change)
 
-    async def update_settings(self, project_id: str, settings: ProjectSettings) -> AnnotationProject:
+    async def update_settings(self, project_id: str, settings: ProjectSettings, *, actor: str) -> AnnotationProject:
         """Change the settings ``settings`` names, each when the project still lets it change:
 
         - title, description and instructions until a publish starts (`FROZEN_PROJECT_STATES`);
@@ -666,8 +672,12 @@ class AnnotatorStore:
           captured theirs at send;
         - the consensus only while the project holds no item: each sent item was made into that many replicas, so a
           changed count would leave groups with too many or too few.
+
+        A change of the automatic acceptance (ADR 0031) is stamped with ``actor`` and the database's clock on the project;
+        naming it as it is changes nothing.
         """
         named = settings.model_dump(exclude_unset=True, exclude_none=True)
+        auto = named.pop("auto_accept", None)
 
         async def change(conn: Connection, project: AnnotationProject) -> None:
             if project.state in FROZEN_PROJECT_STATES:
@@ -701,10 +711,33 @@ class AnnotatorStore:
                     )
             for key, value in named.items():
                 setattr(project, key, value)
+            if auto is not None and AutoAcceptSetting.model_validate(auto) != AutoAcceptSetting.model_validate(
+                project.auto_accept.model_dump(include=set(auto))
+            ):
+                project.auto_accept = AutoAccept(**auto, set_by=actor, set_at=await _clock(conn))
             if captured:
                 await _update_unstarted(conn, project_id, captured)
 
         return await self._update_project(project_id, change)
+
+    async def issue_proposals(self, task_id: str, proposals: list[issued.IssuedProposal]) -> None:
+        """Record the proposals a model answered on the item, under the ids the workbench gave them: what a save may
+        bring as a model's rows (`annotator.projects.issued`). An issue no save brought within a day is dropped."""
+        async with self._transaction() as conn:
+            await conn.execute(
+                "DELETE FROM issued_proposals i WHERE issued_at < now() - interval '1 day' "
+                "AND NOT EXISTS (SELECT 1 FROM model_proposals m WHERE m.task_id = i.task_id AND m.shape_id = i.proposal_id)"
+            )
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    "INSERT INTO issued_proposals (task_id, proposal_id, answer_id, issued_at, document) VALUES (%s, %s, %s, now(), %s) ON CONFLICT DO NOTHING",
+                    [(task_id, p.proposal_id, p.answer_id, Jsonb(p.model_dump(mode="json"))) for p in proposals],
+                )
+
+    async def model_outcomes(self, project_id: str) -> ModelOutcomes:
+        """What became of the project's model proposals and of the checks of its automatic acceptances, per model version."""
+        async with self._transaction() as conn:
+            return await model_outcomes(conn, project_id)
 
     async def adjudicate(self, project_id: str, *, group: str, task_id: str | None, actor: str) -> AnnotationProject:
         """Record, or with no ``task_id`` clear, the manager's canonical pick for one replica group (a pick, never a blend).
@@ -1224,7 +1257,7 @@ class AnnotatorStore:
             if permission is None:
                 raise IllegalTransition("task", task.state, f"{event} (caused by the system, never by a principal)")
             violation = identity_violation(
-                event=event, subject=actor, assignee=task.assignee, submitted_by=task.submitted_by, subject_can_manage=subject_can_manage
+                event=event, subject=actor, assignee=task.assignee, submitted_by=task.stands_behind, subject_can_manage=subject_can_manage
             )
             if violation is not None:
                 raise IllegalTransition("task", task.state, f"{event} ({violation})")
@@ -1294,9 +1327,23 @@ class AnnotatorStore:
                     task.review_notes.append(ReviewNote(by=actor, at=now, action="request_changes", message=message, shape_ids=[str(s) for s in shape_ids]))
             if event in REVIEW_ACTIONS:
                 await _settle_verdict(conn, task, event=event, said=judge_agreed)
+                if (acceptance := task.auto_acceptance) is not None and acceptance.checked and acceptance.check is None and acceptance.closed_at is None:
+                    # A person's check of an automatic acceptance (ADR 0031), judged on the work as they decide it.
+                    held = await _draft(conn, task_id)
+                    shapes = held.shapes if held else []
+                    acceptance.check = AutoCheck(by=actor, at=now, overturned=auto_accept.overturned(acceptance, shapes, event))
+                    if event == "request_changes" and held is not None:
+                        # Sent back, the model's labels are its proposals again, for the annotator to keep or remove.
+                        await _put_draft(conn, task, held, auto_accept.returned(acceptance, shapes), held.links, author=actor, now=now)
             elif judge_agreed is not None:
                 raise ConflictError(f"{event} is no review decision: only one says whether a judge's flag was right", extensions={"task": task_id})
 
+            if event == "reopen" and (acceptance := task.auto_acceptance) is not None and acceptance.closed_at is None:
+                # Back in people's hands: the model's mark leaves its labels, and whoever submits the item next stands
+                # behind them. The acceptance is kept, closed, for the counts.
+                acceptance.closed_at = now
+                if (held := await _draft(conn, task_id)) is not None:
+                    await _put_draft(conn, task, held, auto_accept.unmarked(held.shapes), held.links, author=actor, now=now)
             if leaving_accepted and any(pick.task_id == task_id for pick in project.adjudications.values()):
                 # A pick is void once its target leaves `accepted`: a pick surviving reopen, resubmit and re-accept would
                 # make canonical work the adjudicator never saw.
@@ -1472,7 +1519,8 @@ class AnnotatorStore:
         each checked on the rows this transaction holds, the task's row locked. ``base_revision`` is the revision the
         caller built its change on (0 before the first save): another is a 409, per task, so two tabs cannot silently
         overwrite each other. ``change`` runs on the draft this transaction read and may refuse (it raises, and nothing
-        is written). A save into a claim renews its lease.
+        is written). A save into a claim renews its lease, unless the project's automatic acceptance takes the model's
+        proposals it brought, and the item leaves the claim accepted or for a person's check (ADR 0031).
         """
 
         async def changed(_conn: Connection, current: Draft | None, now: datetime) -> tuple[list[Shape], list[Link]]:
@@ -1489,6 +1537,7 @@ class AnnotatorStore:
                 origin=origin,
                 reviewing=reviewing,
                 lease_seconds=lease_seconds,
+                arrivals=True,
             )
 
     async def revert_save(self, task_id: str, *, author: str, revision: int, reviewing: bool = False) -> tuple[Draft, int]:
@@ -1537,14 +1586,17 @@ class AnnotatorStore:
         origin: DraftOrigin = "human",
         reviewing: bool = False,
         lease_seconds: int | None = None,
+        arrivals: bool = False,
     ) -> Draft:
         """`change_draft`'s write, inside the caller's transaction: the task's row locked, every rule of who may edit it
         now checked on it, the revision checked, ``change`` applied to the draft read, and the draft, its history and the
-        claim's renewed lease written."""
+        claim's renewed lease written. With ``arrivals``, a change that brings a model's proposals is judged by the
+        project's automatic acceptance (`annotator.projects.auto_accept`) in this same transaction; a revert puts back
+        what was there and brings nothing."""
         task, project, _siblings, now = await self._lock_task(conn, task_id)
         if task.state not in EDIT_PERMISSION or (task.state is TaskState.IN_REVIEW and not reviewing):
             raise IllegalTransition("draft", task.state.value, "save_draft")
-        violation = edit_violation(state=task.state, subject=author, assignee=task.assignee, submitted_by=task.submitted_by)
+        violation = edit_violation(state=task.state, subject=author, assignee=task.assignee, submitted_by=task.stands_behind)
         if violation is not None:
             raise IllegalTransition("draft", violation, "save_draft")
         _refuse_if_frozen(project, task, "save_draft")
@@ -1562,28 +1614,28 @@ class AnnotatorStore:
         if shapes == (current.shapes if current else []) and links == (current.links if current else []):
             # A change that changes nothing writes nothing: no revision, no history slot, no renewed lease.
             return current or Draft(task_id=task_id, project_id=task.project_id, author=author, revision=0)
-        draft = Draft(
-            task_id=task_id,
-            project_id=task.project_id,
-            author=author,
-            shapes=shapes,
-            links=links,
-            revision=at + 1,
-            updated_at=now,
-            origin=origin,
-        )
-        await conn.execute(
-            "INSERT INTO drafts (task_id, revision, document) VALUES (%s, %s, %s) "
-            "ON CONFLICT (task_id) DO UPDATE SET revision = EXCLUDED.revision, document = EXCLUDED.document",
-            (task_id, draft.revision, _stored_draft(draft)),
-        )
-        undo = storable_json("the save's history", ReverseChange.of(current, shapes, links).model_dump(mode="json"))
-        await conn.execute(
-            "INSERT INTO draft_history (task_id, revision, saved_at, author, shapes, bytes, undo) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)",
-            (task_id, draft.revision, now, storable_text("the save's author", author), len(shapes), len(undo.encode()), undo),
-        )
-        await _trim_history(conn, task_id)
-        if task.state is TaskState.CLAIMED:
+        shapes, answered = await _admit_proposals(conn, task, current, shapes, now)
+        acceptance = None
+        task.auto_refused = None
+        if arrivals and task.state is TaskState.CLAIMED and auto_accept.accepts(project.auto_accept, current, shapes, answered):
+            # Judged as a submit is: a proposal the item's ontology refuses keeps the item with its holder, who reads why.
+            proposed = [ShapeLike.model_validate(s.model_dump()) for s in shapes]
+            joined = [LinkLike.model_validate(link.model_dump()) for link in links]
+            if (contract := validate_against_ontology(task.ontology, proposed, joined)) is not None:
+                task.auto_refused = f"the model's proposals were not accepted automatically: {contract}"
+            else:
+                shapes, acceptance = auto_accept.accept(task_id, project.auto_accept, shapes, asked_by=author, at=now)
+        draft = await _put_draft(conn, task, current, shapes, links, author=author, now=now, origin=origin)
+        if acceptance is not None:
+            # Accepted with no person, or drawn for a person's check: the item leaves its holder either way, and its claim
+            # with it. No one submitted it; the acceptance records whose save brought the proposals.
+            event = "auto_check" if acceptance.checked else "auto_accept"
+            target, _permission = task_transition(task.state, event)
+            task.transitions.append(Transition(at=now, by=author, event=event, from_state=task.state, to_state=target))
+            task.state, task.assignee, task.lease_expires_at = target, None, None
+            task.submitted_at = now
+            task.auto_acceptance = acceptance
+        elif task.state is TaskState.CLAIMED:
             task.lease_expires_at = now + _seconds(lease_seconds or task.lease_seconds)
         await _write_task(conn, task)
         return draft
@@ -1627,6 +1679,85 @@ def _as_left_by(later: list[ReverseChange], current: Draft) -> bool:
     for undo in later:
         shapes, links = undo.undo(shapes, links)
     return {s.shape_id: s for s in shapes} == {s.shape_id: s for s in current.shapes} and links == current.links
+
+
+async def _put_draft(
+    conn: Connection, task: Task, current: Draft | None, shapes: list[Shape], links: list[Link], *, author: str, now: datetime, origin: DraftOrigin = "human"
+) -> Draft:
+    """Write the task's next revision of its draft, and the undo of it in its bounded history."""
+    draft = Draft(
+        task_id=task.task_id,
+        project_id=task.project_id,
+        author=author,
+        shapes=shapes,
+        links=links,
+        revision=(current.revision if current is not None else 0) + 1,
+        updated_at=now,
+        origin=origin,
+    )
+    await conn.execute(
+        "INSERT INTO drafts (task_id, revision, document) VALUES (%s, %s, %s) "
+        "ON CONFLICT (task_id) DO UPDATE SET revision = EXCLUDED.revision, document = EXCLUDED.document",
+        (task.task_id, draft.revision, _stored_draft(draft)),
+    )
+    undo = storable_json("the save's history", ReverseChange.of(current, shapes, links).model_dump(mode="json"))
+    await conn.execute(
+        "INSERT INTO draft_history (task_id, revision, saved_at, author, shapes, bytes, undo) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)",
+        (task.task_id, draft.revision, now, storable_text("the save's author", author), len(shapes), len(undo.encode()), undo),
+    )
+    await _trim_history(conn, task.task_id)
+    return draft
+
+
+_ISSUED_BY_PROPOSAL: Final = "SELECT document FROM issued_proposals WHERE task_id = %s AND proposal_id = ANY(%s)"
+_ISSUED_BY_ANSWER: Final = "SELECT document FROM issued_proposals WHERE task_id = %s AND answer_id = ANY(%s)"
+
+
+async def _issued(conn: Connection, task_id: str, where: Literal["proposal_id", "answer_id"], values: list[str]) -> dict[str, issued.IssuedProposal]:
+    query = _ISSUED_BY_PROPOSAL if where == "proposal_id" else _ISSUED_BY_ANSWER
+    rows = await (await conn.execute(query, (task_id, values))).fetchall()
+    return {r.proposal_id: r for r in (issued.IssuedProposal.model_validate(row[0]) for row in rows)}
+
+
+async def _admit_proposals(
+    conn: Connection, task: Task, before: Draft | None, shapes: list[Shape], now: datetime
+) -> tuple[list[Shape], list[issued.IssuedProposal]]:
+    """``shapes`` with every row a change brings that names a model admitted against what the workbench issued on the
+    item (`annotator.projects.issued`): one it never issued is refused, and one a person changed in any field is marked
+    so. Every proposal of each answer a change brings a row of is kept as the model's (`model_proposals`), from the issued
+    record, so what became of it is read later (`AnnotatorStore.model_outcomes`): one the save left out counts as
+    removed, since a person chose it. Issues are kept, so a revert that brings a row back is judged against its issue
+    again. A proposal the change replaced with the same model's new ones, as asking a model again does, is forgotten
+    with the rest of its answer nobody holds, since no person decided it.
+
+    Answered beside the shapes: every proposal of each answer the work holds a row of, what automatic acceptance judges
+    the item by (`annotator.projects.auto_accept.accepts`)."""
+    prior = {s.shape_id: s for s in (before.shapes if before else [])}
+    named = [s.shape_id for s in [*shapes, *prior.values()] if issued.claims_a_model(s)]
+    if not named:
+        return shapes, []
+    records = await _issued(conn, task.task_id, "proposal_id", named)
+    claimed = [s for s in shapes if s.shape_id not in prior and issued.claims_a_model(s)]
+    admitted = {s.shape_id: s for s in issued.admit(claimed, records, now=now)}
+    shapes = [admitted.get(s.shape_id, s) for s in shapes]
+    kept = {s.shape_id for s in shapes}
+    held = {records[s.shape_id].answer_id for s in shapes if s.shape_id in records}
+    answers = await _issued(conn, task.task_id, "answer_id", sorted(held)) if held else {}
+    if admitted:
+        asked = {f"{MODEL_SOURCE}{records[sid].model}" for sid in admitted}
+        gone = {sid for sid, s in prior.items() if sid not in kept and s.status == PROPOSED and s.source in asked and sid in records}
+        if gone:
+            siblings = await _issued(conn, task.task_id, "answer_id", sorted({records[sid].answer_id for sid in gone}))
+            replaced = sorted(sid for sid in siblings if sid not in kept)
+            await conn.execute("DELETE FROM model_proposals WHERE task_id = %s AND shape_id = ANY(%s)", (task.task_id, replaced))
+        new_answers = {records[sid].answer_id for sid in admitted}
+        async with conn.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO model_proposals (task_id, shape_id, project_id, model, version, score, proposed_at) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (task_id, shape_id) DO NOTHING",
+                [(task.task_id, r.proposal_id, task.project_id, r.model, r.version, r.score, now) for r in answers.values() if r.answer_id in new_answers],
+            )
+    return shapes, list(answers.values())
 
 
 async def _update_unstarted(conn: Connection, project_id: str, fields: dict[str, Any]) -> None:

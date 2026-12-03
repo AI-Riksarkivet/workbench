@@ -100,6 +100,7 @@
 		labelable,
 		moved,
 		producedText,
+		autoAcceptedText,
 		readGridQuery,
 		sentBackNote,
 		skipping,
@@ -1136,6 +1137,7 @@
 			(task.work?.proposals ?? 0) > 0 ? proposalCount(task.work?.proposals ?? 0) : null,
 			detailedIn(tagsOf(task), gridNames) ? 'its label carries details' : null,
 			proposedOn(task),
+			autoAcceptedText(tagsOf(task)),
 			outcome?.status === 'done' && outcome.left ? markerText('left-out', outcome.left) : null,
 			outcome?.status === 'done' && outcome.stays ? outcome.stays : null,
 			outcome?.status === 'unchanged' ? outcome.text : null,
@@ -1776,6 +1778,16 @@
 											data-testid="grid-cell-details"
 										>
 											has details
+										</span>
+									{/if}
+									{#if autoAcceptedText(tagsOf(task))}
+										<!-- Labels its model accepted with no person (ADR 0031): which model, version and score. -->
+										<span
+											class="text-muted-foreground text-[11px]"
+											title={autoAcceptedText(tagsOf(task))}
+											data-testid="grid-cell-accepted-by-model"
+										>
+											accepted by model
 										</span>
 									{/if}
 									{#if (task.work?.proposals ?? 0) > 0}

@@ -10,6 +10,7 @@
  * whose attribute is required cannot be satisfied by a tag that answers none, so it is labelled on the canvas as well.
  */
 import type { AssistAnswer, AssistModel } from '#lib/api/assist.api.ts';
+import { ACCEPTED_BY_MODEL } from '#lib/canvas/annotation-rows.ts';
 import type { ClassDef } from '#lib/canvas/classes.ts';
 import { ontologyTools, type TaskDetail } from './types.ts';
 
@@ -69,7 +70,27 @@ export interface Tag {
 	label: string | null;
 	detailed: boolean;
 	prediction: boolean;
+	/** Accepted by its model with no person (ADR 0031); `proposed_by` then names the model. */
+	auto_accepted?: boolean;
 	proposed_by?: ProposedBy | null;
+}
+
+/** What an item's grid labels its model accepted with no person (ADR 0031) say on its cell, as the canvas says it:
+ *  "accepted by model · detector v1 · 0.97", or null where a person stands behind every label. */
+export function autoAcceptedText(tags: readonly Tag[]): string | null {
+	const marked = tags.flatMap((t) => (t.auto_accepted && t.proposed_by ? [t.proposed_by] : []));
+	if (marked.length === 0) return null;
+	return marked
+		.map(({ model, version, score }) => {
+			return [
+				ACCEPTED_BY_MODEL,
+				[model, version].filter(Boolean).join(' '),
+				score === null ? null : score.toFixed(2),
+			]
+				.filter(Boolean)
+				.join(' · ');
+		})
+		.join('; ');
 }
 
 /** What a person asks of the selection: set one label (the item's other grid labels go), add or take away one label

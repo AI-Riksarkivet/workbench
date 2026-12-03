@@ -23,6 +23,7 @@ from annotator.api.security import current_subject, get_authorizer, get_checker
 from annotator.api.v1.endpoints.project_events import router
 from annotator.projects.models import AnnotationProject, Link, ProjectState, Shape, Task
 from annotator.state.store import AnnotatorStore
+from tests.model_item import issued
 from tests.postgres import StateDatabase
 
 
@@ -221,7 +222,7 @@ def _work(shapes: list[Shape], links: list[Link] | None = None) -> Callable[[Any
 
 
 def _plain(tag_id: str, label: str = "letter") -> dict[str, Any]:
-    return {"id": tag_id, "label": label, "detailed": False, "prediction": False, "proposed_by": None}
+    return {"id": tag_id, "label": label, "detailed": False, "prediction": False, "auto_accepted": False, "proposed_by": None}
 
 
 def test_each_items_work_is_answered_as_its_tags_and_revision_where_the_reader_may_read_it(project: _Project) -> None:
@@ -244,8 +245,9 @@ def test_each_items_work_is_answered_as_its_tags_and_revision_where_the_reader_m
         _tag("proposed", "letter", status="prediction", source="model:vlm", model_version="vlm.3", confidence=0.62),
         _tag("plain", "map"),
         box,
-        box.model_copy(update={"shape_id": "p-box", "status": "prediction", "source": "model:detector"}),
+        box.model_copy(update={"shape_id": "p-box", "status": "prediction", "source": "model:detector", "model_version": "d.1", "confidence": 0.5}),
     ]
+    project.call(project.store.issue_proposals, "w-tags", issued(*(s for s in tagged if s.status == "prediction")))
     for task_id, change in (
         ("w-tags", _work(tagged, [Link(name="shows", from_shape="a-box", to_shape="linked")])),
         ("w-many", _work([_tag(f"t{i:02d}", "letter") for i in range(65)])),

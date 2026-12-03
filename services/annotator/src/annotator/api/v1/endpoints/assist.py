@@ -12,6 +12,7 @@ each is kept or removed (ADR 0019, `annotator.state.store`).
 
 import logging
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,6 +27,7 @@ from annotator.corpus import resolve
 from annotator.model_endpoint import protocol
 from annotator.model_endpoint.client import NO_ENDPOINT, ModelEndpointUnavailable, ModelRefusedAsk
 from annotator.model_endpoint.picture import picture_of
+from annotator.projects.issued import IssuedProposal
 from annotator.projects.models import ShapeType, Task
 from annotator.projects.ontology import LabelOntology
 from annotator.text import Text
@@ -114,8 +116,10 @@ class AssistModels(BaseModel):
 
 
 class AssistProposal(BaseModel):
-    """One proposed shape, in the picture's pixels, with the model's score."""
+    """One proposed shape, in the picture's pixels, with the model's score, under the id the workbench issued it with: a
+    save brings it as a model's row under that id, or not at all (`annotator.projects.issued`)."""
 
+    id: str = Field(default_factory=lambda: uuid4().hex)
     shape_type: ShapeType
     x: float
     y: float
@@ -231,6 +235,21 @@ async def assist(
     )
     answer = await endpoint.proposals(ask)
     proposals, dropped = _within_the_task(answer.proposals, task.ontology)
+    # One answer, so the item is the model's to accept only with all of it (`annotator.projects.auto_accept.accepts`).
+    answer_id = uuid4().hex
+    await store.issue_proposals(
+        task.task_id,
+        [
+            IssuedProposal(
+                proposal_id=p.id,
+                answer_id=answer_id,
+                model=answer.model,
+                version=answer.version,
+                **p.model_dump(include=set(IssuedProposal.model_fields) - {"proposal_id", "answer_id"}),
+            )
+            for p in proposals
+        ],
+    )
     audit(
         AnnotatorAuditAction.ANNOTATOR_ASSIST,
         AuditOutcome.SUCCESS,

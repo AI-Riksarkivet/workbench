@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from annotator.annotations.schema import MAX_SAVE_ROWS
 from annotator.state.store import MAX_DRAFT_BYTES, MAX_DRAFT_HISTORY, MAX_DRAFT_LINKS, MAX_DRAFT_SHAPES, MAX_HISTORY_BYTES
+from tests.model_item import issue
 from tests.postgres import StateDatabase
 
 
@@ -94,7 +95,7 @@ def test_the_history_lists_each_save_newest_first_and_a_past_save_reads_back_as_
     first, at_first = _rows(work_client, version=1)
     second, at_second = _rows(work_client, version=2)
 
-    assert empty == {"saved": 0, "version": 3}
+    assert empty == {"saved": 0, "version": 3, "automatic": None, "automatic_refused": None}
     assert [(entry["version"], entry["count"], entry["author"]) for entry in history] == [(3, 2, "anon"), (2, 2, "anon"), (1, 2, "anon")]
     assert ({row["id"]: (row["label"], row["links"]) for row in first}, at_first) == ({"a1": ("first", "[]"), "a2": ("", "[]")}, "1")
     assert {row["id"]: (row["label"], row["links"]) for row in second} == {"a1": ("second", '[{"name":"next","to_shape":"a2"}]'), "a2": ("", "[]")}
@@ -214,22 +215,24 @@ def test_a_save_reverted_on_the_server_brings_back_what_it_replaced_whole_and_re
     """A bulk label "set dog" replaces a model's prediction tag that carries text, an attribute, its source, status and
     score, and a box's link to it. Reverting that save puts the work back exactly as it was before it, shapes and links,
     but its revision; reverting the revert puts back the label."""
+    proposal = {
+        "id": "t1",
+        "shape_type": "tag",
+        "label": "cat",
+        "text": "a cat on the stamp",
+        "metadata": '{"pose":"sitting"}',
+        "source": "model:vlm",
+        "model_version": "vlm.1",
+        "status": "prediction",
+        "confidence": 0.91,
+    }
+    issue(work_client, "t1", proposal)
     _save(
         work_client,
         0,
         inserts=[
             {"id": "b", "shape_type": "bbox", "x": 1, "y": 1, "width": 2, "height": 2, "label": "stamp"},
-            {
-                "id": "t1",
-                "shape_type": "tag",
-                "label": "cat",
-                "text": "a cat on the stamp",
-                "metadata": '{"pose":"sitting"}',
-                "source": "model:vlm",
-                "model_version": "vlm.1",
-                "status": "prediction",
-                "confidence": 0.91,
-            },
+            proposal,
         ],
         links=[{"name": "shows", "from_shape": "b", "to_shape": "t1"}],
     )
@@ -241,7 +244,7 @@ def test_a_save_reverted_on_the_server_brings_back_what_it_replaced_whole_and_re
     after_undo = _work(work_client)
     redone = work_client.post(f"{UNIT}/revert", params=QUERY, json={"revision": 3})
 
-    assert (undone.status_code, undone.json()) == (200, {"saved": 2, "version": 3})
+    assert (undone.status_code, undone.json()) == (200, {"saved": 2, "version": 3, "automatic": None, "automatic_refused": None})
     assert after_undo == (before[0], before[1], 3)
     assert (redone.status_code, _work(work_client)) == (200, (labelled[0], labelled[1], 4))
 

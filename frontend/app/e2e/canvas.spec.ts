@@ -1459,12 +1459,27 @@ test('a model asked from the canvas proposes shapes, each naming its model, vers
 	const save = saved(page);
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	const body = (await save).postDataJSON() as {
-		inserts: { status: string; source: string; model_version: string; confidence: number }[];
+		inserts: {
+			id: string;
+			status: string;
+			source: string;
+			model_version: string;
+			confidence: number;
+		}[];
 	};
 	expect(body.inserts.map((i) => [i.status, i.source, i.model_version, i.confidence])).toEqual([
 		['prediction', 'model:stand-in-detector', 'stand-in.1', 0.7],
 		['prediction', 'model:stand-in-segmenter', 'stand-in.1', expect.closeTo(0.85, 5)],
 	]);
+	// Each under the id the annotator issued it with, which is what makes it the model's row and not a claim to be one.
+	const issued = new Set<string>();
+	for (const ask of asked) {
+		const answer = (await (await ask.response())?.json()) as
+			| { proposals?: { id: string }[] }
+			| undefined;
+		for (const p of answer?.proposals ?? []) issued.add(p.id);
+	}
+	expect(body.inserts.every((i) => issued.has(i.id))).toBe(true);
 	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
 
 	// R turns a proposal down: it is no label, and both the list and its detail say it is not published.

@@ -21,6 +21,8 @@ export interface AnnoRow {
 	uncertainty: number | null;
 	/** Which version of the model made the row (`model_version`), null for a row a person drew. */
 	modelVersion: string | null;
+	/** Accepted by its model with no person (`auto_accepted`, ADR 0031): the project's automatic acceptance took it. */
+	autoAccepted: boolean;
 	tStart: number | null;
 	tEnd: number | null;
 	/** The textual facet — set only on a SPAN row (a range into `parentId`'s text). */
@@ -57,13 +59,18 @@ export function effectiveField(
 /** The prefix a model's row names its source with (`model:<name>`). */
 const MODEL_SOURCE = 'model:';
 
+/** The mark of a label a model's proposal became with no person (ADR 0031), as every surface words it. */
+export const ACCEPTED_BY_MODEL = 'accepted by model';
+
 /** What made a model's row, as one line: its model, the model's version and its score ("stand-in-detector ·
- *  stand-in.1 · 0.70"); null for a row no model made. A kept proposal still says it. */
+ *  stand-in.1 · 0.70"); null for a row no model made. A kept proposal still says it, and a label the model accepted
+ *  with no person says so first ("accepted by model · stand-in-detector · stand-in.1 · 0.97"). */
 export function provenanceOf(
-	row: Pick<AnnoRow, 'source' | 'modelVersion' | 'confidence'>,
+	row: Pick<AnnoRow, 'source' | 'modelVersion' | 'confidence'> & { autoAccepted?: boolean },
 ): string | null {
 	if (!row.source.startsWith(MODEL_SOURCE)) return null;
 	return [
+		row.autoAccepted ? ACCEPTED_BY_MODEL : null,
 		row.source.slice(MODEL_SOURCE.length),
 		row.modelVersion,
 		row.confidence === null ? null : row.confidence.toFixed(2),
@@ -112,6 +119,7 @@ export function projectRows(
 			confidence: numField(t, 'confidence', i),
 			uncertainty: numField(t, 'uncertainty', i),
 			modelVersion: rawField(t, 'model_version', i),
+			autoAccepted: t.getChild('auto_accepted')?.get(i) === true,
 			tStart: numField(t, 't_start', i),
 			tEnd: numField(t, 't_end', i),
 			parentId: rawField(t, 'parent_id', i) ?? '',

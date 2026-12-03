@@ -941,12 +941,23 @@ test('the items tab is read again when the reader comes back to the window, and 
 	await expect(claimed).toHaveText(reads(1));
 });
 
-test('a manager changes the settings, and what may no longer change says why', async ({
+test('a manager changes the settings, switches on automatic acceptance, and reads what became of each model’s proposals', async ({
 	page,
 	context,
 }) => {
 	await as(context, 'Manager');
 	await page.goto('/projects/letters?tab=settings');
+	// Per model version, what people did with its proposals and how often a check overturned its acceptances (ADR 0031).
+	const outcome = page.getByTestId('model-outcome');
+	await expect(outcome).toContainText('stand-in-detector');
+	await expect(outcome.getByTestId('outcome-kept')).toHaveText('9');
+	await expect(outcome.getByTestId('outcome-changed')).toHaveText('3');
+	await expect(outcome.getByTestId('outcome-removed')).toHaveText('1');
+	await expect(outcome.getByTestId('outcome-auto')).toHaveText('16');
+	await expect(outcome.getByTestId('outcome-overturn-rate')).toHaveText('1 (25 %)');
+	await expect(page.getByTestId('settings-auto-accept-said')).toContainText(
+		'Off unless a manager switches it on.',
+	);
 	await expect(page.getByTestId('settings-consensus')).toBeDisabled();
 	await expect(
 		page.getByText('Fixed: items were sent, each made into this many replicas.'),
@@ -955,6 +966,9 @@ test('a manager changes the settings, and what may no longer change says why', a
 	await page
 		.getByTestId('settings-instructions')
 		.fill('Tag a page that is a letter, and only those.');
+	await page.getByTestId('settings-auto-accept-on').getByRole('switch').click();
+	await page.getByTestId('settings-auto-threshold').fill('0.9');
+	await page.getByTestId('settings-auto-sample-rate').fill('0.05');
 
 	const patched = page.waitForRequest(
 		(req) => req.method() === 'PATCH' && req.url().endsWith('/api/annotator/projects/letters'),
@@ -964,7 +978,9 @@ test('a manager changes the settings, and what may no longer change says why', a
 	expect((await patched).postDataJSON()).toEqual({
 		title: 'Harbour letters',
 		instructions: 'Tag a page that is a letter, and only those.',
+		auto_accept: { enabled: true, threshold: 0.9, sample_rate: 0.05 },
 	});
+	await expect(page.getByTestId('settings-auto-accept-said')).toContainText('Last changed by');
 	await expect(page.getByRole('heading', { level: 1, name: /Harbour letters/ })).toBeVisible();
 	await expect(page.getByTestId('instructions')).toContainText('and only those');
 	await expect(page).toHaveURL(/tab=settings/);
@@ -1681,6 +1697,24 @@ test('a model asked over a selection proposes on each item with its model, versi
 	const who = await as(context, 'Annotator');
 	const asked = assistAsks(page);
 	const fired = taskEvents(page);
+	const inserted: string[] = [];
+	page.on('request', (req) => {
+		const url = new URL(req.url());
+		if (req.method() === 'POST' && url.pathname.startsWith('/api/annotator/api/annotations/'))
+			for (const row of (req.postDataJSON()?.inserts ?? []) as { id: string }[])
+				inserted.push(row.id);
+	});
+	// The project's automatic acceptance would have taken sorting-01's proposal but for its ontology: the annotator says
+	// why, and the item stays claimed.
+	const REFUSED = 'the model’s proposals were not accepted automatically: a letter needs a date';
+	await page.route(/\/api\/annotator\/api\/annotations\/.*task=sorting-01/, async (route) => {
+		if (route.request().method() !== 'POST') return route.fallback();
+		const answer = await route.fetch();
+		await route.fulfill({
+			response: answer,
+			json: { ...(await answer.json()), automatic_refused: REFUSED },
+		});
+	});
 	await page.goto('/projects/sorting?tab=label');
 	await cellOf(page, 'sorting-00').focus();
 	await page.keyboard.press('Shift+ArrowRight');
@@ -1692,7 +1726,17 @@ test('a model asked over a selection proposes on each item with its model, versi
 
 	await gridModel(panel, 'stand-in-tagger').getByRole('button', { name: 'Ask' }).click();
 
-	await expect(page.getByTestId('grid-notice')).toHaveText('Asked Stand-in tagger: 4 answered.');
+	await expect(page.getByTestId('grid-notice').locator('[data-tone]')).toHaveText(
+		'Asked Stand-in tagger: 3 answered, 1 stays claimed by you.',
+	);
+	await expect(cellOf(page, 'sorting-01').getByTestId('grid-cell-stays')).toHaveText(REFUSED);
+	// Each proposal saved under the id the annotator issued it with: what makes the row the model's.
+	const issued: string[] = [];
+	for (const ask of asked) {
+		const answer = (await (await ask.response())?.json()) as { proposals: { id: string }[] };
+		issued.push(...answer.proposals.map((p) => p.id));
+	}
+	expect(inserted.toSorted()).toEqual(issued.toSorted());
 	const open = ['sorting-00', 'sorting-01', 'sorting-02'] as const;
 	const all = [...open, 'sorting-mine'] as const;
 	// Each item asked on its own unit, with the item alone: the tagger takes no prompt.
@@ -2362,6 +2406,7 @@ test('a model that takes words asks every selected item with the one prompt, and
 				version: 'stand-in.1',
 				proposals: [
 					{
+						id: 'issued-tag',
 						shape_type: 'tag',
 						x: 0,
 						y: 0,

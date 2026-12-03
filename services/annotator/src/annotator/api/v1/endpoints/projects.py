@@ -35,6 +35,7 @@ from annotator.projects.models import (
     ProjectState,
 )
 from annotator.projects.ontology import RequestOntology
+from annotator.state.outcomes import ModelOutcomes
 from annotator.text import Text
 from workbench.exceptions import NotFoundError
 from workbench.governed.audit import AuditOutcome, audit
@@ -261,6 +262,22 @@ async def update_project_settings(
         raise lacking(subject, MANAGE_RELATION, obj)
     if await store.get_project(project_id) is None:
         raise NotFoundError(f"annotation project {project_id} does not exist")
-    stored = await store.update_settings(project_id, payload)
-    audit(AnnotatorAuditAction.ANNOTATION_PROJECT_UPDATE_SETTINGS, AuditOutcome.SUCCESS, subject=subject, resource=project_id, relation=MANAGE_RELATION)
+    stored = await store.update_settings(project_id, payload, actor=subject)
+    # Who changed the automatic acceptance and when is this record's subject and time (ADR 0031): it names what they set.
+    auto = payload.auto_accept
+    named = {"auto_accept": auto.enabled, "auto_accept_threshold": auto.threshold, "auto_accept_sample_rate": auto.sample_rate} if auto else {}
+    audit(
+        AnnotatorAuditAction.ANNOTATION_PROJECT_UPDATE_SETTINGS, AuditOutcome.SUCCESS, subject=subject, resource=project_id, relation=MANAGE_RELATION, **named
+    )
     return stored
+
+
+@router.get("/{project_id}/models")
+async def model_outcomes(project_id: ProjectId, checker: CheckerDep, subject: CurrentSubject, store: StoreDep) -> ModelOutcomes:
+    """What became of the project's model proposals, per model version (ADR 0028): how many people kept, changed and
+    removed, how many still wait, how many the project's automatic acceptance took, and how often a person's check of
+    one overturned it (ADR 0031). Read by anyone who may see the project."""
+    await require_view(checker, subject, f"project:{project_id}", unseen_project(project_id))
+    if await store.get_project(project_id) is None:
+        raise NotFoundError(f"annotation project {project_id} does not exist")
+    return await store.model_outcomes(project_id)

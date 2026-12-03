@@ -272,6 +272,10 @@
 				<dt class="text-muted-foreground">Source</dt>
 				<dd class="truncate text-right" title={row.source}>{row.source || '—'}</dd>
 			{/if}
+			{#if row.autoAccepted}
+				<dt class="text-muted-foreground">Accepted</dt>
+				<dd class="text-right" data-testid="annotation-accepted-by-model">by model, no person</dd>
+			{/if}
 			<dt class="text-muted-foreground">Score</dt>
 			<dd class="text-right tabular-nums" data-testid="annotation-score">
 				{row.confidence?.toFixed(2) ?? '—'}

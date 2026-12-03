@@ -35,7 +35,7 @@ def test_a_claim_leaves_the_revision_so_a_text_saved_on_it_lands_and_a_change_si
     moved = client.post(DOOR, params=WORK, json={"base_version": saved.json()["version"], "edits": [{"id": "own", "text": "Soundings."}]})
     stale = client.post(DOOR, params=WORK, json={"base_version": saved.json()["version"], "edits": [{"id": "own", "text": "Mouth."}]})
 
-    assert (opened, saved.status_code, saved.json()) == (0, 200, {"saved": 1, "version": 1})
+    assert (opened, saved.status_code, saved.json()) == (0, 200, {"saved": 1, "version": 1, "automatic": None, "automatic_refused": None})
     assert (moved.status_code, stale.status_code) == (200, 409)
     assert [s["text"] for s in client.get("/tasks/t2/draft").json()["shapes"]] == ["Soundings."]
     # What the grid's listing says the item's text now reads: the work's, not the dataset row's.

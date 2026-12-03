@@ -86,6 +86,7 @@
 		TaskDetail,
 		TaskState,
 	} from './types.ts';
+	import { standsBehind } from './auto-accept.ts';
 
 	let {
 		projectId,
@@ -779,9 +780,8 @@
 					size="sm"
 					disabled={busy !== null}
 					title={(event === 'accept' || event === 'fix_and_accept') &&
-					task.submitted_by &&
 					me !== null &&
-					task.submitted_by === me
+					standsBehind(task) === me
 						? 'you submitted this — the door refuses a self-review'
 						: undefined}
 					onclick={() => void fire(task, event)}

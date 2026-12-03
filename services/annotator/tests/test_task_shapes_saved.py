@@ -23,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from annotator.text import MAX_JSON_DEPTH, MAX_MASK
+from tests.model_item import issue
 
 
 UNIT = f"/api/annotations/{'a' * 16}/0/19"
@@ -53,6 +54,7 @@ def test_a_prediction_saves_the_scores_the_review_queue_ranks_by(work_client: Te
         "uncertainty": 0.45,
     }
 
+    issue(work_client, "t1", prediction)
     r = _saved(work_client, inserts=[prediction])["p1"]
 
     assert (r["status"], r["source"], r["model_version"]) == ("prediction", "model:grounding-dino", "2026.11")

@@ -42,6 +42,8 @@ const ListingSchema = v.object({
 export type AssistListing = v.InferOutput<typeof ListingSchema>;
 
 const ProposalSchema = v.object({
+	/** The id the annotator issued the proposal under: its row is saved with it, or the save refuses it as no model's. */
+	id: v.string(),
 	shape_type: v.string(),
 	x: v.number(),
 	y: v.number(),

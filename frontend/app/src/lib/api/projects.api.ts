@@ -28,6 +28,7 @@ import {
 	DraftSchema,
 	CandidatesSchema,
 	MemberListSchema,
+	ModelOutcomesSchema,
 	ProjectDetailSchema,
 	ProjectListSchema,
 	ProjectSchema,
@@ -38,6 +39,7 @@ import {
 	type Draft,
 	type DraftImport,
 	type MemberList,
+	type ModelOutcomes,
 	type Ontology,
 	type Project,
 	type ProjectDetail,
@@ -73,6 +75,14 @@ export const fetchProject = query(
 	'unchecked',
 	({ projectId }: { projectId: string }): Promise<ApiResult<ProjectDetail>> =>
 		readJSON(at(`/projects/${enc(projectId)}`), ProjectDetailSchema, UPSTREAM),
+);
+
+/** What became of the project's model proposals, per model version: kept, changed, removed, waiting, accepted
+ *  automatically, and how often a person's check of an automatic acceptance overturned it (ADR 0031). */
+export const fetchModelOutcomes = query(
+	'unchecked',
+	({ projectId }: { projectId: string }): Promise<ApiResult<ModelOutcomes>> =>
+		readJSON(at(`/projects/${enc(projectId)}/models`), ModelOutcomesSchema, UPSTREAM),
 );
 
 /** Who holds which role directly on the project; a manager's read. */
@@ -546,6 +556,8 @@ export interface ProjectSettings {
 	sampling?: SamplingStrategy;
 	/** The model whose doubt the queue is ordered by; empty names none. */
 	sampling_model?: string;
+	/** Automatic acceptance, set whole (ADR 0031). */
+	auto_accept?: { enabled: boolean; threshold: number; sample_rate: number };
 }
 
 /** Import annotations made elsewhere into a claimed task's draft, as an Arrow IPC stream, appended. */

@@ -1,6 +1,7 @@
 /**
  * A model's answer as the rows it is saved as: each proposal a `prediction` row from `model:<name>`, naming the model's
- * version and the proposal's score, which the annotator's save refuses a model's row without (`schema.NewAnnotation`).
+ * version and the proposal's score, under the id the annotator issued it with: the save refuses a model's row it did not
+ * issue (`annotator.projects.issued`).
  * The canvas (`controller.assist`) and the Label grid (`label-run.askEach`) save an answer this one way.
  */
 import { canonicalShapeType } from '@workbench/labeling/shape-types';
@@ -22,12 +23,14 @@ export function proposalsFrom(
 	return ids;
 }
 
-/** The fields of the row ``proposal`` of ``answer`` is saved as, for `makeInsertRow` (which mints its id). */
+/** The fields of the row ``proposal`` of ``answer`` is saved as, for `makeInsertRow`: under the id the annotator issued
+ *  it with, which is what makes the row a model's proposal rather than a claim to be one. */
 export function proposalFields(
 	answer: Pick<AssistAnswer, 'model' | 'version'>,
 	proposal: AssistProposal,
 ): Partial<InsertRow> & { shape_type: string } {
 	return {
+		id: proposal.id,
 		shape_type: canonicalShapeType(proposal.shape_type) ?? proposal.shape_type,
 		x: proposal.x,
 		y: proposal.y,

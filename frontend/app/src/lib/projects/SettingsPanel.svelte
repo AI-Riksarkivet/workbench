@@ -2,8 +2,9 @@
 	// A project's settings, each with when it may still change said beside it (the annotator's rule,
 	// `AnnotatorStore.update_settings`; the door decides): the title, description and instructions; whether review is
 	// required and how long a claim lasts; the consensus; the judge, a model of the deployment's endpoint that judges
-	// labels (ADR 0026); the sampling strategy that orders the queue and the model whose doubt it reads (ADR 0034). Saved
-	// together, only what changed is sent.
+	// labels (ADR 0026); the sampling strategy that orders the queue and the model whose doubt it reads (ADR 0034); the
+	// automatic acceptance of a model's confident proposals with a checked share (ADR 0031), with who last changed it and
+	// when. Saved together, only what changed is sent.
 	import { untrack } from 'svelte';
 	import { Button } from '@riksarkivet/ui/button';
 	import { Input } from '@riksarkivet/ui/input';
@@ -13,6 +14,7 @@
 
 	import { judges, listModels, proposes } from '#lib/api/assist.api.ts';
 	import { updateProjectSettings, type ProjectSettings } from '#lib/api/projects.api.ts';
+	import { autoAcceptChange, percent } from './auto-accept.ts';
 	import { sentence } from './presentation.ts';
 	import { STRATEGY_LABELS } from './sampling.ts';
 	import type { Project, SamplingStrategy } from './types.ts';
@@ -41,6 +43,7 @@
 		judge_model: project.judge_model ?? '',
 		sampling: project.sampling ?? 'off',
 		sampling_model: project.sampling_model ?? '',
+		auto_accept: project.auto_accept,
 	}));
 	let title = $state(initial.title);
 	let description = $state(initial.description);
@@ -51,6 +54,9 @@
 	let judgeModel = $state(initial.judge_model);
 	let strategy = $state<SamplingStrategy>(initial.sampling);
 	let samplingModel = $state(initial.sampling_model);
+	let autoEnabled = $state(initial.auto_accept.enabled);
+	let autoThreshold = $state(initial.auto_accept.threshold);
+	let autoSampleRate = $state(initial.auto_accept.sample_rate);
 	let busy = $state(false);
 	let notice = $state<{ ok: boolean; text: string } | null>(null);
 
@@ -112,9 +118,21 @@
 		if (judgeModel !== (project.judge_model ?? '')) out.judge_model = judgeModel;
 		if (strategy !== (project.sampling ?? 'off')) out.sampling = strategy;
 		if (samplingModel !== (project.sampling_model ?? '')) out.sampling_model = samplingModel;
+		const auto = autoAcceptChange(project.auto_accept, {
+			enabled: autoEnabled,
+			threshold: autoThreshold,
+			sample_rate: autoSampleRate,
+		});
+		if (auto !== null) out.auto_accept = auto;
 		return out;
 	});
 	const dirty = $derived(Object.keys(changes).length > 0);
+	/** Who last changed the automatic acceptance and when, as the project records it (the audit trail keeps each change). */
+	const lastChanged = $derived.by(() => {
+		const { set_by, set_at } = project.auto_accept;
+		if (!set_by) return 'Off unless a manager switches it on.';
+		return `Last changed by ${set_by}${set_at ? ` on ${new Date(set_at).toLocaleString()}` : ''}.`;
+	});
 
 	async function save(): Promise<void> {
 		if (busy || !dirty) return;
@@ -281,6 +299,51 @@
 			</p>
 		{/if}
 		<p class="text-muted-foreground text-xs">Sampling changes until a publish starts.</p>
+	</div>
+
+	<div class="flex flex-col gap-2 border-t pt-3" data-testid="settings-auto-accept">
+		<label class="flex items-center gap-2 text-sm" data-testid="settings-auto-accept-on">
+			<Switch bind:checked={autoEnabled} disabled={!editable} />
+			Accept a model's confident proposals with no person
+		</label>
+		<span class="text-muted-foreground text-xs">
+			When every proposal a model makes on an item scores at or above the threshold, the item is
+			accepted and each label is marked as accepted by the model. A share of those items, drawn at
+			random, goes to review for a person to check.
+		</span>
+		<div class="flex flex-wrap items-center gap-4 text-sm">
+			<label class="flex items-center gap-2">
+				Threshold
+				<Input
+					type="number"
+					min={0}
+					max={1}
+					step={0.01}
+					bind:value={autoThreshold}
+					class="h-8 w-24"
+					disabled={!editable}
+					data-testid="settings-auto-threshold"
+				/>
+			</label>
+			<label class="flex items-center gap-2">
+				Share checked
+				<Input
+					type="number"
+					min={0}
+					max={1}
+					step={0.01}
+					bind:value={autoSampleRate}
+					class="h-8 w-24"
+					disabled={!editable}
+					data-testid="settings-auto-sample-rate"
+				/>
+				<span class="text-muted-foreground text-xs">{percent(autoSampleRate)} of the items</span>
+			</label>
+		</div>
+		<p class="text-muted-foreground text-xs" data-testid="settings-auto-accept-said">
+			{lastChanged}
+			Changes until a publish starts.
+		</p>
 	</div>
 
 	{#if editable}

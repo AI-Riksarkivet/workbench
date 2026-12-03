@@ -144,7 +144,10 @@ export interface Doors {
 	/** Claim the item; answers the item as the claim left it. */
 	claim(task: TaskDetail): Promise<ApiResult<TaskDetail>>;
 	release(task: TaskDetail): Promise<ApiResult<unknown>>;
-	save(task: TaskDetail, payload: SavePayload): Promise<ApiResult<{ version: number }>>;
+	save(
+		task: TaskDetail,
+		payload: SavePayload,
+	): Promise<ApiResult<{ version: number; automatic_refused?: string | null }>>;
 	/** Keep or remove every proposal of the item's work, built on ``revision``. */
 	settle(
 		task: TaskDetail,
@@ -632,7 +635,13 @@ async function saveAnswer(
 		savePayload({ inserts, keeps: [], deletes: replaced }, base),
 	);
 	const done = answerSaved(item, answer);
-	if (saved.ok) return done(saved.data.version);
+	// Confident enough, but the item's ontology kept the project's automatic acceptance from taking it: the claim stays
+	// the reader's, with the reason, as the canvas says it.
+	const refusedAutomatically = saved.ok ? saved.data.automatic_refused : null;
+	if (saved.ok)
+		return refusedAutomatically
+			? { ...done(saved.data.version), stays: { reason: refusedAutomatically } }
+			: done(saved.data.version);
 	// Reported by what the item holds now: the rows this save wrote (it landed), or refused.
 	return refusedOr(item, saved, {
 		verb: 'not saved',

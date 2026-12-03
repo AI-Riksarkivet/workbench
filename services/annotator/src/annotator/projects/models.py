@@ -196,6 +196,15 @@ class Shape(BaseModel):
     #: has kept yet, and whatever the reviewer sets. Its active-learning `uncertainty` rides beside `confidence`.
     status: str = "accepted"
     uncertainty: float | None = None
+    #: The mark of a label accepted by a model with no person (ADR 0031): a proposal of the model the row names, at its
+    #: `model_version` and `confidence`, the project's automatic acceptance took (`annotator.projects.auto_accept`). It
+    #: holds while no person changes the row: any edit of it clears it, and a check that sends the item back returns the row
+    #: to a proposal.
+    auto_accepted: bool = False
+    #: Whether a person changed a model's row (its class, text, attributes, group, geometry, times or span) after the model
+    #: made it: what tells a proposal people changed from one they kept as it was. Set by the save
+    #: (`annotator.annotations.work.apply_save`), never by the caller; a person's own row never carries it.
+    edited: bool = False
     #: Who last wrote the row and when it was made and last changed, stamped by the server on every save that touches
     #: it (`annotator.annotations.work`), never taken from the caller.
     reviewer: str | None = None
@@ -426,6 +435,49 @@ class Chosen(BaseModel):
     model: str | None = None
 
 
+class ModelVersion(BaseModel):
+    """A model, as the deployment's model endpoint names it, at one of its versions."""
+
+    model: str
+    version: str | None = None
+
+
+class AutoCheck(BaseModel):
+    """A person's check of an automatic acceptance drawn for one: who decided the item in review and when, and whether
+    they overturned the model (sent the item back, or changed or removed a label it had accepted)."""
+
+    by: str
+    at: datetime
+    overturned: bool
+
+
+class AutoAcceptance(BaseModel):
+    """How a model's proposals were accepted on an item with no person (ADR 0031), written by the store in the transaction
+    that saved them (`annotator.projects.auto_accept`), never by a caller.
+
+    The draw is reproducible from what is stored: it is `auto_accept.draw` of the task's id and `at`, and the item went to a
+    person's check when it fell below `sample_rate`.
+    """
+
+    #: When the proposals arrived and were accepted, on the database's clock, and whose save brought them.
+    at: datetime
+    asked_by: str
+    #: The project's setting at that moment: the score every proposal met, and the share sent to a check.
+    threshold: float
+    sample_rate: float
+    draw: float = Field(ge=0, lt=1)
+    #: Whether the draw sent the item to a person's check (the review queue) rather than straight to accepted.
+    checked: bool
+    #: The models and versions whose proposals were accepted, and the labels the acceptance marked.
+    models: list[ModelVersion] = Field(default_factory=list)
+    shape_ids: list[str] = Field(default_factory=list)
+    #: The person's check, once they decided the item; None while it waits, and on an item not drawn for one.
+    check: AutoCheck | None = None
+    #: When a manager reopened the item, which returned it to people's work: the record stays for the counts, and the
+    #: item is no longer the model's (no mark on its labels, no check owed, nothing published as `model-auto`).
+    closed_at: datetime | None = None
+
+
 class Task(BaseModel):
     """§4.2. `lease_expires_at is None` while CLAIMED means manager-pinned — it never expires."""
 
@@ -487,6 +539,20 @@ class Task(BaseModel):
     review_notes_dropped: int = 0
     lead_time_seconds: float = 0.0
     skipped_reason: str | None = None
+    #: The automatic acceptance of the item's proposals (ADR 0031), or None for an item a person decided.
+    auto_acceptance: AutoAcceptance | None = None
+    #: Why the last save's proposals, though every one met the project's threshold, were not accepted automatically:
+    #: what the item's ontology refuses of them, as a submit would say it. None once a save leaves nothing to say.
+    auto_refused: str | None = None
+
+    @property
+    def stands_behind(self) -> str | None:
+        """Who a review of the item may not be by: whoever submitted it, or, for an item a project's automatic acceptance
+        took, whoever's save brought the model's proposals (ADR 0031). Nobody checks their own work."""
+        if self.submitted_by is not None:
+            return self.submitted_by
+        acceptance = self.auto_acceptance
+        return acceptance.asked_by if acceptance is not None and acceptance.closed_at is None else None
 
     def trim_history(self) -> None:
         """Shed the oldest history past the caps, counting what went.
@@ -500,6 +566,37 @@ class Task(BaseModel):
         if len(self.review_notes) > MAX_REVIEW_NOTES:
             self.review_notes_dropped += len(self.review_notes) - MAX_REVIEW_NOTES
             self.review_notes = self.review_notes[-MAX_REVIEW_NOTES:]
+
+
+#: Automatic acceptance's defaults: the score every proposal of an item must meet, and the share of the items it accepts
+#: that a person still checks (ADR 0031's reference system checks 1 %).
+AUTO_ACCEPT_THRESHOLD: Final = 0.95
+AUTO_ACCEPT_SAMPLE_RATE: Final = 0.01
+
+#: A share or a score, 0 to 1, finite.
+type Fraction = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+
+
+class AutoAcceptSetting(BaseModel):
+    """A project's automatic acceptance as a manager sets it (ADR 0031): whether it is on, the score at or above which
+    every proposal of an item must be for the item to be accepted with no person, and the share of those items a person
+    still checks. Set whole."""
+
+    model_config = {"extra": "forbid"}
+
+    enabled: bool = False
+    threshold: Fraction = AUTO_ACCEPT_THRESHOLD
+    sample_rate: Fraction = AUTO_ACCEPT_SAMPLE_RATE
+
+
+class AutoAccept(AutoAcceptSetting):
+    """A project's automatic acceptance, and who last changed it and when (the store stamps both on a change; the audit
+    trail keeps every change, `ANNOTATION_PROJECT_UPDATE_SETTINGS`)."""
+
+    model_config = {"extra": "ignore"}
+
+    set_by: str | None = None
+    set_at: datetime | None = None
 
 
 class ProjectSettings(BaseModel):
@@ -522,6 +619,8 @@ class ProjectSettings(BaseModel):
     sampling: SamplingStrategy | None = None
     #: The model whose proposals score how sure it is of each item, as the deployment's endpoint names it; empty names none.
     sampling_model: Annotated[str, Field(max_length=128, pattern=MODEL_PATTERN)] | None = None
+    #: Automatic acceptance, set whole (ADR 0031).
+    auto_accept: AutoAcceptSetting | None = None
 
 
 class AnnotationProject(BaseModel):
@@ -562,6 +661,10 @@ class AnnotationProject(BaseModel):
     #: The model whose proposals score how sure it is of each item, as the deployment's model endpoint names it; empty:
     #: none. A score records the model that gave it, and one by another model than this counts as no score.
     sampling_model: str = Field(default="", max_length=128, pattern=MODEL_PATTERN)
+    #: Whether a model's confident proposals are accepted with no person, and at which score and checked share (ADR 0031).
+    #: Off by default. Read when proposals arrive on an item, never captured on it: the item records the setting it was
+    #: accepted under (`Task.auto_acceptance`).
+    auto_accept: AutoAccept = Field(default_factory=AutoAccept)
     #: Consensus v1's merge step: replica group id → the manager's canonical pick. Pre-publish
     #: metadata (re-pickable while the project is adjudicable); the publish validates every pick
     #: still names an ACCEPTED replica and stamps the map into the run facet.

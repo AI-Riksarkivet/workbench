@@ -7,6 +7,7 @@
  * fire on it now (their role and the identity rules, `annotator.projects.machines.caller_events`), the rule the data
  * manager's table and its quick view read too. The door still decides.
  */
+import { standsBehind } from '#lib/projects/auto-accept.ts';
 import { personName as nameIn } from '#lib/projects/people.ts';
 import { sentence, VERDICTS } from '#lib/projects/presentation.ts';
 import type { TaskDetail } from '#lib/projects/types.ts';
@@ -79,10 +80,12 @@ export function panelState(
 				note: null,
 			};
 		case 'in_review':
-			if (task.submitted_by !== me && permissions.includes('can_review'))
+			if (standsBehind(task) !== me && permissions.includes('can_review'))
 				return {
 					mode: 'reviewing',
-					title: `Reviewing ${personName(task.submitted_by)}’s work`,
+					title: task.auto_acceptance
+						? 'Checking what a model accepted'
+						: `Reviewing ${personName(task.submitted_by)}’s work`,
 					detail:
 						'Accept it, fix it here and accept it with your fixes, or send it back with a note saying what to change.',
 					actions: offered(task, ['accept', 'fix_and_accept', 'request_changes']),
@@ -92,9 +95,13 @@ export function panelState(
 				mode: 'waiting',
 				title: 'In review',
 				detail:
-					task.submitted_by === me
-						? 'You submitted this item: a reviewer accepts it or sends it back.'
-						: `Submitted by ${personName(task.submitted_by)}, waiting for a reviewer.`,
+					standsBehind(task) === me
+						? task.auto_acceptance
+							? 'A model accepted what you asked it on this item: someone else checks it.'
+							: 'You submitted this item: a reviewer accepts it or sends it back.'
+						: task.auto_acceptance
+							? 'A model accepted this item: waiting for a person to check it.'
+							: `Submitted by ${personName(task.submitted_by)}, waiting for a reviewer.`,
 				actions: [],
 				note: null,
 			};

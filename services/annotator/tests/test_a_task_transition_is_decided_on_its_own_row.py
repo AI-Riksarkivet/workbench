@@ -133,7 +133,7 @@ async def test_submit_honours_the_review_required_captured_on_the_task(store: An
     says review is off."""
     await _seed(store, _task(task_id="waived", review_required=False))
     await store.fire_task("waived", event="claim", actor="gina")
-    await store.update_settings("p1", ProjectSettings(review_required=True))
+    await store.update_settings("p1", ProjectSettings(review_required=True), actor="mia")
     await store.send_tasks("p1", [_task(task_id="required", review_required=False)])
     await store.fire_task("required", event="claim", actor="gina")
 
@@ -148,7 +148,7 @@ async def test_a_send_makes_the_replicas_and_takes_the_ontology_the_project_hold
     """The consensus and the ontology are the project's as the send's transaction reads them: an item built while the
     project had no consensus and no classes lands as the three replicas and with the classes the manager set since."""
     await store.create_project(AnnotationProject(project_id="p1", tenant="acme", slug="charters", state=ProjectState.LABELING))
-    await store.update_settings("p1", ProjectSettings(consensus_n=3))
+    await store.update_settings("p1", ProjectSettings(consensus_n=3), actor="mia")
     await store.set_ontology("p1", LabelOntology.model_validate({"classes": [{"name": "seal", "tools": ["bbox"]}]}))
 
     created = await store.send_tasks("p1", [_task(task_id="g1")])

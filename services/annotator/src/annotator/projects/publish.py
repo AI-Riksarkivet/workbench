@@ -49,10 +49,11 @@ _SHAPES_FROM: Final[frozenset[TaskState]] = frozenset({TaskState.ACCEPTED})
 #: for coverage, and neither query has to reason about nullability.
 NO_SHAPE: Final[str] = "none"
 
-#: What `accepted_kind` says: a label a person stands behind, or a model's proposal accepted with no person
-#: (`docs/PUBLISHED-LABELS.md`). Every label in a draft is one a person made or kept, so a publish here writes `person`.
+#: What `accepted_kind` says: a label a person stands behind, or a model's proposal accepted with no person by the
+#: project's automatic acceptance (ADR 0031, `Shape.auto_accepted`; `docs/PUBLISHED-LABELS.md`).
 type AcceptedKind = Literal["person", "model-auto"]
 PERSON: Final[AcceptedKind] = "person"
+MODEL_AUTO: Final[AcceptedKind] = "model-auto"
 
 #: The published table's Arrow schema (§7.1) — the DATA CONTRACT, and the reason a publish can create
 #: a correctly-typed table even when a project published nothing but skip sentinels. Without an
@@ -133,6 +134,10 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         ("accepted_by", pa.string()),
         # `person`, or `model-auto` for a model's proposal accepted with no person (`docs/PUBLISHED-LABELS.md`).
         ("accepted_kind", pa.string()),
+        # For a `model-auto` label: the score threshold the project's automatic acceptance held it to, and whether the item
+        # was drawn for a person's check, who then upheld it (`reviewed_by`); null on every other row.
+        ("auto_threshold", pa.float32()),
+        ("auto_checked", pa.bool_()),
         ("created_at", pa.timestamp("us", tz="UTC")),
         ("updated_at", pa.timestamp("us", tz="UTC")),
         ("annotated_by", pa.string()),
@@ -209,13 +214,14 @@ class PublishPlan(BaseModel):
 def _attribution(task: Task, draft: Draft | None, outcome: str) -> Attribution:
     """Project one terminal task into an attribution row.
 
-    `submitted_by` is required for an ACCEPTED task: accepted with nobody recorded as having
+    `submitted_by` is required for an ACCEPTED task a person decided (one its project's automatic acceptance took was
+    submitted by nobody, and says so in its record): accepted with nobody recorded as having
     submitted it means the audit trail is broken, and anonymous provenance in the lakehouse is worse
     than no publish — once written it is indistinguishable from the real thing. A SKIPPED task may
     legitimately have no submitter (skipped straight from a claim), so it is credited to the actor
     that skipped it, or to nobody.
     """
-    if outcome == "accepted" and not task.submitted_by:
+    if outcome == "accepted" and not task.submitted_by and (task.auto_acceptance is None or task.auto_acceptance.closed_at is not None):
         raise PublishRefusal(f"task {task.task_id} is accepted but records no submitter — refusing to publish anonymous work")
     return Attribution(
         task_id=task.task_id,
@@ -279,8 +285,10 @@ def _row(
         "model_id": _model_id(shape),
         "model_version": shape.model_version if shape else None,
         "confidence": shape.confidence if shape else None,
-        "accepted_by": (shape.reviewer or "") if shape else "",
-        "accepted_kind": PERSON if shape else None,
+        "accepted_by": _accepted_by(shape),
+        "accepted_kind": (MODEL_AUTO if shape.auto_accepted else PERSON) if shape else None,
+        "auto_threshold": task.auto_acceptance.threshold if shape and shape.auto_accepted and task.auto_acceptance else None,
+        "auto_checked": task.auto_acceptance.checked if shape and shape.auto_accepted and task.auto_acceptance else None,
         "created_at": shape.created_at if shape else None,
         "updated_at": shape.updated_at if shape else None,
         # Server-stamped provenance. Read off the TASK, so a client payload cannot reach it.
@@ -294,6 +302,16 @@ def _row(
         "lead_time_seconds": task.lead_time_seconds,
         "published_at": published_at,
     }
+
+
+def _accepted_by(shape: Shape | None) -> str:
+    """Who stands behind a label: the model that accepted its own proposal (`model:<name>`), else the person who last
+    wrote it."""
+    if shape is None:
+        return ""
+    if shape.auto_accepted:
+        return shape.source or ""
+    return shape.reviewer or ""
 
 
 def _source_kind(shape: Shape | None) -> str:

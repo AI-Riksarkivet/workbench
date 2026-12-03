@@ -88,6 +88,15 @@ def _refuse_unheld(ids: set[str], held: dict[str, Shape]) -> None:
         raise NotFoundError(f"annotation(s) {unknown[:NAMED_IDS]} are not this task's rows of its unit")
 
 
+#: What a person changes of a row beyond keeping or turning it down: a model's row whose any of these a person changed is
+#: a proposal they changed (`Shape.edited`).
+_CONTENT: Final = ("label", "text", "attributes", "group", "x", "y", "width", "height", "polygon", "t_start", "t_end", "char_start", "char_end")
+
+
+def _content(shape: Shape) -> tuple[object, ...]:
+    return tuple(getattr(shape, field) for field in _CONTENT)
+
+
 def apply_save(draft: Draft | None, body: SaveAnnotations, *, author: str, now: datetime) -> tuple[list[Shape], list[Link]]:
     """The draft's shapes and links once ``body`` is applied to them.
 
@@ -96,7 +105,8 @@ def apply_save(draft: Draft | None, body: SaveAnnotations, *, author: str, now: 
         ConflictError: A new shape names an id the draft holds.
         ValidationError: A metadata edit is not a JSON object, or a link names a shape the draft will not hold.
     """
-    shapes = {s.shape_id: s.model_copy() for s in (draft.shapes if draft else [])}
+    held_before = {s.shape_id: s for s in (draft.shapes if draft else [])}
+    shapes = {sid: s.model_copy() for sid, s in held_before.items()}
     links = list(draft.links) if draft else []
     if held := sorted({i.id for i in body.inserts} & shapes.keys()):
         raise ConflictError(f"annotation(s) {held[:NAMED_IDS]} already exist: a new shape takes an id of its own")
@@ -130,7 +140,11 @@ def apply_save(draft: Draft | None, body: SaveAnnotations, *, author: str, now: 
         shapes[span.id].char_start, shapes[span.id].char_end = span.char_start, span.char_end
         touched.add(span.id)
     for shape_id in touched:
-        shapes[shape_id].reviewer, shapes[shape_id].updated_at = author, now
+        shape = shapes[shape_id]
+        if (prior := held_before.get(shape_id)) is not None and (shape.source or "").startswith(MODEL_SOURCE) and _content(shape) != _content(prior):
+            # A model's row a person changed is theirs: a proposal they changed, and no longer a label the model accepted.
+            shape.edited, shape.auto_accepted = True, False
+        shape.reviewer, shape.updated_at = author, now
 
     gone = set(body.deletes)
     for shape_id in gone:
@@ -204,6 +218,7 @@ def wire_table(unit: Unit, task_id: str, draft: Draft | None) -> pa.Table:
             "confidence": s.confidence,
             "uncertainty": s.uncertainty,
             "model_version": s.model_version,
+            "auto_accepted": s.auto_accepted,
             "group": s.group or "",
             "difficult": s.difficult,
             "links": json.dumps(outgoing.get(s.shape_id, []), separators=(",", ":")),

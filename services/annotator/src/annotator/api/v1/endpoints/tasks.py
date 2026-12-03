@@ -167,7 +167,7 @@ async def require_editable(store: AnnotatorStore, task: Task, checker: Checker, 
         raise ConflictError(f"this item is {task.state} — its shapes take edits only while it is claimed or in review", extensions={"task": task.task_id})
     await _refuse_if_frozen(store, task, "save_draft")
     await _authorize(checker, subject, permission, task, what)
-    violation = edit_violation(state=task.state, subject=subject, assignee=task.assignee, submitted_by=task.submitted_by)
+    violation = edit_violation(state=task.state, subject=subject, assignee=task.assignee, submitted_by=task.stands_behind)
     if violation is not None:
         audit(what, AuditOutcome.FAILURE, subject=subject, resource=f"task:{task.task_id}", reason="identity_bound")
         raise ForbiddenError(violation, extensions=_identity_fields(task))
@@ -319,7 +319,7 @@ async def import_annotations(
     if current.state is not TaskState.CLAIMED:
         raise ConflictError(f"this item is {current.state} — annotations can only be imported into a claimed one", extensions={"task": task_id})
     # An import IS a draft write, so it is refused by the same rule under the same event name.
-    violation = identity_violation(event="save_draft", subject=subject, assignee=current.assignee, submitted_by=current.submitted_by)
+    violation = identity_violation(event="save_draft", subject=subject, assignee=current.assignee, submitted_by=current.stands_behind)
     if violation is not None:
         raise ForbiddenError(violation, extensions=_identity_fields(current))
 

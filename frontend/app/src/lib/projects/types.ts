@@ -181,6 +181,17 @@ export type Adjudication = v.InferOutput<typeof AdjudicationSchema>;
 export const SamplingStrategySchema = v.picklist(['off', 'least_sure', 'least_alike', 'mix']);
 export type SamplingStrategy = v.InferOutput<typeof SamplingStrategySchema>;
 
+/** A project's automatic acceptance (ADR 0031): on or off, the score every proposal of an item must meet, the share
+ *  of the items it accepts a person still checks, and who last changed it and when. */
+export const AutoAcceptSchema = v.object({
+	enabled: v.boolean(),
+	threshold: v.number(),
+	sample_rate: v.number(),
+	set_by: v.nullable(v.string()),
+	set_at: v.nullable(v.string()),
+});
+export type AutoAccept = v.InferOutput<typeof AutoAcceptSchema>;
+
 export const ProjectSchema = v.object({
 	project_id: v.string(),
 	tenant: v.string(),
@@ -223,8 +234,36 @@ export const ProjectSchema = v.object({
 	sampling: v.optional(SamplingStrategySchema, 'off'),
 	/** The model whose doubt `least_sure` and `mix` order by, as the deployment's endpoint names it; empty: none. */
 	sampling_model: v.optional(v.string(), ''),
+	/** Whether a model's confident proposals are accepted with no person, at which score and checked share (ADR 0031),
+	 *  and who last changed it and when. Off by default. */
+	auto_accept: v.optional(AutoAcceptSchema, {
+		enabled: false,
+		threshold: 0.95,
+		sample_rate: 0.01,
+		set_by: null,
+		set_at: null,
+	}),
 });
 export type Project = v.InferOutput<typeof ProjectSchema>;
+
+/** What became of one model version's proposals on a project (`GET /projects/{id}/models`), and how often a person's
+ *  check of its automatic acceptances overturned it. */
+const VersionOutcomeSchema = v.object({
+	model: v.string(),
+	version: v.string(),
+	proposed: v.number(),
+	waiting: v.number(),
+	kept: v.number(),
+	changed: v.number(),
+	removed: v.number(),
+	accepted_automatically: v.number(),
+	checks_waiting: v.number(),
+	checked: v.number(),
+	overturned: v.number(),
+	overturn_rate: v.nullable(v.number()),
+});
+export const ModelOutcomesSchema = v.object({ versions: v.array(VersionOutcomeSchema) });
+export type ModelOutcomes = v.InferOutput<typeof ModelOutcomesSchema>;
 
 export const ProjectListSchema = v.object({
 	projects: v.array(ProjectSchema),
@@ -405,6 +444,19 @@ export const TaskDetailSchema = v.object({
 		[],
 	),
 	review_notes: v.optional(v.array(ReviewNoteSchema), []),
+	/** How the project's automatic acceptance took the item's proposals with no person (ADR 0031), and whether the item
+	 *  was drawn for a person's check, and what the check found; null for an item a person decided. */
+	auto_acceptance: v.nullish(
+		v.object({
+			at: v.string(),
+			asked_by: v.string(),
+			threshold: v.number(),
+			sample_rate: v.number(),
+			checked: v.boolean(),
+			models: v.array(v.object({ model: v.string(), version: v.nullable(v.string()) })),
+			check: v.nullable(v.object({ by: v.string(), at: v.string(), overturned: v.boolean() })),
+		}),
+	),
 	/** Everyone who ever held the item, in order. */
 	holders: v.optional(v.array(v.string()), []),
 	/** The task's own recent trail, oldest first (`Task.transitions`; the oldest rows fall off past its bound): each
@@ -443,7 +495,9 @@ export const TaskDetailSchema = v.object({
 						label: v.nullable(v.string()),
 						detailed: v.boolean(),
 						prediction: v.boolean(),
-						/** For a model's proposal, the model that made it: its name, version and score. */
+						/** Accepted by its model with no person (ADR 0031); `proposed_by` names the model. */
+						auto_accepted: v.optional(v.boolean(), false),
+						/** For a model's proposal, or a label it accepted, the model: its name, version and score. */
 						proposed_by: v.optional(
 							v.nullable(
 								v.object({

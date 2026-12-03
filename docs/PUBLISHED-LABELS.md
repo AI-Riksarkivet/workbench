@@ -83,7 +83,7 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 | `item_table` | string | the table the item's row was read from (`<source>~<id>`), null where the send captured none |
 | `item_table_version` | int64 | that table's version the item was sent from |
 | `item_table_uuid` | string | the lakehouse's identity of that table (`rask.uuid`), which a table made again under the same name does not share; null for another source |
-| `annotated_by`, `annotated_at` | string, timestamp | who submitted the item and when; `''` for an item skipped before anyone submitted it |
+| `annotated_by`, `annotated_at` | string, timestamp | who submitted the item and when; `''` for an item skipped before anyone submitted it, and for one its project accepted automatically (`annotated_at` is then the acceptance's instant) |
 | `reviewed_by`, `reviewed_at`, `review_action` | string, timestamp, string | who reviewed it, when, and how (`accepted`, `fix_and_accept`); `''` and `none` where review was waived |
 | `lead_time_seconds` | float32 | how long the item took to label |
 | `published_at` | timestamp | the publish's instant, the same on every row |
@@ -102,8 +102,10 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 | `source` | string | where the shape came from: `human`, `model`, `bulk` (pre-labelled at send), `import`; `''` on a `none` row |
 | `model_id` | string | for a `model` row, the model that proposed it, as the deployment's model endpoint names it |
 | `model_version`, `confidence` | string, float32 | that model's version and its score for the proposal |
-| `accepted_by` | string | who stands behind the label: the person who drew or last changed it, or who kept the model's proposal |
-| `accepted_kind` | string | `person`; `model-auto` is reserved for a model's proposal accepted with no person, which no publish writes today |
+| `accepted_by` | string | who stands behind the label: the person who drew or last changed it, or who kept the model's proposal; for a `model-auto` label, the model, `model:<name>` |
+| `accepted_kind` | string | `person`, or `model-auto` for a model's proposal the project's automatic acceptance took with no person (ADR 0031): every proposal on the item was one the workbench asked the model for, unchanged by any person and scored at or above the threshold; its `model_id`, `model_version` and `confidence` say which model, at which version and score. An item a manager reopened is people's work again, and publishes as `person`. On a consensus project each replica is accepted on its own |
+| `auto_threshold` | float32 | for a `model-auto` label, the score threshold the item was accepted under; null on every other row |
+| `auto_checked` | bool | for a `model-auto` label, whether the item was drawn for a person's check, who then upheld it (`reviewed_by`, `review_action`); null on every other row |
 | `created_at`, `updated_at` | timestamp | when the label was made and last changed |
 
 ### By modality

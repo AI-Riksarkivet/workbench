@@ -79,12 +79,32 @@ export async function loadAnnotations(
 /** Save one review delta as one version. `conflict` is the table having moved since the read, and `signed-out` a
  *  session that ended (the edits are the caller's to keep); any other refusal, and a save that got no answer (NOT
  *  CONFIRMED), throws with the door's words. */
+/** One save's answer: the rows it touched, the revision it wrote, and what the project's automatic acceptance did with
+ *  the model's proposals it brought (ADR 0031), if anything. */
+const SaveResultSchema = v.object({
+	saved: v.number(),
+	version: v.number(),
+	automatic: v.nullish(v.picklist(['accepted', 'check'])),
+	automatic_refused: v.nullish(v.string()),
+});
+
+/** A saved change whose model proposals, every one confident enough, the item's ontology kept from being accepted
+ *  automatically: the item stays with its holder, and this says why. */
+export interface NotAccepted {
+	notAccepted: string;
+}
+
 export async function saveAnnotations(
 	url: string,
 	payload: SavePayload,
-): Promise<'ok' | 'conflict' | 'signed-out'> {
-	const result = await writeJSON(url, payload, v.unknown(), UPSTREAM);
-	if (result.ok) return 'ok';
+): Promise<'ok' | 'accepted' | 'check' | 'conflict' | 'signed-out' | NotAccepted> {
+	const result = await writeJSON(url, payload, SaveResultSchema, UPSTREAM);
+	// A save that brought a model's proposals the project's automatic acceptance took (ADR 0031): the item was accepted
+	// with no person, or drawn for a person's check; either way it left its holder.
+	if (result.ok)
+		return result.data.automatic_refused
+			? { notAccepted: result.data.automatic_refused }
+			: (result.data.automatic ?? 'ok');
 	if (result.status === 409) return 'conflict';
 	if (result.status === 401) return 'signed-out';
 	throw new Error(result.detail);
@@ -113,15 +133,13 @@ export async function fetchVersionSignatures(
 	return signaturesOf(table.data);
 }
 
-const SaveResultSchema = v.object({ saved: v.number(), version: v.number() });
-
 /** Save one change to a task's work and answer the revision it wrote (the revision a later change, an undo, is built
  *  on), or the door's own refusal: a 409 when the work moved since `base_version` or the item takes no edit now, a 403
  *  when it is not the caller's to edit. One item, one transaction, under its own row lock. */
 export function saveWork(
 	url: string,
 	payload: SavePayload,
-): Promise<ApiResult<{ saved: number; version: number }>> {
+): Promise<ApiResult<v.InferOutput<typeof SaveResultSchema>>> {
 	return writeJSON(url, payload, SaveResultSchema, UPSTREAM);
 }
 

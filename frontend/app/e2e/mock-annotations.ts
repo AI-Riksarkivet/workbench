@@ -670,7 +670,12 @@ function withinTheTask(
 			refused.set(shape, (refused.get(shape) ?? 0) + 1);
 			continue;
 		}
-		kept.push({ ...p, label: names.size === 0 || names.has(String(p.label)) ? p.label : '' });
+		// Each under the id the annotator issues it with, which its saved row carries.
+		kept.push({
+			...p,
+			id: crypto.randomUUID(),
+			label: names.size === 0 || names.has(String(p.label)) ? p.label : '',
+		});
 	}
 	const takes = [...allowed].sort().join(', ');
 	return {

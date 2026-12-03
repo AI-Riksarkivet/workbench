@@ -248,6 +248,12 @@ class SaveResult(BaseModel):
 
     saved: int
     version: int
+    #: What the project's automatic acceptance did with the model's proposals the save brought (ADR 0031): the item was
+    #: `accepted` with no person, or drawn for a person's `check` and handed to review; None when it stays with its holder.
+    automatic: Literal["accepted", "check"] | None = None
+    #: Why the model's proposals the save brought, every one meeting the project's threshold, were not accepted
+    #: automatically: what the item's ontology refuses of them, as a submit would say it. None otherwise.
+    automatic_refused: str | None = None
 
 
 class TagWrite(BaseModel):
@@ -311,6 +317,9 @@ EMPTY_SCHEMA = pa.schema(
         ("confidence", pa.float32()),
         ("uncertainty", pa.float32()),
         ("model_version", pa.string()),
+        # The mark of a label a model's proposal became with no person (ADR 0031, `Shape.auto_accepted`): the row's
+        # `source`, `model_version` and `confidence` say which model, at which version and score.
+        ("auto_accepted", pa.bool_()),
         ("group", pa.string()),
         ("difficult", pa.bool_()),
         # JSON, never an empty string (which is not JSON): `[]` for a row with no links, `{}` for one with no

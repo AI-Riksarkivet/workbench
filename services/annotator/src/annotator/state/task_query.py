@@ -123,6 +123,9 @@ _ITEMS: Final = sql.SQL(
     "CASE WHEN t.state = 'claimed' AND t.lease_expires_at <= now() THEN NULL ELSE t.assignee END AS assignee, "
     "t.dataset, t.unit, t.submitted_by, t.reviewed_by, t.review_action, t.holders, t.predicted, "
     "t.sent_at, t.submitted_at, t.reviewed_at, t.updated_at, "
+    # Whose save brought the proposals of an item a project's automatic acceptance took (ADR 0031): theirs to not check.
+    "CASE WHEN coalesce(jsonb_typeof(t.document #> '{{auto_acceptance,closed_at}}'), 'null') = 'null' "
+    "THEN t.document #>> '{{auto_acceptance,asked_by}}' END AS auto_asked_by, "
     # Whether a judge flagged the item's submission of now; NULL where none has read it. A statement that does not name
     # the column never runs the subquery.
     "(SELECT j.flagged FROM judgements j WHERE j.task_id = t.task_id AND j.submitted_at = t.submitted_at) AS flagged, "
@@ -211,7 +214,7 @@ class TaskFilter(BaseModel):
         if self.replicas:
             parts.append(sql.SQL("replica_of IS NOT NULL"))
         if self.not_submitter is not None:
-            parts.append(sql.SQL("submitted_by IS DISTINCT FROM {}").format(sql.Literal(self.not_submitter)))
+            parts.append(sql.SQL("submitted_by IS DISTINCT FROM {0} AND auto_asked_by IS DISTINCT FROM {0}").format(sql.Literal(self.not_submitter)))
         if self.holder is not None:
             parts.append(sql.SQL("(holders @> jsonb_build_array({0}::text) OR submitted_by = {0})").format(sql.Literal(self.holder)))
         if self.open_to is not None:
@@ -374,6 +377,8 @@ class WorkTag(BaseModel):
     label: str | None
     detailed: bool
     prediction: bool
+    #: Accepted by its model with no person (ADR 0031); `proposed_by` then names the model, its version and score.
+    auto_accepted: bool = False
     proposed_by: ProposedBy | None = None
 
 

@@ -180,9 +180,9 @@ SELECT annotator_declare_generated('drafts', 'labels', 'jsonb', $$x$$jsonb_path_
 SELECT annotator_declare_generated('drafts', 'has_work', 'boolean', $$x$$jsonb_path_exists(document, '$$.shapes[0]') OR jsonb_path_exists(document, '$$.links[0]')$$x$$);
 -- The draft's whole-item tags (its `tag` shapes) as a listing answers them for a bulk label (`task_query.work_of`), in the
 -- draft's order: each one's id and class, whether it carries more than its class (text, attributes, or a link to or from
--- it), which a new label would discard, whether it is a proposal no person has kept yet (a `prediction`), and for a
--- proposal the model, its version and its score that made it, so a listing says who proposed it for as long as it is
--- there. Only these,
+-- it), which a new label would discard, whether it is a proposal no person has kept yet (a `prediction`), whether a
+-- model's automatic acceptance took it (ADR 0031), and for either the model, its version and its score that made it, so a
+-- listing says who proposed or accepted it for as long as it is so. Only these,
 -- so a tag-heavy draft's row grows by a few dozen bytes a tag, never by a second copy of its shapes. The links' ends are
 -- read once, as a set, so a draft at its caps costs one pass over its links, not one per tag.
 SELECT annotator_declare_function('annotator_work_tags', 'jsonb', 'jsonb', $$body$$WITH ends AS (
@@ -196,7 +196,9 @@ SELECT annotator_declare_function('annotator_work_tags', 'jsonb', 'jsonb', $$bod
              OR coalesce(t -> 'attributes', '{}'::jsonb) NOT IN ('{}'::jsonb, 'null'::jsonb)
              OR (t ->> 'shape_id') IN (SELECT end_id FROM ends),
          'prediction', coalesce(t ->> 'status', '') = 'prediction',
-         'proposed_by', CASE WHEN coalesce(t ->> 'status', '') = 'prediction' AND coalesce(t ->> 'source', '') LIKE 'model:%'
+         'auto_accepted', coalesce((t ->> 'auto_accepted')::boolean, false),
+         'proposed_by', CASE WHEN (coalesce(t ->> 'status', '') = 'prediction' OR coalesce((t ->> 'auto_accepted')::boolean, false))
+             AND coalesce(t ->> 'source', '') LIKE 'model:%'
              THEN jsonb_build_object('model', substr(t ->> 'source', 7), 'version', t -> 'model_version', 'score', t -> 'confidence')
          END
      ) ORDER BY n), '[]'::jsonb)
@@ -273,6 +275,39 @@ CREATE TABLE IF NOT EXISTS novelties (
     novelty  real NOT NULL,
     document jsonb NOT NULL
 );
+
+-- Every proposal the workbench asked a model for on an item (the assist door), under the id it gave it, until a save
+-- brings it onto the item's work (`annotator.projects.issued`): a row naming a model is admitted only where its id was
+-- issued here by that model, at that version and score. Kept once a save brought it (a revert that brings the row back
+-- is judged against it again); an issue no save brought within a day is dropped.
+CREATE TABLE IF NOT EXISTS issued_proposals (
+    task_id     text        NOT NULL REFERENCES tasks (task_id) ON DELETE CASCADE,
+    proposal_id text        NOT NULL,
+    answer_id   text        NOT NULL,
+    issued_at   timestamptz NOT NULL,
+    document    jsonb       NOT NULL,
+    PRIMARY KEY (task_id, proposal_id)
+);
+CREATE INDEX IF NOT EXISTS issued_proposals_by_age ON issued_proposals (issued_at);
+CREATE INDEX IF NOT EXISTS issued_proposals_by_answer ON issued_proposals (task_id, answer_id);
+
+-- Every proposal a model made on an item of a project (`annotator.state.store._record_proposals`, ADR 0028): its model,
+-- version and score, kept from the save that brought it, so what became of it is read later from the item's draft
+-- (`annotator.state.outcomes`): still waiting, kept, changed, removed, or accepted automatically. A proposal a later ask
+-- of the same model replaced is forgotten, since no person decided it. Written beside the task and never to it.
+CREATE TABLE IF NOT EXISTS model_proposals (
+    task_id     text        NOT NULL REFERENCES tasks (task_id) ON DELETE CASCADE,
+    shape_id    text        NOT NULL,
+    project_id  text        NOT NULL REFERENCES projects (project_id) ON DELETE CASCADE,
+    model       text        NOT NULL,
+    -- '' for a proposal that named no version (a save refuses one, so none is expected).
+    version     text        NOT NULL,
+    score       real,
+    proposed_at timestamptz NOT NULL,
+    PRIMARY KEY (task_id, shape_id)
+);
+-- A project's outcomes are read per model version.
+CREATE INDEX IF NOT EXISTS model_proposals_of_project ON model_proposals (project_id, model, version);
 
 -- What sampling proposed one person to send to a project (`annotator.sampling.Proposal`, ADR 0035): the send that names
 -- it stamps each item from this row. A day's worth is kept; an older one is removed when the project's next is written.

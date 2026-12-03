@@ -17,6 +17,7 @@ const row = (over: Partial<AnnoRow>): AnnoRow => ({
 	source: 'human',
 	confidence: null,
 	modelVersion: null,
+	autoAccepted: false,
 	uncertainty: null,
 	tStart: null,
 	tEnd: null,

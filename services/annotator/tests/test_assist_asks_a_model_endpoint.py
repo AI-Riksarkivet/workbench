@@ -12,7 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import socket
+import os
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -33,7 +33,7 @@ from annotator.model_endpoint.client import MAX_ANSWER_BYTES
 from annotator.projects.models import Shape
 from tests import ray_model
 from tests.identity import Provider
-from tests.model_item import DATASET, DOC, PICTURE, QUERY, UNIT, WORK, Build
+from tests.model_item import DATASET, DOC, PICTURE, QUERY, UNIT, WORK, Build, issue
 
 
 UNAVAILABLE = "assist is unavailable: this deployment names no model endpoint"
@@ -61,13 +61,19 @@ class RayServe(BaseModel):
         return self.issuer.mint(subject, audience=audience, lifetime=lifetime, omit=omit, **claims)
 
 
+def _proxy_port() -> int:
+    """Serve's proxy port, one per xdist worker by construction (20000 + 100 per worker index), so no two workers of a
+    parallel run pick the same: a port probed free and released was measured taken again before the proxy bound it
+    ("Failed to bind to address '127.0.0.1:52365'", 1 run in 10 under -n 16). The range lies below the kernel's
+    ephemeral ports (from 32768), which other processes bind with port 0, and above Ray's worker ports (10002-19999)."""
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
+    return 20000 + 100 * int(worker.removeprefix("gw"))
+
+
 @pytest.fixture(scope="module")
 def ray_serve() -> Iterator[RayServe]:
     """A Ray of the module's own, with Serve's HTTP proxy on a free port and `tests.ray_model` deployed at `/models`."""
     issuer = Provider()
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
     try:
         # A Ray of its own (`local`), never one `RAY_ADDRESS` or a running `ray start` names.
         ray.init(
@@ -78,6 +84,7 @@ def ray_serve() -> Iterator[RayServe]:
             configure_logging=False,
             runtime_env={"env_vars": {"PYTHONPATH": str(ROOT)}},
         )
+        port = _proxy_port()
         serve.start(http_options={"host": "127.0.0.1", "port": port})
         serve.run(ray_model.application(f"{issuer.issuer}/jwks", issuer.issuer, MODEL_AUDIENCE, ANNOTATOR), name="models", route_prefix="/models")
         yield RayServe(url=f"http://127.0.0.1:{port}/models", issuer=issuer)
@@ -111,6 +118,7 @@ def test_assist_answers_the_endpoints_proposals_with_their_model_version_and_sco
         "version": stand_in.VERSION,
         "proposals": [
             {
+                "id": answer.json()["proposals"][0]["id"],
                 "shape_type": "bbox",
                 "x": 10.0,
                 "y": 20.0,
@@ -124,6 +132,18 @@ def test_assist_answers_the_endpoints_proposals_with_their_model_version_and_sco
         ],
         "dropped": [],
     }
+    # Saved under the id it was issued with, the proposal is the model's: the save door admits it.
+    (proposal,) = answer.json()["proposals"]
+    row = {**{k: proposal[k] for k in ("id", "shape_type", "x", "y", "width", "height", "label")}, "status": "prediction"}
+    saved = client.post(
+        f"/api/annotations/{UNIT}",
+        params=WORK,
+        json={
+            "base_version": 0,
+            "inserts": [row | {"source": f"model:{stand_in.DETECTOR}", "model_version": stand_in.VERSION, "confidence": proposal["score"]}],
+        },
+    )
+    assert saved.status_code == 200, saved.text
     # The ask is the protocol's: the annotator's own token, the unit's picture carried in it, the task's classes, the
     # person it was made for.
     (ask,) = [seen for seen in asks if seen["path"] == "/v1/proposals"]
@@ -213,6 +233,7 @@ def test_assist_answers_from_a_ray_serve_deployment_that_was_shown_the_whole_ful
         "version": ray_model.VERSION,
         "proposals": [
             {
+                "id": answer.json()["proposals"][0]["id"],
                 "shape_type": "bbox",
                 "x": 10.0,
                 "y": 20.0,
@@ -321,6 +342,8 @@ def _hold(client: TestClient, shapes: list[Shape], *, base: int = 0, reviewer: s
     the work's revision."""
     app, portal = cast("FastAPI", client.app), client.portal
     assert portal is not None, "the client is not running the app"
+    # A model's proposals among them were issued on the item, as the assist door issues each answer.
+    issue(client, "t1", *(s for s in shapes if s.source and s.source.startswith("model:")))
     change = app.state.store.change_draft
     return portal.call(
         lambda: change("t1", author=reviewer or "anon", change=lambda _draft, _now: (shapes, []), base_revision=base, reviewing=reviewer is not None)
@@ -332,8 +355,16 @@ def _fire(client: TestClient, event: str) -> httpx.Response:
 
 
 def test_an_item_holding_proposals_nobody_settled_is_refused_at_submit_with_the_count(client_for: Build, endpoint: str) -> None:
+    """With the project's automatic acceptance off, as it is by default (ADR 0031), however sure the model was."""
     client = client_for(endpoint)
-    _hold(client, [_proposal("s0"), _proposal("s1")])
+    sure = [
+        _proposal(sid).model_dump(include={"shape_type", "x", "y", "width", "height", "label", "status", "source", "model_version"})
+        | {"id": sid, "confidence": 1.0}
+        for sid in ("s0", "s1")
+    ]
+    issue(client, "t1", *sure)
+    saved = client.post(f"/api/annotations/{UNIT}", params=WORK, json={"base_version": 0, "inserts": sure})
+    assert (saved.status_code, saved.json()["automatic"]) == (200, None), saved.text
 
     refused = _fire(client, "submit")
 

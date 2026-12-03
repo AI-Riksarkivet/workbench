@@ -285,11 +285,19 @@ def test_the_plan_converts_to_arrow_under_the_declared_schema_with_what_a_pipeli
         ],
     )
     source = {"kind": "chunks", "keys": ["doc-1", "page-3"], "where": "lake~acme$media", "table": "lake~acme$media$pages", "table_uuid": "u-pages"}
+    auto_shape = Shape(
+        shape_id="auto", shape_type="bbox", label="ship", source="model:detector", model_version="v7", confidence=0.97, reviewer="gina",
+        auto_accepted=True, created_at=made, updated_at=made,
+    )  # fmt: skip
+    auto_draft = Draft(task_id="t3", project_id="p1", author="gina", shapes=[auto_shape])
+    auto = {"at": made, "asked_by": "gina", "threshold": 0.95, "sample_rate": 0.01, "draw": 0.5, "checked": False, "shape_ids": ["auto"]}
     plan = _plan(
         [
             (_task("t0", TaskState.ACCEPTED, source=source | {"dataset_version": 24}), draft),
             (_task("t1", TaskState.SKIPPED), _draft("t1", 4)),
             (_task("t2", TaskState.ACCEPTED, reviewed_by=None, reviewed_at=None, review_action=None), None),
+            # Accepted by its model with no person and drawn for no check (ADR 0031): nobody submitted it.
+            (_task("t3", TaskState.ACCEPTED, submitted_by=None, reviewed_by=None, reviewed_at=None, review_action=None, auto_acceptance=auto), auto_draft),
         ]
     )
 
@@ -305,18 +313,22 @@ def test_the_plan_converts_to_arrow_under_the_declared_schema_with_what_a_pipeli
         "model_version",
         "accepted_by",
         "accepted_kind",
+        "auto_threshold",
+        "auto_checked",
         "created_at",
         "updated_at",
     )
     assert [tuple(row[c] for c in columns) for row in table.select(list(columns)).to_pylist()] == [
-        ("drawn", ["doc-1", "page-3"], "u-pages", "human", None, None, "gina", "person", made, made),
-        ("kept", ["doc-1", "page-3"], "u-pages", "model", "detector", "v7", "carol", "person", made, kept),
-        ("", ["key/t1"], None, "", None, None, "", None, None, None),
-        ("", ["key/t2"], None, "", None, None, "", None, None, None),
+        ("drawn", ["doc-1", "page-3"], "u-pages", "human", None, None, "gina", "person", None, None, made, made),
+        ("kept", ["doc-1", "page-3"], "u-pages", "model", "detector", "v7", "carol", "person", None, None, made, kept),
+        ("", ["key/t1"], None, "", None, None, "", None, None, None, None, None),
+        ("", ["key/t2"], None, "", None, None, "", None, None, None, None, None),
+        ("auto", ["key/t3"], None, "model", "detector", "v7", "model:detector", "model-auto", pytest.approx(0.95), False, made, made),
     ]
     # t1 was SKIPPED from a claim and so has no submitter at all — '' rather than null, because "nobody submitted this"
-    # is a fact, and a null would be readable as "unknown", which is a different and false claim.
-    assert table.column("annotated_by").to_pylist() == ["gina", "gina", "", "gina"]
+    # is a fact, and a null would be readable as "unknown", which is a different and false claim. So was t3, which its
+    # model accepted.
+    assert table.column("annotated_by").to_pylist() == ["gina", "gina", "", "gina", ""]
     assert table.column("reviewed_by").to_pylist()[-1] == "", "a waived review must be '' in Arrow too, not null"
 
 

@@ -60,6 +60,11 @@ async def save_annotations(
         # A verified input like the subject: the caller holds `can_review` on this task in review (`EditableUnit`).
         reviewing=task.state is TaskState.IN_REVIEW,
     )
+    # The acceptance this save made, if any: it is stamped with the save's own instant.
+    held = await store.get_task(task.task_id)
+    acceptance = held.auto_acceptance if held is not None else None
+    automatic = None if acceptance is None or acceptance.at != draft.updated_at else ("check" if acceptance.checked else "accepted")
+    refused = held.auto_refused if held is not None else None
     touched = len(body.edits) + len(body.inserts) + len(body.geometry) + len(body.temporal) + len(body.spans) + len(body.deletes)
     logger.info("saved task %s's work on %s → v%d (%d row(s) named)", task.task_id, key, draft.revision, touched)
-    return SaveResult(saved=touched, version=draft.revision)
+    return SaveResult(saved=touched, version=draft.revision, automatic=automatic, automatic_refused=refused)
