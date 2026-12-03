@@ -4776,43 +4776,6 @@
         "title": "DecisionCheckResult",
         "type": "object"
       },
-      "DecisionGoverned": {
-        "additionalProperties": false,
-        "description": "Whether any tuple names each of ``objects`` (ADR 0050: \"is this governed at all\" is OpenFGA's to answer).",
-        "properties": {
-          "objects": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 1000,
-            "minItems": 1,
-            "title": "Objects",
-            "type": "array"
-          }
-        },
-        "required": [
-          "objects"
-        ],
-        "title": "DecisionGoverned",
-        "type": "object"
-      },
-      "DecisionGovernedResult": {
-        "description": "One answer per object asked about.",
-        "properties": {
-          "governed": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "title": "Governed",
-            "type": "object"
-          }
-        },
-        "required": [
-          "governed"
-        ],
-        "title": "DecisionGovernedResult",
-        "type": "object"
-      },
       "DecisionListUsers": {
         "additionalProperties": false,
         "description": "Which ``user`` subjects hold ``relation`` on ``object``, effective access included.",
@@ -4850,50 +4813,6 @@
           "users"
         ],
         "title": "DecisionListUsersResult",
-        "type": "object"
-      },
-      "DecisionLocate": {
-        "additionalProperties": false,
-        "description": "Which governed table each of ``locations`` holds: a storage location an event names a dataset by ([[LH-553]]).",
-        "properties": {
-          "locations": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 1000,
-            "minItems": 1,
-            "title": "Locations",
-            "type": "array"
-          }
-        },
-        "required": [
-          "locations"
-        ],
-        "title": "DecisionLocate",
-        "type": "object"
-      },
-      "DecisionLocateResult": {
-        "description": "One answer per location asked about: the uuid of the governed table it holds, or ``None`` where it holds none.",
-        "properties": {
-          "located": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "title": "Located",
-            "type": "object"
-          }
-        },
-        "required": [
-          "located"
-        ],
-        "title": "DecisionLocateResult",
         "type": "object"
       },
       "DeclareTableRequest": {
@@ -8564,11 +8483,18 @@
         "type": "object"
       },
       "LineageTable": {
-        "description": "A table a walk reached: its uuid, its name now (or the name it was last recorded under, when it no longer stands),\nand how many links from the named table it lies, at the fewest.",
+        "description": "A table a walk reached: its uuid, its name now (or the name it was last recorded under, when it no longer stands),\nand how many links from the named table it lies, at the fewest; no depth for a table reached only through one the\ncaller may not see, whose depth would count the hidden tables between.",
         "properties": {
           "depth": {
-            "title": "Depth",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth"
           },
           "name": {
             "title": "Name",
@@ -8581,6 +8507,11 @@
           "uuid": {
             "title": "Uuid",
             "type": "string"
+          },
+          "via_hidden": {
+            "default": false,
+            "title": "Via Hidden",
+            "type": "boolean"
           }
         },
         "required": [
@@ -15134,11 +15065,11 @@
     },
     "/management/v1/commit-events": {
       "get": {
-        "description": "The announcements of commits after ``since`` the caller may see, the cursor to pass back, and whether the stream no\nlonger holds what came after ``since``.\n\nRaises:\n    ServiceUnavailableError: The bus did not answer the read, or authorization is on and unwired.\n    UnauthenticatedError: Authorization is on and nobody is signed in.\n    TableNotFoundError: The ``table`` filter names no table the caller may see.\n    NamespaceNotFoundError: The ``namespace`` filter names no namespace the caller may see.\n    InvalidInputError: The ``namespace`` filter names a warehouse, whose tables lie in namespaces of their own.",
+        "description": "The announcements of commits after ``since`` the caller may see, the cursor to pass back, and whether the stream no\nlonger holds what came after ``since``.\n\nRaises:\n    ServiceUnavailableError: The catalog is named no bus, the bus did not answer the read, or authorization is on\n        and unwired.\n    UnauthenticatedError: Authorization is on and nobody is signed in.\n    ThrottlingError: The replica is serving as many pages as its seats allow.\n    TableNotFoundError: The ``table`` filter names no table the caller may see.\n    NamespaceNotFoundError: The ``namespace`` filter names no namespace the caller may see.\n    InvalidInputError: The ``namespace`` filter names a warehouse, whose tables lie in namespaces of their own.",
         "operationId": "follow_commit_events_management_v1_commit_events_get",
         "parameters": [
           {
-            "description": "The last cursor the caller stored. Omitted, the page is the newest `limit` messages; 0 reads from the oldest message the stream still holds.",
+            "description": "The last cursor the caller stored. Omitted, the page is the newest `limit` messages; 0 reads from the oldest message the stream still holds. For a caller judged per table, a page after a cursor ends before the announcement that would make its announcements name more than 50 distinct tables, and the newest page serves the newest announcements naming at most 50.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -15152,18 +15083,18 @@
                   "type": "null"
                 }
               ],
-              "description": "The last cursor the caller stored. Omitted, the page is the newest `limit` messages; 0 reads from the oldest message the stream still holds.",
+              "description": "The last cursor the caller stored. Omitted, the page is the newest `limit` messages; 0 reads from the oldest message the stream still holds. For a caller judged per table, a page after a cursor ends before the announcement that would make its announcements name more than 50 distinct tables, and the newest page serves the newest announcements naming at most 50.",
               "title": "Since"
             }
           },
           {
-            "description": "The most stream messages one call reads.",
+            "description": "The most stream messages one call reads. A page judged per table reads fewer where its announcements would name more than 50 distinct tables; its cursor is the last message it read.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "default": 100,
-              "description": "The most stream messages one call reads.",
+              "description": "The most stream messages one call reads. A page judged per table reads fewer where its announcements would name more than 50 distinct tables; its cursor is the last message it read.",
               "maximum": 500,
               "minimum": 1,
               "title": "Limit",
@@ -15381,101 +15312,6 @@
         ]
       }
     },
-    "/management/v1/decisions/governed": {
-      "post": {
-        "description": "Whether any tuple names each ``table:`` object: a refusal on an object nothing governs can never be granted away.",
-        "operationId": "decide_governed_management_v1_decisions_governed_post",
-        "parameters": [
-          {
-            "description": "Identifier separator. Must match the server's, which is returned in the refusal when it does not.",
-            "in": "query",
-            "name": "delimiter",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Identifier separator. Must match the server's, which is returned in the refusal when it does not.",
-              "title": "Delimiter"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DecisionGoverned"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DecisionGovernedResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Service Unavailable",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before retrying.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Decide Governed",
-        "tags": [
-          "decisions"
-        ]
-      }
-    },
     "/management/v1/decisions/list-users": {
       "post": {
         "description": "The people in a membership userset (``role:<id>#assignee``, ``project:<id>#member``).",
@@ -15566,101 +15402,6 @@
           }
         ],
         "summary": "Decide List Users",
-        "tags": [
-          "decisions"
-        ]
-      }
-    },
-    "/management/v1/decisions/locate": {
-      "post": {
-        "description": "Which governed table each storage location holds, by the location claims every door that makes a table takes.\n\nFor lineage, which records an outside producer's event naming a dataset by its location (``s3://<bucket>`` and the\nkey) as well as by its name ([[LH-553]]): a location a table holds is that table, and its grants decide whether the\nproducer may record it, while one no table holds is the outside world. The fact is structural, like ``governed``'s,\nso it answers to the same role. A claim that cannot be read (the store's error, a record that is no claim, a root the\nconditional read does not serve: `lakehouse.storage.conditional_records`) is 503, never \"holds none\", which would exempt it. The\nclaims are the answer because the ``dir`` backend keeps no location exclusive (``lance_docs/ns_catalog/catalog/dir``\n\u00a7 Manifest Table Commits) and the claim store picks one holder (`lakehouse.records.location_claims`).",
-        "operationId": "decide_locate_management_v1_decisions_locate_post",
-        "parameters": [
-          {
-            "description": "Identifier separator. Must match the server's, which is returned in the refusal when it does not.",
-            "in": "query",
-            "name": "delimiter",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Identifier separator. Must match the server's, which is returned in the refusal when it does not.",
-              "title": "Delimiter"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DecisionLocate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DecisionLocateResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Service Unavailable",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before retrying.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Decide Locate",
         "tags": [
           "decisions"
         ]
