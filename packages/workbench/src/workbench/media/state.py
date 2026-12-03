@@ -79,6 +79,9 @@ class AppState(BaseModel):
     # The viewer's own opens of the tables its signed media URLs name (viewer.services.signed_media.ServiceReads), built
     # with the viewer's state (`viewer.main.create_viewer_state`).
     service_reads: Any | None = None
+    # The viewer's signer of media links (viewer.services.signed_media.MediaLinks), on its secret store session; ``None``
+    # where the viewer names no transit key, and in every other service.
+    media_links: Any | None = None
     # Version-keyed search result cache (search.services.result_cache): keyed
     # (dataset, table-version signature, query hash) → (the query's hits, their
     # approximate byte size — carried so eviction can honour the byte ceiling

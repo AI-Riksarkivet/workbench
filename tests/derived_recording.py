@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import base64
 import json
-import secrets
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -73,8 +73,9 @@ def _tree_keys(node: dict[str, object]) -> list[str]:
     return keys
 
 
-def record(root: Path) -> dict[str, dict[str, Any]]:
-    """The demo's plain tables seeded under ``root``, and every answer the browser suite asks of them, from the viewer.
+def record(root: Path, store: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+    """The demo's plain tables seeded under ``root``, and every answer the browser suite asks of them, from the viewer,
+    which signs its media link in the secret store ``store`` names (`tests.openbao.WorkbenchStore.viewer`).
 
     Raises:
         AssertionError: The viewer answered one of them with anything but 200.
@@ -83,11 +84,9 @@ def record(root: Path) -> dict[str, dict[str, Any]]:
     scans = seed_loose(str(root / "loose"))
     lakehouse = {"root": str(root / "lake")}
     seed(lance_namespace.connect("dir", lakehouse), lancedb.connect_namespace("dir", lakehouse), "demo")
-    key = root / "media-url-key"
-    key.write_text(base64.b64encode(secrets.token_bytes(32)).decode())
     settings = ViewerSettings.model_validate(
         {
-            "VIEWER_MEDIA_URL_KEY_FILE": str(key),
+            **store,
             "WORKBENCH_SOURCES": [
                 {"kind": "namespace", "name": "seeded", "impl": "dir", "properties": {"root": str(root / "archive")}},
                 {"kind": "tables", "name": "loose", "uri": scans},

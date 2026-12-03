@@ -22,6 +22,7 @@ import pytest
 import respx
 
 from tests.identity import Provider, ServiceAccountIssuer
+from tests.openbao import OpenBaoServer, WorkbenchStore, openbao_binary
 from tests.openfga import OpenFgaServer, OpenFgaStore, openfga_binary
 from tests.postgres import PostgresServer, StateDatabase, postgres_tree
 
@@ -77,6 +78,25 @@ def postgres(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PostgresServe
 def state_database(postgres: PostgresServer) -> StateDatabase:
     """A database of this test's own, so no test reads another's rows."""
     return StateDatabase(postgres)
+
+
+@pytest.fixture(scope="session")
+def openbao(tmp_path_factory: pytest.TempPathFactory) -> Iterator[OpenBaoServer]:
+    """One pinned OpenBao per worker, standing in for the platform's secret store; a test takes the workbench's objects
+    on it (`secret_store`)."""
+    server = OpenBaoServer(openbao_binary(), tmp_path_factory.mktemp("openbao"))
+    yield server
+    server.close()
+
+
+@pytest.fixture
+def secret_store(openbao: OpenBaoServer, cluster: ServiceAccountIssuer) -> Iterator[WorkbenchStore]:
+    """The workbench's objects on the worker's store as `deploy/openbao-client.yaml` declares them, logged in to by this
+    test's cluster's ServiceAccount tokens, removed at the test's end. The database engine names the estate's server:
+    a test that issues logins declares its own (`WorkbenchStore(..., databases=...)`)."""
+    store = WorkbenchStore(openbao, cluster)
+    yield store
+    store.close()
 
 
 @pytest.fixture

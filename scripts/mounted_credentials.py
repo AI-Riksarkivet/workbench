@@ -9,12 +9,12 @@ chart -n workbench <args>`; for every workload in it (a Deployment, StatefulSet,
   ``expirationSeconds`` (the kubelet rewrites the file at 80% of that);
 - each Secret a volume mounts (a ``secret`` volume, or a ``secret`` source of a projected one), with how that Secret is
   renewed, from :data:`RENEWED` below;
-- a ``configMap`` source is listed only when it is the cluster's CA bundle (public material).
+- a ``configMap`` source is listed only when it is the cluster's CA bundle (public material);
+- each credential the pod is issued in memory by the platform's secret store and never mounts (its store token, its
+  database login), named by the setting that asks for it, with how it is renewed, from :data:`ISSUED` below.
 
 It fails when a mounted Secret is not in :data:`RENEWED`, and when any container takes a Secret through its environment
-(``secretKeyRef`` or ``secretRef``): every credential is a file read at use. The credentials still held long-lived are
-named in :data:`RENEWED` as pending the change of issue #34 that replaces them, so the check holds now and tightens when
-that change removes them.
+(``secretKeyRef`` or ``secretRef``): every credential is a file read at use, or one issued in memory.
 """
 
 from __future__ import annotations
@@ -40,9 +40,17 @@ RENEWED: Final[dict[str, str]] = {
     "refreshes in the Secret; read at every exchange, so no restart (rendered only under auth.lakehouse.delegation=exchange)",
     "state-ca": "public material: the CA the state database's certificate is verified against, renewed with that CA by the platform",
     "descriptors-ca": "public material: the same CA, for the descriptor reader",
-    "state-password": "pending #34 change 2 (database logins): a static password until the platform's store issues a login per lease",
-    "descriptors-password": "pending #34 change 2 (database logins): a static password until the platform's store issues a login per lease",
-    "media-url-key": "pending #34 change 3 (media-link signing): one key, generated once, until the platform's store signs the links",
+}
+#: The credentials a pod is issued in memory by the platform's secret store, keyed by the setting that asks for them
+#: (`workbench.governed.secret_store`). None is mounted, so none is in a Secret.
+ISSUED: Final[dict[str, str]] = {
+    "WORKBENCH_SECRET_STORE_ROLE": "issued in memory: the store token a login on the pod's projected token returns, at most an hour; "
+    "logged in again at half its lease",
+    "ANNOTATOR_STATE_LOGINS": "issued in memory: a database login of its own per lease (15 min, the store drops the role at its end); "
+    "a new one read once what is left of the held one no longer covers a pooled connection's 10 min, so no restart",
+    "WORKBENCH_DESCRIPTORS_LOGINS": "issued in memory: a database login of its own per lease, renewed as the annotator's",
+    "VIEWER_MEDIA_LINK_TRANSIT": "no credential in the pod: the store's transit key signs, its public versions verify, rotated by "
+    "the store's operator; a retired version is refused within 30 s",
 }
 #: The configMap a projected volume may carry beside a token: the cluster's CA bundle, public material.
 CLUSTER_CA: Final = "kube-root-ca.crt"
@@ -79,6 +87,13 @@ def _mounted(name: str, pod: dict[str, Any]) -> Iterator[Mounted]:
                 yield Mounted(workload=name, volume=volume["name"], what=f"configMap {CLUSTER_CA}", renewal="public material: the cluster's CA bundle")
 
 
+def _issued(name: str, pod: dict[str, Any]) -> Iterator[Mounted]:
+    for container in pod.get("containers") or []:
+        for env in container.get("env") or []:
+            if (renewal := ISSUED.get(env.get("name", ""))) is not None:
+                yield Mounted(workload=name, volume=f"{container['name']}: {env['name']}", what=f"issued {env.get('value', '')}", renewal=renewal)
+
+
 def _secrets_through_env(pod: dict[str, Any]) -> Iterator[str]:
     for container in [*(pod.get("initContainers") or []), *(pod.get("containers") or [])]:
         for env in container.get("env") or []:
@@ -102,7 +117,7 @@ def check(label: str, args: list[str]) -> int:
             continue
         name = f"{document['kind']}/{document['metadata']['name']}"
         pod = _pod_spec(document)
-        for mounted in _mounted(name, pod):
+        for mounted in [*_mounted(name, pod), *_issued(name, pod)]:
             print(f"  {mounted.workload}  {mounted.volume}  {mounted.what}  ->  {mounted.renewal or 'NO RENEWAL'}")
             if mounted.renewal is None:
                 print(f"{label}: {name} mounts {mounted.what} (volume {mounted.volume}), which names no renewal", file=sys.stderr)

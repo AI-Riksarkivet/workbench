@@ -4,7 +4,7 @@ A person who may write every table a descriptor names sets it through the annota
 (`annotator.api.v1.endpoints.descriptors`), which keeps one record per dataset in its own PostgreSQL (``descriptors``,
 `annotator/state/schema.sql`). Every service resolves a dataset's descriptor the same way, through one seam
 (:class:`DescriptorStore`): the viewer and search read the table as a role of their own that may only select from it, on
-a credential of their own (``WORKBENCH_DESCRIPTORS_*``), and the annotator on its own state credential. A record names,
+a login the secret store issues them (``WORKBENCH_DESCRIPTORS_*``), and the annotator on its own state login. A record names,
 for each table, the identity its source gave it when the record was set, so a table made again under the same name does
 not inherit it.
 """
@@ -20,6 +20,7 @@ import psycopg
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel, Field
 
+from workbench.governed.secret_store import CONNECTION_LIFETIME_SECONDS, PoolLogin, PoolLogins
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.suggestion import Answers
 
@@ -57,33 +58,35 @@ class DescriptorStore(Protocol):
 
 
 class DescriptorReads(BaseModel):
-    """The libpq parameters a service reads the descriptors table with: names only, the password a mounted file."""
+    """Where a service reads the descriptors table and who it logs in as: names only, the login issued at each connection."""
 
     host: str
     port: int
     database: str
-    user: str
-    password_file: Path | None = None
+    login: PoolLogin
     sslmode: Literal["disable", "verify-full"] = "verify-full"
     ca_file: Path | None = None
     application_name: str
 
-    def kwargs(self) -> dict[str, Any]:
+    def kwargs(self, logins: PoolLogins) -> dict[str, Any]:
+        """The libpq parameters of one new connection, with the login ``logins`` holds at that moment.
+
+        Raises:
+            psycopg.OperationalError: the secret store issued no login.
+        """
         kwargs: dict[str, Any] = {
             "host": self.host,
             "port": self.port,
             "dbname": self.database,
-            "user": self.user,
+            **logins.kwargs(),
             "sslmode": self.sslmode,
             "application_name": self.application_name,
             "connect_timeout": CONNECT_TIMEOUT_S,
             # A read of one row: past two seconds the database is in trouble, and the read is answered without it.
-            "options": "-c statement_timeout=2000 -c default_transaction_read_only=on",
+            "options": f"-c statement_timeout=2000 -c default_transaction_read_only=on{logins.role_option}",
         }
         if self.ca_file is not None:
             kwargs["sslrootcert"] = str(self.ca_file)
-        if self.password_file is not None:
-            kwargs["password"] = self.password_file.read_text().rstrip("\n")
         return kwargs
 
 
@@ -100,14 +103,19 @@ class PostgresDescriptors:
     (the pool's own timeout among them): the registry decides what a service answers then."""
 
     def __init__(self, reads: DescriptorReads) -> None:
+        logins = PoolLogins(reads.login)
         self._pool = ConnectionPool(
-            kwargs=reads.kwargs,
+            kwargs=lambda: reads.kwargs(logins),
             min_size=0,
             max_size=POOL_SIZE,
             open=False,
             timeout=CONNECT_TIMEOUT_S,
-            # A connection a database restart ended is found dead when it is handed out, and replaced.
-            check=ConnectionPool.check_connection,
+            connection_class=logins.connection_class(),
+            # A connection whose login the store dropped early is found when it is handed out, and replaced, as one a
+            # database restart ended is.
+            check=logins.check_login,
+            # A connection lives no longer than the login it was made with is used for new ones (`PoolLogins`).
+            max_lifetime=CONNECTION_LIFETIME_SECONDS,
             name=f"descriptors-{reads.application_name}",
         )
         self._opened = False

@@ -12,7 +12,6 @@ exactly as that suite's recording says (`tests.derived_recording`), every node n
 from __future__ import annotations
 
 import base64
-import secrets
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -23,6 +22,7 @@ from fastapi.testclient import TestClient
 from scripts.seed_demo_corpus import seed
 from tests.derived_recording import record, recorded
 from tests.media_catalog import lake, lakehouse_dir
+from tests.openbao import WorkbenchStore
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 
@@ -37,14 +37,12 @@ def _signed(client: TestClient, dataset: str, item: dict[str, object]) -> tuple[
     return served.status_code, served.headers["content-type"], served.content
 
 
-def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp_path: Path) -> None:
+def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp_path: Path, secret_store: WorkbenchStore) -> None:
     properties = {"root": str(tmp_path / "catalog")}
     pages, recordings, films, letters = (
         lake(d) for d in seed(lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties), "demo")
     )
-    key = tmp_path / "media-url-key"
-    key.write_text(base64.b64encode(secrets.token_bytes(32)).decode())
-    settings = ViewerSettings.model_validate({**lakehouse_dir(properties["root"]), "VIEWER_MEDIA_URL_KEY_FILE": str(key)})
+    settings = ViewerSettings.model_validate({**lakehouse_dir(properties["root"]), **secret_store.viewer(tmp_path)})
     app = create_viewer_app(settings)
     app.dependency_overrides[get_viewer_settings] = lambda: settings
 
@@ -112,8 +110,8 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
     ]
 
 
-def test_the_plain_tables_answer_the_set_ups_the_browser_suite_draws_as_its_recording_says(tmp_path: Path) -> None:
-    answers = {key: answer["json"] for key, answer in record(tmp_path).items() if "json" in answer}
+def test_the_plain_tables_answer_the_set_ups_the_browser_suite_draws_as_its_recording_says(tmp_path: Path, secret_store: WorkbenchStore) -> None:
+    answers = {key: answer["json"] for key, answer in record(tmp_path, secret_store.viewer(tmp_path)).items() if "json" in answer}
     pages = {(key.split("?")[0], parse_qs(key.split("?")[1])["key"][0]): page for key, page in answers.items() if "/rows?" in key and "key=" in key}
     # Each drawn node lists rows: its count, its first row and the rows its key lists are the same rows, a node only
     # pointed at (a port no cargo leaves, a scan cited and not held) as much as any.

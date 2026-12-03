@@ -38,6 +38,9 @@ const (
 	// server tree, assembled in the image by scripts/postgres-server.sh. `make postgres` exports the same tree for a
 	// developer box. The major matches the development PostgreSQL (`deploy/fixtures/postgres`).
 	PostgresImage = "postgres:17.6-bookworm"
+	// The secret store the suite signs media links and issues database logins against (tests/openbao.py): the OpenBao
+	// the platform's development stand-in runs (rask's deploy/fixtures/openbao). `make openbao` exports its binary.
+	OpenbaoImage = "openbao/openbao:2.2.0"
 	// Where the workbench's authorization model lives in the source tree.
 	authModelDir = "packages/workbench/src/workbench/governed/auth"
 )
@@ -118,6 +121,7 @@ func (m *Workbench) Test(
 	// PostgreSQL refuses to run as root, so the suite runs as a user of its own, on the synced environment.
 	return m.python(src).
 		WithFile("/usr/local/bin/openfga", dag.Container().From(OpenfgaImage).File("/openfga")).
+		WithFile("/usr/local/bin/bao", dag.Container().From(OpenbaoImage).File("/bin/bao")).
 		WithDirectory("/opt/postgres", m.postgresServer(src.File("scripts/postgres-server.sh"))).
 		WithEnvVariable("WORKBENCH_POSTGRES_DIR", "/opt/postgres").
 		WithExec([]string{"useradd", "--create-home", "tester"}).

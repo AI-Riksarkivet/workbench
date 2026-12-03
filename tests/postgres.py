@@ -5,8 +5,9 @@ The server tree is the one the Dagger module pins (`.dagger/main.go`'s `Postgres
 exports it to `.localbin/postgres`. Missing, the fixture fails rather than skips, so a lane without it reports the gap.
 
 One server per xdist worker, on a free loopback port with trust authentication (nothing beyond the loopback reaches it)
-and durability off (`fsync`): a test's data lives as long as the test. Every test takes a database of its own on it
-(`StateDatabase`), so no test reads another's rows.
+and durability off (`fsync`): a test's data lives as long as the test. A server given a ``password`` is the platform's
+shape instead: every login takes a password (SCRAM-SHA-256), the superuser's included. Every test takes a database of
+its own on it (`StateDatabase`), so no test reads another's rows.
 """
 
 from __future__ import annotations
@@ -46,11 +47,17 @@ class PostgresServer:
 
     user = "postgres"
 
-    def __init__(self, tree: Path, workdir: Path) -> None:
+    def __init__(self, tree: Path, workdir: Path, *, password: str | None = None) -> None:
         env = server_env(tree)
         data = workdir / "data"
+        self.tree = tree
+        self.password = password
+        auth = ["--auth=trust"]
+        if password is not None:
+            (workdir / "superuser").write_text(password)
+            auth = ["--auth=scram-sha-256", f"--pwfile={workdir / 'superuser'}"]
         subprocess.run(  # noqa: S603 - argv is a literal around the pinned binary
-            [str(tree / "bin" / "initdb"), "-D", str(data), "-U", self.user, "--auth=trust", "--encoding=UTF8", "--locale=C", "--no-sync"],
+            [str(tree / "bin" / "initdb"), "-D", str(data), "-U", self.user, *auth, "--encoding=UTF8", "--locale=C", "--no-sync"],
             env=env,
             check=True,
             capture_output=True,
@@ -87,7 +94,7 @@ class PostgresServer:
             deadline = time.monotonic() + 30
             while process.poll() is None and time.monotonic() < deadline:
                 try:
-                    with psycopg.connect(host="127.0.0.1", port=port, user=self.user, dbname="postgres", connect_timeout=1):
+                    with psycopg.connect(host="127.0.0.1", port=port, user=self.user, password=password, dbname="postgres", connect_timeout=1):
                         self._process, self.port = process, port
                         return
                 except psycopg.OperationalError:
@@ -100,7 +107,7 @@ class PostgresServer:
     def create_database(self) -> str:
         """A database of one test's own."""
         name = f"test_{uuid.uuid4().hex}"
-        with psycopg.connect(host="127.0.0.1", port=self.port, user=self.user, dbname="postgres", autocommit=True) as conn:
+        with psycopg.connect(host="127.0.0.1", port=self.port, user=self.user, password=self.password, dbname="postgres", autocommit=True) as conn:
             conn.execute(f'CREATE DATABASE "{name}"'.encode())
         return name
 

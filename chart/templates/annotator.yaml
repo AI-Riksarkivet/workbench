@@ -83,7 +83,7 @@ spec:
               type: RuntimeDefault
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
-            - { name: state-password, mountPath: /var/run/secrets/annotator/state-password, readOnly: true }
+            {{- include "workbench.secretStoreMount" . | nindent 12 }}
             - { name: state-ca, mountPath: /var/run/secrets/annotator/state-ca, readOnly: true }
             {{- include "workbench.sourcesMount" . | nindent 12 }}
             {{- include "workbench.lakehouseMount" (list . "annotator") | nindent 12 }}
@@ -104,21 +104,22 @@ spec:
             # own state below; only a publish writes to a lakehouse.
             {{- include "workbench.sourcesEnv" . | nindent 12 }}
             # The annotator's own state: a database of the platform's PostgreSQL, by the address `state` names, the
-            # server verified against the CA it names, the password read from its mounted file on every new connection.
+            # server verified against the CA it names, each new connection on a login the secret store issues the pod.
             - { name: ANNOTATOR_STATE_HOST, value: {{ required "state.host: the PostgreSQL the annotator keeps its state on, which the platform provides" $state.host | quote }} }
             - { name: ANNOTATOR_STATE_PORT, value: {{ $state.port | quote }} }
             - { name: ANNOTATOR_STATE_DATABASE, value: {{ $state.database | quote }} }
-            - { name: ANNOTATOR_STATE_USER, value: {{ $state.user | quote }} }
+            - { name: ANNOTATOR_STATE_LOGINS, value: {{ printf "%s/creds/%s" .Values.secretStore.database .Values.secretStore.logins.annotator | quote }} }
+            - { name: ANNOTATOR_STATE_ROLE, value: {{ required "state.role: the base role the annotator's sessions act as" $state.role | quote }} }
             - { name: ANNOTATOR_STATE_SSLMODE, value: "verify-full" }
             - { name: ANNOTATOR_STATE_CA_FILE, value: /var/run/secrets/annotator/state-ca/ca.crt }
-            - { name: ANNOTATOR_STATE_PASSWORD_FILE, value: /var/run/secrets/annotator/state-password/password }
+            {{- include "workbench.secretStoreEnv" (list . "annotator") | nindent 12 }}
             - { name: ANNOTATOR_STATE_STATEMENT_TIMEOUT_SECONDS, value: {{ $state.statementTimeoutSeconds | quote }} }
             - { name: ANNOTATOR_STATE_LOCK_TIMEOUT_SECONDS, value: {{ $state.lockTimeoutSeconds | quote }} }
             # Where a publish lands, and the byte budget each of its writes is cut to (`publish`).
             - { name: ANNOTATOR_PUBLISH_WAREHOUSE, value: {{ .Values.publish.warehouse | quote }} }
             - { name: ANNOTATOR_PUBLISH_BATCH_BYTES, value: {{ .Values.publish.batchBytes | int64 | quote }} }
             - { name: ANNOTATOR_LAKEHOUSE_KEY_LIFETIME_SECONDS, value: {{ .Values.publish.keyLifetimeSeconds | int64 | quote }} }
-            {{- with $state.descriptorReader.user }}
+            {{- with $state.descriptorReader.role }}
             # The role the viewer and search read the descriptors people set as: granted SELECT on that table alone.
             - { name: ANNOTATOR_STATE_DESCRIPTOR_READER, value: {{ . | quote }} }
             {{- end }}
@@ -158,12 +159,7 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
         - { name: tmp, emptyDir: { sizeLimit: "2Gi" } }
-        # The state database's password alone: the kubelet mounts it, so the pod's ServiceAccount needs no grant to
-        # read Secrets.
-        - name: state-password
-          secret:
-            secretName: {{ required "state.password.name: the Secret holding the state database's password" $state.password.name }}
-            items: [{ key: {{ $state.password.key }}, path: password }]
+        {{- include "workbench.secretStoreVolume" . | nindent 8 }}
         {{- include "workbench.sourcesVolume" . | nindent 8 }}
         {{- include "workbench.lakehouseVolume" (list . "annotator") | nindent 8 }}
         {{- if .Values.auth.enabled }}

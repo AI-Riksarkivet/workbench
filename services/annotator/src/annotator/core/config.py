@@ -21,6 +21,7 @@ from pydantic import Field, model_validator
 
 from annotator.model_endpoint.client import ModelEndpoint
 from workbench.descriptors import DescriptorReads
+from workbench.governed.secret_store import PoolLogin
 from workbench.media.config import GovernedMediaSettings
 from workbench.naming import CATALOG_DELIMITER, CONTROL_ID_PATTERN, is_safe_project
 from workbench.sources import annotatable
@@ -63,12 +64,17 @@ class AnnotatorSettings(GovernedMediaSettings):
 
     #: The annotator's own Postgres, which holds its projects, tasks, drafts and claims (`annotator.state`). Unset, the
     #: project and task plane answers 503 naming it, and the read plane still serves. Every value here is a name, never
-    #: a credential: the password is a mounted file, read on every new connection so a rotated one takes effect.
+    #: a credential: each new connection logs in with a login the secret store issues at ``state_logins`` (a role of its
+    #: own the store drops when its lease ends), or, for a database on the loopback with no store (the local stack and
+    #: the offline suite), as the role ``state_user`` it trusts there. Exactly one of the two.
     state_host: str | None = Field(default=None, alias="ANNOTATOR_STATE_HOST")
     state_port: int = Field(default=5432, ge=1, le=65535, alias="ANNOTATOR_STATE_PORT")
     state_database: str = Field(default="annotator", min_length=1, alias="ANNOTATOR_STATE_DATABASE")
-    state_user: str = Field(default="annotator", min_length=1, alias="ANNOTATOR_STATE_USER")
-    state_password_file: Path | None = Field(default=None, alias="ANNOTATOR_STATE_PASSWORD_FILE")
+    state_logins: str | None = Field(default=None, alias="ANNOTATOR_STATE_LOGINS")
+    state_user: str | None = Field(default=None, alias="ANNOTATOR_STATE_USER")
+    #: The role every state session acts as (`-c role=`), so the schema and every row's objects are that role's and an
+    #: issued login owns nothing when the store drops it.
+    state_role: str | None = Field(default=None, alias="ANNOTATOR_STATE_ROLE")
     #: How the server is verified. `verify-full` by default, against `state_ca_file`: the annotator trusts a database
     #: by its certificate, never by its address. `disable` is for a server on the loopback only (the local stack).
     state_sslmode: Literal["disable", "verify-full"] = Field(default="verify-full", alias="ANNOTATOR_STATE_SSLMODE")
@@ -150,18 +156,25 @@ class AnnotatorSettings(GovernedMediaSettings):
             raise ValueError("ANNOTATOR_STATE_SSLMODE=verify-full needs ANNOTATOR_STATE_CA_FILE: the CA the database's certificate is checked against")
         if self.state_sslmode == "disable" and self.state_host not in {"127.0.0.1", "::1", "localhost"}:
             raise ValueError(f"ANNOTATOR_STATE_SSLMODE=disable is for a database on the loopback; {self.state_host} is not")
+        if (self.state_logins is None) == (self.state_user is None):
+            raise ValueError("set exactly one of ANNOTATOR_STATE_LOGINS (the secret store issues the logins) and ANNOTATOR_STATE_USER (a loopback role)")
+        if self.state_user is not None and self.state_host not in {"127.0.0.1", "::1", "localhost"}:
+            raise ValueError(f"ANNOTATOR_STATE_USER logs in with no credential, which only a database on the loopback takes; {self.state_host} is not")
         return self
 
+    def state_login(self) -> PoolLogin:
+        """Who the state's connections log in as."""
+        return PoolLogin(store=self.store_login(), logins=self.state_logins, user=self.state_user, role=self.state_role)
+
     def descriptor_reads(self) -> DescriptorReads | None:
-        """The annotator reads the descriptors it keeps on its own state credential."""
+        """The annotator reads the descriptors it keeps on its own state login."""
         if self.state_host is None:
             return None
         return DescriptorReads(
             host=self.state_host,
             port=self.state_port,
             database=self.state_database,
-            user=self.state_user,
-            password_file=self.state_password_file,
+            login=self.state_login(),
             sslmode=self.state_sslmode,
             ca_file=self.state_ca_file,
             application_name="annotator",

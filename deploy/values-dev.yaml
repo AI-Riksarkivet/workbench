@@ -72,9 +72,6 @@ image:
 media:
   image:
     repository: localhost:5000/workbench-media
-  viewer:
-    mediaUrlKey:
-      name: workbench-media-url-key
 auth:
   oidc:
     # The dev Dex's issuer as the browser reaches it, and where the pods fetch its discovery and keys in-cluster.
@@ -102,9 +99,6 @@ auth:
       acme:
         admins: [dex~08a8684b-db88-4b73-90a9-3cd1661f5466]
         members: [dex~1b6e2f5a-7c4d-4e9b-9f1a-2d3c4b5a6e7f]
-dev:
-  secrets:
-    enabled: true
 app:
   image:
     repository: localhost:5000/workbench-app
@@ -113,18 +107,18 @@ app:
     # rask's dev Dex keeps a login session (its fixture sets `DEX_SESSIONS_ENABLED` and a `sessions:` block), so a reload
     # signs the person in again without its form while that session lasts (docs/DEPLOY.md).
     silentSignIn: true
-# The annotator's state: the database `annotator` of the development PostgreSQL (`deploy/fixtures/postgres`), on the
-# Secrets that fixture makes.
+# The annotator's state: the database `annotator` of the development PostgreSQL (`deploy/fixtures/postgres`), whose
+# provisioning Job makes its base roles and the issuer the store logs in as; each pod's login is issued by the store.
 state:
   host: workbench-postgres
-  password:
-    name: workbench-postgres-annotator
   ca:
     name: workbench-postgres-ca
-  # The fixture's reader role (its `readers`), which the viewer and search read the descriptors people set as.
+  # The fixture's reader role (its `workbench.reader`), which the viewer and search read the descriptors people set as.
   descriptorReader:
-    user: descriptor_reader
-    password:
-      name: workbench-postgres-descriptor-reader
+    role: descriptor_reader
+# The dev estate's secret store: rask's `openbao` fixture (Service `rask-openbao` in `default`, plain HTTP), holding
+# the workbench's objects as `deploy/openbao-client.yaml` declares them (the chart's defaults name them).
+secretStore:
+  address: http://rask-openbao.default.svc:8200
 networkPolicy:
   enabled: true

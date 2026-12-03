@@ -32,6 +32,7 @@ written the next time the row is locked.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
 from contextlib import asynccontextmanager
@@ -114,6 +115,7 @@ from annotator.state.task_query import (
 from annotator.text import storable_json, storable_text
 from workbench.descriptors import PersonDescriptor
 from workbench.exceptions import ConflictError, DomainError, NotFoundError, ServiceUnavailableError
+from workbench.governed.secret_store import CONNECTION_LIFETIME_SECONDS, PoolLogins
 
 
 if TYPE_CHECKING:
@@ -242,13 +244,18 @@ class DropReceipt(BaseModel):
     total: int
 
 
-def connection_kwargs(settings: AnnotatorSettings) -> dict[str, Any]:
-    """The libpq parameters of one new connection, the password read from its mounted file at that moment."""
+async def connection_kwargs(settings: AnnotatorSettings, logins: PoolLogins) -> dict[str, Any]:
+    """The libpq parameters of one new connection, with the login ``logins`` holds at that moment (asked of the secret
+    store off the event loop when it issues a new one).
+
+    Raises:
+        psycopg.OperationalError: the secret store issued no login.
+    """
     kwargs: dict[str, Any] = {
         "host": settings.state_host,
         "port": settings.state_port,
         "dbname": settings.state_database,
-        "user": settings.state_user,
+        **await asyncio.to_thread(logins.kwargs),
         "sslmode": settings.state_sslmode,
         "application_name": "annotator",
         "connect_timeout": 10,
@@ -258,12 +265,11 @@ def connection_kwargs(settings: AnnotatorSettings) -> dict[str, Any]:
             "-c TimeZone=UTC"
             f" -c statement_timeout={_milliseconds(settings.state_statement_timeout_seconds)}"
             f" -c lock_timeout={_milliseconds(settings.state_lock_timeout_seconds)}"
+            f"{logins.role_option}"
         ),
     }
     if settings.state_ca_file is not None:
         kwargs["sslrootcert"] = str(settings.state_ca_file)
-    if settings.state_password_file is not None:
-        kwargs["password"] = settings.state_password_file.read_text().rstrip("\n")
     return kwargs
 
 
@@ -390,13 +396,19 @@ class AnnotatorStore:
     @classmethod
     async def open(cls, settings: AnnotatorSettings) -> AnnotatorStore:
         """Connect, wait for the first connection, and apply the schema. Raises when the database cannot be reached."""
+        logins = PoolLogins(settings.state_login())
         pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
-            kwargs=lambda: connection_kwargs(settings),
+            kwargs=lambda: connection_kwargs(settings, logins),
             # Two from the start, so two requests arriving together run side by side from the first moment.
             min_size=2,
             max_size=settings.state_pool_size,
             open=False,
-            check=AsyncConnectionPool.check_connection,
+            connection_class=logins.async_connection_class(),
+            # A connection that ended, or whose login the store dropped early, is found when it is handed out, and
+            # replaced.
+            check=logins.acheck_login,
+            # A connection lives no longer than the login it was made with is used for new ones (`PoolLogins`).
+            max_lifetime=CONNECTION_LIFETIME_SECONDS,
             name="annotator-state",
         )
         await pool.open(wait=True, timeout=30)

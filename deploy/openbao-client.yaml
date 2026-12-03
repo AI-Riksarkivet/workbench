@@ -1,0 +1,69 @@
+# What the workbench asks of the platform's secret store (OpenBao) on the development estate, supplied to rask's
+# `openbao` fixture from here (rask names no client): `make k3s-up K3S_OPENBAO_EXTRA_VALUES=<a workbench checkout on
+# main>/deploy/openbao-client.yaml` (rask's docs/OPERATORS.md § 10). The file declares `clients` and nothing else.
+# NOT FOR PRODUCTION: a platform's store operator creates the same objects from the same request (docs/DEPLOY.md
+# § Credentials).
+#
+# Every object is the workbench's own, under `clients/workbench/`: a Kubernetes login per pod that asks the store for
+# anything, a policy per need, the database engine that issues each pod its own login to the annotator's database, and
+# the transit key that signs media links. Removing this file removes them all and revokes every login they issued.
+clients:
+  workbench:
+    namespace: workbench
+    # One store login per ServiceAccount of the release `make deploy-dev` installs (`workbench`), each for the audience
+    # the chart projects its token for (`secretStore.audience`). A store token lives an hour and a pod logs in again at
+    # half of it (`workbench.governed.secret_store`), so a login the store issued under it is never cut short by the
+    # token's end.
+    roles:
+      annotator: {serviceAccount: workbench-annotator, audience: workbench-secret-store, policies: [state], tokenTtl: 1h, tokenMaxTtl: 1h}
+      viewer: {serviceAccount: workbench-viewer, audience: workbench-secret-store, policies: [descriptors, media-links], tokenTtl: 1h, tokenMaxTtl: 1h}
+      search: {serviceAccount: workbench-search, audience: workbench-secret-store, policies: [descriptors], tokenTtl: 1h, tokenMaxTtl: 1h}
+      # The PostgreSQL fixture's provisioning Job (`deploy/fixtures/postgres`), which reads the issuer's password the
+      # store keeps and creates the issuer with it, as the platform's DBA does in production.
+      provision: {serviceAccount: workbench-postgres-provision, audience: workbench-secret-store, policies: [issuer], tokenTtl: 5m, tokenMaxTtl: 5m}
+      # The development OpenFGA's password sidecar (`deploy/fixtures/openfga`), which ends its store token after each read.
+      openfga: {serviceAccount: workbench-openfga, audience: workbench-secret-store, policies: [openfga], tokenTtl: 5m, tokenMaxTtl: 5m}
+    policies:
+      state: {"clients/workbench/database/creds/annotator": [read]}
+      descriptors: {"clients/workbench/database/creds/descriptor-reader": [read]}
+      openfga: {"clients/workbench/database/creds/openfga": [read], "auth/token/revoke-self": [update]}
+      # Sign, and read the key's public versions to verify a link with: no rotation, no export, no private key.
+      media-links: {"clients/workbench/transit/sign/media-links": [update], "clients/workbench/transit/keys/media-links": [read]}
+      # The Job reads the password once and ends its store token at once.
+      issuer: {"clients/workbench/kv/data/annotator-issuer": [read], "auth/token/revoke-self": [update]}
+    databases:
+      # The annotator's database on the PostgreSQL fixture, as the issuer the provisioning Job creates. The store cannot
+      # read the fixture's in-cluster CA, so it encrypts without verifying the server (`require`); a platform database
+      # with a CA the store trusts takes `verify-full`.
+      annotator:
+        url: "postgresql://{{username}}:{{password}}@workbench-postgres.workbench.svc:5432/annotator?sslmode=require"
+        username: workbench_issuer
+        roles:
+          # Each login is a role of its own, a member of the base role that logs in as nobody, valid until its lease
+          # ends; the store drops it then. A pod's sessions act as the base role (`-c role=`), so a login owns nothing.
+          annotator:
+            creationStatements:
+              - "CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' CONNECTION LIMIT 16 IN ROLE annotator;"
+            revocationStatements: ["DROP ROLE IF EXISTS \"{{name}}\";"]
+            defaultTtl: 15m
+            maxTtl: 1h
+          descriptor-reader:
+            creationStatements:
+              - "CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' CONNECTION LIMIT 4 IN ROLE descriptor_reader;"
+            revocationStatements: ["DROP ROLE IF EXISTS \"{{name}}\";"]
+            defaultTtl: 15m
+            maxTtl: 1h
+          # The development OpenFGA connects as one user fixed at its start (`openfga`), so a read sets that user's
+          # password, valid until the read's lease ends, in place of creating a login; the next read, at half the
+          # lease, replaces it (`deploy/fixtures/openfga/chart/files/pgpass.sh`). A lease's end changes nothing more: the
+          # password it set was replaced at half the lease. With no read past it, the login logs in no more.
+          openfga:
+            creationStatements:
+              - "ALTER ROLE openfga WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';"
+            revocationStatements: ["SELECT 1;"]
+            defaultTtl: 15m
+            maxTtl: 1h
+    transitKeys:
+      # The viewer's media-link key: it signs with the latest version, verifies any version the store's operator has
+      # not retired (`min_decryption_version`), and never leaves the store.
+      media-links: {type: ed25519}

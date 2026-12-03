@@ -20,21 +20,6 @@ data:
   pg_hba.conf: |
     local   all all     trust
     hostssl all all all scram-sha-256
-  # Run once, by the image's entrypoint, when the data directory is first initialised: each database, and the role
-  # that owns it and alone may connect to it, its password read by psql from its mounted file (never an argument, which
-  # the process list would show). A role connects to its own database and no other, the server's own included.
-  databases.sh: |
-    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<SQL
-    REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC;
-    SQL
-    for name in {{ join " " .Values.databases }}; do
-      psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<SQL
-    \set password \`cat /run/secrets/databases/$name/password\`
-    CREATE ROLE "$name" LOGIN PASSWORD :'password';
-    CREATE DATABASE "$name" OWNER "$name";
-    REVOKE CONNECT ON DATABASE "$name" FROM PUBLIC;
-    SQL
-    done
 ---
 apiVersion: v1
 kind: Service
@@ -49,7 +34,8 @@ spec:
   ports:
     - { name: postgres, port: {{ .Values.port }}, targetPort: postgres }
 ---
-# Only this namespace's pods reach the server, and it dials nothing.
+# Only this namespace's pods reach the server, and the secret store's, which issues and drops the workbench's logins;
+# the server dials nothing.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -64,6 +50,13 @@ spec:
   ingress:
     - from:
         - podSelector: {}
+        {{- with .Values.workbench.storeFrom }}
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ .namespace | quote }} }
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+        {{- end }}
       ports:
         - { protocol: TCP, port: postgres }
 ---
@@ -119,12 +112,8 @@ spec:
             - { name: run, mountPath: /var/run/postgresql }
             - { name: tmp, mountPath: /tmp }
             - { name: config, mountPath: /etc/postgres/pg_hba.conf, subPath: pg_hba.conf, readOnly: true }
-            - { name: config, mountPath: /docker-entrypoint-initdb.d/databases.sh, subPath: databases.sh, readOnly: true }
             - { name: tls, mountPath: /run/secrets/tls, readOnly: true }
             - { name: superuser, mountPath: /run/secrets/superuser, readOnly: true }
-            {{- range .Values.databases }}
-            - { name: database-{{ . }}, mountPath: /run/secrets/databases/{{ . }}, readOnly: true }
-            {{- end }}
           # Over TCP: the socket also answers while the entrypoint's initialisation runs, before the databases exist.
           readinessProbe:
             exec: { command: ["pg_isready", "--host", "127.0.0.1", "--username", "postgres"] }
@@ -150,13 +139,6 @@ spec:
             secretName: {{ $name }}-superuser
             defaultMode: 0440
             items: [{ key: password, path: password }]
-        {{- range .Values.databases }}
-        - name: database-{{ . }}
-          secret:
-            secretName: {{ $name }}-{{ . }}
-            defaultMode: 0440
-            items: [{ key: password, path: password }]
-        {{- end }}
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

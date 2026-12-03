@@ -16,10 +16,11 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 
 from workbench.config import Settings
+from workbench.governed.secret_store import PoolLogin, SecretStoreSettings
 from workbench.governed.settings import GovernedAuthSettings
 
 
-class FlowsSettings(GovernedAuthSettings, Settings):
+class FlowsSettings(SecretStoreSettings, GovernedAuthSettings, Settings):
     #: Ray Serve's HTTP ingress origin. A `model` node POSTs to `{serve_url}/{app}`.
     serve_url: str = Field(default="http://localhost:8000", alias="WORKBENCH_FLOWS_SERVE_URL")
 
@@ -33,13 +34,15 @@ class FlowsSettings(GovernedAuthSettings, Settings):
 
     #: The flows service's own Postgres, which holds each run and each step's outcome (`flows.store`). Unset, the run
     #: doors answer 503 naming it, and the catalog, validation and inference doors still serve. Every value here is a
-    #: name, never a credential: the password is a mounted file, read on every new connection so a rotated one takes
-    #: effect.
+    #: name, never a credential: each new connection logs in with a login the secret store issues at ``state_logins``,
+    #: or, for a database on the loopback with no store, as the role ``state_user`` it trusts there. Exactly one.
     state_host: str | None = Field(default=None, alias="WORKBENCH_FLOWS_STATE_HOST")
     state_port: int = Field(default=5432, ge=1, le=65535, alias="WORKBENCH_FLOWS_STATE_PORT")
     state_database: str = Field(default="flows", min_length=1, alias="WORKBENCH_FLOWS_STATE_DATABASE")
-    state_user: str = Field(default="flows", min_length=1, alias="WORKBENCH_FLOWS_STATE_USER")
-    state_password_file: Path | None = Field(default=None, alias="WORKBENCH_FLOWS_STATE_PASSWORD_FILE")
+    state_logins: str | None = Field(default=None, alias="WORKBENCH_FLOWS_STATE_LOGINS")
+    state_user: str | None = Field(default=None, alias="WORKBENCH_FLOWS_STATE_USER")
+    #: The role every state session acts as (`-c role=`): the base role an issued login is a member of.
+    state_role: str | None = Field(default=None, alias="WORKBENCH_FLOWS_STATE_ROLE")
     #: How the server is verified. `verify-full` by default, against `state_ca_file`: flows trusts a database by its
     #: certificate, never by its address. `disable` is for a server on the loopback only (the local stack).
     state_sslmode: Literal["disable", "verify-full"] = Field(default="verify-full", alias="WORKBENCH_FLOWS_STATE_SSLMODE")
@@ -79,7 +82,17 @@ class FlowsSettings(GovernedAuthSettings, Settings):
             )
         if self.state_sslmode == "disable" and self.state_host not in {"127.0.0.1", "::1", "localhost"}:
             raise ValueError(f"WORKBENCH_FLOWS_STATE_SSLMODE=disable is for a database on the loopback; {self.state_host} is not")
+        if (self.state_logins is None) == (self.state_user is None):
+            raise ValueError(
+                "set exactly one of WORKBENCH_FLOWS_STATE_LOGINS (the secret store issues the logins) and WORKBENCH_FLOWS_STATE_USER (a loopback role)"
+            )
+        if self.state_user is not None and self.state_host not in {"127.0.0.1", "::1", "localhost"}:
+            raise ValueError(f"WORKBENCH_FLOWS_STATE_USER logs in with no credential, which only a database on the loopback takes; {self.state_host} is not")
         return self
+
+    def state_login(self) -> PoolLogin:
+        """Who the state's connections log in as."""
+        return PoolLogin(store=self.store_login(), logins=self.state_logins, user=self.state_user, role=self.state_role)
 
 
 def build_flows_settings() -> FlowsSettings:

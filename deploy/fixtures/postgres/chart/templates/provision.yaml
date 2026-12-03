@@ -1,0 +1,135 @@
+{{- /*
+The workbench's database and roles (`workbench`), converged on every install and upgrade by `files/provision.sql`, as
+the superuser over TLS verified against the fixture's own CA. The issuer's password is the secret store's: an init
+container logs in to the store as this Job's own ServiceAccount, on its projected token for the store's audience, reads
+the password into a memory volume the psql container reads it from, and holds nothing else; no Secret holds it.
+*/ -}}
+{{- $name := .Release.Name }}
+{{- $w := .Values.workbench }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-provision
+  labels:
+    {{- include "postgres.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-provision
+  labels:
+    {{- include "postgres.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+  provision.sql: |
+    {{- .Files.Get "files/provision.sql" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-provision
+  labels:
+    {{- include "postgres.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      # Not the server's labels: the server's NetworkPolicy and Service select on those, and the policy's empty
+      # egress would cut this pod off from DNS, the store and the server it provisions.
+      labels:
+        app.kubernetes.io/name: postgres-provision
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: workbench
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ $name }}-provision
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: issuer-password
+          image: {{ .Values.storeImage }}
+          env:
+            - { name: BAO_ADDR, value: {{ required "workbench.store.address: the secret store holding the issuer's password" $w.store.address | quote }} }
+            - { name: HOME, value: /tmp }
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              BAO_TOKEN=$(bao write -field=token auth/{{ $w.store.authMount }}/login role={{ $w.store.role | quote }} jwt=@/var/run/secrets/store/token)
+              export BAO_TOKEN
+              # The KV v2 read the policy grants, and its one field: the store generates the password from base64url
+              # characters, which need no unquoting.
+              (umask 077; bao read -format=json -field=data {{ $w.store.path | replace "/kv/" "/kv/data/" | quote }} \
+                | sed -n 's/^ *"password": "\([A-Za-z0-9_-]*\)",\{0,1\}$/\1/p' > /run/issuer/password)
+              bao token revoke -self >/dev/null
+              test -s /run/issuer/password
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: issuer, mountPath: /run/issuer }
+            - { name: store-identity, mountPath: /var/run/secrets/store, readOnly: true }
+      containers:
+        - name: provision
+          image: {{ .Values.image }}
+          env:
+            - { name: PGHOST, value: {{ $name | quote }} }
+            - { name: PGPORT, value: {{ .Values.port | quote }} }
+            - { name: PGUSER, value: postgres }
+            - { name: PGDATABASE, value: postgres }
+            - { name: PGSSLMODE, value: verify-full }
+            - { name: PGSSLROOTCERT, value: /run/secrets/ca/ca.crt }
+            - { name: PGPASSFILE, value: /tmp/pgpass }
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              printf '*:*:*:postgres:%s\n' "$(cat /run/secrets/superuser/password)" > /tmp/pgpass
+              chmod 600 /tmp/pgpass
+              until pg_isready -q; do sleep 2; done
+              psql -X -q -v database={{ $w.database | quote }} -v owner={{ $w.owner | quote }} -v reader={{ $w.reader | quote }} -v fga={{ $w.fga | quote }} \
+                -v issuer={{ $w.issuer | quote }} -v issuer_password_file=/run/issuer/password -f /etc/provision/provision.sql
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: issuer, mountPath: /run/issuer, readOnly: true }
+            - { name: provision, mountPath: /etc/provision, readOnly: true }
+            - { name: ca, mountPath: /run/secrets/ca, readOnly: true }
+            - { name: superuser, mountPath: /run/secrets/superuser, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        # In memory, and the pod's alone: the issuer's password between the two containers.
+        - { name: issuer, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+        - name: store-identity
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, audience: {{ $w.store.audience | quote }}, expirationSeconds: 600 }
+        - name: provision
+          configMap:
+            name: {{ $name }}-provision
+        - name: ca
+          secret:
+            secretName: {{ $name }}-ca
+            items: [{ key: ca.crt, path: ca.crt }]
+        - name: superuser
+          secret:
+            secretName: {{ $name }}-superuser
+            items: [{ key: password, path: password }]

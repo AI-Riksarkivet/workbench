@@ -11,7 +11,6 @@ channel does not pull the RMS down.
 import base64
 import io
 import math
-import secrets
 import struct
 import wave
 from collections.abc import Iterator
@@ -23,6 +22,7 @@ from fastapi.testclient import TestClient
 from lance import blob_array, blob_field
 
 from tests.media_catalog import lakehouse_dir, write_table
+from tests.openbao import WorkbenchStore
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 
@@ -51,15 +51,13 @@ def _recording() -> bytes:
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
+def client(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[TestClient]:
     catalog = tmp_path / "catalog"
     schema = pa.schema([pa.field("doc_id", pa.string()), blob_field("media"), pa.field("mime", pa.string())])
     docs = pa.table({"doc_id": ["tones"], "media": blob_array([_recording()]), "mime": ["audio/wav"]}, schema=schema)
     descriptor = {"identity": {"key_fields": ["doc_id"]}, "document": {"table": "docs", "media_blob": "media", "kind": "audio", "mime": "mime"}}
     write_table(catalog, ["wh", "sound", "docs"], docs, descriptor=descriptor)
-    key = tmp_path / "media-url-key"
-    key.write_text(base64.b64encode(secrets.token_bytes(32)).decode())
-    settings = ViewerSettings.model_validate({**lakehouse_dir(catalog), "VIEWER_MEDIA_URL_KEY_FILE": str(key)})
+    settings = ViewerSettings.model_validate({**lakehouse_dir(catalog), **secret_store.viewer(tmp_path)})
     app = create_viewer_app(settings)
     app.dependency_overrides[get_viewer_settings] = lambda: settings
     with TestClient(app) as test_client:

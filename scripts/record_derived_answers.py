@@ -5,7 +5,8 @@ a change to the viewer's derived doors or to the demo's plain tables; the viewer
 what the viewer answers.
 
 The viewer is built in this process with authentication off and never listens on a port: the recording is its answers
-to in-process requests (`fastapi.testclient`), as the viewer's own suite reads them.
+to in-process requests (`fastapi.testclient`), as the viewer's own suite reads them. Its media link is signed by the
+pinned OpenBao (`make openbao`), started here on the loopback as the suite starts it (`tests.openbao`).
 
 usage: uv run python -m scripts.record_derived_answers
 """
@@ -23,9 +24,18 @@ def main() -> None:
     os.environ.setdefault("WORKBENCH_OIDC_ENABLED", "false")
     os.environ.setdefault("WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED", "true")
     from tests.derived_recording import RECORDING, record, write
+    from tests.identity import ServiceAccountIssuer
+    from tests.openbao import OpenBaoServer, WorkbenchStore, openbao_binary
 
     with tempfile.TemporaryDirectory() as root:
-        answers = record(Path(root))
+        server, cluster = OpenBaoServer(openbao_binary(), Path(root)), ServiceAccountIssuer()
+        store = WorkbenchStore(server, cluster)
+        try:
+            answers = record(Path(root), store.viewer(Path(root)))
+        finally:
+            store.close()
+            cluster.close()
+            server.close()
     write(answers)
     print(f"recorded {len(answers)} answers to {RECORDING}")
 

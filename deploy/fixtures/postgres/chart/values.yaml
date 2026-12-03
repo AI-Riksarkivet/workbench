@@ -1,25 +1,34 @@
 # NOT FOR PRODUCTION. Stock PostgreSQL, the version the workbench's offline suite runs the annotator's state on
 # (`.dagger/main.go`'s `PostgresImage`).
 image: postgres:17.6-bookworm
+# The secret store's CLI, which the provisioning Job reads the issuer's password with: the OpenBao the platform's
+# development store runs (`.dagger/main.go`'s `OpenbaoImage`).
+storeImage: openbao/openbao:2.2.0
 port: 5432
 # The claim the server's data lives on. A StatefulSet's claim template is immutable after install.
 storage: 2Gi
-# One database each, owned by a role of the same name that alone may connect to it: the annotator's state (the
-# workbench release's `state`) and the development OpenFGA's tuples (`deploy/fixtures/openfga`). Each role's password
-# is generated in the cluster into the Secret `<release>-<name>`: `password`, and `pgpass` (the same password as a
-# PostgreSQL password file, for a client that reads one). They are created when the server first initialises its data
-# directory: a name added afterwards is not created, and passwords and data go together. An uninstall removes the
-# passwords, so `make dev-undeploy-postgres` removes the claim with them; a first start that failed part-way needs the
-# same before it is tried again.
-databases: [annotator, openfga]
-# Roles that log in to one database and own nothing there, made (and their passwords set) again on every install and
-# upgrade by the Job `<release>-readers`, so one added later converges without a new data directory; what each may read
-# there is granted by the database's owner. `descriptor_reader` is the role the workbench's viewer and search read the
-# descriptors people set as (the workbench release's `state.descriptorReader`); its password is generated into the
-# Secret `<release>-<secret>`. `connections` is the role's CONNECTION LIMIT: each viewer and search pod holds at most two
-# (`workbench.descriptors.POOL_SIZE`), so 16 serves four replicas of each.
-readers:
-  - { role: descriptor_reader, secret: descriptor-reader, database: annotator, connections: 16 }
+# The workbench's own database and roles, made and converged on every install and upgrade by the Job
+# `<release>-provision` (`files/provision.sql`) as the platform's DBA makes them: the owner and the descriptors' reader
+# log in as nobody, and the issuer is the role the secret store logs in as to issue each pod a login of its own
+# (`deploy/openbao-client.yaml`). The issuer's password is the store's: the Job logs in to the store as its own
+# ServiceAccount (`<release>-provision`, the store's role `store.role`) and reads it from `store.path`.
+workbench:
+  database: annotator
+  owner: annotator
+  reader: descriptor_reader
+  # The development OpenFGA's login and database (`deploy/fixtures/openfga`), its password set only by the store.
+  fga: openfga
+  issuer: workbench_issuer
+  store:
+    address: http://rask-openbao.default.svc:8200
+    authMount: kubernetes
+    role: client.workbench.provision
+    audience: workbench-secret-store
+    path: clients/workbench/kv/annotator-issuer
+  # The store's pods, which reach the server to issue and drop logins (rask's `openbao` fixture in `default`).
+  storeFrom:
+    namespace: default
+    podLabels: { app.kubernetes.io/name: openbao }
 resources:
   requests: { cpu: 50m, memory: 128Mi }
   limits: { cpu: "1", memory: 512Mi }

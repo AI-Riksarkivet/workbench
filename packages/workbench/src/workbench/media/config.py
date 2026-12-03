@@ -17,11 +17,12 @@ from pydantic import Field, PrivateAttr, model_validator
 
 from workbench.config import Settings as ServiceSettings
 from workbench.descriptors import DescriptorReads
+from workbench.governed.secret_store import PoolLogin, SecretStoreSettings
 from workbench.governed.settings import GovernedAuthSettings, LakehouseTokenSettings
 from workbench.sources import RaskSource, Source, SourceIdentity, Sources, workbench_decides
 
 
-class MediaSettings(ServiceSettings):
+class MediaSettings(SecretStoreSettings, ServiceSettings):
     """The settings every media service reads: the kit's (`workbench.config.Settings`: CORS, docs, the body cap, the
     audit trail, telemetry), the sources, and the model servers the viewer reports on and search queries."""
 
@@ -33,7 +34,7 @@ class MediaSettings(ServiceSettings):
     descriptor_dir: Path = Field(default=Path("config/descriptors"), alias="WORKBENCH_DESCRIPTOR_DIR")
     #: The annotator's PostgreSQL, where the descriptors people set are kept (`workbench.descriptors`), read as a role that
     #: may only select them. Unset, no person's descriptor is read here and every dataset without a file or a stamp is a
-    #: plain table. Names only: the password is a mounted file, read on every connection.
+    #: plain table. Names only: each connection logs in with a login the secret store issues (`*_LOGINS`).
     descriptors_host: str | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_HOST")
     #: What this service answers while the descriptors' database cannot be reached: a dataset it cannot check is shown
     #: as a plain table (reading data never waits on that database), or the read is refused 503 with Retry-After. The
@@ -42,8 +43,13 @@ class MediaSettings(ServiceSettings):
     descriptor_outage_reads_plain: ClassVar[bool] = True
     descriptors_port: int = Field(default=5432, ge=1, le=65535, alias="WORKBENCH_DESCRIPTORS_PORT")
     descriptors_database: str = Field(default="annotator", min_length=1, alias="WORKBENCH_DESCRIPTORS_DATABASE")
-    descriptors_user: str = Field(default="descriptor_reader", min_length=1, alias="WORKBENCH_DESCRIPTORS_USER")
-    descriptors_password_file: Path | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_PASSWORD_FILE")
+    #: The secret store's `creds/<role>` path that issues this service's logins to the descriptors, each a role of its
+    #: own that the store drops when its lease ends; or, for a database on the loopback with no store (the local stack),
+    #: the role ``WORKBENCH_DESCRIPTORS_USER`` it trusts there. Exactly one of the two.
+    descriptors_logins: str | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_LOGINS")
+    descriptors_user: str | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_USER")
+    #: The role every descriptors session acts as (`-c role=`): the base role an issued login is a member of.
+    descriptors_role: str | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_ROLE")
     descriptors_sslmode: Literal["disable", "verify-full"] = Field(default="verify-full", alias="WORKBENCH_DESCRIPTORS_SSLMODE")
     descriptors_ca_file: Path | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_CA_FILE")
     #: The request-body ceiling for the media apps.
@@ -92,6 +98,14 @@ class MediaSettings(ServiceSettings):
             )
         if self.descriptors_sslmode == "disable" and self.descriptors_host not in {"127.0.0.1", "::1", "localhost"}:
             raise ValueError(f"WORKBENCH_DESCRIPTORS_SSLMODE=disable is for a database on the loopback; {self.descriptors_host} is not")
+        if (self.descriptors_logins is None) == (self.descriptors_user is None):
+            raise ValueError(
+                "set exactly one of WORKBENCH_DESCRIPTORS_LOGINS (the secret store issues the logins) and WORKBENCH_DESCRIPTORS_USER (a loopback role)"
+            )
+        if self.descriptors_user is not None and self.descriptors_host not in {"127.0.0.1", "::1", "localhost"}:
+            raise ValueError(
+                f"WORKBENCH_DESCRIPTORS_USER logs in with no credential, which only a database on the loopback takes; {self.descriptors_host} is not"
+            )
         return self
 
     def descriptor_reads(self) -> DescriptorReads | None:
@@ -102,8 +116,7 @@ class MediaSettings(ServiceSettings):
             host=self.descriptors_host,
             port=self.descriptors_port,
             database=self.descriptors_database,
-            user=self.descriptors_user,
-            password_file=self.descriptors_password_file,
+            login=PoolLogin(store=self.store_login(), logins=self.descriptors_logins, user=self.descriptors_user, role=self.descriptors_role),
             sslmode=self.descriptors_sslmode,
             ca_file=self.descriptors_ca_file,
             application_name="workbench-media",

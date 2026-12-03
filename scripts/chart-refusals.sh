@@ -95,8 +95,8 @@ configures "silent sign-in, on by default" 'silentSignIn\":true' "${APIS[@]}" --
   --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example --set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client \
   --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' \
   --set 'sources[0].uri=https://lakehouse.example' --set auth.fga.apiUrl=https://fga.example \
-  --set state.host=pg.example --set state.password.name=wb-state --set state.ca.name=pg-ca \
-  --set media.viewer.mediaUrlKey.name=wb-media --set 'route.parentRefs[0].name=gw'
+  --set state.host=pg.example --set secretStore.address=https://bao.example --set state.ca.name=pg-ca \
+  --set 'route.parentRefs[0].name=gw'
 configures "silent sign-in, on for the dev Dex" 'silentSignIn\":true' "${APIS[@]}" "${BASE[@]}"
 
 # every <what> <present|absent> <line> <helm args beyond the base...>: each of the three services' Deployments (the viewer,
@@ -136,16 +136,15 @@ every "no telemetry while it is off" absent "OTEL_" "${APIS[@]}" "${BASE[@]}" --
 # whose app writes one line per request naming its route's template instead.
 every "no uvicorn access log" present '"--no-access-log"' "${APIS[@]}" "${BASE[@]}"
 
-# The platform's prerequisites, named when a cluster does not serve them.
-refuses "dev.secrets.enabled generates keys with the External Secrets Operator's Password generator" "${BASE[@]}"
-# The state database is the platform's, given by address: a release naming none, or none of its Secrets, is refused.
+# The state database and the secret store are the platform's, given by address: a release naming none is refused, and
+# so is one naming no CA for the database or no role or audience at the store.
 refuses "state.host: the PostgreSQL the annotator keeps its state on" "${APIS[@]}" "${BASE[@]}" --set state.host=
-refuses "state.password.name: the Secret holding the state database's password" \
-  "${APIS[@]}" "${BASE[@]}" --set state.password.name=
 refuses "state.ca.name: the Secret holding the CA the state database's certificate is verified against" \
   "${APIS[@]}" "${BASE[@]}" --set state.ca.name=
-refuses "media.viewer.mediaUrlKey.name: the Secret holding the viewer's media-URL signing key" \
-  "${APIS[@]}" "${BASE[@]}" --set media.viewer.mediaUrlKey.name=
+refuses "secretStore.address: the platform's secret store (OpenBao)" "${APIS[@]}" "${BASE[@]}" --set secretStore.address=
+refuses "secretStore.roles.viewer: the store's login role bound to this pod's ServiceAccount" \
+  "${APIS[@]}" "${BASE[@]}" --set secretStore.roles.viewer=
+refuses "secretStore.audience: the audience the store's login role accepts" "${APIS[@]}" "${BASE[@]}" --set secretStore.audience=
 
 # The routes and the network.
 refuses "route.parentRefs must name the Gateway" "${APIS[@]}" "${BASE[@]}" --set route.parentRefs=null

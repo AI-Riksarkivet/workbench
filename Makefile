@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt app-dev app-e2e image claude-bootstrap openfga postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt app-dev app-e2e image claude-bootstrap openfga openbao postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -15,7 +15,7 @@ HOST_SETTINGS ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/workbench/local.mk
 PYTEST_WORKERS ?= 8
 
 help:
-	@echo "Targets: install local local-stop test lint fmt typecheck check chart-check frontend-check app-dev app-e2e fga-test fga-model openfga postgres image NAME=<stem> claude-bootstrap"
+	@echo "Targets: install local local-stop test lint fmt typecheck check chart-check frontend-check app-dev app-e2e fga-test fga-model openfga openbao postgres image NAME=<stem> claude-bootstrap"
 	@echo "Dev cluster (docs/DEPLOY.md): deploy-dev undeploy-dev, or one step at a time: dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback; the live lakehouse suite: dev-live-suite"
 
 # The pinned OpenFGA server the offline suite asserts authorization against (tests/openfga.py), exported from the image
@@ -30,6 +30,17 @@ $(OPENFGA_BIN): .dagger/main.go
 	cd /tmp && $(DAGGER) core container from --address=$(OPENFGA_IMAGE) file --path=/openfga export --path=$@
 	@chmod +x $@ && touch $@
 openfga: $(OPENFGA_BIN)
+
+# The pinned OpenBao the offline suite (tests/openbao.py) and the local stack sign media links and issue database logins
+# with, a `bao server -dev` on the loopback: the binary of the image `.dagger/main.go` pins, the one the platform's
+# development stand-in runs.
+OPENBAO_BIN := $(CURDIR)/.localbin/bao
+OPENBAO_IMAGE = $(shell sed -n 's/^[[:space:]]*OpenbaoImage[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' .dagger/main.go)
+$(OPENBAO_BIN): .dagger/main.go
+	@mkdir -p $(dir $@)
+	cd /tmp && $(DAGGER) core container from --address=$(OPENBAO_IMAGE) file --path=/bin/bao export --path=$@
+	@chmod +x $@ && touch $@
+openbao: $(OPENBAO_BIN)
 
 # The pinned PostgreSQL server the offline suite (tests/postgres.py) and the local stack run the annotator's state on,
 # exported from the image `.dagger/main.go` pins as a relocatable tree (`scripts/postgres-server.sh`), so a developer
@@ -69,7 +80,7 @@ sync:
 LOCAL_CATALOG ?= $(or $(TMPDIR),/tmp)/workbench-catalog
 local:
 	bash scripts/local-stack.sh check
-	$(MAKE) sync postgres
+	$(MAKE) sync postgres openbao
 	bun --cwd=frontend/app run build
 	SEED=1 LOCAL_CATALOG=$(LOCAL_CATALOG) bash scripts/local-stack.sh
 
@@ -77,7 +88,7 @@ local:
 local-stop:
 	bash scripts/local-stack.sh stop
 
-test: $(OPENFGA_BIN) $(POSTGRES_DIR)/bin/postgres
+test: $(OPENFGA_BIN) $(OPENBAO_BIN) $(POSTGRES_DIR)/bin/postgres
 	uv run pytest -m "not e2e" -n $(PYTEST_WORKERS) --dist loadgroup
 
 lint:
@@ -125,17 +136,17 @@ image:
 # IdP that binds tokens, a rask lakehouse by reference), a release with no lakehouse at all (a directory catalog on a
 # claim and a bare table on a store), and one with sign-in off reading one table on a claim.
 CHART_APIS = --api-versions generators.external-secrets.io/v1alpha1/Password
-CHART_STATE = --set state.host=pg.example --set state.password.name=wb-state --set state.ca.name=pg-ca
+CHART_STATE = --set state.host=pg.example --set secretStore.address=https://bao.example --set state.ca.name=pg-ca
 CHART_PLATFORM = --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
 	--set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \
-	--set auth.fga.apiUrl=https://fga.example --set media.viewer.mediaUrlKey.name=wb-media --set 'route.parentRefs[0].name=gw'
+	--set auth.fga.apiUrl=https://fga.example --set 'route.parentRefs[0].name=gw'
 CHART_NO_LAKEHOUSE = --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
 	--set 'sources[0].name=archive' --set 'sources[0].kind=namespace' --set 'sources[0].impl=dir' --set 'sources[0].claim=archive' --set 'sources[0].annotatable=true' \
 	--set 'sources[0].readers.orgs[0]=acme' --set 'sources[0].readers.people[0]=corp~ada' \
 	--set 'sources[1].name=scans' --set 'sources[1].kind=tables' --set 'sources[1].uri=s3://bucket/scans.lance' \
 	--set 'sources[1].storage.region=eu-north-1' --set 'sources[1].storage.aws_role_arn=arn:aws:iam::1:role/scans' \
 	--set 'sources[1].storage.aws_web_identity_token_file=/var/run/secrets/workbench/store/token' --set storeIdentity.audience=sts.amazonaws.com \
-	--set auth.fga.apiUrl=https://fga.example --set media.viewer.mediaUrlKey.name=wb-media \
+	--set auth.fga.apiUrl=https://fga.example \
 	--set 'route.parentRefs[0].name=gw'
 # The model protocol's OpenAPI document, written from the stand-in endpoint that speaks it (docs/model-protocol.md).
 model-protocol:
@@ -149,7 +160,7 @@ chart-check:
 	helm template workbench chart -n workbench $(CHART_APIS) $(CHART_STATE) $(CHART_NO_LAKEHOUSE) >/dev/null
 	helm template workbench chart -n workbench $(CHART_APIS) $(CHART_STATE) --set auth.enabled=false --set route.enabled=false \
 		--set 'sources[0].name=scans' --set 'sources[0].kind=tables' --set 'sources[0].claim=scans' --set 'sources[0].path=scans.lance' \
-		--set media.viewer.mediaUrlKey.name=wb-media >/dev/null
+		>/dev/null
 	@# A Job's pod template cannot change in place: a change to any field of the demo seed's must name a new Job.
 	@seed() { helm template workbench chart -n workbench $(CHART_APIS) -f deploy/values-dev.yaml --set media.image.pullPolicy=$$1 \
 		| grep -o 'workbench-demo-seed-[0-9a-f]\{10\}' | sort -u; }; \
@@ -165,8 +176,10 @@ chart-check:
 	helm lint deploy/fixtures/model-stand-in/chart --set image.tag=dev
 	helm template workbench-model-stand-in deploy/fixtures/model-stand-in/chart -n workbench --set image.tag=dev >/dev/null
 	helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev >/dev/null
-	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev --set database.credential.name= >/dev/null 2>&1 \
-		|| { echo "the OpenFGA fixture renders with no database password file" >&2; exit 1; }
+	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev --set secretStore.address= >/dev/null 2>&1 \
+		|| { echo "the OpenFGA fixture renders with no secret store to rotate its database password" >&2; exit 1; }
+	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev --set replicas=2 >/dev/null 2>&1 \
+		|| { echo "the OpenFGA fixture renders two replicas sharing one rotated database password" >&2; exit 1; }
 	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev --set mirror.port=9090 >/dev/null 2>&1 \
 		|| { echo "the OpenFGA fixture renders reading its keys from a mirror it does not run" >&2; exit 1; }
 	bash scripts/fixture-policies.sh

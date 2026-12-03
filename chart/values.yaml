@@ -146,19 +146,18 @@ storeIdentity:
 
 # The annotator's own state: its projects, tasks, drafts and claims are rows in a database of a PostgreSQL the platform
 # provides and this release is given by address, as it is given OpenFGA; it renders no database and needs no operator
-# (development: `deploy/fixtures/postgres`). The database and its role exist before the release is installed; the
-# annotator applies its own schema at start. The pod mounts the password and the CA as files and verifies the server's
-# certificate against that CA on every connection (`verify-full`).
+# (development: `deploy/fixtures/postgres`). The database and its base roles exist before the release is installed; the
+# annotator applies its own schema at start. No password is mounted: each new connection logs in with a login the
+# secret store issues the pod (`secretStore.logins`), a role of its own that is a member of `role` and that the store
+# drops when its lease ends, and every session acts as `role`. The server's certificate is verified against `ca` on
+# every connection (`verify-full`).
 state:
   # The server's name, which its certificate must carry. Required.
   host: ""
   port: 5432
   database: annotator
-  user: annotator
-  # The Secret holding that role's password. Required.
-  password:
-    name: ""
-    key: password
+  # The base role the annotator's sessions act as, which owns the database and logs in as nobody.
+  role: annotator
   # The Secret holding the certificate authority the server's certificate is verified against. Required.
   ca:
     name: ""
@@ -167,15 +166,39 @@ state:
   # database cancels it and the request answers 503. The schema the annotator applies at start is exempt.
   statementTimeoutSeconds: 30
   lockTimeoutSeconds: 10
-  # The role the viewer and search read the descriptors people set as, from this database: the annotator's schema
-  # grants it SELECT on that table alone, and each of the two pods mounts its password (verified against `ca`). Like the
-  # annotator's own role, the platform makes it; `user` empty, neither reads them, and a dataset only a person
-  # described is a plain table there.
+  # The base role the viewer and search read the descriptors people set as, from this database: the annotator's schema
+  # grants it SELECT on that table alone, and each of the two pods logs in on a login the store issues as its member
+  # (`secretStore.logins.descriptorReader`). Like the annotator's own role, the platform makes it; empty, neither reads
+  # them, and a dataset only a person described is a plain table there.
   descriptorReader:
-    user: ""
-    password:
-      name: ""
-      key: password
+    role: ""
+
+# The platform's secret store (OpenBao), which the workbench holds no credential for: each pod logs in to it as itself,
+# on its projected ServiceAccount token for `audience`, at the store's Kubernetes auth method (`authMount`) as the role
+# `roles.<pod>` binds to its ServiceAccount, and holds the store token it gets in memory only. Under it, the store
+# issues each pod's database login (`database`, `logins`) and signs the viewer's media links with its transit key
+# (`transit`, `mediaLinkKey`), which never leaves the store; the viewer verifies them against the key's public versions. The objects are the store operator's to
+# create, as `deploy/openbao-client.yaml` asks for them (docs/DEPLOY.md § Credentials). `ca` names a ConfigMap holding
+# the CA its certificate is verified against; empty, the image's bundle (or a plain-HTTP store in development).
+secretStore:
+  address: ""
+  authMount: kubernetes
+  audience: workbench-secret-store
+  expirationSeconds: 600
+  ca:
+    name: ""
+    key: ca.crt
+  roles:
+    annotator: client.workbench.annotator
+    viewer: client.workbench.viewer
+    search: client.workbench.search
+  # The database engine's mount; each pod reads its login at `<database>/creds/<logins.*>`.
+  database: clients/workbench/database
+  logins:
+    annotator: annotator
+    descriptorReader: descriptor-reader
+  transit: clients/workbench/transit
+  mediaLinkKey: media-links
 
 # The pods' grace period, the preStop drain, and the lifespan teardown after uvicorn's drain.
 lifecycle:
@@ -353,17 +376,9 @@ app:
     requests: { cpu: 10m, memory: 32Mi }
     limits: { cpu: 200m, memory: 128Mi }
 
-# DEVELOPMENT ONLY: the Secret the release mounts that the platform would provide, made in the cluster rather than by
-# hand, so an install from git is complete (`templates/dev-secrets.yaml`): the media-URL signing key. Off, the release
-# names Secrets the platform provides (`media.viewer.mediaUrlKey`, and `auth.oidc.client.secret` under an exchange), and
-# git holds none of their values.
-dev:
-  secrets:
-    enabled: false
-
 # The viewer and search (`services/viewer`, `services/search`, the `media` image): each reads datasets through the
-# catalog's doors as the person, and the viewer signs media links with its key. Each is published at its own prefix on
-# the same Gateway, rewritten to the service's root.
+# catalog's doors as the person, and the viewer signs media links with the secret store's key (`secretStore`). Each is
+# published at its own prefix on the same Gateway, rewritten to the service's root.
 media:
   image:
     repository: media
@@ -374,11 +389,6 @@ media:
     replicas: 1
     port: 8101
     prefix: /api/viewer
-    # The Secret holding the viewer's media-URL signing key (base64 of at least 32 random bytes), mounted as a file.
-    # Required while the viewer is enabled.
-    mediaUrlKey:
-      name: ""
-      key: media-url-key
     # The memory the viewer holds beyond its own ~300 MB is two things, and both are bounded here. The answers it keeps
     # (the stamped atlas's points and every derived view a set-up draws) share ONE byte budget, `cacheBytes`; an answer
     # larger than what is left of it is served once and not kept. A cold derived view takes one of `derivedBuilds`

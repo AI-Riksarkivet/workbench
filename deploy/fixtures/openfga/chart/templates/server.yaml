@@ -1,4 +1,11 @@
 {{- $selector := include "openfga.labels" . | fromYaml }}
+{{- $store := .Values.secretStore }}
+{{- if not $store.address }}{{ fail "secretStore.address: the secret store that rotates the server's database password" }}{{ end }}
+{{- /* Every read of the store sets a new password for the one user every replica shares, and a replica reads its file
+again only at half the lease: a second replica would log in on a password the first had replaced. A static role in the
+store's client seam (one password the store rotates and every reader shares) would lift this; the seam declares none
+yet (docs/DEPLOY.md § Credentials). */ -}}
+{{- if ne (int .Values.replicas) 1 }}{{ fail "replicas: 1, since every replica's read of the store replaces the one database password they would share (files/pgpass.sh)" }}{{ end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -28,6 +35,9 @@ metadata:
     {{- toYaml $selector | nindent 4 }}
 spec:
   replicas: {{ .Values.replicas }}
+  # The outgoing pod is gone before the next reads a new password, which would leave the outgoing one's new
+  # connections refused.
+  strategy: { type: Recreate }
   selector:
     matchLabels:
       {{- toYaml $selector | nindent 6 }}
@@ -36,6 +46,7 @@ spec:
       annotations:
         # The server reads its config only at start: a changed one (its allow-list among it) rolls the pod.
         checksum/config: {{ .Files.Get "files/config.yaml" | sha256sum | trunc 16 }}
+        checksum/pgpass: {{ .Files.Get "files/pgpass.sh" | sha256sum | trunc 16 }}
       labels:
         {{- toYaml $selector | nindent 8 }}
     spec:
@@ -49,22 +60,55 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       # The schema first, idempotently, on the same config: a pod whose database is not up yet retries here.
       initContainers:
-        - name: migrate
-          image: {{ .Values.image }}
-          args: ["migrate"]
+        # The database password, from the secret store, kept current for as long as the pod runs (a native sidecar:
+        # started, and its first password written, before the schema step and the server start).
+        - name: pgpass
+          image: {{ $store.image }}
+          restartPolicy: Always
+          command: ["/bin/sh", "/etc/openfga-pgpass/pgpass.sh"]
+          env:
+            - { name: BAO_ADDR, value: {{ $store.address | quote }} }
+            - { name: STORE_AUTH_MOUNT, value: {{ $store.authMount | quote }} }
+            - { name: STORE_ROLE, value: {{ $store.role | quote }} }
+            - { name: STORE_TOKEN_FILE, value: /var/run/secrets/workbench/secret-store/token }
+            - { name: STORE_LOGINS, value: {{ $store.logins | quote }} }
+            - { name: PGPASS_FILE, value: /run/openfga-pgpass/pgpass }
+            - { name: PGPASS_USER, value: {{ .Values.database.user | quote }} }
+            - { name: HOME, value: /tmp }
+          startupProbe:
+            exec: { command: ["test", "-s", "/run/openfga-pgpass/pgpass"] }
+            periodSeconds: 2
+            failureThreshold: 60
           securityContext: &restricted
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: pgpass-script, mountPath: /etc/openfga-pgpass, readOnly: true }
+            - { name: pgpass, mountPath: /run/openfga-pgpass }
+            - { name: secret-store, mountPath: /var/run/secrets/workbench/secret-store, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+        - name: migrate
+          image: {{ .Values.image }}
+          args: ["migrate"]
+          env: &env
+            # Read by OpenFGA at every new connection; the URI names no password file (files/pgpass.sh).
+            - { name: PGPASSFILE, value: /run/openfga-pgpass/pgpass }
+          securityContext: *restricted
           volumeMounts: &mounts
             - { name: config, mountPath: /etc/openfga, readOnly: true }
             - { name: database, mountPath: /etc/openfga-database, readOnly: true }
+            - { name: pgpass, mountPath: /run/openfga-pgpass, readOnly: true }
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       containers:
         - name: openfga
           image: {{ .Values.image }}
           args: ["run"]
+          env: *env
           securityContext: *restricted
           ports:
             - { name: http, containerPort: {{ .Values.port }} }
@@ -83,15 +127,27 @@ spec:
           configMap:
             name: {{ .Release.Name }}-config
             items: [{ key: config.yaml, path: config.yaml }]
-        # What the server reaches its database with: the role's password file and the CA its certificate is verified
-        # against, each alone from its Secret.
+        # The CA the database's certificate is verified against.
         - name: database
+          secret:
+            secretName: {{ .Values.database.ca.name }}
+            defaultMode: 0440
+            items: [{ key: {{ .Values.database.ca.key }}, path: ca.crt }]
+        # The password file the sidecar writes and the server reads, in memory.
+        - name: pgpass
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: pgpass-script
+          configMap:
+            name: {{ .Release.Name }}-pgpass
+        - name: tmp
+          emptyDir: { sizeLimit: 1Mi }
+        # The pod's identity at the secret store: its ServiceAccount token for the store's audience, which the kubelet
+        # rotates.
+        - name: secret-store
           projected:
             defaultMode: 0440
             sources:
-              - secret:
-                  name: {{ .Values.database.credential.name }}
-                  items: [{ key: {{ .Values.database.credential.key }}, path: pgpass }]
-              - secret:
-                  name: {{ .Values.database.ca.name }}
-                  items: [{ key: {{ .Values.database.ca.key }}, path: ca.crt }]
+              - serviceAccountToken:
+                  audience: {{ $store.audience }}
+                  expirationSeconds: 600
+                  path: token

@@ -381,3 +381,41 @@ service's own identity there, its pod's projected token (`auth.lakehouse.identit
 {{- end }}
 {{ include "workbench.fgaEnv" . }}
 {{- end -}}
+
+{{- /* The platform's secret store, as a pod logs in to it: its address, the auth mount, the pod's own role there
+(`secretStore.roles.<service>`), and the pod's projected ServiceAccount token for the store's audience, read at each
+login. Called with (list $ "<service>"). */ -}}
+{{- define "workbench.secretStoreEnv" -}}
+{{- $ := index . 0 }}{{- $service := index . 1 }}{{- $s := $.Values.secretStore }}
+- { name: WORKBENCH_SECRET_STORE_ADDR, value: {{ required "secretStore.address: the platform's secret store (OpenBao), which issues each pod's database login and signs the media links" $s.address | quote }} }
+- { name: WORKBENCH_SECRET_STORE_ROLE, value: {{ required (printf "secretStore.roles.%s: the store's login role bound to this pod's ServiceAccount" $service) (index $s.roles $service) | quote }} }
+- { name: WORKBENCH_SECRET_STORE_AUTH_MOUNT, value: {{ $s.authMount | quote }} }
+- { name: WORKBENCH_SECRET_STORE_TOKEN_FILE, value: /var/run/secrets/workbench/secret-store/token }
+{{- if $s.ca.name }}
+- { name: WORKBENCH_SECRET_STORE_CA_FILE, value: /var/run/secrets/workbench/secret-store-ca/ca.crt }
+{{- end }}
+{{- end -}}
+
+{{- define "workbench.secretStoreMount" -}}
+- { name: secret-store-identity, mountPath: /var/run/secrets/workbench/secret-store, readOnly: true }
+{{- if .Values.secretStore.ca.name }}
+- { name: secret-store-ca, mountPath: /var/run/secrets/workbench/secret-store-ca, readOnly: true }
+{{- end }}
+{{- end -}}
+
+{{- define "workbench.secretStoreVolume" -}}
+{{- with .Values.secretStore }}
+# The pod's own identity at the secret store, for that audience alone: the only credential it logs in with.
+- name: secret-store-identity
+  projected:
+    sources:
+      - serviceAccountToken: { path: token, audience: {{ required "secretStore.audience: the audience the store's login role accepts" .audience | quote }}, expirationSeconds: {{ .expirationSeconds }} }
+{{- if .ca.name }}
+# The certificate authority the store's certificate is verified against, alone (no credential).
+- name: secret-store-ca
+  configMap:
+    name: {{ .ca.name }}
+    items: [{ key: {{ .ca.key }}, path: ca.crt }]
+{{- end }}
+{{- end }}
+{{- end -}}

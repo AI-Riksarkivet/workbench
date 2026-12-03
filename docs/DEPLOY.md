@@ -26,10 +26,10 @@ make deploy-dev          # every step below, in order; each is safe to run again
 | Step | What it does on the cluster | Undo |
 | --- | --- | --- |
 | `make dev-images` | builds `media`, `annotator` and `frontend` through Dagger (the shared engine) and publishes them as `workbench-media`, `workbench-annotator`, `workbench-app` tagged with the commit (`git rev-parse --short=12 HEAD`) to `172.17.0.1:5000`; refuses a dirty tree | the tags stay in the registry until rask's `make registry-gc` |
-| `make dev-postgres` | release `workbench-postgres` (`deploy/fixtures/postgres`) in `workbench`, creating the namespace: one PostgreSQL 17 standing in for a platform's (it needs the External Secrets Operator), with a database and a role each for the annotator's state and OpenFGA's tuples, every password generated in the cluster, and a certificate of its own so clients verify it (`<release>-ca`); only the namespace's pods reach it, over TLS | `make dev-undeploy-postgres`, which removes the claim too: the passwords are made again at the next install, and the server takes them only on an empty data directory |
-| `make dev-openfga` | release `workbench-openfga` (`deploy/fixtures/openfga`) in `workbench`: OpenFGA v1.18.3 on the database `openfga` of that PostgreSQL, reading its password from the fixture's password file, admitting only a token the cluster's ServiceAccount issuer signed for `workbench-openfga` whose subject is on its allow-list (the release's annotator, viewer, search and model writer), and its issuer mirror (`workbench-openfga-issuer-mirror`, the media image at the commit running `scripts/issuer_mirror.py`), through which it reads the cluster's keys. Its config is one file (`chart/files/config.yaml`), which the suite also starts OpenFGA on; a changed one rolls the server. Its policies admit only the release's annotator, viewer and search pods (and the model writer) to the HTTP API (not gRPC 8081 or metrics 2112), and only the server to the mirror, whose egress is DNS and the API server | `make dev-undeploy-openfga` |
+| `make dev-postgres` | release `workbench-postgres` (`deploy/fixtures/postgres`) in `workbench`, creating the namespace: one PostgreSQL 17 standing in for a platform's (it needs the External Secrets Operator), with OpenFGA's database and login (its password the secret store's, below), and the annotator's database with its base roles `annotator` and `descriptor_reader`, which log in as nobody, and the issuer `workbench_issuer` the secret store logs in as, created by its provisioning Job with the password the store keeps (`deploy/openbao-client.yaml`); and a certificate of its own so clients verify it (`<release>-ca`); only the namespace's pods and the store reach it, over TLS | `make dev-undeploy-postgres`, which removes the claim too: the passwords are made again at the next install, and the server takes them only on an empty data directory |
+| `make dev-openfga` | release `workbench-openfga` (`deploy/fixtures/openfga`) in `workbench`: OpenFGA v1.18.3 on the database `openfga` of that PostgreSQL as the user `openfga`, whose password the secret store rotates (a read of `clients/workbench/database/creds/openfga` sets a new one, valid until its 15-minute lease ends) and the pod's sidecar writes to the password file OpenFGA reads at every new connection (`chart/files/pgpass.sh`), every half lease, with no restart; one replica, replaced by `Recreate`, admitting only a token the cluster's ServiceAccount issuer signed for `workbench-openfga` whose subject is on its allow-list (the release's annotator, viewer, search and model writer), and its issuer mirror (`workbench-openfga-issuer-mirror`, the media image at the commit running `scripts/issuer_mirror.py`), through which it reads the cluster's keys. Its config is one file (`chart/files/config.yaml`), which the suite also starts OpenFGA on; a changed one rolls the server. Its policies admit only the release's annotator, viewer and search pods (and the model writer) to the HTTP API (not gRPC 8081 or metrics 2112), and only the server to the mirror, whose egress is DNS and the API server | `make dev-undeploy-openfga` |
 | `make dev-model-stand-in` | release `workbench-model-stand-in` (`deploy/fixtures/model-stand-in`) in `workbench`: the annotator's image at the commit, run as the stand-in model endpoint (`python -m annotator.model_endpoint.stand_in`), which speaks the model protocol and holds no model; `deploy/values-dev.yaml` names it as `models.endpoint.url` | `make dev-undeploy-model-stand-in` |
-| `make dev-release` | release `workbench` from `chart/` with `deploy/values-dev.yaml` and the commit's image tags (`--reset-values`, nothing read back from a release): the four workloads, the HTTPRoutes under `workbench.localhost`, the NetworkPolicies, the model writer job, the development Secrets, and the demo source (below) | `make dev-undeploy-release` (the demo claim stays, until the namespace goes) |
+| `make dev-release` | release `workbench` from `chart/` with `deploy/values-dev.yaml` and the commit's image tags (`--reset-values`, nothing read back from a release): the four workloads, the HTTPRoutes under `workbench.localhost`, the NetworkPolicies, the model writer job, and the demo source (below) | `make dev-undeploy-release` (the demo claim stays, until the namespace goes) |
 | `make dev-readback` | waits for every Deployment and the PostgreSQL fixture in `workbench` and asks the Gateway for the app's `/config.json` under `workbench.localhost` | none needed |
 
 `make undeploy-dev` uninstalls the releases and deletes the namespace, the claim the databases are kept on included. It leaves
@@ -37,8 +37,8 @@ the images in the registry, what the lakehouse's install carries for the workben
 wrote in the lakehouse, which is its owner's to drop at the catalog's drop door.
 
 **What the workbench asks of the lakehouse's estate is declared here and carried by the lakehouse's install.** Nothing
-in this repository writes to Dex or to the catalog, and no administrator signs in to make a grant. Two values files,
-each for one of rask's releases:
+in this repository writes to Dex, to the catalog or to the secret store, and no administrator signs in to make a grant.
+Three values files, each for one of rask's releases:
 
 - `deploy/dex-client.yaml`, for rask's Dex fixture: the public client `workbench-app` (PKCE, redirect
   `http://workbench.localhost:8080/auth/callback`, and its CORS origin `http://workbench.localhost:8080`), the
@@ -54,11 +54,19 @@ each for one of rask's releases:
   (`…:workbench:workbench-annotator`), which reads the tables a publish names as its inputs, and `writer` there for the
   demo loader's Job (`…:workbench:workbench-demo-load`). The annotator's `writer` on the publish warehouse `annotations`
   (`…:workbench:workbench-annotator`) returns once rask can declare that warehouse (rask #883).
+- `deploy/openbao-client.yaml`, for rask's `openbao` fixture (rask's docs/OPERATORS.md § 10): the workbench's objects in
+  the secret store, all under `clients/workbench/` (§ Credentials): a login role per pod that asks the store for
+  anything (the annotator, the viewer, search, and the PostgreSQL fixture's provisioning Job), a policy per need, the
+  database engine with its connection to the fixture's `annotator` database as the issuer `workbench_issuer` and a login
+  role per base role, and the transit key `media-links`. The store generates and keeps the issuer's password; the
+  fixture's provisioning Job reads it and creates the issuer with it (`make dev-postgres` runs after this file is
+  carried, or its Job fails until it is).
 
 ```bash
-# in rask's checkout: two lists of values files, appended after rask's own
+# in rask's checkout: three lists of values files, appended after rask's own
 make k3s-up K3S_DEX_EXTRA_VALUES=<workbench checkout>/deploy/dex-client.yaml \
-            K3S_EXTRA_VALUES=<workbench checkout>/deploy/lakehouse-client.yaml
+            K3S_EXTRA_VALUES=<workbench checkout>/deploy/lakehouse-client.yaml \
+            K3S_OPENBAO_EXTRA_VALUES=<workbench checkout>/deploy/openbao-client.yaml
 ```
 
 Both values are maps keyed by name (a client id, a grant's name), so these files merge with rask's own and with any
@@ -285,15 +293,17 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
 - **Authorization:** `auth.fga.apiUrl` and `auth.fga.store`; the store admits each client by its pod's projected token
   for `auth.fga.identity.audience` (§ Credentials).
 - **Models:** the workbench deploys none (ADR 0023). `models.endpoint.url` names the model endpoint assist asks: a Ray Serve deployment that speaks the workbench's model protocol, at its route prefix behind Serve's HTTP proxy (`http://<rayservice>-serve-svc:8000/<route prefix>`; ADR 0032, `docs/model-protocol.md` § A Ray Serve deployment); `models.endpoint.audience` is the audience of the ServiceAccount token the annotator presents to it (projected, an hour, read on every call), which the deployment verifies itself against the cluster issuer, with its subject the annotator's ServiceAccount (`system:serviceaccount:<namespace>:<release>-annotator`), since Serve verifies no token; `models.endpoint.timeoutSeconds` is how long an ask may take. With no `url` the release has no assist and the canvas says so. Each model's weights carry their own licence, checked before use.
-- **Secrets:** `media.viewer.mediaUrlKey` names the viewer's signing key; `dev.secrets.enabled` stays off, so git holds
-  no secret's value.
-- **The annotator's state:** `state.host` (and `port`, `database`, `user`) names a database of the platform's
-  PostgreSQL, `state.password` the Secret holding its role's password and `state.ca` the Secret holding the certificate
-  authority the server's certificate is verified against. Both Secrets are in the release's namespace (keys `password`
-  and `ca.crt` unless the values name others). The connection is always `verify-full` with the password, with no way
+- **The secret store:** `secretStore.address` names the platform's OpenBao (or Vault), with `secretStore.ca` a ConfigMap
+  holding the CA its certificate is verified against; `secretStore.roles`, `.database`, `.logins`, `.transit` and
+  `.mediaLinkKey` name the objects the store's operator creates for the workbench (§ Credentials). Git holds no
+  secret's value, and the release mounts none.
+- **The annotator's state:** `state.host` (and `port`, `database`) names a database of the platform's PostgreSQL,
+  `state.role` the base role that owns it and logs in as nobody, and `state.ca` the Secret holding the certificate
+  authority the server's certificate is verified against (key `ca.crt` unless the values name another). Each new
+  connection logs in on a login the secret store issues the annotator (§ Credentials), always `verify-full`, with no way
   to turn it down: the server's certificate carries `state.host` as a name, and the server takes TLS connections with
-  password authentication. The database and the role exist before the install, the role owning the database (the
-  annotator creates its own tables and functions there at start). The suite and the development estate run
+  password authentication. The database and the base role exist before the install, the role owning the database
+  (every session acts as it, so the annotator's tables and functions are the base role's, never a login's). The suite and the development estate run
   PostgreSQL 17. Who reaches the server is the platform's policy. `state.statementTimeoutSeconds` (30) and
   `state.lockTimeoutSeconds` (10) bound how long one statement may run, and wait for another request's lock, before
   the database cancels it and the request answers 503 with the reason; the schema applied at start is exempt.
@@ -314,11 +324,10 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   descriptor file for the dataset in `WORKBENCH_DESCRIPTOR_DIR` (`<dataset id>.json`, in git with the deployment). The
   file overrides a person's description whatever its state, for every reader, and no person can set one beside it.
 - **The descriptor reader:** the descriptors people set are kept in the annotator's database (table `descriptors`), and
-  the viewer and search read them as a role of their own, `state.descriptorReader.user` (the development fixture's
-  `descriptor_reader`), with its password in the Secret `state.descriptorReader.password`, verified against `state.ca`
-  like the annotator. The platform's DBA makes that role once: `LOGIN`, a password, `CONNECT` on the annotator's
-  database, and a `CONNECTION LIMIT` of at least twice the viewer's and search's replicas together (each pod holds at
-  most two connections; the fixture sets 16), nothing more. Its one grant, `SELECT ON descriptors`, is the annotator's
+  the viewer and search read them as a base role of their own, `state.descriptorReader.role` (the development fixture's
+  `descriptor_reader`), each on a login the secret store issues as its member, verified against `state.ca` like the
+  annotator. The platform's DBA makes that role once: `NOLOGIN`, no password, `CONNECT` on the annotator's database,
+  nothing more; each issued login carries its own `CONNECTION LIMIT` (4: a pod holds at most two connections). Its one grant, `SELECT ON descriptors`, is the annotator's
   to give, since only the table's owner can: its schema gives it at every start, and again at the next descriptor save
   or clear while it does not hold. A role not made yet stops nothing: the annotator logs a warning, reports it in
   `/readyz` (`descriptor_reader`) and serves, and the viewer and search show a dataset only a person described as a
@@ -342,11 +351,12 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
 
 ### Credentials
 
-Every credential a workbench pod holds is a file, read when it is used, never an environment value. `make chart-check`
-renders the development overlay and a platform's values and lists every Secret volume and projected token each workload
-mounts with how it is renewed (`scripts/mounted_credentials.py`), and fails on a Secret it names no renewal for or one
-taken through the environment. Per credential, what a platform must provide, and what the workbench does where it
-cannot:
+Every credential a workbench pod holds is a file, read when it is used, or a credential the platform's secret store
+issued it in memory; never an environment value, and none long-lived. `make chart-check` renders the development overlay
+and a platform's values and lists every Secret volume and projected token each workload mounts, and every credential the
+store issues a pod, with how each is renewed (`scripts/mounted_credentials.py`), and fails on a Secret it names no
+renewal for or one taken through the environment. Per credential, what a platform must provide, and what the workbench
+does where it cannot:
 
 | Credential | Who presents it, to whom | What the platform provides | Where it cannot |
 | --- | --- | --- | --- |
@@ -354,8 +364,47 @@ cannot:
 | A pod's own identity at the workbench's OpenFGA | the annotator, the viewer and search beside a source the workbench decides, the model writer Job; to OpenFGA | an OpenFGA with `authn.method: oidc` for `auth.fga.identity.audience` (`workbench-openfga`), the cluster's issuer (`authn.oidc.issuer`, or an issuer mirror and the issuer as an alias where the issuer serves discovery only to a bearer, as k3s does: `deploy/fixtures/openfga`), and its `subjects` the release's accounts (`system:serviceaccount:<namespace>:<release>-annotator`, `-viewer`, `-search`, `-model-writer`). OpenFGA reads its config only at start, so a changed allow-list needs a restart of OpenFGA, never of the workbench | an OpenFGA that offers only a preshared key takes no pod token, and the chart mounts no preshared key: with `auth.fga.identity.audience: ""` the workbench presents nothing, and such a store is left to admit the workbench's pods by the network alone, which no production install should accept |
 | A person's token, exchanged | the annotator, the viewer and search, under `auth.lakehouse.delegation: exchange`; to the issuer's token endpoint, as `auth.oidc.client.id` | an issuer that exchanges its own tokens for the lakehouse's audience (RFC 8693; Keycloak), a confidential client registered there, and its secret in a Secret (`auth.oidc.client.secret`). Where the issuer requires a client secret for it (Dex v2.46.1 authenticates a client by `client_secret_basic` or `client_secret_post` only), the secret is the issuer's to rotate: rotate it at the issuer, let the platform's secret operator refresh the Secret, and the next exchange reads the new file, with no restart. An issuer that authenticates a client by a signed assertion (`private_key_jwt`, or a federated one from the pod's identity) could replace the secret; the workbench does not offer that yet | `forward`: where the issuer binds no token and the sign-in asks for the lakehouse's audience (Dex), the person's own token is passed on and no client exists |
 | Telemetry, the model endpoint, a store | each service; to the OTLP gateway (`otel.identity`), the model endpoint (`models.endpoint.audience`), an object store (`storeIdentity`) | each a projected ServiceAccount token for its audience, verified against the cluster's issuer | none named: no token is presented, and a gateway or endpoint that asks for one refuses |
-| The annotator's and the descriptor reader's database passwords | the annotator, the viewer and search; to the state database | a Secret each today (`state.password`, `state.descriptorReader.password`), read at each new connection | pending #34 change 2: a login per lease from the platform's secret store |
-| The media-URL signing key | the viewer | a Secret (`media.viewer.mediaUrlKey`), read at each signing and verification | pending #34 change 3: the platform's secret store signs the links |
+| A pod's own identity at the secret store, and the store token it gets | the annotator, the viewer, search (with a descriptor reader); to the store's Kubernetes auth method (`secretStore.authMount`) | a store whose Kubernetes auth method verifies the cluster's tokens for `secretStore.audience` (`workbench-secret-store`), a login role per pod (`secretStore.roles`) bound to its one ServiceAccount, its own policies only and no default policy, issuing a token of at most an hour. The pod logs in again at half the token's lease, on the projected token as the kubelet last rotated it, and holds the token in memory | a store that issues only long-lived tokens (no `token_ttl`) is refused at the login: the workbench takes a store token of 60 s to an hour and no other |
+| The annotator's and the descriptor reader's database logins | the annotator, the viewer and search; to the state database | the store's database engine (`secretStore.database`) with a connection to the database as an issuer role the platform's DBA created (`CREATEROLE` and `ADMIN` on the base roles, granted `INHERIT FALSE, SET FALSE`; `ADMIN` still lets it grant itself a base role and become it, so its password is in effect the database owner's credential, as wherever a store issues leased logins: it is generated and kept by the store, read by nobody else but the DBA's provisioning once, in no git, Secret or environment, and rotated by the store's operator), and a login role per base role (`secretStore.logins`) whose creation statement makes a role of its own `IN ROLE <base>` `VALID UNTIL '{{expiration}}'` and whose revocation statement drops it, for a lease of about 15 minutes (an hour at most). The base roles are `NOLOGIN` with no password. Each pool takes the login it holds at each new connection, asks the store for a new one once what is left of the held one no longer covers a pooled connection's 10-minute life and a minute more, so no connection outlives its login and no pod restarts; every session acts as the base role (`-c role=`) | a store with no database engine, or a PostgreSQL the platform will not give the store an issuer on, leaves the workbench no login: it has no password path, and the annotator does not start, and the viewer and search show a dataset only a person described as a plain table |
+| The development OpenFGA's database password | OpenFGA (the `deploy/fixtures/openfga` release); to its database | not the workbench's to ask: a platform's OpenFGA and its database are the platform's. The fixture's form: OpenFGA v1.18.3 connects as one user fixed at its start (`datastore.uri`), so no login per lease reaches it; it reads that user's password from the file `PGPASSFILE` names at every new connection (its `createBeforeConnect`), so the store's database role `openfga` sets a new password at each read, `VALID UNTIL` its lease's end, and the pod's sidecar reads one every half lease (`chart/files/pgpass.sh`); a connection lives at most 10 minutes (`connMaxLifetime`). Measured 2026-12-03: after a change, new connections log in on the new password with no restart, where the URI's `passfile`, read once at start, failed every request | one replica only (each read replaces the password every replica would share), refused at render otherwise, and replaced by `Recreate`, so a rollout is a short outage. It lifts with a static role in the secret store's client seam (rask `deploy/fixtures/openbao`, `clients.<id>.databases.<name>.staticRoles.<role>: {username, rotationPeriod}`, read at `static-creds/<role>`), which rotates the one user's password on the store's schedule and gives every replica the same one: the sidecar then polls it and rewrites the file when it changes, and the replicas roll. The seam declares no static role yet; the sidecar unable to reach the store leaves the current password standing until its lease ends, then new connections are refused |
+| The media-link signing key | the viewer; to the secret store's transit engine | a transit key (`secretStore.transit`, `.mediaLinkKey`, `ed25519`) the viewer's policy may `sign` with and read the public versions of (`transit/keys/<key>`, which serves no private key), and do nothing else, never exportable. The viewer verifies each fetch against those public versions, read again every 30 s and on a version it has not read (measured: 100 links verified at the store took 70 to 93 ms and 100 store requests on loopback, in the viewer 4 ms; the store unreachable, the versions last read verify for 5 minutes). The store's operator rotates it (`transit/keys/<key>/rotate`) and retires versions (`min_decryption_version`); a link names the version that signed it, so an older one verifies until retired, and a retired one is refused within 30 s. The private key never enters a pod | a store with no transit engine signs no link: the signing door answers 503 and media is not shown; there is no key-file fallback |
+
+The PostgreSQL fixture (`deploy/fixtures/postgres`) is the development stand-in for the platform's DBA: its
+provisioning Job (`<release>-provision`, every install and upgrade) makes the base roles `NOLOGIN PASSWORD NULL`, and the
+issuer with the password it reads from the store as its own ServiceAccount (the store's role
+`client.workbench.provision`), and the store reaches the server past its NetworkPolicy (`workbench.storeFrom`). The
+development store cannot verify the fixture's in-cluster CA, so its connection encrypts without verifying the server
+(`sslmode=require`); a platform database with a CA the store trusts takes `verify-full`.
+
+Flows' state database logins (`WORKBENCH_FLOWS_STATE_LOGINS`) take the same seam as the annotator's, but the chart
+deploys no flows workload, so that wiring is proven only by the offline suite, never on the estate.
+
+#### Rotation drill
+
+Run with a person signed in to the app, a dataset open and a media item playing, and watch that nothing restarts
+(`kubectl -n workbench get pods -w` shows no new pod and no restart count rising). The store's commands run as its
+operator (on the development estate: `kubectl -n default exec deploy/rask-openbao -- env BAO_ADDR=http://127.0.0.1:8200
+BAO_TOKEN=<the fixture's root token> bao ...`).
+
+1. **Rotate the media-link key.** Copy a signed link from the open item (the network panel's `/api/viewer/signed-media/…`)
+   and note its version (the middle of the token's three dot-separated parts). Then
+   `bao write -f clients/workbench/transit/keys/media-links/rotate`. The item keeps playing; a page opened now signs its
+   links with the next version; the copied link still answers 200.
+2. **Retire the old version.** `bao write clients/workbench/transit/keys/media-links/config min_decryption_version=<new>`.
+   Within 30 s (the viewer's read of the key's versions) the copied link answers 403; a reload signs new links and the
+   item plays.
+3. **Let a database lease end.** `bao lease revoke -prefix clients/workbench/database/creds/annotator` (and
+   `…/creds/descriptor-reader`) ends every issued login at once, as their lease's end does: the store drops the roles.
+   A pooled connection whose login is gone fails the check it gets before it is handed out (`SELECT session_user`;
+   PostgreSQL answers `invalid role OID` there, while an empty query still passes) and is closed, and a connect the
+   database refuses drops the held login, so the next connection takes a new one from the store. Save a label and
+   reload a dataset page: both answer with no restart, and `psql` as the superuser shows new `v-…` roles, members of
+   `annotator` and `descriptor_reader`, with `VALID UNTIL` about 15 minutes out, and none of the revoked ones.
+4. **Telemetry.** The services' traces and logs keep arriving at the OTLP gateway throughout (their export presents the
+   projected token, which no step above touches).
+5. **The store itself.** A restart of the development store regenerates its transit keys, so every link signed before
+   it is refused (a reload signs new ones), and the store's own tokens are forgotten: each pod's next call is refused
+   403, and the pod logs in once more and asks again, with no restart.
 
 ## Without rask, or beside it
 

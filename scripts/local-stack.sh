@@ -27,6 +27,8 @@
 #   STATE_PORT          the pinned PostgreSQL `make postgres` exports (default 8705), holding the annotator's database
 #                       (`annotator`) and flows' (`flows`), one database per service
 #   MODEL_PORT          the stand-in model endpoint assist asks (default 8706; `annotator.model_endpoint.stand_in`)
+#   STORE_PORT          the pinned OpenBao `make openbao` exports (default 8707), the secret store the viewer signs its
+#                       media links in (`scripts/local_secret_store.py`), in memory: a restart refuses earlier links
 #   STATE_DIR           its data directory (default: the catalog directory's sibling `<catalog>-state`), kept between
 #                       runs, so projects, tasks and flow runs survive a restart of the stack
 #
@@ -60,10 +62,11 @@ SEARCH_PORT="${SEARCH_PORT:-8702}"
 ANNOTATOR_PORT="${ANNOTATOR_PORT:-8703}"
 FLOWS_PORT="${FLOWS_PORT:-8704}"
 MODEL_PORT="${MODEL_PORT:-8706}"
+STORE_PORT="${STORE_PORT:-8707}"
 APP_CONFIG="$ROOT/frontend/app/dev/config.json"
 PID_FILE="${PID_FILE:-${TMPDIR:-/tmp}/workbench-local-stack.pid}"
 PORTS=("edge:$EDGE_PORT" "app:$((EDGE_PORT + 1000))" "viewer:$VIEWER_PORT" "search:$SEARCH_PORT" \
-  "annotator:$ANNOTATOR_PORT" "flows:$FLOWS_PORT" "state:$STATE_PORT" "model:$MODEL_PORT")
+  "annotator:$ANNOTATOR_PORT" "flows:$FLOWS_PORT" "state:$STATE_PORT" "model:$MODEL_PORT" "store:$STORE_PORT")
 
 # The ports something already listens on, each with its name.
 listening() {
@@ -79,7 +82,7 @@ refuse_busy_ports() {
   local busy
   busy="$(listening | paste -sd ' ')"
   if [ -n "$busy" ]; then
-    echo "not starting: something already listens on port $busy. Stop it (\`make local-stop\` stops a local stack), or choose other ports (EDGE_PORT, VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT, FLOWS_PORT, STATE_PORT, MODEL_PORT)." >&2
+    echo "not starting: something already listens on port $busy. Stop it (\`make local-stop\` stops a local stack), or choose other ports (EDGE_PORT, VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT, FLOWS_PORT, STATE_PORT, MODEL_PORT, STORE_PORT)." >&2
     exit 1
   fi
 }
@@ -118,18 +121,13 @@ case "${1:-run}" in
     ;;
 esac
 
-# Development credentials, in files as a deployment mounts them: the viewer's media-URL signing key (32 random bytes,
-# base64), made once per host, and the token flows presents to Serve. A local Serve verifies no token, so the dev one is
+# Development credentials, in files as a deployment mounts them: the token flows presents to Serve. A local Serve verifies no token, so the dev one is
 # a placeholder; a deployment mounts a projected ServiceAccount token with audience `serve`. The same holds for the
 # token the annotator presents to the stand-in model endpoint, which accepts any.
 DEV_SECRETS="${TMPDIR:-/tmp}/workbench-dev-secrets"
 mkdir -p "$DEV_SECRETS" && chmod 700 "$DEV_SECRETS"
-if [ ! -s "$DEV_SECRETS/media-url-key" ]; then
-  (umask 077 && openssl rand -base64 32 > "$DEV_SECRETS/media-url-key")
-fi
 [ -s "$DEV_SECRETS/serve-token" ] || (umask 077 && echo "dev-unverified" > "$DEV_SECRETS/serve-token")
 [ -s "$DEV_SECRETS/model-endpoint-token" ] || (umask 077 && echo "dev-unverified" > "$DEV_SECRETS/model-endpoint-token")
-export VIEWER_MEDIA_URL_KEY_FILE="${VIEWER_MEDIA_URL_KEY_FILE:-$DEV_SECRETS/media-url-key}"
 export WORKBENCH_FLOWS_SERVE_TOKEN_FILE="${WORKBENCH_FLOWS_SERVE_TOKEN_FILE:-$DEV_SECRETS/serve-token}"
 # The model endpoint assist asks: the stand-in this stack runs, unless the environment names another.
 export ANNOTATOR_MODEL_ENDPOINT_URL="${ANNOTATOR_MODEL_ENDPOINT_URL:-http://$LOOPBACK:$MODEL_PORT}"
@@ -138,6 +136,10 @@ export ANNOTATOR_MODEL_ENDPOINT_TOKEN_FILE="${ANNOTATOR_MODEL_ENDPOINT_TOKEN_FIL
 
 if [ ! -x "$POSTGRES_TREE/bin/postgres" ]; then
   echo "no PostgreSQL server at $POSTGRES_TREE: run \`make postgres\` (or \`make local\`)" >&2
+  exit 1
+fi
+if [ ! -x "$ROOT/.localbin/bao" ] && ! command -v bao >/dev/null; then
+  echo "no OpenBao at $ROOT/.localbin/bao: run \`make openbao\` (or \`make local\`)" >&2
   exit 1
 fi
 if [ ! -f "$ROOT/frontend/app/build/index.html" ]; then
@@ -239,7 +241,24 @@ export WORKBENCH_DESCRIPTORS_HOST="$LOOPBACK" WORKBENCH_DESCRIPTORS_PORT="$STATE
 export WORKBENCH_FLOWS_STATE_HOST="$LOOPBACK" WORKBENCH_FLOWS_STATE_PORT="$STATE_PORT" WORKBENCH_FLOWS_STATE_DATABASE=flows \
   WORKBENCH_FLOWS_STATE_USER=postgres WORKBENCH_FLOWS_STATE_SSLMODE=disable
 
-run viewer uv run --no-sync uvicorn viewer.main:app --host "$LOOPBACK" --port "$VIEWER_PORT" --no-access-log
+# The secret store the viewer signs its media links in, waited for: the viewer reads its settings at start.
+STORE_OUT="$DEV_SECRETS/secret-store"
+mkdir -p "$STORE_OUT" && rm -f "$STORE_OUT/env"
+run store uv run --no-sync python -m scripts.local_secret_store --port "$STORE_PORT" --out "$STORE_OUT"
+for _ in $(seq 1 300); do
+  [ -s "$STORE_OUT/env" ] && break
+  sleep 0.1
+done
+if [ ! -s "$STORE_OUT/env" ]; then
+  echo "the secret store did not start within 30 s; stopping" >&2
+  trap - INT TERM
+  stop
+  exit 1
+fi
+
+# The viewer alone logs in to the store: its settings are its process's, no other service's.
+run viewer sh -c '. "$1" && shift && exec "$@"' viewer "$STORE_OUT/env" \
+  uv run --no-sync uvicorn viewer.main:app --host "$LOOPBACK" --port "$VIEWER_PORT" --no-access-log
 run search uv run --no-sync uvicorn search.main:app --host "$LOOPBACK" --port "$SEARCH_PORT" --no-access-log
 run annotator uv run --no-sync uvicorn annotator.main:app --host "$LOOPBACK" --port "$ANNOTATOR_PORT" --no-access-log
 run flows uv run --no-sync uvicorn flows:app --host "$LOOPBACK" --port "$FLOWS_PORT" --no-access-log

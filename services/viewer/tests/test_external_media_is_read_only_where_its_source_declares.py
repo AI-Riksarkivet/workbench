@@ -17,12 +17,10 @@ row names another bucket is refused before the store is asked for it.
 
 from __future__ import annotations
 
-import base64
 import io
 import json
 import math
 import os
-import secrets
 import socket
 import struct
 import wave
@@ -36,6 +34,7 @@ from fastapi.testclient import TestClient
 from lance import Blob, blob_array, blob_field
 
 from tests.media_catalog import lakehouse_rest, write_table
+from tests.openbao import WorkbenchStore
 from tests.vending_catalog import VendingCatalog, keyed_store, vend
 from viewer.api import security
 from viewer.core.config import ViewerSettings, get_viewer_settings
@@ -73,7 +72,7 @@ def _docs(rows: Mapping[str, str | Blob]) -> pa.Table:
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
+def client(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[TestClient]:
     """The viewer over documents tables whose every media cell is an External blob, its source declaring that what the
     tables name under ``/written/elsewhere`` now lies under ``<tmp>/moved``, and under ``/written/mounted`` at
     ``<tmp>/mounted``, a link to ``<tmp>/real-mount``."""
@@ -129,8 +128,6 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     # A base registered where nothing is yet: nothing there was verified, so nothing there is read.
     absent = write_table(catalog, ["wh", "based-absent", "docs"], _docs(clip), descriptor=_DOCUMENTS, external=True)
     lance.dataset(absent.uri).add_bases([lance.DatasetBasePath(f"file://{catalog}/not-yet", name="absent", is_dataset_root=True)])
-    key = tmp_path / "media-url-key"
-    key.write_text(base64.b64encode(secrets.token_bytes(32)).decode())
     source = {"kind": "rask", "name": "lake", "dir": str(catalog), "identity": "none"}
     media = [
         {"prefix": _WRITTEN, "location": str(tmp_path / "moved")},
@@ -138,7 +135,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         {"prefix": str(catalog / "input" / "sv"), "location": str(catalog / "input" / "sv")},
     ]
     other = {"kind": "tables", "name": "other", "uri": str(tmp_path / "other-source")}
-    settings = ViewerSettings.model_validate({"WORKBENCH_SOURCES": [{**source, "media": media}, other], "VIEWER_MEDIA_URL_KEY_FILE": str(key)})
+    settings = ViewerSettings.model_validate({"WORKBENCH_SOURCES": [{**source, "media": media}, other], **secret_store.viewer(tmp_path)})
     app = create_viewer_app(settings)
     app.dependency_overrides[get_viewer_settings] = lambda: settings
     try:
@@ -279,16 +276,14 @@ def test_a_table_storing_data_under_a_base_inside_its_source_is_read(client: Tes
     assert (status, body["duration"]) == (200, 2.0)
 
 
-def test_a_store_object_outside_the_table_is_refused_before_the_store_is_asked_for_it(tmp_path: Path) -> None:
+def test_a_store_object_outside_the_table_is_refused_before_the_store_is_asked_for_it(tmp_path: Path, secret_store: WorkbenchStore) -> None:
     """A lakehouse table in a store whose row names an object in another bucket: refused by name, and the store never
     sees a request for that bucket."""
     docs = _docs({"elsewhere": "s3://other-bucket/secret.wav"})
     docs = docs.replace_schema_metadata({"lance_media.descriptor": json.dumps({**_DOCUMENTS, "document": {**_DOCUMENTS["document"], "table": "chunks"}})})
     with keyed_store({"person-key"}, docs, external=True) as (store, location):
         catalog = VendingCatalog(location, {"person-token": vend(store.url, "person-key")})
-        key = tmp_path / "media-url-key"
-        key.write_text(base64.b64encode(secrets.token_bytes(32)).decode())
-        settings = ViewerSettings.model_validate({**lakehouse_rest(catalog.url), "VIEWER_MEDIA_URL_KEY_FILE": str(key)})
+        settings = ViewerSettings.model_validate({**lakehouse_rest(catalog.url), **secret_store.viewer(tmp_path)})
         app = create_viewer_app(settings)
         app.dependency_overrides[get_viewer_settings] = lambda: settings
         app.dependency_overrides[security._deps.lakehouse_caller] = lambda: LakehouseCaller(subject="keycloak~ada", token=lambda: "person-token")

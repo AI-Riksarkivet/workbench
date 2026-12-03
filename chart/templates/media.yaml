@@ -1,7 +1,8 @@
 {{- /*
 The viewer and search, from the one `media` image: each reads a lakehouse through the catalog's doors as the person, on
 the token `auth.lakehouse.delegation` says (exchanged, or the person's own passed on), and the viewer also reads a signed
-media link's one cell as itself, on its pod's projected token. Every other source is read only by its declared
+media link's one cell as itself, on its pod's projected token; the link is signed by the secret store (`secretStore`)
+and verified against its key's public versions; the viewer logs in to the store as itself, as search does to read the descriptors people set. Every other source is read only by its declared
 `readers`, which the workbench's own OpenFGA decides, so beside such a source each carries the store's settings and its
 pod's token for it, as the annotator does.
 Each is published at its own prefix on the Gateway the annotator's route attaches to, rewritten to the service's root, so
@@ -17,6 +18,8 @@ the prefix is what the browser's DPoP proofs name.
 {{- $name := printf "%s-%s" $r $service -}}
 {{- $selector := dict "app.kubernetes.io/name" "workbench" "app.kubernetes.io/instance" $r "app.kubernetes.io/component" $service -}}
 {{- $store := and $.Values.auth.enabled (include "workbench.decidesASource" $) }}
+{{- /* The viewer logs in to the secret store to sign media links; search only to read the descriptors people set. */ -}}
+{{- $secrets := or (eq $service "viewer") $.Values.state.descriptorReader.role }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -103,22 +106,29 @@ spec:
             - { name: WORKBENCH_DOCS, value: {{ $.Values.docs | quote }} }
             {{- include "workbench.sourcesEnv" $ | nindent 12 }}
             {{- if eq $service "viewer" }}
-            - { name: VIEWER_MEDIA_URL_KEY_FILE, value: /var/run/secrets/viewer/media-url-key/media-url-key }
+            # The media links are signed by the secret store's transit key, which never leaves the store, and verified
+            # against its public versions.
+            - { name: VIEWER_MEDIA_LINK_TRANSIT, value: {{ $.Values.secretStore.transit | quote }} }
+            - { name: VIEWER_MEDIA_LINK_KEY, value: {{ $.Values.secretStore.mediaLinkKey | quote }} }
             - { name: VIEWER_CACHE_BYTES, value: {{ $s.cacheBytes | int64 | quote }} }
             - { name: VIEWER_DERIVED_BUILDS, value: {{ $s.derivedBuilds | int | quote }} }
             {{- end }}
             {{- include "workbench.otelEnv" (list $ $service) | nindent 12 }}
             {{- with $.Values.state.descriptorReader }}
-            {{- if .user }}
-            # The descriptors people set, read from the annotator's database as a role that may select that table alone.
+            {{- if .role }}
+            # The descriptors people set, read from the annotator's database on a login the secret store issues, a
+            # member of a role that may select that table alone.
             - { name: WORKBENCH_DESCRIPTORS_HOST, value: {{ required "state.host: the PostgreSQL the annotator keeps its state on, which the platform provides" $.Values.state.host | quote }} }
             - { name: WORKBENCH_DESCRIPTORS_PORT, value: {{ $.Values.state.port | quote }} }
             - { name: WORKBENCH_DESCRIPTORS_DATABASE, value: {{ $.Values.state.database | quote }} }
-            - { name: WORKBENCH_DESCRIPTORS_USER, value: {{ .user | quote }} }
+            - { name: WORKBENCH_DESCRIPTORS_LOGINS, value: {{ printf "%s/creds/%s" $.Values.secretStore.database $.Values.secretStore.logins.descriptorReader | quote }} }
+            - { name: WORKBENCH_DESCRIPTORS_ROLE, value: {{ .role | quote }} }
             - { name: WORKBENCH_DESCRIPTORS_SSLMODE, value: "verify-full" }
             - { name: WORKBENCH_DESCRIPTORS_CA_FILE, value: /var/run/secrets/workbench/descriptors-ca/ca.crt }
-            - { name: WORKBENCH_DESCRIPTORS_PASSWORD_FILE, value: /var/run/secrets/workbench/descriptors-password/password }
             {{- end }}
+            {{- end }}
+            {{- if $secrets }}
+            {{- include "workbench.secretStoreEnv" (list $ $service) | nindent 12 }}
             {{- end }}
             {{- if $.Values.auth.enabled }}
             {{- include "workbench.oidcEnv" (list $ (include "workbench.publicUrl" (list $ $s.prefix))) | nindent 12 }}
@@ -153,8 +163,8 @@ spec:
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             {{- include "workbench.sourcesMount" $ | nindent 12 }}
-            {{- if eq $service "viewer" }}
-            - { name: media-url-key, mountPath: /var/run/secrets/viewer/media-url-key, readOnly: true }
+            {{- if $secrets }}
+            {{- include "workbench.secretStoreMount" $ | nindent 12 }}
             {{- end }}
             {{- if $.Values.auth.enabled }}
             {{- include "workbench.lakehouseMount" (list $ $service) | nindent 12 }}
@@ -165,20 +175,15 @@ spec:
             {{- if $.Values.storeIdentity.audience }}
             - { name: store-identity, mountPath: /var/run/secrets/workbench/store, readOnly: true }
             {{- end }}
-            {{- if $.Values.state.descriptorReader.user }}
-            - { name: descriptors-password, mountPath: /var/run/secrets/workbench/descriptors-password, readOnly: true }
+            {{- if $.Values.state.descriptorReader.role }}
             - { name: descriptors-ca, mountPath: /var/run/secrets/workbench/descriptors-ca, readOnly: true }
             {{- end }}
             {{- include "workbench.otelMount" $ | nindent 12 }}
       volumes:
         - { name: tmp, emptyDir: { sizeLimit: "2Gi" } }
         {{- include "workbench.sourcesVolume" $ | nindent 8 }}
-        {{- if eq $service "viewer" }}
-        # The media-URL signing key alone: the kubelet mounts it, so the pod's ServiceAccount reads no Secret.
-        - name: media-url-key
-          secret:
-            secretName: {{ required "media.viewer.mediaUrlKey.name: the Secret holding the viewer's media-URL signing key" $s.mediaUrlKey.name }}
-            items: [{ key: {{ $s.mediaUrlKey.key }}, path: media-url-key }]
+        {{- if $secrets }}
+        {{- include "workbench.secretStoreVolume" $ | nindent 8 }}
         {{- end }}
         {{- if $.Values.auth.enabled }}
         {{- include "workbench.lakehouseVolume" (list $ $service) | nindent 8 }}
@@ -193,18 +198,12 @@ spec:
             sources:
               - serviceAccountToken: { path: token, audience: {{ . | quote }}, expirationSeconds: {{ $.Values.storeIdentity.expirationSeconds }} }
         {{- end }}
-        {{- with $.Values.state.descriptorReader }}
-        {{- if .user }}
-        # The descriptor reader's password alone, and the CA the database's certificate is verified against.
-        - name: descriptors-password
-          secret:
-            secretName: {{ required "state.descriptorReader.password.name: the Secret holding the descriptor reader's password" .password.name }}
-            items: [{ key: {{ .password.key }}, path: password }]
+        {{- if $.Values.state.descriptorReader.role }}
+        # The certificate authority the state database's certificate is verified against, alone (no credential).
         - name: descriptors-ca
           secret:
             secretName: {{ required "state.ca.name: the Secret holding the CA the state database's certificate is verified against" $.Values.state.ca.name }}
             items: [{ key: {{ $.Values.state.ca.key }}, path: ca.crt }]
-        {{- end }}
         {{- end }}
         {{- include "workbench.otelVolume" $ | nindent 8 }}
 {{- if $.Values.route.enabled }}

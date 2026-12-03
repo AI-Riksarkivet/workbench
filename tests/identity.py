@@ -41,6 +41,7 @@ from typing import Any, Final, Literal
 from urllib.parse import parse_qs
 
 import jwt
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from joserfc import jws
 from joserfc.jwk import ECKey
@@ -169,6 +170,10 @@ class ServiceAccountIssuer:
             "kubernetes.io": {"namespace": namespace, "serviceaccount": {"name": account}},
         }
         return jwt.encode(body, self._key, algorithm="RS256", headers={"kid": self._kid})
+
+    def public_pem(self) -> str:
+        """The key the issuer signs with, as a store that checks its tokens offline is given it (PEM)."""
+        return self._key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
 
     def project(self, path: Path, account: str, *, audience: str, lifetime: int = PROJECTED_SECONDS, namespace: str = "workbench") -> Path:
         """Write a fresh token to ``path``, as the kubelet writes (and rewrites) a projected token's file."""

@@ -3,13 +3,16 @@
 # It holds no credential.
 #
 # The datastore: a database of the development PostgreSQL (`deploy/fixtures/postgres`, its default release name), the
-# server verified against its CA and the role's password read from a PostgreSQL password file, both mounted at
-# /etc/openfga-database (`values.yaml` `database`), so the config names no password. Postgres, not the in-memory engine:
+# server verified against its CA (mounted at /etc/openfga-database), as the user `openfga`, whose password the secret
+# store rotates: the server reads it at every new connection from the file `PGPASSFILE` names, which the pod's sidecar
+# keeps current (`files/pgpass.sh`), so the config names no password. A connection lives at most `connMaxLifetime`, so
+# none outlasts the password it logged in with by long. Postgres, not the in-memory engine:
 # the tuples a project's creation and its members' changes write are the workbench's record of who holds which role,
 # which no model writer re-creates, so a restart must keep them.
 datastore:
   engine: postgres
-  uri: "postgres://openfga@workbench-postgres:5432/openfga?sslmode=verify-full&sslrootcert=/etc/openfga-database/ca.crt&passfile=/etc/openfga-database/pgpass"
+  uri: "postgres://openfga@workbench-postgres:5432/openfga?sslmode=verify-full&sslrootcert=/etc/openfga-database/ca.crt"
+  connMaxLifetime: 10m
 # Who the server admits: a token the cluster's ServiceAccount issuer signed for `audience` whose subject is on
 # `subjects`. Each client presents its pod's projected token for that audience (the workbench chart's
 # `auth.fga.identity`), which the kubelet rotates, so no client holds a secret. The keys are read from this release's

@@ -12,11 +12,9 @@ row the table does not hold is a 404.
 
 from __future__ import annotations
 
-import base64
 import io
 import json
 import logging
-import secrets
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -28,6 +26,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from tests.media_catalog import LAKE, RefusingCatalog, namespace_client, write_table
+from tests.openbao import WorkbenchStore
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 from workbench.lancekit import registry
@@ -55,7 +54,7 @@ def _observations() -> pa.Table:
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
+def client(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[TestClient]:
     write_table(tmp_path / "lake", ["acme", "corpus", "chunks"], pa.table({"doc_id": ["d1"]}), descriptor=_STAMP)
     archive = tmp_path / "archive"
     write_table(archive, ["at_root"], pa.table({"x": [1]}))
@@ -77,14 +76,12 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     lance.write_dataset(pa.table({"y": [1]}), str(tmp_path / "loose" / "beside.lance"))
     # Beside the archive's root, outside every declared location: no id may reach it.
     lance.write_dataset(pa.table({"secret": ["outside"]}), str(tmp_path / "outside.lance"))
-    key = tmp_path / "media-url-key"
-    key.write_text(base64.b64encode(secrets.token_bytes(32)).decode())
     sources = [
         {"kind": "rask", "name": LAKE, "dir": str(tmp_path / "lake"), "identity": "none"},
         {"kind": "namespace", "name": "archive", "impl": "dir", "properties": {"root": str(archive)}},
         {"kind": "tables", "name": "scans", "uri": str(tmp_path / "loose" / "scans.lance"), "annotatable": True},
     ]
-    settings = ViewerSettings.model_validate({"WORKBENCH_SOURCES": sources, "VIEWER_MEDIA_URL_KEY_FILE": str(key)})
+    settings = ViewerSettings.model_validate({"WORKBENCH_SOURCES": sources, **secret_store.viewer(tmp_path)})
     app = create_viewer_app(settings)
     app.dependency_overrides[get_viewer_settings] = lambda: settings
     with TestClient(app) as test_client:

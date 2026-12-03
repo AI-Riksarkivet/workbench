@@ -17,8 +17,6 @@ where it names no delegation, their read is refused and their token sent nowhere
 
 from __future__ import annotations
 
-import base64
-import secrets
 import time
 from collections.abc import Generator, Iterator, MutableMapping
 from contextlib import contextmanager
@@ -43,6 +41,7 @@ from tests.identity import (
     ServiceAccountIssuer,
 )
 from tests.media_catalog import lakehouse_rest, write_table
+from tests.openbao import WorkbenchStore
 from tests.openfga import OpenFgaStore
 from tests.vending_catalog import VendingCatalog
 from viewer import main as main_mod
@@ -302,7 +301,7 @@ DERIVED_READS: list[tuple[str, dict[str, str]]] = [
 
 @pytest.mark.parametrize("kind", ["namespace", "lakehouse-read-as-the-workbench"])
 def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
-    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, openfga_store: OpenFgaStore, cluster: ServiceAccountIssuer
+    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, openfga_store: OpenFgaStore, cluster: ServiceAccountIssuer, secret_store: WorkbenchStore
 ) -> None:
     """A lance-namespace source knows nobody, and a lakehouse read as the workbench sees only the workbench: the
     workbench's own OpenFGA decides who reads either (`reader` on `source:<name>`, from git). A declared reader lists,
@@ -328,8 +327,6 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
         else {"kind": "rask", "name": "src", "uri": catalog.url, "identity": "service", "readers": readers}
     )
     own = cluster.project(tmp_path / "identity" / "token", "workbench-viewer", audience=LAKEHOUSE_SA_AUDIENCE)
-    key = tmp_path / "media-url-key"
-    key.write_text(base64.b64encode(secrets.token_bytes(32)).decode())
     settings = _settings(
         dex,
         catalog,
@@ -339,7 +336,7 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
         WORKBENCH_FGA_API_URL=openfga_store.url,
         WORKBENCH_FGA_STORE=openfga_store.name,
         WORKBENCH_FGA_MODEL_ID=openfga_store.model_id,
-        VIEWER_MEDIA_URL_KEY_FILE=str(key),
+        **secret_store.viewer(tmp_path),
         WORKBENCH_LAKEHOUSE_TOKEN_FILE=str(own),
     )
     openfga_store.write((user_object(f"{IDP_ID}~reader"), "reader", "source:src"))

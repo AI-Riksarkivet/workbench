@@ -41,8 +41,8 @@ from viewer.api.v1.endpoints.media import ByteRange, RangeVerdict, parse_range, 
 from viewer.api.v1.endpoints.pages import open_page_table, sniff_media_type
 from viewer.services import signed_media
 from viewer.services.plain_rows import at_version
-from viewer.services.signed_media import ServiceReads, SignedBlob
-from workbench.exceptions import ForbiddenError, NotFoundError
+from viewer.services.signed_media import MediaLinks, ServiceReads, SignedBlob
+from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
 from workbench.governed.deps import lakehouse_service_caller
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.blob_reads import MediaFileUnreadable, open_blob
@@ -222,12 +222,13 @@ def _any_cell(state: AppState, caller: LakehouseCaller, item: CellItem) -> _Cell
     return _Cell(source=located.source.name, table=located.identifier, column=item.column, row=item.row, version=int(ds.version), mime=None)
 
 
-def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: MediaUrlRequest, key: bytes, ttl: int) -> MediaUrls:
+def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: MediaUrlRequest, links: MediaLinks, ttl: int) -> MediaUrls:
     """One answer per item: a URL, or why there is none. One item that cannot be signed (absent, refused, unreadable right
-    now) is that item's answer, never the batch's."""
+    now) is that item's answer, never the batch's; the cells found are signed together, in one call to the store."""
     handle: DatasetHandle | None = None
     expires_at = math.floor(signed_media.now()) + ttl
     urls: list[MediaUrl] = []
+    blobs: list[tuple[int, SignedBlob]] = []
     for item in body.items:
         try:
             if isinstance(item, PageItem):
@@ -247,8 +248,10 @@ def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: Media
             logger.warning("a media item could not be signed", exc_info=True)
             urls.append(MediaUrl(detail=f"this item could not be signed: {reason_for(exc)}"))
             continue
-        token = signed_media.sign(SignedBlob(exp=expires_at, reader=reader, **cell.model_dump()), key)
-        urls.append(MediaUrl(url=f"{router.prefix}/{token}", expires_at=expires_at))
+        blobs.append((len(urls), SignedBlob(exp=expires_at, reader=reader, **cell.model_dump())))
+        urls.append(MediaUrl(url=None, expires_at=expires_at))
+    for (at, _blob), token in zip(blobs, links.sign([blob for _at, blob in blobs]), strict=True):
+        urls[at] = MediaUrl(url=f"{router.prefix}/{token}", expires_at=expires_at)
     return MediaUrls(urls=urls)
 
 
@@ -260,8 +263,17 @@ async def sign_media_urls(
     A source the workbench decides for is signed only for one of its readers (403 otherwise)."""
     named = [body.dataset or state.settings.default_dataset or "", *(item.table for item in body.items if isinstance(item, PageItem | CellItem))]
     await require_read(state.settings.sources, check, subject, [name for name in named if name])
-    key = signed_media.read_key(settings.media_url_key_file)
-    return await run_in_threadpool(_sign_all, state, caller, subject, body, key, settings.media_url_ttl_seconds)
+    return await run_in_threadpool(_sign_all, state, caller, subject, body, _media_links(state), settings.media_url_ttl_seconds)
+
+
+def _media_links(state: AppState) -> MediaLinks:
+    """The viewer's signer, built with its state (`viewer.main.create_viewer_state`), or 503 when it names no key."""
+    links = state.media_links
+    if links is None:
+        raise ServiceUnavailableError("this viewer signs no media link: set VIEWER_MEDIA_LINK_TRANSIT and WORKBENCH_SECRET_STORE_*")
+    if not isinstance(links, MediaLinks):
+        raise TypeError(f"the viewer's media links are signed by MediaLinks, not {type(links).__name__}")
+    return links
 
 
 def _service_reads(state: AppState) -> ServiceReads:
@@ -344,7 +356,7 @@ async def serve_signed_media(
 ) -> Response:
     """The one cell ``token`` names; its signature is its only credential. Refused (403) when the token is not this viewer's
     signature over what it names, or has expired."""
-    signed = signed_media.verify(token, signed_media.read_key(settings.media_url_key_file))
+    signed = await run_in_threadpool(_media_links(state).verify, token)
     headers = {
         **_SANDBOXED,
         "ETag": signed.etag,
