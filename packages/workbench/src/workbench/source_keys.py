@@ -58,8 +58,8 @@ STORAGE_KEYS: Final = frozenset(
         "aws_sse_kms_key_id",
         "aws_sse_bucket_key_enabled",
         "aws_provider_scheme",
-        # Web identity and public buckets: keys the installed pylance 13.0.0 accepts (each spelled in its library,
-        # measured 2026-11-16) that object_store.md does not list, none a secret.
+        # Web identity and public buckets: keys pylance accepts (each spelled in its library, measured 2026-11-16 on
+        # 13.0.0 and 2026-12-03 on 15.0.0) that object_store.md does not list, none a secret.
         "aws_role_arn",
         "aws_role_session_name",
         "aws_skip_signature",

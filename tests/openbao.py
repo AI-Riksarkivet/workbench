@@ -7,8 +7,11 @@ fails rather than skips, so a lane without it reports the gap.
 
 One `bao server -dev` per xdist worker, in memory. A test takes the workbench's objects on it as `deploy/openbao-client.yaml`
 declares them (:class:`WorkbenchStore`), created the way the store's operator creates a client's objects (rask's
-docs/OPERATORS.md § 10): policies `client.workbench.<policy>`, login roles `client.workbench.<role>` bound to one
+docs/OPERATORS.md § 10): policies `client.<scope>.<policy>`, login roles `client.workbench.<role>` bound to one
 ServiceAccount and audience with no default policy, the database engine and its issuer password, and the transit keys.
+Each test's objects are its own: under `clients/<scope>/` (``scope`` the client's id and a suffix unique to the store,
+every declared path moved there) and on a login mount of its own, so no two tests' objects share a path on one server,
+whatever an earlier test left behind.
 Kubernetes auth needs an API server to review a token, so the login roles are on OpenBao's `jwt` method instead, which
 checks the same token (the test's `ServiceAccountIssuer`) offline against the issuer's key and the same bounds (one
 subject, one audience): the login is the same call (`POST auth/<mount>/login` with `role` and `jwt`).
@@ -109,18 +112,28 @@ class WorkbenchStore:
     def __init__(self, server: OpenBaoServer, cluster: ServiceAccountIssuer, *, databases: dict[str, str] | None = None) -> None:
         self.server = server
         self.cluster = cluster
-        self.auth_mount = f"k8s-{uuid.uuid4().hex[:8]}"
+        unique = uuid.uuid4().hex[:8]
+        self.auth_mount = f"k8s-{unique}"
+        self.scope = f"{CLIENT_ID}-{unique}"
         declared = yaml.safe_load(CLIENT_FILE.read_text())["clients"][CLIENT_ID]
         self.declared: dict[str, Any] = declared
-        own = f"clients/{CLIENT_ID}"
-        self.transit = f"{own}/transit"
-        self.database = f"{own}/database"
+        self.own = f"clients/{self.scope}"
+        self.transit = f"{self.own}/transit"
+        self.database = f"{self.own}/database"
         self.issuer_passwords: dict[str, str] = {}
+        try:
+            self._declare(databases or {})
+        except BaseException:
+            self.close()
+            raise
+
+    def _declare(self, databases: dict[str, str]) -> None:
+        server, cluster, declared, own = self.server, self.cluster, self.declared, self.own
         server.call("POST", f"sys/auth/{self.auth_mount}", {"type": "jwt"})
         server.call("POST", f"auth/{self.auth_mount}/config", {"jwt_validation_pubkeys": [cluster.public_pem()], "bound_issuer": cluster.issuer})
         for name, paths in declared.get("policies", {}).items():
-            rules = [f'path "{path}" {{ capabilities = {list(caps)!r} }}'.replace("'", '"') for path, caps in paths.items()]
-            server.call("PUT", f"sys/policies/acl/client.{CLIENT_ID}.{name}", {"policy": "\n".join(rules)})
+            rules = [f'path "{self._moved(path)}" {{ capabilities = {list(caps)!r} }}'.replace("'", '"') for path, caps in paths.items()]
+            server.call("PUT", f"sys/policies/acl/client.{self.scope}.{name}", {"policy": "\n".join(rules)})
         for name, role in declared.get("roles", {}).items():
             server.call(
                 "POST",
@@ -130,7 +143,7 @@ class WorkbenchStore:
                     "user_claim": "sub",
                     "bound_subject": f"system:serviceaccount:{declared['namespace']}:{role['serviceAccount']}",
                     "bound_audiences": [role["audience"]],
-                    "token_policies": [f"client.{CLIENT_ID}.{policy}" for policy in role["policies"]],
+                    "token_policies": [f"client.{self.scope}.{policy}" for policy in role["policies"]],
                     "token_no_default_policy": True,
                     "token_ttl": _seconds(role.get("tokenTtl", "15m")),
                     "token_max_ttl": _seconds(role.get("tokenMaxTtl", "1h")),
@@ -139,11 +152,12 @@ class WorkbenchStore:
         if declared.get("databases"):
             server.call("POST", f"sys/mounts/{self.database}", {"type": "database"})
             server.call("POST", f"sys/mounts/{own}/kv", {"type": "kv", "options": {"version": "2"}})
+            self._await_versioned(f"{own}/kv")
         for connection, spec in declared.get("databases", {}).items():
             password = secrets.token_urlsafe(24)
             self.issuer_passwords[connection] = password
             server.call("POST", f"{own}/kv/data/{connection}-issuer", {"data": {"password": password}})
-            url = (databases or {}).get(connection, spec["url"])
+            url = databases.get(connection, spec["url"])
             server.call(
                 "POST",
                 f"{self.database}/config/{connection}",
@@ -174,6 +188,20 @@ class WorkbenchStore:
         for key, spec in declared.get("transitKeys", {}).items():
             server.call("POST", f"{self.transit}/keys/{key}", {"type": spec["type"]})
 
+    def _moved(self, path: str) -> str:
+        """A declared path under ``clients/<client>/`` as this store's own, under ``clients/<scope>/``."""
+        declared = f"clients/{CLIENT_ID}/"
+        return f"{self.own}/{path.removeprefix(declared)}" if path.startswith(declared) else path
+
+    def _await_versioned(self, mount: str) -> None:
+        """Wait until a KV version 2 mount takes writes: a new one answers 400 "Upgrading from non-versioned to versioned
+        data" for a moment after it is mounted (OpenBao's `kv` plugin upgrades its storage in the background)."""
+        deadline = time.monotonic() + 30
+        while (answer := self.server.root.get(f"{mount}/config")).is_error:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the KV mount {mount} did not finish upgrading: {answer.status_code} {answer.text}")
+            time.sleep(0.05)
+
     def settings(self, tmp_path: Path, role: str) -> dict[str, str]:
         """A service's `WORKBENCH_SECRET_STORE_*` as the pod logs in under declared ``role``: its projected token
         written as the kubelet writes it."""
@@ -199,8 +227,8 @@ class WorkbenchStore:
         self.server.call("POST", f"{self.transit}/keys/{key}/config", {"min_decryption_version": below})
 
     def close(self) -> None:
-        for mount in (self.database, f"clients/{CLIENT_ID}/kv", self.transit):
+        for mount in (self.database, f"{self.own}/kv", self.transit):
             self.server.root.delete(f"sys/mounts/{mount}")
         self.server.root.delete(f"sys/auth/{self.auth_mount}")
         for name in self.declared.get("policies", {}):
-            self.server.root.delete(f"sys/policies/acl/client.{CLIENT_ID}.{name}")
+            self.server.root.delete(f"sys/policies/acl/client.{self.scope}.{name}")

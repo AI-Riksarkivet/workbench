@@ -12,13 +12,18 @@ stock ``RestNamespace`` speaks), so every row is written and read by real pylanc
   with ``Retry-After``, and one after the lease is answered from what the first committed, or runs where it committed
   nothing; a record older than the key's lifetime is gone, and a resend under it runs as a new request;
 - the version a write committed, in its answer (the adapter answers none);
+- ``managed_versioning`` on a table's describe, as rask answers it (`catalog/api/v1/endpoints/tables.py` at `dfbcf625e`),
+  so a stock client commits what it writes itself (an index, a ``write_dataset``) through ``version/create``, which the
+  adapter serves;
 - the provenance of each version a write made, as its run and inputs named it (`GET /management/v1/table/{id}/provenance`);
   a create that kept an existing table commits nothing and is recorded nowhere;
 - what the caller may do on a table (`POST /management/v1/table/{id}/access/my-permissions`), from the tables a test
   says the writer may not read.
 
 A test can lose the answer of a write that applied (answered 500 code 18, which pylance reports as an outcome it cannot
-tell) and refuse every write past a count (503 code 17, applying nothing), so a publish can be cut short anywhere.
+tell), refuse every write past a count (503 code 17, applying nothing), so a publish can be cut short anywhere, and
+refuse every request on a door with a reason (400 code 13, applying nothing), as rask's write judge refuses a write and
+its commit judge a stock client's ``version/create`` it was not checked against.
 
 Given a cluster's ServiceAccount issuer (`tests.identity.ServiceAccountIssuer`), it admits a caller as rask admits a
 service (`catalog/api/security.py` at rask `17734e3b9`): a bearer that issuer signed for the catalog's audience
@@ -33,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import threading
 import time
 from collections.abc import Awaitable, Callable, Generator
@@ -165,6 +171,9 @@ class StandInLakehouse:
         #: How many of the next writes on each door hold, for how many seconds, and are then refused 503 code 17 having
         #: applied nothing: a request the catalog took and could not serve.
         self.held_refusals: dict[str, tuple[int, float]] = {}
+        #: The reason each door (``table/create``, ``table/insert``, ``version/create``) refuses every request with, 400
+        #: code 13, applying nothing.
+        self.refusals: dict[str, str] = {}
         #: rask's lease on an unanswered claim (300 s) and a key record's lifetime (`LANCE_IDEMPOTENCY_LIFETIME_SECONDS`,
         #: 86,400 s by default), each at `28ac5c505`.
         self.key_lease_s = 300.0
@@ -257,6 +266,14 @@ class StandInLakehouse:
                 return await lakehouse._keyed(kind, object_id, door, request, body)
             return await lakehouse._forward(request, body)
 
+        @app.post("/v1/table/{table_id}/version/create")
+        async def create_version(table_id: str, request: Request) -> Response:
+            """A stock client's commit of a version it staged, as the directory catalog takes it, or refused."""
+            lakehouse.bearers.append(request.headers.get("authorization"))
+            if (reason := lakehouse.refusals.get("version/create")) is not None:
+                return JSONResponse({"error": f"version/create of {table_id} refused: {reason}", "code": 13}, status_code=400)
+            return await lakehouse._forward(request, await request.body())
+
         @app.api_route("/v1/{path:path}", methods=["GET", "POST"])
         async def other(request: Request) -> Response:
             """Every other door of the catalog's, as the directory catalog answers it (a listing, a describe)."""
@@ -266,6 +283,7 @@ class StandInLakehouse:
         return app
 
     async def _forward(self, request: Request, body: bytes) -> Response:
+        """``request`` as the directory catalog answers it, a table's describe naming its versions managed by the catalog."""
         async with httpx.AsyncClient(timeout=60) as http:
             answer = await http.request(
                 request.method,
@@ -274,6 +292,8 @@ class StandInLakehouse:
                 content=body,
                 headers={k: v for k, v in request.headers.items() if k.lower() == "content-type"},
             )
+        if re.fullmatch(r"/v1/table/[^/]+/describe", request.url.path) and answer.status_code == 200:
+            return JSONResponse({**answer.json(), "managed_versioning": True})
         return Response(answer.content, status_code=answer.status_code, media_type=answer.headers.get("content-type"))
 
     def _now(self) -> float:
@@ -300,6 +320,9 @@ class StandInLakehouse:
             if kept.landed_status is not None:
                 return Response(kept.landed_body, status_code=kept.landed_status, media_type="application/json")
             del self._keys[record]
+        if (reason := self.refusals.get(where)) is not None:
+            self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=False))
+            return JSONResponse({"error": f"{where} of {object_id} refused: {reason}", "code": 13}, status_code=400)
         if self.refuse_after is not None and kind == "table" and len(self.applied("table/create") + self.applied("table/insert")) >= self.refuse_after:
             self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=False))
             return JSONResponse({"error": "the catalog is not taking writes", "code": 17}, status_code=503)

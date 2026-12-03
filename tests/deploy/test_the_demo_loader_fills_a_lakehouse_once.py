@@ -244,6 +244,28 @@ def test_a_table_that_fails_is_named_and_every_other_is_still_written(load: Call
     assert run.stdout.splitlines() == ["created acme$workbench_demo$letters$paragraphs (3 rows)", "indexed acme$workbench_demo$letters$paragraphs on text"]
 
 
+def test_an_index_the_catalog_refuses_to_commit_fails_its_table_once_saying_so(
+    load: Callable[[], subprocess.CompletedProcess[str]], client: LanceNamespace, lakehouse: StandInLakehouse, definitions: dict[str, DemoDataset]
+) -> None:
+    """The catalog refusing a stock client's commit at ``version/create`` reaches pylance 15 as a commit whose outcome is
+    unknown, not as the refusal: the loader reads the table back, finds no index, and fails that table saying the catalog
+    did not commit it, once, while every table is still created."""
+    lakehouse.refusals = {"version/create": "unsupported manifest feature flags: 262144"}
+
+    run = load()
+
+    indexed = [f"acme$workbench_demo${name}${dataset.text_table}" for name, dataset in definitions.items()]
+    failed = [line.split(": ", 2) for line in run.stderr.splitlines() if line.startswith("failed: ")]
+    assert run.returncode == 1
+    assert sorted(table for _, table, _ in failed) == sorted(indexed), run.stderr
+    assert {why.partition(" (")[0] for _, _, why in failed} == {
+        "IndexNotCommittedError: the catalog did not commit its index on text: pylance could not tell whether the commit applied, and the table holds no such index"
+    }
+    assert [
+        (_table(client, name, dataset.text_table).version, _table(client, name, dataset.text_table).describe_indices()) for name, dataset in definitions.items()
+    ] == [(1, [])] * len(definitions)
+
+
 def test_two_loads_at_once_write_each_table_once_and_both_succeed(command: list[str], client: LanceNamespace, definitions: dict[str, DemoDataset]) -> None:
     """Two runs over an empty lakehouse (a Job's pod beside another still ending): `CreateTable` refuses a table the other
     created, and the refused run judges it as any table that is there, so each table is created once and both converge."""

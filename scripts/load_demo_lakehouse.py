@@ -37,6 +37,13 @@ Two runs at once (an upgrade's Job beside a previous one still ending) cannot do
 refuses a table that holds a version, a namespace's create one that exists, and Lance's commit one index of two built at
 once, and the run that is refused reads back what the other wrote and judges it as it judges anything already there.
 
+An index commit whose outcome pylance cannot tell is judged by the table too. When the catalog refuses a stock client's
+``version/create``, pylance 15.0.0 does not raise the catalog's refusal: it reads the version back, finds none, and
+raises a ``RuntimeError`` saying the commit's result is unknown, the catalog's reason only in Lance's own warning
+(measured 2026-12-03 on pylance 15.0.0 against the stand-in lakehouse refusing ``version/create`` 400 code 13). The
+loader then reads the table back: an index there landed, and one absent was not committed, which fails that table with
+that said, once, and the run goes on with the rest.
+
 The warehouse, the first segment of ``--namespace``, is the lakehouse's own and is never created here. The token is the
 loader's own: its pod's projected ServiceAccount token for the lakehouse's audience, which the lakehouse names
 `kubernetes~system:serviceaccount:<ns>:<sa>`, read from its file before every catalog call (`ServiceToken`,
@@ -46,6 +53,7 @@ loader's own: its pod's projected ServiceAccount token for the lakehouse's audie
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from enum import StrEnum
 from pathlib import Path
@@ -157,8 +165,31 @@ def _converge(client: LanceNamespace, table_id: list[str], mark: str, data: pa.T
             # Another run's index committed first: it is there now, or this raises.
             if not _text_indexed(lance.dataset(namespace_client=client, table_id=table_id)):
                 raise
+        except RuntimeError as exc:
+            if not is_commit_outcome_unknown(exc):
+                raise
+            if not _text_indexed(lance.dataset(namespace_client=client, table_id=table_id)):
+                raise IndexNotCommittedError(
+                    f"the catalog did not commit its index on {TEXT}: pylance could not tell whether the commit applied, and the table holds no "
+                    "such index (a refusal's reason is in Lance's warning in this log)"
+                ) from exc
+            report.wrote(f"indexed {named} on {TEXT}")
         else:
             report.wrote(f"indexed {named} on {TEXT}")
+
+
+#: How pylance 15.0.0 words a commit whose outcome it could not tell (``lance-table-runtime`` ``commit/transaction.rs``):
+#: ``Commit result for version <n> is unknown: the commit may or may not have been applied; ...``.
+COMMIT_OUTCOME_UNKNOWN: Final = re.compile(r"Commit result for version \d+ is unknown")
+
+
+class IndexNotCommittedError(RuntimeError):
+    """An index the catalog did not commit, read back from the table after pylance could not tell the commit's outcome."""
+
+
+def is_commit_outcome_unknown(exc: RuntimeError) -> bool:
+    """Whether ``exc`` is pylance saying a commit's outcome is unknown, which only reading the table settles."""
+    return COMMIT_OUTCOME_UNKNOWN.search(str(exc)) is not None
 
 
 def _text_indexed(ds: lance.LanceDataset) -> bool:

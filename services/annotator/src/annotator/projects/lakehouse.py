@@ -11,6 +11,12 @@ applied (a 503, code 18, none in time) is sent again exactly as it was, at most 
 catalog either answers the commit that landed or makes it now. The table's create also posts ``mode=exist_ok``, which
 keeps a table this publish already made.
 
+A refusal is the catalog's final answer about a write and is never sent again: the run fails with the catalog's reason.
+These doors commit in the catalog, so its refusal reaches the client as the spec's typed error (400 code 13 as
+``ValidationError``), never as pylance's "Commit result for version N is unknown", which pylance 15.0.0 raises for a
+commit a stock client makes itself at ``version/create`` (measured 2026-12-03 against the stand-in lakehouse: a refused
+insert is the catalog's refusal, sent once).
+
 The publish tags nothing. A tag in the lakehouse is a publication pointer, created and moved by an owner or a publisher,
 and the workbench's identity is neither: a service is never made the owner of what it creates, and its grant is writer
 on the publish warehouse. The version the last batch committed, which the project records, is the publish's reference.
@@ -93,8 +99,8 @@ CAN_READ_DATA: Final = "can_read_data"
 
 #: Attempts at one write before it fails the saga run. A dropped connection or an unanswered call is sent again here
 #: rather than failing the publish, and sending it again is safe by construction: the same bytes under the same key
-#: (module docstring). pylance 13.0.0's REST client retries nothing itself (measured 2026-11-02: one attempt against a
-#: reset connection, then an error).
+#: (module docstring). pylance's REST client retries nothing itself (measured 2026-11-02 on 13.0.0: one attempt against a
+#: reset connection, then an error; on 15.0.0 a 503 is one attempt, `test_catalog_publisher.py`).
 WRITE_ATTEMPTS = 3
 #: The pause before the second attempt, doubled before each later one.
 WRITE_BACKOFF_S = 0.5
@@ -159,8 +165,9 @@ class CatalogPublisher:
 
     async def create_namespace(self, namespace: str, *, key: str, renew: Renew | None = None) -> None:
         """Create ``namespace`` with ``ExistOk`` under ``key``, declaring no property; one the catalog answers exists
-        (code 2, and only that) is success too, as some catalogs answer an ``ExistOk`` create of an existing namespace
-        (lance-namespace's ``dir``, measured 2026-11-30 on pylance 13.0.0)."""
+        (code 2, and only that) is success too, as a catalog may answer an ``ExistOk`` create of an existing namespace
+        (lance-namespace's ``dir`` on pylance 13.0.0, measured 2026-11-30; on 15.0.0 it answers the create, measured
+        2026-12-03)."""
         client = self._client({IDEMPOTENCY_KEY_HEADER: key})
         request = CreateNamespaceRequest(id=namespace.split(self._delimiter), mode="ExistOk")
         await _sent_again(f"the namespace {namespace}'s create", lambda: _create_namespace(client, request), renew)

@@ -33,7 +33,7 @@ from annotator.projects.saga import PublishRun, VersionProvenance, run_id_of, ru
 from annotator.state.store import AnnotatorStore
 from tests.identity import ServiceAccountIssuer
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
-from workbench.exceptions import ServiceUnavailableError
+from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit import catalog as catalog_module
 from workbench.lancekit.catalog import CommitOutcomeUnknownError, connect_catalog
@@ -679,6 +679,26 @@ async def test_a_write_whose_answer_was_lost_is_sent_again_with_its_key_and_byte
     resent = [w for w in lakehouse.writes if w.key == first_insert.key]
     assert [(w.applied, w.digest) for w in resent] == [(True, first_insert.digest), (False, first_insert.digest)]
     assert (len(lakehouse.applied("table/insert")), lakehouse.table(out.table_id).count_rows(), out.version) == (3, 4, 4)
+
+
+@pytest.mark.asyncio
+async def test_a_write_the_catalog_refuses_is_sent_once_and_fails_the_publish_with_its_reason(store: AnnotatorStore, lakehouse: StandInLakehouse) -> None:
+    """A refusal is the catalog's final answer about the write, unlike an answer that did not say whether it applied: the
+    batch is not sent again, and the publish fails with the catalog's reason and what stands."""
+    project_id = await _publishing(store, *FOUR_ITEMS)
+    lakehouse.refusals = {"table/insert": "the write names no run"}
+
+    with pytest.raises(ValidationError, match="the write names no run"):
+        await _publish_over_http(store, project_id, lakehouse)
+
+    failed = await _state(store, project_id)
+    table = table_id_for(failed, failed.pending_publish_id or "", TARGET)
+    assert [(w.door, w.applied) for w in lakehouse.writes if w.object_id == table] == [("table/create", True), ("table/insert", False)]
+    assert (failed.state, failed.publish_error) == (
+        ProjectState.PUBLISH_FAILED,
+        f"catalog rejected the request: Invalid input: table/insert of {table} refused: the write names no run ({table} stands at version 1, holding 1 of 4 "
+        "batches; publishing again writes the rest, and abandoning the publish starts a new table)",
+    )
 
 
 @pytest.mark.asyncio
