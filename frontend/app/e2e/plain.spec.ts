@@ -138,10 +138,14 @@ async function datasetMenu(page: Page, dataset: string): Promise<Locator> {
 	return page.getByRole('menu');
 }
 
-/** Answer what the films ask: the chunks are the items, keyed by document and chunk, and the score column is a
- *  model's confidence, named with its model. */
+/** Answer what the films ask: the chunks are the items, keyed by document and chunk, a document is called by its
+ *  `namn`, and the score column is a model's confidence, named with its model. */
 async function answerFilms(dialog: Locator): Promise<void> {
 	const asked = dialog.getByRole('region', { name: 'Asked: choose these' });
+	await asked
+		.getByRole('group', { name: 'A document’s title' })
+		.getByRole('checkbox', { name: 'namn' })
+		.click();
 	await asked
 		.getByRole('group', { name: /The table whose rows are the items/ })
 		.getByText('chunks', { exact: true })
@@ -225,8 +229,9 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
 	const save = dialog.getByRole('button', { name: 'Save description' });
 	await expect(save).toBeDisabled();
+	// A title is required where a column could be one, as the door refuses a description naming none.
 	await expect(save).toHaveAccessibleDescription(
-		'1 required choice left: The table whose rows are the items',
+		'2 required choices left: The table whose rows are the items, A title (namn could be one)',
 	);
 	// Suggested: filled in, with why; read from the tables: closed until opened, never asked.
 	const suggested = dialog.getByRole('region', { name: /^Suggested/ });

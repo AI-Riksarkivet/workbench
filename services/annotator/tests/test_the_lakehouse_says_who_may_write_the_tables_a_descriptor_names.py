@@ -162,7 +162,7 @@ def lakehouse_door(state_database: StateDatabase, tmp_path: Path, monkeypatch: p
 def test_a_writer_of_the_tables_a_descriptor_names_saves_it_and_is_refused_one_naming_a_table_they_only_read(lakehouse_door: _Door) -> None:
     """olga writes documents and chunks and only reads chunk_frames: she may set a descriptor, the form is told which
     tables she may write, one naming the first two is kept, and one naming chunk_frames is refused naming it alone."""
-    answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "scores": None}
+    answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
     dataset = "lake~acme$films"
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as lakehouse:
         routes = [
@@ -196,7 +196,7 @@ def test_a_record_naming_a_table_hidden_from_a_caller_is_none_of_theirs_and_its_
     olga's record naming it is no record to rex, his save and clear change nothing, and olga clears her own once
     chunk_frames is hidden from her too."""
     dataset = "lake~acme$films"
-    answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "scores": None}
+    answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
     lakehouse_door.views["dex~rex"].hidden = {"chunk_frames"}
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as lakehouse:
         for table in ("documents", "chunks", "chunk_frames"):
@@ -219,7 +219,7 @@ def test_a_reader_who_may_write_nothing_is_answered_alike_whether_or_not_a_recor
     """rex reads documents and chunks, writes none, and is shown no chunk_frames: his save and his clear answer the
     same before and after olga's record naming chunk_frames is set, a valid save 403 and an invalid one 422."""
     dataset = "lake~acme$films"
-    answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "scores": None}
+    answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
     lakehouse_door.views["dex~rex"].hidden = {"chunk_frames"}
 
     def rex() -> list[tuple[int, bytes]]:

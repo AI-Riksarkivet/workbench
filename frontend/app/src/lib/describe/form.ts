@@ -7,9 +7,10 @@
  * a path left out keeps what the suggestion filled in, and null leaves an optional role out. Choosing another document
  * table, row table, score column or graph swaps in that candidate's own dependent roles, so the answers given to the
  * roles of the one left behind are dropped (the door refuses an answer to a role of an option nobody chose). What is
- * required is what the door refuses without: the row table, its key, and the model behind a chosen score column or the
- * vectors rows are compared by. What else the tables hold (the frames, word alignments, speaker turns, a topic tree, a
- * knowledge graph) is a group of its own, whatever each one's state.
+ * required is what the door refuses without: the row table, its key, the model behind a chosen score column or the
+ * vectors rows are compared by, and a title (the row's or the document's) where a column could be one. What else the
+ * tables hold (the frames, word alignments, speaker turns, a topic tree, a knowledge graph) is a group of its own,
+ * whatever each one's state.
  *
  * A candidate that would make the descriptor name a table the reader may not write (the annotator's standing,
  * `writable`) is not offered: it is listed as unavailable with why, a role it filled in is left out (or, where required,
@@ -555,6 +556,20 @@ function lacking(field: Field): boolean {
 	return field.value.trim() === '';
 }
 
+/** What an item is called, while no title is named though a column could be one: the columns that could, as the door
+ *  lists them when it refuses such a save (`workbench.lancekit.declaring`); null once one is named, or where no column
+ *  could be. */
+function untitled(all: readonly Field[]): string | null {
+	const titles = all.filter((f) => f.path === 'search.title' || f.path === 'document.title');
+	const named = titles.some((f) =>
+		f.kind === 'many' ? f.value.length > 0 : f.kind === 'fact' && f.state === 'stated',
+	);
+	const could = [
+		...new Set(titles.flatMap((f) => (f.kind === 'many' ? f.options.map((o) => o.value) : []))),
+	];
+	return named || could.length === 0 ? null : `A title (${could.join(', ')} could be one)`;
+}
+
 /** The form a suggestion and the answers so far give, for a reader who may write the tables `writable` marks. */
 export function describeForm(
 	suggestion: Suggestion,
@@ -572,12 +587,13 @@ export function describeForm(
 		rows?.kind === 'one' && rows.options.length === 0 && rows.unavailable.length > 0
 			? 'Every table whose rows could be the items is one you may not write, so you cannot describe this dataset.'
 			: null;
+	const title = untitled(all);
 	return {
 		asked,
 		suggested,
 		stated,
 		capabilities,
-		missing: all.filter(lacking).map((f) => f.title),
+		missing: [...all.filter(lacking).map((f) => f.title), ...(title === null ? [] : [title])],
 		blocked,
 	};
 }

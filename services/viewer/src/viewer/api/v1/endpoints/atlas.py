@@ -40,6 +40,7 @@ from workbench.arrow_rows import arrow_rows_response
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import AtlasSpace, Declared
+from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
 from workbench.lancekit.predicate import and_, eq, isin, or_
 from workbench.lancekit.registry import DatasetHandle, table_dataset
@@ -219,9 +220,10 @@ CUT_CELLS = "_cut"
 
 def finalize_hits(handle: DatasetHandle, rows: list[dict[str, Any]], *, text_max: int | None = None) -> list[dict[str, Any]]:
     """The hit doors' one serialisation of corpus rows: the alignments parsed, a binary cell answered as null and named
-    under `BINARY_CELLS`, with ``text_max`` a text cell cut to that many characters and named under `CUT_CELLS`, and the
-    frame captions attached."""
+    under `BINARY_CELLS`, with ``text_max`` a text cell cut to that many characters and named under `CUT_CELLS`, the
+    titles and details only the document table holds joined on, and the frame captions attached."""
     declared = handle.declared
+    _attach_document_fields(handle, rows)
     align = alignments_binding(declared)
     align_col = align[1] if align is not None else None
     for hit in rows:
@@ -238,6 +240,23 @@ def finalize_hits(handle: DatasetHandle, rows: list[dict[str, Any]], *, text_max
             hit[CUT_CELLS] = cut
     _attach_frame_captions(handle, rows)
     return rows
+
+
+def _attach_document_fields(handle: DatasetHandle, rows: list[dict[str, Any]]) -> None:
+    """Join onto each row the titles and details only its document's table holds (`workbench.lancekit.document_fields`),
+    so an item is called by its document's title where only that table names it. A failed read leaves them out and is
+    logged, as the captions are."""
+    declared = handle.declared
+    binding, search = declared.document, declared.search
+    if binding is None or search is None or not rows:
+        return
+    fields = document_only_fields(declared, handle.descriptor.tables, search.row_table)
+    if not fields:
+        return
+    try:
+        attach_document_fields(table_dataset(handle, binding.table), declared.identity.doc_key, fields, rows)
+    except Exception:
+        logger.warning("document fields attach failed", exc_info=True)
 
 
 def _attach_frame_captions(handle: DatasetHandle, rows: list[dict[str, Any]]) -> None:
@@ -260,7 +279,7 @@ def _attach_frame_captions(handle: DatasetHandle, rows: list[dict[str, Any]]) ->
     caption_key = declared.display.caption or column
 
     def hit_key(row: dict[str, Any]) -> tuple[Any, ...]:
-        return (str(row[identity.doc_key]), *(int(row[k]) for k in other_keys))
+        return (row[identity.doc_key], *(int(row[k]) for k in other_keys))
 
     try:
         ds = table_dataset(handle, table)
@@ -270,7 +289,8 @@ def _attach_frame_captions(handle: DatasetHandle, rows: list[dict[str, Any]]) ->
             # membership scan (~2.4x faster, measured). We
             # over-fetch the matched docs' frame-0 rows and pick out the exact
             # chunks in Python. frame_idx=0 = the representative caption frame.
-            docs = {str(r[identity.doc_key]) for r in batch}
+            # The keys as the column holds them: a text literal against a number column is refused (pylance 15.0.0).
+            docs = {r[identity.doc_key] for r in batch}
             frame_rows = ds.to_table(
                 columns=[identity.doc_key, *other_keys, column],
                 filter=and_(isin(identity.doc_key, docs), eq(FRAME_INDEX_COLUMN, 0)),

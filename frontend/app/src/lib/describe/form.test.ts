@@ -138,7 +138,11 @@ describe('the describe form', () => {
 			'graph',
 			'graph.clip_title',
 		]);
-		expect(form.missing).toEqual(['The table whose rows are the items']);
+		// No title is named though a column could be one: the door refuses that, naming the columns, so the form does.
+		expect(form.missing).toEqual([
+			'The table whose rows are the items',
+			'A title (namn could be one)',
+		]);
 		expect(form.suggested[0]).toMatchObject({
 			value: 'documents.media_blob',
 			reason: 'The one column of blobs outside the frames.',
@@ -166,7 +170,9 @@ describe('the describe form', () => {
 			value: '["start","end"]',
 			options: [{ label: 'start – end' }, { value: LEAVE_OUT }],
 		});
-		expect(chunks.missing).toEqual([]);
+		expect(chunks.missing).toEqual(['A title (namn, doc_topic could be one)']);
+		answers = answer(answers, 'search.title', ['namn']);
+		expect(describeForm(FILMS, answers).missing).toEqual([]);
 
 		answers = answer(answers, 'search', 'chunk_frames');
 		expect(answers).toEqual({ search: 'chunk_frames' });
@@ -178,19 +184,24 @@ describe('the describe form', () => {
 			state: 'absent',
 			text: 'Nothing in the tables fits',
 		});
-		expect(frames.missing).toEqual(['A row’s key']);
+		expect(frames.missing).toEqual(['A row’s key', 'A title (namn could be one)']);
 	});
 
 	it('a score column chosen requires its model, and leaving it out again drops both', () => {
 		const chosen = answer(
-			{ search: 'chunks', 'search.key_fields': ['doc_id'] },
+			{ search: 'chunks', 'search.key_fields': ['doc_id'], 'search.title': ['namn'] },
 			'scores',
 			'chunks.score',
 		);
 		expect(paths(describeForm(FILMS, chosen).asked)).toContain('scores.model');
 		expect(describeForm(FILMS, chosen).missing).toEqual(['Model behind chunks.score']);
 		const left = answer({ ...chosen, 'scores.model': 'scorer-2' }, 'scores', null);
-		expect(left).toEqual({ search: 'chunks', 'search.key_fields': ['doc_id'], scores: null });
+		expect(left).toEqual({
+			search: 'chunks',
+			'search.key_fields': ['doc_id'],
+			'search.title': ['namn'],
+			scores: null,
+		});
 		expect(describeForm(FILMS, left).missing).toEqual([]);
 		// The vectors rows are compared by record their model too: chosen, it is required.
 		// A description saved before this was required names the vectors and no model: the form says why it is asked, and

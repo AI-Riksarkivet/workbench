@@ -19,6 +19,7 @@ from search.services.spec import SearchMode
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.capability_tables import topic_layer_columns
 from workbench.lancekit.descriptor import Declared, FtsBinding, VectorBinding
+from workbench.lancekit.document_fields import document_only_fields
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.registry import DatasetHandle
 
@@ -87,6 +88,12 @@ class SearchTarget(BaseModel):
     caption_column: str | None
     # The display body column — what the cross-encoder reranker scores.
     body_column: str | None
+    #: The declared titles and details only the document table holds (`workbench.lancekit.document_fields`), joined onto
+    #: every hit from ``documents``, the document table's dataset; none, and no dataset, where there are none.
+    document_fields: list[str] = []
+    #: The key a hit names its document by (`Identity.doc_key`).
+    doc_key: str = ""
+    documents: Any = None  # lance.LanceDataset
     row_tbl: Any  # lancedb sync Table
     row_ds: Any  # row_tbl.to_lance(), resolved once per request
     tables: dict[str, Any]  # opened lancedb Tables for every vector-binding table
@@ -159,6 +166,15 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
             alignments_column = column
 
     scene = search.vectors.get(SearchMode.SCENE.value)
+    document_fields = document_only_fields(declared, handle.descriptor.tables, search.row_table)
+    documents: Any = None
+    if document_fields and declared.document is not None:
+        try:
+            documents = handle.open_table(declared.document.table).to_lance()
+        except Exception:
+            # Decoration: the hits are whole without it, so a document table that fails to open costs these fields only.
+            logger.warning("document table %s failed to open", declared.document.table, exc_info=True)
+            document_fields = []
 
     return SearchTarget(
         dataset_id=handle.descriptor.id,
@@ -173,6 +189,9 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
         alignments_column=alignments_column,
         caption_column=scene.caption_source if scene else None,
         body_column=declared.display.body,
+        document_fields=document_fields,
+        doc_key=declared.identity.doc_key,
+        documents=documents,
         row_tbl=row_tbl,
         row_ds=row_tbl.to_lance(),
         tables=tables,

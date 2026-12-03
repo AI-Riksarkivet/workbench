@@ -58,6 +58,8 @@ FILMS = "archive~acme$films"
 #: The films again, in a lakehouse stand-in whose catalog answers each table's uuid.
 LAKE_FILMS = "lake~acme$films"
 STAMPED = "archive~acme$stamped"
+#: A plain table of numbers alone: no column of it could be an item's title.
+COUNTS = "archive~acme$counts"
 #: olga's answers to what the films' suggestion asks: the chunks are the items, keyed by document and chunk.
 ANSWERS: dict[str, Any] = {
     "search": "chunks",
@@ -137,6 +139,7 @@ def people(
     write_films(tmp_path / "archive", ["acme", "films"])
     write_films(tmp_path / "lake", ["acme", "films"])
     write_table(tmp_path / "archive", ["acme", "stamped", "chunks"], pa.table({"doc_id": ["d1"]}), descriptor={"identity": {"key_fields": ["doc_id"]}})
+    write_table(tmp_path / "archive", ["acme", "counts", "items"], pa.table({"item_id": [1, 2], "weight": [0.5, 1.5]}))
     openfga_store.write(
         ("user:keycloak~olga", "admin", "org:acme"),
         ("user:keycloak~alice", "member", "org:acme"),
@@ -388,25 +391,42 @@ async def test_the_annotator_serves_without_the_reader_role_says_so_and_grants_i
 
 
 @pytest.mark.parametrize(
-    ("answers", "status", "detail"),
+    ("dataset", "answers", "status", "detail"),
     [
-        pytest.param({**ANSWERS, "search.fts": "text"}, 422, "search.fts: stated by Lance, not a person's to answer", id="stated"),
-        pytest.param({**ANSWERS, "search": "documents"}, 422, "search: 'documents' is not among its candidates", id="not-a-candidate"),
+        pytest.param(FILMS, {**ANSWERS, "search.fts": "text"}, 422, "search.fts: stated by Lance, not a person's to answer", id="stated"),
+        pytest.param(FILMS, {**ANSWERS, "search": "documents"}, 422, "search: 'documents' is not among its candidates", id="not-a-candidate"),
         pytest.param(
-            {k: v for k, v in ANSWERS.items() if k != "search.key_fields"}, 422, "search.key_fields: name the columns that make a row's key", id="no-key"
+            FILMS,
+            {k: v for k, v in ANSWERS.items() if k != "search.key_fields"},
+            422,
+            "search.key_fields: name the columns that make a row's key",
+            id="no-key",
         ),
         pytest.param(
+            FILMS,
             {k: v for k, v in ANSWERS.items() if k != "vectors.chunks.text_embedding.model"},
             422,
             "vectors.chunks.text_embedding.model: the vectors rows are compared by name the model that made them",
             id="no-embedding-model",
         ),
+        pytest.param(
+            FILMS,
+            {k: v for k, v in ANSWERS.items() if k != "search.title"},
+            422,
+            "search.title: name what an item is called: namn, doc_topic could be its title",
+            id="no-title",
+        ),
+        # A table no text column of which could name an item is described with no title.
+        pytest.param(COUNTS, {"search": "items", "search.key_fields": ["item_id"]}, 200, None, id="no-title-could-be"),
     ],
 )
-def test_an_answer_the_suggestion_does_not_take_is_refused_naming_its_choice(people: _People, answers: dict[str, Any], status: int, detail: str) -> None:
-    response = people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": answers})
+def test_an_answer_the_suggestion_does_not_take_is_refused_naming_its_choice(
+    people: _People, dataset: str, answers: dict[str, Any], status: int, detail: str | None
+) -> None:
+    response = people.as_("olga").put(f"/descriptors/{dataset}", json={"answers": answers})
 
-    assert (response.status_code, response.json()["detail"], response.json()["choice"]) == (status, detail, detail.partition(":")[0])
+    body = response.json()
+    assert (response.status_code, body.get("detail"), body.get("choice")) == (status, detail, detail.partition(":")[0] if detail else None)
 
 
 def test_a_stamped_dataset_keeps_its_stamp_and_a_cleared_one_is_plain_again(people: _People, monkeypatch: pytest.MonkeyPatch) -> None:

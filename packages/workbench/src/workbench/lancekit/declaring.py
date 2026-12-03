@@ -173,12 +173,23 @@ def _left_out(answers: Answers, prefix: str, why: str) -> None:
         raise AnswerRefused(stray[0], why)
 
 
+def _require_title(row_title: ListChoice[str], document_title: ListChoice[str] | None) -> None:
+    """Refuse a descriptor that names no title where a column could be one: the candidates the suggestion lists for the
+    row table's title and the chosen document table's (text columns, no key or media type column, none the body). An
+    item with no title is called by its key, which tells a person nothing; a dataset with no such column still saves."""
+    row = row_title.candidates
+    could = _joined(row, document_title.candidates if document_title is not None else [], str)
+    if could:
+        path = "search.title" if row else "document.title"
+        raise AnswerRefused(path, f"name what an item is called: {', '.join(could)} could be its title")
+
+
 def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
     """The descriptor ``answers`` give ``suggestion``'s dataset; `validate_descriptor` judges it against the tables next.
 
     Raises:
         AnswerRefused: An answer names no choice, answers a stated one, or picks what is not a candidate; or the row
-            table or its key is left unnamed.
+            table or its key is left unnamed, or no title is named where a column could be one.
     """
     models = {f"vectors.{v.table}.{v.column}.model": v for v in suggestion.vectors}
     atlases = {f"atlas.{a.name}": a for a in suggestion.atlas}
@@ -245,12 +256,15 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
         "topics": _one("topics", suggestion.topics, answers, str),
         "graph": None if graph is None else graph.entities,
     }
+    title = _joined(_columns("search.title", search.title, answers), document_title, str)
+    if not title:
+        _require_title(search.title, document.title if document is not None else None)
     declared = Declared(
         identity=Identity(key_fields=key_fields, **({"doc_key": doc_key} if doc_key else {})),
         document=binding,
         time=_one("search.time", search.time, answers, _span),
         display=Display(
-            title=_joined(_columns("search.title", search.title, answers), document_title, str),
+            title=title,
             body=_one("search.body", search.body, answers, str),
             caption=_one("search.caption", search.caption, answers, str),
             metadata=_joined(_metadata("search.metadata", search.metadata, answers), document_metadata, _field_of),

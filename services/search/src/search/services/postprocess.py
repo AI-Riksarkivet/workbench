@@ -13,6 +13,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from search.services.constants import REPRESENTATIVE_FRAME_INDEX
+from workbench.lancekit.document_fields import attach_document_fields
 from workbench.lancekit.predicate import and_, eq, isin
 
 
@@ -51,7 +52,8 @@ def row_key(hit: dict[str, Any], key_fields: Sequence[str]) -> RowKey:
 
 
 def postprocess_hits(raw: list[dict[str, Any]], target: SearchTarget) -> list[dict[str, Any]]:
-    """Finalize hits for the API: parse alignments + attach each frame's caption.
+    """Finalize hits for the API: parse alignments, join the titles and details only the document table holds, and
+    attach each frame's caption.
 
     Every hit carries ``alignments`` (``[]`` when the column isn't projected or
     the capability is undeclared — the uniform shape the frontend renders), and
@@ -66,6 +68,12 @@ def postprocess_hits(raw: list[dict[str, Any]], target: SearchTarget) -> list[di
         # shared a result list.
         h["_dataset"] = target.dataset_id
         h["_table"] = target.table_name
+    if target.documents is not None:
+        try:
+            attach_document_fields(target.documents, target.doc_key, target.document_fields, raw)
+        except Exception:
+            # As the captions: the hits are complete without them, and a broken enrichment must not take them down.
+            logger.warning("document fields scan failed; %d hits answer without them", len(raw), exc_info=True)
     if target.caption_column:
         attach_captions(
             target.caption_table(),

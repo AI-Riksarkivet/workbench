@@ -3,7 +3,8 @@
 `scripts/seed_demo_corpus.py` is what a person runs before they open the app (`make local`), so what it writes is held
 to what the viewer serves: seeded into a directory catalog under ``tmp_path`` and read back through the viewer app over
 HTTP, the three datasets list, the page corpus signs and serves its frame, its cover and its thumbnail and answers its
-topic tree and its knowledge graph (an entity's clips and neighbours), the recordings serve their WAV, their timed
+topic tree and its knowledge graph (an entity's clips and neighbours), an item's row by its key with the details only its
+document's table holds, the recordings serve their WAV, their timed
 segments with word alignments, their speaker turns and their waveform, and the films serve their WebM, their timed shots
 and the waveform of their sound; a page's picture answers that it holds no sound. The demo's plain tables answer the set-ups the app's browser suite draws
 exactly as that suite's recording says (`tests.derived_recording`), every node named by rows it lists.
@@ -69,6 +70,7 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
         film_gallery = client.get("/api/documents", params={"dataset": films}).json()["items"]
         one_film = client.get("/api/documents/a93e5d1f0c7b2846", params={"dataset": films})
         no_film = client.get("/api/documents/0000000000000000", params={"dataset": films})
+        items = client.post("/api/atlas/chunks/by-key", params={"dataset": pages}, json={"keys": [{"doc_id": "fe00cd746463ad2c", "keys": [1, 1]}]}).json()
 
     assert listed == ["lake~demo$corpus", "lake~demo$films", "lake~demo$letters", "lake~demo$recordings"]
     kinds = {d: (r.status_code, (r.json().get("declared", {}).get("document") or {}).get("kind")) for d, r in described.items()}
@@ -104,6 +106,8 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
     # One document by its key, as a link opens it, with the fields the gallery lists it by; a key it holds none by is 404.
     assert (one_film.status_code, one_film.json()) == (200, film_gallery[1])
     assert no_film.status_code == 404
+    # An item's row carries what its descriptor shows it by though only its document's table holds it (the pages' count).
+    assert [(r["title"], r["n_chunks"]) for r in items["rows"]] == [("Landskapshandlingar 1663", 4)]
     assert [(p["total"], [(r["doc_id"], r["chunk_id"], r["text"][:24]) for r in p["items"]]) for p in paragraphs] == [
         (3, [("a7e3c19d04b25f86", 0, "Landshövdingen Erik Spar"), ("a7e3c19d04b25f86", 1, "Han ber att tullen i Kal")]),
         (3, [("5d0b8f2e6c1a9437", 0, "Brukspatron Anna Lind me")]),
