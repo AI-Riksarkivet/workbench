@@ -16,7 +16,12 @@
 	import { Badge } from '@riksarkivet/ui/badge';
 	import { Button } from '@riksarkivet/ui/button';
 	import { ArrowLeft, Inbox, Pencil, RefreshCw } from '@lucide/svelte';
-	import { fetchProject, fireProjectEvent, pageTasks } from '#lib/api/projects.api.ts';
+	import {
+		fetchMembers,
+		fetchProject,
+		fireProjectEvent,
+		pageTasks,
+	} from '#lib/api/projects.api.ts';
 	import AdjudicationPanel from '#lib/projects/AdjudicationPanel.svelte';
 	import AnnotatorMetrics from '#lib/projects/AnnotatorMetrics.svelte';
 	import EditOntologyDialog from '#lib/projects/EditOntologyDialog.svelte';
@@ -31,6 +36,7 @@
 	import {
 		ANNOTATOR_HINT,
 		EVENT_LABELS,
+		EVERY_ROLE,
 		PROJECT_SCREENS,
 		projectStateVariant,
 		roleSummary,
@@ -56,6 +62,12 @@
 		contributorsRead.current?.ok ? contributorsRead.current.data : null,
 	);
 	const held = $derived(new Set(detail?.permissions ?? []));
+	// Whether the deployment runs with authorization off, as the members read says (the same cached read the items'
+	// assign dialog and Access take); only a manager may read the members, and with authorization off everyone manages.
+	const membersRead = $derived(held.has('can_manage') ? fetchMembers({ projectId }) : null);
+	const authorizationOff = $derived(
+		membersRead?.current?.ok ? membersRead.current.data.authorization_off : false,
+	);
 	const classNames = $derived((detail?.project.ontology.classes ?? []).map((c) => c.name));
 
 	// The open tab's panel, which holds its own reads (a page of items, a list), read again with the page's.
@@ -199,7 +211,7 @@
 							{project.tenant} / {project.slug}
 						</p>
 						<p class="text-muted-foreground text-xs" data-testid="reader-role">
-							{roleSummary(detail.permissions)}
+							{authorizationOff ? EVERY_ROLE : roleSummary(detail.permissions)}
 						</p>
 					</div>
 				</div>

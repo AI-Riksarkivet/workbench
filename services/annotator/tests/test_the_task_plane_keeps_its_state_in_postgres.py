@@ -187,10 +187,31 @@ def test_a_service_naming_no_state_database_refuses_the_project_plane_and_stays_
     assert (ready.status_code, ready.json()["components"]) == (200, {"registry": "ready", "sign_in": "off", "authz": "off", "state": "unconfigured"})
 
 
-def test_the_local_person_belongs_to_the_local_organisation(service: Any) -> None:
+def test_the_local_person_holds_every_role_and_the_members_doors_say_so(service: Any) -> None:
+    """With authorization off the local person administers `local` and holds every role on its projects: the members
+    read says so with no one listed, and a grant or a revoke is refused as this deployment's configuration, never as a
+    service that is down."""
     client = service()
+    project = client.post("/projects", json={"tenant": "local", "slug": "letters"}).json()["project_id"]
 
-    assert client.get("/me").json() == {"sub": "anon", "name": None, "email": None, "estate_admin": True, "orgs": [{"org": "local", "role": "admin"}]}
+    me = client.get("/me")
+    listed = client.get(f"/projects/{project}/members")
+    unknown = client.get("/projects/no-such-project/members")
+    offered = client.get(f"/projects/{project}/members/candidates")
+    granted = client.put(f"/projects/{project}/members", json={"user": "dex~bob", "relation": "annotator"})
+    revoked = client.delete(f"/projects/{project}/members", params={"user": "dex~bob", "relation": "annotator"})
+
+    assert me.json() == {"sub": "anon", "name": None, "email": None, "estate_admin": True, "orgs": [{"org": "local", "role": "admin"}]}
+    assert (listed.status_code, listed.json()) == (200, {"members": [], "grantable": [], "people": {}, "authorization_off": True})
+    assert unknown.status_code == 404, unknown.text
+    assert (offered.status_code, offered.json()) == (200, {"people": [], "truncated": False})
+    for refused in (granted, revoked):
+        assert refused.status_code == 409, refused.text
+        assert refused.headers["content-type"] == "application/problem+json"
+        assert {k: refused.json()[k] for k in ("type", "detail")} == {
+            "type": "about:blank#authorization-off",
+            "detail": "authorization is off in this deployment: everyone holds every role, so no role is granted or revoked",
+        }
 
 
 def test_a_body_past_the_annotators_cap_is_refused_before_it_is_read(service: Any) -> None:

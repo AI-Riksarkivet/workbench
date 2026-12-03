@@ -17,12 +17,15 @@ place. Two revokes racing past that read are caught after the delete: the revoke
 grant back when none is left. The last revoke to read sees every delete made before it, so a project keeps one, and at
 worst both revokes are refused; only a pod that dies between that delete and its read-back can leave a raced project
 with none, which the first check makes reachable only by two administrators revoking each other at once.
+
+WITH AUTHORIZATION OFF (the local stack, sign-in off too) there are no grants: everyone holds every role. That is the
+deployment's configuration, not an outage, so a read answers it (no members, ``authorization_off``) and a grant or a
+revoke is refused as a conflict with that configuration (`AuthorizationOff`), never a 503 a client would retry.
 """
 
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Annotated
 from urllib.parse import unquote
 
@@ -34,16 +37,16 @@ from annotator.api.security import AuthorizerDep, CheckerDep, CurrentSubject, Se
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import AnnotatorSettings
 from annotator.people import RECORDS_PERSON, names_for
+from annotator.projects.models import AnnotationProject
 from annotator.projects.roles import ADMINISTRATIVE, GRANTABLE, MemberGrant, Role
+from annotator.state.store import AnnotatorStore
 from annotator.text import Text
-from workbench.exceptions import ConflictError, NotFoundError, ServiceUnavailableError, ValidationError
+from workbench.exceptions import ConflictError, NotFoundError, ValidationError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.deps import FgaChecker
 from workbench.governed.fga import Authorizer, Grant, subject_of, user_object
 from workbench.governed.principal import is_principal
 
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects", tags=["members"], dependencies=RECORDS_PERSON)
 
@@ -57,6 +60,18 @@ class MemberList(BaseModel):
     grantable: list[str] = Field(default_factory=lambda: list(GRANTABLE))
     #: Each member's principal → the name they last wrote under, where one is kept (`annotator.people`).
     people: dict[str, str] = Field(default_factory=dict)
+    #: This deployment runs with authorization off: everyone holds every role, so nobody is listed and nothing is
+    #: granted or revoked.
+    authorization_off: bool = False
+
+
+class AuthorizationOff(ConflictError):
+    """A grant or a revoke this deployment cannot honour: its authorization is off, so there is no grant to write."""
+
+    problem_type = "about:blank#authorization-off"
+
+    def __init__(self) -> None:
+        super().__init__("authorization is off in this deployment: everyone holds every role, so no role is granted or revoked")
 
 
 async def _listed(request: Request, members: list[MemberGrant]) -> MemberList:
@@ -78,9 +93,9 @@ def _person(raw: str, settings: AnnotatorSettings) -> str:
 
 
 def _store(authz: Authorizer | None) -> Authorizer:
-    """The members door writes grants, so it needs the store whatever the checker allows."""
+    """The store a grant or a revoke writes to; with authorization off there is none, and nothing to write."""
     if authz is None:
-        raise ServiceUnavailableError("project members are grants in the workbench's store, and authorization is off")
+        raise AuthorizationOff
     return authz
 
 
@@ -100,6 +115,12 @@ def _keeps_an_administrator(members: list[MemberGrant], user: str, relation: str
     return any(m.relation in ADMINISTRATIVE and (m.user, m.relation) != (user, relation) for m in members)
 
 
+async def _existing(store: AnnotatorStore, project_id: str) -> AnnotationProject:
+    if (project := await store.get_project(project_id)) is None:
+        raise NotFoundError(f"annotation project {project_id} does not exist")
+    return project
+
+
 async def _members(authz: Authorizer, project_id: str) -> list[MemberGrant]:
     """The project's direct grants to people, as stored."""
     held = await authz.grants_on(f"project:{project_id}")
@@ -114,14 +135,21 @@ async def _members(authz: Authorizer, project_id: str) -> list[MemberGrant]:
 
 
 @router.get("/{project_id}/members")
-async def list_members(request: Request, project_id: ProjectId, checker: CheckerDep, authz: AuthorizerDep, subject: CurrentSubject) -> MemberList:
+async def list_members(
+    request: Request, project_id: ProjectId, checker: CheckerDep, authz: AuthorizerDep, subject: CurrentSubject, store: StoreDep
+) -> MemberList:
     """Who holds which role directly on this project.
 
     DIRECT grants only. An org admin who owns every project of the org is not listed, because they are not revocable
-    here and showing an entry whose remove button cannot work is worse than not showing it.
+    here and showing an entry whose remove button cannot work is worse than not showing it. With authorization off
+    nobody is listed and ``authorization_off`` says why; the checker then allows everyone, so a project that does not
+    exist is answered 404 here rather than by its refusal.
     """
     await _require(checker, subject, project_id, AnnotatorAuditAction.ANNOTATION_PROJECT_MEMBERS_LIST)
-    return await _listed(request, await _members(_store(authz), project_id))
+    if authz is None:
+        await _existing(store, project_id)
+        return MemberList(members=[], grantable=[], authorization_off=True)
+    return await _listed(request, await _members(authz, project_id))
 
 
 #: The most projects whose members a candidates read gathers (the one granted on first), and the most people it answers.
@@ -161,19 +189,19 @@ async def member_candidates(
 
     Bounded before any member is read: the project granted on always comes first, then the newest others the caller
     manages, at most `MAX_CANDIDATE_PROJECTS` in all (one indexed read of their ids), their members read at once within
-    `CANDIDATES_DEADLINE_S`. ``truncated`` says when the set may be incomplete."""
+    `CANDIDATES_DEADLINE_S`. With authorization off nobody is offered: nothing is granted. ``truncated`` says when the
+    set may be incomplete."""
     await _require(checker, subject, project_id, AnnotatorAuditAction.ANNOTATION_PROJECT_MEMBERS_LIST)
-    grants = _store(authz)
-    project = await store.get_project(project_id)
-    if project is None:
-        raise NotFoundError(f"annotation project {project_id} does not exist")
-    managed = await grants.list_objects(user=subject, relation="can_manage", object_type="project")
+    project = await _existing(store, project_id)
+    if authz is None:
+        return Candidates(people=[])
+    managed = await authz.list_objects(user=subject, relation="can_manage", object_type="project")
     others = {obj.removeprefix("project:") for obj in managed} - {project_id}
     # One more than read, to know whether more were left out.
     newest = await store.newest_of_tenant(project.tenant, others, limit=MAX_CANDIDATE_PROJECTS)
     read = [project_id, *newest[: MAX_CANDIDATE_PROJECTS - 1]]
     truncated = len(managed) >= LIST_OBJECTS_MAX or len(newest) > MAX_CANDIDATE_PROJECTS - 1
-    pending = [asyncio.ensure_future(_members(grants, pid)) for pid in read]
+    pending = [asyncio.ensure_future(_members(authz, pid)) for pid in read]
     done, late = await asyncio.wait(pending, timeout=CANDIDATES_DEADLINE_S)
     for task in late:
         task.cancel()

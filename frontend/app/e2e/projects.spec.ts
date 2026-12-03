@@ -328,6 +328,44 @@ test('a manager grants a role by name or by principal, and revoking the last own
 	await expect(members.getByTestId('member-row')).toHaveCount(3);
 });
 
+test('with authorization off, the header, Access and the assign dialog say everyone holds every role and offer no grant', async ({
+	page,
+	context,
+}) => {
+	// The annotator's answer with authorization off (`members.list_members`): nobody listed, and the flag saying why.
+	await page.route(/\/api\/annotator\/projects\/letters\/members$/, (route) =>
+		route.fulfill({
+			json: { members: [], grantable: [], people: {}, authorization_off: true },
+		}),
+	);
+	await as(context, 'Owner');
+	await page.goto('/projects/letters?state=unassigned');
+	await expect(page.getByTestId('reader-role')).toHaveText(
+		'Authorization is off in this deployment: everyone holds every role on this project, and no role is granted.',
+	);
+	await page.getByRole('checkbox', { name: 'Select all rows' }).check();
+	await page.getByTestId('bulk-assign').click();
+	await expect(page.getByTestId('assign-authorization-off')).toContainText(
+		'everyone holds every role',
+	);
+	await expect(page.getByRole('textbox', { name: 'Their principal' })).toHaveAttribute(
+		'placeholder',
+		'Their principal (idp~subject)',
+	);
+	await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+
+	await openScreen(page, 'Settings');
+	const members = page.getByTestId('members-panel');
+	await members.getByRole('button', { name: 'Show who has access' }).click();
+
+	await expect(members.getByTestId('members-authorization-off')).toContainText(
+		'Authorization is off in this deployment, so everyone holds every role on this project',
+	);
+	await expect(members.getByTestId('member-row')).toHaveCount(0);
+	await expect(members.getByTestId('grant-member')).toHaveCount(0);
+	await expect(members.getByTestId('members-error')).toHaveCount(0);
+});
+
 test('a project the reader cannot see reads the same whether it exists or not', async ({
 	consoleGuard,
 	page,

@@ -637,6 +637,9 @@ export const MemberListSchema = v.object({
 	 *  authorization model's ladder. */
 	grantable: v.optional(v.array(v.string()), []),
 	people: PeopleSchema,
+	/** The deployment runs with authorization off (a local stack): everyone holds every role, so nobody is listed and
+	 *  no role is granted or revoked. */
+	authorization_off: v.optional(v.boolean(), false),
 });
 export type MemberList = v.InferOutput<typeof MemberListSchema>;
 

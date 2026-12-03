@@ -1084,6 +1084,12 @@
 			The person holds each with a pinned lease (it never expires) until they submit or release it.
 			Each item is assigned on its own: a refusal on one leaves the rest alone.
 		</Dialog.Description>
+		{#if members?.authorization_off}
+			<p class="text-muted-foreground text-sm" data-testid="assign-authorization-off">
+				Authorization is off in this deployment, so the project has no members to choose from:
+				everyone holds every role. Name the person by their principal.
+			</p>
+		{/if}
 		<form
 			class="flex flex-col gap-3"
 			onsubmit={(e) => {
@@ -1106,7 +1112,9 @@
 			<Input
 				bind:value={assignee}
 				aria-label="Their principal"
-				placeholder="or their principal (idp~subject)"
+				placeholder={assignees.length > 0
+					? 'or their principal (idp~subject)'
+					: 'Their principal (idp~subject)'}
 			/>
 			<div class="flex justify-end gap-2">
 				<Button type="button" variant="outline" onclick={() => (assignFor = null)}>Cancel</Button>

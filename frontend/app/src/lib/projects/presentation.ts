@@ -84,6 +84,11 @@ export const VERDICTS: Record<string, string> = {
 export const ANNOTATOR_HINT =
 	'Try again. If it keeps failing, the annotator may be unavailable right now.';
 
+/** What the reader holds on a project when the deployment runs with authorization off (`authorization_off` on the
+ *  members read): no role is granted, because everyone holds every one. */
+export const EVERY_ROLE =
+	'Authorization is off in this deployment: everyone holds every role on this project, and no role is granted.';
+
 /** The role the reader's permissions on a project amount to, highest first (the model's ladder:
  *  owner > manager > reviewer > annotator > viewer), and what it lets them do there. */
 export function roleSummary(permissions: readonly string[]): string {

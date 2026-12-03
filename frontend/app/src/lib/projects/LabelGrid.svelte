@@ -1400,8 +1400,8 @@
 		</div>
 	{:else}
 		<p class="text-muted-foreground text-sm" data-testid="grid-no-labels">
-			This project has no class a grid labels: a grid label is a class drawn as a tag, one decision
-			about the whole item.
+			This project has no grid labels: a grid label is a class drawn as a tag, one decision about
+			the whole item.
 		</p>
 	{/if}
 	{#if split.canvas.length > 0}

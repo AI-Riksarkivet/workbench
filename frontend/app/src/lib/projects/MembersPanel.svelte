@@ -30,6 +30,8 @@
 	let people = $state<People>({});
 	/** Supplied by the SERVER so this never keeps a second copy of the model's ladder. */
 	let grantable = $state<string[]>([]);
+	/** The deployment runs with authorization off: everyone holds every role, so there is no one to list or grant. */
+	let authorizationOff = $state(false);
 	let loaded = $state(false);
 	/** The READ failed — there is no list to show, so the error replaces it. */
 	let loadError = $state('');
@@ -44,7 +46,9 @@
 	let busy = $state(false);
 	/** The people offered by name: those the annotator knows who hold a role on a project of this organisation the
 	 *  manager manages (`member_candidates`), read once the list is shown. Anyone else is granted by principal. */
-	const candidatesRead = $derived(loaded && !loadError ? fetchCandidates({ projectId }) : null);
+	const candidatesRead = $derived(
+		loaded && !loadError && !authorizationOff ? fetchCandidates({ projectId }) : null,
+	);
 	const offered = $derived(candidatesRead?.current?.ok ? candidatesRead.current.data.people : []);
 	const incomplete = $derived(
 		candidatesRead?.current?.ok ? candidatesRead.current.data.truncated : false,
@@ -63,6 +67,7 @@
 		members = result.data.members;
 		people = result.data.people;
 		grantable = result.data.grantable;
+		authorizationOff = result.data.authorization_off;
 		if (grantable.length > 0 && !grantable.includes(rung)) rung = grantable[0]!;
 	}
 
@@ -110,7 +115,12 @@
 
 	<!-- Gated on the LOAD only. A refused action leaves the list intact, because acting on the
 	     refusal ("grant another owner first") requires seeing who there is. -->
-	{#if loaded && !loadError}
+	{#if loaded && !loadError && authorizationOff}
+		<p class="text-muted-foreground text-sm" data-testid="members-authorization-off">
+			Authorization is off in this deployment, so everyone holds every role on this project: there
+			is nobody to list, and no role to grant or revoke.
+		</p>
+	{:else if loaded && !loadError}
 		<ul class="flex flex-col gap-1">
 			{#each members as m (m.user + m.relation)}
 				{@const principal = m.user.replace(/^user:/, '')}
