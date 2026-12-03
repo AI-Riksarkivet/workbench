@@ -20,6 +20,7 @@ from typing import ClassVar, Literal, Self
 from pydantic import Field, model_validator
 
 from annotator.model_endpoint.client import ModelEndpoint
+from annotator.projects.models import ExportLocation
 from workbench.descriptors import DescriptorReads
 from workbench.governed.secret_store import PoolLogin
 from workbench.media.config import GovernedMediaSettings
@@ -106,12 +107,42 @@ class AnnotatorSettings(GovernedMediaSettings):
     #: time, and this keeps runs from crowding the pool requests are served from.
     publish_concurrency: int = Field(default=2, ge=1, le=20, alias="ANNOTATOR_PUBLISH_CONCURRENCY")
 
+    #: The platform's object store a project's accepted labels may be exported to besides the lakehouse (ADR 0039): its
+    #: S3 address, path-style. Unset, this deployment has no S3 store, and an export says so.
+    export_store_url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+(:\d+)?/?$", alias="ANNOTATOR_EXPORT_STORE_URL")
+    #: The store's STS address, where it is another than its S3 one (AWS's regional STS); unset, the S3 address.
+    export_store_sts_url: str | None = Field(default=None, pattern=r"^https?://[^\s]+$", alias="ANNOTATOR_EXPORT_STORE_STS_URL")
+    export_store_region: str = Field(default="us-east-1", pattern=r"^[a-z0-9-]{1,32}$", alias="ANNOTATOR_EXPORT_STORE_REGION")
+    #: A credential: the mounted file holding the pod's projected ServiceAccount token for the store's audience, read at
+    #: each exchange, which the store's STS (AssumeRoleWithWebIdentity) trades for keys that end with the session.
+    export_store_token_file: Path | None = Field(default=None, alias="ANNOTATOR_EXPORT_STORE_TOKEN_FILE")
+    #: The role the exchange names, where the store asks for one (AWS); a store that maps the token's subject to its
+    #: policy, as RustFS does, ignores it.
+    export_store_role_arn: str = Field(default="arn:aws:iam::000000000000:role/workbench-annotator", max_length=2048, alias="ANNOTATOR_EXPORT_STORE_ROLE_ARN")
+    #: How long one exchanged session lasts (the store clamps it to at least 900 s); renewed at half of it.
+    export_store_session_seconds: int = Field(default=900, ge=900, le=43_200, alias="ANNOTATOR_EXPORT_STORE_SESSION_SECONDS")
+    #: Where the platform granted the workbench to write, as git declares it (`s3://<bucket>[/<prefix>]`): a target outside
+    #: every one of these is refused before anything is written. The store's own policy is the enforcement.
+    export_grants: list[ExportLocation] = Field(default_factory=list, max_length=32, alias="ANNOTATOR_EXPORT_GRANTS")
+    #: How long an export run's lease on its record lasts past each renewal; a run renews it every third of it.
+    #: The most export runs one replica writes at once; one more is refused until a run ends. Each run takes a pooled
+    #: connection only for one store call at a time.
+    export_concurrency: int = Field(default=2, ge=1, le=20, alias="ANNOTATOR_EXPORT_CONCURRENCY")
+    export_lease_seconds: int = Field(default=300, ge=2, le=3600, alias="ANNOTATOR_EXPORT_LEASE_SECONDS")
+
     @model_validator(mode="after")
     def _default_is_annotatable(self) -> Self:
         """A default dataset is what an item naming none is sent from, so it must be one that can be annotated: a
         lakehouse's, or one of a source git marks annotatable (`workbench.sources.annotatable`)."""
         if self.default_dataset is not None and (reason := annotatable(self.sources.locate(self.default_dataset).source)):
             raise ValueError(f"WORKBENCH_DEFAULT_DATASET {self.default_dataset!r} cannot be the annotator's default: {reason}")
+        return self
+
+    @model_validator(mode="after")
+    def _an_export_store_is_reached_as_the_annotator(self) -> Self:
+        """An export store is never reached without an identity: naming one names the token exchanged at it."""
+        if self.export_store_url is not None and self.export_store_token_file is None:
+            raise ValueError("ANNOTATOR_EXPORT_STORE_URL needs ANNOTATOR_EXPORT_STORE_TOKEN_FILE: the token the annotator exchanges at the store's STS")
         return self
 
     @model_validator(mode="after")
@@ -145,6 +176,11 @@ class AnnotatorSettings(GovernedMediaSettings):
     def _validate_state(self) -> Self:
         """A state connection that could not verify its server, or that would cross the network unencrypted, fails here,
         and so do publish runs that could take every pooled connection."""
+        if self.publish_concurrency + self.export_concurrency >= self.state_pool_size:
+            raise ValueError(
+                f"ANNOTATOR_PUBLISH_CONCURRENCY ({self.publish_concurrency}) and ANNOTATOR_EXPORT_CONCURRENCY ({self.export_concurrency}) together must stay "
+                f"below ANNOTATOR_STATE_POOL_SIZE ({self.state_pool_size}), so their runs never hold every connection requests are served from"
+            )
         if self.publish_concurrency >= self.state_pool_size:
             raise ValueError(
                 f"ANNOTATOR_PUBLISH_CONCURRENCY ({self.publish_concurrency}) must stay below ANNOTATOR_STATE_POOL_SIZE ({self.state_pool_size}), "

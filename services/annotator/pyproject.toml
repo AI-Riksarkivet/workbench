@@ -16,6 +16,9 @@ dependencies = [
     # The annotator's own state store (`annotator.state`): psycopg 3 with its connection pool. The binary extra carries
     # libpq, so the image needs no system Postgres client library.
     "psycopg[binary,pool]>=3.2",
+    # An export's exchange at the object store's STS and its card's one PUT (`annotator.projects.export_store`); the table
+    # itself is written by Lance.
+    "botocore>=1.43",
 ]
 
 [build-system]

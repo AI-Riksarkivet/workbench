@@ -649,6 +649,39 @@ test('a publish that cannot be resumed is abandoned, its partial table named on 
 	await expect(page.getByRole('button', { name: 'Publish…' })).toBeVisible();
 });
 
+test('a manager names an export target, a location outside the grant is refused, and an export says what it wrote where', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		403,
+		/\/export-targets$/,
+		'a location outside the grant is refused 403, which the panel shows',
+	);
+	await as(context, 'Manager');
+	await page.goto('/projects/minutes');
+	await openScreen(page, 'Publish');
+	const exports = page.getByTestId('exports-panel');
+
+	await exports.getByTestId('export-target-location').fill('s3://elsewhere/labels');
+	await exports.getByTestId('add-export-target').click();
+	await expect(exports.getByTestId('export-error')).toHaveText(
+		'the workbench was not granted s3://elsewhere/labels: this deployment declares it may write under s3://workbench-exports (ANNOTATOR_EXPORT_GRANTS)',
+	);
+
+	await exports.getByLabel('Target kind').click();
+	await page.getByRole('option', { name: 'Hugging Face dataset' }).click();
+	await exports.getByTestId('export-target-location').fill('s3://workbench-exports/minutes');
+	await exports.getByTestId('add-export-target').click();
+	await expect(exports.getByTestId('export-target')).toContainText('Hugging Face dataset');
+	await exports.getByTestId('export-to-target').click();
+
+	await expect(exports.getByTestId('export-result')).toHaveText(
+		'exported 40 rows written to s3://workbench-exports/minutes/minutes_5e6f7a8b9c0d',
+	);
+});
+
 test('a lease that has lapsed reads as expired, never as held', async ({ page, context }) => {
 	await as(context, 'Manager');
 	await panel(page);

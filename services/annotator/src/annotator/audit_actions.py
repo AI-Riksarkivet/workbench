@@ -30,6 +30,8 @@ class AnnotatorAuditAction(StrEnum):
     ANNOTATOR_AUTHORIZE = "annotator.authorize"
     PROJECT_ADJUDICATE = "project.adjudicate"
     PROJECT_DROP_TASK = "project.drop_task"
+    PROJECT_EXPORT = "project.export"
+    PROJECT_EXPORT_TARGETS = "project.export_targets"
     PROJECT_LIST_TASKS = "project.list_tasks"
     PROJECT_PUBLISH = "project.publish"
     PROJECT_SEND = "project.send"

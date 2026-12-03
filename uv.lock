@@ -199,6 +199,7 @@ name = "annotator"
 version = "0.1.0"
 source = { editable = "services/annotator" }
 dependencies = [
+    { name = "botocore" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "psycopg", extra = ["binary", "pool"] },
@@ -212,6 +213,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "botocore", specifier = ">=1.43" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2" },

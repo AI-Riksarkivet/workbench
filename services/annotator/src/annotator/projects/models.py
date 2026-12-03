@@ -14,12 +14,13 @@ and ordering comes from `created_at` and the task id, so a ULID dependency would
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Final, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from annotator.model_endpoint.protocol import NAME_PATTERN
 from annotator.projects.ontology import LabelOntology
@@ -347,6 +348,100 @@ class AbandonedPublish(BaseModel):
     batches: int = 0
     abandoned_at: datetime
     abandoned_by: str
+
+
+class ExportKind(StrEnum):
+    """What an export target is written as (ADR 0039): a plain Lance table, or a folder in the Hugging Face dataset
+    layout (a card `README.md` and `data/train.lance`)."""
+
+    LANCE = "lance"
+    HUGGINGFACE = "huggingface"
+
+
+#: An export location's bucket, as S3 spells one, and its key prefix's segments.
+_BUCKET: Final = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+_SEGMENT: Final = re.compile(r"[A-Za-z0-9._-]{1,128}")
+
+
+def split_location(location: str) -> tuple[str, str]:
+    """``s3://<bucket>[/<prefix>]`` as its bucket and its key prefix (``""`` for none, else segments joined by ``/``).
+
+    Raises:
+        ValueError: ``location`` is not an S3 location of a bucket and plain segments (no ``.`` or ``..``, no empty one,
+            no trailing slash, at most 16).
+    """
+    bucket, _, prefix = location.removeprefix("s3://").partition("/")
+    segments = prefix.split("/") if prefix else []
+    if (
+        not location.startswith("s3://")
+        or not _BUCKET.fullmatch(bucket)
+        or len(segments) > 16
+        or any(not _SEGMENT.fullmatch(segment) or segment in {".", ".."} for segment in segments)
+    ):
+        raise ValueError(f"{location!r} is not an S3 location: s3://<bucket>[/<prefix>], each segment letters, digits and ._- (never . or ..)")
+    return bucket, prefix
+
+
+def _location(location: str) -> str:
+    split_location(location)
+    return location
+
+
+#: An S3 location an export may name (:func:`split_location`).
+ExportLocation = Annotated[str, Field(max_length=1024), AfterValidator(_location)]
+
+
+class ExportTarget(BaseModel):
+    """A place a project's accepted labels may be exported to: its kind and an S3 location the workbench was granted."""
+
+    target_id: str = Field(default_factory=new_id)
+    kind: ExportKind
+    location: ExportLocation
+    added_by: str | None = None
+    added_at: datetime | None = None
+
+
+class ExportState(StrEnum):
+    WRITING = "writing"
+    WRITTEN = "written"
+    FAILED = "failed"
+
+
+class ProjectExport(BaseModel):
+    """One export of a project's accepted labels to one of its targets: what it writes, where, and how far it got.
+
+    Its id is the ``publish_id`` of every row it writes and its instant their ``published_at``, both fixed when it starts,
+    so a resumed run builds the same rows. Its batches are planned once, like a publish's, and each is judged landed by the
+    rows its table holds (`annotator.projects.exports`). A run holds it under a lease (``holder``, ``lease_until`` on the
+    database's clock): one run at a time writes it."""
+
+    export_id: str = Field(default_factory=new_id)
+    target_id: str
+    kind: ExportKind
+    #: The target's location when the export started, and what it writes there: the table for `lance`, the folder for
+    #: `huggingface`.
+    location: str
+    uri: str
+    exported_at: datetime
+    started_by: str
+    state: ExportState = ExportState.WRITING
+    rows: int | None = None
+    batches: list[PublishBatch] = Field(default_factory=list)
+    #: The table's version once every batch landed.
+    version: int | None = None
+    error: str | None = None
+    finished_at: datetime | None = None
+    holder: str | None = None
+    lease_until: datetime | None = None
+
+    @property
+    def batches_written(self) -> int:
+        return sum(1 for batch in self.batches if batch.version is not None)
+
+
+#: The most targets one project names, and the most exports it keeps on record (the oldest finished ones go first).
+MAX_EXPORT_TARGETS: Final = 16
+MAX_EXPORTS_KEPT: Final = 20
 
 
 class PublishLineage(BaseModel):
@@ -704,6 +799,10 @@ class AnnotationProject(BaseModel):
     pending_writes: PublishWrites | None = None
     #: Every publish given up after it failed, oldest first: each partial table it left in the lakehouse, findable here.
     abandoned_publishes: list[AbandonedPublish] = Field(default_factory=list)
+    #: Where a manager lets this project's accepted labels be exported besides the lakehouse (ADR 0039), and the exports
+    #: made to them, newest last.
+    export_targets: list[ExportTarget] = Field(default_factory=list, max_length=MAX_EXPORT_TARGETS)
+    exports: list[ProjectExport] = Field(default_factory=list)
     #: The saga's current step while PUBLISHING — A4's "surface where a publish is, not just a
     #: spinner". Written by `note_progress`, cleared when a publish starts (retry) or succeeds; on
     #: `publish_failed` it is KEPT: it names the step that was running when the attempt died.

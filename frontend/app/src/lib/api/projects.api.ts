@@ -30,6 +30,7 @@ import {
 	MemberListSchema,
 	ModelOutcomesSchema,
 	ProjectDetailSchema,
+	ProjectExportSchema,
 	ProjectListSchema,
 	ProjectSchema,
 	SendReceiptSchema,
@@ -37,12 +38,14 @@ import {
 	TaskListingSchema,
 	type Candidates,
 	type Draft,
+	type ExportKind,
 	type DraftImport,
 	type MemberList,
 	type ModelOutcomes,
 	type Ontology,
 	type Project,
 	type ProjectDetail,
+	type ProjectExport,
 	type ProjectList,
 	type SendItem,
 	type SamplingStrategy,
@@ -358,6 +361,68 @@ export const fireProjectEvent = command(
 	'unchecked',
 	({ projectId, event }: { projectId: string; event: string }): Promise<ApiResult<Project>> =>
 		send('POST', `/projects/${enc(projectId)}/events`, { event }, ProjectSchema),
+);
+
+/** Name a place the project's accepted labels may be exported to: refused outside the deployment's grant. */
+export const addExportTarget = command(
+	(input: { projectId: string; kind: ExportKind; location: string }) =>
+		`Add the ${input.kind} export target ${input.location}`,
+	'unchecked',
+	({
+		projectId,
+		kind,
+		location,
+	}: {
+		projectId: string;
+		kind: ExportKind;
+		location: string;
+	}): Promise<ApiResult<Project>> =>
+		send('POST', `/projects/${enc(projectId)}/export-targets`, { kind, location }, ProjectSchema),
+);
+
+/** Stop naming an export target; what was exported to it stays where it was written. */
+export const removeExportTarget = command(
+	(input: { projectId: string; targetId: string }) =>
+		`Remove an export target of ${input.projectId}`,
+	'unchecked',
+	({ projectId, targetId }: { projectId: string; targetId: string }): Promise<ApiResult<Project>> =>
+		sendRaw('DELETE', `/projects/${enc(projectId)}/export-targets/${enc(targetId)}`, ProjectSchema),
+);
+
+/** Export the project's accepted labels to one of its targets; answers the rows written and where. */
+export const exportToTarget = command(
+	(input: { projectId: string; targetId: string }) => `Export ${input.projectId}`,
+	'unchecked',
+	({
+		projectId,
+		targetId,
+	}: {
+		projectId: string;
+		targetId: string;
+	}): Promise<ApiResult<ProjectExport>> =>
+		sendRaw(
+			'POST',
+			`/projects/${enc(projectId)}/export-targets/${enc(targetId)}/exports`,
+			ProjectExportSchema,
+		),
+);
+
+/** Resume an export that failed or stopped, from where its table stands. */
+export const resumeExport = command(
+	(input: { projectId: string; exportId: string }) => `Resume an export of ${input.projectId}`,
+	'unchecked',
+	({
+		projectId,
+		exportId,
+	}: {
+		projectId: string;
+		exportId: string;
+	}): Promise<ApiResult<ProjectExport>> =>
+		sendRaw(
+			'POST',
+			`/projects/${enc(projectId)}/exports/${enc(exportId)}/resume`,
+			ProjectExportSchema,
+		),
 );
 
 /** Replace the project's whole ontology; refused once the project is past labeling. */

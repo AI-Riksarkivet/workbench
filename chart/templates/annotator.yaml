@@ -93,6 +93,9 @@ spec:
             {{- if .Values.models.endpoint.url }}
             - { name: model-endpoint-identity, mountPath: /var/run/secrets/workbench/model-endpoint, readOnly: true }
             {{- end }}
+            {{- if .Values.exports.enabled }}
+            - { name: export-store-identity, mountPath: /var/run/secrets/workbench/export-store, readOnly: true }
+            {{- end }}
             {{- include "workbench.otelMount" . | nindent 12 }}
           ports:
             - name: http
@@ -130,6 +133,23 @@ spec:
             - { name: ANNOTATOR_MODEL_ENDPOINT_URL, value: {{ .url | quote }} }
             - { name: ANNOTATOR_MODEL_ENDPOINT_TOKEN_FILE, value: /var/run/secrets/workbench/model-endpoint/token }
             - { name: ANNOTATOR_MODEL_ENDPOINT_TIMEOUT_SECONDS, value: {{ .timeoutSeconds | quote }} }
+            {{- end }}
+            {{- end }}
+            {{- with .Values.exports }}
+            {{- if .enabled }}
+            # The platform's object store a project's labels are exported to (ADR 0039): reached as this pod, its
+            # projected token for the store's audience exchanged at the store's STS for keys that end with the session.
+            - { name: ANNOTATOR_EXPORT_STORE_URL, value: {{ required "exports.store.url: the S3 address of the store exports write to" .store.url | quote }} }
+            {{- with .store.stsUrl }}
+            - { name: ANNOTATOR_EXPORT_STORE_STS_URL, value: {{ . | quote }} }
+            {{- end }}
+            - { name: ANNOTATOR_EXPORT_STORE_REGION, value: {{ .store.region | quote }} }
+            - { name: ANNOTATOR_EXPORT_STORE_TOKEN_FILE, value: /var/run/secrets/workbench/export-store/token }
+            {{- with .store.roleArn }}
+            - { name: ANNOTATOR_EXPORT_STORE_ROLE_ARN, value: {{ . | quote }} }
+            {{- end }}
+            - { name: ANNOTATOR_EXPORT_STORE_SESSION_SECONDS, value: {{ .store.sessionSeconds | int64 | quote }} }
+            - { name: ANNOTATOR_EXPORT_GRANTS, value: {{ required "exports.grants: the s3:// locations the platform granted the workbench to write" (.grants | empty | ternary "" (toJson .grants)) | quote }} }
             {{- end }}
             {{- end }}
             {{- include "workbench.otelEnv" (list . "annotator") | nindent 12 }}
@@ -177,6 +197,15 @@ spec:
           projected:
             sources:
               - serviceAccountToken: { path: token, audience: {{ required "models.endpoint.audience: the audience the model endpoint verifies a caller's token for" .audience | quote }}, expirationSeconds: {{ .expirationSeconds }} }
+        {{- end }}
+        {{- end }}
+        {{- with .Values.exports }}
+        {{- if .enabled }}
+        # The pod's own identity at the object store's STS, for that audience alone.
+        - name: export-store-identity
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, audience: {{ required "exports.store.audience: the audience the store's STS takes a token for" .store.audience | quote }}, expirationSeconds: {{ .store.expirationSeconds }} }
         {{- end }}
         {{- end }}
         {{- include "workbench.otelVolume" . | nindent 8 }}

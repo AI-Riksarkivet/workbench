@@ -52,3 +52,22 @@ catalog:
         object: warehouse:acme
         relation: writer
         principal: kubernetes~system:serviceaccount:workbench:workbench-demo-load
+#
+# The object store's client: what the platform's store grants the workbench to write besides the lakehouse, where a
+# project's accepted labels are exported as a Lance table or a Hugging Face–layout dataset (ADR 0039). The store
+# provisions the buckets and one canned policy per ServiceAccount subject, and its STS hands that subject's projected
+# token (audience `rask-object-store`) short-lived keys under the policy (AssumeRoleWithWebIdentity): no key is minted
+# for the workbench. The chart's `exports.grants` names the same prefixes, so a target outside them is refused before
+# anything is written.
+# These field names follow rask's object-store client seam (rask #888, XC-232) as proposed; they are renamed with it once
+# it lands, and until then the chart's `exports.enabled` stays off.
+objectStore:
+  provisioning:
+    clients:
+      workbench:
+        buckets: [workbench-exports]
+        policies:
+          workbench-annotator:
+            subject: system:serviceaccount:workbench:workbench-annotator
+            prefixes: ["workbench-exports/*"]
+            actions: [get, put, list, delete]

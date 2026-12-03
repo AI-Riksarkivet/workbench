@@ -54,6 +54,7 @@ from annotator.projects import auto_accept, issued
 from annotator.projects.machines import (
     EDIT_PERMISSION,
     FROZEN_PROJECT_STATES,
+    PROJECT_EXPORT_STATES,
     PROJECT_SEND_STATES,
     SETTLES_PROPOSALS,
     IllegalTransition,
@@ -67,6 +68,8 @@ from annotator.projects.machines import (
     unsettled_proposals,
 )
 from annotator.projects.models import (
+    MAX_EXPORT_TARGETS,
+    MAX_EXPORTS_KEPT,
     MODEL_SOURCE,
     PROPOSED,
     REVIEW_ACTIONS,
@@ -79,7 +82,10 @@ from annotator.projects.models import (
     AutoCheck,
     Draft,
     DraftOrigin,
+    ExportState,
+    ExportTarget,
     Link,
+    ProjectExport,
     ProjectSettings,
     ProjectState,
     PublishBatch,
@@ -873,6 +879,142 @@ class AnnotatorStore:
             project.publish_progress, project.publish_progress_at = step, await _clock(conn)
 
         await self._update_project(project_id, change, fence=fence)
+
+    # ---------------------------------------------------------------------------------------------
+    # Export targets and exports (ADR 0039)
+    # ---------------------------------------------------------------------------------------------
+
+    async def add_export_target(self, project_id: str, target: ExportTarget) -> AnnotationProject:
+        """Name one more place the project's labels may be exported to, stamped with the database's clock.
+
+        Raises:
+            IllegalTransition: The project names as many targets as it may, or this kind and location already.
+        """
+
+        async def change(conn: Connection, project: AnnotationProject) -> None:
+            if any(t.kind == target.kind and t.location == target.location for t in project.export_targets):
+                raise IllegalTransition(
+                    "project", project.state, "add export target", message=f"the project already names a {target.kind} target at {target.location}"
+                )
+            if len(project.export_targets) >= MAX_EXPORT_TARGETS:
+                raise IllegalTransition("project", project.state, "add export target", message=f"a project names at most {MAX_EXPORT_TARGETS} export targets")
+            target.added_at = await _clock(conn)
+            project.export_targets.append(target)
+
+        return await self._update_project(project_id, change)
+
+    async def remove_export_target(self, project_id: str, target_id: str) -> AnnotationProject:
+        """Stop naming a target; the exports made to it stay on the record, and what they wrote stays in the store.
+
+        Raises:
+            NotFoundError: The project names no such target.
+        """
+
+        async def change(_conn: Connection, project: AnnotationProject) -> None:
+            kept = [t for t in project.export_targets if t.target_id != target_id]
+            if len(kept) == len(project.export_targets):
+                raise NotFoundError(f"project {project_id} names no export target {target_id}")
+            project.export_targets = kept
+
+        return await self._update_project(project_id, change)
+
+    async def begin_export(
+        self, project_id: str, *, target_id: str, export_id: str, uri: str, started_by: str, owner: str, lease_seconds: int
+    ) -> ProjectExport:
+        """Record a new export to the project's target ``target_id``, writing at ``uri``, held by ``owner`` for
+        ``lease_seconds``, its instant the database's clock. Past :data:`MAX_EXPORTS_KEPT`, the oldest no run holds (finished,
+        or one a run left writing whose lease lapsed) leave the record; what they wrote stays in the store.
+
+        Raises:
+            IllegalTransition: The project is in a state no export is taken from, or names no such target.
+        """
+        kept: list[ProjectExport] = []
+
+        async def change(conn: Connection, project: AnnotationProject) -> None:
+            if project.state not in PROJECT_EXPORT_STATES:
+                raise IllegalTransition("project", project.state, "export", message=f"a project is exported once it is frozen, and this one is {project.state}")
+            target = next((t for t in project.export_targets if t.target_id == target_id), None)
+            if target is None:
+                raise IllegalTransition("project", project.state, "export", message=f"the project names no export target {target_id}")
+            now = await _clock(conn)
+            export = ProjectExport(
+                export_id=export_id,
+                target_id=target_id,
+                kind=target.kind,
+                location=target.location,
+                uri=uri,
+                exported_at=now,
+                started_by=started_by,
+                holder=owner,
+                lease_until=now + _seconds(lease_seconds),
+            )
+
+            def live(e: ProjectExport) -> bool:
+                return e.state is ExportState.WRITING and e.lease_until is not None and e.lease_until > now
+
+            project.exports.append(export)
+            while len(project.exports) > MAX_EXPORTS_KEPT:
+                old = next((e for e in project.exports if not live(e)), None)
+                if old is None:
+                    raise IllegalTransition("project", project.state, "export", message=f"{MAX_EXPORTS_KEPT} exports of this project are being written now")
+                project.exports.remove(old)
+            kept.append(export.model_copy(deep=True))
+
+        await self._update_project(project_id, change)
+        return kept[0]
+
+    async def resume_export(self, project_id: str, export_id: str, *, owner: str, lease_seconds: int) -> ProjectExport:
+        """Take a failed export, or one whose run stopped renewing its lease, over for ``owner``.
+
+        Raises:
+            NotFoundError: The project keeps no such export.
+            IllegalTransition: It is written, or a live run holds it.
+        """
+        kept: list[ProjectExport] = []
+
+        async def change(conn: Connection, project: AnnotationProject) -> None:
+            export = _export_of(project, export_id)
+            now = await _clock(conn)
+            if export.state is ExportState.WRITTEN:
+                raise IllegalTransition("export", export.state, "resume", message=f"export {export_id} is written already")
+            if export.state is ExportState.WRITING and export.lease_until is not None and export.lease_until > now:
+                raise IllegalTransition("export", export.state, "resume", message=f"export {export_id} is being written now")
+            export.state, export.error, export.holder, export.lease_until = ExportState.WRITING, None, owner, now + _seconds(lease_seconds)
+            kept.append(export.model_copy(deep=True))
+
+        await self._update_project(project_id, change)
+        return kept[0]
+
+    async def renew_export(self, project_id: str, export_id: str, owner: str, lease_seconds: int) -> ProjectExport:
+        """Extend ``owner``'s lease on the export by ``lease_seconds`` from now.
+
+        Raises:
+            ExportFenced: ``owner`` does not hold the export's lease any more.
+        """
+
+        def renewed(export: ProjectExport, now: datetime) -> None:
+            export.lease_until = now + _seconds(lease_seconds)
+
+        return await self.change_export(project_id, export_id, owner, renewed)
+
+    async def change_export(self, project_id: str, export_id: str, owner: str, change: Callable[[ProjectExport, datetime], None]) -> ProjectExport:
+        """Apply ``change`` to the export while ``owner`` holds it, and answer it as changed.
+
+        Raises:
+            ExportFenced: ``owner`` does not hold the export's lease any more.
+        """
+        kept: list[ProjectExport] = []
+
+        async def apply(conn: Connection, project: AnnotationProject) -> None:
+            export = _export_of(project, export_id)
+            now = await _clock(conn)
+            if export.holder != owner or export.lease_until is None or export.lease_until <= now:
+                raise ExportFenced(f"export {export_id} is not held by this run any more")
+            change(export, now)
+            kept.append(export.model_copy(deep=True))
+
+        await self._update_project(project_id, apply)
+        return kept[0]
 
     # ---------------------------------------------------------------------------------------------
     # Sending and dropping tasks
@@ -1822,6 +1964,17 @@ async def _trim_history(conn: Connection, task_id: str) -> None:
 def _is_replica_of(task_id: str, group: str) -> bool:
     prefix = f"{group}-r"
     return task_id.startswith(prefix) and task_id[len(prefix) :].isdigit()
+
+
+class ExportFenced(ConflictError):
+    """An export run's write to its record, refused: another run holds the export now, or its lease lapsed."""
+
+
+def _export_of(project: AnnotationProject, export_id: str) -> ProjectExport:
+    export = next((e for e in project.exports if e.export_id == export_id), None)
+    if export is None:
+        raise NotFoundError(f"project {project.project_id} keeps no export {export_id}")
+    return export
 
 
 def _seconds(seconds: int) -> timedelta:

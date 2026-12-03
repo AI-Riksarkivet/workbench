@@ -141,6 +141,14 @@ every "no uvicorn access log" present '"--no-access-log"' "${APIS[@]}" "${BASE[@
 refuses "state.host: the PostgreSQL the annotator keeps its state on" "${APIS[@]}" "${BASE[@]}" --set state.host=
 refuses "state.ca.name: the Secret holding the CA the state database's certificate is verified against" \
   "${APIS[@]}" "${BASE[@]}" --set state.ca.name=
+# An export reaches the platform's store as the annotator, so turning it on names the store, its STS audience and the
+# grant, or refuses.
+refuses "exports.store.url: the S3 address of the store exports write to" "${APIS[@]}" "${BASE[@]}" --set exports.enabled=true \
+  --set exports.store.url=
+refuses "exports.grants: the s3:// locations the platform granted the workbench to write" "${APIS[@]}" "${BASE[@]}" --set exports.enabled=true \
+  --set exports.store.url=http://store:9000 --set exports.grants=null
+refuses "exports.store.audience: the audience the store's STS takes a token for" "${APIS[@]}" "${BASE[@]}" --set exports.enabled=true \
+  --set exports.store.url=http://store:9000 --set 'exports.grants={s3://workbench-exports}' --set exports.store.audience=
 refuses "secretStore.address: the platform's secret store (OpenBao)" "${APIS[@]}" "${BASE[@]}" --set secretStore.address=
 refuses "secretStore.roles.viewer: the store's login role bound to this pod's ServiceAccount" \
   "${APIS[@]}" "${BASE[@]}" --set secretStore.roles.viewer=

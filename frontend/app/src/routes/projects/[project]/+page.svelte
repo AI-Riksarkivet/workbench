@@ -27,6 +27,7 @@
 	import EditOntologyDialog from '#lib/projects/EditOntologyDialog.svelte';
 	import MembersPanel from '#lib/projects/MembersPanel.svelte';
 	import PublishPanel from '#lib/projects/PublishPanel.svelte';
+	import ExportsPanel from '#lib/projects/ExportsPanel.svelte';
 	import SendItemsDialog from '#lib/projects/SendItemsDialog.svelte';
 	import DataManager from '#lib/projects/DataManager.svelte';
 	import LabelGrid from '#lib/projects/LabelGrid.svelte';
@@ -414,6 +415,12 @@
 							contributors={contributors?.contributors ?? []}
 							people={contributors?.people ?? {}}
 							{canPublish}
+							mayPublish={held.has('can_publish')}
+							onchanged={refresh}
+						/>
+						<ExportsPanel
+							{project}
+							mayManage={held.has('can_manage')}
 							mayPublish={held.has('can_publish')}
 							onchanged={refresh}
 						/>

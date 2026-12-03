@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt app-dev app-e2e image claude-bootstrap openfga openbao postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt app-dev app-e2e image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -41,6 +41,15 @@ $(OPENBAO_BIN): .dagger/main.go
 	cd /tmp && $(DAGGER) core container from --address=$(OPENBAO_IMAGE) file --path=/bin/bao export --path=$@
 	@chmod +x $@ && touch $@
 openbao: $(OPENBAO_BIN)
+
+# The pinned RustFS the offline suite (tests/rustfs.py) exports to, exported from the image `.dagger/main.go` pins.
+RUSTFS_BIN := $(CURDIR)/.localbin/rustfs
+RUSTFS_IMAGE = $(shell sed -n 's/^[[:space:]]*RustfsImage[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' .dagger/main.go)
+$(RUSTFS_BIN): .dagger/main.go
+	@mkdir -p $(dir $@)
+	cd /tmp && $(DAGGER) core container from --address=$(RUSTFS_IMAGE) file --path=/usr/bin/rustfs export --path=$@
+	@chmod +x $@ && touch $@
+rustfs: $(RUSTFS_BIN)
 
 # The pinned PostgreSQL server the offline suite (tests/postgres.py) and the local stack run the annotator's state on,
 # exported from the image `.dagger/main.go` pins as a relocatable tree (`scripts/postgres-server.sh`), so a developer
@@ -88,7 +97,7 @@ local:
 local-stop:
 	bash scripts/local-stack.sh stop
 
-test: $(OPENFGA_BIN) $(OPENBAO_BIN) $(POSTGRES_DIR)/bin/postgres
+test: $(OPENFGA_BIN) $(OPENBAO_BIN) $(RUSTFS_BIN) $(POSTGRES_DIR)/bin/postgres
 	uv run pytest -m "not e2e" -n $(PYTEST_WORKERS) --dist loadgroup
 
 lint:

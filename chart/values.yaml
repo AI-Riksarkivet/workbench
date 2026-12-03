@@ -337,6 +337,28 @@ models:
     # How long an ask for proposals may take before the person is told the endpoint did not answer.
     timeoutSeconds: 30
 
+# Exports (ADR 0039): a project's accepted labels written besides the lakehouse, as a Lance table or a Hugging Face–layout
+# dataset, to an S3 location a manager names under `grants`. The store is the platform's: the annotator exchanges its
+# projected ServiceAccount token for `store.audience` at the store's STS (AssumeRoleWithWebIdentity) for keys that end
+# with the session, and holds none of its own. `grants` names, as git declares, where the platform's store grants this
+# release's annotator (its canned policy, `deploy/lakehouse-client.yaml`'s `objectStore`): a target outside them is
+# refused before anything is written, and the store refuses what it did not grant. Off: an export says no store is
+# configured. Pushing to the Hugging Face Hub is not an export the workbench makes.
+exports:
+  enabled: false
+  store:
+    url: ""
+    # Where the store's STS answers, when another than `url` (AWS's regional STS).
+    stsUrl: ""
+    region: us-east-1
+    audience: rask-object-store
+    expirationSeconds: 3600
+    # The role an exchange names, where the store asks for one (AWS); RustFS maps the token's subject instead.
+    roleArn: ""
+    sessionSeconds: 900
+  # `s3://<bucket>[/<prefix>]`, each.
+  grants: []
+
 resources:
   requests: { cpu: 100m, memory: 512Mi }
   limits: { cpu: "1", memory: 1536Mi }

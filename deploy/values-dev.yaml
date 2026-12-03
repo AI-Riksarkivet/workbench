@@ -57,6 +57,17 @@ demo:
 models:
   endpoint:
     url: http://workbench-model-stand-in:8120
+# The dev estate's object store, rask's RustFS fixture (Service `rask-rustfs` in `default`, path-style; NodePort 30900 on
+# the node), whose STS takes a ServiceAccount token for `rask-object-store`. The workbench's bucket and its annotator's
+# canned policy are what `deploy/lakehouse-client.yaml`'s `objectStore` asks rask's release to provision; off until that
+# seam (rask #888) is live, so an export says no store is configured.
+exports:
+  enabled: false
+  store:
+    url: http://rask-rustfs.default:9000
+    region: us-east-1
+    audience: rask-object-store
+  grants: ["s3://workbench-exports"]
 # The dev estate's OTLP gateway (rask's `observability` fixture, Service `otel-collector` in namespace `observability`),
 # which admits an export only on a cluster ServiceAccount token for its audience `rask-otlp` (its `oidc` extension, read
 # 2026-11-20): each pod presents its own. It routes no scope of the workbench's to a table of its own, so the workbench's

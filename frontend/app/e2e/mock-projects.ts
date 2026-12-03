@@ -255,6 +255,8 @@ interface Project {
 	pending_writes?: Record<string, unknown> | null;
 	abandoned_publishes?: Record<string, unknown>[];
 	published?: Record<string, unknown> | null;
+	export_targets?: Record<string, unknown>[];
+	exports?: Record<string, unknown>[];
 	judge_model: string;
 	sampling: Strategy;
 	sampling_model: string;
@@ -1951,6 +1953,57 @@ export async function projectsDoor(
 					set_at: new Date().toISOString(),
 				};
 			return answer(withCounts(world, p));
+		}
+		// Export targets and exports (ADR 0039), as the annotator's doors answer: the deployment grants
+		// `s3://workbench-exports` and nothing else, and its store refuses the bucket `not-granted`.
+		if (rest === '/export-targets' && req.method === 'POST') {
+			const hidden = unseen();
+			if (hidden) return hidden;
+			const refused = gate('can_manage');
+			if (refused) return refused;
+			const { kind, location } = (await body()) as { kind: string; location: string };
+			if (location !== 's3://workbench-exports' && !location.startsWith('s3://workbench-exports/'))
+				return answer(
+					{
+						detail: `the workbench was not granted ${location}: this deployment declares it may write under s3://workbench-exports (ANNOTATOR_EXPORT_GRANTS)`,
+					},
+					403,
+				);
+			p!.export_targets = [
+				...(p!.export_targets ?? []),
+				{ target_id: `target${(p!.export_targets ?? []).length}`, kind, location, added_by: sub },
+			];
+			return answer(withCounts(world, p!), 201);
+		}
+		const exportTo = rest.match(/^\/export-targets\/([^/]+)\/exports$/);
+		if (exportTo && req.method === 'POST') {
+			const hidden = unseen();
+			if (hidden) return hidden;
+			const refused = gate('can_publish');
+			if (refused) return refused;
+			const target = (p!.export_targets ?? []).find((t) => t.target_id === exportTo[1]) as
+				| { target_id: string; kind: string; location: string }
+				| undefined;
+			if (!target) return answer({ detail: `project ${id} names no export target` }, 404);
+			const exportId = '5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b';
+			const uri = `${target.location}/${p!.slug}_${exportId.slice(0, 12)}${target.kind === 'lance' ? '.lance' : ''}`;
+			const made = {
+				export_id: exportId,
+				target_id: target.target_id,
+				kind: target.kind,
+				location: target.location,
+				uri,
+				exported_at: new Date().toISOString(),
+				started_by: sub,
+				state: 'written',
+				rows: 40,
+				batches: [{ version: 1 }],
+				version: 1,
+				error: null,
+				finished_at: new Date().toISOString(),
+			};
+			p!.exports = [...(p!.exports ?? []), made];
+			return answer(made, 201);
 		}
 		if (rest === '/events' && req.method === 'POST') {
 			const hidden = unseen();

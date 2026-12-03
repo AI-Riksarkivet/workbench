@@ -9,6 +9,7 @@ from fastapi import APIRouter
 from annotator.annotations.router import router as annotations_router
 from annotator.api.v1.endpoints.assist import router as assist_router
 from annotator.api.v1.endpoints.descriptors import router as descriptors_router
+from annotator.api.v1.endpoints.exports import router as exports_router
 from annotator.api.v1.endpoints.judge import router as judge_router
 from annotator.api.v1.endpoints.me import router as me_router
 from annotator.api.v1.endpoints.members import router as members_router
@@ -30,6 +31,7 @@ for r in (
     me_router,
     projects_router,
     project_events_router,
+    exports_router,
     members_router,
     tasks_router,
     views_router,

@@ -154,3 +154,34 @@ routes to that address. A `kubectl port-forward` of the store to a laptop's loop
 address replaces it.
 
 A reader needs `reader` on their organisation's namespace (§ Who reads it).
+
+## Exports
+
+Besides the lakehouse, a project's accepted labels can be exported to an S3 location the workbench was granted (ADR
+0039), from the project's Publish screen: a manager names a target, a publisher exports to it once the project is frozen.
+The rows are the ones above, column for column; `publish_id` and `published_at` are the export's own.
+
+- **`lance`**: a Lance table, `<location>/<name>_<export id, 12>.lance`, `<name>` the project's slug reduced to
+  lowercase letters, digits and hyphens.
+- **`huggingface`**: a folder `<location>/<name>_<export id, 12>/` in the Hugging Face dataset layout: `data/train.lance`
+  (the table) and a dataset card `README.md`, written once the table holds every row, so a folder with a card is whole.
+
+A training script loads a `huggingface` export from the store with the store's credentials and address in its
+environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL`, `AWS_REGION`, and
+`AWS_ALLOW_HTTP=true` for an `http://` store):
+
+```python
+from datasets import load_dataset
+
+train = load_dataset("lance", data_files={"train": "s3://<bucket>/<prefix>/<folder>/data/train.lance/**"}, split="train", streaming=True)
+```
+
+Measured with `datasets` 5.2.0 and pylance 15.0.0 against RustFS 1.0.3 (2026-12-03): from S3 only the streaming load
+reads a Lance table (the other fetches each of its files alone and reads none as a table), and the path ends `/**` (a
+bare directory matches no file). A copy of the folder on disk loads with `load_dataset("<folder>", split="train")`, by
+its card. `services/annotator/tests/test_exports.py` loads every export this way.
+
+A location outside the deployment's grant (`ANNOTATOR_EXPORT_GRANTS`) is refused before anything is written, and one the
+store refuses is answered in the same words: "the workbench was not granted <location>: …". **Pushing to the Hugging Face
+Hub is out of scope**: the workbench writes only to the platform's object store, and a person publishes a folder to the
+Hub with their own token if they choose.

@@ -70,6 +70,39 @@ const PublishRecordSchema = v.object({
 	lineage: v.nullish(PublishLineageSchema),
 });
 
+/** Where a project's accepted labels may be exported besides the lakehouse (ADR 0039): a Lance table, or a folder in
+ *  the Hugging Face dataset layout, at an S3 location the workbench was granted. */
+export const ExportKindSchema = v.picklist(['lance', 'huggingface']);
+export type ExportKind = v.InferOutput<typeof ExportKindSchema>;
+
+const ExportTargetSchema = v.object({
+	target_id: v.string(),
+	kind: ExportKindSchema,
+	location: v.string(),
+	added_by: v.nullish(v.string()),
+	added_at: v.nullish(v.string()),
+});
+
+/** One export to a target: where it writes, and how far it got. */
+export const ProjectExportSchema = v.object({
+	export_id: v.string(),
+	target_id: v.string(),
+	kind: ExportKindSchema,
+	location: v.string(),
+	uri: v.string(),
+	exported_at: v.string(),
+	started_by: v.string(),
+	state: v.picklist(['writing', 'written', 'failed']),
+	rows: v.nullish(v.number()),
+	batches: v.optional(v.array(v.object({ version: v.nullish(v.number()) })), []),
+	version: v.nullish(v.number()),
+	error: v.nullish(v.string()),
+	finished_at: v.nullish(v.string()),
+	/** Until when the run writing it holds it; a `writing` export past this was left by a run that stopped. */
+	lease_until: v.nullish(v.string()),
+});
+export type ProjectExport = v.InferOutput<typeof ProjectExportSchema>;
+
 /** What a publish in progress has written, batch by batch: what stands when it fails part way. */
 const PublishWritesSchema = v.object({
 	table_id: v.string(),
@@ -227,6 +260,8 @@ export const ProjectSchema = v.object({
 	pending_target_namespace: v.nullish(v.string()),
 	pending_writes: v.nullish(PublishWritesSchema),
 	abandoned_publishes: v.optional(v.array(AbandonedPublishSchema), []),
+	export_targets: v.optional(v.array(ExportTargetSchema), []),
+	exports: v.optional(v.array(ProjectExportSchema), []),
 	/** The model that judges the project's submissions, as the deployment's model endpoint names it; empty: none. */
 	judge_model: v.optional(v.string(), ''),
 	/** How the project's queue is ordered (ADR 0034): by its sampling model's doubt (`least_sure`), by how unlike the

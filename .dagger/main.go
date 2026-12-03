@@ -41,6 +41,10 @@ const (
 	// The secret store the suite signs media links and issues database logins against (tests/openbao.py): the OpenBao
 	// the platform's development stand-in runs (rask's deploy/fixtures/openbao). `make openbao` exports its binary.
 	OpenbaoImage = "openbao/openbao:2.2.0"
+	// The object store an export writes to, with its STS taking the suite's ServiceAccount tokens (tests/rustfs.py):
+	// the RustFS rask's development store runs (rask's deploy/fixtures/rustfs). `make rustfs` exports its binary, a
+	// static build that runs on the host.
+	RustfsImage = "rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b"
 	// Where the workbench's authorization model lives in the source tree.
 	authModelDir = "packages/workbench/src/workbench/governed/auth"
 )
@@ -122,6 +126,7 @@ func (m *Workbench) Test(
 	return m.python(src).
 		WithFile("/usr/local/bin/openfga", dag.Container().From(OpenfgaImage).File("/openfga")).
 		WithFile("/usr/local/bin/bao", dag.Container().From(OpenbaoImage).File("/bin/bao")).
+		WithFile("/usr/local/bin/rustfs", dag.Container().From(RustfsImage).File("/usr/bin/rustfs")).
 		WithDirectory("/opt/postgres", m.postgresServer(src.File("scripts/postgres-server.sh"))).
 		WithEnvVariable("WORKBENCH_POSTGRES_DIR", "/opt/postgres").
 		WithExec([]string{"useradd", "--create-home", "tester"}).

@@ -132,6 +132,12 @@ PROJECT_EDGES: Final[dict[tuple[ProjectState, str], tuple[ProjectState, str | No
 #: publishing, published or archived project is a 409 (§5.1) — modelled as absence, not a special case.
 PROJECT_SEND_STATES: Final[frozenset[ProjectState]] = frozenset({ProjectState.DRAFT, ProjectState.LABELING})
 
+#: The states a project's accepted labels may be exported from (ADR 0039): frozen and every state of its publish, where no
+#: item is sent; an export, like a publish, then refuses any item not yet accepted or skipped (`publish.build_plan`).
+PROJECT_EXPORT_STATES: Final[frozenset[ProjectState]] = frozenset(
+    {ProjectState.FROZEN, ProjectState.PUBLISHING, ProjectState.PUBLISH_FAILED, ProjectState.PUBLISHED}
+)
+
 TASK_EDGES: Final[dict[tuple[TaskState, str], tuple[TaskState, str | None]]] = {
     (TaskState.UNASSIGNED, "claim"): (TaskState.CLAIMED, "can_claim"),
     (TaskState.CHANGES_REQUESTED, "claim"): (TaskState.CLAIMED, "can_claim"),
