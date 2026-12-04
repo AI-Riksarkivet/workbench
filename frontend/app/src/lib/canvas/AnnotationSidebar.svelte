@@ -33,7 +33,7 @@
 >
 	{@render head?.()}
 	<header class="border-border flex items-center justify-between gap-2 border-b px-3 py-2">
-		<h2 class="text-sm font-medium">Annotations</h2>
+		<h2 class="text-base">Annotations</h2>
 		<div class="flex items-center gap-2">
 			<!-- A segmented list/table switch: one bordered group, ghost buttons inside, so it reads
 			     like the estate's other view toggles rather than two loose icon buttons. -->

@@ -313,7 +313,8 @@ test('a filter narrows the results, shows as a pill, and clearing it brings them
 	await expect(results(page).getByRole('listitem')).toHaveCount(3);
 
 	await page.getByRole('button', { name: 'Filters' }).click();
-	await page.getByRole('button', { name: 'Column', exact: true }).click();
+	// A select is named by its label and the value it shows.
+	await page.getByRole('button', { name: /^Column\b/ }).click();
 	await page.getByRole('option', { name: /collection/ }).click();
 	await page.getByPlaceholder('value…').fill('Maps');
 	await page.getByRole('button', { name: 'Add', exact: true }).click();

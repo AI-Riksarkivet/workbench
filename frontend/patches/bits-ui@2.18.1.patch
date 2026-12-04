@@ -1,3 +1,21 @@
+diff --git a/dist/bits/date-range-field/date-range-field.svelte.js b/dist/bits/date-range-field/date-range-field.svelte.js
+index af2efbab6ae73b63c9e0a042596d436238d9eaae..2cd293a0cb1cc08fba043d223290008e592cd4bf 100644
+--- a/dist/bits/date-range-field/date-range-field.svelte.js
++++ b/dist/bits/date-range-field/date-range-field.svelte.js
+@@ -63,6 +63,13 @@ export class DateRangeFieldRootState {
+                 this.opts.startValue.current = undefined;
+                 this.opts.endValue.current = undefined;
+             }
++            else {
++                // patch: an end without a start is a range too (a range "until"). Without this branch a `value`
++                // written from outside with no start never reaches the inputs, so the field keeps showing ends the
++                // value no longer holds.
++                this.opts.startValue.current = value.start;
++                this.opts.endValue.current = value.end;
++            }
+         });
+         /**
+          * Synchronize the placeholder value with the current start value
 diff --git a/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js b/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js
 index 924869bdb3eedccf57345314adb7c1a9b2a12b20..61b0a7b0485025a0afc53c71f4d6cb7228539978 100644
 --- a/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js
@@ -110,9 +128,10 @@ index bb814cedbc7b8bf349d8666e1558daea077c6c53..bc808e356f1429a71448e11084daa568
              }
              return () => {
 diff --git a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js b/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js
+index 98b620edd4d39c8b7203741ec963cabc65b4bf2e..eaad3f87f8b09c55743f04e7a62895b74ddc4358 100644
 --- a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js
 +++ b/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js
-@@ -15,6 +15,12 @@
+@@ -15,6 +15,12 @@ export class TextSelectionLayerState {
      #enabledSnapshot = false;
      #onPointerDownSnapshot = noopPointer;
      #onPointerUpSnapshot = noopPointer;
@@ -125,7 +144,7 @@ diff --git a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.s
      constructor(opts) {
          this.opts = opts;
          this.domContext = new DOMContext(opts.ref);
-@@ -23,8 +29,10 @@
+@@ -23,8 +29,10 @@ export class TextSelectionLayerState {
              this.opts.enabled.current,
              this.opts.onPointerDown.current,
              this.opts.onPointerUp.current,
@@ -137,7 +156,7 @@ diff --git a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.s
              this.#onPointerDownSnapshot = onPointerDown;
              this.#onPointerUpSnapshot = onPointerUp;
              if (enabled) {
-@@ -34,6 +42,7 @@
+@@ -34,6 +42,7 @@ export class TextSelectionLayerState {
              }
              return () => {
                  this.#enabledSnapshot = false;
@@ -145,7 +164,7 @@ diff --git a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.s
                  unsubEvents();
                  this.#resetSelectionLock();
                  globalThis.bitsTextSelectionLayers.delete(this);
-@@ -47,7 +56,7 @@
+@@ -47,7 +56,7 @@ export class TextSelectionLayerState {
          this.#onPointerUpSnapshot(e);
      };
      #pointerdown = (e) => {
@@ -154,7 +173,7 @@ diff --git a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.s
          const target = e.target;
          if (!isHTMLElement(node) || !isHTMLElement(target) || !this.#enabledSnapshot)
              return;
-@@ -61,7 +70,7 @@
+@@ -61,7 +70,7 @@ export class TextSelectionLayerState {
          this.#onPointerDownSnapshot(e);
          if (e.defaultPrevented)
              return;

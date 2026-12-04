@@ -84,7 +84,7 @@
 			{/snippet}
 		</Popover.Trigger>
 		<Popover.Content class="flex w-96 flex-col gap-3 p-3" data-testid="assist-panel">
-			<h3 class="text-sm font-medium">Ask a model for proposals</h3>
+			<h3 class="text-base">Ask a model for proposals</h3>
 			{#if !visual}
 				<p class="text-muted-foreground text-xs" data-testid="assist-not-here">
 					A model proposes regions of a picture or a video's frame; this item is {kind === 'text'
@@ -121,13 +121,11 @@
 					{#each offered as m (m.name)}
 						<li class="flex flex-col gap-1 text-xs" data-testid="assist-model" data-model={m.name}>
 							<div class="flex items-center gap-2">
-								<span class="min-w-0 flex-1 truncate font-medium" title={m.name}
-									>{m.title || m.name}</span
-								>
+								<span class="min-w-0 flex-1 truncate" title={m.name}>{m.title || m.name}</span>
 								{#if m.compatible === false}
 									<Badge
 										variant="destructive"
-										class="text-[10px]"
+										class="text-xs"
 										title="What it returns ({m.returns.join(
 											', ',
 										)}) is no shape this task's classes take"
@@ -161,7 +159,7 @@
 								{/if}
 							</div>
 							<span
-								class="text-muted-foreground font-mono text-[11px]"
+								class="text-muted-foreground font-mono text-xs"
 								data-testid="assist-model-version"
 								>{m.name} · {m.version} · returns {m.returns.join(', ') || 'nothing named'}</span
 							>

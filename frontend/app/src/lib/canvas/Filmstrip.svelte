@@ -85,7 +85,7 @@
 				     arrows and the stream control both say, and a truncated uuid would agree with
 				     neither. -->
 				<span
-					class="bg-background/80 text-muted-foreground absolute bottom-0.5 left-0.5 rounded px-1 text-[10px] tabular-nums backdrop-blur"
+					class="bg-background/80 text-muted-foreground absolute bottom-0.5 left-0.5 rounded px-1 text-xs tabular-nums backdrop-blur"
 				>
 					{offset + i + 1}
 				</span>

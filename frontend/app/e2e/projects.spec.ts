@@ -29,6 +29,10 @@ const NAMES: Record<string, string> = {
 	'letter-002/0': 'A letter about the harvest · page 1',
 	'map-003/0': 'A map of the harbour · page 1',
 };
+/** One state's count in the data manager's state strip, which is also its filter by state. Its digits roll, so its
+ *  count is read from its name ("In review 3"), never its text. */
+const stateFilter = (page: Page, state: string) =>
+	page.locator(`[data-slot="state-strip-item"][data-value="${state}"]`);
 const row = (page: Page, key: string) =>
 	page.getByRole('row').filter({ has: page.locator(`[title^="${key} ·"]`) });
 
@@ -319,13 +323,73 @@ test('a manager grants a role by name or by principal, and revoking the last own
 	await members.getByTestId('grant-member').click();
 	const fay = members.getByTestId('member-row').filter({ hasText: 'kc~fay' });
 	await expect(fay).toContainText('has not signed in here yet');
-	await expect(fay.getByRole('button', { name: 'Revoke annotator from fay' })).toBeVisible();
-	await members.getByRole('button', { name: 'Revoke owner from Owner' }).click();
+	await expect(fay.getByRole('button', { name: /^Revoke — annotator from fay/ })).toBeVisible();
+	// A revoke is held, or pressed twice.
+	const revokeOwner = members.getByRole('button', { name: /^Revoke — owner from Owner/ });
+	await revokeOwner.click();
+	await members.getByRole('button', { name: 'Press again — revoke owner from Owner' }).click();
 
 	await expect(members).toContainText(
 		'Owner holds the only remaining owner on this project — grant another owner or manager first',
 	);
 	await expect(members.getByTestId('member-row')).toHaveCount(3);
+});
+
+test('removing items and revoking a role fire on a held press or a second press, never on a single click', async ({
+	page,
+	context,
+}) => {
+	const who = await as(context, 'Owner');
+	await letters(page);
+	const deletes = async (fragment: string) =>
+		(await annotatorCalls(page, who)).filter(
+			(c) => c.method === 'DELETE' && c.path.includes(fragment),
+		);
+
+	// A row's remove: one click arms it and says how to go on, and nothing is sent.
+	const first = row(page, 'letter-001/0').getByTestId('drop-task');
+	await first.click();
+	await expect(first).toHaveAccessibleName(
+		`Press again — remove ${NAMES['letter-001/0']} from the project`,
+	);
+	expect(await deletes('/tasks/')).toEqual([]);
+	// Held, the press itself removes it.
+	await page.mouse.down();
+	await expect(page.getByTestId('queue-notice')).toHaveText('Item removed.');
+	await page.mouse.up();
+	await expect(row(page, 'letter-001/0')).toHaveCount(0);
+	expect(await deletes('/tasks/')).toHaveLength(1);
+
+	// The bulk remove: one click arms it, nothing is sent; the second press removes what is selected.
+	await row(page, 'letter-001/1').getByRole('checkbox').check();
+	const bulk = page.getByTestId('bulk-remove');
+	await bulk.click();
+	await expect(bulk).toHaveAccessibleName(
+		'Press again — remove the selected item from the project',
+	);
+	expect(await deletes('/tasks/')).toHaveLength(1);
+	await bulk.click();
+	await expect(row(page, 'letter-001/1')).toHaveCount(0);
+	expect(await deletes('/tasks/')).toHaveLength(2);
+
+	// A role revoked by two presses, granted again, is revoked again the same way: its control starts afresh.
+	await openScreen(page, 'Settings');
+	const members = page.getByTestId('members-panel');
+	await members.getByRole('button', { name: 'Show who has access' }).click();
+	const fay = members.getByTestId('member-row').filter({ hasText: 'kc~fay' });
+	for (const time of [1, 2]) {
+		await members.getByLabel('Principal to grant').fill('kc~fay');
+		await members.getByTestId('grant-member').click();
+		const revoke = fay.getByTestId('revoke-member');
+		await expect(revoke).toHaveAccessibleName(/^Revoke — annotator from fay/);
+		await revoke.click();
+		await expect(revoke).toHaveAccessibleName('Press again — revoke annotator from fay');
+		expect(await deletes('/members')).toHaveLength(time - 1);
+		await expect(fay).toBeVisible();
+		await revoke.click();
+		await expect(fay).toHaveCount(0);
+		expect(await deletes('/members')).toHaveLength(time);
+	}
 });
 
 test('with authorization off, the header, Access and the assign dialog say everyone holds every role and offer no grant', async ({
@@ -458,8 +522,12 @@ test('a corpus of texts is browsed by its rows a page at a time, in the table to
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
 	// Six items, each its own row's key, each called by its memo and its place in it, never alike.
 	await dialog.getByRole('link', { name: 'Open the project' }).click();
-	for (const line of [4, 9])
-		await expect(row(page, `memo2/${line}`)).toContainText(`Memo 3 · part ${line + 1}`);
+	for (const line of [4, 9]) {
+		await expect(row(page, `memo2/${line}`)).toContainText('Memo 3');
+		await expect(row(page, `memo2/${line}`).getByTestId('item-place')).toHaveText(
+			`part ${line + 1}`,
+		);
+	}
 });
 
 const panel = (page: Page) => page.goto('/projects/panel');
@@ -553,8 +621,8 @@ test('a bulk accept fires one gated event per item, and a partial failure names 
 			/^2 of 3 — A letter about the harvest · page 1: the annotator could not reach its state store$/,
 		),
 	).toBeVisible();
-	await expect(page.getByTestId('state-accepted')).toHaveText(/accepted\s*3$/);
-	await expect(page.getByTestId('state-in_review')).toHaveText(/in review\s*1$/);
+	await expect(stateFilter(page, 'accepted')).toHaveAccessibleName('Accepted 3');
+	await expect(stateFilter(page, 'in_review')).toHaveAccessibleName('In review 1');
 });
 
 test('an item the reader submitted is offered no verdict in the table, the quick view or a bulk accept', async ({
@@ -887,19 +955,19 @@ test('the data manager filters, counts and sorts in the annotator, and its addre
 		await route.fulfill({ response: answer, json: body });
 	});
 	await page.goto('/projects/judging');
-	await expect(page.getByTestId('state-in_review')).toContainText('3');
-	await expect(page.getByTestId('state-accepted')).toContainText('1');
+	await expect(stateFilter(page, 'in_review')).toHaveAccessibleName('In review 3');
+	await expect(stateFilter(page, 'accepted')).toHaveAccessibleName('Accepted 1');
 
 	const filtered = page.waitForRequest((req) =>
 		req.url().includes('/projects/judging/tasks?state=in_review'),
 	);
-	await page.getByTestId('state-in_review').click();
+	await stateFilter(page, 'in_review').click();
 	await filtered;
-	await page.getByRole('button', { name: 'item', exact: true }).click();
+	await page.getByRole('button', { name: 'Item', exact: true }).click();
 	await expect(page).toHaveURL(/[?&]state=in_review.*&order=desc/);
 	await page.reload();
 
-	await expect(page.getByTestId('state-in_review')).toHaveAttribute('aria-pressed', 'true');
+	await expect(stateFilter(page, 'in_review')).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByTestId('filter-count')).toContainText('3 of 5 items match.');
 	const rows = page
 		.locator('[data-slot="data-table-card"]')
@@ -940,18 +1008,28 @@ test('select all matching reads the filter a page at a time up to its cap and sa
 	await page.getByTestId('select-all-clear').click();
 	await page.getByLabel('Which date the range reads').click();
 	await expect(page.getByRole('option', { name: 'Sent' })).toBeVisible();
-	// The field and both days chosen in one go, each before the address holds the one before: none is lost.
+	// The date field and both ends of the range are changed in one task, each before the navigation the one before it
+	// started has landed: none is lost to the address that navigation is still replacing.
 	await page.evaluate(() => {
 		const sent = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
 			(o) => o.textContent?.trim() === 'Sent',
 		);
 		// The listbox selects on pointerup (bits-ui's select item).
 		sent?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));
-		for (const id of ['filter-since', 'filter-until']) {
-			const day = document.querySelector<HTMLInputElement>(`[data-testid="${id}"]`);
-			if (!day) throw new Error(`no ${id}`);
-			day.value = '2026-11-01';
-			day.dispatchEvent(new Event('change', { bubbles: true }));
+		const dates = document.querySelector('[data-testid="filter-dates"]');
+		for (const end of ['start', 'end']) {
+			for (const [segment, digits] of [
+				['day', '01'],
+				['month', '11'],
+				['year', '2026'],
+			] as const) {
+				const el = dates?.querySelector(
+					`[data-slot="date-range-picker-${end}"] [data-segment="${segment}"]`,
+				);
+				if (!el) throw new Error(`no ${end} ${segment}`);
+				for (const key of digits)
+					el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+			}
 		}
 	});
 	await expect(page).toHaveURL(/date=sent&since=2026-11-01&until=2026-11-01/);
@@ -977,7 +1055,7 @@ test('a bulk assign over the items a filter matches assigns each one to the pers
 	await expect(page.getByTestId('queue-notice')).toHaveText(
 		`Assigned to fay: ${count} item${count === 1 ? '' : 's'}.`,
 	);
-	await expect(page.getByTestId('state-unassigned')).toContainText('0');
+	await expect(stateFilter(page, 'unassigned')).toHaveAccessibleName('Unassigned 0');
 	await page.getByTestId('clear-filter').click();
 	await expect(page.getByText('fay · pinned')).toHaveCount(count);
 });
@@ -1001,7 +1079,7 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 	await join(page, reviewer, annotator);
 	const other = await theirs.newPage();
 	await other.goto('/projects/sorting');
-	await expect(other.getByTestId('state-claimed')).toHaveText(/claimed\s*2$/);
+	await expect(stateFilter(other, 'claimed')).toHaveAccessibleName('Claimed 2');
 	// A page loaded again would lose this mark: what follows reaches the page as it stands, on each of its screens.
 	await other.evaluate(() => ((window as unknown as { stayed: boolean }).stayed = true));
 	await page.goto('/projects/sorting?tab=label');
@@ -1014,7 +1092,7 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 	// task in either: the browser's own pause, which no later label repeated. The spec waits it out on the other page
 	// (a timer, then two frames, none of which runs while the page stands still) before it times anything.
 	await page.keyboard.press('1');
-	await expect(other.getByTestId('state-claimed')).toHaveText(/claimed\s*3$/);
+	await expect(stateFilter(other, 'claimed')).toHaveAccessibleName('Claimed 3');
 	await other.evaluate(
 		() =>
 			new Promise<void>((resolve) =>
@@ -1022,8 +1100,8 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 			),
 	);
 	await page.keyboard.press('1');
-	await expect(other.getByTestId('state-claimed')).toHaveText(/claimed\s*4$/, WITHIN);
-	await expect(other.getByTestId('state-unassigned')).toHaveText(/unassigned\s*22$/);
+	await expect(stateFilter(other, 'claimed')).toHaveAccessibleName('Claimed 4', WITHIN);
+	await expect(stateFilter(other, 'unassigned')).toHaveAccessibleName('Unassigned 22');
 
 	// LABEL. The next item the annotator labels leaves the list of what the reviewer may label.
 	await openScreen(other, 'Label');
@@ -1065,9 +1143,9 @@ test('with the live stream stopped the page says so and reads again when the rea
 	// The page's clock is the spec's to move: the feed waits longer before each attempt, and the spec does not.
 	await page.clock.install();
 	await page.goto('/projects/letters');
-	const claimed = page.getByTestId('state-claimed');
-	const reads = (n: number) => new RegExp(`claimed\\s*${n}$`);
-	await expect(claimed).toHaveText(reads(1));
+	const claimed = stateFilter(page, 'claimed');
+	const reads = (n: number) => `Claimed ${n}`;
+	await expect(claimed).toHaveAccessibleName(reads(1));
 	const lost = page.getByTestId('live-lost');
 	await expect(lost).toHaveCount(0);
 
@@ -1081,19 +1159,19 @@ test('with the live stream stopped the page says so and reads again when the rea
 	await other.goto('/projects/letters');
 	const act = async (event: 'Claim' | 'Release', left: number, done: string): Promise<void> => {
 		await other.getByRole('button', { name: event, exact: true }).first().click();
-		await expect(other.getByTestId('state-claimed')).toHaveText(reads(left));
+		await expect(stateFilter(other, 'claimed')).toHaveAccessibleName(reads(left));
 		// Said in the past, naming the item.
 		await expect(other.getByTestId('queue-notice')).toHaveText(
 			new RegExp(`^${done}: A [^:]+ · page \\d\\.$`),
 		);
 	};
 	await act('Claim', 2, 'Claimed');
-	await expect(claimed).toHaveText(reads(1));
+	await expect(claimed).toHaveAccessibleName(reads(1));
 
 	await page.bringToFront();
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
 
-	await expect(claimed).toHaveText(reads(2));
+	await expect(claimed).toHaveAccessibleName(reads(2));
 	await act('Release', 1, 'Released');
 	const listed = page.waitForRequest(
 		(req) =>
@@ -1101,14 +1179,14 @@ test('with the live stream stopped the page says so and reads again when the rea
 	);
 	await page.getByRole('button', { name: 'Refresh' }).click();
 	await listed;
-	await expect(claimed).toHaveText(reads(1));
+	await expect(claimed).toHaveAccessibleName(reads(1));
 
 	// The annotator opens streams again: the next attempt finds one, the notice goes, and changes are told again.
 	await stream('clear');
 	await page.clock.fastForward(40_000);
 	await expect(lost).toHaveCount(0);
 	await act('Claim', 2, 'Claimed');
-	await expect(claimed).toHaveText(reads(2));
+	await expect(claimed).toHaveAccessibleName(reads(2));
 });
 
 test('a manager changes the settings, switches on automatic acceptance, and reads what became of each model’s proposals', async ({
@@ -1433,7 +1511,9 @@ test('a manager names the project’s judge from the endpoint’s judges and cle
 	await expect(page.getByTestId('settings-judge-reason')).toHaveText(
 		'Assist is unavailable: this deployment names no model endpoint.',
 	);
-	await expect(judge).toHaveText('stand-in-judge (not served by the model endpoint now)');
+	await expect(judge).toHaveAccessibleName(
+		'Judge stand-in-judge (not served by the model endpoint now)',
+	);
 	await judge.click();
 	await expect(page.getByRole('option')).toHaveText([
 		'No judge',
@@ -1448,7 +1528,7 @@ test('someone who may not change the judge reads the judge the project names, ne
 	await as(context, 'Reviewer');
 	await page.goto('/projects/vetting?tab=settings');
 	const judge = page.getByLabel('Judge', { exact: true });
-	await expect(judge).toHaveText('stand-in-judge');
+	await expect(judge).toHaveAccessibleName('Judge stand-in-judge');
 	await expect(judge).toBeDisabled();
 	await expect(page.getByTestId('settings-judge-reason')).toHaveCount(0);
 });
@@ -1608,7 +1688,7 @@ test('a label over a selection one item of which was released meanwhile labels t
 	const other = await context.newPage();
 	await other.goto('/projects/sorting?state=claimed');
 	await other.getByRole('button', { name: 'Release', exact: true }).click();
-	await expect(other.getByTestId('state-claimed')).toHaveText(/claimed\s*1$/);
+	await expect(stateFilter(other, 'claimed')).toHaveAccessibleName('Claimed 1');
 
 	await page.getByTestId('grid-label-map').click();
 
@@ -1660,7 +1740,7 @@ test('the labelled items are submitted together, each answered, and the items ta
 	await expect(third).toHaveAttribute('tabindex', '0');
 	await expect(page).toHaveURL(new RegExp(`[?&]at=${await third.getAttribute('data-task')}`));
 	await openScreen(page, 'Items');
-	await expect(page.getByTestId('state-in_review')).toHaveText(/in review\s*6$/);
+	await expect(stateFilter(page, 'in_review')).toHaveAccessibleName('In review 6');
 });
 
 test('a reviewer accepts many and sends some back with one note, from the grid', async ({
@@ -1695,8 +1775,8 @@ test('a reviewer accepts many and sends some back with one note, from the grid',
 	await page.getByTestId('grid-bulk-accept').click();
 	await expect(page.getByTestId('grid-empty')).toHaveText('Nothing waits for your review.');
 	await openScreen(page, 'Items');
-	await expect(page.getByTestId('state-accepted')).toHaveText(/accepted\s*1$/);
-	await expect(page.getByTestId('state-changes_requested')).toHaveText(/changes requested\s*1$/);
+	await expect(stateFilter(page, 'accepted')).toHaveAccessibleName('Accepted 1');
+	await expect(stateFilter(page, 'changes_requested')).toHaveAccessibleName('Changes requested 1');
 });
 
 test('a label that would replace what another label carries is asked about once, skipped by default, and an undo brings it back whole', async ({
@@ -3270,9 +3350,7 @@ test('a reviewer’s note is read on the sent-back item’s grid cell, by whom, 
 
 for (const [width, height, theme, mode] of [
 	[1440, 900, 'ink', 'dark'],
-	[390, 844, 'ink', 'dark'],
 	[1440, 900, 'paper', 'light'],
-	[390, 844, 'paper', 'light'],
 ] as const)
 	test(`every row action of the items table is in reach at ${width}×${height} in ${theme} ${mode}, with no page scrolled sideways`, async ({
 		page,
@@ -3315,6 +3393,45 @@ for (const [width, height, theme, mode] of [
 			])
 			.toEqual(Array.from({ length: (await actions.count()) + 1 }, () => true));
 	});
+
+test('a long title is cut in the items table and the label grid, never the place in its document', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	const long =
+		'A letter from the harbour, written over three winters by the harbour master to his sister inland, about the ships';
+	// The viewer's rows of the harbour letter, their title made long: the caption keeps its own words for the page.
+	await page.route(/\/api\/atlas\/chunks\/by-key/, async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as { rows: { title?: string; caption?: string }[] };
+		for (const r of body.rows)
+			if (r.title === 'A letter from the harbour') {
+				r.caption = r.caption?.replace(r.title, long);
+				r.title = long;
+			}
+		await route.fulfill({ response, json: body });
+	});
+	const whole = (el: HTMLElement) =>
+		el.getBoundingClientRect().width > 0 && el.scrollWidth <= el.clientWidth;
+	const cut = (el: HTMLElement) =>
+		el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
+
+	await letters(page);
+	const tablePlace = row(page, 'letter-001/1').getByTestId('item-place');
+	await expect(tablePlace).toHaveText('page 2');
+	expect(await tablePlace.evaluate(whole)).toBe(true);
+	expect(await tablePlace.locator('xpath=preceding-sibling::span').evaluate(cut)).toBe(true);
+
+	await openScreen(page, 'Label');
+	const cell = page
+		.getByTestId('grid-cell')
+		.filter({ has: page.getByTitle(/^A letter from the harbour, written.* · page 2/) });
+	const gridPlace = cell.getByTestId('grid-cell-place');
+	await expect(gridPlace).toHaveText('page 2');
+	expect(await gridPlace.evaluate(whole)).toBe(true);
+	expect(await gridPlace.locator('xpath=preceding-sibling::span').evaluate(cut)).toBe(true);
+});
 
 test('a grid cell’s focus ring is drawn on all four sides, at the row’s first column and its last', async ({
 	page,

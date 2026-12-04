@@ -62,7 +62,7 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { bulkActions, targetsFor } from './bulk-events.ts';
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
-	import { itemName } from './item-name.ts';
+	import { itemNameParts } from './item-name.ts';
 	import GridAskPanel from './GridAskPanel.svelte';
 	import MediaThumb from './MediaThumb.svelte';
 	import { ANNOTATOR_HINT, EVENT_LABELS, taskStateVariant } from './presentation.ts';
@@ -254,17 +254,26 @@
 	);
 	function described(task: TaskDetail): {
 		name: string;
+		/** The name's two parts, so the cell cuts the title and keeps where in the document the item is. */
+		title: string;
+		sep: string;
+		place: string;
 		text: string | null;
 		seconds: number | null;
 	} {
 		const row = rowFor(task, rowIndex);
 		const view = task.source.where ? viewReads.get(task.source.where)?.current : undefined;
 		const fallback = task.source.keys[0] ?? task.task_id;
-		if (!row || !view) return { name: fallback, text: null, seconds: null };
+		if (!row || !view)
+			return { name: fallback, title: fallback, sep: '', place: '', text: null, seconds: null };
 		// What the editor opens on: the item's own text where its work holds it (the listing's `work.text`), else its row's.
 		const body = task.media?.kind === 'text' ? (task.work?.text ?? view.body(row)) : '';
+		const { title, sep, place } = itemNameParts(view, row);
 		return {
-			name: itemName(view, row),
+			name: `${title}${sep}${place}`,
+			title,
+			sep,
+			place,
 			text: body ? excerpt(body) : null,
 			seconds: task.media?.kind === 'audio' ? view.duration(row) : null,
 		};
@@ -1158,7 +1167,7 @@
 </script>
 
 {#snippet keyHint(key: string)}
-	<kbd class="bg-muted text-foreground border px-1 font-mono text-[11px]">{key}</kbd>
+	<kbd class="bg-muted text-foreground border px-1 font-mono text-xs">{key}</kbd>
 {/snippet}
 
 <div class="flex min-w-0 flex-col gap-3" data-testid="label-grid-panel">
@@ -1710,8 +1719,12 @@
 							{/if}
 							<div class="flex min-w-0 flex-col gap-1 p-2">
 								<div class="flex min-w-0 items-center gap-1">
-									<span class="truncate text-xs" title={`${about.name} · ${task.task_id}`}
-										>{about.name}</span
+									<!-- The title is cut, never where in the document the item is: two pages of a letter differ by it. -->
+									<span class="flex min-w-0 gap-1 text-xs" title={`${about.name} · ${task.task_id}`}
+										><span class="truncate">{about.title}</span>{#if about.place}<span
+												class="text-muted-foreground shrink-0"
+												data-testid="grid-cell-place">{about.place}</span
+											>{/if}</span
 									>
 									<!-- `link` resolves the path through `linkWith`, with the reader's project after it. -->
 									<!-- eslint-disable svelte/no-navigation-without-resolve -->
@@ -1740,7 +1753,7 @@
 								>
 									{#each held as c (c.name)}
 										<span
-											class="bg-secondary text-secondary-foreground inline-flex items-center gap-1 px-1.5 text-[11px]"
+											class="bg-secondary text-secondary-foreground inline-flex items-center gap-1 px-1.5 text-xs"
 										>
 											<span
 												class="size-2 shrink-0"
@@ -1750,11 +1763,11 @@
 											{c.name}
 										</span>
 									{:else}
-										<span class="text-muted-foreground text-[11px]">no label</span>
+										<span class="text-muted-foreground text-xs">no label</span>
 									{/each}
 									{#each gridLabelsOf(tagsOf(task), labels, true) as c (c.name)}
 										<span
-											class="text-muted-foreground inline-flex items-center gap-1 border border-dashed px-1.5 text-[11px]"
+											class="text-muted-foreground inline-flex items-center gap-1 border border-dashed px-1.5 text-xs"
 											title="suggested by a model: kept by nobody yet; its label key keeps it"
 											data-testid="grid-cell-suggested"
 										>
@@ -1768,22 +1781,22 @@
 									{/each}
 								</div>
 								<div class="flex flex-col items-start gap-1">
-									<Badge variant={taskStateVariant(task.state)} class="text-[10px]">
+									<Badge variant={taskStateVariant(task.state)} class="text-xs">
 										{task.state.replace('_', ' ')}
 									</Badge>
 									{#if detailedIn(tagsOf(task), gridNames)}
 										<span
-											class="text-muted-foreground text-[11px]"
+											class="text-muted-foreground text-xs"
 											title="its label carries text, attributes, links or a model's proposal, which a new label would replace"
 											data-testid="grid-cell-details"
 										>
-											has details
+											has text, attributes or links
 										</span>
 									{/if}
 									{#if autoAcceptedText(tagsOf(task))}
 										<!-- Labels its model accepted with no person (ADR 0031): which model, version and score. -->
 										<span
-											class="text-muted-foreground text-[11px]"
+											class="text-muted-foreground text-xs"
 											title={autoAcceptedText(tagsOf(task))}
 											data-testid="grid-cell-accepted-by-model"
 										>
@@ -1792,7 +1805,7 @@
 									{/if}
 									{#if (task.work?.proposals ?? 0) > 0}
 										<span
-											class="bg-warning/15 text-foreground px-1.5 text-[11px]"
+											class="bg-warning/15 text-foreground px-1.5 text-xs"
 											title="a model's proposals nobody kept or removed: the item is not submitted until each is"
 											data-testid="grid-cell-proposals"
 										>
@@ -1801,17 +1814,17 @@
 									{/if}
 									{#if note}
 										<p
-											class="text-foreground border-warning line-clamp-2 min-w-0 border-l-2 pl-1.5 text-[11px] break-words group-focus:line-clamp-none"
+											class="text-foreground border-warning line-clamp-2 min-w-0 border-l-2 pl-1.5 text-xs break-words group-focus:line-clamp-none"
 											title={`${personName(note.by, listing?.people)}: ${note.message}`}
 											data-testid="grid-cell-note"
 										>
-											<span class="font-medium">{personName(note.by, listing?.people)}:</span>
+											{personName(note.by, listing?.people)}:
 											{note.message}
 										</p>
 									{/if}
 									{#if proposedLine}
 										<span
-											class="text-muted-foreground line-clamp-2 min-w-0 text-[11px] break-words group-focus:line-clamp-none"
+											class="text-muted-foreground line-clamp-2 min-w-0 text-xs break-words group-focus:line-clamp-none"
 											title={proposedLine}
 											data-testid="grid-cell-assisted"
 										>
@@ -1820,7 +1833,7 @@
 									{/if}
 									{#if outcome?.status === 'done' && outcome.left}
 										<span
-											class="text-destructive line-clamp-2 min-w-0 text-[11px] break-words group-focus:line-clamp-none"
+											class="text-destructive line-clamp-2 min-w-0 text-xs break-words group-focus:line-clamp-none"
 											title={markerText('left-out', outcome.left)}
 											data-testid="grid-cell-left-out"
 										>
@@ -1829,7 +1842,7 @@
 									{/if}
 									{#if outcome?.status === 'done' && outcome.stays}
 										<span
-											class="text-destructive line-clamp-2 min-w-0 text-[11px] break-words group-focus:line-clamp-none"
+											class="text-destructive line-clamp-2 min-w-0 text-xs break-words group-focus:line-clamp-none"
 											title={outcome.stays}
 											data-testid="grid-cell-stays"
 										>
@@ -1838,7 +1851,7 @@
 									{/if}
 									{#if outcome?.status === 'unchanged'}
 										<span
-											class="text-muted-foreground line-clamp-2 min-w-0 text-[11px] break-words group-focus:line-clamp-none"
+											class="text-muted-foreground line-clamp-2 min-w-0 text-xs break-words group-focus:line-clamp-none"
 											title={outcome.text}
 											data-testid="grid-cell-unchanged"
 										>
@@ -1847,7 +1860,7 @@
 									{/if}
 									{#if outcome?.status === 'refused'}
 										<span
-											class="text-destructive line-clamp-2 min-w-0 text-[11px] break-words group-focus:line-clamp-none"
+											class="text-destructive line-clamp-2 min-w-0 text-xs break-words group-focus:line-clamp-none"
 											title={markerText('refused', outcome.text)}
 											data-testid="grid-cell-refused"
 										>
@@ -1856,7 +1869,7 @@
 										</span>
 									{:else if outcome?.status === 'not-attempted'}
 										<span
-											class="text-muted-foreground line-clamp-2 min-w-0 text-[11px] break-words group-focus:line-clamp-none"
+											class="text-muted-foreground line-clamp-2 min-w-0 text-xs break-words group-focus:line-clamp-none"
 											title={markerText('not-attempted', outcome.text)}
 											data-testid="grid-cell-skipped"
 										>
@@ -1901,7 +1914,7 @@
 										/>
 										{#if editor.refused}
 											<p
-												class="text-destructive text-[11px]"
+												class="text-destructive text-xs"
 												role="alert"
 												data-testid="grid-text-refused"
 											>
@@ -1914,7 +1927,7 @@
 											>
 											<Button size="xs" variant="ghost" onclick={closeText}>Cancel</Button>
 										</div>
-										<p class="text-muted-foreground text-[11px]">
+										<p class="text-muted-foreground text-xs">
 											Enter saves (Shift+Enter for a new line), Escape cancels.
 										</p>
 									</div>

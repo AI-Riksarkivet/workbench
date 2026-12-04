@@ -44,7 +44,7 @@
 	data-testid="text-lane"
 >
 	<div class="flex items-center justify-between px-3 py-1">
-		<span class="text-muted-foreground text-xs font-medium"
+		<span class="text-muted-foreground text-xs"
 			>Text · {lines.length} line{lines.length === 1 ? '' : 's'} · select a stretch to mark it</span
 		>
 		<Button

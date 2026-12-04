@@ -14,7 +14,7 @@
 </script>
 
 <section class="flex flex-col gap-2 border-t pt-3" data-testid="model-outcomes">
-	<h2 class="text-muted-foreground text-xs font-medium uppercase">Models</h2>
+	<h3 class="text-lg">Models</h3>
 	<p class="text-muted-foreground text-xs">
 		What people did with each model version's proposals, and how often a person's check of an
 		automatic acceptance overturned the model (sent the item back, or changed or removed a label it
@@ -31,16 +31,16 @@
 		<table class="w-full text-sm">
 			<thead class="text-muted-foreground text-left text-xs">
 				<tr>
-					<th class="py-1 font-medium">Model · version</th>
-					<th class="py-1 text-right font-medium">Kept</th>
-					<th class="py-1 text-right font-medium">Changed</th>
-					<th class="py-1 text-right font-medium">Removed</th>
-					<th class="py-1 text-right font-medium">Waiting</th>
-					<th class="py-1 text-right font-medium" data-testid="outcome-auto-header"
+					<th class="py-1">Model · version</th>
+					<th class="py-1 text-right">Kept</th>
+					<th class="py-1 text-right">Changed</th>
+					<th class="py-1 text-right">Removed</th>
+					<th class="py-1 text-right">Waiting</th>
+					<th class="py-1 text-right" data-testid="outcome-auto-header"
 						>Accepted by model (standing)</th
 					>
-					<th class="py-1 text-right font-medium">Checked</th>
-					<th class="py-1 text-right font-medium">Overturned</th>
+					<th class="py-1 text-right">Checked</th>
+					<th class="py-1 text-right">Overturned</th>
 				</tr>
 			</thead>
 			<tbody>

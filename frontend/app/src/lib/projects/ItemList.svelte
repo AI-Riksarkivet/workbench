@@ -65,7 +65,7 @@
 			<!-- `href` is resolved by `linkWith`. -->
 			<!-- eslint-disable svelte/no-navigation-without-resolve -->
 			<a
-				class="min-w-0 truncate font-medium underline-offset-2 hover:underline"
+				class="min-w-0 truncate underline-offset-2 hover:underline"
 				href={href(task)}
 				title={task.task_id}>{nameOf(task)}</a
 			>

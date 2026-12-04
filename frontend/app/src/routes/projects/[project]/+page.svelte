@@ -213,7 +213,7 @@
 	{:else if !answer.ok && (answer.status === 403 || answer.status === 404)}
 		<!-- A 403 and a 404 read the same: the annotator keeps a project's existence to those who may view it. -->
 		<div class="flex flex-col gap-1 p-6 text-sm" data-testid="project-unseen">
-			<h1 class="text-lg font-semibold">No project {projectId} that you can see</h1>
+			<h1 class="text-lg">No project {projectId} that you can see</h1>
 			<p class="text-muted-foreground">It does not exist, or you hold no role on it.</p>
 			<p class="text-muted-foreground break-words">Details: {answer.detail}</p>
 			<!-- `back` resolves the path through `linkWith`, with the reader's project after it. -->
@@ -237,7 +237,7 @@
 						<ArrowLeft class="size-4" />
 					</Button>
 					<div class="min-w-0">
-						<h1 class="flex flex-wrap items-center gap-2 text-2xl font-semibold break-words">
+						<h1 class="flex flex-wrap items-center gap-2 text-2xl break-words">
 							{name}
 							<Badge variant={projectStateVariant(project.state)}
 								>{project.state.replace('_', ' ')}</Badge
@@ -282,7 +282,7 @@
 					class="bg-muted/40 max-w-3xl rounded-md border px-3 py-2 text-sm"
 					data-testid="instructions"
 				>
-					<h2 class="text-muted-foreground text-xs font-medium uppercase">Instructions</h2>
+					<h2 class="text-base">Instructions</h2>
 					<p class="mt-1 whitespace-pre-line">{project.instructions}</p>
 				</div>
 			{/if}
@@ -293,7 +293,7 @@
 
 			<!-- The screen the address chooses (`?tab=`), reached from the sidebar's rows of the project; its name heads it. -->
 			<section class="flex min-w-0 flex-col gap-3" aria-labelledby="project-screen">
-				<h2 id="project-screen" class="text-lg font-semibold" data-testid="project-screen">
+				<h2 id="project-screen" class="text-xl" data-testid="project-screen">
 					{screenTitle}
 				</h2>
 
@@ -372,7 +372,7 @@
 							<ModelOutcomes {projectId} />
 						{/if}
 						<section class="flex flex-col gap-2 border-t pt-3" data-testid="settings-labels">
-							<h2 class="text-muted-foreground text-xs font-medium uppercase">Labels</h2>
+							<h3 class="text-lg">Labels</h3>
 							{#if project.ontology.kind}
 								<div class="flex items-center gap-1.5 text-sm" data-testid="task-kind-chip">
 									<span class="text-muted-foreground text-xs">Task type:</span>

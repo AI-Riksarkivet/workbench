@@ -1021,7 +1021,7 @@
 						{@const label = r.index >= 0 ? labelOf(r.index) : ''}
 						{#if label && r.end > v.start && r.start < v.end}
 							<span
-								class="text-foreground pointer-events-none absolute truncate px-1 text-[11px] leading-5 font-medium"
+								class="text-foreground pointer-events-none absolute truncate px-1 text-xs leading-5"
 								style:left={`${Math.max(0, xOf(v, r.start, width))}px`}
 								style:width={`${Math.max(0, xOf(v, Math.min(r.end, v.end), width) - Math.max(0, xOf(v, r.start, width)))}px`}
 								style:top={`${top(`regions:${lanes.get(r.index) ?? 0}`) + 2}px`}

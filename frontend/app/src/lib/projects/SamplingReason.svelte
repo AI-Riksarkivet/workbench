@@ -29,7 +29,7 @@
 </script>
 
 {#if chip || why}
-	<span class="flex min-w-0 flex-wrap items-center gap-1 text-[11px]">
+	<span class="flex min-w-0 flex-wrap items-center gap-1 text-xs">
 		{#if chip && detail.length > 0}
 			<Tooltip.Provider>
 				<Tooltip.Root>

@@ -35,12 +35,15 @@ export function leaseView(
 	};
 }
 
-/** `mm:ss` under an hour, `h:mm:ss` above — the countdown chip's text. */
+/** How long a claim has left, in words a person reads at a glance ("21 min left", "1 h 5 min left"), never a clock:
+ *  whole minutes rounded down, so a claim is never said to hold more time than it does, and "under 1 min left" in its
+ *  last minute. */
 export function formatLease(secondsLeft: number): string {
 	const s = Math.max(0, secondsLeft);
-	const hours = Math.floor(s / 3600);
-	const minutes = Math.floor((s % 3600) / 60);
-	const seconds = s % 60;
-	const mmss = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-	return hours > 0 ? `${hours}:${mmss}` : mmss;
+	if (s < 60) return 'under 1 min left';
+	const minutes = Math.floor(s / 60);
+	if (minutes < 60) return `${minutes} min left`;
+	const hours = Math.floor(minutes / 60);
+	const rest = minutes % 60;
+	return rest === 0 ? `${hours} h left` : `${hours} h ${rest} min left`;
 }

@@ -108,7 +108,7 @@
 	<div class="flex flex-col gap-3">
 		<label class="flex flex-col gap-1 text-sm">
 			<span>Label classes <span class="text-muted-foreground">(comma-separated)</span></span>
-			<Input bind:value={classesText} placeholder="person, ship, signature" />
+			<Input bind:value={classesText} placeholder="e.g. person, ship, signature" />
 		</label>
 		<label class="flex flex-col gap-1 text-sm">
 			<span>Shape kind</span>

@@ -619,7 +619,7 @@
 					class="bg-background/95 absolute inset-0 z-20 flex flex-col items-center justify-center gap-1 p-6 text-center text-sm"
 					data-testid="canvas-refusal"
 				>
-					<p class="font-medium">This item cannot be opened on the canvas.</p>
+					<p>This item cannot be opened on the canvas.</p>
 					<p class="text-muted-foreground break-words">{refusal}</p>
 				</div>
 			{/if}

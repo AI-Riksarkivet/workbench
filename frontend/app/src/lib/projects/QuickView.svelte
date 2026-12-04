@@ -86,7 +86,7 @@
 		<div class="flex shrink-0 flex-col gap-1">
 			<div class="flex items-center gap-2">
 				<h2
-					class="min-w-0 truncate text-sm font-medium"
+					class="min-w-0 truncate text-sm"
 					title={task.source.keys.join(', ')}
 					data-testid="quick-name"
 				>
@@ -200,7 +200,7 @@
 				<ul class="text-muted-foreground flex flex-col gap-1 text-xs">
 					{#each task.review_notes as note, i (i)}
 						<li>
-							<span class="font-medium"><PersonName principal={note.by} {people} />:</span>
+							<PersonName principal={note.by} {people} />:
 							{note.message}
 						</li>
 					{/each}
@@ -213,7 +213,7 @@
 		     pointing at a row that is no longer in view. That is recoverable and must say so. -->
 		<div class="flex flex-col gap-1">
 			<div class="flex items-center gap-2">
-				<h2 class="text-sm font-medium">Item not in view</h2>
+				<h2 class="text-sm">Item not in view</h2>
 				<Button
 					variant="ghost"
 					size="icon-sm"

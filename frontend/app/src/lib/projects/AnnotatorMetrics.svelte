@@ -15,20 +15,18 @@
 
 {#if rows.length > 0}
 	<section class="flex flex-col gap-2" data-testid="annotator-metrics">
-		<h2 class="text-muted-foreground text-xs font-medium uppercase">People</h2>
+		<h3 class="text-lg">People</h3>
 		<div class="overflow-x-auto">
 			<table class="w-full min-w-[32rem] text-sm">
 				<thead>
 					<tr class="text-muted-foreground border-b text-xs">
-						<th class="py-1 text-left font-medium">Who</th>
-						<th class="py-1 text-right font-medium" title="Items they hold, not yet submitted"
-							>Open</th
-						>
-						<th class="py-1 text-right font-medium">Submitted</th>
-						<th class="py-1 text-right font-medium">Accepted</th>
-						<th class="py-1 text-right font-medium" title="Sent back for changes">Changes</th>
-						<th class="py-1 text-right font-medium">Accept rate</th>
-						<th class="py-1 text-right font-medium">Reviewed</th>
+						<th class="py-1 text-left">Who</th>
+						<th class="py-1 text-right" title="Items they hold, not yet submitted">Open</th>
+						<th class="py-1 text-right">Submitted</th>
+						<th class="py-1 text-right">Accepted</th>
+						<th class="py-1 text-right" title="Sent back for changes">Changes</th>
+						<th class="py-1 text-right">Accept rate</th>
+						<th class="py-1 text-right">Reviewed</th>
 					</tr>
 				</thead>
 				<tbody>

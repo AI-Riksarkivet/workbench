@@ -343,7 +343,7 @@
 									m,
 									'end',
 								)}{/each}{#each ends.get(seg.end) ?? [] as m (m.index)}<span
-									class="ml-0.5 rounded px-1 align-super text-[0.65rem] font-medium select-none"
+									class="ml-0.5 rounded px-1 align-super text-xs select-none"
 									style:color={colour(m.label)}
 									style:outline={`1px solid ${colour(m.label)}`}
 									data-span-end={m.index}

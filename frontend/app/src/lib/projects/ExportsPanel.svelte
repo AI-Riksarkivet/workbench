@@ -6,6 +6,7 @@
 	// picks one and may add a sub-prefix, so nobody guesses; with no store, the panel says so and offers no target. A
 	// refusal (one the store makes) is the door's own words, shown as they are.
 	import { Badge } from '@riksarkivet/ui/badge';
+	import { formatDateTime } from '#lib/dates.ts';
 	import { Button } from '@riksarkivet/ui/button';
 	import { Card } from '@riksarkivet/ui/card';
 	import { Input } from '@riksarkivet/ui/input';
@@ -111,7 +112,7 @@
 
 <Card class="flex flex-col gap-3 p-4" data-testid="exports-panel">
 	<div>
-		<h2 class="text-sm font-semibold">Other publish targets</h2>
+		<h3 class="text-lg">Other publish targets</h3>
 		{#if reach.store}
 			<p class="text-muted-foreground text-xs">
 				The same rows the lakehouse publish writes, exported to an S3 location this deployment was
@@ -224,7 +225,7 @@
 
 	{#if recent.length > 0}
 		<div class="flex flex-col gap-1">
-			<h3 class="text-xs font-semibold">Recent exports</h3>
+			<h4 class="text-base">Recent exports</h4>
 			<ul class="flex flex-col gap-1 text-xs">
 				{#each recent as made (made.export_id)}
 					<li class="flex flex-wrap items-center gap-2" data-testid="export-record">
@@ -238,7 +239,7 @@
 						<span class="font-mono">{made.uri}</span>
 						{#if made.rows != null}<span class="text-muted-foreground">{made.rows} rows</span>{/if}
 						<span class="text-muted-foreground">
-							by {made.started_by}, {new Date(made.exported_at).toLocaleString()}
+							by {made.started_by}, {formatDateTime(made.exported_at)}
 						</span>
 						{#if made.state === 'failed'}
 							<span class="text-destructive w-full">{made.error}</span>

@@ -65,7 +65,7 @@
 					{#if track}
 						<!-- A track's number on its class's colour: two objects of one class told apart at a glance. -->
 						<span
-							class="mt-0.5 inline-flex h-4 min-w-6 shrink-0 items-center justify-center rounded-sm px-1 font-mono text-[10px] leading-none font-semibold text-white tabular-nums"
+							class="mt-0.5 inline-flex h-4 min-w-6 shrink-0 items-center justify-center rounded-sm px-1 font-mono text-xs leading-none text-white tabular-nums"
 							style:background-color={controller.classColour.get(track.label) ?? '#64748b'}
 							aria-hidden="true"
 							data-testid="track-number">{controller.trackNumbers.get(track.group)}</span
@@ -83,14 +83,13 @@
 							aria-hidden="true"
 						></span>
 					{/if}
-					<!-- One primary line at the estate's text-sm, meta beneath at text-xs — the same
-					     two-step scale the data/admin lists use, replacing this zone's old
-					     text-[10px]/text-[11px] one-offs. -->
+					<!-- One primary line at text-sm, meta beneath at text-xs: the same two-step scale the
+					     data and admin lists use. -->
 					<span class="min-w-0 flex-1">
 						<span class="flex items-center justify-between gap-2">
 							<span
 								class={cn(
-									'truncate text-sm font-medium',
+									'truncate text-sm',
 									!r.label &&
 										!(r.shape === 'text' && r.parentId === '') &&
 										'text-muted-foreground italic',

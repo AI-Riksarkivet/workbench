@@ -242,7 +242,7 @@
 <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 overflow-y-auto p-4 sm:p-6">
 	<header class="flex flex-wrap items-end justify-between gap-3">
 		<div>
-			<h1 class="text-2xl font-semibold">Projects</h1>
+			<h1 class="text-2xl">Projects</h1>
 			<p class="text-muted-foreground text-sm">
 				Send items in from a dataset's search or atlas, then claim, annotate, review and publish.
 			</p>
@@ -269,7 +269,7 @@
 
 	{#if orgs.length === 0}
 		<Card class="flex flex-col items-start gap-1 px-4 py-6 text-sm" data-testid="no-org">
-			<p class="font-medium">You belong to no organisation.</p>
+			<p>You belong to no organisation.</p>
 			<p class="text-muted-foreground" id="projects-no-org">
 				A project lives in an organisation, and an organisation's members see its projects. Ask an
 				administrator of one to add you.
@@ -279,7 +279,7 @@
 
 	{#each reads as { org, read } (org)}
 		<section class="flex flex-col gap-3" aria-labelledby="org-{org}">
-			<h2 id="org-{org}" class="text-muted-foreground text-sm font-medium">
+			<h2 id="org-{org}" class="text-muted-foreground text-sm">
 				<span class="sr-only">Organisation </span><span class="font-mono">{org}</span>
 			</h2>
 			{#if !read.current}
@@ -287,7 +287,7 @@
 			{:else if !read.current.ok}
 				{#if read.current.status === 403 || read.current.status === 401}
 					<Card class="px-4 py-4 text-sm" data-testid="projects-refused">
-						<p class="font-medium">You may not list the projects of {org}.</p>
+						<p>You may not list the projects of {org}.</p>
 						<p class="text-muted-foreground mt-1 break-words">{read.current.detail}</p>
 					</Card>
 				{:else}
@@ -300,7 +300,7 @@
 				{/if}
 			{:else if read.current.data.projects.length === 0}
 				<Card class="flex flex-col items-start gap-2 px-4 py-6 text-sm" data-testid="no-projects">
-					<p class="font-medium">No projects yet.</p>
+					<p>No projects yet.</p>
 					<p class="text-muted-foreground">
 						Create one, then send items into it from a dataset's search results or its atlas.
 					</p>
@@ -334,9 +334,7 @@
 									class="group-hover:border-ring flex h-full flex-col gap-2 p-4 transition-colors"
 								>
 									<div class="flex items-start justify-between gap-2">
-										<span class="min-w-0 text-sm font-semibold break-words"
-											>{project.title || project.slug}</span
-										>
+										<span class="min-w-0 text-sm break-words">{project.title || project.slug}</span>
 										<Badge variant={projectStateVariant(project.state)}
 											>{project.state.replace('_', ' ')}</Badge
 										>
@@ -378,7 +376,7 @@
 	     room — on the right. -->
 	<Card class="flex flex-col gap-4 p-4" data-testid="create-task">
 		<div>
-			<h2 class="text-base font-semibold">New project</h2>
+			<h2 class="text-lg">New project</h2>
 			<p class="text-muted-foreground text-sm">
 				Born in <span class="font-mono">draft</span> — open it for labeling once items are sent.
 			</p>
@@ -393,11 +391,16 @@
 			<div class="flex flex-col gap-3">
 				<label class="flex flex-col gap-1 text-sm">
 					<span>Slug</span>
-					<Input bind:value={slug} placeholder="vasa-portraits" required pattern="[a-z0-9\-]+" />
+					<Input
+						bind:value={slug}
+						placeholder="e.g. vasa-portraits"
+						required
+						pattern="[a-z0-9\-]+"
+					/>
 				</label>
 				<label class="flex flex-col gap-1 text-sm">
 					<span>Title</span>
-					<Input bind:value={title} placeholder="Vasa portraits" />
+					<Input bind:value={title} placeholder="e.g. Vasa portraits" />
 				</label>
 				<label class="flex flex-col gap-1 text-sm">
 					<span>Description</span>
@@ -416,7 +419,7 @@
 					<Textarea
 						bind:value={instructions}
 						rows={3}
-						placeholder="Label every visible portrait; skip seals and marginalia."
+						placeholder="e.g. Label every visible portrait; skip seals and marginalia."
 					/>
 				</label>
 				<label class="flex flex-col gap-1 text-sm">
@@ -474,10 +477,10 @@
 								onValueChange={(view) => (view === 'yaml' ? showYaml() : (editorView = 'form'))}
 							>
 								<Tabs.List class="h-6" aria-label="Editor view">
-									<Tabs.Trigger value="form" class="px-2 text-[10px]" data-testid="task-view-form">
+									<Tabs.Trigger value="form" class="px-2 text-xs" data-testid="task-view-form">
 										Form
 									</Tabs.Trigger>
-									<Tabs.Trigger value="yaml" class="px-2 text-[10px]" data-testid="task-view-yaml">
+									<Tabs.Trigger value="yaml" class="px-2 text-xs" data-testid="task-view-yaml">
 										YAML
 									</Tabs.Trigger>
 								</Tabs.List>
@@ -485,7 +488,7 @@
 						</div>
 						{#if editorView === 'yaml'}
 							<Textarea
-								class="min-h-72 font-mono text-[11px] leading-relaxed"
+								class="min-h-72 font-mono text-xs leading-relaxed"
 								value={yamlText}
 								spellcheck="false"
 								aria-label="Task definition YAML"
@@ -497,7 +500,7 @@
 									{#each yamlErrors as err, i (`${i}:${err}`)}<li>{err}</li>{/each}
 								</ul>
 							{:else}
-								<p class="text-muted-foreground text-[10px]">
+								<p class="text-muted-foreground text-xs">
 									draw = geometry on the canvas · span = ranges in the text · tag = whole-item
 									choice · transcribe = regions carry transcribed text · fields = typed extras per
 									region
@@ -514,9 +517,9 @@
 											class="h-6 w-36 text-xs"
 											bind:value={row.name}
 											aria-label="Class name"
-											placeholder="label name"
+											placeholder="class name"
 										/>
-										<label class="text-muted-foreground flex items-center gap-1 text-[10px]">
+										<label class="text-muted-foreground flex items-center gap-1 text-xs">
 											<Checkbox
 												bind:checked={row.required}
 												aria-label="Required on every item"
@@ -536,12 +539,12 @@
 										</Button>
 									</div>
 									<div class="flex flex-wrap items-center gap-1">
-										<span class="text-muted-foreground w-14 shrink-0 text-[10px]">drawn as</span>
+										<span class="text-muted-foreground w-14 shrink-0 text-xs">drawn as</span>
 										{#each DRAW_TOOLS as tool (tool)}
 											<Button
 												variant={row.draw.includes(tool) ? 'secondary' : 'ghost'}
 												size="xs"
-												class="h-5 px-1.5 text-[10px]"
+												class="h-5 px-1.5 text-xs"
 												aria-pressed={row.draw.includes(tool)}
 												data-testid={`class-${i}-tool-${tool}`}
 												onclick={() => toggleDraw(row, tool)}
@@ -553,7 +556,7 @@
 										<Button
 											variant={row.transcribe ? 'secondary' : 'ghost'}
 											size="xs"
-											class="h-5 px-1.5 text-[10px]"
+											class="h-5 px-1.5 text-xs"
 											aria-pressed={row.transcribe}
 											title="Each region of this label carries transcribed text"
 											data-testid={`class-${i}-cap-transcribe`}
@@ -564,7 +567,7 @@
 										<Button
 											variant={row.span ? 'secondary' : 'ghost'}
 											size="xs"
-											class="h-5 px-1.5 text-[10px]"
+											class="h-5 px-1.5 text-xs"
 											aria-pressed={row.span}
 											title="Marks character ranges in the text (NER)"
 											data-testid={`class-${i}-cap-span`}
@@ -575,7 +578,7 @@
 										<Button
 											variant={row.tag ? 'secondary' : 'ghost'}
 											size="xs"
-											class="h-5 px-1.5 text-[10px]"
+											class="h-5 px-1.5 text-xs"
 											aria-pressed={row.tag}
 											title="A whole-item choice — the classification chip bar"
 											data-testid={`class-${i}-cap-tag`}
@@ -586,11 +589,11 @@
 									</div>
 									{#if row.fields.length}
 										<div class="flex flex-wrap items-center gap-1">
-											<span class="text-muted-foreground w-14 shrink-0 text-[10px]">fields</span>
+											<span class="text-muted-foreground w-14 shrink-0 text-xs">fields</span>
 											{#each row.fields as field (field.name)}
 												{@const detail = `${field.options.length ? field.options.join(' | ') : field.type}${field.required ? ' · required' : ''}`}
 												<span
-													class="border-border bg-background inline-flex items-center gap-1 rounded border px-1 py-0.5 text-[10px]"
+													class="border-border bg-background inline-flex items-center gap-1 rounded border px-1 py-0.5 text-xs"
 													title="A typed per-region field — edit in the YAML view"
 												>
 													{field.name}
@@ -622,7 +625,7 @@
 								>
 									+ add label
 								</Button>
-								<span class="text-muted-foreground text-[10px]"
+								<span class="text-muted-foreground text-xs"
 									>typed fields &amp; relations: the YAML view</span
 								>
 							</div>
@@ -651,7 +654,7 @@
 								>(comma-separated — the labeling task)</span
 							></span
 						>
-						<Input bind:value={classesText} placeholder="person, ship, signature" />
+						<Input bind:value={classesText} placeholder="e.g. person, ship, signature" />
 					</label>
 				{/if}
 				{#if templateId === 'custom'}

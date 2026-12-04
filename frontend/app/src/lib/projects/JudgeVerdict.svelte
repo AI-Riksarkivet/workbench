@@ -45,19 +45,19 @@
 			{#each judgement.flags as flag (`${flag.shape_id ?? 'item'}:${flag.reason}`)}
 				<li class="break-words" data-testid="judge-flag">
 					{#if flag.shape_id === null}
-						<span class="font-medium">Whole item:</span>
+						Whole item:
 					{:else if onshape}
 						{@const shapeId = flag.shape_id}
 						<Button
 							variant="link"
 							size="xs"
-							class="h-auto px-0 font-medium"
+							class="h-auto px-0"
 							title="Select it on the canvas"
 							data-testid="judge-flag-shape"
 							onclick={() => onshape(shapeId)}>{labelOf(shapeId)}</Button
 						>:
 					{:else}
-						<span class="font-medium">{labelOf(flag.shape_id)}:</span>
+						{labelOf(flag.shape_id)}:
 					{/if}
 					{flag.reason}
 					{#if flag.suggested_label}

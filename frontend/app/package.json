@@ -20,8 +20,9 @@
 		"fmt:check": "rsvelte-fmt --check ."
 	},
 	"dependencies": {
+		"@internationalized/date": "^3.12.4",
 		"@lucide/svelte": "^1.26.0",
-		"@riksarkivet/ui": "github:AI-Riksarkivet/ui#81d50a0df4eb68a104cad6646a7ac6856b4702ac",
+		"@riksarkivet/ui": "github:AI-Riksarkivet/ui#7d72fc8fdf4f7655cd3d8429fb42826b5c7eb73c",
 		"@tailwindcss/vite": "^4.3.3",
 		"@workbench/explorer-api": "workspace:*",
 		"@workbench/labeling": "workspace:*",

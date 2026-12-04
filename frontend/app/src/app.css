@@ -63,3 +63,12 @@
 	opacity: 1 !important;
 	box-shadow: var(--shadow-elevated);
 }
+
+/* One weight: the design system loads its faces at 400 alone, so any other weight is synthesised by the browser. A
+   header cell's bold is the browser's own default, which Tailwind's preflight does not reset (it resets headings, not
+   `th`), so every `th` in the app takes its row's weight. */
+@layer base {
+	th {
+		font-weight: inherit;
+	}
+}

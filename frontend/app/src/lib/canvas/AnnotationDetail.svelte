@@ -40,7 +40,7 @@
 {#if row}
 	<div class="flex flex-col gap-3 p-3" data-testid="annotation-detail">
 		<div class="flex items-center justify-between gap-2">
-			<span class="text-muted-foreground text-xs font-medium" data-testid="detail-name"
+			<span class="text-muted-foreground text-xs" data-testid="detail-name"
 				>{#if track}{controller.trackName(track.group)} · track · {track.keyframes.length} keyframe{track
 						.keyframes.length === 1
 						? ''
@@ -186,8 +186,7 @@
 			     its own, so the track is named here, as the list names it, and not offered for editing. -->
 			<div class="flex items-center justify-between gap-2 text-xs">
 				<span class="text-muted-foreground">Track</span>
-				<span class="font-medium" title={row.group} data-testid="detail-track"
-					>{controller.trackName(track.group)}</span
+				<span title={row.group} data-testid="detail-track">{controller.trackName(track.group)}</span
 				>
 			</div>
 		{:else}
@@ -204,7 +203,7 @@
 
 		{#if attrSpecs.length > 0}
 			<div class="flex flex-col gap-2 border-t pt-3" data-testid="attributes-panel">
-				<span class="text-muted-foreground text-xs font-medium">Attributes</span>
+				<span class="text-muted-foreground text-xs">Attributes</span>
 				{#each attrSpecs as spec (spec.name)}
 					<label class="flex items-center justify-between gap-2 text-xs">
 						<span class="text-muted-foreground">
@@ -291,7 +290,7 @@
 		     inapplicable. -->
 		{#if controller.relationNames.length > 0}
 			<div class="flex flex-col gap-2 border-t pt-3" data-testid="relations-panel">
-				<span class="text-muted-foreground text-xs font-medium">Relations</span>
+				<span class="text-muted-foreground text-xs">Relations</span>
 				<div class="flex flex-wrap gap-1" hidden={readOnly}>
 					{#each controller.relationNames as name (name)}
 						<Button

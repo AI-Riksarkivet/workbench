@@ -163,14 +163,14 @@
 				aria-label="Brush size"
 				onValueChange={(radius) => controller.setBrushOptions({ radius })}
 			/>
-			<span class="text-muted-foreground w-6 text-right text-[10px] tabular-nums">
+			<span class="text-muted-foreground w-6 text-right text-xs tabular-nums">
 				{controller.brushOptions.radius}
 			</span>
 		</div>
 		<Button
 			variant="ghost"
 			size="sm"
-			class="shrink-0 px-2 text-[10px] font-medium tracking-wide uppercase"
+			class="shrink-0 px-2 text-xs tracking-wide uppercase"
 			title={controller.brushOptions.output === 'mask'
 				? 'Commits a raster mask (click to commit a traced polygon instead)'
 				: 'Commits a traced polygon (click to commit a raster mask instead)'}
@@ -218,7 +218,7 @@
 								aria-label={label}
 								onValueChange={(value) => controller.setImageAdjust({ [key]: value })}
 							/>
-							<span class="text-muted-foreground w-8 shrink-0 text-right text-[10px] tabular-nums">
+							<span class="text-muted-foreground w-8 shrink-0 text-right text-xs tabular-nums">
 								{controller.imageAdjust[key].toFixed(2)}
 							</span>
 						</div>
@@ -241,7 +241,7 @@
 	{#if unreadable}
 		<!-- Said where the tools are: the annotations could not be read, so nothing drawn here could be saved. -->
 		<span
-			class="text-destructive ml-2 shrink-0 text-xs font-medium"
+			class="text-destructive ml-2 shrink-0 text-xs"
 			data-testid="canvas-readonly"
 			title="The annotations for this item could not be read, so editing is disabled — saving would overwrite work that was never loaded."
 		>
@@ -332,7 +332,7 @@
 			class={cn('size-2 rounded-full', controller.dirty ? 'bg-warning' : 'bg-transparent')}
 			title={controller.dirty ? 'Unsaved edits' : 'No pending edits'}
 		></span>
-		<span class="text-muted-foreground text-[10px] tabular-nums" title="Shapes on this item">
+		<span class="text-muted-foreground text-xs tabular-nums" title="Shapes on this item">
 			{controller.shapes.length}
 		</span>
 	</div>

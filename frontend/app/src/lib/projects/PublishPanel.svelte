@@ -11,6 +11,7 @@
 	//  4. a published project says whether the lakehouse's lineage holds the publish's run and inputs,
 	//     as the annotator read it back from the provenance door.
 	import { Badge } from '@riksarkivet/ui/badge';
+	import { formatTime } from '#lib/dates.ts';
 	import { Button } from '@riksarkivet/ui/button';
 	import { Card } from '@riksarkivet/ui/card';
 	import { Dialog } from '@riksarkivet/ui/dialog';
@@ -76,7 +77,7 @@
 
 <Card class="flex flex-col gap-3 p-4">
 	<div>
-		<h2 class="text-sm font-semibold">Publish to the lakehouse</h2>
+		<h3 class="text-lg">Publish to the lakehouse</h3>
 		<p class="text-muted-foreground text-xs">
 			One governed table per publish, written through the catalog in batches — nothing lands before
 			every item is terminal.
@@ -121,7 +122,7 @@
 					<!-- A live run renews its lease while any step runs and records each step as it starts, so a step
 					     shown long ago is a stalled call, which ends in a failure the page then shows. -->
 					<span class="text-muted-foreground text-xs" data-testid="publish-progress-at">
-						since {new Date(project.publish_progress_at).toLocaleTimeString()}
+						since {formatTime(project.publish_progress_at)}
 					</span>
 				{/if}
 			</div>
@@ -196,7 +197,7 @@
 		{/if}
 		{#if project.abandoned_publishes.length > 0}
 			<div class="flex flex-col gap-1" data-testid="publish-abandoned">
-				<p class="text-xs font-medium">Abandoned publishes</p>
+				<p class="text-xs">Abandoned publishes</p>
 				{#each project.abandoned_publishes as abandoned (abandoned.publish_id)}
 					<p class="text-muted-foreground text-xs">
 						<span class="font-mono">{abandoned.table_id}</span> — {abandoned.batches_written} of
@@ -216,10 +217,9 @@
 		<Dialog.Description>This is what lands, and whose names travel with it.</Dialog.Description>
 		<div class="flex flex-col gap-2 text-sm">
 			<p>
-				<span class="font-medium">{accepted}</span> accepted item{accepted === 1 ? '' : 's'} contribute
-				their shapes; <span class="font-medium">{skipped}</span> skipped item{skipped === 1
-					? ''
-					: 's'}
+				{accepted} accepted item{accepted === 1 ? '' : 's'} contribute their shapes;
+				{skipped}
+				skipped item{skipped === 1 ? '' : 's'}
 				land as sentinel rows (the decisions stay on the record).
 			</p>
 			<p class="text-muted-foreground text-xs">

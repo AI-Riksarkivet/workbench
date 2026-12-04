@@ -91,7 +91,7 @@
 		data-testid="grid-assist-panel"
 		{onCloseAutoFocus}
 	>
-		<h3 class="text-sm font-medium">
+		<h3 class="text-base">
 			Ask a model about {targets.length} item{targets.length === 1 ? '' : 's'}
 		</h3>
 		{#if failure}
@@ -135,13 +135,11 @@
 						data-model={m.name}
 					>
 						<div class="flex items-center gap-2">
-							<span class="min-w-0 flex-1 truncate font-medium" title={m.name}
-								>{m.title || m.name}</span
-							>
+							<span class="min-w-0 flex-1 truncate" title={m.name}>{m.title || m.name}</span>
 							{#if targets.length > 0 && fit < targets.length}
 								<Badge
 									variant="destructive"
-									class="text-[10px]"
+									class="text-xs"
 									title="What it returns ({m.returns.join(', ') ||
 										'nothing named'}) is no shape the classes of {targets.length -
 										fit} of these items take; those are not asked"
@@ -153,7 +151,7 @@
 								>{gridAsk(m) === 'item' ? 'Ask' : 'Find'}</Button
 							>
 						</div>
-						<span class="text-muted-foreground font-mono text-[11px]"
+						<span class="text-muted-foreground font-mono text-xs"
 							>{m.name} · {m.version} · returns {m.returns.join(', ') || 'nothing named'}</span
 						>
 					</li>

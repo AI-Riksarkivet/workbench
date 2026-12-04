@@ -6,6 +6,7 @@
 	// automatic acceptance of a model's confident proposals with a checked share (ADR 0031), with who last changed it and
 	// when. Saved together, only what changed is sent.
 	import { untrack } from 'svelte';
+	import { formatDateTime } from '#lib/dates.ts';
 	import { Button } from '@riksarkivet/ui/button';
 	import { Input } from '@riksarkivet/ui/input';
 	import { Select } from '@riksarkivet/ui/select';
@@ -135,7 +136,7 @@
 	const lastChanged = $derived.by(() => {
 		const { set_by, set_at } = project.auto_accept;
 		if (!set_by) return 'Off unless a manager switches it on.';
-		return `Last changed by ${personName(set_by, people)}${set_at ? ` on ${new Date(set_at).toLocaleString()}` : ''}.`;
+		return `Last changed by ${personName(set_by, people)}${set_at ? ` on ${formatDateTime(set_at)}` : ''}.`;
 	});
 
 	async function save(): Promise<void> {
@@ -160,7 +161,7 @@
 		void save();
 	}}
 >
-	<h2 class="text-muted-foreground text-xs font-medium uppercase">Project</h2>
+	<h3 class="text-lg">Project</h3>
 	{#if publishing}
 		<p class="text-muted-foreground text-xs">
 			This project's settings are fixed: a publish has started.

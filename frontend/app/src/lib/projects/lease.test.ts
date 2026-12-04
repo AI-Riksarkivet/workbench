@@ -68,10 +68,13 @@ describe('leaseView', () => {
 });
 
 describe('formatLease', () => {
-	it('renders mm:ss under an hour and h:mm:ss above', () => {
-		expect(formatLease(90)).toBe('01:30');
-		expect(formatLease(3661)).toBe('1:01:01');
-		expect(formatLease(0)).toBe('00:00');
-		expect(formatLease(-5)).toBe('00:00');
+	it('says the time left in whole minutes rounded down, so never more than the claim holds, hours past sixty, and its last minute as under one', () => {
+		expect(formatLease(21 * 60 + 43)).toBe('21 min left');
+		expect(formatLease(61)).toBe('1 min left');
+		expect(formatLease(60)).toBe('1 min left');
+		expect(formatLease(3661)).toBe('1 h 1 min left');
+		expect(formatLease(7200)).toBe('2 h left');
+		expect(formatLease(59)).toBe('under 1 min left');
+		expect(formatLease(-5)).toBe('under 1 min left');
 	});
 });

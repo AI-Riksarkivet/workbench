@@ -396,11 +396,16 @@
 				<div class="flex flex-col gap-2 sm:flex-row">
 					<label class="flex flex-1 flex-col gap-1">
 						<span>Slug</span>
-						<Input bind:value={newSlug} placeholder="letters-2026" pattern="[a-z0-9\-]+" required />
+						<Input
+							bind:value={newSlug}
+							placeholder="e.g. letters-2026"
+							pattern="[a-z0-9\-]+"
+							required
+						/>
 					</label>
 					<label class="flex flex-1 flex-col gap-1">
 						<span>Title</span>
-						<Input bind:value={newTitle} placeholder="Letters" />
+						<Input bind:value={newTitle} placeholder="e.g. Letters" />
 					</label>
 				</div>
 				<div class="flex flex-col gap-2 sm:flex-row">
@@ -408,7 +413,7 @@
 						<span>Label classes <span class="text-muted-foreground">(comma-separated)</span></span>
 						<Input
 							bind:value={newClasses}
-							placeholder="letter, map, photograph"
+							placeholder="e.g. letter, map, photograph"
 							required
 							data-testid="send-new-classes"
 						/>

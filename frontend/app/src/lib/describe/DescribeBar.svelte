@@ -9,6 +9,7 @@
 	 * or the deployment describes shows nothing here: its description is reached from the sidebar, read-only.
 	 */
 	import { Button } from '@riksarkivet/ui/button';
+	import { formatDateTime } from '#lib/dates.ts';
 	import type { DatasetFacts } from '#lib/api/datasets.api.ts';
 	import { clearDescriptor, descriptorStanding } from '#lib/api/descriptors.api.ts';
 	import { failureText } from '#lib/failure.ts';
@@ -44,8 +45,7 @@
 		clearing = false;
 	}
 
-	const when = (iso: string): string =>
-		new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+	const when = formatDateTime;
 </script>
 
 {#snippet act()}

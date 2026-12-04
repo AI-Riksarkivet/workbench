@@ -37,7 +37,7 @@
 {#if view.kind === 'held'}
 	<Badge
 		variant={view.mine ? 'default' : 'secondary'}
-		title="{view.assignee}: lease expires in {formatLease(view.secondsLeft)}"
+		title="{view.assignee}: the claim lapses unless it is renewed — {formatLease(view.secondsLeft)}"
 	>
 		{view.mine ? 'yours' : personName(view.assignee, people)} · {formatLease(view.secondsLeft)}
 	</Badge>

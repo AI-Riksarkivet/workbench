@@ -8,6 +8,7 @@
  * stops the round and is said. Any other refusal is about one item: it stays unscored, and the rest are still asked.
  */
 import type { ApiResult } from '#lib/api/client.ts';
+import { formatDateTime } from '#lib/dates.ts';
 import { pooled, type Control } from './label-run.ts';
 import type { Chosen, ItemSampling, SamplingState, SamplingStrategy, TaskDetail } from './types.ts';
 
@@ -59,7 +60,7 @@ export function samplingChip(
 /** What sampling knows of an item, in full, for its reason's tooltip: who scored or measured it, with what, and when. */
 export function samplingDetail(
 	item: ItemSampling | null | undefined,
-	when: (iso: string) => string = (iso) => new Date(iso).toLocaleString(),
+	when: (iso: string) => string = formatDateTime,
 ): string[] {
 	const lines: string[] = [];
 	const score = item?.score;

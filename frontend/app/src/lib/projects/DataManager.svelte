@@ -13,6 +13,7 @@
 	// SAMPLING (ADR 0034): while the project's strategy is on, the table is in its order unless the address names another
 	// sort (a column's header), and each item says why it stands where it does and who chose it to be sent.
 	import { onMount } from 'svelte';
+	import { DATE_LOCALE, formatDay } from '#lib/dates.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
@@ -30,10 +31,13 @@
 	import { Badge } from '@riksarkivet/ui/badge';
 	import { Button } from '@riksarkivet/ui/button';
 	import { Dialog } from '@riksarkivet/ui/dialog';
+	import { DateRangePicker } from '@riksarkivet/ui/date-range-picker';
+	import { HoldToConfirm } from '@riksarkivet/ui/hold-to-confirm';
 	import { Input } from '@riksarkivet/ui/input';
 	import { ResizableSplit } from '@riksarkivet/ui/resizable-split';
 	import { Select } from '@riksarkivet/ui/select';
-	import { ExternalLink, Eye, LayoutGrid, Rows3, Trash2 } from '@lucide/svelte';
+	import { StateStrip } from '@riksarkivet/ui/state-strip';
+	import { ExternalLink, Eye, LayoutGrid, Rows3 } from '@lucide/svelte';
 
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
@@ -64,8 +68,14 @@
 	import LeaseChip from './LeaseChip.svelte';
 	import PersonName from './PersonName.svelte';
 	import { personName } from './people.ts';
-	import { itemName } from './item-name.ts';
-	import { ANNOTATOR_HINT, EVENT_LABELS, taskStateVariant, VERDICTS } from './presentation.ts';
+	import { itemNameParts } from './item-name.ts';
+	import {
+		ANNOTATOR_HINT,
+		EVENT_LABELS,
+		STATE_LABELS,
+		taskStateVariant,
+		VERDICTS,
+	} from './presentation.ts';
 	import { assignWording, eventWording, told } from './event-words.ts';
 	import {
 		DATE_FIELDS,
@@ -210,10 +220,15 @@
 			]),
 		),
 	);
-	function nameOf(task: TaskDetail): string | null {
+	/** The item's name in its two parts (`itemNameParts`), once its row and its dataset's view are read. */
+	function namePartsOf(task: TaskDetail): { title: string; sep: string; place: string } | null {
 		const row = rowFor(task, rowIndex);
 		const view = task.source.where ? viewReads.get(task.source.where)?.current : undefined;
-		return row && view ? itemName(view, row) : null;
+		return row && view ? itemNameParts(view, row) : null;
+	}
+	function nameOf(task: TaskDetail): string | null {
+		const parts = namePartsOf(task);
+		return parts ? `${parts.title}${parts.sep}${parts.place}` : null;
 	}
 	const called = (task: TaskDetail): string => nameOf(task) ?? task.source.keys[0] ?? task.task_id;
 
@@ -361,19 +376,22 @@
 		);
 	}
 
+	// REMOVE is held to confirm (or pressed twice), so no single click discards an item's queued work. A refused remove
+	// gives the control back to its resting face.
+	let bulkRemoved = $state(false);
 	async function bulkRemove(): Promise<void> {
-		if (
-			!confirm(
-				`Remove ${selected.length} item(s) from the project? Their queued work is discarded.`,
-			)
-		)
-			return;
 		await eachOf([...selected], (t) => dropTask({ projectId, taskId: t.task_id }), 'Removed');
+		bulkRemoved = false;
 	}
 
+	/** Each row's remove control's done state, by task: dropped once its remove is answered, refused or done, so an item
+	 *  that is back (a refusal, or the same task read again) offers a fresh control. */
+	const removed = $state<Record<string, boolean>>({});
 	async function remove(task: TaskDetail): Promise<void> {
-		if (busy !== null) return;
-		if (!confirm('Remove this item from the project? Its queued work is discarded.')) return;
+		if (busy !== null) {
+			delete removed[task.task_id];
+			return;
+		}
 		busy = `${task.task_id}:drop`;
 		notice = null;
 		const result = await dropTask({ projectId, taskId: task.task_id });
@@ -381,6 +399,7 @@
 		notice = result.ok
 			? { ok: true, text: result.data.removed ? 'Item removed.' : 'That item was already gone.' }
 			: { ok: false, text: result.detail };
+		delete removed[task.task_id];
 		if (result.ok) refresh();
 	}
 
@@ -424,8 +443,7 @@
 	}
 	// What a row is: an item, or on a consensus project one of an item's replicas, each its own task and its own count.
 	const rows = $derived(consensusN > 1 ? 'replicas' : 'items');
-	const day = (iso: string | null | undefined): string =>
-		iso ? new Date(iso).toLocaleDateString() : '';
+	const day = (iso: string | null | undefined): string => (iso ? formatDay(iso) : '');
 
 	// The table, sorted and paged by the annotator: TanStack renders one page and reports what the person asked for.
 	const SORTABLE: readonly Sort[] = [
@@ -458,26 +476,28 @@
 			id: 'item',
 			// The value TanStack needs to offer the sort; the annotator does the sorting.
 			accessorFn: (t) => t.task_id,
-			header: sortableHeader('item'),
+			header: sortableHeader('Item'),
 			cell: ({ row }) => renderSnippet(itemCell, row.original),
-			meta: { cellClass: 'whitespace-nowrap' },
+			// The column takes the width the others leave (`w-full`), a long title wraps over two lines at most and is cut
+			// there, and the place in its document is a line of its own, never cut; the whole name is the tooltip.
+			meta: { cellClass: 'w-full min-w-48 whitespace-normal' },
 		},
 		{
 			id: 'label',
-			header: 'suggested',
+			header: 'Suggested',
 			enableSorting: false,
 			cell: ({ row }) => renderSnippet(labelCell, row.original),
 		},
 		{
 			id: 'corpus',
-			header: 'dataset',
+			header: 'Dataset',
 			enableSorting: false,
 			accessorFn: corpusText,
 			meta: { cellClass: 'font-mono text-xs whitespace-nowrap' },
 		},
 		{
 			id: 'media',
-			header: 'media',
+			header: 'Media',
 			enableSorting: false,
 			accessorFn: mediaText,
 			meta: { cellClass: 'text-xs' },
@@ -486,42 +506,42 @@
 			id: 'sampling',
 			// The value TanStack needs to offer the sort; the annotator does the sorting, in the strategy's order.
 			accessorFn: (t) => t.sampling?.score?.score ?? t.sampling?.novelty?.novelty ?? -1,
-			header: sortableHeader('sampling'),
+			header: sortableHeader('Sampling'),
 			cell: ({ row }) => renderSnippet(samplingCell, row.original),
 		},
 		{
 			id: 'state',
 			// The value TanStack needs to offer the sort; the annotator does the sorting.
 			accessorFn: (t) => t.state,
-			header: sortableHeader('state'),
+			header: sortableHeader('State'),
 			cell: ({ row }) => renderSnippet(stateCell, row.original),
 		},
 		{
 			id: 'assignee',
 			// The value TanStack needs to offer the sort; the annotator does the sorting.
 			accessorFn: (t) => t.assignee ?? '',
-			header: sortableHeader('holder'),
+			header: sortableHeader('Holder'),
 			cell: ({ row }) => renderSnippet(leaseCell, row.original),
 		},
 		{
 			id: 'submitted',
 			// The value TanStack needs to offer the sort; the annotator does the sorting.
 			accessorFn: (t) => t.submitted_at ?? '',
-			header: sortableHeader('submitted'),
+			header: sortableHeader('Submitted'),
 			cell: ({ row }) => renderSnippet(submittedCell, row.original),
 		},
 		{
 			id: 'reviewed',
 			// The value TanStack needs to offer the sort; the annotator does the sorting.
 			accessorFn: (t) => t.reviewed_at ?? '',
-			header: sortableHeader('reviewed'),
+			header: sortableHeader('Reviewed'),
 			cell: ({ row }) => renderSnippet(reviewedCell, row.original),
 		},
 		{
 			id: 'sent',
 			// The value TanStack needs to offer the sort; the annotator does the sorting.
 			accessorFn: (t) => t.sent_at ?? '',
-			header: sortableHeader('sent'),
+			header: sortableHeader('Sent'),
 			cell: ({ row }) => day(row.original.sent_at),
 			meta: { cellClass: 'text-xs whitespace-nowrap' },
 		},
@@ -590,14 +610,14 @@
 		value: c.principal,
 		label: personName(c.principal, contributorPeople),
 	});
-	function toggleState(state: TaskState): void {
-		show({
-			...query,
-			states: query.states.includes(state)
-				? query.states.filter((s) => s !== state)
-				: [...query.states, state],
-		});
-	}
+	/** Each state with how many items it holds under the other filters, in the strip that is also the filter by state. */
+	const stateItems = $derived(
+		TASK_STATES.map((state) => ({
+			value: state,
+			label: STATE_LABELS[state],
+			count: stateCounts[state] ?? 0,
+		})),
+	);
 	const DATE_LABELS: Record<(typeof DATE_FIELDS)[number], string> = {
 		updated: 'Last moved',
 		sent: 'Sent',
@@ -607,11 +627,20 @@
 </script>
 
 {#snippet itemCell(task: TaskDetail)}
+	{@const parts = namePartsOf(task)}
 	<div class="flex flex-col items-start gap-0.5">
-		{#if nameOf(task)}
-			<span class="text-sm" title={`${task.source.keys.join(', ')} · task ${task.task_id}`}
-				>{nameOf(task)}</span
+		{#if parts}
+			<span
+				class="flex flex-col"
+				title={`${task.source.keys.join(', ')} · task ${task.task_id}\n${parts.title}${parts.sep}${parts.place}`}
 			>
+				<span class="line-clamp-2 text-sm [overflow-wrap:anywhere]">{parts.title}</span>
+				{#if parts.place}
+					<span class="text-muted-foreground text-xs whitespace-nowrap" data-testid="item-place"
+						>{parts.place}</span
+					>
+				{/if}
+			</span>
 		{:else}
 			<span class="font-mono text-xs" title={task.task_id}
 				>{task.source.keys.join(', ') || task.task_id}</span
@@ -670,7 +699,7 @@
 				>
 					<!-- Open, the list below says every note, the latest among them, so the summary no longer repeats it. -->
 					<span class="group-open:hidden"
-						><span class="font-medium">{personName(latest.by, people)}:</span>
+						>{personName(latest.by, people)}:
 						{latest.message}{notes.length > 1 ? ` (${notes.length} notes)` : ''}</span
 					>
 					<span class="text-muted-foreground hidden group-open:inline"
@@ -680,7 +709,7 @@
 				<ul class="mt-1 flex flex-col gap-1 whitespace-normal">
 					{#each notes as n, i (i)}
 						<li class="border-warning border-l-2 pl-1.5 break-words">
-							<span class="font-medium">{personName(n.by, people)}:</span>
+							{personName(n.by, people)}:
 							{n.message}
 						</li>
 					{/each}
@@ -711,20 +740,23 @@
 {/snippet}
 
 {#snippet actionsCell(task: TaskDetail)}
-	<!-- Wraps on a narrow screen rather than widening the pinned column past it. -->
-	<div class="ml-auto flex max-w-[min(26rem,60vw)] flex-wrap items-center justify-end gap-1">
+	<!-- One line, so every row is as tall as its content and no taller. -->
+	<div class="ml-auto flex items-center justify-end gap-1 whitespace-nowrap">
 		{#if droppable}
-			<Button
-				variant="ghost"
-				size="icon-sm"
+			<!-- Held to confirm, or pressed twice: no single click discards an item's queued work. -->
+			<!-- The rarest action on a row is the quietest at rest: the neutral face, the destructive words only in its name. -->
+			<HoldToConfirm
+				size="xs"
+				label="Remove"
+				howTo="{called(task)} from the project: hold, or press twice"
+				armedName="Press again — remove {called(task)} from the project"
+				confirmedLabel="Removed"
 				disabled={busy !== null}
 				data-testid="drop-task"
-				aria-label="Remove {called(task)} from the project"
-				title="Remove this item from the project (it cannot be completed)"
-				onclick={() => void remove(task)}
-			>
-				<Trash2 class="size-3.5" />
-			</Button>
+				title="Remove this item from the project: its queued work is discarded"
+				bind:confirmed={() => removed[task.task_id] ?? false, (v) => (removed[task.task_id] = v)}
+				onConfirm={() => void remove(task)}
+			/>
 		{/if}
 		<Button
 			variant="ghost"
@@ -799,21 +831,14 @@
 
 {#snippet filters()}
 	<div class="flex flex-col gap-2" data-testid="queue-filter">
-		<!-- Each state with how many items it holds under the other filters: where the work sits, and the filter. -->
-		<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by state">
-			{#each TASK_STATES as state (state)}
-				<Button
-					variant={query.states.includes(state) ? 'secondary' : 'ghost'}
-					size="xs"
-					aria-pressed={query.states.includes(state)}
-					data-testid="state-{state}"
-					onclick={() => toggleState(state)}
-				>
-					{state.replace('_', ' ')}
-					<span class="text-muted-foreground tabular-nums">{stateCounts[state] ?? 0}</span>
-				</Button>
-			{/each}
-		</div>
+		<!-- Each state with how many items it holds under the other filters: where the work sits, and the filter by state.
+		     The pressed states are the address's (`?state=`), so a link, a reload and Back press the same ones. -->
+		<StateStrip
+			label="Filter by state"
+			items={stateItems}
+			pressed={[...query.states]}
+			onPressedChange={(states) => show({ ...query, states: states as TaskState[] })}
+		/>
 		<div class="flex flex-wrap items-center gap-2">
 			{#if classes.length > 0}
 				<Select
@@ -855,29 +880,20 @@
 					]}
 				/>
 			{/if}
-			<span class="flex flex-wrap items-center gap-1 text-xs">
+			<span class="flex flex-wrap items-center gap-1" data-testid="filter-dates">
 				<Select
 					value={query.date}
 					ariaLabel="Which date the range reads"
 					onValueChange={(v) => show({ ...query, date: v as ItemQuery['date'] })}
 					options={DATE_FIELDS.map((d) => ({ value: d, label: DATE_LABELS[d] }))}
 				/>
-				<Input
-					type="date"
-					class="h-8 w-36"
-					aria-label="From"
-					data-testid="filter-since"
-					value={query.since ?? ''}
-					onchange={(e) => show({ ...query, since: e.currentTarget.value || null })}
-				/>
-				<span class="text-muted-foreground">to</span>
-				<Input
-					type="date"
-					class="h-8 w-36"
-					aria-label="To"
-					data-testid="filter-until"
-					value={query.until ?? ''}
-					onchange={(e) => show({ ...query, until: e.currentTarget.value || null })}
+				<DateRangePicker
+					label="{DATE_LABELS[query.date]} between"
+					hideLabel
+					locale={DATE_LOCALE}
+					start={query.since}
+					end={query.until}
+					onValueChange={({ start, end }) => show({ ...query, since: start, until: end })}
 				/>
 			</span>
 			<div class="ml-auto flex items-center gap-1" data-testid="queue-view-toggle">
@@ -959,15 +975,20 @@
 						</Button>
 					{/if}
 					{#if droppable}
-						<Button
-							variant="ghost"
+						<HoldToConfirm
+							variant="destructive"
 							size="sm"
+							label="Remove {selected.length}"
+							howTo="the selected items from the project: hold, or press twice"
+							armedName="Press again — remove {selected.length === 1
+								? 'the selected item'
+								: `${selected.length} items`} from the project"
+							confirmedLabel="Removed"
 							data-testid="bulk-remove"
 							disabled={bulkBusy}
-							onclick={() => void bulkRemove()}
-						>
-							<Trash2 class="size-3.5" /> Remove {selected.length}
-						</Button>
+							bind:confirmed={bulkRemoved}
+							onConfirm={() => void bulkRemove()}
+						/>
 					{/if}
 				</div>
 			</div>
@@ -1025,7 +1046,7 @@
 				class="flex flex-col gap-1 rounded-md border px-4 py-6 text-sm"
 				data-testid="queue-empty"
 			>
-				<p class="font-medium">No items yet.</p>
+				<p>No items yet.</p>
 				<p class="text-muted-foreground">
 					Send items in from a dataset's search results or its atlas.
 				</p>
@@ -1136,7 +1157,7 @@
 	bind:open={changesOpen}
 	title="Send back {changesFor ? called(changesFor) : 'the item'}"
 	description="The note travels with the item to its annotator: say what should change."
-	placeholder="The stamp in the corner is unlabelled…"
+	placeholder="e.g. The stamp in the corner is unlabelled."
 	testid="items-send-back"
 	question={changesFlagged ? judgeQuestion : undefined}
 	onsend={(message) => {

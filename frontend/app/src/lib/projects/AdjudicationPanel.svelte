@@ -88,7 +88,7 @@
 {#if groups.length > 0}
 	<Card class="flex flex-col gap-3 p-4" data-testid="adjudication-panel">
 		<div>
-			<h2 class="text-sm font-semibold">Adjudication</h2>
+			<h3 class="text-lg">Adjudication</h3>
 			<p class="text-muted-foreground text-xs">
 				Pick the canonical replica per group — every replica still publishes; the pick travels in
 				the run facet with your name on it. Only accepted work can be canonical.

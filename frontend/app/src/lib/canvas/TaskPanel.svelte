@@ -164,7 +164,7 @@
 	data-mode={panel.mode}
 >
 	<div>
-		<h2 id="task-panel-title" class="text-sm font-semibold" data-testid="task-panel-title">
+		<h2 id="task-panel-title" class="text-base" data-testid="task-panel-title">
 			{panel.title}
 		</h2>
 		<p class="text-muted-foreground text-xs">{panel.detail}</p>
@@ -175,7 +175,7 @@
 			class="border-warning bg-warning/10 rounded-md border-l-2 px-2 py-1.5 text-xs"
 			data-testid="review-note"
 		>
-			<span class="font-medium">{panel.note.by}:</span>
+			{panel.note.by}:
 			{panel.note.message}
 		</blockquote>
 	{/if}
@@ -312,7 +312,7 @@
 	bind:open={noteOpen}
 	title="Send back {itemName}"
 	description="Say what should change: the note goes to its annotator with the item."
-	placeholder="The second box cuts off the signature."
+	placeholder="e.g. The second box cuts off the signature."
 	busy={busy !== null}
 	question={flagged ? judgeQuestion : undefined}
 	testid="send-back-dialog"

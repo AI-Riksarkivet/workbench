@@ -148,7 +148,7 @@
 							style:background-color={controller.classColour.get(c.name) ??
 								'var(--muted-foreground)'}
 						></span>
-						{#if i < 9}<kbd class="text-muted-foreground font-mono text-[10px]">{i + 1}</kbd>{/if}
+						{#if i < 9}<kbd class="text-muted-foreground font-mono text-xs">{i + 1}</kbd>{/if}
 						{c.name}
 					</span>
 				{/each}

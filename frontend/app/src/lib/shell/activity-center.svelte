@@ -1,5 +1,6 @@
 <script lang="ts" module>
 	import type { ActivityEntryLike } from './nav-config.ts';
+	import { formatDayHeading } from '#lib/dates.ts';
 
 	/** One day's entries, newest first, under the day's heading. */
 	type DayGroup = { key: string; heading: string; entries: ActivityEntryLike[] };
@@ -16,15 +17,7 @@
 			let group = groups.at(-1);
 			if (group?.key !== key) {
 				const heading =
-					key === today
-						? 'Today'
-						: key === yesterday
-							? 'Yesterday'
-							: new Date(entry.at).toLocaleDateString(undefined, {
-									weekday: 'long',
-									month: 'short',
-									day: 'numeric',
-								});
+					key === today ? 'Today' : key === yesterday ? 'Yesterday' : formatDayHeading(entry.at);
 				group = { key, heading, entries: [] };
 				groups.push(group);
 			}
@@ -103,10 +96,11 @@
 			>
 				<Bell class="size-4" aria-hidden="true" />
 				{#if unread > 0}
-					<!-- The button's name already says the number, so the count does not announce itself again. -->
+					<!-- The button's name already says the number, so the count does not announce itself again. It sits on the
+					     button's corner, ringed in the page's colour, so the bell stays whole beside it. -->
 					<span
 						data-slot="activity-count"
-						class="bg-primary text-primary-foreground absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center px-1 text-[0.625rem] leading-none tracking-normal normal-case"
+						class="bg-primary text-primary-foreground ring-background absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center px-1 text-xs leading-none tracking-normal normal-case ring-2"
 					>
 						<RollingDigits value={unread} format={badge} live={false} />
 					</span>
@@ -131,6 +125,8 @@
 			<HoldToConfirm
 				label="Clear"
 				armedLabel="Press again"
+				howTo="every entry in this tab: hold, or press twice"
+				armedName="Press again — clear every entry in this tab"
 				confirmedLabel="Cleared"
 				variant="destructive"
 				size="xs"

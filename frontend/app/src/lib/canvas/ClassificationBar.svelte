@@ -20,9 +20,7 @@
 		class="border-sidebar-border bg-sidebar flex w-full shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-1.5"
 		data-testid="classification-bar"
 	>
-		<span class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
-			Classify
-		</span>
+		<span class="text-muted-foreground text-xs tracking-wide uppercase">Classify</span>
 		{#each classes as c (c)}
 			<Button
 				variant={active.has(c) ? 'secondary' : 'outline'}
@@ -36,7 +34,7 @@
 				{c}
 			</Button>
 		{/each}
-		<span class="text-muted-foreground ml-auto text-[11px]">
+		<span class="text-muted-foreground ml-auto text-xs">
 			{active.size ? `${active.size} applied` : 'pick one or more'}
 		</span>
 	</div>

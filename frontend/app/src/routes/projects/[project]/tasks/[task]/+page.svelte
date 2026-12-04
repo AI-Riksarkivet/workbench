@@ -442,7 +442,7 @@
 	</p>
 {:else if !answer.ok && (answer.status === 403 || answer.status === 404)}
 	<div class="flex flex-col gap-1 p-6 text-sm" data-testid="task-unseen">
-		<p class="text-lg font-semibold">No task {taskId} that you can see</p>
+		<p class="text-lg">No task {taskId} that you can see</p>
 		<p class="text-muted-foreground">It does not exist, or you hold no role on its project.</p>
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 		<a class="mt-2 w-fit underline underline-offset-2" href={exitHref}>Back to the project</a>

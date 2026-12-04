@@ -6,9 +6,10 @@
 	//
 	// `can_manage`-gated server-side on READ as well as write: who has access to a thing names the
 	// people worth phishing.
-	import { Trash2, UserPlus } from '@lucide/svelte';
+	import { UserPlus } from '@lucide/svelte';
 	import { Badge } from '@riksarkivet/ui/badge';
 	import { Button } from '@riksarkivet/ui/button';
+	import { HoldToConfirm } from '@riksarkivet/ui/hold-to-confirm';
 	import Subject from '#lib/identity/Subject.svelte';
 	import { Input } from '@riksarkivet/ui/input';
 	import { Select } from '@riksarkivet/ui/select';
@@ -74,9 +75,11 @@
 	async function grant(): Promise<void> {
 		if (busy || !who.trim()) return;
 		busy = true;
-		const result = await grantMember({ projectId, user: who.trim(), relation: rung });
+		const user = who.trim();
+		const result = await grantMember({ projectId, user, relation: rung });
 		busy = false;
 		if (result.ok) {
+			delete revoked[grantKey(user, rung)];
 			members = result.data.members;
 			people = result.data.people;
 			who = '';
@@ -84,13 +87,23 @@
 		} else actionError = result.detail;
 	}
 
+	/** Each grant's revoke control's done state, by person and role. A key is dropped once its revoke is answered, refused
+	 *  or done, so a role granted again offers a fresh control. */
+	const revoked = $state<Record<string, boolean>>({});
+	// NUL cannot occur in a principal or a relation, so no two pairs join to one key ("x"+"reviewer", "xre"+"viewer").
+	const grantKey = (user: string, relation: string): string => `${user}\u0000${relation}`;
 	async function revoke(user: string, relation: string): Promise<void> {
-		if (busy) return;
+		const key = grantKey(user, relation);
+		if (busy) {
+			delete revoked[key];
+			return;
+		}
 		busy = true;
 		const result = await revokeMember({ projectId, user, relation });
 		busy = false;
 		// The refusal that matters arrives here: removing the last owner/manager is a named 409, not
 		// a silent no-op, because a project nobody can administer cannot be undone from inside.
+		delete revoked[key];
 		if (result.ok) {
 			members = result.data.members;
 			people = result.data.people;
@@ -101,7 +114,7 @@
 
 <section class="flex flex-col gap-2" data-testid="members-panel">
 	<div class="flex items-center gap-2">
-		<h2 class="text-muted-foreground text-xs font-medium uppercase">Access</h2>
+		<h3 class="text-lg">Access</h3>
 		{#if !loaded}
 			<Button variant="ghost" size="sm" data-testid="load-members" onclick={() => void load()}>
 				Show who has access
@@ -138,18 +151,24 @@
 						>
 					{/if}
 					<Badge variant="outline">{m.relation}</Badge>
-					<Button
-						variant="ghost"
-						size="icon-sm"
+					<!-- Held to confirm, or pressed twice: no single click takes a person's role away. -->
+					<HoldToConfirm
+						variant="destructive"
+						size="sm"
 						class="ml-auto"
+						label="Revoke"
+						howTo="{m.relation} from {called}: hold, or press twice"
+						armedName="Press again — revoke {m.relation} from {called}"
+						confirmedLabel="Revoked"
 						disabled={busy}
 						data-testid="revoke-member"
-						aria-label="Revoke {m.relation} from {called}"
 						title="Revoke {m.relation} from {called}"
-						onclick={() => void revoke(m.user, m.relation)}
-					>
-						<Trash2 class="size-3.5" />
-					</Button>
+						bind:confirmed={
+							() => revoked[grantKey(m.user, m.relation)] ?? false,
+							(v) => (revoked[grantKey(m.user, m.relation)] = v)
+						}
+						onConfirm={() => void revoke(m.user, m.relation)}
+					/>
 				</li>
 			{:else}
 				<li class="text-muted-foreground text-sm">No direct grants yet.</li>

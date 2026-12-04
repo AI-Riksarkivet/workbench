@@ -91,7 +91,7 @@
 					>
 						{cardCaption(task)}
 					</span>
-					<Badge variant={taskStateVariant(task.state)} class="shrink-0 text-[10px]">
+					<Badge variant={taskStateVariant(task.state)} class="shrink-0 text-xs">
 						{task.state.replace('_', ' ')}
 					</Badge>
 				</div>
@@ -100,7 +100,7 @@
 				{#if predictedLabels(task).length > 0}
 					<div class="flex flex-wrap gap-1">
 						{#each predictedLabels(task) as label (label)}
-							<Badge variant="secondary" class="text-[10px]" title="suggested — not reviewed">
+							<Badge variant="secondary" class="text-xs" title="suggested — not reviewed">
 								{label}
 							</Badge>
 						{/each}

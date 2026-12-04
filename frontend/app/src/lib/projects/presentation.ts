@@ -27,6 +27,16 @@ export function projectStateVariant(state: ProjectState): BadgeVariant {
 	}
 }
 
+/** Each task state in words, in sentence case: the CSS sets a label in capitals, the name keeps the words as written. */
+export const STATE_LABELS: Record<TaskState, string> = {
+	unassigned: 'Unassigned',
+	claimed: 'Claimed',
+	changes_requested: 'Changes requested',
+	in_review: 'In review',
+	accepted: 'Accepted',
+	skipped: 'Skipped',
+};
+
 export function taskStateVariant(state: TaskState): BadgeVariant {
 	switch (state) {
 		case 'unassigned':
