@@ -19,7 +19,8 @@
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
-	import HitTable, { TABLE_COLUMNS } from '#lib/explore/components/hit-table.svelte';
+	import HitTable from '#lib/explore/components/hit-table.svelte';
+	import { fieldColumnKey, hitColumns } from '#lib/explore/columns.ts';
 	import PlayerPane from '#lib/explore/components/player-pane.svelte';
 	import { explore } from '#lib/explore/explore.svelte.ts';
 	import { loadCols, persistCols } from '#lib/explore/table-columns.ts';
@@ -53,12 +54,12 @@
 	let rows = $state.raw<Hit[]>([]);
 	let selected = $state(0);
 
-	const COLS_KEY = 'workbench-atlas-columns-v1';
-	const offered = TABLE_COLUMNS();
+	const COLS_KEY = 'workbench-atlas-columns-v2';
+	const offered = hitColumns(view);
 	let shown = $state(
 		loadCols(COLS_KEY, [
 			'thumbnail',
-			...view.metadataFields.map((m) => m.field),
+			...view.metadataFields.map((m) => fieldColumnKey(m.field)),
 			'start',
 			'text',
 			'caption',

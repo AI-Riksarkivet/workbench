@@ -32,14 +32,15 @@
 		Table as TableIcon,
 		X,
 	} from '@lucide/svelte';
-	import { activeView, type Document } from '@workbench/explorer-api';
+	import { activeView } from '@workbench/explorer-api';
 	import { Badge, Button } from '@riksarkivet/ui';
 	import { Switch } from '@riksarkivet/ui/switch';
 	import ActiveFilters from '#lib/explore/components/active-filters.svelte';
 	import DocTile from '#lib/explore/components/doc-tile.svelte';
 	import HitCard from '#lib/explore/components/hit-card.svelte';
 	import HitList from '#lib/explore/components/hit-list.svelte';
-	import HitTable, { TABLE_COLUMNS } from '#lib/explore/components/hit-table.svelte';
+	import HitTable from '#lib/explore/components/hit-table.svelte';
+	import { documentColumns, fieldColumnKey, hitColumns } from '#lib/explore/columns.ts';
 	import SavedViews from '#lib/explore/components/saved-views.svelte';
 	import SearchBar from '#lib/explore/components/search-bar.svelte';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
@@ -50,7 +51,7 @@
 		persistCols,
 		persistTablePrefs,
 	} from '#lib/explore/table-columns.ts';
-	import { fmtTime, hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
+	import { hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
 
 	const ds = activeView();
 	/** A dataset that declares no search is browsed only: no search bar is offered for it. */
@@ -122,18 +123,18 @@
 	const activeDocId = $derived(active ? ds.docId(active) : null);
 
 	// ── Table preferences, kept in this browser ──
-	const META_KEYS = ds.metadataFields.map((m) => m.field);
-	const TABLE_COL_KEYS = TABLE_COLUMNS().map((c) => c.key);
+	const META_KEYS = ds.metadataFields.map((m) => fieldColumnKey(m.field));
+	const TABLE_COL_KEYS = hitColumns(ds).map((c) => c.key);
 	const DEFAULT_TABLE_COLS = [
 		...(ds.isPlayable ? ['play'] : []),
 		'thumbnail',
 		'score',
 		...META_KEYS,
 		...(ds.hasTime ? ['start', 'end', 'duration'] : []),
-		...(ds.bodyField ? [ds.bodyField] : []),
-		...(ds.captionField ? [ds.captionField] : []),
+		...(ds.bodyField ? ['text'] : []),
+		...(ds.captionField ? ['caption'] : []),
 	];
-	const TABLE_PREFS_KEY = 'workbench-results-table-v1';
+	const TABLE_PREFS_KEY = 'workbench-results-table-v2';
 	const initialTablePrefs = loadTablePrefs({
 		storageKey: TABLE_PREFS_KEY,
 		allKeys: TABLE_COL_KEYS,
@@ -162,37 +163,15 @@
 		persistTable();
 	}
 	/** The results table's columns a reader can choose; a dataset whose media does not play has no clip. */
-	const hitColumns = TABLE_COLUMNS().filter((c) => c.key !== 'play' || ds.isPlayable);
+	const offeredHitColumns = hitColumns(ds).filter((c) => c.key !== 'play' || ds.isPlayable);
 	function toggleCol(key: string): void {
 		tableCols = tableCols.includes(key) ? tableCols.filter((k) => k !== key) : [...tableCols, key];
 		persistTable();
 	}
 
 	// The browse table's own columns: documents carry fewer fields than hits.
-	const DOC_COLUMNS: { key: string; label: string; get: (d: Document) => string }[] = [
-		{ key: 'thumbnail', label: 'Thumbnail', get: () => '' },
-		...ds.metadataFields.map(({ field, label }) => ({
-			key: field,
-			label,
-			get: (d: Document) => {
-				const value = d[field];
-				return value == null ? '' : String(value);
-			},
-		})),
-		...(ds.hasTime
-			? [
-					{
-						key: 'duration',
-						label: 'Duration',
-						get: (d: Document) => {
-							const duration = ds.duration(d);
-							return duration != null ? fmtTime(duration) : '';
-						},
-					},
-				]
-			: []),
-	];
-	const DOC_COLS_KEY = 'workbench-browse-table-v1';
+	const DOC_COLUMNS = documentColumns(ds);
+	const DOC_COLS_KEY = 'workbench-browse-table-v2';
 	let docTableCols = $state<string[]>(
 		loadCols(
 			DOC_COLS_KEY,
@@ -391,7 +370,7 @@
 			{#if explore.layout === 'table' && browsingDocuments}
 				<ColumnsMenu columns={DOC_COLUMNS} shown={docTableCols} ontoggle={toggleDocCol} />
 			{:else if explore.layout === 'table'}
-				<ColumnsMenu columns={hitColumns} shown={tableCols} ontoggle={toggleCol}>
+				<ColumnsMenu columns={offeredHitColumns} shown={tableCols} ontoggle={toggleCol}>
 					<label class="text-muted-foreground flex cursor-pointer items-center gap-1.5 select-none">
 						<Switch
 							bind:checked={() => tableWrap, setTableWrap}
