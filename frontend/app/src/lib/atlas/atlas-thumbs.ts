@@ -12,10 +12,10 @@
  * it stands for, and zooming in splits it into four.
  *
  * TWO PLACEMENTS, ONE LAYOUT. The reader chooses where a cell's picture is drawn ({@link ThumbPlacement}): on the
- * grid, at its cell's centre, as above; or at its points, at its representative's own position, so the pictures
- * follow the shape of the data, and two whose points lie either side of a cell's edge overlap. Which cells draw a
- * picture, and with which point's, is the same in both ({@link declutter}), so the pictures asked for and the tiles
- * they take do not change with the placement; only {@link placeCells} reads it.
+ * grid, at its cell's centre, as above; or at its points, at its representative's own position, so the pictures follow
+ * the shape of the data, where one that would overlap another is taken into that one's count instead of drawn. Which
+ * cells may draw a picture, and with which point's, is the same in both ({@link declutter}); only {@link placeCells}
+ * reads the placement.
  */
 import type { AtlasPoints } from '@workbench/explorer-api';
 import type { MediaItem } from '#lib/api/media-links.svelte.ts';
@@ -29,9 +29,11 @@ export const TILE_PX = 128;
 /** How many pictures the GPU holds: WebGPU's guaranteed `maxTextureArrayLayers` (256), so one texture array holds
  *  them on any adapter. 256 × 128 × 128 × 4 bytes = 16 MiB, whatever the dataset's size. */
 export const TILE_CAP = 256;
+/** The GPU memory the pictures' tiles take while the switch is on, in bytes: {@link TILE_CAP} tiles of
+ *  {@link TILE_PX}² RGBA texels, allocated whole when the switch goes on and released when it goes off. */
+export const TILE_BYTES = TILE_CAP * TILE_PX * TILE_PX * 4;
 /** The size threshold: a cell's points are large enough on screen for a picture when the cell holds at most this
- *  many. Past it one frame says little of what its cell holds, the dots' density says more, and the count still fits
- *  two digits. */
+ *  many. Past it one frame says little of what its cell holds, and the dots' density says more. */
 const MAX_STANDS_FOR = 64;
 /** Pictures downloading at once: enough to keep a connection busy, few enough that a camera moving on abandons
  *  little, and within the six connections an HTTP/1.1 origin gets. */
@@ -235,30 +237,73 @@ export function readPlacement(value: unknown): ThumbPlacement {
 	return value === 'points' ? 'points' : 'grid';
 }
 
-/** A cell that draws a picture, with the centre the picture is drawn at, in data units. */
+/** A picture to draw: the cell whose representative it shows, the centre it is drawn at and its half side (data
+ *  units), how many points it stands for, and the centres of every cell those points lie in, its own first. */
 export interface PlacedCell extends ThumbCell {
 	drawX: number;
 	drawY: number;
+	half: number;
+	cells: { x: number; y: number }[];
 }
 
 /**
- * Where each of `cells` draws its picture, in the order they are drawn. The order is by the picture's centre from
- * the top down, then by point index: it reads only data, so a pan or a zoom never reorders two pictures and an
- * overlap never flickers, and the lower of two overlapping pictures lies over the higher, as prints dealt down a
- * table do. On the grid no two pictures overlap and the order changes nothing that is seen.
+ * The pictures `cells` (of `side` data units) draw, in the order they are drawn. Every picture fills {@link FILL} of
+ * a cell. On the grid each is at its cell's centre, so none overlap. At its points each is at its representative's own
+ * position, and one that would come within a cell's side of a picture already placed draws nothing of its own: that
+ * picture takes its count and its cell, so where several pictures would overlap one is drawn with the count of all the
+ * points they stand for, keeping the gap the grid keeps between neighbours. Zoomed in past the next power of two the
+ * cells and the pictures halve, and pictures that were taken in draw apart again.
+ *
+ * The pictures are placed by a rule that reads only data: a cell whose representative is not dimmed first, then the
+ * larger count, then the lower point index. So the same camera always draws the same pictures, and a pan changes which
+ * picture takes which only where a cell enters or leaves the view. `fits` says whether a picture placed there can be
+ * drawn (on the canvas and under no overlay); one that cannot draws nothing and takes no other in.
+ *
+ * The order they are drawn in is by the picture's centre from the top down, then by point index.
  */
 export function placeCells(
 	cells: readonly ThumbCell[],
 	xs: Float32Array,
 	ys: Float32Array,
+	state: Uint8Array,
 	placement: ThumbPlacement,
+	side: number,
+	fits: (x: number, y: number, half: number) => boolean = () => true,
 ): PlacedCell[] {
-	const placed = cells.map((cell) =>
-		placement === 'points'
-			? { ...cell, drawX: xs[cell.rep] ?? cell.x, drawY: ys[cell.rep] ?? cell.y }
-			: { ...cell, drawX: cell.x, drawY: cell.y },
+	const half = (side * FILL) / 2;
+	const own = (cell: ThumbCell, drawX: number, drawY: number): PlacedCell => ({
+		...cell,
+		drawX,
+		drawY,
+		half,
+		cells: [{ x: cell.x, y: cell.y }],
+	});
+	const byDrawOrder = (a: PlacedCell, b: PlacedCell): number => a.drawY - b.drawY || a.rep - b.rep;
+	if (placement === 'grid') {
+		return cells
+			.map((cell) => own(cell, cell.x, cell.y))
+			.filter((cell) => fits(cell.drawX, cell.drawY, half))
+			.sort(byDrawOrder);
+	}
+	const dimmed = (cell: ThumbCell): number => (state[cell.rep] === DIMMED ? 1 : 0);
+	const order = [...cells].sort(
+		(a, b) => dimmed(a) - dimmed(b) || b.count - a.count || a.rep - b.rep,
 	);
-	return placed.sort((a, b) => a.drawY - b.drawY || a.rep - b.rep);
+	const placed: PlacedCell[] = [];
+	for (const cell of order) {
+		const drawX = xs[cell.rep] ?? cell.x;
+		const drawY = ys[cell.rep] ?? cell.y;
+		const into = placed.find(
+			(p) => Math.abs(p.drawX - drawX) < side && Math.abs(p.drawY - drawY) < side,
+		);
+		if (into) {
+			into.count += cell.count;
+			into.cells.push({ x: cell.x, y: cell.y });
+		} else if (fits(drawX, drawY, half)) {
+			placed.push(own(cell, drawX, drawY));
+		}
+	}
+	return placed.sort(byDrawOrder);
 }
 
 /** A picture as drawn: its centre and half extent in data units. */
@@ -337,4 +382,20 @@ export class TileLru {
 		this.#held.delete(key);
 		this.#free.push(tile);
 	}
+}
+
+/** The points (of `xs`, `ys`) that lie in any of `cells`, each given by its centre, `side` data units across. */
+export function indicesInCells(
+	xs: Float32Array,
+	ys: Float32Array,
+	cells: readonly { x: number; y: number }[],
+	side: number,
+): number[] {
+	const keys = new Set(cells.map((c) => `${Math.floor(c.x / side)},${Math.floor(c.y / side)}`));
+	const out: number[] = [];
+	if (keys.size === 0) return out;
+	for (let i = 0; i < xs.length; i++) {
+		if (keys.has(`${Math.floor(xs[i]! / side)},${Math.floor(ys[i]! / side)}`)) out.push(i);
+	}
+	return out;
 }

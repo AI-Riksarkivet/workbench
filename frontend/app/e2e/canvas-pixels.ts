@@ -113,3 +113,23 @@ export async function drawnPixelsClearOf(
 		[[...png], cut] as const,
 	);
 }
+
+/** The colour the page shows at `(x, y)`, in its css px: a WebGPU canvas's frame read from a screenshot. */
+export async function pixelAt(page: Page, x: number, y: number): Promise<[number, number, number]> {
+	const png = await page.screenshot({
+		clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 },
+	});
+	return page.evaluate(
+		async (bytes) => {
+			const bitmap = await createImageBitmap(
+				new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+			);
+			const context = new OffscreenCanvas(1, 1).getContext('2d');
+			if (!context) return [0, 0, 0] as [number, number, number];
+			context.drawImage(bitmap, 0, 0);
+			const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+			return [r ?? 0, g ?? 0, b ?? 0] as [number, number, number];
+		},
+		[...png],
+	);
+}

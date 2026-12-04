@@ -38,7 +38,13 @@
 		type Rgb,
 	} from './atlas-colors.ts';
 	import { indicesInPolygon, type Pt } from './atlas-geometry.ts';
-	import { itemKey, pointItem, thumbSource, type ThumbPlacement } from './atlas-thumbs.ts';
+	import {
+		indicesInCells,
+		itemKey,
+		pointItem,
+		thumbSource,
+		type ThumbPlacement,
+	} from './atlas-thumbs.ts';
 	import type { ThumbsInput } from './atlas-thumb-loader.ts';
 	/** The picture under the cursor: its point, and how many points it stands for. */
 	type PictureHit = { index: number; count: number };
@@ -661,13 +667,23 @@
 	}
 
 	// lasso → FULL index selection (drives dimming) + capped table fetch
-	async function onScatterLasso(polyDataXY: number[]): Promise<void> {
+	async function onScatterLasso(
+		polyDataXY: number[],
+		pictured: { cells: { x: number; y: number }[]; side: number },
+	): Promise<void> {
 		const poly: Pt[] = [];
 		for (let i = 0; i + 1 < polyDataXY.length; i += 2) {
 			poly.push({ x: polyDataXY[i]!, y: polyDataXY[i + 1]! });
 		}
 		if (poly.length < 3) return;
-		const idx = indicesInLasso(poly);
+		// The points inside the lasso, and every point a picture inside it stands for.
+		const inside = indicesInLasso(poly);
+		const idx =
+			pictured.cells.length > 0 && x && y
+				? [...new Set([...inside, ...indicesInCells(x, y, pictured.cells, pictured.side)])].sort(
+						(a, b) => a - b,
+					)
+				: inside;
 		crossFilter.setSelectedIndices(idx); // untruncated — drives the dim recolour
 		await loadTableForIndices(idx);
 	}

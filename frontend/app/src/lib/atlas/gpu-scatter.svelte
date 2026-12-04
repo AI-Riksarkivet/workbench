@@ -33,16 +33,17 @@
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
+	import { pointInPolygon, type Pt } from './atlas-geometry.ts';
 	import { ThumbLayer, type DrawnThumb } from './atlas-thumb-layer.ts';
 	import { ThumbLoader, type ThumbsInput, type ThumbWant } from './atlas-thumb-loader.ts';
 	import {
 		cellGrid,
 		cellSide,
 		declutter,
-		FILL,
 		pictureAt,
 		placeCells,
 		REST_MS,
+		TILE_BYTES,
 		TILE_CAP,
 		TileLru,
 		ZOOM_FLOOR,
@@ -75,7 +76,7 @@
 	 *                                   whose dots are left out under its picture (no dot is drawn there to find)
 	 *   • onHoverEnd()           — pointer left the canvas
 	 *   • onPick(dataX, dataY, over, covered) — a click (drag-free) at data coords, the picture it hit, and the same
-	 *   • onLasso(flatDataXY)    — lasso polygon vertices in DATA coords
+	 *   • onLasso(flatDataXY, pictured) — lasso polygon vertices in DATA coords, and the cells of the pictures inside it
 	 *
 	 * Camera is data-space pan/zoom (cursor-anchored wheel). The lasso draws on a
 	 * separate 2D overlay so the GPU surface is never disturbed mid-gesture.
@@ -132,7 +133,11 @@
 		onHover: (dataX: number, dataY: number, over: PictureHit | null, covered: Covered) => void;
 		onHoverEnd: () => void;
 		onPick: (dataX: number, dataY: number, over: PictureHit | null, covered: Covered) => void;
-		onLasso: (polyDataXY: number[]) => void; // flat [x0,y0,x1,y1,...] in DATA coords
+		/** flat [x0,y0,x1,y1,...] in DATA coords, and the cells (by centre, `side` across) of the pictures inside it. */
+		onLasso: (
+			polyDataXY: number[],
+			pictured: { cells: { x: number; y: number }[]; side: number },
+		) => void;
 		mode: Mode;
 		markerXY?: [number, number] | null; // active point in DATA coords → highlight ring
 		/** Css px the overlays drawn over the map cover at each edge: the fit keeps the points out of them. */
@@ -442,6 +447,8 @@
 			meter.end();
 			meter.count('points', drawn);
 			meter.count('pictures', pictures);
+			meter.count('picture tiles MiB', thumbLayer ? TILE_BYTES / 2 ** 20 : 0);
+			meter.count('picture tiles held', lru?.size ?? 0);
 			meter.calls((drawn > 0 ? 1 : 0) + (pictures > 0 ? 1 : 0));
 		}
 		// Test hook: expose how many instanced points and pictures the last frame drew, and with which camera, so an
@@ -489,8 +496,12 @@
 		drawX: number;
 		drawY: number;
 		cellX: number;
+		/** The centres of every cell whose points the picture stands for, its own first. */
+		cells: { x: number; y: number }[];
 		cellY: number;
 	};
+	/** The performance readout's chip: pictures keep clear of it as of the map's other overlays. */
+	let perfEl = $state<HTMLDivElement | null>(null);
 	let thumbLayer: ThumbLayer | null = null;
 	let loader: ThumbLoader | null = null;
 	let lru: TileLru | null = null;
@@ -605,8 +616,14 @@
 			? declutter(input.grid, input.xs, input.ys, pointState, view, cellSideNow, TILE_CAP)
 			: [];
 		placementNow = thumbPlacement;
-		cells = placeCells(laid, input.xs, input.ys, placementNow).filter((cell) =>
-			clearOnScreen(cell.drawX, cell.drawY),
+		cells = placeCells(
+			laid,
+			input.xs,
+			input.ys,
+			pointState,
+			placementNow,
+			cellSideNow,
+			clearOnScreen,
 		);
 		const wants = cells.map((cell) => input.want(cell.rep));
 		cellKeys = wants.map((w) => w?.key ?? null);
@@ -614,21 +631,36 @@
 		markThumbs();
 	}
 
-	/** Whether a picture centred at data `(dataX, dataY)` lies wholly on the canvas and under no overlay, so neither it
-	 *  nor its count is cut. */
-	function clearOnScreen(dataX: number, dataY: number): boolean {
-		const half = (cellSideNow * FILL * scale) / dpr / 2;
+	/** Whether a picture centred at data `(dataX, dataY)`, `halfSide` data units each way, lies wholly on the canvas and
+	 *  under no overlay, so neither it nor its count is cut. */
+	function clearOnScreen(dataX: number, dataY: number, halfSide: number): boolean {
+		const half = (halfSide * scale) / dpr;
 		const x = ((dataX - center[0]) * scale) / dpr + width / 2;
 		const y = ((dataY - center[1]) * scale) / dpr + height / 2;
 		const box = { left: x - half, top: y - half, right: x + half, bottom: y + half };
 		if (box.left < 0 || box.top < 0 || box.right > width || box.bottom > height) return false;
-		return obstacles().every(
+		return [...obstacles(), ...perfChip()].every(
 			(o) =>
 				box.right <= o.left ||
 				box.left >= o.left + o.width ||
 				box.bottom <= o.top ||
 				box.top >= o.top + o.height,
 		);
+	}
+
+	/** The performance readout's chip, in css px from the canvas's top left, while it is shown (`perf=1`). */
+	function perfChip(): { left: number; top: number; width: number; height: number }[] {
+		const chip = perfEl?.getBoundingClientRect();
+		const origin = gpuCanvas?.getBoundingClientRect();
+		if (!chip || !origin || chip.width === 0) return [];
+		return [
+			{
+				left: chip.left - origin.left,
+				top: chip.top - origin.top,
+				width: chip.width,
+				height: chip.height,
+			},
+		];
 	}
 
 	/** Write the cells whose picture is drawn into the cover the dot pass reads: their dots are left out. */
@@ -641,6 +673,7 @@
 			for (const t of drawn) {
 				const lx = Math.floor(t.x / cellSideNow) - grid.c0x;
 				const ly = Math.floor(t.y / cellSideNow) - grid.c0y;
+				if (lx < 0 || ly < 0 || lx >= grid.cols || ly >= grid.rows) continue;
 				const idx = ly * grid.cols + lx;
 				words[idx >>> 5]! |= 1 << (idx & 31);
 			}
@@ -676,7 +709,6 @@
 	/** The quads for the laid-out cells whose picture is in a tile, written to the layer. */
 	function rebuildThumbs(): void {
 		if (!thumbLayer || !lru) return;
-		const half = (cellSideNow * FILL) / 2;
 		const next: DrawnPicture[] = [];
 		let failed = 0;
 		let away = 0;
@@ -687,6 +719,7 @@
 			const held = tileOf.get(key);
 			if (!held || lru?.use(key) === undefined) return;
 			const wide = held.uvW >= held.uvH;
+			const half = cell.half;
 			const stride = baseRgb.length >= count * 4 ? 4 : 3;
 			const o = cell.rep * stride;
 			if (cell.drawX !== cell.x || cell.drawY !== cell.y) away += 1;
@@ -696,6 +729,7 @@
 				drawX: cell.drawX,
 				drawY: cell.drawY,
 				cellX: cell.x,
+				cells: cell.cells,
 				cellY: cell.y,
 				halfX: wide ? half : (half * held.uvW) / held.uvH,
 				halfY: wide ? (half * held.uvH) / held.uvW : half,
@@ -712,7 +746,8 @@
 		failedShown = failed;
 		offCentre = away;
 		thumbLayer.setInstances(next);
-		writeCover(next.map((t) => ({ x: t.cellX, y: t.cellY })));
+		hoverAgain();
+		writeCover(next.flatMap((t) => t.cells));
 	}
 
 	/** The picture drawn over data `(x, y)`: its point and how many it stands for; null when none is. */
@@ -868,7 +903,10 @@
 		void scale;
 		void width;
 		void height;
-		untrack(cameraMoved);
+		untrack(() => {
+			hoverAgain();
+			cameraMoved();
+		});
 	});
 
 	// The switch: on, the pictures are set up on the scatter's device; off, or another dataset's points, every one
@@ -917,6 +955,25 @@
 	// rAF-throttled hover (never write reactive state per raw pointer event)
 	let hoverRaf = 0;
 	let pendingHover: [number, number] | null = null;
+	/** Where the pointer rests over the canvas (css px), null while it is elsewhere. */
+	let pointerCss: [number, number] | null = null;
+	/**
+	 * What lies under a resting pointer changed (the camera moved under it, or other pictures are drawn): the hover is
+	 * asked again where the pointer is, so its card never names a point or a picture no longer there. During a drag the
+	 * hover ends: a pan's card would follow nothing.
+	 */
+	function hoverAgain(): void {
+		if (pointerCss === null) return;
+		if (drag) {
+			if (hoverRaf !== 0) cancelAnimationFrame(hoverRaf);
+			hoverRaf = 0;
+			pendingHover = null;
+			onHoverEnd();
+			return;
+		}
+		pendingHover = screenToData(pointerCss[0], pointerCss[1]);
+		if (hoverRaf === 0) hoverRaf = requestAnimationFrame(flushHover);
+	}
 	function flushHover(): void {
 		hoverRaf = 0;
 		if (pendingHover)
@@ -952,6 +1009,7 @@
 
 	function onPointerMove(e: PointerEvent): void {
 		const [cx, cy] = localCss(e);
+		pointerCss = [cx, cy];
 		if (drag) {
 			const dxCss = cx - drag.lastX;
 			const dyCss = cy - drag.lastY;
@@ -995,11 +1053,16 @@
 				const [dx, dy] = screenToData(px, py);
 				flat.push(dx, dy);
 			}
-			onLasso(flat);
+			// A picture inside the lasso brings every point it stands for, as its dots would be were they drawn.
+			const poly: Pt[] = [];
+			for (let i = 0; i + 1 < flat.length; i += 2) poly.push({ x: flat[i]!, y: flat[i + 1]! });
+			const within = drawnThumbs.filter((t) => pointInPolygon(t.drawX, t.drawY, poly));
+			onLasso(flat, { cells: within.flatMap((t) => t.cells), side: cellSideNow });
 		}
 	}
 
 	function onPointerLeave(): void {
+		pointerCss = null;
 		if (hoverRaf !== 0) {
 			cancelAnimationFrame(hoverRaf);
 			hoverRaf = 0;
@@ -1124,7 +1187,9 @@
 	></div>
 	{#if meter}
 		<!-- Bottom right: the map's toolbar is top left, its legend top right and its status bar bottom left. -->
-		<PerfReadout {meter} class="absolute right-3 bottom-3 z-20" />
+		<div bind:this={perfEl} class="absolute right-3 bottom-3 z-20">
+			<PerfReadout {meter} />
+		</div>
 	{/if}
 	{#if markerScreen}
 		<!-- highlight ring for the active hit (the point shown in the player / table) -->

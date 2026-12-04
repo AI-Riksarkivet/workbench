@@ -72,6 +72,14 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   were culled to (the same band). Decoded masks get their textures in the render that comes next, 8 a frame while the
   view moves and all that wait while it rests (an item opening); a mask coming into view arrives a frame or more after the pan
   or zoom that brought it.
+- **The atlas's pictures** (#45, `frontend/app/src/lib/atlas/atlas-thumbs.ts`): with the pictures switch on, the atlas
+  holds one texture array of 256 tiles of 128 × 128 RGBA texels, **16 MiB** whatever the dataset's size, made when the
+  switch goes on and destroyed when it goes off or the panel closes (the browser suite counts it). The least recently
+  used picture not on the screen gives its tile to a new one. A picture is asked for only at rest (150 ms after the
+  camera stops), only for a cell in view at least four times closer than the fitted view whose points number 64 or
+  fewer, with at most **6 downloads in flight** and 48 links a signing request; a pan or a zoom abandons the downloads
+  whose cell left the view. The readout gives `pictures` (drawn), `picture tiles MiB` (16 while on, 0 off) and
+  `picture tiles held`.
 
 ## What the numbers do not say
 

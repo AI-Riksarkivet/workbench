@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { drawnPixels } from './canvas-pixels';
+import { drawnPixels, pixelAt } from './canvas-pixels';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 
 // The atlas and the graph drawn by their WebGPU renderers, on Chromium's software adapter
@@ -318,6 +318,14 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	await signIn(context, who);
 	await page.goto('/datasets/lake~acme%24letters?panel=atlas');
 	await expect(page.getByText('60 pts')).toBeVisible();
+	// The letters' points are chunks and the dataset declares no frames: the pictures switch says so and stays off.
+	const pictures = page.getByRole('button', { name: 'Show pictures' });
+	await expect(pictures).toHaveAccessibleDescription(
+		'This dataset declares no frames for its chunks, and its documents’ thumbnails would show one picture for every chunk.',
+	);
+	await pictures.click({ force: true });
+	await expect(pictures).toHaveAttribute('aria-pressed', 'false');
+	await expect(page).not.toHaveURL(/thumbs=1/);
 
 	// Straight from one dataset's atlas to another's, client-side, inside the dataset layout.
 	await gotoInPage(page, '/datasets/lake~acme%24maps?panel=atlas');
@@ -354,6 +362,30 @@ test('the atlas’s pictures switch draws the points in view as their frames, sa
 	const who = person('Grace');
 	await signIn(context, who);
 	const violations = await watchCsp(page);
+	// Count the pictures' texture arrays the page holds: one of TILE_CAP (256) layers, made and destroyed with it.
+	await page.addInitScript(() => {
+		const live = { tiles: 0 };
+		(window as unknown as { __tiles: typeof live }).__tiles = live;
+		const createTexture = GPUDevice.prototype.createTexture;
+		GPUDevice.prototype.createTexture = function (descriptor: GPUTextureDescriptor) {
+			const texture = createTexture.call(this, descriptor);
+			const size = descriptor.size;
+			const layers = Array.isArray(size) ? size[2] : (size as GPUExtent3DDict).depthOrArrayLayers;
+			if (layers === 256) {
+				live.tiles += 1;
+				const destroy = texture.destroy.bind(texture);
+				let gone = false;
+				texture.destroy = () => {
+					if (!gone) live.tiles -= 1;
+					gone = true;
+					destroy();
+				};
+			}
+			return texture;
+		};
+	});
+	const tiles = () =>
+		page.evaluate(() => (window as unknown as { __tiles: { tiles: number } }).__tiles.tiles);
 	await page.goto('/datasets/lake~acme%24reels?max=atlas');
 	await expect(page.getByText('32 pts')).toBeVisible();
 	const canvas = page.locator('canvas').first();
@@ -408,38 +440,33 @@ test('the atlas’s pictures switch draws the points in view as their frames, sa
 	// Only the group in view: its chunks are 0 to 15, the far group's 100 to 115.
 	expect(asked.filter((item) => Number(item.split(':').at(-1)) >= 100)).toEqual([]);
 
-	// Off again, nothing is drawn as a picture.
+	expect(await tiles()).toBe(1);
+
+	// Off again, nothing is drawn as a picture and the tiles' memory is given back.
 	await pictures.click();
 	await expect(page).not.toHaveURL(/thumbs=1/);
 	await expect.poll(async () => (await atlasStats(page))?.thumbsDrawn).toBe(0);
+	expect(await tiles()).toBe(0);
+	// On again, and the panel closed with it on: given back as well.
+	await pictures.click();
+	await expect.poll(tiles).toBe(1);
+	await page.getByRole('button', { name: 'Restore' }).click();
+	await page.getByRole('button', { name: 'Close Atlas' }).click();
+	await expect(page.getByRole('tab', { name: /^Atlas/ })).toHaveCount(0);
+	await expect.poll(tiles).toBe(0);
 	expect(await violations()).toEqual([]);
 });
 
-test('the atlas’s pictures drawn at their points leave the grid’s cell centres, say so in the address, and stay so after a reload', async ({
-	consoleGuard,
-	page,
-	context,
-}) => {
-	consoleGuard.allowRefusal(
-		404,
-		/\/api\/viewer\/api\/signed-media\//,
-		'one of the reels’ frames is one the viewer cannot serve',
-	);
-	test.setTimeout(60_000);
-	await signIn(context, person('Grace'));
-	const violations = await watchCsp(page);
-	await page.goto('/datasets/lake~acme%24reels?max=atlas&thumbs=1');
-	await expect(page.getByText('32 pts')).toBeVisible();
-	const canvas = page.locator('canvas').first();
-	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
-	await expect(canvas).toHaveAttribute('data-ready', 'true');
-	const placement = page.getByRole('group', { name: 'Picture placement' });
-	const grid = placement.getByRole('button', { name: 'Grid' });
-	const atPoints = placement.getByRole('button', { name: 'At points' });
-	await expect(grid).toHaveAttribute('aria-pressed', 'true');
+/** Data (x, y) on the page, with the camera a frame was drawn with (the map draws at one device px per css px). */
+type OnScreen = (camera: AtlasStats['camera'], dx: number, dy: number) => { x: number; y: number };
 
-	// Zoomed on the first group past the zoom floor (four times the fit) until a cell is two units, a power of two
-	// between 72 and 144 css px: each such cell stands for four points a unit apart, none of them at its centre.
+/**
+ * The reels' atlas zoomed on the first group past the zoom floor (four times the fit) until a cell is two units, a
+ * power of two between 72 and 144 css px, and the group's middle brought to the canvas's, clear of the toolbar and the
+ * canvas's edge: each of its four cells stands for four points a unit apart, none of them at its centre. Waits until
+ * every picture in view landed or failed.
+ */
+async function zoomOnFirstReelGroup(page: Page, canvas: Locator): Promise<OnScreen> {
 	const box = (await canvas.boundingBox())!;
 	const across = (0.9 * (box.width - 40)) / 83;
 	await page.mouse.move(box.x + box.width / 2 - 40 * across, box.y + box.height / 2);
@@ -451,12 +478,11 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 		await expect.poll(async () => (await atlasStats(page))?.camera.scale).toBeGreaterThan(before);
 	}
 	expect((await atlasStats(page))!.camera.scale).toBeLessThan(72);
-	// Data (x, y) on the page, with the camera the last frame was drawn with (the map draws at one device px per css px).
-	const onScreen = (camera: { x: number; y: number; scale: number }, dx: number, dy: number) => ({
+	const onScreen: OnScreen = (camera, dx, dy) => ({
 		x: box.x + box.width / 2 + (dx - camera.x) * camera.scale,
 		y: box.y + box.height / 2 + (dy - camera.y) * camera.scale,
 	});
-	// The group's middle brought to the canvas's (a shift-drag pans), clear of the toolbar and the canvas's edge.
+	// A shift-drag pans.
 	const from = onScreen((await atlasStats(page))!.camera, -40, 0);
 	await page.keyboard.down('Shift');
 	await page.mouse.move(from.x, from.y);
@@ -464,7 +490,6 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
 	await page.mouse.up();
 	await page.keyboard.up('Shift');
-	// Every picture in view landed or failed.
 	await expect
 		.poll(
 			async () => {
@@ -478,12 +503,45 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 			{ timeout: 30_000 },
 		)
 		.toBe(true);
+	return onScreen;
+}
+
+test('the atlas’s pictures drawn at their points leave the grid’s cell centres, say so in the address, and stay so after a reload', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/signed-media\//,
+		'one of the reels’ frames is one the viewer cannot serve',
+	);
+	test.setTimeout(60_000);
+	const who = person('Grace');
+	await signIn(context, who);
+	const violations = await watchCsp(page);
+	await page.goto('/datasets/lake~acme%24reels?max=atlas&thumbs=1');
+	await expect(page.getByText('32 pts')).toBeVisible();
+	const canvas = page.locator('canvas').first();
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	// At the fit every point is below the size threshold: with the switch on, no picture is asked for.
+	await page.waitForTimeout(500);
+	expect((await callsOf(page, who)).filter((call) => call.path === '/api/signed-media')).toEqual(
+		[],
+	);
+	const placement = page.getByRole('group', { name: 'Picture placement' });
+	const grid = placement.getByRole('button', { name: 'Grid' });
+	const atPoints = placement.getByRole('button', { name: 'At points' });
+	await expect(grid).toHaveAttribute('aria-pressed', 'true');
+
+	const onScreen = await zoomOnFirstReelGroup(page, canvas);
 	expect(await atlasStats(page)).toMatchObject({ thumbPlacement: 'grid', thumbsOffCentre: 0 });
 
 	await atPoints.click();
 	await expect(atPoints).toHaveAttribute('aria-pressed', 'true');
 	await expect(page).toHaveURL(/[?&]thumbs=1&at=points(&|$)/);
-	// Each picture drawn moved off its cell's centre to its point.
+	// Each picture drawn moved off its cell's centre toward its point.
 	await expect
 		.poll(async () => {
 			const stats = await atlasStats(page);
@@ -493,9 +551,9 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 		})
 		.toBe(0);
 
-	// Chunk 5's dot at (-40.5, -0.5) is left out under its cell's picture, which is drawn at chunk 0's point
-	// (-41.5, -1.5) and does not reach it: hovering there finds nothing, as nothing is drawn there; over the picture,
-	// its point is found.
+	// Chunk 5's dot at (-40.5, -0.5) is left out under its cell's picture, which is drawn toward chunk 0's point
+	// (-41.5, -1.5), over it, and does not reach chunk 5's: hovering there finds nothing, as nothing is drawn there;
+	// over the picture, its point is found.
 	const camera = (await atlasStats(page))!.camera;
 	const card = page.getByText(/^cluster #\d+$/);
 	const hidden = onScreen(camera, -40.5, -0.5);
@@ -506,6 +564,18 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	const picture = onScreen(camera, -41.5, -1.5);
 	await page.mouse.move(picture.x, picture.y);
 	await expect(card).toHaveCount(1);
+	const standsFor = page.getByText('This picture stands for 4 points; zoom in to separate them.');
+	await expect(standsFor).toBeVisible();
+	// Zoomed out under the resting pointer past the zoom floor, the picture is gone: the card names the dot now under
+	// the pointer, never the picture that was.
+	while ((await atlasStats(page))!.thumbsDrawn > 0) {
+		const before = (await atlasStats(page))!.camera.scale;
+		await page.mouse.wheel(0, 400);
+		await expect.poll(async () => (await atlasStats(page))?.camera.scale).toBeLessThan(before);
+		await page.waitForTimeout(300);
+	}
+	await expect(standsFor).toHaveCount(0);
+	await expect(card).toHaveCount(1);
 
 	await page.reload();
 	await expect(page.getByText('32 pts')).toBeVisible();
@@ -513,6 +583,72 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	await expect(atPoints).toHaveAttribute('aria-pressed', 'true');
 	await expect.poll(async () => (await atlasStats(page))?.thumbPlacement).toBe('points');
 	expect(await violations()).toEqual([]);
+});
+
+test('a picture reads its points’ state, and a lasso, a pick and hiding act on it as on its dots', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/signed-media\//,
+		'one of the reels’ frames is one the viewer cannot serve',
+	);
+	test.setTimeout(60_000);
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/lake~acme%24reels?max=atlas&thumbs=1');
+	await expect(page.getByText('32 pts')).toBeVisible();
+	const canvas = page.locator('canvas').first();
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	const onScreen = await zoomOnFirstReelGroup(page, canvas);
+	const camera = (await atlasStats(page))!.camera;
+	const drawn = (await atlasStats(page))!.thumbsDrawn;
+
+	// On the grid the cell [-42, -40) × [-2, 0) is drawn with chunk 0's frame and [-40, -38) × [-2, 0) with chunk 2's;
+	// each is read low and left of its centre, clear of its count at the top right.
+	const inA = onScreen(camera, -41.3, -0.8);
+	const inB = onScreen(camera, -39.3, -0.8);
+	// The pointer off the map, so no hover card lies over what is read.
+	await page.mouse.move(0, 0);
+	const before = { a: await pixelAt(page, inA.x, inA.y), b: await pixelAt(page, inB.x, inB.y) };
+	const apart = (p: number[], q: number[]) =>
+		Math.max(...p.map((v, i) => Math.abs(v - (q[i] ?? 0))));
+
+	// A lasso round the second cell's four points (chunks 2, 3, 6 and 7) selects them, as round their dots.
+	const ring = [
+		[-39.8, -1.8],
+		[-38.2, -1.8],
+		[-38.2, -0.2],
+		[-39.8, -0.2],
+		[-39.8, -1.7],
+	].map(([dx, dy]) => onScreen(camera, dx!, dy!));
+	await page.mouse.move(ring[0]!.x, ring[0]!.y);
+	await page.mouse.down();
+	for (const corner of ring.slice(1)) await page.mouse.move(corner.x, corner.y, { steps: 4 });
+	await page.mouse.up();
+	await expect(page.getByRole('status').filter({ hasText: '4 rows' })).toBeVisible();
+	await page.mouse.move(0, 0);
+	// The first cell's points are dimmed now, and so is its picture; the selected cell's is as it was.
+	await expect
+		.poll(async () => apart(await pixelAt(page, inA.x, inA.y), before.a))
+		.toBeGreaterThan(40);
+	expect(apart(await pixelAt(page, inB.x, inB.y), before.b)).toBeLessThan(8);
+	expect((await atlasStats(page))!.thumbsDrawn).toBe(drawn);
+
+	// A click on a picture picks its point, as a click on a dot does: the ring marks chunk 2 at (-39.5, -1.5).
+	await page.mouse.click(inB.x, inB.y);
+	const marker = canvas.locator('xpath=..').locator('div.rounded-full.border-2');
+	await expect(marker).toBeVisible();
+	const at = (await marker.boundingBox())!;
+	const chunk2 = onScreen(camera, -39.5, -1.5);
+	expect(Math.abs(at.x + at.width / 2 - chunk2.x)).toBeLessThan(3);
+	expect(Math.abs(at.y + at.height / 2 - chunk2.y)).toBeLessThan(3);
+
+	// Hidden, the group's points draw no picture at all.
+	await page.getByRole('button', { name: 'Hide cluster #0 on the map' }).click();
+	await expect.poll(async () => (await atlasStats(page))?.thumbsDrawn).toBe(0);
 });
 
 test('a cluster hidden on the map keeps its legend row legible (WCAG 2.2 1.4.3)', async ({

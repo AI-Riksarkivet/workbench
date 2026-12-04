@@ -3,7 +3,7 @@
 export type Pt = { x: number; y: number };
 
 /** Ray-cast even–odd test: is `(px, py)` inside `poly`? */
-function pointInPolygon(px: number, py: number, poly: readonly Pt[]): boolean {
+export function pointInPolygon(px: number, py: number, poly: readonly Pt[]): boolean {
 	let inside = false;
 	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
 		const a = poly[i]!;
