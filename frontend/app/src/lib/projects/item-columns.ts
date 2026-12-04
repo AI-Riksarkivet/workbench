@@ -96,3 +96,29 @@ export function matchesText(task: TaskDetail, query: string): boolean {
 // not the row, so those columns require joining the rows in from the viewer for the visible page (or
 // capturing a display snapshot at send). That is a real piece of work with a transport decision in
 // it, and inventing a column here that silently shows nothing would be worse than its absence.
+
+/** Each dataset's name as short as it can be while it still tells the datasets apart: the fewest trailing parts of
+ *  its id (split at the source's `~` and the namespace's `$`) that no other dataset shares, the parts joined with
+ *  `/`. One dataset alone is its last part; ids that differ in no such suffix keep the whole id.
+ *
+ *  A table column holds the short name and the cell's title the whole id, so a long namespace path does not set the
+ *  table's width. */
+export function datasetShortNames(ids: readonly string[]): Map<string, string> {
+	const parts = new Map(ids.map((id) => [id, id.split(/[~$]/).filter((p) => p !== '')]));
+	const short = new Map<string, string>();
+	for (const [id, own] of parts) {
+		let name = id;
+		for (let n = 1; n <= own.length; n += 1) {
+			const suffix = own.slice(-n).join('/');
+			const shared = [...parts].some(
+				([other, theirs]) => other !== id && theirs.slice(-n).join('/') === suffix,
+			);
+			if (!shared) {
+				name = suffix;
+				break;
+			}
+		}
+		short.set(id, name);
+	}
+	return short;
+}

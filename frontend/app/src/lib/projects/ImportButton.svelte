@@ -57,14 +57,14 @@
 
 <Button
 	variant="outline"
-	size="sm"
+	size="icon-xs"
 	disabled={busy}
 	data-testid="import-annotations"
+	aria-label={busy ? 'Importing annotations…' : 'Import annotations'}
 	title="import annotations from an Arrow file matching the annotations schema"
 	onclick={() => input?.click()}
 >
-	<Upload class="size-3.5" />
-	{busy ? 'Importing…' : 'Import'}
+	<Upload />
 </Button>
 
 <input

@@ -16,6 +16,7 @@ import * as v from 'valibot';
 
 import {
 	corpusText,
+	datasetShortNames,
 	distinctValues,
 	labelText,
 	matchesText,
@@ -210,5 +211,29 @@ describe('free-text search across the item columns', () => {
 
 	it('does not match what is not there', () => {
 		expect(matchesText(task(), 'nonsense')).toBe(false);
+	});
+});
+
+describe('datasetShortNames', () => {
+	it.each([
+		['one dataset alone is its last part', ['lake~acme$letters'], ['letters']],
+		[
+			'datasets that differ in their last part are named by it',
+			['lake~acme$letters', 'lake~acme$maps'],
+			['letters', 'maps'],
+		],
+		[
+			'datasets that share a last part are named by as many parts as tell them apart',
+			['demo~demo$corpus', 'lake~acme$workbench_demo$corpus'],
+			['demo/corpus', 'workbench_demo/corpus'],
+		],
+		[
+			'a dataset whose every part another ends with keeps its whole id',
+			['acme$letters', 'lake~acme$letters'],
+			['acme$letters', 'lake/acme/letters'],
+		],
+	])('%s', (_, ids, names) => {
+		const short = datasetShortNames(ids);
+		expect(ids.map((id) => short.get(id))).toEqual(names);
 	});
 });

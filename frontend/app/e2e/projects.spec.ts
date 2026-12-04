@@ -35,6 +35,11 @@ const stateFilter = (page: Page, state: string) =>
 	page.locator(`[data-slot="state-strip-item"][data-value="${state}"]`);
 const row = (page: Page, key: string) =>
 	page.getByRole('row').filter({ has: page.locator(`[title^="${key} ·"]`) });
+/** A row's step, from the menu its actions button opens: open, it is the one menu on the page. */
+const step = async (of: Locator, name: string | RegExp): Promise<Locator> => {
+	await of.getByTestId('row-actions').click();
+	return of.page().getByRole('menuitem', { name });
+};
 
 test('the projects of the reader’s organisation are listed with their state and progress, every call proven', async ({
 	page,
@@ -167,11 +172,14 @@ test('the queue offers the canvas’s events, claim, submit and fix & accept, an
 	release();
 	// The tab names the project by its title, as its breadcrumb does.
 	await expect(page).toHaveTitle('Letters · Projects · workbench');
-	await expect(row(page, 'letter-001/0').getByRole('button', { name: /^Claim/ })).toBeVisible();
-	await expect(row(page, 'letter-001/1').getByRole('button', { name: /^Submit/ })).toBeVisible();
-	await expect(
-		row(page, 'letter-002/0').getByRole('button', { name: /^Fix & accept/ }),
-	).toBeVisible();
+	for (const [key, name] of [
+		['letter-001/0', /^Claim/],
+		['letter-001/1', /^Submit/],
+		['letter-002/0', /^Fix & accept/],
+	] as const) {
+		await expect(await step(row(page, key), name)).toBeVisible();
+		await page.keyboard.press('Escape');
+	}
 	// The item the reader holds opens to annotate; one nobody holds opens to view.
 	await expect(
 		row(page, 'letter-001/1').getByRole('link', { name: `Annotate ${NAMES['letter-001/1']}` }),
@@ -180,9 +188,7 @@ test('the queue offers the canvas’s events, claim, submit and fix & accept, an
 		row(page, 'letter-001/0').getByRole('link', { name: `View ${NAMES['letter-001/0']}` }),
 	).toHaveAttribute('href', '/projects/letters/tasks/letters-t1?project=letters');
 	// An action on one item says what was done, naming it.
-	await row(page, 'letter-001/1')
-		.getByRole('button', { name: /^Submit/ })
-		.click();
+	await (await step(row(page, 'letter-001/1'), /^Submit/)).click();
 	await expect(page.getByTestId('queue-notice')).toHaveText(
 		`Submitted for review: ${NAMES['letter-001/1']}.`,
 	);
@@ -195,9 +201,8 @@ test('an annotator is offered no review of others’ work', async ({ page, conte
 	await expect(page.getByTestId('reader-role')).toHaveText(
 		'You annotate in this project: you claim items and label them.',
 	);
-	await expect(
-		row(page, 'letter-002/0').getByRole('button', { name: /Accept|Send back/ }),
-	).toHaveCount(0);
+	// Another's item in review offers the annotator no step at all.
+	await expect(row(page, 'letter-002/0').getByTestId('row-actions')).toHaveCount(0);
 });
 
 test('a reviewer requests changes with a note, and the note is read on the item’s row by whom, whole on demand', async ({
@@ -208,7 +213,7 @@ test('a reviewer requests changes with a note, and the note is read on the item�
 	await letters(page);
 
 	const form = page.getByTestId('items-send-back');
-	await row(page, 'letter-002/0').getByRole('button', { name: 'Send back' }).click();
+	await (await step(row(page, 'letter-002/0'), /^Send back/)).click();
 	await form.getByRole('textbox').fill('A first thought.');
 	// A typed note is not lost by a click outside or by Cancel: the form asks; discarding empties it.
 	await page.mouse.click(5, 5);
@@ -217,7 +222,7 @@ test('a reviewer requests changes with a note, and the note is read on the item�
 	await form.getByRole('button', { name: 'Cancel' }).click();
 	await form.getByRole('button', { name: 'Discard' }).click();
 	await expect(form).toHaveCount(0);
-	await row(page, 'letter-002/0').getByRole('button', { name: 'Send back' }).click();
+	await (await step(row(page, 'letter-002/0'), /^Send back/)).click();
 	await expect(form.getByRole('textbox')).toHaveValue('');
 	await form.getByRole('textbox').fill(SENT_BACK_NOTE);
 	await form.getByRole('button', { name: 'Send back' }).click();
@@ -584,7 +589,7 @@ test('assign names a recipient, and the item is theirs', async ({ page, context 
 	await as(context, 'Manager');
 	await letters(page);
 
-	await row(page, 'letter-001/0').getByRole('button', { name: 'Assign…' }).click();
+	await (await step(row(page, 'letter-001/0'), 'Assign…')).click();
 	await page.getByRole('dialog').getByRole('textbox', { name: 'Their principal' }).fill('kc~fay');
 	await page.getByRole('dialog').getByRole('button', { name: 'Assign', exact: true }).click();
 
@@ -594,7 +599,7 @@ test('assign names a recipient, and the item is theirs', async ({ page, context 
 		`Assigned to fay: ${NAMES['letter-001/0']}.`,
 	);
 	// fay has written nothing, so no name is kept for her: her principal's subject, the principal its tooltip.
-	await expect(row(page, 'letter-001/0').getByTitle(/kc~fay/)).toContainText('fay · pinned');
+	await expect(row(page, 'letter-001/0').getByTitle(/kc~fay/)).toHaveText(/^fay\s*pinned$/);
 });
 
 test('a bulk accept fires one gated event per item, and a partial failure names what failed and what landed', async ({
@@ -635,10 +640,11 @@ test('an item the reader submitted is offered no verdict in the table, the quick
 	const replicas = row(page, 'letter-002/0');
 	const own = replicas.filter({ hasNotText: 'Alma Alpha' });
 	const verdict = { name: /^(Accept|Fix & accept|Send back…)$/ };
-	await expect(replicas.filter({ hasText: 'Alma Alpha' }).getByRole('button', verdict)).toHaveCount(
-		3,
-	);
-	await expect(own.getByRole('button', verdict)).toHaveCount(0);
+	await step(replicas.filter({ hasText: 'Alma Alpha' }), verdict.name);
+	await expect(page.getByRole('menuitem', verdict)).toHaveCount(3);
+	await page.keyboard.press('Escape');
+	// The reader's own submission offers no step at all.
+	await expect(own.getByTestId('row-actions')).toHaveCount(0);
 	await own.getByRole('button', { name: /beside the table/ }).click();
 	const quick = page.getByTestId('quick-view');
 	// The pane names the item as the table does, and its actions stay in view at a laptop's height.
@@ -1057,7 +1063,7 @@ test('a bulk assign over the items a filter matches assigns each one to the pers
 	);
 	await expect(stateFilter(page, 'unassigned')).toHaveAccessibleName('Unassigned 0');
 	await page.getByTestId('clear-filter').click();
-	await expect(page.getByText('fay · pinned')).toHaveCount(count);
+	await expect(page.getByTitle(/^kc~fay: assigned by a manager/)).toHaveCount(count);
 });
 
 /** Put a second person in the first's world, with the role their own name says on its projects (`joinWorld`). */
@@ -1158,7 +1164,7 @@ test('with the live stream stopped the page says so and reads again when the rea
 	const other = await context.newPage();
 	await other.goto('/projects/letters');
 	const act = async (event: 'Claim' | 'Release', left: number, done: string): Promise<void> => {
-		await other.getByRole('button', { name: event, exact: true }).first().click();
+		await (await step(row(other, 'letter-001/0'), event)).click();
 		await expect(stateFilter(other, 'claimed')).toHaveAccessibleName(reads(left));
 		// Said in the past, naming the item.
 		await expect(other.getByTestId('queue-notice')).toHaveText(
@@ -1404,15 +1410,11 @@ test('a submit that lands in review asks the project’s judge about the item, a
 	const who = await as(context, 'Annotator');
 	// A project with no judge first: its submit asks nothing.
 	await page.goto('/projects/letters?state=claimed');
-	await row(page, 'letter-001/1')
-		.getByRole('button', { name: /^Submit/ })
-		.click();
+	await (await step(row(page, 'letter-001/1'), /^Submit/)).click();
 	await expect(row(page, 'letter-001/1')).toHaveCount(0);
 
 	await page.goto('/projects/vetting?state=claimed');
-	await row(page, 'letter-001/0')
-		.getByRole('button', { name: /^Submit/ })
-		.click();
+	await (await step(row(page, 'letter-001/0'), /^Submit/)).click();
 	await expect(row(page, 'letter-001/0')).toHaveCount(0);
 	// The one ask is the judging project's: none came of the first submit, a page and a submit earlier.
 	await expect
@@ -1432,7 +1434,7 @@ test('sending a flagged item back from the items table or the grid asks whether 
 	});
 	// The items table: `vetting-d` was flagged at its submit.
 	await page.goto('/projects/vetting');
-	await row(page, 'map-003/0').getByRole('button', { name: 'Send back…', exact: true }).click();
+	await (await step(row(page, 'map-003/0'), 'Send back…')).click();
 	const form = page.getByTestId('items-send-back');
 	await expect(form.getByRole('heading')).toHaveText(`Send back ${NAMES['map-003/0']}`);
 	const question = form.getByTestId('send-back-judge');
@@ -1687,7 +1689,15 @@ test('a label over a selection one item of which was released meanwhile labels t
 	// The same person releases their claim in another tab (the mock keeps one world per person).
 	const other = await context.newPage();
 	await other.goto('/projects/sorting?state=claimed');
-	await other.getByRole('button', { name: 'Release', exact: true }).click();
+	await (
+		await step(
+			other
+				.getByRole('row')
+				.filter({ has: other.getByTestId('row-actions') })
+				.first(),
+			'Release',
+		)
+	).click();
 	await expect(stateFilter(other, 'claimed')).toHaveAccessibleName('Claimed 1');
 
 	await page.getByTestId('grid-label-map').click();
@@ -3352,7 +3362,7 @@ for (const [width, height, theme, mode] of [
 	[1440, 900, 'ink', 'dark'],
 	[1440, 900, 'paper', 'light'],
 ] as const)
-	test(`every row action of the items table is in reach at ${width}×${height} in ${theme} ${mode}, with no page scrolled sideways`, async ({
+	test(`with every optional column shown, the items table fits its card at ${width}×${height} in ${theme} ${mode}: every row action in reach and no cell covered`, async ({
 		page,
 		context,
 	}) => {
@@ -3366,32 +3376,103 @@ for (const [width, height, theme, mode] of [
 				),
 			[theme, mode] as const,
 		);
+		// Everything a project's rows can add: sampling on and a model's suggestion (the Sampling and Suggested
+		// columns), items from two datasets and of two media kinds (said under each item's name), and a long review note.
+		await page.route(/\/api\/annotator\/projects\/letters(\?.*)?$/, async (route) => {
+			const response = await route.fetch();
+			const detail = (await response.json()) as { project: Record<string, unknown> };
+			await route.fulfill({
+				response,
+				json: { ...detail, project: { ...detail.project, sampling: 'mix' } },
+			});
+		});
+		const second = 'lake~acme$maps';
+		await page.route(/\/api\/annotator\/projects\/letters\/tasks/, async (route) => {
+			const response = await route.fetch();
+			const body = (await response.json()) as {
+				details?: {
+					source: { where?: string };
+					media: { kind: string };
+					prediction: unknown[];
+					reviewed_by?: string | null;
+					review_action?: string | null;
+					review_notes?: unknown[];
+				}[];
+				datasets?: string[];
+			};
+			body.details?.forEach((t, i) => {
+				if (i % 2) t.source.where = second;
+				t.media.kind = i % 2 ? 'audio' : 'image';
+				t.prediction = [{ id: `p${i}`, shape_type: 'tag', label: 'letter', source: 'model' }];
+				// A reviewer's long note, which the Reviewed cell cuts to a line.
+				t.reviewed_by = 'user:reviewer-x';
+				t.review_action = 'request_changes';
+				t.review_notes = [
+					{
+						by: 'user:reviewer-x',
+						at: '2026-11-20T09:00:00Z',
+						action: 'request_changes',
+						message:
+							'The second box cuts off the signature, and the date in the margin is read as part of the body text.',
+					},
+				];
+			});
+			if (body.datasets) body.datasets = [...body.datasets, second].sort();
+			await route.fulfill({ response, json: body });
+		});
 		await page.setViewportSize({ width, height });
 		await letters(page);
 		await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-		// The row's actions: its last cell's buttons and links.
-		const actions = row(page, 'letter-002/0').getByRole('cell').last().locator('a, button');
-		await expect(actions.first()).toBeVisible();
-		// The row brought into view with its table scrolled to its start, as a person arriving finds it.
-		await row(page, 'letter-002/0')
-			.getByRole('cell')
-			.first()
-			.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'start' }));
+		const table = page.locator('[data-slot="table-container"]');
+		for (const column of ['Suggested', 'Sampling', 'Sent'])
+			await expect(table.getByRole('columnheader', { name: column })).toBeVisible();
+		await expect(row(page, 'letter-001/1').getByTestId('item-dataset')).toHaveText('maps');
+		await expect(row(page, 'letter-001/1').getByTestId('item-media')).toHaveText('audio');
 
-		// Read once the page has settled (a page transition covers it while it runs): each action within the window and
-		// the topmost thing at its centre, and the page not wider than the window.
+		// Read once the page has settled (a page transition covers it while it runs): the table no wider than its card,
+		// the page no wider than the window, every row's actions within the window and the topmost thing at their
+		// centre, and every row's Sent cell left of its actions cell, its text the topmost thing where it is drawn.
 		await expect
-			.poll(async () => [
-				...(await actions.evaluateAll((elements) =>
-					elements.map((el) => {
-						const box = el.getBoundingClientRect();
-						const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-						return box.right <= window.innerWidth && box.left >= 0 && !!hit && el.contains(hit);
-					}),
-				)),
-				await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-			])
-			.toEqual(Array.from({ length: (await actions.count()) + 1 }, () => true));
+			.poll(() =>
+				table.evaluate((box) => {
+					const heads = [...box.querySelectorAll('thead th')].map(
+						(th) => th.textContent?.trim() ?? '',
+					);
+					const sent = heads.findIndex((h) => h.startsWith('Sent'));
+					const top = (el: Element) => {
+						const r = el.getBoundingClientRect();
+						const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+						return !!hit && el.contains(hit);
+					};
+					const rows = [...box.querySelectorAll('tbody tr')];
+					return {
+						fits: box.scrollWidth <= box.clientWidth,
+						page: document.documentElement.scrollWidth <= window.innerWidth,
+						// Each row brought into view down the page, never sideways, before what is on top is read.
+						actions: rows.every((tr) =>
+							[...(tr.lastElementChild?.querySelectorAll('a, button') ?? [])].every((el) => {
+								tr.scrollIntoView({ block: 'center', inline: 'nearest' });
+								const r = el.getBoundingClientRect();
+								return r.left >= 0 && r.right <= window.innerWidth && top(el);
+							}),
+						),
+						sent: rows.every((tr) => {
+							tr.scrollIntoView({ block: 'center', inline: 'nearest' });
+							const cell = tr.children[sent];
+							const actions = tr.lastElementChild;
+							if (!cell || !actions) return false;
+							const text = [...cell.querySelectorAll('*'), cell].find((n) =>
+								[...n.childNodes].some((c) => c.nodeType === 3 && c.textContent?.trim()),
+							);
+							return (
+								cell.getBoundingClientRect().right <= actions.getBoundingClientRect().left + 1 &&
+								(!text || top(text))
+							);
+						}),
+					};
+				}),
+			)
+			.toEqual({ fits: true, page: true, actions: true, sent: true });
 	});
 
 test('a long title is cut in the items table and the label grid, never the place in its document', async ({
@@ -3421,7 +3502,7 @@ test('a long title is cut in the items table and the label grid, never the place
 	const tablePlace = row(page, 'letter-001/1').getByTestId('item-place');
 	await expect(tablePlace).toHaveText('page 2');
 	expect(await tablePlace.evaluate(whole)).toBe(true);
-	expect(await tablePlace.locator('xpath=preceding-sibling::span').evaluate(cut)).toBe(true);
+	expect(await row(page, 'letter-001/1').getByTestId('item-title').evaluate(cut)).toBe(true);
 
 	await openScreen(page, 'Label');
 	const cell = page

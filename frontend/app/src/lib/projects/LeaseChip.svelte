@@ -34,25 +34,34 @@
 	const view = $derived(leaseView(task, me, wallClock.now));
 </script>
 
+<!-- Who holds it on the badge, and how the hold stands on a line under it, so the column is as wide as a name. The
+     title says it whole. -->
 {#if view.kind === 'held'}
-	<Badge
-		variant={view.mine ? 'default' : 'secondary'}
+	<span
+		class="flex flex-col items-start gap-0.5"
 		title="{view.assignee}: the claim lapses unless it is renewed — {formatLease(view.secondsLeft)}"
 	>
-		{view.mine ? 'yours' : personName(view.assignee, people)} · {formatLease(view.secondsLeft)}
-	</Badge>
+		<Badge variant={view.mine ? 'default' : 'secondary'}
+			>{view.mine ? 'yours' : personName(view.assignee, people)}</Badge
+		>
+		<span class="text-muted-foreground text-xs whitespace-nowrap"
+			>{formatLease(view.secondsLeft)}</span
+		>
+	</span>
 {:else if view.kind === 'pinned'}
-	<Badge
-		variant="secondary"
+	<span
+		class="flex flex-col items-start gap-0.5"
 		title="{view.assignee}: assigned by a manager — the lease never expires"
 	>
-		{personName(view.assignee, people)} · pinned
-	</Badge>
+		<Badge variant="secondary">{personName(view.assignee, people)}</Badge>
+		<span class="text-muted-foreground text-xs">pinned</span>
+	</span>
 {:else if view.kind === 'expired'}
-	<Badge
-		variant="destructive"
+	<span
+		class="flex flex-col items-start gap-0.5"
 		title="the lease lapsed — this claim is gone; the task returns to the queue"
 	>
-		{personName(view.assignee, people)} · expired
-	</Badge>
+		<Badge variant="destructive">{personName(view.assignee, people)}</Badge>
+		<span class="text-muted-foreground text-xs">expired</span>
+	</span>
 {/if}

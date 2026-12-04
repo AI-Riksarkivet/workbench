@@ -37,7 +37,8 @@
 	import { ResizableSplit } from '@riksarkivet/ui/resizable-split';
 	import { Select } from '@riksarkivet/ui/select';
 	import { StateStrip } from '@riksarkivet/ui/state-strip';
-	import { ExternalLink, Eye, LayoutGrid, Rows3 } from '@lucide/svelte';
+	import { Ellipsis, ExternalLink, Eye, LayoutGrid, Rows3 } from '@lucide/svelte';
+	import * as DropdownMenu from '@riksarkivet/ui/dropdown-menu';
 
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
@@ -56,7 +57,7 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { bulkActions, targetsFor } from './bulk-events.ts';
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
-	import { corpusText, mediaText, predictedLabels } from './item-columns.ts';
+	import { corpusText, datasetShortNames, mediaText, predictedLabels } from './item-columns.ts';
 	import ImportButton from './ImportButton.svelte';
 	import TaskGrid from './TaskGrid.svelte';
 	import { parseView, QUEUE_VIEW_KEY, type QueueView } from './queue-view.ts';
@@ -462,13 +463,15 @@
 	});
 
 	// A column that would say the same on every row is left out: the suggestions when no item on the page has one, the
-	// dataset when the project's items all come from one, the media when every item on the page is of one kind.
+	// sampling reason when the project samples nothing.
+	const shortNames = $derived(datasetShortNames(listing?.datasets ?? []));
 	const columnVisibility = $derived({
 		label: tasks.some((t) => t.prediction.length > 0),
-		corpus: (listing?.datasets.length ?? 0) > 1,
-		media: new Set(tasks.map((t) => t.media.kind)).size > 1,
 		sampling: sampling !== 'off',
 	});
+	// The dataset and the media kind are said on the item's own line, under its name, where they differ between items.
+	const showDataset = $derived((listing?.datasets.length ?? 0) > 1);
+	const showMedia = $derived(new Set(tasks.map((t) => t.media.kind)).size > 1);
 
 	const columns: ColumnDef<TaskDetail>[] = [
 		selectionColumn<TaskDetail>(),
@@ -479,7 +482,8 @@
 			header: sortableHeader('Item'),
 			cell: ({ row }) => renderSnippet(itemCell, row.original),
 			// The column takes the width the others leave (`w-full`), a long title wraps over two lines at most and is cut
-			// there, and the place in its document is a line of its own, never cut; the whole name is the tooltip.
+			// there, and a line of its own under it says the place in its document, never cut, and the dataset and media
+			// kind where they differ between items; the whole name is the tooltip.
 			meta: { cellClass: 'w-full min-w-48 whitespace-normal' },
 		},
 		{
@@ -487,20 +491,6 @@
 			header: 'Suggested',
 			enableSorting: false,
 			cell: ({ row }) => renderSnippet(labelCell, row.original),
-		},
-		{
-			id: 'corpus',
-			header: 'Dataset',
-			enableSorting: false,
-			accessorFn: corpusText,
-			meta: { cellClass: 'font-mono text-xs whitespace-nowrap' },
-		},
-		{
-			id: 'media',
-			header: 'Media',
-			enableSorting: false,
-			accessorFn: mediaText,
-			meta: { cellClass: 'text-xs' },
 		},
 		{
 			id: 'sampling',
@@ -550,12 +540,10 @@
 			header: '',
 			enableSorting: false,
 			cell: ({ row }) => renderSnippet(actionsCell, row.original),
-			// Pinned to the table's right edge: a table wider than its card scrolls inside it, and a row's actions stay in
-			// reach at any width without scrolling to them.
-			meta: {
-				cellClass: 'bg-card sticky right-0 border-l text-right',
-				headerClass: 'bg-card sticky right-0 border-l',
-			},
+			// Not pinned: a pinned column draws over the cells that scroll beneath it. The table fits its card with every
+			// optional column at 1440 wide (the dataset by its short name, the actions compact), and a narrower window
+			// scrolls the whole row, covering nothing.
+			meta: { cellClass: 'text-right' },
 		},
 	];
 
@@ -628,23 +616,34 @@
 
 {#snippet itemCell(task: TaskDetail)}
 	{@const parts = namePartsOf(task)}
+	{@const where = corpusText(task)}
 	<div class="flex flex-col items-start gap-0.5">
 		{#if parts}
 			<span
 				class="flex flex-col"
 				title={`${task.source.keys.join(', ')} · task ${task.task_id}\n${parts.title}${parts.sep}${parts.place}`}
 			>
-				<span class="line-clamp-2 text-sm [overflow-wrap:anywhere]">{parts.title}</span>
-				{#if parts.place}
-					<span class="text-muted-foreground text-xs whitespace-nowrap" data-testid="item-place"
-						>{parts.place}</span
-					>
-				{/if}
+				<span class="line-clamp-2 text-sm [overflow-wrap:anywhere]" data-testid="item-title"
+					>{parts.title}</span
+				>
 			</span>
 		{:else}
 			<span class="font-mono text-xs" title={task.task_id}
 				>{task.source.keys.join(', ') || task.task_id}</span
 			>
+		{/if}
+		{#if parts?.place || (showDataset && where) || showMedia}
+			<span class="text-muted-foreground flex flex-wrap gap-x-2 text-xs">
+				{#if parts?.place}<span class="whitespace-nowrap" data-testid="item-place"
+						>{parts.place}</span
+					>{/if}
+				{#if showDataset && where}<span
+						class="max-w-48 truncate font-mono"
+						title={where}
+						data-testid="item-dataset">{shortNames.get(where) ?? where}</span
+					>{/if}
+				{#if showMedia}<span data-testid="item-media">{mediaText(task)}</span>{/if}
+			</span>
 		{/if}
 		{#if replicaLabel(task)}
 			<span class="flex items-center gap-1">
@@ -675,9 +674,10 @@
 
 {#snippet submittedCell(task: TaskDetail)}
 	{#if task.submitted_by}
-		<span class="text-xs whitespace-nowrap">
-			<PersonName principal={task.submitted_by} {people} />
-			<span class="text-muted-foreground">{day(task.submitted_at)}</span>
+		<!-- Who, then when, a line each, so the column is as wide as a name and no wider. -->
+		<span class="flex flex-col text-xs">
+			<span class="whitespace-nowrap"><PersonName principal={task.submitted_by} {people} /></span>
+			<span class="text-muted-foreground whitespace-nowrap">{day(task.submitted_at)}</span>
 		</span>
 	{/if}
 {/snippet}
@@ -686,13 +686,17 @@
 	{#if task.reviewed_by}
 		{@const notes = task.review_notes.filter((n) => n.message)}
 		{@const latest = notes.at(-1)}
-		<span class="text-xs whitespace-nowrap">
-			{VERDICTS[task.review_action ?? ''] ?? task.review_action} by
-			<PersonName principal={task.reviewed_by} {people} />
+		<span class="flex flex-col text-xs">
+			<span class="whitespace-nowrap"
+				>{VERDICTS[task.review_action ?? ''] ?? task.review_action} by</span
+			>
+			<span class="whitespace-nowrap"><PersonName principal={task.reviewed_by} {people} /></span>
 		</span>
 		{#if latest}
-			<!-- The notes themselves, by whom, where the item is listed: the latest cut to a line, every note on demand. -->
-			<details class="group mt-0.5 w-56 text-xs" data-testid="row-review-note">
+			<!-- The notes themselves, by whom, where the item is listed: the latest cut to a line, every note on demand. It
+			     fills the cell and adds nothing to the column's width (`w-0 min-w-full`), so a long note never widens the
+			     table past its card. -->
+			<details class="group mt-0.5 w-0 min-w-full text-xs" data-testid="row-review-note">
 				<summary
 					class="text-foreground cursor-pointer truncate group-open:whitespace-normal"
 					title={notes.map((n) => `${personName(n.by, people)}: ${n.message}`).join('\n')}
@@ -740,6 +744,8 @@
 {/snippet}
 
 {#snippet actionsCell(task: TaskDetail)}
+	{@const assignable = task.legal_events.some((e) => e.event === 'assign')}
+	{@const events = rowEvents(task)}
 	<!-- One line, so every row is as tall as its content and no taller. -->
 	<div class="ml-auto flex items-center justify-end gap-1 whitespace-nowrap">
 		{#if droppable}
@@ -760,72 +766,80 @@
 		{/if}
 		<Button
 			variant="ghost"
-			size="sm"
+			size="icon-xs"
 			data-testid="row-quick-view"
 			aria-label="Review {called(task)} beside the table"
 			title="Review this item beside the table"
 			onclick={() => openQuick(task)}
 		>
-			<Eye class="size-3.5" />
+			<Eye />
 		</Button>
 		<Button
 			variant="outline"
-			size="sm"
+			size="icon-xs"
 			href={canvasHref(task)}
 			aria-label="{canvasVerb(task)} {called(task)}"
-			title="Open this item on the labeling canvas"
+			title="{canvasVerb(task)}: open this item on the labeling canvas"
 		>
-			<ExternalLink class="size-3.5" />
-			{canvasVerb(task)}
+			<ExternalLink />
 		</Button>
 		{#if task.state === 'claimed'}
 			<ImportButton taskId={task.task_id} onimported={refresh} />
 		{/if}
-		{#if task.legal_events.some((e) => e.event === 'assign')}
-			<Button
-				variant="outline"
-				size="sm"
-				disabled={busy !== null}
-				title="assign this item to a named annotator (pinned — the lease never expires)"
-				onclick={() => {
-					assignFor = [task];
-					assignRow = true;
-					assignee = '';
-				}}
-			>
-				{EVENT_LABELS['assign']}
-			</Button>
+		{#if assignable || events.length > 0}
+			<!-- The row's steps in one menu, so the cell is as wide on a row with six as on a row with one, and the table fits
+			     its card with every column a project can add. -->
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button
+							{...props}
+							variant="outline"
+							size="icon-xs"
+							data-testid="row-actions"
+							aria-label="Actions for {called(task)}"
+							title="What can be done with this item"
+						>
+							<Ellipsis />
+						</Button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="end" class="min-w-44">
+					{#if assignable}
+						<DropdownMenu.Item
+							disabled={busy !== null}
+							title="assign this item to a named annotator (pinned — the lease never expires)"
+							onSelect={() => {
+								assignFor = [task];
+								assignRow = true;
+								assignee = '';
+							}}
+						>
+							{EVENT_LABELS['assign']}
+						</DropdownMenu.Item>
+					{/if}
+					{#each events as event (event)}
+						<DropdownMenu.Item
+							disabled={busy !== null}
+							title={(event === 'accept' || event === 'fix_and_accept') &&
+							me !== null &&
+							standsBehind(task) === me
+								? 'you submitted this — the door refuses a self-review'
+								: undefined}
+							onSelect={() => {
+								if (event === 'request_changes') {
+									changesFor = task;
+									flagRight = true;
+									changesOpen = true;
+								} else void fire(task, event);
+							}}
+						>
+							{EVENT_LABELS[event] ?? event}
+						</DropdownMenu.Item>
+					{/each}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
 		{/if}
-		{#each rowEvents(task) as event (event)}
-			{#if event === 'request_changes'}
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={busy !== null}
-					onclick={() => {
-						changesFor = task;
-						flagRight = true;
-						changesOpen = true;
-					}}
-				>
-					{EVENT_LABELS[event] ?? event}
-				</Button>
-			{:else}
-				<Button
-					variant={event === 'accept' ? 'default' : 'outline'}
-					size="sm"
-					disabled={busy !== null}
-					title={(event === 'accept' || event === 'fix_and_accept') &&
-					me !== null &&
-					standsBehind(task) === me
-						? 'you submitted this — the door refuses a self-review'
-						: undefined}
-					onclick={() => void fire(task, event)}
-				>
-					{EVENT_LABELS[event] ?? event}
-				</Button>
-			{/if}
-		{/each}
 	</div>
 {/snippet}
 
