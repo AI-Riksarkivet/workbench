@@ -1,7 +1,7 @@
 # 0040. A project's changes are told over a stream the browser reads with its own token (2026-12-04)
 
 **Status:** accepted; builds ADR 0012 in the scope ADR 0025 set, and carries out ADR 0021's last deletion. Source: #21
-(WB-109). Three points are open for the owner (§ Open for the owner).
+(WB-109). The owner settled its two product points on 2026-12-04 (§ Settled with the owner).
 
 ## Context
 
@@ -115,18 +115,20 @@ Each choice names the fact it meets.
 - **No idempotency key rides a save.** The annotations door takes none; a save whose answer was lost is recognised by
   its shapes' ids on the item when the next save is refused as stale.
 
-## Open for the owner
+## Settled with the owner
 
-1. **A stale Save now keeps the edits.** Before this row a manual Save refused as stale reloaded the item and dropped
-   the unsaved edits ("Re-apply your edits"). #21 asks that they be "kept and a conflict shown, not lost", so the
-   canvas now reads the changed item and puts the edits back by id, unsaved. An edit of a shape the other save removed
-   has nothing to land on and is dropped with that shape, counted and said, as is a relation drawn to one. Whether a
-   side-by-side review of both versions is wanted is the owner's.
+The owner answered through the question tool on 2026-12-04.
+
+1. **A stale Save keeps the edits** ("Keep edits, re-save"). A manual Save refused as stale reads the changed item and
+   puts the unsaved edits back by id, unsaved, for a second Save. An edit of a shape the other save removed has
+   nothing to land on and is dropped with that shape, counted and said, as is a relation drawn to one. No
+   side-by-side review of both versions is built.
 2. **A person's own write is told to their own stream too**, so their page reads once more than it needs. Telling
-   who wrote would let the app skip it, at the cost of a principal in the event; left out.
-3. **Unsaved edits on an item that stopped taking edits are shown, not rescued.** They stay on screen and the person
-   is told they cannot be saved; whether they should be kept somewhere (exported, offered to the item's new holder) is
-   the owner's.
+   who wrote would let the app skip it, at the cost of a principal in every event; the extra read is the cheaper
+   side, so it stays.
+3. **Unsaved edits on an item that stopped taking edits are shown, not rescued** ("Warn only"). They stay on screen,
+   the person is told at once they cannot be saved, and the first navigation away is stopped once to say so; they
+   are kept nowhere else.
 
 ## Consequences
 
