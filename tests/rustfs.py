@@ -38,7 +38,7 @@ from botocore.credentials import Credentials
 from tests.identity import API_AUDIENCE, CLUSTER_ISSUER, ServiceAccountIssuer
 
 
-CLIENT_FILE: Final = Path(__file__).resolve().parent.parent / "deploy" / "lakehouse-client.yaml"
+CLIENT_FILE: Final = Path(__file__).resolve().parent.parent / "deploy" / "object-store-client.yaml"
 #: The audience the store's STS takes a ServiceAccount token for (rask's store, `rask-object-store`).
 STORE_AUDIENCE: Final = "rask-object-store"
 REGION: Final = "us-east-1"
@@ -65,7 +65,7 @@ def rustfs_binary() -> str:
 
 
 def declared_client() -> dict[str, Any]:
-    """The workbench's object-store client as `deploy/lakehouse-client.yaml` declares it."""
+    """The workbench's object-store client as `deploy/object-store-client.yaml` declares it."""
     values = yaml.safe_load(CLIENT_FILE.read_text())
     return values["objectStore"]["provisioning"]["clients"]["workbench"]
 
