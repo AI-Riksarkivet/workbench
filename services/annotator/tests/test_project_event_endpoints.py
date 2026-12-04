@@ -49,6 +49,12 @@ class _Door:
         assert portal is not None, "the client runs no app"
         return portal.call(run)
 
+    def settled(self) -> None:
+        """Wait for the publish runs this app's door started to end."""
+        portal = self.client.portal
+        assert portal is not None, "the client runs no app"
+        portal.call(self._app.state.publish_runner.idle)
+
     def project(self, project_id: str = "p1") -> AnnotationProject | None:
         return self.store(lambda s: s.get_project(project_id))
 
@@ -145,6 +151,7 @@ def test_publish_asks_the_projects_own_role_and_nothing_of_the_lakehouse(wired: 
     _seed(door, ProjectState.FROZEN)
 
     r = door.client.post("/projects/p1/events", json={"event": "publish"})
+    door.settled()
 
     assert r.status_code == 200, r.text
     assert r.json()["state"] == "publishing"
@@ -172,6 +179,23 @@ def test_with_no_lakehouse_declared_a_publish_says_there_is_nowhere_to_publish_a
     assert project is not None and project.state is ProjectState.FROZEN
 
 
+def test_a_publish_beside_a_lakehouse_with_no_rest_door_fails_with_the_reason_on_the_project(wired: Any) -> None:
+    """A lakehouse read from a directory has no catalog to post to. The run the door started says so on the project and
+    leaves it `publish_failed`, which the door retries from, never `publishing` against a catalog nobody named."""
+    door = wired(ALL_PUBLISH_DOORS)
+    _seed(door, ProjectState.FROZEN)
+
+    r = door.client.post("/projects/p1/events", json={"event": "publish"})
+    door.settled()
+
+    project = door.project()
+    assert r.status_code == 200, r.text
+    assert project is not None and (project.state, project.publish_error) == (
+        ProjectState.PUBLISH_FAILED,
+        "no rask lakehouse source is read over its REST door, so a publish has no catalog to post to",
+    )
+
+
 def test_a_publish_lands_in_the_deployments_publish_warehouse_whatever_the_request_names(wired: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """The target pinned with the token is the project organisation's namespace of the warehouse the deployment
     publishes to, which the workbench alone writes: a namespace a request names plays no part."""
@@ -181,6 +205,7 @@ def test_a_publish_lands_in_the_deployments_publish_warehouse_whatever_the_reque
     get_annotator_settings.cache_clear()
 
     r = door.client.post("/projects/p1/events", json={"event": "publish", "target_namespace": "acme$elsewhere"})
+    door.settled()
 
     project = door.project()
     assert r.status_code == 200, r.text

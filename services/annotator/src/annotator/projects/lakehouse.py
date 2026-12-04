@@ -398,6 +398,18 @@ class PublishRunner:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
+    @property
+    def driving(self) -> frozenset[str]:
+        """The projects this replica has a run of in flight."""
+        return frozenset(self._runs)
+
+    async def idle(self) -> None:
+        """Wait for the runs in flight to end, each having given its lease up: the ones tracked when this is called and
+        any tracked while it waits. A sweep that is still claiming when the last of them ends may start a run after
+        this returns."""
+        while self._runs:
+            await asyncio.gather(*self._runs.values(), return_exceptions=True)
+
     def spawn(self, project_id: str) -> asyncio.Task[None] | None:
         """Start a run for the project the door just moved to `publishing`, if this replica has room; otherwise, or
         when another run holds its lease, the publish is left to a sweep."""
@@ -477,8 +489,9 @@ class PublishRunner:
         except (LostLease, PublishFenced):
             logger.info("the publish of project %s moved to another run", project_id)
         except Exception:
-            # `run_publish` already fired `publish_failed` with the reason, a resting state the publish door retries
-            # from. This log is the operator-facing trace.
+            # A saga that failed has already fired `publish_failed` with the reason, a resting state the publish door
+            # retries from, and this log is the operator-facing trace. A run that could not record its failure leaves the
+            # project `publishing`, and this log is then its only report: a sweep claims it once this lease is released.
             logger.exception("publish saga failed for project %s", project_id)
         finally:
             beating.cancel()
@@ -506,17 +519,15 @@ class PublishRunner:
         publisher = self._publisher_for(subject)
         if publisher is None:
             # No transport is a CONFIGURATION failure, and it surfaces as one: `publish_failed` with a reason the UI can
-            # show, rather than a project left `publishing` against a catalog that was never named.
-            try:
-                await self._store.fire_project(
-                    project_id,
-                    event="publish_failed",
-                    actor=subject,
-                    error="no rask lakehouse source is read over its REST door, so a publish has no catalog to post to",
-                    fence=PublishFence(publish_id=project.pending_publish_id, owner=owner),
-                )
-            except Exception:
-                logger.exception("could not record the missing-catalog failure for project %s", project_id)
+            # show, rather than a project left `publishing` against a catalog that was never named. A failure to record
+            # it is the driver's to report, as any other failure of a run is.
+            await self._store.fire_project(
+                project_id,
+                event="publish_failed",
+                actor=subject,
+                error="no rask lakehouse source is read over its REST door, so a publish has no catalog to post to",
+                fence=PublishFence(publish_id=project.pending_publish_id, owner=owner),
+            )
             return None
         return await run_publish(
             store=self._store,

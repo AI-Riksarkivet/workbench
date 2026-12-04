@@ -182,9 +182,9 @@ def _task(door: _Door, project: str, task_id: str = "t1", **over: Any) -> None:
     door.seed(Task.model_validate(document))
 
 
-def _save(door: _Door, person: str, project: str, *, task: str = "t1", unit: str = UNIT, **body: Any) -> Any:
+def _save(door: _Door, person: str, project: str, *, task: str = "t1", unit: str = UNIT, headers: dict[str, str] | None = None, **body: Any) -> Any:
     params = {"project": project, "task": task, "dataset": DATASET}
-    return door.as_(person).post(f"/annotations/{unit}", params=params, json={"base_version": 0, **body})
+    return door.as_(person).post(f"/annotations/{unit}", params=params, json={"base_version": 0, **body}, headers=headers)
 
 
 def _read(door: _Door, person: str, project: str, *, task: str = "t1", unit: str = UNIT) -> Any:
@@ -476,7 +476,8 @@ def test_a_person_is_named_by_what_their_own_token_carried_when_they_last_signed
     """alice's create keeps her token's name (cleaned); bob, granted a role, is shown by his principal until he signs in
     (the app's one `/me` read registers him; reading a task keeps nothing) with the username his token carries; rex's
     token names only an address, which is never shown in place of his principal, whether he signs in or writes. The names
-    ride beside the principals of the reads that show them: the members list, the task and its history of saves."""
+    ride beside the principals of the reads that show them: the members list, the task and its history of saves. A write
+    is its token's: bob's save and his tags each carry an `X-User` header naming rex, and both are bob's."""
     project = _create(door, "alice").json()["project_id"]
     granted = door.as_("alice").put(f"/projects/{project}/members", json={"user": "keycloak~bob", "relation": "annotator"})
     door.as_("alice").put(f"/projects/{project}/members", json={"user": "keycloak~rex", "relation": "annotator"})
@@ -489,13 +490,20 @@ def test_a_person_is_named_by_what_their_own_token_carried_when_they_last_signed
     door.as_("rex").get("/me")
     signed_in = door.as_("alice").get(f"/projects/{project}/members").json()["people"]
     claimed = door.as_("bob").post("/tasks/t1/events", json={"event": "claim"})
-    saved = _save(door, "bob", project, inserts=[{"id": "b1", "shape_type": "bbox", "label": "a"}])
+    as_rex = {"X-User": "keycloak~rex"}
+    saved = _save(door, "bob", project, headers=as_rex, inserts=[{"id": "b1", "shape_type": "bbox", "label": "a"}])
+    tagged = door.as_("bob").post(
+        "/annotations/tags",
+        params={"project": project, "task": "t1", "dataset": DATASET},
+        json={"adds": [{"doc_id": DOC, "keys": [0, 19], "labels": ["letter"]}], "removes": []},
+        headers=as_rex,
+    )
     door.as_("rex").post("/tasks/t2/events", json={"event": "claim"})
 
     assert granted.json()["people"] == before_signing_in == {"keycloak~alice": "Alice Ek"}, "a read other than /me keeps no name"
     assert signed_in == {"keycloak~alice": "Alice Ek", "keycloak~bob": "bob"}, "signing in registers the name the token carries"
-    assert (claimed.status_code, saved.status_code) == (200, 200), saved.text
+    assert (claimed.status_code, saved.status_code, tagged.status_code) == (200, 200, 200), saved.text + tagged.text
     history = door.as_("alice").get(f"/annotations/{UNIT}/versions", params={"project": project, "task": "t1", "dataset": DATASET}).json()
-    assert [(v["author"], v["author_name"]) for v in history] == [("keycloak~bob", "bob")]
+    assert [(v["author"], v["author_name"]) for v in history] == [("keycloak~bob", "bob"), ("keycloak~bob", "bob")]
     assert door.as_("alice").get(f"/projects/{project}/members").json()["people"] == {"keycloak~alice": "Alice Ek", "keycloak~bob": "bob"}
     assert door.as_("alice").get("/tasks/t2").json()["people"] == {}

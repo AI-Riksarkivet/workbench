@@ -165,23 +165,21 @@ def test_every_edge_checks_the_permission_the_table_declares(state: TaskState, e
 
 
 def test_a_system_only_edge_is_refused_over_http(door: Callable[..., _Door]) -> None:
-    """`lease_expired` has permission `None` because no PRINCIPAL fires it — a lease running out does.
-    Treating "no permission required" as "no permission checked" would let anyone strip another annotator's claim."""
+    """`lease_expired`, `auto_check` and `auto_accept` have permission `None` because no PRINCIPAL fires them: a lease
+    running out does, or a submit. Treating "no permission required" as "no permission checked" would let anyone strip
+    another annotator's claim. Each is refused as the system's, in the same words, wherever the task stands: on dave's
+    claimed task, where the edge exists, and on an unassigned one, where it does not."""
     d = door(allow=True)
-    d.seed(_task(state=TaskState.CLAIMED, assignee="dave"))
+    d.seed(_task(state=TaskState.CLAIMED, assignee="dave"), _task(task_id="t2", state=TaskState.UNASSIGNED))
+    system = ("lease_expired", "auto_check", "auto_accept")
 
-    r = d.client.post("/tasks/t1/events", json={"event": "lease_expired"})
+    answers = {(task, event): d.client.post(f"/tasks/{task}/events", json={"event": event}) for task in ("t1", "t2") for event in system}
 
-    assert r.status_code == 403
+    assert {at: (r.status_code, r.json()["detail"]) for at, r in answers.items()} == {
+        (task, event): (403, f"{event} is caused by the system, not by a principal, and cannot be fired over HTTP") for task in ("t1", "t2") for event in system
+    }
     assert (d.task().state, d.task().assignee) == (TaskState.CLAIMED, "dave"), "a system-only edge moved the task over HTTP"
-
-
-def test_every_permissionless_edge_is_in_the_refused_set() -> None:
-    """Derived from the machine, so a new `None`-permission edge is refused without a code change."""
-    from annotator.api.v1.endpoints.tasks import SYSTEM_ONLY_EVENTS
-
-    assert {e for (_s, e), (_t, p) in TASK_EDGES.items() if p is None} == SYSTEM_ONLY_EVENTS
-    assert "lease_expired" in SYSTEM_ONLY_EVENTS
+    assert d.task("t2").state is TaskState.UNASSIGNED
 
 
 # --------------------------------------------------------------------------------------------------

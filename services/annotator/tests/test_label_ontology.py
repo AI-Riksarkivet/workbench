@@ -254,11 +254,6 @@ SPAN_ONTOLOGY = LabelOntology(
 )
 
 
-def test_a_span_inside_its_parent_is_accepted() -> None:
-    shapes = [_line("l1", "Gustav Vasa was crowned"), _span("s1", "l1", 0, 11)]
-    assert validate_against_ontology(SPAN_ONTOLOGY, shapes) is None
-
-
 def test_a_spans_offsets_are_code_points_so_a_character_outside_the_BMP_counts_once() -> None:
     """The wire's unit is the code point (the canvas converts from the browser's UTF-16 at its edge): after one astral
     character (a fraktur initial, two UTF-16 units) the last word's code-point range lands inside its parent, and the

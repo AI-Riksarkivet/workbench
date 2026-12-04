@@ -11,7 +11,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,8 @@ from workbench.exceptions import ServiceUnavailableError
 GRANTED = "s3://workbench-exports/projects"
 #: A bucket the store holds and grants the workbench nothing on, which a deployment's grant names anyway.
 NOT_GRANTED_BY_THE_STORE = "s3://not-granted"
+#: The lease an export run holds in the tests that outlast one, in seconds.
+LEASE = 2
 
 
 @pytest.fixture
@@ -121,6 +123,13 @@ def _project(client: TestClient, store: AnnotatorStore, project_id: str) -> Anno
     return project
 
 
+def _lease(client: TestClient, store: AnnotatorStore, project_id: str) -> datetime:
+    """Until when the run holding the project's last export holds it, on the store's record."""
+    until = _project(client, store, project_id).exports[-1].lease_until
+    assert until is not None, "no run holds the export"
+    return until
+
+
 def _publish_rows(client: TestClient, store: AnnotatorStore, project_id: str) -> list[dict[str, Any]]:
     """The rows a lakehouse publish of the project writes, less the two that name the publish itself."""
     portal = client.portal
@@ -165,16 +174,23 @@ def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(
     exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A batch Lance committed whose answer was lost: the run fails after the write, and the resume finds the table holding
-    the batch's end, records it, and writes on from there."""
+    the batch's end, records it, and writes on from there. The resumed run's write is held until the lease its claim set
+    has run out on the store's record and a later one stands there, so it ends written only because it renewed its
+    lease while the store took its time."""
     client, store = exports
     project_id = _frozen(client, store)
     target_id = _target(client, project_id, "lance", GRANTED)
     monkeypatch.setenv("ANNOTATOR_PUBLISH_BATCH_BYTES", "1")
+    monkeypatch.setenv("ANNOTATOR_EXPORT_LEASE_SECONDS", str(LEASE))
     get_annotator_settings.cache_clear()
     written = export_store.ExportSession.write
     calls: list[int] = []
+    resumed_writing, store_answers = threading.Event(), threading.Event()
 
     def lost_after_the_second(self: export_store.ExportSession, table: pa.Table, uri: str, *, create: bool) -> int:
+        if len(calls) == 2:
+            resumed_writing.set()
+            assert store_answers.wait(60)
         version = written(self, table, uri, create=create)
         calls.append(version)
         if len(calls) == 2:
@@ -187,8 +203,19 @@ def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(
     record = _project(client, store, project_id).exports[-1]
     assert (record.state, record.batches_written) == (ExportState.FAILED, 1)
 
-    resumed = client.post(f"/projects/{project_id}/exports/{record.export_id}/resume")
+    answers: dict[str, Any] = {}
+    resuming = threading.Thread(target=lambda: answers.update(resumed=client.post(f"/projects/{project_id}/exports/{record.export_id}/resume")))
+    resuming.start()
+    assert resumed_writing.wait(30)
+    held = _lease(client, store, project_id)
+    # The store answers once the lease read here has run out and a later one stands; a run that renews nothing is
+    # answered a lease later, and is fenced.
+    while not (datetime.now(UTC) > held and (_lease(client, store, project_id) > held or datetime.now(UTC) > held + timedelta(seconds=LEASE))):
+        time.sleep(0.05)
+    store_answers.set()
+    resuming.join(60)
 
+    resumed = answers["resumed"]
     assert resumed.status_code == 200, resumed.text
     assert (resumed.json()["state"], len(calls)) == (ExportState.WRITTEN, 3)
     table = lance.dataset(record.uri, storage_options=rustfs.root_storage_options()).to_table()
@@ -205,7 +232,7 @@ def test_a_run_whose_lease_lapsed_mid_write_and_the_run_resuming_it_leave_no_exp
     project_id = _frozen(client, store)
     target_id = _target(client, project_id, "lance", GRANTED)
     monkeypatch.setenv("ANNOTATOR_PUBLISH_BATCH_BYTES", "1")
-    monkeypatch.setenv("ANNOTATOR_EXPORT_LEASE_SECONDS", "2")
+    monkeypatch.setenv("ANNOTATOR_EXPORT_LEASE_SECONDS", str(LEASE))
     get_annotator_settings.cache_clear()
     owners: list[str] = []
     renew = AnnotatorStore.renew_export

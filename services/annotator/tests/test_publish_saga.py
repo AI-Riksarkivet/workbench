@@ -18,6 +18,7 @@ from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pyarrow as pa
 import pytest
 import pytest_asyncio
@@ -582,6 +583,34 @@ async def test_more_publishes_than_a_runner_takes_leave_the_pool_to_requests(sta
 
 async def _in_create(publisher: _HeldPublisher, runs: int) -> bool:
     return publisher.in_create == runs
+
+
+@pytest.mark.asyncio
+async def test_a_re_drive_whose_sweep_failed_sweeps_again_and_finishes_the_publish(
+    store: AnnotatorStore, state_settings: AnnotatorSettings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A sweep the database refuses (its projects table is away for a moment) is reported and does not end the replica's
+    re-drive: once the table is back, a later tick claims the publish no run holds and finishes it."""
+    project_id = await _publishing(store, ONE_ACCEPTED)
+    conninfo = f"host={state_settings.state_host} port={state_settings.state_port} user={state_settings.state_user} dbname={state_settings.state_database}"
+    # Room for a second run, so a tick that lands while the publish is driven sweeps as every other tick does; and a
+    # second between ticks, so the runner is closed while its re-drive waits for the next one, not in the middle of it.
+    runner = PublishRunner(store, None, lease_seconds=300, redrive_seconds=1, concurrency=2, publisher_for=lambda _subject: _Publisher())
+
+    async def reported() -> bool:
+        return any("the publish re-drive could not sweep" in record.getMessage() for record in caplog.records)
+
+    async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as operator:
+        await operator.execute("ALTER TABLE projects RENAME TO projects_away")
+        runner.start()
+        try:
+            await _until(reported, "the re-drive never reported the sweep the database refused")
+            await operator.execute("ALTER TABLE projects_away RENAME TO projects")
+            await _until(lambda: _published(store, project_id), "the re-drive did not sweep again after the sweep that failed")
+            # The run has recorded the publish and is giving its lease up: it ends before the runner is closed.
+            await runner.idle()
+        finally:
+            await runner.close()
 
 
 @pytest.mark.asyncio

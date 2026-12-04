@@ -12,6 +12,7 @@ source outside rask that git marks annotatable, with no lakehouse declared at al
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -33,6 +34,7 @@ from annotator.api.v1.endpoints.judge import router as judge_router
 from annotator.api.v1.endpoints.sampling import project_router as sampling_project_router
 from annotator.api.v1.endpoints.sampling import router as sampling_router
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
+from annotator.main import app as served_app
 from annotator.model_endpoint.stand_in import create_stand_in
 from annotator.projects.lakehouse import PublishRunner
 from annotator.projects.models import AnnotationProject, ItemSource, MediaRef, Task, TaskState
@@ -44,6 +46,14 @@ from tests.postgres import StateDatabase
 from workbench.exceptions import register_handlers
 from workbench.media.state import AppState
 
+
+#: The app the pod serves is built when `annotator.main` is imported. It is imported here, as each worker collects, so
+#: which test first reaches for it decides nothing about any test: not its speed, and not the lines it is seen to run.
+SERVED_APP = served_app
+
+#: How long a test app waits, as it closes, for the publish runs its doors started: a ceiling for a run that hangs, far
+#: past what one takes on a loaded host.
+RUNS_END_WITHIN = 30.0
 
 #: The annotatable source outside rask `work_client` reads, its dataset, and the unit of task t1's item.
 WORK_SOURCE = "scans"
@@ -89,8 +99,16 @@ def state_app(state_settings: AnnotatorSettings) -> Callable[..., FastAPI]:
             try:
                 yield
             finally:
+                # A run a door started ends before its app closes, so how far it got is never a matter of timing. One
+                # that does not end is the test's failure, said here, after the app has closed as it always does.
+                try:
+                    await asyncio.wait_for(runner.idle(), timeout=RUNS_END_WITHIN)
+                    stuck: list[str] = []
+                except TimeoutError:
+                    stuck = sorted(runner.driving)
                 await runner.close()
                 await store.close()
+                assert not stuck, f"the publish runs of {stuck} had not ended {RUNS_END_WITHIN:.0f} s after the test did"
 
         app = FastAPI(lifespan=lifespan)
         app.state.resources = AppState(settings=state_settings)

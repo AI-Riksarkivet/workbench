@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 from typing import Literal, NoReturn
 from urllib.parse import urlsplit
@@ -123,7 +124,7 @@ def fail(message: str) -> NoReturn:
     raise SystemExit(1)
 
 
-def kubectl(*args: str) -> str:
+def _kubectl(*args: str) -> str:
     binary = shutil.which("kubectl")
     if binary is None:
         fail("kubectl is not on PATH")
@@ -131,6 +132,20 @@ def kubectl(*args: str) -> str:
     if answer.returncode != 0:
         fail(f"kubectl {' '.join(args)}: {answer.stderr.strip()}")
     return answer.stdout.strip()
+
+
+@cache
+def kube_context() -> str:
+    """The cluster every call of one run reads: kubectl's current context (the one `make deploy-dev` deploys to), read
+    once, so a context switched while the suite derives its values cannot give it two clusters' answers."""
+    context = _kubectl("config", "current-context")
+    if not context:
+        fail("kubectl names no current context")
+    return context
+
+
+def kubectl(*args: str) -> str:
+    return _kubectl(f"--context={kube_context()}", *args)
 
 
 def service_address(url: str) -> str:
@@ -208,6 +223,7 @@ def main() -> None:
             "LANCE_E2E_LAKEHOUSE_AUDIENCE": values.auth.lakehouse.audience,
             "LANCE_E2E_WORKBENCH_TOKEN_FILE": str(workbench_token_file),
         }
+        print(f"  kubectl context {kube_context()}")
         for name in sorted(key for key in environment if key.startswith("LANCE_E2E_") and not key.endswith("_FILE")):
             print(f"  {name}={environment[name]}")
         pytest = [sys.executable, "-m", "pytest", SUITE, "-m", "e2e", "-v", "-rs", *sys.argv[1:]]
