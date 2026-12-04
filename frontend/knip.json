@@ -18,15 +18,6 @@
 			"ignore": [
 				"scripts/gen-corner-fixture.ts"
 			]
-		},
-		"annotator": {
-			"entry": [
-				"src/**/*.remote.ts",
-				"src/**/*.server.ts",
-				"server.ts",
-				"e2e/**/warmup.setup.ts",
-				"e2e/**/mock-*.ts"
-			]
 		}
 	}
 }

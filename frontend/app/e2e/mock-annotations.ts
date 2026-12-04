@@ -409,12 +409,25 @@ export async function annotationsDoor(
 		return answer(
 			{
 				detail: `this save did not state the version it was built from; the work is at v${version}. Re-read it and send that version as base_version.`,
+				current_version: version,
 			},
 			409,
 		);
 	if (b.base_version !== version)
 		return answer(
-			{ detail: `annotations changed on the server (loaded v${b.base_version}, now v${version})` },
+			{
+				detail: `annotations changed on the server (loaded v${b.base_version}, now v${version})`,
+				current_version: version,
+			},
+			409,
+		);
+	const existing = new Set((draft?.rows ?? []).map((r) => r.id));
+	const twice = b.inserts.map((r) => r.id).filter((id) => existing.has(id));
+	if (twice.length > 0)
+		return answer(
+			{
+				detail: `annotation(s) ${JSON.stringify(twice)} already exist: a new shape takes an id of its own`,
+			},
 			409,
 		);
 	// New shapes first: a shape drawn and changed before the save arrives as its insert and its changes, by its new id.

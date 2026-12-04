@@ -34,7 +34,7 @@ import {
 } from '@workbench/labeling/annotations-client';
 import { loadAnnotations, saveAnnotations } from '#lib/api/annotations.api.ts';
 import { type AnnoRow, effectiveField, projectRows, rawField } from './annotation-rows.ts';
-import type { PendingEdits } from './pending.ts';
+import { type PendingEdits, rebased, type Standing } from './pending.ts';
 import { ontologyTools, type TaskDetail } from '#lib/projects/types.ts';
 import {
 	type ClassDef,
@@ -261,6 +261,42 @@ function numToHex(n: number): string {
 }
 function hexToNum(hex: string): number {
 	return parseInt(hex.replace(/^#/, ''), 16) & 0xffffff;
+}
+
+/** Said when the item's work was saved elsewhere while this canvas holds unsaved edits: nothing was read, nothing sent. */
+const CONFLICT_HELD =
+	'This item was changed elsewhere. Your edits are still here, unsaved: press Save to put them on the changed item.';
+/** Said when a save was refused as stale: the changed item is shown, with this canvas's edits on it and still unsaved. */
+const CONFLICT_REBASED =
+	'This item was changed elsewhere: it was read again and your edits were put back on it, unsaved. Check them, then press Save.';
+/** Said when the item stops taking edits while this canvas holds unsaved ones; the reason follows. */
+export const UNSAVABLE =
+	'This item no longer takes your edits, so the ones you had not saved cannot be saved. They are still shown here.';
+/** Said when a save was refused as stale and the changed item already holds every edit this canvas had. */
+const CONFLICT_LANDED = 'This item was read again: your edits were already saved on it.';
+/** Said when a save was refused as stale and the changed item could not be read. */
+const CONFLICT_UNREAD =
+	'This item was changed elsewhere and could not be read again just now. Your edits are still here, unsaved: press Save to try again.';
+
+const linkKey = (link: AnnoLink): string =>
+	JSON.stringify([link.name, link.from_shape, link.to_shape]);
+
+/** What of this canvas's edits a changed item could not take, in the canvas's words; empty when it took them all. */
+function notKept(gone: number, links: number): string {
+	const parts: string[] = [];
+	if (gone > 0)
+		parts.push(
+			gone === 1
+				? 'Your edits to 1 shape the other save removed were not kept.'
+				: `Your edits to ${gone} shapes the other save removed were not kept.`,
+		);
+	if (links > 0)
+		parts.push(
+			links === 1
+				? '1 relation you drew names a shape that is gone and was not kept.'
+				: `${links} relations you drew name a shape that is gone and were not kept.`,
+		);
+	return parts.join(' ');
 }
 
 export class AnnotatorController implements Zoomable {
@@ -769,6 +805,12 @@ export class AnnotatorController implements Zoomable {
 		this.mode = 'view';
 		this.ctx?.plugins.interaction.setEditMode(false);
 		this.setTool('select');
+		if (was === null && this.dirty) {
+			// The item stopped taking edits under unsaved ones (someone else holds it now): they stay on screen, and
+			// the person is told at once that no save can take them.
+			this._clearAutosaveTimer();
+			this.notice = { tone: 'error', text: `${UNSAVABLE} ${reason}` };
+		}
 	}
 
 	// ── engine lifecycle ──
@@ -1883,13 +1925,46 @@ export class AnnotatorController implements Zoomable {
 					this.notice = { tone: 'error', text: this.saveError };
 					return;
 				}
-				// The table advanced under us (another reviewer, a deriver): reload to the server's
-				// state; the pending edits are dropped, to be re-applied on fresh data.
-				this.saveError = 'Annotations changed on the server — reloaded. Re-apply your edits.';
-				this.notice = { tone: 'error', text: this.saveError };
-				this._savedLinkRevision = this._linkRevision;
-				await this._reload();
+				// The item's work moved under these edits: another person's save, or one of this canvas's own whose answer
+				// never came. The rows are read again and the edits put on them by id, still unsaved: the ones the rows
+				// already hold have landed and are not sent again, the relations drawn or removed are made on the links
+				// read, and what has nothing to land on (an edit of a shape the other save removed, a relation to one) is
+				// counted and said. The person sees it all and saves again; autosave stays paused until then.
+				this._clearAutosaveTimer();
+				let mine = this.pendingEdits();
+				let relations = this._linkEdits();
+				const read = await this._reload(
+					() => {
+						mine = this.pendingEdits();
+						relations = this._linkEdits();
+						// The links read are taken whole (`_adoptLinks`); this canvas's changes are made on them below.
+						this._savedLinkRevision = this._linkRevision;
+					},
+					{ keepSelection: true },
+				);
+				if (!read) {
+					this.autosaveHalted = 'changed elsewhere — autosave paused, save manually to resolve';
+					this.saveError = CONFLICT_UNREAD;
+					this.notice = { tone: 'error', text: this.saveError };
+					return;
+				}
+				const { edits, gone } = rebased(mine, this._standing());
 				this._resetOverlays();
+				this.applyPending(edits);
+				const lostLinks = this._applyLinkEdits(relations);
+				const lost = notKept(gone, lostLinks);
+				if (this.dirty) {
+					this.autosaveHalted = 'changed elsewhere — autosave paused, save manually to resolve';
+					this.saveError = lost ? `${CONFLICT_REBASED} ${lost}` : CONFLICT_REBASED;
+					this.notice = { tone: 'error', text: this.saveError };
+				} else {
+					// Nothing is left to save, so nothing keeps autosave paused.
+					this.autosaveHalted = null;
+					this.saveError = null;
+					this.notice = lost
+						? { tone: 'error', text: `This item was changed elsewhere: it was read again. ${lost}` }
+						: { tone: 'success', text: CONFLICT_LANDED };
+				}
 				return;
 			}
 			if (typeof status === 'object') {
@@ -1936,7 +2011,72 @@ export class AnnotatorController implements Zoomable {
 			this.notice = { tone: 'error', text: `Save failed: ${this.saveError}` };
 		} finally {
 			this.saving = false;
+			if (this._remoteWaiting !== undefined) {
+				// A change told of while this save was in flight is judged now, against the version the save left.
+				const revision = this._remoteWaiting;
+				this._remoteWaiting = undefined;
+				void this.remoteChange(revision);
+			}
 		}
+	}
+
+	// ── another person's save (live updates, ADR 0040) ──────────────────────────────────────────────────────────────
+
+	/** A change told of while a save was in flight (its revision, or null for "look"), judged when the save settles. */
+	private _remoteWaiting: number | null | undefined = undefined;
+
+	/**
+	 * The item's work was saved elsewhere (another person, or this one in another tab): `revision` is where its draft
+	 * stands, or null to look (the reader came back to the window while live updates were stopped).
+	 *
+	 * A revision this canvas already holds is its own save, and nothing happens. With no unsaved edit the rows are read
+	 * again, so the other save appears. WITH UNSAVED EDITS NOTHING IS READ AGAIN AND NOTHING IS DROPPED: the edits stay
+	 * as they are, autosave pauses, since its save would be refused as stale, and the canvas says the item changed; what
+	 * happens to the edits is the person's choice, made at Save (the stale-version answer of `save`).
+	 */
+	async remoteChange(revision: number | null): Promise<void> {
+		const url = this._saveUrl;
+		if (!url || this._version === null) return;
+		if (revision !== null && revision <= this._version) return;
+		if (this.saving) {
+			this._remoteWaiting = revision;
+			return;
+		}
+		if (this.dirty || this.gesturing()) {
+			if (revision === null) {
+				const now = await loadAnnotations(url);
+				if (!now.ok || this._version === null || now.data.version <= this._version) return;
+			}
+			if (!this.dirty && !this.gesturing()) return this.remoteChange(revision);
+			this._clearAutosaveTimer();
+			this.autosaveHalted = 'changed elsewhere — autosave paused, save manually to resolve';
+			this.saveError = CONFLICT_HELD;
+			this.notice = { tone: 'error', text: this.saveError };
+			return;
+		}
+		const held = this._version;
+		try {
+			// An edit made while the rows are fetched is kept, as a save's reload keeps one. Rows that did not move are
+			// left as they are, and the selected shape stays selected while the changed rows still hold it.
+			let later = this.pendingEdits();
+			const read = await this._reload(
+				() => {
+					later = this.pendingEdits();
+				},
+				{ keepSelection: true, onlyNewer: true },
+			);
+			if (!read) return;
+			this._resetOverlays();
+			this.applyPending(later);
+		} catch {
+			// Unreachable: the rows stay as they were, and the next change or the reader's return reads again.
+			return;
+		}
+		if (this._version !== null && this._version > held)
+			this.notice = {
+				tone: 'success',
+				text: 'This item was changed elsewhere: its work was read again.',
+			};
 	}
 
 	/** The unsaved edits by annotation id, the shape that survives a reload; with `except`, only those not in it (an
@@ -1985,6 +2125,92 @@ export class AnnotatorController implements Zoomable {
 			spans,
 			times,
 		};
+	}
+
+	/** The rows as they stand, by annotation id (`rebased`). */
+	private _standing(): Standing {
+		const t = this.table;
+		const indexOf = new Map<string, number>();
+		for (let i = 0; t && i < t.numRows; i += 1) {
+			const id = rawField(t, 'id', i);
+			if (id !== null) indexOf.set(id, i);
+		}
+		const cell = (id: string, field: string): unknown => {
+			const index = indexOf.get(id);
+			return t && index !== undefined ? t.getChild(field)?.get(index) : undefined;
+		};
+		const number = (id: string, field: string): number => {
+			const value = cell(id, field);
+			return typeof value === 'number' ? value : Number.NaN;
+		};
+		return {
+			has: (id) => indexOf.has(id),
+			field: (id, field) => {
+				const value = cell(id, field);
+				return value == null ? null : String(value);
+			},
+			geometry: (id) => {
+				if (!indexOf.has(id)) return null;
+				const outline = cell(id, 'polygon');
+				return {
+					x: number(id, 'x'),
+					y: number(id, 'y'),
+					w: number(id, 'width'),
+					h: number(id, 'height'),
+					polygon:
+						outline != null && typeof outline === 'object' && Symbol.iterator in outline
+							? Array.from(outline as Iterable<number>)
+							: null,
+				};
+			},
+			span: (id) =>
+				indexOf.has(id)
+					? { char_start: number(id, 'char_start'), char_end: number(id, 'char_end') }
+					: null,
+			time: (id) =>
+				indexOf.has(id) ? { t_start: number(id, 't_start'), t_end: number(id, 't_end') } : null,
+		};
+	}
+
+	/** The relations this canvas drew and removed since the rows were read, none when no link edit is unsaved. */
+	private _linkEdits(): { added: AnnoLink[]; removed: AnnoLink[] } {
+		if (this._linkRevision === this._savedLinkRevision || !this.table)
+			return { added: [], removed: [] };
+		const read = linksOf(this.table);
+		const before = new Set(read.map(linkKey));
+		const after = new Set(this.links.map(linkKey));
+		return {
+			added: this.links.filter((link) => !before.has(linkKey(link))),
+			removed: read.filter((link) => !after.has(linkKey(link))),
+		};
+	}
+
+	/** Make this canvas's relation changes on the links as read: a removal takes its link out, and a drawn relation is
+	 *  added where both its shapes are among the rows (one the links already hold has landed). Returns how many drawn
+	 *  relations had a shape that is gone. What it changed is unsaved. */
+	private _applyLinkEdits(edits: { added: AnnoLink[]; removed: AnnoLink[] }): number {
+		const standing = this._standing();
+		const removed = new Set(edits.removed.map(linkKey));
+		const links = this.links.filter((link) => !removed.has(linkKey(link)));
+		let changed = links.length !== this.links.length;
+		let lost = 0;
+		const held = new Set(links.map(linkKey));
+		for (const link of edits.added) {
+			if (held.has(linkKey(link))) continue;
+			if (!standing.has(link.from_shape) || !standing.has(link.to_shape)) {
+				lost += 1;
+				continue;
+			}
+			links.push(link);
+			held.add(linkKey(link));
+			changed = true;
+		}
+		if (changed) {
+			this.links = links;
+			this._linkRevision += 1;
+			this._pushLinksToCanvas();
+		}
+		return lost;
 	}
 
 	/** Apply unsaved edits by id to the rows as they are now: a row an edit names that is gone takes none. */
@@ -2071,20 +2297,30 @@ export class AnnotatorController implements Zoomable {
 	}
 
 	/** Re-fetch the persisted annotations into the canvas + controller, clearing the
-	 *  now-flushed overlay. merge_insert reorders rows, so selection is dropped. */
-	private async _reload(beforeSwap?: () => void): Promise<void> {
+	 *  now-flushed overlay; answers whether the rows were replaced. merge_insert reorders rows, so the selection is
+	 *  dropped, or with `keepSelection` moved to where the selected shape now is. With `onlyNewer`, rows read at a
+	 *  version this canvas already holds replace nothing. */
+	private async _reload(
+		beforeSwap?: () => void,
+		{
+			keepSelection = false,
+			onlyNewer = false,
+		}: { keepSelection?: boolean; onlyNewer?: boolean } = {},
+	): Promise<boolean> {
 		const url = this._saveUrl;
-		if (!url) return;
+		if (!url) return false;
 		// A refused reload returns silently: the write already committed, so save() still clears the
 		// flushed overlays. An unreachable one throws to save()'s catch, which keeps the pending edits
 		// and the version for a retry.
 		const loaded = await loadAnnotations(url);
 		if (!loaded.ok) {
 			if (loaded.status === 0) throw new Error(loaded.detail);
-			return;
+			return false;
 		}
 		const { table, version } = loaded.data;
+		if (onlyNewer && this._version !== null && version <= this._version) return false;
 		beforeSwap?.();
+		const selectedId = keepSelection ? (this.selected?.id ?? null) : null;
 		this._version = version;
 		this._overrides.clear();
 		const ctx = this.ctx;
@@ -2104,7 +2340,11 @@ export class AnnotatorController implements Zoomable {
 		this._adoptLinks(table);
 		this._pushLinksToCanvas();
 		this._syncTracks();
-		this.select(null);
+		let still: number | null = null;
+		for (let i = 0; selectedId !== null && i < table.numRows; i += 1)
+			if (rawField(table, 'id', i) === selectedId) still = i;
+		this._selectRow(still);
+		return true;
 	}
 
 	// ── time: a recording's regions and a video's tracks ─────────────────────────────────────────────────────────────

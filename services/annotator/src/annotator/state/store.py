@@ -33,6 +33,7 @@ written the next time the row is locked.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
 from contextlib import asynccontextmanager
@@ -162,6 +163,24 @@ MAX_DRAFT_HISTORY: Final = 50
 #: part of the work. A task's worst case is then one capped draft and this much history: 8 + 8 = 16 MiB, where fifty
 #: whole copies would have been 50 × 8 = 400 MiB.
 MAX_HISTORY_BYTES: Final = 8 * 1024 * 1024
+
+#: The PostgreSQL channel every change of a project's items is announced on (`annotator.live`). An announcement is a
+#: NOTIFY made inside the transaction that writes the change, so the database delivers it when that transaction commits
+#: and never for one rolled back, to every replica's listening session. Its payload names what changed (a kind, a
+#: project, a task) and carries none of it: a browser told of a change reads it at the doors.
+LIVE_CHANNEL: Final = "annotator_live"
+
+#: How long one listening session lasts before the next replaces it. A new connection's login is good for at least a
+#: pooled connection's lifetime (`PoolLogins`), so a session of half that ends well before the secret store drops it.
+LISTEN_SECONDS: Final = CONNECTION_LIFETIME_SECONDS / 2
+
+#: How long a replaced listening session is still read once the next one listens: what the database sent it before
+#: then is on its way to this process, and is delivered before the session closes.
+_LISTEN_HANDOVER_SECONDS: Final = 0.5
+
+#: libpq's TCP keepalive for a listening session, which sends nothing of its own while it waits: a server that went away
+#: without closing is found within about 25 s (10 idle, then 3 probes 5 s apart) rather than at the session's end.
+_LISTEN_KEEPALIVE: Final[dict[str, int]] = {"keepalives": 1, "keepalives_idle": 10, "keepalives_interval": 5, "keepalives_count": 3}
 
 
 class DraftTooLarge(DomainError):
@@ -371,9 +390,10 @@ def _refuse_if_frozen(project: AnnotationProject, task: Task, event: str) -> Non
 class AnnotatorStore:
     """The state store over one connection pool. Built and closed by the service's lifespan (`annotator.main`)."""
 
-    def __init__(self, pool: AsyncConnectionPool[Any], settings: AnnotatorSettings) -> None:
+    def __init__(self, pool: AsyncConnectionPool[Any], settings: AnnotatorSettings, logins: PoolLogins) -> None:
         self._pool = pool
         self._settings = settings
+        self._logins = logins
         #: Whether the role the viewer and search read the descriptors as holds its grant (:meth:`grant_descriptor_reads`).
         self.descriptor_reader = READER_OFF if settings.state_descriptor_reader is None else "not granted yet"
 
@@ -423,12 +443,70 @@ class AnnotatorStore:
         except BaseException:
             await pool.close()
             raise
-        store = cls(pool, settings)
+        store = cls(pool, settings, logins)
         await store.grant_descriptor_reads()
         return store
 
     async def close(self) -> None:
         await self._pool.close()
+
+    async def announcements(self, listening: Callable[[], None], *, session_seconds: float = LISTEN_SECONDS) -> AsyncGenerator[str]:
+        """The payloads announced on `LIVE_CHANNEL`, heard without a gap for as long as the caller reads.
+
+        A session of its own rather than a pooled connection: it waits where a request's connection works, and would
+        hold a slot requests are served from. It logs in as every new connection does (the login the secret store
+        issues at that moment, the pool's base role), commits each statement by itself, so it holds no transaction open
+        against the notification queue, and is replaced every ``session_seconds``, before its login ends. THE NEXT
+        SESSION LISTENS BEFORE THE ONE IT REPLACES CLOSES, and the replaced one is read a moment longer
+        (`_LISTEN_HANDOVER_SECONDS`), so no announcement falls between two sessions; one committed during the handover
+        can arrive on both, and a listener told twice reads twice. ``listening`` is called once, when the first session
+        hears the channel: an announcement committed before that was never this caller's to deliver.
+
+        Raises:
+            psycopg.Error: the database could not be reached, refused the login, or a session was lost. What was
+                committed from then until the next call's ``listening`` is not delivered.
+        """
+
+        async def listen() -> AsyncConnection[Any]:
+            kwargs: dict[str, Any] = await connection_kwargs(self._settings, self._logins) | _LISTEN_KEEPALIVE | {"application_name": "annotator-live"}
+            conn = await self._logins.async_connection_class().connect(autocommit=True, **kwargs)
+            try:
+                await conn.execute(sql.SQL("LISTEN {}").format(sql.Identifier(LIVE_CHANNEL)))
+            except BaseException:
+                await conn.close()
+                raise
+            return conn
+
+        conn = await listen()
+        try:
+            listening()
+            while True:
+                async for notification in conn.notifies(timeout=session_seconds):
+                    yield notification.payload
+                replaced, conn = conn, await listen()
+                try:
+                    async for notification in replaced.notifies(timeout=_LISTEN_HANDOVER_SECONDS):
+                        yield notification.payload
+                finally:
+                    await replaced.close()
+        finally:
+            await conn.close()
+
+    async def live_task(self, task_id: str) -> tuple[Task, int] | None:
+        """One task as every reader sees it and the revision its draft stands at (0 before its first save): what a
+        change announced of it is judged and told by."""
+        async with self._transaction() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT t.document, clock_timestamp(), coalesce(d.revision, 0) FROM tasks t LEFT JOIN drafts d USING (task_id) WHERE t.task_id = %s",
+                    (task_id,),
+                )
+            ).fetchone()
+        if row is None:
+            return None
+        task = _task(row[0])
+        lapse_expired_claim(task, row[1])
+        return task, int(row[2])
 
     @asynccontextmanager
     async def _transaction(self) -> AsyncGenerator[Connection]:
@@ -1089,6 +1167,8 @@ class AnnotatorStore:
                 "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.replica_of = g.replica_of)",
                 (project_id, sorted({t.replica_of for t in ordered if t.replica_of})),
             )
+            if created:
+                await _announce(conn, "items", project_id)
             return created
 
     async def drop_task(self, project_id: str, task_id: str) -> DropReceipt:
@@ -1106,6 +1186,7 @@ class AnnotatorStore:
             if gone is not None:
                 project.adjudications = {group: pick for group, pick in project.adjudications.items() if pick.task_id != task_id}
                 await self._write_project(conn, project)
+                await _announce(conn, "items", project_id)
             total = await (await conn.execute("SELECT count(*) FROM tasks WHERE project_id = %s", (project_id,))).fetchone()
             return DropReceipt(task_id=task_id, removed=gone is not None, total=int(total[0]) if total else 0)
 
@@ -1762,10 +1843,13 @@ class AnnotatorStore:
         if base_revision is None:
             if require_base:
                 raise ConflictError(
-                    f"this save did not state the version it was built from; the work is at v{at}. Re-read it and send that version as base_version."
+                    f"this save did not state the version it was built from; the work is at v{at}. Re-read it and send that version as base_version.",
+                    extensions={"current_version": at},
                 )
         elif base_revision != at:
-            raise ConflictError(f"annotations changed on the server (loaded v{base_revision}, now v{at})")
+            # `current_version` is what tells this refusal from every other 409 of the door: the work moved, and a save
+            # built on what it is now would be taken.
+            raise ConflictError(f"annotations changed on the server (loaded v{base_revision}, now v{at})", extensions={"current_version": at})
         shapes, links = await change(conn, current, now)
         if shapes == (current.shapes if current else []) and links == (current.links if current else []):
             # A change that changes nothing writes nothing: no revision, no history slot, no renewed lease.
@@ -1862,6 +1946,7 @@ async def _put_draft(
         (task.task_id, draft.revision, now, storable_text("the save's author", author), len(shapes), len(undo.encode()), undo),
     )
     await _trim_history(conn, task.task_id)
+    await _announce(conn, "draft", task.project_id, task.task_id)
     return draft
 
 
@@ -1928,6 +2013,7 @@ async def _update_unstarted(conn: Connection, project_id: str, fields: dict[str,
         "AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.task_id = t.task_id)",
         (_stored("the project's settings", fields), project_id),
     )
+    await _announce(conn, "items", project_id)
 
 
 def _captured(project: AnnotationProject, tasks: list[Task]) -> list[Task]:
@@ -2051,10 +2137,24 @@ async def _write_task(conn: Connection, task: Task) -> None:
     # unbounded trail would make each event cost more than the last.
     task.trim_history()
     document = _stored("the task", task.model_dump(mode="json"))
-    await conn.execute(
-        "UPDATE tasks SET state = %s, assignee = %s, lease_expires_at = %s, document = %s WHERE task_id = %s",
-        (str(task.state), task.assignee, task.lease_expires_at, document, task.task_id),
+    # Only a row this write changes is written, and only then is the task announced: a save that leaves the record as it
+    # was (a reviewer's edit of work in review) tells nobody that the task changed, since nothing a reader of the task
+    # may read did. A save into a claim renews its lease, which the task's own read shows, so that one is announced.
+    written = await conn.execute(
+        "UPDATE tasks SET state = %s, assignee = %s, lease_expires_at = %s, document = %s WHERE task_id = %s "
+        "AND (state IS DISTINCT FROM %s OR assignee IS DISTINCT FROM %s OR lease_expires_at IS DISTINCT FROM %s OR document IS DISTINCT FROM %s)",
+        (str(task.state), task.assignee, task.lease_expires_at, document, task.task_id, str(task.state), task.assignee, task.lease_expires_at, document),
     )
+    if written.rowcount:
+        await _announce(conn, "task", task.project_id, task.task_id)
+
+
+async def _announce(conn: Connection, kind: Literal["task", "draft", "items"], project_id: str, task_id: str | None = None) -> None:
+    """Announce, on `LIVE_CHANNEL` and as part of this transaction, that something of the project changed: one task's
+    record (``task``), one task's draft (``draft``), or which items the project holds and what they captured from it
+    (``items``). Ids only (`LIVE_CHANNEL`); a listener reads what they name and judges each receiver before telling anyone."""
+    payload = {"k": kind, "p": project_id} | ({} if task_id is None else {"t": task_id})
+    await conn.execute("SELECT pg_notify(%s, %s)", (LIVE_CHANNEL, json.dumps(payload, separators=(",", ":"))))
 
 
 async def _refuse_unexportable(conn: Connection, project: AnnotationProject) -> None:

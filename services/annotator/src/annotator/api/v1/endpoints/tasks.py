@@ -130,12 +130,18 @@ def reads_work(task: Task, subject: str, *, may_review: bool) -> bool:
     return task.replica_of is None or subject in (task.assignee, task.submitted_by) or may_review
 
 
-async def require_work_readable(task: Task, checker: Checker, subject: str) -> None:
-    """The caller may read this viewed task's work, or 403 (`reads_work`); `can_review` is asked only when it decides."""
+async def may_read_work(task: Task, checker: Checker, subject: str) -> bool:
+    """Whether ``subject``, who may view the task, may read its work (`reads_work`); `can_review` is asked of the store
+    only when it decides. The one answer the work's doors refuse by and a live stream tells a draft's change by."""
     if reads_work(task, subject, may_review=False):
-        return
+        return True
     edge = Grant(user=f"project:{task.project_id}", relation="project", object=f"task:{task.task_id}")
-    if not await checker(user=subject, relation=CAN_REVIEW, obj=f"task:{task.task_id}", contextual=[edge]):
+    return await checker(user=subject, relation=CAN_REVIEW, obj=f"task:{task.task_id}", contextual=[edge])
+
+
+async def require_work_readable(task: Task, checker: Checker, subject: str) -> None:
+    """The caller may read this viewed task's work, or 403 (`may_read_work`)."""
+    if not await may_read_work(task, checker, subject):
         audit(AnnotatorAuditAction.ANNOTATOR_AUTHORIZE, AuditOutcome.FAILURE, subject=subject, resource=f"task:{task.task_id}", relation=CAN_REVIEW)
         raise ForbiddenError(
             "you may not read this replica's work: only its annotator, or someone who may review it",

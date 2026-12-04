@@ -313,6 +313,21 @@ auth:
     #     admins: [keycloak~3f1c...]
     #     members: [keycloak~9a02...]
 
+# Live updates (ADR 0040): what each annotator replica holds of the streams that tell a browser what changed in the
+# project it has open. A replica refuses a stream past `streams` (503) and a person's past `streamsPerPerson` (429);
+# a stream ends after `streamSeconds`, or when the token it was opened with does, and the app opens the next; a quiet
+# stream says it is open every `heartbeatSeconds`, which must stay under the Gateway's idle timeout for a stream; a
+# browser with `backlog` changes waiting, or that takes no frame for `sendSeconds`, is dropped. Each replica also holds
+# one listening session of its own on the state database, outside its pool, which needs a session connection: a
+# pooler in transaction mode delivers it nothing.
+live:
+  streams: 500
+  streamsPerPerson: 8
+  streamSeconds: 300
+  heartbeatSeconds: 15
+  backlog: 256
+  sendSeconds: 10
+
 # Where the annotator publishes a project's accepted labels: a new table per publish in the project organisation's
 # namespace of the lakehouse warehouse `warehouse` (`<warehouse>$<organisation>`), which the publish creates when
 # missing. The warehouse is the workbench's own: the lakehouse's values declare it, and the workbench's

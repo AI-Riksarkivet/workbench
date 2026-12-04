@@ -12,15 +12,19 @@ lakehouse's bus, and tells a person about their work on its own surface.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request
 
 from annotator.api.dependencies import NO_STATE_STORE
 from annotator.api.v1.router import router as api_router
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
+from annotator.live import LiveHub
 from annotator.projects.lakehouse import PublishRunner
-from annotator.state.store import AnnotatorStore
+from annotator.state.store import LISTEN_SECONDS, AnnotatorStore
+from workbench.lifecycle import is_draining
 from workbench.media.app import build_media_app
 from workbench.media.config import MediaSettings
 from workbench.media.lifespan import make_media_lifespan
@@ -45,6 +49,9 @@ async def _open_state(app: FastAPI, state: AppState) -> None:
     so a start that cannot reach it is a pod the platform restarts until it can, rather than one reporting ready while
     every project route fails.
 
+    The live hub's listening session starts here too (`annotator.live`): a database it cannot hear yet is tried again,
+    and until it hears, the live door answers 503 and the app reads on focus.
+
     The publish runner's re-drive starts here: it claims every publish whose run stopped, in this or any replica, at
     once and then about every `ANNOTATOR_PUBLISH_REDRIVE_SECONDS`.
     """
@@ -53,6 +60,7 @@ async def _open_state(app: FastAPI, state: AppState) -> None:
         raise TypeError(f"the annotator's lifespan needs AnnotatorSettings, not {type(settings).__name__}")
     app.state.store = None
     app.state.publish_runner = None
+    app.state.live = None
     if settings.state_host is None:
         logger.warning("annotator: %s; the project and task plane will 503", NO_STATE_STORE)
         return
@@ -66,9 +74,38 @@ async def _open_state(app: FastAPI, state: AppState) -> None:
     )
     app.state.store, app.state.publish_runner = store, runner
     runner.start()
+    app.state.live = live_hub(app, store, settings)
+    app.state.live.start()
+
+
+def live_hub(
+    app: FastAPI,
+    store: AnnotatorStore,
+    settings: AnnotatorSettings,
+    *,
+    listen_seconds: float = LISTEN_SECONDS,
+    wait: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> LiveHub:
+    """This replica's live hub (`annotator.live`), which ends its streams when ``app`` starts draining. A listening
+    session lasts ``listen_seconds``, and a lost one is tried again after ``wait``."""
+    return LiveHub(
+        store,
+        streams=settings.live_streams,
+        per_person=settings.live_streams_per_person,
+        backlog=settings.live_backlog,
+        stream_seconds=settings.live_stream_seconds,
+        heartbeat_seconds=settings.live_heartbeat_seconds,
+        send_seconds=settings.live_send_seconds,
+        draining=lambda: is_draining(app),
+        listen_seconds=listen_seconds,
+        wait=wait,
+    )
 
 
 async def _close_state(app: FastAPI) -> None:
+    hub: LiveHub | None = getattr(app.state, "live", None)
+    if hub is not None:
+        await hub.close()
     runner: PublishRunner | None = getattr(app.state, "publish_runner", None)
     if runner is not None:
         await runner.close()

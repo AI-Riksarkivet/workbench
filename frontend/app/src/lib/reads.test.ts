@@ -43,6 +43,33 @@ describe('query', () => {
 	});
 });
 
+describe('a read made behind the page’s back', () => {
+	it('keeps the answer it holds when the next attempt reaches none, says why, and takes a refusal that is about the reader', async () => {
+		type Answer = { ok: true; data: string } | { ok: false; status: number; detail: string };
+		const answers: Answer[] = [
+			{ ok: true, data: 'the item' },
+			{ ok: false, status: 502, detail: 'the annotator answered 502' },
+			{ ok: false, status: 0, detail: 'no answer' },
+			{ ok: true, data: 'the item, changed' },
+			{ ok: false, status: 404, detail: 'no such item' },
+		];
+		const held = query(async () => answers.shift()!)();
+		await held;
+		const seen: [unknown, string | null][] = [];
+		for (let i = 0; i < 4; i += 1) {
+			await held.reread();
+			seen.push([held.current, held.behind]);
+		}
+
+		expect(seen).toEqual([
+			[{ ok: true, data: 'the item' }, 'the annotator answered 502'],
+			[{ ok: true, data: 'the item' }, 'no answer'],
+			[{ ok: true, data: 'the item, changed' }, null],
+			[{ ok: false, status: 404, detail: 'no such item' }, null],
+		]);
+	});
+});
+
 describe('the instance cache', () => {
 	it('answers the same arguments with the same instance, so a refresh reaches every holder', async () => {
 		let runs = 0;

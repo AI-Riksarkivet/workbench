@@ -65,3 +65,4 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0036](0036-the-workbench-is-given-its-postgres-by-address.md) | The workbench is given its PostgreSQL by address and runs no database operator | 2026-11-23 | accepted |
 | [0038](0038-a-publish-writes-to-the-workbenchs-own-warehouse-in-keyed-batches.md) | A publish writes to the workbench's own warehouse, a new table each time, in keyed batches | 2026-11-30 | accepted |
 | [0039](0039-an-export-writes-the-published-rows-to-a-granted-s3-location.md) | An export writes the published rows to an S3 location the workbench was granted | 2026-12-03 | accepted |
+| [0040](0040-a-projects-changes-are-told-over-a-stream-the-browser-reads-with-its-own-token.md) | A project's changes are told over a stream the browser reads with its own token | 2026-12-04 | accepted |

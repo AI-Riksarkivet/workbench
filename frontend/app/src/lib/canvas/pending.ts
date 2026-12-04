@@ -41,6 +41,79 @@ export const isEmpty = (p: PendingEdits): boolean =>
 		p.times.length ===
 	0;
 
+/** The rows of an item's work as they stand after a read, asked by annotation id. */
+export interface Standing {
+	has: (id: string) => boolean;
+	field: (id: string, field: string) => string | null;
+	geometry: (id: string) => PendingEdits['geometry'][number]['geo'] | null;
+	span: (id: string) => { char_start: number; char_end: number } | null;
+	time: (id: string) => { t_start: number; t_end: number } | null;
+}
+
+const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
+const sameOutline = (a: readonly number[] | null, b: readonly number[] | null): boolean => {
+	const [left, right] = [a ?? [], b ?? []];
+	return left.length === right.length && left.every((value, i) => near(value, right[i] ?? NaN));
+};
+
+/**
+ * Unsaved edits put on work that was read again after it moved: what of `mine` is still to be saved on the rows as
+ * they stand (`now`), and how many shapes `gone` took edits with them.
+ *
+ * An edit the rows already hold HAS LANDED and is no longer unsaved: a drawn shape whose id is there (a save whose
+ * answer never came did commit, and sending the shape again would be refused as a second one of that id), a removal
+ * of a shape that is gone, a field, geometry, span or time the row already reads. An edit of a shape that is neither
+ * there nor among the shapes still to be drawn has nothing to land on: its shape is counted in `gone`.
+ */
+export function rebased(mine: PendingEdits, now: Standing): { edits: PendingEdits; gone: number } {
+	const inserts = mine.inserts.filter((row) => !now.has(String(row['id'])));
+	const drawn = new Set(inserts.map((row) => String(row['id'])));
+	const removed = new Set(mine.deletes);
+	const gone = new Set<string>();
+	/** Whether an edit of `id` is still to be saved, given whether the row there already reads it. */
+	const pending = (id: string, landed: () => boolean): boolean => {
+		if (drawn.has(id)) return true;
+		if (!now.has(id)) {
+			if (!removed.has(id)) gone.add(id);
+			return false;
+		}
+		return !landed();
+	};
+	const edits: PendingEdits = {
+		inserts,
+		deletes: mine.deletes.filter((id) => now.has(id)),
+		fields: mine.fields.filter((f) =>
+			pending(f.id, () => (now.field(f.id, f.field) ?? '') === f.value),
+		),
+		geometry: mine.geometry.filter((g) =>
+			pending(g.id, () => {
+				const at = now.geometry(g.id);
+				return (
+					at !== null &&
+					near(at.x, g.geo.x) &&
+					near(at.y, g.geo.y) &&
+					near(at.w, g.geo.w) &&
+					near(at.h, g.geo.h) &&
+					sameOutline(at.polygon, g.geo.polygon)
+				);
+			}),
+		),
+		spans: mine.spans.filter((s) =>
+			pending(s.id, () => {
+				const at = now.span(s.id);
+				return at !== null && at.char_start === s.char_start && at.char_end === s.char_end;
+			}),
+		),
+		times: mine.times.filter((t) =>
+			pending(t.id, () => {
+				const at = now.time(t.id);
+				return at !== null && near(at.t_start, t.t_start) && near(at.t_end, t.t_end);
+			}),
+		),
+	};
+	return { edits, gone: gone.size };
+}
+
 const PREFIX = 'workbench.canvas.unsaved:';
 
 const keyOf = (person: string, unit: string): string => `${PREFIX}${person}:${unit}`;

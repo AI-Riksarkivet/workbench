@@ -1236,18 +1236,166 @@ export function reclaimElsewhere(sub: string, taskId: string): boolean {
 	return true;
 }
 
+/** A spec's stand-in for a claim of ``taskId`` that `sub` lost to someone else (a lapsed lease another person
+ *  claimed, a manager's reassignment): the item is theirs now, the work untouched. */
+export function takenElsewhere(sub: string, taskId: string): boolean {
+	const t = worldOf(sub).tasks.get(taskId);
+	if (!t || t.state !== 'claimed' || t.assignee !== sub) return false;
+	recordTransition(t, sub, 'release', 'unassigned');
+	recordTransition(t, 'user:alpha', 'claim', 'claimed');
+	t.assignee = 'user:alpha';
+	t.lease_expires_at = later();
+	return true;
+}
+
 /** The permissions `sub` holds on `projectId` in their world: what the annotations door asks. */
 export const permissionsOn = (sub: string, projectId: string): string[] =>
 	held(worldOf(sub), sub, projectId);
 
+/** Whose world a person works in when it is not their own: a spec's second person, who joined the first's. */
+const joined = new Map<string, string>();
+
 const worldOf = (sub: string): World => {
-	let world = worlds.get(sub);
+	const host = joined.get(sub) ?? sub;
+	let world = worlds.get(host);
 	if (!world) {
-		world = seed(sub);
-		worlds.set(sub, world);
+		world = seed(host);
+		worlds.set(host, world);
 	}
 	return world;
 };
+
+/** A spec's second person joins the world of its first (`host`), holding on every project there the role their own
+ *  name says: two people then work in the same projects, and each is told what the other does. */
+export function joinWorld(sub: string, host: string): boolean {
+	const role = roleOf(sub);
+	if (role === null || sub === host) return false;
+	joined.set(sub, host);
+	const world = worldOf(sub);
+	const user = sub.replace(/^user:/, '');
+	for (const [id, grants] of world.grants)
+		if (!grants.some((g) => g.user === user))
+			world.grants.set(id, [...grants, { user, relation: role }]);
+	return true;
+}
+
+// ── live: what changed in a project, told to the people who have it open (`annotator.live`, ADR 0040) ──────────────────
+
+/** One open stream: whose it is, the project it is of, and how a frame reaches it. */
+interface LiveStream {
+	sub: string;
+	projectId: string;
+	send: (frame: string) => void;
+	close: () => void;
+}
+const liveStreams = new Map<World, Set<LiveStream>>();
+/** How often a quiet stream says it is still open: under Bun's 10 s idle cut of a connection that says nothing. */
+const LIVE_HEARTBEAT_SECONDS = 5;
+
+const frame = (event: string, data: unknown): string =>
+	`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+/** What a world's items look like now: each task's record, and each draft's revision. */
+function pictureOf(world: World): { tasks: Map<string, string>; drafts: Map<string, number> } {
+	return {
+		tasks: new Map([...world.tasks].map(([id, t]) => [id, JSON.stringify(t)])),
+		drafts: new Map([...world.drafts].map(([id, d]) => [id, d.revision])),
+	};
+}
+
+/** Run one write of `sub`'s and tell every open stream of their world what it changed, each receiver judged as the
+ *  annotator judges them: a change of a project only to someone who may view it, and a change of an item's work only
+ *  to someone who may read that work (`mayReadWork`). The frames name what changed and carry none of it. */
+export async function announcing<T>(sub: string, write: () => Promise<T>): Promise<T> {
+	const world = worldOf(sub);
+	const before = pictureOf(world);
+	try {
+		return await write();
+	} finally {
+		const after = pictureOf(world);
+		const streams = [...(liveStreams.get(world) ?? [])];
+		const tell = (
+			projectId: string,
+			data: { kind: string; task?: string; revision?: number },
+		): void => {
+			for (const stream of streams) {
+				if (stream.projectId !== projectId) continue;
+				const perms = held(world, stream.sub, projectId);
+				if (!perms.includes('can_view')) continue;
+				const t = data.task ? world.tasks.get(data.task) : undefined;
+				if (data.kind === 'draft' && (!t || !mayReadWork(t, stream.sub, perms))) continue;
+				stream.send(frame('change', data));
+			}
+		};
+		const moved = new Set<string>();
+		for (const id of new Set([...before.tasks.keys(), ...after.tasks.keys()])) {
+			const was = before.tasks.get(id);
+			const now = after.tasks.get(id);
+			if (was === now) continue;
+			const projectId =
+				(JSON.parse(now ?? was ?? '{}') as { project_id?: string }).project_id ?? '';
+			if (was === undefined || now === undefined) moved.add(projectId);
+			else tell(projectId, { kind: 'task', task: id });
+		}
+		for (const projectId of moved) tell(projectId, { kind: 'items' });
+		for (const [id, revision] of after.drafts) {
+			const t = world.tasks.get(id);
+			if (t && before.drafts.get(id) !== revision)
+				tell(t.project_id, { kind: 'draft', task: id, revision });
+		}
+	}
+}
+
+/** A spec stops the live streams one person holds, as a connection lost on the way would: no closing frame. */
+export function cutLive(sub: string): number {
+	const mine = [...(liveStreams.get(worldOf(sub)) ?? [])].filter((stream) => stream.sub === sub);
+	for (const stream of mine) stream.close();
+	return mine.length;
+}
+
+/** `GET /projects/<id>/live`: the project's changes as server-sent events, for someone who may view it. */
+function liveStream(world: World, sub: string, projectId: string): Response {
+	const streams = liveStreams.get(world) ?? new Set<LiveStream>();
+	liveStreams.set(world, streams);
+	const encoder = new TextEncoder();
+	let stream: LiveStream | null = null;
+	let beat: ReturnType<typeof setInterval> | null = null;
+	const end = (): void => {
+		if (beat !== null) clearInterval(beat);
+		if (stream) streams.delete(stream);
+	};
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			const send = (text: string): void => {
+				try {
+					controller.enqueue(encoder.encode(text));
+				} catch {
+					end();
+				}
+			};
+			stream = {
+				sub,
+				projectId,
+				send,
+				close: () => {
+					end();
+					try {
+						controller.close();
+					} catch {
+						// Already closed by the browser's leaving.
+					}
+				},
+			};
+			streams.add(stream);
+			send(frame('ready', { heartbeat_seconds: LIVE_HEARTBEAT_SECONDS }));
+			beat = setInterval(() => send(': \n\n'), LIVE_HEARTBEAT_SECONDS * 1000);
+		},
+		cancel: end,
+	});
+	return new Response(body, {
+		headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' },
+	});
+}
 
 const json = (body: unknown, status = 200): Response =>
 	new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -1469,6 +1617,13 @@ export async function projectsDoor(
 			record(403);
 			return refuse(sub, relation, obj);
 		};
+		if (rest === '/live' && req.method === 'GET') {
+			const refused = unseen();
+			if (refused) return refused;
+			if (!p) return answer({ detail: `No project ${id} that you can see` }, 404);
+			record(200);
+			return liveStream(world, sub, id);
+		}
 		if (rest === '' && req.method === 'GET') {
 			const refused = unseen();
 			if (refused) return refused;

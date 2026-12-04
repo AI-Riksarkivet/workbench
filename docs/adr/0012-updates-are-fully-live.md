@@ -1,7 +1,7 @@
 # 0012. Other people's changes appear as they happen (2026-11-18)
 
 **Status:** accepted. Source: the owner, 2026-11-18, through the question tool, "Yes, fully live": other people's edits
-appear on an open canvas as they happen, chosen over a simpler notice to reload. Not built yet.
+appear on an open canvas as they happen, chosen over a simpler notice to reload. Built as ADR 0040 describes.
 
 ## Context
 

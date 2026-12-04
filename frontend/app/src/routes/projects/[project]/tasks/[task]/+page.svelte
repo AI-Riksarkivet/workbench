@@ -55,6 +55,8 @@
 	import { carryVerdict } from '#lib/projects/pass-verdict.ts';
 	import { panelState } from '#lib/canvas/task-panel.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import LiveNotice from '#lib/projects/LiveNotice.svelte';
+	import { gathered, projectLive } from '#lib/api/live.svelte.ts';
 	import CanvasShell from '#lib/canvas/CanvasShell.svelte';
 	import { readOnlyReason } from '#lib/canvas/editability.ts';
 	import {
@@ -84,8 +86,8 @@
 	const task = $derived(changed?.task_id === taskId ? changed : answer?.ok ? answer.data : null);
 	function ontaskchange(next: TaskDetail): void {
 		changed = next;
-		void taskRead.refresh().then(() => (changed = null));
-		void walkRead.refresh();
+		void taskRead.reread().then(() => (changed = null));
+		void walkRead.reread();
 		if (pass === 'review' && next.state !== 'in_review') void moveOn(next);
 	}
 	/** What the canvas says on arriving at the item a verdict moved the pass to, until the reader goes elsewhere. */
@@ -113,6 +115,47 @@
 		void goto(moveTo);
 	}
 	const elsewhere = $derived(task !== null && task.project_id !== projectId);
+
+	// LIVE (ADR 0040): what another person does to the open item appears. A change of its record (a claim, a submit, a
+	// review) reads the task and the walk again; a save of its work is handed to the canvas, which reads it again or,
+	// with unsaved edits of the reader's own, keeps them and says the item changed. Changes of other items move the
+	// walk. A burst (a bulk action tells one change per item) reads once (`gathered`). The feed is the task's own
+	// project's, whatever the address names.
+	//
+	// EVERY READ HERE IS MADE BEHIND THE PAGE'S BACK (`reread`): one that reaches no answer leaves the item as it was
+	// read, so the canvas and its unsaved edits stay, and the page says it could not be read again.
+	let canvas = $state<CanvasShell | undefined>();
+	const feed = $derived(task && !elsewhere ? projectLive(task.project_id) : null);
+	$effect(() => {
+		if (!feed) return;
+		const open = taskId;
+		const reads = gathered<'task' | 'walk'>((seen) => {
+			if (seen.includes('task')) void taskRead.reread();
+			void walkRead.reread();
+		});
+		const stop = feed.listen((event) => {
+			if (event.kind === 'draft') {
+				if (event.task === open) canvas?.remoteChange(event.revision ?? null);
+				return;
+			}
+			if (event.kind === 'resync') canvas?.remoteChange(null);
+			reads.add(event.kind !== 'task' || event.task === open ? 'task' : 'walk');
+		});
+		return () => {
+			reads.stop();
+			stop();
+		};
+	});
+	// With the feed stopped, coming back to the window reads the item, its walk and its work again.
+	let returnedAt = 0;
+	function returned(): void {
+		if (feed?.status !== 'lost') return;
+		if (document.visibilityState !== 'visible' || Date.now() - returnedAt < 1000) return;
+		returnedAt = Date.now();
+		void taskRead.reread();
+		void walkRead.reread();
+		canvas?.remoteChange(null);
+	}
 
 	// A URL naming another project than the task's: the task's own page, so its queue and permissions are its project's.
 	$effect(() => {
@@ -142,6 +185,8 @@
 		}),
 	);
 	const walkListing = $derived(walkRead.current?.ok ? walkRead.current.data : null);
+	/** Why a read made behind the page's back left the item or its walk as last read, or null. */
+	const behind = $derived(taskRead.behind ?? walkRead.behind);
 	const walkItems = $derived(
 		pass === 'label'
 			? claimedStream(walkListing?.details ?? [], me, data.authEnabled)
@@ -335,6 +380,7 @@
 	{#if task && dataset && unitKey !== null && permissions !== null}
 		{#key task.task_id}
 			<CanvasShell
+				bind:this={canvas}
 				{task}
 				{unitKey}
 				{media}
@@ -370,7 +416,13 @@
 	{/if}
 {/snippet}
 
+<svelte:window onfocus={returned} />
+<svelte:document onvisibilitychange={returned} />
+
 <h1 class="sr-only">{doing ? `${doing} ${name}` : name}</h1>
+{#if feed && (feed.status === 'lost' || behind !== null)}
+	<div class="flex flex-col gap-1 px-3 pt-1"><LiveNotice status={feed.status} {behind} /></div>
+{/if}
 {#if gpuReason}
 	<div
 		class="text-muted-foreground flex flex-col items-center justify-center gap-1 p-6 text-center text-sm"

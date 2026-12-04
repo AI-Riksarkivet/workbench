@@ -432,6 +432,209 @@ test('an edit made while a save is in flight, or while its reload is, survives i
 	expect(body.inserts.map((i) => Math.round(i.x))).toEqual([100, 130]);
 });
 
+test('a save by the item’s annotator appears on a reviewer’s open canvas, and a save that lands on unsaved edits keeps them and says so, until Save puts them on the changed item', async ({
+	consoleGuard,
+	page,
+	context,
+	browser,
+}) => {
+	const annotator = await as(context, 'Annotator');
+	const theirs = await browser.newContext();
+	const reviewer = await as(theirs, 'Reviewer');
+	const joined = await page.request.post(
+		`${EDGE}/api/viewer/__join?${new URLSearchParams({ sub: reviewer.sub, of: annotator.sub })}`,
+	);
+	expect(joined.ok()).toBe(true);
+	const other = await theirs.newPage();
+	await other.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await ready(other);
+	await expect(other.getByTestId('annotate-status')).toContainText('2 annotations');
+	await openItem(page);
+	const list = page.getByTestId('annotation-list').getByRole('button');
+	const save = page.getByRole('button', { name: 'Save', exact: true });
+
+	// The annotator's save is read by the reviewer's canvas, which nobody reloads.
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await save.click();
+	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(other.getByTestId('annotate-status')).toContainText('3 annotations');
+	await expect(other.getByTestId('canvas-notice')).toHaveText(
+		'This item was changed elsewhere: its work was read again.',
+	);
+
+	// A save lands elsewhere (it removes the item's one proposal, the caption) while the annotator holds a relation to
+	// the caption and a box they have not saved: both stay, nothing is read over them, and the canvas says so. The
+	// reviewer's canvas reads the save.
+	await page.keyboard.press('v');
+	await list.filter({ hasText: 'figure' }).first().click();
+	await page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' }).click();
+	await clickImage(page, CAPTION);
+	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(1);
+	await page.keyboard.press('Escape');
+	await drawBox(page, { x: 100, y: 80 }, { x: 140, y: 110 });
+	await expect(list).toHaveCount(4);
+	const elsewhere = await page.request.post(
+		`${EDGE}/api/viewer/__work?${new URLSearchParams({ sub: annotator.sub, task: 'pages-t1', change: 'remove-proposals', told: '1' })}`,
+	);
+	expect(elsewhere.ok()).toBe(true);
+	await expect(page.getByTestId('canvas-notice')).toHaveText(
+		'This item was changed elsewhere. Your edits are still here, unsaved: press Save to put them on the changed item.',
+	);
+	await expect(list).toHaveCount(4);
+	await expect(other.getByTestId('annotate-status')).toContainText('2 annotations');
+
+	// Save is refused as stale, the door's own answer: the changed item is read (the caption is gone from it), the box
+	// is put back on it, unsaved, and the relation, whose caption is gone, is said not to have been kept.
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/api\/annotations\//,
+		'the spec saves on a revision another save moved: the door refuses it as stale',
+	);
+	const refused = page.waitForResponse(
+		(res) => res.request().method() === 'POST' && res.url().includes(`/api/annotations/${UNIT}?`),
+	);
+	await save.click();
+	expect((await refused).status()).toBe(409);
+	await expect(page.getByTestId('canvas-notice')).toHaveText(
+		'This item was changed elsewhere: it was read again and your edits were put back on it, unsaved. Check them, then press Save. 1 relation you drew names a shape that is gone and was not kept.',
+	);
+	await expect(list).toHaveCount(3);
+	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(0);
+	const landed = saved(page);
+	await save.click();
+	const body = (await landed).postDataJSON() as { inserts: { x: number; y: number }[] };
+	expect(body.inserts.map((i) => [Math.round(i.x), Math.round(i.y)])).toEqual([[100, 80]]);
+	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(other.getByTestId('annotate-status')).toContainText('3 annotations');
+	await theirs.close();
+});
+
+test('a save whose answer was lost is found on the item when the next is refused as stale, and is not sent again', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		'ERR_FAILED',
+		/\/api\/annotator\/api\/annotations\//,
+		'the spec drops the answer of a save the door took',
+	);
+	consoleGuard.allowRefusal(
+		409,
+		/\/api\/annotator\/api\/annotations\//,
+		'the next save is built on the revision the lost one moved: the door refuses it as stale',
+	);
+	await as(context, 'Annotator');
+	await openItem(page);
+	const list = page.getByTestId('annotation-list').getByRole('button');
+	const save = page.getByRole('button', { name: 'Save', exact: true });
+	const notice = page.getByTestId('canvas-notice');
+	let dropped = false;
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() !== 'POST' || dropped) return route.continue();
+		dropped = true;
+		// The door takes the save; its answer never reaches the canvas.
+		await route.fetch();
+		await route.abort();
+	});
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await expect(list).toHaveCount(3);
+	await save.click();
+	// The save that landed is told to this canvas as any save of the item is, and its box is still unsaved here.
+	await expect(notice).toHaveText(
+		'This item was changed elsewhere. Your edits are still here, unsaved: press Save to put them on the changed item.',
+	);
+
+	const refused = page.waitForResponse(
+		(res) => res.request().method() === 'POST' && res.url().includes(`/api/annotations/${UNIT}?`),
+	);
+	await save.click();
+	expect((await refused).status()).toBe(409);
+	await expect(notice).toHaveText('This item was read again: your edits were already saved on it.');
+	await expect(list).toHaveCount(3);
+
+	// Nothing of the lost save is left to send: the next save carries the next box alone, and lands.
+	await drawBox(page, { x: 100, y: 80 }, { x: 140, y: 110 });
+	const next = saved(page);
+	await save.click();
+	const body = (await next).postDataJSON() as { inserts: { y: number }[] };
+	expect(body.inserts.map((i) => Math.round(i.y))).toEqual([80]);
+	await expect(notice).toHaveText('Annotations saved');
+	await expect(list).toHaveCount(4);
+});
+
+test('a burst of changes reads the open item’s walk once; an item that cannot be read again keeps its canvas and unsaved edits; and one that stops taking edits keeps them on screen and says they cannot be saved', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		502,
+		/\/api\/annotator\/tasks\/pages-t1$/,
+		'the spec fails the read of the open item',
+	);
+	const who = await as(context, 'Annotator');
+	await openItem(page);
+	const hook = (name: string, params: [string, string][]) =>
+		page.request.post(
+			`${EDGE}/api/viewer/${name}?${new URLSearchParams([['sub', who.sub], ...params])}`,
+		);
+	const isWalk = (url: string): boolean =>
+		url.includes('/api/annotator/projects/pages/tasks?') && url.includes('around=pages-t1');
+	const walks: string[] = [];
+	page.on('request', (req) => {
+		if (req.method() === 'GET' && isWalk(req.url())) walks.push(req.url());
+	});
+
+	// A bulk action elsewhere tells one change per item, at once: the walk is read once for both.
+	const walked = page.waitForResponse((res) => isWalk(res.url()));
+	expect(
+		(
+			await hook('__reclaim', [
+				['task', 'pages-t1'],
+				['task', 'pages-t2'],
+			])
+		).ok(),
+	).toBe(true);
+	await walked;
+	expect(walks).toHaveLength(1);
+
+	const list = page.getByTestId('annotation-list').getByRole('button');
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await expect(list).toHaveCount(3);
+
+	// Someone else takes the item, and the read of it that follows reaches no answer: the canvas and the box stay.
+	await page.route('**/api/annotator/tasks/pages-t1', (route) =>
+		route.fulfill({ status: 502, json: { detail: 'the annotator is restarting' } }),
+	);
+	const unread = page.waitForResponse(
+		(res) => res.url().endsWith('/api/annotator/tasks/pages-t1') && res.status() === 502,
+	);
+	expect((await hook('__taken', [['task', 'pages-t1']])).ok()).toBe(true);
+	await unread;
+	await expect(page.getByTestId('live-behind')).toContainText('the annotator is restarting');
+	await expect(list).toHaveCount(3);
+
+	// The stream is cut and opens again, so the page reads everything again, and now reaches the item: it is someone
+	// else's. The box is still on screen, and the canvas says it cannot be saved.
+	await page.unroute('**/api/annotator/tasks/pages-t1');
+	await hook('__live-cut', []);
+	const notice = page.getByTestId('canvas-notice');
+	await expect(notice).toContainText(
+		'This item no longer takes your edits, so the ones you had not saved cannot be saved. They are still shown here.',
+	);
+	await expect(page.getByTestId('live-behind')).toHaveCount(0);
+	await expect(list).toHaveCount(3);
+
+	// Leaving is stopped once, to say what leaving discards; the next try leaves.
+	const exit = page.getByRole('link', { name: "Back to the project's queue" });
+	await exit.click();
+	await expect(notice).toContainText('Leave again to discard them.');
+	await expect(page).toHaveURL(/\/tasks\/pages-t1\?/);
+	await exit.click();
+	await expect(page).toHaveURL(/\/projects\/pages(\?|$)/);
+});
+
 test('leaving an item saves it first, and a save that fails keeps the person on it', async ({
 	consoleGuard,
 	page,

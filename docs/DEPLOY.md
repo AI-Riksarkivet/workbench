@@ -307,6 +307,15 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   PostgreSQL 17. Who reaches the server is the platform's policy. `state.statementTimeoutSeconds` (30) and
   `state.lockTimeoutSeconds` (10) bound how long one statement may run, and wait for another request's lock, before
   the database cancels it and the request answers 503 with the reason; the schema applied at start is exempt.
+- **Live updates (ADR 0040):** each annotator replica holds one more connection to its database than its pool, a
+  listening session (`LISTEN annotator_live`) that must be a session connection: behind a pooler in transaction mode it
+  hears nothing, the replica refuses live streams (503) and the app reads on the reader's return to the window
+  instead. A browser's stream (`GET /api/annotator/projects/<id>/live`, server-sent events) stays open up to
+  `live.streamSeconds` (300) and is quiet for at most `live.heartbeatSeconds` (15), so the Gateway's idle timeout for
+  it must be longer than that, and it must not buffer the response. `live.streams` (500) and `live.streamsPerPerson`
+  (8) bound what one replica holds; `live.backlog` (256) and `live.sendSeconds` (10) drop a browser that stopped reading.
+  A replica holds two listening sessions for about a second each time it replaces one (the next listens before the
+  last closes), and a tab holds two streams for up to ten seconds each time one is renewed.
 - **Who may describe a dataset:** a person sets a dataset's descriptor at the annotator's `PUT /descriptors/<dataset>`
   only where neither the deployment's descriptor file nor its writer's stamp describes it. On a lakehouse read as the
   person, they must hold `can_write_data` on every table the descriptor names (and every table the one it replaces

@@ -21,7 +21,12 @@
 // `clear` puts it back. `POST /api/viewer/__reclaim?sub=<sub>&task=<task>` has that person let go of a claim and take
 // it again away from the grid (`reclaimElsewhere`), and `POST /api/viewer/__move?sub=<sub>&task=<task>&to=<state>` moves
 // an item on away from the grid (`moveElsewhere`); `POST /api/viewer/__work?sub=<sub>&task=<task>&change=<change>`
-// changes an item's work away from the grid (`changeWorkElsewhere`).
+// changes an item's work away from the grid (`changeWorkElsewhere`), told to the live streams with `&told=1`.
+// `POST /api/viewer/__taken?sub=<sub>&task=<task>` gives that person's claim to someone else, told to the live
+// streams (`takenElsewhere`).
+// `POST /api/viewer/__join?sub=<sub>&of=<host>` puts a second person in the first's world, with their own role on its
+// projects (`joinWorld`), and `POST /api/viewer/__live-cut?sub=<sub>` stops the live streams that person holds
+// (`cutLive`); every write to the annotator tells the live streams of its world what it changed (`announcing`).
 //
 // EACH SERVICE HOLDS ITS OWN COPY OF THE ISSUER'S KEY SET, kept per person as the mock issuer keys them (`mock-oidc.ts`),
 // and treats a token naming a key it does not hold as `workbench.governed.oidc.OIDCVerifier` does: one forced read
@@ -70,7 +75,11 @@ import {
 	samplingDoor,
 	moveElsewhere,
 	reclaimElsewhere,
+	takenElsewhere,
 	projectsDoor,
+	announcing,
+	cutLive,
+	joinWorld,
 	registerName,
 	taskOf,
 	writeDraft,
@@ -1167,23 +1176,41 @@ Bun.serve({
 			return json({ ok: true });
 		}
 		if (url.pathname === '/__reclaim' && req.method === 'POST') {
-			const done = reclaimElsewhere(
-				url.searchParams.get('sub') ?? '',
-				url.searchParams.get('task') ?? '',
+			// One call may name several items: a bulk action, which tells the live streams one change per item at once.
+			const sub = url.searchParams.get('sub') ?? '';
+			const done = await announcing(sub, async () =>
+				url.searchParams
+					.getAll('task')
+					.map((task) => reclaimElsewhere(sub, task))
+					.every(Boolean),
+			);
+			return json({ ok: done }, done ? 200 : 409);
+		}
+		if (url.pathname === '/__taken' && req.method === 'POST') {
+			const sub = url.searchParams.get('sub') ?? '';
+			const done = await announcing(sub, async () =>
+				takenElsewhere(sub, url.searchParams.get('task') ?? ''),
 			);
 			return json({ ok: done }, done ? 200 : 409);
 		}
 		if (url.pathname === '/__work' && req.method === 'POST') {
 			const change = url.searchParams.get('change');
-			const done =
+			const sub = url.searchParams.get('sub') ?? '';
+			const make = async (): Promise<boolean> =>
 				(change === 'tag-letter' || change === 'remove-proposals') &&
-				changeWorkElsewhere(
-					url.searchParams.get('sub') ?? '',
-					url.searchParams.get('task') ?? '',
-					change,
-				);
+				changeWorkElsewhere(sub, url.searchParams.get('task') ?? '', change);
+			// `told=1` is another person's save, which the live streams of the world are told of; without it the change
+			// is one nobody was told of.
+			const done =
+				url.searchParams.get('told') === '1' ? await announcing(sub, make) : await make();
 			return json({ ok: done }, done ? 200 : 409);
 		}
+		if (url.pathname === '/__join' && req.method === 'POST') {
+			const done = joinWorld(url.searchParams.get('sub') ?? '', url.searchParams.get('of') ?? '');
+			return json({ ok: done }, done ? 200 : 409);
+		}
+		if (url.pathname === '/__live-cut' && req.method === 'POST')
+			return json({ cut: cutLive(url.searchParams.get('sub') ?? '') });
 		if (url.pathname === '/__move' && req.method === 'POST') {
 			const to = url.searchParams.get('to');
 			const done =
@@ -1980,63 +2007,68 @@ Bun.serve({
 				orgs: orgsOf(who.sub),
 			});
 		}
-		const annotations = await annotationsDoor(
-			req,
-			url,
-			who.sub,
-			(projectId) => permissionsOn(who.sub, projectId),
-			(taskId) => taskOf(who.sub, taskId),
-			ok,
-			faultOf(who.sub, url.pathname),
-			{
-				read: (taskId) => draftOf(who.sub, taskId),
-				write: (taskId, draft) => writeDraft(who.sub, taskId, draft),
-			},
-		);
-		if (annotations) return annotations;
-		const endpoint = faultOf(who.sub, '/api/assist/models') !== 'no-endpoint';
-		const assist = await assistDoor(req, url, {
-			perms: (projectId) => permissionsOn(who.sub, projectId),
-			taskOf: (taskId) => taskOf(who.sub, taskId),
-			record: ok,
-			endpoint,
-			fault,
-		});
-		if (assist) return assist;
-		const judge = await judgeDoor(req, url, {
-			sub: who.sub,
-			record: ok,
-			fault: fault === 'fail' || fault === 'left-review' ? fault : undefined,
-			endpoint,
-		});
-		if (judge) return judge;
-		const sampled = await samplingDoor(req, url, {
-			sub: who.sub,
-			record: ok,
-			fault: fault === 'fail' ? fault : undefined,
-			endpoint,
-		});
-		if (sampled) return sampled;
-		const projects = await projectsDoor(req, url, {
-			sub: who.sub,
-			record: ok,
-			fault: fault === 'fail' || fault === 'unbuilt' || fault === 'slow' ? fault : undefined,
-			name: who.name,
-			endpoint,
-		});
-		if (projects) return projects;
-		const described = await descriptorsDoor(
-			req,
-			url,
-			{ sub: who.sub, name: who.name },
-			(dataset) => isDataset(dataset),
-			ok,
-		);
-		if (described) return described;
-		const shared = await viewsDoor(req, url, { sub: who.sub, name: who.name, record: ok });
-		if (shared) return shared;
-		ok(404);
-		return json({ detail: `unstubbed ${req.method} ${url.pathname}` }, 404);
+		// A write tells the live streams of the person's world what it changed (`announcing`).
+		return req.method === 'GET' ? serve() : announcing(who.sub, serve);
+		async function serve(): Promise<Response> {
+			if (who instanceof Response) return who;
+			const annotations = await annotationsDoor(
+				req,
+				url,
+				who.sub,
+				(projectId) => permissionsOn(who.sub, projectId),
+				(taskId) => taskOf(who.sub, taskId),
+				ok,
+				faultOf(who.sub, url.pathname),
+				{
+					read: (taskId) => draftOf(who.sub, taskId),
+					write: (taskId, draft) => writeDraft(who.sub, taskId, draft),
+				},
+			);
+			if (annotations) return annotations;
+			const endpoint = faultOf(who.sub, '/api/assist/models') !== 'no-endpoint';
+			const assist = await assistDoor(req, url, {
+				perms: (projectId) => permissionsOn(who.sub, projectId),
+				taskOf: (taskId) => taskOf(who.sub, taskId),
+				record: ok,
+				endpoint,
+				fault,
+			});
+			if (assist) return assist;
+			const judge = await judgeDoor(req, url, {
+				sub: who.sub,
+				record: ok,
+				fault: fault === 'fail' || fault === 'left-review' ? fault : undefined,
+				endpoint,
+			});
+			if (judge) return judge;
+			const sampled = await samplingDoor(req, url, {
+				sub: who.sub,
+				record: ok,
+				fault: fault === 'fail' ? fault : undefined,
+				endpoint,
+			});
+			if (sampled) return sampled;
+			const projects = await projectsDoor(req, url, {
+				sub: who.sub,
+				record: ok,
+				fault: fault === 'fail' || fault === 'unbuilt' || fault === 'slow' ? fault : undefined,
+				name: who.name,
+				endpoint,
+			});
+			if (projects) return projects;
+			const described = await descriptorsDoor(
+				req,
+				url,
+				{ sub: who.sub, name: who.name },
+				(dataset) => isDataset(dataset),
+				ok,
+			);
+			if (described) return described;
+			const shared = await viewsDoor(req, url, { sub: who.sub, name: who.name, record: ok });
+			if (shared) return shared;
+			ok(404);
+			return json({ detail: `unstubbed ${req.method} ${url.pathname}` }, 404);
+		}
 	},
 });
 

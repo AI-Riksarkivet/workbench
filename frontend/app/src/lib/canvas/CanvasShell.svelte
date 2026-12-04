@@ -28,7 +28,7 @@
 	import { beforeSigningInAgain } from '#lib/reauth.svelte.ts';
 	import type { Judgement, TaskDetail } from '#lib/projects/types.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
-	import { AnnotatorController } from './controller.svelte.ts';
+	import { AnnotatorController, UNSAVABLE } from './controller.svelte.ts';
 	import AnnotationSidebar from './AnnotationSidebar.svelte';
 	import CanvasToolbar from './CanvasToolbar.svelte';
 	import ClassificationBar from './ClassificationBar.svelte';
@@ -125,6 +125,11 @@
 	$effect.pre(() => {
 		controller.setReadOnly(readOnly);
 	});
+	/** The item's work was saved elsewhere, its draft now at `revision` (null: look whether it was): the page calls it
+	 *  with what the project's live feed told, and on the reader's return while that feed is stopped. */
+	export function remoteChange(revision: number | null): void {
+		void controller.remoteChange(revision);
+	}
 	const keptUnder = untrack(() => `${task.task_id}/${unitKey}`);
 	// The unit the assist doors name.
 	controller.unit = untrack(() => ({
@@ -188,8 +193,23 @@
 	// Leaving the item saves it first, and a save that fails keeps the person here with the reason on screen. A tab
 	// closing (`leave`) cannot wait for a save, so the browser asks instead.
 	let leaving = false;
+	/** Whether the person was told, on trying to leave, that their unsaved edits cannot be saved: the next try leaves. */
+	let discardSaid = false;
 	beforeNavigate((navigation) => {
-		if (leaving || !controller.dirty || controller.readOnly !== null) return;
+		if (leaving || !controller.dirty) return;
+		if (controller.readOnly !== null) {
+			// The item stopped taking edits under unsaved ones (`setReadOnly`), so no save can keep them. They are never
+			// dropped without a word: a closing tab makes the browser ask, and a navigation is stopped once to say so.
+			if (navigation.type === 'leave') return navigation.cancel();
+			if (discardSaid) return;
+			discardSaid = true;
+			navigation.cancel();
+			controller.notice = {
+				tone: 'error',
+				text: `${UNSAVABLE} Leave again to discard them.`,
+			};
+			return;
+		}
 		navigation.cancel();
 		if (navigation.type === 'leave' || !navigation.to) return;
 		const to = navigation.to.url;

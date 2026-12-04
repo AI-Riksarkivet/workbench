@@ -119,7 +119,7 @@ writeFileSync(
 		{
 			source:
 				'@techstark/opencv-js@5.0.0-release.1 · cvtColor(COLOR_RGBA2GRAY) + cornerMinEigenVal(5, 3, BORDER_DEFAULT)',
-			regenerate: 'frontend/packages/engine/scripts/gen-corner-fixture.ts (see its header)',
+			regenerate: 'frontend/app/scripts/gen-corner-fixture.ts (see its header)',
 			width: WIDTH,
 			height: HEIGHT,
 			rgbaBase64: b64(rgba),

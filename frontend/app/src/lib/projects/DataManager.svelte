@@ -174,9 +174,9 @@
 
 	/** Read again everything this tab shows: the page of items with its counts, and the members a manager assigns from.
 	 *  The project page calls it on its Refresh and when the reader comes back to the window. */
-	export function reload(): void {
+	export function reload(members = true): void {
 		void read.refresh();
-		void membersRead?.refresh();
+		if (members) void membersRead?.refresh();
 	}
 
 	/** The item's labeling page, carrying the reader's project. */

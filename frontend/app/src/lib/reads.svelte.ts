@@ -16,6 +16,10 @@
  *  - A read the session was refused for (an `ApiResult` with `sessionRefused`) leaves a `.current` that held an answer
  *    as it was: the page behind the shell's one prompt to sign in again keeps what it showed, rather than turning into
  *    an error. A read that never had an answer takes the refusal, so the page can say why it has nothing.
+ *  - `read().reread()` reads again behind the page's back (a live change, the reader's return to the window): an
+ *    attempt that got no answer, or a service's own failure, leaves a `.current` that held an answer as it was and is
+ *    held as `.behind` until a read answers, so the page keeps what it shows (a canvas its unsaved edits) and says it
+ *    could not be read again. A refusal that is about the reader (401, 403, 404) replaces `.current` as any read's does.
  *  - Calling a read never makes the CALLER depend on the read's own bookkeeping: an effect that calls
  *    `read()` must not re-run because that read started or settled (its `loading`), or a refresh from
  *    anywhere would re-run every effect that once asked for it.
@@ -61,6 +65,15 @@ function sessionRefused(value: unknown): boolean {
 	);
 }
 
+/** Whether a read's value is a failed `ApiResult` that says nothing of the reader's right to what was asked: no answer
+ *  came (status 0), the service failed (5xx), or it asked to be asked later (429). */
+function unreached(value: unknown): value is { ok: false; status: number; detail: string } {
+	if (typeof value !== 'object' || value === null || !('ok' in value) || value.ok !== false)
+		return false;
+	const status = 'status' in value && typeof value.status === 'number' ? value.status : -1;
+	return status === 0 || status === 429 || status >= 500;
+}
+
 /** Whether a read's value is an answer worth keeping: anything but a failed `ApiResult`. */
 function answered(value: unknown): boolean {
 	if (value === undefined) return false;
@@ -74,6 +87,8 @@ class Query<T> implements Promise<T> {
 	current = $state.raw<T | undefined>(undefined);
 	error = $state.raw<unknown>(undefined);
 	loading = $state(false);
+	/** Why the last `reread` left `current` as it was (the failed answer's own words), until a read answers. */
+	behind = $state.raw<string | null>(null);
 	#run: () => Promise<T>;
 	#promise: Promise<T>;
 	#settledAt = 0;
@@ -87,14 +102,16 @@ class Query<T> implements Promise<T> {
 		this.#promise = this.#start();
 	}
 
-	#start(): Promise<T> {
+	#start(background = false): Promise<T> {
 		const generation = ++this.#generation;
 		const latest = (): boolean => generation === this.#generation;
 		this.loading = true;
 		const promise = this.#run().then(
 			(value) => {
 				if (latest()) {
-					if (!(sessionRefused(value) && answered(this.current))) this.current = value;
+					const kept = background && unreached(value) && answered(this.current);
+					this.behind = kept ? value.detail : null;
+					if (!kept && !(sessionRefused(value) && answered(this.current))) this.current = value;
 					this.error = undefined;
 					this.loading = false;
 					this.#settledAt = Date.now();
@@ -118,6 +135,13 @@ class Query<T> implements Promise<T> {
 	/** Read again; holders of this instance see the new value. */
 	refresh(): Promise<void> {
 		this.#promise = this.#start();
+		return this.#promise.then(() => undefined);
+	}
+
+	/** Read again behind the page's back: an attempt that did not reach an answer leaves `current` as it was and says
+	 *  why in `behind` (the module's note on `reread`). */
+	reread(): Promise<void> {
+		this.#promise = this.#start(true);
 		return this.#promise.then(() => undefined);
 	}
 

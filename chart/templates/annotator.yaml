@@ -118,6 +118,13 @@ spec:
             {{- include "workbench.secretStoreEnv" (list . "annotator") | nindent 12 }}
             - { name: ANNOTATOR_STATE_STATEMENT_TIMEOUT_SECONDS, value: {{ $state.statementTimeoutSeconds | quote }} }
             - { name: ANNOTATOR_STATE_LOCK_TIMEOUT_SECONDS, value: {{ $state.lockTimeoutSeconds | quote }} }
+            # The bounds of the live streams one replica holds (`live`).
+            - { name: ANNOTATOR_LIVE_STREAMS, value: {{ .Values.live.streams | int | quote }} }
+            - { name: ANNOTATOR_LIVE_STREAMS_PER_PERSON, value: {{ .Values.live.streamsPerPerson | int | quote }} }
+            - { name: ANNOTATOR_LIVE_STREAM_SECONDS, value: {{ .Values.live.streamSeconds | quote }} }
+            - { name: ANNOTATOR_LIVE_HEARTBEAT_SECONDS, value: {{ .Values.live.heartbeatSeconds | quote }} }
+            - { name: ANNOTATOR_LIVE_BACKLOG, value: {{ .Values.live.backlog | int | quote }} }
+            - { name: ANNOTATOR_LIVE_SEND_SECONDS, value: {{ .Values.live.sendSeconds | quote }} }
             # Where a publish lands, and the byte budget each of its writes is cut to (`publish`).
             - { name: ANNOTATOR_PUBLISH_WAREHOUSE, value: {{ .Values.publish.warehouse | quote }} }
             - { name: ANNOTATOR_PUBLISH_BATCH_BYTES, value: {{ .Values.publish.batchBytes | int64 | quote }} }

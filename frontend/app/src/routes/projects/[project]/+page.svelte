@@ -46,6 +46,8 @@
 	} from '#lib/projects/presentation.ts';
 	import type { LegalEvent } from '#lib/projects/types.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import LiveNotice from '#lib/projects/LiveNotice.svelte';
+	import { gathered, projectLive } from '#lib/api/live.svelte.ts';
 	import { titleOf } from '#lib/nav.ts';
 	import { nameCrumb } from '#lib/shell/crumb-names.svelte.ts';
 
@@ -78,23 +80,55 @@
 	let browser = $state<BrowsePanel | undefined>();
 	let reviewer = $state<ReviewPanel | undefined>();
 
-	/** Read again everything the page shows: the project, each person's part, and the open tab's own reads. */
-	function refresh(): void {
-		void detailRead.refresh();
-		void contributorsRead.refresh();
-		manager?.reload();
+	/** Read again the open tab's own reads (a page of items, a list); with `members` false, not the project's people,
+	 *  whom a change of an item's work cannot alter. */
+	function reloadPanel(members = true): void {
+		manager?.reload(members);
 		labeler?.reload();
 		browser?.reload();
 		reviewer?.reload();
 	}
 
+	/** Read again everything the page shows: the project, each person's part, and the open tab's own reads. */
+	function refresh(): void {
+		void detailRead.refresh();
+		void contributorsRead.refresh();
+		reloadPanel();
+	}
+
+	// LIVE (ADR 0040): what another person does in the project is told as it happens, and the page reads again what it
+	// shows, at the doors it always read at. A burst of changes (a bulk action is one per item) reads once, when it
+	// pauses, and at least once a second while it lasts (`gathered`). A save of an item's work changes neither the
+	// project nor anyone's part in it (a save into a claim also renews it, told as a change of the item), so it reads
+	// the open tab's items alone. These reads are made behind the page's back (`reread`): one that reaches no answer
+	// leaves the page as it was and says so.
+	const feed = $derived(projectLive(projectId));
+	$effect(() => {
+		const reads = gathered<'work' | 'all'>((seen) => {
+			const all = seen.includes('all');
+			if (all) {
+				void detailRead.reread();
+				void contributorsRead.reread();
+			}
+			reloadPanel(all);
+		});
+		const stop = feed.listen((event) => reads.add(event.kind === 'draft' ? 'work' : 'all'));
+		return () => {
+			reads.stop();
+			stop();
+		};
+	});
+	const behind = $derived(detailRead.behind ?? contributorsRead.behind);
+
 	// Coming back to the window (its focus, or the browser tab shown again) reads the page again, so what another
-	// person did meanwhile is not shown stale; a burst of both events reads once. Live updates are a later step.
+	// person did meanwhile is not shown stale when the live feed is stopped; a burst of both events reads once.
 	let returnedAt = 0;
 	function returned(): void {
 		if (document.visibilityState !== 'visible' || Date.now() - returnedAt < 1000) return;
 		returnedAt = Date.now();
-		refresh();
+		void detailRead.reread();
+		void contributorsRead.reread();
+		reloadPanel();
 	}
 
 	// THE ADDRESS IS THE VIEW: the screen is `?tab=`, and each screen's filters ride beside it (`item-query.ts`). The
@@ -255,6 +289,7 @@
 			{#if notice}
 				<p class="text-destructive text-sm break-words" role="alert">{notice}</p>
 			{/if}
+			<LiveNotice status={feed.status} {behind} />
 
 			<!-- The screen the address chooses (`?tab=`), reached from the sidebar's rows of the project; its name heads it. -->
 			<section class="flex min-w-0 flex-col gap-3" aria-labelledby="project-screen">

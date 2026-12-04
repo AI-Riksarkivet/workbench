@@ -107,6 +107,21 @@ class AnnotatorSettings(GovernedMediaSettings):
     #: time, and this keeps runs from crowding the pool requests are served from.
     publish_concurrency: int = Field(default=2, ge=1, le=20, alias="ANNOTATOR_PUBLISH_CONCURRENCY")
 
+    #: Live updates (ADR 0040, `annotator.live`). The most live streams one replica holds, and the most of one person's
+    #: (a tab with a project open holds one); one more is refused, 503 and 429, and that tab reads on focus instead.
+    live_streams: int = Field(default=500, ge=1, le=10_000, alias="ANNOTATOR_LIVE_STREAMS")
+    live_streams_per_person: int = Field(default=8, ge=1, le=100, alias="ANNOTATOR_LIVE_STREAMS_PER_PERSON")
+    #: How long one stream lasts before it ends and the app opens the next, which passes the whole door again; a stream
+    #: ends sooner when its token does.
+    live_stream_seconds: float = Field(default=300.0, gt=0, le=3600, alias="ANNOTATOR_LIVE_STREAM_SECONDS")
+    #: How often a quiet stream sends a comment line, so an intermediary's idle timeout does not cut it and the app
+    #: can tell a stream that went silent from a project nobody is working in.
+    live_heartbeat_seconds: float = Field(default=15.0, gt=0, le=60, alias="ANNOTATOR_LIVE_HEARTBEAT_SECONDS")
+    #: How many changes may wait for one stream before its browser is judged not to be reading and the stream is dropped.
+    live_backlog: int = Field(default=256, ge=1, le=10_000, alias="ANNOTATOR_LIVE_BACKLOG")
+    #: How long one frame may take to leave: a browser that takes nothing for this long is not reading either.
+    live_send_seconds: float = Field(default=10.0, gt=0, le=3600, alias="ANNOTATOR_LIVE_SEND_SECONDS")
+
     #: The platform's object store a project's accepted labels may be exported to besides the lakehouse (ADR 0039): its
     #: S3 address, path-style. Unset, this deployment has no S3 store, and an export says so.
     export_store_url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+(:\d+)?/?$", alias="ANNOTATOR_EXPORT_STORE_URL")

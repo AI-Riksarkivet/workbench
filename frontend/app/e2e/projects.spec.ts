@@ -838,11 +838,14 @@ test('a session that ended on the project page signs the person in again, never 
 	await as(context, 'Manager');
 	await page.goto('/projects');
 	await expect(page.getByRole('link', { name: /Letters/ })).toBeVisible();
-	// Signed in, the tokens in memory; the project's read is then refused as an ended session is.
+	// Signed in, the tokens in memory; the project's read and its live stream are then refused as an ended session is,
+	// until the person has gone to the issuer again.
 	let refused = false;
-	await page.route('**/api/annotator/projects/letters', (route) => {
+	page.on('request', (req) => {
+		if (new URL(req.url()).pathname === '/oidc/auth') refused = true;
+	});
+	await page.route(/\/api\/annotator\/projects\/letters(\/live)?$/, (route) => {
 		if (refused) return route.fallback();
-		refused = true;
 		return route.fulfill({
 			status: 401,
 			json: { detail: 'the token expired' },
@@ -979,16 +982,101 @@ test('a bulk assign over the items a filter matches assigns each one to the pers
 	await expect(page.getByText('fay · pinned')).toHaveCount(count);
 });
 
-test('the items tab is read again when the reader comes back to the window, and by Refresh', async ({
+/** Put a second person in the first's world, with the role their own name says on its projects (`joinWorld`). */
+async function join(page: Page, who: MockIdentity, host: MockIdentity): Promise<void> {
+	const res = await page.request.post(
+		`${EDGE}/api/viewer/__join?${new URLSearchParams({ sub: who.sub, of: host.sub })}`,
+	);
+	expect(res.ok()).toBe(true);
+}
+
+test('what one person claims, labels and submits is on another’s Items, Label and Review screens within two seconds, unasked', async ({
+	page,
+	context,
+	browser,
+}) => {
+	const annotator = await as(context, 'Annotator');
+	const theirs = await browser.newContext();
+	const reviewer = await as(theirs, 'Reviewer');
+	await join(page, reviewer, annotator);
+	const other = await theirs.newPage();
+	await other.goto('/projects/sorting');
+	await expect(other.getByTestId('state-claimed')).toHaveText(/claimed\s*2$/);
+	// A page loaded again would lose this mark: what follows reaches the page as it stands, on each of its screens.
+	await other.evaluate(() => ((window as unknown as { stayed: boolean }).stayed = true));
+	await page.goto('/projects/sorting?tab=label');
+	await cellOf(page, 'sorting-00').focus();
+	const WITHIN = { timeout: 2000 };
+
+	// ITEMS. The annotator labels an item nobody holds, which claims it and saves its work. The first label is not
+	// timed: measured 2026-12-04 in a browser just started, the other page's count changed 0.3 s after the label, and
+	// from 0.15 s after that the timers of BOTH pages stood still for 2.97 s, ending at the same instant, with no long
+	// task in either: the browser's own pause, which no later label repeated. The spec waits it out on the other page
+	// (a timer, then two frames, none of which runs while the page stands still) before it times anything.
+	await page.keyboard.press('1');
+	await expect(other.getByTestId('state-claimed')).toHaveText(/claimed\s*3$/);
+	await other.evaluate(
+		() =>
+			new Promise<void>((resolve) =>
+				setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())), 500),
+			),
+	);
+	await page.keyboard.press('1');
+	await expect(other.getByTestId('state-claimed')).toHaveText(/claimed\s*4$/, WITHIN);
+	await expect(other.getByTestId('state-unassigned')).toHaveText(/unassigned\s*22$/);
+
+	// LABEL. The next item the annotator labels leaves the list of what the reviewer may label.
+	await openScreen(other, 'Label');
+	await expect(cellOf(other, 'sorting-02')).toBeVisible();
+	await expect(cellOf(other, 'sorting-01')).toHaveCount(0);
+	await page.keyboard.press('2');
+	await expect(cellOf(other, 'sorting-02')).toHaveCount(0, WITHIN);
+
+	// REVIEW. The annotator submits everything they hold: the three items just labelled and their own claim.
+	await openScreen(other, 'Review');
+	await expect(other.getByTestId('review-waiting')).toHaveText('2 items wait for your review.');
+	await page.keyboard.press('Control+a');
+	await page.getByTestId('grid-bulk-submit').click();
+	await expect(other.getByTestId('review-waiting')).toHaveText(
+		'6 items wait for your review.',
+		WITHIN,
+	);
+
+	expect(await other.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
+	await expect(page.getByTestId('grid-notice')).toHaveText('Submitted for review: 4 items.');
+	await theirs.close();
+});
+
+test('with the live stream stopped the page says so and reads again when the reader comes back to the window, and by Refresh, until the stream is back', async ({
+	consoleGuard,
 	page,
 	context,
 }) => {
-	await as(context, 'Manager');
+	const who = await as(context, 'Manager');
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/projects\/letters\/live$/,
+		'the spec stops the live stream: the annotator refuses to open another',
+	);
+	const stream = (kind: 'fail' | 'clear') =>
+		page.request.post(
+			`${EDGE}/api/viewer/__fault?${new URLSearchParams({ sub: who.sub, path: '/projects/letters/live', kind })}`,
+		);
+	// The page's clock is the spec's to move: the feed waits longer before each attempt, and the spec does not.
+	await page.clock.install();
 	await page.goto('/projects/letters');
 	const claimed = page.getByTestId('state-claimed');
 	const reads = (n: number) => new RegExp(`claimed\\s*${n}$`);
 	await expect(claimed).toHaveText(reads(1));
-	// The same person acts in another tab (the mock keeps one world per person): someone acted meanwhile.
+	const lost = page.getByTestId('live-lost');
+	await expect(lost).toHaveCount(0);
+
+	// The stream is cut on the way, and the annotator opens no other.
+	await stream('fail');
+	await page.request.post(`${EDGE}/api/viewer/__live-cut?sub=${encodeURIComponent(who.sub)}`);
+	await expect(lost).toContainText('Live updates have stopped');
+
+	// The same person acts in another tab: nobody is told.
 	const other = await context.newPage();
 	await other.goto('/projects/letters');
 	const act = async (event: 'Claim' | 'Release', left: number, done: string): Promise<void> => {
@@ -1014,6 +1102,13 @@ test('the items tab is read again when the reader comes back to the window, and 
 	await page.getByRole('button', { name: 'Refresh' }).click();
 	await listed;
 	await expect(claimed).toHaveText(reads(1));
+
+	// The annotator opens streams again: the next attempt finds one, the notice goes, and changes are told again.
+	await stream('clear');
+	await page.clock.fastForward(40_000);
+	await expect(lost).toHaveCount(0);
+	await act('Claim', 2, 'Claimed');
+	await expect(claimed).toHaveText(reads(2));
 });
 
 test('a manager changes the settings, switches on automatic acceptance, and reads what became of each model’s proposals', async ({
@@ -2612,6 +2707,8 @@ test('an item taken meanwhile, or whose work moved since it was read, is refused
 	);
 	await as(context, 'Annotator');
 	const asked = assistAsks(page);
+	// The reader's page is told of no change: its live stream never opens, as for an ask that races the change.
+	await page.route('**/api/annotator/projects/sorting/live', () => new Promise<void>(() => {}));
 	await page.goto('/projects/sorting?tab=label');
 	await cellOf(page, 'sorting-00').click();
 	await cellOf(page, 'sorting-01').click({ modifiers: ['Control'] });

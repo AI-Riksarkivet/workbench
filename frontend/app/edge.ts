@@ -86,10 +86,13 @@ Bun.serve({
 				headers,
 				body: req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer(),
 				redirect: 'manual',
+				// A browser that leaves a stream (the project's live changes) ends it upstream too.
+				signal: req.signal,
 			});
 		} catch (err) {
 			// The runtime's own words stay in this log: a browser is told which service, in the problem shape the
 			// services answer in, and nothing about this machine.
+			if (req.signal.aborted) return new Response(null, { status: 499 });
 			console.error(`edge: ${match?.prefix ?? 'the app'} unreachable: ${String(err)}`);
 			const service = match ? match.prefix.slice('/api/'.length) : 'app';
 			return Response.json(

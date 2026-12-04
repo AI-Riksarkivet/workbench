@@ -76,9 +76,6 @@ export async function loadAnnotations(
 	};
 }
 
-/** Save one review delta as one version. `conflict` is the table having moved since the read, and `signed-out` a
- *  session that ended (the edits are the caller's to keep); any other refusal, and a save that got no answer (NOT
- *  CONFIRMED), throws with the door's words. */
 /** One save's answer: the rows it touched, the revision it wrote, and what the project's automatic acceptance did with
  *  the model's proposals it brought (ADR 0031), if anything. */
 const SaveResultSchema = v.object({
@@ -94,6 +91,9 @@ export interface NotAccepted {
 	notAccepted: string;
 }
 
+/** Save one review delta as one version. `conflict` is the work having moved since the read, and `signed-out` a
+ *  session that ended (the edits are the caller's to keep); any other refusal, and a save that got no answer (NOT
+ *  CONFIRMED), throws with the door's words. */
 export async function saveAnnotations(
 	url: string,
 	payload: SavePayload,
@@ -105,7 +105,10 @@ export async function saveAnnotations(
 		return result.data.automatic_refused
 			? { notAccepted: result.data.automatic_refused }
 			: (result.data.automatic ?? 'ok');
-	if (result.status === 409) return 'conflict';
+	// Only the work having moved is a conflict the canvas answers by reading again (the door names where it stands,
+	// `current_version`); any other 409 (a shape that already exists, an item that takes no edit now) is said as it is.
+	if (result.status === 409 && typeof result.extensions?.['current_version'] === 'number')
+		return 'conflict';
 	if (result.status === 401) return 'signed-out';
 	throw new Error(result.detail);
 }
