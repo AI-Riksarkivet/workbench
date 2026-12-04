@@ -1,0 +1,1402 @@
+# Design: the workbench's own drawing layer on WebGPU, in place of pixi
+
+Status: design, decided in part by the owner (2026-12-04). No code implements it yet; the rows that do are the issues
+titled WB-143 to WB-154, each citing the section it builds. An ADR records the decision when the first row lands.
+
+Owner's decision this answers (2026-12-04): remove pixi, and build something very performant for image, video and audio
+labeling and viewing. Text labeling stays DOM and is out of scope.
+
+Decided (2026-12-04): rows R1 to R11 and R13 go ahead; the budgets of §6.2 are accepted; stroke width is in screen
+pixels; Chromium first. Not chosen: R12, R14, R15. Open: any change to the label format (integer time, class ids, a
+track as one row, masks as bytes). Every chosen row works on today's published format (§11).
+
+## What this rests on
+
+Two source studies of Rerun at `d9d5bd64` (a viewer study, whose 22 numbered points are each answered in §13, and a
+data study) and five deeper studies (media and time, which §3 to §5 follow; types and time; store and queries; viewer
+state and agents; the workbench's own data flow). The studies were session notes and are not in git: what this design
+takes from each is restated here with its source file and line. Where the text names `rerun-study-*.md`, `deep-*.md`,
+`workbench-flow.md`, `gpu-readings/` or `renderer-rows/`, it names those notes; the row bodies are the issues.
+
+Three things in this design have no precedent in any source read and are marked where they appear: the stroke join
+cut (§2.4), the antialiased-nearest magnification filter (§3), and the hand-over rule between the playing and the
+paused video paths (§4.4).
+
+## 0. Summary
+
+1. **One device, one core, TypeGPU only at the declaration edge.** A single `GPUDevice` for the whole app
+   (`tgpu.initFromDevice`), every canvas a `Surface` on it. TypeGPU keeps the struct schemas, vertex and bind-group
+   layouts and pipeline creation; every per-frame path (buffer writes, pass encoding, external textures, readback) is
+   raw WebGPU. All TypeGPU contact sits in one module so a break in a pre-1.0 release is one file.
+2. **Labels go from Arrow to GPU as columns.** Float columns are zero-copy views; `polygon` is read as the list's
+   offsets and values; the string columns become integer codes. Geometry lives in three buffers (quads, one
+   shared points buffer, one triangle index buffer) plus an 8-byte-per-row **style table** every shader reads by row id.
+3. **An edit touches bytes, not the scene.** Selection, hover, hide, delete, status, accept/reject and colour are
+   writes into the style table (8 B a row). A geometry edit goes into a small **delta batch** that holds only dirty
+   rows; the base batch is rebuilt only when a saved table comes back. A confidence threshold is one uniform.
+4. **Polygon fill: earcut on the CPU, in bulk.** Measured 8 ms for the stress item's 1,525 polygons (39,391
+   triangles). Stencil-then-cover is rejected as the main path because one batch cannot blend overlapping translucent
+   polygons separately; it is kept only as an optional fallback for self-intersecting polygons.
+5. **Picking: a CPU spatial index (flatbush, already a dependency), not a GPU ID buffer.** Measured 0.6 µs a pick at
+   5,000 rows against 10 µs for today's scan. The tools need every hit under the cursor ordered by area, a lasso, and
+   an answer in the same event; a GPU ID pass gives the top hit one or more frames later (Rerun's own comments say so).
+6. **Masks: one R8 atlas, one draw call.** 748 masks are 1.64 Mpx: one 2048² page at 1 B/px, where pixi holds 8 B/px
+   in 748 textures. The mask column stays today's base64 PNG string; a binary column is an open owner decision.
+7. **Video: two paths with opposite trades.** Playing: the `<video>` element is the clock and each frame is drawn by
+   `importExternalTexture`, with no copy. Paused: a WebCodecs decoder gives the exact frame, each decoded frame is
+   copied once into a byte-bounded ring of textures and its `VideoFrame` closed at once, and the clock is a frame
+   number. Frames behind the cursor are kept, because annotators step back. Tracks are interpolated in the vertex
+   shader from static keyframe-segment instances (playback is one uniform write a frame).
+8. **Audio: the waveform is a data texture with its pyramid, drawn by a fragment shader (zero CPU per frame), with
+   buckets anchored on the timeline so it does not crawl when panned. The spectrogram is precomputed by the viewer
+   as tiles;** a GPU FFT is deferred to an optional zoomed-in window. Audio and video share one timeline renderer.
+   **Time is exact integers in each media's own timescale, plus a frame or sample number**; there is no single tick.
+9. **Measure first.** The first row fixes the readout and takes a pixi baseline for open and edit, which today are
+   unattributed (open) or unmeasured (edit).
+10. **Honest size: about 6,400 lines to replace pixi (rows 1–8), about 10,600 for the twelve chosen rows, tests on
+    top.**
+11. **Two designs are recorded here and not chosen**: bulk review of proposals (§7.1, R12) and a control surface for
+    agents (§7.2, R15).
+
+Three things found while reading the app:
+
+- **Links between shapes are drawn by pixi too** (`ArrowDataPlugin.ts` `setLinks`, `linkPath`, redrawn on every
+  sync). They are strokes with an arrowhead in the new layer (§2.4, R5).
+- **Every shape drawn re-decodes and re-uploads every mask.** `_appendInsert` (`controller.svelte.ts:1273-1292`) builds
+  a new table with `t.concat(...)` and calls `arrow.load(next)`; `sync()` sees a new table reference and calls
+  `releaseMasks()` (`ArrowDataPlugin.ts`, the `table !== this.cachedTable` branch at about :497-536). On the 748-mask
+  item each new box releases and reloads 748 textures. By code reading; not measured.
+- **Annotation strokes are in image units, not screen pixels.** `g.stroke({ width: this.style.strokeWidth })` inside
+  the scaled stage means a 1.5-unit stroke is 0.3 px at zoom 0.2. Tools divide by the scale; the annotation layer
+  does not. The new layer makes it a screen-space width (owner, 2026-12-04); it is a visible change and R5's commit
+  says so.
+
+## 1. What was read, and what it showed
+
+### 1.1 The app (workbench `main` at `ea01e1fc`)
+
+| Fact | Where |
+|---|---|
+| 20 files name pixi, 5,248 lines; most are tool logic that only calls `Graphics` | `grep -rl pixi frontend/app/src` |
+| pixi calls actually used: `Application`, `Container`, `Graphics` (`rect`, `poly`, `circle`, `moveTo`, `lineTo`, `fill`, `stroke`, `clear`), `Sprite`, `Texture`, `ImageSource`, `ColorMatrixFilter`, `runners.prerender/postrender` | `engine/pixi/ArrowDataPlugin.ts`, `media/image/ImagePlugin.ts`, `engine/tools/*`, `engine/editors/*`, `gpu/perf.ts` |
+| Shapes are batched: one `Graphics` per group and colour | `ArrowDataPlugin.ts:709-720`; reading `labeling-p5000.json`: `graphics objects: 5` |
+| Any dirty flag rebuilds every `Graphics` (a hover or highlight only its own) | `sync()`; drag end → `setOverride` + `sync()` (`InteractionManager.ts:355-368`) |
+| A track's display at a new playhead is `setTrackDisplay` → `dirty = true` → full `sync()` | `ArrowDataPlugin.ts` `setTrackDisplay` |
+| Polygons are read per vertex into `number[]`; five string columns into `string[]` | `ArrowDataPlugin.ts:503-518` and below |
+| Picking is a linear scan with two `Map.get` per row | `getAllAnnotationsAtPoint` |
+| Masks: a base64 PNG `data:` URL in a **string** column; `createImageBitmap` each; one texture each; 8 B/px counted | `mask-residency.ts` (`decodedBytes`), `takeArrived` (:914), `UPLOADS_AT_REST = Infinity` |
+| The image is one texture from one `ImageBitmap`, no mipmaps; filters are a `ColorMatrixFilter` (an extra pass) | `ImagePlugin.ts` `showStill`, `setImageAdjustments` |
+| Video: a hidden `<video>`; each `requestVideoFrameCallback` copies the frame to a texture (`copyExternalImageToTexture` through pixi's `ImageSource`); seeking is `currentTime =`; the frame rate is assumed 25 until measured from callback gaps; keyframe matching uses a half-frame tolerance | `ImagePlugin.attachVideo/showVideoFrame`, `TemporalCanvas.svelte:23-25, 103, 260-290` |
+| Audio: the viewer answers ≤ 360,000 buckets of 3 bytes (100 a second up to an hour, so a 3-hour file gets 33 a second), base64 inside JSON; the app builds the pyramid in floats with `pow`/`log10`; every draw rebuilds every rectangle into a `number[]` | `waveform/peaks.ts`, `strip.ts` `stripRects`, CLAUDE.md § viewer peaks |
+| There is no spectrogram anywhere today | grep of `frontend/app/src`, `docs`, CLAUDE.md |
+| Each TypeGPU canvas makes and destroys its own device | `gpu/webgpu.ts` `acquireGpuCanvas`, `rects.ts` `destroy` |
+| TypeGPU is already bypassed on the hot path: `writeVertices` writes through `device.queue` because TypeGPU's `write` keeps a host-side shadow copy; `root.unwrap` at `gpu-scatter.svelte:655`; JIT disabled for the CSP; a 29-line patch to `fnCore.js` | `gpu/webgpu.ts`, `frontend/patches/typegpu@0.12.11.patch` |
+| CSP: `default-src 'self'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; script-src 'self' 'sha256-…'`. No `unsafe-eval`, no `wasm-unsafe-eval`. The "shim" is the import `pixi.js/unsafe-eval` in `media/image/pixi.ts`, which replaces pixi's `new Function` | `frontend/app/vite.config.ts:152-162`, built `index.html` |
+| Label wire schema: `x,y,width,height,rotation,t_start,t_end,confidence,uncertainty` float32; `polygon` list<float32>; `shape_type,status,label,group,source,mask,…` plain strings | `services/annotator/src/annotator/annotations/schema.py:293-328`, `work.py:188` |
+
+### 1.2 The readings (`gpu-readings/`, NVIDIA GB10, headless Chromium 154)
+
+Read from the raw JSON, not the issue text:
+
+- Pan and zoom at 5,000 shapes: frame 5.0 / 6.7 / 7.3 ms (median / p95 / p99), **prepare 0.1 ms, GPU 0.13 ms**. The
+  ~5 ms is the `onSubmittedWorkDone` floor. Panning is not a problem on pixi and will not be the gain.
+- Masks kept: 748 in **13.1 MiB at 8 B/px**, so about 1.64 Mpx in all, about 2,190 px (47×47) a mask.
+- Video with 20 tracks: prepare p99 0.7 ms; the 18 ms frames are in "render", which includes waiting.
+- Time strip while playing: 2,370–3,247 rectangles rebuilt per frame, prepare 0.2–0.3 ms (which excludes the layout,
+  per the review note).
+
+So the measured costs worth designing against are **open** (568 ms, unattributed), **edit** (unmeasured, full rebuild
+by code), and **scale** (everything is O(rows) per change). GPU time is never the cost.
+
+### 1.3 Micro-benchmark (bun 1.x, so JavaScriptCore, not V8: orders of magnitude, not browser numbers)
+
+`bench/bench.ts` (a session script, not in git),
+a table shaped like the stress item (5,000 rows, 1,525 polygons, 42,441 vertices, through Arrow IPC), and ten times it.
+
+| Work | 5,000 rows | 50,000 rows |
+|---|---|---|
+| Polygons, per-vertex Arrow `get` into `number[]` (today) | 4.0 ms cold, 1.7 warm | 15.7 cold, 9.6 warm |
+| Polygons, offsets + values copied in bulk | 0.41 cold, 0.11 warm | 1.1 |
+| earcut every polygon | 9.8 cold, 8.0 warm (39,391 triangles) | 30 (384,691) |
+| Triangle-fan indices (what stencil-then-cover needs) | 0.22 | 2.2 |
+| Outline segments packed | 0.32 | 2.4 |
+| Rect instances interleaved | 0.04 | 0.22 |
+| flatbush build | 0.48 | 4.3 |
+| 1,000 point picks, flatbush | 0.60 | 1.6 |
+| 1,000 point picks, linear over typed arrays | 9.8 | 101 |
+| 1,000 point picks, today's shape (Maps + `number[]`) | 11.3 | 200 |
+| One view cull, linear | 0.07 | 0.51 |
+
+Also: a u8 min/max/RMS pyramid over 1,080,000 buckets (3 h at 100 a second) takes 2.5 ms for all levels; one level of
+today's float `halve()` with `pow`/`log10` takes 17 ms. Decoding 748 RLE masks into an atlas page takes 0.44 ms.
+
+What this settles: bulk Arrow reads are 15–35× cheaper but the per-vertex read was only a few ms, so **the 139 ms
+"prepare" at open is not mainly the Arrow read**; it is more likely pixi path building (unproven). earcut in bulk is
+affordable. A spatial index pays for itself after about 50 picks.
+
+### 1.4 Rerun, read from source
+
+`rerun-io/rerun` `main` at `d9d5bd64917dc7a88f81e67201be0801dde7a2fb` (2026-12-04). The newest heading in its
+`CHANGELOG.md` is 0.44.0; GitHub's "latest release" API answered 0.45.0, which is not this commit. Read by a delegated
+agent from a sparse clone, then re-read by two source studies (`rerun-study-viewer.md`, `rerun-study-data.md`) and
+by the deeper media study (`deep-media-time.md`), which the video, audio and time rows below follow; I did not open
+the files myself. The crates have moved: `crates/ui_tools/re_renderer`,
+`crates/views/re_view_spatial`, `crates/utils/re_video`.
+
+| Rerun does | Source | What we take or leave |
+|---|---|---|
+| `Renderer` (immutable pipelines) apart from `DrawData` (GPU data for one draw); bind group 0 is the view globals | `renderer/mod.rs:125-200`, `global_bindings.rs` | **Take**: the same split, and one view-globals group every pipeline shares. |
+| **Rebuilds and re-uploads all GPU geometry every frame** ("Expected to be recreated every frame") through a staging belt. It now caches the CPU side by query hash for points, meshes and splats, and its own docs call the per-frame rebuild a stopgap | `renderer/lines.rs:193-194`, `allocator/cpu_write_gpu_read_belt.rs`; viewer study §1.4 | **Leave**: a labeling item is static between edits, and Rerun itself is moving away from the rebuild. We retain buffers and patch them. |
+| Lines: no vertex buffer and no instancing ("GPUs are notoriously bad at processing instances with a small batch size"); 6 vertices per point from `vertex_index`, data read from textures (16 B a vertex, 8 B a strip); overlapping quads with a capsule distance in the fragment shader; caps from flags; a one-pixel feather. **No join de-duplication and no stippling** (a TODO only). Data textures are a WebGL concession: raw buffers would be "a better match" on WebGPU | `lines.rs:1-75, 104-133`, `lines.wgsl:159, 346-358` | **Take** the capsule technique and the non-instanced draw, on storage buffers. The join cut and the dashes in §2.4 are ours, with no precedent. |
+| Opaque lines use alpha-to-coverage with 4x MSAA; a blended 2D pipeline exists. MSAA plus coverage alpha is where its worst workaround lives | `lines.wgsl`, `context.rs:29-58`, `view_builder.rs:355-383` | **Leave** MSAA: analytic coverage with premultiplied blending. |
+| Points: positions are a memcpy of Arrow-backed slices; colours and radii are recomputed per instance every frame (an annotation lookup), which is why a `Points3DCache` exists | `point_cloud_builder.rs:188-270`, `visualizers/points2d.rs:286-315`, `points3d.rs:155-157` | **Take** columns in, memcpy out for geometry. For colour, the row style table with class codes and a palette (§2.4) is better than what Rerun does; it is not modelled on it. |
+| A `discard` in a high-overdraw shader measured as a significant pessimisation on Apple Silicon | `point_cloud.wgsl:175-182` | **Take**: no `discard` anywhere; rejected fragments get zero coverage. |
+| A deterministic-rendering flag turns coverage into `step(0.5)`; a test validates every WGSL file | `global_bindings.rs`, `lines.wgsl`; viewer study point 21 | **Take** both (§6.1). |
+| Images: one draw call and one bind group **per rectangle**; filtering by hand with `textureLoad`; **no mipmaps, no tiling**; refused past `max_texture_dimension_2d` | `rectangles.rs:9-11, 43-47`, `image_data_to_texture.rs:51-59` | **Do better**: mipmaps, tiles past the limit. Take the manual magnification filter idea. |
+| Segmentation images: a class-id → colour lookup texture, nearest sampling forced | `gpu_bridge/image_to_gpu.rs:457-555`, `rectangle_fs.wgsl:168-178` | **Take** for semantic masks: a class-id page plus a palette texture. |
+| Boxes2D are 5-vertex line strips; **no filled 2D shapes, no triangulation** anywhere | `visualizers/boxes2d.rs:60-86`; no earcut/lyon in `Cargo.lock` | Fill is ours to design. |
+| GPU picking: a small rect (8–128 px) around the cursor into `Rgba32Uint`, read back with `map_async`; "some frames we don't get a picking result and the frame after we get several"; skipped while dragging; box interiors are not pickable; image hits are CPU ray–plane | `draw_phases/picking_layer.rs`, `re_view_spatial/src/picking.rs:265-275`, `picking_ui.rs:42-62` | **Leave**: this is the evidence for a CPU index (§2.7). |
+| Outlines: jump flooding, a full-resolution `Rg8Uint` mask, log2(radius)+1 full-screen passes | `draw_phases/outlines.rs` | **Leave**: a selection outline is a stroke flag here. |
+| Video on the web: WebCodecs `VideoDecoder`, `optimizeForLatency`, outputs matched to samples through a map keyed by timestamp because browsers emit out of order; each frame copied once with **`copyExternalImageToTexture` into one persistent `Rgba8Unorm` texture**; seek decodes from the keyframe before; any backward move resets the decoder ("super inefficient"); a frame is shown only within 3 frames of the request, else the stale frame stays and a spinner shows after 400 ms. It never calls `isConfigSupported` and never reads `decodeQueueSize` | `re_video/src/decode/webcodecs.rs`, `re_renderer/src/video/chunk_decoder.rs:144-175`, `re_video/src/player/mod.rs` | **Take** the keyed map, decode-from-keyframe, the 3-frame rule, the late spinner, and the copy into a persistent texture **for the paused path**. **Ours**: no copy while playing, frames kept behind the cursor, the `isConfigSupported` gate, back-pressure on `decodeQueueSize` (§4). |
+| Feeding the decoder: the per-codec minimum ahead (16 for H.264 on the web, 0 otherwise) is treated as "an unverified claim" until the decoder has produced a frame; the feed continues up to 25 samples past the minimum and crosses into the next GOP; `flush` only at the end of the video, after which the next chunk must be a keyframe | `re_video/src/player/mod.rs:763-862`, `player/sample_decoder.rs:222-228` | **Take** all of it (§4.3). |
+| Video times are integers in the track's own timescale; a frame is identified by its sample, not by a time. Its MP4 reader shifts timestamps so the smallest is zero and does not apply edit lists | `re_video/src/time.rs`, `demux/mod.rs`, `re_mp4` 0.6.0 `reader.rs:487-495, 630-636` | **Take** integer time in the media's own timescale and frame identity (§5.3). The edit-list gap is why the hand-over to the element needs a stated rule and a test (§4.4). |
+| The timeline is the clock; media follows it and can only stall it. Audio free-runs and is pulled back past 0.1 s of drift; no frame pacing, no latency compensation | `re_viewer_context/src/time_control/mod.rs:533`, `re_audio/src/mixer.rs:20-22` | **Leave**: the media element is the clock while playing (§4.4). |
+| No interactive shape editing; no device-loss handling found in the crates searched (eframe and egui-wgpu are outside the repository, so recovery there is unknown) | `ui_2d.rs`, `picking_ui.rs`; search for `device_lost` | Editing, incremental updates and restore are ours. |
+| An audio view exists (since 0.39.0): the whole file decoded to PCM in memory, one min/max band a pixel column built on the CPU every repaint, from raw samples or from **one 4,096-bucket envelope** of a mono downmix; no pyramid, no spectrogram, no FFT. It admits a blocky zoom band past about 90 s, and that out-of-phase channels cancel | `re_view_audio/src/waveform.rs:9-24, 246-297`, `re_audio/src/waveform_envelope.rs:21-24` | **Leave** the mono downmix: the viewer's peaks already take the maximum over channels and the loudest channel's RMS (§5.1). **Do better**: the pyramid in a texture fixes exactly the blocky band. **Take** the zoom floor. |
+| Time series: a point's bucket is `time.div_euclid(bucket_width)`, so it "always lands in the same bucket regardless of which part of the timeline is visible"; the bucket width is rounded up to the ladder 1, 2, 3, 4, 6, 8, 12, 16, 24…, which keeps each bucket at least a pixel wide and the coarsening below 1.5× | `re_view_time_series/src/aggregation.rs:6-9, 225-242`, `util.rs:235-256` | **Take** both for the waveform (§5.1): this is what stops the band crawling when panned. |
+| Time panel: a density histogram per row; events are drawn singly only while at most 10,000 are visible on a row, a cap the source calls arbitrary; measured 1.5 ms to build for 100,000 sorted events on a Ryzen 9 7950X, with a wish to stay near 1 ms; a 1.5-point minimum radius | `re_time_panel/src/data_density_graph.rs:27-28, 286-288, 755-769` | **Take** the minimum size, and the density strip for point marks only (§5.3). |
+| State lanes: spans narrower than 4 px on screen are folded with their narrow neighbours into one block labelled "N states" | `re_view_state_timeline/src/view_class.rs:32-34, 613-783` | **Take** for lanes of regions (§5.3). |
+| Images past the device limit are refused with a plain error before allocation; magnified-or-not is decided from the x derivative alone | `re_renderer/src/resource_managers/image_data_to_texture.rs:51-59, 194-207`, `rectangle_fs.wgsl:6-16` | **Take** the check-first order; **do better** with tiles, a smaller decode, and both axes (§3). |
+| Agents: a viewer-control API (state, selection, time cursor, blueprint, screenshot, highlight, commands listed and described), answers bounded with a count of what was left out, served outside the paint path; every operation declares `ReadOnly`, `NonDestructive` or `Destructive` | `re_viewer/src/app/viewer_control/mod.rs`, `re_viewer_control_tools/src/operation.rs:7-88` | **Take** the shape for the canvas (§7.2). |
+
+## 2. Architecture
+
+### 2.1 TypeGPU or raw WebGPU
+
+**Decision: TypeGPU at the declaration edge, raw WebGPU on every per-frame path, behind one module.**
+
+Evidence for keeping it:
+- It is already the house rule (CLAUDE.md § Every canvas draws with WebGPU only) and about 2,250 lines use it (atlas
+  1,138, graph 689, thumbs 279, rects 141).
+- 0.12.11 has what this design needs: `initFromDevice`, an `externalTexture` layout entry, stencil and multisample
+  state, compute pipelines, indirect draws (checked in the installed `.d.ts`).
+- A typed struct schema is the one thing that prevents a class of silent bugs (a shader reading a field at the wrong
+  byte offset), and this design has about a dozen structs.
+
+Evidence for holding it at arm's length:
+- With its JIT off (required by the CSP) its buffer writers are the plain path, and `webgpu.ts` already goes around
+  them with `queue.writeBuffer`. I did not measure TypeGPU's `write` without JIT; the existing comment says it copies
+  into a retained host-side shadow.
+- It is pre-1.0, pinned exactly, patched (29 lines), and 0.12.12 is already out.
+
+So: shaders stay WGSL strings (no TGSL, no `unplugin-typegpu`); schemas, layouts and pipeline creation are TypeGPU's;
+`#lib/gpu/core/` is the only place that imports `typegpu`. If a release breaks, the fallback is raw WebGPU with
+hand-written `GPUVertexBufferLayout`s, which I estimate at about 300 more lines and no change above the core.
+
+### 2.2 Modules
+
+```
+#lib/gpu/core/      host.ts      one adapter + device, limits, loss and restore, timestamp queries
+                    surface.ts   a canvas on the device: context, size, view uniform, frame scheduler, one pass
+                    frame.ts     the phases every frame is timed in (§6)
+                    buffers.ts   growable buffers, dirty-range writes
+#lib/gpu/draw/      quads.ts     SDF quads from a storage buffer: rect, rotated rect, circle, diamond, handle, tick
+                    strokes.ts   polylines and outlines from the shared points buffer
+                    fills.ts     indexed triangles over the same points buffer
+                    masks.ts     R8 atlas pages, one draw
+                    image.ts     mipmapped or tiled picture, external (video) variant, colour adjustments
+                    draft.ts     the immediate-mode builder tools and editors draw previews with
+#lib/gpu/labels/    columns.ts   Arrow table -> typed columns, codes, kind partition
+                    style.ts     the row style table
+                    scene.ts     base batch + delta batch + preview; what an edit touches
+                    index.ts     flatbush picking, lasso, cull
+#lib/gpu/time/      timebase.ts  an item's time base: timescale, offset, frame and sample numbers, 64-bit words
+                    timeline.ts  the time-axis surface: lanes, merged blocks, markers, playhead
+                    waveform.ts  data texture + anchored pyramid + ladder shader
+                    spectrogram.ts  tile cache + colour map
+                    tracks.ts    keyframe-segment instances, interpolated in the vertex shader
+#lib/media/video/   frames.ts    playing: <video> + external texture
+                    paused.ts    sample table, decoder feeding, the texture ring, the hand-over (§4.3, §4.4)
+```
+
+### 2.3 One device
+
+- `host.ts` requests one adapter and one device when the first canvas mounts, with `requiredLimits` raised to the
+  adapter's own for `maxTextureDimension2D`, `maxBufferSize` and `maxStorageBufferBindingSize`, and `timestamp-query`
+  whenever offered (requesting it costs nothing; using it stays behind `perf=1`). TypeGPU wraps it with
+  `initFromDevice`.
+- Each canvas calls `context.configure({ device, format, alphaMode: 'premultiplied' })`. Pipelines and shader modules
+  compile once for the whole app instead of once per mounted canvas.
+- The device lives for the tab. Today each canvas destroys its device on unmount; a shared one cannot.
+- **Device loss** (replaces whatever pixi did; I did not verify that pixi 8 restores at all): one `device.lost`
+  handler marks the host lost, requests a new device, and calls each surface's `restore()`. Because every GPU
+  resource is derived from CPU-side columns, bitmaps or bytes the app still holds, restore is the same code as open.
+  Trade-off: one loss now blanks every canvas at once, and they all come back together.
+
+### 2.4 Primitives
+
+**View globals** (bind group 0, 64 B): `worldToClip` (2×3), `pixelsPerUnit`, `devicePixelRatio`, `time` (a 64-bit
+integer in the item's time base as two `u32` words, §5.3), `threshold`, `colourMode`, viewport size. Pan and zoom write
+this and nothing else.
+
+**Row style table** (bind group 1, a read-only storage buffer, 8 B a row):
+
+```
+word 0: rgba8   the row's colour (group colour or status colour), straight alpha
+word 1: flags u8 | confidence u8 | class u16
+flags: hidden, selected, hovered, proposal (thin and light), dimmed, superseded (redrawn in the delta batch), outside
+```
+
+Every renderer's vertex shader fetches `style[row]`. A hidden or superseded row collapses to a degenerate triangle. In
+`colourMode = confidence` the colour comes from a 256×1 palette texture indexed by the confidence byte, and rows with
+`confidence < threshold` collapse: **the confidence slider is one uniform write, at any row count**.
+
+**Quads** (`quads.ts`), 32 B a quad in a read-only storage buffer, one draw call per layer:
+
+```
+centre vec2f | halfSize vec2f | rotation f32 | row u32 | kind u8, flags u8, strokePx u8/4, cornerPx u8 | pad
+```
+
+Drawn **non-instanced**: one triangle list of `6 × quads` vertices, the vertex shader reading `quads[vertex_index / 6]`.
+This is Rerun's choice ("GPUs are notoriously bad at processing instances with a small batch size", hedged there as
+historical) and it is the same mechanism as strokes, so there is one way a shader finds its data. With a storage buffer
+the instanced form is a few lines' difference; R5 measures both once at 5,000 and 100,000 quads and keeps the faster,
+writing the numbers down.
+
+The fragment shader evaluates the shape's signed distance (box, rounded box, circle, diamond) in the quad's rotated
+frame and derives fill and stroke coverage from it with a one-pixel feather (`fwidth`). Boxes, rotated boxes, keypoints,
+handles (a "size in pixels" flag), keyframe diamonds and ruler ticks are all this pipeline. 5,000 boxes are 160 KB;
+100,000 are 3.2 MB.
+
+**Points buffer** (shared by strokes and fills), 16 B a point, usage `VERTEX | STORAGE`:
+
+```
+position vec2f | row u32 | flags u32 (strip start, strip end, closed, cap kind)
+```
+
+**Strokes** (`strokes.ts`): Rerun's capsule method on storage buffers. One draw of `6 × points` vertices; the vertex
+shader reads points `i-1, i, i+1, i+2` and emits a quad around segment `i → i+1`, widened by half the stroke plus half
+a pixel and extended at both ends. The fragment shader computes the distance to the rounded segment (round joins and
+caps for free). A closed polygon repeats its first two points at the end. Width is in screen pixels by default, in
+image units by flag (the brush preview). The stress item is 42,441 points: 0.68 MB, 255 k vertices, one draw.
+
+*Join de-duplication is this design's own; Rerun has none.* Rerun's overlapping quads double-blend at a joint, which
+its opaque alpha-to-coverage lines hide and our translucent strokes (alpha 0.8 today) would show as dark dots. The
+design: a fragment on the far side of the bisector plane its segment shares with a neighbour gets **zero coverage**
+(multiplied in, never `discard`: Rerun measured `discard` as a pessimisation under overdraw), so each pixel of a joint
+belongs to one segment. This has no working precedent and two known hard cases: an acute angle, and a segment shorter
+than the stroke width, where the bisector of one joint can cut into the body of the next segment. So:
+
+- it gets its own pixel test in R5: a translucent zig-zag at 15°, 45°, 90° and 170°, a strip whose segments are 0.5,
+  1 and 2 stroke widths long, and a closed ring, each compared with a reference rasterised on the CPU; the test
+  asserts no pixel is covered twice and none along the centre line is left uncovered;
+- the cut is disabled for a joint whose adjoining segment is shorter than the stroke width (that joint double-blends,
+  a dot under a pixel across) unless the test shows a rule that holds;
+- **fallback, in writing**: if the cut cannot be made right, outlines are drawn opaque (alpha 1, where double coverage
+  is invisible apart from the feather) and only fills stay translucent. That is a visible change the row would report.
+
+*Dashes also have no precedent* (Rerun carries only a TODO for stippling). The design, distance along the strip
+accumulated on the CPU per point when the buffer is packed (a fifth word, 20 B a point), is plain but unproven, and at
+a joint it interacts with the cut above. **Dashes are not built**: a proposal is marked by a thinner stroke at lower
+alpha (a flag in the style table, no geometry). Dashes belong to R12, which is not chosen.
+
+**Fills** (`fills.ts`): an indexed draw over the same points buffer bound as a vertex buffer (stride 16), with a u32
+index buffer from earcut. Fill costs only the indices: 39,391 triangles are 473 KB. The colour and fill alpha come from
+the style table.
+
+- *Why earcut and not stencil-then-cover*: fills are translucent (alpha 0.08) and overlap. A stencil pass over a whole
+  batch merges overlapping polygons into one coverage, so two overlapping proposals would read as one region; doing it
+  per polygon is two draw calls each (3,050 at the stress item). earcut gives real triangles that blend per polygon in
+  one draw, is what pixi itself uses (pixi 8 depends on earcut), costs 8 ms for the whole stress item, and makes an
+  edit a single-polygon re-triangulation (microseconds). The `polygon` column is a flat ring, so there are no holes.
+- *Self-intersecting polygons*: earcut can mis-fill them. Same as today. An optional later row adds a small
+  stencil-then-cover pipeline for polygons whose `earcut.deviation` is non-zero; I would not build it until someone
+  shows a bad fill.
+- *GPU tessellation*: WebGPU has no tessellation stage; a compute-shader triangulator is research, not a row.
+- Above about 100,000 vertices the triangulation runs in a worker (`worker-src 'self'` allows it) and fills arrive a
+  frame or two after outlines, which need no triangulation.
+
+**Masks** (`masks.ts`): R8 pages of 2048² in a `texture_2d_array`, shelf-packed with a 1-texel gutter; a mask instance
+is its image-space box, its atlas rect and its row; one draw for every mask, tinted from the style table. Masks, track
+segments, image tiles, timeline lanes and spectrogram tiles all find their data the way quads do (`vertex_index / 6`
+into a storage buffer); where this document says "instance" below it means one such record.
+
+| | pixi today | atlas |
+|---|---|---|
+| Textures and bind groups for 748 masks | 748 | 1 page |
+| Bytes | 13.1 MiB (8 B/px) | 4 MiB page, 1.64 MiB used |
+| Draw calls | up to 748 sprites (pixi batches by texture) | 1 |
+| What 256 MiB holds | 33 Mpx | 256 Mpx |
+
+Upload, on today's format: the `mask` column is a base64 PNG `data:` string. The PNGs are decoded in a worker
+(`createImageBitmap` → `OffscreenCanvas` → alpha bytes), packed into the page's `Uint8Array`, and uploaded with **one
+`queue.writeTexture` per page**. No per-mask texture, no per-mask upload on the main thread. The cost of 748
+`createImageBitmap` calls remains, off the main thread. Not measured (bun has no `createImageBitmap`).
+
+A mask stored as bytes (run lengths in a `binary` column with its width and height) would need no image decoder:
+decoding 748 such masks into a page measured 0.44 ms. That changes the draft's JSON, the wire table and
+`docs/PUBLISHED-LABELS.md`, so it is a label-format change and an open owner decision (§11); R14, the row for it, is
+not chosen, and the atlas does not depend on it.
+
+Masks are keyed by shape id, not row index, so appending a row releases nothing. The residency plan
+(`mask-residency.ts`) is kept, at page granularity, for items whose masks exceed the budget; the stress item never
+reaches it. Semantic masks (one class per pixel) become a class-id page with a palette texture, as Rerun does.
+
+**Keypoints** are quads of kind `circle` sized in pixels; a skeleton's edges are strokes.
+
+**Links** between two shapes (today `linkPath` drawn into a pixi `Graphics`) are strokes whose last point carries an
+arrowhead: a quad of kind `arrow`, sized in pixels and turned along the last segment. `linkPath` stays the one
+definition of the path. A link is in the delta batch while either endpoint is being dragged.
+
+**Text and labels: DOM, pooled.** At most 256 label chips, for shapes wider than about 48 screen pixels plus the
+hovered and selected ones, chosen through the spatial index and positioned with `transform`. A chip on each of 5,000
+40-pixel boxes is unreadable whatever draws it; class and confidence are carried by colour. Two rules taken from
+Rerun's labels: a group (a track, a multi-part object) gets **one chip at its centre**, not one a member; and a chip is
+a **hit target** for its row (it is a DOM element, so its own pointer events select the row before the canvas's pick
+runs). Rerun's own default is 30 labels an entity, viewport-culled. An MSDF text renderer is
+**deferred**, to be built only if a label on every shape is asked for; it needs a font atlas generated at build time.
+
+### 2.5 Arrow columns to GPU buffers
+
+`columns.ts` reads a table once, by chunk, with no per-row object:
+
+1. **Floats** (`x, y, width, height, rotation, t_start, t_end, confidence`): `chunk.values`, a zero-copy `Float32Array`
+   view (as today for four of them). A table grown by `concat` has several chunks; they are copied into one array.
+2. **`polygon`**: `chunk.valueOffsets` (`Int32Array`) and `chunk.children[0].values` (`Float32Array`), rebased per
+   chunk. 0.11 ms warm for the stress item.
+3. **Strings** (`shape_type, status, label, group, source, model_version`): integer codes, interned by the client
+   once per load (one pass and a `Map` per column). The wire table is read as it is today. Dictionary-encoding these
+   on the wire, or stable class ids, would remove the pass; both are label-format changes and an open owner decision
+   (§11).
+4. **Kind partition**: one pass over the `shape_type` codes gives a `Uint32Array` of rows per kind (box, rotated box,
+   polygon, polyline, point, mask). A box is drawn from `x, y, width, height, rotation` even when it also carries a
+   4-point polygon.
+5. **Pack**: quad instances (0.04 ms), points (0.3 ms), indices (earcut, 8 ms), style table (one pass over the codes
+   with a palette lookup), spatial index (0.5 ms).
+6. **Upload**: one `queue.writeBuffer` per buffer. Counted and timed (§6).
+
+Times: `t_start`/`t_end` are float32 seconds, so at 3 hours a stored value has about 1 ms of resolution. `columns.ts`
+converts them once at load to integers in the item's time base (§5.3) and the renderers use only those. That is exact
+enough to name a video frame (a frame is 8 ms or longer) and too coarse to store a sample-exact audio edge; the
+stored format is an open owner decision (§11).
+
+### 2.6 Incremental edits
+
+Three batches, drawn in order base → delta → preview:
+
+- **Base**: built in bulk from a table version, immutable until the next version.
+- **Delta**: the rows whose geometry differs from the base (dragged, reshaped, newly drawn, newly proposed). Each
+  dirty row's base copy gets the `superseded` flag (8 B), and the delta's small buffers are rewritten whole.
+- **Preview**: the shape under the pointer during a drag or a draw, and its handles; rewritten each pointer move.
+
+| Action | Today | New |
+|---|---|---|
+| Hover, select, multi-select | rebuild a highlight `Graphics`, render | 8 B per row changed |
+| Hide a layer, delete, undo a delete | full `sync()` | flags for those rows |
+| Status, accept or reject (1 or 10,000 rows) | `setFieldOverride` + full `sync()` | 8 B a row; 80 KB for 10,000 |
+| Colour by confidence, threshold slider | recompute colours, full `sync()` | one uniform |
+| Drag, per pointer move | editor `Graphics` cleared and redrawn | preview batch, under 2 KB |
+| Drag end | `setOverride` + full `sync()` | 8 B flag + delta rewrite (dirty rows only) |
+| Draw a new shape | `concat` → new table → full re-cache → **all masks released** → full `sync()` | append to delta, style table grows by 8 B |
+| Playhead moves over tracks | `setTrackDisplay` → full `sync()` | one uniform (§4) |
+| A saved table comes back | full rebuild | base rebuilt while the old one keeps drawing, then swapped |
+
+The delta is folded into a new base during idle time when it passes 2,000 rows or a fifth of the base, and also
+whenever the app is idle with a dirty row no longer selected.
+
+**Draw order.** Nothing here uses a depth buffer; order is buffer order. The base is packed **largest area first**, so
+a small shape is drawn over a large one, the same rule picking uses ("smallest first"). Today's order is by group and
+colour, which is arbitrary with respect to overlap. Base → delta → preview then means **an edited row is drawn above
+every base shape until the next fold**. That is accepted, in writing: the row being edited is selected and its
+highlight is already drawn on top today; with fill alpha at 0.08 the difference is the stroke crossing over a
+neighbour's; and the idle fold bounds how long an unselected dirty row stays out of order (a rebuild is about 10 ms at
+5,000 shapes). Rerun orders by an integer per entity and has no better answer for blended 2D. If the owner wants
+strict order at all times, the delta takes the same area key and is merged at draw by splitting the base draw around
+it, which costs draw calls per dirty row; not designed further.
+
+Considered and not chosen: patching the base in place with a slot allocator. It needs free-list management for
+variable-length polygons and index-buffer patching, and wins nothing while dirty sets are small.
+
+A dependency outside the renderer: `controller.rows` projects every row into a JS object for the sidebar. At 100,000
+proposals that projection, not the canvas, will be the cost. It needs typed overlay columns and a virtualised list.
+That work is R12's, which is not chosen; no chosen row changes the sidebar.
+
+### 2.7 Picking: a CPU spatial index
+
+**Decision: flatbush over the rows' bounding boxes, exact tests on the typed columns. No GPU ID buffer.**
+
+- The tools need more than the top hit: every hit under the cursor ordered by area (Alt+click cycling, smallest
+  first), a lasso region query, snap targets, and handle hits. An ID buffer answers one of those.
+- The answer is needed inside the pointer event. Rerun's readback is asynchronous by `map_async`, at least a frame
+  late, and its own code widens the rect and caches the previous result to cope; it skips picking while dragging.
+- Interiors must be pickable while fills are nearly transparent, and "smallest first" is not draw order.
+- It costs an extra render pass and target; the index costs 0.5 ms to build and 0.6 µs to ask at 5,000 rows (1.6 µs
+  at 50,000), against 10–200 µs for today's scan.
+- flatbush is static. Dirty rows (few) sit in a side list checked linearly and are tombstoned in the index; the index
+  is rebuilt with the base.
+- Exact tests: point-in-polygon on the values/offsets arrays, distance-to-segment for polylines, the box at `t` for
+  tracks, and (new, optional) the mask's own alpha, since the R8 bytes stay on the CPU.
+- **The query takes a pixel tolerance, not a point** (Rerun's interaction radius is 5 points, with nearest-hit
+  snapping): the index is asked for the cursor's box grown by 5 CSS pixels in image units. Shapes that contain the
+  cursor come first, smallest area first, as today; after them the near misses, nearest first, so a thin polyline, a
+  keypoint or a 3-pixel box can be picked without landing on it exactly. `HIT_THRESHOLD_PX` (8) stays the handles'.
+- Label chips are hit targets of their own (§2.4), tested before the canvas pick.
+- Rerun itself does this part on the CPU: its 2D image pick is a ray test, its label pick a rect test, and rectangle
+  picking in its GPU layer was never implemented.
+
+A GPU ID pass would be right for millions of points with no CPU structure. The atlas already has a CPU grid.
+
+### 2.8 Culling
+
+None on the CPU for vector shapes up to about a million points: instances are static and the GPU clips them (0.13 ms
+of GPU time at 5,000 shapes today, through pixi). Pan and zoom become a uniform write, and "view re-syncs" disappear.
+Shapes under half a pixel on screen fade out in the vertex shader to bound overdraw at 100,000 proposals. If a reading
+later shows GPU time growing, the index's Hilbert order gives contiguous index ranges to draw per view; not built now.
+
+### 2.9 The live preview and the tools
+
+Tools and editors hold a `Draft` instead of a pixi `Graphics`:
+
+```ts
+draft.clear();
+draft.rect(x, y, w, h, style);
+draft.polyline(points, closed, style);   // flat [x0, y0, ...]
+draft.circle(x, y, radiusPx, style);
+draft.handle(x, y, kind, hot);
+```
+
+It writes into the preview batch's quad and point arrays. The calls the tools make today are `rect`, `poly`, `circle`,
+`moveTo`/`lineTo`, `fill`, `stroke` and `clear` (grep of `engine/tools`, `engine/editors`), so each tool changes by a
+few lines and its logic, already pixi-free, is untouched. A polygon preview is triangulated on each move (one polygon:
+microseconds).
+
+### 2.10 Antialiasing without MSAA
+
+Quads and strokes compute coverage analytically. Fill triangles have aliased edges, but every fill's edge lies under
+its own stroke, and fill alpha is 0.04–0.10. Rerun gives no evidence either way (it has no fills); R5's pixel tests
+are the evidence. If a fill-only shape is ever wanted at high alpha, 4x MSAA on the pass is one field (WebGPU allows 1
+or 4 samples) at 4× the colour target memory. Start without it: MSAA combined with coverage alpha is where Rerun's
+worst workaround lives.
+
+## 3. Image
+
+- **The size check comes first.** The picture's width and height are read from the loaded `<img>` (`naturalWidth`,
+  `naturalHeight`) before `createImageBitmap` and before any texture exists, and compared with two numbers: the
+  device's `maxTextureDimension2D`, and a memory bound for one picture with its mips (width × height × 4 × 4/3 bytes
+  against 1 GiB; the bound is this design's and unmeasured). The check picks one of three paths, and the stage names
+  the one it took:
+  1. *one texture*, when both sides fit the limit and the bytes fit the bound;
+  2. *tiles*, when a side passes the limit and the bytes fit the bound;
+  3. *decoded smaller*, when the bytes pass the bound: `createImageBitmap` with `resizeWidth`, and the stage shows
+     the size drawn and the real size.
+  No path asks the device for a texture it would refuse. Today there is no check (`ImagePlugin.ts:81-125`), and what
+  happens past the limit is unknown. Rerun checks and prints a plain error ("Texture … was WxH, larger than the max
+  of N"); it has no tiles and no smaller decode.
+- **One texture**: a full mip chain, generated on the GPU by a chain of downsampling passes. Sampling is trilinear
+  with anisotropy when minified. This is a visible gain for page scans zoomed out: today there are no mipmaps (pixi's
+  default, and Rerun has none either), so small text shimmers.
+- **Where decoding sits relative to filtering, stated.** Rerun filters by hand, and never uses an sRGB texture
+  format, because its pictures can carry alpha and premultiplication must come before the sRGB decode. Here a still
+  is 8-bit and opaque, so the texture is **`rgba8unorm-srgb`**: the hardware decodes each texel to linear light before
+  it filters, the mip chain is generated through the same view, and so minification averages light, not code values
+  (dark text on paper does not thicken when zoomed out). The fragment shader then re-encodes to sRGB and runs
+  `adjust()` **on encoded values**, which is what today's sliders and CSS filters do, and writes to the canvas's
+  non-sRGB format. A video frame arrives as encoded sRGB on both of its paths (§4.5), so it skips the re-encode and
+  goes straight to `adjust()`.
+- **Magnified or minified is decided per fragment from both axes.** The shader takes the picture coordinate in
+  texels and computes `footprint = max(fwidth(texel.x), fwidth(texel.y))`: how many texels one screen pixel spans
+  along its wider direction. Rerun tests the x derivative alone, which holds only for an unrotated picture, and the
+  stage rotates. `footprint < 0.5` (magnified past 2×) selects the magnification filter below; otherwise the hardware
+  sampler with mips.
+- **When magnified past 2×: antialiased nearest** ("sharp bilinear": texel centres snapped, edges feathered over one
+  screen pixel), so a labeler sees real pixels with clean edges. The filter is this design's (Rerun offers nearest
+  with no edge antialiasing, bilinear and bicubic), so it has its own test.
+- **The texel grid is the labeling grid.** Texel (i, j) covers image units [i, i+1) × [j, j+1), and picking, the
+  magnetic tool and the brush use that same grid. A polygon vertex placed at 800 % therefore sits on the pixel the
+  annotator sees. This is a rule with a test (R4), not a property that falls out.
+- **Tiles**: 4096² cut from the decoded `ImageBitmap` with `copyExternalImageToTexture({ source, origin })`, each
+  with its own mip chain and a 2-texel gutter, the visible tiles drawn in one draw. Client only.
+- **Gigapixel** (a server tile pyramid, IIIF-like): needs a viewer door. **Parked**, owner's call. Until then path 3
+  above shows such a picture smaller and says so.
+- Memory: a 6000×9000 scan is 216 MB plus 72 MB of mips. pixi holds 216 MB plus the retained bitmap (another 216 MB);
+  we close the bitmap after upload and keep the `<img>` (the magnetic tool's pixel source, unchanged).
+- **Reads match the screen.** Any tool that reads pixel values reads the picture before `adjust()`, never the
+  adjusted output: a slider must not change what the magnetic tool snaps to.
+- **Colour adjustments in the image's own fragment shader**, no extra pass (pixi's filter renders the sprite to a
+  texture and filters it):
+
+```wgsl
+// c is sRGB-encoded (see above): a still re-encoded after linear filtering, or a video frame as it arrives.
+fn adjust(c: vec3f, a: Adjust) -> vec3f {
+  var v = c * a.brightness;
+  v = (v - 0.5) * a.contrast + 0.5;
+  let luma = dot(v, vec3f(0.2126, 0.7152, 0.0722));
+  v = mix(vec3f(luma), v, a.saturation);
+  v = pow(max(v, vec3f(0.0)), vec3f(a.gamma));
+  return clamp(mix(v, 1.0 - v, a.invert), vec3f(0.0), vec3f(1.0));
+}
+```
+
+  Brightness, contrast and saturation match today's three sliders; gamma, invert and a single-channel view cost one
+  uniform each. A slider tick is one uniform write and one draw.
+- Fit, zoom and pan maths in `ImagePlugin.ts` are already the app's own; they move to `surface.ts` unchanged.
+- A lesson kept for any later overlay that maps values to colours (a heat map, a class mask): filter after the
+  mapping, never before. Rerun minifies a colour-mapped image with nearest for this reason.
+
+Not checked: the pixel sizes of real scans in the owner's corpus, what pixi does today with an image past the
+device limit, and the memory a tiled picture really takes.
+
+## 4. Video
+
+Two paths draw a video, and they make opposite trades on purpose:
+
+| | Playing | Paused, stepping, scrubbing |
+|---|---|---|
+| Who decodes | the `<video>` element | a WebCodecs `VideoDecoder` fed from the container's sample table |
+| How a frame reaches the GPU | `importExternalTexture`, no copy | one `copyExternalImageToTexture` into a ring of textures; the `VideoFrame` is closed at once |
+| What is kept | nothing: the texture expires when the task ends | the ring: frames around the cursor, bounded in bytes |
+| Who is the clock | the element | a frame number (§4.4) |
+
+Why the split: while playing, 30 to 60 new frames a second pass through and none is looked at twice, so a copy of
+each is pure cost. A paused frame is the opposite: an annotator works on it for minutes, the canvas redraws it on
+every pan, zoom and edit, and a pixel-reading tool may need its values. An external texture cannot be read back and
+must be imported again on every redraw; a copied texture is uploaded once, redrawn for free and can be read. So the
+paused path pays one copy per decoded frame and the playing path pays none. Rerun copies on both paths because it
+has one path.
+
+### 4.1 Playing: an external texture, no copy
+
+In each `requestVideoFrameCallback`, `device.importExternalTexture({ source: video })` and draw in the same callback
+(an external texture expires when the task ends). The image pipeline has a variant whose binding is
+`texture_external`, sampled with `textureSampleBaseClampToEdge`; the browser does the YUV conversion. The colour
+adjustments apply unchanged. One presented frame is one draw: the picture, the shapes and the tracks are in the same
+pass (§4.2), so nothing renders twice.
+
+Today each presented 1080p frame is copied into an 8.3 MB texture. Whether the import is truly zero-copy depends on
+the platform and decoder (a software-decoded frame is still uploaded by the browser); **not confirmed** on the
+owner's machine, and not confirmed on the e2e suite's software adapter. The signed media URL is same-origin
+(`media-src 'self'`), so the frame is origin-clean.
+
+**Chromium first** (owner, 2026-12-04; ADR 0018 names current Chrome and Edge as the supported target). R4's first
+box runs `importExternalTexture` and `copyExternalImageToTexture`, each on a `<video>` and on a `VideoFrame`, on
+Chromium with the owner's GPU and on the suite's software adapter, and writes the four results in the row. Both
+pipeline variants exist anyway (the copy variant is the paused path), so a result of "import fails on the software
+adapter" changes which variant the suite exercises, not the design. Other browsers are not tested by these rows:
+Rerun records WebGPU video as broken on Firefox and names a Safari bug, and nothing here answers either.
+
+### 4.2 Tracks: interpolated on the GPU
+
+Every pair of consecutive keyframes of every track is one static instance (64 B):
+
+```
+boxA vec4f | boxB vec4f | tA 2×u32 | tB 2×u32 | row u32 | flags u32 | pad
+```
+
+`tA` and `tB` are integers in the item's time base (§5.3), 64 bits as two words. The vertex shader subtracts `tA`
+from the `time` uniform as integers, with borrow, and only then converts to float:
+`f = clamp(float(time − tA) / float(tB − tA), 0, 1)`. It mixes the boxes and collapses the instance when `time` is
+outside `[tA, tB)`. The rules of `tracks.ts` are encoded in the instances: hold after the last keyframe is a segment
+with `boxA == boxB` and `tB` at the largest value; an outside keyframe ends the segment before it with a hold. The
+fragment shader is the quad SDF.
+
+- Playback: **one uniform write a frame**, no CPU per track, no buffer upload. 20 tracks × 30 keyframes are 580
+  instances (37 KB); 1,000 tracks × 100 keyframes are 6.4 MB.
+- An edit rewrites one or two instances.
+- Picking evaluates `boxAt` on the CPU only on a pointer event.
+- `tracks.ts` stays the single definition of the rules; a unit test compares the instances' evaluation with `boxAt`.
+- **On today's label format.** A keyframe is a row with `t_start` in float32 seconds
+  (`annotations/schema.py:304-306`, `docs/PUBLISHED-LABELS.md`). At load each keyframe time is resolved once to an
+  integer: with a sample table (R11) to the PTS of the nearest frame, which is exact and removes the half-frame
+  tolerance; without one (before R11, or a codec the paused path cannot decode) to `round(seconds × timescale)` on
+  the stand-in time base, with today's half-frame tolerance subtracted from `tA`. Nothing is written in a new
+  format: a saved keyframe is still float32 seconds. Storing a keyframe as a frame number, or a track as one row with
+  keyframe lists, would make the resolution step unnecessary; both are label-format changes and an open owner
+  decision (§11).
+
+At 20 tracks this saves well under a millisecond a frame (prepare p99 is 0.7 ms today). Its value is the shape: it
+removes the full `sync()` per presented frame and holds for thousands of tracks.
+
+### 4.3 Paused: the exact frame, from WebCodecs into a ring of textures
+
+Today a frame step is `currentTime = middle of the next frame` at an assumed 25 fps until the rate is measured, and
+keyframes match within half a frame. That is approximately right, not exact, and for a variable-rate file it is
+arithmetic until a frame happens to be presented (`TemporalCanvas.svelte:283-289`, `timeline.ts:58-67`).
+
+**The demuxer** reads the container's sample table from the same signed URL by Range requests. For each sample it
+gives: its place in decode order, its frame number `n` (its place in presentation order, from 0), its presentation
+time `pts[n]` and its duration as integers in the track's own timescale, and whether it is a keyframe. A frame is
+identified by its number; its time is read from the table, never the reverse. Nothing assumes a constant rate.
+
+**The gate is ours, not Rerun's.** Before the decoder is configured, `VideoDecoder.isConfigSupported(config)` is
+asked. An unsupported codec keeps the element path, and the stage says frames are approximate for this file. Rerun
+never asks: it configures and waits for the error callback. Asking first gives a clean fallback.
+
+**Feeding.** A decoder may hold frames back until it has been fed further, and how far is not known in advance.
+
+- *The needed look-ahead is unverified until the first output.* The codec's minimum (16 samples for H.264, 0 for
+  the others, Rerun's numbers) is a claim, not a fact, until the decoder has produced a frame since its last reset.
+  So after a seek or a reset the feed runs from the keyframe at or before the target, through the target, and **keeps
+  going past the minimum** until the target frame has come out, up to 25 samples beyond the minimum. An
+  underestimate then costs some decode work, not a frame that never arrives.
+- *Feeding crosses GOP boundaries.* When the samples of the target's GOP run out, the feed continues into the next
+  GOP. It never stops at a GOP's end: the last frames of a GOP would then stay inside the decoder until a flush.
+- *No `flush()` on a step.* A flush does release held frames, but the next chunk must then be a keyframe, which
+  would turn every step into a restart. `flush()` is called once, when the file's last sample has been fed, and the
+  decoder is reset before anything is fed after it.
+- *Back-pressure.* Nothing is fed while `decoder.decodeQueueSize` is above 4 (this design's number; Rerun has no
+  such bound and relies on its window alone); feeding resumes on the decoder's `dequeue` event. A long scrub cannot
+  queue hundreds of chunks.
+- *Steady state.* Once the target is out, the feed stops when the minimum is met. A forward step feeds one more
+  sample and usually finds its frame already in the ring.
+
+**The decoder can close on its own.** It is configured just in time, its state is checked before each feed, and it
+is rebuilt and fed from the last keyframe when found closed or unconfigured (Rerun: "We observed the decoder
+sometimes to enter into a closed or unconfigured state on its own"). It lives while the task is open: an annotator
+pauses for minutes, so it is not dropped after an idle frame.
+
+**Matching outputs to samples.** WebCodecs takes a timestamp in integer microseconds. Each chunk gets
+`round((pts − offset) × 10⁶ / timescale)`, and a map from that integer to the sample (a list, oldest first, for
+samples that share a time). Each output is looked up in the map, never taken in arrival order. The microsecond value
+is a key only; the frame's time is `pts[n]`.
+
+**The ring.** Each output frame is copied at once into a slot of a ring of `rgba8unorm` textures
+(`copyExternalImageToTexture`, sRGB, not premultiplied) and its `VideoFrame` is closed in the same callback.
+
+- No decoder surface is ever held, so the browser's unpublished limit on outstanding frames does not apply.
+- The ring is bounded **in bytes**: 256 MiB by default (this design's number, unmeasured; R11 measures and sets
+  it). Slots are `floor(budget / (width × height × 4))`: 30 at 1080p (8.3 MB a frame), 7 at 4K.
+- **Frames behind the cursor are kept**, a third of the slots, because an annotator steps back constantly. A step
+  back inside the ring is a lookup. Rerun drops every frame older than the cursor and resets the decoder on any
+  backward move ("super inefficient", its own words); that suits a viewer that plays forward.
+- An output that falls outside the ring's window (too far ahead when the ring is small) is closed without a copy.
+  Stepping onto such a frame later decodes again from its keyframe. The row reports how often that happens at 1080p
+  and at 4K.
+- A step back past the ring resets the decoder and decodes from the keyframe; the frames that pass on the way to the
+  target fill the "behind" slots, so the next steps back are lookups.
+- The ring is released when the task closes or the video starts playing.
+
+**Scrubbing shows a frame only if it is near the target**: a decoded frame is shown only when it is within
+**3 frames** of the target, counted in frames, not time; otherwise the stale frame stays, and a spinner appears
+after 400 ms. Without the 3-frame rule a long seek plays a film of the frames in between. A keyframe-only preview
+while the pointer moves is the one exception, shown dimmed and replaced by the exact frame when the pointer rests.
+
+Open points:
+- The demuxer. mediabunny 1.66.5 is pure TypeScript and MPL-2.0 (file-level copyleft; the repo is Apache-2.0, so the
+  owner accepts the licence or names another). Its behaviour under this CSP, and what it reports about edit lists,
+  are **not verified**; the row starts by checking both.
+- The signed media URL lives 300 s by default. The demuxer's Range requests take a fresh link from
+  `#lib/api/media-links.svelte.ts` when one expires (the canvas's own link renewal is WB-133, issue #61).
+- Worst-case exact seek is one GOP of decoding. No number until measured on the owner's films.
+
+### 4.4 The clock, and the hand-over between the two paths
+
+**While playing, the media element is the clock.** The cursor is each presented frame's `mediaTime` (video) or the
+element's `currentTime` (audio). Sound and picture stay in step because the browser keeps them so, and nothing is
+kept twice. Rerun's timeline clock is not adopted: it exists to keep many unrelated streams on one number, and it
+costs frame pacing, pitch-preserving rates and latency compensation, which a transcriber or a tracker notices.
+
+**When paused, the clock is a number, not a time.** On video it is the frame number `n`; the time is `pts[n]`. On
+audio it is a sample number. Two annotators on two machines then get the same answer to "which frame is this
+keyframe on".
+
+**The two paths count time from different zeros.** The element applies the container's edit list and reports time
+on its own presentation timeline. The sample table holds raw presentation times in the track's timescale, which
+often start above zero (B-frames delay the first frame) and may be trimmed or delayed by an edit list. So the
+hand-over has a stated rule:
+
+1. `offset` is the track time the element shows at its time zero: from the edit list where the file has one (the
+   media time of its first non-empty edit, less any leading empty edit converted to track units), otherwise the
+   smallest PTS in the track.
+2. The element's time for frame `n` is `e[n] = (pts[n] − offset) / timescale` seconds.
+3. **Pause to frame**: `n` is the frame whose `e[n]` is nearest the last presented `mediaTime`. If the distance is
+   more than a quarter of that frame's duration, the mapping is wrong for this file: the paused path is not used,
+   the element path stays, and the stage says frames are approximate. It fails closed, never one frame off in
+   silence.
+4. **Frame to play**: playing from frame `n` seeks the element to a time inside frame `n` (its start plus a quarter
+   of its duration) and starts it.
+
+**The test** (R11) runs on four files, every frame carrying its own number as a block code in its pixels: an H.264
+MP4 with B-frames (first PTS above zero and the usual edit list), an MP4 whose edit list trims its first frames, an
+MP4 with a leading empty edit, and a variable-rate VP9 WebM. For 20 seeded positions in each: play, pause, and read
+the number from the element's frame and from the paused path's ring; they are equal. Step one forward and one back;
+the numbers are `n + 1` and `n − 1`. Play again; the first presented frame is `n`. How the two edit-list files are
+produced by the fixture is the row's first task (not verified that PyAV's muxer can write them).
+
+### 4.5 Colour: the three paths agree
+
+A playing frame (an external texture from the element), a paused frame (copied from a `VideoFrame`) and a still
+must show the same values for the same pixel, or the picture shifts when the annotator pauses. The browser converts
+on both video paths; this design writes no YUV shader. Both video paths hand the shader encoded sRGB and both
+minify with plain bilinear on encoded values, so they match each other by construction; that is still a claim until
+run, so R11 tests it on a clip of known colour bars (playing against paused, within 2/255 a channel). Sources with
+more than 8 bits or HDR are shown as the browser tone-maps them and are not called supported.
+
+## 5. Audio
+
+### 5.1 Waveform
+
+The workbench's waveform is already the stronger design, and this section keeps it. The viewer decodes on the server
+with PyAV, streamed, never in the browser, and answers three levels a bucket on a decibel scale. Rerun's audio view
+decodes the whole file to PCM in memory (on the web, on the main thread), refuses past 512 MiB (about 23 minutes of
+48 kHz stereo), and draws one 4,096-bucket envelope of a mono downmix with an admitted blocky band of zoom levels
+past about 90 s. What changes here is where the levels live in the browser (a texture, not rectangles), how they
+travel (bytes, not base64 in JSON), and how a pixel picks its bucket (anchored, so the band does not crawl).
+
+- **Channels: as `services/viewer/src/viewer/services/peaks.py` does today, unchanged.** Each bucket's negative and
+  positive peaks are taken **over every channel's samples**, and its RMS is **the loudest channel's**
+  (`_reduce`: `power = square(buckets).mean(axis=2).max(axis=0)`). The code records why the RMS is not a mean over
+  channels: "A mean over the channels would put speech in the centre channel of a 5.1 mix 7.8 dB below what it is".
+  A sound on one of two channels therefore shows at full height. Rerun's mono downmix is the thing not to copy: in
+  its own words, out-of-phase content cancels and a one-sided sound shows at half amplitude. One lane, not a lane a
+  channel; a per-channel view is a later option the same door could serve.
+- **Data**: the levels as bytes in one texture, `rgba8uint` rows of 4096 texels, (negative peak, positive peak, RMS,
+  unused) per bucket, with every pyramid level appended and a small table of (offset, count) per level in a uniform.
+  360,000 buckets and their pyramid are 176 rows: 2.9 MB.
+- **Pyramid**: halving levels built in bytes, **anchored at bucket 0**: bucket `j` of level `k` covers base buckets
+  `[j·2ᵏ, (j+1)·2ᵏ)` whatever the view shows. Peaks take the larger; RMS is the mean power through a 256-entry
+  table, as the viewer's own fold does. 2.5 ms for 1.08 M buckets, against 17 ms per level for today's float path.
+- **Drawing**: one quad for the lane. **Per frame the CPU writes one uniform**; scrolling 3 hours costs the same at
+  any zoom.
+- **Stable panning: an anchored, quantised bucket ladder.** Two rules, taken from Rerun's time-series view (its
+  audio view has neither):
+  1. *The bucket width is quantised.* The shader does not use "base buckets per pixel" as it is, because that value
+     changes in its last bits from frame to frame and every boundary would move with it. It rounds the value **up**
+     to the ladder 1, 2, 3, 4, 6, 8, 12, 16, 24, … (a power of two, or three times one). Rounding up keeps every
+     drawn bucket at least one pixel wide; the ladder keeps the coarsening under 1.5×.
+  2. *The buckets are anchored on the timeline, not on the view.* A pixel's drawn bucket is
+     `b = floor(position / w)`, where `position` is the pixel's place in base buckets from the start of the
+     recording and `w` is the ladder width. For `w = 2ᵏ` the shader loads one texel of level `k`; for `w = 3·2ᵏ` it
+     loads three neighbouring texels of level `k` and combines them (larger peak, mean power). A pixel that straddles
+     two drawn buckets takes the larger of the two **whole** buckets; it never samples one value at its centre.
+  What a drawn bucket shows then depends only on `b` and `w`. Panning moves the picture without changing it, and
+  zooming changes it only when the width crosses a ladder step.
+- **Integers before floats.** `position` is computed as an integer base bucket plus a float fraction: the view's
+  origin is split on the CPU into (integer bucket, fraction), and the shader adds the pixel's offset to the fraction
+  and carries into the integer. A float32 cannot hold bucket 1,000,000 and a sub-bucket fraction at once.
+- **Wire**: the peaks door answers Arrow IPC, one `fixed_size_list<uint8>[3]` column, with the scalars in the
+  schema's metadata, so the bytes go to `writeTexture` with no string step. The answer also names the stream's
+  **sample rate** and the **samples per bucket**, both integers, so a bucket's edges are exact sample numbers and
+  the audio's time base (§5.3) needs no second request. A small viewer change; the door and its one consumer move in
+  the same commit.
+- **A zoom floor.** A drawn bucket is never wider than 2 pixels: the strip does not invent detail between buckets.
+  A 3-hour file has 33 buckets a second, so the floor is reached at about 15 ms a pixel. Past it, a windowed peaks
+  door (`?from=&to=&rate=`) would fill a second "detail" texture for the visible span, down to Rerun's floor of 64
+  samples across the lane, where the samples are drawn as a stroke. That door is not a row yet (§10).
+
+### 5.2 Spectrogram
+
+**Decision: precomputed by the viewer, as tiles; a GPU FFT only later and only for a zoomed-in window.** Rerun has no
+spectrogram, so there is nothing there to check this against.
+
+Why not a GPU FFT as the base: it needs the PCM in the browser. Three hours at 16 kHz mono is 173 M samples (346 MB as
+int16), `decodeAudioData` cannot stream, and a WebCodecs audio path needs the same demuxer as §4.3. The viewer already
+decodes with PyAV under build slots and a byte budget for the peaks.
+
+- **Tiles**: mel magnitudes in dB as bytes, 96 bins × 4,096 columns a tile (393 KB raw), levels halving in time and
+  anchored at the recording's start, like the waveform's pyramid. The coarse levels are built in one streaming pass
+  (at 10 columns a second, 3 hours are 108,000 columns: 10 MB) and cached like the peaks; fine tiles are decoded for
+  their own time span on demand. Channels follow the peaks' rule: the loudest channel's power, never a mean. Server
+  cost is not measured.
+- **Client**: an LRU of `r8unorm` tile textures (64 tiles are 25 MB), drawn in one draw in time units; the
+  fragment shader maps the byte through a 256×1 colour-map texture with floor and ceiling uniforms, so contrast and
+  colour map change with no upload. The byte is filtered before the colour map only along time within a tile's own
+  level; across levels it switches, it does not blend (filter after mapping, §3).
+- **Optional later row**: for a window under about 60 s, fetch int16 PCM (960 KB for 30 s) and compute the STFT in a
+  compute shader, so window length and hop can be changed live. A worker doing the same on the CPU (about 7,500 FFTs of
+  1,024) is an estimated 100 ms and may be enough; decide after the tiles are in use.
+
+### 5.3 One timeline renderer for audio and video
+
+`TimeStrip.svelte` is already shared by both. Its drawing becomes a `Surface` with a one-dimensional view.
+
+**Time: exact integers in each media's own timescale, plus a frame or sample number.** There is no single tick for
+every item. One fixed tick cannot be exact for all media: at 1/48,000 s a 30000/1001 frame is 1,601.6 ticks and a
+44.1 kHz sample is 1.088 ticks, so times stored in it would still need a tolerance. Rerun keeps each video's times as
+integers in that track's timescale, and so does this design:
+
+- An item has one **time base**: `timescale` (integer units a second) and, for video, the `offset` of §4.4.
+  - *Audio item*: the timescale is the stream's sample rate (from the peaks answer). A time is a **sample number**.
+  - *Video item*: the timescale is the video track's own (from the sample table, R11). A time is `pts[n]`, and the
+    frame is its **frame number** `n`. The film's waveform lane converts from its own sample rate in the shader,
+    after the integer subtraction.
+  - *Video item with no sample table* (before R11, or a codec the paused path cannot decode): a stand-in time base
+    of 1,000,000 units a second, with today's measured rate and half-frame tolerance. R11 replaces the stand-in.
+- On the GPU a time is a 64-bit integer as two `u32` words. The view is an origin in the same integers and a float
+  "units per pixel"; the shader subtracts the origin with borrow and converts only the difference to float. At
+  90,000 units a second a single `u32` would end at 13 hours, and at a microsecond timescale at 71 minutes; two words
+  have no such limit, and an `int64` Arrow column is already this layout.
+- **On today's label format.** Regions and keyframes are stored as float32 seconds (`t_start`, `t_end`). They are
+  converted to the item's integers once at load (`round(seconds × timescale)`, or the nearest frame's PTS, §4.2) and
+  back to float32 seconds at save. Drawing is then exact and free of jitter at any zoom, but what is **stored** keeps
+  float32's resolution, about 1 ms at 3 hours: an edge dragged at deep zoom is saved to the nearest millisecond, and
+  a sample-exact region cannot be stored. Integer time in the label format fixes that and is an open owner decision
+  (§11); no row here needs it.
+
+**Lanes** (speakers, segments, regions, a track's presence) are quads with (start, end, lane, row); edges, the
+selected outline and the hollow "unlabelled" style are flags in the fragment shader. Keyframes are diamonds, ticks
+are ticks. Colours and selection come from the same row style table as the picture's shapes, so selecting a region
+highlights it in both places with one write.
+
+**Zoomed out, spans fall under a few pixels.** Over 3 hours a lane of thousands of segments is narrower than the
+screen has columns. A lane of regions is spans, not events, so the rule is the one Rerun's state timeline uses, not
+its density graph:
+
+- *Spans under 4 px merge.* A run of two or more neighbouring spans that are each narrower than 4 CSS pixels on
+  screen is drawn as one block labelled with its count ("12 regions"). The block is a hit target: a click zooms to
+  it. An annotator keeps something to click and open, where a density band would be only a picture.
+- *A lone short span keeps a minimum size*: it is never drawn narrower than 1.5 CSS pixels (widened about its
+  centre), so one short region between long ones is still seen and still picked.
+- How it is drawn: spans of 4 px or more come from the static instances; narrower ones collapse in the vertex shader,
+  and the blocks and lone short spans come from a small second buffer. That buffer is rebuilt on the CPU **when the
+  view changes**, by one walk over the spans in view (found by binary search), and uploaded once then, never per
+  frame. A still view under a moving playhead does no CPU work and uploads nothing.
+- *Point marks use a density strip.* Keyframe diamonds on a long track are marks, not spans. Past **10,000 marks in
+  view on one lane** the lane draws a count per pixel column instead, computed by two binary searches a column and
+  uploaded as one row of a small texture on a view change. The 10,000 is Rerun's per-row cap, which its source
+  calls arbitrary; what Rerun measured is 1.5 ms to build the graph for 100,000 sorted events on a Ryzen 9 7950X,
+  with a stated wish to stay near 1 ms. The number is usable here; it is not a measured budget.
+- *Gaps are not collapsed.* Rerun shrinks empty stretches of its timeline. Media time is continuous, and a collapsed
+  axis under a waveform would misstate duration.
+
+**The playhead** is a uniform. While playing, the strip writes one uniform a frame from the element's time (split on
+the CPU into integer units and a fraction); when paused it is `pts[n]` or the sample number, exactly. Today the strip
+rebuilds 2,370–3,247 rectangles a frame.
+
+The waveform and the spectrogram are lanes of this surface and share its one view (a separate waveform zoom, as
+Rerun has, would break editing a region against the waveform). The ruler's numbers stay DOM. Audio mounts the strip
+with a tall waveform and a spectrogram lane; video mounts it with a short waveform and track lanes. Hit testing
+stays `strip.ts`'s pure functions.
+
+## 6. Measurement first
+
+Nothing below is believable until the readout can show it. Row 1 does this on pixi, before any renderer work.
+
+### 6.1 Fix the readout
+
+The readout of issue #51 (WB-132) is live, and an independent review of it (the issue's last comment) found that
+its numbers cannot be compared across canvases. R1 fixes each flaw the review names:
+
+| Flaw in today's readout | Fix (item below) |
+|---|---|
+| The pixi "render" figure runs from prerender to the delivery of a callback and includes mask uploads; it is an upper bound, not pixi's render time | 1: `postrender − prerender` apart, uploads apart |
+| The time strip's rectangle layout runs before its meter starts, so its prepare leaves that work out | 1: the layout is inside `prepare` |
+| The labeling canvas's pan-time mask pass (`syncMasks`) belongs to no frame | 1: inside `prepare` of the frame it causes |
+| Frame time cannot tell anything apart below about 5 ms (the `onSubmittedWorkDone` floor), and that wait is shown as "render" | 1: `done` is its own phase, named a latency bound |
+| "Over 16.7 ms" counts main-thread stalls, not missed refreshes | 3 and 5: stalls attributed; refresh intervals from a headed run |
+| GPU time covers render passes only, not queue uploads or pipeline compiles | 1: uploads counted in ms, calls and bytes |
+| Editing and opening were never measured as such | 2: spans |
+| `docs/PERFORMANCE.md` says a headless run uses a software adapter (the readings were headless on hardware), and claims a 100 µs rounding the recorded values do not show | 7 |
+
+1. **Every frame is timed in the same phases, by one wrapper** (`frame.ts`), so canvases are like for like by
+   construction:
+   - `wait`: from the request (a pointer event, a video frame, a data arrival) to the frame callback;
+   - `prepare`: CPU work on columns and layout, with the time strip's layout and the mask pass inside it;
+   - `upload`: every `writeBuffer`, `writeTexture` and `copyExternalImageToTexture`, as **milliseconds, calls and
+     bytes**;
+   - `encode`: pass encoding up to `submit`;
+   - `gpu`: timestamp queries, where offered;
+   - `done`: submit to `onSubmittedWorkDone`, labelled as a latency bound and never called "render".
+   On pixi, until it is gone: `postrender − prerender` is its synchronous render, and the upload hook is timed apart.
+2. **Open and edit are spans, not frames.** `performance.mark`/`measure` at: task opened, table bytes arrived, columns
+   read, first frame submitted, fills ready, masks ready, settled. An edit is pointer-up to frame submitted. User
+   Timing marks also appear in a DevTools trace, which is how the 430 ms gets attributed.
+3. **Main-thread stalls are attributed**: a `PerformanceObserver` for `long-animation-frame` records the scripts behind
+   each frame over 16.7 ms, so the 18–28 ms frames during playback stop being a guess.
+4. **Async work is listed**: image decodes, worker triangulation, tile fetches, each with a count and a duration.
+5. **A headed run** reports frame-to-frame intervals from `requestAnimationFrame`, so "missed a refresh" is told
+   apart from "a stall".
+6. **The gesture scripts go into git** (they are in the session scratchpad today, `gpu-readings/js/`) with a
+   `make perf-readings` target that writes the JSON per commit. A recorded reading, not a CI gate: it is hardware.
+7. `docs/PERFORMANCE.md` is corrected (headless can be a hardware adapter; the 100 µs rounding claim).
+
+Two tests Rerun has and this design lacked:
+
+8. **A WGSL validation test over every shader.** Each shader is its own `.wgsl` file under `#lib/gpu` (imported as
+   text, so the test can list them); a browser test creates every pipeline's final module, as TypeGPU resolves it, with
+   `device.createShaderModule` and asserts `getCompilationInfo()` holds no error and no warning. It runs on the
+   suite's software adapter, which uses the browser's real WGSL compiler. No shader in this document has been
+   compiled; from R2 on, none can land uncompiled. This is not a test that reads source text: it compiles it.
+9. **A deterministic-coverage switch.** One flag in the view globals turns every analytic coverage into `step(0.5)`
+   (Rerun's deterministic mode), set by the screenshot tests and by an agent's screenshot (§7.2), so a pixel test
+   does not depend on an adapter's rounding of a feathered edge. Feathering itself is tested separately, with a
+   tolerance.
+
+### 6.2 Budgets
+
+**Accepted by the owner (2026-12-04).** Reference: the owner's machine (NVIDIA GB10), Chromium, 1600×1000, device pixel
+ratio 1, plus one integrated-GPU laptop the owner names. "CPU" is `prepare + upload + encode`. Today's column is from the
+readings or the code. The last column names the row that must meet the line.
+
+| Case | Today | Budget | Row |
+|---|---|---|---|
+| **Open 5,000 shapes + 748 masks** (after the table's bytes arrive) | 568 ms p95, 9 frames | first frame with the picture and every outline ≤ 50 ms; fills ≤ 80 ms; every mask ≤ 150 ms; no main-thread task over 25 ms; ≤ 6 uploads for shapes, ≤ 2 for masks | R5, R6 |
+| Open 500 shapes | 107 ms | ≤ 30 ms | R5 |
+| **One edit at 5,000 shapes** (pointer-up to submitted) | unmeasured; full rebuild | CPU ≤ 2 ms p99; ≤ 4 KB uploaded | R5 |
+| A drag, per pointer move | unmeasured | CPU ≤ 1 ms p99; ≤ 2 KB | R7 |
+| Draw a new shape at 5,000 + 748 masks | unmeasured; re-uploads 748 masks | CPU ≤ 2 ms; 0 mask uploads | R3, R5 |
+| **Pan and zoom, 5,000 shapes** | prepare 0.1 ms, GPU 0.13 ms | CPU ≤ 0.5 ms p99; GPU ≤ 1 ms p99; 0 buffer uploads | R5 |
+| Pan and zoom, 100,000 boxes | none | CPU ≤ 0.5 ms; GPU ≤ 3 ms p99 | R5 |
+| Accept or reject 10,000 proposals | none | ≤ 4 ms to submitted; ≤ 80 KB | R12, not chosen |
+| Confidence threshold slider, 100,000 proposals | none | 0 buffer uploads; CPU ≤ 0.5 ms a frame | R12, not chosen |
+| Open 100,000 box proposals | none | first frame ≤ 100 ms | R12, not chosen |
+| **Video 1080p, 20 tracks, 60 s, playing** | frame p99 18.3 ms, mostly waiting | CPU ≤ 1 ms p99 per presented frame; 0 texture copies; no long-animation-frame attributed to app script; dropped frames ≤ 0.5 % (`getVideoPlaybackQuality`) | R4, R10 |
+| Frame step while paused | approximate | the exact frame; ≤ 50 ms p95 inside the ring, ≤ 250 ms p95 cold; one texture copy per decoded frame, none per redraw | R11 |
+| **3-hour audio, scroll and zoom** | 2,370–3,247 rects rebuilt a frame | CPU ≤ 0.5 ms p99; GPU ≤ 1 ms; 0 uploads a frame in steady state | R9 |
+| 3-hour audio, open | unmeasured | waveform ≤ 100 ms after bytes; ≤ 3 MB of waveform texture; spectrogram cache ≤ 64 MB | R9, R13 |
+
+The pan and zoom budget is not better than today; pixi already meets it. The budgets that change are open, edit, scale
+and the per-frame work of video and audio. Two numbers the paused video path introduces are not budgets yet: the
+ring's 256 MiB and the decode queue's bound of 4 (§4.3) are this design's starting values, and R11 measures and sets
+them.
+
+## 7. Agent-first
+
+**Neither part of this section is chosen** (owner, 2026-12-04): §7.1 is R12 and §7.2 is R15. Both are kept as the
+record of a design. What the chosen rows keep of it is small and stated in R5: the style table's confidence byte and
+proposal flag, and 100,000 boxes drawn within the GPU budget.
+
+### 7.1 Load
+
+Design target: **10,000 proposals on an item comfortably, 100,000 as the ceiling that is tested**.
+
+- **Memory at 100,000**: boxes 3.2 MB + 0.8 MB of style. As polygons of 25 vertices: 40 MB of points, 30 MB of
+  indices, about half a second of triangulation in a worker, outlines first.
+- **Confidence is a shader input**: colour by confidence through a palette texture, and a threshold as a uniform
+  (§2.4). Dragging the threshold redraws with no upload.
+- **Proposals look different**: a thinner, lighter outline (a flag, §2.4), accepted solid,
+  rejected dimmed or hidden. Colour by model
+  (`source` code → palette) for comparing two models' answers.
+- **Bulk verdicts are column operations**: "accept everything above 0.9" walks the confidence array, sets status
+  codes in a typed overlay, writes the style table, and records **one undo entry holding a bitset**. No per-row
+  objects.
+- **Selection at scale**: box and lasso selection through the index (a region query, then exact tests).
+- **Arrival**: proposals streaming from a model append to the delta batch; nothing is rebuilt.
+- **Review loop**: "next least sure" is an argsort of the confidence array, and the camera move is an animated
+  uniform.
+- **Density**: sub-pixel shapes fade; a density layer for the zoomed-out view is a later idea, not a row.
+- **Outside the canvas, and blocking the same goal**: the sidebar's per-row projection (`controller.rows`) and its
+  lists must virtualise over typed columns.
+
+### 7.2 The canvas's control surface for agents
+
+Rerun ships agents as users of its viewer through one control API, and two properties of it are worth copying exactly
+(viewer study §1.5; data study §4, `re_viewer_control_tools/src/operation.rs:7-88`):
+
+- **Answers are bounded on purpose** and say what they left out ("the response reports how many entities were left
+  out"). An agent cannot read 100,000 rows in one answer and should not be handed them.
+- **Every operation declares its effect**: `ReadOnly` and `NonDestructive` run without asking the person; everything
+  else asks first. Non-destructive means undoable, which in Rerun holds because the layout is an undoable log.
+
+Its agents read state, move the time cursor, read and set the selection, take screenshots, highlight a rectangle and
+set the layout; they do not read values through the viewer, and they are told to read the schema before naming a
+column. The same shape for the canvas, as one typed object the controller owns (`CanvasControl`), each operation a
+record of name, description, parameter schema (valibot, as the app's doors use) and effect, with `listOperations` and
+`describeOperation` so the surface describes itself:
+
+| Operation | Effect | Answer, and its bound |
+|---|---|---|
+| `getState` | ReadOnly | item id, media kind and size, view (centre, zoom), time cursor, tool, colour mode, threshold, counts by shape kind, status and source; never rows |
+| `getSchema` | ReadOnly | the label columns and their types, the classes, the status and source codes |
+| `listShapes(filter, order, limit, after)` | ReadOnly | at most 200 rows a call, chosen columns only (never `mask` bytes or `polygon` beyond its vertex count unless asked for one row), with `omitted: n` and a cursor |
+| `getShape(id)` | ReadOnly | one row in full; a polygon cut at 2,000 vertices with the count |
+| `getSelection` | ReadOnly | at most 200 ids and the total |
+| `hitTest(x, y)` or `(rect)` | ReadOnly | at most 50 ids, nearest first, and the total (the index of §2.7) |
+| `screenshot(region?, maxEdge ≤ 1568)` | ReadOnly | one PNG of the canvas, drawn with the deterministic switch (§6.1) into an offscreen target; the person's view does not move |
+| `setView` / `flyTo(id or rect)` | NonDestructive | the new view |
+| `setTimeCursor(frame or sample number)` | NonDestructive | the frame landed on (exact for a file with a sample table, §4.3) |
+| `select(ids)` / `highlightRect(rect, seconds)` | NonDestructive | the count selected |
+| `setDisplay(colourMode, threshold, hidden layers)` | NonDestructive | the display state |
+| `propose(shapes)` | NonDestructive | ids issued; at most 1,000 shapes a call. They arrive as `prediction` rows from the agent's own `model:<name>` source in the unsaved state, one undo entry |
+| `setStatus(ids or filter, status)` / `setLabel` | NonDestructive | rows changed; one undo entry holding a bitset |
+| `undo` / `redo` | NonDestructive | what was undone |
+| `save`, `submit`, `skip`, `deleteShapes` of saved rows, `acceptAll` past a count the project sets | **Destructive** | asks the person first; the answer says whether they agreed |
+
+What "non-destructive" rests on here is the same thing as in Rerun: the canvas's unsaved state is an undo log
+(`_pushUndo`), so anything that only changes that state can be undone by the person in one step. The moment a change
+leaves the tab (a save, a submit) it is another person's or the lakehouse's to see, and it asks.
+
+Rules of the surface:
+
+- It is **served outside the paint path**: read operations answer from the columns and the index with no frame;
+  writes go through the controller's existing seams (the read-only gate, the claim, `issued` ids for a model's rows),
+  so an agent can do nothing the person's own UI could not. `getState` is synchronous; an operation that changes what
+  is drawn resolves after the frame that shows it.
+- **Zero trust**: the surface is an in-page object. An agent reaches it only through the app, as the signed-in person
+  and under their roles; it holds no credential of its own to the canvas, and the surface makes no network call. How
+  an agent is connected to it (the assist panel, an MCP bridge) is a separate decision, **not designed here**.
+- An unknown column or id is refused by name, never guessed at (`getSchema` first), and a write that would break a
+  reference (a link to a shape not present) is rejected whole.
+- Every call is recorded with its operation, effect and counts in the canvas's activity, so a person can see what an
+  agent did to their item.
+
+From the data study's claim-log section, what bears on the canvas and is already how this design reads the table: one
+row per labelled thing (never a list of boxes in one row, which would be replaced whole and lose per-box provenance),
+and proposals, a person's labels and a review pass kept apart by `source` and merged at read, which is what the
+colour-by-model and compare modes draw. Its larger lessons (an order assigned by the store, tombstones in their own
+column, undo as a compensating row for shared state, a published snapshot as a table version) are about the
+annotator's store and publish, **outside this document**.
+
+## 8. Migration
+
+Each step leaves the app working and shippable. Sizes are new or rewritten lines excluding tests; add about 30 % for
+tests. For calibration, the three existing TypeGPU renderers are 2,250 lines for points, rectangles and a graph.
+
+| Step | What replaces what | Size | Risk |
+|---|---|---|---|
+| M0 | The readout: phases, uploads, open and edit spans, stall attribution, scripts in git; a pixi baseline and one trace | ~700 | Low |
+| M1 | `gpu/core`: one device, surfaces, loss and restore. The atlas, graph and time strip move onto it | ~1,100 (with the shader validation test and the deterministic switch) | Medium: three working canvases change their bring-up; device lifetime changes |
+| M2 | `labels/columns`, `style`, `index`: the Arrow reads, codes and flatbush picking, **still drawing with pixi**. Fixes the per-insert mask release | ~750 | Low to medium: a pure data refactor under existing tests |
+| M3 | The image stage on `draw/image` (the size check, mipmaps, adjustments, tiles past the limit, `<video>` by external texture). pixi keeps drawing annotations on a transparent canvas stacked above, following the same view | ~1,000 | Medium: two canvases must draw in the same frame; external textures on the software adapter unverified |
+| M4 | `draw/quads`, `strokes`, `fills` and `labels/scene`: the annotation layer leaves pixi | ~1,900 (about 450 of it WGSL) | **High**: the stroke join cut has no precedent (§2.4) and may fall back to opaque outlines; visual parity with a canvas people use daily |
+| M5 | `draw/masks`: the atlas, worker decode | ~500 | Medium |
+| M6 | `draw/draft`: tools and editors off `Graphics` (16 files touched) | ~400 new, ~400 changed | Low to medium: many small edits |
+| M7 | **pixi removed**: `media/image/pixi.ts` and with it the `pixi.js/unsafe-eval` import, the dependency, `perf.ts`'s pixi paths, the `pixi-canvas` test ids, CLAUDE.md's rule, `docs/PERFORMANCE.md` | about −5,000, +150 | Low once M3–M6 are in |
+| M8 | The timeline renderer on integer time, the waveform texture with its anchored ladder, binary peaks, merged blocks and the density strip | ~1,300 + ~100 Python | Medium: the ladder shader and the 64-bit subtraction are uncompiled |
+| M9 | Tracks on the GPU | ~350 | Low |
+| M10 | WebCodecs exact frames: the sample table, feeding, the texture ring, the hand-over to and from the element | ~1,400 | **High**: codecs, a new dependency, two decoders agreeing on a frame, an unverified look-ahead, a decoder that closes itself, edit lists |
+| M11 | Spectrogram tiles | ~500 Python + ~500 | Medium: server cost unmeasured |
+| M12, not chosen | Agent-first review: threshold, bulk verdicts, typed overlays, virtualised lists, dashes if they hold | ~1,000 | Medium: reaches into the controller |
+| M13, not chosen | Masks as an RLE column | ~400 across Python and TS | Medium: changes the published schema |
+| M14, not chosen | The canvas's control surface for agents (§7.2) | ~700 | Medium: every write must go through the controller's existing gates |
+
+**To replace pixi (M0–M7): about 6,400 lines. The twelve chosen rows (M0–M11): about 10,600.** With the three steps
+not chosen it would be about 12,700.
+
+The CSP itself does not change in M7: it never allowed `unsafe-eval`. What is dropped is the shim that let pixi run
+under it, and an 88 MB dependency.
+
+What pixi gave, and what replaces it:
+
+| From pixi | Replacement |
+|---|---|
+| MSAA (`antialias: true`) | analytic coverage in quads and strokes; 4x MSAA is one field if ever needed (§2.10) |
+| `ColorMatrixFilter` | the image shader's `adjust` (§3), with no extra pass |
+| Device-loss restore (not verified that pixi 8 has one on WebGPU) | the host's restore from CPU-side columns (§2.3) |
+| Texture garbage collection | explicit budgets: atlas pages, tile LRUs, one picture |
+| `Graphics` paths and their triangulation | `Draft`, the three renderers, earcut as a direct dependency (ISC; pixi brought it) |
+| Resolution and resize handling | `surface.ts` |
+| Batching by texture | one atlas, one draw |
+| A maintained library's bug fixes | none: the renderer is the app's own to keep |
+
+TypeGPU risk: pinned exactly, patched, pre-1.0. Contained by §2.1 (one module), and an upgrade is its own row, never
+part of a feature row.
+
+## 9. The four facts
+
+- **GitOps**: nothing here is live-only. Shaders, palettes, budgets and the reading scripts are files in git; no
+  shader, font or library is fetched at run time; the new viewer doors are code the chart already deploys.
+- **Cloud native**: the derived data the canvas needs (finer peaks, spectrogram tiles) is built by the viewer, a
+  declarative workload, under its existing build slots and byte budget. Nothing is bundled.
+- **Lance-idiomatic**: the browser never reads Lance. Every byte it draws comes through the servers' existing seam
+  (`connect_source`, the annotator's doors, the viewer's doors and signed media links), which stay the only readers
+  of a table. Labels stay Arrow columns from the door to the GPU (offsets and values, no per-row objects); peaks
+  become an Arrow column of bytes. No Lance behaviour is assumed here, and no row changes what is written to a table.
+- **Zero trust**: no credential reaches the browser. The page holds the person's own token and short-lived signed
+  links, never a store key; the paused path's demuxer makes its Range requests through those same same-origin links
+  and takes a fresh one when one expires, each request re-checked by the viewer. The CSP stays as it is (no
+  `unsafe-eval`, no `wasm-unsafe-eval`; workers only from `'self'`); WebGPU only, with the plain "WebGPU is required"
+  state.
+
+## 10. Rows
+
+**Chosen by the owner (2026-12-04): R1 to R11 and R13.** Each has a full issue body in `renderer-rows/R01.md` …
+`R11.md`, `R13.md` beside this file; the lists below are the short form. **Not chosen: R12, R14, R15** (kept at the
+end as a record of what they would be).
+
+Model: **Fable** for the foundation and for subtle concurrency or shader work; **Opus** for rows that are fully
+specified by an earlier row's interfaces. Every row: one reviewed commit, the gates, a deploy and a live read-back, as
+the repo's rules say. "Reading" means a JSON from `make perf-readings` on the reference machine (the owner's NVIDIA
+GB10, Chromium), attached to the row. Every row works on **today's** label format (§11).
+
+**R1. Every canvas is timed in the same phases, and open and edit are measured** (M0). Fable.
+Depends on: nothing.
+- [ ] The readout shows wait, prepare, upload (ms, calls, bytes), encode, GPU and done for every canvas, from one
+      wrapper.
+- [ ] The readout's known flaws (the review of issue #51, §6.1) are each fixed: the time strip's layout is inside
+      its frame's prepare; the labeling canvas's pan-time mask pass belongs to a frame; pixi's synchronous render is
+      reported as `postrender − prerender`, apart from waiting and from mask uploads; submit-to-done is labelled a
+      latency bound, never "render"; "over 16.7 ms" is reported as a main-thread stall, and a missed refresh is told
+      apart from it in a headed run; uploads are counted, since GPU time covers render passes only.
+- [ ] "Copy readings" carries an open span (table arrived → settled, with its marks) and an edit span.
+- [ ] Frames over 16.7 ms list the scripts behind them (`long-animation-frame`).
+- [ ] The gesture scripts are in git and `make perf-readings` writes one JSON per case.
+- [ ] A baseline reading on pixi is attached for: open 500 and 5,000; one drag-end edit; one new shape at 5,000 + 748
+      masks; video with 20 tracks; and one DevTools trace of the 5,000-shape open that names where the time goes.
+- [ ] `docs/PERFORMANCE.md` is corrected (a headless run can be on a hardware adapter; the 100 µs rounding claim).
+
+**R2. One GPU device for the app, and every hand-written canvas is a surface on it** (M1). Fable.
+Depends on: R1.
+- [ ] The atlas, the graph and the time strip draw on one device; opening and closing panels 50 times creates one.
+- [ ] `typegpu` is imported only under `#lib/gpu/core` (an oxlint import rule).
+- [ ] A forced device loss (`device.destroy()` in a test hook) restores all three canvases with no reload.
+- [ ] Every shader is a `.wgsl` file, and a browser test compiles each pipeline's final module and fails on any
+      compilation error or warning (§6.1). It stays in the suite for every later row.
+- [ ] The view globals carry the deterministic-coverage flag, and the screenshot tests set it.
+- [ ] Their readings are within 10 % of R1's.
+
+**R3. The label table is read as columns, and picking asks an index** (M2). Opus.
+Depends on: R1.
+- [ ] No per-row or per-vertex Arrow `get` remains in the canvas engine's load path; open's "columns read" mark at
+      5,000 shapes is ≤ 5 ms.
+- [ ] The string columns are interned to integer codes once per load, in the browser. The annotator's wire table is
+      unchanged.
+- [ ] 1,000 picks at 5,000 rows take ≤ 2 ms in the browser; Alt+click cycling, the lasso and hover behave as before
+      (the existing e2e).
+- [ ] A pick takes a 5-pixel tolerance: a click 4 CSS pixels off a polyline, a keypoint or a 3-pixel box selects it,
+      and a shape containing the cursor still wins over a near miss (a test of each).
+- [ ] Drawing a new shape on the 748-mask item uploads 0 masks (reading).
+
+**R4. The picture is drawn by the workbench's own renderer** (M3). Fable.
+Depends on: R2.
+- [ ] First, before the renderer: `importExternalTexture` and `copyExternalImageToTexture`, each on a `<video>` and
+      on a `VideoFrame`, are run on Chromium with the owner's GPU and on the suite's software adapter, and the four
+      results are written in the row.
+- [ ] The size check runs before any texture is made: a picture within the limit is one texture, one wider than the
+      limit opens as tiles, one past the memory bound is decoded smaller and the stage shows both sizes (a test of
+      each; none ends in a validation error).
+- [ ] The still's texture is `rgba8unorm-srgb`, its mips are generated in linear light, and `adjust()` runs on
+      encoded values (a test: a 1-pixel black and white checker minified 2× reads as the linear-light grey, 188/255,
+      not 128).
+- [ ] A still is mipmapped: a zoomed-out page scan shows no shimmer on pan (a pixel test against a downsampled
+      reference).
+- [ ] Magnified-or-not is decided from both axes: a picture rotated 90° and magnified 8× draws the same sharp texels
+      as unrotated (a pixel test).
+- [ ] At 800 % a click on the centre of drawn texel (i, j) reports an image position inside [i, i+1) × [j, j+1).
+- [ ] Brightness, contrast and saturation match pixi's within 2/255 on a test image; a slider tick is one uniform
+      write and 0 extra passes (reading).
+- [ ] A playing video makes 0 texture copies a frame (upload bytes 0 in the reading); it still plays on the e2e
+      suite's software adapter, or the row says why not and what stands in.
+- [ ] Annotations (still pixi) stay registered to the picture during pan, zoom and resize (the existing e2e).
+
+**R5. Boxes, outlines and fills are drawn from the columns** (M4). Fable.
+Depends on: R3, R4.
+- [ ] Open 5,000 + 748 meets the budget for outlines and fills (reading).
+- [ ] Pan and zoom at 5,000: 0 buffer uploads; at 100,000 boxes: GPU ≤ 3 ms p99 (reading).
+- [ ] A drag-end edit at 5,000 uploads ≤ 4 KB and takes ≤ 2 ms CPU p99; hover and select upload 8 B a row (reading).
+- [ ] The join cut's own test (§2.4) passes: a translucent zig-zag at 15°, 45°, 90° and 170°, segments of 0.5, 1 and
+      2 stroke widths, and a closed ring show no pixel covered twice and no gap on the centre line, against a CPU
+      reference; no shader uses `discard`. Or the row takes the written fallback (opaque outlines) and says so.
+- [ ] Joins and caps match reference pictures at zoom 0.2, 1 and 8 (pixel tests, deterministic coverage).
+- [ ] Quads are measured both ways (non-instanced `vertex_index / 6` and instanced) at 5,000 and 100,000, the
+      faster kept and both numbers written in the row.
+- [ ] The base is drawn largest first; an edited row drawn above the base returns to its place after the idle fold
+      (a test), and the commit states the accepted jump.
+- [ ] A proposal is told from an accepted shape by its stroke weight, with no dashes.
+- [ ] Links between shapes draw as strokes with an arrowhead, and follow an endpoint that is dragged.
+- [ ] Label chips: one for a group, at most 256, each selecting its row when clicked.
+- [ ] Stroke width is in screen pixels (owner, 2026-12-04), and the row's commit says this is a visible change.
+- [ ] The canvas e2e (`canvas.spec.ts`) passes with shapes off pixi.
+
+**R6. Masks are one atlas and one draw call** (M5). Opus.
+Depends on: R5.
+- [ ] 748 masks: ≤ 2 texture uploads, 1 draw call, ≤ 4 MiB of GPU memory, all visible ≤ 150 ms after the table
+      (reading).
+- [ ] Mask decoding runs off the main thread: no main-thread task over 25 ms at open.
+- [ ] An item whose masks exceed the budget releases pages, not single masks, and shows no hole in the view.
+- [ ] The mask column is read as it is today (a PNG `data:` string).
+
+**R7. Tools and editors draw through the draft builder** (M6). Opus.
+Depends on: R5.
+- [ ] No file under `engine/tools`, `engine/editors` or `engine/interaction` imports pixi.
+- [ ] A drag uploads ≤ 2 KB per pointer move and takes ≤ 1 ms CPU p99 (reading).
+- [ ] Every tool's existing e2e passes unchanged.
+
+**R8. pixi is gone** (M7). Opus.
+Depends on: R4, R5, R6, R7.
+- [ ] `pixi.js` is in neither `package.json` nor `bun.lock`; `media/image/pixi.ts` is deleted; no source names pixi.
+- [ ] The built CSP is byte-identical to before; the console is clean on every canvas.
+- [ ] CLAUDE.md's WebGPU rule, `docs/PERFORMANCE.md` and the frontend skill say what the code now is; ADR 0041 lands.
+- [ ] The full readings table is attached beside R1's baseline.
+
+**R9. Audio and video share one timeline renderer, and the waveform is a texture** (M8). Fable.
+Depends on: R2.
+- [ ] While playing, the strip writes one uniform a frame and uploads 0 bytes (reading).
+- [ ] A 3-hour recording scrolls and zooms at CPU ≤ 0.5 ms p99 and GPU ≤ 1 ms (reading); edges are stable at the
+      deepest zoom (no jitter in a pixel test at t = 2 h 59 min).
+- [ ] The waveform does not crawl: at t = 2 h 59 min, the lane drawn at one view and at that view panned by 37
+      pixels is the same picture shifted by 37 pixels (a pixel test, deterministic coverage), at three zoom levels.
+- [ ] The peaks door answers Arrow IPC bytes, not base64 in JSON, with the sample rate and samples per bucket; its
+      channel rule is unchanged, and a test with a sound on one of two channels draws it at full height.
+- [ ] Zoom stops where a bucket would be wider than 2 pixels.
+- [ ] A lane with 50,000 segments over 3 hours, fully zoomed out, draws merged blocks that each name their count,
+      with CPU ≤ 1 ms a view change and 0 uploads while the view is still; a click on a block zooms to it; a single
+      20 ms region alone on a lane is still visible and can be picked at that zoom (1.5-pixel minimum).
+- [ ] A lane with 20,000 keyframe marks in view draws as density.
+- [ ] Times on the strip are integers in the item's time base; regions load from and save to today's float32 seconds
+      unchanged (a save of an untouched item changes no stored value).
+- [ ] Selecting a region highlights it on the strip and on the picture from one write.
+- [ ] `temporal.spec.ts` and `player.spec.ts` pass.
+
+**R10. A track's box is interpolated on the GPU** (M9). Opus.
+Depends on: R5, R9.
+- [ ] Playback at 20 tracks: 0 buffer uploads a frame, CPU ≤ 1 ms p99 (reading); the same at 1,000 tracks × 100
+      keyframes.
+- [ ] A unit test shows the instances evaluate to `boxAt` for every rule in `tracks.ts` (hold, outside, tolerance).
+- [ ] Keyframes load from and save to today's rows (one row a keyframe, float32 seconds) unchanged.
+
+**R11. A paused video shows the exact frame** (M10). Fable.
+Depends on: R4, R9. Owner first: accept mediabunny's MPL-2.0, or name another demuxer.
+- [ ] The demuxer runs under the app's CSP with a clean console, and what it reports about edit lists is written
+      down (checked before anything else is built).
+- [ ] The hand-over test of §4.4 passes on its four files: at 20 positions each, the paused frame's number equals
+      the element's; one step forward and back gives `n + 1` and `n − 1`; play resumes on frame `n`. A file whose
+      mapping is off by more than a quarter frame keeps the element path and says so.
+- [ ] Feeding: a test steps 300 frames forward one at a time on H.264 with B-frames, across at least 3 GOP
+      boundaries, and counts 0 restarts from a keyframe and 0 `flush()` calls before the last sample; the last
+      frame of the file is reached, by the one flush at the end.
+- [ ] `decodeQueueSize` never passes 4 during a 10-second scrub (recorded by the test).
+- [ ] A decoder closed from outside (a test hook) is rebuilt and the next step still shows the right frame.
+- [ ] No `VideoFrame` is alive after its output callback returns (counted in the test); the ring holds at most its
+      byte budget (256 MiB unless the row's measurement sets another), and 100 steps back inside it decode nothing.
+- [ ] A file with out-of-order output (B-frames) and one with a duplicate timestamp both step correctly.
+- [ ] A long seek shows no intermediate frame: only a frame within 3 frames of the target, else the stale frame,
+      with a spinner after 400 ms.
+- [ ] Stepping 100 frames forward and 100 back on an H.264 MP4 and on a VP9 WebM lands on the starting frame; each
+      keyframe row resolves to a real frame's time; the assumed 25 fps and the half-frame tolerance are deleted for
+      files with a sample table.
+- [ ] A playing frame and the same frame paused agree within 2/255 a channel on a clip of colour bars.
+- [ ] A step inside the ring is ≤ 50 ms p95; cold ≤ 250 ms p95 (reading), or the measured numbers and why.
+- [ ] The demuxer's requests survive the link's expiry: a session longer than 300 s still steps.
+- [ ] An unsupported codec (`isConfigSupported` says no) keeps the element path and says so.
+
+**R13. A recording has a spectrogram** (M11). Opus.
+Depends on: R9.
+- [ ] The viewer answers spectrogram tiles under its build slots and byte budget; the cost of a 3-hour file is
+      measured and written down.
+- [ ] Scrolling it: 0 uploads a frame in steady state, CPU ≤ 0.5 ms p99, tile cache ≤ 64 MB (reading).
+- [ ] Contrast and colour map change with no upload.
+
+### Not chosen
+
+- **R12. Thousands of proposals are reviewed in bulk** (M12): 100,000 proposals opened in ≤ 100 ms, a confidence
+  threshold as a uniform, colour by confidence and by model, bulk accept and reject as one undo entry, lists
+  virtualised over typed columns, dashed outlines if they pass R5's join test. Not chosen. R5 still draws 100,000
+  boxes within its GPU budget, and the style table still carries the confidence byte; nothing else of §7.1 is built.
+- **R14. A brush mask is an RLE column, not a PNG string** (M13). Not chosen. It changes the label format, which is
+  an open owner decision (§11). R6 reads today's PNG strings.
+- **R15. An agent can read and steer the canvas through declared operations** (M14, §7.2). Not chosen.
+
+Not rows, by intent: a windowed fine-peaks door (wait for R9 in use), a GPU FFT for a zoomed window (wait for
+R13), MSDF text, a stencil fallback for self-intersecting polygons, a server tile pyramid for gigapixel images.
+
+Proposed to the owner and not admitted (found by the media study; each is labeling behaviour, not drawing): the
+strip snapping regions, keyframes and the playhead to frame boundaries on video; a region move keeping an unsnapped
+position beside the snapped one so snapping does not accumulate; "copy to next frame" targeting the next frame's
+time rather than `t + 1/fps` (R11 makes the frame times available); and scrub audio, which would be the first use of
+an `AudioContext`.
+
+Order: R1 → (R2, R3) → R4 → R5 → (R6, R7) → R8, with R9 startable after R2, R10 after R5 and R9, R11 after R4 and R9,
+R13 after R9.
+
+## 11. Decisions
+
+**Decided by the owner (2026-12-04):**
+
+1. Rows R1 to R11 and R13 go ahead. R12, R14 and R15 are not chosen.
+2. The budgets of §6.2 are accepted.
+3. Stroke width is in screen pixels (a visible change, stated in R5's commit).
+4. Chromium first: the rows are built and tested on current Chrome and Edge (ADR 0018). No other browser is checked.
+
+**Open, and no chosen row waits on them** unless it says so:
+
+1. **The label format** (the draft's JSON, the wire table and the published table, `docs/PUBLISHED-LABELS.md`). Four
+   changes were proposed by the studies, and every chosen row works without them, on today's format:
+
+   | Change | Today | What the renderer does meanwhile |
+   |---|---|---|
+   | Integer time (a frame or sample number, or an integer duration) | `t_start`, `t_end` float32 seconds | converts to the item's integers at load and back at save (§5.3); drawing is exact, the stored value keeps about 1 ms at 3 hours |
+   | Class ids, or dictionary-encoded strings | plain strings | interns the strings to codes once per load (§2.5) |
+   | A track as one row with keyframe lists | one row a keyframe, sharing `group` | groups and sorts the rows at load, as `tracks.ts` does (§4.2) |
+   | A mask as bytes (run lengths) | a base64 PNG `data:` string | decodes the PNGs in a worker into the atlas (§2.4) |
+
+   The studies do not agree on the unit for integer time: the media study argues for each media's own timescale with
+   a frame or sample number, the types study for nanoseconds in Arrow `duration[ns]` with the frame number beside it.
+   This design uses the first **inside the renderer** and takes no position on what is stored.
+2. mediabunny under MPL-2.0 for R11, or another demuxer. **R11 waits on this.**
+3. The reference laptop for the integrated-GPU readings.
+4. Draw order (§2.6): an edited shape is drawn above the others until the next idle fold. R5 builds this and states
+   it in its commit unless the owner asks for strict order.
+
+## 12. Not confirmed, and where I looked
+
+- **What the ~430 ms at open is.** No browser trace was taken (not asked, and the machine is shared). My benchmark
+  shows the Arrow read is a few ms under JavaScriptCore; the rest is inference. R1 settles it.
+- **Any browser number for the new design.** Every figure in §1.3 is bun (JavaScriptCore) on the CPU side only. No
+  shader in this document has been compiled or run, the waveform's ladder and the 64-bit time subtraction included.
+- **Edit cost today**, and the per-insert mask re-upload: read from code (`controller.svelte.ts:1273-1292`,
+  `ArrowDataPlugin.ts` `sync()`), not measured.
+- **The call path from `controller.setTimeCursor` to `setTrackDisplay`** on each presented frame: I read
+  `setTrackDisplay` and its doc comment, not the controller lines between. The media study read the chain and
+  reports two renders a frame, also unmeasured.
+- **TypeGPU's `write` cost with the JIT off**: taken from the comment in `gpu/webgpu.ts`, not measured.
+- **`importExternalTexture`**: whether it is zero-copy on the owner's platform, and whether the e2e suite's software
+  adapter supports it. Not run. R4's first box.
+- **The cost of `copyExternalImageToTexture` per decoded frame**, and whether WebCodecs frames arrive GPU-backed: no
+  measurement in Rerun's source and none taken. It bounds the paused path's step time (§4.3).
+- **The ring's size** (256 MiB, a third behind the cursor) and the **`decodeQueueSize` bound** (4): this design's
+  numbers, not measured and not from any source.
+- **How far a decoder must be fed before it emits** on Chromium for the owner's files: Rerun's 16 for H.264 is its
+  own workaround for "Safari and Chrome on mac"; §4.3 treats it as unverified by design.
+- **The hand-over rule of §4.4.** That Chromium's `mediaTime` equals `(pts − offset) / timescale` for every file is
+  the rule's premise and was not run; Chromium's handling of edit lists was not read. Whether a frame callback fires
+  after a paused seek on Chromium was not run (the code's own comment says not on every browser). What mediabunny
+  reports about edit lists was not read. Whether PyAV can write the two edit-list test files was not checked.
+- **`copyExternalImageToTexture` into `r8unorm`** and **`VERTEX | STORAGE` on one buffer**: from my knowledge of the
+  WebGPU specification, not checked against it today.
+- **Default and typical `maxTextureDimension2D`** (8192 / 16384): from memory of the specification and common
+  adapters; the owner's adapter's limits were not read. The 1 GiB bound for one picture is this design's.
+- **What pixi 8.23 does on device loss, with oversize images, and its MSAA sample count**: its source was not read
+  for these.
+- **mediabunny** under the CSP, its seek accuracy, and its bundle size: only its npm metadata was read (1.66.5,
+  MPL-2.0).
+- **Server costs** of spectrogram tiles and windowed peaks: estimated, nothing run.
+- **The viewer's peaks**: `_reduce` in `services/viewer/src/viewer/services/peaks.py` was read for the channel rule
+  (peaks over every channel, the loudest channel's power). That PyAV exposes the stream's sample rate for every
+  container the door accepts was not checked.
+- **Rerun**: read at `d9d5bd64` by a delegated agent, two source studies and the deeper media study
+  (`deep-media-time.md`), with file and line; I did not open the files myself. Still unread: the outline shader
+  bodies, the native decoders' internals, and eframe/egui-wgpu (so Rerun's device-loss recovery at that layer is
+  unknown). Its Firefox (#11009) and Safari (#12788) video issues were not opened, only the TODO lines that name
+  them.
+- **The stroke join cut** has no working precedent anywhere I or the studies looked; nothing was prototyped.
+- **The sRGB handling of `importExternalTexture`** (that its default returns encoded sRGB), that a copied
+  `VideoFrame` matches it, and the grey value in R4's checker test: from my knowledge of the specification and of the
+  sRGB curve, not run. R11's colour-bar test is the check.
+- **The 4-pixel merge on a lane**: Rerun's rule read from its source; its cost in the browser at 50,000 spans is an
+  estimate.
+- **Real image sizes in the owner's corpus**, real codecs, frame rates and GOP lengths in the owner's films, and
+  whether tiling is needed in practice: not looked at.
+- **Line counts in §8** are estimates from the size of the existing renderers, not from a prototype.
+
+## 13. The viewer study's 22 points, each answered
+
+| # | Point | Answer |
+|---|---|---|
+| 1 | The bisector cut is not Rerun's; it needs its own test; zero coverage, not `discard` | **Adopted.** §2.4: stated as this design's own, zero coverage, a named test (angles, short segments, ring), the cut disabled at joints with a short neighbour, and a written fallback to opaque outlines. R5's box. |
+| 2 | Dashes have no precedent | **Adopted.** §2.4: dashes are not built; a proposal is marked by stroke weight. |
+| 3 | The points memcpy claim is true for positions only | **Adopted.** §1.4 says positions only; the style table is this design's own, not modelled on Rerun's per-frame colour lookup. |
+| 4 | The rebuild row: citation off by two lines; Rerun now caches the CPU side | **Adopted.** §1.4 cites `lines.rs:193-194` and names the caching and the "stopgap". |
+| 5 | Magnification filters differ; say where `adjust()` sits relative to sRGB decode | **Adopted.** §3: `rgba8unorm-srgb`, filtered and mipped in linear light, re-encoded, `adjust()` on encoded values; the sharp-bilinear filter named as ours. A test in R4. |
+| 6 | Device loss: confirmed absent, same gap (eframe/egui-wgpu) | **Adopted.** §1.4 row and §12 say so. |
+| 7 | The commit is 0.44.0, not 0.45.0 | **Adopted.** §1.4 names 0.44.0, the newest changelog heading at that commit. |
+| 8 | Quads: non-instanced `vertex_index / 6`, or measure both | **Adopted, both halves.** §2.4: non-instanced is the default and the one mechanism; R5 measures the instanced form once and keeps the faster. Measured in R5, not R1: R1 is the pixi baseline and there is no quad code to measure until R5. |
+| 9 | Feed ahead (16 samples for H.264) or flush and restart: name which | **Adopted, on the deeper reading of what Rerun feeds.** §4.3: the minimum ahead is unverified until the first output, so the feed continues past it and across GOP boundaries; no `flush()` on a step, one at the end. R11's box counts restarts and flushes. |
+| 10 | The decoder can close on its own; integer-µs timestamps; asynchronous output on Firefox | **Adopted.** §4.3: just-in-time configure and rebuild; outputs matched through a map keyed by integer microseconds; frame times kept in the track's own timescale. R11's boxes. |
+| 11 | Firefox WebGPU video is broken in Rerun: test first | **Answered by the owner's "Chromium first".** §4.1: R4's first box runs both calls on both sources on Chromium (the owner's GPU and the software adapter). Firefox and Safari are not tested by these rows. |
+| 12 | Bound the cache of live `VideoFrame`s and say what happens at the bound | **Adopted by removing the cache of live frames.** §4.3: each `VideoFrame` is copied into a texture ring and closed in its output callback, so none is held and the browser's limit does not apply. The ring is bounded in bytes. |
+| 13 | The 3-frame tolerance beside the 400 ms rule | **Adopted.** §4.3 and R11. The keyframe-only preview while the pointer moves is kept as a marked exception. |
+| 14 | A pixel tolerance with nearest-hit snapping | **Adopted.** §2.7: 5 CSS pixels; containing shapes first by area, then near misses by distance. R3's box. |
+| 15 | The delta batch changes draw order | **Adopted as an accepted cost, in writing.** §2.6: the base is ordered large-under-small; a dirty row sits above it until the idle fold. Not adopted: a strict order key for the delta, which costs draw calls per dirty row; open with the owner (§11, open item 4). |
+| 16 | Fill edges: no Rerun evidence; MSAA is where Rerun's worst workaround lives | **Adopted.** §2.10 says both; R5's pixel tests are the evidence. |
+| 17 | One label for a group; labels as hit targets | **Adopted.** §2.4 and §2.7; R5's box. Chips are DOM, so "laid out before picking" is the browser's own event order. |
+| 18 | Rerun has an audio view; mono vs per-channel; a zoom floor | **Adopted; the viewer already does it.** §1.4 row and §5.1: peaks over every channel and the loudest channel's RMS, as `peaks.py` computes them today; a zoom floor. Not adopted: a lane per channel (one lane; a later option). |
+| 19 | Spectrogram: nothing to check | Noted in §5.2. |
+| 20 | A minimum on-screen size and a density fallback | **Adopted in part.** §5.3: 1.5 pixels for a lone short span; spans under 4 px merge into counted blocks (Rerun's state-timeline rule, which suits regions better than a density band); a density strip only for point marks past 10,000 in view. R9's boxes. This is the timeline's only per-view-change CPU work. |
+| 21 | A shader validation test and a deterministic-coverage switch | **Adopted.** §6.1 items 8 and 9; R2's boxes, so every later row has them. |
+| 22 | Rerun's viewer-control API as an agent surface | **Designed, not chosen.** §7.2 and R15, with the data study's effect classes. |
+
+From the data study (`rerun-study-data.md` §4 and §8): the effect classes, bounded answers, "read the schema first",
+whole-write rejection on a broken reference, and one row per labelled thing are in §7.2. Its lessons on layout as
+data (a task's screen as a saved blueprint), layers per producer, a store-assigned order, tombstones, compaction
+rules and published snapshots concern the annotator's store, the dock and publish. They are **not adopted here
+because they are outside a drawing layer's scope**, not because they are wrong; they belong in a study of their own.
