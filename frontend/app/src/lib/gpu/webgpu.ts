@@ -57,15 +57,16 @@ export async function acquireGpuCanvas(
 	}
 }
 
-/** Upload `data` to the start of a vertex buffer, byte for byte, straight through the device's queue. TypeGPU's own
+/** Upload `data` into a vertex buffer from byte `at` (its start by default), byte for byte, straight through the device's queue. TypeGPU's own
  *  `write` first copies into a host-side shadow the buffer then keeps for its lifetime, a second full-size copy of
  *  every per-point array and an extra copy on every upload; the schema and the layout stay TypeGPU's. */
 export function writeVertices(
 	root: TgpuRoot,
 	buffer: TgpuBuffer<d.WgslArray | d.Disarray> & VertexFlag,
 	data: ArrayBufferView,
+	at = 0,
 ): void {
-	root.device.queue.writeBuffer(buffer.buffer, 0, data.buffer, data.byteOffset, data.byteLength);
+	root.device.queue.writeBuffer(buffer.buffer, at, data.buffer, data.byteOffset, data.byteLength);
 }
 
 /** The vertex buffer a layout reads. */

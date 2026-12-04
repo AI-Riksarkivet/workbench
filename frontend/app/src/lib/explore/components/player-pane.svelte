@@ -18,7 +18,7 @@
 		viewForHit,
 	} from '@workbench/explorer-api';
 	import { frameLink, mediaLink, resolveFrame, resolveMedia } from '#lib/explore/media.ts';
-	import { linkMayHaveExpired, resumeAfterSwap } from '#lib/explore/media-source.ts';
+	import { sourceRenewal } from '#lib/media/media-source.ts';
 	import { documentChunks, documentRow, speakerTurns } from '#lib/api/explore.api.ts';
 	import { fmtTime, hitKey, mediaNoun, queryTerms } from '#lib/explore/utils.ts';
 	import { partIndexOf, turnedTo } from '#lib/explore/doc-parts.ts';
@@ -126,21 +126,23 @@
 		if (key !== null && url && untrack(() => source?.key) !== key) source = { key, url };
 	});
 	const mediaSrc = $derived(source !== null && source.key === mediaKey ? source.url : undefined);
-	/** The link a renewal swapped in: if that one fails too, the failure is reported, not renewed. */
-	let renewedTo: string | null = null;
-
-	/** The element's source stopped serving: sign a fresh link and swap it in where playback was. */
-	async function renewSource(el: HTMLMediaElement): Promise<boolean> {
-		const h = hit;
+	/** The element's source stopped serving: a fresh link for the document it plays, swapped in where playback was
+	 *  (`media-source.ts`). Each document has a renewal of its own, so one document's fresh link says nothing of the
+	 *  next one's, and a link signed for a document the pane has since left is not swapped in. */
+	const renewSource = $derived.by(() => {
 		const key = mediaKey;
-		if (!h || key === null || renewedTo === mediaSrc) return false;
-		const link = await resolveMedia(h, true);
-		if (link.url === null || key !== mediaKey) return false;
-		renewedTo = link.url;
-		resumeAfterSwap(el);
-		source = { key, url: link.url };
-		return true;
-	}
+		return sourceRenewal(
+			async () => {
+				const h = hit;
+				if (!h || key === null || key !== mediaKey) return null;
+				const link = await resolveMedia(h, true);
+				return key === mediaKey ? link : null;
+			},
+			(url) => {
+				if (key !== null) source = { key, url };
+			},
+		);
+	});
 
 	const shownLink = $derived(mediaKind === 'image' ? frame : media);
 	const linkFailure = $derived(shownLink?.url === null ? shownLink.detail : null);
@@ -454,13 +456,9 @@
 		};
 		const onError = () => {
 			const err = el.error;
-			if (linkMayHaveExpired(err?.code)) {
-				void renewSource(el).then((renewed) => {
-					if (!renewed) mediaError = err ? (codes[err.code] ?? 'unknown') : 'unknown';
-				});
-				return;
-			}
-			mediaError = err ? (codes[err.code] ?? 'unknown') : 'unknown';
+			void renewSource(el).then((renewed) => {
+				if (!renewed) mediaError = err ? (codes[err.code] ?? 'unknown') : 'unknown';
+			});
 		};
 
 		const offs: (() => void)[] = [];

@@ -352,11 +352,35 @@ export class ArrowDataPlugin {
 	/** Replace the track display overlay wholesale (the playhead moved — every track re-evaluates).
 	 *  `overrides` positions the row representing each live track; `hidden` removes the keyframe
 	 *  rows that row stands in for. Indices are row indices into the CURRENT table; the caller
-	 *  re-syncs after any reload, exactly as it does for the other index-keyed overlays. */
+	 *  re-syncs after any reload, exactly as it does for the other index-keyed overlays.
+	 *
+	 *  An overlay equal to the one held changes nothing and asks for no rebuild: the playhead moves on
+	 *  every frame a video presents, and between a track's keyframes held still, or with no track at
+	 *  all, every one of those frames would rebuild every shape as it already is. */
 	setTrackDisplay(
 		overrides: ReadonlyMap<number, { x: number; y: number; w: number; h: number }>,
 		hidden: ReadonlySet<number>,
 	): void {
+		const held = this.trackOverrides;
+		let same = overrides.size === held.size && hidden.size === this.trackHidden.size;
+		if (same) {
+			for (const index of hidden) {
+				if (!this.trackHidden.has(index)) {
+					same = false;
+					break;
+				}
+			}
+		}
+		if (same) {
+			for (const [index, box] of overrides) {
+				const was = held.get(index);
+				if (!was || was.x !== box.x || was.y !== box.y || was.w !== box.w || was.h !== box.h) {
+					same = false;
+					break;
+				}
+			}
+		}
+		if (same) return;
 		this.trackOverrides = new Map(overrides);
 		this.trackHidden = new Set(hidden);
 		this.dirty = true;
@@ -481,6 +505,7 @@ export class ArrowDataPlugin {
 		if (!this.table || !this.dirty) return;
 		// The frame this rebuild leads to is timed from here (`#lib/gpu/perf.ts`): the rebuild is its cost.
 		this.meter?.prepare();
+		this.meter?.rebuilt();
 		this.dirty = false;
 
 		const table = this.table;

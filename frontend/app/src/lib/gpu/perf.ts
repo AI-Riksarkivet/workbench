@@ -28,6 +28,8 @@
  *   readout is on (`pixiTimedGpu`), and each render pass of its frame carries them (`PixiPassStamps`), summed. Sampled
  *   on the frames whose passes carried the writes: while one read is in flight the next frames carry none.
  * - what was drawn and the draw calls: counted by the canvas, where it knows them.
+ * - rebuilds: the frames the canvas built its geometry again for (`rebuilt`), where it holds geometry between frames.
+ *   A frame that only moves what is held (a playhead, a video's next picture) is not one.
  */
 import type { Application, GpuEncoderSystem, WebGPURenderer } from 'pixi.js';
 import type { TgpuQuerySet, TgpuRoot } from 'typegpu';
@@ -83,6 +85,9 @@ export interface CanvasReading {
 	drawCallsNote: string | null;
 	/** Frames since the canvas started. */
 	frames: number;
+	/** Of those, the frames the canvas built its geometry again for; the rest drew what it held. Null for a canvas that
+	 *  reports none (one that holds no geometry between frames, or does not count). */
+	rebuilds: number | null;
 	/** Frames a second while it produces them; null while it is idle. */
 	rate: number | null;
 	/** The distribution of the last `window` frame times, in milliseconds. */
@@ -167,6 +172,7 @@ export class FrameMeter {
 	readonly #starts = new Ring();
 	readonly #gpu = new Ring();
 	#total = 0;
+	#rebuilds: number | null = null;
 	/** The frame's start, and where its prepare ends and its render begins (negative: not yet). */
 	#t0 = 0;
 	#split = -1;
@@ -261,9 +267,10 @@ export class FrameMeter {
 		this.#split = -1;
 	}
 
-	/** The app begins work that ends in a pixi render: the frame is timed from here. The earliest of nested calls holds. */
-	prepare(): void {
-		if (this.#prepareAt < 0) this.#prepareAt = performance.now();
+	/** The app begins work that ends in a pixi render: the frame is timed from here (or from `began`, for work whose
+	 *  render was held until now). The earliest of nested calls holds. */
+	prepare(began: number = performance.now()): void {
+		if (this.#prepareAt < 0) this.#prepareAt = began;
 	}
 
 	/** The app's render call returned: a rebuild no render consumed (pixi skipped it) is not carried to the next. */
@@ -304,6 +311,12 @@ export class FrameMeter {
 			this.#stamped = false;
 			this.#readTimestamps();
 		}
+	}
+
+	/** The canvas built its geometry again (every rectangle of a strip, every shape of a layer) for the frame it is
+	 *  about to draw. */
+	rebuilt(): void {
+		this.#rebuilds = (this.#rebuilds ?? 0) + 1;
 	}
 
 	/** What the frame drew: `value` of `name` (points, pictures, rectangles, shapes). */
@@ -356,6 +369,7 @@ export class FrameMeter {
 			drawCalls: this.#drawCalls,
 			drawCallsNote: this.#drawCalls === null ? this.#drawCallsNote : null,
 			frames: this.#total,
+			rebuilds: this.#rebuilds,
 			rate: frameRate(this.#starts.toArray(), now),
 			frameMs: distribution(this.#frames.toArray()),
 			prepareTime: pixi ? PIXI_PREPARE : TYPEGPU_PREPARE,

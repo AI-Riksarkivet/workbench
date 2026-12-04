@@ -546,6 +546,7 @@
 					{controller}
 					kind={media.kind}
 					mediaUrl={media.url}
+					renewMedia={media.renew}
 					{annotationsUrl}
 					dataset={media.dataset}
 					docId={media.docId}

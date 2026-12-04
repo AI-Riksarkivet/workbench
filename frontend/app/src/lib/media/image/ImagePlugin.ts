@@ -243,13 +243,23 @@ export class ImagePlugin {
 		this.showVideoFrame();
 	}
 
-	/** Upload the video's current frame to the picture's texture and draw it; nothing while the element has no frame,
-	 *  and the frame shown last stays. */
-	showVideoFrame(): void {
+	/**
+	 * Upload the video's current frame to the picture's texture and draw it; nothing while the element has no frame,
+	 * and the frame shown last stays.
+	 *
+	 * `over` is what the holder draws over the frame at that frame's time (a labeling layer's shapes at the playhead).
+	 * It runs after the upload with the stage's renders held, and the frame and everything it changed are drawn in ONE
+	 * render: a layer renders whenever it changes, and each of those renders alone would draw the whole stage, the
+	 * picture included, once more per presented frame.
+	 */
+	showVideoFrame(over?: () => void): void {
 		const video = this.video;
 		const sprite = this.sprite;
-		if (!video || !sprite || !hasFrame(video)) return;
-		this.meter?.prepare();
+		if (!video || !sprite || !hasFrame(video)) {
+			over?.();
+			return;
+		}
+		const began = performance.now();
 		const source = sprite.texture.source;
 		const width = video.videoWidth;
 		const height = video.videoHeight;
@@ -261,8 +271,22 @@ export class ImagePlugin {
 			if (!this.viewMoved) this.fitToViewport();
 		}
 		source.update();
+		if (over) this.withRendersHeld(over);
+		this.meter?.prepare(began);
 		this.app.render();
 		this.meter?.prepared();
+	}
+
+	/** Run `work` with the stage's `render` answering nothing: whoever called it renders once when `work` is done. The
+	 *  stand-in is the app's own property over its class's method, and is taken off again whatever `work` does. */
+	private withRendersHeld(work: () => void): void {
+		const app = this.app;
+		app.render = () => {};
+		try {
+			work();
+		} finally {
+			Reflect.deleteProperty(app, 'render');
+		}
 	}
 
 	/** True once the person zoomed or panned away from the fit: a resize then keeps their view instead of refitting. */

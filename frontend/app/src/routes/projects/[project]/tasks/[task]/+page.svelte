@@ -47,7 +47,7 @@
 	import { titleOf } from '#lib/nav.ts';
 	import { annotationsUrl } from '#lib/api/annotations.api.ts';
 	import { mediaLinks } from '#lib/api/media.api.ts';
-	import type { MediaItem } from '#lib/api/media-links.svelte.ts';
+	import type { MediaItem, MediaLink } from '#lib/api/media-links.svelte.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { rowKeyFor } from '#lib/projects/corpus-rows.ts';
 	import { ANNOTATOR_HINT } from '#lib/projects/presentation.ts';
@@ -306,29 +306,42 @@
 	});
 	const focus = $derived(view && row ? view.time(row) : null);
 
-	/** The unit's picture: a frame (or a document's thumbnail) signed for this reader; `signing` signs it afresh. */
-	let signing = $state(0);
-	const picture = $derived.by(() => {
-		const fresh = signing > 0;
-		// A text is its row's own text: nothing to sign.
+	/** What the viewer signs for the unit: a recording or a video plays its whole document; a picture is the unit's own
+	 *  frame (or a document's thumbnail). Null for a text, which is its row's own text, and for a key naming no row. */
+	const mediaItem = $derived.by((): MediaItem | null => {
 		if (!dataset || unitKey === null || textual) return null;
 		const key = rowKeyFor([unitKey]);
 		if (key === null) return null;
-		// A recording or a video plays its whole document; a picture is the unit's own frame.
-		const item: MediaItem = temporal
+		return temporal
 			? { role: 'media', doc_id: key.doc_id }
 			: key.keys.length === 0
 				? { role: 'thumbnail', doc_id: key.doc_id }
 				: { role: 'frame', doc_id: key.doc_id, keys: key.keys, frame_idx: 0 };
+	});
+
+	/** The unit's picture, signed for this reader; `signing` signs it afresh. */
+	let signing = $state(0);
+	const picture = $derived.by(() => {
+		const fresh = signing > 0;
+		const item = mediaItem;
+		if (!dataset || item === null) return null;
 		// Untracked: the loader's held links are reactive, and their answer must not re-run this and sign again.
 		return untrack(() => mediaLinks.resolve(dataset, item, fresh));
 	});
+
+	/** A fresh link to the recording or video the canvas plays, asked for when the one it holds stopped serving. */
+	function renewMedia(): Promise<MediaLink | null> {
+		const item = mediaItem;
+		if (!dataset || item === null) return Promise.resolve(null);
+		return mediaLinks.resolve(dataset, item, true);
+	}
 
 	function mediaOf(url: string): CanvasMedia {
 		if (!temporal || !rowKey || !dataset) return { kind: 'image', url };
 		return {
 			kind: kind === 'video' ? 'video' : 'audio',
 			url,
+			renew: renewMedia,
 			dataset,
 			docId: rowKey.doc_id,
 			parts: timeParts,

@@ -72,7 +72,8 @@ interface Held {
 interface Waiting {
 	dataset: string;
 	item: MediaItem;
-	settle: Array<(link: MediaLink) => void>;
+	/** Who waits for this ask's answer; `fresh` for one that asked for a link signed now. */
+	settle: Array<{ answer: (link: MediaLink) => void; fresh: boolean }>;
 }
 
 const keyOf = (dataset: string, item: MediaItem): string => JSON.stringify([dataset, item]);
@@ -108,14 +109,16 @@ export class MediaLinks {
 	}
 
 	/** A link for `item` that serves now, for a caller that sets a `src` itself; `fresh` signs a new one
-	 *  even while the held one serves (a media element whose source stopped serving). */
+	 *  even while the held one serves (a media element whose source stopped serving). A `fresh` ask whose
+	 *  signing fails is answered with the failure, never with the link held: its caller holds that link
+	 *  already and has seen it stop serving, whatever this loader's clock says of its life. */
 	resolve(dataset: string, item: MediaItem, fresh = false): Promise<MediaLink> {
 		const key = keyOf(dataset, item);
 		const held = this.#held.get(key);
 		if (!fresh && held && (held.renewAt === null || this.#now() < held.renewAt)) {
 			return Promise.resolve(held.link);
 		}
-		return new Promise((settle) => this.#ask(key, dataset, item, settle));
+		return new Promise((answer) => this.#ask(key, dataset, item, { answer, fresh }));
 	}
 
 	/** Every batch sent so far has been answered. */
@@ -126,7 +129,7 @@ export class MediaLinks {
 		}
 	}
 
-	#ask(key: string, dataset: string, item: MediaItem, settle?: (link: MediaLink) => void): void {
+	#ask(key: string, dataset: string, item: MediaItem, settle?: Waiting['settle'][number]): void {
 		const waiting = this.#queue.get(key) ?? this.#inFlight.get(key);
 		if (waiting) {
 			if (settle) waiting.settle.push(settle);
@@ -171,13 +174,18 @@ export class MediaLinks {
 		const now = this.#now();
 		batch.forEach(([key, waiting], index) => {
 			const answer = answers[index];
-			const held =
-				failed !== null || answer === undefined
-					? this.#failure(key, now, failed ?? 'the viewer named no link for this item')
-					: this.#answer(answer, now);
+			let held: Held;
+			let refused: string | null = null;
+			if (failed !== null || answer === undefined) {
+				refused = failed ?? 'the viewer named no link for this item';
+				held = this.#failure(key, now, refused);
+			} else held = this.#answer(answer, now);
 			this.#inFlight.delete(key);
 			this.#held.set(key, held);
-			for (const settle of waiting.settle) settle(held.link);
+			for (const settle of waiting.settle)
+				settle.answer(
+					refused !== null && settle.fresh ? { url: null, detail: refused } : held.link,
+				);
 		});
 	}
 

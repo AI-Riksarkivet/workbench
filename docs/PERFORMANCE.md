@@ -39,6 +39,11 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
     pan that only moves the stage, is still a frame, and its prepare is zero.
   - **render**: the rest. On pixi that is its own render (scene walk, batching, encoding) and the GPU's work. On the
     TypeGPU canvases it is the GPU's work after the submit.
+- **Rebuilt**: how many of the frames the canvas built its geometry again for: every rectangle of a time strip, every
+  shape of the annotation layer. Shown only on a canvas that counts them (the time strip, the labeling canvas). A frame that only moves what the canvas holds is not one: a playing video draws a
+  frame of the picture and a frame of the strip for each frame it presents, and rebuilds the strip for none of them
+  (its playhead is one rectangle drawn over the rest); the annotation layer is rebuilt on a frame only while a track's
+  box moves with the playhead.
 - **Backlog**: when frames are submitted faster than the GPU finishes them, each one waits behind the ones before it,
   and its time includes that wait. The readout gives the most frames in flight at once over the window: 1 means none
   waited. A backlog is a real cost, not a measuring error.

@@ -60,6 +60,7 @@
 		data-testid="perf-readout"
 		data-canvas={meter.name}
 		data-frames={reading?.frames ?? 0}
+		data-rebuilds={reading?.rebuilds ?? undefined}
 	>
 		{chip}
 	</Popover.Trigger>
@@ -73,6 +74,13 @@
 					{reading.rate === null ? 'idle (no frames now)' : Math.round(reading.rate)}
 					<span class="text-muted-foreground">({reading.frames} frames in all)</span>
 				</dd>
+				{#if reading.rebuilds !== null}
+					<dt class="text-muted-foreground">Rebuilt</dt>
+					<dd>
+						{reading.rebuilds}
+						<span class="text-muted-foreground">frames built their geometry again</span>
+					</dd>
+				{/if}
 				<dt class="text-muted-foreground">Frame time, ms</dt>
 				<dd>
 					{#if reading.frameMs}

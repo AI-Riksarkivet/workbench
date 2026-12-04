@@ -52,6 +52,9 @@ export class InteractionManager {
 	onSelect?: (index: number | null) => void;
 	onChange?: (index: number, updates: GeometryUpdate) => void;
 	onDirtyChange?: (hasDirtyEdits: boolean) => void;
+	/** Fires as a press is taken by a drawing tool or by a handle of the selected shape, before either acts on it: the
+	 *  press begins a shape or an edit of one. A canvas whose picture moves in time stops it there. */
+	onGestureStart?: () => void;
 	/** Fires when a CV tool's lazy init (corner detection over the still) completes. */
 	onCvToolReady?: (tool: 'magnetic') => void;
 	/** Fires when the magnetic cursor snaps onto / off a detected corner. */
@@ -532,6 +535,7 @@ export class InteractionManager {
 					}
 					return 'select';
 				}
+				this.onGestureStart?.();
 				this.arrowPlugin.highlight(null); // clear stale highlight during drag
 				this.activeEditor.startDrag(handle, x, y);
 				return 'handle';
@@ -540,6 +544,7 @@ export class InteractionManager {
 
 		// 2. Drawing tool
 		if (this.activeTool) {
+			this.onGestureStart?.();
 			this.activeTool.onPointerDown(x, y);
 			return 'tool';
 		}

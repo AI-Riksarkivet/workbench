@@ -24,6 +24,12 @@
 	// it plays, whose `requestVideoFrameCallback` times give the real step. A step seeks by one frame's time and then
 	// reads the presented frame's own time (`mediaTime`), so a variable-rate file pins keyframes to the frame shown, not
 	// to arithmetic.
+	// A press on the frame that begins a shape, or takes a handle of one, while the video plays stops it on the frame the
+	// press was made on (`holdFrame`): the shape is saved on the frame it was drawn over, not on one playback reached
+	// before the pointer was let go.
+	//
+	// THE LINK the element plays from lives minutes and a labeling session longer: when it stops serving, a fresh one is
+	// signed and takes its place where the playhead was (`#lib/media/media-source.ts`, as the dataset's player does).
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import {
 		CopyPlus,
@@ -46,6 +52,8 @@
 	import { loadAnnotations } from '#lib/api/annotations.api.ts';
 	import { documentPeaks } from '#lib/api/timeline.api.ts';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
+	import type { MediaLink } from '#lib/api/media-links.svelte.ts';
+	import { sourceRenewal } from '#lib/media/media-source.ts';
 	import MediaTransport from '#lib/media/time/MediaTransport.svelte';
 	import TimeStrip from '#lib/media/time/TimeStrip.svelte';
 	import TranscriptView from '#lib/media/time/TranscriptView.svelte';
@@ -75,6 +83,7 @@
 		controller,
 		kind,
 		mediaUrl,
+		renewMedia,
 		annotationsUrl,
 		dataset,
 		docId,
@@ -88,6 +97,9 @@
 		controller: AnnotatorController;
 		kind: 'audio' | 'video';
 		mediaUrl: string;
+		/** A fresh link to the same media, or why none could be signed: asked for when the element's link stopped
+		 *  serving, which a session longer than a link's life meets (`#lib/media/media-source.ts`). */
+		renewMedia: () => Promise<MediaLink | null>;
 		annotationsUrl: string;
 		dataset: string;
 		docId: string;
@@ -112,6 +124,21 @@
 	let muted = $state(false);
 	let playbackRate = $state(1);
 	let mediaError = $state<string | null>(null);
+
+	// The element keeps the link it was given until that link stops serving; then a fresh one takes its place where the
+	// playhead was. A link the holder hands down anew replaces either.
+	let source = $derived(mediaUrl);
+	const renewSource = sourceRenewal(
+		() => renewMedia(),
+		(url) => (source = url),
+	);
+	function onmediaerror(): void {
+		const el = media;
+		if (!el) return;
+		void renewSource(el).then((renewed) => {
+			if (!renewed) mediaError = `The ${noun} could not be played.`;
+		});
+	}
 
 	let view = $state<TimeView>(wholeView(0));
 	let snapping = $state(true);
@@ -230,6 +257,7 @@
 		im.setImageSource(null);
 		// A box is kept within the picture it is drawn on.
 		im.frameOf = () => ({ width: image.imageWidth, height: image.imageHeight });
+		im.onGestureStart = holdFrame;
 		void (async () => {
 			const loaded = await loadAnnotations(annotationsUrl);
 			if (!alive) return;
@@ -257,35 +285,72 @@
 		};
 	}
 
-	/** Each presented frame is drawn on the stage and becomes the playhead the shapes are drawn at; the gap between two
-	 *  frames presented while playing is the frame step. */
+	/** Each presented frame is drawn on the stage and becomes the playhead the shapes are drawn at, the frame and its
+	 *  shapes in one render (`showVideoFrame`); the gap between two frames presented while playing is the frame step. */
 	let lastFrame: { mediaTime: number; frames: number } | null = null;
 	function watchFrames(): void {
 		const video = media as HTMLVideoElement | null;
 		if (!video || !('requestVideoFrameCallback' in video)) return;
 		const onframe = (_now: number, meta: VideoFrameCallbackMetadata) => {
 			if (!alive || !stage) return;
-			stage.image.showVideoFrame();
-			controller.setTimeCursor(meta.mediaTime);
-			if (lastFrame && meta.presentedFrames === lastFrame.frames + 1) {
-				const step = meta.mediaTime - lastFrame.mediaTime;
-				if (step > 0.004 && step < 0.25) {
-					fps = frameRate(step);
-					controller.frameTolerance = 0.5 * step;
+			// While a frame is held for a gesture, a frame the element presents is not shown: the picture and the
+			// playhead stay on the frame pressed on until the seek back into it lands (`holdFrame`).
+			if (heldFrame === null) {
+				stage.image.showVideoFrame(() => controller.setTimeCursor(meta.mediaTime));
+				if (lastFrame && meta.presentedFrames === lastFrame.frames + 1) {
+					const step = meta.mediaTime - lastFrame.mediaTime;
+					if (step > 0.004 && step < 0.25) {
+						fps = frameRate(step);
+						controller.frameTolerance = 0.5 * step;
+					}
 				}
+				lastFrame = { mediaTime: meta.mediaTime, frames: meta.presentedFrames };
 			}
-			lastFrame = { mediaTime: meta.mediaTime, frames: meta.presentedFrames };
 			video.requestVideoFrameCallback(onframe);
 		};
 		video.requestVideoFrameCallback(onframe);
 	}
 
+	/** How far inside a frame a seek that holds it lands: a seek to the frame's own time can round to the frame before
+	 *  it, and the shortest frame the step is measured from is 4 ms. */
+	const INTO_FRAME = 0.001;
+	/** The time of the frame playback was stopped on for a gesture, until the seek that holds it has landed. */
+	let heldFrame: number | null = null;
+	/** Whether the element is at, or on its way to, the seek that holds `held`. */
+	const holds = (held: number): boolean =>
+		Math.abs((media?.currentTime ?? 0) - held - INTO_FRAME) < INTO_FRAME / 2;
+
+	/** A press on the frame that begins a shape, or an edit of one, while the video plays: playback stops on the frame
+	 *  the press was made on, which is the frame the shape is saved on. The element's own time has run on past the frame
+	 *  it presented last, so it is put back inside that frame, and the playhead stays that frame's own time. A frame
+	 *  the element presents meanwhile (one it had queued when it was paused) moves neither the picture nor the
+	 *  playhead, so a shape let go before the seek has landed is still saved on the frame pressed on. */
+	function holdFrame(): void {
+		// A source being renewed is paused by the browser: it must not play on under the gesture once it is back.
+		renewSource.stayPaused();
+		const video = media;
+		if (!video || video.paused || video.ended) return;
+		video.pause();
+		heldFrame = controller.timeCursor;
+		video.currentTime = heldFrame + INTO_FRAME;
+	}
+
+	/** A seek begins. One that goes elsewhere than the held frame (a step, a press on the strip) ends the hold: the
+	 *  playhead follows the element again. */
+	function onseeking(): void {
+		if (heldFrame !== null && !holds(heldFrame)) heldFrame = null;
+	}
+
 	/** A seek lands: the frame it shows is drawn, and the playhead the shapes are drawn at is the element's (a frame
-	 *  presented after it refines it to that frame's own time). A paused seek presents no frame to watch on every
-	 *  browser, so this does not wait for one. */
+	 *  presented after it refines it to that frame's own time), or, for the seek that holds a frame, that frame's own
+	 *  time. A paused seek presents no frame to watch on every browser, so this does not wait for one. */
 	function onseeked(): void {
-		stage?.image.showVideoFrame();
-		controller.setTimeCursor(media?.currentTime ?? 0);
+		const at = media?.currentTime ?? 0;
+		const held = heldFrame;
+		heldFrame = null;
+		const t = held !== null && holds(held) ? held : at;
+		if (stage) stage.image.showVideoFrame(() => controller.setTimeCursor(t));
+		else controller.setTimeCursor(t);
 	}
 
 	// On a recording the playhead the regions snap to is the element's.
@@ -549,6 +614,15 @@
 	}
 
 	// ── playback ──
+	/** Play, as a key or a button asked. A play that a pause then interrupts (the person's own, a held frame, or the
+	 *  browser's when the source fails) is rejected with an `AbortError` that is nobody's to hear; any other refusal is
+	 *  the browser's and is left to surface. */
+	function play(el: HTMLMediaElement): void {
+		el.play().catch((err: unknown) => {
+			if (!(err instanceof DOMException && err.name === 'AbortError')) throw err;
+		});
+	}
+
 	function seek(t: number): void {
 		if (!media) return;
 		media.currentTime = clampT(t);
@@ -562,7 +636,7 @@
 		const r = selectedRegion;
 		if (!r || !media) return;
 		media.currentTime = r.start;
-		void media.play();
+		play(media);
 	}
 
 	// While a region plays, it stops at its end, or starts again with looping on.
@@ -588,6 +662,7 @@
 	/** Step `n` frames, to the middle of the frame landed on, so the step is inside it whatever the element rounds. */
 	function stepFrames(n: number): void {
 		if (!media) return;
+		renewSource.stayPaused();
 		media.pause();
 		seek(frameMiddle(media.currentTime || 0, n, fps));
 	}
@@ -623,7 +698,8 @@
 			case ' ':
 				handled();
 				if (e.shiftKey) playRegion();
-				else if (media) void (media.paused ? media.play() : media.pause());
+				else if (media?.paused) play(media);
+				else media?.pause();
 				return true;
 			case 'ArrowLeft':
 			case 'ArrowRight': {
@@ -884,13 +960,14 @@
 				bind:volume
 				bind:muted
 				bind:playbackRate
-				src={mediaUrl}
+				src={source}
 				crossorigin="anonymous"
 				playsinline
 				preload="auto"
 				class="hidden"
+				{onseeking}
 				{onseeked}
-				onerror={() => (mediaError = `The ${noun} could not be played.`)}
+				onerror={onmediaerror}
 			>
 				<track kind="captions" />
 			</video>
@@ -920,11 +997,12 @@
 			bind:volume
 			bind:muted
 			bind:playbackRate
-			src={mediaUrl}
+			src={source}
 			preload="auto"
 			class="hidden"
+			{onseeking}
 			{onseeked}
-			onerror={() => (mediaError = `The ${noun} could not be played.`)}
+			onerror={onmediaerror}
 		></audio>
 	{/if}
 

@@ -119,6 +119,35 @@ describe('the signed-media loader', () => {
 		expect(links.link('acme$letters', thumb('a'))?.url).toBe('/signed/thumbnail/a/2');
 	});
 
+	it('answers a link asked for afresh with the failure when its signing fails, and keeps the held one for its readers', async () => {
+		const clock = { now: 1000 };
+		const door = viewer(300);
+		let down = false;
+		const links = new MediaLinks(
+			async (dataset, items) => {
+				if (down) throw new Error('the viewer is unreachable');
+				return door.sign(dataset, items);
+			},
+			() => clock.now,
+		);
+		expect((await links.resolve('acme$letters', thumb('a'))).url).toBe('/signed/thumbnail/a/1');
+
+		// The held link still serves by the browser's clock, and the element that holds it says it does not: the answer
+		// to "a fresh one" is that none could be signed, never the link it already has.
+		down = true;
+		clock.now = 1100;
+		expect(await links.resolve('acme$letters', thumb('a'), true)).toEqual({
+			url: null,
+			detail: 'the viewer is unreachable',
+		});
+		expect(links.link('acme$letters', thumb('a'))?.url).toBe('/signed/thumbnail/a/1');
+
+		down = false;
+		expect((await links.resolve('acme$letters', thumb('a'), true)).url).toBe(
+			'/signed/thumbnail/a/2',
+		);
+	});
+
 	it('names each role as the viewer’s door does: media, thumbnail, and a chunk’s frame by its keys', async () => {
 		const clock = { now: 1000 };
 		const door = viewer();

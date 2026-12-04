@@ -17,6 +17,7 @@
 	import {
 		hitTest,
 		layout,
+		playheadRect,
 		spanAtTime,
 		RULER,
 		stripHeight,
@@ -85,7 +86,7 @@
 	let width = $state(0);
 	let renderer = $state.raw<RectRenderer | null>(null);
 	let failure = $state<string | null>(null);
-	let colours: StripColours | null = null;
+	let colours = $state.raw<StripColours | null>(null);
 	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
 	const meter = perfMeter('time strip');
 
@@ -109,11 +110,11 @@
 		};
 	}
 
-	// The colours are the page's tokens: read again whenever the theme, mode or accent changes.
+	// The colours are the page's tokens: read again whenever the theme, mode or accent changes, in an effect, so once
+	// the page carries the new tokens.
 	$effect(() => {
 		void appearance.resolved;
 		colours = readColours();
-		untrack(scheduleDraw);
 	});
 
 	onMount(() => {
@@ -141,10 +142,20 @@
 	let ticked = $state<number | null>(null);
 	const playhead = $derived(playing && ticked !== null ? ticked : currentTime);
 
+	// The strip's rectangles are built when what they show changes (the view, the rows, the waveform, the size, the
+	// colours) and held between draws. The playhead is not among them: it is one rectangle of its own, drawn over
+	// them, so a frame of a playing recording moves it and builds nothing.
+	const built = $derived(
+		colours !== null && width > 0
+			? stripRects({ view, width, rows, waveform, wave, colours })
+			: null,
+	);
+	/** The rectangles drawn last: another array is a rebuild, counted for the performance readout. */
+	let drawn: Float32Array | null = null;
+
 	function draw(): void {
 		const r = renderer;
-		if (!r || !canvas || width <= 0) return;
-		colours ??= readColours();
+		if (!r || !canvas || !built || !colours) return;
 		const dpr = window.devicePixelRatio || 1;
 		const w = Math.round(width * dpr);
 		const h = Math.round(height * dpr);
@@ -152,11 +163,20 @@
 			canvas.width = w;
 			canvas.height = h;
 		}
-		const { rects, count } = stripRects({ view, width, rows, waveform, wave, playhead, colours });
-		r.draw(rects, count, width, height);
+		if (built.rects !== drawn) {
+			drawn = built.rects;
+			meter?.rebuilt();
+		}
+		r.draw(
+			built.rects,
+			built.count,
+			width,
+			height,
+			playheadRect(view, width, height, playhead, colours.playhead),
+		);
 	}
 
-	// Drawn again whenever what it shows changes: the view, the rows, the waveform, the playhead, the size. Several
+	// Drawn again whenever what it shows changes: its rectangles, the playhead, the size. Several
 	// changes in one frame (a tick, the element's time, a row) are one draw, at the next animation frame.
 	let pending = 0;
 	function scheduleDraw(): void {
@@ -168,7 +188,7 @@
 	}
 	onMount(() => () => cancelAnimationFrame(pending));
 	$effect(() => {
-		void [view, rows, waveform, wave, playhead, width, height, renderer];
+		void [built, playhead, width, height, renderer];
 		scheduleDraw();
 	});
 

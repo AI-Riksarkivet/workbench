@@ -49,7 +49,6 @@ describe('a row of speaker turns', () => {
 			rows: [{ id: 'speakers', label: 'Speakers', height: 16, turns: true, spans }],
 			waveform: null,
 			wave: 0,
-			playhead: -1,
 			colours: COLOURS,
 		});
 		// The row's fills: drawn in the spans' own colours, whose red the stand-in palette puts at 10 and above.

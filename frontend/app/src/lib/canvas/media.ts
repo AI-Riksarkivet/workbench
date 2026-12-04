@@ -2,6 +2,7 @@
  * What a task's canvas labels: a picture; the recording or video its unit is a part of, with what the dataset says of
  * that document's time (its parts and its speakers) and the task's own stretch of it; or a text, the item's row's own.
  */
+import type { MediaLink } from '#lib/api/media-links.svelte.ts';
 
 /** A part of a document: one of its segments (a speaker's turn, a shot), with what it says. */
 export interface Part {
@@ -19,6 +20,9 @@ export type CanvasMedia =
 	| {
 			kind: 'audio' | 'video';
 			url: string;
+			/** A fresh link to the same media, for when `url` stops serving (a link lives minutes, a labeling session
+			 *  longer), or why none could be signed. */
+			renew: () => Promise<MediaLink | null>;
 			dataset: string;
 			docId: string;
 			parts: readonly Part[];

@@ -97,7 +97,8 @@ export interface StripColours {
 export const partsLabel = (parts: readonly { text?: string | null }[]): string =>
 	parts.some((p) => (p.text ?? '').trim() !== '') ? 'Transcript' : 'Segments';
 
-/** The strip as rectangles (`RECT_FLOATS` floats each), back to front. */
+/** The strip as rectangles (`RECT_FLOATS` floats each), back to front: everything but the playhead, which moves on
+ *  every frame of a playing recording while none of this does (`playheadRect`). */
 export function stripRects(opts: {
 	view: TimeView;
 	width: number;
@@ -105,10 +106,9 @@ export function stripRects(opts: {
 	waveform: Waveform | null;
 	/** The waveform lane's height; 0 for none. */
 	wave: number;
-	playhead: number;
 	colours: StripColours;
 }): { rects: Float32Array; count: number } {
-	const { view, width, rows, waveform, wave, playhead, colours } = opts;
+	const { view, width, rows, waveform, wave, colours } = opts;
 	const out: number[] = [];
 	const push = (x0: number, y0: number, x1: number, y1: number, c: Rgba) => {
 		const a = Math.max(0, Math.min(width, Math.min(x0, x1)));
@@ -182,9 +182,22 @@ export function stripRects(opts: {
 			push(cx - r / 3, cy - r, cx + r / 3, cy + r, c);
 		}
 	}
-	const px = x(playhead);
-	push(px - 1, 0, px + 1, stripHeight(rows, wave), colours.playhead);
 	return { rects: new Float32Array(out), count: out.length / RECT_FLOATS };
+}
+
+/** The playhead as one rectangle, drawn over the strip's own (`stripRects`): two pixels wide over the strip's whole
+ *  `height`, and of no width, so nothing, while the playhead is outside the view. */
+export function playheadRect(
+	view: TimeView,
+	width: number,
+	height: number,
+	playhead: number,
+	colour: Rgba,
+): Float32Array {
+	const px = xOf(view, playhead, width);
+	const x0 = Math.max(0, Math.min(width, px - 1));
+	const x1 = Math.max(0, Math.min(width, px + 1));
+	return new Float32Array([x0, 0, x1, height, colour[0], colour[1], colour[2], colour[3]]);
 }
 
 /** What a pointer at (`x`, `y`) is over: the ruler, the waveform, a row (and on it a span, near which of its edges, or

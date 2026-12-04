@@ -1,4 +1,5 @@
-import type { Page, Request } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import type { Locator, Page, Request } from '@playwright/test';
 import { drawnPixels } from './canvas-pixels';
 import { ipc } from './mock-annotations';
 import { expect, test, person, signIn, watchCsp } from './session';
@@ -356,4 +357,376 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 	await expect(page.getByTestId('shape-count')).toHaveText('21');
 	await expect(stage).toHaveAttribute('data-picture', picture ?? '');
 	expect(await drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
+});
+
+/** The video the labeling canvas draws its frames from. */
+const film = (page: Page) => page.getByTestId('video-frame').locator('video');
+
+/** Watch the frames the film presents, from the page's own `requestVideoFrameCallback` loop beside the app's: how many
+ *  so far, and the time of the one shown when a pointer was last pressed (read in the capture phase, so before the
+ *  app's own handler of that press). */
+async function watchPresented(
+	page: Page,
+): Promise<() => Promise<{ frames: number; atPress: number | null }>> {
+	await film(page).evaluate((video: HTMLVideoElement) => {
+		const seen = { frames: 0, shown: null as number | null, atPress: null as number | null };
+		Object.assign(window, { presented: seen });
+		const each = (_now: number, meta: VideoFrameCallbackMetadata): void => {
+			seen.frames += 1;
+			seen.shown = meta.mediaTime;
+			video.requestVideoFrameCallback(each);
+		};
+		video.requestVideoFrameCallback(each);
+		document.addEventListener('pointerdown', () => (seen.atPress = seen.shown), true);
+	});
+	return () =>
+		page.evaluate(() => {
+			const seen = (window as unknown as { presented: { frames: number; atPress: number | null } })
+				.presented;
+			return { frames: seen.frames, atPress: seen.atPress };
+		});
+}
+
+/** A count the performance readout of one canvas carries, once it has stood still for two of its reads (it reads its
+ *  meter four times a second). */
+async function settledCount(readout: Locator, attribute: string): Promise<number> {
+	let last = Number.NaN;
+	await expect
+		.poll(
+			async () => {
+				const said = await readout.getAttribute(attribute);
+				if (said === null) throw new Error(`the readout carries no ${attribute}`);
+				const now = Number(said);
+				const still = now === last;
+				last = now;
+				return still;
+			},
+			{ intervals: [600] },
+		)
+		.toBe(true);
+	return last;
+}
+
+test('a video playing in the labeling canvas when its link stops serving plays on from a link signed again, and still seeks', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		403,
+		/\/api\/viewer\/api\/signed-media\//,
+		'the test makes the video’s link stop serving',
+	);
+	await signIn(context, person('Annotator'));
+	// The demo's film as the viewer served it. The element's first link serves the film's first 80 kB (which end before
+	// its sixth second) and holds the rest back until the test says its life is over, then refuses it; every later link
+	// serves the film whole.
+	const recorded = JSON.parse(
+		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
+	) as Record<string, { bytes?: string }>;
+	const bytes = Buffer.from(recorded['/__media/f1a07c3e9d2b4e68']?.bytes ?? '', 'base64');
+	let first: string | null = null;
+	const links = new Set<string>();
+	let expire = (): void => {};
+	const expired = new Promise<void>((done) => (expire = done));
+	await page.route('**/api/viewer/api/signed-media/*', async (route) => {
+		const url = route.request().url();
+		const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
+		if (!range) return route.fallback();
+		first ??= url;
+		links.add(url);
+		const from = Number(range[1]);
+		if (url === first && from > 0) {
+			await expired;
+			return route.fulfill({ status: 403, json: { detail: 'the media URL expired' } });
+		}
+		const to = url === first ? Math.min(bytes.length, 81920) - 1 : bytes.length - 1;
+		return route.fulfill({
+			status: 206,
+			body: bytes.subarray(from, to + 1),
+			contentType: 'video/webm',
+			headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${bytes.length}` },
+		});
+	});
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	const canvas = page.getByTestId('temporal-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	const time = () => film(page).evaluate((el: HTMLVideoElement) => el.currentTime);
+
+	// It is asked to play, and waits on the rest of the film; then its link's life is over.
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press(' ');
+	await expect.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.paused)).toBe(false);
+	expire();
+
+	// A fresh link is signed, with nothing said, and the film plays on from it past what the first link served.
+	await expect
+		.poll(() =>
+			film(page).evaluate((el: HTMLVideoElement, old) => (el.src !== old ? el.src : ''), first),
+		)
+		.toMatch(/\/api\/signed-media\//);
+	await expect.poll(time, { timeout: 15_000 }).toBeGreaterThan(5.8);
+	await expect(canvas.getByRole('alert')).toHaveCount(0);
+	expect(links.size).toBe(2);
+
+	// And it seeks: three seconds back, where the frame is read from the fresh link.
+	await page.keyboard.press('Shift+ArrowLeft');
+	await page.keyboard.press('Shift+ArrowLeft');
+	await page.keyboard.press('Shift+ArrowLeft');
+	await expect.poll(time).toBeLessThan(5);
+	await expect
+		.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.readyState))
+		.toBeGreaterThanOrEqual(2);
+	await expect(canvas.getByRole('alert')).toHaveCount(0);
+});
+
+test('a video whose link stops serving while no fresh link can be signed says it could not be played', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		403,
+		/\/api\/viewer\/api\/signed-media\//,
+		'the test makes the video’s link stop serving',
+	);
+	consoleGuard.allowRefusal(
+		500,
+		/\/api\/viewer\/api\/signed-media/,
+		'the test fails the signing of a fresh link with a 500',
+	);
+	await signIn(context, person('Annotator'));
+	const recorded = JSON.parse(
+		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
+	) as Record<string, { bytes?: string }>;
+	const bytes = Buffer.from(recorded['/__media/f1a07c3e9d2b4e68']?.bytes ?? '', 'base64');
+	// The link serves the film's first chunk; the rest is refused once the test says so, and from then on the viewer
+	// signs nothing. The link the element holds is minutes from its expiry by the browser's clock all the while.
+	let cut = (): void => {};
+	const cutOff = new Promise<void>((done) => (cut = done));
+	let signingFails = false;
+	await page.route('**/api/viewer/api/signed-media/*', async (route) => {
+		const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
+		if (!range) return route.fallback();
+		const from = Number(range[1]);
+		if (from > 0) {
+			await cutOff;
+			return route.fulfill({ status: 403, json: { detail: 'the media URL expired' } });
+		}
+		const to = Math.min(bytes.length, 81920) - 1;
+		return route.fulfill({
+			status: 206,
+			body: bytes.subarray(from, to + 1),
+			contentType: 'video/webm',
+			headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${bytes.length}` },
+		});
+	});
+	await page.route('**/api/viewer/api/signed-media', (route) =>
+		signingFails && route.request().method() === 'POST'
+			? route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
+			: route.fallback(),
+	);
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	const canvas = page.getByTestId('temporal-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	const held = await film(page).getAttribute('src');
+
+	signingFails = true;
+	cut();
+	await expect(canvas.getByRole('alert')).toHaveText('The video could not be played.');
+	expect(await film(page).getAttribute('src')).toBe(held);
+});
+
+test('each frame a playing video presents is one render of the picture and no rebuild of the time strip', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await page.goto('/projects/films/tasks/films-t1?project=films&perf=1');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
+	const readout = (canvas: string) =>
+		page.locator(`[data-testid="perf-readout"][data-canvas="${canvas}"]`);
+	const picture = readout('labeling canvas (video)');
+	const line = readout('time strip');
+	// The whole film on the strip, so playing never moves the view (a moved view is a rebuild of its own).
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press('0');
+	const presented = await watchPresented(page);
+	const before = {
+		renders: await settledCount(picture, 'data-frames'),
+		shapes: await settledCount(picture, 'data-rebuilds'),
+		draws: await settledCount(line, 'data-frames'),
+		rebuilds: await settledCount(line, 'data-rebuilds'),
+		frames: (await presented()).frames,
+	};
+
+	await page.keyboard.press(' ');
+	await expect.poll(async () => (await presented()).frames - before.frames).toBeGreaterThan(20);
+	await page.keyboard.press(' ');
+	await expect.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.paused)).toBe(true);
+
+	const renders = (await settledCount(picture, 'data-frames')) - before.renders;
+	const draws = (await settledCount(line, 'data-frames')) - before.draws;
+	const rebuilds = (await settledCount(line, 'data-rebuilds')) - before.rebuilds;
+	const frames = (await presented()).frames - before.frames;
+	// The picture: one render a presented frame (two more allowed for the frame in flight when the count began and
+	// the one the pause lands on).
+	expect(renders).toBeGreaterThan(20);
+	expect(renders).toBeLessThanOrEqual(frames + 2);
+	// The item has no track for the playhead to move, so its layer of shapes is not built again either.
+	expect((await settledCount(picture, 'data-rebuilds')) - before.shapes).toBe(0);
+	// The strip moved its playhead on those frames and built nothing again.
+	expect(draws).toBeGreaterThan(20);
+	expect(rebuilds).toBe(0);
+});
+
+test('a press that starts a box while a video plays pauses it on the frame shown, and the box is saved on that frame', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	const frame = page.getByTestId('video-frame');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	const presented = await watchPresented(page);
+	const box = await frame.boundingBox();
+	if (!box) throw new Error('the frame has no box');
+	await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+	await page.keyboard.press(' ');
+	await expect
+		.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.currentTime))
+		.toBeGreaterThan(0.5);
+	await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.35);
+	await page.mouse.down();
+	// At once: the film is six seconds long and would stop by itself at its end.
+	await expect
+		.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.paused), { timeout: 1500 })
+		.toBe(true);
+	const { atPress } = await presented();
+	if (atPress === null) throw new Error('no frame was presented before the press');
+	// The film would have played on under a slow drag.
+	await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.55, { steps: 4 });
+	await page.waitForTimeout(400);
+	await page.mouse.up();
+	await page.keyboard.press('2');
+	await expect(strip(page).locator('[data-row="objects"]')).toHaveAttribute('data-markers', '1');
+
+	// The playhead is on the frame the press was made on, to the frame.
+	const held = await film(page).evaluate((el: HTMLVideoElement) => el.currentTime);
+	expect(Math.abs(held - atPress)).toBeLessThan(0.01);
+	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as {
+		inserts: { shape_type: string; t_start: number }[];
+	};
+	expect(body.inserts.map((r) => r.shape_type)).toEqual(['bbox']);
+	// The frame's own time, not a moment inside it.
+	expect(Math.abs((body.inserts[0]?.t_start ?? -1) - atPress)).toBeLessThan(1e-6);
+});
+
+test('a frame the video presents after the press, before the seek that holds its frame has landed, does not move the box off the frame pressed on', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	// The race a quick press and release can lose, made to happen: a frame callback the browser had already queued
+	// arrives after the press paused the film, and the seek back into the frame pressed on lands late. The page's
+	// frame callbacks are wrapped so the test can deliver one more frame to whoever waits for the next, and a seek the
+	// page makes while `slow` is on lands two seconds later.
+	await page.addInitScript(() => {
+		type Callback = (now: number, meta: VideoFrameCallbackMetadata) => void;
+		const waiting = new Set<{ call: Callback; done: boolean }>();
+		// `held`: from the late frame until the slow seek lands, the browser's own frames wait, so the late one is the
+		// last word on the playhead until then.
+		const race = { slow: false, held: false, last: null as VideoFrameCallbackMetadata | null };
+		const request = HTMLVideoElement.prototype.requestVideoFrameCallback;
+		HTMLVideoElement.prototype.requestVideoFrameCallback = function (callback: Callback) {
+			const entry = { call: callback, done: false };
+			waiting.add(entry);
+			const fire = (now: number, meta: VideoFrameCallbackMetadata): void => {
+				if (race.held && !entry.done) {
+					request.call(this, fire);
+					return;
+				}
+				race.last = meta;
+				waiting.delete(entry);
+				if (!entry.done) callback(now, meta);
+			};
+			return request.call(this, fire);
+		};
+		const time = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+		Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+			...time,
+			set(this: HTMLMediaElement, value: number) {
+				if (!race.slow) return time?.set?.call(this, value);
+				setTimeout(() => {
+					race.slow = false;
+					race.held = false;
+					time?.set?.call(this, value);
+				}, 2000);
+			},
+		});
+		// Once the canvas has handled the press (which it keeps from every later listener, so this one listens before
+		// it and acts in the next task): the frame after the one shown arrives.
+		const lateFrame = (): void => {
+			const last = race.last;
+			if (!race.slow || last === null) return;
+			const late = {
+				...last,
+				mediaTime: last.mediaTime + 0.04,
+				presentedFrames: last.presentedFrames + 1,
+			};
+			// A copy: each callback asks for the next frame, which joins `waiting` as it is walked.
+			for (const entry of Array.from(waiting)) {
+				entry.done = true;
+				waiting.delete(entry);
+				entry.call(performance.now(), late);
+			}
+			race.held = true;
+		};
+		document.addEventListener('pointerdown', () => setTimeout(lateFrame, 0), true);
+		Object.assign(window, { race });
+	});
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	const frame = page.getByTestId('video-frame');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	const presented = await watchPresented(page);
+	const box = await frame.boundingBox();
+	if (!box) throw new Error('the frame has no box');
+	await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+	await page.keyboard.press(' ');
+	await expect
+		.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.currentTime))
+		.toBeGreaterThan(0.5);
+	await page.evaluate(() => ((window as unknown as { race: { slow: boolean } }).race.slow = true));
+	// Pressed and let go at once, inside the picture.
+	await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.35);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.55);
+	await page.mouse.up();
+	const { atPress } = await presented();
+	if (atPress === null) throw new Error('no frame was presented before the press');
+	await page.keyboard.press('2');
+	await expect(page.getByTestId('shape-count')).toHaveText('1');
+
+	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as { inserts: { t_start: number }[] };
+	// The box's time against the frame its press was made on, in milliseconds: the late frame was 40 ms on.
+	expect(body.inserts.map((r) => Math.round((r.t_start - atPress) * 1000))).toEqual([0]);
+	// And once the seek has landed the film stands on that frame, where the box is drawn.
+	await expect
+		.poll(() =>
+			film(page).evaluate(
+				(el: HTMLVideoElement, at) => Math.abs(el.currentTime - at) < 0.01,
+				atPress,
+			),
+		)
+		.toBe(true);
+	await expect(strip(page).locator('[data-row="objects"]')).toHaveAttribute('data-markers', '1');
 });

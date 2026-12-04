@@ -6,6 +6,10 @@
  *
  * Rectangles are in CSS pixels from the canvas's top left, with straight (not premultiplied) colours; the canvas is
  * sized in device pixels by the caller's `resize`. Drawn on demand: nothing animates unless the caller draws again.
+ *
+ * A caller holds its rectangles between draws: the array it passes is uploaded when it is another array than the one
+ * drawn last, and a draw of the same array uploads only the few rectangles passed `over` it (a playhead), so a frame
+ * that moves nothing else costs those and the draw call.
  */
 import { d, tgpu, type TgpuRenderPipeline, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { FrameMeter } from './perf.ts';
@@ -25,6 +29,8 @@ export class RectRenderer {
 	private capacity = 0;
 	private instances: VertexBuffer<typeof rectLayout> | null = null;
 	private bound: TgpuRenderPipeline | null = null;
+	/** The array the buffer holds from its start: a draw of the same one uploads none of it again. */
+	private held: Float32Array | null = null;
 	private destroyed = false;
 
 	private constructor(
@@ -80,21 +86,41 @@ export class RectRenderer {
 		return new RectRenderer(root, context, pipeline, view, meter);
 	}
 
-	/** Draw `rects` (`RECT_FLOATS` floats each, `count` of them) over a canvas `width` x `height` CSS pixels, cleared to
-	 *  transparent first. */
-	draw(rects: Float32Array, count: number, width: number, height: number): void {
+	/** Draw `rects` (`RECT_FLOATS` floats each, `count` of them), then `over` (whole rectangles, drawn last), over a
+	 *  canvas `width` x `height` CSS pixels, cleared to transparent first. `rects` is read as unchanged while it is the
+	 *  array drawn last: a caller that changes a rectangle passes a new array. */
+	draw(
+		rects: Float32Array,
+		count: number,
+		width: number,
+		height: number,
+		over: Float32Array | null = null,
+	): void {
 		if (this.destroyed || width <= 0 || height <= 0) return;
 		const { root, meter } = this;
 		meter?.begin();
-		if (count > this.capacity) {
+		const total = count + (over ? over.length / RECT_FLOATS : 0);
+		if (total > this.capacity) {
 			this.instances?.destroy();
-			this.capacity = Math.max(1024, 2 ** Math.ceil(Math.log2(count)));
+			this.capacity = Math.max(1024, 2 ** Math.ceil(Math.log2(total)));
 			this.instances = root.createBuffer(rectLayout.schemaForCount(this.capacity)).$usage('vertex');
 			this.bound = this.pipeline.with(rectLayout, this.instances);
+			this.held = null;
 		}
 		this.view.write({ size: d.vec2f(width, height) });
-		if (count > 0 && this.instances)
-			writeVertices(root, this.instances, rects.subarray(0, count * RECT_FLOATS));
+		if (this.instances) {
+			if (this.held !== rects) {
+				if (count > 0) writeVertices(root, this.instances, rects.subarray(0, count * RECT_FLOATS));
+				this.held = rects;
+			}
+			if (over && over.length > 0)
+				writeVertices(
+					root,
+					this.instances,
+					over,
+					count * RECT_FLOATS * Float32Array.BYTES_PER_ELEMENT,
+				);
+		}
 		const encoder = root.createCommandEncoder();
 		const pass = encoder.beginRenderPass({
 			colorAttachments: [
@@ -107,13 +133,13 @@ export class RectRenderer {
 			],
 			timestampWrites: meter?.timestampWrites(),
 		});
-		if (count > 0 && this.bound) this.bound.with(pass).draw(6, count);
+		if (total > 0 && this.bound) this.bound.with(pass).draw(6, total);
 		pass.end();
 		encoder.submit();
 		if (meter) {
 			meter.end();
-			meter.count('rectangles', count);
-			meter.calls(count > 0 ? 1 : 0);
+			meter.count('rectangles', total);
+			meter.calls(total > 0 ? 1 : 0);
 		}
 	}
 
