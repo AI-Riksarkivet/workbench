@@ -19,6 +19,7 @@
  */
 import type { MediaItem, MediaLink } from '#lib/api/media-links.svelte.ts';
 import type { SpatialGrid } from './atlas-grid.ts';
+import { perfWorkBegan, perfWorked } from '#lib/gpu/perf.ts';
 import { MAX_IN_FLIGHT, SIGN_CHUNK, TILE_PX } from './atlas-thumbs.ts';
 
 export interface ThumbWant {
@@ -177,12 +178,17 @@ export class ThumbLoader {
 		const mine = (): boolean => !this.#stopped && this.#state.get(key) === state;
 		void (async () => {
 			try {
+				const fetching = perfWorkBegan();
 				const response = await this.#fetch(url, {
 					signal: state.abort.signal,
 					credentials: 'same-origin',
 				});
 				if (!response.ok) throw new Error(`the viewer answered ${response.status}`);
-				const bitmap = await this.#decode(await response.blob());
+				const blob = await response.blob();
+				perfWorked('tileFetches', fetching);
+				const decoding = perfWorkBegan();
+				const bitmap = await this.#decode(blob);
+				perfWorked('imageDecodes', decoding);
 				if (!mine()) {
 					bitmap.close();
 					return;

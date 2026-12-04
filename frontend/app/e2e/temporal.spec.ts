@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Locator, Page, Request } from '@playwright/test';
 import { drawnPixels } from './canvas-pixels';
 import { ipc } from './mock-annotations';
+import { canvasReading } from './readings';
 import { expect, test, person, signIn, watchCsp } from './session';
 
 // The labeling canvas over a recording and a video: the demo's own, whose descriptor, parts, speakers, waveform and film
@@ -579,6 +580,75 @@ test('each frame a playing video presents is one render of the picture and no re
 	// The strip moved its playhead on those frames and built nothing again.
 	expect(draws).toBeGreaterThan(20);
 	expect(rebuilds).toBe(0);
+});
+
+test('the readout counts a strip’s layout and a pan’s mask pass inside a frame’s prepare, pixi’s render apart from its uploads and from the wait for the GPU, and a slow frame as a stall with the scripts behind it', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	// The next write of a buffer can be made slow, once, to make one frame that holds the main thread.
+	await page.addInitScript(() => {
+		const slow = window as unknown as { __slowWrites: number };
+		slow.__slowWrites = 0;
+		const write = GPUQueue.prototype.writeBuffer;
+		GPUQueue.prototype.writeBuffer = function (this: GPUQueue, ...args: Parameters<typeof write>) {
+			const until = performance.now() + slow.__slowWrites;
+			slow.__slowWrites = 0;
+			while (performance.now() < until);
+			return write.apply(this, args);
+		} as typeof write;
+	});
+	await page.goto('/projects/films/tasks/films-t1?project=films&perf=1');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
+	const PICTURE = 'labeling canvas (video)';
+
+	// The strip's rectangles were laid out before its first frame's callback: that work is in the frame's prepare.
+	await expect
+		.poll(async () => (await canvasReading(page, 'time strip')).phases?.done.ms?.count ?? 0)
+		.toBeGreaterThan(0);
+	const line = await canvasReading(page, 'time strip');
+	expect(line.rebuilds).toBeGreaterThan(0);
+	expect(line.phases.prepare.carriedMs?.count).toBe(line.rebuilds);
+
+	// A zoom of the picture, step by step: each step's mask pass runs after the render the step made, and is counted
+	// in the prepare of the next.
+	const frame = await page.getByTestId('video-frame').boundingBox();
+	if (!frame) throw new Error('the frame has no box');
+	await page.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2);
+	for (let step = 0; step < 4; step += 1) {
+		await page.mouse.wheel(0, -120);
+		await page.waitForTimeout(80);
+	}
+	await expect
+		.poll(async () => (await canvasReading(page, PICTURE)).phases?.prepare.carriedMs?.count ?? 0)
+		.toBeGreaterThan(0);
+	const picture = await canvasReading(page, PICTURE);
+	// pixi's render is its own phase beside the uploads, each of which is counted with its bytes; the wait for the GPU
+	// is `done`, and no figure is named "render".
+	expect(picture.phases.upload.totalCalls).toBeGreaterThan(0);
+	expect(picture.phases.upload.totalBytes).toBeGreaterThan(0);
+	expect(picture.phases.upload.calls?.max).toBeGreaterThan(0);
+	expect(picture.phases.upload.bytes?.max).toBeGreaterThan(0);
+	expect(picture.phases.done.ms?.count).toBeGreaterThan(0);
+	expect(Object.keys(picture).filter((key) => /^(render(?!er$)|frameMs)/.test(key))).toEqual([]);
+
+	// One upload made to take 80 ms inside pixi's render (a zoom step moves the stage, and pixi writes its uniforms as
+	// it renders): the frame is a stall whose time is its upload's, not its encoding's or its prepare's, with what the
+	// browser says ran in it.
+	await page.evaluate(() => ((window as unknown as { __slowWrites: number }).__slowWrites = 80));
+	await page.mouse.wheel(0, -120);
+	const slowed = async () =>
+		(await canvasReading(page, PICTURE)).stalls.recent.find((one) => one.uploadMs >= 60);
+	// The browser reports the long animation frame behind it a moment after the frame itself.
+	await expect.poll(async () => (await slowed())?.scripts?.length ?? 0).toBeGreaterThan(0);
+	const stall = (await slowed())!;
+	expect(stall.encodeMs + stall.prepareMs).toBeLessThan(stall.uploadMs / 2);
+	expect(stall.cpuMs).toBeGreaterThan(1000 / 60);
+	expect(stall.uploadCalls).toBeGreaterThan(0);
+	expect(stall.scripts?.length).toBeGreaterThan(0);
+	expect(stall.scripts?.some((script) => script.sourceURL !== '')).toBe(true);
 });
 
 test('a press that starts a box while a video plays pauses it on the frame shown, and the box is saved on that frame', async ({

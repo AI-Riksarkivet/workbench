@@ -388,6 +388,7 @@
 	let drawRaf = 0;
 	function requestDraw(): void {
 		if (drawRaf !== 0) return;
+		meter?.request();
 		drawRaf = requestAnimationFrame(() => {
 			drawRaf = 0;
 			draw();
@@ -421,6 +422,7 @@
 			rebuildThumbs();
 		}
 
+		meter?.encode();
 		const encoder = root.createCommandEncoder();
 		const pass = encoder.beginRenderPass({
 			colorAttachments: [

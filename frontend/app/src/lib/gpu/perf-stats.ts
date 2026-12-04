@@ -102,3 +102,64 @@ export function frameRate(starts: readonly number[], now: number): number | null
 	const span = newest - Math.min(...recent);
 	return span > 0 ? ((recent.length - 1) * 1000) / span : null;
 }
+
+/** A window of counts (upload calls, bytes) a frame: how many frames, their sum, and the nearest-rank spread. */
+export interface Tally {
+	count: number;
+	total: number;
+	median: number;
+	p95: number;
+	max: number;
+}
+
+/** The tally of `samples`; null when there are none. */
+export function tally(samples: readonly number[]): Tally | null {
+	const finite = samples.filter((v) => Number.isFinite(v) && v >= 0);
+	if (finite.length === 0) return null;
+	const sorted = finite.toSorted((a, b) => a - b);
+	return {
+		count: sorted.length,
+		total: sorted.reduce((sum, v) => sum + v, 0),
+		median: rank(sorted, 50),
+		p95: rank(sorted, 95),
+		max: sorted[sorted.length - 1]!,
+	};
+}
+
+/** The smallest step between two different values among `samples`: what a clock that rounds its readings cannot go
+ *  below. Null when fewer than two different values are held. */
+export function smallestStep(samples: readonly number[]): number | null {
+	const sorted = [...new Set(samples.filter((v) => Number.isFinite(v)))].toSorted((a, b) => a - b);
+	let step: number | null = null;
+	for (let i = 1; i < sorted.length; i += 1) {
+		const gap = sorted[i]! - sorted[i - 1]!;
+		if (step === null || gap < step) step = gap;
+	}
+	return step;
+}
+
+/** An interval between two animation frames this many times the usual one skipped a refresh. */
+export const MISSED_FACTOR = 1.5;
+
+/** What the intervals between animation frames say of the display's pace. */
+export interface Refreshes {
+	/** The usual interval: the median, which a display's refresh sets while most frames are on time. */
+	refreshMs: number;
+	/** The intervals over `MISSED_FACTOR` times that: a refresh, or several, went by with no frame. */
+	missed: number;
+}
+
+/** The pace of `intervals` (milliseconds between animation frames) and how many of them missed a refresh; null when
+ *  there are none. */
+export function refreshes(intervals: readonly number[]): Refreshes | null {
+	const finite = intervals.filter((v) => Number.isFinite(v) && v > 0);
+	if (finite.length === 0) return null;
+	const refreshMs = rank(
+		finite.toSorted((a, b) => a - b),
+		50,
+	);
+	return { refreshMs, missed: finite.filter((v) => v > MISSED_FACTOR * refreshMs).length };
+}
+
+/** A frame whose CPU work took over this many milliseconds held the main thread past a 60 Hz refresh: a stall. */
+export const STALL_MS = BUDGET_60;

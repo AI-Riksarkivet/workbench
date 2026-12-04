@@ -51,6 +51,7 @@
 	import { Input } from '@riksarkivet/ui/input';
 	import { loadAnnotations } from '#lib/api/annotations.api.ts';
 	import { documentPeaks } from '#lib/api/timeline.api.ts';
+	import { perfOpen } from '#lib/gpu/perf.ts';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
 	import type { MediaLink } from '#lib/api/media-links.svelte.ts';
 	import { sourceRenewal } from '#lib/media/media-source.ts';
@@ -249,6 +250,8 @@
 		const { app, image, meter } = ready;
 		const shapes = new ArrowDataPlugin(app);
 		shapes.meter = meter;
+		const opening = meter ? perfOpen(meter.name) : null;
+		shapes.opening = opening;
 		const im = new InteractionManager(app, shapes);
 		arrow = shapes;
 		interaction = im;
@@ -259,7 +262,16 @@
 		im.frameOf = () => ({ width: image.imageWidth, height: image.imageHeight });
 		im.onGestureStart = holdFrame;
 		void (async () => {
-			const loaded = await loadAnnotations(annotationsUrl);
+			const loaded = await loadAnnotations(
+				annotationsUrl,
+				undefined,
+				opening
+					? () => {
+							opening.arrived();
+							meter?.request();
+						}
+					: undefined,
+			);
 			if (!alive) return;
 			if (!loaded.ok) {
 				onerror?.(loaded.detail, loaded.status);
@@ -291,11 +303,12 @@
 	function watchFrames(): void {
 		const video = media as HTMLVideoElement | null;
 		if (!video || !('requestVideoFrameCallback' in video)) return;
-		const onframe = (_now: number, meta: VideoFrameCallbackMetadata) => {
+		const onframe = (now: number, meta: VideoFrameCallbackMetadata) => {
 			if (!alive || !stage) return;
 			// While a frame is held for a gesture, a frame the element presents is not shown: the picture and the
 			// playhead stay on the frame pressed on until the seek back into it lands (`holdFrame`).
 			if (heldFrame === null) {
+				stage.meter?.request(Math.min(now, meta.presentationTime));
 				stage.image.showVideoFrame(() => controller.setTimeCursor(meta.mediaTime));
 				if (lastFrame && meta.presentedFrames === lastFrame.frames + 1) {
 					const step = meta.mediaTime - lastFrame.mediaTime;

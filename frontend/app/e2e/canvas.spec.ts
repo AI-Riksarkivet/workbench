@@ -2,6 +2,7 @@ import type { BrowserContext, Locator, Page, Request } from '@playwright/test';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { openScreen } from './rail';
+import { canvasReading, copyReadings } from './readings';
 import { EDGE } from './ports';
 import type { MockIdentity } from './mock-oidc';
 
@@ -1995,4 +1996,164 @@ test('a person browses a project’s labeled work read-only, one item after anot
 	await expect(walk).toContainText('item 2 / 4');
 	await page.reload();
 	await expect(page.getByRole('navigation', { name: 'Browsing' })).toContainText('item 2 / 4');
+});
+
+const PHASES = ['wait', 'prepare', 'upload', 'encode', 'gpu', 'done'];
+
+/** One canvas's reading once its frames have been reported done by the GPU, which comes after their submission. */
+async function reported(page: Page, name: string) {
+	await expect
+		.poll(async () => (await canvasReading(page, name)).phases?.done.ms?.count ?? 0)
+		.toBeGreaterThan(0);
+	return canvasReading(page, name);
+}
+
+test('with perf=1 each of the five canvases reports the same six phases, and the page lists the work done off the frame and the intervals between animation frames', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const readout = (name: string) =>
+		page.locator(`[data-testid="perf-readout"][data-canvas="${name}"]`);
+	const drawing = async (name: string): Promise<void> => {
+		await expect
+			.poll(async () => Number(await readout(name).getAttribute('data-frames')))
+			.toBeGreaterThan(0);
+	};
+	const seen: Record<string, Awaited<ReturnType<typeof canvasReading>>> = {};
+
+	await page.goto('/datasets/lake~acme%24letters?max=atlas&perf=1');
+	await drawing('atlas');
+	seen['atlas'] = await reported(page, 'atlas');
+	await page.goto('/datasets/lake~acme%24letters?max=graph');
+	await drawing('graph');
+	seen['graph'] = await reported(page, 'graph');
+	// The player's page picture: a wheel over it is a frame someone asked for.
+	await page.goto('/datasets/lake~acme%24letters?row=letter-001&row=0');
+	await drawing('image stage');
+	const stage = await page.getByTestId('pixi-canvas').first().boundingBox();
+	if (!stage) throw new Error('the image stage has no box');
+	await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+	const before = Number(await readout('image stage').getAttribute('data-frames'));
+	await page.mouse.wheel(0, -120);
+	await expect
+		.poll(async () => Number(await readout('image stage').getAttribute('data-frames')))
+		.toBeGreaterThan(before);
+	seen['image stage'] = await reported(page, 'image stage');
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await drawing('time strip');
+	seen['time strip'] = await reported(page, 'time strip');
+	await openItem(page);
+	await drawing('labeling canvas');
+	seen['labeling canvas'] = await reported(page, 'labeling canvas');
+
+	for (const [name, reading] of Object.entries(seen)) {
+		expect(Object.keys(reading.phases), name).toEqual(PHASES);
+		for (const phase of PHASES)
+			expect(reading.phases[phase as 'wait'].about, `${name}: ${phase}`).not.toBe('');
+		for (const phase of ['wait', 'prepare', 'upload', 'encode', 'done'] as const)
+			expect(reading.phases[phase].ms?.count, `${name}: ${phase}`).toBeGreaterThan(0);
+		expect(reading.phases.upload.totalBytes, name).toBeGreaterThan(0);
+		expect(reading.cpuMs?.count, name).toBeGreaterThan(0);
+	}
+
+	const readings = await copyReadings(page);
+	// The picture and the pages before it were decoded off the frame; no worker runs, and no atlas picture was fetched.
+	expect(readings.offFrame.imageDecodes.count).toBeGreaterThan(0);
+	expect(readings.offFrame.imageDecodes.ms?.count).toBeGreaterThan(0);
+	expect(readings.offFrame.workerJobs).toEqual({ count: 0, ms: null });
+	expect(readings.offFrame.tileFetches).toEqual({ count: 0, ms: null });
+	expect(readings.animationFrames.intervalMs?.count).toBeGreaterThan(0);
+	expect(readings.animationFrames.refreshMs).toBeGreaterThan(0);
+	expect(readings.animationFrames.missed).toBeGreaterThanOrEqual(
+		readings.animationFrames.missedDuringStall ?? Number.NaN,
+	);
+});
+
+test('“Copy readings” carries an item’s opening, mark by mark, and a dragged box as an edit from its pointer-up to the frame submitted for it', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.goto('/projects/pages/tasks/pages-t1?project=pages&perf=1');
+	await ready(page);
+	await expect
+		.poll(async () => (await copyReadings(page)).spans?.open.at(-1)?.complete ?? false)
+		.toBe(true);
+	const open = (await copyReadings(page)).spans.open.at(-1)!;
+	expect(open.canvas).toBe('labeling canvas');
+	expect(open.marks.map((mark) => mark.name)).toEqual([
+		'label table arrived',
+		'columns read',
+		'first frame submitted',
+		'fills ready',
+		'masks ready',
+		'settled',
+	]);
+	const times = open.marks.map((mark) => mark.ms);
+	expect(times).toEqual(times.toSorted((a, b) => a - b));
+	expect((await copyReadings(page)).spans.edit).toEqual([]);
+
+	// The figure's box, chosen and dragged by its middle: the pointer-up commits the move.
+	await clickImage(page, FIGURE);
+	const from = await onScreen(page, FIGURE);
+	const to = await onScreen(page, { x: FIGURE.x + 12, y: FIGURE.y + 8 });
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await page.mouse.up();
+	await expect.poll(async () => (await copyReadings(page)).spans.edit.length).toBe(1);
+	const edit = (await copyReadings(page)).spans.edit[0]!;
+	expect(edit.canvas).toBe('labeling canvas');
+	expect(edit.marks.map((mark) => mark.name)).toEqual(['pointer-up', 'frame submitted']);
+	expect(edit.marks[1]!.ms).toBeGreaterThanOrEqual(0);
+	expect(Object.keys(edit.frame ?? {})).toEqual([
+		'prepareMs',
+		'uploadMs',
+		'uploadCalls',
+		'uploadBytes',
+		'encodeMs',
+	]);
+
+	// A release on the canvas that changes nothing (of a press begun beside it), and at once a rebuild from another
+	// cause (the box, still chosen, deleted from the keyboard): the shapes are built again, and that is no edit.
+	const rebuilds = async () => (await canvasReading(page, 'labeling canvas')).rebuilds ?? 0;
+	const built = await rebuilds();
+	const nowhere = await onScreen(page, { x: 140, y: 60 });
+	const heading = await page.getByRole('heading', { name: NAME }).first().boundingBox();
+	if (!heading) throw new Error('the item has no heading');
+	await page.mouse.move(heading.x + 2, heading.y + 2);
+	await page.mouse.down();
+	await page.mouse.move(nowhere.x, nowhere.y, { steps: 3 });
+	await page.mouse.up();
+	await page.keyboard.press('Delete');
+	await expect.poll(rebuilds).toBeGreaterThan(built);
+	expect((await copyReadings(page)).spans.edit).toHaveLength(1);
+});
+
+test('with perf=1 each frame of a pan waits from its own pointer event, not from the one before', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.goto('/projects/pages/tasks/pages-t1?project=pages&perf=1');
+	await ready(page);
+	await fitted(page);
+	await page.getByRole('button', { name: 'Pan', exact: true }).click();
+	const box = await page.locator('canvas').first().boundingBox();
+	if (!box) throw new Error('the canvas has no box');
+	const before = (await canvasReading(page, 'labeling canvas')).phases.wait.ms?.count ?? 0;
+	// Twenty steps a tenth of a second apart: a frame's wait is the time from its own step to its work beginning.
+	const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	for (let step = 1; step <= 20; step += 1) {
+		await page.mouse.move(from.x + step * 3, from.y + step * 2);
+		await page.waitForTimeout(100);
+	}
+	await page.mouse.up();
+	const wait = (await canvasReading(page, 'labeling canvas')).phases.wait.ms!;
+	expect(wait.count - before).toBeGreaterThanOrEqual(20);
+	expect(wait.median).toBeLessThan(50);
 });

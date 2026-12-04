@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A canvas's performance readout (`perf.ts`, #51): a small chip in a corner of the canvas with the rate and the
-	// median frame time, which opens the whole reading and "Copy readings". It exists only while `perf=1` is on: a
+	// median CPU time of a frame, which opens the whole reading and "Copy readings"; Alt and a click on the chip copies the
+	// readings with the panel left shut, so taking a reading draws nothing over the canvas. It exists only while `perf=1` is on: a
 	// canvas renders it only when it holds a meter. The meter is read four times a second while it is shown. A press on
 	// it stays its own: the canvas under it (a time strip seeks on a press) never sees it.
 	import * as Popover from '@riksarkivet/ui/popover';
@@ -13,6 +14,8 @@
 	let told = $state<string | null>(null);
 	/** The readings as text, shown to copy by hand where the clipboard refused them. */
 	let byHand = $state<string | null>(null);
+	/** Whether the chip says, for a moment, that the readings were copied from it. */
+	let copied = $state(false);
 
 	$effect(() => {
 		const source = meter;
@@ -23,16 +26,23 @@
 	});
 
 	const ABOUT =
-		'Performance readout. This canvas draws on demand, not continuously: frames a second is the rate while frames are being drawn, and an idle canvas shows none (not zero, not sixty). Frame time runs from the start of the work that produces a frame to the GPU reporting it done: "prepare" is the CPU’s part before the GPU is handed the frame, "render" the rest. When frames come faster than the GPU finishes them, each waits behind the ones before it, and its time includes that wait: the backlog says how many were in flight at the worst moment.';
+		'Performance readout. This canvas draws on demand, not continuously: frames a second is the rate while frames are being drawn, and an idle canvas shows none (not zero, not sixty). Every canvas reports the same phases of a frame: wait (from the request to the work beginning), prepare (the app’s CPU work), upload (every write to the GPU, with its calls and bytes), encode (building the commands, to their submission), GPU (the GPU’s own time, where the adapter gives it) and done (from the submission to the GPU reporting the work finished: a latency bound, with a floor of a few milliseconds). CPU is prepare, upload and encode together; a frame whose CPU is over 16.7 ms is a stall.';
 
 	const ms = (value: number): string => value.toFixed(value < 10 ? 2 : 1);
 	const spread = (d: Distribution): string =>
 		`${ms(d.median)} / ${ms(d.p95)} / ${ms(d.p99)} / ${ms(d.max)}`;
+	const bytes = (value: number): string =>
+		value < 1024
+			? `${value} B`
+			: value < 2 ** 20
+				? `${(value / 1024).toFixed(1)} KiB`
+				: `${(value / 2 ** 20).toFixed(1)} MiB`;
 
 	const chip = $derived.by(() => {
+		if (copied) return 'perf · readings copied';
 		if (reading === null || reading.frames === 0) return 'perf · no frames yet';
 		const rate = reading.rate === null ? 'idle' : `${Math.round(reading.rate)}/s`;
-		const median = reading.frameMs ? `${ms(reading.frameMs.median)} ms` : '…';
+		const median = reading.cpuMs ? `${ms(reading.cpuMs.median)} ms` : '…';
 		return `perf · ${rate} · ${median}`;
 	});
 
@@ -47,6 +57,17 @@
 			byHand = text;
 		}
 	}
+
+	/** Alt and a click on the chip: the readings are copied and the panel stays shut. */
+	function copyFromChip(e: MouseEvent): void {
+		if (!e.altKey) return;
+		e.preventDefault();
+		void copy().then(() => {
+			if (byHand !== null) return;
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		});
+	}
 </script>
 
 <Popover.Root>
@@ -55,7 +76,8 @@
 			'border-border bg-card/90 text-foreground focus-visible:ring-ring rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-4 tabular-nums shadow-sm backdrop-blur outline-none focus-visible:ring-2',
 			className,
 		]}
-		title={ABOUT}
+		title={`${ABOUT} Alt and a click copies the readings without opening this.`}
+		onclick={copyFromChip}
 		onpointerdown={(e: PointerEvent) => e.stopPropagation()}
 		data-testid="perf-readout"
 		data-canvas={meter.name}
@@ -81,37 +103,64 @@
 						<span class="text-muted-foreground">frames built their geometry again</span>
 					</dd>
 				{/if}
-				<dt class="text-muted-foreground">Frame time, ms</dt>
+				<dt class="text-muted-foreground">CPU, ms</dt>
 				<dd>
-					{#if reading.frameMs}
-						{spread(reading.frameMs)}
+					{#if reading.cpuMs}
+						{spread(reading.cpuMs)}
 						<span class="text-muted-foreground"
-							>median / p95 / p99 / max, last {reading.frameMs.count}</span
+							>median / p95 / p99 / max, last {reading.cpuMs.count}</span
 						>
 					{:else}
 						no frames yet
 					{/if}
 				</dd>
-				<dt class="text-muted-foreground" title={reading.prepareTime}>Prepare, ms</dt>
-				<dd title={reading.prepareTime}>{reading.prepareMs ? spread(reading.prepareMs) : '–'}</dd>
-				<dt class="text-muted-foreground" title={reading.renderTime}>Render, ms</dt>
-				<dd title={reading.renderTime}>{reading.renderMs ? spread(reading.renderMs) : '–'}</dd>
-				<dt class="text-muted-foreground">Backlog</dt>
-				<dd>
-					{reading.backlogMax === null
-						? '–'
-						: `${reading.backlogMax} frame${reading.backlogMax === 1 ? '' : 's'} in flight at most`}
+				<dt class="text-muted-foreground" title={reading.phases.wait.about}>Wait, ms</dt>
+				<dd title={reading.phases.wait.about}>
+					{reading.phases.wait.ms ? spread(reading.phases.wait.ms) : '–'}
 				</dd>
-				<dt class="text-muted-foreground">Over 16.7 / 33.3 ms</dt>
-				<dd>{reading.frameMs ? `${reading.frameMs.over16} / ${reading.frameMs.over33}` : '–'}</dd>
-				<dt class="text-muted-foreground">GPU time, ms</dt>
-				<dd>
-					{#if reading.gpuMs}
-						{spread(reading.gpuMs)}
-						<span class="text-muted-foreground">last {reading.gpuMs.count}</span>
+				<dt class="text-muted-foreground" title={reading.phases.prepare.about}>Prepare, ms</dt>
+				<dd title={reading.phases.prepare.about}>
+					{reading.phases.prepare.ms ? spread(reading.phases.prepare.ms) : '–'}
+				</dd>
+				<dt class="text-muted-foreground" title={reading.phases.upload.about}>Upload, ms</dt>
+				<dd title={reading.phases.upload.about}>
+					{#if reading.phases.upload.ms}
+						{spread(reading.phases.upload.ms)}
+						<span class="text-muted-foreground"
+							>{reading.phases.upload.calls?.max ?? 0} calls and {bytes(reading.phases.upload.bytes?.max ?? 0)} a frame at most; {reading.phases.upload.totalCalls.toLocaleString('en')} calls, {bytes(reading.phases.upload.totalBytes)} in all</span
+						>
 					{:else}
-						{reading.gpuTime.startsWith('not available') ? reading.gpuTime : 'no samples yet'}
+						–
 					{/if}
+				</dd>
+				<dt class="text-muted-foreground" title={reading.phases.encode.about}>Encode, ms</dt>
+				<dd title={reading.phases.encode.about}>
+					{reading.phases.encode.ms ? spread(reading.phases.encode.ms) : '–'}
+				</dd>
+				<dt class="text-muted-foreground" title={reading.phases.gpu.about}>GPU, ms</dt>
+				<dd title={reading.phases.gpu.about}>
+					{#if reading.phases.gpu.ms}
+						{spread(reading.phases.gpu.ms)}
+						<span class="text-muted-foreground">last {reading.phases.gpu.ms.count}</span>
+					{:else}
+						{reading.phases.gpu.about.startsWith('not available')
+							? reading.phases.gpu.about
+							: 'no samples yet'}
+					{/if}
+				</dd>
+				<dt class="text-muted-foreground" title={reading.phases.done.about}>Done, ms</dt>
+				<dd title={reading.phases.done.about}>
+					{reading.phases.done.ms ? spread(reading.phases.done.ms) : '–'}
+					<span class="text-muted-foreground"
+						>a latency bound{reading.phases.done.backlogMax === null
+							? ''
+							: `; ${reading.phases.done.backlogMax} in flight at most`}</span
+					>
+				</dd>
+				<dt class="text-muted-foreground">Stalls</dt>
+				<dd>
+					{reading.stalls.count}
+					<span class="text-muted-foreground">frames with over 16.7 ms of CPU</span>
 				</dd>
 				<dt class="text-muted-foreground">Drawn</dt>
 				<dd>

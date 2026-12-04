@@ -15,6 +15,7 @@ build/
 node_modules/
 .svelte-kit/
 test-results/
+perf-readings/
 .localbin/
 .playwright-cli/
 .claude/settings.local.json

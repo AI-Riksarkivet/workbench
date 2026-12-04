@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e perf-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -145,6 +145,13 @@ app-dev:
 # The app's Playwright suite on the BUILT app, behind edge.ts with its mock issuer and services.
 app-e2e:
 	bun --cwd=frontend/app run test:e2e
+
+# The canvases' performance readings (docs/PERFORMANCE.md): the gestures of `frontend/app/perf/gestures.ts` on the
+# stress items (`scripts/stress_items.py`) of a stack that is already running, one JSON per case under
+# `perf-readings/<commit>/`. A recording on this machine's GPU, never a gate. PERF_BASE names the stack's edge (the
+# local stack's by default), PERF_HEADED=1 runs it in a window, PERF_TRACE=1 keeps a DevTools trace of each opening.
+perf-readings:
+	bun --cwd=frontend/app run perf:readings
 
 # make image NAME=media    → .docker/media.dockerfile, built by Dagger (never docker); NAME=frontend is the app
 image:

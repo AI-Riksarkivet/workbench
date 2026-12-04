@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { distribution, frameRate, Ring, WINDOW } from './perf-stats.ts';
+import {
+	distribution,
+	frameRate,
+	refreshes,
+	Ring,
+	smallestStep,
+	tally,
+	WINDOW,
+} from './perf-stats.ts';
 
 describe('distribution', () => {
 	it('is null for an empty window, so an idle canvas shows no numbers', () => {
@@ -67,5 +75,26 @@ describe('frameRate', () => {
 	it('counts only the frames of the latest burst', () => {
 		// A burst long ago, then three frames 10 ms apart.
 		expect(frameRate([0, 10, 20, 5000, 5010, 5020], 5030)).toBeCloseTo(100);
+	});
+});
+
+describe('tally', () => {
+	it('sums and spreads the counts of a window, and is null with none', () => {
+		expect(tally([])).toBeNull();
+		expect(tally([0, 2, 2, 8])).toEqual({ count: 4, total: 12, median: 2, p95: 8, max: 8 });
+	});
+});
+
+describe('smallestStep', () => {
+	it('is the smallest gap between two different readings, and null with fewer than two', () => {
+		expect(smallestStep([0.2, 0.2])).toBeNull();
+		expect(smallestStep([0.5, 0.2, 0.2, 0.26])).toBeCloseTo(0.06);
+	});
+});
+
+describe('refreshes', () => {
+	it('reads the usual interval as the refresh, and counts the intervals that skipped one', () => {
+		expect(refreshes([])).toBeNull();
+		expect(refreshes([16.7, 16.6, 16.7, 33.4, 16.7, 50])).toEqual({ refreshMs: 16.7, missed: 2 });
 	});
 });

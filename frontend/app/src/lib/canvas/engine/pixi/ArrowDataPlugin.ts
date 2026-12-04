@@ -1,5 +1,6 @@
 import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js';
-import type { FrameMeter } from '#lib/gpu/perf.ts';
+import type { FrameMeter } from '#lib/gpu/frame.ts';
+import { perfWorkBegan, perfWorked, type OpenSpan } from '#lib/gpu/perf.ts';
 import type { Table } from 'apache-arrow';
 import type { ViewportBounds } from './types.js';
 import { isAxisAlignedRect, pointInPolygon } from '../interaction/geometry.js';
@@ -148,14 +149,28 @@ export function linkPath(
 
 export class ArrowDataPlugin {
 	private app: Application;
-	/** The performance readout's meter (`#lib/gpu/perf.ts`), told what each sync drew under `meterName`; null while
+	/** The performance readout's meter (`#lib/gpu/frame.ts`), told what each sync drew under `meterName`; null while
 	 *  the readout is off, which adds nothing. */
 	meter: FrameMeter | null = null;
 	meterName = 'shapes';
+	/** The opening of the item this layer draws, marked as the layer gets on (`#lib/gpu/perf.ts`); null while the
+	 *  readout is off, and on a layer that is not the item's own. */
+	opening: OpenSpan | null = null;
+	/** Masks whose pictures are being decoded, counted only while the readout is on (an opening waits for none). */
+	private decoding = 0;
 	private container: Container;
 	private colorFn: ColorFn;
 	private style: AnnotationStyle;
-	private dirty = false;
+	/** Whether what is drawn changed since the last sync. */
+	private stale = false;
+	private get dirty(): boolean {
+		return this.stale;
+	}
+	/** With the readout on, a change made while a pointer's release is handled is that release's edit. */
+	private set dirty(value: boolean) {
+		this.stale = value;
+		if (value) this.meter?.changed();
+	}
 
 	// Pixi-native: one Container per group → toggle .visible for instant show/hide
 	private groupContainers = new Map<string, Container>();
@@ -501,12 +516,13 @@ export class ArrowDataPlugin {
 		return true;
 	}
 
-	sync(): void {
+	/** Build the shapes again when what is drawn changed; `forView` when a moved view asked for it. */
+	sync(forView = false): void {
 		if (!this.table || !this.dirty) return;
-		// The frame this rebuild leads to is timed from here (`#lib/gpu/perf.ts`): the rebuild is its cost.
-		this.meter?.prepare();
-		this.meter?.rebuilt();
-		this.dirty = false;
+		// The frame this rebuild leads to is timed from here (`#lib/gpu/frame.ts`): the rebuild is its cost.
+		this.meter?.begin();
+		this.meter?.rebuilt(forView);
+		this.stale = false;
 
 		const table = this.table;
 		this.numRows = table.numRows;
@@ -558,6 +574,7 @@ export class ArrowDataPlugin {
 				this.shapeTypeStr[i] = engineShape(shapeCol ? String(shapeCol.get(i) ?? '') : '');
 				this.maskStr[i] = maskCol ? String(maskCol.get(i) ?? '') : '';
 			}
+			this.opening?.mark('columns read');
 
 			// Table changed — release every mask; syncMasks() decodes those within reach again.
 			this.releaseMasks();
@@ -765,8 +782,33 @@ export class ArrowDataPlugin {
 		// under us (a vertex drag, an undo, a reload renumbering rows), and an edge left pointing at
 		// where a shape used to be is worse than no edge at all.
 		this.drawLinks();
+		this.markOpening();
 		this.app.render();
-		this.meter?.prepared();
+		this.meter?.abandon();
+	}
+
+	/** The item's opening, at the render that follows: pixi draws the outlines and the fills in the first frame after
+	 *  the columns were read. */
+	private markOpening(): void {
+		const opening = this.opening;
+		const meter = this.meter;
+		if (!opening || !meter || !opening.has('columns read') || opening.has('first frame submitted'))
+			return;
+		meter.atSubmit((at) => {
+			opening.mark('first frame submitted', at);
+			opening.mark('fills ready', at);
+		});
+	}
+
+	/** The item's opening, in pixi's prerender step: once no mask within reach is being decoded or waits for its
+	 *  texture, the masks are ready when this render is submitted, and the canvas settled when the GPU finished it. */
+	private markSettling(): void {
+		const opening = this.opening;
+		const meter = this.meter;
+		if (!opening || !meter || !opening.has('columns read') || opening.has('masks ready')) return;
+		if (this.decoding > 0 || this.maskArrived.length > 0) return;
+		meter.atSubmit((at) => opening.mark('masks ready', at));
+		meter.atDone((at) => opening.mark('settled', at));
 	}
 
 	/** What the sync drew, for the performance readout: the shapes past the culling, by kind, the vertices of their
@@ -928,15 +970,33 @@ export class ArrowDataPlugin {
 		this.maskSprites.set(i, sprite);
 		this.maskContainer.addChild(sprite);
 		this.placeMask(i, sprite);
+		const began = perfWorkBegan();
+		if (began >= 0) this.decoding += 1;
 		void decodeMask(this.maskStr[i]!).then((bitmap) => {
-			if (bitmap === null) return; // not a picture the browser decodes: the mask stays empty
+			if (began >= 0) this.decoding -= 1;
+			perfWorked('imageDecodes', began);
+			if (bitmap === null) {
+				// Not a picture the browser decodes: the mask stays empty. An opening that waited for it alone settles
+				// at the next render.
+				if (this.opening && !this.opening.has('settled')) this.requestRender();
+				return;
+			}
 			this.maskArrived.push({ i, sprite, bitmap });
 			this.requestFrame();
 		});
 	}
 
 	/** pixi's prerender step: the decoded masks waiting get their textures, uploaded by this render. */
-	private readonly uploadHook = { prerender: (): void => void this.takeArrived() };
+	private readonly uploadHook = {
+		prerender: (): void => {
+			// The meter's own prerender step ran first, so this is inside pixi's render: its time is moved to the
+			// frame's prepare, where the rest of the mask pass is.
+			const began = this.meter ? performance.now() : 0;
+			this.takeArrived();
+			this.markSettling();
+			this.meter?.carry(began);
+		},
+	};
 
 	/** Give decoded masks their texture, each uploaded by the render that follows: `UPLOADS_WHILE_MOVING` while the view
 	 *  moves, `UPLOADS_AT_REST` while it rests. A mask released or reloaded while it decoded is dropped, and past the
@@ -1203,6 +1263,9 @@ export class ArrowDataPlugin {
 	 *  each step itself, so this frame adds no render for them; once it rests, this frame renders until none wait. */
 	private requestFrame(): void {
 		if (this.renderFrame !== 0) return;
+		// With the readout on, the frame is asked for now, and the ask is the meter's only once a render follows: a
+		// frame that only places masks draws nothing and answers no ask.
+		const asked = this.meter ? performance.now() : 0;
 		this.renderFrame = requestAnimationFrame(() => {
 			this.renderFrame = 0;
 			const moved = this.viewMoved;
@@ -1212,11 +1275,22 @@ export class ArrowDataPlugin {
 			const view = this.viewportBounds;
 			if (moved && view !== null && !within(view, this.shapeReach)) {
 				this.viewSyncs += 1;
-				this.dirty = true;
-				this.sync(); // renders
+				this.meter?.request(asked);
+				// Set past the setter: a rebuild a moved view asks for is nobody's edit.
+				this.stale = true;
+				this.sync(true); // renders
 			} else {
-				if (moved) this.syncMasks();
-				if (render || (!moved && this.maskArrived.length > 0)) this.app.render();
+				if (moved) {
+					// The mask pass a moved view asks for renders nothing itself: with the readout on, its time is
+					// carried into the prepare of the frame that draws what it placed.
+					const began = this.meter ? performance.now() : 0;
+					this.syncMasks();
+					this.meter?.carry(began);
+				}
+				if (render || (!moved && this.maskArrived.length > 0)) {
+					this.meter?.request(asked);
+					this.app.render();
+				}
 			}
 			if (this.maskArrived.length > 0) this.requestFrame();
 		});

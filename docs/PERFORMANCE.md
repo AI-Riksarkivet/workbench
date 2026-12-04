@@ -10,11 +10,13 @@ is off: no timer, no allocation and no timestamp query, and the GPU device is re
 1. Open any page with `perf=1` in its address, for example `/datasets/<id>?max=atlas&perf=1`. The switch is read once,
    when the app starts, and kept in that tab until `perf=0` or the tab closes, so it survives the sign-in round trip and
    moving around the app. It is never written into a saved view or a view's link.
-2. Each canvas shows a small chip in a corner: `perf · <frames a second> · <median frame time>`.
+2. Each canvas shows a small chip in a corner: `perf · <frames a second> · <median CPU time of a frame>`.
 3. Do the thing you want measured for a few seconds: pan, zoom, play, draw.
-4. Open the chip (click it, or Tab to it and press Enter) and press **Copy readings**. The JSON holds every canvas on the
-   page, with the browser, each canvas's GPU adapter, the device pixel ratio and each canvas's size. Paste it into the
-   issue.
+4. Open the chip (click it, or Tab to it and press Enter) and press **Copy readings**; or hold Alt and click the chip,
+   which copies the same with the panel left shut, so nothing is drawn over the canvas. The JSON holds every canvas on the
+   page, with the browser, each canvas's GPU adapter, the device pixel ratio and each canvas's size, and the page's own
+   readings: the spans, the work done off the frame, the long animation frames and the intervals between animation
+   frames. Paste it into the issue.
 
 For many annotations on the labeling canvas, the local stack has stress items:
 `uv run python scripts/stress_items.py --base http://127.0.0.1:8700` makes the project `perf-stress` with pictures
@@ -23,42 +25,93 @@ canvas's address with `perf=1`. It runs only against the loopback with sign-in o
 Run again, it finds that project and adds only the items or annotations it lacks. The annotator has no door that deletes
 a project, so to start afresh, freeze and archive the project on its Settings tab; the next run makes a new one.
 
+## Readings by script
+
+`make perf-readings` takes the same readings without a hand on the mouse: the gestures in
+`frontend/app/perf/gestures.ts`, driven by Playwright in Chromium at 1600 × 1000 and a device pixel ratio of 1, on the
+stress items of a stack that is already running (`make local`, then the stress script above). It writes one JSON per
+case under `perf-readings/<commit>/` (`<commit>-dirty` with uncommitted changes under `frontend/`; the folder is not
+tracked), each holding what "Copy readings" copies:
+
+| Case | What it does |
+|---|---|
+| `open-p500`, `open-p5000` | opens the item `PERF_RUNS` times (5), each from a new page, and keeps each run's reading |
+| `edit-drag-end-p5000` | chooses and drags `PERF_EDITS` shapes (10); each drag's end is one edit span |
+| `new-shape-p5000` | draws and classes `PERF_EDITS` boxes on the item of 5,000 shapes, 748 of them masks |
+| `pan-p5000` | pans the item of 5,000 shapes in `PERF_PANS` steps (40), 100 ms apart, with the Pan tool |
+| `video-playing` | plays the video with 20 tracks from its start to its end, and adds the element's own dropped-frame count and length |
+
+`PERF_BASE` names the stack's edge (`http://127.0.0.1:8700`). `PERF_TRACE=1` also keeps a DevTools trace of the first
+opening of each item (`open-<item>.trace.json`, for the Performance panel, where the spans are on the Timings track).
+`PERF_HEADED=1` runs in a window on the machine's display. A case that edits claims its item while it runs and releases
+it after, and its page's saves are refused before they leave the browser, so the stress items stay as they were made.
+The numbers depend on the hardware: they are recorded for a commit and compared by a person, and no gate reads them.
+
 ## What each number means
 
 The canvases draw on demand, not continuously. A frame is one draw the canvas was asked for.
 
 - **Frames a second**: the rate frames were produced at over the last second they were being produced. A canvas that is
   still shows **idle**, not zero and not sixty.
-- **Frame time**: from the start of the work that produces the frame to the GPU reporting the submitted work done
-  (`GPUQueue.onSubmittedWorkDone`), plus the delivery of that completion callback. It does not cover the compositor
-  putting the frame on screen. It is split in two, each with its own distribution:
-  - **prepare**: the CPU's part before the GPU is handed the frame. On the atlas, the graph and the time strip, that is
-    the draw up to its submit: uniforms, buffers and encoding. On the image stage and the labeling canvas, it is the
-    app's own rebuild that led to pixi's render: the annotation layer's sync (culling, a Graphics rebuilt per group and
-    colour with every shape drawn into it, the mask pass) or the stage's transform. A render no rebuild led to, such as a
-    pan that only moves the stage, is still a frame, and its prepare is zero.
-  - **render**: the rest. On pixi that is its own render (scene walk, batching, encoding) and the GPU's work. On the
-    TypeGPU canvases it is the GPU's work after the submit.
+- **The six phases**, the same on every canvas, timed by one wrapper (`frontend/app/src/lib/gpu/frame.ts`), each with
+  its own distribution:
+  - **wait**: from the request for the frame to its work beginning. The request is a pointer or wheel event's own time
+    on the image stage, the time a video frame was presented, the label table's bytes arriving, or the moment a draw was
+    scheduled for the next animation frame (the atlas, the graph, the time strip, the labeling canvas's mask frames). A
+    frame nobody announced (a hover's highlight, rendered at once) has no wait sample.
+  - **prepare**: the app's CPU work for the frame, less the uploads made inside it. On the atlas, the graph and the
+    time strip it runs from the start of the draw to the command encoder, and on the time strip it includes the
+    rectangle layout, which runs when the strip's inputs change, before the frame's callback (`carriedMs` gives that
+    part). On the image stage and the labeling canvas it is the app's own rebuild before pixi renders: the annotation
+    layer's sync (culling, a Graphics rebuilt per group and colour with every shape drawn into it, the mask pass) or the
+    stage's transform, with the mask pass a pan leaves for the frame after it (`carriedMs` again) and the hand-over of
+    decoded masks to their textures in pixi's prerender step. The mask pass of a pan's last step waits for whichever
+    frame comes next, which may be much later and for another reason: its time is in that frame's prepare, and the
+    time the canvas sat idle between the two is in nothing. A render no rebuild led to, such as a pan that only moves
+    the stage, has a prepare of zero.
+  - **upload**: every write of a buffer or a texture to the canvas's GPU device since the frame before, wherever it was
+    made: `queue.writeBuffer`, `queue.writeTexture`, `queue.copyExternalImageToTexture`, and a buffer created mapped
+    (pixi fills a new buffer that way), from its creation to its unmap. Given as milliseconds on the main thread, calls
+    and bytes, a frame and in all. An external image (a mask's bitmap, a video frame) is counted at 4 bytes a texel.
+    The GPU's own time covers render passes only, so this is the only account of what an upload costs.
+  - **encode**: building the GPU commands up to their submission, less the uploads inside it. On the atlas, the graph
+    and the time strip, from the command encoder to the submit. On the image stage and the labeling canvas it is pixi's
+    own synchronous render, from its `prerender` step to its `postrender` step: the scene walk, the tessellation of
+    changed Graphics, batching, encoding and the submit.
+  - **GPU**: the render passes' own begin and end timestamps, where the adapter offers `timestamp-query`. The atlas,
+    the graph and the time strip draw one pass a frame, which carries them. The image stage and the labeling canvas
+    draw through pixi, which asks for no such feature and names no timestamp writes: while the readout is on, the stage
+    hands pixi a device made with the feature (pixi's own request plus `timestamp-query`), and each render pass pixi's
+    encoder system begins in a frame carries a begin and an end stamp, added to the descriptor it is about to pass on;
+    the frame's GPU time is the sum of those passes (a frame with more than 8 is not sampled). Read in pixi 8.23.0,
+    three kinds of pass are begun elsewhere and are in no sample: a texture's mipmaps, a depth copy, and a clear made
+    outside a frame. With the readout
+    off, pixi makes its own device and nothing is added. It is sampled on the frames whose passes carried the writes:
+    while one read is in flight, the frames after it carry none. `resolutionMs` is the smallest step between two of the
+    samples held, which is what the timestamps are rounded to at most: measured 2026-12-05 in Chromium started with
+    `--enable-unsafe-webgpu` (as the browser suite and the reading scripts start it), 0.000032 ms, so nothing there
+    rounds them to 100 µs. A browser started without that flag was not measured.
+  - **done**: from the submission to the GPU reporting the work finished (`GPUQueue.onSubmittedWorkDone`). It is a
+    latency bound and not a cost: it includes the delivery of that callback (a floor of a few milliseconds) and waiting
+    behind the frames submitted before it, and it does not cover the compositor putting the frame on screen.
+    `backlogMax` is the most frames in flight at once over the window: 1 means none waited.
+- **CPU**: `prepare + upload + encode`, a frame's time on the main thread. It is what the chip shows.
+- **Stalls**: a frame whose CPU time was over 16.7 ms held the main thread past a 60 Hz refresh. That is a main-thread
+  stall, and says nothing by itself about a refresh being missed (see the intervals below). Each canvas counts its
+  stalls and keeps the latest 16 with their phases, and each is given the scripts of the browser's long animation
+  frames that overlap it. The browser reports a long animation frame only from 50 ms, so a stall shorter than that
+  carries its phases and `scripts: null`. A stall runs from the first work counted in its frame: an upload or a
+  carried pass before the frame began starts it, when the frame followed within a refresh (16.7 ms); otherwise it
+  starts where the frame's own work began.
 - **Rebuilt**: how many of the frames the canvas built its geometry again for: every rectangle of a time strip, every
   shape of the annotation layer. Shown only on a canvas that counts them (the time strip, the labeling canvas). A frame that only moves what the canvas holds is not one: a playing video draws a
   frame of the picture and a frame of the strip for each frame it presents, and rebuilds the strip for none of them
   (its playhead is one rectangle drawn over the rest); the annotation layer is rebuilt on a frame only while a track's
   box moves with the playhead.
-- **Backlog**: when frames are submitted faster than the GPU finishes them, each one waits behind the ones before it,
-  and its time includes that wait. The readout gives the most frames in flight at once over the window: 1 means none
-  waited. A backlog is a real cost, not a measuring error.
 - **Distribution**: the median, the 95th and 99th percentile and the maximum over the last 240 frames (about four
-  seconds at 60 a second), nearest-rank, so each is a frame that really took that long. It also gives how many of those
-  frames took over 16.7 ms (a 60 Hz refresh missed) and over 33.3 ms.
-- **GPU time**: the render passes' own begin and end timestamps, where the adapter offers `timestamp-query`. The atlas,
-  the graph and the time strip draw one pass a frame, which carries them. The image stage and the labeling canvas draw
-  through pixi, which asks for no such feature and names no timestamp writes: while the readout is on, the stage hands
-  pixi a device made with the feature (pixi's own request plus `timestamp-query`), and each render pass pixi begins in
-  a frame carries a begin and an end stamp, added to the descriptor pixi's encoder system is about to pass on; the
-  frame's GPU time is the sum of its passes (a frame with more than 8 passes is not sampled). With the readout off,
-  pixi makes its own device and nothing is added. It is sampled on the frames whose passes carried the writes: while
-  one read is in flight, the frames after it carry none. Chrome rounds these timestamps to 100 µs unless it was started
-  with WebGPU developer features on (`chrome://flags/#enable-webgpu-developer-features`).
+  seconds at 60 a second), nearest-rank, so each is a frame that really took that long, with how many of them were over
+  16.7 ms and over 33.3 ms. Calls and bytes a frame are given as a count, a total, the median, the 95th percentile and
+  the maximum.
 - **Drawn and draw calls**: counted by each canvas. The atlas gives points, pictures and its one or two draw calls. The
   graph gives nodes, edges and draw calls. The time strip gives rectangles in one draw call. pixi 8 reports no
   draw-call count, so the image stage and the labeling canvas give what the app counts instead: the shapes past the
@@ -86,9 +139,62 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   whose cell left the view. The readout gives `pictures` (drawn), `picture tiles MiB` (16 while on, 0 off) and
   `picture tiles held`.
 
+## What the page reports beside its canvases
+
+- **Spans** (`spans`), which are not frames. An **open** is one item opening on the labeling canvas, from its label
+  table's bytes arriving, through its marks in milliseconds from then: `columns read` (the Arrow columns are in the
+  layer's arrays), `first frame submitted`, `fills ready`, `masks ready` (no mask within reach of the view is being
+  decoded or waits for its texture, and the frame that drew the last of them is submitted) and `settled` (the GPU
+  reported that frame finished). pixi draws a shape's outline and its fill in one frame, so today `fills ready` is the
+  moment of `first frame submitted`. An **edit** runs from a pointer-up on the labeling canvas (the event's own time)
+  to the submission of the frame that rebuilt the shapes for what that release changed, and carries that frame's
+  prepare, upload (milliseconds, calls, bytes) and encode. The change must be made while the release is handled (its
+  handler and the reactive update it starts); a rebuild for any other cause, however soon after (a key, a reload, a
+  playhead moving a track's box, a moved view), is not an edit. Each span is also a
+  User Timing measure (`workbench.open: <mark>`, `workbench.edit`), so a DevTools trace shows it on its Timings track.
+- **Work done off the frame** (`offFrame`), each kind with a count and the distribution of how long one took from its
+  start to its result: `imageDecodes` (`createImageBitmap` of a brush mask, a picture, an atlas picture),
+  `tileFetches` (an atlas picture's download) and `workerJobs` (the app starts no worker today, so it reads 0).
+- **Long animation frames** (`longAnimationFrames`): the browser's own `long-animation-frame` entries, each with its
+  length, how much of it blocked input, how long ran before its rendering update, and the scripts behind it by
+  invoker, source and function.
+- **Intervals between animation frames** (`animationFrames`), read by a `requestAnimationFrame` loop that runs only
+  while the readout is on. In a window on a display they follow its refresh: `refreshMs` is the usual interval, `missed`
+  the intervals over one and a half times that, and `missedDuringStall` those among them that overlap a canvas's stall
+  (each canvas's latest 240, more than the intervals held) or a long animation frame. A missed refresh outside any stall was not the main thread's doing. A headless browser has
+  no display, and its intervals are the browser's own pacing (measured 2026-12-05: 16.7 ms), so take this number from a
+  headed run (`PERF_HEADED=1`).
+
 ## What the numbers do not say
 
 A software adapter (SwiftShader, llvmpipe and the like: the readout says so, from `isFallbackAdapter` or the adapter's
 name) renders on the CPU, so its numbers show only that the readout works. They say nothing about a real GPU. The
-browser suite and any headless run use one. Take readings in a desktop Chrome or Edge on the machine's own GPU, with
-nothing else heavy running, and say which machine.
+browser suite uses one. A headless browser is not the same thing as a software adapter: started with the machine's GPU
+(`frontend/app/perf/playwright.config.ts`: ANGLE on Vulkan, the blocklist off), headless Chromium draws on the hardware
+adapter, and every reading names the adapter it was taken on. What a headless run cannot give is a display's refresh.
+Take readings with nothing else heavy running, and say which machine.
+
+## The baseline on the pixi canvas
+
+Taken 2026-12-05 by `make perf-readings` with `PERF_TRACE=1`, at commit `7b74a6e1` with the change that adds these
+readings not yet committed (each file says so), on an NVIDIA GB10 (the adapter's vendor reads `nvidia`, not a software
+adapter), in Playwright's headless Chromium 159.0.8154.6 on ANGLE over Vulkan, 1600 × 1000, device pixel ratio 1. The
+machine was shared and not quiet (load average 9 to 11 while it ran). The readings are in
+`docs/perf-baselines/2026-12-05-pixi/`, one JSON per case; milliseconds, the median with the range in brackets.
+
+| Case | Reading |
+|---|---|
+| Open, 500 shapes (75 masks), 5 runs | columns read 4 (2–6) · first frame submitted and fills ready 25 (15–28) · masks ready 232 (218–238) · settled 237 (221–242) · 75 decodes · about 161 upload calls, 6.6 MB |
+| Open, 5,000 shapes (748 masks), 5 runs | columns read 14 (8–15) · first frame submitted and fills ready 122 (116–137) · masks ready 476 (434–578) · settled 686 (634–806) · 749 decodes, the median one 340 to 487 ms from its start · about 800 upload calls, 28.2 MB |
+| The first frame of that opening | CPU 114 to 136: prepare 74 to 93, encode 31 to 45, upload 1 to 2 in 17 calls, 7.3 MB; a stall each run, in the script behind `Response.arrayBuffer.then` |
+| One drag-end edit at 5,000 shapes, 10 edits | pointer-up to frame submitted 26 (20–34): prepare 1.7 to 4.3, upload 1.8 to 3.2 in 14 calls, 6.97 MB, encode 14 to 25; every one a stall |
+| One new shape at 5,000 shapes and 748 masks, 10 shapes | pointer-up to frame submitted 75 (53–122): prepare 37 to 94, upload 1.6 to 3.3 in 14 calls, 6.97 MB, encode 12 to 22; each new shape set off 748 mask decodes again (8,229 in all after ten) |
+| Video with 20 tracks, played to its end (6 s) | 150 frames presented, none dropped, no stall. Picture and labels: CPU median 1.4, 95th percentile 2.1, most 10.2; upload 0.4 a frame, 537 kB at most; rebuilt on 152 of 160 frames. Time strip: CPU median 0.2, 95th percentile 0.9, most 3.3; rebuilt on 13 of 152 frames |
+
+The GPU's own time was under a quarter of a millisecond a frame in every case (0.14 median on the picture of 5,000
+shapes): the cost is on the main thread. The DevTools trace of the first opening of 5,000 shapes (806 ms to settled,
+598 ms of it with the main thread busy) names three tasks: 361 ms from the label table's arrival, which holds the
+columns' read, the rebuild and pixi's render of the first frame (about 120 ms between them) and, around them, the
+page's own reaction to 5,000 annotations (188 ms of microtasks, 96 ms of style and layout); 114 ms after it; and 38 ms
+handing the masks their textures. Its build is minified, so the trace names no function of the app's. The trace is
+28 MB and is not kept in git.

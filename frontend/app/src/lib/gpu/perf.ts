@@ -1,6 +1,6 @@
 /**
- * The performance readout every canvas reports through (#51): opt-in by `perf=1` in the address, and nothing at all
- * without it.
+ * The performance readout every canvas reports through (#51, #62): opt-in by `perf=1` in the address, and nothing at
+ * all without it.
  *
  * **Opt-in.** `startPerf` reads the address once, when the app starts (`hooks.client.ts`): `perf=1` turns the readout
  * on and `perf=0` off, and either is kept in this tab's sessionStorage, so the readout survives the sign-in round trip
@@ -8,36 +8,67 @@
  * starts without it. `perf` is not part of a dataset's link (`#lib/dock/link.ts` leaves it as a page parameter of its
  * own) and never of a saved view.
  *
- * **Zero cost when off.** `perfMeter` answers null, so a canvas holds no meter and its every call is `meter?.…`: one
- * null check per frame, its arguments never evaluated, no timer, no allocation, no timestamp query, no DOM. The device
- * a canvas creates is requested exactly as before (`webgpu.ts` asks for `timestamp-query` only when this is on).
+ * **Zero cost when off.** `perfMeter` and `perfOpen` answer null and `perfWorkBegan` a negative, so a canvas holds no
+ * meter and its every call is `meter?.…`: one null check, its arguments never evaluated, no timer, no allocation, no
+ * observer, no timestamp query, no DOM. The device a canvas creates is requested exactly as without it (`webgpu.ts`
+ * asks for `timestamp-query` only when this is on), and none of its methods is covered.
  *
- * **What is measured.** A canvas draws on demand, so a frame is one draw it was asked for:
- * - frame time: from the start of the work that produces the frame to the GPU reporting the submitted work done
- *   (`GPUQueue.onSubmittedWorkDone`) on the canvas's own device, split in two. "Prepare" is the CPU's part before the
- *   GPU is handed the frame: for a TypeGPU canvas the draw up to its submit, for a pixi stage the app's own rebuild that
- *   led to the render (`prepare()`, from the top of the annotation layer's sync or the stage's redraw) up to pixi's
- *   render. "Render" is the rest: for pixi its own render (scene walk, batching, encoding) and the GPU's work; for
- *   TypeGPU the GPU's work after the submit. A pixi render no rebuild led to (a pan that only moves the stage) is still
- *   a frame, its prepare zero. Each includes the delivery of the completion callback, so it is an upper bound, and
- *   none includes the compositor showing the frame on screen. When frames are submitted faster than the GPU finishes
- *   them, each one's render includes the wait behind the ones before it: the backlog, reported as the most frames in
- *   flight at once.
- * - GPU time: the render passes' own begin and end timestamps (`timestamp-query`), where the adapter offers the
- *   feature. A TypeGPU canvas's one pass carries them itself. A pixi stage's device is made with the feature while the
- *   readout is on (`pixiTimedGpu`), and each render pass of its frame carries them (`PixiPassStamps`), summed. Sampled
- *   on the frames whose passes carried the writes: while one read is in flight the next frames carry none.
- * - what was drawn and the draw calls: counted by the canvas, where it knows them.
- * - rebuilds: the frames the canvas built its geometry again for (`rebuilt`), where it holds geometry between frames.
- *   A frame that only moves what is held (a playhead, a video's next picture) is not one.
+ * **What is measured.**
+ * - Each canvas's frames, in the same six phases on every canvas, by one wrapper (`frame.ts`): wait, prepare, upload,
+ *   encode, GPU and done, with what was drawn, the rebuilds and the stalls (a frame whose CPU time was over 16.7 ms).
+ * - Spans, which are not frames: opening an item (`OpenSpan`: the label table arrived, its columns read, the first
+ *   frame submitted, fills ready, masks ready, settled) and an edit (a pointer-up to the submission of the frame that
+ *   rebuilt for it). Each is also a User Timing measure (`workbench.open: …`, `workbench.edit`), so a DevTools trace
+ *   shows it on its timeline.
+ * - Work done off the frame, each kind with a count and a duration: image decodes, worker jobs, tile fetches.
+ * - Long animation frames: the browser's own `long-animation-frame` entries with the scripts behind each, which it
+ *   reports from 50 ms. A canvas's stall is given the scripts of the entries that overlap it.
+ * - The intervals between animation frames, read by a loop of its own while the readout is on. On a display they
+ *   follow its refresh, so one over one and a half times the usual interval is a refresh missed; a missed refresh
+ *   that overlaps no stall and no long animation frame was not the main thread's doing.
  */
-import type { Application, GpuEncoderSystem, WebGPURenderer } from 'pixi.js';
-import type { TgpuQuerySet, TgpuRoot } from 'typegpu';
-import { distribution, frameRate, Ring, WINDOW, type Distribution } from './perf-stats.ts';
+import {
+	FrameMeter,
+	type CanvasReading,
+	type FrameCost,
+	type MeterHost,
+	type Stall,
+} from './frame.ts';
+import {
+	distribution,
+	MISSED_FACTOR,
+	refreshes,
+	Ring,
+	WINDOW,
+	type Distribution,
+} from './perf-stats.ts';
+
+export type { CanvasReading, FrameMeter } from './frame.ts';
 
 const STORAGE_KEY = 'workbench.perf';
 
 let enabled = false;
+
+/** The kinds of work done off the frame. */
+export type WorkKind = 'imageDecodes' | 'workerJobs' | 'tileFetches';
+
+/** What the page keeps while the readout is on. */
+interface PageState {
+	live: Set<FrameMeter>;
+	opens: OpenSpan[];
+	edits: SpanReading[];
+	work: Record<WorkKind, Ring>;
+	workCounts: Record<WorkKind, number>;
+	longFrames: LongFrameReading[];
+	longFrameCount: number;
+	longFramesSupported: boolean;
+	intervals: Ring;
+	/** The intervals between animation frames, as [from, until], for setting beside the stalls. */
+	longIntervals: [number, number][];
+}
+
+/** The page's state: made when the readout is switched on, and never while it is off. */
+let state: PageState | null = null;
 
 /** Read the readout's switch from the address the app started at, or from this tab's earlier choice. */
 export function startPerf(url: URL): void {
@@ -50,6 +81,7 @@ export function startPerf(url: URL): void {
 		// Storage refused (a private window, blocked site data): the address alone decides.
 		enabled = asked === '1';
 	}
+	if (enabled) state ??= watchPage();
 }
 
 /** Whether the readout is on. */
@@ -57,56 +89,51 @@ export function perfEnabled(): boolean {
 	return enabled;
 }
 
-/** The GPU adapter a canvas's device is on, as the browser describes it. */
-export interface AdapterReading {
-	vendor: string;
-	architecture: string;
-	device: string;
-	description: string;
-	/** The browser's own word, where it gives one (`GPUAdapterInfo.isFallbackAdapter`). */
-	isFallbackAdapter: boolean | null;
-	/** Whether the adapter renders on the CPU, and what says so. */
-	software: boolean;
-	softwareBy: string | null;
+/** A script the browser names behind a long animation frame. */
+export interface ScriptReading {
+	invoker: string;
+	sourceURL: string;
+	sourceFunctionName: string;
+	durationMs: number;
 }
 
-/** One canvas's readings. */
-export interface CanvasReading {
-	name: string;
-	renderer: 'typegpu' | 'pixi' | null;
-	/** What its frame time is measured from and to. */
-	frameTime: string;
-	canvas: { cssWidth: number; cssHeight: number; width: number; height: number } | null;
-	adapter: AdapterReading | null;
-	/** What its last frame drew, by name. */
-	drawn: Record<string, number>;
-	drawCalls: number | null;
-	/** Why there is no draw-call count, when there is none. */
-	drawCallsNote: string | null;
-	/** Frames since the canvas started. */
-	frames: number;
-	/** Of those, the frames the canvas built its geometry again for; the rest drew what it held. Null for a canvas that
-	 *  reports none (one that holds no geometry between frames, or does not count). */
-	rebuilds: number | null;
-	/** Frames a second while it produces them; null while it is idle. */
-	rate: number | null;
-	/** The distribution of the last `window` frame times, in milliseconds. */
-	frameMs: Distribution | null;
-	/** What "prepare" and "render" cover on this canvas. */
-	prepareTime: string;
-	renderTime: string;
-	/** The two parts of each frame time, over the same window, in milliseconds. */
-	prepareMs: Distribution | null;
-	renderMs: Distribution | null;
-	/** That a frame's time includes waiting behind the frames before it. */
-	queueing: string;
-	/** The most frames submitted and not yet done at once, over the window: 1 means none waited behind another. */
-	backlogMax: number | null;
-	/** The distribution of the GPU's own times, in milliseconds; null when there are none. */
-	gpuMs: Distribution | null;
-	/** Where the GPU time comes from, or why it is not available. */
-	gpuTime: string;
+/** One `long-animation-frame` entry. `at` is on `performance.now()`'s clock. */
+export interface LongFrameReading {
+	at: number;
+	durationMs: number;
+	blockingMs: number;
+	/** From the frame's start to its rendering update (the animation-frame callbacks, style and layout, paint); null
+	 *  for a frame that had none. What is neither before it nor a script ran in the rendering update itself. */
+	beforeRenderingMs: number | null;
+	scripts: ScriptReading[];
 }
+
+/** A span: its marks in the order they were reached, each in milliseconds from the span's start. */
+export interface SpanReading {
+	canvas: string;
+	/** When it started, on `performance.now()`'s clock. */
+	at: number;
+	marks: { name: string; ms: number }[];
+	/** An open: whether it reached `settled`. An edit: true. */
+	complete: boolean;
+	/** An edit: the cost of the frame that was submitted for it. */
+	frame: FrameCost | null;
+}
+
+/** One kind of work done off the frame. */
+export interface WorkReading {
+	count: number;
+	ms: Distribution | null;
+}
+
+/** A canvas's stall, with the scripts of the long animation frames that overlap it: null when none does (the browser
+ *  reports none under 50 ms). */
+export type StallReading = Stall & { scripts: ScriptReading[] | null };
+
+/** A canvas's reading as "Copy readings" copies it. */
+export type CopiedCanvas = Omit<CanvasReading, 'stalls'> & {
+	stalls: { about: string; count: number; recent: StallReading[] };
+};
 
 /** Every reading of the page, as "Copy readings" copies it. */
 export interface PageReadings {
@@ -117,384 +144,207 @@ export interface PageReadings {
 	devicePixelRatio: number;
 	/** How many frames each distribution is over, at most. */
 	window: number;
-	canvases: CanvasReading[];
-}
-
-/** Named in an adapter's description when it renders on the CPU. */
-const SOFTWARE = /swiftshader|llvmpipe|lavapipe|softpipe|software|basic render/i;
-
-function adapterOf(device: GPUDevice): AdapterReading | null {
-	const info: GPUAdapterInfo | undefined = device.adapterInfo;
-	if (!info) return null;
-	const fallback = typeof info.isFallbackAdapter === 'boolean' ? info.isFallbackAdapter : null;
-	const named = SOFTWARE.exec(
-		[info.vendor, info.architecture, info.device, info.description].join(' '),
-	);
-	return {
-		vendor: info.vendor,
-		architecture: info.architecture,
-		device: info.device,
-		description: info.description,
-		isFallbackAdapter: fallback,
-		software: fallback === true || named !== null,
-		softwareBy:
-			fallback === true ? 'isFallbackAdapter' : named !== null ? `named "${named[0]}"` : null,
+	canvases: CopiedCanvas[];
+	spans: { about: string; open: SpanReading[]; edit: SpanReading[] };
+	offFrame: {
+		about: string;
+		imageDecodes: WorkReading;
+		workerJobs: WorkReading;
+		tileFetches: WorkReading;
+	};
+	longAnimationFrames: {
+		about: string;
+		/** Whether this browser reports them at all. */
+		supported: boolean;
+		count: number;
+		recent: LongFrameReading[];
+	};
+	animationFrames: {
+		about: string;
+		intervalMs: Distribution | null;
+		/** The usual interval: the display's refresh, on a display. */
+		refreshMs: number | null;
+		/** The intervals in the window that skipped a refresh, and of those, the ones that overlap a canvas's stall or a
+		 *  long animation frame. */
+		missed: number | null;
+		missedDuringStall: number | null;
 	};
 }
 
-const TYPEGPU_FRAME =
-	'from the start of the draw to the GPU reporting the work done (queue.onSubmittedWorkDone), which includes the callback’s delivery and not the time to the screen';
-const TYPEGPU_PREPARE =
-	'the CPU from the start of the draw to its submit: uniforms, buffers and encoding';
-const TYPEGPU_RENDER = 'from the submit to the GPU reporting the work done';
-const PIXI_FRAME =
-	'from the start of the app’s rebuild that led to the render (the annotation layer’s sync, the stage’s redraw), or of pixi’s render when none did, to the GPU reporting the work done on pixi’s device (queue.onSubmittedWorkDone), which includes the callback’s delivery and not the time to the screen';
-const PIXI_PREPARE =
-	'the app’s own rebuild before pixi renders, on the CPU: the annotation layer’s culling, its Graphics rebuilt per group and colour with every shape drawn into them and its mask pass, or the stage’s transform; zero for a render no rebuild led to';
-const PIXI_RENDER =
-	'pixi’s render (its scene walk, batching and encoding on the CPU) and the GPU’s work, to the work done';
-const QUEUEING =
-	'a frame’s time includes waiting behind the frames submitted before it: when frames come faster than the GPU finishes them, the times grow with the backlog (backlogMax), which is a real cost, not a measuring error';
+const STALLS =
+	'a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms';
+const SPANS =
+	'not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment';
+const OFF_FRAME =
+	'work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture’s download)';
+const LONG_FRAMES =
+	'the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it';
+const ANIMATION_FRAMES =
+	'the intervals between animation frames (requestAnimationFrame), read by a loop of its own while the readout is on. On a display they follow its refresh, so an interval over 1.5 times the usual one missed a refresh; one that overlaps no stall and no long animation frame was not the main thread’s doing. A headless browser has no display: its intervals are the browser’s own pacing';
 
-/** The timestamp writes a pass carries: its begin into query 0, its end into query 1. */
-interface PassTimestamps {
-	querySet: TgpuQuerySet<'timestamp'>;
-	beginningOfPassWriteIndex: number;
-	endOfPassWriteIndex: number;
+/** How many spans of a kind and how many long animation frames the page keeps. */
+const SPANS_KEPT = 20;
+const LONG_FRAMES_KEPT = 50;
+/** An interval longer than this is a tab that was hidden, not a frame that was late. */
+const HIDDEN_MS = 1000;
+
+/** The `long-animation-frame` entry and its scripts, as the browser types neither yet. */
+interface LongFrameEntry extends PerformanceEntry {
+	blockingDuration: number;
+	renderStart: number;
+	scripts: {
+		invoker: string;
+		sourceURL: string;
+		sourceFunctionName: string;
+		duration: number;
+	}[];
 }
 
-/** One canvas's meter: its frames, its GPU times and what it drew. Made only while the readout is on. */
-export class FrameMeter {
-	readonly #frames = new Ring();
-	readonly #prepares = new Ring();
-	readonly #renders = new Ring();
-	readonly #depths = new Ring();
-	readonly #starts = new Ring();
-	readonly #gpu = new Ring();
-	#total = 0;
-	#rebuilds: number | null = null;
-	/** The frame's start, and where its prepare ends and its render begins (negative: not yet). */
-	#t0 = 0;
-	#split = -1;
-	/** Where an app's rebuild began that no render has consumed yet (negative: none). */
-	#prepareAt = -1;
-	/** Frames submitted and not yet done. */
-	#inFlight = 0;
-	#renderer: CanvasReading['renderer'] = null;
-	#device: GPUDevice | null = null;
-	#canvas: HTMLCanvasElement | null = null;
-	#writes: PassTimestamps | null = null;
-	/** Whether this frame's pass carries the timestamp writes. */
-	#stamped = false;
-	/** Whether a timestamp read is in flight: the query set is busy until it ends. */
-	#reading = false;
-	#gpuNote = 'not available: the canvas has no GPU device yet';
-	#drawn: Record<string, number> = {};
-	#drawCalls: number | null = null;
-	#drawCallsNote: string | null = null;
-	#detach: (() => void) | null = null;
-	/** Counts read when the readings are taken rather than per frame (a scene graph walked). */
-	census: (() => Record<string, number>) | null = null;
-
-	constructor(readonly name: string) {}
-
-	/** A TypeGPU canvas: its device, and the query set its passes write timestamps into where the device has them. */
-	attachRoot(root: TgpuRoot, canvas: HTMLCanvasElement): void {
-		this.#writes?.querySet.destroy();
-		this.#writes = null;
-		this.#renderer = 'typegpu';
-		this.#device = root.device;
-		this.#canvas = canvas;
-		if (root.enabledFeatures.has('timestamp-query')) {
-			this.#writes = {
-				querySet: root.createQuerySet('timestamp', 2),
-				beginningOfPassWriteIndex: 0,
-				endOfPassWriteIndex: 1,
-			};
-			this.#gpuNote = 'timestamp queries: the render pass’s own begin and end on the GPU';
-		} else {
-			this.#gpuNote = 'not available: the adapter does not offer timestamp-query';
+/** Make the page's state and start its observers: the long animation frames and the intervals between animation
+ *  frames. */
+function watchPage(): PageState {
+	const made: PageState = {
+		live: new Set(),
+		opens: [],
+		edits: [],
+		work: { imageDecodes: new Ring(), workerJobs: new Ring(), tileFetches: new Ring() },
+		workCounts: { imageDecodes: 0, workerJobs: 0, tileFetches: 0 },
+		longFrames: [],
+		longFrameCount: 0,
+		longFramesSupported:
+			PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame') ?? false,
+		intervals: new Ring(),
+		longIntervals: [],
+	};
+	if (made.longFramesSupported) {
+		new PerformanceObserver((list) => {
+			for (const entry of list.getEntries() as LongFrameEntry[]) {
+				made.longFrameCount += 1;
+				made.longFrames.push({
+					at: entry.startTime,
+					durationMs: entry.duration,
+					blockingMs: entry.blockingDuration,
+					beforeRenderingMs: entry.renderStart > 0 ? entry.renderStart - entry.startTime : null,
+					scripts: entry.scripts.map((script) => ({
+						invoker: script.invoker,
+						sourceURL: script.sourceURL,
+						sourceFunctionName: script.sourceFunctionName,
+						durationMs: script.duration,
+					})),
+				});
+				if (made.longFrames.length > LONG_FRAMES_KEPT) made.longFrames.shift();
+			}
+		}).observe({ type: 'long-animation-frame', buffered: true });
+	}
+	let last = -1;
+	const each = (now: number): void => {
+		if (last >= 0 && now - last < HIDDEN_MS) {
+			made.intervals.push(now - last);
+			made.longIntervals.push([last, now]);
+			if (made.longIntervals.length > WINDOW) made.longIntervals.shift();
 		}
+		last = now;
+		requestAnimationFrame(each);
+	};
+	requestAnimationFrame(each);
+	return made;
+}
+
+const overlaps = (a0: number, a1: number, b0: number, b1: number): boolean => a0 < b1 && b0 < a1;
+
+const host: MeterHost = {
+	edited(canvas, from, submitted, frame) {
+		performance.measure('workbench.edit', { start: from, end: submitted });
+		const edits = state?.edits;
+		if (!edits) return;
+		edits.push({
+			canvas,
+			at: from,
+			marks: [
+				{ name: 'pointer-up', ms: 0 },
+				{ name: 'frame submitted', ms: submitted - from },
+			],
+			complete: true,
+			frame,
+		});
+		if (edits.length > SPANS_KEPT) edits.shift();
+	},
+	disposed(meter) {
+		state?.live.delete(meter);
+	},
+};
+
+/** A meter for the canvas `name` while the readout is on; null, and nothing made, while it is off. */
+export function perfMeter(name: string): FrameMeter | null {
+	if (state === null) return null;
+	const meter = new FrameMeter(name, host);
+	state.live.add(meter);
+	return meter;
+}
+
+/** The marks of an item's opening, in the order a canvas reaches them. */
+export type OpenMark =
+	| 'columns read'
+	| 'first frame submitted'
+	| 'fills ready'
+	| 'masks ready'
+	| 'settled';
+
+/** One opening of an item on a canvas: started when its label table's bytes arrive, marked as the canvas gets on, and
+ *  complete at `settled`. A mark is kept the first time it is reached. */
+export class OpenSpan {
+	#at = -1;
+	readonly #marks: { name: string; ms: number }[] = [];
+
+	constructor(readonly canvas: string) {}
+
+	/** The label table's bytes arrived: the span starts. */
+	arrived(at: number = performance.now()): void {
+		if (this.#at >= 0) return;
+		this.#at = at;
+		this.#marks.push({ name: 'label table arrived', ms: 0 });
+		const opens = state?.opens;
+		if (!opens) return;
+		opens.push(this);
+		if (opens.length > SPANS_KEPT) opens.shift();
 	}
 
-	/** A pixi stage: timed by its renderer's own prerender and postrender steps, waited on through its device, and its
-	 *  render passes stamped where the device has `timestamp-query` (`pixiTimedGpu` made it so). */
-	attachPixi(app: Application): void {
-		this.#detach?.();
-		const renderer = app.renderer;
-		this.#renderer = 'pixi';
-		this.#canvas = app.canvas;
-		const webgpu = renderer.name === 'webgpu' ? (renderer as WebGPURenderer) : null;
-		this.#device = webgpu?.gpu.device ?? null;
-		this.#drawCallsNote = 'pixi 8 reports no draw-call count; what was drawn is counted by the app';
-		const stamps =
-			webgpu !== null && webgpu.gpu.device.features.has('timestamp-query')
-				? new PixiPassStamps(webgpu.gpu.device, webgpu.encoder)
-				: null;
-		this.#gpuNote =
-			stamps !== null
-				? 'timestamp queries: the begin and end of each of pixi’s render passes in the frame, on the GPU, summed'
-				: webgpu === null
-					? 'not available: pixi is not drawing with WebGPU'
-					: 'not available: the adapter does not offer timestamp-query';
-		// Added after pixi's own systems, so `postrender` runs after the encoder system submitted the frame. The frame
-		// began where the app's rebuild did, when one led here (`prepare`), else here.
-		const hook = {
-			prerender: () => {
-				const now = performance.now();
-				this.#t0 = this.#prepareAt >= 0 ? this.#prepareAt : now;
-				this.#split = now;
-				this.#prepareAt = -1;
-				stamps?.frameBegins();
-			},
-			postrender: () => {
-				this.end();
-				stamps?.frameEnded((ms) => this.#gpu.push(ms));
-			},
-		};
-		renderer.runners.prerender.add(hook);
-		renderer.runners.postrender.add(hook);
-		this.#detach = () => {
-			renderer.runners.prerender.remove(hook);
-			renderer.runners.postrender.remove(hook);
-			stamps?.destroy();
-		};
+	has(name: OpenMark): boolean {
+		return this.#marks.some((mark) => mark.name === name);
 	}
 
-	/** A frame begins. */
-	begin(): void {
-		this.#t0 = performance.now();
-		this.#split = -1;
+	mark(name: OpenMark, at: number = performance.now()): void {
+		if (this.#at < 0 || this.has(name)) return;
+		this.#marks.push({ name, ms: at - this.#at });
+		performance.measure(`workbench.open: ${name}`, { start: this.#at, end: at });
 	}
 
-	/** The app begins work that ends in a pixi render: the frame is timed from here (or from `began`, for work whose
-	 *  render was held until now). The earliest of nested calls holds. */
-	prepare(began: number = performance.now()): void {
-		if (this.#prepareAt < 0) this.#prepareAt = began;
-	}
-
-	/** The app's render call returned: a rebuild no render consumed (pixi skipped it) is not carried to the next. */
-	prepared(): void {
-		this.#prepareAt = -1;
-	}
-
-	/** The timestamp writes for this frame's render pass, or undefined when the device has none or a read is busy. */
-	timestampWrites(): PassTimestamps | undefined {
-		if (this.#writes === null || this.#reading) return undefined;
-		this.#stamped = true;
-		return this.#writes;
-	}
-
-	/** The frame was submitted: it is timed when the GPU reports it done. */
-	end(): void {
-		const t0 = this.#t0;
-		const split = this.#split >= 0 ? this.#split : performance.now();
-		this.#split = -1;
-		this.#total += 1;
-		this.#starts.push(t0);
-		const device = this.#device;
-		if (device !== null) {
-			this.#inFlight += 1;
-			this.#depths.push(this.#inFlight);
-			device.queue.onSubmittedWorkDone().then(
-				() => {
-					const done = performance.now();
-					this.#inFlight -= 1;
-					this.#frames.push(done - t0);
-					this.#prepares.push(split - t0);
-					this.#renders.push(done - split);
-				},
-				() => (this.#inFlight -= 1),
-			);
-		}
-		if (this.#stamped) {
-			this.#stamped = false;
-			this.#readTimestamps();
-		}
-	}
-
-	/** The canvas built its geometry again (every rectangle of a strip, every shape of a layer) for the frame it is
-	 *  about to draw. */
-	rebuilt(): void {
-		this.#rebuilds = (this.#rebuilds ?? 0) + 1;
-	}
-
-	/** What the frame drew: `value` of `name` (points, pictures, rectangles, shapes). */
-	count(name: string, value: number): void {
-		this.#drawn[name] = value;
-	}
-
-	/** How many draw calls the frame made. */
-	calls(value: number): void {
-		this.#drawCalls = value;
-	}
-
-	#readTimestamps(): void {
-		const writes = this.#writes;
-		if (writes === null) return;
-		this.#reading = true;
-		try {
-			writes.querySet.resolve();
-		} catch {
-			this.#reading = false;
-			return;
-		}
-		writes.querySet
-			.read()
-			.then(([begin = 0n, end = 0n]) => {
-				if (end > begin) this.#gpu.push(Number(end - begin) / 1e6);
-			})
-			.catch(() => {})
-			.finally(() => (this.#reading = false));
-	}
-
-	/** The readings as they stand at `now`. */
-	reading(now: number = performance.now()): CanvasReading {
-		const canvas = this.#canvas;
-		const pixi = this.#renderer === 'pixi';
+	reading(): SpanReading {
 		return {
-			name: this.name,
-			renderer: this.#renderer,
-			frameTime: pixi ? PIXI_FRAME : TYPEGPU_FRAME,
-			canvas: canvas
-				? {
-						cssWidth: canvas.clientWidth,
-						cssHeight: canvas.clientHeight,
-						width: canvas.width,
-						height: canvas.height,
-					}
-				: null,
-			adapter: this.#device ? adapterOf(this.#device) : null,
-			drawn: { ...this.#drawn, ...this.census?.() },
-			drawCalls: this.#drawCalls,
-			drawCallsNote: this.#drawCalls === null ? this.#drawCallsNote : null,
-			frames: this.#total,
-			rebuilds: this.#rebuilds,
-			rate: frameRate(this.#starts.toArray(), now),
-			frameMs: distribution(this.#frames.toArray()),
-			prepareTime: pixi ? PIXI_PREPARE : TYPEGPU_PREPARE,
-			renderTime: pixi ? PIXI_RENDER : TYPEGPU_RENDER,
-			prepareMs: distribution(this.#prepares.toArray()),
-			renderMs: distribution(this.#renders.toArray()),
-			queueing: QUEUEING,
-			backlogMax: this.#depths.size > 0 ? Math.max(...this.#depths.toArray()) : null,
-			gpuMs: distribution(this.#gpu.toArray()),
-			gpuTime: this.#gpuNote,
+			canvas: this.canvas,
+			at: this.#at,
+			marks: this.#marks.map((mark) => ({ ...mark })),
+			complete: this.has('settled'),
+			frame: null,
 		};
-	}
-
-	/** The canvas is gone: its meter leaves the page's readings. */
-	dispose(): void {
-		this.#detach?.();
-		this.#detach = null;
-		this.#writes?.querySet.destroy();
-		this.#writes = null;
-		this.#device = null;
-		live.delete(this);
 	}
 }
 
-/** The most render passes of one pixi frame that are stamped; a frame with more is not sampled. */
-const PIXI_PASSES = 8;
+/** A span for an item opening on the canvas `name` while the readout is on; null while it is off. */
+export function perfOpen(name: string): OpenSpan | null {
+	return enabled ? new OpenSpan(name) : null;
+}
 
-/**
- * The GPU's own time for pixi's frames. pixi 8 begins every render pass of a frame through its encoder system
- * (`GpuRenderTargetAdaptor.startRenderPass` sets the target's `descriptor` and calls `GpuEncoderSystem.beginRenderPass`,
- * which hands that descriptor to `GPUCommandEncoder.beginRenderPass`), and its descriptor names no `timestampWrites`.
- * While the readout is on, this stage's encoder system's `beginRenderPass` is wrapped on that one instance to add the
- * writes to the descriptor it is about to pass, a begin and an end slot per pass; the frame's slots are resolved and
- * read once pixi has submitted it, and the passes' times are summed. The wrap is removed with the meter.
- */
-class PixiPassStamps {
-	readonly #device: GPUDevice;
-	readonly #encoder: GpuEncoderSystem;
-	readonly #set: GPUQuerySet;
-	readonly #resolved: GPUBuffer;
-	readonly #read: GPUBuffer;
-	/** Passes stamped in this frame, and whether it had more than there are slots for. */
-	#passes = 0;
-	#overflow = false;
-	/** Whether this frame's passes are stamped: not while the last read is in flight. */
-	#on = false;
-	#reading = false;
+/** When a piece of off-frame work begins, for `perfWorked`; negative, and nothing read, while the readout is off. */
+export function perfWorkBegan(): number {
+	return enabled ? performance.now() : -1;
+}
 
-	constructor(device: GPUDevice, encoder: GpuEncoderSystem) {
-		this.#device = device;
-		this.#encoder = encoder;
-		this.#set = device.createQuerySet({ type: 'timestamp', count: 2 * PIXI_PASSES });
-		const size = 2 * PIXI_PASSES * BigUint64Array.BYTES_PER_ELEMENT;
-		this.#resolved = device.createBuffer({
-			size,
-			usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
-		});
-		this.#read = device.createBuffer({
-			size,
-			usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-		});
-		const begin = encoder.beginRenderPass;
-		encoder.beginRenderPass = (target) => {
-			this.#stamp(target.descriptor);
-			return begin.call(encoder, target);
-		};
-	}
-
-	#stamp(descriptor: GPURenderPassDescriptor): void {
-		if (!this.#on) return;
-		if (this.#passes === PIXI_PASSES) {
-			this.#overflow = true;
-			return;
-		}
-		descriptor.timestampWrites = {
-			querySet: this.#set,
-			beginningOfPassWriteIndex: 2 * this.#passes,
-			endOfPassWriteIndex: 2 * this.#passes + 1,
-		};
-		this.#passes += 1;
-	}
-
-	frameBegins(): void {
-		this.#passes = 0;
-		this.#overflow = false;
-		this.#on = !this.#reading;
-	}
-
-	/** pixi submitted the frame: resolve its stamps and hand the sum of its passes' times, in milliseconds, to `push`. */
-	frameEnded(push: (ms: number) => void): void {
-		const passes = this.#passes;
-		const whole = !this.#overflow;
-		const stamped = this.#on && passes > 0;
-		this.#on = false;
-		if (!stamped) return;
-		const bytes = 2 * passes * BigUint64Array.BYTES_PER_ELEMENT;
-		const commands = this.#device.createCommandEncoder();
-		commands.resolveQuerySet(this.#set, 0, 2 * passes, this.#resolved, 0);
-		commands.copyBufferToBuffer(this.#resolved, 0, this.#read, 0, bytes);
-		this.#device.queue.submit([commands.finish()]);
-		this.#reading = true;
-		this.#read
-			.mapAsync(GPUMapMode.READ, 0, bytes)
-			.then(() => {
-				const stamps = new BigUint64Array(this.#read.getMappedRange(0, bytes));
-				let sum = 0n;
-				for (let pass = 0; pass < passes; pass += 1) {
-					const begin = stamps[2 * pass] ?? 0n;
-					const end = stamps[2 * pass + 1] ?? 0n;
-					if (end > begin) sum += end - begin;
-				}
-				this.#read.unmap();
-				if (whole && sum > 0n) push(Number(sum) / 1e6);
-			})
-			.catch(() => {})
-			.finally(() => (this.#reading = false));
-	}
-
-	/** Take the wrap off the encoder system (its own method shows through again) and free the queries. */
-	destroy(): void {
-		Reflect.deleteProperty(this.#encoder, 'beginRenderPass');
-		this.#set.destroy();
-		this.#resolved.destroy();
-		this.#read.destroy();
-	}
+/** A piece of off-frame work of `kind`, begun at `began` (`perfWorkBegan`), has its result. */
+export function perfWorked(kind: WorkKind, began: number): void {
+	if (began < 0 || state === null) return;
+	state.workCounts[kind] += 1;
+	state.work[kind].push(performance.now() - began);
 }
 
 /**
@@ -519,19 +369,25 @@ export async function pixiTimedGpu(): Promise<{ adapter: GPUAdapter; device: GPU
 	return { adapter, device };
 }
 
-const live = new Set<FrameMeter>();
-
-/** A meter for the canvas `name` while the readout is on; null, and nothing made, while it is off. */
-export function perfMeter(name: string): FrameMeter | null {
-	if (!enabled) return null;
-	const meter = new FrameMeter(name);
-	live.add(meter);
-	return meter;
-}
-
-/** Every canvas's readings on the page, with the browser's and the build's. */
-export function pageReadings(): PageReadings {
+/** Every canvas's readings on the page, with the page's own and the browser's; null while the readout is off. */
+export function pageReadings(): PageReadings | null {
+	if (state === null) return null;
+	const { live, opens, edits, work, workCounts, longFrames, intervals, longIntervals } = state;
 	const now = performance.now();
+	const canvases = [...live].map((meter) => meter.reading(now));
+	const stalls = [...live].flatMap((meter) => meter.stallWindows());
+	const pace = refreshes(intervals.toArray());
+	const late =
+		pace === null
+			? []
+			: longIntervals.filter(([from, until]) => until - from > MISSED_FACTOR * pace.refreshMs);
+	const stalled = ([from, until]: [number, number]): boolean =>
+		stalls.some(([at, to]) => overlaps(from, until, at, to)) ||
+		longFrames.some((frame) => overlaps(from, until, frame.at, frame.at + frame.durationMs));
+	const reading = (kind: WorkKind): WorkReading => ({
+		count: workCounts[kind],
+		ms: distribution(work[kind].toArray()),
+	});
 	return {
 		taken: new Date().toISOString(),
 		commit: null,
@@ -539,6 +395,45 @@ export function pageReadings(): PageReadings {
 		userAgent: navigator.userAgent,
 		devicePixelRatio: window.devicePixelRatio,
 		window: WINDOW,
-		canvases: [...live].map((meter) => meter.reading(now)),
+		canvases: canvases.map((canvas) => ({
+			...canvas,
+			stalls: {
+				about: STALLS,
+				count: canvas.stalls.count,
+				recent: canvas.stalls.recent.map((stall) => {
+					const behind = longFrames.filter((frame) =>
+						overlaps(stall.at, stall.until, frame.at, frame.at + frame.durationMs),
+					);
+					return {
+						...stall,
+						scripts: behind.length > 0 ? behind.flatMap((frame) => frame.scripts) : null,
+					};
+				}),
+			},
+		})),
+		spans: {
+			about: SPANS,
+			open: opens.map((span) => span.reading()),
+			edit: edits.map((span) => ({ ...span })),
+		},
+		offFrame: {
+			about: OFF_FRAME,
+			imageDecodes: reading('imageDecodes'),
+			workerJobs: reading('workerJobs'),
+			tileFetches: reading('tileFetches'),
+		},
+		longAnimationFrames: {
+			about: LONG_FRAMES,
+			supported: state.longFramesSupported,
+			count: state.longFrameCount,
+			recent: longFrames.map((frame) => ({ ...frame })),
+		},
+		animationFrames: {
+			about: ANIMATION_FRAMES,
+			intervalMs: distribution(intervals.toArray()),
+			refreshMs: pace?.refreshMs ?? null,
+			missed: pace?.missed ?? null,
+			missedDuringStall: pace === null ? null : late.filter(stalled).length,
+		},
 	};
 }

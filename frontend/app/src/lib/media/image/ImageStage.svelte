@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	import { Container, Graphics, Sprite } from 'pixi.js';
-	import type { FrameMeter } from '#lib/gpu/perf.ts';
+	import type { FrameMeter } from '#lib/gpu/frame.ts';
 	import type { Application } from './pixi.ts';
 	import type { ImagePlugin, ViewportBounds } from './ImagePlugin.ts';
 

@@ -1,5 +1,6 @@
 import { ColorMatrixFilter, ImageSource, Sprite, Texture, type Application } from 'pixi.js';
-import type { FrameMeter } from '#lib/gpu/perf.ts';
+import type { FrameMeter } from '#lib/gpu/frame.ts';
+import { perfWorkBegan, perfWorked } from '#lib/gpu/perf.ts';
 
 /** The part of the picture the view shows, in image pixels. */
 export interface ViewportBounds {
@@ -61,7 +62,7 @@ export class ImagePlugin {
 	private colorFilter: ColorMatrixFilter | null = null;
 
 	onViewportChange?: (bounds: ViewportBounds) => void;
-	/** The performance readout's meter (`#lib/gpu/perf.ts`): a redraw of the stage is timed from its top. Null while the
+	/** The performance readout's meter (`#lib/gpu/frame.ts`): a redraw of the stage is timed from its top. Null while the
 	 *  readout is off, which adds nothing. */
 	meter: FrameMeter | null = null;
 	/** Called with the canvas's size each time the picture is fitted to it. */
@@ -95,7 +96,9 @@ export class ImagePlugin {
 			img.src = url;
 		});
 		if (seq !== this.loadSeq) return;
+		const began = perfWorkBegan();
 		const bitmap = await createImageBitmap(img);
+		perfWorked('imageDecodes', began);
 		if (seq !== this.loadSeq) {
 			bitmap.close();
 			return;
@@ -169,7 +172,10 @@ export class ImagePlugin {
 				img.src = url;
 			});
 
-			this.showStill(img, await createImageBitmap(img));
+			const began = perfWorkBegan();
+			const bitmap = await createImageBitmap(img);
+			perfWorked('imageDecodes', began);
+			this.showStill(img, bitmap);
 		} finally {
 			URL.revokeObjectURL(url);
 		}
@@ -259,7 +265,8 @@ export class ImagePlugin {
 			over?.();
 			return;
 		}
-		const began = performance.now();
+		const meter = this.meter;
+		const began = meter ? performance.now() : 0;
 		const source = sprite.texture.source;
 		const width = video.videoWidth;
 		const height = video.videoHeight;
@@ -272,9 +279,9 @@ export class ImagePlugin {
 		}
 		source.update();
 		if (over) this.withRendersHeld(over);
-		this.meter?.prepare(began);
+		meter?.begin(began);
 		this.app.render();
-		this.meter?.prepared();
+		meter?.abandon();
 	}
 
 	/** Run `work` with the stage's `render` answering nothing: whoever called it renders once when `work` is done. The
@@ -334,13 +341,13 @@ export class ImagePlugin {
 	}
 
 	private applyTransform(): void {
-		this.meter?.prepare();
+		this.meter?.begin();
 		this.app.stage.scale.set(this.zoom);
 		this.app.stage.position.set(this.panX, this.panY);
 		this.onViewportChange?.(this.getViewportBounds());
 		// Render on demand — no continuous ticker
 		this.app.render();
-		this.meter?.prepared();
+		this.meter?.abandon();
 	}
 
 	private get canvas(): HTMLCanvasElement {
@@ -379,6 +386,7 @@ export class ImagePlugin {
 
 	private onWheel = (e: WheelEvent): void => {
 		e.preventDefault();
+		this.meter?.request(e.timeStamp);
 
 		const rect = this.canvas.getBoundingClientRect();
 		const mx = e.clientX - rect.left;
@@ -445,6 +453,7 @@ export class ImagePlugin {
 		}
 		if (!this.dragging) return;
 
+		this.meter?.request(e.timeStamp);
 		this.viewMoved = true;
 		this.panX += e.clientX - this.lastX;
 		this.panY += e.clientY - this.lastY;

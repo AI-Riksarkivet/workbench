@@ -145,17 +145,26 @@
 	// The strip's rectangles are built when what they show changes (the view, the rows, the waveform, the size, the
 	// colours) and held between draws. The playhead is not among them: it is one rectangle of its own, drawn over
 	// them, so a frame of a playing recording moves it and builds nothing.
-	const built = $derived(
-		colours !== null && width > 0
-			? stripRects({ view, width, rows, waveform, wave, colours })
-			: null,
-	);
+	// With the readout on, the layout's time is carried into the prepare of the frame it is drawn by: this runs when
+	// its inputs change, before that frame's callback.
+	const built = $derived.by(() => {
+		if (colours === null || width <= 0) return null;
+		const began = meter ? performance.now() : 0;
+		const rects = stripRects({ view, width, rows, waveform, wave, colours });
+		meter?.carry(began);
+		return rects;
+	});
 	/** The rectangles drawn last: another array is a rebuild, counted for the performance readout. */
 	let drawn: Float32Array | null = null;
 
 	function draw(): void {
 		const r = renderer;
-		if (!r || !canvas || !built || !colours) return;
+		if (!r || !canvas || !built || !colours) {
+			// Nothing can be drawn yet: the ask this frame answered is not left to stretch a later frame's wait.
+			meter?.withdraw();
+			return;
+		}
+		meter?.begin();
 		const dpr = window.devicePixelRatio || 1;
 		const w = Math.round(width * dpr);
 		const h = Math.round(height * dpr);
@@ -167,13 +176,14 @@
 			drawn = built.rects;
 			meter?.rebuilt();
 		}
-		r.draw(
+		const drew = r.draw(
 			built.rects,
 			built.count,
 			width,
 			height,
 			playheadRect(view, width, height, playhead, colours.playhead),
 		);
+		if (!drew) meter?.withdraw();
 	}
 
 	// Drawn again whenever what it shows changes: its rectangles, the playhead, the size. Several
@@ -181,6 +191,7 @@
 	let pending = 0;
 	function scheduleDraw(): void {
 		if (pending !== 0) return;
+		meter?.request();
 		pending = requestAnimationFrame(() => {
 			pending = 0;
 			draw();

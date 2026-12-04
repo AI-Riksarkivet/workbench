@@ -12,7 +12,7 @@
  * that moves nothing else costs those and the draw call.
  */
 import { d, tgpu, type TgpuRenderPipeline, type TgpuRoot, type TgpuUniform } from 'typegpu';
-import type { FrameMeter } from './perf.ts';
+import type { FrameMeter } from './frame.ts';
 import { acquireGpuCanvas, writeVertices, type VertexBuffer } from './webgpu.ts';
 
 /** One rectangle: its corners (x0, y0, x1, y1), then its colour (r, g, b, a in [0, 1]). */
@@ -42,7 +42,7 @@ export class RectRenderer {
 	) {}
 
 	/** A renderer on `canvas`, or the reason there is none (no WebGPU here). `meter` times its frames while the
-	 *  performance readout is on (`perf.ts`); null, it adds nothing. */
+	 *  performance readout is on (`frame.ts`); null, it adds nothing. */
 	static async create(
 		canvas: HTMLCanvasElement,
 		meter: FrameMeter | null = null,
@@ -95,8 +95,8 @@ export class RectRenderer {
 		width: number,
 		height: number,
 		over: Float32Array | null = null,
-	): void {
-		if (this.destroyed || width <= 0 || height <= 0) return;
+	): boolean {
+		if (this.destroyed || width <= 0 || height <= 0) return false;
 		const { root, meter } = this;
 		meter?.begin();
 		const total = count + (over ? over.length / RECT_FLOATS : 0);
@@ -121,6 +121,7 @@ export class RectRenderer {
 					count * RECT_FLOATS * Float32Array.BYTES_PER_ELEMENT,
 				);
 		}
+		meter?.encode();
 		const encoder = root.createCommandEncoder();
 		const pass = encoder.beginRenderPass({
 			colorAttachments: [
@@ -141,6 +142,7 @@ export class RectRenderer {
 			meter.count('rectangles', total);
 			meter.calls(total > 0 ? 1 : 0);
 		}
+		return true;
 	}
 
 	/** Release the device: a time axis that unmounts gives its GPU back. */

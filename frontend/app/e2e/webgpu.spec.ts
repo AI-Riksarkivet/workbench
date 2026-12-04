@@ -54,13 +54,69 @@ test('the performance readout is on the atlas only with perf=1, and counts the f
 }) => {
 	await signIn(context, person('Grace'));
 	const readout = page.getByTestId('perf-readout');
+	// What the readout leaves in a page, seen from outside it: the windows of samples it allocates (each a
+	// Float64Array of the 240 a reading's `window` names), its observer of long animation frames, the features its
+	// devices are asked for, and its stand-ins over a device's own upload methods.
+	await page.addInitScript(() => {
+		const seen = { windows: 0, longFrameObservers: 0, features: [] as string[], taps: 0 };
+		(window as unknown as { __readout: typeof seen }).__readout = seen;
+		const Samples = Float64Array;
+		const counted: typeof Float64Array = new Proxy(Samples, {
+			construct(target, args: unknown[], made) {
+				if (args[0] === 240) seen.windows += 1;
+				return Reflect.construct(target, args, made === counted ? target : made) as object;
+			},
+		});
+		window.Float64Array = counted;
+		const observe = PerformanceObserver.prototype.observe;
+		PerformanceObserver.prototype.observe = function (this: PerformanceObserver, options) {
+			if (options?.type === 'long-animation-frame') seen.longFrameObservers += 1;
+			return observe.call(this, options);
+		};
+		const request = GPUAdapter.prototype.requestDevice;
+		GPUAdapter.prototype.requestDevice = async function (this: GPUAdapter, descriptor) {
+			seen.features.push(...(descriptor?.requiredFeatures ?? []));
+			const device = await request.call(this, descriptor);
+			const submit = device.queue.submit.bind(device.queue);
+			device.queue.submit = (commands) => {
+				if (Object.hasOwn(device.queue, 'writeBuffer') || Object.hasOwn(device, 'createBuffer'))
+					seen.taps += 1;
+				return submit(commands);
+			};
+			return device;
+		};
+	});
+	const left = () =>
+		page.evaluate(() => ({
+			...(
+				window as unknown as {
+					__readout: {
+						windows: number;
+						longFrameObservers: number;
+						features: string[];
+						taps: number;
+					};
+				}
+			).__readout,
+			measures: performance
+				.getEntriesByType('measure')
+				.filter((m) => m.name.startsWith('workbench.')).length,
+		}));
 
-	// Without the switch nothing of it exists.
+	// Without the switch nothing of it exists: no chip, and nothing made, observed, asked of the GPU or timed.
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 	await expect(page.getByText('60 pts')).toBeVisible();
 	const canvas = page.locator('canvas').first();
 	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
 	await expect(readout).toHaveCount(0);
+	const off = await left();
+	expect({ ...off, features: off.features.filter((f) => f === 'timestamp-query') }).toEqual({
+		windows: 0,
+		longFrameObservers: 0,
+		features: [],
+		taps: 0,
+		measures: 0,
+	});
 
 	// With it, the atlas carries one, and a pan's frames are counted (their timing is the GPU's and is not asserted).
 	await page.goto('/datasets/lake~acme%24letters?max=atlas&perf=1');
@@ -84,10 +140,16 @@ test('the performance readout is on the atlas only with perf=1, and counts the f
 		.poll(async () => Number(await readout.getAttribute('data-frames')))
 		.toBeGreaterThan(before);
 
+	// The same probes see the readout once it is on.
+	const on = await left();
+	expect(on.windows).toBeGreaterThan(0);
+	expect(on.longFrameObservers).toBe(1);
+	expect(on.taps).toBeGreaterThan(0);
+
 	// Its panel says what it measured.
 	await readout.click();
 	const panel = page.getByTestId('perf-panel');
-	await expect(panel).toContainText('Frame time, ms');
+	await expect(panel).toContainText('Prepare, ms');
 	await expect(panel).toContainText('points: 60');
 });
 

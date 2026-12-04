@@ -485,18 +485,26 @@ export class InteractionManager {
 	};
 
 	private onPointerUp = (e: PointerEvent): void => {
-		// Release pointer capture if we own it
-		if (this.capturedPointerId !== null) {
-			try {
-				this.canvas.releasePointerCapture(this.capturedPointerId);
-			} catch {
-				/* pointer already released */
+		// With the performance readout on, an edit is timed from here to the frame that rebuilds for what this
+		// release changed.
+		const meter = this.arrowPlugin.meter;
+		meter?.pointerUp(e.timeStamp);
+		try {
+			// Release pointer capture if we own it
+			if (this.capturedPointerId !== null) {
+				try {
+					this.canvas.releasePointerCapture(this.capturedPointerId);
+				} catch {
+					/* pointer already released */
+				}
+				this.capturedPointerId = null;
 			}
-			this.capturedPointerId = null;
+			const { x, y } = this.worldCoords(e);
+			// Block ImagePlugin from resetting the cursor after a drag or a tool's gesture.
+			if (this.releaseAt(x, y)) e.stopImmediatePropagation();
+		} finally {
+			meter?.released();
 		}
-		const { x, y } = this.worldCoords(e);
-		// Block ImagePlugin from resetting the cursor after a drag or a tool's gesture.
-		if (this.releaseAt(x, y)) e.stopImmediatePropagation();
 	};
 
 	/**

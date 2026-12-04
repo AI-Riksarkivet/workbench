@@ -13,7 +13,9 @@
 			"entry": [
 				"serve.ts",
 				"edge.ts",
-				"e2e/mock-*.ts"
+				"e2e/mock-*.ts",
+				"perf/playwright.config.ts",
+				"perf/gestures.ts"
 			],
 			"ignore": [
 				"scripts/gen-corner-fixture.ts"

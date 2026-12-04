@@ -4,6 +4,7 @@
 	// the annotations, then the controller attached to both. Remounted per unit by the shell's `{#key}`.
 	import { onDestroy } from 'svelte';
 	import { loadAnnotations } from '#lib/api/annotations.api.ts';
+	import { perfOpen } from '#lib/gpu/perf.ts';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
 	import { tableFromArrays } from 'apache-arrow';
 	import { ArrowDataPlugin, InteractionManager, type PixiContext } from './engine/index.ts';
@@ -93,6 +94,7 @@
 		ghost = compared;
 		const shapes = new ArrowDataPlugin(app);
 		shapes.meter = meter;
+		shapes.opening = meter ? perfOpen(meter.name) : null;
 		const im = new InteractionManager(app, shapes);
 		arrow = shapes;
 		interaction = im;
@@ -115,7 +117,19 @@
 
 	async function loadLayer(ctx: PixiContext): Promise<void> {
 		try {
-			const loaded = await loadAnnotations(annotationsUrl);
+			// With the readout on, the item's opening is timed from the table's bytes arriving, and its first frame waits
+			// from then.
+			const { meter, opening } = ctx.plugins.arrow;
+			const loaded = await loadAnnotations(
+				annotationsUrl,
+				undefined,
+				opening
+					? () => {
+							opening.arrived();
+							meter?.request();
+						}
+					: undefined,
+			);
 			if (!alive) return;
 			if (!loaded.ok) {
 				// Left unattached: saving over annotations that could not be read would clobber them.

@@ -58,13 +58,16 @@ function decode(bytes: Uint8Array): ApiResult<Table> {
 	}
 }
 
-/** The unit's annotations and the version they were read at; ``signal`` gives the read up. */
+/** The unit's annotations and the version they were read at; ``signal`` gives the read up, and ``arrived`` is called
+ *  once the table's bytes are here, before they are decoded (the performance readout times an item's opening from it). */
 export async function loadAnnotations(
 	url: string,
 	signal?: AbortSignal,
+	arrived?: () => void,
 ): Promise<ApiResult<{ table: Table; version: number }>> {
 	const read = await readBytes(url, UPSTREAM, signal ? { signal } : {});
 	if (!read.ok) return read;
+	arrived?.();
 	const table = decode(read.data.bytes);
 	if (!table.ok) return table;
 	return {

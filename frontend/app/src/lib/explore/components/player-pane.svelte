@@ -274,8 +274,9 @@
 		const el = mediaEl;
 		let alive = true;
 		if (el instanceof HTMLVideoElement && 'requestVideoFrameCallback' in el) {
-			const onframe = () => {
+			const onframe = (now: number, meta: VideoFrameCallbackMetadata) => {
 				if (!alive) return;
+				stage.meter?.request(Math.min(now, meta.presentationTime));
 				stage.image.showVideoFrame();
 				el.requestVideoFrameCallback(onframe);
 			};
