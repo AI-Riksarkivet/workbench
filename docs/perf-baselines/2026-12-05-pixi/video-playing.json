@@ -1,8 +1,8 @@
 {
 	"case": "video-playing",
-	"what": "the stress video (20 tracks of 30 keyframes) playing for 8 s",
-	"commit": "7b74a6e1",
-	"uncommittedChanges": true,
+	"what": "the stress video (20 tracks of 30 keyframes) played from its start to its end",
+	"commit": "97acd221",
+	"uncommittedChanges": false,
 	"base": "http://127.0.0.1:8850",
 	"headed": false,
 	"viewport": {
@@ -12,10 +12,11 @@
 	"playbackQuality": {
 		"totalVideoFrames": 150,
 		"droppedVideoFrames": 0,
-		"paused": true
+		"ended": true,
+		"seconds": 6.008
 	},
 	"reading": {
-		"taken": "2026-12-04T23:18:56.841Z",
+		"taken": "2026-12-05T00:02:41.308Z",
 		"commit": null,
 		"commitNote": "the build does not carry its commit",
 		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
@@ -41,22 +42,22 @@
 					"softwareBy": null
 				},
 				"drawn": {
-					"rectangles": 2390
+					"rectangles": 2372
 				},
 				"drawCalls": 1,
 				"drawCallsNote": null,
 				"frames": 152,
 				"rebuilds": 13,
-				"rate": null,
+				"rate": 25.047590424194695,
 				"phases": {
 					"wait": {
 						"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
 						"ms": {
 							"count": 152,
 							"median": 1.6999998092651367,
-							"p95": 3.6000003814697266,
-							"p99": 4,
-							"max": 390.1000003814697,
+							"p95": 3.8999996185302734,
+							"p99": 6,
+							"max": 157.5,
 							"over16": 1,
 							"over33": 1
 						}
@@ -66,18 +67,18 @@
 						"ms": {
 							"count": 152,
 							"median": 0.09999990463256836,
-							"p95": 0.7999997138977051,
-							"p99": 1.1999998092651367,
-							"max": 2.499999523162842,
+							"p95": 0.40000009536743164,
+							"p99": 0.8000001907348633,
+							"max": 2.700000762939453,
 							"over16": 0,
 							"over33": 0
 						},
 						"carriedMs": {
 							"count": 13,
-							"median": 0.6999998092651367,
-							"p95": 1.6999998092651367,
-							"p99": 1.6999998092651367,
-							"max": 1.6999998092651367,
+							"median": 0.40000009536743164,
+							"p95": 1.6000003814697266,
+							"p99": 1.6000003814697266,
+							"max": 1.6000003814697266,
 							"over16": 0,
 							"over33": 0
 						}
@@ -102,22 +103,22 @@
 						},
 						"bytes": {
 							"count": 152,
-							"total": 983584,
+							"total": 984352,
 							"median": 40,
-							"p95": 75912,
+							"p95": 75944,
 							"max": 76616
 						},
 						"totalCalls": 317,
-						"totalBytes": 983584
+						"totalBytes": 984352
 					},
 					"encode": {
 						"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
 						"ms": {
 							"count": 152,
 							"median": 0.09999990463256836,
-							"p95": 0.20000028610229492,
-							"p99": 0.40000009536743164,
-							"max": 0.8000001907348633,
+							"p95": 0.19999980926513672,
+							"p99": 0.20000028610229492,
+							"max": 1.5999999046325684,
 							"over16": 0,
 							"over33": 0
 						}
@@ -126,10 +127,10 @@
 						"about": "timestamp queries: the render pass’s own begin and end on the GPU",
 						"ms": {
 							"count": 151,
-							"median": 0.01264,
-							"p95": 0.020352,
-							"p99": 0.026016,
-							"max": 0.049536,
+							"median": 0.012352,
+							"p95": 0.021856,
+							"p99": 0.025344,
+							"max": 0.031424,
 							"over16": 0,
 							"over33": 0
 						},
@@ -140,9 +141,9 @@
 						"ms": {
 							"count": 152,
 							"median": 4.099999904632568,
-							"p95": 6.5,
-							"p99": 16.300000190734863,
-							"max": 35.30000019073486,
+							"p95": 6.299999713897705,
+							"p99": 16.09999990463257,
+							"max": 39.700000286102295,
 							"over16": 1,
 							"over33": 1
 						},
@@ -151,15 +152,15 @@
 				},
 				"cpuMs": {
 					"count": 152,
-					"median": 0.19999980926513672,
-					"p95": 0.8999996185302734,
-					"p99": 1.5,
-					"max": 3.299999713897705,
+					"median": 0.10000038146972656,
+					"p95": 0.5000004768371582,
+					"p99": 0.9000000953674316,
+					"max": 4.500000476837158,
 					"over16": 0,
 					"over33": 0
 				},
 				"stalls": {
-					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). Each is given with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
+					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
 					"count": 0,
 					"recent": []
 				}
@@ -204,17 +205,17 @@
 				"drawCallsNote": "pixi 8 reports no draw-call count; what was drawn is counted by the app",
 				"frames": 160,
 				"rebuilds": 152,
-				"rate": null,
+				"rate": 25.263157894736842,
 				"phases": {
 					"wait": {
 						"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
 						"ms": {
 							"count": 150,
-							"median": 16.899999618530273,
-							"p95": 17.299999904632386,
-							"p99": 18.699999999999818,
-							"max": 25.299999713897705,
-							"over16": 121,
+							"median": 16.800000000000182,
+							"p95": 17.40000000000009,
+							"p99": 18.399999904632523,
+							"max": 28.699999904632477,
+							"over16": 120,
 							"over33": 0
 						}
 					},
@@ -222,10 +223,10 @@
 						"about": "the app’s own work before pixi renders, less the uploads inside it: the annotation layer’s culling, its Graphics rebuilt per group and colour and its mask pass, or the stage’s transform; with the work done for the frame before it began (carriedMs: the mask pass a pan leaves for the next frame) and the decoded masks handed their textures in pixi’s prerender step; zero for a render no rebuild led to",
 						"ms": {
 							"count": 160,
-							"median": 0.7000002861022949,
+							"median": 0.6999998092651367,
 							"p95": 1.0999999046325684,
-							"p99": 2.1999998092651367,
-							"max": 3.8000001907348633,
+							"p99": 3.799999713897705,
+							"max": 3.8999996185302734,
 							"over16": 0,
 							"over33": 0
 						},
@@ -235,10 +236,10 @@
 						"about": "every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel",
 						"ms": {
 							"count": 160,
-							"median": 0.39999961853027344,
-							"p95": 0.5999999046325684,
-							"p99": 0.7000002861022949,
-							"max": 0.7000002861022949,
+							"median": 0.40000009536743164,
+							"p95": 0.6999998092651367,
+							"p99": 0.8000006675720215,
+							"max": 0.8000006675720215,
 							"over16": 0,
 							"over33": 0
 						},
@@ -263,22 +264,22 @@
 						"about": "pixi’s own synchronous render, from its prerender step to its postrender step (scene walk, tessellation, batching, encoding and submit), less the uploads inside it and the app’s own prerender work",
 						"ms": {
 							"count": 160,
-							"median": 0.3000001907348633,
+							"median": 0.20000028610229492,
 							"p95": 0.5,
-							"p99": 6.099999904632568,
-							"max": 8.499999523162842,
+							"p99": 5.09999942779541,
+							"max": 11.09999942779541,
 							"over16": 0,
 							"over33": 0
 						}
 					},
 					"gpu": {
-						"about": "timestamp queries: the begin and end of each of pixi’s render passes in the frame, on the GPU, summed",
+						"about": "timestamp queries: the begin and end of each render pass pixi’s encoder system begins in the frame, on the GPU, summed; a mipmap generation, a depth copy and a clear outside a frame are passes of their own and are not in it",
 						"ms": {
-							"count": 151,
-							"median": 0.06752,
+							"count": 150,
+							"median": 0.06704,
 							"p95": 0.0904,
-							"p99": 0.118304,
-							"max": 0.218208,
+							"p99": 0.099552,
+							"max": 0.219904,
 							"over16": 0,
 							"over33": 0
 						},
@@ -288,11 +289,11 @@
 						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
 						"ms": {
 							"count": 160,
-							"median": 4.100000381469727,
-							"p95": 15.699999809265137,
-							"p99": 38.5,
-							"max": 39.700000286102295,
-							"over16": 7,
+							"median": 3.6999998092651367,
+							"p95": 15.099999904632568,
+							"p99": 37.69999980926514,
+							"max": 41.5,
+							"over16": 5,
 							"over33": 2
 						},
 						"backlogMax": 6
@@ -300,26 +301,26 @@
 				},
 				"cpuMs": {
 					"count": 160,
-					"median": 1.3999996185302734,
-					"p95": 2.0999999046325684,
-					"p99": 9,
-					"max": 10.200000286102295,
+					"median": 1.3000001907348633,
+					"p95": 2.299999713897705,
+					"p99": 9.199999809265137,
+					"max": 11.699999809265137,
 					"over16": 0,
 					"over33": 0
 				},
 				"stalls": {
-					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). Each is given with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
+					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
 					"count": 0,
 					"recent": []
 				}
 			}
 		],
 		"spans": {
-			"about": "not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for it within a second, with that frame’s cost. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
+			"about": "not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
 			"open": [
 				{
 					"canvas": "labeling canvas (video)",
-					"at": 885.3999996185303,
+					"at": 910.2999997138977,
 					"marks": [
 						{
 							"name": "label table arrived",
@@ -327,23 +328,23 @@
 						},
 						{
 							"name": "columns read",
-							"ms": 4.900000095367432
+							"ms": 4.600000381469727
 						},
 						{
 							"name": "first frame submitted",
-							"ms": 13.100000381469727
+							"ms": 11.800000190734863
 						},
 						{
 							"name": "fills ready",
-							"ms": 13.100000381469727
+							"ms": 11.800000190734863
 						},
 						{
 							"name": "masks ready",
-							"ms": 13.100000381469727
+							"ms": 11.800000190734863
 						},
 						{
 							"name": "settled",
-							"ms": 51.60000038146973
+							"ms": 49.5
 						}
 					],
 					"complete": true,
@@ -370,53 +371,33 @@
 		"longAnimationFrames": {
 			"about": "the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
 			"supported": true,
-			"count": 4,
+			"count": 3,
 			"recent": [
 				{
-					"at": 32.59999990463257,
-					"durationMs": 78.5,
-					"blockingMs": 26.3,
-					"beforeRenderingMs": 78.2999997138977,
-					"scripts": [
-						{
-							"invoker": "http://127.0.0.1:8850/_app/immutable/chunks/BDfyv2v4.js",
-							"sourceURL": "http://127.0.0.1:8850/_app/immutable/chunks/BDfyv2v4.js",
-							"sourceFunctionName": "",
-							"durationMs": 6.200000286102295
-						},
-						{
-							"invoker": "import.then",
-							"sourceURL": "http://127.0.0.1:8850/_app/immutable/entry/start.BB-bnxmh.js",
-							"sourceFunctionName": "",
-							"durationMs": 69.7999997138977
-						}
-					]
-				},
-				{
-					"at": 312.8999996185303,
-					"durationMs": 360.7000002861023,
+					"at": 335.90000009536743,
+					"durationMs": 351.8999996185303,
 					"blockingMs": 0,
-					"beforeRenderingMs": 356.7000002861023,
+					"beforeRenderingMs": 346.09999990463257,
 					"scripts": []
 				},
 				{
-					"at": 727.0999999046326,
-					"durationMs": 120.2999997138977,
+					"at": 739.2999997138977,
+					"durationMs": 122.7000002861023,
 					"blockingMs": 0,
-					"beforeRenderingMs": 119.7999997138977,
+					"beforeRenderingMs": 122.2000002861023,
 					"scripts": []
 				},
 				{
-					"at": 879.7999997138977,
-					"durationMs": 55.40000009536743,
+					"at": 901.7999997138977,
+					"durationMs": 56.30000019073486,
 					"blockingMs": 0,
-					"beforeRenderingMs": 50.59999990463257,
+					"beforeRenderingMs": 51.60000038146973,
 					"scripts": [
 						{
 							"invoker": "Response.arrayBuffer.then",
 							"sourceURL": "http://127.0.0.1:8850/_app/immutable/chunks/DBJvAMuL.js",
 							"sourceFunctionName": "",
-							"durationMs": 45
+							"durationMs": 43.200000286102295
 						}
 					]
 				}
@@ -427,10 +408,10 @@
 			"intervalMs": {
 				"count": 240,
 				"median": 16.699999999999818,
-				"p95": 16.799999999999272,
+				"p95": 16.700000000000728,
 				"p99": 16.800000000000182,
-				"max": 16.80000000000109,
-				"over16": 145,
+				"max": 16.800000000000182,
+				"over16": 146,
 				"over33": 0
 			},
 			"refreshMs": 16.699999999999818,

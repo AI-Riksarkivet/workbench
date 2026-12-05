@@ -176,25 +176,43 @@ Take readings with nothing else heavy running, and say which machine.
 
 ## The baseline on the pixi canvas
 
-Taken 2026-12-05 by `make perf-readings` with `PERF_TRACE=1`, at commit `7b74a6e1` with the change that adds these
-readings not yet committed (each file says so), on an NVIDIA GB10 (the adapter's vendor reads `nvidia`, not a software
-adapter), in Playwright's headless Chromium 159.0.8154.6 on ANGLE over Vulkan, 1600 × 1000, device pixel ratio 1. The
-machine was shared and not quiet (load average 9 to 11 while it ran). The readings are in
-`docs/perf-baselines/2026-12-05-pixi/`, one JSON per case; milliseconds, the median with the range in brackets.
+Taken 2026-12-05 by `make perf-readings`, at commit `97acd221` with nothing uncommitted (each file says so), on an
+NVIDIA GB10 (the adapter's vendor reads `nvidia`, not a software adapter), in Playwright's headless Chromium
+159.0.8154.6 on ANGLE over Vulkan, 1600 × 1000, device pixel ratio 1. The machine was shared; its one-minute load
+average was 1.8 when the run began. The readings are in `docs/perf-baselines/2026-12-05-pixi/`, one JSON per case;
+milliseconds, the median with the range in brackets.
 
 | Case | Reading |
 |---|---|
-| Open, 500 shapes (75 masks), 5 runs | columns read 4 (2–6) · first frame submitted and fills ready 25 (15–28) · masks ready 232 (218–238) · settled 237 (221–242) · 75 decodes · about 161 upload calls, 6.6 MB |
-| Open, 5,000 shapes (748 masks), 5 runs | columns read 14 (8–15) · first frame submitted and fills ready 122 (116–137) · masks ready 476 (434–578) · settled 686 (634–806) · 749 decodes, the median one 340 to 487 ms from its start · about 800 upload calls, 28.2 MB |
-| The first frame of that opening | CPU 114 to 136: prepare 74 to 93, encode 31 to 45, upload 1 to 2 in 17 calls, 7.3 MB; a stall each run, in the script behind `Response.arrayBuffer.then` |
-| One drag-end edit at 5,000 shapes, 10 edits | pointer-up to frame submitted 26 (20–34): prepare 1.7 to 4.3, upload 1.8 to 3.2 in 14 calls, 6.97 MB, encode 14 to 25; every one a stall |
-| One new shape at 5,000 shapes and 748 masks, 10 shapes | pointer-up to frame submitted 75 (53–122): prepare 37 to 94, upload 1.6 to 3.3 in 14 calls, 6.97 MB, encode 12 to 22; each new shape set off 748 mask decodes again (8,229 in all after ten) |
-| Video with 20 tracks, played to its end (6 s) | 150 frames presented, none dropped, no stall. Picture and labels: CPU median 1.4, 95th percentile 2.1, most 10.2; upload 0.4 a frame, 537 kB at most; rebuilt on 152 of 160 frames. Time strip: CPU median 0.2, 95th percentile 0.9, most 3.3; rebuilt on 13 of 152 frames |
+| Open, 500 shapes (75 masks), 5 runs | columns read 2 (2–8) · first frame submitted and fills ready 14 (12–42) · masks ready 211 (201–247) · settled 215 (204–252) · 75 decodes · about 161 upload calls, 6.6 MB · a stall on the first run only (37) |
+| Open, 5,000 shapes (748 masks), 5 runs | columns read 8 (8–14) · first frame submitted and fills ready 84 (76–118) · masks ready 422 (369–487) · settled 651 (598–702) · 749 decodes, the median one 323 to 407 ms from its start · about 800 upload calls, 28.2 MB |
+| The first frame of that opening | CPU 75 to 116: prepare 44 to 80, encode 29 to 37, upload 0.7 to 1.3 in 17 calls, 7.3 MB; a stall each run, in the script behind `Response.arrayBuffer.then` (230 to 303) |
+| One drag-end edit at 5,000 shapes, 10 edits | pointer-up to frame submitted 17 (15–31): prepare 1.5 to 3.0, upload 1.8 to 3.5 in 14 calls, 6.97 MB (8.19 once), encode 10.6 to 23.4; 7 stalls in the reading, the opening's among them |
+| One new shape at 5,000 shapes and 748 masks, 10 shapes | pointer-up to frame submitted 58 (52–97): prepare 37 to 78, upload 1.6 to 3.2 in 14 calls, 6.97 MB, encode 12 to 22; each new shape set off 748 mask decodes again (8,229 in all after ten); 18 animation frames missed |
+| Pan at 5,000 shapes and 748 masks, 40 steps 100 ms apart | 42 frames asked for by the pointer waited 7.2 (most 10) for their work to begin. Over the reading, the opening included: frame CPU median 1.0, 95th percentile 16.3; prepare median 0.7, 95th percentile 3.7; no animation frame missed; two stalls, the opening's first frame (142) and one of 30 |
+| Video with 20 tracks, played to its end (6 s) | 150 frames presented, none dropped, no stall. Picture and labels: CPU median 1.3, 95th percentile 2.3, most 11.7; upload 0.4 a frame, 537 kB at most; rebuilt on 152 of 160 frames. Time strip: CPU median 0.1, 95th percentile 0.5, most 4.5; rebuilt on 13 of 152 frames |
 
 The GPU's own time was under a quarter of a millisecond a frame in every case (0.14 median on the picture of 5,000
-shapes): the cost is on the main thread. The DevTools trace of the first opening of 5,000 shapes (806 ms to settled,
-598 ms of it with the main thread busy) names three tasks: 361 ms from the label table's arrival, which holds the
-columns' read, the rebuild and pixi's render of the first frame (about 120 ms between them) and, around them, the
-page's own reaction to 5,000 annotations (188 ms of microtasks, 96 ms of style and layout); 114 ms after it; and 38 ms
-handing the masks their textures. Its build is minified, so the trace names no function of the app's. The trace is
-28 MB and is not kept in git.
+shapes): the cost is on the main thread. A DevTools trace of one opening of 5,000 shapes names where it goes. It was
+taken from a build that is not minified, so that it names functions; that build is not the one that ships, so read its
+figures as shares (it settled at 693 ms, with the main thread busy for 519 ms of them). It holds two long tasks:
+
+- 0 to 323 ms, one run of microtasks from the label table's arrival. Until the first frame (116 ms) the time is in
+  `loadLayer` (`ImageViewer.svelte`) calling the plugin's `sync` (`ArrowDataPlugin.ts`), about half of it the masks'
+  `syncMasks`, `loadMask` and `decodeMask`, with 34 ms in the synchronous part of `createImageBitmap`. After it, to
+  323 ms, the page reacts to 5,000 annotations: `attach`, `_adoptLinks`, `_pushLinksToCanvas` and `rows`
+  (`controller.svelte.ts`), with `projectRows`, `effectiveField` and `rawField` (`annotation-rows.ts`) at 46 ms and
+  `AnnotationList.svelte` building its rows at 66 ms.
+- 323 to 435 ms, the browser's own render step: style over 35,128 elements (56 ms) and layout over 40,147 objects
+  (37 ms).
+
+By sampled self time: the browser outside script (style, layout, paint) 33%, Svelte's runtime 14%, pixi 13%,
+apache-arrow 10% (`getUtf8` the most), the app's own functions 10% (`decodeMask` the most), garbage collection 7.5%,
+`createImageBitmap` 7%. So about two thirds of the busy time of an opening is the page beside the canvas, not the
+canvas. The trace is not kept in git.
+
+The time strip's one long wait in the video reading (157.5 ms, against a median of 1.7) is, by the code, a frame the
+strip asked for while the page was still loading: a wait runs from the request to the animation-frame callback that
+begins the work, and the reading's long animation frames (352, 123 and 56 ms) all lie before the label table arrived.
+The strip drew 152 frames for 150 video frames, and one frame waited over 16 ms. The reading keeps no time for each
+wait, so this is read from the code and the counts, not seen frame by frame.
