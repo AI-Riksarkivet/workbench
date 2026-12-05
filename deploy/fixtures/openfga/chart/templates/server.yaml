@@ -1,11 +1,10 @@
 {{- $selector := include "openfga.labels" . | fromYaml }}
 {{- $store := .Values.secretStore }}
 {{- if not $store.address }}{{ fail "secretStore.address: the secret store that rotates the server's database password" }}{{ end }}
-{{- /* Every read of the store sets a new password for the one user every replica shares, and a replica reads its file
-again only at half the lease: a second replica would log in on a password the first had replaced. A static role in the
-store's client seam (one password the store rotates and every reader shares) would lift this; the seam declares none
-yet (docs/DEPLOY.md § Credentials). */ -}}
-{{- if ne (int .Values.replicas) 1 }}{{ fail "replicas: 1, since every replica's read of the store replaces the one database password they would share (files/pgpass.sh)" }}{{ end }}
+{{- /* Each pod migrates the schema in its init container, and OpenFGA v1.18.3's migrate takes no lock (goose's package
+API, `goose.Up` on a plain connection: pkg/storage/migrate/migrate.go), so two pods starting together would migrate at
+once. One replica, rolled one pod at a time (a surge of one), migrates once per rollout. */ -}}
+{{- if ne (int .Values.replicas) 1 }}{{ fail "replicas: 1, since each pod migrates the schema at its start and OpenFGA's migrate takes no lock" }}{{ end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -34,10 +33,10 @@ metadata:
   labels:
     {{- toYaml $selector | nindent 4 }}
 spec:
+  # No read of the store changes the password, so a rollout keeps the outgoing pod serving until the next has read it
+  # and migrated; one new pod at a time.
   replicas: {{ .Values.replicas }}
-  # The outgoing pod is gone before the next reads a new password, which would leave the outgoing one's new
-  # connections refused.
-  strategy: { type: Recreate }
+  strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } }
   selector:
     matchLabels:
       {{- toYaml $selector | nindent 6 }}
@@ -71,7 +70,8 @@ spec:
             - { name: STORE_AUTH_MOUNT, value: {{ $store.authMount | quote }} }
             - { name: STORE_ROLE, value: {{ $store.role | quote }} }
             - { name: STORE_TOKEN_FILE, value: /var/run/secrets/workbench/secret-store/token }
-            - { name: STORE_LOGINS, value: {{ $store.logins | quote }} }
+            - { name: STORE_CREDS, value: {{ $store.credentials | quote }} }
+            - { name: STORE_POLL, value: {{ $store.pollSeconds | quote }} }
             - { name: PGPASS_FILE, value: /run/openfga-pgpass/pgpass }
             - { name: PGPASS_USER, value: {{ .Values.database.user | quote }} }
             - { name: HOME, value: /tmp }

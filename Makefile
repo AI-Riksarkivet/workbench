@@ -206,7 +206,7 @@ chart-check:
 	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev --set secretStore.address= >/dev/null 2>&1 \
 		|| { echo "the OpenFGA fixture renders with no secret store to rotate its database password" >&2; exit 1; }
 	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev --set replicas=2 >/dev/null 2>&1 \
-		|| { echo "the OpenFGA fixture renders two replicas sharing one rotated database password" >&2; exit 1; }
+		|| { echo "the OpenFGA fixture renders two replicas, each migrating the schema with no lock" >&2; exit 1; }
 	@! helm template workbench-openfga deploy/fixtures/openfga/chart -n workbench --set mirror.image.tag=dev --set mirror.port=9090 >/dev/null 2>&1 \
 		|| { echo "the OpenFGA fixture renders reading its keys from a mirror it does not run" >&2; exit 1; }
 	bash scripts/fixture-policies.sh

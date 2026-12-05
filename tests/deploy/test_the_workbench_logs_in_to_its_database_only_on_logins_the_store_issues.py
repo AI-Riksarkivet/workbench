@@ -6,7 +6,9 @@ fixture's own script (`deploy/fixtures/postgres/chart/files/provision.sql`, with
 it; a real OpenBao holding the workbench's objects as `deploy/openbao-client.yaml` declares them (`tests.openbao`), its
 database engine pointed at this server. The annotator serves a project over HTTP on its issued login, and the viewer's
 descriptor reads work on theirs. The development OpenFGA, which connects as one fixed user, serves on that user's
-password as the store rotates it, read by its sidecar's own script (`deploy/fixtures/openfga/chart/files/pgpass.sh`).
+password as the store's static role rotates it, read by its sidecar's own script
+(`deploy/fixtures/openfga/chart/files/pgpass.sh`), with no restart, until the release's pre-delete hook ends it
+(`files/retire-login.sql`).
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from workbench.governed.secret_store import PoolLogin, PoolLogins, StoreLogin
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "deploy" / "fixtures" / "postgres" / "chart"
 PGPASS = ROOT / "deploy" / "fixtures" / "openfga" / "chart" / "files" / "pgpass.sh"
+RETIRE = ROOT / "deploy" / "fixtures" / "openfga" / "chart" / "files" / "retire-login.sql"
 SUPERUSER_PASSWORD = "the-platform-dba"
 
 
@@ -173,27 +176,58 @@ def test_openfga_serves_on_a_password_the_store_rotates(
     url = f"postgresql://{{{{username}}}}:{{{{password}}}}@127.0.0.1:{database.port}/annotator?sslmode=disable"
     store = WorkbenchStore(openbao, cluster, databases={"annotator": url})
     server: subprocess.Popen[bytes] | None = None
+    sidecar: subprocess.Popen[bytes] | None = None
     try:
         values = _provision(database, store, tmp_path)
+        # The login as a leased read left it, its password expired; the provisioning converges it on the next upgrade,
+        # since the store's rotation sets a password and no expiry.
+        with psycopg.connect(host="127.0.0.1", port=database.port, user=database.user, password=SUPERUSER_PASSWORD, dbname="postgres") as conn:
+            conn.execute(f"ALTER ROLE \"{values['fga']}\" VALID UNTIL '2000-01-01'".encode())
+        _provision(database, store, tmp_path)
+        # The store's shortest rotation (5 s, measured on OpenBao 2.2.0: "rotation_period must be 5 seconds or more").
+        store.write_static_roles(rotation_period="5s")
         login = store.settings(tmp_path, "openfga")
         pgpass = tmp_path / "pgpass"
-        sidecar = {
+        sidecar_env = {
             "PATH": f"{Path(openbao_binary()).parent}:{os.environ.get('PATH', '')}",
             "HOME": str(tmp_path),
             "BAO_ADDR": login["WORKBENCH_SECRET_STORE_ADDR"],
             "STORE_AUTH_MOUNT": login["WORKBENCH_SECRET_STORE_AUTH_MOUNT"],
             "STORE_ROLE": login["WORKBENCH_SECRET_STORE_ROLE"],
             "STORE_TOKEN_FILE": login["WORKBENCH_SECRET_STORE_TOKEN_FILE"],
-            "STORE_LOGINS": f"{store.database}/creds/openfga",
+            "STORE_CREDS": f"{store.database}/static-creds/openfga",
             "PGPASS_FILE": str(pgpass),
             "PGPASS_USER": values["fga"],
         }
 
-        def rotate() -> str:
-            subprocess.run(["/bin/sh", str(PGPASS), "--once"], env=sidecar, check=True, capture_output=True)  # noqa: S603 - the fixture's own script
-            return pgpass.read_text().strip().rsplit(":", 1)[1]
+        def written() -> str:
+            return pgpass.read_text().strip().rsplit(":", 1)[1] if pgpass.exists() else ""
 
-        first = rotate()
+        def start(poll: int) -> tuple[subprocess.Popen[bytes], str]:
+            pgpass.unlink(missing_ok=True)
+            process = subprocess.Popen(  # noqa: S603 - the fixture's own script
+                ["/bin/sh", str(PGPASS)], env={**sidecar_env, "STORE_POLL": str(poll)}, stdout=subprocess.DEVNULL, stderr=(tmp_path / "pgpass.log").open("ab")
+            )
+            deadline = time.monotonic() + 30
+            while not written() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            return process, written()
+
+        # A scheduled rotation is read soon past the store's ttl, long before the sidecar's poll would come round.
+        sidecar, scheduled = start(poll=60)
+        read_at = time.monotonic()
+        while written() == scheduled and time.monotonic() < read_at + 30:
+            time.sleep(0.1)
+        scheduled_after = time.monotonic() - read_at
+        sidecar.terminate()
+        sidecar.wait(timeout=10)
+        # The declared hour again, from a rotation now, so no rotation queued under the 5 s period lands later.
+        store.write_static_roles()
+        openbao.call("POST", f"{store.database}/rotate-role/openfga")
+
+        sidecar, first = start(poll=1)
+        # Before anything logs in on it: the password the store set admits the login.
+        assert not _refused(database, values["fga"], first, values["fga"])
         uri = f"postgres://{values['fga']}@127.0.0.1:{database.port}/{values['fga']}?sslmode=disable"
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "PGPASSFILE": str(pgpass)}
         binary = openfga_binary()
@@ -218,24 +252,39 @@ def test_openfga_serves_on_a_password_the_store_rotates(
             except httpx.TransportError:
                 time.sleep(0.1)
         before = httpx.post(f"{api}/stores", json={"name": "before-rotation"}, timeout=10).status_code
-        second = rotate()
+        # The store sets a password out of schedule, as on a restart of its own: the server's next login is refused
+        # until the running sidecar reads the new one.
+        openbao.call("POST", f"{store.database}/rotate-role/openfga")
+        deadline = time.monotonic() + 30
+        while written() == first and time.monotonic() < deadline:
+            time.sleep(0.1)
+        second = written()
         time.sleep(2)  # past the server's connection lifetime: every connection now is a new one
         after = [httpx.post(f"{api}/stores", json={"name": f"after-rotation-{n}"}, timeout=10).status_code for n in range(3)]
-        with psycopg.connect(host="127.0.0.1", port=database.port, user=database.user, password=SUPERUSER_PASSWORD, dbname="postgres") as conn:
-            expires = conn.execute("SELECT rolvaliduntil IS NOT NULL FROM pg_roles WHERE rolname = %s", (values["fga"],)).fetchone()
         first_refused = _refused(database, values["fga"], first, values["fga"])
         second_admitted = not _refused(database, values["fga"], second, values["fga"])
+        # The release's pre-delete hook: as the login, on the password the store last set, it ends that password.
+        subprocess.run(  # noqa: S603 - argv is a literal around the pinned binary
+            [str(database.tree / "bin" / "psql"), "-X", "-q", "-v", "ON_ERROR_STOP=1", uri, "-f", str(RETIRE)],
+            env={**server_env(database.tree), "PGPASSFILE": str(pgpass)},
+            check=True,
+            capture_output=True,
+        )
+        retired = _refused(database, values["fga"], second, values["fga"])
     finally:
-        if server is not None:
-            server.terminate()
-            server.wait(timeout=10)
+        for process in (server, sidecar):
+            if process is not None:
+                process.terminate()
+                process.wait(timeout=10)
         store.close()
 
+    # The store's rotation queue ticks every 5 s, so a rotation lands up to that past its ttl, and the read one second
+    # after; a sidecar that waited for its poll would read at 60 s.
+    assert scheduled_after < 12, (scheduled_after, (tmp_path / "pgpass.log").read_text()[-2000:])
     assert before == 201
-    assert first != second
+    assert first and second and first != second, (tmp_path / "pgpass.log").read_text()[-2000:]
     assert after == [201, 201, 201], (tmp_path / "openfga.log").read_text()[-2000:]
-    assert expires == (True,)
-    assert (first_refused, second_admitted) == (True, True)
+    assert (first_refused, second_admitted, retired) == (True, True, True)
 
 
 def test_a_pooled_connection_idle_past_its_login_is_never_handed_out(

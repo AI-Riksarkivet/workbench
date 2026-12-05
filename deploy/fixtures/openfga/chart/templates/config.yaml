@@ -34,3 +34,5 @@ metadata:
 data:
   pgpass.sh: |
     {{- .Files.Get "files/pgpass.sh" | nindent 4 }}
+  retire-login.sql: |
+    {{- .Files.Get "files/retire-login.sql" | nindent 4 }}

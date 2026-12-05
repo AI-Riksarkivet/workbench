@@ -8,7 +8,8 @@ fails rather than skips, so a lane without it reports the gap.
 One `bao server -dev` per xdist worker, in memory. A test takes the workbench's objects on it as `deploy/openbao-client.yaml`
 declares them (:class:`WorkbenchStore`), created the way the store's operator creates a client's objects (rask's
 docs/OPERATORS.md § 10): policies `client.<scope>.<policy>`, login roles `client.workbench.<role>` bound to one
-ServiceAccount and audience with no default policy, the database engine and its issuer password, and the transit keys.
+ServiceAccount and audience with no default policy, the database engine and its issuer password, its static roles once
+the database holds their logins (:meth:`WorkbenchStore.write_static_roles`), and the transit keys with their rotation.
 Each test's objects are its own: under `clients/<scope>/` (``scope`` the client's id and a suffix unique to the store,
 every declared path moved there) and on a login mount of its own, so no two tests' objects share a path on one server,
 whatever an earlier test left behind.
@@ -168,10 +169,10 @@ class WorkbenchStore:
                     "password": password,
                     "password_authentication": "scram-sha-256",
                     "verify_connection": False,
-                    "allowed_roles": list(spec["roles"]),
+                    "allowed_roles": [*spec.get("roles", {}), *spec.get("staticRoles", {})],
                 },
             )
-            for role, statements in spec["roles"].items():
+            for role, statements in spec.get("roles", {}).items():
                 server.call(
                     "POST",
                     f"{self.database}/roles/{role}",
@@ -187,6 +188,22 @@ class WorkbenchStore:
             server.call("POST", f"sys/mounts/{self.transit}", {"type": "transit"})
         for key, spec in declared.get("transitKeys", {}).items():
             server.call("POST", f"{self.transit}/keys/{key}", {"type": spec["type"]})
+            server.call(
+                "POST",
+                f"{self.transit}/keys/{key}/config",
+                {"auto_rotate_period": _seconds(spec.get("autoRotatePeriod", "0s")), "min_decryption_version": spec.get("minDecryptionVersion", 1)},
+            )
+
+    def write_static_roles(self, *, rotation_period: str | None = None) -> None:
+        """Write each declared static role, which sets its login's password at once: as the store's seed does, once the
+        client's database holds the login and its issuer administers it. ``rotation_period`` replaces the declared one, so
+        a test can watch a scheduled rotation; writing a role again keeps its password."""
+        for connection, spec in self.declared.get("databases", {}).items():
+            for role, static in spec.get("staticRoles", {}).items():
+                period = _seconds(rotation_period or static["rotationPeriod"])
+                self.server.call(
+                    "POST", f"{self.database}/static-roles/{role}", {"db_name": connection, "username": static["username"], "rotation_period": period}
+                )
 
     def _moved(self, path: str) -> str:
         """A declared path under ``clients/<client>/`` as this store's own, under ``clients/<scope>/``."""

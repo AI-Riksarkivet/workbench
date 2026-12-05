@@ -2,7 +2,8 @@
 The server's certificate, so a client verifies it (`sslmode=verify-full`) as it would a platform's. A certificate
 authority made at install signs one certificate for the Service's names and its key is then discarded, so nothing can
 sign another; an upgrade keeps the pair the cluster holds. `<release>-tls` is the server's alone; `<release>-ca` holds
-the authority's certificate and nothing else, which is what a client mounts.
+the authority's certificate and nothing else, which is what a client mounts, and what the secret store copies to
+verify the server by its Service's name, `<release>.<namespace>.svc` (`templates/store-reads-the-ca.yaml`).
 */ -}}
 {{- $name := .Release.Name -}}
 {{- $held := lookup "v1" "Secret" .Release.Namespace (printf "%s-tls" $name) -}}

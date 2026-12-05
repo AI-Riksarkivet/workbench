@@ -50,7 +50,7 @@ ISSUED: Final[dict[str, str]] = {
     "a new one read once what is left of the held one no longer covers a pooled connection's 10 min, so no restart",
     "WORKBENCH_DESCRIPTORS_LOGINS": "issued in memory: a database login of its own per lease, renewed as the annotator's",
     "VIEWER_MEDIA_LINK_TRANSIT": "no credential in the pod: the store's transit key signs, its public versions verify, rotated by "
-    "the store's operator; a retired version is refused within 30 s",
+    "the store on its declared schedule (`autoRotatePeriod`, 30 days in development); a retired version is refused within 30 s",
 }
 #: The configMap a projected volume may carry beside a token: the cluster's CA bundle, public material.
 CLUSTER_CA: Final = "kube-root-ca.crt"

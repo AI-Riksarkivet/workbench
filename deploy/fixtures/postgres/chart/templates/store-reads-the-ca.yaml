@@ -1,0 +1,25 @@
+{{- /*
+The secret store verifies this server against its CA (`sslmode=verify-full`, `deploy/openbao-client.yaml`'s `caFrom`): the
+store's fixture copies `<release>-ca`, the authority's certificate and nothing else, into the store as its own reader, a
+ServiceAccount of the store's namespace that holds no other grant. This is the one read it is granted here: `get` on
+that one Secret, in this namespace.
+*/ -}}
+{{- $reader := required "workbench.storeFrom.caReader: the store's ServiceAccount that copies the server's CA" .Values.workbench.storeFrom.caReader -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-store-reads-the-ca
+  labels:
+    {{- include "postgres.labels" . | nindent 4 }}
+rules:
+  - { apiGroups: [""], resources: [secrets], resourceNames: [{{ printf "%s-ca" .Release.Name | quote }}], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-store-reads-the-ca
+  labels:
+    {{- include "postgres.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-store-reads-the-ca }
+subjects:
+  - { kind: ServiceAccount, name: {{ $reader | quote }}, namespace: {{ .Values.workbench.storeFrom.namespace | quote }} }

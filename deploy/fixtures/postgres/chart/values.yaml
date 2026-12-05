@@ -16,7 +16,8 @@ workbench:
   database: annotator
   owner: annotator
   reader: descriptor_reader
-  # The development OpenFGA's login and database (`deploy/fixtures/openfga`), its password set only by the store.
+  # The development OpenFGA's login and database (`deploy/fixtures/openfga`), its password set only by the store, which
+  # rotates it as a static role (`deploy/openbao-client.yaml`).
   fga: openfga
   issuer: workbench_issuer
   store:
@@ -25,10 +26,13 @@ workbench:
     role: client.workbench.provision
     audience: workbench-secret-store
     path: clients/workbench/kv/annotator-issuer
-  # The store's pods, which reach the server to issue and drop logins (rask's `openbao` fixture in `default`).
+  # The store's pods, which reach the server to issue and drop logins (rask's `openbao` fixture in `default`), and the
+  # ServiceAccount the store's fixture copies this server's CA as (its `clientCas`, `rask-openbao-client-cas-<client id>`),
+  # granted `get` on `<release>-ca` alone (`templates/store-reads-the-ca.yaml`).
   storeFrom:
     namespace: default
     podLabels: { app.kubernetes.io/name: openbao }
+    caReader: rask-openbao-client-cas-workbench
 resources:
   requests: { cpu: 50m, memory: 128Mi }
   limits: { cpu: "1", memory: 512Mi }

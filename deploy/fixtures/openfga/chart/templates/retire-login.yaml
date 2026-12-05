@@ -1,0 +1,93 @@
+{{- /*
+The login's end, run before `helm uninstall` deletes the release: the store's static role rotates the login's password
+and no expiry is set on it, so the last password the store set would otherwise log in for as long as the login exists.
+As the server's own ServiceAccount (still present before the release's objects are deleted), it reads that password as
+the sidecar does (`files/pgpass.sh --once`) and, as the login, sets its password to NULL (`files/retire-login.sql`) over
+the server's own datastore URI. Run it while the store still declares the static role, before the client entry is
+removed; the store's next rotation would set a password only the store holds again, so the entry is removed after.
+*/ -}}
+{{- $store := .Values.secretStore }}
+{{- $config := .Files.Get "files/config.yaml" | fromYaml }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-retire-login
+  labels:
+    {{- include "openfga.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      # Not the server's labels: its Service and policy select on those.
+      labels:
+        app.kubernetes.io/name: openfga-retire-login
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: workbench
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: pgpass
+          image: {{ $store.image }}
+          command: ["/bin/sh", "/etc/openfga-pgpass/pgpass.sh", "--once"]
+          env:
+            - { name: BAO_ADDR, value: {{ $store.address | quote }} }
+            - { name: STORE_AUTH_MOUNT, value: {{ $store.authMount | quote }} }
+            - { name: STORE_ROLE, value: {{ $store.role | quote }} }
+            - { name: STORE_TOKEN_FILE, value: /var/run/secrets/workbench/secret-store/token }
+            - { name: STORE_CREDS, value: {{ $store.credentials | quote }} }
+            - { name: PGPASS_FILE, value: /run/openfga-pgpass/pgpass }
+            - { name: PGPASS_USER, value: {{ .Values.database.user | quote }} }
+            - { name: HOME, value: /tmp }
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: pgpass-script, mountPath: /etc/openfga-pgpass, readOnly: true }
+            - { name: pgpass, mountPath: /run/openfga-pgpass }
+            - { name: secret-store, mountPath: /var/run/secrets/workbench/secret-store, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: retire
+          image: {{ .Values.database.clientImage }}
+          command: ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", {{ $config.datastore.uri | quote }}, "-f", "/etc/openfga-pgpass/retire-login.sql"]
+          env:
+            - { name: PGPASSFILE, value: /run/openfga-pgpass/pgpass }
+          securityContext: *restricted
+          volumeMounts:
+            - { name: pgpass-script, mountPath: /etc/openfga-pgpass, readOnly: true }
+            - { name: pgpass, mountPath: /run/openfga-pgpass, readOnly: true }
+            - { name: database, mountPath: /etc/openfga-database, readOnly: true }
+      volumes:
+        - name: database
+          secret:
+            secretName: {{ .Values.database.ca.name }}
+            defaultMode: 0440
+            items: [{ key: {{ .Values.database.ca.key }}, path: ca.crt }]
+        - name: pgpass
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: pgpass-script
+          configMap:
+            name: {{ .Release.Name }}-pgpass
+        - name: tmp
+          emptyDir: { sizeLimit: 1Mi }
+        - name: secret-store
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $store.audience }}
+                  expirationSeconds: 600
+                  path: token

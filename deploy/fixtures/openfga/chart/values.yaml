@@ -11,17 +11,23 @@ resources:
 # /etc/openfga-database, the development PostgreSQL's Secret under its default release name.
 database:
   user: openfga
+  # The PostgreSQL client the release's pre-delete hook ends the login's password with (`templates/retire-login.yaml`):
+  # the development PostgreSQL's own image.
+  clientImage: postgres:17.6-bookworm
   ca: { name: workbench-postgres-ca, key: ca.crt }
 # The secret store that sets and rotates that password (`files/pgpass.sh`, the pod's sidecar): rask's development
-# store, the workbench's objects on it declared by `deploy/openbao-client.yaml` (the role `openfga`, the database role
-# `openfga`). The sidecar runs the store's own CLI, the version the store runs.
+# store, the workbench's objects on it declared by `deploy/openbao-client.yaml` (the role `openfga`, the static role
+# `openfga`). The sidecar runs the store's own CLI, the version the store runs, reads the password again one second
+# past each scheduled rotation, and every `pollSeconds`, which bounds how long a password the store set out of schedule
+# (its own restart) refuses the server's new connections.
 secretStore:
   image: openbao/openbao:2.2.0
   address: http://rask-openbao.default.svc:8200
   authMount: kubernetes
   role: client.workbench.openfga
   audience: workbench-secret-store
-  logins: clients/workbench/database/creds/openfga
+  credentials: clients/workbench/database/static-creds/openfga
+  pollSeconds: 30
 # The issuer mirror (`templates/mirror.yaml`, `scripts/issuer_mirror.py` in the workbench's media image): the k3s API
 # server answers its discovery document and key set only to a bearer (401 to anyone else), and OpenFGA v1.18.3 fetches
 # both with no credential and will not start without them. The mirror fetches them with its own pod's token for the API

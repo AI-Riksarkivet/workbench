@@ -5,8 +5,12 @@
 # § Credentials).
 #
 # Every object is the workbench's own, under `clients/workbench/`: a Kubernetes login per pod that asks the store for
-# anything, a policy per need, the database engine that issues each pod its own login to the annotator's database, and
-# the transit key that signs media links. Removing this file removes them all and revokes every login they issued.
+# anything, a policy per need, the database engine that issues each pod its own login to the annotator's database and
+# rotates the development OpenFGA's one login, and the transit key that signs media links. Removing this file removes
+# them all and revokes every login the engine issued; it does not end OpenFGA's login, which is the database's and keeps
+# the last password the store set, with no expiry. That login is ended first, by the OpenFGA fixture's pre-delete hook
+# (`make dev-undeploy-openfga`: `deploy/fixtures/openfga/chart/templates/retire-login.yaml` sets its password to NULL),
+# and this file's entry is removed after it (docs/DEPLOY.md).
 clients:
   workbench:
     namespace: workbench
@@ -26,18 +30,21 @@ clients:
     policies:
       state: {"clients/workbench/database/creds/annotator": [read]}
       descriptors: {"clients/workbench/database/creds/descriptor-reader": [read]}
-      openfga: {"clients/workbench/database/creds/openfga": [read], "auth/token/revoke-self": [update]}
+      # The one login the development OpenFGA shares, which the store rotates: read, never rotated on demand.
+      openfga: {"clients/workbench/database/static-creds/openfga": [read], "auth/token/revoke-self": [update]}
       # Sign, and read the key's public versions to verify a link with: no rotation, no export, no private key.
       media-links: {"clients/workbench/transit/sign/media-links": [update], "clients/workbench/transit/keys/media-links": [read]}
       # The Job reads the password once and ends its store token at once.
       issuer: {"clients/workbench/kv/data/annotator-issuer": [read], "auth/token/revoke-self": [update]}
     databases:
-      # The annotator's database on the PostgreSQL fixture, as the issuer the provisioning Job creates. The store cannot
-      # read the fixture's in-cluster CA, so it encrypts without verifying the server (`require`); a platform database
-      # with a CA the store trusts takes `verify-full`.
+      # The annotator's database on the PostgreSQL fixture, as the issuer the provisioning Job creates, its server
+      # verified against the fixture's own CA (`verify-full`): ESO copies the Secret's one key, the CA's certificate and
+      # no private key, into the store, which the fixture grants it to read (`deploy/fixtures/postgres`,
+      # `templates/store-reads-the-ca.yaml`), and the server's certificate names `workbench-postgres.workbench.svc`.
       annotator:
-        url: "postgresql://{{username}}:{{password}}@workbench-postgres.workbench.svc:5432/annotator?sslmode=require"
+        url: "postgresql://{{username}}:{{password}}@workbench-postgres.workbench.svc:5432/annotator?sslmode=verify-full"
         username: workbench_issuer
+        caFrom: {secretKeyRef: {name: workbench-postgres-ca, key: ca.crt}}
         roles:
           # Each login is a role of its own, a member of the base role that logs in as nobody, valid until its lease
           # ends; the store drops it then. A pod's sessions act as the base role (`-c role=`), so a login owns nothing.
@@ -53,17 +60,17 @@ clients:
             revocationStatements: ["DROP ROLE IF EXISTS \"{{name}}\";"]
             defaultTtl: 15m
             maxTtl: 1h
-          # The development OpenFGA connects as one user fixed at its start (`openfga`), so a read sets that user's
-          # password, valid until the read's lease ends, in place of creating a login; the next read, at half the
-          # lease, replaces it (`deploy/fixtures/openfga/chart/files/pgpass.sh`). A lease's end changes nothing more: the
-          # password it set was replaced at half the lease. With no read past it, the login logs in no more.
-          openfga:
-            creationStatements:
-              - "ALTER ROLE openfga WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';"
-            revocationStatements: ["SELECT 1;"]
-            defaultTtl: 15m
-            maxTtl: 1h
+        staticRoles:
+          # The development OpenFGA connects as one user fixed at its start (`openfga`), which the provisioning Job
+          # creates and grants the issuer WITH ADMIN OPTION. The store sets its password when it writes this role, every
+          # `rotationPeriod`, and again on each start of its own (it is in memory); a read changes nothing, so every
+          # replica reads the same password. The pod's sidecar polls `static-creds/openfga` and rewrites the password
+          # file OpenFGA reads at every new connection (`deploy/fixtures/openfga/chart/files/pgpass.sh`).
+          openfga: {username: openfga, rotationPeriod: 1h}
     transitKeys:
-      # The viewer's media-link key: it signs with the latest version, verifies any version the store's operator has
-      # not retired (`min_decryption_version`), and never leaves the store.
-      media-links: {type: ed25519}
+      # The viewer's media-link key: it signs with the latest version, verifies any version not retired
+      # (`min_decryption_version`), and never leaves the store. The store rotates it every 30 days; a link handed out
+      # before keeps verifying, since the viewer reads the key's versions again when a link names one it has not read
+      # (`services/viewer/src/viewer/services/signed_media.py`). No floor is declared: a fixed one in git either retires
+      # nothing or, set ahead of the rotations, refuses live links, and a link's own expiry already ends it.
+      media-links: {type: ed25519, autoRotatePeriod: 720h}
