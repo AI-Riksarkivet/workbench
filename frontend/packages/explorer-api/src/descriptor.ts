@@ -165,21 +165,39 @@ export const AlignmentSchema = v.object({
 });
 export type Alignment = v.InferOutput<typeof AlignmentSchema>;
 
-/** A search/browse result row. The parse validates the ENVELOPE — ranking
- *  signals + the alignments blob — and passes every other (corpus-specific)
- *  column through untouched, so the schema names no corpus column. Typed
- *  field access goes through {@link DatasetView}. */
-export const RowSchema = v.looseObject({
-	// A fused ordering's score (search's reciprocal-rank fusion: an `all` search, or one across several datasets): the
-	// one relevance comparable across its legs, which each row's own `_score` or `_distance` is not.
-	_rrf: v.optional(v.number()),
-	_score: v.optional(v.number()),
-	_distance: v.optional(v.number()),
-	_relevance_score: v.optional(v.number()),
-	alignments: v.optional(v.array(AlignmentSchema)),
-	tags: v.optional(v.array(v.string())),
-});
-export type Row = v.InferOutput<typeof RowSchema> & Record<string, unknown>;
+/** A search or browse result row as a list builds it from the answer's columns (`./arrow.ts`): each column's
+ *  value, a null cell left out. Only the ranking signals the service adds are named; every other column is the
+ *  corpus's, read through {@link DatasetView}. */
+export type Row = {
+	/** A fused ordering's score (search's reciprocal-rank fusion: an `all` search, or one across several
+	 *  datasets): the one relevance comparable across its legs, which each row's own `_score` or `_distance` is
+	 *  not. */
+	_rrf?: number;
+	_score?: number;
+	_distance?: number;
+	_relevance_score?: number;
+} & Record<string, unknown>;
+
+/**
+ * A row's word alignments, read when the row is opened: its `alignments` cell, which a dataset's table holds
+ * as JSON text or as a list of structs; none where the answer carries no such column. A cell that does not
+ * hold alignments is none, never a thrown render.
+ */
+export function alignmentsOf(row: Row): Alignment[] {
+	const raw = row['alignments'];
+	if (raw === null || raw === undefined || raw === '') return [];
+	let value: unknown = raw;
+	if (typeof raw === 'string') {
+		try {
+			// A null member is an absent one, as a null struct member is in a list of structs.
+			value = JSON.parse(raw, (_key, member: unknown) => (member === null ? undefined : member));
+		} catch {
+			return [];
+		}
+	}
+	const parsed = v.safeParse(v.array(AlignmentSchema), value);
+	return parsed.success ? parsed.output : [];
+}
 
 /** The search modes a dataset supports, derived from its declared bindings.
  *  The named literals are the corpus's current roles; the `(string & {})` arm
@@ -279,8 +297,10 @@ function str(value: unknown): string | null {
 	return value === null || value === undefined ? null : String(value);
 }
 
+/** A number from a row's cell: a 64-bit integer's text or `BigInt` converted, exact below 2^53. */
 function num(value: unknown): number | null {
-	return typeof value === 'number' && Number.isFinite(value) ? value : null;
+	const n = typeof value === 'bigint' ? Number(value) : value;
+	return typeof n === 'number' && Number.isFinite(n) ? n : null;
 }
 
 export class DatasetView {

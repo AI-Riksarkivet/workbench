@@ -21,10 +21,13 @@ columns and source table), so nothing here knows the corpus:
 
 import asyncio
 import hashlib
+import json
 import logging
-from typing import Annotated, Any
+from typing import Annotated
 
 import lance
+import pyarrow as pa
+import pyarrow.compute as pc
 from fastapi import APIRouter, Header, Query, Response
 from starlette.concurrency import run_in_threadpool
 
@@ -32,17 +35,16 @@ from viewer.api.security import READS_DATASET, CallerDep
 from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.endpoints.system import DURATION_COLUMN
 from viewer.core.config import viewer_settings
-from viewer.schemas.atlas import AtlasStatusResponse, ChunkHits, ChunkKeys, ChunkRowIds
-from viewer.services.alignments import parse_alignments_json
+from viewer.schemas.atlas import AtlasStatusResponse, ChunkKeys, ChunkRowIds
 from viewer.services.points import build_points
+from workbench.arrow_answers import arrow_answer, binary_columns, compute, key_of, null_columns, take_matching, with_metadata
 from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE
-from workbench.arrow_rows import arrow_rows_response
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
-from workbench.lancekit.predicate import and_, eq, isin, or_
+from workbench.lancekit.predicate import or_
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 from workbench.media.cache_bounds import keep_shared
 from workbench.media.deps import DatasetParam, StateDep
@@ -211,95 +213,137 @@ def hit_columns(declared: Declared, present: set[str]) -> list[str]:
     return [c for c in dict.fromkeys(wanted) if c is not None and c in present]
 
 
-#: The marker naming a hit's cells whose value is binary: they are answered as null, never as text a decode would guess
-#: (a JSON answer cannot carry bytes, and one that is not UTF-8 failed the whole answer).
-BINARY_CELLS = "_binary"
-#: The marker naming a hit's text cells cut to `text_max` characters: the item's own door reads them whole.
-CUT_CELLS = "_cut"
+def read_hits(
+    handle: DatasetHandle,
+    ds: lance.LanceDataset,
+    columns: list[str],
+    *,
+    filter: str | pc.Expression | None = None,
+    text_max: int | None = None,
+    limit: int | None = None,
+    offset: int | None = None,
+) -> pa.Table:
+    """The hit doors' one read of corpus rows, as the Arrow Lance gives them (`finalize_hits` then completes them).
+
+    A text cell is cut at the read to ``text_max`` characters where one is given (Lance's ``left()``, so a long cell is
+    never read whole), and a binary cell is never read: its column is answered as nulls of its own type and named under
+    ``binary`` in the metadata (a listing cannot show bytes, and the item's own door reads the row in full)."""
+    schema = ds.schema
+    binary = [c for c in binary_columns(schema) if c in columns]
+    read = [name for name in columns if name not in binary]
+    projection: list[str] | dict[str, str] = read
+    if text_max is not None:
+        # Backquoted, as pylance's SQL names a column (`plain_rows._projection`); a name holding a backtick is read whole.
+        projection = {
+            name: f"left(`{name}`, {text_max})" if _is_text(schema.field(name)) and "`" not in name else (f"`{name}`" if "`" not in name else name)
+            for name in read
+        }
+    table = ds.to_table(columns=projection, filter=filter, limit=limit, offset=offset)
+    for name in binary:
+        table = table.append_column(schema.field(name), pa.nulls(table.num_rows, schema.field(name).type))
+    metadata: dict[str, object] = {}
+    if binary:
+        metadata["binary"] = binary
+    if text_max is not None:
+        metadata["cut_at"] = str(text_max)
+    return with_metadata(table, **metadata) if metadata else table
 
 
-def finalize_hits(handle: DatasetHandle, rows: list[dict[str, Any]], *, text_max: int | None = None) -> list[dict[str, Any]]:
-    """The hit doors' one serialisation of corpus rows: the alignments parsed, a binary cell answered as null and named
-    under `BINARY_CELLS`, with ``text_max`` a text cell cut to that many characters and named under `CUT_CELLS`, the
-    titles and details only the document table holds joined on, and the frame captions attached."""
+def _is_text(field: pa.Field) -> bool:
+    return pa.types.is_string(field.type) or pa.types.is_large_string(field.type) or pa.types.is_string_view(field.type)
+
+
+def finalize_hits(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
+    """The hit doors' one completion of corpus rows, as Arrow operations over the table read: the alignments column
+    answered as ``alignments`` (its own type; the browser parses a row's when it opens it), the titles and details only
+    the document table holds joined on, and the frame captions attached, each with its table's own type. What is joined
+    on is listed as the row table's own cells are (:func:`_listed`)."""
     declared = handle.declared
-    _attach_document_fields(handle, rows)
     align = alignments_binding(declared)
-    align_col = align[1] if align is not None else None
-    for hit in rows:
-        hit["alignments"] = parse_alignments_json(hit.pop(align_col, None) if align_col else None)
-        binary = [key for key, value in hit.items() if isinstance(value, bytes | bytearray | memoryview)]
-        cut = [key for key, value in hit.items() if text_max is not None and isinstance(value, str) and len(value) > text_max]
-        for key in binary:
-            hit[key] = None
-        for key in cut:
-            hit[key] = hit[key][:text_max]
-        if binary:
-            hit[BINARY_CELLS] = binary
-        if cut:
-            hit[CUT_CELLS] = cut
-    _attach_frame_captions(handle, rows)
-    return rows
+    if align is not None and align[1] in rows.column_names and align[1] != "alignments":
+        # `rename_columns` drops the schema's metadata, which says what the read cut and left unread.
+        renamed = rows.rename_columns(["alignments" if name == align[1] else name for name in rows.column_names])
+        rows = renamed.replace_schema_metadata(rows.schema.metadata)
+    rows = _attach_document_fields(handle, rows)
+    return _listed(_attach_frame_captions(handle, rows))
 
 
-def _attach_document_fields(handle: DatasetHandle, rows: list[dict[str, Any]]) -> None:
+def _listed(rows: pa.Table) -> pa.Table:
+    """``rows`` with every text cell cut to the ``cut_at`` its read was cut to and every binary cell answered as nulls of
+    its own type and named under ``binary``, the cells joined on from other tables as the row table's own
+    (:func:`read_hits`): a listing shows no bytes and no text past its cut, wherever a cell was read."""
+    metadata = rows.schema.metadata or {}
+    binary: list[str] = json.loads(metadata.get(b"binary", b"[]"))
+    joined = [name for name in binary_columns(rows.schema) if name not in binary]
+    rows = null_columns(rows, joined)
+    cut = metadata.get(b"cut_at")
+    if cut is not None:
+        for index, field in enumerate(rows.schema):
+            if _is_text(field):
+                rows = rows.set_column(index, field, compute("utf8_slice_codeunits", rows.column(index), options=pc.SliceOptions(0, int(cut))))
+    return with_metadata(rows, binary=[*binary, *joined]) if joined else rows
+
+
+def _attach_document_fields(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
     """Join onto each row the titles and details only its document's table holds (`workbench.lancekit.document_fields`),
     so an item is called by its document's title where only that table names it. A failed read leaves them out and is
     logged, as the captions are."""
     declared = handle.declared
     binding, search = declared.document, declared.search
-    if binding is None or search is None or not rows:
-        return
+    if binding is None or search is None or rows.num_rows == 0:
+        return rows
     fields = document_only_fields(declared, handle.descriptor.tables, search.row_table)
     if not fields:
-        return
+        return rows
     try:
-        attach_document_fields(table_dataset(handle, binding.table), declared.identity.doc_key, fields, rows)
+        documents = table_dataset(handle, binding.table)
+        # A binary detail is never read (Lance reads such a cell only whole): it is joined on as nulls (`_listed`).
+        binary = [name for name in binary_columns(documents.schema) if name in fields]
+        rows = attach_document_fields(documents, declared.identity.doc_key, [f for f in fields if f not in binary], rows)
     except Exception:
         logger.warning("document fields attach failed", exc_info=True)
+        return rows
+    for name in binary:
+        field = documents.schema.field(name)
+        rows = rows.append_column(field, pa.nulls(rows.num_rows, field.type))
+    return rows
 
 
-def _attach_frame_captions(handle: DatasetHandle, rows: list[dict[str, Any]]) -> None:
-    """Attach each chunk's representative-frame (``frame_idx=0``) caption from
-    the declared ``captions`` capability — captions live on the frames table,
-    not the row table. Batched to keep the number of scans low per selection;
-    a no-op when the capability, table, or column is absent (captions are
-    decorative, never a reason to fail).
-    """
+def _attach_frame_captions(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
+    """Attach each chunk's representative-frame (``frame_idx=0``) caption from the declared ``captions`` capability:
+    captions live on the frames table, not the row table. One read per ``_FRAME_CAPTION_BATCH_SIZE`` documents, asked as
+    an Arrow expression over the frame table's own key type; a no-op when the capability, table, or column is absent
+    (captions are decorative, never a reason to fail)."""
     declared = handle.declared
     target = declared.capabilities.get("captions")
-    if not target or not rows:
-        return
+    if not target or rows.num_rows == 0:
+        return rows
     table, _, column = target.partition(".")
     info = handle.descriptor.tables.get(table)
     if not column or info is None or info.column(column) is None:
-        return
+        return rows
     identity = declared.identity
-    other_keys = [f for f in identity.key_fields if f != identity.doc_key]
+    key_fields = list(identity.key_fields)
+    if any(k not in rows.column_names for k in key_fields):
+        return rows
     caption_key = declared.display.caption or column
-
-    def hit_key(row: dict[str, Any]) -> tuple[Any, ...]:
-        return (row[identity.doc_key], *(int(row[k]) for k in other_keys))
-
     try:
         ds = table_dataset(handle, table)
-        for start in range(0, len(rows), _FRAME_CAPTION_BATCH_SIZE):
-            batch = rows[start : start + _FRAME_CAPTION_BATCH_SIZE]
-            # One `doc IN (...)` scan, not a per-hit OR-of-ANDs: IN is a hash-
-            # membership scan (~2.4x faster, measured). We
-            # over-fetch the matched docs' frame-0 rows and pick out the exact
-            # chunks in Python. frame_idx=0 = the representative caption frame.
-            # The keys as the column holds them: a text literal against a number column is refused (pylance 15.0.0).
-            docs = {r[identity.doc_key] for r in batch}
-            frame_rows = ds.to_table(
-                columns=[identity.doc_key, *other_keys, column],
-                filter=and_(isin(identity.doc_key, docs), eq(FRAME_INDEX_COLUMN, 0)),
-            ).to_pylist()
-            by_key = {hit_key(r): r.get(column) for r in frame_rows}
-            for hit in batch:
-                hit[caption_key] = by_key.get(hit_key(hit))
+        docs = compute("unique", rows.column(identity.doc_key).drop_null()).cast(ds.schema.field(identity.doc_key).type)
+        read: list[pa.Table] = []
+        for start in range(0, len(docs), _FRAME_CAPTION_BATCH_SIZE):
+            # One `doc IN (...)` read over the matched documents' frame-0 rows, not a per-hit OR-of-ANDs: membership is
+            # a hash lookup (~2.4x faster, measured); the exact chunks are then matched by their whole key.
+            wanted = pc.field(identity.doc_key).isin(docs.slice(start, _FRAME_CAPTION_BATCH_SIZE)) & (pc.field(FRAME_INDEX_COLUMN) == 0)
+            read.append(ds.to_table(columns=[*key_fields, column], filter=wanted))
+        frames = pa.concat_tables(read) if read else ds.schema.empty_table().select([*key_fields, column])
+        captions = take_matching(rows, key_of(rows, key_fields), frames, key_of(frames, key_fields)).column(column)
     except Exception:
         logger.warning("frame caption attach failed", exc_info=True)
+        return rows
+    field = pa.field(caption_key, captions.type)
+    index = rows.schema.get_field_index(caption_key)
+    return rows.set_column(index, field, captions) if index >= 0 else rows.append_column(field, captions)
 
 
 @router.get("/chunk/{doc_id}/{group_id}/{chunk_id}", dependencies=[READS_DATASET])
@@ -310,9 +354,9 @@ def atlas_chunk(
     group_id: int,
     chunk_id: int,
     dataset: DatasetParam = None,
-) -> dict[str, Any]:
-    """Full hit for one chunk (detail pane + playback), looked up by key. The
-    path params map positionally onto the descriptor's identity key fields."""
+) -> Response:
+    """Full hit for one chunk (detail pane + playback), looked up by key: one Arrow IPC stream of one row. The path
+    params map positionally onto the descriptor's identity key fields."""
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
     doc_id = validate_doc_key(declared, doc_id)
@@ -320,15 +364,14 @@ def atlas_chunk(
         raise NotFoundError("no row table declared for dataset")
     ds = table_dataset(handle, declared.search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
-    where = chunk_key_filter(declared, doc_id, (group_id, chunk_id))
-    rows = ds.to_table(columns=columns, filter=where).to_pylist()
-    if not rows:
+    rows = read_hits(handle, ds, columns, filter=chunk_key_filter(declared, doc_id, (group_id, chunk_id)), limit=1)
+    if rows.num_rows == 0:
         raise NotFoundError("chunk not found")
-    return finalize_hits(handle, rows)[0]
+    return arrow_answer(finalize_hits(handle, rows))
 
 
 @router.post("/chunks/by-key", dependencies=[READS_DATASET])
-def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dataset: DatasetParam = None) -> ChunkHits:
+def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dataset: DatasetParam = None) -> Response:
     """Full hits for rows addressed BY KEY — the join a labelling queue needs (#60).
 
     ``POST /chunks`` beside this is cheaper and stays the right door for anything that came from
@@ -347,11 +390,9 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
     treat a missing row as "no corpus columns for this task" rather than an error — a task can
     legitimately outlive the row it points at, and #37 already made that a first-class state.
 
-    The response is an OBJECT carrying ``key_fields`` beside the rows, unlike the bare list the
-    rowid door returns. Re-associating requires reading each row's own key back out of it (order
-    cannot be trusted), which means knowing WHICH columns form the key — and a caller holding a
-    task has no reason to have fetched the descriptor. Making it fetch one just to use this door
-    would be handing it a second source of truth for the identity it is already addressing by.
+    The answer is one Arrow IPC stream whose metadata carries ``key_fields`` beside the rows. Re-associating requires
+    reading each row's own key back out of it (order cannot be trusted), which means knowing WHICH columns form the key —
+    and a caller holding a task has no reason to have fetched the descriptor.
     """
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
@@ -359,21 +400,21 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
         raise NotFoundError("no row table declared for dataset")
     key_fields = list(declared.identity.key_fields)
     wanted = body.keys[:1000]
-    if not wanted:
-        return ChunkHits(key_fields=key_fields)
     ds = table_dataset(handle, declared.search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
-    # `validate_doc_key` per key, not once: the doc key is the only free-text part of the address,
-    # and it is what `chunk_key_filter` escapes into the predicate.
-    where = or_(*(chunk_key_filter(declared, validate_doc_key(declared, k.doc_id), k.keys) for k in wanted))
-    rows = ds.to_table(columns=columns, filter=where).to_pylist()
-    return ChunkHits(rows=finalize_hits(handle, rows), key_fields=key_fields)
+    if not wanted:
+        rows = read_hits(handle, ds, columns, limit=0)
+    else:
+        # `validate_doc_key` per key, not once: the doc key is the only free-text part of the address,
+        # and it is what `chunk_key_filter` escapes into the predicate.
+        rows = read_hits(handle, ds, columns, filter=or_(*(chunk_key_filter(declared, validate_doc_key(declared, k.doc_id), k.keys) for k in wanted)))
+    return arrow_answer(with_metadata(finalize_hits(handle, rows), key_fields=key_fields))
 
 
 @router.post("/chunks", dependencies=[READS_DATASET])
 def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset: DatasetParam = None) -> Response:
-    """Full hits for a lasso/box/legend selection, addressed by ``_rowid``: one Arrow IPC stream of rows
-    (`workbench.arrow_rows`), since a selection is up to 1000 full corpus rows.
+    """Full hits for a lasso/box/legend selection, addressed by ``_rowid``: one Arrow IPC stream of the rows as read, with
+    the row table's own types.
 
     A flat ``_rowid IN (...)`` predicate lets Lance fetch exactly the selected
     rows by address (~one random-access take, not a filtered full scan), so a
@@ -386,10 +427,9 @@ def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset:
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
     rowids = body.rowids[:1000]
-    if not rowids:
-        return arrow_rows_response([])
     ds = table_dataset(handle, declared.search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
+    if not rowids:
+        return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, limit=0)))
     csv = ",".join(str(int(r)) for r in rowids)
-    rows = ds.to_table(columns=columns, filter=f"_rowid IN ({csv})").to_pylist()
-    return arrow_rows_response(finalize_hits(handle, rows))
+    return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, filter=f"_rowid IN ({csv})")))

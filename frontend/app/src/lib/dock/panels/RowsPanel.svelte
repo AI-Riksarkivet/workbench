@@ -10,10 +10,11 @@
 	 */
 	import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, X } from '@lucide/svelte';
 	import { Button } from '@riksarkivet/ui/button';
-	import { tableRows, type ColumnView } from '#lib/api/datasets.api.ts';
-	import { aloneKey, nodeRows, type Extent } from '#lib/api/derived.api.ts';
+	import { cellValue } from '@workbench/explorer-api';
+	import { tableRows, type ColumnView, type PlainPage } from '#lib/api/datasets.api.ts';
+	import { aloneKey, nodeRows, type Extent, type NodeRows } from '#lib/api/derived.api.ts';
 	import { plainPanes } from '#lib/explore/pane-capabilities.ts';
-	import { cellText, numeric } from '#lib/plain/cells.ts';
+	import { cellText, numeric, PAGE_CHARS } from '#lib/plain/cells.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 
@@ -37,14 +38,21 @@
 	);
 	const page = $derived(read?.current ?? null);
 	/** What a node's rows were decided over: a sample of a large table, or a read cut short. */
-	const nodeExtent = $derived<Extent | null>(
-		page && 'extent' in page ? (page.extent as Extent) : null,
-	);
+	const isNodeRows = (read: PlainPage | NodeRows): read is NodeRows => 'extent' in read;
+	const nodeExtent = $derived<Extent | null>(page && isNodeRows(page) ? page.extent : null);
 	/** "under" a node: its rows and every row below it; "at" a tree's "(itself)" leaf: its rows alone. */
 	const nodeWord = $derived(
 		node?.of === 'graph' ? 'naming' : node && aloneKey(node.key) ? 'at' : 'at or under',
 	);
 	const columns = $derived(page?.columns ?? []);
+	/** Each shown column as the answer holds it, read cell by cell for the rows the table lists. */
+	const vectors = $derived(page ? columns.map((column) => page.rows.column(column.name)) : []);
+	/** One cell as the table writes it. */
+	const cell = (at: number, row: number): string => {
+		const column = columns[at];
+		if (!column || !page) return '';
+		return cellText(column, cellValue(vectors[at], row), PAGE_CHARS, page.unread.has(column.name));
+	};
 	const panes = $derived(plainPanes(columns, facts?.read_only ?? null));
 	const tables = $derived(Object.keys(facts?.tables ?? {}).sort());
 
@@ -76,6 +84,8 @@
 
 	const first = $derived(page && page.rows.length > 0 ? page.offset + 1 : 0);
 	const last = $derived(page ? page.offset + page.rows.length : 0);
+	/** The rows the table lists, by their Lance row id. */
+	const listed = $derived(page ? Array.from(page.rowids, (rowid, at) => ({ rowid, at })) : []);
 </script>
 
 <section class="flex h-full min-h-0 flex-col" aria-labelledby="rows-heading">
@@ -218,7 +228,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each page.rows as row (row.rowid)}
+					{#each listed as row (row.rowid)}
 						<tr
 							class={[
 								'border-border/60 hover:bg-muted/60 focus-visible:ring-ring/50 cursor-pointer border-b outline-none focus-visible:ring-2 focus-visible:ring-inset',
@@ -236,10 +246,10 @@
 						>
 							{#if plain.rows.q || plain.rows.near !== null}
 								<td class="text-muted-foreground px-3 py-1.5 text-right align-top tabular-nums"
-									>{row.score?.toFixed(3) ?? ''}</td
+									>{page.scores?.[row.at]?.toFixed(3) ?? ''}</td
 								>
 							{/if}
-							{#each columns as column (column.name)}
+							{#each columns as column, c (column.name)}
 								<td
 									class={[
 										'px-3 py-1.5 align-top',
@@ -252,12 +262,10 @@
 										(column.kind === 'binary' || column.kind === 'blob') && 'text-muted-foreground',
 									]}
 									title={column.kind === 'vector' || column.kind === 'json'
-										? cellText(column.kind, row.cells[column.name])
+										? cell(c, row.at)
 										: undefined}
 								>
-									<span class={[column.kind === 'text' && 'line-clamp-2']}
-										>{cellText(column.kind, row.cells[column.name])}</span
-									>
+									<span class={[column.kind === 'text' && 'line-clamp-2']}>{cell(c, row.at)}</span>
 								</td>
 							{/each}
 						</tr>

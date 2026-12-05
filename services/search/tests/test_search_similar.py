@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 from search.services.similar import (
@@ -82,7 +83,7 @@ def test_a_quote_in_a_key_cannot_break_out_of_the_predicate() -> None:
 
 
 class _Table:
-    """A LanceDB table stand-in: `search().where().limit().to_list()` and a schema."""
+    """A LanceDB table stand-in: `search().where().limit().to_arrow()` and a schema."""
 
     def __init__(self, rows: list[dict[str, Any]], columns: list[str]) -> None:
         self.rows = rows
@@ -102,8 +103,8 @@ class _Table:
     def limit(self, *_a: Any, **_k: Any) -> _Table:
         return self
 
-    def to_list(self) -> list[dict[str, Any]]:
-        return self.rows
+    def to_arrow(self) -> pa.Table:
+        return pa.Table.from_pylist(self.rows) if self.rows else pa.table({})
 
 
 def test_a_key_matching_no_row_is_a_404_not_a_null_vector() -> None:
@@ -147,7 +148,7 @@ def test_the_seed_is_dropped_from_its_own_neighbours() -> None:
         {"doc_id": "d1", "speech_id": 2, "chunk_id": 9, "_distance": 0.11},
     ]
 
-    kept = drop_seed(hits, "d1/2/3", KEY_FIELDS)
+    kept = drop_seed(pa.Table.from_pylist(hits), "d1/2/3", KEY_FIELDS).to_pylist()
 
     assert [h["chunk_id"] for h in kept] == [9]
 
@@ -159,7 +160,7 @@ def test_only_the_seed_is_dropped_not_every_row_sharing_a_document() -> None:
         {"doc_id": "d1", "speech_id": 5, "chunk_id": 3, "_distance": 0.3},
     ]
 
-    kept = drop_seed(hits, "d1/2/3", KEY_FIELDS)
+    kept = drop_seed(pa.Table.from_pylist(hits), "d1/2/3", KEY_FIELDS).to_pylist()
 
     assert len(kept) == 2
 

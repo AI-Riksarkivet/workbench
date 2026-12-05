@@ -1,13 +1,22 @@
 /**
- * A plain table's cell as text, by its column's kind: the viewer renders each cell from the column's
- * Arrow type (`viewer.services.plain_rows`), so a vector arrives as its dimension and first values, a
- * binary or blob cell as its size, a list or struct as JSON text. Pure, so the table and the row panel
+ * A plain table's cell as text, written in the browser from the cell's value and its column's kind: the
+ * viewer answers each column with the type Lance read it as (`docs/design/data-path.md` §5), which
+ * `cellValue` reads as plain JavaScript by that type (a decimal as its digits, a duration as seconds, a time
+ * or a timestamp as ISO text); text arrives already cut at the read to one character past
+ * {@link PAGE_CHARS} (a page) or {@link DETAIL_CHARS} (a row's detail), a list to 50 items, a blob as its
+ * size. A column the answer did not read (a plain binary column, and a vector in a page: its page's
+ * `unread`) arrives as nulls and is written from what its column says. Pure, so the table and the row panel
  * write a cell the same way.
  */
-import type { ColumnKind } from '#lib/api/datasets.api.ts';
+import type { ColumnView } from '#lib/api/datasets.api.ts';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
+/** How many characters of a text or JSON cell a page shows; the viewer reads one more, so a longer cell
+ *  says it was cut (`viewer.services.plain_rows.PAGE_CHARS`). */
+export const PAGE_CHARS = 240;
+/** How many a row's detail shows (`viewer.services.plain_rows.DETAIL_CHARS`). */
+export const DETAIL_CHARS = 65536;
+/** How many of a vector's values a cell shows. */
+const VECTOR_HEAD = 6;
 
 /** A byte count a person reads. */
 function bytes(size: number): string {
@@ -16,21 +25,57 @@ function bytes(size: number): string {
 	return `${(size / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-export function cellText(kind: ColumnKind, value: unknown): string {
+const clip = (text: string, chars: number): string =>
+	text.length > chars ? `${text.slice(0, chars)}…` : text;
+
+/** JSON text of a plain value. */
+const json = (value: unknown): string => JSON.stringify(value);
+
+/** A number as a vector's head writes it. */
+const headValue = (n: unknown): string => (typeof n === 'number' ? n.toFixed(3) : String(n));
+
+/**
+ * One cell as text: `value` as `cellValue` reads it, `chars` the characters its answer cut text to, and
+ * `unread` when its answer did not read the column.
+ */
+export function cellText(
+	column: Pick<ColumnView, 'kind' | 'dim'>,
+	value: unknown,
+	chars: number,
+	unread = false,
+): string {
+	if (unread) {
+		if (column.kind === 'vector') return column.dim === null ? 'vector' : `${column.dim}d`;
+		return column.kind === 'binary' || column.kind === 'blob' ? 'bytes' : '';
+	}
 	if (value === null || value === undefined) return '';
-	if ((kind === 'binary' || kind === 'blob') && isRecord(value)) {
-		return typeof value.size === 'number' ? bytes(value.size) : 'bytes';
+	switch (column.kind) {
+		case 'text':
+			return clip(String(value), chars);
+		case 'vector': {
+			const values = Array.isArray(value) ? (value as unknown[]) : [];
+			const head = values.slice(0, VECTOR_HEAD).map(headValue);
+			return `[${head.join(', ')}${values.length > head.length ? ', …' : ''}] · ${values.length}d`;
+		}
+		case 'binary':
+			return value instanceof Uint8Array ? bytes(value.length) : 'bytes';
+		case 'blob': {
+			// The viewer answers a blob cell as its size alone.
+			const size = typeof value === 'object' && 'size' in value ? Number(value.size) : Number.NaN;
+			return Number.isFinite(size) ? bytes(size) : 'bytes';
+		}
+		case 'timestamp':
+			return String(value).replace('T', ' ');
+		case 'duration':
+			return `${String(value)} s`;
+		case 'json':
+		case 'other':
+			return clip(json(value), chars);
+		default:
+			return typeof value === 'object' ? json(value) : String(value);
 	}
-	if (kind === 'vector' && isRecord(value) && Array.isArray(value.head)) {
-		const head = value.head.map((n) => (typeof n === 'number' ? n.toFixed(3) : String(n)));
-		return `[${head.join(', ')}${Number(value.dim) > head.length ? ', …' : ''}] · ${String(value.dim)}d`;
-	}
-	if (kind === 'timestamp' && typeof value === 'string') return value.replace('T', ' ');
-	if (typeof value === 'string') return value;
-	if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-	return JSON.stringify(value);
 }
 
 /** Whether a kind is right-aligned in a table, as numbers are. */
-export const numeric = (kind: ColumnKind): boolean =>
+export const numeric = (kind: ColumnView['kind']): boolean =>
 	kind === 'integer' || kind === 'float' || kind === 'decimal';

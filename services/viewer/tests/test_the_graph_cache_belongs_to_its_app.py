@@ -23,6 +23,7 @@ import threading
 import weakref
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 from viewer.api.v1.endpoints import graph as graph_ep
@@ -66,9 +67,8 @@ class _Descriptor:
 def _resources(clip_title_column: str | None = None) -> graph_ep._GraphResources:
     return graph_ep._GraphResources(
         engine=object(),
-        ent_by_id={},
-        ent_videos={},
-        rels=[],
+        nodes=pa.table({}),
+        rels=pa.table({}),
         n_mentions=0,
         n_videos=0,
         clip_title_column=clip_title_column,

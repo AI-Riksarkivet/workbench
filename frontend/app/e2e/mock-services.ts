@@ -41,16 +41,24 @@ import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import {
 	Dictionary,
+	Field,
+	FixedSizeList,
 	Float16,
+	Float32,
 	Float64,
 	Int32,
 	Int64,
+	List,
+	Struct,
 	Table,
+	Uint64,
 	Utf8,
+	type DataType,
 	type Vector,
 	tableToIPC,
 	vectorFromArray,
 } from 'apache-arrow';
+import { answerBytes, part as named, tableOf } from './arrow-answer';
 import { FIRST_KEY, athOf, readToken, verifyProof, type TokenClaims } from './dpop';
 import { lakehouseCallsOf, readAsPerson } from './mock-lakehouse';
 import { SHAPES, shapeOf } from './providers';
@@ -576,8 +584,73 @@ const PLAIN_FACTS = {
 	setup_limits: { vector_max_dim: 2048 },
 };
 
+/** The plain table's columns with the types Lance reads them as: its row id, its integer, text, list, vector and
+ *  blob (as its size alone) columns, and a search's score or a ranking's distance. */
+const PLAIN_TYPES: Record<string, DataType> = {
+	_rowid: new Uint64(),
+	n: new Int64(),
+	note: new Utf8(),
+	tags: new List(new Field('item', new Utf8(), true)),
+	embedding: new FixedSizeList(4, new Field('item', new Float32(), true)),
+	image: new Struct([new Field('size', new Uint64(), true)]),
+	site: new Utf8(),
+	src: new Utf8(),
+	dst: new Utf8(),
+	place: new Utf8(),
+	_score: new Float32(),
+	_distance: new Float32(),
+};
+
+type PlainRow = (typeof PLAIN_ROWS)[number];
+
+/** Rows of the plain table as the viewer answers them (`docs/design/data-path.md` §5): one Arrow stream, `page` in its
+ *  metadata. A page reads no vector (`unread`); a row's detail reads every column. `score` names the column a search
+ *  or a ranking adds. */
+function plainAnswer(
+	rows: readonly PlainRow[],
+	page: Record<string, unknown>,
+	{
+		detail = false,
+		score = null,
+	}: { detail?: boolean; score?: '_score' | '_distance' | null } = {},
+): Uint8Array {
+	const cells = rows.map((r) => ({
+		_rowid: BigInt(r.rowid),
+		n: BigInt(Number(r.cells.n)),
+		note: r.cells.note,
+		tags: JSON.parse(String(r.cells.tags)) as string[],
+		embedding: detail ? [r.rowid, 0.5, 0.25, 0] : null,
+		image: { size: BigInt(1024 + r.rowid) },
+		site: r.cells.site,
+		src: r.cells.src,
+		dst: r.cells.dst,
+		place: r.cells.place,
+		...(score ? { [score]: r.score } : {}),
+	}));
+	const columns = ['_rowid', ...PLAIN_COLUMNS.map((c) => c.name), ...(score ? [score] : [])];
+	const envelope = {
+		table: PLAIN_TABLE,
+		qualified: `${PLAIN_ID}$${PLAIN_TABLE}`,
+		version: 3,
+		columns: PLAIN_COLUMNS,
+		max_offset: 100_000,
+		unread: detail ? [] : ['embedding'],
+		...page,
+	};
+	return answerBytes(
+		tableOf(cells, {
+			columns,
+			types: PLAIN_TYPES,
+			metadata: {
+				page: JSON.stringify(envelope),
+				...(detail ? { media: '{}' } : {}),
+			},
+		}),
+	);
+}
+
 /** One page of the plain table, as the viewer answers it: sorted, searched or ranked. */
-function plainPage(params: URLSearchParams): unknown {
+function plainPage(params: URLSearchParams): Uint8Array {
 	const offset = Number(params.get('offset') ?? 0);
 	const limit = Number(params.get('limit') ?? 50);
 	let rows = [...PLAIN_ROWS];
@@ -594,16 +667,11 @@ function plainPage(params: URLSearchParams): unknown {
 		rows.sort((a, b) => (String(a.cells[sort]) < String(b.cells[sort]) ? -1 : 1));
 		if (params.get('order') === 'desc') rows.reverse();
 	}
-	return {
-		table: PLAIN_TABLE,
-		qualified: `${PLAIN_ID}$${PLAIN_TABLE}`,
-		version: 3,
-		columns: PLAIN_COLUMNS,
-		total: rows.length,
-		offset,
-		limit,
-		rows: rows.slice(offset, offset + limit),
-	};
+	return plainAnswer(
+		rows.slice(offset, offset + limit),
+		{ total: rows.length, offset, limit },
+		{ score: q ? '_score' : near !== null ? '_distance' : null },
+	);
 }
 
 /** The films' facts for one person: a plain table until they describe it, then media a person described. */
@@ -726,9 +794,9 @@ function plainGraph(params: URLSearchParams) {
 				id,
 				name: id.slice(2),
 				type: '',
-				mentions: edges.filter((e) => e.source === id || e.target === id).length,
-				rows: naming.length,
-				first: naming[0] ?? 0,
+				mentions: BigInt(edges.filter((e) => e.source === id || e.target === id).length),
+				rows: BigInt(naming.length),
+				first: BigInt(naming[0] ?? 0),
 			};
 		}),
 		edges,
@@ -819,22 +887,18 @@ function plainTreeRows(params: URLSearchParams): number[] {
 	});
 }
 
-/** One page of the rows a node stands for, as the node-rows doors answer it. */
-function nodePage(rowids: number[], params: URLSearchParams): unknown {
+/** One page of the rows a node stands for, as the node-rows doors answer it: the plain rows' answer, with what the
+ *  node's rows were decided over (`extent`) in its page. */
+function nodePage(rowids: number[], params: URLSearchParams): Uint8Array {
 	const offset = Number(params.get('offset') ?? 0);
 	const limit = Number(params.get('limit') ?? 50);
 	const rows = PLAIN_ROWS.filter((r) => rowids.includes(r.rowid));
-	return {
-		table: PLAIN_TABLE,
-		qualified: `${PLAIN_ID}$${PLAIN_TABLE}`,
-		version: 3,
-		columns: PLAIN_COLUMNS,
+	return plainAnswer(rows.slice(offset, offset + limit), {
 		total: rows.length,
 		offset,
 		limit,
-		rows: rows.slice(offset, offset + limit),
 		extent,
-	};
+	});
 }
 
 // ── the demo's plain tables, as the viewer itself answers them (`tests/derived_recording.py`) ────────────
@@ -1128,34 +1192,61 @@ const faults = new Map<string, Map<string, Fault>>();
 const faultOf = (sub: string, path: string): Fault | undefined =>
 	faults.get(sub)?.get(path) ?? faults.get(sub)?.get('*');
 
+/** A chunk row's columns with the chunks table's own types, a score as Lance computes it (`float32`). */
+const CHUNK_TYPES: Record<string, DataType> = {
+	doc_id: new Utf8(),
+	chunk_id: new Int64(),
+	title: new Utf8(),
+	caption: new Utf8(),
+	text: new Utf8(),
+	collection: new Utf8(),
+	_score: new Float32(),
+};
+
+/** Chunk rows as one Arrow stream, their `chunk_id` a 64-bit integer as the table holds it. */
+function chunkTable(
+	rows: readonly (Omit<ReturnType<typeof chunkRow>, 'caption'> & { caption?: string })[],
+	metadata: Record<string, string> = {},
+): Table {
+	return tableOf(
+		rows.map((r) => ({ ...r, chunk_id: BigInt(r.chunk_id) })),
+		{ types: CHUNK_TYPES, metadata },
+	);
+}
+
+/** Search hits: the chunk rows without their caption, which the search's projection leaves out. */
 function searchStream(hits: Chunk[]): Uint8Array {
-	const rows = hits.map((hit, i) => chunkRow(hit, 1 / (i + 1)));
-	const utf8 = (key: 'doc_id' | 'title' | 'text' | 'collection') =>
-		vectorFromArray(
-			rows.map((r) => r[key]),
-			new Utf8(),
-		);
-	const table = new Table({
-		doc_id: utf8('doc_id'),
-		chunk_id: vectorFromArray(
-			rows.map((r) => r.chunk_id),
-			new Float64(),
+	return answerBytes(
+		chunkTable(
+			hits.map((hit, i) => {
+				const { caption: _caption, ...row } = chunkRow(hit, 1 / (i + 1));
+				return row;
+			}),
 		),
-		title: utf8('title'),
-		text: utf8('text'),
-		collection: utf8('collection'),
-		_score: vectorFromArray(
-			rows.map((r) => r._score ?? 0),
-			new Float64(),
-		),
-	});
-	return tableToIPC(table, 'stream');
+	);
 }
 
 const arrow = (bytes: Uint8Array, headers: Record<string, string> = {}): Response =>
 	new Response(new Blob([new Uint8Array(bytes)]), {
 		headers: { 'content-type': 'application/vnd.apache.arrow.stream', ...headers },
 	});
+
+/** A recorded answer served as the kind it was recorded as: an Arrow stream, or JSON. */
+const recordedAnswer = (answer: Recorded): Response =>
+	'arrow' in answer
+		? arrow(Uint8Array.from(Buffer.from(answer.arrow, 'base64')))
+		: 'json' in answer
+			? json(answer.json)
+			: json({ detail: 'the media is served by its signed link' }, 404);
+
+/** A closed text column's type, as the services answer one: 32-bit codes into a dictionary of text. */
+const CLOSED_TEXT = (): DataType => new Dictionary(new Utf8(), new Int32());
+
+/** Where a page of a listing stands, as the viewer's `page` metadata says it. */
+const listingPage = (total: number, page: number, size: number) => {
+	const pages = Math.max(1, Math.ceil(total / size));
+	return { total, page, page_size: size, pages, has_next: page < pages, has_prev: page > 1 };
+};
 
 // ── the viewer ─────────────────────────────────────────────────────────────────────────────────
 
@@ -1389,9 +1480,7 @@ Bun.serve({
 		if (seeded) {
 			ok(200);
 			if ('bytes' in seeded) return json({ detail: 'the media is served by its signed link' }, 404);
-			return 'arrow' in seeded
-				? arrow(Uint8Array.from(atob(seeded.arrow), (c) => c.charCodeAt(0)))
-				: json(seeded.json);
+			return recordedAnswer(seeded);
 		}
 		if (
 			req.method === 'GET' &&
@@ -1493,9 +1582,11 @@ Bun.serve({
 		);
 		if (plainRows && req.method === 'GET' && decodeURIComponent(plainRows[1] ?? '') === PLAIN_ID) {
 			ok(200);
-			if (plainRows[3] === undefined) return json(plainPage(url.searchParams));
+			if (plainRows[3] === undefined) return arrow(plainPage(url.searchParams));
 			const row = PLAIN_ROWS[Number(plainRows[3])];
-			return row ? json(row) : json({ detail: 'no such row' }, 404);
+			return row
+				? arrow(plainAnswer([row], { total: 1, offset: 0, limit: 1 }, { detail: true }))
+				: json({ detail: 'no such row' }, 404);
 		}
 		if (plainRows && req.method === 'GET' && decodeURIComponent(plainRows[1] ?? '') === FILMS_ID) {
 			const name = decodeURIComponent(plainRows[2] ?? '');
@@ -1505,20 +1596,35 @@ Bun.serve({
 				return json({ detail: 'no such row' }, 404);
 			}
 			ok(200);
-			return json({
-				table: info.name,
-				qualified: `${FILMS_ID}$${info.name}`,
-				version: info.version,
-				columns: info.columns.map((c) =>
-					column(c.name, c.arrow_type, c.is_blob ? 'blob' : c.vector_dim ? 'vector' : 'text', {
-						dim: c.vector_dim,
+			const columns = info.columns.map((c) =>
+				column(c.name, c.arrow_type, c.is_blob ? 'blob' : c.vector_dim ? 'vector' : 'text', {
+					dim: c.vector_dim,
+				}),
+			);
+			// No rows: each column as text beside the row id; no spec reads the films' own types.
+			return arrow(
+				answerBytes(
+					tableOf([], {
+						columns: ['_rowid', ...columns.map((c) => c.name)],
+						types: Object.fromEntries([
+							['_rowid', new Uint64()],
+							...columns.map((c) => [c.name, new Utf8()]),
+						]),
+						metadata: {
+							page: JSON.stringify({
+								table: info.name,
+								qualified: `${FILMS_ID}$${info.name}`,
+								version: info.version,
+								columns,
+								total: 0,
+								offset: 0,
+								limit: Number(url.searchParams.get('limit') ?? 50),
+								unread: columns.filter((c) => c.kind === 'vector').map((c) => c.name),
+							}),
+						},
 					}),
 				),
-				total: 0,
-				offset: 0,
-				limit: Number(url.searchParams.get('limit') ?? 50),
-				rows: [],
-			});
+			);
 		}
 		const derived =
 			/^\/api\/datasets\/([^/]+)\/tables\/([^/]+)\/(profile|atlas|graph|tree)(?:\/(check|rows))?$/.exec(
@@ -1530,11 +1636,30 @@ Bun.serve({
 			const params = url.searchParams;
 			if (read === 'profile') return json(plainProfile());
 			if (read === 'graph' && part === 'rows')
-				return json(nodePage(plainGraphRows(params), params));
-			if (read === 'tree' && part === 'rows') return json(nodePage(plainTreeRows(params), params));
+				return arrow(nodePage(plainGraphRows(params), params));
+			if (read === 'tree' && part === 'rows') return arrow(nodePage(plainTreeRows(params), params));
 			if (read === 'graph') {
 				const graph = plainGraph(params);
-				return json(part === 'check' ? graph.diagnostics : graph);
+				if (part === 'check') return json(graph.diagnostics);
+				// Two parts, `nodes` (with the diagnostics) and `edges`, as the viewer's graph door answers them.
+				return arrow(
+					answerBytes(
+						named(
+							tableOf(graph.nodes, {
+								columns: ['id', 'name', 'type', 'mentions', 'rows', 'first'],
+								types: {
+									type: new Dictionary(new Utf8(), new Int32()),
+									mentions: new Int64(),
+									rows: new Int64(),
+									first: new Int64(),
+								},
+								metadata: { built: 'true', diagnostics: JSON.stringify(graph.diagnostics) },
+							}),
+							'nodes',
+						),
+						named(tableOf(graph.edges, { columns: ['source', 'target', 'description'] }), 'edges'),
+					),
+				);
 			}
 			if (read === 'tree') {
 				const tree = plainTree(params);
@@ -1669,11 +1794,14 @@ Bun.serve({
 					? DOCS.map(({ doc_id, title, collection, mime }) => ({ doc_id, title, collection, mime }))
 					: [];
 			ok(200);
-			return json({
-				total: docs.length,
-				page,
-				docs: docs.slice((page - 1) * perPage, page * perPage),
-			});
+			// A dataset with no document answers no column and no row, with its page.
+			return arrow(
+				answerBytes(
+					tableOf(docs.slice((page - 1) * perPage, page * perPage), {
+						metadata: { page: JSON.stringify(listingPage(docs.length, page, perPage)) },
+					}),
+				),
+			);
 		}
 		const oneDocument = /^\/api\/documents\/([^/]+)$/.exec(url.pathname);
 		if (oneDocument && req.method === 'GET') {
@@ -1687,7 +1815,7 @@ Bun.serve({
 			}
 			ok(200);
 			const { doc_id, title, collection, mime } = doc;
-			return json({ doc_id, title, collection, mime });
+			return arrow(answerBytes(tableOf([{ doc_id, title, collection, mime }])));
 		}
 		if (url.pathname === '/api/rows' && req.method === 'GET') {
 			if (dataset !== 'lake~acme$memos') {
@@ -1700,15 +1828,23 @@ Bun.serve({
 			const page = Number(url.searchParams.get('page') ?? 1);
 			const perPage = Number(url.searchParams.get('per_page') ?? 20);
 			ok(200);
-			return json({
-				total: MEMOS.length,
-				page,
-				page_size: perPage,
-				items: MEMOS.slice((page - 1) * perPage, page * perPage).map((row) => ({
-					...row,
-					alignments: [],
-				})),
-			});
+			return arrow(
+				answerBytes(
+					tableOf(
+						MEMOS.slice((page - 1) * perPage, page * perPage).map((m) => ({
+							...m,
+							line: BigInt(m.line),
+						})),
+						{
+							metadata: {
+								page: JSON.stringify(listingPage(MEMOS.length, page, perPage)),
+								cut_at: '8192',
+								binary: '[]',
+							},
+						},
+					),
+				),
+			);
 		}
 		if (url.pathname === '/api/columns' && req.method === 'GET') {
 			ok(200);
@@ -1722,23 +1858,26 @@ Bun.serve({
 				return json({ detail: 'doc_id not found' }, 404);
 			}
 			ok(200);
-			return json({
-				doc_id: doc.doc_id,
-				chunks: CHUNKS.filter((c) => c.doc === doc).map((c) => ({
-					...chunkRow(c),
-					alignments: [],
-				})),
-			});
+			return arrow(
+				answerBytes(
+					chunkTable(
+						CHUNKS.filter((c) => c.doc === doc).map((c) => chunkRow(c)),
+						{ doc_id: doc.doc_id, binary: '[]' },
+					),
+				),
+			);
 		}
 		const diarization = /^\/api\/diarization\/([^/]+)$/.exec(url.pathname);
 		if (diarization && req.method === 'GET') {
 			ok(200);
-			return json({
-				built: false,
-				doc_id: decodeURIComponent(diarization[1] ?? ''),
-				turns: [],
-				speakers: [],
-			});
+			// Not built: no column and no row.
+			return arrow(
+				answerBytes(
+					tableOf([], {
+						metadata: { built: 'false', doc_id: decodeURIComponent(diarization[1] ?? '') },
+					}),
+				),
+			);
 		}
 		const fault = faultOf(who.sub, url.pathname);
 		if (fault === 'slow') await Bun.sleep(2500);
@@ -1761,12 +1900,16 @@ Bun.serve({
 			const { keys } = (await req.json()) as { keys: { doc_id: string; keys: number[] }[] };
 			ok(200);
 			if (dataset === 'lake~acme$memos')
-				return json({
-					rows: MEMOS.filter((m) =>
-						keys.some((k) => k.doc_id === m.memo_id && k.keys[0] === m.line),
-					).map((m) => ({ ...m, alignments: [] })),
-					key_fields: ['memo_id', 'line'],
-				});
+				return arrow(
+					answerBytes(
+						tableOf(
+							MEMOS.filter((m) =>
+								keys.some((k) => k.doc_id === m.memo_id && k.keys[0] === m.line),
+							).map((m) => ({ ...m, line: BigInt(m.line) })),
+							{ metadata: { key_fields: JSON.stringify(['memo_id', 'line']) } },
+						),
+					),
+				);
 			// A recorded dataset's row, as the viewer answered it for that unit (`seeded-answers.json`).
 			const recorded = keys.map((k) =>
 				SEEDED.get(
@@ -1777,13 +1920,17 @@ Bun.serve({
 				),
 			);
 			const [first] = recorded;
-			if (first && 'json' in first) return json(first.json);
-			return json({
-				rows: CHUNKS.filter((c) =>
-					keys.some((k) => k.doc_id === c.doc.doc_id && k.keys[0] === c.chunk_id),
-				).map((c) => chunkRow(c)),
-				key_fields: ['doc_id', 'chunk_id'],
-			});
+			if (first) return recordedAnswer(first);
+			return arrow(
+				answerBytes(
+					chunkTable(
+						CHUNKS.filter((c) =>
+							keys.some((k) => k.doc_id === c.doc.doc_id && k.keys[0] === c.chunk_id),
+						).map((c) => chunkRow(c)),
+						{ key_fields: JSON.stringify(['doc_id', 'chunk_id']) },
+					),
+				),
+			);
 		}
 		if (url.pathname === '/api/atlas/chunks' && req.method === 'POST') {
 			const { rowids } = (await req.json()) as { rowids: number[] };
@@ -1817,7 +1964,28 @@ Bun.serve({
 				: graph.edges;
 			const ids = new Set(center ? [center, ...edges.flatMap((e) => [e.source, e.target])] : []);
 			const nodes = graph.entities.filter((e) => !center || ids.has(e.id));
-			return json({ built: true, nodes, edges });
+			return arrow(
+				answerBytes(
+					named(
+						tableOf(
+							nodes.map((n) => ({ ...n, mentions: BigInt(n.mentions), videos: BigInt(n.videos) })),
+							{
+								columns: ['id', 'name', 'type', 'mentions', 'videos'],
+								types: { type: CLOSED_TEXT() },
+								metadata: { built: 'true' },
+							},
+						),
+						'nodes',
+					),
+					named(
+						tableOf(edges, {
+							columns: ['source', 'target', 'description'],
+							metadata: { built: 'true' },
+						}),
+						'edges',
+					),
+				),
+			);
 		}
 		const entity = /^\/api\/graph\/entity\/([0-9a-f]{16})$/.exec(url.pathname);
 		if (entity && req.method === 'GET') {
@@ -1825,69 +1993,161 @@ Bun.serve({
 			const found = graph.entities.find((e) => e.id === entity[1]);
 			ok(200);
 			const linked = graph.edges.filter((e) => e.source === found?.id || e.target === found?.id);
-			return json({
-				built: true,
-				entity: found
-					? {
-							entity_id: found.id,
-							name: found.name,
-							entity_type: found.type,
-							mention_count: found.mentions,
-						}
-					: null,
-				clips: found
-					? CHUNKS.slice(0, 2).map(({ doc, chunk_id }) => ({
-							chunk_id: `${doc.doc_id}/${chunk_id}`,
-							doc_id: doc.doc_id,
-							title: doc.title,
-							start: 12 + chunk_id * 30,
-							end: 42 + chunk_id * 30,
-							text: doc.chunks[chunk_id] ?? '',
-						}))
-					: [],
-				neighbors: linked.map((e) => {
-					const out = e.source === found?.id;
-					const other = graph.entities.find((n) => n.id === (out ? e.target : e.source));
-					return {
-						entity_id: other?.id ?? '',
-						name: other?.name ?? '',
-						entity_type: other?.type ?? 'OTHER',
-						direction: out ? 'out' : 'in',
-						description: e.description,
-					};
-				}),
-				cooccur: [],
-			});
+			const built = { built: 'true' };
+			// Four parts, as the viewer's entity door answers them; an unknown id has no entity row.
+			return arrow(
+				answerBytes(
+					named(
+						tableOf(
+							found
+								? [
+										{
+											entity_id: found.id,
+											name: found.name,
+											entity_type: found.type,
+											mention_count: BigInt(found.mentions),
+										},
+									]
+								: [],
+							{
+								columns: ['entity_id', 'name', 'entity_type', 'mention_count'],
+								types: {
+									entity_id: new Utf8(),
+									name: new Utf8(),
+									entity_type: CLOSED_TEXT(),
+									mention_count: new Int64(),
+								},
+								metadata: built,
+							},
+						),
+						'entity',
+					),
+					named(
+						tableOf(
+							found
+								? CHUNKS.slice(0, 2).map(({ doc, chunk_id }) => ({
+										chunk_id: `${doc.doc_id}/${chunk_id}`,
+										doc_id: doc.doc_id,
+										title: doc.title,
+										start: 12 + chunk_id * 30,
+										end: 42 + chunk_id * 30,
+										text: doc.chunks[chunk_id] ?? '',
+									}))
+								: [],
+							{
+								columns: ['chunk_id', 'doc_id', 'title', 'start', 'end', 'text'],
+								types: {
+									chunk_id: new Utf8(),
+									doc_id: new Utf8(),
+									title: new Utf8(),
+									start: new Float64(),
+									end: new Float64(),
+									text: new Utf8(),
+								},
+								metadata: built,
+							},
+						),
+						'clips',
+					),
+					named(
+						tableOf(
+							linked.map((e) => {
+								const out = e.source === found?.id;
+								const other = graph.entities.find((n) => n.id === (out ? e.target : e.source));
+								return {
+									entity_id: other?.id ?? '',
+									name: other?.name ?? '',
+									entity_type: other?.type ?? 'OTHER',
+									direction: out ? 'out' : 'in',
+									description: e.description,
+								};
+							}),
+							{
+								columns: ['entity_id', 'name', 'entity_type', 'direction', 'description'],
+								types: {
+									entity_id: new Utf8(),
+									name: new Utf8(),
+									entity_type: CLOSED_TEXT(),
+									direction: CLOSED_TEXT(),
+									description: new Utf8(),
+								},
+								metadata: built,
+							},
+						),
+						'neighbors',
+					),
+					named(
+						tableOf([], {
+							columns: ['entity_id', 'name', 'shared'],
+							types: { entity_id: new Utf8(), name: new Utf8(), shared: new Int64() },
+							metadata: built,
+						}),
+						'cooccur',
+					),
+				),
+			);
 		}
 		if (url.pathname === '/api/graph/search' && req.method === 'GET') {
 			ok(200);
 			const q = (url.searchParams.get('q') ?? '').toLowerCase();
-			return json({
-				built: true,
-				matches: graphOf(dataset)
-					.entities.filter((e) => e.name.toLowerCase().includes(q))
-					.map((e) => ({
-						entity_id: e.id,
-						name: e.name,
-						entity_type: e.type,
-						mention_count: e.mentions,
-						videos: e.videos,
-					})),
-			});
+			return arrow(
+				answerBytes(
+					tableOf(
+						graphOf(dataset)
+							.entities.filter((e) => e.name.toLowerCase().includes(q))
+							.map((e) => ({
+								entity_id: e.id,
+								name: e.name,
+								entity_type: e.type,
+								mention_count: BigInt(e.mentions),
+								videos: BigInt(e.videos),
+							})),
+						{
+							columns: ['entity_id', 'name', 'entity_type', 'mention_count', 'videos'],
+							types: {
+								entity_id: new Utf8(),
+								name: new Utf8(),
+								entity_type: CLOSED_TEXT(),
+								mention_count: new Int64(),
+								videos: new Int64(),
+							},
+							metadata: { built: 'true' },
+						},
+					),
+				),
+			);
 		}
 		if (url.pathname === '/api/graph/cypher' && req.method === 'POST') {
 			const { query } = (await req.json()) as { query: string };
 			ok(200);
 			// The console answers a query it cannot run with its own error, as the viewer's does.
 			if (!/^\s*MATCH\b/i.test(query)) {
-				return json({ built: true, columns: [], rows: [], error: 'Cypher: expected MATCH' });
+				return arrow(
+					answerBytes(
+						tableOf([], { metadata: { built: 'true', error: 'Cypher: expected MATCH' } }),
+					),
+				);
 			}
-			return json({
-				built: true,
-				columns: ['a.name', 'a.entity_type', 'a.mention_count'],
-				rows: graphOf(dataset).entities.map((e) => [e.name, e.type, e.mentions]),
-				error: null,
-			});
+			return arrow(
+				answerBytes(
+					tableOf(
+						graphOf(dataset).entities.map((e) => ({
+							'a.name': e.name,
+							'a.entity_type': e.type,
+							'a.mention_count': BigInt(e.mentions),
+						})),
+						{
+							columns: ['a.name', 'a.entity_type', 'a.mention_count'],
+							types: {
+								'a.name': new Utf8(),
+								'a.entity_type': new Utf8(),
+								'a.mention_count': new Int64(),
+							},
+							metadata: { built: 'true', error: '' },
+						},
+					),
+				),
+			);
 		}
 		if (url.pathname === '/api/topics' && req.method === 'GET') {
 			ok(200);

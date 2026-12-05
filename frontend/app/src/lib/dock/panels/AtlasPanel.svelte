@@ -37,9 +37,9 @@
 	// The search's hits dim the map's other points: the map's filter follows the results, once the map
 	// has indexed its points (a search run before the points arrived is applied when they do).
 	$effect(() => {
-		const hits = explore.browsing ? [] : explore.hits;
+		const hits = explore.hits;
 		const indexed = crossFilter.keyToIndex.size > 0;
-		if (hits.length > 0 && indexed) crossFilter.setFilteredFromHits(hits);
+		if (!explore.browsing && hits.length > 0 && indexed) crossFilter.setFilteredFromHits(hits);
 		else crossFilter.clearFilter();
 	});
 
@@ -93,7 +93,7 @@
 			dockControl.reveal('results');
 		}}
 		onSelectionHits={(hits, total) => {
-			rows = hits;
+			rows = hits.objects();
 			selected = total;
 		}}
 	/>

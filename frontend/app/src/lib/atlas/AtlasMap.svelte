@@ -19,7 +19,7 @@
 	 * their stable row id.
 	 */
 	import GpuScatter from './gpu-scatter.svelte';
-	import type { AtlasPoints, AtlasSpace, Hit } from '@workbench/explorer-api';
+	import { Rows, type AtlasPoints, type AtlasSpace, type Hit } from '@workbench/explorer-api';
 	import { atlasPoints, atlasRows, atlasStatus } from '#lib/api/atlas.api.ts';
 	import { failureText } from '#lib/failure.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
@@ -81,7 +81,7 @@
 		/** Promote the current map selection to a search (by stable `_rowid`). */
 		onSeedSearch?: (rowids: number[]) => void;
 		/** Surface the lasso/box selection's hits to the page (drives HitTable). */
-		onSelectionHits?: (hits: Hit[], total: number) => void;
+		onSelectionHits?: (hits: Rows, total: number) => void;
 	} = $props();
 
 	// The dataset descriptor — every space/channel/identity read routes through
@@ -223,7 +223,7 @@
 			crossFilter.resetForSpace(buildKeyIndex(p), `${view.id}\u0000${space}`);
 			// A selection the same points kept is listed again; a new universe starts with none.
 			if (crossFilter.hasSelection) void loadTableForIndices([...crossFilter.selectedIds]);
-			else onSelectionHits?.([], 0);
+			else onSelectionHits?.(Rows.empty(), 0);
 		} catch (e) {
 			pts = null;
 			x = null;
@@ -594,7 +594,7 @@
 	// exactly these rows, so even a max-size selection lists in a few hundred ms.
 	async function loadTableForIndices(idx: number[]): Promise<void> {
 		if (idx.length === 0) {
-			onSelectionHits?.([], 0);
+			onSelectionHits?.(Rows.empty(), 0);
 			return;
 		}
 		const rowids = pts?.rowid;
@@ -606,7 +606,7 @@
 			// (api.ts) restores rowids; this is just the belt-and-braces guard.
 			console.warn('atlas: /points payload has no rowid — cannot list selection (stale cache?)');
 			crossFilter.clearSelection(); // also undims the map so state stays consistent
-			onSelectionHits?.([], 0);
+			onSelectionHits?.(Rows.empty(), 0);
 			return;
 		}
 		const ids = idx
@@ -621,7 +621,7 @@
 			console.error('atlas: failed to load selection', e);
 			// Report total 0 (matching the no-rowid guard above) — never a phantom
 			// "N chunks" header over an empty table.
-			onSelectionHits?.([], 0);
+			onSelectionHits?.(Rows.empty(), 0);
 		} finally {
 			tableLoading = false;
 		}
@@ -659,8 +659,8 @@
 		const rowid = pts?.rowid?.[i];
 		if (rowid === undefined) return;
 		try {
-			const [hit] = await atlasRows([rowid]);
-			if (hit) active = hit;
+			const rows = await atlasRows([rowid]);
+			if (rows.length > 0) active = rows.row(0);
 		} catch {
 			/* keep previous */
 		}
@@ -709,7 +709,7 @@
 
 	function clearSelection(): void {
 		crossFilter.clearSelection();
-		onSelectionHits?.([], 0);
+		onSelectionHits?.(Rows.empty(), 0);
 	}
 
 	function seedSearch(): void {

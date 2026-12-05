@@ -1,0 +1,373 @@
+# Design: the data path from a Lance table to the browser, columnar end to end
+
+Status: design; §5 is built by WB-156 (issue #76); the chunk store and find/fetch are later rows (#77, #78, #79).
+
+## What this rests on
+
+A trace of the workbench at `ea01e1fc` and rask at `00c2efcb1` (2026-12-04), read from the code with `file:line` at
+every hop, set beside Rerun's data model, chunk store and viewer (studied at `d9d5bd64`, the same studies
+`docs/design/renderer.md` rests on). Nothing in §1 to §4 was measured at run time: every "is this what happens now" answer
+is from the code, and line numbers are those of the commits above. Where a citation names rask, the path is in rask's
+repository (`AI-Riksarkivet/rask`), with `lance_docs/` its vendored Lance documentation.
+
+Path shorthands inside the workbench: `pkg/` is `packages/workbench/src/workbench/`, `viewer/` is
+`services/viewer/src/viewer/`, `search/` is `services/search/src/search/`, `annotator/` is
+`services/annotator/src/annotator/`, `app/` is `frontend/app/src/lib/`, `xapi/` is
+`frontend/packages/explorer-api/src/`.
+
+## 0. Summary
+
+1. The server reads and the browser renders, but the path was columnar in three places only: the atlas's points, a plain
+   table's derived atlas, and a task's labels. Everywhere else a `pa.Table` became Python dicts (`to_pylist`) and then
+   JSON; search hits and the lasso went Arrow, dicts, Arrow again, with their types lost. Nothing streamed record
+   batches.
+2. The browser has no columnar store: a per-arguments map of decoded values, no eviction and no memory budget.
+3. The three ways a source is reached already meet at one seam on the server, `connect_source` (`pkg/sources.py`): rask
+   through its REST door on vended credentials, any lance-namespace or S3 through `ConfinedNamespace` on declared storage
+   options, a local `.lance` through a directory namespace. Above that seam nothing knows which kind it is.
+4. The browser reading the store itself (option B) fails on four independent facts: no Lance reader for browsers, a CSP
+   that forbids WebAssembly and cross-origin fetches, a store with no route and no CORS for a browser, and an STS key in
+   the page that is not sender-bound.
+5. Recommendation: one flow, three connectors. The server stays the only thing that speaks Lance and holds a store
+   credential; its answers become columnar (option A done properly, §5), then split into find and fetch (option C),
+   with one chunk store in the browser that every visualizer reads.
+
+## 1. The path, traced
+
+### 1.0 What every request shares
+
+| Hop | What moves | Form | Where |
+|---|---|---|---|
+| Browser → issuer | PKCE sign-in; tokens kept in memory; a non-extractable P-256 DPoP key where the issuer offers DPoP | OIDC | `app/auth.svelte.ts` |
+| Browser → a service | `Authorization: DPoP <token>` and a `dpop` proof per request (or `Bearer` where the issuer binds none), only to the app's own origin | headers | `app/api/client.ts`, `app/auth.svelte.ts` |
+| Service door | token and proof verified on every request (htm, htu, ath, `cnf.jkt`, jti replay) | | `pkg/governed/deps.py`, `pkg/governed/dpop.py` |
+| Service → source gate | for a source the workbench decides (every non-rask source, and rask read as the service): OpenFGA `can_read` on `source:<name>` | check | `pkg/media/source_gate.py`, `pkg/sources.py` |
+
+The browser calls three same-origin bases only, `viewer`, `search`, `annotator` (`app/config.ts`), plus `/config.json`
+and the issuer. The CSP is `connect-src 'self'`, `media-src 'self'`, `img-src 'self' data: blob:`,
+`worker-src 'self' blob:`, `script-src 'self'` with no `unsafe-eval` and no `wasm-unsafe-eval`
+(`frontend/app/vite.config.ts`).
+
+### 1.1 From a declared source to an open Lance table (server side, all three kinds)
+
+1. **Git → the service.** `WORKBENCH_SOURCES_FILE` (the chart's `sources`; locally `scripts/local-sources.json`) →
+   `Sources.read` (`pkg/sources.py`). Three kinds, one union: `RaskSource`, `NamespaceSource`, `TablesSource`. No source
+   can name a credential: storage options and namespace properties are an allow-list (`pkg/source_keys.py`).
+2. **The one seam, `connect_source`** (`pkg/sources.py`), reached through `connect_as`, which first enforces the gate.
+
+   | Kind | What it builds | Credential to the catalog | Credential to the store |
+   |---|---|---|---|
+   | **(a) rask** by `uri` | pylance `RestNamespace` with a context provider (`pkg/lancekit/catalog.py`), each call bounded to 30 s | the person's token (forwarded when it names the lakehouse audience and is not DPoP-bound, or exchanged by RFC 8693: `pkg/governed/deps.py`, `pkg/governed/token_exchange.py`), or the pod's projected ServiceAccount token read at each call | **vended by rask**: DescribeTable's `storage_options` carry an STS session (AssumeRoleWithWebIdentity as the catalog, an inline session policy on the table's prefix, 900 s; read or write tier by OpenFGA: rask's `services/catalog/src/catalog/core/vending.py`, door `services/catalog/src/catalog/api/v1/endpoints/tables.py`) |
+   | **(b) S3 or any namespace** | `lance_namespace.connect(impl, properties)` wrapped in `ConfinedNamespace` | none (no token is ever sent to a non-rask source) | the source's declared `storage` only: `ConfinedNamespace.describe_table` asks the inner catalog with `vend_credentials=False`, refuses a location outside the declared roots and replaces the answer's `storage_options` (`pkg/lancekit/confined.py`); the secret half is the pod's own web-identity token file |
+   | **(c) local** (`tables`, a `dir` namespace, or rask's `dir` stand-in) | `lance_namespace.connect("dir", {root, manifest_enabled: false, dir_listing_enabled: true})`, confined to one table where the source is a single `.lance` | none | none (the filesystem; ADR 0037 says who is trusted) |
+
+3. **The open.** `DatasetRegistry.get` (`pkg/lancekit/registry.py`) → `lance.dataset(namespace_client=client,
+   table_id=[…], session=…)`, then `require_bases_declared` (`pkg/sources.py`). Search opens through lancedb on the same
+   client. An open is reused until 60 s before its vended credential expires, or 300 s where none expires, per caller
+   principal, never per token.
+4. **Lance → the store.** Lance's own Rust I/O reads manifests, fragments and blob ranges on the vended or declared
+   options; the result reaches Python as a `pa.Table`. No raw S3 client exists in the viewer or search.
+
+For every kind the store credential is held by the service process (for at most 900 s on rask) and never by the browser.
+`make local` runs all three kinds with sign-in off, no REST catalog and no vending.
+
+### 1.2 A row of a plain table → pixels (the Rows panel)
+
+1. Browser → viewer `GET /api/datasets/{id}/tables/{t}/rows` (`viewer/api/v1/endpoints/datasets.py`), DPoP.
+2. Viewer → Lance: `ds.to_table(columns=projection, offset, limit, with_row_id=True)` with every text cell cut and every
+   binary cell dropped in the projection (`viewer/services/plain_rows.py`). Arrow.
+3. The columnar path ended there: `.to_pylist()` on the same line, then `cell()` built JSON values one cell at a time,
+   a Pydantic `RowsPage`, JSON on the wire.
+4. Browser: `readJSON` and valibot (`app/api/client.ts`; `tableRows`, `app/api/datasets.api.ts`) → JS objects in the
+   reads map (`app/reads.svelte.ts`) → DOM table.
+
+Form end to end: Arrow → Python objects → JSON → JS objects → DOM, two conversions, both per cell. Documents, browse
+rows, topics, diarization, doc-chunks, alignments, the knowledge graph and every derived graph and tree used the same
+shape (`viewer/api/v1/endpoints/browse.py`, `system.py`, `topics.py`, `diarization.py`, `chunks.py`, `graph.py`,
+`viewer/services/derived_views.py`).
+
+### 1.3 Search hits → the Results panel
+
+1. Browser → search `GET|POST /api/search` (`search/api/v1/router.py`), DPoP.
+2. Search → lancedb: FTS, hybrid and nearest queries, each ended with `.to_list()` or `.to_pylist()`
+   (`search/services/service.py`, `pkg/lancekit/nearest.py`). Fusion and post-processing ran on dicts.
+3. Dicts → `arrow_rows_response` (`pkg/arrow_rows.py`): a schema re-derived from JSON-mode dicts, every number float64
+   and every nested value a JSON string. An Arrow IPC stream, buffered.
+4. Browser: `tableFromIPC`, then a loop over every row and field into a JS object per row, `JSON.parse` on the columns
+   listed as JSON, valibot (`xapi/api.ts`) → `Row[]` → DOM.
+
+Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. The wire was Arrow in name only. The atlas lasso
+(`POST /api/atlas/chunks`, `viewer/api/v1/endpoints/atlas.py`) had the same shape.
+
+### 1.4 The atlas's points → TypeGPU (the path that is already Rerun's idea)
+
+1. Browser → viewer `GET /api/atlas/points`, DPoP; `readBytes` → `Uint8Array` (`app/api/atlas.api.ts`,
+   `app/api/client.ts`).
+2. Viewer → Lance: one whole-table scan, `ds.scanner(columns, filter="x IS NOT NULL", with_row_id=True).to_table()`
+   (`viewer/services/points.py`).
+3. Arrow → Arrow: x and y become float16 through numpy, categorical channels dictionary-encoded, the per-document file
+   names in schema metadata. `encode_arrow_stream` writes one IPC stream (`pkg/arrow_ipc.py`).
+4. Wire: `application/vnd.apache.arrow.stream`, one body. ETag of (dataset, space, table version),
+   `Cache-Control: private, no-cache`, 304 on a match; kept server-side in `points_cache` with single-flight, inside the
+   one `VIEWER_CACHE_BYTES` budget shared with derived views (`pkg/media/cache_bounds.py`).
+5. Browser decode: `tableFromIPC` (`xapi/api.ts`); x and y by `toArray()` (zero-copy for one chunk); dictionary codes by
+   `subarray`; float16 → float32 copies; rowid and key columns through a per-value loop.
+6. Browser → GPU (`app/atlas/gpu-scatter.svelte`): positions interleaved, colours expanded to RGBA, state padded, each
+   through `writeVertices`, a raw `device.queue.writeBuffer` (`app/gpu/webgpu.ts`).
+7. Thumbnails: signed media links in batches of 48, `createImageBitmap(blob, {resizeWidth: 128})`, copied into one
+   128×128×256 `texture_2d_array`, an LRU of tiles (`app/atlas/atlas-thumb-loader.ts`, `atlas-thumb-layer.ts`).
+
+Form: Arrow (Lance) → Arrow (wire) → typed-array views → one repack → GPU: "columns in, memcpy out". What it lacks
+against Rerun is everything around it: one monolithic body per table version (a new version refetches every point),
+held twice (the reads map's decoded value and the GPU buffers) with no budget.
+
+### 1.5 Graph and tree
+
+1. Viewer: the knowledge graph reads four whole tables with `to_table()` into an in-memory Cypher engine
+   (`viewer/api/v1/endpoints/graph.py`) and answered `{nodes, edges}` as JSON; a plain table's graph and tree are
+   `ds.take` over an evenly spaced sample, then `to_pylist`, then strict JSON (`viewer/services/derived_views.py`).
+2. Browser: JSON → per-node JS objects for d3-force → `Float32Array` x, y, size and a `Uint32Array` of edge pairs
+   (`app/graph/force-layout.ts`) → re-packed per attribute → `writeVertices` (`app/graph/gpu-graph.svelte`).
+3. Tree: JSON → DOM/SVG treemap (no GPU).
+
+### 1.6 A media file → pixels
+
+1. Browser → viewer `POST /api/signed-media` (DPoP), batched per microtask and per dataset, 200 a batch
+   (`app/api/media-links.svelte.ts`, `app/api/media.api.ts`).
+2. Viewer: resolves each cell by the person's own read (`viewer/api/v1/endpoints/signed_media.py`), builds
+   `{source, reader, table, version, row, column, mime, exp}` and has OpenBao's transit key sign it, ed25519, the private
+   key never leaving the store (`viewer/services/signed_media.py`); 300 s by default.
+3. Browser holds only `{url, expiresAt, renewAt}` per key; it never holds bytes or a store address.
+4. `<img>`/`<video>`/`fetch` → viewer `GET /api/signed-media/{token}`: no bearer; the signature verified against the
+   key's public versions, OpenFGA asked again for the reader the link names, and the cell read as the viewer's own
+   ServiceAccount at the signed version; 1 MiB chunks, Range → 206, a strong ETag, `private, immutable`, sandboxed.
+
+An image: signed URL → `<img>` → `createImageBitmap` → a texture. A video: a hidden `<video>` (Range requests to the
+viewer) → each presented frame copied to a texture. Audio's waveform: the viewer streams the blob through PyAV and
+reduces it to three bytes a bucket (`viewer/services/peaks.py`); the wire was JSON with the bytes base64-encoded in
+`levels`; the browser `atob`s them in a per-byte loop into a `Float32Array` (`app/media/time/waveform/peaks.ts`).
+
+### 1.7 A label: Postgres → Arrow → the canvas → a save back
+
+1. Browser → annotator `GET /api/annotations/<unit key>?project=&task=&dataset=` (DPoP).
+2. Annotator: the unit's access checks (`annotator/annotations/access.py`), then the task's draft, one JSONB document per
+   task.
+3. JSONB → Arrow: `wire_table` (`annotator/annotations/work.py`; schema `annotator/annotations/schema.py`): float32
+   geometry and time, `polygon list<float32>`, `char_start/char_end int32`, two bools, two JSON columns, two timestamps,
+   and twelve plain string columns including `shape_type, status, label, group, source` and `mask` (a base64 PNG URL).
+4. Wire: one Arrow IPC stream, `Cache-Control: no-store`, the draft's revision in `X-Annotations-Version`.
+5. Browser: `tableFromIPC` → kept as an Arrow `Table` on the controller (`app/canvas/controller.svelte.ts`).
+6. A save is a JSON delta under `base_version` into one transaction under the task's row lock; `pg_notify` in the same
+   transaction; live updates name ids, never the change (ADR 0040).
+7. Publish, the only write into a lakehouse, sends `CreateTable` then `InsertIntoTable` with an Arrow IPC stream body
+   built from the drafts, each batch under its own `Idempotency-Key`, as the annotator's ServiceAccount.
+
+The workbench consumes no lakehouse event (ADR 0025).
+
+### 1.8 Where the path matched Rerun's columnar idea, and where it broke it
+
+| Hop | Matches | Breaks |
+|---|---|---|
+| Store → service | Lance → `pa.Table`, in process, on every door | |
+| Service → wire | atlas points, derived atlas, annotations: Arrow IPC straight from a table | every other door: `to_pylist` → JSON. Search and lasso: Arrow → dicts → Arrow with float64 and JSON-string columns. Peaks: bytes as base64 in JSON |
+| Wire | | nothing is streamed; one buffered body per answer; no batch boundary a client could cache or evict by |
+| Browser decode | atlas: `toArray()` views; labels: the `Table` is kept | search hits and lasso: an object per row; labels: per-vertex polygon reads, string columns undictionaried, masks as base64 PNG strings |
+| Browser store | versions are in cache keys (ETag, `version=` in derived reads) | no columnar store, no chunk identity, no budget, no eviction; each panel holds its own copy |
+| Store → GPU | atlas: one repack, raw `writeBuffer`; rects and graph: typed arrays | labels go through pixi `Graphics`; the time strip rebuilds all rectangles each draw |
+| Edits | the label table is immutable and appended to; the save is a delta under a revision | an append re-caches the whole table; a saved table is re-read whole |
+| Updates | labels: an event names an id and a revision, the client re-reads | lakehouse data: none |
+
+## 2. Reaching data: the options
+
+Each option is judged on the four facts (**G** GitOps, **C** cloud native, **L** Lance-idiomatic, **Z** zero trust,
+where Z means no secret in the browser beyond the person's own short-lived token, and every credential scoped and
+short-lived) and on performance.
+
+### Option A. The server reads, the browser renders (Arrow IPC)
+
+**Was this what happened?** In outline yes, in substance for three doors only (§1.8): 3 answers were Arrow built from a
+table (atlas points, derived atlas, annotations); 2 Arrow rebuilt from dicts (search, lasso); about 25 JSON through
+`to_pylist`; none streamed; none used `to_batches` or a `RecordBatchStreamWriter`; the browser used no
+`RecordBatchReader` and had no store.
+
+**A done properly, as a flow:**
+
+1. Browser → viewer or search `GET …`, DPoP. One generic columnar door per table ("these columns, this
+   filter/order/limit or these rowids, at this version") beside the few doors that compute something (atlas
+   projection, peaks, graph).
+2. Service → `connect_source` → Lance scanner → `to_batches()` (the scanner yields record batches: rask's
+   `lance_docs/lance/guide/read_and_write.md`).
+3. Service → wire: each batch into one IPC stream; strings that are categories dictionary-encoded; the schema's
+   metadata carrying what the answer is about; peaks as a binary column. No `to_pylist`.
+4. Browser: a `RecordBatchReader` → batches into a small columnar store keyed by
+   `(dataset, table, version, column set, query)` → each visualizer takes typed-array views → `queue.writeBuffer`.
+5. Media stays exactly as it is (signed, same-origin, streamed by the viewer).
+
+| | rask (a) | S3 / namespace (b) | local (c) |
+|---|---|---|---|
+| What changes | nothing behind `connect_source` | nothing | nothing |
+| Auth | the person's token or its exchange to rask; vended STS stays in the pod | the workbench's OpenFGA and the pod's identity | as (b), or sign-in off locally |
+
+- **Caching**: server answer caches stay version-keyed; a browser store keyed by version; ETag on version as the atlas
+  does. Whole-answer granularity: a new table version refetches everything.
+- **Live**: labels as they are. Data: on focus, re-ask the version; no events.
+- **Memory**: a budget is possible (Arrow buffer bytes per entry, LRU), but the unit of eviction is a whole answer.
+- **Writes**: unchanged (JSON delta → Postgres → publish through rask's doors).
+- **G** met (doors are code the chart deploys). **C** met. **L** met: Lance is read by Lance, through the namespace
+  door. **Z** met: the browser holds only its token; a media link is one cell for 5 minutes.
+- **Performance**: removes two per-cell conversions on every list door and the double conversion in search. The
+  renderer draft's bench (JavaScriptCore) puts bulk Arrow reads at 15–35× per-value reads, but at 5,000 rows the absolute
+  saving is a few milliseconds: the gain is at 100,000 rows and in memory, not at a 50-row page.
+- **Cost**: small and incremental; each door converts on its own. It does not give the browser a way to hold part of
+  something large.
+
+### Option B. The browser reads object storage itself, on credentials the catalog vends
+
+Not possible, for four independent reasons: no Lance reader for browsers (rask's `lance_docs/` names no WebAssembly or
+browser target, and rask writes data storage version 2.2); the app's CSP forbids both a store origin (`connect-src
+'self'`) and WebAssembly (no `wasm-unsafe-eval`); rask's store has no route and no CORS for a browser, and the catalog no
+CORS middleware; and for sources (b) and (c) there is nothing to vend. On zero trust, an STS secret key in the page is a
+second secret that is not sender-bound (the app binds its token to a non-extractable key with DPoP), a revoked grant keeps
+working until the key expires, and the audit moves to the store's access log. Verdict: no, and an ADR says so.
+
+### Option C. A chunk protocol over Lance (find, then fetch)
+
+A chunk is one Arrow record batch identified by content it cannot outlive: `hash(source, table location, fragment id,
+row range, column set, encoding revision)`. A Lance fragment's data files are immutable, so the id is stable across
+table versions: an append adds fragments and changes no chunk; a delete, an update or a compaction gives the touched
+fragments new ids. A selection that does not follow storage order (search hits, a lasso) is a selection chunk,
+`hash(table version, sorted rowids, column set)`, served by `take`. `find` answers a small Arrow manifest of chunks;
+`fetch` answers one record batch per chunk, `immutable`; the browser's store holds chunks as virtual (known) or physical
+(loaded), answers latest-at and range queries locally, and evicts physical chunks under one byte budget. Every fetch
+passes the same door as a read does now; the chunk id grants nothing. Writes stay as they are: a task's labels are one
+layer (a chunk per revision). **G**, **C**, **L** (fragments, versions, `take`) and **Z** met; the only option that makes
+"larger than memory" possible, and the largest to build.
+
+### Option D. Local files
+
+D1, the same viewer on a local Lance directory, exists (`make local`): option A or C with another connector. D2, the page
+opening a file itself, works under the CSP only for Arrow IPC (arrow-js) and Parquet through a pure-JavaScript reader,
+not for Lance and not for local video or audio (`media-src 'self'`); a dropped file is marked in no git declaration, so it
+can be explored and not labelled (ADR 0005).
+
+## 3. The four facts, side by side
+
+| | G | C | L | Z | Performance |
+|---|---|---|---|---|---|
+| A done properly | met | met | met | met | fewer conversions; whole-answer granularity |
+| B browser reads the store | needs undeclared platform state | met | **broken** (no Lance reader) | **broken** (unbound second secret, revocation lag) | unknown; client-side decode and no index engine |
+| C chunk protocol | met | met | met (fragments, versions, take) | met | partial loads, immutable caching, bounded memory; more requests |
+| D1 viewer on a local path | met | n/a locally | met | met (ADR 0037) | as A or C |
+| D2 page opens a file | broken for labelling (ADR 0005) | n/a | n/a (not Lance) | met | best, for Arrow and Parquet only |
+
+## 4. The recommended shape
+
+**One flow, three connectors, the server as the only Lance reader, a chunk store in the browser.**
+
+```
+ (a) rask ── REST namespace door ── vended STS (900 s, in the pod) ─┐
+ (b) S3 / any namespace ── ConfinedNamespace ── pod identity ───────┼─ connect_source ─ Lance (pylance)
+ (c) local .lance / dir ── directory namespace ── filesystem ───────┘        │  fragments, versions, take
+                                                                             ▼
+                                              viewer / search  ── find: chunk manifest (Arrow)
+                                              (the only store     fetch: one record batch per chunk (Arrow IPC, immutable)
+                                               credential holder)  media: signed same-origin link → bytes (Range)
+                                                                             │  DPoP on every request; link for <img>/<video>
+                                                                             ▼
+ annotator ── labels: chunk per (task, revision) (Arrow) ──────►  BROWSER CHUNK STORE  (CPU, Arrow buffers, budgeted)
+     ▲   └─ SSE: "task t is at revision n"                          virtual/physical chunks · indexes per item+time
+     │                                                              latest-at / range · layers: base + labels + local delta
+     └── save: JSON delta under base_version ◄── edits                        │  typed-array views, one pack
+     │                                                                       ▼
+     └── publish: Arrow IPC stream → rask CreateTable/Insert        VISUALIZERS → GPU buffers on ONE device
+                                                                    (atlas, graph, timeline, labels scene, image)
+ (D2, later) dropped Arrow/Parquet file ─────────────────────────►  same store, explore only
+```
+
+1. **rask (a).** Browser → viewer (DPoP) → rask's namespace door as the person (or the service where the source says
+   so) → a vended read credential held by the viewer for at most 900 s → Lance → chunks. Media through signed links
+   read as the viewer's ServiceAccount. Labels to the annotator; publish through rask's write doors as the annotator's
+   ServiceAccount. Nothing changes in rask.
+2. **S3 or another namespace (b).** The same, with `ConfinedNamespace` and the pod's web identity in place of vending,
+   and the workbench's OpenFGA in place of rask's decision.
+3. **Local (c).** The same viewer on a directory namespace (D1).
+
+What is shared: everything above `connect_source` on the server, and everything from the chunk store down in the
+browser. What differs per kind is one function and which authority answers "may this person read".
+
+- **The browser's columnar store** sits between the fetch seam and the visualizers, as one module. It holds Arrow record
+  batches, owns the memory budget, the indexes and the eviction order, and is the only thing a visualizer asks. It lives
+  in the page's memory only: a persisted copy of governed data would outlive the session and the grant.
+- **GPU buffers** sit below the visualizers on one device, each derived from named chunks and rebuildable from them.
+- **Edits** sit in a delta beside the store, not in it.
+- **The store credential** sits in the viewer, search and annotator pods and nowhere else.
+
+Why this shape: it keeps the one property all three kinds already share (one seam) instead of adding a second way to reach
+data that only one kind could use; it is the only shape that meets all four facts for all three kinds at once; and it is
+reachable in steps that each ship: A done properly door by door (§5), then the store with whole-answer entries, then
+find and fetch where size demands it (the atlas's points and a long recording's rows first). Small tables never need
+find and fetch: one chunk is the degenerate case.
+
+## 5. The wire, door by door (WB-156)
+
+Every answer that carries rows of data is `application/vnd.apache.arrow.stream`, encoded by one function
+(`workbench.arrow_answers.arrow_answer`, which writes each table through `workbench.arrow_ipc.encode_arrow_stream`), from
+the Arrow the service read. JSON stays for control answers only: who am I, the list of datasets, a descriptor, a status,
+a profile, a check, a tree, an error.
+
+Common rules:
+
+- **The table's own types.** A column the table holds travels with the type Lance read it as: an `int64` stays `int64`,
+  a `float32` stays `float32`, Lance's `_rowid` stays `uint64`, a score stays what Lance computed (`_score` and
+  `_distance` `float32`). A column joined from another table (a document's title, a frame's caption) carries that
+  table's type. A browser reads a 64-bit integer as a `BigInt` and renders it exactly.
+- **Closed text is dictionary-encoded.** A text column the answer itself makes from a closed set (a hit's `_dataset` and
+  `_table`, a derived graph node's `type`, a neighbour's `direction`, the waveform's `cut`) is `dictionary<int32, utf8>`.
+  A text column the answer passes on from a table keeps the table's type under whatever name it is answered (the
+  knowledge graph's `entity_type`, its subgraph node's `type`).
+- **Hits fused from several corpora keep each corpus's types.** Corpora are written by different pipelines, so one
+  column name may be typed differently in two of them (a year as `int64` in one and as text in another). A column the
+  corpora type alike keeps that type; one they type apart is a dense union with one child per type, named by its type,
+  each hit's cell in its own corpus's child, which arrow-js reads as the member it holds. Fusion ranks by the hits'
+  identity (`_dataset` and the key fields, a null field a value of its own) and their ranks alone, so no column's type
+  decides whether hits fuse.
+- **A blob cell is its size alone** (`struct<size: uint64>`). The rest of Lance's blob descriptor says where the bytes
+  are kept, an external blob's object location among it, which no reader is told; the bytes are reached through the
+  signed media door.
+- **What the answer is about rides in the schema's metadata**, as UTF-8 strings (a JSON value where noted).
+- **Several tables in one answer** are consecutive IPC streams in one body, each named by its schema's `part`, in a fixed
+  order. The browser splits the body at each stream's end-of-stream marker and reads each with `tableFromIPC`
+  (`@workbench/explorer-api`'s `arrow.ts`): arrow-js 21.2.0's `RecordBatchReader.readAll` merges a stream with no
+  record batch into the one after it.
+- **Text is cut at the read**, never after it: a listing's text cell is read through Lance's `left()` to the cut it names.
+- **A binary cell is never read** by a listing: the column is answered as nulls of its own type and named in the
+  metadata's `binary` (a JSON list). Both rules hold for the cells a listing joins on from another table (a document's
+  titles and details, a frame's caption) as for the row table's own.
+
+| Door | Answer |
+|---|---|
+| `GET` and `POST /api/search`, `GET /api/search/similar` | one stream of hits: the row table's hit projection with its own types (a union of them where fused corpora type a column apart), `_score` or `_distance` as the leg ranked, `_rrf` (`float64`) where hits were fused, `_dataset` and `_table` (dictionary), and `caption` and the document-only titles and details with their tables' types where declared |
+| `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key`, `GET /api/atlas/chunk/{doc}/{group}/{chunk}` | one stream of hits as above, from the viewer, with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata; the single chunk is one row, 404 when none |
+| `GET /api/rows`, `GET /api/documents`, `GET /api/documents/{doc}` | one stream of hits or documents; a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`) and `cut_at` (the characters a text cell is cut to) |
+| `GET /api/doc-chunks/{doc}` | one stream of the document's rows ordered by the declared start, with `alignments`; `doc_id` in the metadata |
+| `GET /api/datasets/{id}/tables/{t}/rows`, `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and `_score` or `_distance` for a search or a ranking; a plain binary column, and in a page a vector (its dimension is its column's), is not read and answered as nulls of its own type; `page` (JSON: `table`, `qualified`, `version`, `columns`, `total`, `offset`, `limit`, `max_offset`, `unread`, the columns not read, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
+| `GET /api/pages` | one stream: `id`, `source_uri`, `stage` with the table's types, `size` (`int64`), `has_payload` (`bool`, null where unknowable); `dataset` in the metadata |
+| `GET /api/diarization/{doc}` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
+| `GET /api/datasets/{id}/documents/{doc}/peaks` | one row: `duration`, `decoded`, `rate`, `floor_db` (`float64`), `audio` (`bool`), `cut` (dictionary, null when whole), `levels` (`binary`, three bytes a bucket) |
+| `GET /api/graph/subgraph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `videos`) and `edges` (`source`, `target`, `description`), the entity and relationship tables' types; `built` in the metadata |
+| `GET /api/graph/search` | one stream of matches (`entity_id`, `name`, `entity_type`, `mention_count`, `videos`); `built` |
+| `GET /api/graph/entity/{id}` | four parts: `entity` (the entities table's row; none for an unknown id), `clips` (`chunk_id`, `doc_id`, `title`, `start`, `end`, `text`), `neighbors` (`entity_id`, `name`, `entity_type`, `description`, `direction`) and `cooccur` (`entity_id`, `name`, `shared`), each as the Cypher engine answered over the tables; `built` |
+| `POST /api/graph/cypher` | one stream, the engine's answer as it is; `built` and `error` in the metadata |
+| `GET /api/datasets/{id}/tables/{t}/graph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `rows`, `first`, `labelled_by`) and `edges` (`source`, `target`, `description`); `diagnostics` (JSON) on `nodes` |
+
+Unchanged, because each is a control answer or already Arrow from its table: the atlas's points and status, a plain
+table's atlas, profile and checks, the derived tree and topics (a hierarchy, not rows), a chunk's alignments (one cell's
+word timings), and a task's labels. Two answers are computed rather than read, and their columns are typed as the panel
+reads them: a plain table's graph (its nodes are keys the builder makes, `i:1` and `s:1`, with counts over a sample) and
+the waveform.
+
+The browser decodes each answer with arrow-js (`@workbench/explorer-api`'s `arrow.ts`). A panel reads columns; a panel
+that lists rows as DOM builds an object for each row it shows, from the columns it shows. A cell becomes plain
+JavaScript by its column's type (`cellValue`): a decimal as its digits with their point, a duration as seconds, a time of
+day as `hh:mm:ss[.ffffff]`, a timestamp as ISO 8601 text to the microsecond, a date as `YYYY-MM-DD`, as the JSON answers
+wrote them.

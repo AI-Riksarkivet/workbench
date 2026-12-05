@@ -84,10 +84,10 @@ class AppState(BaseModel):
     media_links: Any | None = None
     # Version-keyed search result cache (search.services.result_cache): keyed
     # (dataset, table-version signature, query hash) → (the query's hits, their
-    # approximate byte size — carried so eviction can honour the byte ceiling
+    # Arrow bytes — carried so eviction can honour the byte ceiling
     # without re-serializing every entry). Same per-app, version-invalidated
     # discipline as points_cache; bounded by search's cache size and bytes settings.
-    search_cache: dict[tuple[str, str, str], tuple[list[Any], int]] = Field(default_factory=dict)
+    search_cache: dict[tuple[str, str, str], tuple[Any, int]] = Field(default_factory=dict)
     # The search routes run in the threadpool, so the cache is read, moved and evicted from several threads at once: each
     # of those is done holding this lock (search.services.result_cache.run_cached), never the search itself.
     search_cache_lock: Any = Field(default_factory=threading.Lock)

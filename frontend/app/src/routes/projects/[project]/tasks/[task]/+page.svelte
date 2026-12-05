@@ -19,6 +19,7 @@
 	 * edits (`readOnlyReason`); otherwise it opens read-only and says why. The doors decide on their own.
 	 */
 	import { untrack } from 'svelte';
+	import { NO_TURNS } from '@workbench/explorer-api';
 	import {
 		corpusRows,
 		fetchProject,
@@ -259,7 +260,7 @@
 	const partsRead = $derived(
 		dataset && rowKey ? documentParts({ dataset, docId: rowKey.doc_id }) : null,
 	);
-	const docParts = $derived(partsRead?.current?.ok ? partsRead.current.data : []);
+	const docParts = $derived(partsRead?.current?.ok ? partsRead.current.data : null);
 	const turnsRead = $derived(
 		dataset && rowKey && temporal ? documentTurns({ dataset, docId: rowKey.doc_id }) : null,
 	);
@@ -290,17 +291,24 @@
 	/** On a recording or a video: its parts, its speakers and the item's own stretch, on the canvas's time line. */
 	const timeParts = $derived.by<Part[]>(() => {
 		if (!view || !temporal) return [];
+		const time = view.descriptor.declared.time;
+		if (!time || !docParts) return [];
 		const out: Part[] = [];
-		const own = view && row ? view.time(row) : null;
-		for (const p of docParts) {
-			const t = view.time(p);
-			if (t)
-				out.push({
-					start: t.start,
-					end: t.end,
-					text: view.body(p),
-					own: own !== null && t.start === own.start && t.end === own.end,
-				});
+		const own = row ? view.time(row) : null;
+		// Read from the parts' columns: the declared start and end, and the body.
+		const starts = docParts.numbers(time.start);
+		const ends = docParts.numbers(time.end);
+		const bodies = view.bodyField ? docParts.texts(view.bodyField) : [];
+		for (let i = 0; i < docParts.length; i++) {
+			const start = starts[i]!;
+			const end = ends[i]!;
+			if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+			out.push({
+				start,
+				end,
+				text: bodies[i] ?? '',
+				own: own !== null && start === own.start && end === own.end,
+			});
 		}
 		return out;
 	});
@@ -345,7 +353,7 @@
 			dataset,
 			docId: rowKey.doc_id,
 			parts: timeParts,
-			turns: turnsRead?.current?.ok ? turnsRead.current.data : [],
+			turns: turnsRead?.current?.ok ? turnsRead.current.data : NO_TURNS,
 			focus,
 		};
 	}

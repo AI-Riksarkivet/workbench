@@ -26,6 +26,7 @@ import lancedb
 from fastapi.testclient import TestClient
 
 from scripts.seed_demo_corpus import ARCHIVE_NAMESPACE, OBSERVATIONS, SCANS, seed, seed_archive, seed_loose
+from tests.arrow_answer import streams
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 
@@ -107,7 +108,7 @@ def record(root: Path, store: Mapping[str, str]) -> dict[str, dict[str, Any]]:
                 answers[answer_key(path, params)] = {"json": body}
                 return body
             answers[answer_key(path, params)] = {"arrow": base64.b64encode(answer.content).decode()}
-            return None
+            return answer.content
 
         for (dataset, table), setups in SETUPS.items():
             base = f"/api/datasets/{quote(dataset, safe='~')}"
@@ -121,18 +122,24 @@ def record(root: Path, store: Mapping[str, str]) -> dict[str, dict[str, Any]]:
             for read, setup in setups.items():
                 params = {**setup, "version": version}
                 drawn = ask(f"{here}/{read}", params)
-                if read == "atlas" or drawn is None:
+                if read == "atlas":
                     continue
                 ask(f"{here}/{read}/check", params)
-                nodes, hierarchy = drawn.get("nodes"), drawn.get("hierarchy")
-                keys = [str(n["id"]) for n in nodes] if isinstance(nodes, list) else _tree_keys(hierarchy) if isinstance(hierarchy, dict) else []
+                if isinstance(drawn, bytes):
+                    # The graph's two parts: its nodes first (`viewer.services.derived_views.graph_body`).
+                    keys = [str(key) for key in streams(drawn)[0].column("id").to_pylist()]
+                else:
+                    hierarchy = drawn.get("hierarchy") if isinstance(drawn, dict) else None
+                    keys = _tree_keys(hierarchy) if isinstance(hierarchy, dict) else []
                 for key in keys:
                     ask(f"{here}/{read}/rows", {**params, "key": key, "offset": "0", "limit": "50"})
         for (dataset, doc), keys in zip(TIMED, ([0, 1], [0, 0]), strict=True):
             # The task's own row, as the by-key door answers it: keyed by the unit, since the door is a POST.
             rows = client.post("/api/atlas/chunks/by-key", params={"dataset": dataset}, json={"keys": [{"doc_id": doc, "keys": keys}]})
             assert rows.status_code == 200, f"by-key {dataset}: {rows.status_code}"
-            answers[answer_key("/api/atlas/chunks/by-key", {"dataset": dataset, "unit": "/".join([doc, *map(str, keys)])})] = {"json": rows.json()}
+            answers[answer_key("/api/atlas/chunks/by-key", {"dataset": dataset, "unit": "/".join([doc, *map(str, keys)])})] = {
+                "arrow": base64.b64encode(rows.content).decode()
+            }
             ask(f"/api/datasets/{dataset}/descriptor", {})
             ask(f"/api/doc-chunks/{doc}", {"dataset": dataset})
             ask(f"/api/diarization/{doc}", {"dataset": dataset})

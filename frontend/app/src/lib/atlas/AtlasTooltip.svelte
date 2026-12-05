@@ -84,8 +84,9 @@
 		if (rowid === undefined) return;
 		const timer = setTimeout(async () => {
 			try {
-				const [hit] = await atlasRows([rowid]);
-				if (!hit) return;
+				const rows = await atlasRows([rowid]);
+				if (rows.length === 0) return;
+				const hit = rows.row(0);
 				const s: Snip = {
 					title: view.title(hit),
 					body: view.body(hit).slice(0, 240),

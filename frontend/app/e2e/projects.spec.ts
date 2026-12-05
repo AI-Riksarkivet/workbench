@@ -1,4 +1,5 @@
 import type { BrowserContext, Locator, Page, Request, Route } from '@playwright/test';
+import { answerBytes, likeTable, rowsOf, tablesOf } from './arrow-answer';
 import { expect, test, callsOf, person, signIn, watchCsp, type Call } from './session';
 import { openScreen } from './rail';
 import { EDGE } from './ports';
@@ -3485,13 +3486,18 @@ test('a long title is cut in the items table and the label grid, never the place
 	// The viewer's rows of the harbour letter, their title made long: the caption keeps its own words for the page.
 	await page.route(/\/api\/atlas\/chunks\/by-key/, async (route) => {
 		const response = await route.fetch();
-		const body = (await response.json()) as { rows: { title?: string; caption?: string }[] };
-		for (const r of body.rows)
-			if (r.title === 'A letter from the harbour') {
-				r.caption = r.caption?.replace(r.title, long);
-				r.title = long;
-			}
-		await route.fulfill({ response, json: body });
+		const [found] = tablesOf(new Uint8Array(await response.body()));
+		if (!found) return route.fulfill({ response });
+		const rows = rowsOf(found).map((r) =>
+			r.title === 'A letter from the harbour'
+				? { ...r, caption: String(r.caption ?? '').replace(String(r.title), long), title: long }
+				: r,
+		);
+		await route.fulfill({
+			response,
+			body: Buffer.from(answerBytes(likeTable(found, rows))),
+			contentType: 'application/vnd.apache.arrow.stream',
+		});
 	});
 	const whole = (el: HTMLElement) =>
 		el.getBoundingClientRect().width > 0 && el.scrollWidth <= el.clientWidth;

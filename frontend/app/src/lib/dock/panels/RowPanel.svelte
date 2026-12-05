@@ -10,9 +10,9 @@
 	import { Button } from '@riksarkivet/ui/button';
 	import { GatedAction } from '@riksarkivet/ui/gated-action';
 	import { mediaLinks } from '#lib/api/media.api.ts';
-	import { tableRow, tableRows } from '#lib/api/datasets.api.ts';
+	import { tableRow, tableRows, type ColumnView } from '#lib/api/datasets.api.ts';
 	import { plainPanes } from '#lib/explore/pane-capabilities.ts';
-	import { cellText } from '#lib/plain/cells.ts';
+	import { cellText, DETAIL_CHARS } from '#lib/plain/cells.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 
 	const facts = $derived(plain.facts);
@@ -36,6 +36,11 @@
 			: [],
 	);
 	const panes = $derived(plainPanes(columns, facts?.read_only ?? null));
+	/** The row's one cell of `name`, as plain JavaScript by its column's type. */
+	const raw = (name: string): unknown => row?.rows.value(name, 0) ?? null;
+	/** The row's cell of `column` as text, from its Arrow value and its column's kind. */
+	const text = (column: ColumnView): string =>
+		cellText(column, raw(column.name), DETAIL_CHARS, row?.unread.has(column.name) ?? false);
 
 	const failure = (err: unknown): string =>
 		typeof err === 'object' && err !== null && 'body' in err
@@ -116,22 +121,18 @@
 							{:else}
 								<span class="text-muted-foreground">Loading the image…</span>
 							{/if}
-							<span class="text-muted-foreground mt-1 block"
-								>{media} · {cellText(column.kind, row.cells[column.name])}</span
-							>
+							<span class="text-muted-foreground mt-1 block">{media} · {text(column)}</span>
 						{:else if media?.startsWith('audio/')}
 							{@const url = preview(column.name)}
 							{#if url}
 								<audio controls src={url} class="w-full max-w-md"></audio>
 							{/if}
-							<span class="text-muted-foreground mt-1 block"
-								>{media} · {cellText(column.kind, row.cells[column.name])}</span
-							>
-						{:else if row.cells[column.name] === null || row.cells[column.name] === undefined}
+							<span class="text-muted-foreground mt-1 block">{media} · {text(column)}</span>
+						{:else if raw(column.name) === null && !row.unread.has(column.name)}
 							<span class="text-muted-foreground italic">null</span>
 						{:else}
 							<span class={[(column.kind === 'vector' || column.kind === 'json') && 'font-mono']}
-								>{cellText(column.kind, row.cells[column.name])}</span
+								>{text(column)}</span
 							>
 						{/if}
 					</dd>

@@ -17,12 +17,12 @@
  *
  * Renderer-agnostic: holds plain Sets + scalars, no EmbeddingView types. The
  * map component derives its per-point RGBA alpha from the two Sets; the page
- * feeds `setFilteredFromHits` and reads `selectedIds`.
+ * feeds `setFilteredFromHits` the hits' columns and reads `selectedIds`.
  */
 
-import type { Hit, AtlasPoints, AtlasSpace } from '@workbench/explorer-api';
+import type { AtlasPoints, AtlasSpace, Rows } from '@workbench/explorer-api';
 import { activeView } from '@workbench/explorer-api/descriptor';
-import { hitKey } from '#lib/explore/utils.ts';
+import { hitKey, rowKeysOf } from '#lib/explore/utils.ts';
 import type { ThumbPlacement } from './atlas-thumbs.ts';
 
 /** Colour channel for the scatter (legend + per-point recolour). `cluster` and
@@ -119,12 +119,12 @@ class CrossFilter {
 
 	// ── setters ──────────────────────────────────────────────────────────────
 
-	/** Project search Hit[] to point indices via the current key→index map. */
-	setFilteredFromHits(hits: readonly Hit[]): void {
+	/** Project a search's hits to point indices via the current key→index map, read from the hits' key columns. */
+	setFilteredFromHits(hits: Rows): void {
 		const map = this.keyToIndex;
 		const next = new Set<number>();
-		for (const h of hits) {
-			const i = map.get(hitKey(h));
+		for (const key of rowKeysOf(hits)) {
+			const i = map.get(key);
 			if (i !== undefined) next.add(i);
 		}
 		this.filteredIds = next;

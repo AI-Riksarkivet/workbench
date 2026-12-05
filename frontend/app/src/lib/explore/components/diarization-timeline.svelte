@@ -1,10 +1,11 @@
 <script lang="ts">
-	import type { DiarTurn } from '@workbench/explorer-api';
+	import type { DiarTurns } from '@workbench/explorer-api';
 	import { fmtTime } from '#lib/explore/utils.ts';
 	import { speakerRanks, speakerToken } from '#lib/media/time/speakers.ts';
 
 	type Props = {
-		turns: DiarTurn[];
+		/** The document's turns as the answer's columns. */
+		turns: DiarTurns;
 		currentTime: number;
 		duration: number;
 		/** The playing segment's [start,end]; when scope='segment' the timeline zooms to it. */
@@ -48,18 +49,27 @@
 	const ranks = $derived(speakerRanks(turns));
 	// Lanes = only speakers with a turn in the VISIBLE window — keeps it compact
 	// (Segment scope shows the 1–3 people in this segment; the whole scope shows everyone).
-	const speakers = $derived.by((): string[] => {
-		const out: string[] = [];
-		for (const t of turns)
-			if (t.end > win.lo && t.start < win.hi && !out.includes(t.speaker)) out.push(t.speaker);
+	// The turns the lanes list: one object for each turn in the visible window, built from the turns' columns.
+	const shown = $derived.by(() => {
+		const out: { at: number; speaker: string; start: number; end: number }[] = [];
+		for (let at = 0; at < turns.length; at++) {
+			const start = turns.start[at] ?? 0;
+			const end = turns.end[at] ?? 0;
+			if (end > win.lo && start < win.hi)
+				out.push({ at, speaker: turns.speaker[at] ?? '', start, end });
+		}
 		return out;
 	});
+	const speakers = $derived([...new Set(shown.map((t) => t.speaker))]);
 
 	const colorOf = (spk: string): string => `var(${speakerToken(ranks.get(spk) ?? -1)})`;
 
-	const activeSpeaker = $derived(
-		turns.find((t) => currentTime >= t.start && currentTime < t.end)?.speaker ?? null,
-	);
+	const activeSpeaker = $derived.by(() => {
+		for (let at = 0; at < turns.length; at++)
+			if (currentTime >= (turns.start[at] ?? 0) && currentTime < (turns.end[at] ?? 0))
+				return turns.speaker[at] ?? null;
+		return null;
+	});
 
 	const pct = (t: number): number => Math.min(100, Math.max(0, ((t - win.lo) / span) * 100));
 	const playFrac = $derived((currentTime - win.lo) / span);
@@ -123,8 +133,8 @@
 					role="presentation"
 					onclick={(e) => seekFromEvent(e, e.currentTarget)}
 				>
-					{#each turns as t (t.turn_id)}
-						{#if t.speaker === speaker && t.end > win.lo && t.start < win.hi}
+					{#each shown as t (t.at)}
+						{#if t.speaker === speaker}
 							{@const left = pct(t.start)}
 							{@const isCurrent = currentTime >= t.start && currentTime < t.end}
 							<button

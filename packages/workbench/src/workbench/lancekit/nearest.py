@@ -13,6 +13,8 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
+import pyarrow as pa
+
 from workbench.exceptions import ValidationError
 from workbench.lancekit.query_errors import is_caller_input_error
 
@@ -44,16 +46,17 @@ def vector_search(
     n: int,
     where: str | None,
     prefilter: bool = True,
-) -> list[dict[str, Any]]:
+) -> pa.Table:
     """The ``n`` rows of ``table`` (a lancedb table) nearest ``vec`` in ``column`` by cosine distance, each with
-    ``payload_columns`` and its ``_distance``.
+    ``payload_columns`` and its ``_distance``, as the Arrow Lance answers.
 
-    Returns ``[]`` when there is no vector or the column does not exist (a stale descriptor, or a leg the pipeline
-    hasn't built), so fusion modes degrade to the other rankings instead of erroring; a caller with no other leg checks
-    the column itself. ``vector_column_name`` is always explicit: multi-vector tables make Lance's auto-pick ambiguous.
+    Returns a table with no rows (and no columns) when there is no vector or the column does not exist (a stale
+    descriptor, or a leg the pipeline hasn't built), so fusion modes degrade to the other rankings instead of erroring; a
+    caller with no other leg checks the column itself. ``vector_column_name`` is always explicit: multi-vector tables make
+    Lance's auto-pick ambiguous.
     """
     if vec is None or column not in table.schema.names:
-        return []
+        return pa.table({})
     try:
         qb = (
             table.search([float(x) for x in vec], vector_column_name=column)
@@ -66,7 +69,7 @@ def vector_search(
         )
         if where:
             qb = qb.where(where, prefilter=prefilter)
-        return qb.to_list()
+        return qb.to_arrow()
     except Exception as e:
         if not is_caller_input_error(e):
             # An outage, an expired credential, a corrupt manifest: NOT the caller's doing, so it

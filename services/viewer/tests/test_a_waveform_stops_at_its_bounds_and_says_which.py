@@ -7,7 +7,6 @@ lowers one bound below a three-second WAV and reads what the waveform covers.
 
 from __future__ import annotations
 
-import base64
 import io
 import math
 import struct
@@ -104,7 +103,7 @@ def test_a_header_misstating_the_length_neither_passes_the_bucket_bound_nor_shor
 
     answer = peaks.peaks_of(_matroska_claiming(30, 10.0))
 
-    buckets = len(base64.b64decode(answer.levels)) // 3
+    buckets = len(answer.levels) // 3
     assert (answer.duration, answer.decoded, answer.cut, buckets <= 100, buckets * (1 / answer.rate) >= 30.0) == (30.0, 30.0, None, True, True)
 
 

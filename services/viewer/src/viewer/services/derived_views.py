@@ -46,8 +46,9 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from pydantic import BaseModel, Field
 
-from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnKind, ColumnView, RowsPage, quote_column
-from workbench.arrow_ipc import encode_arrow_stream
+from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnKind, ColumnView, quote_column
+from workbench.arrow_answers import arrow_body, dictionary_encoded, part
+from workbench.arrow_ipc import decode_arrow_body, encode_arrow_stream
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 
 
@@ -541,36 +542,33 @@ class GraphDiagnostics(BaseModel):
     cut_edges: int
 
 
-class DerivedNode(BaseModel):
-    """One node: its typed key, the name it is shown by, its group, its degree (or summed weight) among the edges
-    drawn, and the rows that name it among the rows read (the rows its key lists)."""
-
-    id: str
-    name: str
-    type: str = ""
-    mentions: int
-    #: How many rows name the node, at either end: the rows its key lists (:func:`graph_members`). Every node drawn is
-    #: named by at least one.
-    rows: int
-    #: The first of those rows.
-    first: int
-    #: A row naming the node at its ``from`` (or ``id``) end, which its label and group describe; none for a node only
-    #: ever pointed at, which keeps its own value as its name.
-    labelled_by: int | None = None
-
-
-class DerivedEdge(BaseModel):
-    source: str
-    target: str
-    description: str = ""
+#: A graph's nodes: its typed key, the name it is shown by, its group, its degree (or summed weight) among the edges
+#: drawn, how many rows name it at either end (the rows its key lists, :func:`graph_members`; every node drawn is named by
+#: at least one), the first of those rows, and a row naming it at its ``from`` (or ``id``) end, which its label and group
+#: describe (none for a node only ever pointed at, which keeps its own value as its name).
+NODES: Final = pa.schema(
+    [
+        pa.field("id", pa.string()),
+        pa.field("name", pa.string()),
+        pa.field("type", pa.string()),
+        pa.field("mentions", pa.int64()),
+        pa.field("rows", pa.int64()),
+        pa.field("first", pa.int64()),
+        pa.field("labelled_by", pa.int64()),
+    ]
+)
+#: A graph's edges.
+EDGES: Final = pa.schema([pa.field("source", pa.string()), pa.field("target", pa.string()), pa.field("description", pa.string())])
 
 
 class DerivedGraph(BaseModel):
-    """Nodes and edges in the shape the Graph panel lays out, with what the read saw."""
+    """Nodes and edges in the shape the Graph panel lays out (:data:`NODES`, :data:`EDGES`), with what the read saw."""
+
+    model_config = {"arbitrary_types_allowed": True}
 
     built: bool = True
-    nodes: list[DerivedNode]
-    edges: list[DerivedEdge]
+    nodes: pa.Table
+    edges: pa.Table
     diagnostics: GraphDiagnostics
 
 
@@ -683,36 +681,37 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
     if spec.shape is GraphShape.SELF:
         # A reference to no row is counted (unmatched_targets) and not drawn: there is no node for it to point at.
         ranked = ranked.filter(_call("is_in", ranked.column("t"), options=pc.SetLookupOptions(value_set=sources)))
-    kept = ranked.slice(0, GRAPH_EDGES).to_pylist()
-    degree: dict[str, float] = defaultdict(float)
-    for edge in kept:
-        heft = float(edge["w_sum"] or 0.0) if picks.weight is not None else float(edge["s_count"])
-        degree[edge["s"]] += heft
-        degree[edge["t"]] += heft
+    kept = ranked.slice(0, GRAPH_EDGES)
+    heft = (pc.fill_null(kept.column("w_sum"), 0.0) if picks.weight is not None else kept.column("s_count")).cast(pa.float64())
+    ends = [pa.table({"n": kept.column("s"), "h": heft}), pa.table({"n": kept.column("t"), "h": heft})]
     if spec.shape is GraphShape.SELF:
         # Every row is a node, an unreferenced root as much as a node pointing elsewhere.
-        for node in sources.to_pylist()[:GRAPH_NODES]:
-            degree.setdefault(node, 0.0)
+        roots = sources.slice(0, GRAPH_NODES)
+        ends.append(pa.table({"n": roots, "h": pa.array([0.0] * len(roots), pa.float64())}))
     within.check()
-    best = sorted(degree, key=lambda n: (-degree[n], n))[:GRAPH_NODES]
-    shown = set(best)
-    edges = [e for e in kept if e["s"] in shown and e["t"] in shown]
-    keys = pa.array(best, pa.string())
-    named = _naming_counts(rows, keys)
+    degree = pa.concat_tables(ends).group_by("n", use_threads=False).aggregate([("h", "sum")])
+    best = degree.sort_by([("h_sum", "descending"), ("n", "ascending")]).slice(0, GRAPH_NODES)
+    keys = best.column("n").combine_chunks()
+    shown = pc.SetLookupOptions(value_set=keys)
+    edges = kept.filter(_call("and", _call("is_in", kept.column("s"), options=shown), _call("is_in", kept.column("t"), options=shown)))
     from_end, to_end = _first_naming(rows, keys)
-    return DerivedGraph(
-        nodes=[
-            DerivedNode(
-                id=n,
-                name=_shown(n)[:LABEL_CHARS],
-                mentions=max(1, round(degree[n])),
-                rows=named[n],
-                first=min(r for r in (from_end[i], to_end[i]) if r is not None),
-                labelled_by=from_end[i],
-            )
-            for i, n in enumerate(best)
+    mentions = _call("max_element_wise", _call("round", best.column("h_sum")), pa.scalar(1.0)).cast(pa.int64())
+    nodes = pa.table(
+        [
+            keys,
+            _call("utf8_slice_codeunits", keys, options=pc.SliceOptions(2, 2 + LABEL_CHARS)),
+            pa.array([""] * len(keys), pa.string()),
+            mentions,
+            _naming_counts(rows, keys),
+            _call("min_element_wise", from_end, to_end),
+            from_end,
         ],
-        edges=[DerivedEdge(source=e["s"], target=e["t"], description=str(e.get("r") or "")) for e in edges],
+        schema=NODES,
+    )
+    description = pc.fill_null(edges.column("r"), "") if picks.relation is not None else pa.array([""] * edges.num_rows, pa.string())
+    return DerivedGraph(
+        nodes=nodes,
+        edges=pa.table([edges.column("s"), edges.column("t"), description], schema=EDGES),
         diagnostics=GraphDiagnostics(
             extent=rows.extent,
             nodes=len(nodes_seen),
@@ -723,9 +722,37 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
             unmatched_targets=unmatched,
             mixed_types=picks.source.kind is not picks.target.kind,
             clipped_keys=rows.clipped,
-            cut_nodes=max(0, len(nodes_seen) - len(best)),
-            cut_edges=max(0, ranked.num_rows - len(edges)),
+            cut_nodes=max(0, len(nodes_seen) - len(keys)),
+            cut_edges=max(0, ranked.num_rows - edges.num_rows),
         ),
+    )
+
+
+def graph_body(graph: DerivedGraph) -> bytes:
+    """``graph`` as its answer: two parts, ``nodes`` (with ``built`` and the ``diagnostics`` in their metadata) and
+    ``edges``, the node's group dictionary-encoded, a closed set of a column's values (`docs/design/data-path.md` §5)."""
+    return arrow_body(
+        part(dictionary_encoded(graph.nodes, ["type"]), "nodes", built=graph.built, diagnostics=graph.diagnostics.model_dump(mode="json")),
+        part(graph.edges, "edges"),
+    )
+
+
+def graph_kept(graph: DerivedGraph) -> bytes:
+    """``graph`` as it is kept between its build and its naming: its diagnostics as one line of JSON, then its nodes'
+    stream's length (eight bytes, little-endian), its nodes and its edges, each one Arrow IPC stream."""
+    nodes, edges = encode_arrow_stream(graph.nodes), encode_arrow_stream(graph.edges)
+    return graph.diagnostics.model_dump_json().encode() + b"\n" + len(nodes).to_bytes(8, "little") + nodes + edges
+
+
+def graph_unkept(body: bytes) -> DerivedGraph:
+    """The graph :func:`graph_kept` kept, its streams read through the one validating decoder (`workbench.arrow_ipc`)."""
+    head, _, rest = body.partition(b"\n")
+    size = int.from_bytes(rest[:8], "little")
+    nodes, edges = rest[8 : 8 + size], rest[8 + size :]
+    return DerivedGraph(
+        nodes=decode_arrow_body(nodes, max_bytes=len(body), framing="stream"),
+        edges=decode_arrow_body(edges, max_bytes=len(body), framing="stream"),
+        diagnostics=GraphDiagnostics.model_validate_json(head),
     )
 
 
@@ -736,28 +763,27 @@ def _naming(rows: _GraphRows, key: str) -> pa.Array:
     return _call("and", _call("coalesce", mine, pa.scalar(value=False)), rows.counted)
 
 
-def _first_naming(rows: _GraphRows, keys: pa.Array) -> tuple[list[int | None], list[int | None]]:
-    """For each of ``keys``, the first counted row naming it at its ``from`` end and at its ``to`` end (``None`` where no
+def _first_naming(rows: _GraphRows, keys: pa.Array) -> tuple[pa.Array, pa.Array]:
+    """For each of ``keys``, the first counted row naming it at its ``from`` end and at its ``to`` end (a null where no
     row does): :func:`_naming`'s rows, by end."""
-    rowids = _column(rows.table, ROW_ID).filter(rows.counted).to_pylist()
-    ends: list[list[int | None]] = []
+    rowids = _column(rows.table, ROW_ID).filter(rows.counted).cast(pa.int64())
+    ends: list[pa.Array] = []
     for end in (rows.src, rows.dst):
         found = _call("index_in", keys, options=pc.SetLookupOptions(value_set=end.filter(rows.counted)))
-        ends.append([None if i is None else int(rowids[i]) for i in found.to_pylist()])
+        ends.append(rowids.take(found))
     return ends[0], ends[1]
 
 
-def _naming_counts(rows: _GraphRows, keys: pa.Array) -> dict[str, int]:
+def _naming_counts(rows: _GraphRows, keys: pa.Array) -> pa.Array:
     """How many counted rows name each of ``keys`` (:func:`_naming`'s rows, for every node at once): a row counts once
     for each distinct key it names."""
     src = rows.src.filter(rows.counted)
     dst = rows.dst.filter(rows.counted)
     other = dst.filter(_call("coalesce", _call("not_equal", src, dst), pa.scalar(value=True)))
-    counts: dict[str, int] = defaultdict(int)
-    for part in (src, other):
-        for item in part.filter(_call("is_in", part, options=pc.SetLookupOptions(value_set=keys))).value_counts().to_pylist():
-            counts[item["values"]] += item["counts"]
-    return counts
+    named = pa.table({"k": pa.concat_arrays([src.cast(pa.string()), other.cast(pa.string())])})
+    counts = named.group_by("k", use_threads=False).aggregate([("k", "count")])
+    found = _call("index_in", keys, options=pc.SetLookupOptions(value_set=counts.column("k").combine_chunks()))
+    return pc.fill_null(counts.column("k_count").combine_chunks().take(found), 0).cast(pa.int64())
 
 
 def name_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, graph: DerivedGraph) -> DerivedGraph:
@@ -769,30 +795,28 @@ def name_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpe
     """
     label = picked(columns, spec.label, _LABELS, "label") if spec.label else None
     group = picked(columns, spec.group, _GROUPS, "colour") if spec.group else None
-    rowids = sorted({n.labelled_by for n in graph.nodes if n.labelled_by is not None})
-    if (label is None and group is None) or not rowids:
+    labelled_by = graph.nodes.column("labelled_by").combine_chunks()
+    rowids = _call("unique", labelled_by.drop_null())
+    if (label is None and group is None) or len(rowids) == 0:
         return graph
     projection = {name: _read_as(column, LABEL_CHARS) for name, column in (("l", label), ("g", group)) if column is not None}
-    found = ds.to_table(columns={**projection, ROW_ID: ROW_ID}, filter=f"{ROW_ID} IN ({', '.join(str(r) for r in rowids)})").to_pylist()
-    by_row = {int(r[ROW_ID]): r for r in found}
-    named: list[DerivedNode] = []
-    for node in graph.nodes:
-        row = by_row.get(node.labelled_by) if node.labelled_by is not None else None
-        update: dict[str, object] = {}
-        if row is not None and label is not None and row.get("l") is not None:
-            update["name"] = str(row["l"])[:LABEL_CHARS]
-        if row is not None and group is not None and row.get("g") is not None:
-            update["type"] = str(row["g"])[:LABEL_CHARS]
-        named.append(node.model_copy(update=update))
-    return graph.model_copy(update={"nodes": named})
+    found = ds.to_table(columns={**projection, ROW_ID: ROW_ID}, filter=f"{ROW_ID} IN ({', '.join(str(r) for r in rowids.to_numpy())})")
+    at = _call("index_in", labelled_by, options=pc.SetLookupOptions(value_set=_column(found, ROW_ID).cast(pa.int64())))
+    nodes = graph.nodes
+    for name, read in (("name", "l"), ("type", "g")):
+        if read in found.column_names:
+            value = _text(_column(found, read)).take(at)
+            index = nodes.schema.get_field_index(name)
+            nodes = nodes.set_column(index, NODES.field(name), _call("coalesce", value, nodes.column(name).combine_chunks()))
+    return graph.model_copy(update={"nodes": nodes})
 
 
-def graph_members(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, key: str, *, within: Budget) -> tuple[list[int], ReadExtent]:
+def graph_members(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, key: str, *, within: Budget) -> tuple[pa.Array, ReadExtent]:
     """The row ids of the rows that name the node ``key``, in the read its graph was drawn from (:func:`_naming`)."""
     picks = _graph_columns(columns, spec)
     rows = _graph_rows(ds, picks, spec, STRUCTURE_ROWS if spec.shape is GraphShape.EDGES else NODE_ROWS, within)
     within.check()
-    return [int(r) for r in _column(rows.table, ROW_ID).filter(_naming(rows, key)).to_pylist()], rows.extent
+    return _column(rows.table, ROW_ID).filter(_naming(rows, key)), rows.extent
 
 
 # ── Tree ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1259,13 +1283,6 @@ def tree_members(ds: lance.LanceDataset, columns: list[ColumnView], spec: TreeSp
 # ── A node's rows ────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-class NodeRows(RowsPage):
-    """One page of the rows a graph's or a tree's node stands for, with the read they were decided over (a sample of a
-    table past the read's cap: the same rows the node was counted over)."""
-
-    extent: ReadExtent
-
-
 class GraphNodeQuery(GraphSpec):
     """A graph's set-up, one of its nodes by key, and which page of the rows naming it."""
 
@@ -1387,7 +1404,6 @@ __all__ = [
     "GraphNodeQuery",
     "GraphShape",
     "GraphSpec",
-    "NodeRows",
     "Picks",
     "ReadExtent",
     "TableProfile",
@@ -1399,7 +1415,10 @@ __all__ = [
     "build_atlas",
     "build_graph",
     "build_tree",
+    "graph_body",
+    "graph_kept",
     "graph_members",
+    "graph_unkept",
     "name_graph",
     "name_tree",
     "pca_2d",

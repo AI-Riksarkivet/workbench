@@ -66,7 +66,7 @@
 	const groups = $derived.by(() => {
 		if (!graph) return [];
 		const counts: Record<string, number> = {};
-		for (const node of graph.nodes) counts[node.type] = (counts[node.type] ?? 0) + 1;
+		for (const type of graph.nodes.type) counts[type] = (counts[type] ?? 0) + 1;
 		const ranked = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 		const palette = buildHuePalette(Math.max(1, ranked.length), appearance.dark);
 		return ranked.map(([name, count], i) => ({ name, count, rgb: palette[i]! }));
@@ -75,32 +75,48 @@
 		if (!graph) return new Uint8Array(0);
 		const hue = Object.fromEntries(groups.map((g) => [g.name, g.rgb]));
 		const rgb = new Uint8Array(graph.nodes.length * 3);
-		graph.nodes.forEach((node, i) => {
-			const c = hue[node.type];
+		graph.nodes.type.forEach((type, i) => {
+			const c = hue[type];
 			if (c) rgb.set([c.r, c.g, c.b], i * 3);
 		});
 		return rgb;
 	});
 	const nodeState = $derived(new Uint8Array(graph?.nodes.length ?? 0));
 
+	/** The node at `index` of the layout, built from the nodes' columns for the one place that shows it. */
+	function nodeAt(
+		index: number | null,
+	): { id: string; name: string; type: string; mentions: number } | null {
+		const nodes = graph?.nodes;
+		if (!nodes || index === null || index < 0 || index >= nodes.length) return null;
+		return {
+			id: nodes.id[index] ?? '',
+			name: nodes.name[index] ?? '',
+			type: nodes.type[index] ?? '',
+			mentions: nodes.mentions[index] ?? 0,
+		};
+	}
+
 	const chosen = $derived(plain.node?.of === 'graph' ? plain.node.key : null);
 	const markerIndex = $derived(chosen !== null && laid ? (laid.idToIdx.get(chosen) ?? null) : null);
 	const detail = $derived.by(() => {
 		if (!graph || chosen === null) return null;
-		const node = graph.nodes.find((nd) => nd.id === chosen);
+		const node = nodeAt(laid?.idToIdx.get(chosen) ?? null);
 		if (!node) return null;
-		const name = (id: string): string => graph.nodes.find((nd) => nd.id === id)?.name ?? id;
+		const name = (id: string): string => nodeAt(laid?.idToIdx.get(id) ?? null)?.name ?? id;
 		// One chip per neighbour and direction, with every relation the edges between them carry.
 		const linked: Record<string, { id: string; name: string; out: boolean; relations: string[] }> =
 			{};
-		for (const e of graph.edges) {
-			const out = e.source === chosen;
-			if (!out && e.target !== chosen) continue;
-			const other = out ? e.target : e.source;
+		const { source, target, description } = graph.edges;
+		for (let e = 0; e < graph.edges.length; e++) {
+			const out = source[e] === chosen;
+			if (!out && target[e] !== chosen) continue;
+			const other = (out ? target[e] : source[e]) ?? '';
 			const key = `${out ? '>' : '<'}${other}`;
 			linked[key] ??= { id: other, name: name(other), out, relations: [] };
-			if (e.description && !linked[key].relations.includes(e.description)) {
-				linked[key].relations.push(e.description);
+			const relation = description[e];
+			if (relation && !linked[key].relations.includes(relation)) {
+				linked[key].relations.push(relation);
 			}
 		}
 		return { node, neighbours: Object.values(linked).slice(0, 60) };
@@ -122,12 +138,12 @@
 	}
 
 	function onPick(index: number | null): void {
-		const node = index === null ? undefined : graph?.nodes[index];
+		const node = nodeAt(index);
 		if (node) pick(node.id, node.name);
 	}
 
 	function onHover(index: number | null, clientX: number, clientY: number): void {
-		const node = index === null ? undefined : graph?.nodes[index];
+		const node = nodeAt(index);
 		hover = node ? { name: node.name, type: node.type, x: clientX, y: clientY } : null;
 	}
 

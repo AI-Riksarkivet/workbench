@@ -32,6 +32,7 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 from search.services import service
@@ -62,10 +63,10 @@ class _Builder:
 
         return _chain
 
-    def to_list(self) -> list[dict[str, Any]]:
+    def to_arrow(self) -> pa.Table:
         if self._exc is not None:
             raise self._exc
-        return self._rows
+        return pa.Table.from_pylist(self._rows)
 
 
 class _Schema:
@@ -158,7 +159,7 @@ class TestTheFtsLegOfAll:
         ctx = _ctx(_target(_Table(fts_exc=CALLER_ERROR), fts=_FTS, vectors={"semantic": _SEMANTIC}))
 
         with caplog.at_level(logging.WARNING, logger="search.services.service"):
-            hits = service._search_all(ctx)
+            hits = service._search_all(ctx).to_pylist()
 
         assert [h["doc_id"] for h in hits] == ["a"], "the surviving vector leg must still be fused"
         assert caplog.records, "the FTS leg was dropped from the fused search and NOTHING recorded it"
@@ -180,7 +181,7 @@ class TestTheVectorLegsOfAll:
         ctx = _ctx(_target(_Table(vec_exc=CALLER_ERROR), fts=_FTS, vectors={"semantic": _SEMANTIC}))
 
         with caplog.at_level(logging.WARNING, logger="search.services.service"):
-            hits = service._search_all(ctx)
+            hits = service._search_all(ctx).to_pylist()
 
         assert [h["doc_id"] for h in hits] == ["a"], "the surviving FTS leg must still be fused"
         assert caplog.records, "the vector leg was dropped from the fused search and NOTHING recorded it"
@@ -200,17 +201,17 @@ class TestEveryLegDropped:
 
 
 class _CaptionScan:
+    """A frame table's Lance dataset: its schema, and a read that answers its rows or raises."""
+
     def __init__(self, exc: Exception | None, rows: list[dict[str, Any]]) -> None:
         self._exc = exc
         self._rows = rows
+        self.schema = pa.schema([("doc_id", pa.string()), ("frame_idx", pa.int64()), ("caption", pa.string())])
 
-    def to_table(self, *_a: object, **_k: object) -> _CaptionScan:
-        return self
-
-    def to_pylist(self) -> list[dict[str, Any]]:
+    def to_table(self, *_a: object, **_k: object) -> pa.Table:
         if self._exc is not None:
             raise self._exc
-        return self._rows
+        return pa.Table.from_pylist(self._rows)
 
 
 class _FrameTable:
@@ -223,8 +224,8 @@ class _FrameTable:
         return _CaptionScan(self._exc, self._rows)
 
 
-def _hits() -> list[dict[str, Any]]:
-    return [{"doc_id": "a", "body": "hello"}]
+def _hits() -> pa.Table:
+    return pa.Table.from_pylist([{"doc_id": "a", "body": "hello"}])
 
 
 class TestAttachCaptions:
@@ -234,7 +235,7 @@ class TestAttachCaptions:
         hits = _hits()
 
         with caplog.at_level(logging.WARNING, logger="search.services.postprocess"):
-            attach_captions(_FrameTable(OUTAGE), hits, caption_column="caption", key_fields=["doc_id"])
+            hits = attach_captions(_FrameTable(OUTAGE), hits, caption_column="caption", key_fields=["doc_id"])
 
         assert caplog.records, "the caption scan failed and NOTHING recorded it"
         assert any(r.exc_info for r in caplog.records), "the failure was logged without the exception that caused it"
@@ -244,23 +245,23 @@ class TestAttachCaptions:
         [
             (None, _hits()),
             (_FrameTable(names=["doc_id", "frame_idx"]), _hits()),
-            (_FrameTable(), []),
+            (_FrameTable(), pa.table({"doc_id": pa.array([], pa.string()), "body": pa.array([], pa.string())})),
         ],
         ids=["no-frame-table", "no-caption-column", "no-hits"],
     )
-    def test_genuine_ABSENCE_stays_a_silent_no_op(self, frame_tbl: Any, hits: list[dict[str, Any]], caplog: pytest.LogCaptureFixture) -> None:  # noqa: ANN401
+    def test_genuine_ABSENCE_stays_a_silent_no_op(self, frame_tbl: Any, hits: pa.Table, caplog: pytest.LogCaptureFixture) -> None:  # noqa: ANN401
         """The case the docstring sanctions, and the only one that may be silent: a corpus that
         declares no captions is not a fault, so it must not page anyone."""
         with caplog.at_level(logging.WARNING, logger="search.services.postprocess"):
-            attach_captions(frame_tbl, hits, caption_column="caption", key_fields=["doc_id"])
+            hits = attach_captions(frame_tbl, hits, caption_column="caption", key_fields=["doc_id"])
 
         assert not caplog.records, "absence was logged as a failure"
-        assert all("caption" not in h for h in hits)
+        assert "caption" not in hits.column_names
 
     def test_a_working_scan_still_attaches(self) -> None:
         """The failure mode that would hide the fix: never attaching also passes the tests above."""
         hits = _hits()
 
-        attach_captions(_FrameTable(), hits, caption_column="caption", key_fields=["doc_id"])
+        hits = attach_captions(_FrameTable(), hits, caption_column="caption", key_fields=["doc_id"])
 
-        assert hits[0]["caption"] == "a cat"
+        assert hits.to_pylist()[0]["caption"] == "a cat"

@@ -10,11 +10,12 @@ alignments column is the ``alignments`` capability's column part. Sync handlers
 
 import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from viewer.api.security import READS_DATASET, CallerDep
-from viewer.schemas.chunks import ChunkAlignments, DocChunks
+from viewer.schemas.chunks import ChunkAlignments
 from viewer.services.alignments import parse_alignments_json
+from workbench.arrow_answers import arrow_answer, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.keys import chunk_key_filter, validate_doc_key
@@ -39,12 +40,11 @@ def alignments_binding(declared: Declared) -> tuple[str, str] | None:
 
 
 @router.get("/doc-chunks/{doc_id}", dependencies=[READS_DATASET])
-def doc_chunks(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> DocChunks:
-    """A document's chunks, ordered by declared start time. One lazy
-    fetch drives both a clickable chunk timeline and (flattened) the player's
-    karaoke track. Chunks with no timing keep ``alignments == []`` (media still
-    plays, no karaoke). No vector/_score column is projected, so the plain
-    dataset scan can't hit the FTS/vector _score restriction.
+def doc_chunks(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+    """A document's chunks, ordered by declared start time, as one Arrow IPC stream with the row table's own types and
+    ``doc_id`` in the metadata. One lazy fetch drives both a clickable chunk timeline and (flattened) the player's
+    karaoke track: the alignments column rides as ``alignments`` (its own type; absent where none is declared on the row
+    table). No vector/_score column is projected, so the plain dataset scan can't hit the FTS/vector _score restriction.
     """
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
@@ -66,15 +66,16 @@ def doc_chunks(caller: CallerDep, doc_id: str, state: StateDep, dataset: Dataset
     columns = [c for c in dict.fromkeys(wanted) if c is not None and c in present]
 
     ds = table_dataset(handle, row_table)
-    rows = ds.to_table(columns=columns, filter=eq(identity.doc_key, doc_id)).to_pylist()
+    rows = ds.to_table(columns=columns, filter=eq(identity.doc_key, doc_id))
     # Order by the contract field (declared start time) directly — key fields are
     # source-assigned ids, not sequential indexes, so they are only the stable
     # tiebreaker for chunks that share a start.
     sort_cols = [c for c in [*time_cols[:1], *keys] if c in columns]
-    rows.sort(key=lambda r: tuple(r[c] for c in sort_cols))
-    for r in rows:
-        r["alignments"] = parse_alignments_json(r.pop(align_col, None) if align_col else None)
-    return DocChunks(doc_id=doc_id, chunks=rows)
+    if sort_cols:
+        rows = rows.sort_by([(c, "ascending") for c in sort_cols])
+    if align_col is not None and align_col != "alignments":
+        rows = rows.rename_columns(["alignments" if name == align_col else name for name in rows.column_names])
+    return arrow_answer(with_metadata(rows, doc_id=doc_id))
 
 
 @router.get("/chunk-alignments/{doc_id}/{group_id}/{chunk_id}", dependencies=[READS_DATASET])
@@ -102,5 +103,5 @@ def chunk_alignments(
     info = handle.descriptor.tables.get(table)
     if info is None or info.column(column) is None:
         return ChunkAlignments()
-    rows = table_dataset(handle, table).to_table(columns=[column], filter=chunk_key_filter(declared, doc_id, (group_id, chunk_id))).to_pylist()
-    return ChunkAlignments(alignments=parse_alignments_json(rows[0][column]) if rows else [])
+    found = table_dataset(handle, table).to_table(columns=[column], filter=chunk_key_filter(declared, doc_id, (group_id, chunk_id)), limit=1)
+    return ChunkAlignments(alignments=parse_alignments_json(found.column(column)[0].as_py()) if found.num_rows else [])

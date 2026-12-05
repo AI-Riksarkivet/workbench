@@ -12,7 +12,14 @@ import * as v from 'valibot';
 import { tableFromIPC, type Vector } from 'apache-arrow';
 import { query } from '#lib/reads.svelte.ts';
 import { readBytes, readJSON } from './client.ts';
-import { orFail, RowsPage } from './datasets.api.ts';
+import { orFail, plainPageOf, type PlainPage } from './datasets.api.ts';
+import {
+	graphEdgesOf,
+	graphNodesOf,
+	readParts,
+	type GraphEdges,
+	type GraphNodes,
+} from '@workbench/explorer-api';
 import { serviceUrl } from './services.ts';
 import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/plain/setup.ts';
 import { setupQuery } from '#lib/plain/setup.ts';
@@ -46,17 +53,6 @@ const TableProfile = v.object({
 });
 export type TableProfile = v.InferOutput<typeof TableProfile>;
 
-/** A graph's node: `id` is its typed key (`i:7` for an integer, `s:7` for text), which its rows are read
- *  by; `rows` is how many rows name it, `first` the first of them. */
-const GraphNode = v.object({
-	id: v.string(),
-	name: v.string(),
-	type: v.string(),
-	mentions: v.number(),
-	rows: v.number(),
-	first: v.number(),
-});
-
 const GraphDiagnostics = v.object({
 	extent: Extent,
 	nodes: v.number(),
@@ -72,13 +68,19 @@ const GraphDiagnostics = v.object({
 });
 export type GraphDiagnostics = v.InferOutput<typeof GraphDiagnostics>;
 
-const DerivedGraph = v.object({
-	built: v.boolean(),
-	nodes: v.array(GraphNode),
-	edges: v.array(v.object({ source: v.string(), target: v.string(), description: v.string() })),
-	diagnostics: GraphDiagnostics,
-});
-export type DerivedGraph = v.InferOutput<typeof DerivedGraph>;
+/** A set-up graph's nodes as columns: `id` is each node's typed key (`i:7` for an integer, `s:7` for text), which
+ *  its rows are read by; `rows` how many rows name it, `first` the first of them. */
+export interface DerivedNodes extends GraphNodes {
+	rows: Float64Array;
+	first: Float64Array;
+}
+
+export interface DerivedGraph {
+	built: boolean;
+	nodes: DerivedNodes;
+	edges: GraphEdges;
+	diagnostics: GraphDiagnostics;
+}
 
 /** A tree's node: `id` is its opaque key (absent on a "more" leaf), `rows` the rows at or below it. */
 export interface DerivedTreeNode {
@@ -123,8 +125,8 @@ const DerivedTree = v.object({
 });
 export type DerivedTree = v.InferOutput<typeof DerivedTree>;
 
-const NodeRows = v.object({ ...RowsPage.entries, extent: Extent });
-export type NodeRows = v.InferOutput<typeof NodeRows>;
+/** A page of the rows a node stands for, with what they were decided over. */
+export type NodeRows = PlainPage & { extent: Extent | null };
 
 /** Whether a tree node's key names the rows at it alone (its "(itself)" leaf) rather than at or below it. */
 export function aloneKey(key: string): boolean {
@@ -186,7 +188,20 @@ export const derivedGraph = query('unchecked', async (args: TableArgs & { setup:
 		'viewer',
 		`${tablePath(args, 'graph')}?${withVersion(setupQuery(args.setup), args.version)}`,
 	);
-	return orFail(await readJSON(url, DerivedGraph, 'the viewer'));
+	const parts = readParts(orFail(await readBytes(url, 'the viewer')).bytes);
+	const nodes = parts.get('nodes');
+	const edges = parts.get('edges');
+	const diagnostics = v.safeParse(GraphDiagnostics, nodes?.metaJson('diagnostics'));
+	if (!nodes || !edges || !diagnostics.success) {
+		throw new Error('the graph answer does not hold its nodes, its edges and their diagnostics');
+	}
+	const derived: DerivedGraph = {
+		built: nodes.meta('built') !== 'false',
+		nodes: { ...graphNodesOf(nodes), rows: nodes.numbers('rows'), first: nodes.numbers('first') },
+		edges: graphEdgesOf(edges),
+		diagnostics: diagnostics.output,
+	};
+	return derived;
 });
 
 export const derivedTree = query('unchecked', async (args: TableArgs & { setup: TreeSetup }) => {
@@ -232,7 +247,10 @@ export const nodeRows = query(
 			'viewer',
 			`${tablePath(args, `${args.node.of}/rows`)}?${withVersion(params, args.version)}`,
 		);
-		return orFail(await readJSON(url, NodeRows, 'the viewer'));
+		const page = plainPageOf(orFail(await readBytes(url, 'the viewer')).bytes);
+		const extent = v.safeParse(Extent, page.meta['extent']);
+		const rows: NodeRows = { ...page, extent: extent.success ? extent.output : null };
+		return rows;
 	},
 );
 

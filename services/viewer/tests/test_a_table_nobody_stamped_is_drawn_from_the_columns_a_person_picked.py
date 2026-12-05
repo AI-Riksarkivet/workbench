@@ -27,6 +27,7 @@ import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
+from tests.arrow_answer import meta, read_parts, read_table
 from tests.media_catalog import namespace_client, write_table
 from viewer.api.v1.endpoints import derived_views as doors
 from viewer.core.config import ViewerSettings, get_viewer_settings
@@ -144,6 +145,19 @@ def _stream(body: bytes) -> pa.Table:
         return reader.read_all()
 
 
+def _graph(response: Any) -> dict[str, Any]:
+    """A derived graph's Arrow answer as its nodes, its edges and what the read saw."""
+    assert response.status_code == 200, response.text
+    parts = read_parts(response)
+    return {"nodes": parts["nodes"].to_pylist(), "edges": parts["edges"].to_pylist(), "diagnostics": meta(parts["nodes"], "diagnostics")}
+
+
+def _rows(response: Any) -> dict[str, Any]:
+    """A node's page of rows as what it is cut from and its rows."""
+    answer = read_table(response)
+    return {**meta(answer, "page"), "rows": answer.to_pylist()}
+
+
 def _nodes(tree: dict[str, Any]) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     stack = [tree]
@@ -199,7 +213,7 @@ def test_a_vector_column_is_projected_onto_its_principal_components_the_same_way
 
 def test_an_edge_table_is_a_graph_of_its_heaviest_edges_with_what_was_left_out(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(derived_views, "GRAPH_EDGES", 2)
-    graph = client.get(f"{BASE}/links/graph", params={"shape": "edges", "source": "src", "target": "dst", "relation": "rel", "weight": "w"}).json()
+    graph = _graph(client.get(f"{BASE}/links/graph", params={"shape": "edges", "source": "src", "target": "dst", "relation": "rel", "weight": "w"}))
 
     assert [(e["source"], e["target"], e["description"]) for e in graph["edges"]] == [("s:ada", "s:bo", "knows"), ("s:ada", "s:cy", "met")]
     assert sorted((n["id"], n["name"], n["mentions"], n["rows"]) for n in graph["nodes"]) == [
@@ -223,7 +237,7 @@ def test_an_edge_table_is_a_graph_of_its_heaviest_edges_with_what_was_left_out(c
 
 
 def test_a_self_referencing_table_is_a_graph_of_its_rows_named_and_coloured_by_their_columns(client: TestClient) -> None:
-    graph = client.get(f"{BASE}/org/graph", params={"shape": "self", "source": "id", "target": "parent", "label": "title", "group": "path"}).json()
+    graph = _graph(client.get(f"{BASE}/org/graph", params={"shape": "self", "source": "id", "target": "parent", "label": "title", "group": "path"}))
     named = {n["id"]: (n["name"], n["type"]) for n in graph["nodes"]}
 
     assert (named["i:1"], named["i:4"], len(named)) == (("root", "a/b/c"), ("leaf", "a/e"), 7)
@@ -232,7 +246,7 @@ def test_a_self_referencing_table_is_a_graph_of_its_rows_named_and_coloured_by_t
 
 
 def test_an_integer_and_a_text_id_that_read_alike_are_different_nodes_and_the_mix_is_flagged(client: TestClient) -> None:
-    graph = client.get(f"{BASE}/odd/graph", params={"shape": "edges", "source": "num", "target": "text"}).json()
+    graph = _graph(client.get(f"{BASE}/odd/graph", params={"shape": "edges", "source": "num", "target": "text"}))
 
     assert sorted(n["id"] for n in graph["nodes"]) == ["i:1", "i:2", "i:3", "s:1", "s:2", "s:3", "s:9"]
     assert graph["diagnostics"]["mixed_types"] is True
@@ -266,7 +280,7 @@ def test_a_path_tree_skips_empty_levels_and_a_nodes_rows_are_the_rows_it_counted
     tree = client.get(f"{BASE}/paths/tree", params={"shape": "path", "node": "path", "separator": "/"}).json()
     nodes = [n for n in _nodes(tree["hierarchy"]) if "id" in n]
     listed = {
-        n["id"]: client.get(f"{BASE}/paths/tree/rows", params={"shape": "path", "node": "path", "separator": "/", "key": n["id"], "limit": 200}).json()
+        n["id"]: _rows(client.get(f"{BASE}/paths/tree/rows", params={"shape": "path", "node": "path", "separator": "/", "key": n["id"], "limit": 200}))
         for n in nodes
     }
 
@@ -287,7 +301,7 @@ def test_a_path_tree_skips_empty_levels_and_a_nodes_rows_are_the_rows_it_counted
         ("å", "ä", "ö"),
     ]
     assert {key: (page["total"], len(page["rows"])) for key, page in listed.items()} == {n["id"]: (n["rows"], n["rows"]) for n in nodes}
-    assert sorted(r["cells"]["path"] for r in listed[json.dumps({"path": ["usr", "lib"]}, separators=(",", ":"))]["rows"]) == [
+    assert sorted(r["path"] for r in listed[json.dumps({"path": ["usr", "lib"]}, separators=(",", ":"))]["rows"]) == [
         "/usr/lib/x",
         "/usr/lib/x",
         "/usr/lib/y",
@@ -299,17 +313,17 @@ def test_every_node_of_a_parent_tree_and_a_graph_lists_the_rows_it_counted(clien
     spec = {"shape": "parent", "node": "id", "parent": "parent"}
     tree = client.get(f"{BASE}/org/tree", params=spec).json()
     trees = {n["id"]: n["rows"] for n in _nodes(tree["hierarchy"]) if "id" in n}
-    tree_rows = {key: client.get(f"{BASE}/org/tree/rows", params={**spec, "key": key}).json()["total"] for key in trees}
+    tree_rows = {key: _rows(client.get(f"{BASE}/org/tree/rows", params={**spec, "key": key}))["total"] for key in trees}
     edges = {"shape": "edges", "source": "src", "target": "dst", "weight": "w"}
-    graph = client.get(f"{BASE}/links/graph", params=edges).json()
-    graph_rows = {n["id"]: client.get(f"{BASE}/links/graph/rows", params={**edges, "key": n["id"]}).json() for n in graph["nodes"]}
+    graph = _graph(client.get(f"{BASE}/links/graph", params=edges))
+    graph_rows = {n["id"]: _rows(client.get(f"{BASE}/links/graph/rows", params={**edges, "key": n["id"]})) for n in graph["nodes"]}
 
     assert (tree_rows, len(trees)) == (trees, 7)
     # Every node, one only ever pointed at ("zed", "bo" here) as much as one rows start from, is named by rows: its
     # count, its first row and its listing are the same rows.
-    listed = {n["id"]: (n["rows"], n["first"] in [r["rowid"] for r in graph_rows[n["id"]]["rows"]]) for n in graph["nodes"]}
+    listed = {n["id"]: (n["rows"], n["first"] in [r["_rowid"] for r in graph_rows[n["id"]]["rows"]]) for n in graph["nodes"]}
     assert listed == {key: (page["total"], True) for key, page in graph_rows.items()}
-    assert sorted(r["cells"]["dst"] for r in graph_rows["s:bo"]["rows"]) == ["bo", "bo", "bo"]
+    assert sorted(r["dst"] for r in graph_rows["s:bo"]["rows"]) == ["bo", "bo", "bo"]
 
 
 def test_a_non_finite_weight_size_or_position_is_left_out_counted_and_every_answer_is_strict_json(client: TestClient) -> None:
@@ -318,10 +332,9 @@ def test_a_non_finite_weight_size_or_position_is_left_out_counted_and_every_answ
     atlas = _stream(client.get(f"{BASE}/odd/atlas", params={"x": "east", "y": "north"}).content)
     far = _stream(client.get(f"{BASE}/odd/atlas", params={"x": "far", "y": "north"}).content)
 
-    for answer in (graph, tree):
-        assert answer.status_code == 200, answer.text
-        json.loads(answer.text, parse_constant=lambda name: pytest.fail(f"{name} in a JSON answer"))
-    assert (graph.json()["diagnostics"]["dropped_weights"], len(graph.json()["edges"])) == (2, 2)
+    assert (graph.status_code, tree.status_code) == (200, 200), (graph.text, tree.text)
+    json.loads(tree.text, parse_constant=lambda name: pytest.fail(f"{name} in a JSON answer"))
+    assert (_graph(graph)["diagnostics"]["dropped_weights"], len(_graph(graph)["edges"])) == (2, 2)
     assert (tree.json()["diagnostics"]["dropped_sizes"], tree.json()["hierarchy"]["rows"]) == (1, 3)
     assert ((atlas.schema.metadata or {})[b"dropped"], atlas.column("rowid").to_pylist()) == (b"2", [0, 2])
     # Positions near the largest float are scaled without overflowing their span.
@@ -341,8 +354,8 @@ def test_a_huge_cell_is_cut_at_the_read_and_a_deep_path_at_the_trees_depth(make_
 
     assert (tree.status_code, tree.json()["diagnostics"]["depth"], tree.json()["diagnostics"]["clipped"]) == (200, derived_views.TREE_DEPTH, 1)
     assert len(tree.content) < 64 * 1024
-    assert (graph.status_code, graph.json()["diagnostics"]["clipped_keys"]) == (200, 100)
-    assert {len(n["id"]) for n in graph.json()["nodes"]} == {derived_views.KEY_CHARS + 2}
+    assert (graph.status_code, _graph(graph)["diagnostics"]["clipped_keys"]) == (200, 100)
+    assert {len(n["id"]) for n in _graph(graph)["nodes"]} == {derived_views.KEY_CHARS + 2}
 
 
 @pytest.mark.parametrize(
@@ -376,7 +389,7 @@ def test_an_empty_table_is_drawn_empty(client: TestClient) -> None:
     atlas = client.get(f"{BASE}/empty/atlas", params={"x": "a", "y": "b"})
     tree = client.get(f"{BASE}/empty/tree", params={"shape": "path", "node": "s", "size": "a"})
 
-    assert (graph.status_code, graph.json()["nodes"], atlas.status_code, _stream(atlas.content).num_rows) == (200, [], 200, 0)
+    assert (graph.status_code, _graph(graph)["nodes"], atlas.status_code, _stream(atlas.content).num_rows) == (200, [], 200, 0)
     assert (tree.status_code, tree.json()["hierarchy"]["rows"]) == (200, 0)
 
 
@@ -393,7 +406,7 @@ def test_a_read_past_its_deadline_or_its_bytes_is_cut_and_says_so_and_work_past_
     monkeypatch.setattr(derived_views, "READ_BYTES", 1 << 30)
     monkeypatch.setattr(derived_views, "CHUNK_ROWS", 2)
     monkeypatch.setattr(derived_views, "DEADLINE_SECONDS", 2.4)
-    cut = client.get(f"{BASE}/links/graph", params={"shape": "edges", "source": "src", "target": "dst"}).json()
+    cut = _graph(client.get(f"{BASE}/links/graph", params={"shape": "edges", "source": "src", "target": "dst"}))
     monkeypatch.setattr(derived_views, "DEADLINE_SECONDS", 0.0)
     stopped = client.get(f"{BASE}/org/graph", params={"shape": "edges", "source": "id", "target": "parent"})
 

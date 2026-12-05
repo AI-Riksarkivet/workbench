@@ -72,7 +72,8 @@ read (`GET .../tables/{table}/profile`, `atlas`, `graph`, `tree`, their checks a
 the rows, names columns only after checking them against the schema (a duplicate pick is refused), reads an evenly
 spaced sample past its cap through Lance's `take` with every text cell cut in the projection, stops at its deadline and
 at 96 MB of values (`READ_BYTES`) and says so, leaves out and counts a non-finite weight, size or position, answers
-strict JSON, keys a graph node by its type (`i:1` and `s:1` are two nodes), splits a path to at most 16 levels, keeps
+its rows and its graph as Arrow and the rest as strict JSON (`docs/design/data-path.md` §5),
+keys a graph node by its type (`i:1` and `s:1` are two nodes), splits a path to at most 16 levels, keeps
 the heaviest edges and largest branches, is kept per (dataset, table, version, columns) within ONE byte budget shared
 with the stamped atlas's points (`media.viewer.cacheBytes`), takes one of `media.viewer.derivedBuilds` build slots when
 cold or is refused with 503 and Retry-After (`viewer.services.build_slots`, the clip transcode's mechanism), stops when

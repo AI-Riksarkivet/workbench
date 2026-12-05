@@ -17,20 +17,17 @@ full-text query and a nearest-neighbour query on its own (pylance 13.0.0 ``Lance
 
 from __future__ import annotations
 
-import base64
-import json
-import math
-from datetime import date, datetime, time, timedelta
-from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Final
 
 import lance
 import pyarrow as pa
+import pyarrow.compute as pc
 from lance.dataset import ColumnOrdering
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field
 
 from viewer.api.v1.endpoints.pages import sniff_media_type
+from workbench.arrow_answers import compute, take_matching, with_metadata
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.blob_reads import MediaFileMissing, MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
@@ -53,8 +50,6 @@ LIST_ITEMS: Final = 50
 #: The deepest a page may start: a page past it reads as many keys as it skips, and a person paging that far is better
 #: served by a sort or a search.
 MAX_OFFSET: Final = 100_000
-#: How many of a vector's values a cell shows.
-VECTOR_HEAD: Final = 6
 #: How many leading bytes name a binary cell's media type (`pages.sniff_media_type`).
 SNIFF_BYTES: Final = 12
 #: The index kinds `workbench.lancekit.introspect` names (the type URL's tail, measured on pylance 13.0.0:
@@ -102,16 +97,10 @@ class SortOrder(StrEnum):
     DESC = "desc"
 
 
-class Row(BaseModel):
-    rowid: int
-    cells: dict[str, JsonValue]
-    #: For a row's detail: the media type each binary or blob cell's bytes sniff as, where they sniff as anything.
-    media: dict[str, str] = Field(default_factory=dict)
-    #: For a search: the full-text score or the distance the row was ranked by.
-    score: float | None = None
-
-
 class RowsPage(BaseModel):
+    """What a page of rows is cut from, which its answer carries in its metadata's ``page``: the rows themselves are the
+    answer's columns (:func:`read_page`)."""
+
     #: The deepest offset a page may start at (:data:`MAX_OFFSET`).
     max_offset: int = MAX_OFFSET
     table: str
@@ -123,7 +112,6 @@ class RowsPage(BaseModel):
     total: int
     offset: int
     limit: int
-    rows: list[Row]
 
 
 class RowsQuery(BaseModel):
@@ -216,56 +204,6 @@ def columns_of(schema: pa.Schema, info: TableInfo) -> list[ColumnView]:
     return views
 
 
-def _clip(text: str, chars: int) -> str:
-    return text if len(text) <= chars else f"{text[:chars]}…"
-
-
-def _plain(value: object) -> JsonValue:
-    """A nested value as JSON can carry it: bytes as base64, times as ISO 8601, a non-finite float as text."""
-    if isinstance(value, dict):
-        return {str(k): _plain(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [_plain(v) for v in value]
-    if isinstance(value, bytes):
-        return base64.b64encode(value[:64]).decode()
-    if isinstance(value, datetime | date | time):
-        return value.isoformat()
-    if isinstance(value, timedelta):
-        return value.total_seconds()
-    if isinstance(value, Decimal):
-        return str(value)
-    if isinstance(value, float) and not math.isfinite(value):
-        return str(value)
-    if value is None or isinstance(value, str | int | float | bool):
-        return value
-    return str(value)
-
-
-def cell(kind: ColumnKind, value: object, *, chars: int) -> JsonValue:
-    """One cell as the plain view renders it (`column_kind` decides how)."""
-    if value is None:
-        return None
-    rendered: JsonValue
-    match kind:
-        case ColumnKind.TEXT:
-            rendered = _clip(str(value), chars)
-        case ColumnKind.INTEGER if isinstance(value, int) and abs(value) > 2**53:
-            # Past 2^53 a JSON number loses digits in a browser, so the exact value travels as text.
-            rendered = str(value)
-        case ColumnKind.VECTOR if isinstance(value, list):
-            rendered = {"dim": len(value), "head": [_plain(v) for v in value[:VECTOR_HEAD]]}
-        case ColumnKind.JSON | ColumnKind.OTHER:
-            rendered = _clip(json.dumps(_plain(value), ensure_ascii=False), chars)
-        case ColumnKind.BINARY if isinstance(value, bytes):
-            rendered = {"size": len(value)}
-        case ColumnKind.BLOB if isinstance(value, dict):
-            # A blob cell scanned at default handling is its descriptor (`lance_docs/lance/format/table/blob.md`).
-            rendered = {"size": value.get("size")}
-        case _:
-            rendered = _plain(value)
-    return rendered
-
-
 def quote_column(name: str) -> str:
     """``name`` as pylance's SQL reads a column: in backticks (`lance_docs/lance/guide/read_and_write.md` § Filter
     push-down). The one quoting every plain door's SQL goes through.
@@ -279,15 +217,18 @@ def quote_column(name: str) -> str:
     return f"`{name}`"
 
 
-def _projection(columns: list[ColumnView], *, chars: int) -> dict[str, str]:
+def _projection(columns: list[ColumnView], *, chars: int, vectors: bool) -> dict[str, str]:
     """What a read takes of each column, bounded at the read rather than after it: text to ``chars`` (one more, so a
-    clipped cell says so), a list to :data:`LIST_ITEMS` items, a blob as its descriptor, every other column whole, and a
-    plain binary column not at all (Lance reads such a cell only whole: measured on pylance 13.0.0, its SQL has no length
-    or prefix of a binary value). Columns are quoted with backticks, which pylance's SQL reads as identifiers (double
-    quotes it reads as text, measured the same day); a name holding a backtick is read whole."""
+    clipped cell says so), a list to :data:`LIST_ITEMS` items, a blob as its descriptor, a vector whole where ``vectors``
+    (a row's detail) and not at all in a page (its dimension is its column's, and a page of 768-wide vectors would be most
+    of its bytes), every other column whole, and a plain binary column not at all (Lance reads such a cell only whole:
+    measured on pylance 13.0.0, its SQL has no length or prefix of a binary value). A column not read is answered as
+    nulls of its own type and named in the page's ``unread`` (:func:`_read`). Columns are quoted with backticks, which
+    pylance's SQL reads as identifiers (double quotes it reads as text, measured the same day); a name holding a backtick
+    is read whole."""
     projection: dict[str, str] = {}
     for column in columns:
-        if column.kind is ColumnKind.BINARY:
+        if column.kind is ColumnKind.BINARY or (column.kind is ColumnKind.VECTOR and not vectors):
             continue
         quoted = f"`{column.name}`" if "`" not in column.name else None
         if quoted and column.kind is ColumnKind.TEXT:
@@ -299,19 +240,6 @@ def _projection(columns: list[ColumnView], *, chars: int) -> dict[str, str]:
     return projection
 
 
-def _rows(records: list[dict[str, Any]], columns: list[ColumnView], *, chars: int) -> list[Row]:
-    kinds = {c.name: c.kind for c in columns}
-    rows: list[Row] = []
-    for record in records:
-        rows.append(
-            Row(
-                rowid=int(record[ROW_ID]),
-                cells={name: cell(kind, record.get(name), chars=chars) for name, kind in kinds.items() if name in record},
-            )
-        )
-    return rows
-
-
 def _named(columns: list[ColumnView], name: str, what: str) -> ColumnView:
     found = next((c for c in columns if c.name == name), None)
     if found is None:
@@ -319,13 +247,42 @@ def _named(columns: list[ColumnView], name: str, what: str) -> ColumnView:
     return found
 
 
-def _by_rowid(ds: lance.LanceDataset, projection: dict[str, str], rowids: list[int]) -> list[dict[str, Any]]:
+def _read(ds: lance.LanceDataset, columns: list[ColumnView], projection: dict[str, str], **read: Any) -> pa.Table:
+    """``ds`` read through ``projection`` with each row's ``_rowid``, as Lance gives it, and each column it leaves out
+    answered as nulls of its own type (:func:`_projection` says which)."""
+    table = ds.to_table(columns=projection, with_row_id=True, **read)
+    for column in columns:
+        if column.name not in projection:
+            field = ds.schema.field(column.name)
+            table = table.append_column(field, pa.nulls(table.num_rows, field.type))
+        elif column.kind is ColumnKind.BLOB:
+            table = _sized(table, column.name)
+    return table
+
+
+def _sized(table: pa.Table, name: str) -> pa.Table:
+    """``table`` with the blob column ``name`` answered as its size alone (``struct<size>``): the rest of Lance's
+    descriptor (`lance_docs/lance/format/table/blob.md`) says where the bytes are kept, an external blob's object
+    location among it, which a reader is never told; the bytes are reached through the signed media door."""
+    index = table.schema.get_field_index(name)
+    descriptor = table.column(index).combine_chunks()
+    size = descriptor.type.field("size")
+    sized = pa.StructArray.from_arrays([descriptor.field("size")], fields=[size], mask=descriptor.is_null())
+    return table.set_column(index, pa.field(name, sized.type, nullable=True, metadata=table.schema.field(index).metadata), sized)
+
+
+def _by_rowid(ds: lance.LanceDataset, columns: list[ColumnView], projection: dict[str, str], rowids: pa.Array) -> pa.Table:
     """The rows ``rowids`` name, read through ``projection``, in that order (a row the table does not hold is left out)."""
-    if not rowids:
-        return []
-    found = ds.to_table(columns=projection, filter=f"{ROW_ID} IN ({', '.join(str(int(r)) for r in rowids)})", with_row_id=True).to_pylist()
-    at = {int(record[ROW_ID]): record for record in found}
-    return [at[r] for r in rowids if r in at]
+    if len(rowids) == 0:
+        return _read(ds, columns, projection, limit=0)
+    found = _read(ds, columns, projection, filter=f"{ROW_ID} IN ({', '.join(str(int(r)) for r in rowids.to_numpy())})")
+    at = compute("index_in", rowids.cast(pa.uint64()), options=pc.SetLookupOptions(value_set=found.column(ROW_ID).combine_chunks()))
+    return found.take(at.drop_null())
+
+
+def _answer(table: pa.Table, page: RowsPage, projection: dict[str, str], **more: object) -> pa.Table:
+    unread = [c.name for c in page.columns if c.name not in projection]
+    return with_metadata(table, page={**page.model_dump(mode="json"), "unread": unread, **more})
 
 
 def at_version(ds: lance.LanceDataset, version: int | None) -> lance.LanceDataset:
@@ -345,8 +302,10 @@ def at_version(ds: lance.LanceDataset, version: int | None) -> lance.LanceDatase
         raise NotFoundError(f"the table holds no version {version}") from exc
 
 
-def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: RowsQuery) -> RowsPage:
-    """One page of ``ds``: its rows in table order or sorted, a text search's hits, or the rows most like one row.
+def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: RowsQuery) -> pa.Table:
+    """One page of ``ds`` as the Arrow Lance reads it: its rows in table order or sorted, a text search's hits, or the
+    rows most like one row, each with its ``_rowid`` and, for a search or a ranking, its ``_score`` or ``_distance``; what
+    the page is cut from in the metadata's ``page`` (:class:`RowsPage`).
 
     Every read is bounded: a page starts no deeper than :data:`MAX_OFFSET`; a sort reads only its key column and row ids
     for the rows it skips, then the page's rows; a search or a ranking reads at most :data:`MAX_HITS` row ids and scores,
@@ -358,8 +317,8 @@ def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: Ro
         NotFoundError: The row similar rows are asked for is not in the table.
     """
     columns = columns_of(ds.schema, info)
-    projection = _projection(columns, chars=PAGE_CHARS)
-    page = RowsPage(table=info.name, qualified=qualified, version=int(ds.version), columns=columns, total=0, offset=query.offset, limit=query.limit, rows=[])
+    projection = _projection(columns, chars=PAGE_CHARS, vectors=False)
+    page = RowsPage(table=info.name, qualified=qualified, version=int(ds.version), columns=columns, total=0, offset=query.offset, limit=query.limit)
     if query.q is not None:
         searchable = [c for c in columns if c.text_search]
         target = _named(columns, query.column, "search") if query.column else (searchable[0] if searchable else None)
@@ -377,92 +336,92 @@ def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: Ro
         vector = _named(columns, query.vector or "", "rank similar rows by") if query.vector else next((c for c in columns if c.similar), None)
         if vector is None or not vector.similar:
             raise ValidationError("similar rows need a vector index, and this table has none on that column")
-        seed = _by_rowid(ds, {vector.name: f"`{vector.name}`"}, [query.near])
-        if not seed or seed[0].get(vector.name) is None:
+        seed = ds.to_table(columns=[vector.name], filter=f"{ROW_ID} = {int(query.near)}", with_row_id=True, limit=1)
+        if seed.num_rows == 0 or not seed.column(vector.name)[0].is_valid:
             raise NotFoundError(f"row {query.near} holds no {vector.name!r} to compare with")
         ranked = ds.to_table(
             columns=["_distance"],
-            nearest={"column": vector.name, "q": seed[0][vector.name], "k": min(MAX_HITS, max(SIMILAR_RANKED, query.offset + query.limit) + 1)},
+            nearest={
+                "column": vector.name,
+                "q": seed.column(vector.name).combine_chunks().values,
+                "k": min(MAX_HITS, max(SIMILAR_RANKED, query.offset + query.limit) + 1),
+            },
             with_row_id=True,
             disable_scoring_autoprojection=True,
         )
-        ranked = ranked.take([i for i, rowid in enumerate(ranked.column(ROW_ID).to_pylist()) if rowid != query.near])
+        ranked = ranked.filter(compute("not_equal", ranked.column(ROW_ID), pa.scalar(query.near, pa.uint64())))
         return _ranked(ds, page, projection, columns, ranked, "_distance", query)
     page.total = ds.count_rows()
     if query.sort is None:
-        found = ds.to_table(columns=projection, offset=query.offset, limit=query.limit, with_row_id=True).to_pylist()
-    else:
-        sort = _named(columns, query.sort, "sort by")
-        if not sort.sortable:
-            raise ValidationError(f"column {sort.name!r} holds {sort.kind} values, which Lance does not order")
-        keys = ds.to_table(
-            columns=[sort.name],
-            offset=query.offset,
-            limit=query.limit,
-            order_by=[ColumnOrdering(sort.name, ascending=query.order is SortOrder.ASC)],
-            with_row_id=True,
-        )
-        found = _by_rowid(ds, projection, [int(r) for r in keys.column(ROW_ID).to_pylist()])
-    page.rows = _rows(found, columns, chars=PAGE_CHARS)
-    return page
+        return _answer(_read(ds, columns, projection, offset=query.offset, limit=query.limit), page, projection)
+    sort = _named(columns, query.sort, "sort by")
+    if not sort.sortable:
+        raise ValidationError(f"column {sort.name!r} holds {sort.kind} values, which Lance does not order")
+    keys = ds.to_table(
+        columns=[sort.name],
+        offset=query.offset,
+        limit=query.limit,
+        order_by=[ColumnOrdering(sort.name, ascending=query.order is SortOrder.ASC)],
+        with_row_id=True,
+    )
+    return _answer(_by_rowid(ds, columns, projection, keys.column(ROW_ID).combine_chunks()), page, projection)
 
 
-def page_of_rowids(ds: lance.LanceDataset, info: TableInfo, qualified: str, rowids: list[int], offset: int, limit: int) -> RowsPage:
+def page_of_rowids(ds: lance.LanceDataset, info: TableInfo, qualified: str, rowids: pa.Array, offset: int, limit: int, **more: object) -> pa.Table:
     """One page of the rows ``rowids`` name, in that order: what a view's node lists, read through the plain rows' own
-    projection."""
+    projection; ``more`` joins the metadata's ``page``."""
     columns = columns_of(ds.schema, info)
-    page = RowsPage(table=info.name, qualified=qualified, version=int(ds.version), columns=columns, total=len(rowids), offset=offset, limit=limit, rows=[])
-    found = _by_rowid(ds, _projection(columns, chars=PAGE_CHARS), rowids[offset : offset + limit])
-    page.rows = _rows(found, columns, chars=PAGE_CHARS)
-    return page
+    page = RowsPage(table=info.name, qualified=qualified, version=int(ds.version), columns=columns, total=len(rowids), offset=offset, limit=limit)
+    projection = _projection(columns, chars=PAGE_CHARS, vectors=False)
+    return _answer(_by_rowid(ds, columns, projection, rowids.slice(offset, limit)), page, projection, **more)
 
 
 def _ranked(
     ds: lance.LanceDataset, page: RowsPage, projection: dict[str, str], columns: list[ColumnView], ranked: pa.Table, score: str, query: RowsQuery
-) -> RowsPage:
-    """A search's or a ranking's page: the hits' count, and the page's rows read by row id, each with its score."""
+) -> pa.Table:
+    """A search's or a ranking's page: the hits' count, and the page's rows read by row id in rank order, each with the
+    score Lance ranked it by, as Lance computed it."""
     page.total = ranked.num_rows
     window = ranked.slice(query.offset, query.limit)
-    scores = dict(zip(window.column(ROW_ID).to_pylist(), window.column(score).to_pylist(), strict=True))
-    found = _by_rowid(ds, projection, [int(r) for r in scores])
-    page.rows = _rows(found, columns, chars=PAGE_CHARS)
-    for row in page.rows:
-        row.score = float(scores[row.rowid]) if scores.get(row.rowid) is not None else None
-    return page
+    found = _by_rowid(ds, columns, projection, window.column(ROW_ID).combine_chunks())
+    scores = take_matching(found, found.column(ROW_ID), window, window.column(ROW_ID)).column(score)
+    return _answer(found.append_column(window.schema.field(score), scores), page, projection)
 
 
-def read_row(ds: lance.LanceDataset, info: TableInfo, rowid: int, source: RaskSource | NamespaceSource | TablesSource) -> Row:
-    """One row: every column through :func:`_projection` with text to :data:`DETAIL_CHARS`, and the media type of each
-    blob cell whose first bytes name one, read through Lance's blob API as a size and a :data:`SNIFF_BYTES` range, never
-    whole. A plain binary cell is neither sized nor previewed: Lance reads one only whole, and a blob cell whose media its
-    source does not admit or that is not there is named no type (`workbench.lancekit.blob_reads`).
+def read_row(ds: lance.LanceDataset, info: TableInfo, qualified: str, rowid: int, source: RaskSource | NamespaceSource | TablesSource) -> pa.Table:
+    """One row as the Arrow Lance reads it: every column through :func:`_projection` with text to :data:`DETAIL_CHARS`,
+    and in the metadata, beside its ``page``, the ``media`` type of each blob cell whose first bytes name one, read
+    through Lance's blob API as a size and a :data:`SNIFF_BYTES` range, never whole. A plain binary cell is neither sized
+    nor previewed: Lance reads one only whole, and a blob cell whose media its source does not admit or that is not there
+    is named no type (`workbench.lancekit.blob_reads`).
 
     Raises:
         NotFoundError: The table holds no such row at this version.
     """
     columns = columns_of(ds.schema, info)
-    found = _by_rowid(ds, _projection(columns, chars=DETAIL_CHARS), [rowid])
-    if not found:
+    projection = _projection(columns, chars=DETAIL_CHARS, vectors=True)
+    found = _by_rowid(ds, columns, projection, pa.array([rowid], pa.uint64()))
+    if found.num_rows == 0:
         raise NotFoundError(f"no row {rowid} in table {info.name!r} at version {ds.version}")
-    row = _rows(found, columns, chars=DETAIL_CHARS)[0]
+    media: dict[str, str] = {}
     for column in columns:
-        if column.kind is ColumnKind.BINARY:
-            row.cells[column.name] = {"size": None}
-        elif column.kind is ColumnKind.BLOB and row.cells.get(column.name) is not None:
-            try:
-                blob = open_blob(ds, column.name, rowid, source)
-            except (MediaFileMissing, MediaFileUnreadable, OutsideDeclaredMedia):
-                # The row is still read; the cell's preview is signed through `/api/signed-media`, which says why.
-                continue
-            if blob is None:
-                continue
-            try:
-                media = sniff_media_type(blob.read_range(0, min(SNIFF_BYTES, blob.size())))
-            finally:
-                blob.close()
-            if media != "application/octet-stream":
-                row.media[column.name] = media
-    return row
+        if column.kind is not ColumnKind.BLOB or not found.column(column.name)[0].is_valid:
+            continue
+        try:
+            blob = open_blob(ds, column.name, rowid, source)
+        except (MediaFileMissing, MediaFileUnreadable, OutsideDeclaredMedia):
+            # The row is still read; the cell's preview is signed through `/api/signed-media`, which says why.
+            continue
+        if blob is None:
+            continue
+        try:
+            sniffed = sniff_media_type(blob.read_range(0, min(SNIFF_BYTES, blob.size())))
+        finally:
+            blob.close()
+        if sniffed != "application/octet-stream":
+            media[column.name] = sniffed
+    page = RowsPage(table=info.name, qualified=qualified, version=int(ds.version), columns=columns, total=1, offset=0, limit=1)
+    return with_metadata(_answer(found, page, projection), media=media)
 
 
 __all__ = [
@@ -471,7 +430,6 @@ __all__ = [
     "ROW_ID",
     "ColumnKind",
     "ColumnView",
-    "Row",
     "RowsPage",
     "RowsQuery",
     "SortOrder",

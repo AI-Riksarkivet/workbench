@@ -3,6 +3,7 @@
  * that document's time (its parts and its speakers) and the task's own stretch of it; or a text, the item's row's own.
  */
 import type { MediaLink } from '#lib/api/media-links.svelte.ts';
+import type { DiarTurns } from '@workbench/explorer-api';
 
 /** A part of a document: one of its segments (a speaker's turn, a shot), with what it says. */
 export interface Part {
@@ -26,6 +27,6 @@ export type CanvasMedia =
 			dataset: string;
 			docId: string;
 			parts: readonly Part[];
-			turns: readonly { speaker: string; start: number; end: number }[];
+			turns: DiarTurns;
 			focus: { start: number; end: number } | null;
 	  };

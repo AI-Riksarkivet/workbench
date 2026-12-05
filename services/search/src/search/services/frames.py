@@ -6,9 +6,9 @@ row-table payload rows and re-orders them to the frame ranking. Backs visual /
 scene / scene_fts search and the frame legs of ``all``. A join that fails on the CALLER'S predicate
 raises a domain :class:`ValidationError` (real error logged, never interpolated) while an estate fault
 propagates as a 500 (:mod:`workbench.lancekit.query_errors`), and a ranker that cannot run
-raises :class:`ServiceUnavailableError` rather than degrading to ``[]`` — see
+raises :class:`ServiceUnavailableError` rather than degrading to no hits — see
 :func:`_ranked_or_fallback`. Genuine ABSENCE (no frames extracted, no caption column) is answered
-``[]`` by each function's own guard, before any ranking is attempted.
+with no hits by each function's own guard, before any ranking is attempted.
 """
 
 from __future__ import annotations
@@ -16,9 +16,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+import pyarrow as pa
+import pyarrow.compute as pc
 from lancedb.query import MatchQuery
 
-from search.services.postprocess import RowKey, row_key
+from workbench.arrow_answers import compute, key_of
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR
 from workbench.lancekit.predicate import eq
@@ -37,7 +39,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _ranked_or_fallback(rank: Callable[..., list[dict[str, Any]]], *, scoped: bool) -> list[dict[str, Any]]:
+def _ranked_or_fallback(rank: Callable[..., pa.Table], *, scoped: bool) -> pa.Table:
     """Run ``rank(scoped=True)``; if the scope prefilter references a column the
     frame table lacks (a metadata filter, which stays on the row-table join),
     retry unscoped. A failing UNSCOPED rank is an OUTAGE and is raised.
@@ -73,7 +75,7 @@ def frame_search(
     n: int,
     where: str | None,
     scope_where: str | None = None,
-) -> list[dict[str, Any]]:
+) -> pa.Table:
     """Rank the frame table by a vector ``column``, then fetch the matching
     row-table rows (where the hit payload lives) and re-order to match.
 
@@ -87,14 +89,14 @@ def frame_search(
     table has; a non-frame predicate (e.g. a metadata filter, which stays on
     the row-table join via ``where``) falls back to an unscoped rank.
 
-    Returns ``[]`` when frames haven't been extracted/embedded yet — the frame
+    Returns no hits when frames haven't been extracted/embedded yet — the frame
     pipeline is optional, so visual/scene/all search degrades to empty rather
     than erroring.
     """
     if vec is None or frame_tbl is None or column not in frame_tbl.schema.names:
-        return []
+        return pa.table({})
 
-    def rank(*, scoped: bool) -> list[dict[str, Any]]:
+    def rank(*, scoped: bool) -> pa.Table:
         qb = (
             frame_tbl.search(vec.tolist(), vector_column_name=column)
             .distance_type("cosine")
@@ -106,7 +108,7 @@ def frame_search(
         )
         if scoped and scope_where:
             qb = qb.where(scope_where, prefilter=True)
-        return qb.to_list()
+        return qb.to_arrow()
 
     ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
     return frames_to_row_hits(target, ranked, where)
@@ -121,70 +123,69 @@ def frame_fts_search(
     n: int,
     where: str | None,
     scope_where: str | None = None,
-) -> list[dict[str, Any]]:
+) -> pa.Table:
     """BM25 keyword search over the frame table's caption column, joined back.
 
     The keyword counterpart to scene-vector search: same frame→row join as
     :func:`frame_search`, only the ranking is BM25 instead of cosine.
     ``scope_where`` prefilters to an upstream scope (see :func:`frame_search`).
-    Returns ``[]`` when the corpus declares no caption column — the guard below, not an ``except``.
+    Returns no hits when the corpus declares no caption column — the guard below, not an ``except``.
     A MISSING FTS INDEX IS NOT THAT CASE: measured against lancedb, an FTS query with no index does
     not raise, it flat-scans, so a ranker failure is raised rather than read as "no hits".
     """
     if not query or frame_tbl is None or column not in frame_tbl.schema.names:
-        return []
+        return pa.table({})
 
-    def rank(*, scoped: bool) -> list[dict[str, Any]]:
+    def rank(*, scoped: bool) -> pa.Table:
         qb = frame_tbl.search(MatchQuery(query, column), query_type="fts").select([*target.key_fields, "_score"]).limit(n)
         if scoped and scope_where:
             qb = qb.where(scope_where, prefilter=True)
-        return qb.to_list()
+        return qb.to_arrow()
 
     ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
     return frames_to_row_hits(target, ranked, where)
 
 
-def frames_to_row_hits(target: SearchTarget, ranked: list[dict[str, Any]], where: str | None) -> list[dict[str, Any]]:
+def frames_to_row_hits(target: SearchTarget, ranked: pa.Table, where: str | None) -> pa.Table:
     """Dedup ranked frame rows to one best frame per row key (ranking is
     best-first, so the first occurrence wins), then fetch the matching row-table
-    payload rows in one scan and re-order them to the frame ranking.
+    payload rows in one scan and re-order them to the frame ranking, each with the
+    ranking signal of its best frame.
 
     Shared by vector (visual/scene) and FTS (scene keyword) frame search — only
     the upstream ranking differs, the join is identical.
     """
-    keys: list[RowKey] = []
-    seen: set[RowKey] = set()
-    # Carry each row's frame ranking signal (`_distance` for vector search,
-    # `_score` for caption FTS) from the best (first) ranked frame, so the hit
-    # keeps a score after the join below — the results table / `relevanceOf`
-    # reads it. Without this, scene/visual hits arrive scoreless.
-    score_by_key: dict[RowKey, dict[str, float]] = {}
-    for r in ranked:
-        key = row_key(r, target.key_fields)
-        if key not in seen:
-            seen.add(key)
-            keys.append(key)
-            score_by_key[key] = {k: r[k] for k in ("_distance", "_score") if k in r}
-    if not keys:
-        return []
+    if ranked.num_rows == 0:
+        return pa.table({})
+    keys = key_of(ranked, target.key_fields)
+    indexed = pa.table({"k": keys, "i": pa.array(range(ranked.num_rows), pa.int64())})
+    firsts = indexed.group_by("k", use_threads=False).aggregate([("i", "min")]).column("i_min")
     # The composite-key OR join builds one clause per distinct key; Lance's
     # planner degrades / errors on very large OR-of-ANDs filters (crashes past
     # ~500-800 clauses — the known key-OR ceiling). Cap the join to the
     # best-ranked keys so a legal high-n mode=all search returns its top hits
     # instead of 400ing.
-    if len(keys) > _MAX_JOIN_KEYS:
-        keys = keys[:_MAX_JOIN_KEYS]
-    # Composite-key OR join back to the row table. A pure metadata filter (no
-    # vector/FTS query) must go through the Lance dataset's filter scan — a
-    # no-query `table.search().where(...)` returns nothing.
-    key_filter = " OR ".join("(" + " AND ".join(eq(field, value) for field, value in zip(target.key_fields, key, strict=True)) + ")" for key in keys)
+    best = ranked.take(firsts.take(compute("sort_indices", firsts))).slice(0, _MAX_JOIN_KEYS)
+    # Carry each row's frame ranking signal (`_distance` for vector search, `_score` for caption FTS) from the best
+    # (first) ranked frame, so the hit keeps a score after the join below — the results table / `relevanceOf` reads it.
+    # The key values become the join's SQL literals: they leave Arrow only to be written into the filter.
+    key_rows = best.select(list(target.key_fields)).to_pylist()
+    key_filter = " OR ".join("(" + " AND ".join(eq(field, row[field]) for field in target.key_fields) + ")" for row in key_rows)
+    # A pure metadata filter (no vector/FTS query) must go through the Lance dataset's filter scan — a no-query
+    # `table.search().where(...)` returns nothing.
     full_filter = f"({key_filter})" + (f" AND ({where})" if where else "")
     try:
-        rows = target.row_ds.to_table(columns=target.payload_columns, filter=full_filter).to_pylist()
+        rows = target.row_ds.to_table(columns=target.payload_columns, filter=full_filter)
     except Exception as e:
         if not is_caller_input_error(e):
             raise
         logger.warning("frame search join failed", exc_info=True)
         raise ValidationError("frame search join failed") from e
-    by_key = {row_key(r, target.key_fields): r for r in rows}
-    return [{**by_key[k], **score_by_key[k]} for k in keys if k in by_key]
+    # Each best frame's row, in the frame ranking; a frame whose row the join did not return (filtered out) is dropped.
+    at = compute("index_in", key_of(best, target.key_fields), options=pc.SetLookupOptions(value_set=key_of(rows, target.key_fields).combine_chunks()))
+    present = compute("is_valid", at)
+    hits = rows.take(at.filter(present))
+    for score in ("_distance", "_score"):
+        if score in best.column_names:
+            hits = hits.append_column(best.schema.field(score), best.column(score).filter(present))
+    return hits

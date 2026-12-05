@@ -14,7 +14,8 @@
  */
 import * as v from 'valibot';
 import { query, command } from '#lib/reads.svelte.ts';
-import { authorizedFetch, readJSON, writeJSON, type ApiResult } from './client.ts';
+import { readRows } from '@workbench/explorer-api';
+import { authorizedFetch, readBytes, readJSON, writeJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 import type { CorpusRow, RowKey } from '#lib/projects/corpus-rows.ts';
 
@@ -232,22 +233,17 @@ export async function allMatching(
 	return { ok: true, data: { tasks: tasks.slice(0, BULK_CAP), capped: matched > BULK_CAP } };
 }
 
-const CorpusRowsSchema = v.object({
-	rows: v.array(v.record(v.string(), v.unknown())),
-	key_fields: v.array(v.string()),
-});
-
 /** The dataset rows behind a page of tasks, addressed by key (the viewer's `POST /api/atlas/chunks/by-key`), read as
- *  the person. They decorate the queue: a failure costs the extra columns, never the queue. `dataset` null asks the
+ *  the person: an Arrow stream of the rows found, `key_fields` in its metadata. They decorate the queue's list, which
+ *  builds one object for each row it shows; a failure costs the extra columns, never the queue. `dataset` null asks the
  *  viewer's own default. */
 export const corpusRows = query(
 	'unchecked',
 	async ({ dataset, keys }: { dataset: string | null; keys: RowKey[] }): Promise<CorpusRows> => {
 		if (keys.length === 0) return { rows: [], keyFields: [] };
 		const suffix = dataset === null ? '' : `?dataset=${enc(dataset)}`;
-		const result = await readJSON(
+		const result = await readBytes(
 			serviceUrl('viewer', `/api/atlas/chunks/by-key${suffix}`),
-			CorpusRowsSchema,
 			'the viewer',
 			{
 				method: 'POST',
@@ -255,9 +251,14 @@ export const corpusRows = query(
 				body: JSON.stringify({ keys }),
 			},
 		);
-		return result.ok
-			? { rows: result.data.rows, keyFields: result.data.key_fields }
-			: { rows: [], keyFields: [] };
+		if (!result.ok) return { rows: [], keyFields: [] };
+		try {
+			const rows = readRows(result.data.bytes);
+			const keyFields = v.safeParse(v.array(v.string()), rows.metaJson('key_fields'));
+			return { rows: rows.objects(), keyFields: keyFields.success ? keyFields.output : [] };
+		} catch {
+			return { rows: [], keyFields: [] };
+		}
 	},
 );
 

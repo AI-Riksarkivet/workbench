@@ -32,7 +32,7 @@
 		Table as TableIcon,
 		X,
 	} from '@lucide/svelte';
-	import { activeView } from '@workbench/explorer-api';
+	import { activeView, Rows } from '@workbench/explorer-api';
 	import { Badge, Button } from '@riksarkivet/ui';
 	import { Switch } from '@riksarkivet/ui/switch';
 	import ActiveFilters from '#lib/explore/components/active-filters.svelte';
@@ -62,13 +62,15 @@
 
 	// What the results list shows: the search's hits, or while browsing a dataset of rows, a page of its rows.
 	const browseRows = $derived(explore.browsing && itemsAreRows ? explore.rows() : null);
-	const hits = $derived(browseRows ? (browseRows.current?.items ?? []) : explore.hits);
+	const answer = $derived(browseRows ? (browseRows.current?.rows ?? Rows.empty()) : explore.hits);
+	/** The rows the list, the grid and the table show: every row of the answer, each built once from its columns. */
+	const hits = $derived(answer.objects());
 	/** Browsing documents (a dataset whose items are documents' parts), not rows. */
 	const browsingDocuments = $derived(explore.browsing && !itemsAreRows);
 	const active = $derived(explore.active);
 	const activeKey = $derived(active ? hitKey(active) : null);
 	const gridHighlight = $derived(makeHighlighter(queryTerms(explore.spec.q)));
-	const docCount = $derived(new Set(hits.map((h) => ds.docId(h))).size);
+	const docCount = $derived(new Set(answer.texts(ds.docKeyField)).size);
 
 	// Send to project: the rows the search answered, or the atlas selection shown as rows (all of it, listed or not).
 	let sendOpen = $state(false);
@@ -115,7 +117,7 @@
 	});
 
 	const documents = $derived(browsingDocuments ? explore.documents() : null);
-	const docs = $derived(documents?.current?.docs ?? []);
+	const docs = $derived(documents?.current?.rows.objects() ?? []);
 	const docsTotal = $derived(
 		(browseRows ? browseRows.current?.total : documents?.current?.total) ?? 0,
 	);

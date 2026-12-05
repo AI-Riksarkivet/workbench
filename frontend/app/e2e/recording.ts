@@ -1,5 +1,8 @@
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { answerBytes, likeTable, rowsOf, tablesOf } from './arrow-answer';
+
+const ARROW = 'application/vnd.apache.arrow.stream';
 
 // A real recording for the specs that play one: the stand-in viewer's signed links serve pictures, and an element
 // handed a picture fails to decode it.
@@ -118,28 +121,36 @@ export async function asRecording(
 	});
 	await page.route('**/api/viewer/api/doc-chunks/**', async (route) => {
 		const answer = await route.fetch();
-		const body = await answer.json();
-		body.chunks = body.chunks.map((chunk: { text: string }, i: number) => {
-			const text = lines[i] ?? chunk.text;
+		const [chunks] = tablesOf(new Uint8Array(await answer.body()));
+		if (!chunks) return route.fulfill({ response: answer });
+		// Each chunk a timed segment with its alignments, as a dataset's JSON alignments column holds them.
+		const timed = rowsOf(chunks).map((chunk, i) => {
+			const text = lines[i] ?? String(chunk.text ?? '');
 			const [start, end] = [i * 3, i * 3 + 3];
 			return {
 				...chunk,
 				text,
 				start,
 				end,
-				alignments: [{ start, end, text, words: timedWords(text, start, end) }],
+				alignments: JSON.stringify([{ start, end, text, words: timedWords(text, start, end) }]),
 			};
 		});
-		await route.fulfill({ response: answer, json: body });
+		await route.fulfill({
+			response: answer,
+			body: Buffer.from(answerBytes(likeTable(chunks, timed))),
+			contentType: ARROW,
+		});
 	});
 	await serveRecording(page, seconds);
 	// The waveform, as the viewer answered it for one of the demo's recordings (`seeded-answers.json`).
 	const recorded = JSON.parse(
 		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
-	) as Record<string, { json?: unknown }>;
-	const peaks =
-		recorded['/api/datasets/lake~demo$recordings/documents/c41f0e2a9b7d3e15/peaks']?.json;
+	) as Record<string, { arrow?: string }>;
+	const peaks = Buffer.from(
+		recorded['/api/datasets/lake~demo$recordings/documents/c41f0e2a9b7d3e15/peaks']?.arrow ?? '',
+		'base64',
+	);
 	await page.route('**/api/viewer/api/datasets/*/documents/*/peaks', (route) =>
-		route.fulfill({ json: peaks }),
+		route.fulfill({ body: peaks, contentType: ARROW }),
 	);
 }

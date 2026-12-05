@@ -33,6 +33,7 @@ import pytest
 from fastapi.testclient import TestClient
 from lance import Blob, blob_array, blob_field
 
+from tests.arrow_answer import read_table
 from tests.media_catalog import lakehouse_rest, write_table
 from tests.openbao import WorkbenchStore
 from tests.vending_catalog import VendingCatalog, keyed_store, vend
@@ -147,8 +148,10 @@ def client(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[TestClient]
 
 
 def _peaks(client: TestClient, doc: str, dataset: str = _DATASET) -> tuple[int, str, dict[str, object]]:
+    """The waveform door's status, media type and body: its one row where it answered, its problem where it refused."""
     answer = client.get(f"/api/datasets/{dataset}/documents/{doc}/peaks")
-    return answer.status_code, answer.headers["content-type"], answer.json()
+    body = read_table(answer).to_pylist()[0] if answer.status_code == 200 else answer.json()
+    return answer.status_code, answer.headers["content-type"], body
 
 
 def _signed(client: TestClient, doc: str, dataset: str = _DATASET) -> dict[str, object]:
@@ -272,7 +275,7 @@ def test_a_table_storing_data_under_a_base_inside_its_source_is_read(client: Tes
     rows = client.get(f"/api/datasets/{dataset}/tables/docs/rows")
     status, _kind, body = _peaks(client, "clip", dataset)
 
-    assert (rows.status_code, [row["cells"]["doc_id"] for row in rows.json()["rows"]]) == (200, ["clip"]), rows.text
+    assert (rows.status_code, [row["doc_id"] for row in read_table(rows).to_pylist()]) == (200, ["clip"]), rows.text
     assert (status, body["duration"]) == (200, 2.0)
 
 

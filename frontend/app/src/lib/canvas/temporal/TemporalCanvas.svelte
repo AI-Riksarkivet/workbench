@@ -31,6 +31,7 @@
 	// THE LINK the element plays from lives minutes and a labeling session longer: when it stops serving, a fresh one is
 	// signed and takes its place where the playhead was (`#lib/media/media-source.ts`, as the dataset's player does).
 	import { onDestroy, onMount, untrack } from 'svelte';
+	import type { DiarTurns } from '@workbench/explorer-api';
 	import {
 		CopyPlus,
 		Diamond,
@@ -105,7 +106,7 @@
 		dataset: string;
 		docId: string;
 		parts: readonly Part[];
-		turns: readonly { speaker: string; start: number; end: number }[];
+		turns: DiarTurns;
 		/** The task's own stretch of the recording, which the view opens on. */
 		focus: { start: number; end: number } | null;
 		itemName: string;

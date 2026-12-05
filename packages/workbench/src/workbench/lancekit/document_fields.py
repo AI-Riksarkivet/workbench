@@ -7,13 +7,15 @@ viewer's hit doors and search's hits both join it here, the same way.
 """
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Final
+from typing import Final
 
 import lance
+import pyarrow as pa
+import pyarrow.compute as pc
 
+from workbench.arrow_answers import compute, key_of, take_matching
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.introspect import TableInfo
-from workbench.lancekit.predicate import isin
 
 
 #: Documents per ``doc IN (...)`` read: a page of a thousand rows of a thousand documents is two reads, not one list of
@@ -38,21 +40,21 @@ def document_only_fields(declared: Declared, tables: Mapping[str, TableInfo], ro
     return [f for f in wanted if f not in _ROW_OWN and row_info.column(f) is None and doc_info.column(f) is not None]
 
 
-def attach_document_fields(documents: lance.LanceDataset, doc_key: str, fields: Sequence[str], rows: list[dict[str, Any]]) -> None:
-    """Set ``fields`` on each row from its document's row of ``documents``, read ``DOCUMENTS_PER_READ`` documents at a
-    time, never one read per row; a document not found leaves them null. The keys are matched as the column holds them:
-    Lance refuses a text literal against a number column (pylance 15.0.0, measured: "could not convert to literal of
-    type 'Int64'"). A read that fails raises what Lance raised, the rows left as they were.
+def attach_document_fields(documents: lance.LanceDataset, doc_key: str, fields: Sequence[str], rows: pa.Table) -> pa.Table:
+    """``rows`` with ``fields`` appended, each row's from its document's row of ``documents`` with the document table's
+    own types, read ``DOCUMENTS_PER_READ`` documents at a time, never one read per row; a document not found leaves them
+    null. The keys are asked as an Arrow expression over the document table's own key type, which Lance takes as a filter
+    (pylance 15.0.0, measured 2026-12-05), so no key passes through SQL text. A read that fails raises what Lance raised.
     """
-    docs = list(dict.fromkeys(row[doc_key] for row in rows if row.get(doc_key) is not None))
-    if not fields or not docs:
-        return
-    by_doc: dict[Any, dict[str, Any]] = {}
+    if not fields or rows.num_rows == 0 or doc_key not in rows.column_names:
+        return rows
+    docs = compute("unique", rows.column(doc_key).drop_null()).cast(documents.schema.field(doc_key).type)
+    read: list[pa.Table] = []
     for start in range(0, len(docs), DOCUMENTS_PER_READ):
-        batch = docs[start : start + DOCUMENTS_PER_READ]
-        for doc in documents.to_table(columns=[doc_key, *fields], filter=isin(doc_key, batch)).to_pylist():
-            by_doc[doc[doc_key]] = doc
-    for row in rows:
-        doc = by_doc.get(row.get(doc_key), {})
-        for field in fields:
-            row[field] = doc.get(field)
+        batch = docs.slice(start, DOCUMENTS_PER_READ)
+        read.append(documents.to_table(columns=[doc_key, *fields], filter=pc.field(doc_key).isin(batch)))
+    found = pa.concat_tables(read) if read else documents.schema.empty_table().select([doc_key, *fields])
+    matched = take_matching(rows, key_of(rows, [doc_key]), found, key_of(found, [doc_key]))
+    for field in fields:
+        rows = rows.append_column(found.schema.field(field), matched.column(field))
+    return rows

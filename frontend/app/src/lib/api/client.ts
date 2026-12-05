@@ -292,17 +292,18 @@ export async function readJSONDated<T>(
 
 /** The binary sibling of {@link readJSON}: the response's bytes (an Arrow IPC stream), its ETag, and its
  *  headers for a door that answers more beside the body (the annotations' version). A `signal` in `init` gives the read
- *  up beside its timeout. */
+ *  up beside its timeout, which `timeoutMs` names for a read the service builds for longer. */
 export async function readBytes(
 	url: string,
 	upstream: string,
-	init: RequestInit = {},
+	init: ReadInit = {},
 ): Promise<ApiResult<{ bytes: Uint8Array; etag: string | null; headers: Headers }>> {
 	let res: Response;
-	const given = init.signal;
+	const { timeoutMs, ...request } = init;
+	const given = request.signal;
 	try {
-		res = await readFetch(url, init, () =>
-			given ? AbortSignal.any([timeoutSignal(), given]) : timeoutSignal(),
+		res = await readFetch(url, request, () =>
+			given ? AbortSignal.any([timeoutSignal(timeoutMs), given]) : timeoutSignal(timeoutMs),
 		);
 	} catch (err) {
 		return { ok: false, status: 0, detail: `${upstream} is unreachable (${String(err)})` };

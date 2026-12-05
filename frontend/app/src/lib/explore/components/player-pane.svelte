@@ -12,9 +12,9 @@
 	import { untrack } from 'svelte';
 	import {
 		type Hit,
-		type DocChunk,
-		type DiarTurn,
 		activeView,
+		alignmentsOf,
+		NO_TURNS,
 		viewForHit,
 	} from '@workbench/explorer-api';
 	import { frameLink, mediaLink, resolveFrame, resolveMedia } from '#lib/explore/media.ts';
@@ -72,9 +72,10 @@
 	// ── the document's parts: its pages, or a recording's segments, in order ──
 	const docKey = $derived(hit ? { dataset: view.id, docId: view.docId(hit) } : null);
 	const chunksRead = $derived(docKey ? documentChunks(docKey) : null);
-	const docChunks = $derived<DocChunk[]>(chunksRead?.current?.chunks ?? []);
+	// The parts the transcript and the pager list: one object for each, built from the answer's columns.
+	const docChunks = $derived<Hit[]>(chunksRead?.current?.rows.objects() ?? []);
 	const turnsRead = $derived(docKey && panes.speakers ? speakerTurns(docKey) : null);
-	const diarTurns = $derived<DiarTurn[]>(turnsRead?.current?.turns ?? []);
+	const diarTurns = $derived(turnsRead?.current?.turns ?? NO_TURNS);
 	/** Where the opened row is among its document's parts; -1 when the document does not list it. */
 	const hitPart = $derived(hit ? partIndexOf(view, docChunks, hit) : -1);
 
@@ -299,7 +300,7 @@
 		const out: TranscriptLine[] = [];
 		docChunks.forEach((c, part) => {
 			const key = hitKey(c);
-			const aligned = c.alignments ?? [];
+			const aligned = alignmentsOf(c);
 			if (aligned.length > 0) {
 				aligned.forEach((a, i) => out.push({ ...a, key: `${part}:${key}:${i}` }));
 				return;

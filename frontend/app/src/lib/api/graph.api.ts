@@ -9,7 +9,7 @@
  */
 import * as v from 'valibot';
 import {
-	GraphCypherResponseSchema,
+	decodeCypher,
 	getGraphEntity,
 	getGraphStatus,
 	getGraphSubgraph,
@@ -17,7 +17,7 @@ import {
 	type GraphCypherResponse,
 } from '@workbench/explorer-api';
 import { query } from '#lib/reads.svelte.ts';
-import { readJSON, type ApiResult } from './client.ts';
+import { readBytes, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 
 /** `dataset` keys each read: the client reads the active view's. */
@@ -42,13 +42,12 @@ const CYPHER_LIMIT = 200;
 
 /** Run one Cypher query against `dataset`'s graph. A refusal or an unreachable viewer is the result's
  *  failure, never a throw. */
-export function runCypher(
+export async function runCypher(
 	dataset: string,
 	cypher: string,
 ): Promise<ApiResult<GraphCypherResponse>> {
-	return readJSON(
+	const read = await readBytes(
 		serviceUrl('viewer', `/api/graph/cypher?${new URLSearchParams({ dataset })}`),
-		GraphCypherResponseSchema,
 		'the viewer',
 		{
 			method: 'POST',
@@ -56,4 +55,14 @@ export function runCypher(
 			body: JSON.stringify({ query: cypher, limit: CYPHER_LIMIT }),
 		},
 	);
+	if (!read.ok) return read;
+	try {
+		return { ok: true, data: decodeCypher(read.data.bytes) };
+	} catch (err) {
+		return {
+			ok: false,
+			status: 502,
+			detail: `the viewer answered no Arrow stream: ${String(err)}`,
+		};
+	}
 }

@@ -55,14 +55,13 @@ def get_pagination(
 PaginationDep = Annotated[PaginationParams, Depends(get_pagination)]
 
 
-class Page[Item](BaseModel):
-    """The envelope, with the arithmetic done server-side.
+class PageOf(BaseModel):
+    """Where a page sits among the rows it is cut from, which a paged answer carries in its metadata's ``page``.
 
     `pages`, `has_next` and `has_prev` are here because the reference's anti-pattern is a client
     computing them from incomplete data and drifting off-by-one from the server.
     """
 
-    items: list[Item]
     total: int
     page: int
     page_size: int
@@ -71,14 +70,14 @@ class Page[Item](BaseModel):
     has_prev: bool
 
 
-def build_page[Item](items: list[Item], total: int, params: PaginationParams) -> Page[Item]:
+def page_of(total: int, params: PaginationParams) -> dict[str, int | bool]:
+    """The ``page`` metadata of one page of ``total`` rows."""
     pages = -(-total // params.page_size)  # ceil division
-    return Page[Item](
-        items=items,
+    return PageOf(
         total=total,
         page=params.page,
         page_size=params.page_size,
         pages=pages,
         has_next=params.page < pages,
         has_prev=params.page > 1,
-    )
+    ).model_dump()

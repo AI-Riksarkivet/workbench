@@ -5,14 +5,15 @@
  * dataset opened for the list: its facts, or why it cannot be opened, answered 200), `GET /api/datasets/{id}`
  * (one dataset's facts as its page reads them: its source, tables, whether it carries a workbench
  * descriptor and whether it may be annotated; a 404 for one that cannot be opened), and the plain table's `GET /api/datasets/{id}/tables/{table}/rows` and `.../rows/{rowid}`,
- * read from the table's schema alone. A lakehouse is read as the person, whose refusal is final; any
+ * read from the table's schema alone and answered as Arrow with the table's own column types. A lakehouse is read as the person, whose refusal is final; any
  * other source is read with no token. A dataset's descriptor is read through the explorer's client
  * (`explore.api.ts`'s `datasetView`).
  */
 import * as v from 'valibot';
 import { error } from '@sveltejs/kit';
 import { query } from '#lib/reads.svelte.ts';
-import { readJSON, type ApiResult } from './client.ts';
+import { readRows, type Rows } from '@workbench/explorer-api';
+import { readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 import { descriptorRevisionQuery } from './descriptor-revision.ts';
 
@@ -117,7 +118,6 @@ const COLUMN_KINDS = [
 	'blob',
 	'other',
 ] as const;
-export type ColumnKind = (typeof COLUMN_KINDS)[number];
 
 const ColumnView = v.object({
 	name: v.string(),
@@ -130,15 +130,8 @@ const ColumnView = v.object({
 });
 export type ColumnView = v.InferOutput<typeof ColumnView>;
 
-const PlainRow = v.object({
-	rowid: v.number(),
-	cells: v.record(v.string(), v.unknown()),
-	media: v.optional(v.record(v.string(), v.string()), {}),
-	score: v.nullable(v.number()),
-});
-export type PlainRow = v.InferOutput<typeof PlainRow>;
-
-export const RowsPage = v.object({
+/** Where a page of a plain table stands, and its columns: the answer's `page` metadata. */
+const PageMeta = v.looseObject({
 	table: v.string(),
 	qualified: v.string(),
 	version: v.number(),
@@ -146,9 +139,55 @@ export const RowsPage = v.object({
 	total: v.number(),
 	offset: v.number(),
 	limit: v.number(),
-	rows: v.array(PlainRow),
+	/** The columns whose cells this answer did not read (a plain binary column; a vector in a page). */
+	unread: v.optional(v.array(v.string()), []),
 });
-export type RowsPage = v.InferOutput<typeof RowsPage>;
+
+/** One page of a plain table (or one row's detail): where it stands, its columns' kinds, and its rows as the
+ *  answer's columns (`_rowid`, every column with the type Lance read it as, `_score` or `_distance` for a search
+ *  or a ranking). The table builds each row it shows from these columns. */
+export interface PlainPage {
+	table: string;
+	qualified: string;
+	version: number;
+	columns: ColumnView[];
+	total: number;
+	offset: number;
+	limit: number;
+	unread: ReadonlySet<string>;
+	rows: Rows;
+	/** Each row's Lance row id (a `uint64` on the wire; Lance's row ids are below 2^53). */
+	rowids: Float64Array;
+	/** Each row's full-text score or distance, for a search or a ranking; null otherwise. */
+	scores: Float64Array | null;
+	/** The answer's `page` metadata as it came, for what a door adds beside the envelope (a node's `extent`). */
+	meta: Record<string, unknown>;
+}
+
+/** A plain table's Arrow answer read: its `page` metadata against its envelope, and its columns. */
+export function plainPageOf(bytes: Uint8Array): PlainPage {
+	const rows = readRows(bytes);
+	const parsed = v.safeParse(PageMeta, rows.metaJson('page'));
+	if (!parsed.success) {
+		error(502, `the viewer answered a page without its envelope: ${v.summarize(parsed.issues)}`);
+	}
+	const meta = parsed.output;
+	const score = rows.has('_score') ? '_score' : rows.has('_distance') ? '_distance' : null;
+	return {
+		table: meta.table,
+		qualified: meta.qualified,
+		version: meta.version,
+		columns: meta.columns,
+		total: meta.total,
+		offset: meta.offset,
+		limit: meta.limit,
+		unread: new Set(meta.unread),
+		rows,
+		rowids: rows.numbers('_rowid'),
+		scores: score === null ? null : rows.numbers(score),
+		meta,
+	};
+}
 
 /** What one page of a plain table asks. */
 export interface RowsQuery {
@@ -210,7 +249,7 @@ export const tableRows = query(
 	'unchecked',
 	async ({ dataset, table, rows }: { dataset: string; table: string; rows: RowsQuery }) => {
 		const path = `${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows?${rowsParams(rows)}`;
-		return orFail(await readJSON(serviceUrl('viewer', path), RowsPage, 'the viewer'));
+		return plainPageOf(orFail(await readBytes(serviceUrl('viewer', path), 'the viewer')).bytes);
 	},
 );
 
@@ -229,6 +268,11 @@ export const tableRow = query(
 		version: number;
 	}) => {
 		const path = `${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows/${rowid}?version=${version}`;
-		return orFail(await readJSON(serviceUrl('viewer', path), PlainRow, 'the viewer'));
+		const page = plainPageOf(
+			orFail(await readBytes(serviceUrl('viewer', path), 'the viewer')).bytes,
+		);
+		// The media type each blob cell's bytes sniff as, where they sniff as anything.
+		const media = v.safeParse(v.record(v.string(), v.string()), page.rows.metaJson('media'));
+		return { ...page, media: media.success ? media.output : {} };
 	},
 );

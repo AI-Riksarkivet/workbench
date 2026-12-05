@@ -15,6 +15,7 @@ objects.
 import logging
 from typing import Annotated, Any
 
+import pyarrow as pa
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from pydantic import ValidationError as PydanticValidationError
 from starlette.concurrency import run_in_threadpool
@@ -25,12 +26,13 @@ from search.core.config import search_settings
 from search.core.rate_limit import SEARCH_LIMIT, SEARCH_SCOPE, limiter
 from search.services.filters import extract_filters
 from search.services.fuse import reciprocal_rank_fusion
+from search.services.postprocess import postprocess_hits
 from search.services.result_cache import run_cached
 from search.services.service import run_search
 from search.services.similar import SimilarSpec, drop_seed, key_predicate, seed_vector
 from search.services.spec import PostSearchSpec, SearchMode, SearchSpec
 from search.services.target import resolve_target
-from workbench.arrow_rows import arrow_rows_response
+from workbench.arrow_answers import arrow_answer
 from workbench.exceptions import DomainError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.capability_tables import TOPIC_FILTER
@@ -67,12 +69,12 @@ def _cached_search(
     image_bytes: bytes | None,
     get_embedder: Any,
     get_reranker: Any,
-) -> list[dict[str, Any]]:
+) -> pa.Table:
     """Run the search behind the version-keyed result cache (blocking; the POST
     path offloads this whole call to the threadpool). ``run_search`` stays the
     single source of truth — the cache only memoizes its output per query."""
 
-    def _run() -> list[dict[str, Any]]:
+    def _run() -> pa.Table:
         return run_search(
             handle,
             get_embedder=get_embedder,
@@ -133,8 +135,8 @@ def search_get(
     # FAN-OUT: `?corpus=a&corpus=b`. Each corpus is read as the caller, and one the lakehouse refuses is skipped.
     corpus: FanOut = None,
 ) -> Response:
-    """The hits, one Arrow IPC stream of rows (`workbench.arrow_rows`)."""
-    return arrow_rows_response(_search_rows(caller, request, state, get_embedder, get_reranker, corpus))
+    """The hits, one Arrow IPC stream of the rows as read, with their tables' own types (`docs/design/data-path.md` §5)."""
+    return arrow_answer(_search_rows(caller, request, state, get_embedder, get_reranker, corpus))
 
 
 def _search_rows(
@@ -144,18 +146,18 @@ def _search_rows(
     get_embedder: Any,
     get_reranker: Any,
     corpus: list[str] | None,
-) -> list[dict[str, Any]]:
+) -> pa.Table:
     spec = _spec_from_query(request)
     if corpus is not None:
         # An empty list means the caller asked to fan out and may read NONE of them: an empty result
         # is the same shorter-list answer, not an error.
-        return _fused_search(state, corpus, request, spec, get_embedder, get_reranker, caller) if corpus else []
+        return _fused_search(state, corpus, request, spec, get_embedder, get_reranker, caller) if corpus else pa.table({})
     handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request))
     filters = extract_filters(request.query_params, _filterable(handle, spec.table))
     # Empty-input short-circuit: only the topic facet triggers filter-only
     # browse (the Tree page contract); other filters without a query stay [].
     if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
-        return []
+        return pa.table({})
     return _cached_search(state, handle, spec, filters, None, get_embedder, get_reranker)
 
 
@@ -167,7 +169,7 @@ def _fused_search(
     get_embedder: Any,
     get_reranker: Any,
     caller: LakehouseCaller,
-) -> list[dict[str, Any]]:
+) -> pa.Table:
     """Search several corpora and fuse the results by RECIPROCAL RANK.
 
     Not by score: BM25 is normalised per index and vector distances depend on the space, so
@@ -184,7 +186,7 @@ def _fused_search(
     caller, and the corpus count is small. Concurrency here would need a bounded pool to avoid N
     simultaneous embedder calls, which is a change worth making when a measurement asks for it.
     """
-    ranked: list[list[dict[str, Any]]] = []
+    ranked: list[pa.Table] = []
     key_fields: list[str] = []
     for dataset_id in dict.fromkeys(corpora):  # de-duplicated, order preserved
         try:
@@ -196,12 +198,12 @@ def _fused_search(
         except DomainError as exc:
             logger.warning("fan-out: skipping corpus %s — %s", dataset_id, exc)
             continue
-        if hits and not key_fields:
+        if hits.num_rows and not key_fields:
             key_fields = list(handle.declared.identity.key_fields)
         ranked.append(hits)
 
     if not key_fields:
-        return []
+        return pa.table({})
     return reciprocal_rank_fusion(ranked, key_fields=key_fields, limit=spec.n)
 
 
@@ -273,14 +275,14 @@ async def search_post(
     # would filter by the right table's fields and then SEARCH the default one.
     spec = spec.model_copy(update={"table": table})
     if not spec.q and not spec.q_vec and not image_bytes and not filters.get(TOPIC_FILTER):
-        return arrow_rows_response([])
+        return arrow_answer(pa.table({}))
     # The cache lookup does blocking version reads and run_search makes blocking
     # vLLM (httpx) + Lance calls — offload the whole cached path off the event loop.
     hits = await run_in_threadpool(_cached_search, state, handle, spec, filters, image_bytes, get_embedder, get_reranker)
-    return arrow_rows_response(hits)
+    return arrow_answer(hits)
 
 
-def _run_similar(state: AppState, spec: SimilarSpec, dataset: str | None, table: str | None, caller: LakehouseCaller) -> list[dict[str, Any]]:
+def _run_similar(state: AppState, spec: SimilarSpec, dataset: str | None, table: str | None, caller: LakehouseCaller) -> pa.Table:
     """The whole "more like this" path, off the event loop (every call below is blocking Lance IO)."""
     handle = dataset_handle(state, dataset, caller)
     target = resolve_target(handle, table)
@@ -314,7 +316,7 @@ def _run_similar(state: AppState, spec: SimilarSpec, dataset: str | None, table:
     )
     # The seed is its own nearest neighbour at distance 0. Dropped AFTER the search rather than
     # excluded in the WHERE, because a prefilter on the key would also cost the index.
-    return drop_seed(hits, spec.key, target.key_fields)[: spec.n]
+    return postprocess_hits(drop_seed(hits, spec.key, target.key_fields).slice(0, spec.n), target)
 
 
 @router.get("/search/similar", dependencies=[READS_DATASET])
@@ -334,8 +336,9 @@ async def search_similar(
     where: Annotated[str | None, Query(description="Raw SQL filter, ANDed")] = None,
     dataset: Annotated[str | None, Query(description="Dataset id (the configured default when omitted)")] = None,
     table: Annotated[str | None, Query(description="Searchable table name (the corpus default when omitted)")] = None,
-) -> list[dict[str, Any]]:
-    """ "More like this" — the k nearest rows to one the caller already has.
+) -> Response:
+    """ "More like this" — the k nearest rows to one the caller already has, as one Arrow IPC stream of hits (the
+    search's own, `postprocess.postprocess_hits`).
 
     Search answers a query; the query for "another four hundred pages that look like this one" is
     the page itself. Its embedding is already in the table, and until now nothing could reach it.
@@ -350,4 +353,4 @@ async def search_similar(
     # the predicate stays — `duration > 60` is a real feature — but it can now only ever run against
     # the corpus TABLE this caller may read — `table=`, the same one `_run_similar` resolves rows from.
     spec = SimilarSpec(key=key, n=n, space=space, where=where)
-    return await run_in_threadpool(_run_similar, state, spec, dataset, table, caller)
+    return arrow_answer(await run_in_threadpool(_run_similar, state, spec, dataset, table, caller))

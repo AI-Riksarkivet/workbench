@@ -13,10 +13,11 @@ signatures at runtime, so the annotations stay real objects.
 
 import re
 
-from fastapi import APIRouter
+import pyarrow as pa
+from fastapi import APIRouter, Response
 
 from viewer.api.security import READS_DATASET, CallerDep
-from viewer.schemas.diarization import DiarizationResponse, SpeakerTurn
+from workbench.arrow_answers import arrow_answer, with_metadata
 from workbench.exceptions import ValidationError
 from workbench.lancekit import capability_tables
 from workbench.lancekit.predicate import eq
@@ -35,14 +36,16 @@ _TURN_START = capability_tables.TURN_START
 _TURN_END = capability_tables.TURN_END
 
 
-def _not_built(doc_id: str) -> DiarizationResponse:
-    """The empty contract payload for an undeclared capability / missing table / doc."""
-    return DiarizationResponse(built=False, doc_id=doc_id)
+def _not_built(doc_id: str) -> Response:
+    """The empty answer for an undeclared capability, a missing table or a document with no turns."""
+    return arrow_answer(with_metadata(pa.table({}), built=False, doc_id=doc_id))
 
 
 @router.get("/{doc_id}", dependencies=[READS_DATASET])
-def get_diarization(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> DiarizationResponse:
-    """A recording's speaker turns (sorted by start), or ``built: false`` if absent."""
+def get_diarization(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+    """A recording's speaker turns sorted by start, as one Arrow IPC stream of the turns table's own columns
+    (``turn_id``, ``speaker``, ``start``, ``end``, with their types), ``built`` and ``doc_id`` in the metadata;
+    ``built: false`` and no columns if absent."""
     handle = dataset_handle(state, dataset, caller)
     # Whitelist the path param against the descriptor's identity pattern BEFORE
     # it is inlined into the Lance filter literal below — otherwise a crafted
@@ -55,23 +58,9 @@ def get_diarization(caller: CallerDep, doc_id: str, state: StateDep, dataset: Da
     table = target.partition(".")[0]
     if not handle.has_table(table):
         return _not_built(doc_id)
-    rows = handle.dataset(table).to_table(filter=eq(_TURN_DOC, doc_id)).to_pylist()
-    if not rows:
+    # The columns are a writer-guaranteed contract (every row carries all four, non-null), so they are named: a schema
+    # drift fails the read loudly rather than answering a built-but-empty payload the timeline can't render.
+    turns = handle.dataset(table).to_table(columns=[_TURN_ID, _TURN_SPEAKER, _TURN_START, _TURN_END], filter=eq(_TURN_DOC, doc_id))
+    if turns.num_rows == 0:
         return _not_built(doc_id)
-    # The columns are a writer-guaranteed contract (every row carries all five,
-    # non-null), so index directly — a schema drift should 500 loudly, not
-    # silently return a built-but-empty payload the timeline can't render.
-    turns = sorted(
-        (
-            SpeakerTurn(
-                turn_id=int(row[_TURN_ID]),
-                speaker=row[_TURN_SPEAKER],
-                start=float(row[_TURN_START]),
-                end=float(row[_TURN_END]),
-            )
-            for row in rows
-        ),
-        key=lambda turn: turn.start,
-    )
-    speakers = sorted({turn.speaker for turn in turns})
-    return DiarizationResponse(built=True, doc_id=doc_id, turns=turns, speakers=speakers)
+    return arrow_answer(with_metadata(turns.sort_by([(_TURN_START, "ascending")]), built=True, doc_id=doc_id))

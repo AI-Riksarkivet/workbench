@@ -21,7 +21,7 @@ import {
 	getAtlasChunks,
 	getAtlasStatus,
 	type AtlasPoints,
-	type Hit,
+	type Rows,
 } from '@workbench/explorer-api';
 import { query } from '#lib/reads.svelte.ts';
 import { orFail } from './datasets.api.ts';
@@ -45,7 +45,7 @@ export const atlasPoints = query(AtlasInput, async ({ dataset, space }): Promise
 /** Which declared spaces are built, read for `space`'s row count too. */
 export const atlasStatus = query(AtlasInput, ({ space }) => getAtlasStatus(space));
 
-/** The rows of the points whose stable row ids are `rowids` (the viewer answers at most 1000). */
-export function atlasRows(rowids: number[]): Promise<Hit[]> {
+/** The rows of the points whose stable row ids are `rowids` (the viewer answers at most 1000), as columns. */
+export function atlasRows(rowids: number[]): Promise<Rows> {
 	return getAtlasChunks(rowids);
 }

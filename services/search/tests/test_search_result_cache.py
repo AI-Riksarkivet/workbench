@@ -30,21 +30,28 @@ def _fake_key(monkeypatch: Any, name: str) -> None:
     monkeypatch.setattr(result_cache, "cache_key", lambda *_a, **_k: ("ds", "sig", name))
 
 
-def _run(cache: dict[Any, Any], rows: list[dict[str, Any]], name: str, monkeypatch: Any, *, max_size: int = 10, max_bytes: int = 0) -> list[dict[str, Any]]:
+def _run(
+    cache: dict[Any, Any], rows: list[dict[str, Any]], name: str, monkeypatch: Any, *, max_size: int = 10, max_bytes: int = 0, read: int = 0
+) -> list[dict[str, Any]]:
+    """``rows`` through the cache, produced as the first rows of a read of ``read`` more rows like them (a slice, which
+    keeps the whole read's buffers) where ``read`` is given."""
     _fake_key(monkeypatch, name)
-    return run_cached(cache, threading.Lock(), max_size, max_bytes, cast(Any, None), cast(Any, None), None, None, lambda: rows)
+    table = pa.Table.from_pylist(rows * (1 + read)).slice(0, len(rows))
+    return run_cached(cache, threading.Lock(), max_size, max_bytes, cast(Any, None), cast(Any, None), None, None, lambda: table).to_pylist()
 
 
 def test_byte_ceiling_evicts_oldest(monkeypatch: Any) -> None:
+    """Each entry is the hits a search kept of what it read, and the budget counts the buffers the cache then holds."""
     cache: dict[Any, Any] = {}
     big = [{"body": "x" * 100}]
-    budget = 3 * entry_bytes(big)  # room for three entries, not four
+    budget = 3 * entry_bytes(pa.Table.from_pylist(big))  # room for three entries, not four
     for name in ("a", "b", "c", "d"):
-        _run(cache, big, name, monkeypatch, max_bytes=budget)
+        _run(cache, big, name, monkeypatch, max_bytes=budget, read=1000)
     keys = [k[2] for k in cache]
     assert "a" not in keys  # oldest paid for the fourth
     assert keys[-1] == "d"
     assert sum(size for _, size in cache.values()) <= budget
+    assert sum(table.get_total_buffer_size() for table, _ in cache.values()) <= budget
 
 
 def test_oversized_entry_is_served_but_never_cached(monkeypatch: Any) -> None:
@@ -96,7 +103,7 @@ def test_searches_running_at_once_share_the_cache_and_each_gets_its_answer(tmp_p
         for round_ in range(400):
             spec = specs[(worker + round_) % len(specs)]
             try:
-                hits = run_cached(cache, lock, 2, 0, handle, spec, None, None, lambda spec=spec: [{"doc_id": spec.q}])
+                hits = run_cached(cache, lock, 2, 0, handle, spec, None, None, lambda spec=spec: pa.table({"doc_id": [spec.q]})).to_pylist()
             except Exception as exc:  # noqa: BLE001 - any exception is the defect this test is for
                 failures.append(exc)
                 return

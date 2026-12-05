@@ -27,6 +27,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.arrow_answer import meta, read_table
+
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
@@ -84,7 +86,7 @@ def test_the_page_size_ceiling_is_still_enforced(client: TestClient) -> None:
 
 # ── the envelope ────────────────────────────────────────────────────────────────────────────────
 #
-# The other half of the same finding: `Page[Item]` in `viewer.api.v1.pagination` would be an envelope
+# The other half of the same finding: the page envelope (`viewer.api.v1.pagination.page_of`) would be one
 # nothing sends. The gallery is its natural first consumer, and it is the reference's own argument —
 # `pages`/`has_next`/`has_prev` belong on the wire so a client is not computing them from a partial
 # view and drifting off-by-one from the server.
@@ -92,6 +94,6 @@ def test_the_page_size_ceiling_is_still_enforced(client: TestClient) -> None:
 
 def test_the_gallery_sends_the_shared_envelope(client: TestClient) -> None:
     """An envelope no route sends is a type, not a contract."""
-    body = _get(client, page=1, per_page=24).json()
-    for field in ("items", "total", "page", "page_size", "pages", "has_next", "has_prev"):
+    body = meta(read_table(_get(client, page=1, per_page=24)), "page")
+    for field in ("total", "page", "page_size", "pages", "has_next", "has_prev"):
         assert field in body, f"the gallery does not send `{field}` — the shared envelope is unused: {sorted(body)}"

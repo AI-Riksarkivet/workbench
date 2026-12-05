@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pyarrow as pa
+
 from search.services.fuse import DEFAULT_K, RRF_SCORE, reciprocal_rank_fusion
 
 
@@ -23,7 +25,8 @@ KEYS = ["doc_id"]
 
 
 def fuse(*lists: list[dict[str, Any]], **kw: Any) -> list[dict[str, Any]]:
-    return reciprocal_rank_fusion(lists, key_fields=KEYS, **kw)
+    tables = [pa.Table.from_pylist(rows) if rows else pa.table({}) for rows in lists]
+    return reciprocal_rank_fusion(tables, key_fields=KEYS, **kw).to_pylist()
 
 
 def test_the_engine_SCORE_is_ignored_entirely() -> None:

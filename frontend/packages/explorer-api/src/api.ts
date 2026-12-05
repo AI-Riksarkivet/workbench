@@ -1,17 +1,18 @@
 /**
  * Typed client for the schema-agnostic FastAPI backend.
  *
- * Response envelopes are zod-defined + runtime-validated here, so backend
- * drift surfaces as a clean error instead of silent rendering bugs. The
- * schemas describe transport envelopes (ranking signals, alignments, atlas
- * wire format, graph/topic shapes) — NEVER a corpus's column names.
- * Per-row field access goes through the {@link DatasetView} (see
+ * A control answer (a descriptor, a status, a tree) is JSON, validated here so backend drift surfaces as
+ * a clean error. A data answer (hits, a page of rows, a document's rows, the graph) is Arrow IPC with the
+ * table's own column types (`docs/design/data-path.md` §5), read into columns by `./arrow.ts`; nothing
+ * here names a corpus's columns. Per-row field access goes through the {@link DatasetView} (see
  * `$lib/descriptor`), which every renderer reads instead of hardcoding fields.
  */
 
 import { tableFromIPC, type Vector } from 'apache-arrow';
 import { UrlMemo } from './memo';
 import * as v from 'valibot';
+
+import { cellValue, readParts, readRows, Rows } from './arrow';
 
 import { apiFetch, apiUrl, type Fetcher } from './base';
 import {
@@ -22,16 +23,23 @@ import {
 	type Alignment,
 	type DatasetView,
 	type Row,
-	RowSchema,
 	type SearchMode,
 } from './descriptor';
 
 export type { Alignment, Row, SearchMode } from './descriptor';
-export { activeView, registerView, relevanceOf, setFanoutCorpora, viewForHit } from './descriptor';
+export {
+	activeView,
+	alignmentsOf,
+	registerView,
+	relevanceOf,
+	setFanoutCorpora,
+	viewForHit,
+} from './descriptor';
+export { cellValue, readParts, readRows, Rows } from './arrow';
 export { apiUrl, setApiBase, setTransport, type Fetcher, type Transport } from './base';
 
-/** Legacy alias — a search/browse result row. Field access goes through the
- *  active {@link DatasetView}; this stays for import compatibility. */
+/** A search or browse result row, as a list builds it from the answer's columns. Field access goes through
+ *  the active {@link DatasetView}. */
 export type Hit = Row;
 
 // Relevance normalization lives in descriptor.ts beside the schema (#96) — one rule, one constant.
@@ -140,49 +148,40 @@ async function asJson<T>(r: Response, schema: v.GenericSchema<T>): Promise<T> {
 	return v.parse(schema, await r.json());
 }
 
-const HitsArraySchema = v.array(RowSchema) as v.GenericSchema<Row[]>;
-
-/** Schema-metadata key naming the columns the encoder carried as JSON text: the search and viewer
- *  services write this payload (`workbench.arrow_rows`). */
-const JSON_COLUMNS_KEY = 'json_columns';
-
-/**
- * Decode an Arrow IPC row payload — the `api/search` and `api/atlas/chunks` responses.
- *
- * A lasso selection alone is up to 1000 full corpus rows. The services encode a column per field and
- * record in the schema metadata which columns hold JSON text (nested/structured/mixed values —
- * `alignments`, `tags`, a struct column a corpus declares); everything else is a native Arrow column.
- *
- * NULL CELLS ARE OMITTED, not set to null. A column is rectangular, so a key that was simply absent from
- * one row arrives as that row's null — and `RowSchema` spells its envelope fields `v.optional(...)`,
- * which admits `undefined` and rejects `null`. Materialising them would fail the parse on the first hit
- * that carries no `_score`.
- *
- * The valibot parse is unchanged and still happens here: same schema, same boundary, different bytes.
- */
-async function rowsFromArrow(r: Response): Promise<Row[]> {
+/** An answer's bytes, or the service's refusal as an {@link ApiError}. */
+async function arrowBytes(r: Response): Promise<Uint8Array> {
 	if (!r.ok) throw await apiErrorFrom(r);
-	const table = tableFromIPC(new Uint8Array(await r.arrayBuffer()));
-	let jsonColumns: Set<string>;
-	try {
-		jsonColumns = new Set(
-			v.parse(v.array(v.string()), JSON.parse(table.schema.metadata.get(JSON_COLUMNS_KEY) ?? '[]')),
-		);
-	} catch {
-		throw new ApiError(500, 'malformed row payload (no json_columns metadata)');
-	}
-	const names = table.schema.fields.map((f) => f.name);
-	const rows: Record<string, unknown>[] = [];
-	for (const record of table) {
-		const row: Record<string, unknown> = {};
-		for (const name of names) {
-			const value: unknown = record[name];
-			if (value === null || value === undefined) continue;
-			row[name] = jsonColumns.has(name) ? JSON.parse(String(value)) : value;
-		}
-		rows.push(row);
-	}
-	return v.parse(HitsArraySchema, rows);
+	return new Uint8Array(await r.arrayBuffer());
+}
+
+/** A one-table data answer (`docs/design/data-path.md` §5), its columns as the table gave them. */
+async function rowsOf(r: Response): Promise<Rows> {
+	return readRows(await arrowBytes(r));
+}
+
+/** A several-table data answer, by part. */
+async function partsOf(r: Response): Promise<Map<string, Rows>> {
+	return readParts(await arrowBytes(r));
+}
+
+/** One part of a several-table answer; a door that answered without it broke its contract. */
+function partOf(parts: Map<string, Rows>, name: string, door: string): Rows {
+	const found = parts.get(name);
+	if (!found) throw new ApiError(502, `malformed ${door} answer: no part ${name}`);
+	return found;
+}
+
+/** Whether a graph answer says its graph is built: `built` in any part's metadata (a door may write it on each). */
+function builtOf(parts: Map<string, Rows>): boolean {
+	return [...parts.values()].some((rows) => rows.meta('built') === 'true');
+}
+
+/** A metadata value the door writes as JSON, read against `schema`; a value that does not hold is contract drift. */
+function metaOf<T>(rows: Rows, key: string, schema: v.GenericSchema<T>, door: string): T {
+	const parsed = v.safeParse(schema, rows.metaJson(key));
+	if (!parsed.success)
+		throw new ApiError(502, `malformed ${door} answer: ${key} ${v.summarize(parsed.issues)}`);
+	return parsed.output;
 }
 
 /** Append the `dataset` selector to a params bag when a non-default dataset is
@@ -221,9 +220,9 @@ function appendCommonSearchParams(
 	for (const id of fanoutCorpora()) out.append('corpus', id);
 }
 
-/** Run a search. POST + multipart when an image is attached; GET otherwise. The RESPONSE is Arrow IPC
- *  in both shapes (the transport ruling's second promotion) — the request surface is unchanged. */
-export async function search(spec: SearchSpec, fetcher: Fetcher = apiFetch): Promise<Row[]> {
+/** Run a search. POST + multipart when an image is attached; GET otherwise. The answer is one Arrow IPC
+ *  stream of hits in both shapes, with the row table's own column types. */
+export async function search(spec: SearchSpec, fetcher: Fetcher = apiFetch): Promise<Rows> {
 	const n = String(spec.n ?? 30);
 	const mode = spec.mode ?? 'fts';
 
@@ -235,7 +234,7 @@ export async function search(spec: SearchSpec, fetcher: Fetcher = apiFetch): Pro
 		fd.append('mode', mode);
 		appendCommonSearchParams(fd, spec);
 		const r = await fetcher(apiUrl('/api/search'), { method: 'POST', body: fd });
-		return rowsFromArrow(r);
+		return rowsOf(r);
 	}
 
 	const params = new URLSearchParams({ q: spec.q, n, mode });
@@ -243,7 +242,7 @@ export async function search(spec: SearchSpec, fetcher: Fetcher = apiFetch): Pro
 	if (spec.phrase) params.append('phrase', 'true');
 	appendCommonSearchParams(params, spec);
 	const r = await fetcher(apiUrl(`/api/search?${params}`));
-	return rowsFromArrow(r);
+	return rowsOf(r);
 }
 
 /** `?dataset=` suffix for a bare GET URL (empty for the default dataset). */
@@ -267,14 +266,11 @@ export async function getChunkAlignments(
 	return data.alignments;
 }
 
-const DocChunkSchema = RowSchema;
-export type DocChunk = Row;
-
-const DocChunksSchema = v.object({
-	doc_id: v.string(),
-	chunks: v.array(DocChunkSchema),
-});
-export type DocChunks = v.InferOutput<typeof DocChunksSchema>;
+/** A document's rows, ordered by its declared start (`doc_id` in the answer's metadata). */
+export interface DocChunks {
+	doc_id: string;
+	rows: Rows;
+}
 
 // Bounded LRU of in-flight/resolved chunk sets (immutable per doc, heavy
 // payload) so re-opening any row in the same doc is instant.
@@ -287,7 +283,8 @@ export async function getDocChunks(docId: string, fetcher: Fetcher = apiFetch): 
 	const suffix = datasetSuffix();
 	const fetchOnce = async (): Promise<DocChunks> => {
 		const r = await fetcher(apiUrl(`/api/doc-chunks/${encodeURIComponent(docId)}${suffix}`));
-		return asJson(r, DocChunksSchema);
+		const rows = await rowsOf(r);
+		return { doc_id: rows.meta('doc_id') ?? docId, rows };
 	};
 	if (fetcher !== apiFetch) return fetchOnce();
 	const cacheKey = `${activeView().id}/${docId}`;
@@ -310,21 +307,44 @@ export async function getDocChunks(docId: string, fetcher: Fetcher = apiFetch): 
 }
 
 // ── Diarization (Speakers tab, capability-gated) ────────────────────────────
-const DiarTurnSchema = v.object({
-	turn_id: v.pipe(v.number(), v.integer()),
-	speaker: v.string(),
-	start: v.number(),
-	end: v.number(),
-});
-export type DiarTurn = v.InferOutput<typeof DiarTurnSchema>;
+/** A document's speaker turns as columns, ordered by start: one entry per turn in each. */
+export interface DiarTurns {
+	length: number;
+	speaker: readonly string[];
+	start: Float64Array;
+	end: Float64Array;
+}
 
-const DiarizationResponseSchema = v.object({
-	built: v.boolean(),
-	doc_id: v.string(),
-	turns: v.array(DiarTurnSchema),
-	speakers: v.array(v.string()),
-});
-export type DiarizationResponse = v.InferOutput<typeof DiarizationResponseSchema>;
+export interface DiarizationResponse {
+	built: boolean;
+	doc_id: string;
+	turns: DiarTurns;
+	/** The distinct speakers, sorted. */
+	speakers: string[];
+}
+
+/** The turns table's column naming each turn's speaker. */
+const SPEAKER = 'speaker_label';
+
+/** No turns at all. */
+export const NO_TURNS: DiarTurns = {
+	length: 0,
+	speaker: [],
+	start: new Float64Array(),
+	end: new Float64Array(),
+};
+
+/** The turns of a diarization answer, read from the turns table's own columns (`speaker_label`, `start`, `end`);
+ *  none where the answer holds no columns (a diarization not built). */
+export function turnsOf(rows: Rows): DiarTurns {
+	if (rows.length === 0 || !rows.has(SPEAKER)) return NO_TURNS;
+	return {
+		length: rows.length,
+		speaker: rows.texts(SPEAKER).map((s) => s ?? ''),
+		start: rows.numbers('start'),
+		end: rows.numbers('end'),
+	};
+}
 
 export async function getDiarization(
 	docId: string,
@@ -333,7 +353,14 @@ export async function getDiarization(
 	const r = await fetcher(
 		apiUrl(`/api/diarization/${encodeURIComponent(docId)}${datasetSuffix()}`),
 	);
-	return asJson(r, DiarizationResponseSchema);
+	const rows = await rowsOf(r);
+	const turns = turnsOf(rows);
+	return {
+		built: rows.meta('built') === 'true',
+		doc_id: rows.meta('doc_id') ?? docId,
+		turns,
+		speakers: [...new Set(turns.speaker)].sort(),
+	};
 }
 
 // ── Health ──────────────────────────────────────────────────────────────
@@ -363,16 +390,33 @@ export async function getHealth(fetcher: Fetcher = apiFetch): Promise<Health> {
 	return asJson(r, HealthSchema);
 }
 
-// ── Documents gallery (row envelope — corpus fields read via the view) ──────
-const DocumentSchema = RowSchema;
+// ── Documents gallery and a dataset's rows (corpus fields read via the view) ──────
 export type Document = Row;
 
-const DocumentsResponseSchema = v.object({
+/** Where a page of a listing stands (the answer's `page` metadata). */
+const ListingPageSchema = v.object({
 	total: v.pipe(v.number(), v.integer()),
 	page: v.pipe(v.number(), v.integer()),
-	docs: v.array(DocumentSchema),
+	page_size: v.optional(v.pipe(v.number(), v.integer())),
+	pages: v.optional(v.pipe(v.number(), v.integer())),
+	has_next: v.optional(v.boolean()),
+	has_prev: v.optional(v.boolean()),
 });
-export type DocumentsResponse = v.InferOutput<typeof DocumentsResponseSchema>;
+
+/** One page of a listing: where it stands, and its rows as columns. */
+export interface ListingPage {
+	total: number;
+	page: number;
+	rows: Rows;
+}
+
+async function listingOf(r: Response, door: string): Promise<ListingPage> {
+	const rows = await rowsOf(r);
+	const page = metaOf(rows, 'page', ListingPageSchema, door);
+	return { total: page.total, page: page.page, rows };
+}
+
+export type DocumentsResponse = ListingPage;
 
 export async function listDocuments(
 	page = 1,
@@ -382,7 +426,7 @@ export async function listDocuments(
 	const suffix = activeView().datasetParam();
 	const ds = suffix ? `&dataset=${encodeURIComponent(suffix)}` : '';
 	const r = await fetcher(apiUrl(`/api/documents?page=${page}&per_page=${perPage}${ds}`));
-	return asJson(r, DocumentsResponseSchema);
+	return listingOf(r, '/api/documents');
 }
 
 /** One document's display fields by its key, as the gallery lists it: what names an item opened from a link, which
@@ -391,16 +435,12 @@ export async function getDocument(docId: string, fetcher: Fetcher = apiFetch): P
 	const suffix = activeView().datasetParam();
 	const ds = suffix ? `?dataset=${encodeURIComponent(suffix)}` : '';
 	const r = await fetcher(apiUrl(`/api/documents/${encodeURIComponent(docId)}${ds}`));
-	return asJson(r, DocumentSchema);
+	const rows = await rowsOf(r);
+	if (rows.length === 0) throw new ApiError(404, `no document ${docId}`);
+	return rows.row(0);
 }
 
-// ── Rows (a dataset whose items are its rows: it declares no document) ─────────
-const RowsPageSchema = v.object({
-	total: v.pipe(v.number(), v.integer()),
-	page: v.pipe(v.number(), v.integer()),
-	items: v.array(RowSchema),
-});
-export type RowsPage = v.InferOutput<typeof RowsPageSchema>;
+export type RowsPage = ListingPage;
 
 /** One page of the active dataset's declared row table, each row in a search hit's shape (`GET /api/rows`). */
 export async function listRows(
@@ -411,7 +451,7 @@ export async function listRows(
 	const suffix = activeView().datasetParam();
 	const ds = suffix ? `&dataset=${encodeURIComponent(suffix)}` : '';
 	const r = await fetcher(apiUrl(`/api/rows?page=${page}&per_page=${perPage}${ds}`));
-	return asJson(r, RowsPageSchema);
+	return listingOf(r, '/api/rows');
 }
 
 // ── Filterable columns ───────────────────────────────────────────────────
@@ -686,15 +726,13 @@ export async function getAtlasChunk(
 ): Promise<Row> {
 	const path = keys.map((k) => encodeURIComponent(String(k))).join('/');
 	const r = await fetcher(apiUrl(`/api/atlas/chunk/${path}${datasetSuffix()}`));
-	return asJson(r, RowSchema);
+	const rows = await rowsOf(r);
+	if (rows.length === 0) throw new ApiError(404, `no row ${keys.join('/')}`);
+	return rows.row(0);
 }
 
-/** Full rows for a selection, addressed by stable Lance `_rowid`. Up to 1000 of them per lasso, which
- *  is why the response is Arrow IPC (the transport ruling's first promotion) rather than `list[dict]`. */
-export async function getAtlasChunks(
-	rowids: number[],
-	fetcher: Fetcher = apiFetch,
-): Promise<Row[]> {
+/** Full rows for a selection, addressed by stable Lance `_rowid` (up to 1000 of them per lasso), as columns. */
+export async function getAtlasChunks(rowids: number[], fetcher: Fetcher = apiFetch): Promise<Rows> {
 	const ds = activeView().datasetParam();
 	const url = ds ? `/api/atlas/chunks?dataset=${encodeURIComponent(ds)}` : '/api/atlas/chunks';
 	const r = await fetcher(apiUrl(url), {
@@ -702,7 +740,7 @@ export async function getAtlasChunks(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ rowids }),
 	});
-	return rowsFromArrow(r);
+	return rowsOf(r);
 }
 
 // ── Topics (Tree page, capability-gated) ────────────────────────────────────
@@ -756,37 +794,54 @@ export async function getGraphStatus(fetcher: Fetcher = apiFetch): Promise<Graph
 	return asJson(await fetcher(apiUrl(`/api/graph/status${datasetSuffix()}`)), GraphStatusSchema);
 }
 
-const CypherValueSchema = v.union([v.string(), v.number(), v.null_()]);
-export type CypherValue = v.InferOutput<typeof CypherValueSchema>;
+export type CypherValue = string | number | boolean | null;
 
-export const GraphCypherResponseSchema = v.object({
-	built: v.boolean(),
-	columns: v.array(v.string()),
-	rows: v.array(v.array(CypherValueSchema)),
-	error: v.nullable(v.string()),
-});
-export type GraphCypherResponse = v.InferOutput<typeof GraphCypherResponseSchema>;
+/** The Cypher console's answer: the engine's columns and rows as it answered them, or its error. */
+export interface GraphCypherResponse {
+	built: boolean;
+	columns: string[];
+	rows: CypherValue[][];
+	error: string | null;
+}
 
-// The Cypher console's own client is GONE, and the schema above is what is left of it. It POSTed to
-// `/api/graph/cypher`, a route that no longer exists: the console is a `command()` in the media zone
-// (`src/lib/graph/remote/graph.remote.ts`), which is where a user-authored query surface belongs — one
-// enumerated function on the zone server rather than a hole through to the viewer. The schema stays
-// here, with the rest of the graph contracts, because that is where both halves read it from.
+/** A cell of the engine's answer as the console's table prints it. */
+function cypherValue(plain: unknown): CypherValue {
+	if (plain === null || typeof plain === 'string' || typeof plain === 'number') return plain;
+	if (typeof plain === 'boolean') return plain;
+	return JSON.stringify(plain);
+}
 
-export const GraphMatchSchema = v.object({
-	entity_id: v.string(),
-	name: v.string(),
-	entity_type: v.string(),
-	mention_count: v.pipe(v.number(), v.integer()),
-	videos: v.pipe(v.number(), v.integer()),
-});
-export type GraphMatch = v.InferOutput<typeof GraphMatchSchema>;
+/** Read the console's `POST /api/graph/cypher` answer: one stream, `built` and `error` in its metadata. A
+ *  refusal is the service's {@link ApiError}. */
+export function decodeCypher(bytes: Uint8Array): GraphCypherResponse {
+	const rows = readRows(bytes);
+	const columns = rows.names;
+	const vectors = columns.map((name) => rows.column(name));
+	return {
+		built: rows.meta('built') === 'true',
+		columns,
+		rows: Array.from({ length: rows.length }, (_, i) =>
+			vectors.map((vector) => cypherValue(cellValue(vector, i))),
+		),
+		error: rows.meta('error') || null,
+	};
+}
 
-const GraphSearchResponseSchema = v.object({
-	built: v.boolean(),
-	matches: v.array(GraphMatchSchema),
-});
-export type GraphSearchResponse = v.InferOutput<typeof GraphSearchResponseSchema>;
+export interface GraphMatch {
+	entity_id: string;
+	name: string;
+	entity_type: string;
+	mention_count: number;
+	videos: number;
+}
+
+export interface GraphSearchResponse {
+	built: boolean;
+	matches: GraphMatch[];
+}
+
+const text = (rows: Rows, name: string, i: number): string => String(rows.value(name, i) ?? '');
+const count = (rows: Rows, name: string, i: number): number => Number(rows.value(name, i) ?? 0);
 
 export async function searchGraphEntities(
 	q: string,
@@ -794,90 +849,165 @@ export async function searchGraphEntities(
 ): Promise<GraphSearchResponse> {
 	const ds = activeView().datasetParam();
 	const dsq = ds ? `&dataset=${encodeURIComponent(ds)}` : '';
-	return asJson(
+	const rows = await rowsOf(
 		await fetcher(apiUrl(`/api/graph/search?q=${encodeURIComponent(q)}${dsq}`)),
-		GraphSearchResponseSchema,
 	);
+	// The match list is a DOM list: one object per match it shows.
+	return {
+		built: rows.meta('built') === 'true',
+		matches: Array.from({ length: rows.length }, (_, i) => ({
+			entity_id: text(rows, 'entity_id', i),
+			name: text(rows, 'name', i),
+			entity_type: text(rows, 'entity_type', i),
+			mention_count: count(rows, 'mention_count', i),
+			videos: count(rows, 'videos', i),
+		})),
+	};
 }
 
-const GraphEntitySchema = v.object({
-	entity_id: v.string(),
-	name: v.string(),
-	entity_type: v.string(),
-	mention_count: v.pipe(v.number(), v.integer()),
-});
-export type GraphEntity = v.InferOutput<typeof GraphEntitySchema>;
+export interface GraphEntity {
+	entity_id: string;
+	name: string;
+	entity_type: string;
+	mention_count: number;
+}
 
-// A clip carries its doc id + time span + body text plus a display title; the
-// title's source column is the dataset's (graph_presets.clip_title_column).
-const GraphClipSchema = v.object({
-	chunk_id: v.string(),
-	doc_id: v.string(),
-	title: v.string(),
-	start: v.number(),
-	end: v.number(),
-	text: v.string(),
-});
-export type GraphClip = v.InferOutput<typeof GraphClipSchema>;
+/** A clip carries its doc id + time span + body text plus a display title; the title's source column is the
+ *  dataset's (graph_presets.clip_title_column). */
+export interface GraphClip {
+	chunk_id: string;
+	doc_id: string;
+	title: string;
+	start: number;
+	end: number;
+	text: string;
+}
 
-const GraphNeighborSchema = v.object({
-	entity_id: v.string(),
-	name: v.string(),
-	entity_type: v.string(),
-	direction: v.picklist(['out', 'in']),
-	description: v.string(),
-});
-export type GraphNeighbor = v.InferOutput<typeof GraphNeighborSchema>;
+export interface GraphNeighbor {
+	entity_id: string;
+	name: string;
+	entity_type: string;
+	direction: 'out' | 'in';
+	description: string;
+}
 
-const GraphCooccurSchema = v.object({
-	entity_id: v.string(),
-	name: v.string(),
-	shared: v.pipe(v.number(), v.integer()),
-});
-export type GraphCooccur = v.InferOutput<typeof GraphCooccurSchema>;
+export interface GraphCooccur {
+	entity_id: string;
+	name: string;
+	shared: number;
+}
 
-export const GraphEntityResponseSchema = v.object({
-	built: v.boolean(),
-	entity: v.nullable(GraphEntitySchema),
-	clips: v.array(GraphClipSchema),
-	neighbors: v.array(GraphNeighborSchema),
-	cooccur: v.array(GraphCooccurSchema),
-});
-export type GraphEntityResponse = v.InferOutput<typeof GraphEntityResponseSchema>;
+export interface GraphEntityResponse {
+	built: boolean;
+	entity: GraphEntity | null;
+	clips: GraphClip[];
+	neighbors: GraphNeighbor[];
+	cooccur: GraphCooccur[];
+}
+
+/** Each row of `rows` as `make` builds it: the entity panel lists them as DOM. */
+const listed = <T>(rows: Rows, make: (i: number) => T): T[] =>
+	Array.from({ length: rows.length }, (_, i) => make(i));
 
 export async function getGraphEntity(
 	entityId: string,
 	fetcher: Fetcher = apiFetch,
 ): Promise<GraphEntityResponse> {
 	if (!isEntityId(entityId)) throw new ApiError(400, `invalid entity id: ${entityId}`);
-	return asJson(
+	const door = '/api/graph/entity';
+	const parts = await partsOf(
 		await fetcher(apiUrl(`/api/graph/entity/${encodeURIComponent(entityId)}${datasetSuffix()}`)),
-		GraphEntityResponseSchema,
 	);
+	const entity = partOf(parts, 'entity', door);
+	const clips = partOf(parts, 'clips', door);
+	const neighbors = partOf(parts, 'neighbors', door);
+	const cooccur = partOf(parts, 'cooccur', door);
+	return {
+		built: builtOf(parts),
+		entity:
+			entity.length === 0
+				? null
+				: {
+						entity_id: text(entity, 'entity_id', 0),
+						name: text(entity, 'name', 0),
+						entity_type: text(entity, 'entity_type', 0),
+						mention_count: count(entity, 'mention_count', 0),
+					},
+		clips: listed(clips, (i) => ({
+			chunk_id: text(clips, 'chunk_id', i),
+			doc_id: text(clips, 'doc_id', i),
+			title: text(clips, 'title', i),
+			start: count(clips, 'start', i),
+			end: count(clips, 'end', i),
+			text: text(clips, 'text', i),
+		})),
+		neighbors: listed(neighbors, (i) => ({
+			entity_id: text(neighbors, 'entity_id', i),
+			name: text(neighbors, 'name', i),
+			entity_type: text(neighbors, 'entity_type', i),
+			direction: text(neighbors, 'direction', i) === 'in' ? 'in' : 'out',
+			description: text(neighbors, 'description', i),
+		})),
+		cooccur: listed(cooccur, (i) => ({
+			entity_id: text(cooccur, 'entity_id', i),
+			name: text(cooccur, 'name', i),
+			shared: count(cooccur, 'shared', i),
+		})),
+	};
 }
 
-const GraphNodeSchema = v.object({
-	id: v.string(),
-	name: v.string(),
-	type: v.string(),
-	mentions: v.pipe(v.number(), v.integer()),
-	videos: v.pipe(v.number(), v.integer()),
-});
-export type GraphNode = v.InferOutput<typeof GraphNodeSchema>;
+/** A graph's nodes as columns, one entry per node in each: what the layout and the GPU read. */
+export interface GraphNodes {
+	length: number;
+	id: readonly string[];
+	name: readonly string[];
+	type: readonly string[];
+	mentions: Float64Array;
+	/** How many videos mention each node; zeros for a graph that counts none. */
+	videos: Float64Array;
+}
 
-const GraphEdgeSchema = v.object({
-	source: v.string(),
-	target: v.string(),
-	description: v.string(),
-});
-export type GraphEdge = v.InferOutput<typeof GraphEdgeSchema>;
+/** A graph's edges as columns. */
+export interface GraphEdges {
+	length: number;
+	source: readonly string[];
+	target: readonly string[];
+	description: readonly string[];
+}
 
-export const GraphSubgraphResponseSchema = v.object({
-	built: v.boolean(),
-	nodes: v.array(GraphNodeSchema),
-	edges: v.array(GraphEdgeSchema),
-});
-export type GraphSubgraphResponse = v.InferOutput<typeof GraphSubgraphResponseSchema>;
+const texts = (rows: Rows, name: string): string[] => rows.texts(name).map((t) => t ?? '');
+const counts = (rows: Rows, name: string): Float64Array =>
+	rows.has(name)
+		? rows.numbers(name).map((n) => (Number.isNaN(n) ? 0 : n))
+		: new Float64Array(rows.length);
+
+/** The `nodes` part of a graph answer as columns. */
+export function graphNodesOf(rows: Rows): GraphNodes {
+	return {
+		length: rows.length,
+		id: texts(rows, 'id'),
+		name: texts(rows, 'name'),
+		type: texts(rows, 'type'),
+		mentions: counts(rows, 'mentions'),
+		videos: counts(rows, 'videos'),
+	};
+}
+
+/** The `edges` part of a graph answer as columns. */
+export function graphEdgesOf(rows: Rows): GraphEdges {
+	return {
+		length: rows.length,
+		source: texts(rows, 'source'),
+		target: texts(rows, 'target'),
+		description: texts(rows, 'description'),
+	};
+}
+
+export interface GraphSubgraphResponse {
+	built: boolean;
+	nodes: GraphNodes;
+	edges: GraphEdges;
+}
 
 export async function getGraphSubgraph(
 	entityId?: string,
@@ -891,8 +1021,11 @@ export async function getGraphSubgraph(
 	}
 	const ds = activeView().datasetParam();
 	if (ds) params.set('dataset', ds);
-	return asJson(
-		await fetcher(apiUrl(`/api/graph/subgraph?${params}`)),
-		GraphSubgraphResponseSchema,
-	);
+	const door = '/api/graph/subgraph';
+	const parts = await partsOf(await fetcher(apiUrl(`/api/graph/subgraph?${params}`)));
+	return {
+		built: builtOf(parts),
+		nodes: graphNodesOf(partOf(parts, 'nodes', door)),
+		edges: graphEdgesOf(partOf(parts, 'edges', door)),
+	};
 }

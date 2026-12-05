@@ -23,7 +23,8 @@
 	} = $props();
 	const id = $props.id();
 
-	const hits = $derived(explore.hits);
+	/** The rows the list shows, each built once from the answer's columns. */
+	const hits = $derived(explore.hits.objects());
 	const active = $derived(explore.active);
 </script>
 

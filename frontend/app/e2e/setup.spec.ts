@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { answerBytes, tablesOf } from './arrow-answer';
 import { drawnPixels, drawnPixelsClearOf } from './canvas-pixels';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { rail, toggleRail, viewAction } from './rail';
@@ -71,14 +72,25 @@ test('the graph says what its columns hold before it is drawn, and a node lists 
 	// The drawn graph's read stopped short: its status says how far it read, and why.
 	await page.route('**/tables/observations/graph?*', async (route) => {
 		const answer = await route.fetch();
-		const body = await answer.json();
-		body.diagnostics.extent = {
+		const parts = tablesOf(new Uint8Array(await answer.body()));
+		// The diagnostics ride on the `nodes` part's metadata.
+		const nodes = parts.find((t) => t.schema.metadata.get('part') === 'nodes');
+		const diagnostics = JSON.parse(nodes?.schema.metadata.get('diagnostics') ?? '{}') as Record<
+			string,
+			unknown
+		>;
+		diagnostics.extent = {
 			total: 4,
 			read: 2,
 			sampled: true,
 			cut: 'the read stopped after 10 s',
 		};
-		await route.fulfill({ response: answer, json: body });
+		nodes?.schema.metadata.set('diagnostics', JSON.stringify(diagnostics));
+		await route.fulfill({
+			response: answer,
+			body: Buffer.from(answerBytes(...parts)),
+			contentType: 'application/vnd.apache.arrow.stream',
+		});
 	});
 	await form.getByRole('button', { name: 'Draw the graph' }).click();
 

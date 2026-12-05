@@ -37,13 +37,14 @@ from typing import Annotated
 
 import lance
 import pyarrow as pa
+import pyarrow.compute as pc
 from fastapi import APIRouter, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, computed_field
 
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.api.v1.endpoints.media import MAX_BUFFERED_BLOB_BYTES, _handle_size, _stream_handle, served_media_type
+from workbench.arrow_answers import arrow_answer, compute, with_metadata
 from workbench.exceptions import NotFoundError, ServiceUnavailableError, UnauthorizedError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
@@ -64,63 +65,6 @@ router = APIRouter(prefix="/api", tags=["pages"])
 #: The tabular columns a page row carries beside its blob. Kept explicit so a dataset that grows a
 #: column does not silently start shipping it to the browser.
 _PAGE_COLUMNS = ["id", "source_uri", "stage"]
-
-
-class Page(BaseModel):
-    """One page in a page dataset — metadata only; the bytes come from ``GET /api/page``."""
-
-    id: int
-    source_uri: str
-    stage: str
-    #: The payload's length in bytes, read from the blob DESCRIPTOR rather than from the bytes — the
-    #: listing must never dereference a payload.
-    #:
-    #: TWO CASES WHERE THAT IS NOT A BYTE COUNT, stated rather than smuggled, and both report 0:
-    #:
-    #: * an EXTERNAL descriptor (``kind == EXTERNAL_KIND``), where ``size == 0`` means THE WHOLE
-    #:   OBJECT, whose length the dataset does not carry (`lance_docs/lance/format/table/blob.md`). Resolving it would
-    #:   mean a per-row HEAD against the object store.
-    #: * a payload column that is plain ``large_binary`` rather than blob-v2, which carries no
-    #:   descriptor at all. Resolving it would mean reading the payload of every listed row.
-    #:
-    #: Both resolutions are exactly the IO this listing exists to avoid, and no consumer branches on
-    #: ``size`` (the lakehouse zone renders it as a caption), so an honest 0 beats a scan.
-    size: int
-    #: False when this row's payload is null. Surfaced rather than hidden: a row that failed to
-    #: acquire is a real state of the dataset, and a viewer that silently skips it reports a corpus as
-    #: complete when it is not.
-    #:
-    #: None means UNKNOWN, and only a payload column that is plain ``large_binary`` rather than
-    #: blob-v2 produces it: that shape records presence nowhere but in the bytes, so the listing
-    #: cannot answer without reading the corpus it is forbidden to read (`_page_rows` carries the
-    #: measurement). None rather than an optimistic True because this is the field consumers BRANCH
-    #: on — ``GET /api/page`` is the authority on presence for that shape, and a guess here would
-    #: report a failed harvest as a servable page, which is the misreport `has_payload` exists to
-    #: prevent.
-    #:
-    #: MODALITY-FREE. This was `has_image`, and the route it describes serves an ARBITRARY governed
-    #: table — audio, video and PDF corpora included. CLAUDE.md's test for a shared seam is "would this
-    #: be right for audio?", and `has_image` is not.
-    has_payload: bool | None
-
-    @computed_field
-    @property
-    def has_image(self) -> bool | None:
-        """Deprecated alias for `has_payload`. REMOVE after one release.
-
-        A rename is a wire change, and the web zones are their own Deployments — during a rolling
-        upgrade an old `rask-web-lakehouse` pod talks to a new viewer, and `storage.ts` reads
-        `has_image`. Dropping it in the same release would break exactly that window. `computed_field`
-        rather than a plain property so it is actually SERIALISED; it mirrors rather than defaults, so
-        the two can never disagree.
-        """
-        return self.has_payload
-
-
-class PageListing(BaseModel):
-    #: The catalog table id these pages came from (e.g. acme$media$pages).
-    dataset: str
-    pages: list[Page]
 
 
 #: Magic-byte prefixes for the formats a governed corpus actually carries. Evidence, not assumption:
@@ -288,14 +232,43 @@ def _read_all(blob: MediaFile | BytesIO, size: int) -> bytes:
         return f.read(size)
 
 
+def _listing(rows: pa.Table, descriptors: bool) -> pa.Table:
+    """The listing's answer from its scan, as Arrow operations over it: ``id``, ``source_uri`` and ``stage`` with the
+    table's own types, then each page's ``size`` and ``has_payload``.
+
+    ``size`` is the payload's length in bytes, read from the blob DESCRIPTOR rather than from the bytes: the listing never
+    dereferences a payload. TWO CASES WHERE THAT IS NOT A BYTE COUNT, stated rather than smuggled, and both report 0: an
+    EXTERNAL descriptor, where ``size == 0`` means THE WHOLE OBJECT, whose length the dataset does not carry
+    (`lance_docs/lance/format/table/blob.md`), and a payload column that is plain ``large_binary`` rather than blob-v2,
+    which carries no descriptor at all. Resolving either is exactly the IO this listing exists to avoid.
+
+    ``has_payload`` is false when a row's payload is null: a row that failed to acquire is a real state of the dataset.
+    Null means UNKNOWN, and only a plain ``large_binary`` payload produces it: that shape records presence nowhere but in
+    the bytes, so the listing cannot answer without reading the corpus it is forbidden to read (`_page_rows` carries the
+    measurement). ``GET /api/page`` is the authority on presence for that shape. Cell validity is the null signal for a
+    descriptor column (correct from pylance 9; every manifest pins >= 10.0.0).
+    """
+    listed = rows.select(list(_PAGE_COLUMNS))
+    if descriptors:
+        payload = rows.column("payload")
+        has_payload = compute("is_valid", payload)
+        sizes = pc.fill_null(compute("struct_field", payload, options=pc.StructFieldOptions("size")), 0)
+        size = compute("if_else", has_payload, sizes, pa.scalar(0, sizes.type)).cast(pa.int64())
+    else:
+        size = pa.array([0] * rows.num_rows, pa.int64())
+        has_payload = pa.nulls(rows.num_rows, pa.bool_())
+    return listed.append_column(pa.field("size", pa.int64()), size).append_column(pa.field("has_payload", pa.bool_()), has_payload)
+
+
 @router.get("/pages", summary="Pages in a page dataset", dependencies=[READS_DATASET])
 async def list_pages(
     state: StateDep,
     caller: CallerDep,
     table: Annotated[str, Query(description="Catalog table id, e.g. acme$media$pages.")],
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-) -> PageListing:
-    """Page metadata, in dataset order.
+) -> Response:
+    """Page metadata, in dataset order: one Arrow IPC stream (`_listing`), the catalog table id in the metadata's
+    ``dataset``.
 
     Note what is NOT here: the image bytes. A listing that inlined them would move hundreds of
     megabytes to render a contact sheet; the browser fetches each page's bytes from ``/api/page``,
@@ -303,31 +276,7 @@ async def list_pages(
     """
     ds = await run_in_threadpool(open_page_table, state, table, caller)
     rows, descriptors = await run_in_threadpool(_page_rows, ds, limit)
-    pages: list[Page] = []
-    for i in range(rows.num_rows):
-        if descriptors:
-            # Cell validity is the null signal for a descriptor column (correct from pylance 9;
-            # lance-blob-v2-findings.md records that it is wrong only at 8.0.0, and every manifest
-            # pins >= 10.0.0). No payload is dereferenced to answer either field.
-            cell = rows.column("payload")[i]
-            has_payload: bool | None = bool(cell.is_valid)
-            size = int(cell.as_py()["size"]) if has_payload else 0
-        else:
-            # A plain `large_binary` payload was never scanned (`_page_rows`), so neither field is
-            # answerable here at any price this rung may pay. The row itself is still listed: which
-            # rows exist IS metadata, and dropping them would report the corpus as shorter than it is.
-            has_payload = None
-            size = 0
-        pages.append(
-            Page(
-                id=rows.column("id")[i].as_py(),
-                source_uri=rows.column("source_uri")[i].as_py() or "",
-                stage=rows.column("stage")[i].as_py() or "",
-                size=size,
-                has_payload=has_payload,
-            )
-        )
-    return PageListing(dataset=table, pages=pages)
+    return arrow_answer(with_metadata(_listing(rows, descriptors), dataset=table))
 
 
 @router.get("/page", summary="One row's payload bytes", dependencies=[READS_DATASET])

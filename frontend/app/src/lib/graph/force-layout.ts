@@ -28,14 +28,25 @@ export interface LaidOut {
 	edges: Uint32Array<ArrayBuffer>;
 }
 
-/** Lay `nodes` out with `edges` pulling them together; the simulation settles synchronously (milliseconds
- *  at the few thousand nodes either graph answers). */
-export function layoutGraph(
-	nodes: readonly { id: string; mentions: number }[],
-	edges: readonly { source: string; target: string }[],
-): LaidOut {
+/** A graph's nodes as the layout reads them: columns, one entry per node. */
+export interface NodeColumns {
+	length: number;
+	id: readonly string[];
+	mentions: ArrayLike<number>;
+}
+
+/** A graph's edges as the layout reads them: columns, one entry per edge. */
+export interface EdgeColumns {
+	length: number;
+	source: readonly string[];
+	target: readonly string[];
+}
+
+/** Lay `nodes` out with `edges` pulling them together, both read as the answer's columns; the simulation
+ *  settles synchronously (milliseconds at the few thousand nodes either graph answers). */
+export function layoutGraph(nodes: NodeColumns, edges: EdgeColumns): LaidOut {
 	const n = nodes.length;
-	const idx = new Map(nodes.map((nd, i) => [nd.id, i]));
+	const idx = new Map(nodes.id.map((id, i) => [id, i]));
 	const x = new Float32Array(n);
 	const y = new Float32Array(n);
 	const size = new Float32Array(n);
@@ -44,15 +55,20 @@ export function layoutGraph(
 		const a = (i / Math.max(1, n)) * Math.PI * 2;
 		x[i] = Math.cos(a) * R;
 		y[i] = Math.sin(a) * R;
-		size[i] = sizeOf(nodes[i]!.mentions);
+		size[i] = sizeOf(nodes.mentions[i] ?? 1);
 	}
-	const valid = edges.filter((e) => idx.has(e.source) && idx.has(e.target));
+	const valid: { source: string; target: string }[] = [];
+	for (let e = 0; e < edges.length; e++) {
+		const source = edges.source[e]!;
+		const target = edges.target[e]!;
+		if (idx.has(source) && idx.has(target)) valid.push({ source, target });
+	}
 	const ei = new Uint32Array(valid.length * 2);
 	valid.forEach((e, i) => {
 		ei[i * 2] = idx.get(e.source)!;
 		ei[i * 2 + 1] = idx.get(e.target)!;
 	});
-	const simNodes: SimNode[] = nodes.map((nd, i) => ({ id: nd.id, idx: i, x: x[i], y: y[i] }));
+	const simNodes: SimNode[] = nodes.id.map((id, i) => ({ id, idx: i, x: x[i], y: y[i] }));
 	if (n > 0) {
 		const links = valid.map((e) => ({ source: e.source, target: e.target }));
 		const sim = forceSimulation<SimNode>(simNodes)
@@ -67,7 +83,7 @@ export function layoutGraph(
 			)
 			.force(
 				'collide',
-				forceCollide<SimNode>((d) => sizeOf(nodes[d.idx]?.mentions ?? 1) / 2 + 5),
+				forceCollide<SimNode>((d) => sizeOf(nodes.mentions[d.idx] ?? 1) / 2 + 5),
 			)
 			.force('x', forceX<SimNode>(0).strength(0.04))
 			.force('y', forceY<SimNode>(0).strength(0.04));

@@ -1,10 +1,7 @@
-"""Response models for the document-chunk endpoints (``/api/doc-chunks``, ``/api/chunk-alignments``).
+"""The response model for one chunk's word alignments (``/api/chunk-alignments``).
 
-The ENVELOPE is fixed and belongs in the schema; the rows inside it are not. A chunk row's columns
-are derived from the dataset descriptor (identity keys, the declared time axis, the display body),
-so they stay an explicit ``dict[str, Any]`` — so: declare what
-is structural, and say so where the body is genuinely dataset-dependent, rather than annotating the
-whole answer as a mapping and documenting nothing.
+A chunk's rows travel as Arrow (`/api/doc-chunks`); its alignments are one cell's word timings, parsed from the
+column the dataset declares, so they stay JSON.
 """
 
 from __future__ import annotations
@@ -12,18 +9,6 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import BaseModel, Field
-
-
-class DocChunks(BaseModel):
-    """One document's chunks, ordered by the declared start time.
-
-    Every row carries an ``alignments`` list (empty when the corpus declares no alignments
-    capability or the chunk has no timing) — uniformly present, so the player never branches on key
-    existence.
-    """
-
-    doc_id: str
-    chunks: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ChunkAlignments(BaseModel):

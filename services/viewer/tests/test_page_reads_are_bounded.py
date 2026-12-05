@@ -40,6 +40,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from lance import BlobFile, blob_array, blob_field
 
+from tests.arrow_answer import read_table
 from tests.media_catalog import namespace_client, write_table
 from viewer.api.v1.endpoints import pages as pg
 from viewer.api.v1.endpoints.pages import router
@@ -214,7 +215,7 @@ def test_the_listing_reads_no_payload_bytes_at_all(counted: _CountingDataset) ->
     r = client.get("/api/pages", params={"table": TABLE, "limit": 2})
 
     assert r.status_code == 200
-    pages = r.json()["pages"]
+    pages = read_table(r).to_pylist()
     assert [p["id"] for p in pages] == [0, 1], "the limit must select rows in dataset order, as it did before"
     assert [p["size"] for p in pages] == [PAYLOAD_BYTES, PAYLOAD_BYTES], "descriptor `size` must still report the real payload length"
     assert all(p["has_payload"] for p in pages)
@@ -235,7 +236,7 @@ def test_the_listing_still_reports_a_null_payload_row(counted: _CountingDataset)
 
     r = client.get("/api/pages", params={"table": TABLE, "limit": 500})
 
-    pages = {p["id"]: p for p in r.json()["pages"]}
+    pages = {p["id"]: p for p in read_table(r).to_pylist()}
     assert pages[NULL_ROW_ID]["has_payload"] is False
     assert pages[NULL_ROW_ID]["size"] == 0
     assert pages[0]["has_payload"] is True
@@ -388,7 +389,7 @@ def test_the_listing_reads_no_payload_bytes_from_a_plain_binary_column(counted_p
     r = client.get("/api/pages", params={"table": TABLE, "limit": 500})
 
     assert r.status_code == 200
-    pages = r.json()["pages"]
+    pages = read_table(r).to_pylist()
     assert [p["id"] for p in pages] == [*range(PLAIN_ROWS_WITH_PAYLOAD), NULL_ROW_ID], "the listing must still enumerate every row it was asked for"
     assert counted_plain.payload_bytes == 0, (
         f"listing {len(pages)} metadata rows read {counted_plain.payload_bytes} payload bytes out of a "

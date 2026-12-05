@@ -19,7 +19,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+import pyarrow as pa
 
 from workbench.exceptions import ServiceUnavailableError
 from workbench.media.cache_bounds import evict_to_bounds
@@ -138,15 +140,20 @@ def cache_key(
     return (handle.id, signature, query_hash(spec, filters, image_bytes))
 
 
-def entry_bytes(result: list[dict[str, Any]]) -> int:
-    """Approximate heap footprint as serialized-JSON length. Hit rows are plain
-    str/num dicts (they leave the service as JSON anyway), so the serialized
-    length tracks real size closely enough to budget on."""
-    return len(json.dumps(result, default=str))
+def entry_bytes(result: pa.Table) -> int:
+    """The entry's heap footprint: every byte of the Arrow buffers it holds (``nbytes`` counts only the rows a slice
+    shows, while the slice keeps its whole read's buffers alive)."""
+    return result.get_total_buffer_size()
+
+
+def _compacted(result: pa.Table) -> pa.Table:
+    """``result`` in buffers of its own: hits are a few rows kept of a larger read (a slice of it, sharing its buffers),
+    and an entry must hold only what it answers. ``take`` copies the rows it is given into new buffers."""
+    return result.take(pa.array(range(result.num_rows), pa.int64()))
 
 
 def run_cached(
-    cache: dict[CacheKey, tuple[list[dict[str, Any]], int]],
+    cache: dict[CacheKey, tuple[pa.Table, int]],
     lock: AbstractContextManager[object],
     max_size: int,
     max_bytes: int,
@@ -154,8 +161,8 @@ def run_cached(
     spec: SearchSpec,
     filters: Mapping[str, str] | None,
     image_bytes: bytes | None,
-    produce: Callable[[], list[dict[str, Any]]],
-) -> list[dict[str, Any]]:
+    produce: Callable[[], pa.Table],
+) -> pa.Table:
     """Return the cached hits for this query, else compute via ``produce`` and
     memoize. Bypassed entirely when ``max_size <= 0`` (cache disabled), so the
     version reads are only paid when the cache is on. Eviction is LRU under TWO
@@ -178,7 +185,7 @@ def run_cached(
         if hit is not None:
             cache[key] = hit  # move-to-end → LRU recency
             return hit[0]
-    result = produce()
+    result = _compacted(produce())
     nbytes = entry_bytes(result)
     if 0 < max_bytes < nbytes:
         return result

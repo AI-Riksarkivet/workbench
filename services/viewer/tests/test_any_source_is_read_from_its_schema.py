@@ -13,7 +13,6 @@ row the table does not hold is a 404.
 from __future__ import annotations
 
 import io
-import json
 import logging
 import shutil
 from collections.abc import Iterator
@@ -25,6 +24,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from tests.arrow_answer import meta, read_table
 from tests.media_catalog import LAKE, RefusingCatalog, namespace_client, write_table
 from tests.openbao import WorkbenchStore
 from viewer.core.config import ViewerSettings, get_viewer_settings
@@ -184,10 +184,12 @@ def test_a_dataset_that_cannot_be_opened_is_said_so_by_the_lists_own_read_and_re
 
 
 def test_a_page_is_sorted_where_lance_orders_the_column(client: TestClient) -> None:
-    page = client.get(ROWS, params={"sort": "n", "order": "desc", "limit": 2, "offset": 1}).json()
+    answer = read_table(client.get(ROWS, params={"sort": "n", "order": "desc", "limit": 2, "offset": 1}))
+    page = meta(answer, "page")
 
     assert ([c["name"] for c in page["columns"] if c["sortable"]], page["total"]) == (["n", "note"], 4)
-    assert [(r["cells"]["n"], r["cells"]["tags"], r["cells"]["embedding"]["dim"]) for r in page["rows"]] == [(3, '["a"]', 2), (2, "[]", 2)]
+    assert [(r["n"], r["tags"], r["embedding"]) for r in answer.to_pylist()] == [(3, ["a"], None), (2, [], None)]
+    assert ([c["dim"] for c in page["columns"] if c["name"] == "embedding"], page["unread"]) == ([2], ["embedding"])
 
 
 @pytest.mark.parametrize(
@@ -205,25 +207,27 @@ def test_what_the_table_cannot_answer_is_refused_with_the_reason(client: TestCli
 
 
 def test_a_text_search_runs_where_a_full_text_index_is(client: TestClient) -> None:
-    page = client.get(ROWS, params={"q": "salt"}).json()
+    rows = read_table(client.get(ROWS, params={"q": "salt"})).to_pylist()
 
-    assert sorted(r["cells"]["note"] for r in page["rows"]) == ["salt and grain", "salt in the harbour"]
+    assert sorted(r["note"] for r in rows) == ["salt and grain", "salt in the harbour"]
 
 
 def test_similar_rows_are_ranked_by_the_indexed_vector_without_the_row_itself(client: TestClient) -> None:
-    page = client.get(ROWS, params={"near": 0, "limit": 1}).json()
+    rows = read_table(client.get(ROWS, params={"near": 0, "limit": 1})).to_pylist()
 
-    assert [r["cells"]["note"] for r in page["rows"]] == ["iron to the works"]
+    assert [r["note"] for r in rows] == ["iron to the works"]
 
 
 def test_a_rows_image_is_named_by_its_bytes_and_served_through_a_signed_url(client: TestClient) -> None:
-    page = client.get("/api/datasets/scans~/tables/scans/rows").json()
-    rows = [client.get(f"/api/datasets/scans~/tables/scans/rows/{r['rowid']}", params={"version": page["version"]}).json() for r in page["rows"]]
-    item = {"role": "cell", "table": page["qualified"], "column": "image", "row": rows[0]["rowid"], "version": page["version"]}
+    answer = read_table(client.get("/api/datasets/scans~/tables/scans/rows"))
+    page = meta(answer, "page")
+    rowids = answer.column("_rowid").to_pylist()
+    rows = [read_table(client.get(f"/api/datasets/scans~/tables/scans/rows/{rowid}", params={"version": page["version"]})) for rowid in rowids]
+    item = {"role": "cell", "table": page["qualified"], "column": "image", "row": rowids[0], "version": page["version"]}
     [signed] = client.post("/api/signed-media", json={"items": [item]}).json()["urls"]
     served = client.get(str(signed["url"]))
 
-    assert ([r["media"] for r in rows], page["qualified"]) == ([{"image": "image/png"}, {}], "scans~scans")
+    assert ([meta(r, "media") for r in rows], page["qualified"]) == ([{"image": "image/png"}, {}], "scans~scans")
     assert (served.status_code, served.headers["content-type"], served.content) == (200, "image/png", _png())
 
 
@@ -231,8 +235,10 @@ def test_a_read_is_bounded_and_what_the_table_does_not_hold_is_not_found(client:
     from viewer.services.plain_rows import DETAIL_CHARS, LIST_ITEMS, MAX_OFFSET
 
     wide = "/api/datasets/archive~/tables/wide/rows"
-    page = client.get(wide).json()
-    row = client.get(f"{wide}/{page['rows'][0]['rowid']}").json()
+    listed = read_table(client.get(wide))
+    page = meta(listed, "page")
+    detail = read_table(client.get(f"{wide}/{listed.column('_rowid')[0].as_py()}"))
+    row = detail.to_pylist()[0]
     misses = [
         client.get(wide, params={"offset": MAX_OFFSET + 1}).status_code,
         client.get(wide, params={"version": 99}).status_code,
@@ -240,11 +246,12 @@ def test_a_read_is_bounded_and_what_the_table_does_not_hold_is_not_found(client:
         client.get(ROWS, params={"near": 99}).status_code,
     ]
 
-    assert (page["max_offset"], len(row["cells"]["text"]), len(json.loads(row["cells"]["items"])), row["cells"]["raw"]) == (
+    assert (page["max_offset"], len(row["text"]), len(row["items"]), row["raw"], meta(detail, "page")["unread"]) == (
         MAX_OFFSET,
         DETAIL_CHARS + 1,
         LIST_ITEMS,
-        {"size": None},
+        None,
+        ["raw"],
     )
     assert misses == [422, 404, 404, 404]
 

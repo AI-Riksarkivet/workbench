@@ -1,6 +1,6 @@
 """One home for the page parameters, and a bound on how deep a caller may go.
 
-The viewer's paged routes share one `PaginationParams` dependency and one `Page[Item]` envelope
+The viewer's paged routes share one `PaginationParams` dependency and one `page_of` envelope
 (`viewer.api.v1.pagination`), with a `MAX_OFFSET` bound on how deep a caller may go. Offset only: the
 viewer's paged routes are bounded listings, and a cursor or keyset sibling belongs beside it the day a
 route needs one.
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pytest
 
-from viewer.api.v1.pagination import MAX_OFFSET, PaginationParams, build_page, guard_offset
+from viewer.api.v1.pagination import MAX_OFFSET, PaginationParams, guard_offset, page_of
 from workbench.exceptions import ValidationError
 
 
@@ -39,14 +39,14 @@ def test_the_boundary_page_is_still_served() -> None:
 def test_the_envelope_computes_what_clients_should_not() -> None:
     """`pages`, `has_next`, `has_prev` come from the server — the reference's anti-pattern is a
     client doing this arithmetic against incomplete data."""
-    page = build_page([1, 2, 3], total=7, params=PaginationParams(page=1, page_size=3))
-    assert (page.total, page.pages, page.has_next, page.has_prev) == (7, 3, True, False)
+    page = page_of(total=7, params=PaginationParams(page=1, page_size=3))
+    assert (page["total"], page["pages"], page["has_next"], page["has_prev"]) == (7, 3, True, False)
 
-    last = build_page([7], total=7, params=PaginationParams(page=3, page_size=3))
-    assert (last.pages, last.has_next, last.has_prev) == (3, False, True)
+    last = page_of(total=7, params=PaginationParams(page=3, page_size=3))
+    assert (last["pages"], last["has_next"], last["has_prev"]) == (3, False, True)
 
 
 def test_an_empty_result_does_not_claim_a_page() -> None:
     """Ceil division on zero is where this kind of helper usually reports `pages=0, has_next=True`."""
-    empty = build_page([], total=0, params=PaginationParams(page=1, page_size=20))
-    assert (empty.pages, empty.has_next, empty.has_prev) == (0, False, False)
+    empty = page_of(total=0, params=PaginationParams(page=1, page_size=20))
+    assert (empty["pages"], empty["has_next"], empty["has_prev"]) == (0, False, False)

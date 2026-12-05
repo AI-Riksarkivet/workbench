@@ -8,17 +8,17 @@ on the documents table.
 """
 
 import logging
-from typing import Any
 
 import httpx
-from fastapi import APIRouter
-from pydantic import computed_field
+import pyarrow as pa
+from fastapi import APIRouter, Response
 from starlette.concurrency import run_in_threadpool
 
 from viewer.api.security import READS_DATASET, CallerDep, CheckerDep, OptionalCallerDep
 from viewer.api.v1.endpoints.chunks import alignments_binding
-from viewer.api.v1.pagination import Page, PaginationDep, build_page
+from viewer.api.v1.pagination import PaginationDep, page_of
 from viewer.schemas.system import ColumnKind, DbFacts, FilterColumn, HealthResponse, VllmPing
+from workbench.arrow_answers import arrow_answer, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.governed.deps import ANONYMOUS_SUBJECT
 from workbench.governed.token_exchange import LakehouseCaller
@@ -165,17 +165,6 @@ def columns(caller: CallerDep, state: StateDep, dataset: DatasetParam = None) ->
     return out
 
 
-class DocumentsPage(Page[dict[str, Any]]):
-    """The shared page envelope plus `docs`, which mirrors `items`: the app's Results panel
-    (`#lib/dock/panels/ResultsPanel.svelte`) and the old annotator app's `DataSelection.svelte` read it.
-    """
-
-    @computed_field
-    @property
-    def docs(self) -> list[dict[str, Any]]:
-        return self.items
-
-
 @router.get("/documents", dependencies=[READS_DATASET])
 def documents(
     caller: CallerDep,
@@ -183,18 +172,19 @@ def documents(
     # THE ESTATE'S SHARED OFFSET PARAMS, and the reason they are a dependency rather than two
     # `Query(...)` arguments: `page: Query(ge=1)` bounds the page NUMBER and therefore bounds nothing
     # — `?page=1000000` derived an offset of 99,999,900 and was served. The guard has to run before
-    # the body, which is the only place refusing is cheap. Wire names are unchanged (`page`,
-    # `per_page`) and so is the 100 ceiling.
+    # the body, which is the only place refusing is cheap. Wire names are `page` and `per_page`, and
+    # the 100 ceiling.
     pagination: PaginationDep,
     dataset: DatasetParam = None,
-) -> DocumentsPage:
-    """Documents gallery: the declared doc-level display fields, paged: a document's key, the titles and details the
-    descriptor names that its table holds (the gallery names a document by its title, never by a column it was not
-    given), and its duration."""
+) -> Response:
+    """Documents gallery: the declared doc-level display fields, paged, as one Arrow IPC stream with the document
+    table's own types: a document's key, the titles and details the descriptor names that its table holds (the gallery
+    names a document by its title, never by a column it was not given), and its duration; the page's envelope in the
+    metadata's ``page``. A dataset that declares no document answers no columns and no rows."""
     handle = dataset_handle(state, dataset, caller)
     shown = _document_columns(handle)
     if shown is None:
-        return DocumentsPage.model_validate(build_page([], total=0, params=pagination).model_dump())
+        return arrow_answer(with_metadata(pa.table({}), page=page_of(total=0, params=pagination)))
     table, columns = shown
     ds = table_dataset(handle, table)
     # `count_rows()` STAYS unconditional. The audit proposed `total if page == 1 else None` and its own
@@ -203,23 +193,23 @@ def documents(
     # unproven saving.
     total = ds.count_rows()
     tbl = ds.to_table(columns=columns, limit=pagination.page_size, offset=pagination.offset)
-    return DocumentsPage.model_validate(build_page(tbl.to_pylist(), total=total, params=pagination).model_dump())
+    return arrow_answer(with_metadata(tbl, page=page_of(total=total, params=pagination)))
 
 
 @router.get("/documents/{doc_id}", dependencies=[READS_DATASET])
-def document(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> dict[str, Any]:
-    """One document's display fields, as the gallery lists them: what names an item opened from a link, which
-    carries its key alone. 404 when the dataset declares no document or holds none by that key."""
+def document(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+    """One document's display fields, as the gallery lists them: what names an item opened from a link, which carries its
+    key alone. One Arrow IPC stream of one row; 404 when the dataset declares no document or holds none by that key."""
     handle = dataset_handle(state, dataset, caller)
     doc_id = validate_doc_key(handle.declared, doc_id)
     shown = _document_columns(handle)
     if shown is None:
         raise NotFoundError("the dataset declares no document")
     table, columns = shown
-    rows = table_dataset(handle, table).to_table(columns=columns, filter=eq(handle.declared.identity.doc_key, doc_id), limit=1).to_pylist()
-    if not rows:
+    found = table_dataset(handle, table).to_table(columns=columns, filter=eq(handle.declared.identity.doc_key, doc_id), limit=1)
+    if found.num_rows == 0:
         raise NotFoundError("no document by that key")
-    return rows[0]
+    return arrow_answer(found)
 
 
 def _document_columns(handle: DatasetHandle) -> tuple[str, list[str]] | None:

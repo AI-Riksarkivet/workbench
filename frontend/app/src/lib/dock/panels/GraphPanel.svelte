@@ -178,7 +178,9 @@
 	// Recoloured, not re-laid-out, when the theme changes.
 	const nodeRgb = $derived.by(() => {
 		const rgb = new Uint8Array(g.nodes.length * 3);
-		g.nodes.forEach((node, i) => rgb.set(nodeColor(node.type, node.videos), i * 3));
+		const { type, videos } = g.nodes;
+		for (let i = 0; i < g.nodes.length; i++)
+			rgb.set(nodeColor(type[i] ?? '', videos[i] ?? 0), i * 3);
 		return rgb;
 	});
 	const markerIndex = $derived(
@@ -195,8 +197,8 @@
 
 	function onPick(index: number | null): void {
 		if (index === null) return;
-		const node = g.nodes[index];
-		if (node) void g.selectEntity(node.id);
+		const id = g.nodes.id[index];
+		if (id !== undefined) void g.selectEntity(id);
 	}
 
 	function onHover(index: number | null, clientX: number, clientY: number): void {
@@ -204,8 +206,11 @@
 			hover = null;
 			return;
 		}
-		const node = g.nodes[index];
-		hover = node ? { name: node.name, type: node.type, x: clientX, y: clientY } : null;
+		const { name, type } = g.nodes;
+		hover =
+			index < g.nodes.length
+				? { name: name[index] ?? '', type: type[index] ?? '', x: clientX, y: clientY }
+				: null;
 	}
 
 	/** Whether a clip has a moment to show: a page corpus's clips have none. */

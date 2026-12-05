@@ -13,11 +13,14 @@
  * A clip opens in the Player panel. Reads go through `#lib/api/graph.api.ts`, as the person; only the latest
  * load writes the state, so an answer for an entity the reader has left is dropped.
  */
-import type {
-	GraphCypherResponse,
-	GraphEntityResponse,
-	GraphMatch,
-	GraphNode,
+import {
+	graphNodesOf,
+	Rows,
+	type GraphCypherResponse,
+	type GraphEdges,
+	type GraphEntityResponse,
+	type GraphMatch,
+	type GraphNodes,
 } from '@workbench/explorer-api';
 import { activeView } from '@workbench/explorer-api/descriptor';
 import { graphEntity, graphMatches, graphSubgraph, runCypher } from '#lib/api/graph.api.ts';
@@ -27,6 +30,9 @@ import { failureText } from '#lib/failure.ts';
 import { fitOf, layoutGraph } from './force-layout.ts';
 
 export type GraphView = 'graph' | 'table' | 'json';
+
+const NO_NODES: GraphNodes = graphNodesOf(Rows.empty());
+const NO_EDGES: GraphEdges = { length: 0, source: [], target: [], description: [] };
 
 class GraphExplorer {
 	/** The dataset this state is for. */
@@ -54,7 +60,8 @@ class GraphExplorer {
 	trail = $state.raw<{ id: string; name: string }[]>([]);
 
 	// The force layout's buffers; `layoutVersion` is the GPU's signal that they changed.
-	nodes = $state.raw<GraphNode[]>([]);
+	/** The laid-out nodes as columns, in the layout's order. */
+	nodes = $state.raw<GraphNodes>(NO_NODES);
 	idToIdx = $state.raw<Map<string, number>>(new Map());
 	nodesX = $state.raw(new Float32Array(0));
 	nodesY = $state.raw(new Float32Array(0));
@@ -103,7 +110,7 @@ class GraphExplorer {
 		this.detailOpen = false;
 		this.selectedId = entity;
 		this.trail = [];
-		this.#layout([], []);
+		this.#layout(NO_NODES, NO_EDGES);
 	}
 
 	/**
@@ -203,11 +210,13 @@ class GraphExplorer {
 		const view = activeView();
 		// The row the results already hold for this clip (the search for the entity found it) is opened as it
 		// is: a page corpus's clip names its document, not which of its pages, and the hit names both.
-		const held = explore.hits.find(
-			(hit) => view.docId(hit) === clip.doc_id && view.body(hit) === clip.text,
-		);
-		if (held) {
-			explore.active = held;
+		// Read from the hits' columns: the document key and the body.
+		const hits = explore.hits;
+		const docs = hits.texts(view.docKeyField);
+		const bodies = view.bodyField ? hits.texts(view.bodyField) : [];
+		const at = docs.findIndex((doc, i) => doc === clip.doc_id && (bodies[i] ?? '') === clip.text);
+		if (at >= 0) {
+			explore.active = hits.row(at);
 			this.#showPlayer();
 			return;
 		}
@@ -284,7 +293,7 @@ class GraphExplorer {
 	}
 
 	/** Lay `nodes` out (`./force-layout.ts`) and fit the camera to them once. */
-	#layout(nodes: GraphNode[], edges: { source: string; target: string }[]): void {
+	#layout(nodes: GraphNodes, edges: GraphEdges): void {
 		const laid = layoutGraph(nodes, edges);
 		this.nodes = nodes;
 		this.idToIdx = laid.idToIdx;

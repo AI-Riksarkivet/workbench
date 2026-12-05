@@ -32,7 +32,6 @@ cancellation are checked between the packets of every stream, a video's included
 
 from __future__ import annotations
 
-import base64
 import io
 import math
 import time
@@ -41,14 +40,17 @@ from typing import Final, Literal
 
 import av
 import numpy as np
+import pyarrow as pa
 from av.audio.stream import AudioStream
 from av.container import InputContainer
 from pydantic import BaseModel
 
+from workbench.arrow_answers import dictionary_encoded
+
 
 #: Buckets per second for a recording short enough to have them all (`MAX_BUCKETS` / this = one hour).
 FINE_RATE: Final = 100
-#: The most buckets one answer carries: three bytes each, so at most 1.08 MB before base64.
+#: The most buckets one answer carries: three bytes each, so at most 1.08 MB.
 MAX_BUCKETS: Final = 360_000
 #: The most seconds of sound decoded.
 MAX_SECONDS: Final = 4 * 3600
@@ -70,7 +72,7 @@ type Cut = Literal["bytes", "length", "time"]
 class Peaks(BaseModel):
     """A recording's waveform levels.
 
-    ``levels`` is base64 of unsigned bytes, three per bucket: the bucket's most negative sample's magnitude, its most
+    ``levels`` is unsigned bytes, three per bucket: the bucket's most negative sample's magnitude, its most
     positive sample, and its loudest channel's RMS, each ``255 * (dBFS - floor_db) / -floor_db`` clamped to 0..255,
     ``rate`` buckets per second from time 0. ``decoded`` is how many seconds the buckets cover, which falls short of
     ``duration`` only when ``cut`` says why. ``audio`` is false for a container with no sound: no buckets, and the
@@ -82,8 +84,25 @@ class Peaks(BaseModel):
     rate: float
     audio: bool
     floor_db: float = FLOOR_DB
-    levels: str
+    levels: bytes
     cut: Cut | None = None
+
+
+def peaks_table(peaks: Peaks) -> pa.Table:
+    """``peaks`` as its answer: one row, the levels a ``binary`` column the browser reads as bytes, ``cut`` a closed text
+    column (`docs/design/data-path.md` §5)."""
+    table = pa.table(
+        {
+            "duration": pa.array([peaks.duration], pa.float64()),
+            "decoded": pa.array([peaks.decoded], pa.float64()),
+            "rate": pa.array([peaks.rate], pa.float64()),
+            "audio": pa.array([peaks.audio], pa.bool_()),
+            "floor_db": pa.array([peaks.floor_db], pa.float64()),
+            "cut": pa.array([peaks.cut], pa.string()),
+            "levels": pa.array([peaks.levels], pa.binary()),
+        }
+    )
+    return dictionary_encoded(table, ["cut"])
 
 
 class _BoundedReader(io.RawIOBase):
@@ -202,7 +221,7 @@ def peaks_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], No
         stream = container.streams.audio[0] if container.streams.audio else None
         duration = _duration_of(container, stream)
         if stream is None:
-            return Peaks(duration=duration, decoded=0.0, rate=float(FINE_RATE), audio=False, levels="")
+            return Peaks(duration=duration, decoded=0.0, rate=float(FINE_RATE), audio=False, levels=b"")
         sample_rate = stream.codec_context.sample_rate or stream.rate or 48_000
         spb = _samples_per_bucket(duration, sample_rate)
         max_samples = MAX_SECONDS * sample_rate
@@ -281,7 +300,7 @@ def peaks_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], No
         decoded=decoded,
         rate=sample_rate / (spb * fold),
         audio=True,
-        levels=base64.b64encode(_levels(folded)).decode("ascii"),
+        levels=_levels(folded),
         cut=cut,
     )
 

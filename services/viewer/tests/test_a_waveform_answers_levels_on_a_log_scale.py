@@ -8,7 +8,6 @@ dBFS, so the quiet second stands well clear of the floor and of the loud one, si
 channel does not pull the RMS down.
 """
 
-import base64
 import io
 import math
 import struct
@@ -21,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from lance import blob_array, blob_field
 
+from tests.arrow_answer import read_table
 from tests.media_catalog import lakehouse_dir, write_table
 from tests.openbao import WorkbenchStore
 from viewer.core.config import ViewerSettings, get_viewer_settings
@@ -65,9 +65,12 @@ def client(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[TestClient]
 
 
 def test_a_quiet_and_a_loud_tone_stand_apart_on_the_decibel_scale_and_silence_is_its_floor(client: TestClient) -> None:
-    answer = client.get("/api/datasets/lake~wh$sound/documents/tones/peaks").json()
+    answered = read_table(client.get("/api/datasets/lake~wh$sound/documents/tones/peaks"))
+    [answer] = answered.to_pylist()
 
-    packed = base64.b64decode(answer["levels"])
+    # The levels are an Arrow column of bytes, three a bucket: nothing to decode on the way to the strip.
+    packed = answer["levels"]
+    assert answered.schema.field("levels").type == pa.binary()
     buckets = [tuple(packed[i : i + 3]) for i in range(0, len(packed), 3)]
     # The middle bucket of each second. A level is 255 × (dBFS + 60) / 60: the quiet tone's peaks at −40.0 dBFS are 85
     # and its RMS at −43.0 is 72; the loud tone's peaks at −6.0 are 229 and its RMS at −9.0 is 217.

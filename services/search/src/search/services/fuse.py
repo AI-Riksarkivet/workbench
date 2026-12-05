@@ -22,7 +22,11 @@ tuned constant nobody remembers tuning is worse than a published one.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Any
+
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from workbench.arrow_answers import compute
 
 
 #: The rank-damping constant. See the module docstring for why 60 and why it is not tuned here.
@@ -33,8 +37,16 @@ DEFAULT_K = 60
 #: comparable across corpora and only the latter carries the engine's own relevance number.
 RRF_SCORE = "_rrf"
 
+#: The provenance column a hit names its dataset by (`postprocess.postprocess_hits`).
+DATASET = "_dataset"
 
-def _identity(hit: dict[str, Any], key_fields: Sequence[str]) -> tuple[Any, ...]:
+#: What separates an identity's fields, and what stands for a null one, in its one text value (ASCII control
+#: characters, which no key segment the services name holds).
+_SEPARATOR = "\x1f"
+_NULL = "\x00"
+
+
+def _identity_fields(tables: Sequence[pa.Table], key_fields: Sequence[str]) -> list[str]:
     """What makes two hits the SAME document.
 
     `_dataset` YES, `_table` NO, and the asymmetry is the whole design:
@@ -47,44 +59,102 @@ def _identity(hit: dict[str, Any], key_fields: Sequence[str]) -> tuple[Any, ...]
       and that agreement is exactly what fusion exists to reward.
 
     Including `_table` here would make nothing ever compound, which quietly degenerates RRF into
-    rank-interleaving — the option that was explicitly NOT chosen.
+    rank-interleaving — the option that was explicitly NOT chosen. A leg of one corpus names no dataset yet (it is
+    stamped after fusion), so `_dataset` is part of the identity where every list carries it.
     """
-    return (hit.get("_dataset"), *(hit.get(f) for f in key_fields))
+    named = bool(tables) and all(DATASET in t.column_names for t in tables)
+    return [*([DATASET] if named else []), *key_fields]
+
+
+def _identity(table: pa.Table, fields: Sequence[str]) -> pa.Array | pa.ChunkedArray:
+    """One text value per hit naming its identity ``fields`` together, a null field as a value of its own: two hits
+    alike but for a field one of them leaves null are different documents, and two that both leave it null are one."""
+    parts = [table.column(field).cast(pa.string()) for field in fields]
+    return compute("binary_join_element_wise", *parts, _SEPARATOR, options=pc.JoinOptions(null_handling="replace", null_replacement=_NULL))
+
+
+def _typed_apart(tables: Sequence[pa.Table]) -> list[pa.Table]:
+    """``tables`` with each column that two of them type differently answered as a dense union of its types, one child
+    per type (named by it), each table's cells in its own type's child: corpora are written by different pipelines, so a
+    shared column name promises nothing about its type (a year as ``int64`` in one corpus and as text in another), and
+    neither a cast nor a promotion may change what a corpus holds. A column of nulls alone (``null``-typed) agrees with
+    any type, as does a column a table lacks; both are nulls of the fused type.
+    """
+    held: dict[str, list[pa.DataType]] = {}
+    for table in tables:
+        for field in table.schema:
+            types = held.setdefault(field.name, [])
+            if not pa.types.is_null(field.type) and field.type not in types:
+                types.append(field.type)
+    apart = {name: types for name, types in held.items() if len(types) > 1}
+    if not apart:
+        return list(tables)
+    out: list[pa.Table] = []
+    for table in tables:
+        for name, types in apart.items():
+            index = table.schema.get_field_index(name)
+            if index >= 0:
+                table = table.set_column(index, pa.field(name, _union_of(types)), _as_union(table.column(index).combine_chunks(), types))
+        out.append(table)
+    return out
+
+
+def _union_of(types: Sequence[pa.DataType]) -> pa.DenseUnionType:
+    return pa.dense_union([pa.field(str(t), t) for t in types], type_codes=list(range(len(types))))
+
+
+def _as_union(column: pa.Array, types: Sequence[pa.DataType]) -> pa.UnionArray:
+    """``column`` as a dense union of ``types``: every cell in its own type's child (a ``null``-typed column's in the
+    first child, as nulls of that type)."""
+    rows = len(column)
+    own = 0 if pa.types.is_null(column.type) else types.index(column.type)
+    children = [pa.array([], t) for t in types]
+    children[own] = pa.nulls(rows, types[own]) if pa.types.is_null(column.type) else column
+    codes = pa.array([own] * rows, pa.int8())
+    offsets = pa.array(range(rows), pa.int32())
+    return pa.UnionArray.from_dense(codes, offsets, children, [str(t) for t in types], list(range(len(types))))
 
 
 def reciprocal_rank_fusion(
-    ranked_lists: Iterable[Sequence[dict[str, Any]]],
+    ranked_lists: Iterable[pa.Table],
     *,
     key_fields: Sequence[str],
     k: int = DEFAULT_K,
     limit: int | None = None,
-) -> list[dict[str, Any]]:
-    """Fuse per-corpus ranked lists into ONE ordering.
+) -> pa.Table:
+    """Fuse ranked tables (each one leg's or one corpus's hits) into ONE ordering, as Arrow operations over them.
 
     Each input must already be ordered best-first — that ordering is the entire signal. Equal scores
     are ordered by what a person would rank them by: the better best rank in any one list, then the
     earlier list (the order the caller gave them: the keyword leg before the vector legs, the corpora
     as requested), then the identity, so the result is deterministic: an unstable order across
     identical requests makes pagination lie, and it is the kind of bug that only shows up under load.
+
+    A document's row is its first occurrence (within one corpus a document appears once, and across corpora the
+    identity separates them); its columns are every list's, null where its list had none, each with its own type where
+    the lists type it alike and as a union of their types where they do not (:func:`_typed_apart`).
     """
-    scored: dict[tuple[Any, ...], float] = {}
-    best: dict[tuple[Any, ...], tuple[int, int]] = {}
-    first_seen: dict[tuple[Any, ...], dict[str, Any]] = {}
-
-    for position, hits in enumerate(ranked_lists):
-        for rank, hit in enumerate(hits):
-            identity = _identity(hit, key_fields)
-            scored[identity] = scored.get(identity, 0.0) + 1.0 / (k + rank + 1)
-            best[identity] = min(best.get(identity, (rank, position)), (rank, position))
-            # Keep the FIRST occurrence: within one corpus a document appears once, and across
-            # corpora the identity already separates them, so this only matters for a malformed
-            # input list — where taking the first is at least deterministic.
-            first_seen.setdefault(identity, hit)
-
-    ordered = sorted(scored.items(), key=lambda pair: (-pair[1], *best[pair[0]], tuple(str(x) for x in pair[0])))
-    fused = []
-    for identity, score in ordered[: limit if limit is not None else len(ordered)]:
-        hit = dict(first_seen[identity])
-        hit[RRF_SCORE] = score
-        fused.append(hit)
-    return fused
+    tables = [t for t in ranked_lists if t.num_rows > 0]
+    if not tables:
+        return pa.table({})
+    fields = _identity_fields(tables, key_fields)
+    lists = len(tables)
+    marked: list[pa.Table] = []
+    for position, table in enumerate(tables):
+        rank = pa.array(range(table.num_rows), pa.int64())
+        marked.append(
+            table.append_column("__key", _identity(table, fields))
+            .append_column("__order", compute("add", compute("multiply", rank, pa.scalar(lists, pa.int64())), pa.scalar(position, pa.int64())))
+            .append_column("__part", compute("divide", pa.scalar(1.0), compute("add", rank, pa.scalar(k + 1, pa.int64())).cast(pa.float64())))
+        )
+    every = pa.concat_tables(_typed_apart(marked), promote_options="permissive")
+    every = every.append_column("__i", pa.array(range(every.num_rows), pa.int64()))
+    fused = every.group_by("__key", use_threads=False).aggregate([("__part", "sum"), ("__order", "min"), ("__i", "min")])
+    ordered = fused.sort_by([("__part_sum", "descending"), ("__order_min", "ascending"), ("__key", "ascending")])
+    if limit is not None:
+        ordered = ordered.slice(0, limit)
+    hits = every.take(ordered.column("__i_min")).drop_columns(["__key", "__order", "__part", "__i"])
+    score = ordered.column("__part_sum")
+    index = hits.schema.get_field_index(RRF_SCORE)
+    field = pa.field(RRF_SCORE, pa.float64())
+    return hits.set_column(index, field, score) if index >= 0 else hits.append_column(field, score)

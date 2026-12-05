@@ -18,6 +18,7 @@
  */
 import {
 	ApiError,
+	Rows,
 	activeView,
 	search,
 	type Document,
@@ -26,6 +27,7 @@ import {
 } from '@workbench/explorer-api';
 import { atlasRows } from '#lib/api/atlas.api.ts';
 import { documentsPage, rowsPage, searchHits } from '#lib/api/explore.api.ts';
+import { rowKeysOf } from './utils.ts';
 
 /** How many more hits one "show more" asks for. */
 export const PAGE_STEP = 30;
@@ -44,7 +46,8 @@ class Explore {
 	dataset = $state<string | null>(null);
 	/** The search as last submitted. */
 	spec = $state<SearchSpec>({ q: '', n: 100, mode: 'fts' });
-	hits = $state.raw<Hit[]>([]);
+	/** The search's hits (or the atlas selection's rows) as the answer's columns; a list builds the rows it shows. */
+	hits = $state.raw<Rows>(Rows.empty());
 	/** The item open in the player. */
 	active = $state.raw<Hit | null>(null);
 	loadingHits = $state(false);
@@ -98,7 +101,7 @@ class Explore {
 		this.#next();
 		this.dataset = dataset;
 		this.spec = { q: '', n: 100, mode: 'fts' };
-		this.hits = [];
+		this.hits = Rows.empty();
 		this.active = null;
 		this.loadingHits = false;
 		this.loadingMore = false;
@@ -129,12 +132,12 @@ class Explore {
 	}
 
 	/** The row a link named, once the search it waited for answered `hits`; null when none waits. */
-	#takeLinked(hits: readonly Hit[]): Hit | null {
+	#takeLinked(hits: Rows): Hit | null {
 		const linked = this.#linked;
 		if (linked === null) return null;
 		this.#linked = null;
-		const view = activeView();
-		return hits.find((hit) => view.rowKey(hit) === linked.key) ?? linked.fallback;
+		const at = rowKeysOf(hits).indexOf(linked.key);
+		return at >= 0 ? hits.row(at) : linked.fallback;
 	}
 
 	/** The browse page's documents, read for the current dataset. */
@@ -184,7 +187,7 @@ class Explore {
 		this.spec = { ...next, n: next.n ?? PAGE_STEP };
 		this.allLoaded = false;
 		if (!this.spec.q && !this.spec.image && !this.spec.topic) {
-			this.hits = [];
+			this.hits = Rows.empty();
 			this.loadingHits = false;
 			return;
 		}
@@ -199,8 +202,8 @@ class Explore {
 			if (result.length < requested) this.allLoaded = true;
 		} catch (e) {
 			if (seq !== this.#seq) return;
-			this.hits = [];
-			this.active = this.#takeLinked([]);
+			this.hits = Rows.empty();
+			this.active = this.#takeLinked(Rows.empty());
 			this.error = failureOf(e);
 		} finally {
 			if (seq === this.#seq) this.loadingHits = false;
@@ -244,7 +247,7 @@ class Explore {
 			this.allLoaded = true;
 		} catch (e) {
 			if (seq !== this.#seq) return;
-			this.hits = [];
+			this.hits = Rows.empty();
 			this.error = failureOf(e);
 		} finally {
 			if (seq === this.#seq) this.loadingHits = false;
@@ -270,7 +273,7 @@ class Explore {
 	}
 
 	/** A search through the data layer, or straight to the client when it carries an image. */
-	#search(spec: SearchSpec): Promise<Hit[]> {
+	#search(spec: SearchSpec): Promise<Rows> {
 		if (spec.image) return search(spec);
 		const { image: _image, ...keyed } = spec;
 		return searchHits({ dataset: this.dataset ?? '', spec: keyed });

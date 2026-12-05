@@ -28,6 +28,7 @@ from typing import Annotated
 import av
 import lance
 import numpy as np
+import pyarrow as pa
 from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
@@ -41,11 +42,9 @@ from viewer.services.derived_views import (
     Abandoned,
     AtlasSpec,
     Budget,
-    DerivedGraph,
     DerivedTree,
     GraphNodeQuery,
     GraphSpec,
-    NodeRows,
     Picks,
     ReadExtent,
     TreeNodeQuery,
@@ -54,7 +53,10 @@ from viewer.services.derived_views import (
     build_atlas,
     build_graph,
     build_tree,
+    graph_body,
+    graph_kept,
     graph_members,
+    graph_unkept,
     name_graph,
     name_tree,
     profile_table,
@@ -62,8 +64,9 @@ from viewer.services.derived_views import (
     tree_json,
     tree_members,
 )
-from viewer.services.peaks import peaks_of
+from viewer.services.peaks import peaks_of, peaks_table
 from viewer.services.plain_rows import ColumnView, columns_of, page_of_rowids
+from workbench.arrow_answers import arrow_answer, arrow_body, arrow_bytes_answer
 from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE
 from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseCaller
@@ -212,20 +215,22 @@ def _json(body: bytes) -> Response:
     return Response(content=body, media_type="application/json", headers=_PRIVATE)
 
 
-def _members(rowids: list[int], extent: ReadExtent) -> bytes:
-    """A node's rows as kept: the read's extent as one line of JSON, then the row ids as int64."""
-    return extent.model_dump_json().encode() + b"\n" + np.asarray(rowids, dtype=np.int64).tobytes()
+def _members(rowids: pa.Array | list[int], extent: ReadExtent) -> bytes:
+    """A node's rows as kept: the read's extent as one line of JSON, then the row ids as uint64."""
+    return extent.model_dump_json().encode() + b"\n" + np.asarray(rowids, dtype=np.uint64).tobytes()
 
 
-def _unmembers(body: bytes) -> tuple[list[int], ReadExtent]:
+def _unmembers(body: bytes) -> tuple[pa.Array, ReadExtent]:
     head, _, rest = body.partition(b"\n")
-    return np.frombuffer(rest, dtype=np.int64).tolist(), ReadExtent.model_validate_json(head)
+    return pa.array(np.frombuffer(rest, dtype=np.uint64)), ReadExtent.model_validate_json(head)
 
 
-async def _page(opened: _Opened, body: bytes, offset: int, limit: int) -> NodeRows:
+async def _page(opened: _Opened, body: bytes, offset: int, limit: int) -> Response:
+    """One page of a node's rows: one Arrow IPC stream as the plain rows' (`plain_rows.page_of_rowids`), the read they
+    were decided over as the page's ``extent``."""
     rowids, extent = _unmembers(body)
-    page = await run_in_threadpool(page_of_rowids, opened.ds, opened.info, opened.qualified, rowids, offset, limit)
-    return NodeRows(**page.model_dump(), extent=extent)
+    page = await run_in_threadpool(page_of_rowids, opened.ds, opened.info, opened.qualified, rowids, offset, limit, extent=extent.model_dump(mode="json"))
+    return arrow_answer(page, headers=_PRIVATE)
 
 
 @router.get("/{dataset_id}/tables/{table}/profile", dependencies=[READS_DATASET])
@@ -266,20 +271,21 @@ async def table_graph(
 ) -> Response:
     """The nodes and edges the picked columns link (an edge table's from and to, or a self-referencing table's id and
     points-to), the heaviest kept, each node with its typed key and the rows naming it, and what the rows read say of
-    them. The links are built once for every label and colour, which are read for the nodes drawn alone.
-    Answers ``DerivedGraph``; 400 for a pick the table cannot answer, 503 with Retry-After while every slot is taken."""
+    them. The links are built once for every label and colour, which are read for the nodes drawn alone. Answers two
+    Arrow parts, ``nodes`` and ``edges`` (`derived_views.graph_body`); 400 for a pick the table cannot answer, 503 with
+    Retry-After while every slot is taken."""
     opened = await _open(state, caller, dataset_id, table, spec.version)
 
     def structure(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
-        return strict_json(build_graph(ds, columns, spec, within=within))
+        return graph_kept(build_graph(ds, columns, spec, within=within))
 
-    graph = DerivedGraph.model_validate_json(await _answer(request, state, settings, opened, "graph", spec.structure_key(), structure, heavy=True))
+    graph = graph_unkept(await _answer(request, state, settings, opened, "graph-structure", spec.structure_key(), structure, heavy=True))
 
     def named(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         within.check()
-        return strict_json(name_graph(ds, columns, spec, graph))
+        return graph_body(name_graph(ds, columns, spec, graph))
 
-    return _json(await _answer(request, state, settings, opened, "graph-named", spec.cache_key(), named, heavy=False))
+    return arrow_bytes_answer(await _answer(request, state, settings, opened, "graph-arrow", spec.cache_key(), named, heavy=False), headers=_PRIVATE)
 
 
 @router.get("/{dataset_id}/tables/{table}/graph/check", dependencies=[READS_DATASET])
@@ -299,9 +305,9 @@ async def table_graph_check(
 @router.get("/{dataset_id}/tables/{table}/graph/rows", dependencies=[READS_DATASET])
 async def table_graph_rows(
     request: Request, caller: CallerDep, state: StateDep, settings: SettingsDep, dataset_id: str, table: TableParam, query: Annotated[GraphNodeQuery, Query()]
-) -> NodeRows:
+) -> Response:
     """One page of the rows that name the graph's node ``key`` (as its from or to, or its id or points-to), in the read
-    the graph was drawn from: the rows the node's count counted. Answers ``NodeRows``."""
+    the graph was drawn from: the rows the node's count counted, as the plain rows' Arrow answer."""
     opened = await _open(state, caller, dataset_id, table, query.version)
     spec = GraphSpec.model_validate(query.model_dump(exclude={"key", "offset", "limit"}))
 
@@ -350,9 +356,10 @@ async def table_tree_check(
 @router.get("/{dataset_id}/tables/{table}/tree/rows", dependencies=[READS_DATASET])
 async def table_tree_rows(
     request: Request, caller: CallerDep, state: StateDep, settings: SettingsDep, dataset_id: str, table: TableParam, query: Annotated[TreeNodeQuery, Query()]
-) -> NodeRows:
+) -> Response:
     """One page of the rows the tree's node ``key`` stands for (the rows at or below it; a "(itself)" leaf's, the rows
-    at it alone), in the read the tree was drawn from: the rows the node's count counted. Answers ``NodeRows``."""
+    at it alone), in the read the tree was drawn from: the rows the node's count counted, as the plain rows' Arrow
+    answer."""
     opened = await _open(state, caller, dataset_id, table, query.version)
     spec = TreeSpec.model_validate(query.model_dump(exclude={"key", "offset", "limit"}))
     key = query.tree_key()
@@ -377,7 +384,7 @@ async def document_peaks(
     a decibel scale, decoded once from the document's media blob as a stream and kept per (dataset, documents table,
     version, document) under the levels' own key, so no answer of another format is ever served from the cache
     (`viewer.services.peaks`). Read as the caller like every door here, the document id checked against the dataset's
-    identity before any read. Answers ``Peaks``; 404 for a dataset with no documents table, a document it does not hold
+    identity before any read. Answers one Arrow row (`viewer.services.peaks.peaks_table`), the levels a binary column; 404 for a dataset with no documents table, a document it does not hold
     or an empty media cell, and for a media file that is not where its row resolves to (it names where it looked), 403
     for media outside every location the dataset's source declares, 422 for media in a plain binary column or in no container FFmpeg reads, 503 with Retry-After
     while every build slot is taken."""
@@ -408,8 +415,8 @@ async def document_peaks(
 
         try:
             with blob:
-                return peaks_of(blob, check=still_wanted).model_dump_json().encode()
+                return arrow_body(peaks_table(peaks_of(blob, check=still_wanted)))
         except av.FFmpegError as exc:
             raise UnreadableMedia(f"document {doc!r}'s media could not be decoded: {exc}") from exc
 
-    return _json(await _answer(request, state, settings, opened, "levels-dbfs", doc, build, heavy=True))
+    return arrow_bytes_answer(await _answer(request, state, settings, opened, "levels-arrow", doc, build, heavy=True), headers=_PRIVATE)

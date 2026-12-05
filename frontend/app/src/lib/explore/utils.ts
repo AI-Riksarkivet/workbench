@@ -1,3 +1,4 @@
+import type { Rows } from '@workbench/explorer-api';
 import { activeView, type Row } from '@workbench/explorer-api/descriptor';
 
 /** shadcn-svelte's standard `cn` helper: clsx for conditionals, twMerge for conflicts. */
@@ -25,6 +26,14 @@ export function queryTerms(q: string): string[] {
 /** Stable identity key for a row, composed from the dataset descriptor's
  *  identity key fields (replaces the old hardcoded doc/speech/chunk shape). */
 export const hitKey = (h: Row): string => activeView().rowKey(h);
+
+/** Each row's {@link hitKey}, read from the identity key columns of an answer rather than from a row object. */
+export function rowKeysOf(rows: Rows): string[] {
+	const columns = activeView().keyFields.map((field) => rows.texts(field));
+	return Array.from({ length: rows.length }, (_, i) =>
+		columns.map((column) => column[i] ?? '').join('|'),
+	);
+}
 
 /**
  * Build a highlighter that wraps `terms` in <mark>…</mark> inside HTML-escaped

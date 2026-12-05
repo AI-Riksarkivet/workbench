@@ -19,7 +19,8 @@ import logging
 from typing import Annotated
 
 import lance
-from fastapi import APIRouter, Path, Query
+import pyarrow as pa
+from fastapi import APIRouter, Path, Query, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -28,14 +29,13 @@ from viewer.services.derived_views import VECTOR_MAX_DIM
 from viewer.services.plain_rows import (
     MAX_OFFSET,
     MAX_PAGE,
-    Row,
-    RowsPage,
     RowsQuery,
     SortOrder,
     at_version,
     read_page,
     read_row,
 )
+from workbench.arrow_answers import arrow_answer
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy
 from workbench.lancekit.introspect import TableInfo
@@ -293,9 +293,10 @@ async def table_rows(
     near: Annotated[int | None, Query(ge=0)] = None,
     vector: Annotated[str | None, Query(max_length=256)] = None,
     version: Annotated[int | None, Query(ge=1)] = None,
-) -> RowsPage:
+) -> Response:
     """One page of a table's rows, from its schema alone, read as the caller: in table order or sorted, a full-text
-    search's hits where a full-text index is, or the rows most like one where a vector index is (400 otherwise)."""
+    search's hits where a full-text index is, or the rows most like one where a vector index is (400 otherwise). One
+    Arrow IPC stream of the rows as Lance reads them (`viewer.services.plain_rows.read_page`)."""
     query = RowsQuery(
         offset=offset,
         limit=limit,
@@ -308,12 +309,12 @@ async def table_rows(
         version=version,
     )
 
-    def _read() -> RowsPage:
+    def _read() -> pa.Table:
         handle = dataset_handle(state, dataset_id, caller)
         ds, info = table_at(handle, table, query.version)
         return read_page(ds, info, handle.qualified_table(table), query)
 
-    return await run_in_threadpool(_read)
+    return arrow_answer(await run_in_threadpool(_read))
 
 
 @router.get("/datasets/{dataset_id}/tables/{table}/rows/{rowid}", dependencies=[READS_DATASET])
@@ -324,12 +325,13 @@ async def table_row(
     table: TableParam,
     rowid: Annotated[int, Path(ge=0)],
     version: Annotated[int | None, Query(ge=1)] = None,
-) -> Row:
-    """One row in full, at the version its page was read at, with the media type of each binary cell that names one."""
+) -> Response:
+    """One row in full, at the version its page was read at, with the media type of each blob cell that names one: one
+    Arrow IPC stream of one row (`viewer.services.plain_rows.read_row`)."""
 
-    def _read() -> Row:
+    def _read() -> pa.Table:
         handle = dataset_handle(state, dataset_id, caller)
         ds, info = table_at(handle, table, version)
-        return read_row(ds, info, rowid, handle.source)
+        return read_row(ds, info, handle.qualified_table(table), rowid, handle.source)
 
-    return await run_in_threadpool(_read)
+    return arrow_answer(await run_in_threadpool(_read))

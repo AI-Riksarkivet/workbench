@@ -27,7 +27,9 @@ import jwt
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
+from lance import blob_array, blob_field
 
+from tests.arrow_answer import meta, read_table
 from tests.identity import (
     CLIENT_ID,
     CLIENT_SECRET,
@@ -398,12 +400,19 @@ def test_the_default_dataset_is_read_only_by_its_sources_readers_whatever_else_t
     a query parameter that names no dataset the door reads (an unknown ``table``, a ``corpus`` it takes no notice of)
     neither stands in for the default nor hides it, so the declared reader is answered and a signed-in stranger refused.
     The reader's rows are kept by their browser alone, a text cell cut and a cell of bytes that are no UTF-8 answered as
-    null, each named on its row."""
+    null, each named on its row, the row table's own and those joined on from its document's alike."""
     dex = Provider("dex")
     root = tmp_path / "catalog"
     rows = pa.table({"doc_id": ["a"], "text": [LONG_TEXT], "blob": pa.array([b"\xff\xfe\x00"], pa.binary())})
-    declared = {**_DESCRIPTOR, "display": {"title": ["doc_id"], "body": "text", "metadata": [{"field": "blob", "label": "Blob"}]}}
+    declared = {
+        **_DESCRIPTOR,
+        "document": {"table": "docs", "media_blob": "media"},
+        "display": {"title": ["doc_id", "heading"], "body": "text", "metadata": [{"field": "blob", "label": "Blob"}, {"field": "scan", "label": "Scan"}]},
+    }
     write_table(root, ["wh", "ns", "chunks"], rows, descriptor=declared)
+    documents = pa.schema([pa.field("doc_id", pa.string()), blob_field("media"), pa.field("heading", pa.string()), pa.field("scan", pa.binary())])
+    docs = {"doc_id": ["a"], "media": blob_array([b"\x00"]), "heading": [LONG_TEXT], "scan": [b"\xff\xd8\xff"]}
+    write_table(root, ["wh", "ns", "docs"], pa.table(docs, schema=documents))
     settings = ViewerSettings.model_validate(
         {
             "WORKBENCH_SOURCES": [
@@ -435,11 +444,14 @@ def test_the_default_dataset_is_read_only_by_its_sources_readers_whatever_else_t
         dex.close()
 
     assert answered == {"reader": [200] * len(DEFAULT_READS), "stranger": [403] * len(DEFAULT_READS)}
-    [row] = listed.json()["items"]
-    assert (listed.headers["cache-control"], row["text"], row["blob"], row["_cut"], row["_binary"]) == (
+    answer = read_table(listed)
+    [row] = answer.to_pylist()
+    assert (listed.headers["cache-control"], row["text"], row["blob"], row["heading"], row["scan"], meta(answer, "cut_at"), meta(answer, "binary")) == (
         "private, no-cache",
         LONG_TEXT[:8192],
         None,
-        ["text"],
-        ["blob"],
+        LONG_TEXT[:8192],
+        None,
+        8192,
+        ["blob", "scan"],
     )

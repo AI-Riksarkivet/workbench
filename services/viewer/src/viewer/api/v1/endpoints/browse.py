@@ -7,13 +7,14 @@ table's own order at its current version, so the app browses them, opens one, an
 as it does search results.
 """
 
-from typing import Any, Final
+from typing import Final
 
 from fastapi import APIRouter, Response
 
 from viewer.api.security import READS_DATASET, CallerDep
-from viewer.api.v1.endpoints.atlas import finalize_hits, hit_columns
-from viewer.api.v1.pagination import Page, PaginationDep, build_page
+from viewer.api.v1.endpoints.atlas import finalize_hits, hit_columns, read_hits
+from viewer.api.v1.pagination import PaginationDep, page_of
+from workbench.arrow_answers import arrow_answer, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.registry import table_dataset
 from workbench.media.deps import DatasetParam, StateDep
@@ -27,14 +28,14 @@ LISTED_TEXT_CHARS: Final = 8192
 
 
 @router.get("/rows", dependencies=[READS_DATASET])
-def rows(caller: CallerDep, state: StateDep, pagination: PaginationDep, response: Response, dataset: DatasetParam = None) -> Page[dict[str, Any]]:
-    """The declared row table's rows as hits, paged (the shared offset bounds, `viewer.api.v1.pagination`), each text cell
-    cut at `LISTED_TEXT_CHARS` and a binary cell answered as null, each named on its row (`atlas.finalize_hits`). A
-    person's own read, so kept by their browser alone (`private`) and revalidated on each use.
+def rows(caller: CallerDep, state: StateDep, pagination: PaginationDep, dataset: DatasetParam = None) -> Response:
+    """The declared row table's rows as hits, paged (the shared offset bounds, `viewer.api.v1.pagination`): one Arrow IPC
+    stream with the row table's own types, each text cell cut at the read to `LISTED_TEXT_CHARS` and a binary cell never
+    read (`atlas.read_hits`), the page's envelope in the metadata's ``page``. A person's own read, so kept by their
+    browser alone (`private`) and revalidated on each use.
 
     404 for a dataset that declares no row table: there is nothing to list, and the app offers no browse of rows on it.
     """
-    response.headers["Cache-Control"] = "private, no-cache"
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
     if declared.search is None:
@@ -42,5 +43,7 @@ def rows(caller: CallerDep, state: StateDep, pagination: PaginationDep, response
     ds = table_dataset(handle, declared.search.row_table)
     # An unfiltered count is answered from the fragments' metadata, not a scan (`system.documents`).
     total = ds.count_rows()
-    table = ds.to_table(columns=hit_columns(declared, set(ds.schema.names)), limit=pagination.page_size, offset=pagination.offset)
-    return build_page(finalize_hits(handle, table.to_pylist(), text_max=LISTED_TEXT_CHARS), total=total, params=pagination)
+    columns = hit_columns(declared, set(ds.schema.names))
+    table = read_hits(handle, ds, columns, text_max=LISTED_TEXT_CHARS, limit=pagination.page_size, offset=pagination.offset)
+    page = with_metadata(finalize_hits(handle, table), page=page_of(total=total, params=pagination))
+    return arrow_answer(page, headers={"Cache-Control": "private, no-cache"})

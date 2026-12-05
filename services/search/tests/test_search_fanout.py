@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 from search.api.v1 import router as router_mod
@@ -54,9 +55,10 @@ def _install(
             raise ValidationError(f"corpus {dataset_id} has no search bindings")
         return _Handle(str(dataset_id), ["doc_id"])
 
-    def cached(_state: Any, handle: _Handle, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+    def cached(_state: Any, handle: _Handle, *_a: Any, **_kw: Any) -> pa.Table:
         searched.append(handle.descriptor.id)
-        return results.get(handle.descriptor.id, [])
+        rows = results.get(handle.descriptor.id, [])
+        return pa.Table.from_pylist(rows) if rows else pa.table({})
 
     monkeypatch.setattr(router_mod, "dataset_handle", dataset_handle)
     monkeypatch.setattr(router_mod, "_cached_search", cached)
@@ -81,7 +83,7 @@ def fan(corpora: list[str], **kw: Any) -> list[dict[str, Any]]:
     # Request would add setup that proves nothing about the fan-out.
     state: Any = None
     request: Any = _Request()
-    return router_mod._fused_search(state, corpora, request, _spec(kw.pop("n", 10)), None, None, ANONYMOUS_CALLER)
+    return router_mod._fused_search(state, corpora, request, _spec(kw.pop("n", 10)), None, None, ANONYMOUS_CALLER).to_pylist()
 
 
 def test_the_result_is_RANK_fused_not_score_sorted(monkeypatch: pytest.MonkeyPatch) -> None:

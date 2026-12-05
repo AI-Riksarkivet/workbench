@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, cast
 
+import pyarrow as pa
 import pytest
 
 from search.services import frames, service, similar
@@ -55,10 +56,7 @@ class _Raises:
 
         return _chain
 
-    def to_list(self) -> list[dict[str, Any]]:
-        raise self._exc
-
-    def to_pylist(self) -> list[dict[str, Any]]:
+    def to_arrow(self) -> Any:  # noqa: ANN401 — never returns
         raise self._exc
 
 
@@ -77,8 +75,8 @@ class _Table:
     def search(self, *_a: object, **_k: object) -> _Raises:
         return _Raises(self._exc)
 
-    def to_table(self, *_a: object, **_k: object) -> _Raises:
-        return _Raises(self._exc)
+    def to_table(self, *_a: object, **_k: object) -> Any:  # noqa: ANN401 — a Lance dataset's read, which raises
+        raise self._exc
 
 
 class _Vec:
@@ -156,7 +154,7 @@ def _outage_propagates(call: Any) -> None:  # noqa: ANN401 — any zero-arg call
 
 
 class TestVectorSearch:
-    def _search(self, exc: Exception) -> list[dict[str, Any]]:
+    def _search(self, exc: Exception) -> pa.Table:
         return nearest.vector_search(_Table(exc, ["v"]), [0.0], "v", payload_columns=["doc_id"], n=5, where="n = 1")
 
     def test_an_outage_is_not_a_400(self) -> None:
@@ -168,7 +166,7 @@ class TestVectorSearch:
 
 
 class TestFtsSearch:
-    def _search(self, exc: Exception) -> list[dict[str, Any]]:
+    def _search(self, exc: Exception) -> pa.Table:
         return service._search_fts(_ctx(_target(exc, fts=FtsBinding(table="chunks", column="body"))))
 
     def test_an_outage_is_not_a_400(self) -> None:
@@ -180,7 +178,7 @@ class TestFtsSearch:
 
 
 class TestHybridSearch:
-    def _search(self, exc: Exception) -> list[dict[str, Any]]:
+    def _search(self, exc: Exception) -> pa.Table:
         target = _target(
             exc,
             fts=FtsBinding(table="chunks", column="body"),
@@ -199,7 +197,7 @@ class TestHybridSearch:
 class TestBrowseScan:
     """`run_search`'s filter-only browse leg — a topic facet clicked with no query text."""
 
-    def _run(self, monkeypatch: pytest.MonkeyPatch, exc: Exception) -> list[dict[str, Any]]:
+    def _run(self, monkeypatch: pytest.MonkeyPatch, exc: Exception) -> pa.Table:
         monkeypatch.setattr(service, "resolve_target", lambda _handle, _table=None: _target(exc))
         return service.run_search(
             cast("DatasetHandle", _StubHandle()),
@@ -218,8 +216,8 @@ class TestBrowseScan:
 
 
 class TestFrameJoin:
-    def _join(self, exc: Exception) -> list[dict[str, Any]]:
-        return frames.frames_to_row_hits(_target(exc), [{"doc_id": "a", "_distance": 0.1}], None)
+    def _join(self, exc: Exception) -> pa.Table:
+        return frames.frames_to_row_hits(_target(exc), pa.Table.from_pylist([{"doc_id": "a", "_distance": 0.1}]), None)
 
     def test_an_outage_is_not_a_400(self) -> None:
         _outage_propagates(lambda: self._join(OUTAGE))
@@ -230,7 +228,7 @@ class TestFrameJoin:
 
 
 class TestSeedLookup:
-    def _seed(self, exc: Exception) -> list[float]:
+    def _seed(self, exc: Exception) -> Any:  # noqa: ANN401 — never returns
         return similar.seed_vector(_Table(exc, ["v"]), where="doc_id = 'a'", column="v")
 
     def test_an_outage_is_not_a_400(self) -> None:

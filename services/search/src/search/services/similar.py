@@ -19,8 +19,12 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 from pydantic import BaseModel, Field
 
+from workbench.arrow_answers import compute
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.keys import chunk_key_filter
@@ -101,7 +105,7 @@ def key_predicate(declared: Declared, key: str) -> str:
     return chunk_key_filter(declared, values[identity.doc_key], rest)
 
 
-def seed_vector(table: Any, *, where: str, column: str) -> list[float]:
+def seed_vector(table: Any, *, where: str, column: str) -> np.ndarray:
     """The seed row's own embedding, read from the declared column.
 
     Three refusals, each of which would otherwise be a plausible-looking wrong answer:
@@ -119,31 +123,33 @@ def seed_vector(table: Any, *, where: str, column: str) -> list[float]:
         raise ValidationError(f"this corpus declares a vector column {column!r} its table does not carry")
 
     try:
-        rows = table.search().where(where).select([column]).limit(1).to_list()
+        rows = table.search().where(where).select([column]).limit(1).to_arrow()
     except Exception as e:
         if not is_caller_input_error(e):
             raise
         logger.warning("seed lookup failed", exc_info=True)
         raise ValidationError("seed lookup failed") from e
 
-    if not rows:
+    if rows.num_rows == 0:
         raise NotFoundError("no row with that key")
 
-    vec = rows[0].get(column)
-    if vec is None or len(vec) == 0:
+    cell = rows.column(column)[0]
+    if not cell.is_valid or len(cell) == 0:
         raise NotFoundError("that row has no embedding yet — it has not been through the vector stage")
-    return list(vec)
+    return cell.values.to_numpy(zero_copy_only=False)
 
 
-def drop_seed(hits: list[dict[str, Any]], key: str, key_fields: Sequence[str]) -> list[dict[str, Any]]:
+def drop_seed(hits: pa.Table, key: str, key_fields: Sequence[str]) -> pa.Table:
     """Every neighbour except the seed itself.
 
     The seed's distance is 0, so it always ranks first — a "more like this" whose best answer is the
     thing you clicked wastes a row of the grid and reads as broken.
 
-    Compared as STRINGS on purpose. Key fields are mixed types (a string doc id beside integer
-    speech/chunk ids), Lance returns the integers as ints, and the key path is text — so `3 != "3"`
-    would silently never match and the seed would survive every single time.
+    Compared as TEXT on purpose. Key fields are mixed types (a string doc id beside integer
+    speech/chunk ids), and the key path is text — so each hit's key is its fields cast to text and joined as the path
+    joins them, and an integer `3` reads as `"3"`.
     """
-    seed = tuple(key.split(KEY_SEP))
-    return [hit for hit in hits if tuple(str(hit.get(f)) for f in key_fields) != seed]
+    if hits.num_rows == 0:
+        return hits
+    path = compute("binary_join_element_wise", *(hits.column(f).cast(pa.string()) for f in key_fields), KEY_SEP)
+    return hits.filter(pc.fill_null(compute("not_equal", path, pa.scalar(key)), True))

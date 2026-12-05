@@ -24,27 +24,17 @@ import re
 import threading
 import weakref
 from collections import OrderedDict
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Final
 
 import lance_graph as lg
-from fastapi import APIRouter, Query
+import pyarrow as pa
+import pyarrow.compute as pc
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict
 
 from viewer.api.security import READS_DATASET, CallerDep
-from viewer.schemas.graph import (
-    CypherResponse,
-    EntityClip,
-    EntityCooccur,
-    EntityDetail,
-    EntityMatch,
-    EntityNeighbor,
-    GraphEdge,
-    GraphEntityResponse,
-    GraphNode,
-    GraphSearchResponse,
-    GraphStatusResponse,
-    SubgraphResponse,
-)
+from viewer.schemas.graph import GraphStatusResponse
+from workbench.arrow_answers import CLOSED_TEXT, arrow_answer, compute, constant, key_of, part, take_matching, with_metadata
 from workbench.lancekit import capability_tables
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
@@ -162,19 +152,19 @@ def _kg_tables(declared: Declared) -> _KgTables | None:
 
 
 class _GraphResources(BaseModel):
-    """Cached, request-shared graph handles + precomputed lookups.
+    """Cached, request-shared graph handles and the tables derived once from them.
 
-    Holds the live :class:`CypherEngine` (which keeps its four pyarrow tables
-    alive) plus small dicts/lists derived once so the non-Cypher routes
-    (status, search, subgraph) are pure in-memory ops.
+    Holds the live :class:`CypherEngine` (which keeps its four pyarrow tables alive), the entities with each one's
+    count of documents (``nodes``: ``entity_id``, ``name``, ``entity_type``, ``mention_count`` as the entities table
+    holds them, and ``videos``) and the relationships (``rels``: ``source``, ``target``, ``description``), so the
+    non-Cypher routes (status, search, subgraph) are Arrow operations over tables in memory.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     engine: Any  # lance_graph.CypherEngine
-    ent_by_id: dict[str, dict[str, Any]]
-    ent_videos: dict[str, int]
-    rels: list[tuple[str, str, str]]
+    nodes: pa.Table
+    rels: pa.Table
     n_mentions: int
     n_videos: int
     clip_title_column: str | None
@@ -303,28 +293,26 @@ def _build_resources(handle: DatasetHandle, names: _KgTables) -> _GraphResources
     )
     engine = lg.CypherEngine(cfg, tables)
 
-    ent_by_id = {
-        row[_ENTITY_ID_COL]: {
-            "name": row[_ENTITY_NAME_COL],
-            "entity_type": row[_ENTITY_TYPE_COL],
-            "mention_count": int(row[_ENTITY_MENTIONS_COL]),
-        }
-        for row in tables["Entity"].to_pylist()
-    }
-    chunk_doc = {r[_CHUNK_ID_COL]: r[_CHUNK_DOC_COL] for r in tables["Chunk"].to_pylist()}
-    ent_videos: dict[str, set[str]] = {}
-    for m in tables["MENTIONS"].to_pylist():
-        doc = chunk_doc.get(m[_MENTION_TARGET_COL])
-        if doc is not None:
-            ent_videos.setdefault(m[_MENTION_SOURCE_COL], set()).add(doc)
-    rels = [(r[_REL_SOURCE_COL], r[_REL_TARGET_COL], r.get(_REL_DESCRIPTION_COL) or "") for r in tables["RELATIONSHIP"].to_pylist()]
+    chunks, mentions, relationships = tables["Chunk"], tables["MENTIONS"], tables["RELATIONSHIP"]
+    # Each mention's document (the chunk it names), then how many distinct documents name each entity.
+    docs = take_matching(mentions, key_of(mentions, [_MENTION_TARGET_COL]), chunks, key_of(chunks, [_CHUNK_ID_COL])).column(_CHUNK_DOC_COL)
+    named = pa.table({"e": mentions.column(_MENTION_SOURCE_COL), "d": docs}).filter(compute("is_valid", docs))
+    videos = named.group_by("e").aggregate([("d", "count_distinct")])
+    entities = tables["Entity"].select([_ENTITY_ID_COL, _ENTITY_NAME_COL, _ENTITY_TYPE_COL, _ENTITY_MENTIONS_COL])
+    counted = take_matching(entities, key_of(entities, [_ENTITY_ID_COL]), videos, key_of(videos, ["e"])).column("d_count_distinct")
+    nodes = entities.append_column(pa.field("videos", pa.int64()), pc.fill_null(counted, 0).cast(pa.int64()))
+    description = (
+        relationships.column(_REL_DESCRIPTION_COL) if _REL_DESCRIPTION_COL in relationships.column_names else pa.nulls(relationships.num_rows, pa.string())
+    )
+    rels = pa.table(
+        {"source": relationships.column(_REL_SOURCE_COL), "target": relationships.column(_REL_TARGET_COL), "description": pc.fill_null(description, "")}
+    )
     return _GraphResources(
         engine=engine,
-        ent_by_id=ent_by_id,
-        ent_videos={k: len(v) for k, v in ent_videos.items()},
+        nodes=nodes,
         rels=rels,
-        n_mentions=tables["MENTIONS"].num_rows,
-        n_videos=len(set(chunk_doc.values())),
+        n_mentions=mentions.num_rows,
+        n_videos=len(compute("unique", chunks.column(_CHUNK_DOC_COL))),
         clip_title_column=_clip_title_column(handle.declared),
     )
 
@@ -354,27 +342,16 @@ def _resources(state: AppState, handle: DatasetHandle) -> _GraphResources | None
     return _cache_for(state).get_or_build((handle.id, versions), lambda: _build_resources(handle, names))
 
 
-def _node(res: _GraphResources, entity_id: str) -> GraphNode | None:
-    props = res.ent_by_id.get(entity_id)
-    if props is None:
-        return None
-    return GraphNode(
-        id=entity_id,
-        name=props["name"],
-        type=props["entity_type"],
-        mentions=props["mention_count"],
-        videos=res.ent_videos.get(entity_id, 0),
-    )
+def _entity(res: _GraphResources, entity_id: str) -> pa.Table:
+    """The entity ``entity_id`` names, as its row of the entities (none for an unknown id)."""
+    return res.nodes.filter(compute("equal", res.nodes.column(_ENTITY_ID_COL), pa.scalar(entity_id)))
 
 
-def _cell(value: Any) -> str | float | int | None:
-    return value if value is None or isinstance(value, str | int | float) else str(value)
-
-
-def _run_rows(res: _GraphResources, cypher: str) -> list[dict[str, Any]]:
-    """Execute read Cypher and return rows as dicts (raises on a bad query)."""
-    result = res.engine.execute(cypher)
-    return result.to_pylist() if hasattr(result, "to_pylist") else list(result)
+def _not_built(*parts: str) -> Response:
+    """The answer of a dataset whose graph is not built: each part empty, ``built: false`` on the first."""
+    tables = [part(pa.table({}), name) for name in parts] if parts else [pa.table({})]
+    tables[0] = with_metadata(tables[0], built=False)
+    return arrow_answer(*tables)
 
 
 @router.get("/status", dependencies=[READS_DATASET])
@@ -385,8 +362,8 @@ def get_status(caller: CallerDep, state: StateDep, dataset: DatasetParam = None)
         return GraphStatusResponse(built=False)
     return GraphStatusResponse(
         built=True,
-        entities=len(res.ent_by_id),
-        relations=len(res.rels),
+        entities=res.nodes.num_rows,
+        relations=res.rels.num_rows,
         mentions=res.n_mentions,
         videos=res.n_videos,
     )
@@ -400,137 +377,133 @@ class CypherRequest(BaseModel):
 
 
 @router.post("/cypher", dependencies=[READS_DATASET])
-def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, dataset: DatasetParam = None) -> CypherResponse:
-    """Run arbitrary read Cypher; invalid queries return ``error`` (HTTP 200)."""
+def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, dataset: DatasetParam = None) -> Response:
+    """Run arbitrary read Cypher: one Arrow IPC stream, the engine's answer as it is, ``built`` and ``error`` in the
+    metadata; an invalid query answers no columns with its ``error`` (HTTP 200)."""
     res = _resources(state, dataset_handle(state, dataset, caller))
     if res is None:
-        return CypherResponse(built=False)
+        return _not_built()
     raw = body.query.strip()
-    if not raw:
-        return CypherResponse(built=True, error="Empty query.")
     statements = [s for s in raw.split(";") if s.strip()]
-    if len(statements) > 1:
-        return CypherResponse(built=True, error="Only a single statement is allowed.")
-    query = statements[0].strip()
-    query = _enforce_limit(query, max(1, min(body.limit, _MAX_LIMIT)))
+    error: str | None = None
+    if not raw:
+        error = "Empty query."
+    elif len(statements) > 1:
+        error = "Only a single statement is allowed."
+    if error is not None:
+        return arrow_answer(with_metadata(pa.table({}), built=True, error=error))
+    query = _enforce_limit(statements[0].strip(), max(1, min(body.limit, _MAX_LIMIT)))
     try:
-        rows = _run_rows(res, query)
+        result = res.engine.execute(query)
     except Exception as exc:
-        return CypherResponse(built=True, error=f"{type(exc).__name__}: {exc}")
-    columns = list(rows[0].keys()) if rows else []
-    return CypherResponse(
-        built=True,
-        columns=columns,
-        rows=[[_cell(row.get(c)) for c in columns] for row in rows],
-    )
+        return arrow_answer(with_metadata(pa.table({}), built=True, error=f"{type(exc).__name__}: {exc}"))
+    return arrow_answer(with_metadata(result, built=True))
 
 
 @router.get("/search", dependencies=[READS_DATASET])
-def search_entities(caller: CallerDep, q: str, state: StateDep, dataset: DatasetParam = None) -> GraphSearchResponse:
-    """Entity-name substring matches (top 10 by mention count). ``q`` never hits Cypher."""
+def search_entities(caller: CallerDep, q: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+    """Entity-name substring matches (top 10 by mention count): one Arrow IPC stream of the entities' rows with their
+    ``videos``, ``built`` in the metadata. ``q`` never hits Cypher."""
     res = _resources(state, dataset_handle(state, dataset, caller))
     if res is None:
-        return GraphSearchResponse(built=False)
+        return _not_built()
     needle = q.strip().lower()
+    nodes = res.nodes
     if len(needle) < 2:
-        return GraphSearchResponse(built=True)
-    hits = [
-        EntityMatch(
-            entity_id=eid,
-            name=props["name"],
-            entity_type=props["entity_type"],
-            mention_count=props["mention_count"],
-            videos=res.ent_videos.get(eid, 0),
-        )
-        for eid, props in res.ent_by_id.items()
-        if needle in props["name"].lower()
-    ]
-    hits.sort(key=lambda m: m.mention_count, reverse=True)
-    return GraphSearchResponse(built=True, matches=hits[:10])
+        return arrow_answer(with_metadata(nodes.slice(0, 0), built=True))
+    found = nodes.filter(compute("match_substring", compute("utf8_lower", nodes.column(_ENTITY_NAME_COL)), options=pc.MatchSubstringOptions(needle)))
+    ranked = found.sort_by([(_ENTITY_MENTIONS_COL, "descending")]).slice(0, 10)
+    return arrow_answer(with_metadata(ranked, built=True))
 
 
-def _clip(row: dict[str, Any], title_column: str | None) -> EntityClip:
-    # Cypher preset strings return kg-chunk columns as ``c.<column>``. The
-    # title falls back to the doc id when the preset column is unset/null.
-    title = None
-    if title_column is not None:
-        title = row.get(f"c.{title_column}")
-    return EntityClip.model_validate(
+def _clips(res: _GraphResources, entity_id: str) -> pa.Table:
+    """The chunks that mention the entity, as the engine answers them over the chunks table, named ``chunk_id``,
+    ``doc_id``, ``start``, ``end``, ``text`` and ``title`` (the preset title column, else the doc id), by document and
+    start."""
+    title_part = f", c.{res.clip_title_column}" if res.clip_title_column else ""
+    found = res.engine.execute(
+        f"MATCH (e:Entity {{entity_id:'{entity_id}'}})-[:MENTIONS]->(c:Chunk) RETURN c.chunk_id, c.doc_id, c.start_s, c.end_s, c.text{title_part} LIMIT 40"
+    )
+    doc = found.column("c.doc_id")
+    title = (
+        compute("coalesce", found.column(f"c.{res.clip_title_column}").cast(pa.string()), doc.cast(pa.string()))
+        if res.clip_title_column
+        else doc.cast(pa.string())
+    )
+    clips = pa.table(
         {
-            "chunk_id": str(row["c.chunk_id"]),
-            "doc_id": str(row["c.doc_id"]),
-            "title": str(title or row["c.doc_id"]),
-            "start": float(row["c.start_s"]),
-            "end": float(row["c.end_s"]),
-            "text": str(row.get("c.text") or ""),
+            "chunk_id": found.column("c.chunk_id"),
+            "doc_id": doc,
+            "title": title,
+            "start": found.column("c.start_s"),
+            "end": found.column("c.end_s"),
+            "text": pc.fill_null(found.column("c.text"), ""),
         }
     )
+    return clips.sort_by([("doc_id", "ascending"), ("start", "ascending")])
 
 
-@router.get("/entity/{entity_id}", dependencies=[READS_DATASET])
-def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: DatasetParam = None) -> GraphEntityResponse:
-    """An entity's properties + clips + relationship neighbours + co-occurrences.
-
-    Clips, neighbours and co-occurrences are answered through the live
-    :class:`CypherEngine` (the prod Cypher path); ``entity: None`` for an
-    unknown or malformed id. The Cypher preset strings below are corpus
-    content pending descriptor-ization (they name the KG writer contract's
-    columns, no corpus schema).
-    """
-    res = _resources(state, dataset_handle(state, dataset, caller))
-    if res is None:
-        return GraphEntityResponse(built=False)
-    if not _ENTITY_ID.match(entity_id):
-        return GraphEntityResponse(built=True)
-    props = res.ent_by_id.get(entity_id)
-    if props is None:
-        return GraphEntityResponse(built=True)
-
-    title_part = f", c.{res.clip_title_column}" if res.clip_title_column else ""
-    clip_rows = _run_rows(
-        res,
-        f"MATCH (e:Entity {{entity_id:'{entity_id}'}})-[:MENTIONS]->(c:Chunk) RETURN c.chunk_id, c.doc_id, c.start_s, c.end_s, c.text{title_part} LIMIT 40",
-    )
-    clips = sorted(
-        (_clip(r, res.clip_title_column) for r in clip_rows),
-        key=lambda c: (c.doc_id, c.start),
-    )
-
-    neighbors: list[EntityNeighbor] = []
+def _neighbors(res: _GraphResources, entity_id: str) -> pa.Table:
+    """The entity's relationship neighbours, out and in, as the engine answers them, each with its ``direction``."""
+    found: list[pa.Table] = []
     for direction, pattern in (
         ("out", f"(a:Entity {{entity_id:'{entity_id}'}})-[r:RELATIONSHIP]->(b:Entity)"),
         ("in", f"(b:Entity)-[r:RELATIONSHIP]->(a:Entity {{entity_id:'{entity_id}'}})"),
     ):
-        for r in _run_rows(
-            res,
-            f"MATCH {pattern} RETURN b.entity_id, b.name, b.entity_type, r.description LIMIT 30",
-        ):
-            neighbors.append(
-                EntityNeighbor(
-                    entity_id=str(r["b.entity_id"]),
-                    name=str(r["b.name"]),
-                    entity_type=str(r.get("b.entity_type") or "OTHER"),
-                    direction=direction,
-                    description=str(r.get("r.description") or ""),
-                )
-            )
+        rows = res.engine.execute(f"MATCH {pattern} RETURN b.entity_id, b.name, b.entity_type, r.description LIMIT 30")
+        named = pa.table(
+            {
+                "entity_id": rows.column("b.entity_id"),
+                "name": rows.column("b.name"),
+                "entity_type": pc.fill_null(rows.column("b.entity_type"), "OTHER"),
+                "description": pc.fill_null(rows.column("r.description"), ""),
+            }
+        )
+        found.append(constant(named, "direction", direction).cast(_NEIGHBORS))
+    return pa.concat_tables(found)
 
-    cooccur_rows = _run_rows(
-        res,
+
+#: The neighbours' columns as the panel reads them; ``direction`` a closed set.
+_NEIGHBORS: Final = pa.schema(
+    [
+        pa.field("entity_id", pa.string()),
+        pa.field("name", pa.string()),
+        pa.field("entity_type", pa.string()),
+        pa.field("description", pa.string()),
+        pa.field("direction", CLOSED_TEXT),
+    ]
+)
+
+
+@router.get("/entity/{entity_id}", dependencies=[READS_DATASET])
+def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+    """An entity's row, its clips, its relationship neighbours and its co-occurrences: four Arrow parts, ``entity`` (no
+    row for an unknown or malformed id, and then no others), ``clips``, ``neighbors`` and ``cooccur``, ``built`` on the
+    first.
+
+    Clips, neighbours and co-occurrences are answered through the live :class:`CypherEngine` (the prod Cypher path). The
+    Cypher preset strings below are corpus content pending descriptor-ization (they name the KG writer contract's
+    columns, no corpus schema).
+    """
+    res = _resources(state, dataset_handle(state, dataset, caller))
+    if res is None:
+        return _not_built("entity", "clips", "neighbors", "cooccur")
+    entity = _entity(res, entity_id) if _ENTITY_ID.match(entity_id) else res.nodes.slice(0, 0)
+    if entity.num_rows == 0:
+        empty = [part(pa.table({}), name) for name in ("clips", "neighbors", "cooccur")]
+        return arrow_answer(part(entity.drop_columns(["videos"]), "entity", built=True), *empty)
+    cooccur = res.engine.execute(
         f"MATCH (a:Entity {{entity_id:'{entity_id}'}})-[:MENTIONS]->(c:Chunk)"
         "<-[:MENTIONS]-(b:Entity) "
         f"WHERE b.entity_id <> '{entity_id}' "
         "RETURN b.entity_id, b.name, count(c.chunk_id) AS shared "
         "ORDER BY shared DESC LIMIT 12",
-    )
-    cooccur = [EntityCooccur(entity_id=str(r["b.entity_id"]), name=str(r["b.name"]), shared=int(r["shared"])) for r in cooccur_rows]
-
-    return GraphEntityResponse(
-        built=True,
-        entity=EntityDetail(entity_id=entity_id, **props),
-        clips=clips,
-        neighbors=neighbors,
-        cooccur=cooccur,
+    ).rename_columns(["entity_id", "name", "shared"])
+    return arrow_answer(
+        part(entity.drop_columns(["videos"]), "entity", built=True),
+        part(_clips(res, entity_id), "clips"),
+        part(_neighbors(res, entity_id), "neighbors"),
+        part(cooccur, "cooccur"),
     )
 
 
@@ -543,8 +516,10 @@ def get_subgraph(
     # schema never said so.
     limit: Annotated[int, Query(ge=1, le=_MAX_LIMIT)] = 150,
     dataset: DatasetParam = None,
-) -> SubgraphResponse:
-    """Nodes + edges for the force-layout view.
+) -> Response:
+    """Nodes and edges for the force-layout view: two Arrow parts, ``nodes`` (``id``, ``name``, ``type``, ``mentions``,
+    ``videos``, the entities table's types) and ``edges`` (``source``, ``target``, ``description``), ``built`` on the
+    first.
 
     No ``entity_id`` → overview (top ``limit`` entities by mention count + every
     relationship among them). With one → that entity plus its 1-hop relationship
@@ -552,46 +527,54 @@ def get_subgraph(
     """
     res = _resources(state, dataset_handle(state, dataset, caller))
     if res is None:
-        return SubgraphResponse(built=False)
+        return _not_built("nodes", "edges")
     limit = max(1, min(limit, _MAX_LIMIT))
+    nodes, rels = res.nodes, res.rels
+    ids = nodes.column(_ENTITY_ID_COL)
 
     if entity_id is not None:
-        if not _ENTITY_ID.match(entity_id) or entity_id not in res.ent_by_id:
-            return SubgraphResponse(built=True)
-        node_ids = {entity_id}
-        for src, tgt, _desc in res.rels:
-            if src == entity_id:
-                node_ids.add(tgt)
-            elif tgt == entity_id:
-                node_ids.add(src)
-        if len(node_ids) > limit:
-            ranked = sorted(
-                node_ids,
-                key=lambda e: (e != entity_id, -res.ent_by_id.get(e, {}).get("mention_count", 0)),
-            )
-            node_ids = set(ranked[:limit])
+        if not _ENTITY_ID.match(entity_id) or _entity(res, entity_id).num_rows == 0:
+            chosen = nodes.slice(0, 0)
+        else:
+            seed = pa.scalar(entity_id)
+            touching = compute("or", compute("equal", rels.column("source"), seed), compute("equal", rels.column("target"), seed))
+            near = pa.concat_arrays(
+                [pa.array([entity_id], ids.type), *rels.filter(touching).column("source").chunks, *rels.filter(touching).column("target").chunks]
+            ).unique()
+            around = nodes.filter(compute("is_in", ids, options=pc.SetLookupOptions(value_set=near)))
+            # The entity itself first, then its neighbours by mention count.
+            ranked = around.append_column("_other", compute("not_equal", around.column(_ENTITY_ID_COL), seed))
+            chosen = ranked.sort_by([("_other", "ascending"), (_ENTITY_MENTIONS_COL, "descending")]).slice(0, limit).drop_columns(["_other"])
     else:
         # Default overview: surface NAMED entities first, not the generic
         # abstractions that dominate by raw mention count. Rank by a coarse
         # type preference, then mention_count within each tier — so the first
         # thing a user sees is people/places/events/orgs, not CONCEPT/OTHER.
-        ranked = sorted(
-            res.ent_by_id,
-            key=lambda e: (
-                _OVERVIEW_TYPE_RANK.get(res.ent_by_id[e].get("entity_type", "OTHER"), 9),
-                -res.ent_by_id[e]["mention_count"],
-            ),
+        tiers = pa.array(list(_OVERVIEW_TYPE_RANK.values()), pa.int32())
+        at = compute(
+            "index_in",
+            pc.fill_null(nodes.column(_ENTITY_TYPE_COL), "OTHER"),
+            options=pc.SetLookupOptions(value_set=pa.array(list(_OVERVIEW_TYPE_RANK), pa.string())),
         )
-        node_ids = set(ranked[:limit])
+        tier = pc.fill_null(tiers.take(at), 9)
+        ranked = nodes.append_column("_tier", tier)
+        chosen = ranked.sort_by([("_tier", "ascending"), (_ENTITY_MENTIONS_COL, "descending")]).slice(0, limit).drop_columns(["_tier"])
 
-    nodes = [n for eid in node_ids if (n := _node(res, eid)) is not None]
-    # dedupe undirected: collapse both per-mention repeats AND a reversed pair
-    # so an edge never renders twice in the force layout.
-    seen: set[tuple[str, str]] = set()
-    edges: list[GraphEdge] = []
-    for src, tgt, desc in res.rels:
-        key = (src, tgt) if src <= tgt else (tgt, src)
-        if src in node_ids and tgt in node_ids and key not in seen:
-            seen.add(key)
-            edges.append(GraphEdge(source=src, target=tgt, description=desc))
-    return SubgraphResponse(built=True, nodes=nodes, edges=edges)
+    kept = chosen.column(_ENTITY_ID_COL).combine_chunks()
+    among = rels.filter(
+        compute(
+            "and",
+            compute("is_in", rels.column("source"), options=pc.SetLookupOptions(value_set=kept)),
+            compute("is_in", rels.column("target"), options=pc.SetLookupOptions(value_set=kept)),
+        )
+    )
+    # Dedupe undirected: collapse both per-mention repeats AND a reversed pair, so an edge never renders twice in the
+    # force layout; the first in the relationships' order is kept.
+    src, tgt = among.column("source"), among.column("target")
+    first = compute("less_equal", src, tgt)
+    pair = compute("binary_join_element_wise", compute("if_else", first, src, tgt), compute("if_else", first, tgt, src), "\x1f")
+    indexed = pa.table({"pair": pair, "i": pa.array(range(among.num_rows), pa.int64())})
+    keep = indexed.group_by("pair", use_threads=False).aggregate([("i", "min")]).column("i_min")
+    edges = among.take(keep.take(compute("sort_indices", keep))) if among.num_rows else among
+    graph_nodes = chosen.rename_columns(["id", "name", "type", "mentions", "videos"])
+    return arrow_answer(part(graph_nodes, "nodes", built=True), part(edges, "edges"))

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import { textContrast } from './contrast';
+import { answerBytes, tableOf } from './arrow-answer';
 import { asRecording, serveFilm } from './recording';
 import { expect, test, person, signIn, watchCsp } from './session';
 
@@ -260,13 +261,16 @@ test('a diarized 85-minute video at the dock’s default size draws its picture 
 	await asRecording(page, 'video', {}, 30, { diarization: 'turns', graph: 'graph' });
 	await serveFilm(page, 85 * 60);
 	const turns = [
-		{ turn_id: 0, speaker: 'Speaker A', start: 0, end: 2.5 },
-		{ turn_id: 1, speaker: 'Speaker B', start: 2.5, end: 4 },
-		{ turn_id: 2, speaker: 'Speaker A', start: 4, end: 6 },
+		{ turn_id: 0n, speaker_label: 'Speaker A', start: 0, end: 2.5 },
+		{ turn_id: 1n, speaker_label: 'Speaker B', start: 2.5, end: 4 },
+		{ turn_id: 2n, speaker_label: 'Speaker A', start: 4, end: 6 },
 	];
 	await page.route('**/api/viewer/api/diarization/*', (route) =>
 		route.fulfill({
-			json: { built: true, doc_id: 'doc', turns, speakers: ['Speaker A', 'Speaker B'] },
+			body: Buffer.from(
+				answerBytes(tableOf(turns, { metadata: { built: 'true', doc_id: 'doc' } })),
+			),
+			contentType: 'application/vnd.apache.arrow.stream',
 		}),
 	);
 	await page.goto('/datasets/lake~acme%24letters');

@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { columnsFor, decodeLevels, halve, waveformOf } from './peaks.ts';
 
-/** Bytes, base64: what the viewer answers. */
-const b64 = (bytes: number[]): string => btoa(String.fromCharCode(...bytes));
+/** The levels' bytes, as the viewer's `binary` column holds them. */
+const bytesOf = (bytes: number[]): Uint8Array => Uint8Array.from(bytes);
 
 const answer = (levels: number[], rest: { duration: number; decoded: number; rate: number }) => ({
 	...rest,
 	audio: true,
 	floor_db: -60,
-	levels: b64(levels),
+	levels: bytesOf(levels),
 	cut: rest.decoded < rest.duration ? ('time' as const) : null,
 });
 
 describe('a waveform', () => {
 	it('decodes the answer’s bytes to fractions of its scale', () => {
-		expect([...decodeLevels(b64([0, 255, 51]))]).toEqual([0, 1, Math.fround(0.2)]);
+		expect([...decodeLevels(bytesOf([0, 255, 51]))]).toEqual([0, 1, Math.fround(0.2)]);
 	});
 
 	it('halves a level by the larger of each peak and the RMS of the joined power, keeping an odd last bucket', () => {

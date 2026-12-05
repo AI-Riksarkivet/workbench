@@ -10,18 +10,50 @@
  *
  * Pure: no fetch, no GPU.
  */
-import * as v from 'valibot';
+import type { Rows } from '@workbench/explorer-api';
 
-export const PeaksSchema = v.object({
-	duration: v.number(),
-	decoded: v.number(),
-	rate: v.pipe(v.number(), v.minValue(0)),
-	audio: v.boolean(),
-	floor_db: v.pipe(v.number(), v.maxValue(-1)),
-	levels: v.string(),
-	cut: v.nullable(v.picklist(['bytes', 'length', 'time'])),
-});
-export type PeaksAnswer = v.InferOutput<typeof PeaksSchema>;
+/** Why a decode stopped short of the whole recording, where it did. */
+export type PeaksCut = 'bytes' | 'length' | 'time';
+const CUTS: readonly string[] = ['bytes', 'length', 'time'];
+
+/** The viewer's peaks answer: one row (`docs/design/data-path.md` §5), its levels a `binary` cell of
+ *  `LEVELS` bytes a bucket. */
+export interface PeaksAnswer {
+	duration: number;
+	decoded: number;
+	rate: number;
+	audio: boolean;
+	floor_db: number;
+	levels: Uint8Array;
+	cut: PeaksCut | null;
+}
+
+/** The peaks answer's one row read from its columns; null where it holds none or a value that cannot be a waveform. */
+export function peaksOf(rows: Rows): PeaksAnswer | null {
+	if (rows.length !== 1) return null;
+	const num = (name: string): number => rows.numbers(name)[0] ?? Number.NaN;
+	const levels = rows.column('levels')?.get(0);
+	const cut = rows.texts('cut')[0] ?? null;
+	const answer = {
+		duration: num('duration'),
+		decoded: num('decoded'),
+		rate: num('rate'),
+		audio: rows.column('audio')?.get(0) === true,
+		floor_db: num('floor_db'),
+		levels,
+		cut,
+	};
+	if (
+		!(answer.levels instanceof Uint8Array) ||
+		!(answer.rate >= 0) ||
+		!(answer.floor_db <= -1) ||
+		!Number.isFinite(answer.duration) ||
+		!Number.isFinite(answer.decoded) ||
+		(cut !== null && !CUTS.includes(cut))
+	)
+		return null;
+	return { ...answer, levels: answer.levels, cut: cut as PeaksCut | null };
+}
 
 /** Floats per bucket: the negative peak's level, the positive peak's level, the RMS level. */
 export const LEVELS = 3;
@@ -45,10 +77,9 @@ export interface Waveform {
 }
 
 /** The answer's bytes as fractions of the scale, `LEVELS` per bucket. */
-export function decodeLevels(base64: string): Float32Array {
-	const raw = atob(base64);
-	const out = new Float32Array(raw.length);
-	for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i) / 255;
+export function decodeLevels(bytes: Uint8Array): Float32Array {
+	const out = new Float32Array(bytes.length);
+	for (let i = 0; i < bytes.length; i += 1) out[i] = bytes[i]! / 255;
 	return out;
 }
 
