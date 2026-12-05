@@ -385,9 +385,6 @@ issuer with the password it reads from the store as its own ServiceAccount (the 
 development store cannot verify the fixture's in-cluster CA, so its connection encrypts without verifying the server
 (`sslmode=require`); a platform database with a CA the store trusts takes `verify-full`.
 
-Flows' state database logins (`WORKBENCH_FLOWS_STATE_LOGINS`) take the same seam as the annotator's, but the chart
-deploys no flows workload, so that wiring is proven only by the offline suite, never on the estate.
-
 #### Rotation drill
 
 Run with a person signed in to the app, a dataset open and a media item playing, and watch that nothing restarts

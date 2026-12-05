@@ -361,5 +361,5 @@ _Avoid_: UI kit
 Model pipelines over datasets, and the service that runs them. Parked: no screen and no deployment until labeling
 works on real data with a real model; its old editors were deleted (ADR 0021), and its screen is built in the app when
 it resumes.
-_Lives in_: `services/flows`; ADRs 0011, 0021.
+_Lives in_: `AI-Riksarkivet/flows`; ADRs 0011, 0021.
 _Avoid_: workflows, studio (the old app's name)

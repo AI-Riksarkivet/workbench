@@ -1,5 +1,5 @@
 """THE app factory: every workbench service is built by `make_service_app`, the media services (the viewer, search and
-the annotator, through `workbench.media.app`) and flows alike.
+the annotator, through `workbench.media.app`) and flows (`AI-Riksarkivet/flows`) alike.
 
 It installs, once and identically for each: logging, the audit trail's switch, the exception handlers, the middleware
 (request id, body cap, CORS), the probes, the SIGTERM drain, the request's trace and the export of its telemetry. What

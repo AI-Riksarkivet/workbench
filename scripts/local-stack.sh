@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# The workbench's local stack: the viewer, search, annotator and flows with sign-in off, reading local demo sources (one
-# of each kind a deployment can declare), and the built app behind its Gateway stand-in (`frontend/app/edge.ts`), on one
-# origin. Everything listens on the loopback only: with sign-in off, nothing beyond this machine may reach it. It prints
+# The workbench's local stack: the viewer, search and annotator with sign-in off, reading local demo sources (one of each
+# kind a deployment can declare), and the built app behind its Gateway stand-in (`frontend/app/edge.ts`), on one origin. Everything listens on the loopback only: with sign-in off, nothing beyond this machine may reach it. It prints
 # the one URL to open; Ctrl-C stops every process it started, and if any of them stops on its own the rest are stopped and
 # the script says which.
 #
@@ -23,20 +22,19 @@
 #                       lakehouse stand-in, say), its relative paths read beside it
 #   WORKBENCH_DEFAULT_DATASET  the dataset an item naming none is sent from (default: `lake~demo$corpus`)
 #   EDGE_PORT           the origin the browser uses (default 8700); serve.ts listens on EDGE_PORT + 1000
-#   VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT, FLOWS_PORT   the services' own ports (8701, 8702, 8703, 8704)
+#   VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT   the services' own ports (8701, 8702, 8703)
 #   STATE_PORT          the pinned PostgreSQL `make postgres` exports (default 8705), holding the annotator's database
-#                       (`annotator`) and flows' (`flows`), one database per service
+#                       (`annotator`)
 #   MODEL_PORT          the stand-in model endpoint assist asks (default 8706; `annotator.model_endpoint.stand_in`)
 #   STORE_PORT          the pinned OpenBao `make openbao` exports (default 8707), the secret store the viewer signs its
 #                       media links in (`scripts/local_secret_store.py`), in memory: a restart refuses earlier links
 #   STATE_DIR           its data directory (default: the catalog directory's sibling `<catalog>-state`), kept between
-#                       runs, so projects, tasks and flow runs survive a restart of the stack
+#                       runs, so projects and tasks survive a restart of the stack
 #
 # Every port is checked before anything starts: one that something already listens on is refused, by name.
 #
-# The person is anonymous and administers the one local organisation (`annotator.api.v1.endpoints.me`). Flows keeps
-# its runs in its own database on the same server and drives them itself (`flows.runner`). No embedder runs: full-text
-# search works, semantic search does not.
+# The person is anonymous and administers the one local organisation (`annotator.api.v1.endpoints.me`). No embedder
+# runs: full-text search works, semantic search does not.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -60,13 +58,12 @@ POSTGRES_TREE="${WORKBENCH_POSTGRES_DIR:-$ROOT/.localbin/postgres}"
 VIEWER_PORT="${VIEWER_PORT:-8701}"
 SEARCH_PORT="${SEARCH_PORT:-8702}"
 ANNOTATOR_PORT="${ANNOTATOR_PORT:-8703}"
-FLOWS_PORT="${FLOWS_PORT:-8704}"
 MODEL_PORT="${MODEL_PORT:-8706}"
 STORE_PORT="${STORE_PORT:-8707}"
 APP_CONFIG="$ROOT/frontend/app/dev/config.json"
 PID_FILE="${PID_FILE:-${TMPDIR:-/tmp}/workbench-local-stack.pid}"
 PORTS=("edge:$EDGE_PORT" "app:$((EDGE_PORT + 1000))" "viewer:$VIEWER_PORT" "search:$SEARCH_PORT" \
-  "annotator:$ANNOTATOR_PORT" "flows:$FLOWS_PORT" "state:$STATE_PORT" "model:$MODEL_PORT" "store:$STORE_PORT")
+  "annotator:$ANNOTATOR_PORT" "state:$STATE_PORT" "model:$MODEL_PORT" "store:$STORE_PORT")
 
 # The ports something already listens on, each with its name.
 listening() {
@@ -82,7 +79,7 @@ refuse_busy_ports() {
   local busy
   busy="$(listening | paste -sd ' ')"
   if [ -n "$busy" ]; then
-    echo "not starting: something already listens on port $busy. Stop it (\`make local-stop\` stops a local stack), or choose other ports (EDGE_PORT, VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT, FLOWS_PORT, STATE_PORT, MODEL_PORT, STORE_PORT)." >&2
+    echo "not starting: something already listens on port $busy. Stop it (\`make local-stop\` stops a local stack), or choose other ports (EDGE_PORT, VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT, STATE_PORT, MODEL_PORT, STORE_PORT)." >&2
     exit 1
   fi
 }
@@ -121,14 +118,11 @@ case "${1:-run}" in
     ;;
 esac
 
-# Development credentials, in files as a deployment mounts them: the token flows presents to Serve. A local Serve verifies no token, so the dev one is
-# a placeholder; a deployment mounts a projected ServiceAccount token with audience `serve`. The same holds for the
-# token the annotator presents to the stand-in model endpoint, which accepts any.
+# Development credentials, in files as a deployment mounts them: the token the annotator presents to the stand-in model
+# endpoint, which accepts any, so the dev one is a placeholder.
 DEV_SECRETS="${TMPDIR:-/tmp}/workbench-dev-secrets"
 mkdir -p "$DEV_SECRETS" && chmod 700 "$DEV_SECRETS"
-[ -s "$DEV_SECRETS/serve-token" ] || (umask 077 && echo "dev-unverified" > "$DEV_SECRETS/serve-token")
 [ -s "$DEV_SECRETS/model-endpoint-token" ] || (umask 077 && echo "dev-unverified" > "$DEV_SECRETS/model-endpoint-token")
-export WORKBENCH_FLOWS_SERVE_TOKEN_FILE="${WORKBENCH_FLOWS_SERVE_TOKEN_FILE:-$DEV_SECRETS/serve-token}"
 # The model endpoint assist asks: the stand-in this stack runs, unless the environment names another.
 export ANNOTATOR_MODEL_ENDPOINT_URL="${ANNOTATOR_MODEL_ENDPOINT_URL:-http://$LOOPBACK:$MODEL_PORT}"
 export ANNOTATOR_MODEL_ENDPOINT_TOKEN_FILE="${ANNOTATOR_MODEL_ENDPOINT_TOKEN_FILE:-$DEV_SECRETS/model-endpoint-token}"
@@ -170,8 +164,8 @@ run() {  # run <name> <command...>
 # returns at once when a trap interrupted a `wait -n`.
 stop() {
   set +m  # no job notices while the children end
-  # The services first, the database they write to last: a service ending gracefully writes on its way out (flows gives
-  # back the run attempts its shutdown cut short and releases their leases), which a database already stopped refuses.
+  # The services first, the database they write to last: a service ending gracefully writes on its way out (the
+  # annotator releases the publish leases its shutdown cut short), which a database already stopped refuses.
   stop_children services
   stop_children state
 }
@@ -205,8 +199,8 @@ trap '[ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] && rm -f "$PID_FILE"' EXIT
 cd "$ROOT"
 
 # The services' state: the pinned PostgreSQL on the loopback, trusting only the loopback, its data kept in STATE_DIR, with
-# one database per service. Started first and waited for, since the annotator and flows refuse to start without the
-# database each names.
+# one database per service. Started first and waited for, since the annotator refuses to start without the database it
+# names.
 pg() { LD_LIBRARY_PATH="$POSTGRES_TREE/deps" "$POSTGRES_TREE/bin/$1" "${@:2}"; }
 if [ ! -f "$STATE_DIR/PG_VERSION" ]; then
   mkdir -p "$STATE_DIR"
@@ -224,7 +218,7 @@ if ! pg pg_isready -q -h "$LOOPBACK" -p "$STATE_PORT" -U postgres; then
   stop
   exit 1
 fi
-for database in annotator flows; do
+for database in annotator; do
   if [ "$(pg psql -h "$LOOPBACK" -p "$STATE_PORT" -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$database'")" != 1 ]; then
     pg createdb -h "$LOOPBACK" -p "$STATE_PORT" -U postgres "$database"
   fi
@@ -238,8 +232,6 @@ export ANNOTATOR_STATE_HOST="$LOOPBACK" ANNOTATOR_STATE_PORT="$STATE_PORT" ANNOT
   ANNOTATOR_STATE_USER=postgres ANNOTATOR_STATE_SSLMODE=disable ANNOTATOR_STATE_DESCRIPTOR_READER=descriptor_reader
 export WORKBENCH_DESCRIPTORS_HOST="$LOOPBACK" WORKBENCH_DESCRIPTORS_PORT="$STATE_PORT" \
   WORKBENCH_DESCRIPTORS_DATABASE=annotator WORKBENCH_DESCRIPTORS_USER=descriptor_reader WORKBENCH_DESCRIPTORS_SSLMODE=disable
-export WORKBENCH_FLOWS_STATE_HOST="$LOOPBACK" WORKBENCH_FLOWS_STATE_PORT="$STATE_PORT" WORKBENCH_FLOWS_STATE_DATABASE=flows \
-  WORKBENCH_FLOWS_STATE_USER=postgres WORKBENCH_FLOWS_STATE_SSLMODE=disable
 
 # The secret store the viewer signs its media links in, waited for: the viewer reads its settings at start.
 STORE_OUT="$DEV_SECRETS/secret-store"
@@ -261,7 +253,6 @@ run viewer sh -c '. "$1" && shift && exec "$@"' viewer "$STORE_OUT/env" \
   uv run --no-sync uvicorn viewer.main:app --host "$LOOPBACK" --port "$VIEWER_PORT" --no-access-log
 run search uv run --no-sync uvicorn search.main:app --host "$LOOPBACK" --port "$SEARCH_PORT" --no-access-log
 run annotator uv run --no-sync uvicorn annotator.main:app --host "$LOOPBACK" --port "$ANNOTATOR_PORT" --no-access-log
-run flows uv run --no-sync uvicorn flows:app --host "$LOOPBACK" --port "$FLOWS_PORT" --no-access-log
 MODEL_STAND_IN_HOST="$LOOPBACK" MODEL_STAND_IN_PORT="$MODEL_PORT" run model uv run --no-sync python -m annotator.model_endpoint.stand_in
 run edge env -C "$ROOT/frontend/app" PORT="$EDGE_PORT" HOST="$LOOPBACK" WORKBENCH_APP_CONFIG_FILE="$APP_CONFIG" \
   VIEWER_API="http://$LOOPBACK:$VIEWER_PORT" SEARCH_API="http://$LOOPBACK:$SEARCH_PORT" ANNOTATOR_API="http://$LOOPBACK:$ANNOTATOR_PORT" \
@@ -270,7 +261,7 @@ run edge env -C "$ROOT/frontend/app" PORT="$EDGE_PORT" HOST="$LOOPBACK" WORKBENC
 # Ready when each service answers its own liveness probe and the edge serves this stack's own /config.json, which
 # another program on the edge's port would not.
 ready() {
-  for port in "$VIEWER_PORT" "$SEARCH_PORT" "$ANNOTATOR_PORT" "$FLOWS_PORT"; do
+  for port in "$VIEWER_PORT" "$SEARCH_PORT" "$ANNOTATOR_PORT"; do
     curl -fsS -o /dev/null "http://$LOOPBACK:$port/livez" 2>/dev/null || return 1
   done
   [ "$(curl -fsS "http://$LOOPBACK:$EDGE_PORT/config.json" 2>/dev/null)" = "$(cat "$APP_CONFIG")" ]
@@ -299,7 +290,7 @@ fi
 
 # Loopback only, checked rather than assumed: a listener this stack opened on any other address is refused.
 if command -v ss >/dev/null; then
-  for port in "$EDGE_PORT" "$((EDGE_PORT + 1000))" "$VIEWER_PORT" "$SEARCH_PORT" "$ANNOTATOR_PORT" "$FLOWS_PORT" "$STATE_PORT" "$MODEL_PORT"; do
+  for port in "$EDGE_PORT" "$((EDGE_PORT + 1000))" "$VIEWER_PORT" "$SEARCH_PORT" "$ANNOTATOR_PORT" "$STATE_PORT" "$MODEL_PORT"; do
     wide=$(ss -ltnH "sport = :$port" | awk '{print $4}' | grep -v "^$LOOPBACK:" || true)
     if [ -n "$wide" ]; then
       echo "port $port listens beyond the loopback ($wide); stopping the local stack" >&2

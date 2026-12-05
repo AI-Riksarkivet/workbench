@@ -93,7 +93,6 @@ lines-after-imports = 2
 # adds or deletes its member.
 known-first-party = [
     "annotator",
-    "flows",
     "scripts",
     "search",
     "tests",

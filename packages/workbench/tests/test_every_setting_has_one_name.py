@@ -1,8 +1,8 @@
 """Every setting is read from the one environment name it documents, its alias, and from no other.
 
 A settings class that validates by field name teaches the environment source the field's own name too (with any
-`env_prefix` before it), so `DOCS_ENABLED` or `WORKBENCH_STATE_HOST` would set what `WORKBENCH_DOCS` or
-`WORKBENCH_FLOWS_STATE_HOST` documents. For each class, each field: its field name, upper-cased, and with each prefix the
+`env_prefix` before it), so `DOCS_ENABLED` or `STATE_HOST` would set what `WORKBENCH_DOCS` or `ANNOTATOR_STATE_HOST`
+documents. For each class, each field: its field name, upper-cased, and with each prefix the
 repository's names use, set to a value no field accepts, changes nothing; its documented name, set the same way, does.
 """
 
@@ -15,7 +15,6 @@ from pydantic import ValidationError
 from pydantic_settings import BaseSettings, SettingsError
 
 from annotator.core.config import AnnotatorSettings
-from flows.config import FlowsSettings
 from search.core.config import SearchSettings
 from viewer.core.config import ViewerSettings
 from workbench.config import Settings
@@ -23,7 +22,7 @@ from workbench.governed.auth.write_model import WriterSettings
 from workbench.media.config import MediaSettings
 
 
-PREFIXES = ("", "WORKBENCH_", "LANCE_", "MEDIA_", "VIEWER_", "SEARCH_", "ANNOTATOR_", "WORKBENCH_FLOWS_")
+PREFIXES = ("", "WORKBENCH_", "LANCE_", "MEDIA_", "VIEWER_", "SEARCH_", "ANNOTATOR_")
 #: Not a value any field takes: read from anywhere, it fails the settings or becomes the field's value.
 GARBAGE = "{not-a-value"
 
@@ -36,7 +35,7 @@ def _read(cls: type[BaseSettings]) -> dict[str, object] | str:
         return f"refused: {type(exc).__name__}"
 
 
-CLASSES = [Settings, MediaSettings, ViewerSettings, SearchSettings, AnnotatorSettings, FlowsSettings, WriterSettings]
+CLASSES = [Settings, MediaSettings, ViewerSettings, SearchSettings, AnnotatorSettings, WriterSettings]
 #: What a pod's environment holds besides the settings: the platform's, other services', names no setting has.
 NOISE = {
     "HOSTNAME": "pod-1",
