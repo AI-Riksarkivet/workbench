@@ -45,8 +45,8 @@ class DomainError(HTTPException):
     title: str = "Internal Server Error"
 
     #: The RFC 9457 `type` URI. `None` means "derive it from the class name". A subclass sets it when the
-    #: DOMAIN has a better name for the failure than its class name does — a graph that does not
-    #: validate is `about:blank#flow-invalid`, not one derived from its exception class, and a
+    #: DOMAIN has a better name for the failure than its class name does — media a row names that
+    #: is not there is `about:blank#media-file-missing`, not one derived from its exception class, and a
     #: client dispatching on `type` wants the specific one. Naming the failure is the taxonomy
     #: working, not a departure from it.
     problem_type: str | None = None

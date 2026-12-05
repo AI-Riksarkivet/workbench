@@ -20,11 +20,10 @@ tuples:
   # project p2 belongs to beta; fay annotates there too
   - { user: org:beta, relation: org, object: project:p2 }
   - { user: user:fay, relation: annotator, object: project:p2 }
-  # a task of p1, a corpus bound to p1 and p2, a flow of p1
+  # a task of p1, a corpus bound to p1 and p2
   - { user: project:p1, relation: project, object: task:t1 }
   - { user: project:p1, relation: project, object: corpus:c1 }
   - { user: project:p2, relation: project, object: corpus:c1 }
-  - { user: project:p1, relation: project, object: flow:f1 }
   # source archive is read by acme's members and by gina; source scans names no reader
   - { user: org:acme#member, relation: reader, object: source:archive }
   - { user: user:gina, relation: reader, object: source:archive }
@@ -102,43 +101,10 @@ tests:
     check:
       - user: user:fay
         object: project:p1
-        assertions: { can_create_task: true, can_bind_corpus: true, can_create_flow: false }
+        assertions: { can_create_task: true, can_bind_corpus: true }
       - user: user:gus
         object: project:p1
-        assertions: { can_create_task: false, can_bind_corpus: false, can_create_flow: false }
-      - user: user:dave
-        object: project:p1
-        assertions: { can_create_flow: true, can_edit_flow: true }
-
-  - name: flows - owner and manager create, edit and run; reviewer and annotator run; viewer reads
-    check:
-      - user: user:carol
-        object: flow:f1
-        assertions: { can_read: true, can_edit: true, can_run: true }
-      - user: user:dave
-        object: flow:f1
-        assertions: { can_read: true, can_edit: true, can_run: true }
-      - user: user:erin
-        object: flow:f1
-        assertions: { can_read: true, can_edit: false, can_run: true }
-      - user: user:fay
-        object: flow:f1
-        assertions: { can_read: true, can_edit: false, can_run: true }
-      - user: user:gus
-        object: flow:f1
-        assertions: { can_read: true, can_edit: false, can_run: false }
-      - user: user:bob
-        object: flow:f1
-        assertions: { can_read: true, can_edit: false, can_run: false }
-      - user: user:mallory
-        object: flow:f1
-        assertions: { can_read: false, can_edit: false, can_run: false }
-      - user: user:carol
-        object: project:p1
-        assertions: { can_run_flow: true, can_read_flow: true }
-      - user: user:gus
-        object: project:p1
-        assertions: { can_run_flow: false, can_read_flow: true }
+        assertions: { can_create_task: false, can_bind_corpus: false }
 
   - name: a task inherits from its project
     check:
@@ -199,11 +165,6 @@ tests:
         type: project
         assertions:
           can_manage: [project:p1]
-      - user: user:gus
-        type: flow
-        assertions:
-          can_read: [flow:f1]
-          can_run: []
       - user: user:fay
         type: corpus
         assertions:
@@ -217,8 +178,6 @@ tests:
         assertions:
           can_manage:
             users: [user:alice, user:carol, user:dave]
-          can_run_flow:
-            users: [user:alice, user:carol, user:dave, user:erin, user:fay]
       - object: org:acme
         user_filter:
           - type: user

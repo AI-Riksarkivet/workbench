@@ -1,7 +1,7 @@
 """The workbench's own OpenFGA store: its model, how a service finds it, and the questions a door asks it.
 
 The model (``auth/model.fga``, compiled to ``auth/model.json``) is the workbench's alone: organisations, projects with
-their five concentric roles, and the tasks, corpora and flows that inherit from a project. Nothing here names an object
+their five concentric roles, and the tasks and corpora that inherit from a project. Nothing here names an object
 of a lakehouse's; a table read or write is the lakehouse's to decide on the caller's own credential.
 
 The store and its model are written by the model writer the deployment runs (``workbench.governed.auth.write_model``),

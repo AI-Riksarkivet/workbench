@@ -61,11 +61,7 @@ ANONYMOUS_CALLER: Final = LakehouseCaller(subject=ANONYMOUS_SUBJECT)
 
 
 class AuthDepsSettings(Protocol):
-    """What these dependencies read of every service's settings: `GovernedAuthSettings`, structurally.
-
-    The lakehouse settings (`lakehouse_audience`, `reads_lakehouse`, `reads_lakehouse_as_person`) are read with
-    ``getattr`` and a default, because a service that reads no lakehouse (flows) does not mix them in.
-    """
+    """What these dependencies read of every service's settings: `GovernedMediaSettings`, structurally."""
 
     @property
     def oidc_enabled(self) -> bool: ...
@@ -77,6 +73,12 @@ class AuthDepsSettings(Protocol):
     def public_url(self) -> str | None: ...
     @property
     def public_mount(self) -> str: ...
+    @property
+    def lakehouse_audience(self) -> str | None: ...
+    @property
+    def reads_lakehouse(self) -> bool: ...
+    @property
+    def reads_lakehouse_as_person(self) -> bool: ...
 
 
 def _public_url(request: Request, settings: AuthDepsSettings) -> str:
@@ -114,7 +116,7 @@ def _passed_on(settings: AuthDepsSettings, caller: Caller, people: PersonTokens)
             app's sign-in scopes do not ask for it), or it is bound: each is the deployment's to fix, not the person's.
         UnauthorizedError: the token has expired, so there is nothing of the person's to present.
     """
-    audience: str | None = getattr(settings, "lakehouse_audience", None)
+    audience = settings.lakehouse_audience
     if not audience:
         raise ServiceUnavailableError("WORKBENCH_LAKEHOUSE_DELEGATION=forward names no WORKBENCH_LAKEHOUSE_AUDIENCE to check the person's token against")
     if caller.bound:
@@ -136,7 +138,7 @@ def lakehouse_service_caller(request: Request, settings: AuthDepsSettings) -> La
     """
     own: ServiceToken | None = getattr(request.app.state, "service_token", None)
     if own is None:
-        if getattr(settings, "reads_lakehouse", False):
+        if settings.reads_lakehouse:
             raise ServiceUnavailableError("this service mounts no token of its own to read the lakehouse as itself: set WORKBENCH_LAKEHOUSE_TOKEN_FILE")
         return LakehouseCaller(subject=SERVICE_SUBJECT)
     return LakehouseCaller(subject=SERVICE_SUBJECT, token=own.read, service=own.read)
@@ -247,7 +249,7 @@ def make_auth_deps(settings_dep: Any) -> AuthDeps:
         delegations: dict[str, Delegation] = getattr(request.app.state, "delegations", {})
         plan = delegations.get(issuer)
         if plan is None:
-            if getattr(settings, "reads_lakehouse_as_person", False):
+            if settings.reads_lakehouse_as_person:
                 # A read with no token would be made anonymously on a person's behalf, and their token is never sent
                 # to another issuer than its own: refused, never sent.
                 raise ServiceUnavailableError(

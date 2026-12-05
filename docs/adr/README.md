@@ -37,7 +37,7 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0008](0008-the-dock-is-horizon-layout.md) | The dock is horizon-layout, in the app's own code | 2026-11-14 | accepted |
 | [0009](0009-the-workbench-runs-no-dapr.md) | The workbench runs no Dapr | 2026-11-16 | accepted |
 | [0010](0010-a-signed-media-link-is-the-permission.md) | A signed media link is the permission | 2026-11-14 | accepted |
-| [0011](0011-flows-is-parked.md) | Flows is parked | 2026-11-18 | accepted |
+| [0011](0011-flows-is-parked.md) | Flows is parked | 2026-11-18 | superseded by 0041 |
 | [0012](0012-updates-are-fully-live.md) | Other people's changes appear as they happen | 2026-11-18 | accepted |
 | [0013](0013-publish-has-three-targets.md) | Publish has three targets: a rask table, a Lance table on S3, export files | 2026-11-18 | accepted |
 | [0014](0014-a-descriptor-comes-from-a-pipeline-stamp-or-a-person.md) | A table's descriptor comes from a pipeline stamp or from a person in the app | 2026-11-18 | accepted |
@@ -47,7 +47,7 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0018](0018-supported-browsers-are-chromium-with-a-gpu.md) | The supported browsers are current Chrome and Edge on a machine with a GPU | 2026-11-20 | accepted |
 | [0019](0019-an-unconfirmed-proposal-cannot-be-submitted.md) | An item with an unconfirmed proposal cannot be submitted | 2026-11-20 | accepted |
 | [0020](0020-a-reload-keeps-the-session-through-the-issuers-own.md) | A reload keeps the session through the issuer's own session, with no token stored | 2026-11-20 | accepted |
-| [0021](0021-the-old-frontends-are-deleted-while-flows-is-parked.md) | The old frontends are deleted while flows is parked | 2026-11-20 | accepted; amends 0011 |
+| [0021](0021-the-old-frontends-are-deleted-while-flows-is-parked.md) | The old frontends are deleted while flows is parked | 2026-11-20 | accepted; amends 0011; amended by 0041 |
 | [0022](0022-a-saved-view-is-shared-by-its-link.md) | A saved view is shared by its link | 2026-11-20 | accepted |
 | [0023](0023-the-workbench-calls-model-endpoints-and-deploys-none.md) | The workbench calls model endpoints and deploys no model | 2026-11-20 | accepted |
 | [0024](0024-the-code-is-licensed-apache-2-0.md) | The code is licensed Apache-2.0 | 2026-11-20 | accepted |
@@ -66,3 +66,4 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0038](0038-a-publish-writes-to-the-workbenchs-own-warehouse-in-keyed-batches.md) | A publish writes to the workbench's own warehouse, a new table each time, in keyed batches | 2026-11-30 | accepted |
 | [0039](0039-an-export-writes-the-published-rows-to-a-granted-s3-location.md) | An export writes the published rows to an S3 location the workbench was granted | 2026-12-03 | accepted |
 | [0040](0040-a-projects-changes-are-told-over-a-stream-the-browser-reads-with-its-own-token.md) | A project's changes are told over a stream the browser reads with its own token | 2026-12-04 | accepted |
+| [0041](0041-flows-leaves-the-workbench.md) | Flows leaves the workbench | 2026-12-05 | accepted; supersedes 0011, amends 0021 |

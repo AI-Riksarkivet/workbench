@@ -7,8 +7,6 @@ without rask, and is never part of it.
 
 - **explorer**: the viewer, search, and a dataset's views in the app
 - **annotator**: projects, tasks, the labeling canvas, review and publish, with assist asking a model endpoint the deployment names (`docs/model-protocol.md`)
-- **flows**: model pipelines; parked, with no screen and no deployment (`docs/adr/0011`); its service lives in
-  [AI-Riksarkivet/flows](https://github.com/AI-Riksarkivet/flows)
 
 ## What it looks like
 

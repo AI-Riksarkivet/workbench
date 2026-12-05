@@ -4,15 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**The workbench: explore, search and annotate the datasets in a rask lakehouse, read any Lance data beside it, and run
-model pipelines over them**, as one product (FiftyOne-like). Its parts:
+**The workbench: explore, search and annotate the datasets in a rask lakehouse, and read any Lance data beside it**, as
+one product (FiftyOne-like). Its parts:
 
 - **explorer**: the viewer, search, and a dataset's views in the app;
 - **annotator**: the annotator and its UI, with assist asking the deployment's model endpoint;
-- **flows**: model pipelines; parked, with no screen and no deployment (owner, 2026-11-18; ADR 0011), its old editors
-  deleted (ADR 0021). Its service lives in its own repository, `AI-Riksarkivet/flows` (owner, 2026-12-05), on the
-  `workbench` package pinned by commit; the authorization model's `can_*_flow` relations and
-  `workbench.governed.deps`' lakehouse-less settings are what it relies on here.
 
 **It reads the sources a deployment declares, and is a client of rask, never part of it** (owner, 2026-11-16: "as a client
 for rask, or without rask with lance-namespace or a Lance table directly"). The sources are one declaration in git
@@ -152,8 +148,8 @@ lakehouse only through what rask publishes, the way any outside tool would:
   chooses "Sign in again", which keeps the canvas's unsaved edits), and a sign-in sent before the last sign-out is
   discarded at its callback, whatever happened in between. None of these values is a credential.
 - **Authorization** is the workbench's own OpenFGA model and store (`workbench/governed/auth/model.fga`): an org's
-  admins and members, a project's five roles (owner > manager > reviewer > annotator > viewer), and the tasks, corpora
-  and flows that inherit from a project. It never asks rask's decision door or rask's OpenFGA store, and rask knows
+  admins and members, a project's five roles (owner > manager > reviewer > annotator > viewer), and the tasks and corpora
+  that inherit from a project. It never asks rask's decision door or rask's OpenFGA store, and rask knows
   nothing of the workbench's users or roles. The model and the declared organisations are written by the model writer
   (`python -m workbench.governed.auth.write_model`), a Job the deployment runs; a service finds the store by its name
   and the model its own image carries, and never writes either.
@@ -227,15 +223,15 @@ docs/DEPLOY.md). R4 made the workbench read any Lance source (`workbench.sources
 every view (graph and tree beside the atlas, one navigation, the view in the address); R6 the set-ups of any table;
 D3b-2a the labeling canvas's classes, names and review panel, and audio and video labeling on the shared viewers;
 D3b-2b text spans, compare and assist; then work in progress moved into the annotator's Postgres (Lance written only
-at publish); D3c-a the project's screens (data manager, browse, review, settings, people by name); D3c-b the bulk-labeling grid (the Label tab). D3c-c live updates of a project's screens and the canvas (ADR 0040, WB-109), with which the old annotator app (`frontend/annotator`) and the two packages only it used were deleted (ADR 0021). Still open: D4, one flows area, waits while flows is parked (ADR 0011); the flows service is `AI-Riksarkivet/flows`. Of the old annotator app, the app holds its text viewer and
+at publish); D3c-a the project's screens (data manager, browse, review, settings, people by name); D3c-b the bulk-labeling grid (the Label tab). D3c-c live updates of a project's screens and the canvas (ADR 0040, WB-109), with which the old annotator app (`frontend/annotator`) and the two packages only it used were deleted (ADR 0021). Batch derivers are not part of the workbench (ADR 0041). Of the old annotator app, the app holds its text viewer and
 span surface (`TextViewer`, `TextSpanSurface`, `DocumentTextLane`, `span-render`, `span-remap`, `text-lane`, in
 `#lib/canvas/text` and `#lib/canvas/span-remap.ts`), its interactive assist (`AiAssistBar`, the click session,
 `assist.remote`, as `#lib/canvas/AssistPanel.svelte` and `#lib/api/assist.api.ts`) and a version compare in place of its
 `compare.ts`/`CompareView` (`#lib/canvas/compare`); `AdjudicationPanel` was already in. Not ported, by decision: the
 multi-key pairwise preference view (`CompareView` over `?keys=`; a task opens its first unit), the few-shot propagate
-panel and its jobs door (`PropagatePanel`, `propagate`: batch derivers belong to flows, D4), and the zone-wide `/assist`
+panel and its jobs door (`PropagatePanel`, `propagate`: batch derivers are not part of the workbench), and the zone-wide `/assist`
 registry page (the canvas's panel lists the models). Its bulk grid is the Label tab; not ported from it, by decision: its
-model-filled recipe columns (a batch deriver, flows' D4). The grid's find-similar (F) lists the project's items nearest the
+model-filled recipe columns (a batch deriver, not part of the workbench). The grid's find-similar (F) lists the project's items nearest the
 one in focus, from that item's own stored vector in its dataset's search vector binding, else `sampling.embeddings`
 (`annotator.similar`, `GET /projects/{id}/tasks/{task}/similar`: the 200 nearest rows asked of Lance through the one
 nearest-neighbour query search also asks, `workbench.lancekit.nearest`, narrowed in Postgres to the project's items the

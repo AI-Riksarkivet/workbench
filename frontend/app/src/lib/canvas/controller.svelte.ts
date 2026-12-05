@@ -1583,9 +1583,9 @@ export class AnnotatorController implements Zoomable {
 		if (!spec) return { status: 'unsupported', reason: `unknown producer '${op.producer}'` };
 
 		// A batch op runs a deriver over a corpus selection, on the annotator's jobs door, which is a
-		// service-to-service door and never published to browsers (#9 D4 merges batch jobs into flows).
+		// service-to-service door and never published to browsers: the canvas starts no batch op.
 		if (op.execution === 'batch') {
-			return { status: 'unsupported', reason: 'batch jobs run from flows, not from the canvas' };
+			return { status: 'unsupported', reason: 'a batch op is not run from the canvas' };
 		}
 
 		// Interactive + human = the manual review path (real, local-first → Save).

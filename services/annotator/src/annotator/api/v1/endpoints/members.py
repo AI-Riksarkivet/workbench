@@ -3,7 +3,7 @@
 The roles are grants in the workbench's own OpenFGA store (`annotator.projects.roles`): ``owner`` implies ``manager``
 implies ``reviewer`` implies ``annotator`` implies ``viewer``. A project's creator is its first owner; this is the
 surface that adds everyone else, so a collaborative project needs no shared account. Every service reads the same
-grants, so a role granted here is what flows answers on too.
+grants, so a role granted here is what each of them answers on.
 
 Reads are `can_manage`-gated too. Who has access to a thing is itself sensitive — it names the people worth phishing —
 and a viewer has no business enumerating them.

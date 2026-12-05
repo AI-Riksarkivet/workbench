@@ -1,7 +1,7 @@
 model
   schema 1.1
 
-# The workbench's own authorization model: who may do what to its organisations, projects, tasks, corpora and flows.
+# The workbench's own authorization model: who may do what to its organisations, projects, tasks, corpora and sources.
 # It names nothing of a lakehouse's: whether a person may read or write a table there is the lakehouse's to decide,
 # on the person's own credential.
 
@@ -47,12 +47,6 @@ type project
     define can_create_task: can_send_items
     define can_bind_corpus: can_send_items
 
-    # Flows: owner and manager create, edit and run; reviewer and annotator run; viewer reads the flow and its runs.
-    define can_create_flow: can_manage
-    define can_edit_flow: can_manage
-    define can_run_flow: can_annotate
-    define can_read_flow: can_view
-
 # A task inherits every permission from its project.
 type task
   relations
@@ -80,12 +74,3 @@ type source
     define reader: [user, org#member]
 
     define can_read: reader
-
-# A flow belongs to one project and takes its permissions from it.
-type flow
-  relations
-    define project: [project]
-
-    define can_read: can_read_flow from project
-    define can_edit: can_edit_flow from project
-    define can_run: can_run_flow from project

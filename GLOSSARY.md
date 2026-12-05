@@ -238,7 +238,7 @@ _Avoid_: prediction (the code's word), suggestion, pre-annotation
 Asking a model, from the canvas, for proposals on the open item, with the prompts that model takes: words, a drawn
 box, clicks.
 _Lives in_: `GET /api/assist/models`, `POST /api/assist/<unit>`; `#lib/canvas/AssistPanel.svelte`.
-_Avoid_: auto-label (that is a batch job, which belongs to flows), AI
+_Avoid_: auto-label (that is a batch job, which is not part of the workbench), AI
 
 **Model endpoint**:
 An address the workbench is given and calls for a model's answer, by the model protocol. The workbench deploys no model.
@@ -354,12 +354,3 @@ _Avoid_: palette
 commit.
 _Lives in_: `AI-Riksarkivet/ui`; ADRs 0015, 0016.
 _Avoid_: UI kit
-
-### Parked
-
-**Flows**:
-Model pipelines over datasets, and the service that runs them. Parked: no screen and no deployment until labeling
-works on real data with a real model; its old editors were deleted (ADR 0021), and its screen is built in the app when
-it resumes.
-_Lives in_: `AI-Riksarkivet/flows`; ADRs 0011, 0021.
-_Avoid_: workflows, studio (the old app's name)

@@ -110,6 +110,8 @@ class _AuthSettings(BaseModel):
     fga_enabled: bool = False
     public_url: str | None = None
     public_mount: str = ""
+    lakehouse_audience: str | None = None
+    reads_lakehouse: bool = False
     reads_lakehouse_as_person: bool = False
 
 

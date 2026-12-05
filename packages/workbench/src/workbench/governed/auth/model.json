@@ -76,15 +76,11 @@
           "can_annotate": {},
           "can_bind_corpus": {},
           "can_claim": {},
-          "can_create_flow": {},
           "can_create_task": {},
           "can_delete": {},
-          "can_edit_flow": {},
           "can_manage": {},
           "can_publish": {},
-          "can_read_flow": {},
           "can_review": {},
-          "can_run_flow": {},
           "can_send_items": {},
           "can_view": {},
           "manager": {
@@ -159,11 +155,6 @@
             "relation": "can_annotate"
           }
         },
-        "can_create_flow": {
-          "computedUserset": {
-            "relation": "can_manage"
-          }
-        },
         "can_create_task": {
           "computedUserset": {
             "relation": "can_send_items"
@@ -172,11 +163,6 @@
         "can_delete": {
           "computedUserset": {
             "relation": "can_administer"
-          }
-        },
-        "can_edit_flow": {
-          "computedUserset": {
-            "relation": "can_manage"
           }
         },
         "can_manage": {
@@ -189,19 +175,9 @@
             "relation": "can_manage"
           }
         },
-        "can_read_flow": {
-          "computedUserset": {
-            "relation": "can_view"
-          }
-        },
         "can_review": {
           "computedUserset": {
             "relation": "reviewer"
-          }
-        },
-        "can_run_flow": {
-          "computedUserset": {
-            "relation": "can_annotate"
           }
         },
         "can_send_items": {
@@ -423,58 +399,6 @@
         }
       },
       "type": "source"
-    },
-    {
-      "metadata": {
-        "relations": {
-          "can_edit": {},
-          "can_read": {},
-          "can_run": {},
-          "project": {
-            "directly_related_user_types": [
-              {
-                "type": "project"
-              }
-            ]
-          }
-        }
-      },
-      "relations": {
-        "can_edit": {
-          "tupleToUserset": {
-            "computedUserset": {
-              "relation": "can_edit_flow"
-            },
-            "tupleset": {
-              "relation": "project"
-            }
-          }
-        },
-        "can_read": {
-          "tupleToUserset": {
-            "computedUserset": {
-              "relation": "can_read_flow"
-            },
-            "tupleset": {
-              "relation": "project"
-            }
-          }
-        },
-        "can_run": {
-          "tupleToUserset": {
-            "computedUserset": {
-              "relation": "can_run_flow"
-            },
-            "tupleset": {
-              "relation": "project"
-            }
-          }
-        },
-        "project": {
-          "this": {}
-        }
-      },
-      "type": "flow"
     }
   ]
 }
