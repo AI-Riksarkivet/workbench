@@ -37,7 +37,7 @@ from viewer.services.points import build_points
 from workbench.arrow_answers import arrow_answer, arrow_body, binary_columns, compute, key_of, null_columns, take_matching, with_metadata
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit.answers import AnswerKey, IfNoneMatch, answer_bytes, keyed_reads, not_modified, tagged
+from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, keyed_reads, not_modified, tagged
 from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
@@ -380,13 +380,13 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
         # `validate_doc_key` per key, not once: the doc key is the only free-text part of the address,
         # and it is what `chunk_key_filter` escapes into the predicate.
         rows = read_hits(handle, ds, columns, filter=or_(*(chunk_key_filter(declared, validate_doc_key(declared, k.doc_id), k.keys) for k in wanted)))
-    return arrow_answer(with_metadata(finalize_hits(handle, rows), key_fields=key_fields))
+    return arrow_answer(with_metadata(finalize_hits(handle, rows), key_fields=key_fields), headers=UNKEPT)
 
 
 @router.post("/chunks", dependencies=[READS_DATASET])
 def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset: DatasetParam = None) -> Response:
     """Full hits for a lasso/box/legend selection, addressed by ``_rowid``: one Arrow IPC stream of the rows as read, with
-    the row table's own types.
+    the row table's own types, kept nowhere (a POST, untagged: `workbench.lancekit.answers.UNKEPT`).
 
     A flat ``_rowid IN (...)`` predicate lets Lance fetch exactly the selected
     rows by address (~one random-access take, not a filtered full scan), so a
@@ -402,6 +402,6 @@ def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset:
     ds = table_dataset(handle, declared.search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
     if not rowids:
-        return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, limit=0)))
+        return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, limit=0)), headers=UNKEPT)
     csv = ",".join(str(int(r)) for r in rowids)
-    return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, filter=f"_rowid IN ({csv})")))
+    return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, filter=f"_rowid IN ({csv})")), headers=UNKEPT)

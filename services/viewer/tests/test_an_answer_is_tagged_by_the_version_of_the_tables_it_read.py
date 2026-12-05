@@ -5,7 +5,9 @@ Driven through the real viewer app over HTTP on real pylance tables (`workbench.
 - the same request after no commit is a 304 on the tag it was answered with, and after a commit a 200 under a new tag;
 - a lakehouse's vend is renewed before it expires (`expires_at_millis`, `lance_docs/ns_catalog/spec.yaml` §
   DescribeTableResponse), and a table dropped and made again at the same location, at the same version number, is read
-  as the new table under a new tag, never from the open held on the old one (the lakehouse's ``rask.uuid`` differs).
+  as the new table under a new tag, never from the open held on the old one (the lakehouse's ``rask.uuid`` differs);
+- a table made in a dataset's namespace after the dataset is held is served once the held dataset lists its namespace
+  again (`workbench.lancekit.registry.ABSENT_RECHECK_S`).
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ from viewer.api import security
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.registry import ABSENT_RECHECK_S, DatasetRegistry
+from workbench.media.state import AppState
 
 
 ROWS = "/api/datasets/lake~wh$ns/tables/chunks/rows"
@@ -76,6 +80,25 @@ def test_a_vend_is_renewed_before_it_expires_and_a_table_made_again_is_read_as_i
     assert remade.status_code == 200, remade.text
     assert remade.headers["etag"] != first.headers["etag"]
     assert read_table(remade).column("doc_id").to_pylist() == ["new"]
+
+
+def test_a_table_made_after_its_dataset_is_held_is_served_once_the_namespace_is_listed_again(tmp_path: Path) -> None:
+    write_table(tmp_path, ["wh", "ns", "chunks"], pa.table({"doc_id": ["a"]}))
+    settings = ViewerSettings.model_validate(lakehouse_dir(str(tmp_path)))
+    now = [0.0]
+    state = AppState(settings=settings, registry=DatasetRegistry(settings, clock=lambda: now[0]))
+    letters = "/api/datasets/lake~wh$ns/tables/letters/rows"
+    with TestClient(create_viewer_app(settings, state)) as client:
+        held = client.get(ROWS)
+        write_table(tmp_path, ["wh", "ns", "letters"], pa.table({"body": ["dear"]}))
+        before = client.get(letters)
+        now[0] += ABSENT_RECHECK_S + 1
+        after = client.get(letters)
+
+    assert (held.status_code, before.status_code) == (200, 404)
+    assert after.status_code == 200, after.text
+    assert "etag" in after.headers
+    assert read_table(after).column("body").to_pylist() == ["dear"]
 
 
 class _Expiring(MutableMapping[str, Any]):

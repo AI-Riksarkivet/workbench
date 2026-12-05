@@ -411,7 +411,7 @@ overestimate, never an under-count.
 - `revision`: the wire's revision (`WIRE_REVISION`), so a change to an answer's shape is a new key.
 
 The ETag is a digest of the key. A data answer is sent with it and `Cache-Control: private, no-cache`, and an
-`If-None-Match` that names it (or `*`) is a 304 with no body. A POST answer is kept, but tagged `no-store`.
+`If-None-Match` that names it (or `*`) is a 304 with no body. A POST answer is never tagged and is sent `Cache-Control: no-store` (`answers.UNKEPT`): search still keeps its hits in the pod, and the atlas's lasso doors keep nothing.
 
 **Authorization runs before the cache, on every request, 304s included.** A key is only built from the caller's own
 opens: `dataset_handle` (the registry's `require_admitted`: rask's catalog decides a person's read, the workbench's
@@ -471,6 +471,15 @@ the property `rask.uuid`.
   forgets the open when the uuid differs. A dropped table answers 404.
 - For any source, the commit time of the version is part of the key, and the open is forgotten when the location reads
   as absent.
+
+**A table made after a dataset is held is served within a minute.** A caller's handle on a dataset is reused, and
+after `ABSENT_RECHECK_S` (60 s, the interval the registry already asked a dataset holding a table with nothing to
+read again at) its namespace is listed again: one ListTables on the caller's token, no vend
+(`lance_docs/ns_catalog/spec.yaml:283-298`, the response's `tables` at `:2767-2785`). Where the catalog lists the
+tables the handle holds, the handle stands; where it lists others (a table made or dropped since), the dataset is
+opened again whole and a new table is served, its answers keyed like any other. The cost is one ListTables per caller
+and dataset per minute, and a whole open only when the listing changed. A dropped table still stops being served at
+once on its next read (the uuid check above), not at the next listing.
 
 **A vended credential is renewed before it expires.** The vend says when it lapses in `storage_options`'
 `expires_at_millis` (`lance_docs/ns_catalog/spec.yaml:2890`). An open is reused until 60 s before that

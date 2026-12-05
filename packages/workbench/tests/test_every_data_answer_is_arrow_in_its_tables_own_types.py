@@ -306,6 +306,9 @@ def test_every_data_answer_is_arrow_in_its_tables_own_types(request: pytest.Fixt
     assert answers and all(a.num_rows > 0 for a in answers), [a.num_rows for a in answers]
     sources = _schemas(source, namespace, *tables)
     assert [_held_to_their_tables(a, sources, renamed) for a in answers] == [[] for _ in answers]
+    if response.request.method == "POST":
+        # A POST answer is never tagged, and no cache along the way keeps it (`workbench.lancekit.answers.UNKEPT`).
+        assert response.headers.get("cache-control") == "no-store"
     if service == "search":
         assert answers[0].schema.field("_dataset").type == CLOSED_TEXT
     if case == "fanned-out-mixed":

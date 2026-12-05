@@ -101,9 +101,9 @@ DISCOVERY_DEADLINE_S: Final = 20.0
 #: declared table no one has written is listed with no version to open, as one whose data was removed is; measured
 #: 2026-11-16, the dev lakehouse lists three such tables, each with a `declare_table` its only event and no version.
 LISTED_NOT_WRITTEN: Final = "the catalog lists it, but holds no version of it to read: declared and never written, or its data removed"
-#: How long a dataset found holding a listed table with no version to read is answered as found, before it is opened
-#: again: a listing every page makes does not open a table that is not there each time, and a table written since is
-#: seen within this.
+#: How long a held dataset is answered as it was found before its namespace is listed again (one ListTables, no vend,
+#: `lance_docs/ns_catalog/spec.yaml` § ListTables): a table made, written or granted since is seen within this, and one
+#: found holding a listed table with no version to read is not opened again on every page meanwhile.
 ABSENT_RECHECK_S: Final = 60.0
 #: Why a table a lakehouse lists to the caller is left out of their dataset when its rows are refused to them: a
 #: lakehouse lists a table to a caller who may only describe it (rask's `describer` access level), and refuses them a
@@ -994,8 +994,10 @@ class DatasetRegistry:
 
     def get(self, dataset_id: str, caller: LakehouseCaller, *, known_revision: int | None = None) -> DatasetHandle:
         """The caller's handle on ``dataset_id`` (``<source>~<namespace>``), opened on first use and cached for this caller
-        alone; a dataset a table of which could not be read right now is not cached, so the next request reads it again,
-        and one holding a table the catalog lists with no version to read is opened again after :data:`ABSENT_RECHECK_S`.
+        alone; a dataset a table of which could not be read right now is not cached, so the next request reads it again.
+        A held one's namespace is listed again after :data:`ABSENT_RECHECK_S` (:meth:`_still_gone`): where the catalog
+        lists other tables than the handle holds (one made or dropped since), or a table with nothing to read now has
+        some, the dataset is opened again whole, so a table made after it was held is served.
 
         Raises:
             UnknownDatasetError: The id names no declared source, is not a namespace id the source admits, or the source
@@ -1060,7 +1062,6 @@ class DatasetRegistry:
             raise UnknownDatasetError(f"dataset {dataset_id!r} not found: {exc}") from exc
         if not descriptor.tables and not descriptor.unreadable:
             raise UnknownDatasetError(f"dataset {dataset_id!r} holds no table")
-        rechecks = not _RECHECKED.isdisjoint(descriptor.unreadable.values())
         unreadable = set(descriptor.unreadable.values())
         # Every table it lists refused to this caller (they are refused the dataset, as a read of it would be), or none
         # holding a version to read (it is answered as absent): either way not opened again for a while.
@@ -1096,12 +1097,9 @@ class DatasetRegistry:
             self._handles[key] = handle
             self._handles.move_to_end(key)
             self._record_checked[key] = self._clock()
-            # A dataset holding a table with nothing to read, or one refused to this caller, is asked again after a while,
-            # so a table written or granted since is seen; one whose every table opened is kept until it is evicted.
-            if rechecks:
-                self._recheck[key] = self._clock() + ABSENT_RECHECK_S
-            else:
-                self._recheck.pop(key, None)
+            # Every held dataset's namespace is listed again after a while, so a table made, written or granted since is
+            # seen: one ListTables per caller and dataset per interval, and a whole open only where it changed.
+            self._recheck[key] = self._clock() + ABSENT_RECHECK_S
             while len(self._handles) > self._handle_cap:
                 evicted, _ = self._handles.popitem(last=False)
                 self._recheck.pop(evicted, None)
@@ -1206,7 +1204,7 @@ class DatasetRegistry:
         descriptor: DatasetDescriptor,
         session: lance.Session,
     ) -> bool:
-        """Whether a cached dataset holding gone or refused tables is as it was: the catalog lists the same tables (one
+        """Whether a cached dataset is as it was: the catalog lists the same tables (one
         ListTables), each gone one still holds no version and each refused one is still refused (one open each). Its
         readable tables are not described again: they are reopened for a read when their vend runs out
         (`DatasetHandle`). Any other answer, or a failure, is a change, and the dataset is opened again whole."""
