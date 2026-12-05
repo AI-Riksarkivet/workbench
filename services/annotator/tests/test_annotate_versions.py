@@ -85,7 +85,9 @@ def test_deleting_a_shape_takes_its_links_and_a_link_to_a_shape_the_work_lacks_i
 
 def test_the_history_lists_each_save_newest_first_and_a_past_save_reads_back_as_it_was(work_client: TestClient) -> None:
     """A past save reads back as it was, whatever the saves after it did to its rows and links: an edit, a delete, a
-    relation drawn. An empty save changes nothing, so it writes nothing and takes no place in the history."""
+    relation drawn. An empty save changes nothing, so it writes nothing and takes no place in the history. Read with
+    ``since``, the work is the rows that changed after a revision and the ids gone since it: what moves a canvas's rows
+    to the revision a save wrote without reading them all again."""
     _save(work_client, 0, inserts=[{"id": "a1", "shape_type": "bbox", "label": "first"}, {"id": "a2", "shape_type": "bbox"}])
     _save(work_client, 1, edits=[{"id": "a1", "label": "second"}], links=[{"name": "next", "from_shape": "a1", "to_shape": "a2"}])
     _save(work_client, 2, deletes=["a1"], inserts=[{"id": "a3", "shape_type": "bbox"}])
@@ -100,6 +102,15 @@ def test_the_history_lists_each_save_newest_first_and_a_past_save_reads_back_as_
     assert ({row["id"]: (row["label"], row["links"]) for row in first}, at_first) == ({"a1": ("first", "[]"), "a2": ("", "[]")}, "1")
     assert {row["id"]: (row["label"], row["links"]) for row in second} == {"a1": ("second", '[{"name":"next","to_shape":"a2"}]'), "a2": ("", "[]")}
     assert at_second == "2"
+
+    changed = work_client.get(UNIT, params={**QUERY, "since": 1})
+    assert changed.status_code == 200, changed.text
+    table = pa.ipc.open_stream(changed.content).read_all()
+    assert [row["id"] for row in table.to_pylist()] == ["a3"]
+    assert (json.loads(table.schema.metadata[b"deleted"]), changed.headers["X-Annotations-Version"]) == (["a1"], "3")
+    unchanged, at_now = _rows(work_client, since=3)
+    assert (unchanged, at_now) == ([], "3")
+    assert work_client.get(UNIT, params={**QUERY, "since": 4}).status_code == 404
 
 
 def test_the_history_keeps_only_a_tasks_last_saves(work_client: TestClient) -> None:

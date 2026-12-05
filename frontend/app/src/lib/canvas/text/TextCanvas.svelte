@@ -6,7 +6,7 @@
 	// spans range into that row. Other rows with text (a transcribed region, a line an
 	// import brought) read as further lines. The task's text classes stand above it as the keys that label a selection.
 	import { onDestroy, onMount } from 'svelte';
-	import { loadAnnotations } from '#lib/api/annotations.api.ts';
+	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import ClassPicker from '../ClassPicker.svelte';
 	import { classesFor } from '../classes.ts';
@@ -41,13 +41,13 @@
 
 	onMount(() => {
 		void (async () => {
-			const loaded = await loadAnnotations(annotationsUrl);
+			const loaded = await readLayer(annotationsUrl);
 			if (!alive) return;
 			if (!loaded.ok) {
 				onerror?.(loaded.detail, loaded.status);
 				return;
 			}
-			controller.attachTable(loaded.data.table, annotationsUrl, loaded.data.version);
+			controller.attachTable(loaded.data, annotationsUrl);
 			attached = controller.table;
 			onload?.();
 			region?.focus();

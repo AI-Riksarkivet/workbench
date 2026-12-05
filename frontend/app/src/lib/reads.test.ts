@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { activity } from './activity.svelte';
-import { command, query } from './reads.svelte';
+import { command, query, stored } from './reads.svelte';
 
 /** A read whose every start waits for the test to answer it, in whatever order the test chooses. */
 function heldRead() {
@@ -87,6 +87,15 @@ describe('the instance cache', () => {
 		expect(runs).toBe(2);
 		await first.refresh();
 		expect(again.current).toBe('a:3');
+
+		// A data read that failed and that no view watches is not kept: the next ask is a new read.
+		const failing = stored('unchecked', async (id: string) => {
+			throw new Error(`no ${id}`);
+		});
+		const failed = failing('x');
+		await expect(failed).rejects.toThrow('no x');
+		await settle();
+		expect(failing('x')).not.toBe(failed);
 	});
 });
 

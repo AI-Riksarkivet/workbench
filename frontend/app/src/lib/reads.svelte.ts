@@ -23,10 +23,18 @@
  *  - Calling a read never makes the CALLER depend on the read's own bookkeeping: an effect that calls
  *    `read()` must not re-run because that read started or settled (its `loading`), or a refresh from
  *    anywhere would re-run every effect that once asked for it.
+ *
+ * A DATA answer (Arrow: rows, hits, a graph, a waveform) is declared with `stored`, not `query`: its value is an
+ * entry of the page's one store (`@workbench/explorer-api/store`, `docs/design/data-path.md` §7) or what was derived
+ * from one, and the read HOLDS that entry while a view shows it (reads `.current` or awaits the read in a reactive
+ * context), so the store's eviction never drops what is on screen. Its instances live only while the store keeps their
+ * entry or a view holds them: the store's budget bounds them, where `query`'s map of control answers is unbounded.
  */
 import { error, isHttpError } from '@sveltejs/kit';
 import type { ApiResult } from '#lib/api/client.ts';
+import { store, type Entry } from '@workbench/explorer-api/store';
 import { untrack } from 'svelte';
+import { createSubscriber } from 'svelte/reactivity';
 import { activity, type ActivityOutcome } from './activity.svelte.ts';
 
 /** A read settled this recently is reused by the next call instead of read again. */
@@ -80,11 +88,66 @@ function answered(value: unknown): boolean {
 	return !(typeof value === 'object' && value !== null && 'ok' in value && value.ok === false);
 }
 
+/** The store's entry a read's value was made from: the value itself, or an `ApiResult`'s data. */
+function entryOfValue(value: unknown): Entry | null {
+	const direct = store.entryOf(value);
+	if (direct !== null || typeof value !== 'object' || value === null || !('data' in value))
+		return direct;
+	return store.entryOf(value.data);
+}
+
 /** One read, held. It is a Promise of its latest read; what is reactive is `.current`, `.error` and
  *  `.loading`. The promise itself is a plain field, so an effect that awaits a read does not come to
- *  depend on it and re-run when the read is refreshed elsewhere. */
+ *  depend on it and re-run when the read is refreshed elsewhere.
+ *
+ *  While a view reads `.current` or awaits the read, the read holds the store's entry its value was made from (none
+ *  for a control answer), and lets it go when no view does. */
 class Query<T> implements Promise<T> {
-	current = $state.raw<T | undefined>(undefined);
+	#current = $state.raw<T | undefined>(undefined);
+	/** The entry `current` was made from, and the hold on it while a view watches. */
+	#entry: Entry | null = null;
+	#release: (() => void) | null = null;
+	watched = false;
+	/** Told when the last view stops watching. */
+	onUnwatched: (() => void) | null = null;
+	/** Told when the latest read fails. */
+	onFailed: (() => void) | null = null;
+	#watch = createSubscriber(() => {
+		this.watched = true;
+		this.#holdEntry();
+		return () => {
+			this.watched = false;
+			this.#release?.();
+			this.#release = null;
+			this.onUnwatched?.();
+		};
+	});
+
+	get current(): T | undefined {
+		this.#watch();
+		return this.#current;
+	}
+
+	set current(value: T | undefined) {
+		this.#current = value;
+		const entry = entryOfValue(value);
+		if (entry === this.#entry) return;
+		const before = this.#release;
+		this.#entry = entry;
+		this.#release = null;
+		if (this.watched) this.#holdEntry();
+		before?.();
+	}
+
+	/** The entry the value was made from, while the store keeps it. */
+	get entry(): Entry | null {
+		return this.#entry;
+	}
+
+	#holdEntry(): void {
+		if (this.#entry !== null && this.#release === null) this.#release = store.hold(this.#entry);
+	}
+
 	error = $state.raw<unknown>(undefined);
 	loading = $state(false);
 	/** Why the last `reread` left `current` as it was (the failed answer's own words), until a read answers. */
@@ -123,6 +186,7 @@ class Query<T> implements Promise<T> {
 					this.error = err;
 					this.loading = false;
 					this.#settledAt = Date.now();
+					this.onFailed?.();
 				}
 				throw err;
 			},
@@ -155,6 +219,7 @@ class Query<T> implements Promise<T> {
 	// page holds it, and that is the point rather than an accident.
 	// oxlint-disable-next-line unicorn/no-thenable
 	get then(): Promise<T>['then'] {
+		this.#watch();
 		const promise = this.#promise;
 		return promise.then.bind(promise);
 	}
@@ -203,6 +268,56 @@ export function query(
 				return held;
 			}
 			const instance = new Query(async () => run(await validated(schema, args[0])));
+			instances.set(key, instance);
+			return instance;
+		});
+}
+
+/**
+ * Declare a data read: as `query`, with the answer's entry in the page's store held while a view shows it. An instance
+ * is kept while its entry is in the store or a view watches it, and forgotten with the entry otherwise, so the
+ * instances a page makes are bounded by the store's budget rather than by every argument set it ever asked.
+ */
+export function stored<T>(run: () => Promise<T>): Read<[], T>;
+export function stored<In, Out, T>(
+	schema: StandardSchema<In, Out>,
+	run: (input: Out) => Promise<T>,
+): Read<[In], T>;
+export function stored<I, T>(schema: 'unchecked', run: (input: I) => Promise<T>): Read<[I], T>;
+export function stored(
+	...declared:
+		| [() => Promise<unknown>]
+		| [StandardSchema<unknown, unknown> | 'unchecked', (input: unknown) => Promise<unknown>]
+): Read<unknown[], unknown> {
+	const instances = new Map<string, Query<unknown>>();
+	const forget = (key: string, instance: Query<unknown>): void => {
+		if (
+			!instance.watched &&
+			instance.entry === null &&
+			!instance.loading &&
+			instances.get(key) === instance
+		)
+			instances.delete(key);
+	};
+	store.listen(({ gone }) => {
+		for (const [key, instance] of instances)
+			if (instance.entry === gone && !instance.watched) instances.delete(key);
+	});
+	const [schema, run] = declared.length === 1 ? (['unchecked', declared[0]] as const) : declared;
+	return (...args: unknown[]) =>
+		untrack(() => {
+			const key = keyOf(args);
+			const held = instances.get(key);
+			if (held) {
+				held.touch();
+				return held;
+			}
+			const instance = new Query(async () => run(await validated(schema, args[0])));
+			// A read that never answered from the store (a failure) is not kept once no view watches it: when its last view
+			// stops watching, or, where none ever did, as soon as it fails (after the microtask in which a view that made
+			// it would subscribe).
+			instance.onUnwatched = () => queueMicrotask(() => forget(key, instance));
+			instance.onFailed = () => queueMicrotask(() => forget(key, instance));
 			instances.set(key, instance);
 			return instance;
 		});

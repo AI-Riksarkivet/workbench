@@ -1,7 +1,7 @@
 # Design: the data path from a Lance table to the browser, columnar end to end
 
-Status: design; §5 is built by WB-156 (issue #76), §6 by WB-157 (issue #77); the chunk store and find/fetch are later
-rows (#78, #79).
+Status: design; §5 is built by WB-156 (issue #76), §6 by WB-157 (issue #77), §7 by WB-158 (issue #78); find/fetch is a
+later row (#79).
 
 ## What this rests on
 
@@ -498,3 +498,99 @@ tag after a commit; a vend renewed; a table made again read as itself) and
 `packages/workbench/tests/test_one_memory_budget_keeps_the_answers_last_asked.py` (the budget, one build shared kept or
 not, one failure shared and not kept), and `services/search/tests/test_search_table_selector.py` (a key names its dataset;
 a search over a table not found, or with a filter of the moment, is not kept).
+
+## 7. One budgeted Arrow store in the page, with labels as a layer (WB-158)
+
+Every data answer the page reads (§5) is decoded once, by one module, `frontend/packages/explorer-api/src/store.ts`, into
+an **entry**; panels, canvases and the GPU read entries and nothing else. The oxlint rule in `frontend/.oxlintrc.json`
+refuses apache-arrow's IPC readers (`tableFromIPC`, the `RecordBatch*Reader`s, `MessageReader`, `Message`) in every file
+of `app/` and `packages/` but that one. JSON control answers stay outside it (`query` in `#lib/reads.svelte.ts`).
+
+**An entry's identity** is its kind, its address and its version (`store.ts:322`, the key `kind address @version`). The
+kind names what the answer is (`table-rows`, `labels`, `atlas-points`, …); the address is the request's URL (a POST's URL
+and body); the version is the answer's ETag where the door sends one. The ETag is used: the viewer and search key every
+data answer by the versions of the tables it read (§6), and a Lance version is never written again once committed, so
+an answer under the same ETag is the same rows and its entry is reused without decoding (`store.ts:321-330`; the
+store's `decodes` count does not move). The
+browser still revalidates (`Cache-Control: private, no-cache`, §6) and still reads the body, from its HTTP cache on a
+304; what the store saves is the decode and the second copy. An answer with no ETag (a POST: the lasso, an image search,
+a Cypher query) is an entry of its own each time. A newer version of the same kind and address supersedes the older:
+dropped at once when no view holds it, else when the last view lets go (`store.ts:420-439`).
+
+**A view holds an entry with a handle released on unmount.** `stored(...)` (`#lib/reads.svelte.ts:278`) builds the
+same reads `query` does, and its `current` and its `then` subscribe the reading effect through Svelte's
+`createSubscriber` (`reads.svelte.ts:113-145`): while any effect reads the answer, the entry is held
+(`store.hold`, `store.ts:360`, an idempotent release); when the last one is torn down (a panel unmounted, a read
+replaced), it is released, and a released entry is evicted only past the budget. Between an answer's admission and
+its reader's first hold (a canvas's engine starting between its read and its attach, a read's value set before a view
+subscribes) the admission's claim stands for that hold (`#claim`, `store.ts:376`): the first hold takes it over, and an
+entry nobody took up is an ordinary unheld one after `CLAIM_MS` (30 s, `store.ts:40`), so nothing admitted for a reader
+on its way is evicted before it holds it. Two panels showing the same data make
+the same read (`stored`'s instances, keyed by their arguments) and hold the same entry: one copy. A value kept outside a
+reactive read (a closure, a module variable) is not a hold; once its entry is evicted the value lives on and is no longer
+counted.
+
+**Bytes are counted by the body, not by copying slices out of it.** arrow-js decodes without copying: a message body is
+a view on the bytes read when it is 8-byte aligned (`frontend/node_modules/.bun/apache-arrow@21.2.0/node_modules/apache-arrow/src/ipc/message.ts:60-70`), and every column's buffer is a
+`subarray` of that body (`frontend/node_modules/.bun/apache-arrow@21.2.0/node_modules/apache-arrow/src/visitor/vectorloader.ts:174-176`); `Table.slice` returns batches over the same data
+(`frontend/node_modules/.bun/apache-arrow@21.2.0/node_modules/apache-arrow/src/table.ts:285-290`). So any column of an answer keeps its whole body alive, and an entry counts each distinct
+`ArrayBuffer` under its columns, dictionaries and children once (`store.ts:100`), plus what was derived from it
+(`Entry.derive`, a decoded GPU array, counted by its byte length). Copying small slices out of large bodies was measured
+and is not needed: on tv2~ (2026-12-05, the local stack below) a page of 24 documents is its own 4,376-byte answer, and
+the store counted 4,376 bytes for it; the 145,175 atlas points are one 5,977,456-byte answer, counted as 5,977,456; a copy
+of 24 rows out of either (`tableToIPC` of a slice, read back) cost 0.18 and 0.40 ms. No view holds a few rows of a large
+body: every view reads an answer sized for what it shows (a page, a row, a turn list), so the body is the right unit.
+
+**The budget** is 256 MiB (`DEFAULT_BUDGET`, `store.ts:35`), chosen from the readings in `docs/PERFORMANCE.md` (§ The
+page's store): the heaviest page read, tv2~'s explore page with its atlas, held 10.2 MiB, and the item of 5,000 shapes
+1.65 MiB; the budget keeps about 25 such pages read back without a request. Past it the store evicts the entries no view
+holds, the least recently used first (`store.ts:443-451`; a read through `latest` or `admit` is a use), and never one a
+view holds: a page whose held entries alone exceed the budget is over it until they are released. `perf=1` reports the
+budget, the bytes, the entries (held, and of each kind), the decodes and the evictions (`#lib/gpu/perf.ts`, the chip
+`StoreReadout.svelte` on every page).
+
+**GPU buffers are derived from held entries and rebuilt through the same path.** A canvas's GPU buffers are uploaded
+from props that come from entries its panel holds (the atlas's points, `atlasPointsOf` through `Entry.derive`; the
+labeling canvas's columns from its label layer). A canvas sets its GPU work up in `ready`, at open and again on the
+device made after a loss (`#lib/gpu/core/surface.ts:133-158`; the atlas's `ready` uploads from its props,
+`#lib/atlas/gpu-scatter.svelte:713-728`). An entry a view holds is never evicted, so a rebuild after a device loss reads
+the same entry; an entry evicted after its view let go is read again (a request, revalidated) when a view asks for it,
+and its buffers are uploaded again through the same `ready` path.
+
+**A task's labels are a layer entry per (task, revision).** The labeling, time and text canvases read a unit's work as
+an entry of kind `labels` at the draft's revision (`readLayer`, `#lib/api/annotations.api.ts:90`), held by the canvas
+controller while the unit is open (`_holdLayer`, `#lib/canvas/controller.svelte.ts:400`). Unsaved edits are the
+controller's own delta drawn over that layer; the layer does not change under them. After a save (or another person's
+save arriving), the controller reads only what changed since the revision it holds: the annotator's `?since=<revision>`
+(`services/annotator/src/annotator/annotations/wire.py:49-69`) answers the rows that differ from that revision's, the
+ids gone in the schema metadata `deleted`, and the revision in `X-Annotations-Version`. `store.moveLayer`
+(`store.ts:338-355`) replaces the changed rows where they stood, drops the deleted, appends the new (`mergeLayer`,
+`store.ts:137`, which copies no row: the moved layer's batches are slices of the base's and the change's, and the Table
+constructor (`frontend/node_modules/.bun/apache-arrow@21.2.0/node_modules/apache-arrow/src/table.ts:149-151`) takes them because their schemas compare by names, nullability and types, not
+metadata, `frontend/node_modules/.bun/apache-arrow@21.2.0/node_modules/apache-arrow/src/visitor/typecomparator.ts:99-120`), and keeps it as the entry of the new revision; the base is
+superseded. Past
+64 batches the layer is written afresh into one body so it does not fragment. A revision the history no longer keeps
+answers 404 and the layer is read whole. A past save (the history panel's comparison) is kind `labels-past`, so it never
+supersedes the open layer.
+
+**Sign-out drops the store.** The store is in the page's memory only: nothing of it is written to IndexedDB, OPFS,
+localStorage or sessionStorage. When this tab drops its tokens (a sign-out here, or one in another tab,
+`#lib/auth.svelte.ts:116-125`), `store.clear()` drops every entry; a view still on screen keeps what it shows until it
+reads again, on the next person's credential.
+
+Not covered:
+
+- A value kept outside a reactive read is not a hold (above).
+- An answer under a matching ETag is still read from the HTTP cache; only its decode is saved.
+- A check read of a unit's work (whether a lost save landed, its proposals, a text's own rows, whether it is as it was
+  at a revision) moves the layer the store holds (`layerNow`); where no canvas holds one it reads the work whole, and
+  that entry is unheld.
+- Gesture answers (the lasso, an image search, a Cypher query) have no ETag, so each is an entry of its own, held while
+  shown.
+
+Pinned by `frontend/packages/explorer-api/src/store.test.ts` (the eviction order; an admitted entry kept until its first
+hold or its claim lapses; a layer moved with no row copied), `frontend/app/src/lib/reads.test.ts` (a failed read no view
+watches is not kept), `frontend/app/e2e/plain.spec.ts` ("the Rows and the Row panels … hold one copy …, and a revalidated
+read of it decodes nothing again"), `frontend/app/e2e/canvas.spec.ts`
+("the item's labels are one layer of the page's store …") and the `since` read in
+`services/annotator/tests/test_annotate_versions.py`.

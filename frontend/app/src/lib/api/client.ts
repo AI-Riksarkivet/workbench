@@ -17,6 +17,7 @@
 // The proof comes from a SIGNER the app installs once (`setSigner`, from `auth.svelte.ts`), so this
 // module holds no token and no key, and stays testable without a browser.
 import * as v from 'valibot';
+import { store, type Entry } from '@workbench/explorer-api/store';
 import type { WriteKey } from '../write-key.svelte.ts';
 
 /** Per-request timeout for a read: a hung service must not stack reads. */
@@ -317,6 +318,16 @@ export async function readBytes(
 			headers: res.headers,
 		},
 	};
+}
+
+/** A data answer {@link readBytes} read, as an entry of the page's store (`docs/design/data-path.md` §7): addressed by
+ *  `address` (the URL, and a POST's body), versioned by its `ETag`, so an unchanged answer is the entry already held. */
+export function answerEntry(
+	kind: string,
+	address: string,
+	answer: { bytes: Uint8Array; etag: string | null },
+): Entry {
+	return store.admit(kind, address, answer.etag, answer.bytes);
 }
 
 /** How a write goes: its method (POST unless named), the key that makes a resend converge, and a signal that gives it up

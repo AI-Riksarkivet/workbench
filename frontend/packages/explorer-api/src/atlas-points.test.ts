@@ -15,7 +15,8 @@ import {
 import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 
-import { ApiError, decodeAtlasPoints } from './api';
+import { ApiError, atlasPointsOf } from './api';
+import { ArrowStore } from './store';
 import { DatasetDescriptorSchema, DatasetView } from './descriptor';
 
 const VIEW = new DatasetView(
@@ -65,7 +66,11 @@ function payload(count: string): Uint8Array {
 	return tableToIPC(table, 'stream');
 }
 
-describe('decodeAtlasPoints', () => {
+/** The points `payload(count)` decodes to, through a store of their own. */
+const decodeAtlasPoints = (bytes: Uint8Array, view: DatasetView, space: string) =>
+	atlasPointsOf(new ArrowStore().admit('atlas-points', 'umap', null, bytes), view, space);
+
+describe('atlasPointsOf', () => {
 	it('decodes a payload whose columns all hold one value per point', () => {
 		const points = decodeAtlasPoints(payload('3'), VIEW, 'umap');
 		expect(points.count).toBe(3);

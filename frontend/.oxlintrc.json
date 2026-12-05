@@ -68,6 +68,36 @@
 			}
 		},
 		{
+			// Arrow IPC is decoded in one module, the page's store (`packages/explorer-api/src/store.ts`,
+			// docs/design/data-path.md §7): every panel and canvas reads the store's entries, so an answer is held once,
+			// counted against the budget and evicted by it.
+			"files": ["app/**", "packages/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
 			// TypeGPU is imported in one folder, `#lib/gpu/core` (docs/design/renderer.md §2.1): a release of it that breaks
 			// something breaks it there, and every renderer declares its GPU work through that folder.
 			"files": ["app/**"],
@@ -75,6 +105,23 @@
 				"no-restricted-imports": [
 					"error",
 					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+							}
+						],
 						"patterns": [
 							{
 								"group": ["typegpu", "typegpu/*"],
@@ -87,6 +134,33 @@
 		},
 		{
 			"files": ["app/src/lib/gpu/core/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			"files": ["packages/explorer-api/src/store.ts"],
 			"rules": {
 				"no-restricted-imports": "off"
 			}

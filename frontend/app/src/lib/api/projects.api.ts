@@ -13,9 +13,15 @@
  * NOT CONFIRMED (`writeJSON`), and the page re-reads the project before anything is sent again.
  */
 import * as v from 'valibot';
-import { query, command } from '#lib/reads.svelte.ts';
-import { readRows } from '@workbench/explorer-api';
-import { authorizedFetch, readBytes, readJSON, writeJSON, type ApiResult } from './client.ts';
+import { query, command, stored } from '#lib/reads.svelte.ts';
+import {
+	answerEntry,
+	authorizedFetch,
+	readBytes,
+	readJSON,
+	writeJSON,
+	type ApiResult,
+} from './client.ts';
 import { serviceUrl } from './services.ts';
 import type { CorpusRow, RowKey } from '#lib/projects/corpus-rows.ts';
 
@@ -237,25 +243,25 @@ export async function allMatching(
  *  the person: an Arrow stream of the rows found, `key_fields` in its metadata. They decorate the queue's list, which
  *  builds one object for each row it shows; a failure costs the extra columns, never the queue. `dataset` null asks the
  *  viewer's own default. */
-export const corpusRows = query(
+export const corpusRows = stored(
 	'unchecked',
 	async ({ dataset, keys }: { dataset: string | null; keys: RowKey[] }): Promise<CorpusRows> => {
 		if (keys.length === 0) return { rows: [], keyFields: [] };
 		const suffix = dataset === null ? '' : `?dataset=${enc(dataset)}`;
-		const result = await readBytes(
-			serviceUrl('viewer', `/api/atlas/chunks/by-key${suffix}`),
-			'the viewer',
-			{
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ keys }),
-			},
-		);
+		const url = serviceUrl('viewer', `/api/atlas/chunks/by-key${suffix}`);
+		const body = JSON.stringify({ keys });
+		const result = await readBytes(url, 'the viewer', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body,
+		});
 		if (!result.ok) return { rows: [], keyFields: [] };
 		try {
-			const rows = readRows(result.data.bytes);
-			const keyFields = v.safeParse(v.array(v.string()), rows.metaJson('key_fields'));
-			return { rows: rows.objects(), keyFields: keyFields.success ? keyFields.output : [] };
+			const entry = answerEntry('corpus-rows', `${url} ${body}`, result.data);
+			return entry.derive('corpus-rows', ({ rows }): CorpusRows => {
+				const keyFields = v.safeParse(v.array(v.string()), rows.metaJson('key_fields'));
+				return { rows: rows.objects(), keyFields: keyFields.success ? keyFields.output : [] };
+			});
 		} catch {
 			return { rows: [], keyFields: [] };
 		}

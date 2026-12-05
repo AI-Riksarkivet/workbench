@@ -9,14 +9,14 @@
  * node's own key, so the Rows panel lists exactly the rows the node stands for.
  */
 import * as v from 'valibot';
-import { tableFromIPC, type Vector } from 'apache-arrow';
-import { query } from '#lib/reads.svelte.ts';
-import { readBytes, readJSON } from './client.ts';
+import type { Vector } from 'apache-arrow';
+import type { Entry } from '@workbench/explorer-api/store';
+import { query, stored } from '#lib/reads.svelte.ts';
+import { answerEntry, readBytes, readJSON } from './client.ts';
 import { orFail, plainPageOf, type PlainPage } from './datasets.api.ts';
 import {
 	graphEdgesOf,
 	graphNodesOf,
-	readParts,
 	type GraphEdges,
 	type GraphNodes,
 } from '@workbench/explorer-api';
@@ -183,25 +183,26 @@ export const tableProfile = query('unchecked', async (args: TableArgs) => {
 	return orFail(await readJSON(url, TableProfile, 'the viewer'));
 });
 
-export const derivedGraph = query('unchecked', async (args: TableArgs & { setup: GraphSetup }) => {
+export const derivedGraph = stored('unchecked', async (args: TableArgs & { setup: GraphSetup }) => {
 	const url = serviceUrl(
 		'viewer',
 		`${tablePath(args, 'graph')}?${withVersion(setupQuery(args.setup), args.version)}`,
 	);
-	const parts = readParts(orFail(await readBytes(url, 'the viewer')).bytes);
-	const nodes = parts.get('nodes');
-	const edges = parts.get('edges');
-	const diagnostics = v.safeParse(GraphDiagnostics, nodes?.metaJson('diagnostics'));
-	if (!nodes || !edges || !diagnostics.success) {
-		throw new Error('the graph answer does not hold its nodes, its edges and their diagnostics');
-	}
-	const derived: DerivedGraph = {
-		built: nodes.meta('built') !== 'false',
-		nodes: { ...graphNodesOf(nodes), rows: nodes.numbers('rows'), first: nodes.numbers('first') },
-		edges: graphEdgesOf(edges),
-		diagnostics: diagnostics.output,
-	};
-	return derived;
+	const entry = answerEntry('derived-graph', url, orFail(await readBytes(url, 'the viewer')));
+	return entry.derive('derived-graph', (answer): DerivedGraph => {
+		const nodes = answer.part('nodes');
+		const edges = answer.part('edges');
+		const diagnostics = v.safeParse(GraphDiagnostics, nodes?.metaJson('diagnostics'));
+		if (!nodes || !edges || !diagnostics.success) {
+			throw new Error('the graph answer does not hold its nodes, its edges and their diagnostics');
+		}
+		return {
+			built: nodes.meta('built') !== 'false',
+			nodes: { ...graphNodesOf(nodes), rows: nodes.numbers('rows'), first: nodes.numbers('first') },
+			edges: graphEdgesOf(edges),
+			diagnostics: diagnostics.output,
+		};
+	});
 });
 
 export const derivedTree = query('unchecked', async (args: TableArgs & { setup: TreeSetup }) => {
@@ -236,7 +237,7 @@ export type NodePick =
 	| { of: 'tree'; key: string; setup: TreeSetup };
 
 /** One page of the rows a graph's or a tree's node stands for, decided by the door that counted them. */
-export const nodeRows = query(
+export const nodeRows = stored(
 	'unchecked',
 	async (args: TableArgs & { node: NodePick; offset: number; limit: number }) => {
 		const params = setupQuery(args.node.setup);
@@ -247,20 +248,37 @@ export const nodeRows = query(
 			'viewer',
 			`${tablePath(args, `${args.node.of}/rows`)}?${withVersion(params, args.version)}`,
 		);
-		const page = plainPageOf(orFail(await readBytes(url, 'the viewer')).bytes);
-		const extent = v.safeParse(Extent, page.meta['extent']);
-		const rows: NodeRows = { ...page, extent: extent.success ? extent.output : null };
-		return rows;
+		const entry = answerEntry('node-rows', url, orFail(await readBytes(url, 'the viewer')));
+		return entry.derive('node-rows', (): NodeRows => {
+			const page = plainPageOf(entry);
+			const extent = v.safeParse(Extent, page.meta['extent']);
+			return { ...page, extent: extent.success ? extent.output : null };
+		});
 	},
 );
 
-export const derivedPoints = query('unchecked', async (args: TableArgs & { setup: AtlasSetup }) => {
-	const url = serviceUrl(
-		'viewer',
-		`${tablePath(args, 'atlas')}?${withVersion(setupQuery(args.setup), args.version)}`,
+export const derivedPoints = stored(
+	'unchecked',
+	async (args: TableArgs & { setup: AtlasSetup }) => {
+		const url = serviceUrl(
+			'viewer',
+			`${tablePath(args, 'atlas')}?${withVersion(setupQuery(args.setup), args.version)}`,
+		);
+		const entry = answerEntry('derived-points', url, orFail(await readBytes(url, 'the viewer')));
+		return entry.derive('derived-points', decodePoints, pointsBytes);
+	},
+);
+
+/** The bytes the decoded points hold beyond the answer: their float32 positions and row ids, and the codes copied. */
+function pointsBytes(points: DerivedPoints): number {
+	return (
+		points.x.byteLength +
+		points.y.byteLength +
+		points.rowid.byteLength +
+		(points.label?.codes.byteLength ?? 0) +
+		(points.color?.kind === 'category' ? points.color.codes.byteLength : 0)
 	);
-	return decodePoints(orFail(await readBytes(url, 'the viewer')).bytes);
-});
+}
 
 function float16(bits: Uint16Array): Float32Array {
 	const out = new Float32Array(bits.length);
@@ -292,9 +310,9 @@ function dictionary(vector: Vector | null): { codes: Int32Array; labels: string[
 	return { codes, labels };
 }
 
-/** The atlas door's Arrow IPC stream, read; a payload missing what the map draws is refused. */
-function decodePoints(bytes: Uint8Array): DerivedPoints {
-	const table = tableFromIPC(bytes);
+/** The atlas door's Arrow answer, read; a payload missing what the map draws is refused. */
+function decodePoints(entry: Entry): DerivedPoints {
+	const { table } = entry.rows;
 	const meta = table.schema.metadata;
 	const xBits = (table.getChild('x')?.toArray() ?? new Uint16Array()) as Uint16Array;
 	const yBits = (table.getChild('y')?.toArray() ?? new Uint16Array()) as Uint16Array;

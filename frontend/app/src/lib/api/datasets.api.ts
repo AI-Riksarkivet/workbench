@@ -11,9 +11,10 @@
  */
 import * as v from 'valibot';
 import { error } from '@sveltejs/kit';
-import { query } from '#lib/reads.svelte.ts';
-import { readRows, type Rows } from '@workbench/explorer-api';
-import { readBytes, readJSON, type ApiResult } from './client.ts';
+import { query, stored } from '#lib/reads.svelte.ts';
+import type { Rows } from '@workbench/explorer-api';
+import type { Entry } from '@workbench/explorer-api/store';
+import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 import { descriptorRevisionQuery } from './descriptor-revision.ts';
 
@@ -164,9 +165,12 @@ export interface PlainPage {
 	meta: Record<string, unknown>;
 }
 
-/** A plain table's Arrow answer read: its `page` metadata against its envelope, and its columns. */
-export function plainPageOf(bytes: Uint8Array): PlainPage {
-	const rows = readRows(bytes);
+/** A plain table's Arrow answer read: its `page` metadata against its envelope, and its columns; made once per entry. */
+export function plainPageOf(entry: Entry): PlainPage {
+	return entry.derive('plain-page', ({ rows }) => plainPage(rows));
+}
+
+function plainPage(rows: Rows): PlainPage {
 	const parsed = v.safeParse(PageMeta, rows.metaJson('page'));
 	if (!parsed.success) {
 		error(502, `the viewer answered a page without its envelope: ${v.summarize(parsed.issues)}`);
@@ -245,16 +249,19 @@ function rowsParams(rows: RowsQuery): URLSearchParams {
 }
 
 /** One page of a table's rows, from its schema alone. */
-export const tableRows = query(
+export const tableRows = stored(
 	'unchecked',
 	async ({ dataset, table, rows }: { dataset: string; table: string; rows: RowsQuery }) => {
-		const path = `${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows?${rowsParams(rows)}`;
-		return plainPageOf(orFail(await readBytes(serviceUrl('viewer', path), 'the viewer')).bytes);
+		const url = serviceUrl(
+			'viewer',
+			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows?${rowsParams(rows)}`,
+		);
+		return plainPageOf(answerEntry('table-rows', url, orFail(await readBytes(url, 'the viewer'))));
 	},
 );
 
 /** One row in full, at the version its page was read at. */
-export const tableRow = query(
+export const tableRow = stored(
 	'unchecked',
 	async ({
 		dataset,
@@ -267,12 +274,16 @@ export const tableRow = query(
 		rowid: number;
 		version: number;
 	}) => {
-		const path = `${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows/${rowid}?version=${version}`;
-		const page = plainPageOf(
-			orFail(await readBytes(serviceUrl('viewer', path), 'the viewer')).bytes,
+		const url = serviceUrl(
+			'viewer',
+			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows/${rowid}?version=${version}`,
 		);
-		// The media type each blob cell's bytes sniff as, where they sniff as anything.
-		const media = v.safeParse(v.record(v.string(), v.string()), page.rows.metaJson('media'));
-		return { ...page, media: media.success ? media.output : {} };
+		const entry = answerEntry('table-row', url, orFail(await readBytes(url, 'the viewer')));
+		return entry.derive('table-row', () => {
+			const page = plainPageOf(entry);
+			// The media type each blob cell's bytes sniff as, where they sniff as anything.
+			const media = v.safeParse(v.record(v.string(), v.string()), page.rows.metaJson('media'));
+			return { ...page, media: media.success ? media.output : {} };
+		});
 	},
 );

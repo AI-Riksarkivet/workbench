@@ -101,6 +101,13 @@ def check(response: httpx.Response, what: str) -> dict:
     return response.json()
 
 
+def rows_of(response: httpx.Response, what: str) -> list[dict]:
+    """A data door's rows: the viewer answers them as an Arrow IPC stream (`docs/design/data-path.md` §5)."""
+    if response.status_code >= 400:
+        fail(f"{what} was refused: {response.status_code} {response.text[:400]}")
+    return pa.ipc.open_stream(response.content).read_all().to_pylist()
+
+
 def media_bytes(viewer: httpx.Client, dataset: str, item: dict) -> bytes:
     """A medium's bytes, read through a signed link as the app reads them."""
     signed = check(viewer.post("/api/signed-media", json={"dataset": dataset, "items": [item]}), "signing a media link")
@@ -239,8 +246,8 @@ def main() -> None:
     viewer = httpx.Client(base_url=f"{args.base}/api/viewer", timeout=120)
     annotator = httpx.Client(base_url=f"{args.base}/api/annotator", timeout=300)
 
-    pages = check(viewer.get("/api/rows", params={"page": 1, "per_page": len(sizes), "dataset": PAGES}), "listing the demo pages")["items"]
-    films = check(viewer.get("/api/rows", params={"page": 1, "per_page": 1, "dataset": FILMS}), "listing the demo films")["items"]
+    pages = rows_of(viewer.get("/api/rows", params={"page": 1, "per_page": len(sizes), "dataset": PAGES}), "listing the demo pages")
+    films = rows_of(viewer.get("/api/rows", params={"page": 1, "per_page": 1, "dataset": FILMS}), "listing the demo films")
     if len(pages) < len(sizes) or not films:
         fail("the demo corpus or films are missing: run the local stack seeded (`make local`)")
 

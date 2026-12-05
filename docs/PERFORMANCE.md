@@ -297,3 +297,43 @@ rounds and ≤ 15 ms in the app**. Taken on a quiet machine at the follow-up com
 `docs/perf-baselines/2026-12-05-labels-as-columns/quiet-picks/`): the benchmark's five rounds read 3.7, 2.2, 1.6, 1.5, 1.0
 and 3.6, 2.2, 1.8, 1.4, 1.0 ms, so its warm rounds hold; main before the follow-up read 3.4, 1.7, 1.4, 1.3, 0.9 in the
 same session. The app read 12.1 and 10.8 ms per 1,000 picks, the load rising to 4.6 during it.
+
+## The page's store (#78)
+
+Every data answer the page reads is one entry of the page's Arrow store (`docs/design/data-path.md` §7). With `perf=1`
+every page, with a canvas or without, shows a chip in its lower left corner, `store · <MiB held> / <budget> MiB ·
+<held>/<entries> entries · <evicted> evicted`; a click on it copies the page's readings, whose `store` holds the budget,
+the bytes, the entries, how many a view holds, how many of each kind, the answers decoded and the evictions since the page started.
+**Bytes** are the response bodies the entries lie on, each counted once however many entries share it, plus what was
+derived from them (an atlas's decoded GPU arrays); **evictions** count the entries dropped past the budget, the least
+recently used that no view held.
+
+**The budget is 256 MiB**, chosen from these readings: the heaviest page read, tv2~'s explore page with its atlas of
+145,175 points, held 10.2 MiB (the points' 5,977,456-byte answer and the arrays decoded from it); the item of 5,000 shapes
+held 1.65 MiB (its label layer and its corpus row). The budget keeps about 25 of the heaviest page read back without a
+request; it never evicts what a view holds, or an answer just admitted for a view on its way to holding it.
+
+Why the Table view reads the atlas's points: the Table view is a mode of the Results panel, and a described dataset
+that declares an atlas opens with the atlas panel in front of its views (`defaultLayout`, `#lib/dock/layout.ts`, since
+`c3d7b252`), which reads its points when it mounts. #76's method clears the browser's cache before each run, so each
+run reads the whole 5,977,456 bytes; without that, the browser revalidates them by ETag and the viewer answers 304. Main
+(`bf64dbf4`) reads them the same way in these files.
+
+Taken 2026-12-05 on the change (`bf64dbf4` with this row uncommitted) and, for the Table view, on `origin/main`
+(`bf64dbf4`) served by a second edge against the same services, back to back. Files in
+`docs/perf-baselines/2026-12-05-arrow-store/`, with `loads.txt` giving the one-minute load before and after each case.
+
+| Case | Before | This change | Load |
+|---|---|---|---|
+| Open, 5,000 shapes, 5 runs (`make perf-readings`, NVIDIA GB10, as #62): columns read · first frame · settled | #62 baseline 8 · 84 · 651; #64 3.9 columns read | 3.8 (3.6–6.8) · 83.9 (73.8–126.3) · 620 (593–674); store 1.65 MiB, 2 entries held | 1.40 to 1.44 |
+| tv2~ Table view (documents), #76's method (Chromium SwiftShader, `perf=1`, 5 runs a round, cache cleared): first row painted | #76: 576; main this session, 10 runs: 2,614 (367–2,931) | 2,562 (367–2,898) over 10 runs | 5.7 to 12.5 |
+| tv2~ search, 50 hits, same method: 50th hit painted | #76: 254; main this session: 214, 223 | 220, 213 | 5.7 to 12.5 |
+| Answer bytes: documents page · search | #76: 3,728 · 26,064 | 4,376 · 27,288 (main the same this session) | |
+
+The opening is where #62 and #64 left it: the store adds no time between the label table arriving and its columns
+being read. The Table view's paint is bimodal on both sides at this load, about 0.4 s or about 2.6 s, and the slow mode
+is one long animation frame of 2.1 s that starts near 0.4 s with no script attributed (`loaf-base.json`,
+`loaf-change.json`: rendering, SwiftShader drawing the page's canvases on the CPU of a loaded machine), on main as often
+as on the change; the documents answer is in by 0.25 s in every run. #76's 576 ms was taken at load 5.5 with a
+description this session's tv2~ does not have (its state was not kept), which is also why the answer bytes differ:
+they are equal on both sides of this session. A quiet machine was not available while these were taken.

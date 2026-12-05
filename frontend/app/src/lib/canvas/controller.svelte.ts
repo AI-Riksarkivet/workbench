@@ -32,7 +32,8 @@ import {
 	makeInsertRow,
 	payloadIsEmpty,
 } from '@workbench/labeling/annotations-client';
-import { loadAnnotations, saveAnnotations } from '#lib/api/annotations.api.ts';
+import { moveLayer, readLayer, saveAnnotations, type Layer } from '#lib/api/annotations.api.ts';
+import { store, type Entry } from '@workbench/explorer-api/store';
 import { type AnnoRow, effectiveField, projectRows, rawField } from './annotation-rows.ts';
 import { type PendingEdits, rebased, type Standing } from './pending.ts';
 import { ontologyTools, type TaskDetail } from '#lib/projects/types.ts';
@@ -386,6 +387,22 @@ export class AnnotatorController implements Zoomable {
 	private _saveUrl = $state<string | null>(null);
 	// The Lance version we loaded — echoed on Save for optimistic concurrency (409).
 	private _version: number | null = null;
+	/** The store's layer of the rows `table` is drawn over (`docs/design/data-path.md` §7), held while attached. */
+	private _layer: Entry | null = null;
+	private _releaseLayer: (() => void) | null = null;
+
+	/** Hold `layer` in the store while the canvas draws it, and let the one held before go. */
+	private _holdLayer(layer: Layer | null): void {
+		const before = this._releaseLayer;
+		this._layer = layer?.entry ?? null;
+		this._releaseLayer = layer ? store.hold(layer.entry) : null;
+		before?.();
+	}
+
+	/** The work now: the held layer moved to the revision it is at (only the rows changed since read), or read whole. */
+	private _readNow(url: string): ReturnType<typeof readLayer> {
+		return this._layer ? moveLayer(url, this._layer) : readLayer(url);
+	}
 
 	constructor() {
 		this.layers.on(() => this._pullLayers());
@@ -817,12 +834,14 @@ export class AnnotatorController implements Zoomable {
 
 	/** Called by a spatial viewer once its engine + data are ready. `saveUrl` (the
 	 *  annotations endpoint) enables the local-first Save; omit it for read-only. */
-	attach(ctx: PixiContext, table: Table, saveUrl?: string, version?: number): void {
+	attach(ctx: PixiContext, layer: Layer, saveUrl?: string): void {
+		const { table } = layer;
 		this.ctx = ctx;
 		this.table = table;
 		this.count = table.numRows;
 		this._saveUrl = saveUrl ?? null;
-		this._version = version ?? null;
+		this._version = saveUrl === undefined ? null : layer.version;
+		this._holdLayer(layer);
 		this._adoptLinks(table);
 
 		const im = ctx.plugins.interaction;
@@ -935,6 +954,7 @@ export class AnnotatorController implements Zoomable {
 		}
 		this.ctx = null;
 		this.table = null;
+		this._holdLayer(null);
 	}
 
 	// ── toolbar / mode ──
@@ -2044,7 +2064,7 @@ export class AnnotatorController implements Zoomable {
 		}
 		if (this.dirty || this.gesturing()) {
 			if (revision === null) {
-				const now = await loadAnnotations(url);
+				const now = await this._readNow(url);
 				if (!now.ok || this._version === null || now.data.version <= this._version) return;
 			}
 			if (!this.dirty && !this.gesturing()) return this.remoteChange(revision);
@@ -2312,7 +2332,7 @@ export class AnnotatorController implements Zoomable {
 		// A refused reload returns silently: the write already committed, so save() still clears the
 		// flushed overlays. An unreachable one throws to save()'s catch, which keeps the pending edits
 		// and the version for a retry.
-		const loaded = await loadAnnotations(url);
+		const loaded = await this._readNow(url);
 		if (!loaded.ok) {
 			if (loaded.status === 0) throw new Error(loaded.detail);
 			return false;
@@ -2322,6 +2342,7 @@ export class AnnotatorController implements Zoomable {
 		beforeSwap?.();
 		const selectedId = keepSelection ? (this.selected?.id ?? null) : null;
 		this._version = version;
+		this._holdLayer(loaded.data);
 		this._overrides.clear();
 		const ctx = this.ctx;
 		if (ctx) {
@@ -2351,11 +2372,13 @@ export class AnnotatorController implements Zoomable {
 
 	/** Called by a temporal viewer (a recording has no picture to draw on) once its annotations are read: the rows, and
 	 *  the door a save writes to with the version they were read at. */
-	attachTable(table: Table, saveUrl: string, version: number): void {
+	attachTable(layer: Layer, saveUrl: string): void {
+		const { table } = layer;
 		this.table = table;
 		this.count = table.numRows;
 		this._saveUrl = saveUrl;
-		this._version = version;
+		this._version = layer.version;
+		this._holdLayer(layer);
 		this._adoptLinks(table);
 	}
 
@@ -2363,6 +2386,7 @@ export class AnnotatorController implements Zoomable {
 	detachTable(): void {
 		if (this.ctx !== null) return;
 		this.table = null;
+		this._holdLayer(null);
 	}
 
 	/** Whether this canvas takes an edit of time now: an editable item, in edit mode, its rows read. */

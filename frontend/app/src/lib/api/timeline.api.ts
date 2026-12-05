@@ -5,10 +5,10 @@
  * explorer's active one, so a canvas reads the task's own dataset whatever page was open before. Read as the person.
  */
 import * as v from 'valibot';
-import { readRows, turnsOf, type DiarTurns, type Rows } from '@workbench/explorer-api';
+import { turnsOf, type DiarTurns, type Rows } from '@workbench/explorer-api';
 import { peaksOf, waveformOf, type Waveform } from '#lib/media/time/waveform/peaks.ts';
-import { query } from '#lib/reads.svelte.ts';
-import { readBytes, type ApiResult } from './client.ts';
+import { stored } from '#lib/reads.svelte.ts';
+import { answerEntry, readBytes, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 
 const enc = encodeURIComponent;
@@ -18,43 +18,44 @@ const enc = encodeURIComponent;
 const PEAKS_WAIT_MS = 125_000;
 
 /** The waveform of `docId`'s sound in `dataset`, or the viewer's reason there is none. */
-export const documentPeaks = query(
+export const documentPeaks = stored(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	async ({ dataset, docId }): Promise<ApiResult<Waveform>> => {
-		const answer = await readBytes(
-			serviceUrl('viewer', `/api/datasets/${enc(dataset)}/documents/${enc(docId)}/peaks`),
-			'the viewer',
-			{ timeoutMs: PEAKS_WAIT_MS },
-		);
+		const url = serviceUrl('viewer', `/api/datasets/${enc(dataset)}/documents/${enc(docId)}/peaks`);
+		const answer = await readBytes(url, 'the viewer', { timeoutMs: PEAKS_WAIT_MS });
 		if (!answer.ok) return answer;
-		const peaks = peaksOf(readRows(answer.data.bytes));
-		return peaks
-			? { ok: true, data: waveformOf(peaks) }
+		const entry = answerEntry('peaks', url, answer.data);
+		const waveform = entry.derive('waveform', ({ rows }) => {
+			const peaks = peaksOf(rows);
+			return peaks ? waveformOf(peaks) : null;
+		});
+		return waveform
+			? { ok: true, data: waveform }
 			: { ok: false, status: 502, detail: 'the viewer answered a waveform without its levels' };
 	},
 );
 
 /** `docId`'s parts in `dataset`, in order, as the answer's columns: read through the dataset's view for their times
  *  and text. */
-export const documentParts = query(
+export const documentParts = stored(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	async ({ dataset, docId }): Promise<ApiResult<Rows>> => {
-		const answer = await readBytes(
-			serviceUrl('viewer', `/api/doc-chunks/${enc(docId)}?dataset=${enc(dataset)}`),
-			'the viewer',
-		);
-		return answer.ok ? { ok: true, data: readRows(answer.data.bytes) } : answer;
+		const url = serviceUrl('viewer', `/api/doc-chunks/${enc(docId)}?dataset=${enc(dataset)}`);
+		const answer = await readBytes(url, 'the viewer');
+		return answer.ok
+			? { ok: true, data: answerEntry('doc-chunks', url, answer.data).rows }
+			: answer;
 	},
 );
 
 /** `docId`'s speaker turns in `dataset`, as columns; none where it declares no diarization. */
-export const documentTurns = query(
+export const documentTurns = stored(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	async ({ dataset, docId }): Promise<ApiResult<DiarTurns>> => {
-		const answer = await readBytes(
-			serviceUrl('viewer', `/api/diarization/${enc(docId)}?dataset=${enc(dataset)}`),
-			'the viewer',
-		);
-		return answer.ok ? { ok: true, data: turnsOf(readRows(answer.data.bytes)) } : answer;
+		const url = serviceUrl('viewer', `/api/diarization/${enc(docId)}?dataset=${enc(dataset)}`);
+		const answer = await readBytes(url, 'the viewer');
+		if (!answer.ok) return answer;
+		const entry = answerEntry('diarization', url, answer.data);
+		return { ok: true, data: entry.derive('turns', ({ rows }) => turnsOf(rows)) };
 	},
 );

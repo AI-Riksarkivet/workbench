@@ -21,44 +21,44 @@ import {
 	search,
 	type SearchSpec,
 } from '@workbench/explorer-api';
-import { query } from '#lib/reads.svelte.ts';
+import { query, stored } from '#lib/reads.svelte.ts';
 
 /** The dataset's descriptor as the renderers read it; a dataset the reader may not see is the viewer's
  *  refusal, as the read's error. */
 export const datasetView = query(v.string(), (id) => getDatasetView(id, false));
 
 /** A search with no file attached. `dataset` keys the read: the client reads the active view's. */
-export const searchHits = query(
+export const searchHits = stored(
 	'unchecked',
 	({ spec }: { dataset: string; spec: Omit<SearchSpec, 'image'> }) => search(spec),
 );
 
 /** One page of the dataset's documents, the browse list shown before any search. */
-export const documentsPage = query(
+export const documentsPage = stored(
 	v.object({ dataset: v.string(), page: v.number(), perPage: v.number() }),
 	({ page, perPage }) => listDocuments(page, perPage),
 );
 
 /** One page of the dataset's rows, the browse list of a dataset whose items are its rows (it declares no document). */
-export const rowsPage = query(
+export const rowsPage = stored(
 	v.object({ dataset: v.string(), page: v.number(), perPage: v.number() }),
 	({ page, perPage }) => listRows(page, perPage),
 );
 
 /** One document's chunks, in order: the player's transcript and timeline. */
-export const documentChunks = query(
+export const documentChunks = stored(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	({ docId }) => getDocChunks(docId),
 );
 
 /** One document's display fields, for an item opened from a link (its key alone). */
-export const documentRow = query(
+export const documentRow = stored(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	({ docId }) => getDocument(docId),
 );
 
 /** One document's speaker turns, where the dataset declares diarization. */
-export const speakerTurns = query(
+export const speakerTurns = stored(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	({ docId }) => getDiarization(docId),
 );

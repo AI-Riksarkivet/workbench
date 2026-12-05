@@ -1,0 +1,245 @@
+{
+ "table": [
+  {
+   "paint": 427,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 260,
+     "end": 269
+    }
+   ],
+   "store": null,
+   "loaf": [],
+   "res": [
+    "166-171 99 /api/annotator/me",
+    "172-177 16869 /api/viewer/api/datasets/tv2~",
+    "178-181 18047 /api/viewer/api/datasets/tv2~/descriptor",
+    "213-264 22588 /_app/immutable/assets/ibm-plex-sans-latin-400-normal.CDDApCn2.woff2",
+    "225-271 219 /api/viewer/api/health",
+    "225-271 219 /api/viewer/api/health",
+    "225-269 533 /api/annotator/descriptors/tv2~",
+    "227-268 25 /api/annotator/views?dataset=tv2%7E",
+    "260-269 4376 /api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+    "260-277 106 /api/viewer/api/atlas/status?space=atlas&dataset=tv2~",
+    "260-272 1166 /api/viewer/api/columns?dataset=tv2~",
+    "282-362 8006 /api/viewer/api/signed-media",
+    "288-304 5977456 /api/viewer/api/atlas/points?dataset=tv2%7E&space=atlas",
+    "401-411 14708 /_app/immutable/assets/ibm-plex-mono-latin-400-normal.DMJ8VG8y.woff2",
+    "432-452 1661 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-452 15668 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-452 22432 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-454 17913 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-454 15487 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-456 13395 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-463 32298 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-463 1662 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-464 17328 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-466 1663 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-467 1699 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-469 25722 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-479 13821 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-481 20332 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-481 21946 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-482 13948 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-483 20349 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-484 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-494 1676 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-494 1720 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-495 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-496 27063 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-496 1714 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "432-497 15725 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI"
+   ]
+  },
+  {
+   "paint": 2559,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 215,
+     "end": 225
+    }
+   ],
+   "store": null,
+   "loaf": [
+    {
+     "start": 426,
+     "dur": 2063,
+     "block": 0,
+     "scripts": []
+    }
+   ],
+   "res": [
+    "121-152 3254 /_app/immutable/chunks/D6E0Sr7b.js",
+    "122-154 3460 /_app/immutable/chunks/b19m697Y.js",
+    "122-154 3048 /_app/immutable/chunks/DYmmD8oI.js",
+    "122-154 5655 /_app/immutable/chunks/BUGOSQLm.js",
+    "122-154 2326 /_app/immutable/chunks/CR8zUflU.js",
+    "122-153 564 /_app/immutable/chunks/C58PZtCD.js",
+    "122-158 197 /_app/immutable/chunks/Db0q5_zr.js",
+    "123-158 197 /_app/immutable/chunks/CCch3uox.js",
+    "123-158 16391 /_app/immutable/chunks/BLsNvQ45.js",
+    "123-157 486 /_app/immutable/chunks/RobXhXPM.js",
+    "123-158 2024 /_app/immutable/chunks/18WWZiFs.js",
+    "123-158 300 /_app/immutable/chunks/BuuCbk1n.js",
+    "123-160 15113 /_app/immutable/chunks/BK1tCTQw.js",
+    "124-160 759 /_app/immutable/chunks/BID1NNRh.js",
+    "124-160 8549 /_app/immutable/chunks/BA3MTR0r.js",
+    "124-163 38 /_app/immutable/chunks/Dfvzj6n2.js",
+    "124-163 198 /_app/immutable/chunks/Dk6-Qyea.js",
+    "124-163 11423 /_app/immutable/chunks/_8ZWnq6H.js",
+    "124-164 2530 /_app/immutable/chunks/BwV9imKQ.js",
+    "125-165 83 /_app/immutable/chunks/BR2LaRms.js",
+    "125-165 20951 /_app/immutable/chunks/DKpUgGOB.js",
+    "125-168 7466 /_app/immutable/chunks/CF_lS2DO.js",
+    "125-168 13818 /_app/immutable/chunks/sf66xLGC.js",
+    "126-167 417 /_app/immutable/chunks/CstEudW9.js",
+    "128-168 126 /config.json",
+    "169-173 99 /api/annotator/me",
+    "176-181 16869 /api/viewer/api/datasets/tv2~",
+    "182-186 18047 /api/viewer/api/datasets/tv2~/descriptor",
+    "199-220 22588 /_app/immutable/assets/ibm-plex-sans-latin-400-normal.CDDApCn2.woff2",
+    "201-223 219 /api/viewer/api/health",
+    "201-227 219 /api/viewer/api/health",
+    "201-225 533 /api/annotator/descriptors/tv2~",
+    "202-222 25 /api/annotator/views?dataset=tv2%7E",
+    "215-225 4376 /api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+    "215-233 106 /api/viewer/api/atlas/status?space=atlas&dataset=tv2~",
+    "215-227 1166 /api/viewer/api/columns?dataset=tv2~",
+    "236-340 8006 /api/viewer/api/signed-media",
+    "238-263 5977456 /api/viewer/api/atlas/points?dataset=tv2%7E&space=atlas",
+    "365-370 14708 /_app/immutable/assets/ibm-plex-mono-latin-400-normal.DMJ8VG8y.woff2",
+    "398-419 1661 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-423 15668 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-422 15487 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-420 22432 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-422 17913 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-422 13395 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-434 32298 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-435 1662 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-437 25722 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-440 17328 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-440 1663 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-444 1699 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "398-451 20332 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-448 21946 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-456 13948 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-456 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-456 13821 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-467 20349 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-471 1676 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-474 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-475 1720 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-477 1714 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-477 27063 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "399-478 15725 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI"
+   ]
+  },
+  {
+   "paint": 2678,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 191,
+     "end": 204
+    }
+   ],
+   "store": null,
+   "loaf": [
+    {
+     "start": 372,
+     "dur": 2121,
+     "block": 0,
+     "scripts": []
+    }
+   ],
+   "res": [
+    "150-153 16869 /api/viewer/api/datasets/tv2~",
+    "158-161 18047 /api/viewer/api/datasets/tv2~/descriptor",
+    "175-195 22588 /_app/immutable/assets/ibm-plex-sans-latin-400-normal.CDDApCn2.woff2",
+    "177-204 219 /api/viewer/api/health",
+    "177-204 219 /api/viewer/api/health",
+    "177-199 533 /api/annotator/descriptors/tv2~",
+    "178-198 25 /api/annotator/views?dataset=tv2%7E",
+    "191-204 4376 /api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+    "191-209 106 /api/viewer/api/atlas/status?space=atlas&dataset=tv2~",
+    "192-205 1166 /api/viewer/api/columns?dataset=tv2~",
+    "211-306 8006 /api/viewer/api/signed-media",
+    "212-234 5977456 /api/viewer/api/atlas/points?dataset=tv2%7E&space=atlas",
+    "323-328 14708 /_app/immutable/assets/ibm-plex-mono-latin-400-normal.DMJ8VG8y.woff2",
+    "359-383 1661 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-382 15668 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-386 22432 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-388 15487 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-386 13395 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-387 17913 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-401 1662 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-402 32298 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-404 17328 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-406 1663 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-404 1699 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-406 25722 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-420 21946 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-423 13948 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-423 20332 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-420 13821 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-423 20349 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-426 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-432 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-436 1676 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-439 1720 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-440 27063 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-438 1714 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "360-440 15725 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI"
+   ]
+  }
+ ],
+ "search": [
+  {
+   "paint50": 215,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 170,
+     "end": 205
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint50": 194,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 160,
+     "end": 184
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint50": 177,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 138,
+     "end": 164
+    }
+   ],
+   "store": null
+  }
+ ]
+}

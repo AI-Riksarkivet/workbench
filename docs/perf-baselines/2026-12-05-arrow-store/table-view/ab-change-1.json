@@ -1,0 +1,136 @@
+{
+ "table": [
+  {
+   "paint": 484,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 282,
+     "end": 296
+    }
+   ],
+   "store": "store \u00b7 10.1 / 256.0 MiB \u00b7 2/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint": 2630,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 193,
+     "end": 209
+    }
+   ],
+   "store": "store \u00b7 10.1 / 256.0 MiB \u00b7 2/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint": 2537,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 220,
+     "end": 234
+    }
+   ],
+   "store": "store \u00b7 10.1 / 256.0 MiB \u00b7 2/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint": 2509,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 218,
+     "end": 229
+    }
+   ],
+   "store": "store \u00b7 10.1 / 256.0 MiB \u00b7 2/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint": 2537,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 216,
+     "end": 230
+    }
+   ],
+   "store": "store \u00b7 10.1 / 256.0 MiB \u00b7 2/2 entries \u00b7 0 evicted"
+  }
+ ],
+ "search": [
+  {
+   "paint50": 242,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 191,
+     "end": 232
+    }
+   ],
+   "store": "store \u00b7 10.2 / 256.0 MiB \u00b7 1/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint50": 208,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 171,
+     "end": 193
+    }
+   ],
+   "store": "store \u00b7 10.2 / 256.0 MiB \u00b7 1/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint50": 220,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 181,
+     "end": 206
+    }
+   ],
+   "store": "store \u00b7 10.2 / 256.0 MiB \u00b7 1/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint50": 193,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 159,
+     "end": 183
+    }
+   ],
+   "store": "store \u00b7 10.2 / 256.0 MiB \u00b7 1/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint50": 234,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 199,
+     "end": 224
+    }
+   ],
+   "store": "store \u00b7 10.2 / 256.0 MiB \u00b7 1/2 entries \u00b7 0 evicted"
+  }
+ ]
+}

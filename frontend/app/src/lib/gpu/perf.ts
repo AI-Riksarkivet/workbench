@@ -21,6 +21,9 @@
  *   rebuilt for it). Each is also a User Timing measure (`workbench.open: …`, `workbench.edit`), so a DevTools trace
  *   shows it on its timeline.
  * - Work done off the frame, each kind with a count and a duration: image decodes, worker jobs, tile fetches.
+ * - The page's Arrow store (`@workbench/explorer-api/store`): the bytes it holds against its budget, its entries (held by
+ *   a view, and of each kind) and its evictions, in the readings and on a chip of its own on every page
+ *   (`StoreReadout.svelte`).
  * - Long animation frames: the browser's own `long-animation-frame` entries with the scripts behind each, which it
  *   reports from 50 ms. A canvas's stall is given the scripts of the entries that overlap it.
  * - The intervals between animation frames, read by a loop of its own while the readout is on. On a display they
@@ -34,6 +37,7 @@ import {
 	type MeterHost,
 	type Stall,
 } from './frame.ts';
+import { store, type StoreStats } from '@workbench/explorer-api/store';
 import {
 	distribution,
 	MISSED_FACTOR,
@@ -145,6 +149,9 @@ export interface PageReadings {
 	/** How many frames each distribution is over, at most. */
 	window: number;
 	canvases: CopiedCanvas[];
+	/** The page's Arrow store (`@workbench/explorer-api/store`): its budget, the bytes it holds, its entries (and how many
+	 *  a view holds, and of each kind) and how many it evicted past the budget since the page started. */
+	store: StoreStats & { about: string };
 	spans: { about: string; open: SpanReading[]; edit: SpanReading[] };
 	offFrame: {
 		about: string;
@@ -173,6 +180,8 @@ export interface PageReadings {
 
 const STALLS =
 	'a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms';
+const STORE =
+	'the page’s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held';
 const SPANS =
 	'not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment';
 const OFF_FRAME =
@@ -411,6 +420,7 @@ export function pageReadings(): PageReadings | null {
 				}),
 			},
 		})),
+		store: { about: STORE, ...store.stats() },
 		spans: {
 			about: SPANS,
 			open: opens.map((span) => span.reading()),

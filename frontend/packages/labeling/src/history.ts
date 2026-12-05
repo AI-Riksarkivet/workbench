@@ -1,10 +1,10 @@
 /**
- * Annotation history — who saved a task's work, when, and what it held. Framework-agnostic (no Svelte): reads a
- * unit's history of saves (the annotator's bounded history of the task's draft) and a past save's rows, and diffs a
- * past save against the current rows by id. The compare-versions panel is a thin view over this. See the annotator's
+ * Annotation history — who saved a task's work, when, and what it held. Framework-agnostic (no Svelte): parses a
+ * unit's history of saves (the annotator's bounded history of the task's draft) and diffs a past save's rows against
+ * the current rows by id; the app reads both through the page's store (`#lib/api/annotations.api.ts`). The compare-versions panel is a thin view over this. See the annotator's
  * `/versions` door and its `?version` read.
  */
-import { type Table, tableFromIPC } from 'apache-arrow';
+import type { Table } from 'apache-arrow';
 
 export interface AnnotationVersion {
 	version: number;
@@ -71,36 +71,6 @@ export function rowSignature(r: RowSig): string {
 		r.group ?? '',
 		r.text ?? '',
 	]);
-}
-
-/** Insert `suffix` into the annotations path (before any query) and merge `extra` params —
- *  so `/api/annotations/a/b/c?dataset=X` → `/api/annotations/a/b/c/versions?dataset=X&limit=20`. */
-function buildUrl(annotationsUrl: string, suffix: string, extra: Record<string, string>): string {
-	const [path, search = ''] = annotationsUrl.split('?');
-	const params = new URLSearchParams(search);
-	for (const [k, val] of Object.entries(extra)) params.set(k, val);
-	const qs = params.toString();
-	return `${path}${suffix}${qs ? `?${qs}` : ''}`;
-}
-
-/** The unit's edit history (most-recent first, capped). */
-export async function fetchVersions(
-	annotationsUrl: string,
-	limit = 20,
-): Promise<AnnotationVersion[]> {
-	const res = await fetch(buildUrl(annotationsUrl, '/versions', { limit: String(limit) }));
-	if (!res.ok) throw new Error(`versions failed (HTTP ${res.status})`);
-	return parseVersions(await res.json());
-}
-
-/** A historical version's rows as id→signature (for diffing against the current rows). */
-export async function fetchVersionSignatures(
-	annotationsUrl: string,
-	version: number,
-): Promise<Map<string, string>> {
-	const res = await fetch(buildUrl(annotationsUrl, '', { version: String(version) }));
-	if (!res.ok) throw new Error(`version read failed (HTTP ${res.status})`);
-	return signaturesOf(tableFromIPC(new Uint8Array(await res.arrayBuffer())));
 }
 
 /** A version's rows as id→signature, the shape {@link diffSignatures} compares. */

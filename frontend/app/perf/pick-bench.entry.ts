@@ -1,4 +1,4 @@
-import { tableFromIPC } from 'apache-arrow';
+import { ArrowStore } from '@workbench/explorer-api/store';
 import { readLabelColumns } from '../src/lib/gpu/labels/columns.ts';
 import {
 	PICK_TOLERANCE_PX,
@@ -24,7 +24,7 @@ interface Bench {
 }
 
 function pickBenchmark(bytes: Uint8Array, picks: number, rounds: number, scale: number): Bench {
-	const table = tableFromIPC(bytes);
+	const { table } = new ArrowStore().admit('labels', 'bench', null, bytes).rows;
 	let began = performance.now();
 	const c = readLabelColumns(table);
 	const columnsMs = performance.now() - began;

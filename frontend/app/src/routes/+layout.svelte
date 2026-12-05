@@ -7,6 +7,8 @@
 	import type { Snippet } from 'svelte';
 	import { AppShell, type NavUser } from '#lib/shell/index.ts';
 	import SessionPrompt from '#lib/shell/session-prompt.svelte';
+	import StoreReadout from '#lib/gpu/StoreReadout.svelte';
+	import { perfEnabled } from '#lib/gpu/perf.ts';
 	import { auth, RENEW_MARGIN_SECONDS, renewSession } from '#lib/auth.svelte.ts';
 	import { sessionEnded } from '#lib/reauth.svelte.ts';
 	import { activity } from '#lib/activity.svelte.ts';
@@ -151,5 +153,8 @@
 	>
 		<SessionPrompt />
 		{@render children()}
+		{#if perfEnabled()}
+			<StoreReadout />
+		{/if}
 	</AppShell>
 {/if}

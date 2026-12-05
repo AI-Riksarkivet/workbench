@@ -8,11 +8,11 @@
  * `$lib/descriptor`), which every renderer reads instead of hardcoding fields.
  */
 
-import { tableFromIPC, type Vector } from 'apache-arrow';
-import { UrlMemo } from './memo';
+import type { Vector } from 'apache-arrow';
 import * as v from 'valibot';
 
-import { cellValue, readParts, readRows, Rows } from './arrow';
+import { cellValue, Rows } from './arrow';
+import { store, type Entry } from './store';
 
 import { apiFetch, apiUrl, type Fetcher } from './base';
 import {
@@ -35,7 +35,7 @@ export {
 	setFanoutCorpora,
 	viewForHit,
 } from './descriptor';
-export { cellValue, readParts, readRows, Rows } from './arrow';
+export { cellValue, Rows } from './arrow';
 export { apiUrl, setApiBase, setTransport, type Fetcher, type Transport } from './base';
 
 /** A search or browse result row, as a list builds it from the answer's columns. Field access goes through
@@ -148,32 +148,27 @@ async function asJson<T>(r: Response, schema: v.GenericSchema<T>): Promise<T> {
 	return v.parse(schema, await r.json());
 }
 
-/** An answer's bytes, or the service's refusal as an {@link ApiError}. */
-async function arrowBytes(r: Response): Promise<Uint8Array> {
+/**
+ * A data answer (`docs/design/data-path.md` §5) as an entry of the page's store (`./store.ts`, §7), or the service's
+ * refusal as an {@link ApiError}. Its address is the URL asked, and a POST's body; its version the answer's `ETag`, so
+ * an answer the service says is unchanged is the entry already held, decoded once.
+ */
+async function answerOf(kind: string, r: Response, url: string, body?: string): Promise<Entry> {
 	if (!r.ok) throw await apiErrorFrom(r);
-	return new Uint8Array(await r.arrayBuffer());
-}
-
-/** A one-table data answer (`docs/design/data-path.md` §5), its columns as the table gave them. */
-async function rowsOf(r: Response): Promise<Rows> {
-	return readRows(await arrowBytes(r));
-}
-
-/** A several-table data answer, by part. */
-async function partsOf(r: Response): Promise<Map<string, Rows>> {
-	return readParts(await arrowBytes(r));
+	const address = body === undefined ? url : `${url} ${body}`;
+	return store.admit(kind, address, r.headers.get('etag'), new Uint8Array(await r.arrayBuffer()));
 }
 
 /** One part of a several-table answer; a door that answered without it broke its contract. */
-function partOf(parts: Map<string, Rows>, name: string, door: string): Rows {
-	const found = parts.get(name);
+function partOf(entry: Entry, name: string, door: string): Rows {
+	const found = entry.part(name);
 	if (!found) throw new ApiError(502, `malformed ${door} answer: no part ${name}`);
 	return found;
 }
 
 /** Whether a graph answer says its graph is built: `built` in any part's metadata (a door may write it on each). */
-function builtOf(parts: Map<string, Rows>): boolean {
-	return [...parts.values()].some((rows) => rows.meta('built') === 'true');
+function builtOf(entry: Entry): boolean {
+	return [...entry.parts.values()].some((rows) => rows.meta('built') === 'true');
 }
 
 /** A metadata value the door writes as JSON, read against `schema`; a value that does not hold is contract drift. */
@@ -233,16 +228,18 @@ export async function search(spec: SearchSpec, fetcher: Fetcher = apiFetch): Pro
 		fd.append('n', n);
 		fd.append('mode', mode);
 		appendCommonSearchParams(fd, spec);
-		const r = await fetcher(apiUrl('/api/search'), { method: 'POST', body: fd });
-		return rowsOf(r);
+		const url = apiUrl('/api/search');
+		// A file is no address: each image search is an answer of its own.
+		const r = await fetcher(url, { method: 'POST', body: fd });
+		return (await answerOf('search', r, url, `image#${Date.now()}`)).rows;
 	}
 
 	const params = new URLSearchParams({ q: spec.q, n, mode });
 	if (spec.fuzziness) params.append('fuzziness', String(spec.fuzziness));
 	if (spec.phrase) params.append('phrase', 'true');
 	appendCommonSearchParams(params, spec);
-	const r = await fetcher(apiUrl(`/api/search?${params}`));
-	return rowsOf(r);
+	const url = apiUrl(`/api/search?${params}`);
+	return (await answerOf('search', await fetcher(url), url)).rows;
 }
 
 /** `?dataset=` suffix for a bare GET URL (empty for the default dataset). */
@@ -272,38 +269,15 @@ export interface DocChunks {
 	rows: Rows;
 }
 
-// Bounded LRU of in-flight/resolved chunk sets (immutable per doc, heavy
-// payload) so re-opening any row in the same doc is instant.
-const MAX_DOC_CHUNKS = 50;
-const docChunksCache = new Map<string, Promise<DocChunks>>();
-
-/** A document's chunks, ordered by declared start. Lazy-fetched when a row
- *  opens so playback past the selected chunk still has its aligned track. */
+/** A document's chunks, ordered by declared start. Lazy-fetched when a row opens so playback past the selected chunk
+ *  still has its aligned track; re-opening a row of the same document is the entry the store holds. */
 export async function getDocChunks(docId: string, fetcher: Fetcher = apiFetch): Promise<DocChunks> {
-	const suffix = datasetSuffix();
-	const fetchOnce = async (): Promise<DocChunks> => {
-		const r = await fetcher(apiUrl(`/api/doc-chunks/${encodeURIComponent(docId)}${suffix}`));
-		const rows = await rowsOf(r);
-		return { doc_id: rows.meta('doc_id') ?? docId, rows };
-	};
-	if (fetcher !== apiFetch) return fetchOnce();
-	const cacheKey = `${activeView().id}/${docId}`;
-	const cached = docChunksCache.get(cacheKey);
-	if (cached) {
-		docChunksCache.delete(cacheKey);
-		docChunksCache.set(cacheKey, cached);
-		return cached;
-	}
-	const p: Promise<DocChunks> = fetchOnce().catch((e: unknown) => {
-		if (docChunksCache.get(cacheKey) === p) docChunksCache.delete(cacheKey);
-		throw e;
-	});
-	docChunksCache.set(cacheKey, p);
-	if (docChunksCache.size > MAX_DOC_CHUNKS) {
-		const oldest = docChunksCache.keys().next().value;
-		if (oldest !== undefined) docChunksCache.delete(oldest);
-	}
-	return p;
+	const url = apiUrl(`/api/doc-chunks/${encodeURIComponent(docId)}${datasetSuffix()}`);
+	const entry = await answerOf('doc-chunks', await fetcher(url), url);
+	return entry.derive('doc-chunks', (e) => ({
+		doc_id: e.rows.meta('doc_id') ?? docId,
+		rows: e.rows,
+	}));
 }
 
 // ── Diarization (Speakers tab, capability-gated) ────────────────────────────
@@ -350,17 +324,17 @@ export async function getDiarization(
 	docId: string,
 	fetcher: Fetcher = apiFetch,
 ): Promise<DiarizationResponse> {
-	const r = await fetcher(
-		apiUrl(`/api/diarization/${encodeURIComponent(docId)}${datasetSuffix()}`),
-	);
-	const rows = await rowsOf(r);
-	const turns = turnsOf(rows);
-	return {
-		built: rows.meta('built') === 'true',
-		doc_id: rows.meta('doc_id') ?? docId,
-		turns,
-		speakers: [...new Set(turns.speaker)].sort(),
-	};
+	const url = apiUrl(`/api/diarization/${encodeURIComponent(docId)}${datasetSuffix()}`);
+	const entry = await answerOf('diarization', await fetcher(url), url);
+	return entry.derive('diarization', ({ rows }) => {
+		const turns = turnsOf(rows);
+		return {
+			built: rows.meta('built') === 'true',
+			doc_id: rows.meta('doc_id') ?? docId,
+			turns,
+			speakers: [...new Set(turns.speaker)].sort(),
+		};
+	});
 }
 
 // ── Health ──────────────────────────────────────────────────────────────
@@ -410,10 +384,12 @@ export interface ListingPage {
 	rows: Rows;
 }
 
-async function listingOf(r: Response, door: string): Promise<ListingPage> {
-	const rows = await rowsOf(r);
-	const page = metaOf(rows, 'page', ListingPageSchema, door);
-	return { total: page.total, page: page.page, rows };
+async function listingOf(fetcher: Fetcher, url: string, door: string): Promise<ListingPage> {
+	const entry = await answerOf(door, await fetcher(url), url);
+	return entry.derive('listing', ({ rows }) => {
+		const page = metaOf(rows, 'page', ListingPageSchema, door);
+		return { total: page.total, page: page.page, rows };
+	});
 }
 
 export type DocumentsResponse = ListingPage;
@@ -425,8 +401,11 @@ export async function listDocuments(
 ): Promise<DocumentsResponse> {
 	const suffix = activeView().datasetParam();
 	const ds = suffix ? `&dataset=${encodeURIComponent(suffix)}` : '';
-	const r = await fetcher(apiUrl(`/api/documents?page=${page}&per_page=${perPage}${ds}`));
-	return listingOf(r, '/api/documents');
+	return listingOf(
+		fetcher,
+		apiUrl(`/api/documents?page=${page}&per_page=${perPage}${ds}`),
+		'/api/documents',
+	);
 }
 
 /** One document's display fields by its key, as the gallery lists it: what names an item opened from a link, which
@@ -434,10 +413,10 @@ export async function listDocuments(
 export async function getDocument(docId: string, fetcher: Fetcher = apiFetch): Promise<Document> {
 	const suffix = activeView().datasetParam();
 	const ds = suffix ? `?dataset=${encodeURIComponent(suffix)}` : '';
-	const r = await fetcher(apiUrl(`/api/documents/${encodeURIComponent(docId)}${ds}`));
-	const rows = await rowsOf(r);
-	if (rows.length === 0) throw new ApiError(404, `no document ${docId}`);
-	return rows.row(0);
+	const url = apiUrl(`/api/documents/${encodeURIComponent(docId)}${ds}`);
+	const entry = await answerOf('document', await fetcher(url), url);
+	if (entry.rows.length === 0) throw new ApiError(404, `no document ${docId}`);
+	return entry.derive('document', ({ rows }) => rows.row(0));
 }
 
 export type RowsPage = ListingPage;
@@ -450,8 +429,7 @@ export async function listRows(
 ): Promise<RowsPage> {
 	const suffix = activeView().datasetParam();
 	const ds = suffix ? `&dataset=${encodeURIComponent(suffix)}` : '';
-	const r = await fetcher(apiUrl(`/api/rows?page=${page}&per_page=${perPage}${ds}`));
-	return listingOf(r, '/api/rows');
+	return listingOf(fetcher, apiUrl(`/api/rows?page=${page}&per_page=${perPage}${ds}`), '/api/rows');
 }
 
 // ── Filterable columns ───────────────────────────────────────────────────
@@ -601,51 +579,33 @@ function numberColumn(vec: Vector | null): number[] {
 	return out;
 }
 
-/** Fetch the point arrays for a space as one Apache Arrow IPC stream. Identity
- *  keys (minus the doc key) and the declared channels are read by name from the
- *  active view, so the reader names no corpus column. */
-export async function getAtlasPoints(
-	space: AtlasSpace,
-	fetcher: Fetcher = apiFetch,
-): Promise<AtlasPoints> {
-	const view = activeView();
-	const ds = view.datasetParam();
-	const dsq = ds ? `&dataset=${encodeURIComponent(ds)}` : '';
-	const url = apiUrl(`/api/atlas/points?space=${encodeURIComponent(space)}&v=6${dsq}`);
-
-	const load = async (): Promise<AtlasPoints> => {
-		const r = await fetcher(url);
-		if (!r.ok) throw await apiErrorFrom(r);
-		return parseAtlasPoints(r, view, space);
-	};
-
-	// An injected fetcher means a test or a probe: never serve it a memo, or a stub returning 502 would be
-	// handed a cached success and the test would assert nothing.
-	return fetcher === apiFetch ? atlasMemo.run(url, load) : load();
+/** The bytes the decoded points hold beyond the answer's own buffers: the float32 positions and the row ids and keys
+ *  read out as numbers (the float16 bits, the codes and the cluster are views onto the answer). */
+function atlasPointsBytes(points: AtlasPoints): number {
+	const keys = Object.values(points.keys).reduce((sum, col) => sum + col.length * 8, 0);
+	return points.x.byteLength + points.y.byteLength + (points.rowid?.length ?? 0) * 8 + keys;
 }
 
-/** Three projections: enough that toggling between spaces is free — the measured waste — without letting a
- *  session accumulate multi-megabyte payloads it will not look at again. `&v=6` in the URL is the schema
- *  token, so bumping it invalidates every entry at once and no eviction message is needed. */
-const atlasMemo = new UrlMemo<AtlasPoints>(3);
-
-async function parseAtlasPoints(
-	r: Response,
-	view: ReturnType<typeof activeView>,
-	space: AtlasSpace,
-): Promise<AtlasPoints> {
-	return decodeAtlasPoints(new Uint8Array(await r.arrayBuffer()), view, space);
-}
-
-/** Decode the viewer's `/api/atlas/points` Arrow IPC stream for `space` of `view`: the float16 bits and
- *  their decoded coordinates, the identity keys, the stable row ids, the cluster codes and the declared
- *  channels. Throws an {@link ApiError} on a payload missing what the map needs. */
-export function decodeAtlasPoints(
-	bytes: Uint8Array,
+/** The viewer's `/api/atlas/points` answer for `space` of `view`, decoded once per entry: the float16 bits and their
+ *  decoded coordinates, the identity keys, the stable row ids, the cluster codes and the declared channels. Throws an
+ *  {@link ApiError} on a payload missing what the map needs. */
+export function atlasPointsOf(
+	entry: Entry,
 	view: ReturnType<typeof activeView>,
 	space: AtlasSpace,
 ): AtlasPoints {
-	const table = tableFromIPC(bytes);
+	return entry.derive(
+		`atlas-points ${view.id} ${space}`,
+		() => decodeAtlasPoints(entry.rows.table, view, space),
+		atlasPointsBytes,
+	);
+}
+
+function decodeAtlasPoints(
+	table: Rows['table'],
+	view: ReturnType<typeof activeView>,
+	space: AtlasSpace,
+): AtlasPoints {
 	const md = table.schema.metadata;
 
 	const count = Number(md.get('count') ?? table.numRows);
@@ -719,28 +679,17 @@ export function decodeAtlasPoints(
 	return data;
 }
 
-/** Full row for one point (detail pane + playback), looked up by identity keys. */
-export async function getAtlasChunk(
-	keys: (string | number)[],
-	fetcher: Fetcher = apiFetch,
-): Promise<Row> {
-	const path = keys.map((k) => encodeURIComponent(String(k))).join('/');
-	const r = await fetcher(apiUrl(`/api/atlas/chunk/${path}${datasetSuffix()}`));
-	const rows = await rowsOf(r);
-	if (rows.length === 0) throw new ApiError(404, `no row ${keys.join('/')}`);
-	return rows.row(0);
-}
-
 /** Full rows for a selection, addressed by stable Lance `_rowid` (up to 1000 of them per lasso), as columns. */
 export async function getAtlasChunks(rowids: number[], fetcher: Fetcher = apiFetch): Promise<Rows> {
 	const ds = activeView().datasetParam();
 	const url = ds ? `/api/atlas/chunks?dataset=${encodeURIComponent(ds)}` : '/api/atlas/chunks';
+	const body = JSON.stringify({ rowids });
 	const r = await fetcher(apiUrl(url), {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ rowids }),
+		body,
 	});
-	return rowsOf(r);
+	return (await answerOf('atlas-rows', r, apiUrl(url), body)).rows;
 }
 
 // ── Topics (Tree page, capability-gated) ────────────────────────────────────
@@ -813,8 +762,11 @@ function cypherValue(plain: unknown): CypherValue {
 
 /** Read the console's `POST /api/graph/cypher` answer: one stream, `built` and `error` in its metadata. A
  *  refusal is the service's {@link ApiError}. */
-export function decodeCypher(bytes: Uint8Array): GraphCypherResponse {
-	const rows = readRows(bytes);
+export function cypherOf(entry: Entry): GraphCypherResponse {
+	return entry.derive('cypher', ({ rows }) => cypherTable(rows));
+}
+
+function cypherTable(rows: Rows): GraphCypherResponse {
 	const columns = rows.names;
 	const vectors = columns.map((name) => rows.column(name));
 	return {
@@ -849,11 +801,10 @@ export async function searchGraphEntities(
 ): Promise<GraphSearchResponse> {
 	const ds = activeView().datasetParam();
 	const dsq = ds ? `&dataset=${encodeURIComponent(ds)}` : '';
-	const rows = await rowsOf(
-		await fetcher(apiUrl(`/api/graph/search?q=${encodeURIComponent(q)}${dsq}`)),
-	);
+	const url = apiUrl(`/api/graph/search?q=${encodeURIComponent(q)}${dsq}`);
+	const entry = await answerOf('graph-search', await fetcher(url), url);
 	// The match list is a DOM list: one object per match it shows.
-	return {
+	return entry.derive('graph-search', ({ rows }) => ({
 		built: rows.meta('built') === 'true',
 		matches: Array.from({ length: rows.length }, (_, i) => ({
 			entity_id: text(rows, 'entity_id', i),
@@ -862,7 +813,7 @@ export async function searchGraphEntities(
 			mention_count: count(rows, 'mention_count', i),
 			videos: count(rows, 'videos', i),
 		})),
-	};
+	}));
 }
 
 export interface GraphEntity {
@@ -914,10 +865,15 @@ export async function getGraphEntity(
 	fetcher: Fetcher = apiFetch,
 ): Promise<GraphEntityResponse> {
 	if (!isEntityId(entityId)) throw new ApiError(400, `invalid entity id: ${entityId}`);
-	const door = '/api/graph/entity';
-	const parts = await partsOf(
-		await fetcher(apiUrl(`/api/graph/entity/${encodeURIComponent(entityId)}${datasetSuffix()}`)),
+	const url = apiUrl(`/api/graph/entity/${encodeURIComponent(entityId)}${datasetSuffix()}`);
+	return (await answerOf('graph-entity', await fetcher(url), url)).derive(
+		'graph-entity',
+		graphEntityOf,
 	);
+}
+
+function graphEntityOf(parts: Entry): GraphEntityResponse {
+	const door = '/api/graph/entity';
 	const entity = partOf(parts, 'entity', door);
 	const clips = partOf(parts, 'clips', door);
 	const neighbors = partOf(parts, 'neighbors', door);
@@ -1022,10 +978,11 @@ export async function getGraphSubgraph(
 	const ds = activeView().datasetParam();
 	if (ds) params.set('dataset', ds);
 	const door = '/api/graph/subgraph';
-	const parts = await partsOf(await fetcher(apiUrl(`/api/graph/subgraph?${params}`)));
-	return {
+	const url = apiUrl(`/api/graph/subgraph?${params}`);
+	const entry = await answerOf('graph-subgraph', await fetcher(url), url);
+	return entry.derive('graph-subgraph', (parts) => ({
 		built: builtOf(parts),
 		nodes: graphNodesOf(partOf(parts, 'nodes', door)),
 		edges: graphEdgesOf(partOf(parts, 'edges', door)),
-	};
+	}));
 }

@@ -2,9 +2,9 @@
  * A data answer as the browser reads it: the Arrow IPC stream(s) a service wrote from the table it read
  * (`docs/design/data-path.md` §5), decoded with arrow-js and kept as columns.
  *
- * An answer of several tables is consecutive IPC streams in one body, each named by its schema's `part`
- * ({@link readParts} splits them; `tableFromIPC` reads only the first). What an answer is about rides in
- * the schema's metadata, a JSON value where the door says so.
+ * The bytes are decoded by the page's store (`./store.ts`), the one place that reads Arrow IPC; this module reads the
+ * columns of what it decoded. What an answer is about rides in the schema's metadata, a JSON value where the door
+ * says so.
  *
  * A panel reads the columns it needs ({@link Rows.texts}, {@link Rows.numbers}, {@link Rows.column}); a
  * panel that lists rows as DOM builds one object for each row it shows ({@link Rows.row}).
@@ -13,18 +13,13 @@ import {
 	type Data,
 	DataType,
 	makeVector,
-	Message,
 	Precision,
 	Table,
-	tableFromIPC,
 	TimeUnit,
 	type Vector,
 } from 'apache-arrow';
 
 import type { Row } from './descriptor';
-
-/** The schema-metadata key naming a part of a several-table answer. */
-const PART_KEY = 'part';
 
 const isVector = (value: object): value is Vector =>
 	'type' in value && 'data' in value && typeof (value as Vector).toArray === 'function';
@@ -259,58 +254,4 @@ export class Rows {
 	objects(): Row[] {
 		return Array.from({ length: this.length }, (_, i) => this.row(i));
 	}
-}
-
-/** The length prefix that marks an IPC message (and, followed by a zero length, the end of a stream). */
-const CONTINUATION = -1;
-
-/**
- * The body's IPC streams, each its own bytes, split at each stream's end-of-stream marker (the Arrow columnar format's
- * IPC streaming format: each message a continuation marker, its metadata's length, its metadata and its body; a stream
- * ends with a continuation marker and a zero length).
- *
- * Split here rather than read with `RecordBatchReader.readAll`: on arrow-js 21.2.0 a stream that holds no record
- * batch (a part with no rows, as pyarrow writes an empty table) is read as one with the stream after it, which then
- * answers under the wrong part or not at all (measured 2026-12-05).
- */
-function streamsOf(bytes: Uint8Array): Uint8Array[] {
-	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-	const streams: Uint8Array[] = [];
-	let start = 0;
-	let at = 0;
-	while (at + 4 <= bytes.length) {
-		let length = view.getInt32(at, true);
-		let metadataAt = at + 4;
-		if (length === CONTINUATION) {
-			if (at + 8 > bytes.length) break;
-			length = view.getInt32(at + 4, true);
-			metadataAt = at + 8;
-		}
-		if (length === 0) {
-			at = metadataAt;
-			streams.push(bytes.subarray(start, at));
-			start = at;
-			continue;
-		}
-		const message = Message.decode(bytes.subarray(metadataAt, metadataAt + length));
-		at = metadataAt + length + Number(message.bodyLength);
-	}
-	if (start < bytes.length) streams.push(bytes.subarray(start));
-	return streams;
-}
-
-/** Every part of an answer, by its schema's `part` (an answer of one table, which names none, is the part `''`). */
-export function readParts(bytes: Uint8Array): Map<string, Rows> {
-	const parts = new Map<string, Rows>();
-	for (const stream of streamsOf(bytes)) {
-		const table = tableFromIPC(stream);
-		parts.set(table.schema.metadata.get(PART_KEY) ?? '', new Rows(table));
-	}
-	return parts;
-}
-
-/** The answer's one table (its first, where it holds several), or an empty one for an empty body. */
-export function readRows(bytes: Uint8Array): Rows {
-	const [first] = streamsOf(bytes);
-	return first === undefined ? Rows.empty() : new Rows(tableFromIPC(first));
 }

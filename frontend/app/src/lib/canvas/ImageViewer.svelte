@@ -3,7 +3,7 @@
 	// zooms and pans it; this adds the annotation layer over it (the Arrow shapes and the interaction tools), then
 	// the annotations, then the controller attached to both. Remounted per unit by the shell's `{#key}`.
 	import { onDestroy } from 'svelte';
-	import { loadAnnotations } from '#lib/api/annotations.api.ts';
+	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { perfOpen } from '#lib/gpu/perf.ts';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
 	import { tableFromArrays } from 'apache-arrow';
@@ -120,7 +120,7 @@
 			// With the readout on, the item's opening is timed from the table's bytes arriving, and its first frame waits
 			// from then.
 			const { meter, opening } = ctx.plugins.arrow;
-			const loaded = await loadAnnotations(
+			const loaded = await readLayer(
 				annotationsUrl,
 				undefined,
 				opening
@@ -136,10 +136,10 @@
 				onerror?.(loaded.detail, loaded.status);
 				return;
 			}
-			const { table, version } = loaded.data;
+			const { table } = loaded.data;
 			ctx.plugins.arrow.load(table);
 			ctx.plugins.arrow.sync();
-			controller.attach(ctx, table, annotationsUrl, version);
+			controller.attach(ctx, loaded.data, annotationsUrl);
 			attached = ctx;
 			onload?.(table.numRows);
 		} catch (e) {

@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test, callsOf, person, signIn } from './session';
 import { rail } from './rail';
+import { storeReading } from './readings';
 
 // A dataset with no workbench descriptor, in a source that is not a lakehouse: listed under its source as a
 // plain table with what could not be opened, and shown in the dock as rows and one row, from its schema. What
@@ -95,6 +96,60 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 			'offset=0&limit=50&near=0',
 		]),
 	);
+});
+
+test('the Rows and the Row panels showing one page of a table hold one copy of it in the page’s store, and a revalidated read of it decodes nothing again', async ({
+	page,
+	context,
+}) => {
+	const who = person('Grace');
+	await signIn(context, who);
+	await page.goto('/datasets/archive~field%24survey?perf=1');
+	const rows = page.getByRole('region', { name: 'Rows' });
+	await expect(rows.getByRole('table').getByRole('row')).toHaveCount(5);
+	await rows
+		.getByRole('table')
+		.getByRole('row', { name: /salt in the harbour/ })
+		.click();
+	await expect(page.getByRole('region', { name: /observations · row 0/ })).toContainText(
+		'salt in the harbour',
+	);
+	// Both panels read the page of rows (the Row panel takes its columns' kinds from it): one entry, held by both.
+	const held = await storeReading(page);
+	expect(held.kinds['table-rows']).toBe(1);
+	expect(held.kinds['table-row']).toBe(1);
+	expect(held.held).toBe(held.entries);
+
+	// The page asked again a second later (past a read's freshness, `FRESH_MS`), after a search in between: the browser
+	// revalidates it by its ETag, the viewer answers 304, and the store keeps the one entry it holds for that version,
+	// decoding only the search's page.
+	await page.waitForTimeout(1_100);
+	await rows.getByRole('searchbox').fill('salt');
+	await rows.getByRole('searchbox').press('Enter');
+	await expect(rows.getByRole('table').getByRole('row')).toHaveCount(3);
+	await page.waitForTimeout(1_100);
+	const reread = page.waitForEvent('requestfinished', (req) => {
+		const url = new URL(req.url());
+		return url.pathname.endsWith('/rows') && !url.searchParams.has('q');
+	});
+	await rows.getByRole('searchbox').fill('');
+	await rows.getByRole('searchbox').press('Enter');
+	await expect(rows.getByRole('table').getByRole('row')).toHaveCount(5);
+	// The page shows the answer it holds at once; the reading is taken once the read's answer is in and handled.
+	await reread;
+	await page.evaluate(
+		() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve))),
+	);
+	await expect
+		.poll(async () =>
+			(await callsOf(page, who))
+				.filter((c) => c.path.endsWith('/rows') && !(c.query ?? '').includes('q='))
+				.map((c) => c.status),
+		)
+		.toEqual([200, 304]);
+	const again = await storeReading(page);
+	expect(again.kinds['table-rows']).toBe(2);
+	expect(again.decodes).toBe(held.decodes + 1);
 });
 
 test('what a plain table cannot do is disabled with its reason', async ({ page, context }) => {

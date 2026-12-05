@@ -50,7 +50,7 @@
 	} from '@lucide/svelte';
 	import { Button } from '@riksarkivet/ui/button';
 	import { Input } from '@riksarkivet/ui/input';
-	import { loadAnnotations } from '#lib/api/annotations.api.ts';
+	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { documentPeaks } from '#lib/api/timeline.api.ts';
 	import { perfOpen } from '#lib/gpu/perf.ts';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
@@ -180,13 +180,13 @@
 	onMount(() => {
 		if (kind !== 'audio') return;
 		void (async () => {
-			const loaded = await loadAnnotations(annotationsUrl);
+			const loaded = await readLayer(annotationsUrl);
 			if (!alive) return;
 			if (!loaded.ok) {
 				onerror?.(loaded.detail, loaded.status);
 				return;
 			}
-			controller.attachTable(loaded.data.table, annotationsUrl, loaded.data.version);
+			controller.attachTable(loaded.data, annotationsUrl);
 			attachedTable = controller.table;
 			onload?.();
 		})();
@@ -262,7 +262,7 @@
 		/** The stage was put away: its shapes are destroyed, and a load that lands after it attaches nothing. */
 		let gone = false;
 		void (async () => {
-			const loaded = await loadAnnotations(
+			const loaded = await readLayer(
 				annotationsUrl,
 				undefined,
 				opening
@@ -280,7 +280,7 @@
 			shapes.load(loaded.data.table);
 			shapes.sync();
 			controller.frameTolerance = 0.5 / fps;
-			controller.attach(ctx, loaded.data.table, annotationsUrl, loaded.data.version);
+			controller.attach(ctx, loaded.data, annotationsUrl);
 			controller.setTrackMode(true);
 			controller.setTimeCursor(media?.currentTime ?? 0);
 			image.showVideoFrame();

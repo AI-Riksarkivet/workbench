@@ -1581,8 +1581,17 @@ Bun.serve({
 			url.pathname,
 		);
 		if (plainRows && req.method === 'GET' && decodeURIComponent(plainRows[1] ?? '') === PLAIN_ID) {
+			if (plainRows[3] === undefined) {
+				// Tagged by the version of the table it read, as the viewer tags every data answer, and revalidated by it.
+				const headers = { etag: '"survey-observations-v3"', 'cache-control': 'private, no-cache' };
+				if (req.headers.get('if-none-match') === headers.etag) {
+					ok(304);
+					return new Response(null, { status: 304, headers });
+				}
+				ok(200);
+				return arrow(plainPage(url.searchParams), headers);
+			}
 			ok(200);
-			if (plainRows[3] === undefined) return arrow(plainPage(url.searchParams));
 			const row = PLAIN_ROWS[Number(plainRows[3])];
 			return row
 				? arrow(plainAnswer([row], { total: 1, offset: 0, limit: 1 }, { detail: true }))

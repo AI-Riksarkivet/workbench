@@ -1,13 +1,8 @@
 /**
- * Annotations HTTP client + payload assembly — the write plane's transport, in plain
- * TS (framework-agnostic, same pattern as history.ts / jobs.ts / tag-writer.ts).
- *
- * The runes controller stays a pure state facade: it delegates every fetch and every
- * wire-shape decision here — load (Arrow IPC + version header), save (the batched
- * delta + 409 contract), and interactive AI-assist. The ONE place backend route
- * shapes are known on the client.
+ * The annotations save's payload assembly, in plain TS (framework-agnostic): the batched delta a save sends, the rows it
+ * inserts, and the assist door a unit's annotations URL names. The reads and the save itself are the app's
+ * (`#lib/api/annotations.api.ts`), through the page's store.
  */
-import { type Table, tableFromIPC } from 'apache-arrow';
 
 /** A new row queued for Save (backend `NewAnnotation`). Unit identity is stamped
  *  server-side, so only shape data + attributes travel. */
@@ -103,25 +98,6 @@ export interface AssistShape {
 	uncertainty?: number | null;
 }
 
-/** A non-2xx annotations GET — distinguishable from network/parse failures so callers
- *  can keep the old fetch semantics (status errors handled softly, throws propagated). */
-export class AnnotationsHttpError extends Error {
-	constructor(readonly status: number) {
-		super(`annotations HTTP ${status}`);
-	}
-}
-
-/** GET one unit's annotations: Arrow IPC + the Lance version (the optimistic-
- *  concurrency handshake). The shared load ritual for every viewer + reload.
- *  Throws {@link AnnotationsHttpError} on a non-2xx; network/parse errors throw raw. */
-export async function loadAnnotations(url: string): Promise<{ table: Table; version: number }> {
-	const res = await fetch(url);
-	if (!res.ok) throw new AnnotationsHttpError(res.status);
-	const version = Number(res.headers.get('X-Annotations-Version') ?? '0');
-	const table = tableFromIPC(new Uint8Array(await res.arrayBuffer()));
-	return { table, version };
-}
-
 /** The Save wire shape (backend `SaveAnnotations`). */
 export interface SavePayload {
 	edits: Array<{ id: string } & Record<string, string>>;
@@ -208,21 +184,6 @@ export const payloadIsEmpty = (p: SavePayload): boolean =>
 	p.temporal.length === 0 &&
 	p.spans.length === 0 &&
 	p.links === undefined;
-
-/** POST a Save. `conflict` = the table advanced under the client (HTTP 409). */
-export async function postSave(
-	url: string,
-	payload: SavePayload,
-): Promise<{ status: 'ok' | 'conflict' }> {
-	const res = await fetch(url, {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify(payload),
-	});
-	if (res.status === 409) return { status: 'conflict' };
-	if (!res.ok) throw new Error(`save failed (HTTP ${res.status})`);
-	return { status: 'ok' };
-}
 
 /** The assist endpoint for a unit — derived from its annotations URL in ONE place. */
 export const assistUrlFor = (annotationsUrl: string): string =>

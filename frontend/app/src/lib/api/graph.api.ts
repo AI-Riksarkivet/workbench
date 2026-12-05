@@ -9,31 +9,31 @@
  */
 import * as v from 'valibot';
 import {
-	decodeCypher,
+	cypherOf,
 	getGraphEntity,
 	getGraphStatus,
 	getGraphSubgraph,
 	searchGraphEntities,
 	type GraphCypherResponse,
 } from '@workbench/explorer-api';
-import { query } from '#lib/reads.svelte.ts';
-import { readBytes, type ApiResult } from './client.ts';
+import { query, stored } from '#lib/reads.svelte.ts';
+import { answerEntry, readBytes, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 
 /** `dataset` keys each read: the client reads the active view's. */
 export const graphStatus = query(v.string(), () => getGraphStatus());
 
-export const graphSubgraph = query(
+export const graphSubgraph = stored(
 	v.object({ dataset: v.string(), entityId: v.nullable(v.string()), limit: v.number() }),
 	({ entityId, limit }) => getGraphSubgraph(entityId ?? undefined, limit),
 );
 
-export const graphEntity = query(
+export const graphEntity = stored(
 	v.object({ dataset: v.string(), entityId: v.string() }),
 	({ entityId }) => getGraphEntity(entityId),
 );
 
-export const graphMatches = query(v.object({ dataset: v.string(), q: v.string() }), ({ q }) =>
+export const graphMatches = stored(v.object({ dataset: v.string(), q: v.string() }), ({ q }) =>
 	searchGraphEntities(q),
 );
 
@@ -46,18 +46,20 @@ export async function runCypher(
 	dataset: string,
 	cypher: string,
 ): Promise<ApiResult<GraphCypherResponse>> {
-	const read = await readBytes(
-		serviceUrl('viewer', `/api/graph/cypher?${new URLSearchParams({ dataset })}`),
-		'the viewer',
-		{
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ query: cypher, limit: CYPHER_LIMIT }),
-		},
-	);
+	const url = serviceUrl('viewer', `/api/graph/cypher?${new URLSearchParams({ dataset })}`);
+	const body = JSON.stringify({ query: cypher, limit: CYPHER_LIMIT });
+	const read = await readBytes(url, 'the viewer', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body,
+	});
 	if (!read.ok) return read;
 	try {
-		return { ok: true, data: decodeCypher(read.data.bytes) };
+		// Running it again runs it again: an answer of its own each time, never the one held.
+		return {
+			ok: true,
+			data: cypherOf(answerEntry('cypher', `${url} ${body}`, { ...read.data, etag: null })),
+		};
 	} catch (err) {
 		return {
 			ok: false,

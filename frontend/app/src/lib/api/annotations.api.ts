@@ -7,11 +7,17 @@
  * {@link annotationsUrl}; the save, the version history and a historical read all extend that one URL, so none of them
  * can name another project, task or unit.
  *
- * The read is Arrow IPC with the Lance version in `X-Annotations-Version`, which a save echoes as `base_version`: a
+ * The read is Arrow IPC with the draft's revision in `X-Annotations-Version`, which a save echoes as `base_version`: a
  * table that moved under the reader answers 409, and the canvas reloads. The save takes no `Idempotency-Key`; the
  * version is what makes a resend safe, since a resend of a save that landed meets a moved version and is refused.
+ *
+ * The rows are a LAYER of the page's store (`@workbench/explorer-api/store`, `docs/design/data-path.md` §7): one entry
+ * per (unit's door, revision). A save, or another person's, moves the layer to the revision it wrote from the rows that
+ * changed since the one held (`?since=`), never reading the whole work again; the canvas's unsaved edits are its own
+ * delta over it.
  */
-import { type Table, tableFromIPC } from 'apache-arrow';
+import type { Table } from 'apache-arrow';
+import { store, type Entry } from '@workbench/explorer-api/store';
 import * as v from 'valibot';
 import { parseVersions, signaturesOf, type AnnotationVersion } from '@workbench/labeling/history';
 import type { SavePayload } from '@workbench/labeling/annotations-client';
@@ -46,9 +52,26 @@ function extend(url: string, suffix: string, extra: Record<string, string>): str
 	return `${path}${suffix}?${params}`;
 }
 
-function decode(bytes: Uint8Array): ApiResult<Table> {
+/** The store's kind of a label layer. */
+const LABELS = 'labels';
+
+/** A unit's work as the store holds it: the entry, its rows and the revision they are at. */
+export interface Layer {
+	entry: Entry;
+	table: Table;
+	version: number;
+}
+
+const layerOf = (entry: Entry): Layer => ({
+	entry,
+	table: entry.rows.table,
+	version: Number(entry.version ?? '0'),
+});
+
+/** `bytes` read as a store entry by `admit`, or the annotator's body refused as no Arrow. */
+function admitted(admit: () => Entry): ApiResult<Layer> {
 	try {
-		return { ok: true, data: tableFromIPC(bytes) };
+		return { ok: true, data: layerOf(admit()) };
 	} catch (err) {
 		return {
 			ok: false,
@@ -58,25 +81,48 @@ function decode(bytes: Uint8Array): ApiResult<Table> {
 	}
 }
 
-/** The unit's annotations and the version they were read at; ``signal`` gives the read up, and ``arrived`` is called
- *  once the table's bytes are here, before they are decoded (the performance readout times an item's opening from it). */
-export async function loadAnnotations(
+/** The revision an annotations answer is at. */
+const revisionOf = (headers: Headers): number =>
+	Number(headers.get('x-annotations-version') ?? '0');
+
+/** The unit's whole work at the revision it is at now, as a layer of the store; ``signal`` gives the read up, and
+ *  ``arrived`` is called once the table's bytes are here, before they are decoded (the performance readout times an
+ *  item's opening from it). */
+export async function readLayer(
 	url: string,
 	signal?: AbortSignal,
 	arrived?: () => void,
-): Promise<ApiResult<{ table: Table; version: number }>> {
+): Promise<ApiResult<Layer>> {
 	const read = await readBytes(url, UPSTREAM, signal ? { signal } : {});
 	if (!read.ok) return read;
 	arrived?.();
-	const table = decode(read.data.bytes);
-	if (!table.ok) return table;
-	return {
-		ok: true,
-		data: {
-			table: table.data,
-			version: Number(read.data.headers.get('x-annotations-version') ?? '0'),
-		},
-	};
+	const version = String(revisionOf(read.data.headers));
+	return admitted(() => store.admit(LABELS, url, version, read.data.bytes));
+}
+
+/** The unit's work at the revision it is at now, from `base`: only the rows changed since `base`'s revision are read
+ *  and put over it (`ArrowStore.moveLayer`); a revision the history no longer keeps is read whole. */
+export async function moveLayer(
+	url: string,
+	base: Entry,
+	signal?: AbortSignal,
+): Promise<ApiResult<Layer>> {
+	const since = Number(base.version ?? '0');
+	const read = await readBytes(
+		extend(url, '', { since: String(since) }),
+		UPSTREAM,
+		signal ? { signal } : {},
+	);
+	if (!read.ok) return read.status === 404 ? readLayer(url, signal) : read;
+	const version = revisionOf(read.data.headers);
+	if (version === since) return { ok: true, data: layerOf(base) };
+	return admitted(() => store.moveLayer(base, version, read.data.bytes));
+}
+
+/** The unit's work now: the layer the store holds moved to the revision it is at, or read whole when it holds none. */
+function layerNow(url: string, signal?: AbortSignal): Promise<ApiResult<Layer>> {
+	const held = store.latest(LABELS, url);
+	return held ? moveLayer(url, held, signal) : readLayer(url, signal);
 }
 
 /** One save's answer: the rows it touched, the revision it wrote, and what the project's automatic acceptance did with
@@ -134,9 +180,10 @@ export async function fetchVersionSignatures(
 ): Promise<Map<string, string>> {
 	const read = await readBytes(extend(url, '', { version: String(version) }), UPSTREAM);
 	if (!read.ok) throw new Error(read.detail);
-	const table = decode(read.data.bytes);
-	if (!table.ok) throw new Error(table.detail);
-	return signaturesOf(table.data);
+	// A past save is held in the store as an answer of its own kind, never as the layer the canvas moves.
+	const past = admitted(() => store.admit('labels-past', url, String(version), read.data.bytes));
+	if (!past.ok) throw new Error(past.detail);
+	return signaturesOf(past.data.table);
 }
 
 /** Save one change to a task's work and answer the revision it wrote (the revision a later change, an undo, is built
@@ -180,7 +227,7 @@ export function settleProposals(
 /** The revision the unit's work is at now when it holds every row of ``ids`` (a save that wrote them landed), else null;
  *  null too when the read fails. */
 export async function revisionHolding(url: string, ids: readonly string[]): Promise<number | null> {
-	const now = await loadAnnotations(url);
+	const now = await layerNow(url);
 	if (!now.ok) return null;
 	const held = signaturesOf(now.data.table);
 	return ids.every((id) => held.has(id)) ? now.data.version : null;
@@ -193,7 +240,7 @@ export async function proposalsOf(
 	source: string,
 	signal: AbortSignal,
 ): Promise<ApiResult<{ ids: string[] }>> {
-	const now = await loadAnnotations(url, signal);
+	const now = await layerNow(url, signal);
 	if (!now.ok) return now;
 	return { ok: true, data: { ids: proposalsFrom(now.data.table.toArray(), source) } };
 }
@@ -203,7 +250,7 @@ export async function proposalsOf(
 export async function ownTextOf(
 	url: string,
 ): Promise<ApiResult<{ revision: number; own: OwnText | null }>> {
-	const now = await loadAnnotations(url);
+	const now = await layerNow(url);
 	if (!now.ok) return now;
 	const rows = now.data.table.toArray().map((row: { toJSON(): TextRow }) => row.toJSON());
 	return { ok: true, data: { revision: now.data.version, own: ownText(rows) } };
@@ -212,7 +259,7 @@ export async function ownTextOf(
 /** The revision the unit's work is at now when its rows are those it held at ``before`` (0: before its first save, no
  *  rows), compared by id and each row's own fields (`signaturesOf`), else null; null too when either read fails. */
 export async function heldAsAt(url: string, before: number): Promise<number | null> {
-	const now = await loadAnnotations(url);
+	const now = await layerNow(url);
 	if (!now.ok) return null;
 	let then: Map<string, string>;
 	try {

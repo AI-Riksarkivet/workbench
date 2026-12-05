@@ -15,7 +15,7 @@ import {
 	tableToIPC,
 	vectorFromArray,
 } from 'apache-arrow';
-import { readParts } from '@workbench/explorer-api';
+import { ArrowStore } from '@workbench/explorer-api/store';
 
 /** A cell's Arrow type where its column names none: text, a 64-bit integer for a `BigInt`, a float64 for a number, a
  *  boolean, bytes, and JSON text for anything nested (as a table holding a JSON column answers it). */
@@ -87,7 +87,9 @@ export function answerBytes(...tables: Table[]): Uint8Array {
 
 /** An answer's tables, in order, each with its own schema and metadata, read as the app reads them. */
 export function tablesOf(bytes: Uint8Array): Table[] {
-	return [...readParts(bytes).values()].map((rows) => rows.table);
+	return [...new ArrowStore().admit('answer', '', null, bytes).parts.values()].map(
+		(rows) => rows.table,
+	);
 }
 
 /** A table's rows as arrow-js reads each cell (a 64-bit integer a `BigInt`), every column present. */

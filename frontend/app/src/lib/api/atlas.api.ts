@@ -17,29 +17,26 @@
  */
 import * as v from 'valibot';
 import {
-	decodeAtlasPoints,
+	atlasPointsOf,
 	getAtlasChunks,
 	getAtlasStatus,
 	type AtlasPoints,
 	type Rows,
 } from '@workbench/explorer-api';
-import { query } from '#lib/reads.svelte.ts';
+import { query, stored } from '#lib/reads.svelte.ts';
 import { orFail } from './datasets.api.ts';
 import { datasetView } from './explore.api.ts';
-import { readBytes } from './client.ts';
+import { answerEntry, readBytes } from './client.ts';
 import { serviceUrl } from './services.ts';
 
 const AtlasInput = v.object({ dataset: v.string(), space: v.string() });
 
 /** One space's points, decoded with `dataset`'s own view (its identity keys and channels), never with
  *  whichever dataset is active when the answer lands. */
-export const atlasPoints = query(AtlasInput, async ({ dataset, space }): Promise<AtlasPoints> => {
-	const params = new URLSearchParams({ dataset, space });
-	const [view, read] = await Promise.all([
-		datasetView(dataset),
-		readBytes(serviceUrl('viewer', `/api/atlas/points?${params}`), 'the viewer'),
-	]);
-	return decodeAtlasPoints(orFail(read).bytes, view, space);
+export const atlasPoints = stored(AtlasInput, async ({ dataset, space }): Promise<AtlasPoints> => {
+	const url = serviceUrl('viewer', `/api/atlas/points?${new URLSearchParams({ dataset, space })}`);
+	const [view, read] = await Promise.all([datasetView(dataset), readBytes(url, 'the viewer')]);
+	return atlasPointsOf(answerEntry('atlas-points', url, orFail(read)), view, space);
 });
 
 /** Which declared spaces are built, read for `space`'s row count too. */

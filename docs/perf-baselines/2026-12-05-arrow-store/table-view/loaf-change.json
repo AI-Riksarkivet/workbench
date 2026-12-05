@@ -1,0 +1,210 @@
+{
+ "table": [
+  {
+   "paint": 396,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 229,
+     "end": 239
+    }
+   ],
+   "store": "store \u00b7 10.1 / 256.0 MiB \u00b7 2/2 entries \u00b7 0 evicted",
+   "loaf": [],
+   "res": [
+    "174-234 22588 /_app/immutable/assets/ibm-plex-sans-latin-400-normal.CDDApCn2.woff2",
+    "174-234 14708 /_app/immutable/assets/ibm-plex-mono-latin-400-normal.DMJ8VG8y.woff2",
+    "192-237 219 /api/viewer/api/health",
+    "192-237 219 /api/viewer/api/health",
+    "192-238 533 /api/annotator/descriptors/tv2~",
+    "194-236 25 /api/annotator/views?dataset=tv2%7E",
+    "229-239 4376 /api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+    "229-244 106 /api/viewer/api/atlas/status?space=atlas&dataset=tv2~",
+    "229-240 1166 /api/viewer/api/columns?dataset=tv2~",
+    "256-348 8006 /api/viewer/api/signed-media",
+    "257-273 5977456 /api/viewer/api/atlas/points?dataset=tv2%7E&space=atlas",
+    "400-418 1661 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-419 15668 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-420 13395 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-421 17913 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-422 22432 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-424 15487 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-430 32298 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-430 1662 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-430 17328 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-432 1663 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-433 1699 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-434 25722 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-443 13948 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-443 20332 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-445 21946 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-447 13821 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-445 20349 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-448 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-455 1676 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-456 1720 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-457 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-456 27063 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-458 15725 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "400-459 1714 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI"
+   ]
+  },
+  {
+   "paint": 2669,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 194,
+     "end": 204
+    }
+   ],
+   "store": "store \u00b7 10.1 / 256.0 MiB \u00b7 2/2 entries \u00b7 0 evicted",
+   "loaf": [
+    {
+     "start": 369,
+     "dur": 2161,
+     "block": 0,
+     "scripts": []
+    }
+   ],
+   "res": [
+    "151-154 16869 /api/viewer/api/datasets/tv2~",
+    "160-163 18047 /api/viewer/api/datasets/tv2~/descriptor",
+    "177-198 22588 /_app/immutable/assets/ibm-plex-sans-latin-400-normal.CDDApCn2.woff2",
+    "177-198 14708 /_app/immutable/assets/ibm-plex-mono-latin-400-normal.DMJ8VG8y.woff2",
+    "179-202 219 /api/viewer/api/health",
+    "179-205 219 /api/viewer/api/health",
+    "179-205 533 /api/annotator/descriptors/tv2~",
+    "180-202 25 /api/annotator/views?dataset=tv2%7E",
+    "194-204 4376 /api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+    "194-208 106 /api/viewer/api/atlas/status?space=atlas&dataset=tv2~",
+    "194-204 1166 /api/viewer/api/columns?dataset=tv2~",
+    "211-307 8006 /api/viewer/api/signed-media",
+    "214-228 5977456 /api/viewer/api/atlas/points?dataset=tv2%7E&space=atlas",
+    "337-362 1661 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "337-360 15487 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "337-360 15668 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "337-360 22432 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "337-361 13395 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "337-364 17913 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "337-380 1662 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "337-395 32298 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-377 1699 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-378 20332 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-380 1663 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-381 25722 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-383 17328 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-392 21946 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-397 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-398 13948 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-400 13821 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-401 20349 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-404 1676 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-410 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-414 27063 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-414 1714 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-415 1720 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "338-413 15725 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI"
+   ]
+  },
+  {
+   "paint": 367,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 186,
+     "end": 200
+    }
+   ],
+   "store": "store \u00b7 10.1 / 256.0 MiB \u00b7 2/2 entries \u00b7 0 evicted",
+   "loaf": [],
+   "res": [
+    "148-151 99 /api/annotator/me",
+    "152-156 16869 /api/viewer/api/datasets/tv2~",
+    "157-159 18047 /api/viewer/api/datasets/tv2~/descriptor",
+    "171-191 22588 /_app/immutable/assets/ibm-plex-sans-latin-400-normal.CDDApCn2.woff2",
+    "171-192 14708 /_app/immutable/assets/ibm-plex-mono-latin-400-normal.DMJ8VG8y.woff2",
+    "174-197 219 /api/viewer/api/health",
+    "174-198 219 /api/viewer/api/health",
+    "174-198 533 /api/annotator/descriptors/tv2~",
+    "175-195 25 /api/annotator/views?dataset=tv2%7E",
+    "186-200 1166 /api/viewer/api/columns?dataset=tv2~",
+    "186-200 4376 /api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+    "186-202 106 /api/viewer/api/atlas/status?space=atlas&dataset=tv2~",
+    "208-322 8006 /api/viewer/api/signed-media",
+    "208-228 5977456 /api/viewer/api/atlas/points?dataset=tv2%7E&space=atlas",
+    "352-373 1661 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-372 15668 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-373 15487 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-376 22432 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-377 17913 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-378 13395 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-387 1699 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-387 1663 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-388 17328 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-390 32298 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-390 25722 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-391 1662 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-399 20332 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-396 21946 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-396 13948 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-403 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-406 13821 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-406 20349 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-410 1674 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-410 1676 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-413 1720 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-415 27063 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-415 1714 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI",
+    "353-416 15725 /api/viewer/api/signed-media/eyJzb3VyY2UiOiJ0djIiLCJyZWFkZXIiOiJhbm9uI"
+   ]
+  }
+ ],
+ "search": [
+  {
+   "paint50": 219,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 172,
+     "end": 199
+    }
+   ],
+   "store": "store \u00b7 10.2 / 256.0 MiB \u00b7 1/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint50": 236,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 180,
+     "end": 213
+    }
+   ],
+   "store": "store \u00b7 10.2 / 256.0 MiB \u00b7 1/2 entries \u00b7 0 evicted"
+  },
+  {
+   "paint50": 206,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 166,
+     "end": 197
+    }
+   ],
+   "store": "store \u00b7 10.2 / 256.0 MiB \u00b7 1/2 entries \u00b7 0 evicted"
+  }
+ ]
+}

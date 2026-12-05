@@ -16,6 +16,10 @@
 		"./base": {
 			"types": "./src/base.ts",
 			"default": "./src/base.ts"
+		},
+		"./store": {
+			"types": "./src/store.ts",
+			"default": "./src/store.ts"
 		}
 	},
 	"scripts": {

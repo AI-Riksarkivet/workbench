@@ -2,7 +2,7 @@ import type { BrowserContext, Locator, Page, Request } from '@playwright/test';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { openScreen } from './rail';
-import { canvasReading, copyReadings } from './readings';
+import { canvasReading, copyReadings, storeReading } from './readings';
 import { EDGE } from './ports';
 import { ipc } from './mock-annotations';
 import type { MockIdentity } from './mock-oidc';
@@ -383,6 +383,39 @@ test('a box drawn with the mouse is saved and read back after a reload, and the 
 	]);
 	await history.getByRole('button', { name: /^v1/ }).click();
 	await expect(history).toContainText('vs current: +1 −0 ~0');
+	await page.reload();
+	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
+});
+
+test('the item’s labels are one layer of the page’s store: an unsaved box is drawn over it, and a save moves it to the revision it wrote from the rows that changed, never reading the rest again', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const seen = calls(page, `/api/annotations/${UNIT}?`);
+	const sinces = () =>
+		seen
+			.filter((req) => req.method() === 'GET')
+			.map((req) => new URL(req.url()).searchParams.get('since'));
+	await page.goto('/projects/pages/tasks/pages-t1?project=pages&perf=1');
+	await ready(page);
+	const layers = async () => (await storeReading(page)).kinds['labels'] ?? 0;
+	expect(await layers()).toBe(1);
+
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(3);
+	// The box is the canvas's own delta: nothing was read or written for it, and the layer is the one read at opening.
+	expect(sinces()).toEqual([null]);
+	expect(await layers()).toBe(1);
+
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(3);
+	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
+	// One read of the whole work, at opening; after the save only the rows changed since the revision held.
+	expect(sinces()).toEqual([null, '1']);
+	// The layer moved: the store holds one entry of the item's labels, at the revision the save wrote.
+	expect(await layers()).toBe(1);
 	await page.reload();
 	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
 });

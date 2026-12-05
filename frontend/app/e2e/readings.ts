@@ -4,7 +4,7 @@ import type { CopiedCanvas, PageReadings } from '../src/lib/gpu/perf.ts';
 /** What "Copy readings" of the performance readout copies (`perf=1`), taken as a person takes it with the panel shut:
  *  Alt and a click on the chip of one of the page's canvases, with the clipboard standing in for theirs. The click is
  *  dispatched to the chip, so neither the focus nor the pointer moves and nothing opens over the canvas. */
-export async function copyReadings(page: Page): Promise<PageReadings> {
+export async function copyReadings(page: Page, chip = 'perf-readout'): Promise<PageReadings> {
 	await page.evaluate(() => {
 		const held = window as unknown as { __copied: string | null };
 		held.__copied = null;
@@ -13,7 +13,7 @@ export async function copyReadings(page: Page): Promise<PageReadings> {
 			value: { writeText: async (text: string) => void (held.__copied = text) },
 		});
 	});
-	await page.getByTestId('perf-readout').last().dispatchEvent('click', { altKey: true });
+	await page.getByTestId(chip).last().dispatchEvent('click', { altKey: true });
 	const copied = await page.waitForFunction(
 		() => (window as unknown as { __copied: string | null }).__copied,
 	);
@@ -25,4 +25,10 @@ export async function canvasReading(page: Page, name: string): Promise<CopiedCan
 	const reading = (await copyReadings(page)).canvases.find((canvas) => canvas.name === name);
 	if (!reading) throw new Error(`the page's readings hold no canvas named ${name}`);
 	return reading;
+}
+
+/** The page's Arrow store as its readings carry it, copied from the store's own chip, which every page shows with
+ *  `perf=1`, a canvas or none. */
+export async function storeReading(page: Page): Promise<PageReadings['store']> {
+	return (await copyReadings(page, 'store-readout')).store;
 }

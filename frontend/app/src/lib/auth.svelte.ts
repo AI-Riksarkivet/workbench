@@ -50,6 +50,7 @@ import { readConfig } from './config.ts';
 import { ENDED, setSigner, type Signer } from './api/client.ts';
 import { setServices } from './api/services.ts';
 import { forgetDescriptorRevisions } from './api/descriptor-revision.ts';
+import { store } from '@workbench/explorer-api/store';
 import { setCanvasSettings } from './canvas/settings.ts';
 import { sameOriginPath } from './return-path.ts';
 
@@ -118,6 +119,9 @@ function dropTokens(): void {
 	auth.tokensHeld = false;
 	// What this tab saw saved was the person's; the next one to sign in reads afresh.
 	forgetDescriptorRevisions();
+	// So was every answer the page's store holds: it lives in this page's memory only, and goes with the session. A view
+	// still on screen keeps what it shows (a canvas its unsaved edits) until it reads again.
+	store.clear();
 }
 
 /** Hold `fresh` as this tab's session. */

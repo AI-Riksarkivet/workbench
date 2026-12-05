@@ -50,7 +50,11 @@ const COLUMNS: [string, DataType][] = [
 
 /** The rows the canvas reads, each with the links leaving it as its `links` cell (`[{"name", "to_shape"}]`). A spec
  *  answering a task's work itself (`page.route`) builds its body here. */
-export function ipc(rows: Row[], links: Draft['links']): Uint8Array {
+export function ipc(
+	rows: Row[],
+	links: Draft['links'],
+	metadata: Record<string, string> = {},
+): Uint8Array {
 	const leaving = (id: string): string =>
 		JSON.stringify(
 			links.filter((l) => l.from_shape === id).map((l) => ({ name: l.name, to_shape: l.to_shape })),
@@ -64,7 +68,28 @@ export function ipc(rows: Row[], links: Draft['links']): Uint8Array {
 			),
 		]),
 	);
-	return tableToIPC(new Table(columns), 'stream');
+	const table = new Table(columns);
+	for (const [key, value] of Object.entries(metadata)) table.schema.metadata.set(key, value);
+	return tableToIPC(table, 'stream');
+}
+
+/** The rows of `now` that differ from `before`'s (a new row, a changed one, one whose links changed), and the ids gone
+ *  since, as the service's `?since=` read answers them (`annotator.annotations.wire._changes`). */
+function changesSince(before: Work, now: Work): Uint8Array {
+	const leaving = (work: Work, id: string): string =>
+		canonical(work.links.filter((l) => l.from_shape === id));
+	const prior = new Map(before.rows.map((r) => [String(r.id), r]));
+	const changed = now.rows.filter((r) => {
+		const was = prior.get(String(r.id));
+		return (
+			was === undefined ||
+			canonical(was) !== canonical(r) ||
+			leaving(before, String(r.id)) !== leaving(now, String(r.id))
+		);
+	});
+	const held = new Set(now.rows.map((r) => String(r.id)));
+	const deleted = [...prior.keys()].filter((id) => !held.has(id)).sort();
+	return ipc(changed, now.links, { deleted: JSON.stringify(deleted) });
 }
 
 /** Each mock dataset's identity, as its descriptor declares it (`mock-services.ts`): a doc key and an integer chunk. */
@@ -252,6 +277,36 @@ export async function annotationsDoor(
 				count: h.rows.length,
 			})),
 		);
+	}
+	const since = url.searchParams.get('since');
+	if (req.method === 'GET' && since !== null) {
+		const from = Number(since);
+		const now: Work = { rows: draft?.rows ?? [], links: draft?.links ?? [] };
+		const kept = draft?.history.find((h) => h.version === from);
+		const before: Work | null =
+			from === version
+				? now
+				: from === 0
+					? { rows: [], links: [] }
+					: kept
+						? { rows: kept.rows, links: kept.links ?? [] }
+						: null;
+		if (before === null || from > version)
+			return answer(
+				{
+					detail: `annotations version ${since} not found: the history of task ${taskId} does not keep it`,
+				},
+				404,
+			);
+		record(200);
+		return new Response(new Blob([new Uint8Array(changesSince(before, now))]), {
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': String(version),
+				'x-annotations-since': since,
+				'cache-control': 'no-store',
+			},
+		});
 	}
 	if (req.method === 'GET') {
 		const at = url.searchParams.get('version');

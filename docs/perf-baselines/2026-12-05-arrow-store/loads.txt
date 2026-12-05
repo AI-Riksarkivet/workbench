@@ -1,0 +1,10 @@
+open-p5000:  19:14:41 up 38 days,  5:46, 20 users,  load average: 1.40, 2.10, 3.49  19:14:55 up 38 days,  5:46, 20 users,  load average: 1.44, 2.08, 3.46 
+base 1 before 5.99 6.31 4.84
+base 1 after 8.63 6.95 5.11
+change 1 before 5.70 6.40 4.98
+change 1 after 8.31 6.97 5.22
+base 2 before 5.77 6.47 5.11
+base 2 after 12.51 8.07 5.69
+change 2 before 5.85 6.99 5.47
+change 2 after 7.48 7.27 5.62
+loaf runs: base 5.71, change 7.47 (one-minute load at the start of each)

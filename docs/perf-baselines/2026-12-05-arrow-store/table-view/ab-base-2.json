@@ -1,0 +1,136 @@
+{
+ "table": [
+  {
+   "paint": 2931,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 244,
+     "end": 254
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint": 2707,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 207,
+     "end": 218
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint": 2528,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 193,
+     "end": 206
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint": 2635,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 194,
+     "end": 205
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint": 2731,
+   "answers": [
+    {
+     "url": "/api/viewer/api/documents?page=1&per_page=24&dataset=tv2~",
+     "transfer": 4676,
+     "body": 4376,
+     "start": 208,
+     "end": 219
+    }
+   ],
+   "store": null
+  }
+ ],
+ "search": [
+  {
+   "paint50": 249,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 192,
+     "end": 236
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint50": 214,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 171,
+     "end": 195
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint50": 211,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 171,
+     "end": 195
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint50": 237,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 198,
+     "end": 222
+    }
+   ],
+   "store": null
+  },
+  {
+   "paint50": 223,
+   "answers": [
+    {
+     "url": "/api/search/api/search?q=arbetsmarknaden&n=100&mode=fts&dataset=tv2%7E",
+     "transfer": 27588,
+     "body": 27288,
+     "start": 174,
+     "end": 201
+    }
+   ],
+   "store": null
+  }
+ ]
+}
