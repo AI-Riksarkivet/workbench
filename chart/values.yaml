@@ -356,7 +356,7 @@ models:
 # dataset, to an S3 location a manager names under `grants`. The store is the platform's: the annotator exchanges its
 # projected ServiceAccount token for `store.audience` at the store's STS (AssumeRoleWithWebIdentity) for keys that end
 # with the session, and holds none of its own. `grants` names, as git declares, where the platform's store grants this
-# release's annotator (its canned policy, `deploy/object-store-client.yaml`): a target outside them is
+# release's annotator (its canned policy, `objectStore` in `deploy/lakehouse-client.yaml`): a target outside them is
 # refused before anything is written, and the store refuses what it did not grant. Off: an export says no store is
 # configured. Pushing to the Hugging Face Hub is not an export the workbench makes.
 exports:

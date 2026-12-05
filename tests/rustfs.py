@@ -38,16 +38,10 @@ from botocore.credentials import Credentials
 from tests.identity import API_AUDIENCE, CLUSTER_ISSUER, ServiceAccountIssuer
 
 
-CLIENT_FILE: Final = Path(__file__).resolve().parent.parent / "deploy" / "object-store-client.yaml"
+CLIENT_FILE: Final = Path(__file__).resolve().parent.parent / "deploy" / "lakehouse-client.yaml"
 #: The audience the store's STS takes a ServiceAccount token for (rask's store, `rask-object-store`).
 STORE_AUDIENCE: Final = "rask-object-store"
 REGION: Final = "us-east-1"
-_ACTIONS: Final = {
-    "get": ["s3:GetObject"],
-    "put": ["s3:PutObject", "s3:AbortMultipartUpload"],
-    "delete": ["s3:DeleteObject"],
-    "list": ["s3:ListBucket"],
-}
 
 
 def _free_port() -> int:
@@ -65,7 +59,7 @@ def rustfs_binary() -> str:
 
 
 def declared_client() -> dict[str, Any]:
-    """The workbench's object-store client as `deploy/object-store-client.yaml` declares it."""
+    """The workbench's object-store client as `deploy/lakehouse-client.yaml` declares it."""
     values = yaml.safe_load(CLIENT_FILE.read_text())
     return values["objectStore"]["provisioning"]["clients"]["workbench"]
 
@@ -75,10 +69,10 @@ def canned_policy(prefixes: list[str], actions: list[str]) -> dict[str, Any]:
     statements: list[dict[str, Any]] = []
     for prefix in prefixes:
         bucket, _, path = prefix.partition("/")
-        objects = [action for name in actions if name != "list" for action in _ACTIONS[name]]
+        objects = [action for action in actions if action != "s3:ListBucket"]
         if objects:
             statements.append({"Effect": "Allow", "Action": objects, "Resource": f"arn:aws:s3:::{bucket}/{path or '*'}"})
-        if "list" in actions:
+        if "s3:ListBucket" in actions:
             listing: dict[str, Any] = {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{bucket}"}
             if path not in {"", "*"}:
                 listing["Condition"] = {"StringLike": {"s3:prefix": [path]}}

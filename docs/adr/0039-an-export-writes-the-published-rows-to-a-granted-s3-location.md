@@ -24,7 +24,7 @@ by its `Idempotency-Key`.
 - **Credentials.** The annotator exchanges its projected ServiceAccount token for the store's audience
   (`rask-object-store`) at the store's STS (AssumeRoleWithWebIdentity) for keys that end with the session (900 s by
   default, exchanged again at half of it), narrowed by a session policy to the export's own keys. The platform's store
-  provisions the bucket and a canned policy for the annotator's subject from `deploy/object-store-client.yaml`
+  provisions the bucket and a canned policy for the annotator's subject from `objectStore` in `deploy/lakehouse-client.yaml`
   (field names as rask #888 proposes them). The chart's `exports` stays off until that seam is live.
 - **Refusal.** The deployment declares where it was granted (`ANNOTATOR_EXPORT_GRANTS`, the chart's `exports.grants`): a
   target outside it is refused when named and when exported to, before anything is written. The store is the
@@ -52,7 +52,7 @@ by its `Idempotency-Key`.
 - An export of a published project holds the publish's rows, column for column; it is not governed by the catalog and
   carries no lineage there.
 - The test suite runs the pinned RustFS (`make rustfs`, `.dagger/main.go`'s `RustfsImage`) with real STS on the test
-  cluster's tokens, provisioned from `deploy/object-store-client.yaml`.
+  cluster's tokens, provisioned from `objectStore` in `deploy/lakehouse-client.yaml`.
 - The suite loads a Hugging Face–layout export as a training script does, in an environment of its own
   (`uv run --isolated` with `datasets`, `s3fs` and `pylance` pinned, `tests/rustfs.py`): `datasets` is not a dependency of
   the workspace.

@@ -59,10 +59,9 @@ models:
     url: http://workbench-model-stand-in:8120
 # The dev estate's object store, rask's RustFS fixture (Service `rask-rustfs` in `default`, path-style; NodePort 30900 on
 # the node), whose STS takes a ServiceAccount token for `rask-object-store`. The workbench's bucket and its annotator's
-# canned policy are what `deploy/object-store-client.yaml` asks rask's release to provision; off until that
-# seam (rask #888) is live, so an export says no store is configured.
+# canned policy are what `objectStore` in `deploy/lakehouse-client.yaml` asks rask's release to provision.
 exports:
-  enabled: false
+  enabled: true
   store:
     url: http://rask-rustfs.default:9000
     region: us-east-1
