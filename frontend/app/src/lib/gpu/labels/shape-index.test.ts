@@ -14,6 +14,7 @@ interface Row {
 	w: number;
 	h: number;
 	points?: number[];
+	reach?: number;
 	hidden?: boolean;
 }
 
@@ -36,6 +37,7 @@ function layer(rows: Row[]): PickSource {
 				points: row.points ?? [],
 				start: 0,
 				end: row.points?.length ?? 0,
+				reach: row.reach ?? 0,
 			});
 			return true;
 		},
@@ -61,18 +63,30 @@ describe('a pick through the index', () => {
 		expect(pickAt(25, 15, TOLERANCE, layer(rows))).toEqual([1, 0, 2, 3]);
 	});
 
-	it('finds a line and a keypoint by their distance alone, after the box the keypoint lies in', () => {
+	it('finds a line or a keypoint under the pointer among the shapes containing it, by its box, and one beside it after them', () => {
 		const rows: Row[] = [
-			{ kind: 'line', x: 0, y: 0, w: 50, h: 50, points: [0, 0, 50, 50] },
-			{ kind: 'box', x: 60, y: 60, w: 30, h: 30 },
-			{ kind: 'point', x: 70, y: 70, w: 0, h: 0 },
+			{
+				kind: 'polygon',
+				x: 0,
+				y: 0,
+				w: 100,
+				h: 100,
+				points: [0, 0, 100, 0, 100, 100, 0, 100, 0, 50],
+			},
+			// A baseline inside the region, its stroke 1 wide.
+			{ kind: 'line', x: 10, y: 10, w: 40, h: 30, points: [10, 10, 50, 40], reach: 0.5 },
+			// A keypoint whose marker has a radius of 4.
+			{ kind: 'point', x: 70, y: 70, w: 0, h: 0, reach: 4 },
 		];
 		const source = layer(rows);
-		// Inside the line's box and far from its path: nothing.
-		expect(pickAt(40, 5, TOLERANCE, source)).toEqual([]);
-		// 3 off its path.
-		expect(pickAt(27, 23, TOLERANCE, source)).toEqual([0]);
-		expect(pickAt(73, 70, TOLERANCE, source)).toEqual([1, 2]);
+		// On the baseline: it, then the region.
+		expect(pickAt(30, 25, TOLERANCE, source)).toEqual([1, 0]);
+		// 4.4 off the baseline, past its stroke: the region, then the baseline as a near miss.
+		expect(pickAt(32, 21, TOLERANCE, source)).toEqual([0, 1]);
+		// Inside the region and far from the baseline's path, though within its box: the region alone.
+		expect(pickAt(45, 15, TOLERANCE, source)).toEqual([0]);
+		// On the keypoint's marker: it, then the region.
+		expect(pickAt(73, 70, TOLERANCE, source)).toEqual([2, 0]);
 	});
 
 	it('leaves a row whose box is not finite out of the index', () => {

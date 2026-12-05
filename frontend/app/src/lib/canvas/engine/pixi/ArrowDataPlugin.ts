@@ -80,6 +80,9 @@ function kindOf(engineName: string): number {
 	return KIND_OTHER;
 }
 
+/** A keypoint's marker's radius in CSS pixels: drawn at it, and picked within it. */
+const POINT_MARKER_PX = 4;
+
 /** `data:` in UTF-8: a mask cell that starts with it is a picture the mask pass decodes. */
 const DATA_URL = [0x64, 0x61, 0x74, 0x61, 0x3a];
 
@@ -841,7 +844,7 @@ export class ArrowDataPlugin {
 
 		if (kind === KIND_POINT) {
 			const scale = this.app.stage.scale.x || 1;
-			g.circle(this.xArr[i]!, this.yArr[i]!, 4 / scale);
+			g.circle(this.xArr[i]!, this.yArr[i]!, POINT_MARKER_PX / scale);
 			return;
 		}
 
@@ -1227,6 +1230,7 @@ export class ArrowDataPlugin {
 		// The stage's scale is CSS pixels to an image unit: the renderer takes the device pixel ratio as its resolution
 		// (`ImageStage.svelte`), so the tolerance is in CSS pixels at any ratio.
 		const scale = this.app.stage.scale.x || 1;
+		this.pickScale = scale;
 		const hits = pickAt(x, y, PICK_TOLERANCE_PX / scale, this.pickSource);
 		const meter = this.meter;
 		if (meter) {
@@ -1241,6 +1245,8 @@ export class ArrowDataPlugin {
 	/** For the performance readout: the picks asked since the layer was made, and the time they took in all. */
 	private picks = 0;
 	private pickMs = 0;
+	/** The stage's scale at the pick being asked, for a keypoint's marker in image units. */
+	private pickScale = 1;
 
 	/** What a pick asks of this layer: the index's rows near the point and every row an overlay moved, and each row's
 	 *  shape as it is drawn now (an edit's or a track's box over the table's). */
@@ -1291,9 +1297,15 @@ export class ArrowDataPlugin {
 		}
 		const length = out.end - out.start;
 		const kind = this.kinds[i];
-		if (kind === KIND_POINT) out.kind = 'point';
-		else if (kind === KIND_LINE && length >= 4) out.kind = 'line';
-		else if (length >= 6 && !(length === 8 && axisAlignedAt(out.points, out.start)))
+		// A keypoint holds the cursor on its marker, a line within its stroke: both drawn sizes (`drawAnnotation`).
+		out.reach = 0;
+		if (kind === KIND_POINT) {
+			out.kind = 'point';
+			out.reach = POINT_MARKER_PX / this.pickScale;
+		} else if (kind === KIND_LINE && length >= 4) {
+			out.kind = 'line';
+			out.reach = this.style.strokeWidth / 2;
+		} else if (length >= 6 && !(length === 8 && axisAlignedAt(out.points, out.start)))
 			out.kind = 'polygon';
 		else out.kind = 'box';
 		return true;

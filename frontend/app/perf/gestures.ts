@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type APIRequestContext, type Page } from '@playwright/test';
 import type { PageReadings } from '../src/lib/gpu/perf.ts';
@@ -34,6 +34,9 @@ const ZOOMS = Number(process.env.PERF_ZOOMS ?? 20);
 const CORPUS = process.env.PERF_CORPUS ?? 'lake~demo%24corpus';
 /** How many picks the pick case asks for. */
 const PICKS = Number(process.env.PERF_PICKS ?? 1000);
+/** The scale the pick benchmark's tolerance is taken at: CSS pixels to an image unit, about the item fitted to the
+ *  readings' 1600 × 1000 window. */
+const PICK_SCALE = Number(process.env.PERF_PICK_SCALE ?? 0.75);
 const ANNOTATOR = '/api/annotator';
 
 interface Stress {
@@ -234,6 +237,43 @@ test('picks p5000', async ({ page, request }) => {
 		'picks-p5000',
 		`${PICKS} pointer moves across the item of 5,000 shapes, each one pick, swept twice`,
 		{ sweeps, reading: await copyReadings(page) },
+	);
+});
+
+test('pick benchmark p5000', async ({ page, request }) => {
+	const at = await stress(request);
+	const task = at.task('p5000');
+	const { source } = (await (await request.get(`${ANNOTATOR}/tasks/${task}`)).json()) as {
+		source: { keys: string[]; where: string };
+	};
+	const query = new URLSearchParams({ project: at.project, task, dataset: source.where });
+	const answer = await request.get(`${ANNOTATOR}/api/annotations/${source.keys[0]}?${query}`);
+	const bytes = [...(await answer.body())];
+	// The canvas's own column reader and index, bundled as they are in git, in a page of their own.
+	mkdirSync(OUT, { recursive: true });
+	const bundle = join(OUT, 'pick-bench.js');
+	execFileSync('bun', [
+		'build',
+		join(import.meta.dirname, 'pick-bench.entry.ts'),
+		'--outfile',
+		bundle,
+		'--minify',
+	]);
+	await page.goto('about:blank');
+	await page.addScriptTag({ content: readFileSync(bundle, 'utf8') });
+	const bench = await page.evaluate(
+		([body, picks, scale]) =>
+			(
+				globalThis as unknown as {
+					pickBenchmark: (b: Uint8Array, p: number, r: number, s: number) => unknown;
+				}
+			).pickBenchmark(new Uint8Array(body), picks, 5, scale),
+		[bytes, PICKS, PICK_SCALE] as const,
+	);
+	write(
+		'pick-benchmark-p5000',
+		`${PICKS} picks back to back, five times, over the label table of the item of 5,000 shapes, at a scale of ${PICK_SCALE} CSS pixels to an image unit`,
+		{ benchmark: bench },
 	);
 });
 

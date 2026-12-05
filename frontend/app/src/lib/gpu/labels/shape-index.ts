@@ -3,15 +3,17 @@ import Flatbush from 'flatbush';
 /**
  * Picking with a CPU spatial index (`docs/design/renderer.md` §2.7): flatbush over the rows' boxes answers which shapes
  * are near the cursor, and each of those is tested exactly. A pick has a tolerance: shapes that contain the cursor come
- * first, smallest area first; after them the shapes within the tolerance of it, nearest first, so a thin line, a
- * keypoint or a box a few pixels wide is picked without landing on it exactly.
+ * first, smallest area first (a line or a keypoint under the cursor among them, by its box's area); after them the
+ * shapes within the tolerance of it, nearest first, so a thin line, a keypoint or a box a few pixels wide is picked
+ * without landing on it exactly.
  */
 
 /** How far from a shape, in CSS pixels, a pick still finds it. */
 export const PICK_TOLERANCE_PX = 5;
 
 /** How a shape is tested: a box by its box and a polygon by its outline, each containing what is inside it; a line and
- *  a keypoint, which have no inside, by their distance alone. */
+ *  a keypoint, which have no inside, by their distance, holding the cursor within their `reach` (the line's stroke, the
+ *  keypoint's marker). */
 export type PickKind = 'box' | 'polygon' | 'line' | 'point';
 
 /** One shape as a pick tests it; `points[start..end]` is its flat outline or path for a polygon or a line. */
@@ -24,6 +26,8 @@ export interface PickShape {
 	points: ArrayLike<number>;
 	start: number;
 	end: number;
+	/** For a line or a keypoint, how far from it the cursor is on it, in the units of the shapes. */
+	reach: number;
 }
 
 /** What a pick asks of the layer. */
@@ -109,7 +113,11 @@ export function pickAt(x: number, y: number, tolerance: number, source: PickSour
 		const squared = squaredDistanceTo(x, y, shape, reach);
 		if (squared > reach) continue;
 		const area = Math.abs(shape.w * shape.h);
-		if (squared === 0 && (shape.kind === 'box' || shape.kind === 'polygon')) {
+		const on =
+			shape.kind === 'box' || shape.kind === 'polygon'
+				? squared === 0
+				: squared <= shape.reach * shape.reach;
+		if (on) {
 			let at = inside.length;
 			while (at > 0 && before(area, row, insideArea[at - 1]!, inside[at - 1]!)) at -= 1;
 			inside.splice(at, 0, row);
@@ -140,7 +148,17 @@ function before(area: number, row: number, otherArea: number, otherRow: number):
 
 const EMPTY = new Float32Array(0);
 /** The one shape every pick writes its rows into in turn (a pick runs to its end before another begins). */
-const SHAPE: PickShape = { kind: 'box', x: 0, y: 0, w: 0, h: 0, points: EMPTY, start: 0, end: 0 };
+const SHAPE: PickShape = {
+	kind: 'box',
+	x: 0,
+	y: 0,
+	w: 0,
+	h: 0,
+	points: EMPTY,
+	start: 0,
+	end: 0,
+	reach: 0,
+};
 
 /**
  * The square of how far `(px, py)` is from a shape: 0 inside a box or a polygon; from a line's path or a keypoint's

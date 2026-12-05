@@ -40,6 +40,7 @@ tracked), each holding what "Copy readings" copies:
 | `new-shape-p5000` | draws and classes `PERF_EDITS` boxes on the item of 5,000 shapes, 748 of them masks |
 | `pan-p5000` | pans the item of 5,000 shapes in `PERF_PANS` steps (40), 100 ms apart, with the Pan tool |
 | `picks-p5000` | moves the pointer to `PERF_PICKS` points (1,000) across the item of 5,000 shapes with the select tool, each move one pick, twice; `sweeps` gives each sweep's picks and their time |
+| `pick-benchmark-p5000` | the canvas's column reader and index (`frontend/app/perf/pick-bench.entry.ts`, bundled from git by the case) over that item's label table in a page of their own: `PERF_PICKS` picks back to back, five times, the tolerance taken at `PERF_PICK_SCALE` (0.75) CSS pixels to an image unit; the first round is the page's first |
 | `video-playing` | plays the video with 20 tracks from its start to its end, and adds the element's own dropped-frame count and length |
 | `atlas-pan-zoom`, `graph-pan-zoom` | on the demo corpus `make local` seeds (`PERF_CORPUS`), the panel maximized: `PERF_PANS` drag steps out and back, then `PERF_ZOOMS` wheel steps (20) in and out, each 100 ms apart |
 
@@ -143,7 +144,9 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   was made (a hover asks one a pointer move, a click one), and `picks ms`, their time in all, each pick timed by
   `performance.now()` around it. A page that is not cross-origin isolated reads that clock in steps of 100 µs, with
   jitter, so one pick (a few microseconds) mostly reads 0 and now and then one step; their sum over many picks is the
-  estimate, not any one of them.
+  estimate, not any one of them. A pick in the app runs between renders, so it meets cold caches; `pick-benchmark-p5000`
+  times the same code with nothing between the picks. The budget for 1,000 picks at 5,000 rows is 2 ms in the
+  benchmark and 15 ms in the app (owner, 2026-12-05).
 - **The atlas's pictures** (#45, `frontend/app/src/lib/atlas/atlas-thumbs.ts`): with the pictures switch on, the atlas
   holds one texture array of 256 tiles of 128 × 128 RGBA texels, **16 MiB** whatever the dataset's size, made when the
   switch goes on and destroyed when it goes off or the panel closes (the browser suite counts it). The least recently

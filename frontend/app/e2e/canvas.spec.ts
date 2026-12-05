@@ -973,39 +973,70 @@ test.describe('on a display of pixel ratio 2', () => {
 		await expect(page.getByTestId('detail-name')).toContainText('bbox');
 	});
 
-	test('a shape that contains the click wins over a keypoint 4 pixels away', async ({
+	test('a shape that contains the click wins over a box 4 pixels away', async ({
 		page,
 		context,
 	}) => {
 		await as(context, 'Annotator');
 		let gap = 0;
+		let side = 0;
 		const { at } = await openWith(page, (scale) => {
 			gap = 2 / scale;
+			side = 3 / scale;
 			return [
 				shape({
-					id: 'big',
-					shape_type: 'bbox',
+					id: 'region',
+					shape_type: 'polygon',
 					x: 20,
 					y: 20,
 					width: 60,
 					height: 60,
+					polygon: [20, 20, 80, 20, 80, 80, 20, 80, 20, 50],
 					label: 'figure',
 				}),
-				// 2 pixels past the box's right edge.
+				// A box 3 pixels wide, 2 pixels past the region's right edge.
 				shape({
-					id: 'k',
-					shape_type: 'keypoint',
+					id: 'small',
+					shape_type: 'bbox',
 					x: 80 + gap,
-					y: 50,
-					width: 0,
-					height: 0,
+					y: 50 - side / 2,
+					width: side,
+					height: side,
 					label: 'caption',
 				}),
 			];
 		});
-		// 2 pixels inside the box's edge, so 4 from the keypoint.
+		// 2 pixels inside the region's edge, so 4 from the box.
 		await clickOff(page, await at({ x: 80 - gap, y: 50 }), 0, 0);
-		await expect(page.getByTestId('detail-name')).toContainText('bbox');
+		await expect(page.getByTestId('detail-name')).toContainText('polygon');
+	});
+
+	test('a click on a baseline inside a region selects the baseline', async ({ page, context }) => {
+		await as(context, 'Annotator');
+		const { at } = await openWith(page, () => [
+			shape({
+				id: 'region',
+				shape_type: 'polygon',
+				x: 20,
+				y: 40,
+				width: 120,
+				height: 80,
+				polygon: [20, 40, 140, 40, 140, 120, 20, 120, 20, 80],
+				label: 'figure',
+			}),
+			shape({
+				id: 'line',
+				shape_type: 'baseline',
+				x: 40,
+				y: 80,
+				width: 80,
+				height: 0,
+				polygon: [40, 80, 120, 80],
+				label: 'caption',
+			}),
+		]);
+		await clickOff(page, await at({ x: 80, y: 80 }), 0, 0);
+		await expect(page.getByTestId('detail-name')).toContainText('baseline');
 	});
 });
 

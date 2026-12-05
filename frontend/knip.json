@@ -16,7 +16,8 @@
 				"e2e/mock-*.ts",
 				"perf/playwright.config.ts",
 				"perf/gestures.ts",
-				"src/lib/**/*.pipeline.ts"
+				"src/lib/**/*.pipeline.ts",
+				"perf/pick-bench.entry.ts"
 			],
 			"ignore": [
 				"scripts/gen-corner-fixture.ts"
