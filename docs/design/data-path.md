@@ -1,6 +1,7 @@
 # Design: the data path from a Lance table to the browser, columnar end to end
 
-Status: design; §5 is built by WB-156 (issue #76); the chunk store and find/fetch are later rows (#77, #78, #79).
+Status: design; §5 is built by WB-156 (issue #76), §6 by WB-157 (issue #77); the chunk store and find/fetch are later
+rows (#78, #79).
 
 ## What this rests on
 
@@ -64,7 +65,7 @@ and the issuer. The CSP is `connect-src 'self'`, `media-src 'self'`, `img-src 's
 3. **The open.** `DatasetRegistry.get` (`pkg/lancekit/registry.py`) → `lance.dataset(namespace_client=client,
    table_id=[…], session=…)`, then `require_bases_declared` (`pkg/sources.py`). Search opens through lancedb on the same
    client. An open is reused until 60 s before its vended credential expires, or 300 s where none expires, per caller
-   principal, never per token.
+   principal, never per token; each reuse is moved to the table's latest version and checked to be the same table (§6).
 4. **Lance → the store.** Lance's own Rust I/O reads manifests, fragments and blob ranges on the vended or declared
    options; the result reaches Python as a `pa.Table`. No raw S3 client exists in the viewer or search.
 
@@ -108,8 +109,8 @@ Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. T
 3. Arrow → Arrow: x and y become float16 through numpy, categorical channels dictionary-encoded, the per-document file
    names in schema metadata. `encode_arrow_stream` writes one IPC stream (`pkg/arrow_ipc.py`).
 4. Wire: `application/vnd.apache.arrow.stream`, one body. ETag of (dataset, space, table version),
-   `Cache-Control: private, no-cache`, 304 on a match; kept server-side in `points_cache` with single-flight, inside the
-   one `VIEWER_CACHE_BYTES` budget shared with derived views (`pkg/media/cache_bounds.py`).
+   `Cache-Control: private, no-cache`, 304 on a match; kept server-side in the pod's one answer store with single-flight,
+   inside the one `WORKBENCH_ANSWER_BYTES` budget every kept answer shares (§6).
 5. Browser decode: `tableFromIPC` (`xapi/api.ts`); x and y by `toArray()` (zero-copy for one chunk); dictionary codes by
    `subarray`; float16 → float32 copies; rowid and key columns through a per-value loop.
 6. Browser → GPU (`app/atlas/gpu-scatter.svelte`): positions interleaved, colours expanded to RGBA, state padded, each
@@ -371,3 +372,120 @@ that lists rows as DOM builds an object for each row it shows, from the columns 
 JavaScript by its column's type (`cellValue`): a decimal as its digits with their point, a duration as seconds, a time of
 day as `hh:mm:ss[.ffffff]`, a timestamp as ISO 8601 text to the microsecond, a date as `YYYY-MM-DD`, as the JSON answers
 wrote them.
+
+## 6. One module opens tables, and an answer is keyed by its tables' versions (WB-157)
+
+**One module opens tables.** The viewer and search reach a table only through `pkg/lancekit/registry.py`
+(`DatasetHandle.dataset`, `open_table`, `open_once`, `open_at`), and a source only through `pkg/sources.py`. Ruff's
+banned-api (TID251) refuses `lance_namespace.connect`, `lancedb.connect`, `lancedb.connect_namespace`,
+`workbench.sources.connect_as` and `connect_source` anywhere else (`pyproject.toml`, restated in
+`services/viewer/pyproject.toml`). `lance.dataset` itself is not banned, because `from lance.dataset import
+ColumnOrdering` would trip a ban on the module path; no viewer or search file calls it. The annotator is out of
+scope: its three opens carry `# noqa: TID251` and say so.
+
+**One answer store.** `pkg/lancekit/answers.py` is the only cache of answers: search's hits, the atlas's points and
+chunks, the derived views, the knowledge graph's engine, rows, browse, pages, documents, chunks and turns. It is per
+pod, inside one byte budget (`WORKBENCH_ANSWER_BYTES`, the chart's `media.<service>.answerBytes`, 0 keeps nothing),
+evicts the least recently asked, keeps nothing larger than the whole budget, and builds each answer once however many
+ask for it while it is built, whether it will be kept or not: one future per key for a sync door, an awaited flight for
+the derived views, stopped when the last caller leaves. Every caller waiting on a build gets its one result or its one
+failure; a failure is kept nowhere, so the next ask builds again.
+
+The knowledge graph's engine is counted as the four tables it is built over plus the node and edge tables derived from
+them. Measured on pylance 15.0.0 and `lance_graph` (2,000,000-row tables): `lg.CypherEngine(cfg, tables)` copies
+nothing (resident memory +11 MiB at the build, the Arrow pool unchanged, and the tables' buffers stay alive while the
+engine does and are freed with it). The derived tables share column buffers with the four, so the count is an
+overestimate, never an under-count.
+
+**The key** is `AnswerKey(dataset, reads, request, revision)`:
+
+- `dataset`: the source, its namespace and the dataset's id (`answers.dataset_of`), so no key of one dataset is
+  another's, whatever their declarations and tables have in common.
+- `reads`: per table the answer read, its qualified name, its location (`ds.uri`), its version and that version's commit
+  time (`ds.get_version()["timestamp"]`, read off the manifest already loaded; pylance's docstring at
+  `.venv/lib/python3.13/site-packages/lance/dataset.py:2698-2721`).
+- `request`: a digest of everything else the answer depends on (the door, its parameters, the declared descriptor the
+  caller was given; for search the question with runs of whitespace collapsed and its case kept, since an embedder, a
+  reranker and a case-sensitive full-text index answer `Apple` and `apple` apart, and each model's endpoint and the name
+  the client asks it for).
+- `revision`: the wire's revision (`WIRE_REVISION`), so a change to an answer's shape is a new key.
+
+The ETag is a digest of the key. A data answer is sent with it and `Cache-Control: private, no-cache`, and an
+`If-None-Match` that names it (or `*`) is a 304 with no body. A POST answer is kept, but tagged `no-store`.
+
+**Authorization runs before the cache, on every request, 304s included.** A key is only built from the caller's own
+opens: `dataset_handle` (the registry's `require_admitted`: rask's catalog decides a person's read, the workbench's
+OpenFGA every other source's), then each table opened as that caller. A refusal raises before any kept answer is looked
+up. Two callers whose reads differ get different keys: another dataset, version or location, or another declared
+descriptor (part of `request`). An answer whose tables cannot all be named (a search over a table the dataset was not
+found to hold when it was opened) gets no key and is kept nowhere.
+
+What the open proves on a reuse is bounded, and the bound is stated rather than closed. A lakehouse decides a
+person's read at the vend (DescribeTable with a vend, on the person's token). An open is reused, per caller, until 60 s
+before that vend expires. Each reuse asks only a DescribeTable without a vend and, under managed versioning, a
+ListTableVersions: rask authorizes both as a metadata read (`can_get_metadata`: `describe` and `list`
+are in rask's `services/catalog/src/catalog/api/read_actions.py:23`, ruled in `api/authz/rungs.py:432-458`), not as a data read. So a reader whose data grant is revoked
+is still served, from their own open and from what is kept, until their vend's renewal point (at most the vend's life
+less 60 s: 840 s on rask's 900 s vends), and is refused at the next vend. One who loses the table's metadata too is
+refused at the next reuse. Checking the data read on every reuse would cost a vend (an STS session) per request, which
+is what the reuse exists to avoid.
+
+**Never kept:** an answer whose filter depends on the moment it runs. Lance's filter is SQL (DataFusion;
+`lance_docs/lance/guide/read_and_write.md:585` and following, which names no moment function). Measured on pylance
+15.0.0: a filter may call `now()`, `current_timestamp`, `current_date`, `today()`, `random()` and `uuid()`;
+`localtimestamp` and `current_time()` comparisons are refused. A filter naming any of these anywhere in its text,
+inside quotes or not, is answered and kept nowhere (`answers.moment_free`): the filter's quoting is the engine's to
+read, and an escaped quote can hide a call from a reader that strips quoted text (`E'\'' > now() OR '' = ''`). A
+value that only looks like one costs a kept answer, never a wrong one.
+
+**What the latest version costs and means.** A dataset's latest version is found by listing `_versions/`
+(`lance_docs/lance/format/table/transaction.md:24-31`, V2 naming, latest by lexicographic order;
+`lance_docs/lance/format/table/layout.md:226-240`, with the optional `latest_version_hint.json`). A reuse moves a copy
+of the held open to the latest (`checkout_version(held.version)` then `checkout_latest()`, `registry.latest_of`).
+Measured on pylance 15.0.0 over a local store: on an unchanged table this costs 0 read IOPS
+(`io_stats_incremental`); a fresh by-URI open costs about 1. `checkout_version(latest_version)` is not enough: on a table
+dropped and made again at the same location with the same version number, it answers the manifest the open already
+held, and the read then fails on a data file that is gone.
+
+**Under managed versioning the namespace is asked.** DescribeTable's `managed_versioning`
+(`lance_docs/ns_catalog/spec.yaml:2920-2925`) tells the caller to use the namespace's version operations
+(ListTableVersions, DescribeTableVersion) instead of Lance's own listing; the REST catalog's version doors then act as
+an external manifest store (`lance_docs/ns_catalog/catalog/rest/index.md:9-11`), and a reader that does not ask it may
+see a version up to one commit behind (`lance_docs/lance/format/table/transaction.md:960-968`). rask answers
+`managed_versioning=true`. pylance follows it without a change here: `lance.dataset(namespace_client=…)` reads the flag
+from DescribeTable and keeps the namespace on the dataset (`.venv/lib/python3.13/site-packages/lance/__init__.py:281-334`),
+and measured on pylance 15.0.0, with a namespace answering `managed_versioning=true`, the open asks
+`ListTableVersions` once, `checkout_version` asks nothing, and `checkout_latest()` (and `latest_version`) asks
+`ListTableVersions` and finds a version committed behind the namespace's back. So `registry.latest_of` is the
+namespace's latest on rask, at one ListTableVersions per reuse, on the caller's token.
+
+**A table made again is told by identity, not by version.** In the namespace a table is named by its identifier
+(`lance_docs/ns_catalog/namespace/object-relationship.md:49-66`), and the directory catalog places it at `<name>.lance`
+(`lance_docs/ns_catalog/namespace/supported-catalogs/lance-dir.md:41-55`), deleting the directory on DropTable
+(`:246-261`). So a table made again under its name reuses its location, and can restart at version 1.
+DescribeTableResponse (`lance_docs/ns_catalog/spec.yaml:2845-2930`) answers `location` (`:2869-2872`), `table_uri`
+(`:2873-2877`), `storage_options` (`:2883-2892`) and `properties` (`:2908-2918`), and has no uuid. rask names one in
+the property `rask.uuid`.
+
+- For a rask source, each reuse asks DescribeTable with `vend_credentials=False` (no store credential is minted) and
+  forgets the open when the uuid differs. A dropped table answers 404.
+- For any source, the commit time of the version is part of the key, and the open is forgotten when the location reads
+  as absent.
+
+**A vended credential is renewed before it expires.** The vend says when it lapses in `storage_options`'
+`expires_at_millis` (`lance_docs/ns_catalog/spec.yaml:2890`). An open is reused until 60 s before that
+(`registry.EXPIRY_MARGIN_S`), or 300 s where none is named, and is then opened again on a new vend.
+
+Not covered:
+
+- A commit landing between the read of a table's version and the build of its answer is read under the older key,
+  until the next request names the newer version.
+- A model swapped behind the same embed or rerank URL under the same name is not in search's key.
+- A revoked data grant is served until the vend's renewal point (above).
+- The atlas's lasso doors (POST) are not tagged.
+
+Pinned by `services/viewer/tests/test_an_answer_is_tagged_by_the_version_of_the_tables_it_read.py` (304, then a new
+tag after a commit; a vend renewed; a table made again read as itself) and
+`packages/workbench/tests/test_one_memory_budget_keeps_the_answers_last_asked.py` (the budget, one build shared kept or
+not, one failure shared and not kept), and `services/search/tests/test_search_table_selector.py` (a key names its dataset;
+a search over a table not found, or with a filter of the moment, is not kept).

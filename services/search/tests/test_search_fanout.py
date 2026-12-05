@@ -11,15 +11,18 @@ the result must be RANK-fused rather than score-sorted.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pyarrow as pa
 import pytest
+from fastapi import Response
 
 from search.api.v1 import router as router_mod
 from search.services.fuse import RRF_SCORE
 from workbench.exceptions import ValidationError
 from workbench.governed.deps import ANONYMOUS_CALLER
+from workbench.lancekit.answers import Answers
 
 
 class _Declared:
@@ -62,6 +65,7 @@ def _install(
 
     monkeypatch.setattr(router_mod, "dataset_handle", dataset_handle)
     monkeypatch.setattr(router_mod, "_cached_search", cached)
+    monkeypatch.setattr(router_mod, "_search_key", lambda *_a: None)
     return searched
 
 
@@ -81,9 +85,11 @@ def fan(corpora: list[str], **kw: Any) -> list[dict[str, Any]]:
     # Structural stand-ins: `_fused_search` reaches state and request only through the two seams
     # faked above (`dataset_handle`, `extract_filters`), so building a real AppState or Starlette
     # Request would add setup that proves nothing about the fan-out.
-    state: Any = None
+    state: Any = SimpleNamespace(answers=Answers(0))
     request: Any = _Request()
-    return router_mod._fused_search(state, corpora, request, _spec(kw.pop("n", 10)), None, None, ANONYMOUS_CALLER).to_pylist()
+    fused = router_mod._fused_search(state, corpora, request, _spec(kw.pop("n", 10)), None, None, ANONYMOUS_CALLER, None)
+    assert not isinstance(fused, Response)
+    return fused.rows.to_pylist()
 
 
 def test_the_result_is_RANK_fused_not_score_sorted(monkeypatch: pytest.MonkeyPatch) -> None:

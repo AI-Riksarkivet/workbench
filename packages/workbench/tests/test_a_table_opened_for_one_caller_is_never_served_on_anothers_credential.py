@@ -13,7 +13,6 @@ store receive is observable only at a server (``tests.identity``, ``tests.vendin
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -89,26 +88,6 @@ def test_each_catalog_call_carries_the_trace_context_it_was_made_in(monkeypatch:
 @pytest.fixture
 def local_table(tmp_path: Path) -> Iterator[str]:
     yield write_table(tmp_path, ["wh", "ns", "chunks"], _ROWS).uri
-
-
-@pytest.mark.parametrize(
-    ("expires_in_s", "described"),
-    [
-        pytest.param(900, 1, id="a-live-vend-is-reused"),
-        pytest.param(30, 3, id="a-vend-near-expiry-is-not"),
-    ],
-)
-def test_an_open_is_reused_until_its_vend_nears_expiry(monkeypatch: pytest.MonkeyPatch, local_table: str, expires_in_s: int, described: int) -> None:
-    expires_at = str(int((time.time() + expires_in_s) * 1000))
-    catalog = VendingCatalog(local_table, {"caller-a": {"expires_at_millis": expires_at}})
-    handle = _registry(catalog, monkeypatch).get("lake~wh$ns", _caller("caller-a"))
-    catalog.calls.clear()
-
-    for _ in range(3):
-        handle.dataset("chunks")
-
-    catalog.close()
-    assert catalog.described() == described
 
 
 def test_a_lakehouse_token_reaches_the_lakehouse_and_another_source_is_read_on_what_git_declares(monkeypatch: pytest.MonkeyPatch) -> None:

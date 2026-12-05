@@ -105,12 +105,15 @@ spec:
             # Each service's doors are at the `/api/...` paths it names itself, below its public prefix.
             - { name: WORKBENCH_DOCS, value: {{ $.Values.docs | quote }} }
             {{- include "workbench.sourcesEnv" $ | nindent 12 }}
+            {{- if hasKey $s "answerBytes" }}
+            # The one memory budget of the data answers the pod keeps (`workbench.lancekit.answers`); 0 keeps none.
+            - { name: WORKBENCH_ANSWER_BYTES, value: {{ $s.answerBytes | int64 | quote }} }
+            {{- end }}
             {{- if eq $service "viewer" }}
             # The media links are signed by the secret store's transit key, which never leaves the store, and verified
             # against its public versions.
             - { name: VIEWER_MEDIA_LINK_TRANSIT, value: {{ $.Values.secretStore.transit | quote }} }
             - { name: VIEWER_MEDIA_LINK_KEY, value: {{ $.Values.secretStore.mediaLinkKey | quote }} }
-            - { name: VIEWER_CACHE_BYTES, value: {{ $s.cacheBytes | int64 | quote }} }
             - { name: VIEWER_DERIVED_BUILDS, value: {{ $s.derivedBuilds | int | quote }} }
             {{- end }}
             {{- include "workbench.otelEnv" (list $ $service) | nindent 12 }}

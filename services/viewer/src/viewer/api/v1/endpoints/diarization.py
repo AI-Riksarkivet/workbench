@@ -17,9 +17,10 @@ import pyarrow as pa
 from fastapi import APIRouter, Response
 
 from viewer.api.security import READS_DATASET, CallerDep
-from workbench.arrow_answers import arrow_answer, with_metadata
+from workbench.arrow_answers import arrow_answer, arrow_body, with_metadata
 from workbench.exceptions import ValidationError
 from workbench.lancekit import capability_tables
+from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
 from workbench.lancekit.predicate import eq
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
@@ -42,10 +43,10 @@ def _not_built(doc_id: str) -> Response:
 
 
 @router.get("/{doc_id}", dependencies=[READS_DATASET])
-def get_diarization(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+def get_diarization(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
     """A recording's speaker turns sorted by start, as one Arrow IPC stream of the turns table's own columns
     (``turn_id``, ``speaker``, ``start``, ``end``, with their types), ``built`` and ``doc_id`` in the metadata;
-    ``built: false`` and no columns if absent."""
+    ``built: false`` and no columns if absent; tagged by the turns table read (`workbench.lancekit.answers`)."""
     handle = dataset_handle(state, dataset, caller)
     # Whitelist the path param against the descriptor's identity pattern BEFORE
     # it is inlined into the Lance filter literal below — otherwise a crafted
@@ -60,7 +61,12 @@ def get_diarization(caller: CallerDep, doc_id: str, state: StateDep, dataset: Da
         return _not_built(doc_id)
     # The columns are a writer-guaranteed contract (every row carries all four, non-null), so they are named: a schema
     # drift fails the read loudly rather than answering a built-but-empty payload the timeline can't render.
-    turns = handle.dataset(table).to_table(columns=[_TURN_ID, _TURN_SPEAKER, _TURN_START, _TURN_END], filter=eq(_TURN_DOC, doc_id))
-    if turns.num_rows == 0:
-        return _not_built(doc_id)
-    return arrow_answer(with_metadata(turns.sort_by([(_TURN_START, "ascending")]), built=True, doc_id=doc_id))
+    opened, key = keyed_reads(handle, [table], "diarization", doc_id)
+
+    def build() -> bytes:
+        turns = opened[table].to_table(columns=[_TURN_ID, _TURN_SPEAKER, _TURN_START, _TURN_END], filter=eq(_TURN_DOC, doc_id))
+        if turns.num_rows == 0:
+            return arrow_body(with_metadata(pa.table({}), built=False, doc_id=doc_id))
+        return arrow_body(with_metadata(turns.sort_by([(_TURN_START, "ascending")]), built=True, doc_id=doc_id))
+
+    return answer_bytes(state.answers, key, if_none_match, build)

@@ -59,6 +59,8 @@ extend-select = ["TID251", "FAST001"]
 "packages/workbench/src/workbench/governed/**" = ["ANN401", "ANN202", "C901", "PERF401"]
 "packages/workbench/src/workbench/draining.py" = ["TID251"]  # signal: the drain seam
 "packages/workbench/src/workbench/arrow_ipc.py" = ["TID251"]  # arrow ipc: the validating decoder
+"packages/workbench/src/workbench/sources.py" = ["TID251"]  # the one seam a source is connected through
+"packages/workbench/src/workbench/lancekit/registry.py" = ["TID251"]  # the one module a table is opened through
 "packages/workbench/src/workbench/lancekit/catalog.py" = ["A002"]  # `filter=` is the lance dataset API's own parameter name
 "packages/workbench/src/workbench/lancekit/**" = ["ANN401", "C901", "PERF401"]
 "packages/workbench/src/workbench/media/**" = ["E501"]
@@ -79,6 +81,11 @@ extend-select = ["TID251", "FAST001"]
 "pyarrow.RecordBatchStreamReader".msg = "Decode an Arrow IPC body only through workbench.arrow_ipc: it bounds and validates what a caller sends."
 "pyarrow.RecordBatchFileReader".msg = "Decode an Arrow IPC body only through workbench.arrow_ipc: it bounds and validates what a caller sends."
 "pyarrow.feather".msg = "Decode an Arrow IPC body only through workbench.arrow_ipc: it bounds and validates what a caller sends."
+"lance_namespace.connect".msg = "A source is connected only through workbench.sources, for workbench.lancekit.registry to open its tables (WB-157)."
+"lancedb.connect".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
+"lancedb.connect_namespace".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
+"workbench.sources.connect_as".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
+"workbench.sources.connect_source".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15

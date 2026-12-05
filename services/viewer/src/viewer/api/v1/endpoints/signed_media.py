@@ -26,7 +26,6 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable, Iterator
-from functools import partial
 from typing import Annotated, Literal
 
 import lance
@@ -56,7 +55,7 @@ from workbench.media.deps import StateDep
 from workbench.media.frames import frame_row
 from workbench.media.source_gate import may_read, require_read
 from workbench.media.state import AppState, dataset_handle
-from workbench.sources import NamespaceSource, RaskSource, TablesSource, connect_source, require_bases_declared
+from workbench.sources import NamespaceSource, RaskSource, TablesSource, require_bases_declared
 
 
 logger = logging.getLogger(__name__)
@@ -296,8 +295,7 @@ class _OpenCell(BaseModel):
 def _open_cell(state: AppState, caller: LakehouseCaller, signed: SignedBlob) -> _OpenCell:
     """Exactly the signed cell, at the signed version, as the viewer's own identity."""
     source = state.settings.sources.named(signed.source)
-    client = partial(connect_source, source, person=caller.token, service=caller.service)
-    ds: lance.LanceDataset = _service_reads(state).dataset(client, signed.source, signed.table, signed.version)
+    ds: lance.LanceDataset = _service_reads(state).dataset(source, caller, signed.table, signed.version)
     with translate_catalog_errors():
         require_bases_declared(ds, source, signed.table[-1])
     if signed.column not in ds.schema.names:

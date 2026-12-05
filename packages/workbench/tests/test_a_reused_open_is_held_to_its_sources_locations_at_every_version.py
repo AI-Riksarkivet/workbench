@@ -72,12 +72,14 @@ def test_rows_appended_after_a_hand_out_are_read_by_the_next_one(opened: tuple[r
 
 @pytest.fixture
 def described(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Every DescribeTable the directory catalog answers (on rask, each is a credential vended)."""
+    """Every DescribeTable the directory catalog answers that may vend (on rask, each is a credential vended); one that
+    asks for no vend (a table's identity, asked on each reuse) mints none and is not counted."""
     calls: list[str] = []
     real = DirectoryNamespace.describe_table
 
     def counted(self: DirectoryNamespace, request: DescribeTableRequest) -> DescribeTableResponse:
-        calls.append("describe_table")
+        if request.vend_credentials is not False:
+            calls.append("describe_table")
         return real(self, request)
 
     monkeypatch.setattr(DirectoryNamespace, "describe_table", counted)

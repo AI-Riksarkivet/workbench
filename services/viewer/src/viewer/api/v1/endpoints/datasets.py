@@ -19,7 +19,6 @@ import logging
 from typing import Annotated
 
 import lance
-import pyarrow as pa
 from fastapi import APIRouter, Path, Query, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -35,8 +34,9 @@ from viewer.services.plain_rows import (
     read_page,
     read_row,
 )
-from workbench.arrow_answers import arrow_answer
+from workbench.arrow_answers import arrow_body
 from workbench.exceptions import NotFoundError
+from workbench.lancekit.answers import AnswerKey, IfNoneMatch, TableRead, answer_bytes, dataset_of, declared_digest, request_digest
 from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.registry import (
@@ -293,10 +293,12 @@ async def table_rows(
     near: Annotated[int | None, Query(ge=0)] = None,
     vector: Annotated[str | None, Query(max_length=256)] = None,
     version: Annotated[int | None, Query(ge=1)] = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
     """One page of a table's rows, from its schema alone, read as the caller: in table order or sorted, a full-text
     search's hits where a full-text index is, or the rows most like one where a vector index is (400 otherwise). One
-    Arrow IPC stream of the rows as Lance reads them (`viewer.services.plain_rows.read_page`)."""
+    Arrow IPC stream of the rows as Lance reads them (`viewer.services.plain_rows.read_page`), tagged by the table at
+    the version read (`workbench.lancekit.answers`): the same page after no commit is answered 304."""
     query = RowsQuery(
         offset=offset,
         limit=limit,
@@ -309,12 +311,18 @@ async def table_rows(
         version=version,
     )
 
-    def _read() -> pa.Table:
+    def _read() -> Response:
         handle = dataset_handle(state, dataset_id, caller)
         ds, info = table_at(handle, table, query.version)
-        return read_page(ds, info, handle.qualified_table(table), query)
+        qualified = handle.qualified_table(table)
+        key = AnswerKey(
+            dataset=dataset_of(handle),
+            reads=(TableRead.of(qualified, ds),),
+            request=request_digest(declared_digest(handle), "rows", query.model_dump(mode="json")),
+        )
+        return answer_bytes(state.answers, key, if_none_match, lambda: arrow_body(read_page(ds, info, qualified, query)))
 
-    return arrow_answer(await run_in_threadpool(_read))
+    return await run_in_threadpool(_read)
 
 
 @router.get("/datasets/{dataset_id}/tables/{table}/rows/{rowid}", dependencies=[READS_DATASET])
@@ -325,13 +333,16 @@ async def table_row(
     table: TableParam,
     rowid: Annotated[int, Path(ge=0)],
     version: Annotated[int | None, Query(ge=1)] = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
     """One row in full, at the version its page was read at, with the media type of each blob cell that names one: one
-    Arrow IPC stream of one row (`viewer.services.plain_rows.read_row`)."""
+    Arrow IPC stream of one row (`viewer.services.plain_rows.read_row`), tagged by the table at the version read."""
 
-    def _read() -> pa.Table:
+    def _read() -> Response:
         handle = dataset_handle(state, dataset_id, caller)
         ds, info = table_at(handle, table, version)
-        return read_row(ds, info, handle.qualified_table(table), rowid, handle.source)
+        qualified = handle.qualified_table(table)
+        key = AnswerKey(dataset=dataset_of(handle), reads=(TableRead.of(qualified, ds),), request=request_digest(declared_digest(handle), "row", rowid))
+        return answer_bytes(state.answers, key, if_none_match, lambda: arrow_body(read_row(ds, info, qualified, rowid, handle.source)))
 
-    return arrow_answer(await run_in_threadpool(_read))
+    return await run_in_threadpool(_read)

@@ -44,17 +44,19 @@ from fastapi.responses import StreamingResponse
 
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.api.v1.endpoints.media import MAX_BUFFERED_BLOB_BYTES, _handle_size, _stream_handle, served_media_type
-from workbench.arrow_answers import arrow_answer, compute, with_metadata
+from workbench.arrow_answers import arrow_body, compute, with_metadata
 from workbench.exceptions import NotFoundError, ServiceUnavailableError, UnauthorizedError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
+from workbench.lancekit.answers import AnswerKey, IfNoneMatch, TableRead, answer_bytes, request_digest
 from workbench.lancekit.blob_reads import MediaFile, open_blob
 from workbench.lancekit.blobs import is_blob_field
-from workbench.lancekit.catalog import bounded, translate_catalog_errors
+from workbench.lancekit.catalog import translate_catalog_errors
 from workbench.lancekit.predicate import eq
+from workbench.lancekit.registry import open_once
 from workbench.media.deps import StateDep
 from workbench.media.state import AppState
-from workbench.sources import NamespaceSource, RaskSource, TablesSource, connect_as, require_bases_declared
+from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
 logger = logging.getLogger(__name__)
@@ -121,15 +123,10 @@ def open_page_table(state: AppState, table: str, caller: LakehouseCaller) -> lan
         located = state.settings.sources.table_named(table)
     except ValueError as exc:
         raise NotFoundError(f"no table {table!r}: {exc}") from exc
-    client = connect_as(located.source, caller)
-    identifier = located.identifier
     try:
         with translate_catalog_errors():
-            # No shared session: one shared across callers serves a later caller the store an earlier caller's live open
-            # was vended (`workbench.lancekit.registry.CallerSessions`); this open lives for the request alone.
-            ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=identifier))
-            require_bases_declared(ds, located.source, table)
-            return ds
+            # This open lives for the request alone (`workbench.lancekit.registry.open_once`).
+            return open_once(located.source, caller, located.identifier)
     except UnauthorizedError as exc:
         # "No credential sent" and "credential refused" send a reader in opposite directions, so the detail says which.
         detail = "no bearer was sent (the caller is anonymous)" if caller.token is None else "the caller's bearer was refused"
@@ -266,6 +263,7 @@ async def list_pages(
     caller: CallerDep,
     table: Annotated[str, Query(description="Catalog table id, e.g. acme$media$pages.")],
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
     """Page metadata, in dataset order: one Arrow IPC stream (`_listing`), the catalog table id in the metadata's
     ``dataset``.
@@ -275,8 +273,14 @@ async def list_pages(
     which the ``<img>`` tag streams on demand.
     """
     ds = await run_in_threadpool(open_page_table, state, table, caller)
-    rows, descriptors = await run_in_threadpool(_page_rows, ds, limit)
-    return arrow_answer(with_metadata(_listing(rows, descriptors), dataset=table))
+    # Keyed only once the caller's own open of the table passed (`workbench.lancekit.answers`).
+    key = AnswerKey(dataset=table, reads=(TableRead.of(table, ds),), request=request_digest("pages", limit))
+
+    def build() -> bytes:
+        rows, descriptors = _page_rows(ds, limit)
+        return arrow_body(with_metadata(_listing(rows, descriptors), dataset=table))
+
+    return await run_in_threadpool(answer_bytes, state.answers, key, if_none_match, build)
 
 
 @router.get("/page", summary="One row's payload bytes", dependencies=[READS_DATASET])

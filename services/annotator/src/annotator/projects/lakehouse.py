@@ -196,7 +196,7 @@ class CatalogPublisher:
     def _table_rows(self, table_id: str) -> tuple[int, int] | None:
         client = self._client()
         try:
-            dataset = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id.split(self._delimiter)))
+            dataset = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id.split(self._delimiter)))  # noqa: TID251 - publish's read-back, outside WB-157
         except lance_namespace.TableNotFoundError:
             return None
         return dataset.version, bounded(dataset.count_rows)

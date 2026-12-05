@@ -15,13 +15,6 @@ class ViewerSettings(GovernedMediaSettings):
     other source is read only by its declared readers, which the workbench's own OpenFGA decides (`GovernedMediaSettings`).
     """
 
-    #: The one MEMORY ceiling the viewer's drawn answers share: the stamped atlas's `/points` payloads and the views a
-    #: person sets up on a table nobody stamped (their atlas, graph, tree and profile) are kept within it together, the
-    #: least recently used dropped first, and an answer larger than it is never kept. The entry counts are only the
-    #: lookup bounds. `0` disables the byte bound only. The chart sets it from `media.viewer.cacheBytes`, sized against
-    #: the pod's memory limit.
-    cache_bytes: int = Field(default=192 * 1024 * 1024, ge=0, alias="VIEWER_CACHE_BYTES")
-
     #: The secret store's transit mount holding the key media URLs are signed and verified with
     #: (`viewer.services.signed_media.MediaLinks`), and the key's name there. The key stays in the store, which the
     #: viewer reaches as itself (`WORKBENCH_SECRET_STORE_*`). Unset, the signing door answers 503.

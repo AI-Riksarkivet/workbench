@@ -30,19 +30,19 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
 from typing import Final
 
 import lance
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from lance_namespace import LanceNamespace
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from workbench.exceptions import ForbiddenError, ServiceUnavailableError
 from workbench.governed.secret_store import SecretStore, SecretStoreError, SecretStoreUnanswered
-from workbench.lancekit.catalog import bounded, translate_catalog_errors
-from workbench.lancekit.registry import INDEX_CACHE_BYTES, METADATA_CACHE_BYTES, reusable_until
+from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.catalog import translate_catalog_errors
+from workbench.lancekit.registry import INDEX_CACHE_BYTES, METADATA_CACHE_BYTES, open_at, reusable_until
+from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
 log = logging.getLogger(__name__)
@@ -252,17 +252,17 @@ class ServiceReads:
         self._opens: OrderedDict[tuple[str, tuple[str, ...], int], _Open] = OrderedDict()
         self._session = lance.Session(index_cache_size_bytes=INDEX_CACHE_BYTES, metadata_cache_size_bytes=METADATA_CACHE_BYTES)
 
-    def dataset(self, client: Callable[[], LanceNamespace], source: str, table: list[str], version: int) -> lance.LanceDataset:
-        """``source``'s ``table`` at ``version``, opened through ``client()`` on the storage options the catalog vends the
-        viewer."""
-        key = (source, tuple(table), version)
+    def dataset(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: int) -> lance.LanceDataset:
+        """``source``'s ``table`` at ``version``, opened as ``caller`` (the viewer's own identity) on the storage options
+        the catalog vends it (`workbench.lancekit.registry.open_at`)."""
+        key = (source.name, tuple(table), version)
         with self._lock:
             cached = self._opens.get(key)
             if cached is not None and cached.until > time.monotonic():
                 self._opens.move_to_end(key)
                 return cached.ds
         with translate_catalog_errors():
-            ds = bounded(lambda: lance.dataset(namespace_client=client(), table_id=table, version=version, session=self._session))
+            ds = open_at(source, caller, table, version, self._session)
         with self._lock:
             self._opens[key] = _Open(ds=ds, until=reusable_until(ds.initial_storage_options))
             self._opens.move_to_end(key)

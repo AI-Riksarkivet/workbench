@@ -142,6 +142,8 @@ class VendingCatalog:
     def __init__(self, location: str, answers: MutableMapping[str, Any]) -> None:
         self.location = location
         self.answers = answers
+        #: The properties DescribeTable answers, where a lakehouse names a table's identity (``rask.uuid``).
+        self.properties: dict[str, str] = {}
         self.calls: list[tuple[str, str | None, str | None]] = []
         self.doors = DoorLedger()
         catalog = self
@@ -149,8 +151,10 @@ class VendingCatalog:
         class _Handler(http.server.BaseHTTPRequestHandler):
             def _record(self, operation: str) -> str | None:
                 length = int(self.headers.get("content-length") or 0)
-                if length:
-                    self.rfile.read(length)
+                body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                if operation == "describe_table" and body.get("vend_credentials") is False:
+                    # A describe that asks for no vend mints no credential: a table's identity, asked on each reuse.
+                    operation = "describe_identity"
                 bearer = self.headers.get("Authorization")
                 catalog.doors.record(self.command, self.path.partition("?")[0], dict(self.headers.items()))
                 catalog.calls.append((operation, bearer, self.headers.get("traceparent")))
@@ -168,7 +172,7 @@ class VendingCatalog:
                 elif answer == "fail":
                     self._json(503, {"error": "unavailable", "code": 17})
                 else:
-                    self._json(200, {"location": catalog.location, "storage_options": answer})
+                    self._json(200, {"location": catalog.location, "storage_options": answer, "properties": dict(catalog.properties)})
 
             def _json(self, status: int, payload: dict[str, Any]) -> None:
                 body = json.dumps(payload).encode()

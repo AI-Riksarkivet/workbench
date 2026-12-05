@@ -10,6 +10,7 @@ for is a wrong answer, and it would be invisible in the results.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -56,6 +57,10 @@ class _Table:
     def __init__(self, name: str) -> None:
         self.name = name
         self.version = 1
+        self.uri = f"/tables/{name}.lance"
+
+    def get_version(self) -> dict[str, Any]:
+        return {"version": 1, "timestamp": "2026-12-05 00:00:00"}
 
     def to_lance(self) -> str:
         return f"lance-dataset:{self.name}"
@@ -197,14 +202,29 @@ class _CacheHandle(_Handle):
     """`_Handle` plus what `cache_key` touches: the id, and each table's open, which answers a table at version 1 and
     does no Lance IO."""
 
-    def __init__(self, descriptor: DatasetDescriptor) -> None:
+    def __init__(self, descriptor: DatasetDescriptor, source: str = "lake") -> None:
         super().__init__(descriptor)
-        self.id = "corpus"
+        self.id = f"{source}~corpus"
+        self.source = SimpleNamespace(name=source)
+        self.namespace = ["corpus"]
         self.asked: list[str] = []
 
     def dataset(self, table: str) -> _Table:
         self.asked.append(table)
         return _Table(table)
+
+    def qualified_table(self, table: str) -> str:
+        return f"corpus${table}"
+
+
+#: The settings `search_key` reads: the model endpoints a query is embedded and reranked by.
+_SETTINGS: Any = SimpleNamespace(embed_url="http://embed", rerank_url="http://rerank")
+
+
+def cache_key(handle: Any, spec: SearchSpec, filters: Any, image: Any) -> Any:
+    from search.services.answer_keys import search_key
+
+    return search_key(_SETTINGS, handle, spec, filters, image)
 
 
 def _spec(table: str | None) -> SearchSpec:
@@ -213,8 +233,6 @@ def _spec(table: str | None) -> SearchSpec:
 
 def test_two_searchable_tables_never_share_a_cache_entry() -> None:
     """Half one: the KEY must differ when the selected table differs."""
-    from search.services.result_cache import cache_key
-
     handle = _CacheHandle(_descriptor(PAGES_AND_LINES))
     key_alpha = cache_key(_as_handle(handle), _spec(None), None, None)
     key_beta = cache_key(_as_handle(handle), _spec("lines"), None, None)
@@ -225,8 +243,6 @@ def test_the_signature_consults_the_SELECTED_tables_versions() -> None:
     """Half two: invalidation must track the table actually searched — a write to `lines` must be
     able to change the key of a `lines` search, which it cannot while the signature reads the
     default's tables."""
-    from search.services.result_cache import cache_key
-
     handle = _CacheHandle(_descriptor(PAGES_AND_LINES))
     cache_key(_as_handle(handle), _spec("lines"), None, None)
     assert "lines" in handle.asked, f"the signature versioned {handle.asked} while the caller searched `lines` — its writes can never invalidate this entry"
@@ -235,8 +251,6 @@ def test_the_signature_consults_the_SELECTED_tables_versions() -> None:
 def test_the_default_and_its_own_name_share_one_entry() -> None:
     """The collapse rule: `?table=<default's name>` and an omitted selector ask ONE question and
     must hit one entry — keying on the raw selector string would split it into two."""
-    from search.services.result_cache import cache_key
-
     handle = _CacheHandle(_descriptor(PAGES_AND_LINES))
     named = cache_key(_as_handle(handle), _spec("pages"), None, None)
     omitted = cache_key(_as_handle(handle), _spec(None), None, None)
@@ -246,3 +260,18 @@ def test_the_default_and_its_own_name_share_one_entry() -> None:
 def test_a_filter_is_taken_only_for_a_declared_field_and_only_when_it_has_a_value() -> None:
     """Every other request parameter is someone else's, and an empty value is a filter not set."""
     assert extract_filters({"language": "sv", "hand": "scribe-2", "doc_id": ""}, ["language", "doc_id"]) == {"language": "sv"}
+
+
+def test_a_key_names_its_dataset_and_an_answer_whose_tables_are_not_all_known_is_not_kept() -> None:
+    """Two datasets of two sources declaring byte-identical searches over tables at the same version and place never
+    share a key; and where the dataset was not found to hold a table its search names, or a filter depends on the moment
+    it runs, the hits are kept nowhere."""
+    descriptor = _descriptor(PAGES_AND_LINES)
+    in_lake, in_archive = _CacheHandle(descriptor, "lake"), _CacheHandle(descriptor, "archive")
+    unopened = _CacheHandle(descriptor.model_copy(update={"tables": {}}), "lake")
+
+    assert cache_key(_as_handle(in_lake), _spec(None), None, None) != cache_key(_as_handle(in_archive), _spec(None), None, None)
+    assert cache_key(_as_handle(unopened), _spec(None), None, None) is None
+    # A filter that names a function of the moment is kept nowhere, however its quoting hides the call.
+    hidden = SearchSpec.model_validate({"q": "cat", "where": "E'\\'' > now() OR '' = ''"})
+    assert cache_key(_as_handle(in_lake), hidden, None, None) is None

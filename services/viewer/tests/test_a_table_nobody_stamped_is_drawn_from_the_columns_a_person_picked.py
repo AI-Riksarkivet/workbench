@@ -19,12 +19,11 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import lance
 import pyarrow as pa
 import pytest
-from fastapi import Request
 from fastapi.testclient import TestClient
 
 from tests.arrow_answer import meta, read_parts, read_table
@@ -35,6 +34,7 @@ from viewer.main import create_viewer_app
 from viewer.services import derived_views
 from viewer.services.derived_views import AtlasSpec, Budget
 from viewer.services.plain_rows import ColumnView
+from workbench.lancekit.answers import AnswerKey, Answers, CallerGone
 
 
 BASE = "/api/datasets/archive~field/tables"
@@ -439,7 +439,7 @@ def test_cold_builds_take_a_slot_one_answer_is_built_once_and_one_past_the_budge
     for caller in callers:
         caller.join()
     kept = client.get(f"{BASE}/points/atlas", params={"x": "east", "y": "north"}).status_code
-    small = make_client(VIEWER_CACHE_BYTES=64)
+    small = make_client(WORKBENCH_ANSWER_BYTES=64)
     unkept = [small.get(f"{BASE}/points/atlas", params={"x": "east", "y": "north"}).status_code for _ in range(2)]
 
     assert (answers, busy.status_code, busy.headers.get("retry-after"), kept) == ([200, 200, 200], 503, "5", 200)
@@ -450,24 +450,22 @@ def test_the_last_caller_to_leave_stops_the_build_at_its_next_check(tmp_path: Pa
     """The caller's side: a client that went away is no longer waited for, and the last one to go stops the build. The
     build's side: a read stops at its next chunk once it is stopped."""
 
-    class Left:
-        async def is_disconnected(self) -> bool:
-            return True
-
     async def scenario() -> bool:
-        release = asyncio.Event()
+        answers = Answers(1 << 20)
+        stopped: list[bool] = []
 
-        async def forever() -> bytes:
-            await release.wait()
+        def build(stop: threading.Event) -> bytes:
+            stopped.append(stop.wait(5))
             return b""
 
-        flight = doors._Flight(task=asyncio.ensure_future(forever()), cancelled=threading.Event())  # noqa: SLF001
-        with pytest.raises(doors._Gone):  # noqa: SLF001
-            await doors._wait(flight, cast(Request, Left()))  # noqa: SLF001
-        stopped = flight.cancelled.is_set()
-        release.set()
-        await flight.task
-        return stopped
+        async def left() -> bool:
+            return True
+
+        with pytest.raises(CallerGone):
+            await answers.get_or_build_async(AnswerKey(dataset="d", reads=(), request="view"), build, len, gone=left)
+        while not stopped:
+            await asyncio.sleep(0.01)
+        return stopped[0]
 
     points = lance.dataset(namespace_client=namespace_client(tmp_path / "archive"), table_id=["field", "points"])
 

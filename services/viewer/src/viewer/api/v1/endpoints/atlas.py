@@ -9,7 +9,7 @@ columns and source table), so nothing here knows the corpus:
   parse-free): f16 coords, per-point keys, ``DICTIONARY<int32, utf8>``
   categorical channels, int64 ``rowid``, per-doc labels in ``docFiles``
   metadata. Serialization lives in :mod:`viewer.services.points`; the bytes
-  are memoized on ``state.points_cache`` keyed (dataset, space, version),
+  are kept in the pod's answers keyed by the table read (`workbench.lancekit.answers`),
   built once per key however many callers ask cold, and revalidated by ETag.
 * ``GET /chunk/..`` / ``POST /chunks`` — full hits for one chunk / a lasso
   selection (detail pane + playback), the latter addressed by ``_rowid``.
@@ -19,8 +19,6 @@ columns and source table), so nothing here knows the corpus:
   at, so a task cannot carry one (#60).
 """
 
-import asyncio
-import hashlib
 import json
 import logging
 from typing import Annotated
@@ -28,25 +26,23 @@ from typing import Annotated
 import lance
 import pyarrow as pa
 import pyarrow.compute as pc
-from fastapi import APIRouter, Header, Query, Response
+from fastapi import APIRouter, Query, Response
 from starlette.concurrency import run_in_threadpool
 
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.endpoints.system import DURATION_COLUMN
-from viewer.core.config import viewer_settings
 from viewer.schemas.atlas import AtlasStatusResponse, ChunkKeys, ChunkRowIds
 from viewer.services.points import build_points
-from workbench.arrow_answers import arrow_answer, binary_columns, compute, key_of, null_columns, take_matching, with_metadata
-from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE
+from workbench.arrow_answers import arrow_answer, arrow_body, binary_columns, compute, key_of, null_columns, take_matching, with_metadata
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.answers import AnswerKey, IfNoneMatch, answer_bytes, keyed_reads, not_modified, tagged
 from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
 from workbench.lancekit.predicate import or_
 from workbench.lancekit.registry import DatasetHandle, table_dataset
-from workbench.media.cache_bounds import keep_shared
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
 
@@ -55,15 +51,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/atlas", tags=["atlas"])
 
-#: Max memoized /points payloads (the LOOKUP bound). The MEMORY bound is the viewer's `cache_bytes`, shared with the
-#: derived views' cache (`keep_shared`).
-_POINTS_CACHE_MAX = 12
-
 #: Rows per caption-attach scan when decorating a selection with frame captions.
 _FRAME_CAPTION_BATCH_SIZE = 500
-
-#: A shared projection payload: (dataset, space, table version).
-type PointsKey = tuple[str, str, int]
 
 SpaceParam = Annotated[str | None, Query(description="Projection space to read (first declared when omitted).")]
 
@@ -121,74 +110,49 @@ async def atlas_points(
     state: StateDep,
     space: SpaceParam = None,
     dataset: DatasetParam = None,
-    if_none_match: Annotated[str | None, Header()] = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
     """One Apache Arrow IPC stream for the scatter renderer (coords + codes + keys).
 
-    The payload is one per (dataset, space, table version) and is shared by every caller, so it is reached only after
-    the caller's own read of the table: the dataset is resolved and the table opened and counted as the caller, and a
-    caller the catalog refuses gets that refusal, never the shared bytes. It carries an ETag of that key and
-    ``Cache-Control: private, no-cache``: a browser keeps it and revalidates on each use, which runs the caller's read
-    again and answers 304 while the version stands, and no shared cache stores what the catalog gates per person.
+    The payload is one per (table read, space, what the dataset declares) and is shared by every caller, so it is reached
+    only after the caller's own read of the table: the dataset is resolved and the table opened and counted as the
+    caller, and a caller the catalog refuses gets that refusal, never the shared bytes. It carries that key's tag and
+    ``Cache-Control: private, no-cache`` (`workbench.lancekit.answers`): a browser keeps it and revalidates on each use,
+    which runs the caller's read again and answers 304 while the version stands. Built once however many callers ask
+    for it cold.
     """
     declared, requested, ds, key = await run_in_threadpool(_read_as_caller, state, caller, space, dataset)
-    etag = _points_etag(key)
-    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
-    if if_none_match is not None and etag in (tag.strip() for tag in if_none_match.split(",")):
-        return Response(status_code=304, headers=headers)
-    body = await _points_payload(state, declared, requested, ds, key)
-    return Response(content=body, media_type=ARROW_STREAM_MEDIA_TYPE, headers=headers)
+    if (unchanged := not_modified(key, if_none_match)) is not None:
+        return unchanged
+    body = await state.answers.get_or_build_async(key, lambda _stop: build_points(declared, requested, ds), len)
+    return tagged(body, key)
 
 
 def _read_as_caller(
     state: AppState, caller: LakehouseCaller, space: str | None, dataset: str | None
-) -> tuple[Declared, AtlasSpace, lance.LanceDataset, PointsKey]:
+) -> tuple[Declared, AtlasSpace, lance.LanceDataset, AnswerKey]:
     """The caller's own read of the space's table: resolved, opened and counted as them, or their refusal."""
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
     requested = _space(declared, space)
-    ds = table_dataset(handle, requested.table)
+    opened, key = keyed_reads(handle, [requested.table], "atlas-points", requested.name)
+    ds = opened[requested.table]
     if _built_rows(ds, requested) == 0:
         raise ValidationError(f"{requested.name} 2D projection not built yet")
-    return declared, requested, ds, (handle.id, requested.name, ds.version)
+    return declared, requested, ds, key
 
 
-def _points_etag(key: PointsKey) -> str:
-    """The strong ETag of one (dataset, space, table version) payload: the same bytes for as long as the version stands."""
-    return '"' + hashlib.sha256("\x00".join(map(str, key)).encode()).hexdigest()[:32] + '"'
-
-
-async def _points_payload(state: AppState, declared: Declared, space: AtlasSpace, ds: lance.LanceDataset, key: PointsKey) -> bytes:
-    """The memoized payload for ``key``, built at most once however many callers ask for it cold at the same time.
-
-    Single flight: the first cold caller starts the build as a task of its own, and every caller for that key, the first
-    included, awaits the same task, so a waiter holds no thread while the build runs in the threadpool, and a caller that
-    goes away does not cancel it for the others. A failure reaches every waiter and is not cached; the flight ends with
-    the build, so the next call builds again. Only this event loop touches the cache and the flights. A hit moves its key
-    to the back, so `evict_to_bounds` drops the least recently used.
-    """
-    entry = state.points_cache.pop(key, None)
-    if entry is not None:
-        state.points_cache[key] = entry
-        return entry[0]
-    flight: asyncio.Task[bytes] | None = state.points_flights.get(key)
-    if flight is None:
-        flight = asyncio.ensure_future(_build_points(state, declared, space, ds, key))
-        state.points_flights[key] = flight
-        # A build every caller abandoned still ends, and its failure is read here rather than reported as never retrieved.
-        flight.add_done_callback(lambda done: None if done.cancelled() else done.exception())
-    return await asyncio.shield(flight)
-
-
-async def _build_points(state: AppState, declared: Declared, space: AtlasSpace, ds: lance.LanceDataset, key: PointsKey) -> bytes:
-    try:
-        body = await run_in_threadpool(build_points, declared, space, ds)
-        keep_shared(
-            state.points_cache, key, body, others=[state.derived_cache], max_entries=_POINTS_CACHE_MAX, max_bytes=viewer_settings(state.settings).cache_bytes
-        )
-        return body
-    finally:
-        state.points_flights.pop(key, None)
+def hit_tables(handle: DatasetHandle) -> list[str]:
+    """Every table a hit door reads: the row table, and the document and caption tables its hits are completed from
+    (`finalize_hits`), so a commit to any of them changes the key of what it answers."""
+    declared = handle.declared
+    tables = [declared.search.row_table] if declared.search is not None else []
+    if declared.document is not None:
+        tables.append(declared.document.table)
+    captions = declared.capabilities.get("captions")
+    if captions:
+        tables.append(captions.partition(".")[0])
+    return [name for name in dict.fromkeys(tables) if name in handle.descriptor.tables]
 
 
 def hit_columns(declared: Declared, present: set[str]) -> list[str]:
@@ -354,20 +318,28 @@ def atlas_chunk(
     group_id: int,
     chunk_id: int,
     dataset: DatasetParam = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
-    """Full hit for one chunk (detail pane + playback), looked up by key: one Arrow IPC stream of one row. The path
-    params map positionally onto the descriptor's identity key fields."""
+    """Full hit for one chunk (detail pane + playback), looked up by key: one Arrow IPC stream of one row, tagged by the
+    tables read (`workbench.lancekit.answers`). The path params map positionally onto the descriptor's identity key
+    fields."""
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
     doc_id = validate_doc_key(declared, doc_id)
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
-    ds = table_dataset(handle, declared.search.row_table)
-    columns = hit_columns(declared, set(ds.schema.names))
-    rows = read_hits(handle, ds, columns, filter=chunk_key_filter(declared, doc_id, (group_id, chunk_id)), limit=1)
-    if rows.num_rows == 0:
-        raise NotFoundError("chunk not found")
-    return arrow_answer(finalize_hits(handle, rows))
+    row_table = declared.search.row_table
+    opened, key = keyed_reads(handle, [row_table, *hit_tables(handle)], "atlas-chunk", doc_id, group_id, chunk_id)
+
+    def build() -> bytes:
+        ds = opened[row_table]
+        columns = hit_columns(declared, set(ds.schema.names))
+        rows = read_hits(handle, ds, columns, filter=chunk_key_filter(declared, doc_id, (group_id, chunk_id)), limit=1)
+        if rows.num_rows == 0:
+            raise NotFoundError("chunk not found")
+        return arrow_body(finalize_hits(handle, rows))
+
+    return answer_bytes(state.answers, key, if_none_match, build)
 
 
 @router.post("/chunks/by-key", dependencies=[READS_DATASET])

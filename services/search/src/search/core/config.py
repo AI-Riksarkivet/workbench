@@ -2,8 +2,6 @@
 
 from functools import lru_cache
 
-from pydantic import Field
-
 from workbench.media.config import GovernedMediaSettings, MediaSettings
 
 
@@ -14,14 +12,6 @@ class SearchSettings(GovernedMediaSettings):
     other source is searched only by its declared readers, which the workbench's own OpenFGA decides
     (`GovernedMediaSettings`).
     """
-
-    #: Version-keyed search result cache (the read-fast tier): how many result sets one process keeps; 0 disables it
-    #: (then no per-request version reads are paid). A write to any table a query reads bumps its Lance version and
-    #: strands the old entry (LRU-evicted). A hit row carries its display body, so a page of hits can run to megabytes:
-    #: the byte ceiling below is the memory bound, the count only the lookup bound.
-    cache_size: int = Field(default=256, ge=0, alias="SEARCH_CACHE_SIZE")
-    #: Total bytes of cached results kept (approximated as serialized JSON length); 0 removes the byte bound.
-    cache_bytes: int = Field(default=64 * 1024 * 1024, ge=0, alias="SEARCH_CACHE_BYTES")
 
 
 def search_settings(settings: MediaSettings) -> SearchSettings:

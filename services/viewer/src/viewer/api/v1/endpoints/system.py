@@ -18,14 +18,15 @@ from viewer.api.security import READS_DATASET, CallerDep, CheckerDep, OptionalCa
 from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.pagination import PaginationDep, page_of
 from viewer.schemas.system import ColumnKind, DbFacts, FilterColumn, HealthResponse, VllmPing
-from workbench.arrow_answers import arrow_answer, with_metadata
+from workbench.arrow_answers import arrow_answer, arrow_body, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.governed.deps import ANONYMOUS_SUBJECT
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
 from workbench.lancekit.introspect import ColumnInfo
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
-from workbench.lancekit.registry import DatasetHandle, table_dataset
+from workbench.lancekit.registry import DatasetHandle
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.source_gate import admit
 from workbench.media.state import AppState, dataset_handle
@@ -176,40 +177,53 @@ def documents(
     # the 100 ceiling.
     pagination: PaginationDep,
     dataset: DatasetParam = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
     """Documents gallery: the declared doc-level display fields, paged, as one Arrow IPC stream with the document
     table's own types: a document's key, the titles and details the descriptor names that its table holds (the gallery
     names a document by its title, never by a column it was not given), and its duration; the page's envelope in the
-    metadata's ``page``. A dataset that declares no document answers no columns and no rows."""
+    metadata's ``page``. A dataset that declares no document answers no columns and no rows. Tagged by the document
+    table read (`workbench.lancekit.answers`)."""
     handle = dataset_handle(state, dataset, caller)
     shown = _document_columns(handle)
     if shown is None:
         return arrow_answer(with_metadata(pa.table({}), page=page_of(total=0, params=pagination)))
     table, columns = shown
-    ds = table_dataset(handle, table)
-    # `count_rows()` STAYS unconditional. The audit proposed `total if page == 1 else None` and its own
-    # verifier withdrew the cost model: an unfiltered Lance count is answered from fragment metadata,
-    # not a table scan. Making `total` null on every later page would degrade the envelope for an
-    # unproven saving.
-    total = ds.count_rows()
-    tbl = ds.to_table(columns=columns, limit=pagination.page_size, offset=pagination.offset)
-    return arrow_answer(with_metadata(tbl, page=page_of(total=total, params=pagination)))
+    opened, key = keyed_reads(handle, [table], "documents", pagination.offset, pagination.page_size)
+
+    def build() -> bytes:
+        ds = opened[table]
+        # `count_rows()` STAYS unconditional. The audit proposed `total if page == 1 else None` and its own
+        # verifier withdrew the cost model: an unfiltered Lance count is answered from fragment metadata,
+        # not a table scan. Making `total` null on every later page would degrade the envelope for an
+        # unproven saving.
+        total = ds.count_rows()
+        tbl = ds.to_table(columns=columns, limit=pagination.page_size, offset=pagination.offset)
+        return arrow_body(with_metadata(tbl, page=page_of(total=total, params=pagination)))
+
+    return answer_bytes(state.answers, key, if_none_match, build)
 
 
 @router.get("/documents/{doc_id}", dependencies=[READS_DATASET])
-def document(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+def document(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
     """One document's display fields, as the gallery lists them: what names an item opened from a link, which carries its
-    key alone. One Arrow IPC stream of one row; 404 when the dataset declares no document or holds none by that key."""
+    key alone. One Arrow IPC stream of one row, tagged by the document table read; 404 when the dataset declares no
+    document or holds none by that key."""
     handle = dataset_handle(state, dataset, caller)
     doc_id = validate_doc_key(handle.declared, doc_id)
     shown = _document_columns(handle)
     if shown is None:
         raise NotFoundError("the dataset declares no document")
     table, columns = shown
-    found = table_dataset(handle, table).to_table(columns=columns, filter=eq(handle.declared.identity.doc_key, doc_id), limit=1)
-    if found.num_rows == 0:
-        raise NotFoundError("no document by that key")
-    return arrow_answer(found)
+    opened, key = keyed_reads(handle, [table], "document", doc_id)
+
+    def build() -> bytes:
+        found = opened[table].to_table(columns=columns, filter=eq(handle.declared.identity.doc_key, doc_id), limit=1)
+        if found.num_rows == 0:
+            raise NotFoundError("no document by that key")
+        return arrow_body(found)
+
+    return answer_bytes(state.answers, key, if_none_match, build)
 
 
 def _document_columns(handle: DatasetHandle) -> tuple[str, list[str]] | None:

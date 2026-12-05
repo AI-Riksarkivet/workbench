@@ -27,7 +27,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from search.services.result_cache import query_hash
+from search.services.answer_keys import normalized_query
 from search.services.spec import MAX_QUERY_CHARS, SearchSpec
 
 
@@ -44,7 +44,7 @@ class TestTheCacheKeyIsNormalized:
     """A cache whose key varies with noise the search does not care about is a free miss generator."""
 
     def _hash(self, q: str) -> str:
-        return query_hash(SearchSpec(q=q), None, None)
+        return normalized_query(SearchSpec(q=q).q)
 
     def test_surrounding_whitespace_shares_an_entry(self) -> None:
         assert self._hash("harbour") == self._hash("  harbour  ")
@@ -54,13 +54,15 @@ class TestTheCacheKeyIsNormalized:
         one query's results for another."""
         assert self._hash("harbour") != self._hash("harbor")
         assert self._hash("the harbour") != self._hash("harbour the")
+        # An embedder, a reranker and a case-sensitive full-text index answer these apart.
+        assert self._hash("Apple") != self._hash("apple")
 
     def test_normalization_does_not_change_what_is_SEARCHED(self) -> None:
-        """Only the cache KEY folds case and internal spacing. The spec still carries them.
+        """Only the cache KEY collapses internal spacing. The spec still carries it.
 
         Surrounding whitespace is a separate, PRE-EXISTING concern: `_strip` on the model has always
         trimmed it, so the handlers' empty-input short-circuit and `q_vec`'s fall-back-to-`q`
-        contract hold. What the key adds is case and internal runs — and those must NOT be folded
+        contract hold. What the key adds is internal runs — and those must NOT be folded
         into `spec.q`, because that text reaches the FTS engine where the analyzer can care.
         """
         spec = SearchSpec(q="  The   Harbour  ")

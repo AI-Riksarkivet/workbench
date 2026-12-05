@@ -11,16 +11,15 @@ from its media blob (`viewer.services.peaks`): kept and bounded the same way, a 
 Each is a read of the table as the caller, behind the same gate as the plain rows (`READS_DATASET`: a verified person
 who may read the source; a lakehouse decides on the person's own token), at the version named or the latest. The table
 is opened as the caller first, so a kept answer is reached only behind the caller's own read. An answer is kept per
-(dataset, table, version, read, the columns picked) within the byte budget it shares with the stamped atlas's points
-(`workbench.media.cache_bounds.keep_shared`), built once however many ask for it cold. A cold build of a whole view
+(table read, read, the columns picked) in the pod's answers (`workbench.lancekit.answers`), within the one budget every
+kept answer shares, built once however many ask for it cold, and tagged by that key: the same request after no commit is
+answered 304. A cold build of a whole view
 takes one of the viewer's derived build slots (`viewer.services.build_slots`; ``VIEWER_DERIVED_BUILDS``) or is refused
 with 503 and Retry-After; a build every caller has left stops at its next check and keeps nothing.
 """
 
 from __future__ import annotations
 
-import asyncio
-import threading
 from collections.abc import Callable
 from http import HTTPStatus
 from typing import Annotated
@@ -35,8 +34,8 @@ from starlette.concurrency import run_in_threadpool
 
 from viewer.api.security import READS_DATASET, CallerDep, SettingsDep
 from viewer.api.v1.endpoints.datasets import TableParam, table_at
-from viewer.core.config import ViewerSettings, viewer_settings
-from viewer.services.build_slots import BuildSlot, BuildSlots
+from viewer.core.config import ViewerSettings
+from viewer.services.build_slots import BuildSlots
 from viewer.services.derived_views import (
     PROFILE_ROWS,
     Abandoned,
@@ -66,16 +65,15 @@ from viewer.services.derived_views import (
 )
 from viewer.services.peaks import peaks_of, peaks_table
 from viewer.services.plain_rows import ColumnView, columns_of, page_of_rowids
-from workbench.arrow_answers import arrow_answer, arrow_body, arrow_bytes_answer
-from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE
+from workbench.arrow_answers import arrow_answer, arrow_body
 from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.answers import AnswerKey, TableRead, dataset_of, declared_digest, not_modified, request_digest, tagged
 from workbench.lancekit.blob_reads import open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
-from workbench.media.cache_bounds import keep_shared
 from workbench.media.deps import StateDep
 from workbench.media.state import AppState, dataset_handle
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
@@ -83,30 +81,14 @@ from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
 
-#: The most answers kept at once (the lookup bound); their bytes share the viewer's `cache_bytes` with the atlas's points.
-_CACHE_ENTRIES = 48
-#: How often a caller waiting on a build asks whether its client is still there, in seconds.
-_POLL_SECONDS = 0.5
-
-#: What every answer here carries: kept by the person's browser alone, and asked again on each use.
-_PRIVATE = {"Cache-Control": "private, no-cache"}
+#: What a JSON answer carries where it is kept nowhere.
+_UNTAGGED = {"Cache-Control": "private, no-cache"}
 
 type Build = Callable[[lance.LanceDataset, list[ColumnView], Budget], bytes]
-type Key = tuple[str, str, int, str, str]
-
-
-class _Flight(BaseModel):
-    """One build in progress: the callers waiting on it, and the event that stops it once none is."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    task: asyncio.Task[bytes]
-    cancelled: threading.Event
-    waiters: int = 0
 
 
 class _Opened(BaseModel):
-    """The table a request reads, opened as its caller."""
+    """The table a request reads, opened as its caller, and what it was read as."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -115,6 +97,10 @@ class _Opened(BaseModel):
     columns: list[ColumnView]
     qualified: str
     dataset: str
+    read: TableRead
+    #: The dataset as a key names it (`workbench.lancekit.answers.dataset_of`).
+    named: str
+    declared: str
 
 
 class UnreadableMedia(DomainError):
@@ -123,10 +109,6 @@ class UnreadableMedia(DomainError):
     status_code = HTTPStatus.UNPROCESSABLE_ENTITY
     title = "Unprocessable Content"
     problem_type = "about:blank#unreadable-media"
-
-
-class _Gone(ServiceUnavailableError):
-    """The caller's client went away while it waited: nobody reads this answer."""
 
 
 def _slots(state: AppState, settings: ViewerSettings) -> BuildSlots:
@@ -139,9 +121,28 @@ async def _open(state: AppState, caller: LakehouseCaller, dataset_id: str, table
     def opened() -> _Opened:
         handle = dataset_handle(state, dataset_id, caller)
         ds, info = table_at(handle, table, version)
-        return _Opened(ds=ds, info=info, columns=columns_of(ds.schema, info), qualified=handle.qualified_table(table), dataset=handle.id)
+        qualified = handle.qualified_table(table)
+        return _Opened(
+            ds=ds,
+            info=info,
+            columns=columns_of(ds.schema, info),
+            qualified=qualified,
+            dataset=handle.id,
+            read=TableRead.of(qualified, ds),
+            named=dataset_of(handle),
+            declared=declared_digest(handle),
+        )
 
     return await run_in_threadpool(opened)
+
+
+def _key(table: _Opened, read: str, picks: str) -> AnswerKey:
+    """The key of ``read``'s answer over the table as the request read it, for ``picks``."""
+    return AnswerKey(dataset=table.named, reads=(table.read,), request=request_digest(table.declared, read, picks))
+
+
+def _unchanged(request: Request, key: AnswerKey) -> Response | None:
+    return not_modified(key, request.headers.get("if-none-match"))
 
 
 async def _answer(
@@ -155,64 +156,27 @@ async def _answer(
     *,
     heavy: bool,
 ) -> bytes:
-    """``build``'s answer for the opened table, kept per key and built once; a ``heavy`` build takes a slot first.
+    """``build``'s answer for the opened table, kept in the pod's answers and built once (`workbench.lancekit.answers`);
+    a ``heavy`` build takes a slot first, and a build every caller has left stops at its next check and keeps nothing.
 
     Raises:
         BuildsBusy: A heavy build is cold and every slot is taken (503 with Retry-After).
     """
-    key: Key = (table.dataset, table.info.name, int(table.ds.version), read, picks)
-    entry = state.derived_cache.pop(key, None)
-    if entry is not None:
-        state.derived_cache[key] = entry
-        return entry[0]
-    flight = state.derived_flights.get(key)
-    if not isinstance(flight, _Flight) or flight.cancelled.is_set():
-        slot = _slots(state, settings).acquire() if heavy else None
-        cancelled = threading.Event()
-        task = asyncio.ensure_future(_build(state, key, lambda: build(table.ds, table.columns, budget(cancelled)), slot))
-        # A build every caller abandoned still ends, and its failure is read here rather than reported as never retrieved.
-        task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
-        flight = _Flight(task=task, cancelled=cancelled)
-        state.derived_flights[key] = flight
-    return await _wait(flight, request)
-
-
-async def _wait(flight: _Flight, request: Request) -> bytes:
-    """``flight``'s answer, for as long as the caller's client is there; the last caller to leave stops the build."""
-    flight.waiters += 1
+    slots = _slots(state, settings)
     try:
-        while True:
-            done, _ = await asyncio.wait({flight.task}, timeout=_POLL_SECONDS)
-            if done:
-                try:
-                    return flight.task.result()
-                except Abandoned as exc:
-                    raise ServiceUnavailableError("this view was being drawn for a caller who left; ask again", headers={"Retry-After": "1"}) from exc
-            if await request.is_disconnected():
-                raise _Gone("the caller went away")
-    finally:
-        flight.waiters -= 1
-        if flight.waiters == 0 and not flight.task.done():
-            flight.cancelled.set()
-
-
-async def _build(state: AppState, key: Key, run: Callable[[], bytes], slot: BuildSlot | None) -> bytes:
-    try:
-        body = await run_in_threadpool(run)
-        keep_shared(
-            state.derived_cache, key, body, others=[state.points_cache], max_entries=_CACHE_ENTRIES, max_bytes=viewer_settings(state.settings).cache_bytes
+        return await state.answers.get_or_build_async(
+            _key(table, read, picks),
+            lambda stop: build(table.ds, table.columns, budget(stop)),
+            len,
+            gone=request.is_disconnected,
+            start=(lambda: slots.acquire().release) if heavy else None,
         )
-        return body
-    finally:
-        if slot is not None:
-            slot.release()
-        current = state.derived_flights.get(key)
-        if isinstance(current, _Flight) and current.task is asyncio.current_task():
-            state.derived_flights.pop(key, None)
+    except Abandoned as exc:
+        raise ServiceUnavailableError("this view was being drawn for a caller who left; ask again", headers={"Retry-After": "1"}) from exc
 
 
-def _json(body: bytes) -> Response:
-    return Response(content=body, media_type="application/json", headers=_PRIVATE)
+def _json(body: bytes, key: AnswerKey) -> Response:
+    return tagged(body, key, media_type="application/json")
 
 
 def _members(rowids: pa.Array | list[int], extent: ReadExtent) -> bytes:
@@ -225,12 +189,12 @@ def _unmembers(body: bytes) -> tuple[pa.Array, ReadExtent]:
     return pa.array(np.frombuffer(rest, dtype=np.uint64)), ReadExtent.model_validate_json(head)
 
 
-async def _page(opened: _Opened, body: bytes, offset: int, limit: int) -> Response:
+async def _page(opened: _Opened, body: bytes, offset: int, limit: int, key: AnswerKey) -> Response:
     """One page of a node's rows: one Arrow IPC stream as the plain rows' (`plain_rows.page_of_rowids`), the read they
-    were decided over as the page's ``extent``."""
+    were decided over as the page's ``extent``, tagged by ``key``."""
     rowids, extent = _unmembers(body)
     page = await run_in_threadpool(page_of_rowids, opened.ds, opened.info, opened.qualified, rowids, offset, limit, extent=extent.model_dump(mode="json"))
-    return arrow_answer(page, headers=_PRIVATE)
+    return arrow_answer(page, headers=key.headers)
 
 
 @router.get("/{dataset_id}/tables/{table}/profile", dependencies=[READS_DATASET])
@@ -241,11 +205,13 @@ async def table_profile(
     columns its values are found among, whether a vector can be projected), for the set-up forms to suggest from.
     Answers ``TableProfile``."""
     opened = await _open(state, caller, dataset_id, table, picks.version)
+    if (unchanged := _unchanged(request, key := _key(opened, "profile", ""))) is not None:
+        return unchanged
 
     def build(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         return strict_json(profile_table(ds, columns, table, within=within))
 
-    return _json(await _answer(request, state, settings, opened, "profile", "", build, heavy=False))
+    return _json(await _answer(request, state, settings, opened, "profile", "", build, heavy=False), key)
 
 
 @router.get("/{dataset_id}/tables/{table}/atlas", dependencies=[READS_DATASET])
@@ -257,12 +223,13 @@ async def table_atlas(
     schema's metadata says how much of the table was read, sampled and left out. 400 for a pick the table cannot
     answer, 503 with Retry-After while every build slot is taken."""
     opened = await _open(state, caller, dataset_id, table, spec.version)
+    if (unchanged := _unchanged(request, key := _key(opened, "atlas", spec.cache_key()))) is not None:
+        return unchanged
 
     def build(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         return build_atlas(ds, columns, spec, within=within)
 
-    body = await _answer(request, state, settings, opened, "atlas", spec.cache_key(), build, heavy=True)
-    return Response(content=body, media_type=ARROW_STREAM_MEDIA_TYPE, headers=_PRIVATE)
+    return tagged(await _answer(request, state, settings, opened, "atlas", spec.cache_key(), build, heavy=True), key)
 
 
 @router.get("/{dataset_id}/tables/{table}/graph", dependencies=[READS_DATASET])
@@ -275,6 +242,8 @@ async def table_graph(
     Arrow parts, ``nodes`` and ``edges`` (`derived_views.graph_body`); 400 for a pick the table cannot answer, 503 with
     Retry-After while every slot is taken."""
     opened = await _open(state, caller, dataset_id, table, spec.version)
+    if (unchanged := _unchanged(request, key := _key(opened, "graph-arrow", spec.cache_key()))) is not None:
+        return unchanged
 
     def structure(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         return graph_kept(build_graph(ds, columns, spec, within=within))
@@ -285,7 +254,7 @@ async def table_graph(
         within.check()
         return graph_body(name_graph(ds, columns, spec, graph))
 
-    return arrow_bytes_answer(await _answer(request, state, settings, opened, "graph-arrow", spec.cache_key(), named, heavy=False), headers=_PRIVATE)
+    return tagged(await _answer(request, state, settings, opened, "graph-arrow", spec.cache_key(), named, heavy=False), key)
 
 
 @router.get("/{dataset_id}/tables/{table}/graph/check", dependencies=[READS_DATASET])
@@ -295,11 +264,13 @@ async def table_graph_check(
     """What the picked columns hold in the profile's sample alone (``PROFILE_ROWS`` rows): the graph's diagnostics, which
     the set-up form shows before anything is drawn. Answers ``GraphDiagnostics``."""
     opened = await _open(state, caller, dataset_id, table, spec.version)
+    if (unchanged := _unchanged(request, key := _key(opened, "graph-check", spec.structure_key()))) is not None:
+        return unchanged
 
     def check(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         return strict_json(build_graph(ds, columns, spec, within=within, cap=PROFILE_ROWS).diagnostics)
 
-    return _json(await _answer(request, state, settings, opened, "graph-check", spec.structure_key(), check, heavy=False))
+    return _json(await _answer(request, state, settings, opened, "graph-check", spec.structure_key(), check, heavy=False), key)
 
 
 @router.get("/{dataset_id}/tables/{table}/graph/rows", dependencies=[READS_DATASET])
@@ -310,12 +281,15 @@ async def table_graph_rows(
     the graph was drawn from: the rows the node's count counted, as the plain rows' Arrow answer."""
     opened = await _open(state, caller, dataset_id, table, query.version)
     spec = GraphSpec.model_validate(query.model_dump(exclude={"key", "offset", "limit"}))
+    page_key = _key(opened, "graph-rows-page", f"{spec.structure_key()}\x00{query.key}\x00{query.offset}\x00{query.limit}")
+    if (unchanged := _unchanged(request, page_key)) is not None:
+        return unchanged
 
     def members(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         return _members(*graph_members(ds, columns, spec, query.key, within=within))
 
     body = await _answer(request, state, settings, opened, "graph-rows", f"{spec.structure_key()}\x00{query.key}", members, heavy=True)
-    return await _page(opened, body, query.offset, query.limit)
+    return await _page(opened, body, query.offset, query.limit, page_key)
 
 
 @router.get("/{dataset_id}/tables/{table}/tree", dependencies=[READS_DATASET])
@@ -326,6 +300,8 @@ async def table_tree(
     its key and the rows at or below it, with its orphans, cycles and cuts counted. Answers ``DerivedTree``; 400 for a
     pick the table cannot answer, 503 with Retry-After while every slot is taken."""
     opened = await _open(state, caller, dataset_id, table, spec.version)
+    if (unchanged := _unchanged(request, key := _key(opened, "tree-named", spec.cache_key()))) is not None:
+        return unchanged
 
     def structure(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         return tree_json(build_tree(ds, columns, spec, within=within))
@@ -336,7 +312,7 @@ async def table_tree(
         within.check()
         return tree_json(name_tree(ds, columns, spec, tree))
 
-    return _json(await _answer(request, state, settings, opened, "tree-named", spec.cache_key(), named, heavy=False))
+    return _json(await _answer(request, state, settings, opened, "tree-named", spec.cache_key(), named, heavy=False), key)
 
 
 @router.get("/{dataset_id}/tables/{table}/tree/check", dependencies=[READS_DATASET])
@@ -346,11 +322,13 @@ async def table_tree_check(
     """What the picked columns hold in the profile's sample alone (``PROFILE_ROWS`` rows): the tree's diagnostics, which
     the set-up form shows before anything is drawn. Answers ``TreeDiagnostics``."""
     opened = await _open(state, caller, dataset_id, table, spec.version)
+    if (unchanged := _unchanged(request, key := _key(opened, "tree-check", spec.structure_key()))) is not None:
+        return unchanged
 
     def check(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         return strict_json(build_tree(ds, columns, spec, within=within, cap=PROFILE_ROWS).diagnostics)
 
-    return _json(await _answer(request, state, settings, opened, "tree-check", spec.structure_key(), check, heavy=False))
+    return _json(await _answer(request, state, settings, opened, "tree-check", spec.structure_key(), check, heavy=False), key)
 
 
 @router.get("/{dataset_id}/tables/{table}/tree/rows", dependencies=[READS_DATASET])
@@ -363,12 +341,15 @@ async def table_tree_rows(
     opened = await _open(state, caller, dataset_id, table, query.version)
     spec = TreeSpec.model_validate(query.model_dump(exclude={"key", "offset", "limit"}))
     key = query.tree_key()
+    page_key = _key(opened, "tree-rows-page", f"{spec.structure_key()}\x00{key.encoded()}\x00{query.offset}\x00{query.limit}")
+    if (unchanged := _unchanged(request, page_key)) is not None:
+        return unchanged
 
     def members(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         return _members(*tree_members(ds, columns, spec, key, within=within))
 
     body = await _answer(request, state, settings, opened, "tree-rows", f"{spec.structure_key()}\x00{key.encoded()}", members, heavy=True)
-    return await _page(opened, body, query.offset, query.limit)
+    return await _page(opened, body, query.offset, query.limit, page_key)
 
 
 @router.get("/{dataset_id}/documents/{doc_id}/peaks", dependencies=[READS_DATASET])
@@ -398,6 +379,8 @@ async def document_peaks(
 
     table, column, doc_key, doc, source = await run_in_threadpool(located)
     opened = await _open(state, caller, dataset_id, table, None)
+    if (unchanged := _unchanged(request, key := _key(opened, "levels-arrow", doc))) is not None:
+        return unchanged
 
     def build(ds: lance.LanceDataset, _columns: list[ColumnView], within: Budget) -> bytes:
         if not is_blob_field(ds.schema.field(column)):
@@ -419,4 +402,4 @@ async def document_peaks(
         except av.FFmpegError as exc:
             raise UnreadableMedia(f"document {doc!r}'s media could not be decoded: {exc}") from exc
 
-    return arrow_bytes_answer(await _answer(request, state, settings, opened, "levels-arrow", doc, build, heavy=True), headers=_PRIVATE)
+    return tagged(await _answer(request, state, settings, opened, "levels-arrow", doc, build, heavy=True), key)

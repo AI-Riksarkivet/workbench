@@ -17,17 +17,17 @@ from typing import Annotated, Any
 
 import pyarrow as pa
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
+from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
 from starlette.concurrency import run_in_threadpool
 
 from search.api.dependencies import EmbedderFactoryDep, RerankerFactoryDep, StateDep
 from search.api.security import READS_DATASET, CallerDep, FanOut
-from search.core.config import search_settings
 from search.core.rate_limit import SEARCH_LIMIT, SEARCH_SCOPE, limiter
+from search.services.answer_keys import search_key, searched_tables
 from search.services.filters import extract_filters
 from search.services.fuse import reciprocal_rank_fusion
 from search.services.postprocess import postprocess_hits
-from search.services.result_cache import run_cached
 from search.services.service import run_search
 from search.services.similar import SimilarSpec, drop_seed, key_predicate, seed_vector
 from search.services.spec import PostSearchSpec, SearchMode, SearchSpec
@@ -35,6 +35,7 @@ from search.services.target import resolve_target
 from workbench.arrow_answers import arrow_answer
 from workbench.exceptions import DomainError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, compacted, keyed_reads, merged, moment_free, not_modified, table_bytes
 from workbench.lancekit.capability_tables import TOPIC_FILTER
 from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.registry import DatasetHandle
@@ -61,6 +62,20 @@ def _filterable(handle: DatasetHandle, table: str | None = None) -> list[str]:
     return search.filterable if search is not None else []
 
 
+class _Hits(BaseModel):
+    """A search's hits and the key they are kept and tagged under (``None``: never kept, never tagged)."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    rows: pa.Table
+    key: AnswerKey | None = None
+
+
+def _search_key(state: AppState, handle: DatasetHandle, spec: SearchSpec, filters: dict[str, str], image_bytes: bytes | None) -> AnswerKey | None:
+    """The key of this search's hits, read as the caller: the request's own authorization, before any kept answer."""
+    return search_key(state.settings, handle, spec, filters, image_bytes)
+
+
 def _cached_search(
     state: AppState,
     handle: DatasetHandle,
@@ -69,33 +84,31 @@ def _cached_search(
     image_bytes: bytes | None,
     get_embedder: Any,
     get_reranker: Any,
+    key: AnswerKey | None,
 ) -> pa.Table:
-    """Run the search behind the version-keyed result cache (blocking; the POST
-    path offloads this whole call to the threadpool). ``run_search`` stays the
-    single source of truth — the cache only memoizes its output per query."""
+    """The search's hits, kept under ``key`` in the pod's answers (blocking; the POST path offloads this whole call to
+    the threadpool). ``run_search`` stays the single source of truth; the answers only keep its output."""
 
     def _run() -> pa.Table:
-        return run_search(
-            handle,
-            get_embedder=get_embedder,
-            get_reranker=get_reranker,
-            spec=spec,
-            filters=filters,
-            image_bytes=image_bytes,
+        return compacted(
+            run_search(
+                handle,
+                get_embedder=get_embedder,
+                get_reranker=get_reranker,
+                spec=spec,
+                filters=filters,
+                image_bytes=image_bytes,
+            )
         )
 
-    settings = search_settings(state.settings)
-    return run_cached(
-        state.search_cache,
-        state.search_cache_lock,
-        settings.cache_size,
-        settings.cache_bytes,
-        handle,
-        spec,
-        filters,
-        image_bytes,
-        _run,
-    )
+    return state.answers.get_or_build(key, _run, table_bytes)
+
+
+def _answered(hits: _Hits, if_none_match: str | None) -> Response:
+    """The hits as one Arrow IPC stream with their key's tag, or ``304`` where the browser holds them."""
+    if (unchanged := not_modified(hits.key, if_none_match)) is not None:
+        return unchanged
+    return arrow_answer(hits.rows, headers=hits.key.headers if hits.key is not None else UNKEPT)
 
 
 def _known_revision(request: Request) -> int | None:
@@ -134,9 +147,14 @@ def search_get(
     get_reranker: RerankerFactoryDep,
     # FAN-OUT: `?corpus=a&corpus=b`. Each corpus is read as the caller, and one the lakehouse refuses is skipped.
     corpus: FanOut = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
-    """The hits, one Arrow IPC stream of the rows as read, with their tables' own types (`docs/design/data-path.md` §5)."""
-    return arrow_answer(_search_rows(caller, request, state, get_embedder, get_reranker, corpus))
+    """The hits, one Arrow IPC stream of the rows as read, with their tables' own types (`docs/design/data-path.md` §5),
+    tagged by the versions of the tables read and the question (`workbench.lancekit.answers`): the same search after no
+    commit is answered ``304``."""
+    spec = _spec_from_query(request)
+    hits = _search_rows(caller, request, state, get_embedder, get_reranker, corpus, spec, if_none_match)
+    return hits if isinstance(hits, Response) else _answered(hits, if_none_match)
 
 
 def _search_rows(
@@ -146,19 +164,23 @@ def _search_rows(
     get_embedder: Any,
     get_reranker: Any,
     corpus: list[str] | None,
-) -> pa.Table:
-    spec = _spec_from_query(request)
+    spec: SearchSpec,
+    if_none_match: str | None,
+) -> _Hits | Response:
     if corpus is not None:
         # An empty list means the caller asked to fan out and may read NONE of them: an empty result
         # is the same shorter-list answer, not an error.
-        return _fused_search(state, corpus, request, spec, get_embedder, get_reranker, caller) if corpus else pa.table({})
+        return _fused_search(state, corpus, request, spec, get_embedder, get_reranker, caller, if_none_match) if corpus else _Hits(rows=pa.table({}))
     handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request))
     filters = extract_filters(request.query_params, _filterable(handle, spec.table))
     # Empty-input short-circuit: only the topic facet triggers filter-only
     # browse (the Tree page contract); other filters without a query stay [].
     if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
-        return pa.table({})
-    return _cached_search(state, handle, spec, filters, None, get_embedder, get_reranker)
+        return _Hits(rows=pa.table({}))
+    key = _search_key(state, handle, spec, filters, None)
+    if (unchanged := not_modified(key, if_none_match)) is not None:
+        return unchanged
+    return _Hits(rows=_cached_search(state, handle, spec, filters, None, get_embedder, get_reranker, key), key=key)
 
 
 def _fused_search(
@@ -169,7 +191,8 @@ def _fused_search(
     get_embedder: Any,
     get_reranker: Any,
     caller: LakehouseCaller,
-) -> pa.Table:
+    if_none_match: str | None,
+) -> _Hits | Response:
     """Search several corpora and fuse the results by RECIPROCAL RANK.
 
     Not by score: BM25 is normalised per index and vector distances depend on the space, so
@@ -182,30 +205,43 @@ def _fused_search(
     request (unknown table, no search bindings) is SKIPPED with its reason logged rather than failing
     the whole fan-out — one misconfigured corpus should not take the others down with it.
 
-    Sequential, deliberately: `run_search` is CPU- and IO-blocking and already offloaded by the
-    caller, and the corpus count is small. Concurrency here would need a bounded pool to avoid N
-    simultaneous embedder calls, which is a change worth making when a measurement asks for it.
+    Every corpus is read as the caller first, and the fused hits are keyed by every key of the corpora read: the same
+    fan-out after no commit to any of their tables is answered ``304``. Then each corpus's hits come from the pod's kept
+    answers or are searched, sequentially: `run_search` is CPU- and IO-blocking and already offloaded by the caller.
     """
-    ranked: list[pa.Table] = []
-    key_fields: list[str] = []
+    asked: dict[str, tuple[DatasetHandle, dict[str, str], AnswerKey | None]] = {}
     for dataset_id in dict.fromkeys(corpora):  # de-duplicated, order preserved
         try:
             handle = dataset_handle(state, dataset_id, caller)
             filters = extract_filters(request.query_params, _filterable(handle, spec.table))
             if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
                 continue
-            hits = _cached_search(state, handle, spec, filters, None, get_embedder, get_reranker)
+            asked[dataset_id] = (handle, filters, _search_key(state, handle, spec, filters, None))
         except DomainError as exc:
             logger.warning("fan-out: skipping corpus %s — %s", dataset_id, exc)
-            continue
-        if hits.num_rows:
-            # Every corpus's key fields: each is keyed by its own, which the others may not have (`fuse._identity`).
-            key_fields = list(dict.fromkeys([*key_fields, *handle.declared.identity.key_fields]))
-        ranked.append(hits)
+    keys = {dataset_id: key for dataset_id, (_, _, key) in asked.items() if key is not None}
+    fused_key = merged(keys, "fused", spec.n) if asked and len(keys) == len(asked) else None
+    if (unchanged := not_modified(fused_key, if_none_match)) is not None:
+        return unchanged
 
-    if not key_fields:
-        return pa.table({})
-    return reciprocal_rank_fusion(ranked, key_fields=key_fields, limit=spec.n)
+    def fuse() -> pa.Table:
+        ranked: list[pa.Table] = []
+        key_fields: list[str] = []
+        for dataset_id, (handle, filters, key) in asked.items():
+            try:
+                hits = _cached_search(state, handle, spec, filters, None, get_embedder, get_reranker, key)
+            except DomainError as exc:
+                logger.warning("fan-out: skipping corpus %s — %s", dataset_id, exc)
+                continue
+            if hits.num_rows:
+                # Every corpus's key fields: each is keyed by its own, which the others may not have (`fuse._identity`).
+                key_fields = list(dict.fromkeys([*key_fields, *handle.declared.identity.key_fields]))
+            ranked.append(hits)
+        if not key_fields:
+            return pa.table({})
+        return compacted(reciprocal_rank_fusion(ranked, key_fields=key_fields, limit=spec.n))
+
+    return _Hits(rows=state.answers.get_or_build(fused_key, fuse, table_bytes), key=fused_key)
 
 
 def _post_spec(
@@ -258,7 +294,8 @@ async def search_post(
     dataset: Annotated[str | None, Query(description="Dataset id (the configured default when omitted)")] = None,
     table: Annotated[str | None, Query(description="Searchable table name (the corpus default when omitted)")] = None,
 ) -> Response:
-    """The same hits as the GET for a query that carries an image, one Arrow IPC stream of rows."""
+    """The same hits as the GET for a query that carries an image, one Arrow IPC stream of rows, kept in the pod's answers
+    as the GET's are. Untagged: a browser revalidates no POST."""
     image_bytes = None
     if image is not None:
         # Bound the read so a large multipart part can't be buffered whole
@@ -279,8 +316,12 @@ async def search_post(
         return arrow_answer(pa.table({}))
     # The cache lookup does blocking version reads and run_search makes blocking
     # vLLM (httpx) + Lance calls — offload the whole cached path off the event loop.
-    hits = await run_in_threadpool(_cached_search, state, handle, spec, filters, image_bytes, get_embedder, get_reranker)
-    return arrow_answer(hits)
+
+    def _hits() -> pa.Table:
+        key = _search_key(state, handle, spec, filters, image_bytes)
+        return _cached_search(state, handle, spec, filters, image_bytes, get_embedder, get_reranker, key)
+
+    return arrow_answer(await run_in_threadpool(_hits), headers=UNKEPT)
 
 
 def _run_similar(state: AppState, spec: SimilarSpec, dataset: str | None, table: str | None, caller: LakehouseCaller) -> pa.Table:
@@ -337,6 +378,7 @@ async def search_similar(
     where: Annotated[str | None, Query(description="Raw SQL filter, ANDed")] = None,
     dataset: Annotated[str | None, Query(description="Dataset id (the configured default when omitted)")] = None,
     table: Annotated[str | None, Query(description="Searchable table name (the corpus default when omitted)")] = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
     """ "More like this" — the k nearest rows to one the caller already has, as one Arrow IPC stream of hits (the
     search's own, `postprocess.postprocess_hits`).
@@ -354,4 +396,19 @@ async def search_similar(
     # the predicate stays — `duration > 60` is a real feature — but it can now only ever run against
     # the corpus TABLE this caller may read — `table=`, the same one `_run_similar` resolves rows from.
     spec = SimilarSpec(key=key, n=n, space=space, where=where)
-    return arrow_answer(await run_in_threadpool(_run_similar, state, spec, dataset, table, caller))
+
+    def _similar() -> _Hits | Response:
+        handle = dataset_handle(state, dataset, caller)
+        tables = searched_tables(handle, table)
+        tagged_key = None
+        if tables:
+            # The seed's own vector is read from the table: no model is asked.
+            _, answer_key = keyed_reads(handle, tables, "similar", spec.model_dump(mode="json"), table)
+            tagged_key = moment_free(answer_key, spec.where)
+        if (unchanged := not_modified(tagged_key, if_none_match)) is not None:
+            return unchanged
+        rows = state.answers.get_or_build(tagged_key, lambda: compacted(_run_similar(state, spec, dataset, table, caller)), table_bytes)
+        return _Hits(rows=rows, key=tagged_key)
+
+    hits = await run_in_threadpool(_similar)
+    return hits if isinstance(hits, Response) else _answered(hits, None)

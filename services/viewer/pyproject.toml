@@ -38,6 +38,11 @@ extend = "../../pyproject.toml"
 # enforcing the root's), so every root ban is repeated here and a ban added to the root map is added
 # here too. The root per-file ignores still apply under this directory (measured).
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"lance_namespace.connect".msg = "A source is connected only through workbench.sources, for workbench.lancekit.registry to open its tables (WB-157)."
+"lancedb.connect".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
+"lancedb.connect_namespace".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
+"workbench.sources.connect_as".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
+"workbench.sources.connect_source".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
 "dataclasses.dataclass".msg = "Structured values are pydantic BaseModel (CLAUDE.md, writing-python)."
 "boto3".msg = "No raw S3 client: data is reached through lance-namespace, on the storage options the catalog vends."
 "lance.write_dataset".msg = "The viewer writes no Lance: it reads what its sources hold."

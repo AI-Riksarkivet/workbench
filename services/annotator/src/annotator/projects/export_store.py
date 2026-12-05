@@ -185,7 +185,7 @@ class ExportSession:
             ExportRefused: The store refused the read.
         """
         try:
-            dataset = lance.dataset(uri, storage_options=self.storage_options())
+            dataset = lance.dataset(uri, storage_options=self.storage_options())  # noqa: TID251 - the annotator's export store, no source's table
         except ValueError as exc:
             if "was not found" in str(exc):
                 return None

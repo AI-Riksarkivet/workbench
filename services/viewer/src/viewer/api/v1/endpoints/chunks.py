@@ -15,8 +15,9 @@ from fastapi import APIRouter, Response
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.schemas.chunks import ChunkAlignments
 from viewer.services.alignments import parse_alignments_json
-from workbench.arrow_answers import arrow_answer, with_metadata
+from workbench.arrow_answers import arrow_body, with_metadata
 from workbench.exceptions import NotFoundError
+from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.keys import chunk_key_filter, validate_doc_key
 from workbench.lancekit.predicate import eq
@@ -40,11 +41,12 @@ def alignments_binding(declared: Declared) -> tuple[str, str] | None:
 
 
 @router.get("/doc-chunks/{doc_id}", dependencies=[READS_DATASET])
-def doc_chunks(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+def doc_chunks(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
     """A document's chunks, ordered by declared start time, as one Arrow IPC stream with the row table's own types and
     ``doc_id`` in the metadata. One lazy fetch drives both a clickable chunk timeline and (flattened) the player's
     karaoke track: the alignments column rides as ``alignments`` (its own type; absent where none is declared on the row
     table). No vector/_score column is projected, so the plain dataset scan can't hit the FTS/vector _score restriction.
+    Tagged by the row table read (`workbench.lancekit.answers`).
     """
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
@@ -65,17 +67,21 @@ def doc_chunks(caller: CallerDep, doc_id: str, state: StateDep, dataset: Dataset
     wanted = [*keys, *time_cols, declared.display.body, align_col]
     columns = [c for c in dict.fromkeys(wanted) if c is not None and c in present]
 
-    ds = table_dataset(handle, row_table)
-    rows = ds.to_table(columns=columns, filter=eq(identity.doc_key, doc_id))
-    # Order by the contract field (declared start time) directly — key fields are
-    # source-assigned ids, not sequential indexes, so they are only the stable
-    # tiebreaker for chunks that share a start.
-    sort_cols = [c for c in [*time_cols[:1], *keys] if c in columns]
-    if sort_cols:
-        rows = rows.sort_by([(c, "ascending") for c in sort_cols])
-    if align_col is not None and align_col != "alignments":
-        rows = rows.rename_columns(["alignments" if name == align_col else name for name in rows.column_names])
-    return arrow_answer(with_metadata(rows, doc_id=doc_id))
+    opened, key = keyed_reads(handle, [row_table], "doc-chunks", doc_id)
+
+    def build() -> bytes:
+        rows = opened[row_table].to_table(columns=columns, filter=eq(identity.doc_key, doc_id))
+        # Order by the contract field (declared start time) directly — key fields are
+        # source-assigned ids, not sequential indexes, so they are only the stable
+        # tiebreaker for chunks that share a start.
+        sort_cols = [c for c in [*time_cols[:1], *keys] if c in columns]
+        if sort_cols:
+            rows = rows.sort_by([(c, "ascending") for c in sort_cols])
+        if align_col is not None and align_col != "alignments":
+            rows = rows.rename_columns(["alignments" if name == align_col else name for name in rows.column_names])
+        return arrow_body(with_metadata(rows, doc_id=doc_id))
+
+    return answer_bytes(state.answers, key, if_none_match, build)
 
 
 @router.get("/chunk-alignments/{doc_id}/{group_id}/{chunk_id}", dependencies=[READS_DATASET])

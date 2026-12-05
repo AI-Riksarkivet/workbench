@@ -59,7 +59,17 @@ from workbench.lancekit.introspect import TableInfo, dataset_info
 from workbench.media.config import MediaSettings
 from workbench.outage import reads_as_store_outage
 from workbench.source_names import check_segments
-from workbench.sources import NamespaceSource, RaskSource, TablesSource, annotatable, connect_as, qualify, require_admitted, require_bases_declared
+from workbench.sources import (
+    NamespaceSource,
+    RaskSource,
+    TablesSource,
+    annotatable,
+    connect_as,
+    connect_source,
+    qualify,
+    require_admitted,
+    require_bases_declared,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -186,6 +196,27 @@ def _open(source: RaskSource | NamespaceSource | TablesSource, client: LanceName
     return ds
 
 
+def open_once(source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str]) -> lance.LanceDataset:
+    """``source``'s table ``table_id`` at its latest version, opened for one request as ``caller`` through the source's
+    namespace on the storage options its DescribeTable answers, its storage bases held to the source; on no session, so
+    nothing it opened is reused by anyone (:class:`CallerSessions` says why a session is never shared). Catalog and store
+    failures reach the caller as pylance raises them, for the door to name."""
+    client = connect_as(source, caller)
+    ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id))
+    require_bases_declared(ds, source, table_id[-1])
+    return ds
+
+
+def open_at(
+    source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], version: int, session: lance.Session
+) -> lance.LanceDataset:
+    """``source``'s table ``table_id`` at ``version``, through the source's namespace as ``caller`` (the tokens they
+    carry, with no source gate: a signed media link is its own permission, `viewer.services.signed_media`) on the storage
+    options its DescribeTable answers, on ``session`` (one identity's own)."""
+    client = connect_source(source, person=caller.token, service=caller.service)
+    return bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, version=version, session=session))
+
+
 def _raise_if_refused(client: LanceNamespace, table_id: list[str], failure: Exception) -> None:
     """Raise the catalog's refusal of ``table_id``'s data to the caller, if that is why an open failed.
 
@@ -226,8 +257,26 @@ class _Opened(BaseModel):
     table: lance.LanceDataset | lancedb.table.Table
     until: float
     #: For a lancedb table: the dataset its storage bases were held to the source on, at the version the table is pinned
-    #: at, which a reuse asks for the latest version without a DescribeTable.
+    #: at, which a reuse asks for the latest version without a vend.
     checked: lance.LanceDataset | None = None
+    #: The identity the source gave the table when it was opened (:func:`table_identity`), which a reuse asks again.
+    identity: str | None = None
+
+
+def latest_of(held: lance.LanceDataset) -> lance.LanceDataset:
+    """``held``'s table at its latest version, as the store holds it now, on ``held``'s own credential.
+
+    A copy (``checkout_version`` of the version held, which reads nothing) moved to the latest (``checkout_latest``):
+    measured 2026-12-05 on pylance 15.0.0, ``checkout_version(latest_version)`` on a dataset whose table was dropped
+    and made again at the same location with the same version number answers the manifest it already held (the old
+    table, its files gone), where ``checkout_latest`` reads the new one; on an unchanged table it reads no object
+    (`io_stats_incremental` 0 read IOPS). How the latest version is found is the store's listing of `_versions/`
+    (`lance_docs/lance/format/table/transaction.md:24-31`, `layout.md:226-240`), or, where DescribeTable answered
+    ``managed_versioning`` (`lance_docs/ns_catalog/spec.yaml:2920-2925`), the namespace's ListTableVersions on the
+    namespace client the open holds (measured on pylance 15.0.0: ``checkout_latest`` asks it once)."""
+    latest = held.checkout_version(held.version)
+    latest.checkout_latest()
+    return latest
 
 
 class DatasetHandle(BaseModel):
@@ -302,25 +351,27 @@ class DatasetHandle(BaseModel):
             ForbiddenError: The latest version registers a storage base outside the source.
         """
         key = ("lancedb", table)
-        entry = self._reusable_entry(key)
+        entry = self._still_the_table(("lancedb", table), table)
         with translate_catalog_errors():
             if entry is not None and isinstance(entry.table, lancedb.table.Table) and entry.checked is not None:
                 held, pinned = entry.checked, entry.table
-                latest = bounded(lambda: held.latest_version)
-                if latest == held.version:
+                checked = self._latest_or_none(key, held)
+                if checked is not None and _same_version(checked, held):
                     return pinned
-                checked = bounded(lambda: held.checkout_version(latest))
-                require_bases_declared(checked, self.source, table)
-                opened = bounded(lambda: self.connection.open_table(table, namespace_path=self.namespace, version=latest))
-                # The credential the reuse reads on is the first open's, so its vend still bounds the entry's life.
-                self._keep(key, _Opened(table=opened, until=entry.until, checked=checked))
-                return opened
+                if checked is not None:
+                    require_bases_declared(checked, self.source, table)
+                    version = int(checked.version)
+                    opened = bounded(lambda: self.connection.open_table(table, namespace_path=self.namespace, version=version))
+                    # The credential the reuse reads on is the first open's, so its vend still bounds the entry's life.
+                    self._keep(key, _Opened(table=opened, until=entry.until, checked=checked, identity=entry.identity))
+                    return opened
+            identity = self.table_identity(table)
             opened = bounded(lambda: self.connection.open_table(table, namespace_path=self.namespace))
             checked = bounded(opened.to_lance)
             # Pinned at the version checked, so the version checked is the version read.
             bounded(lambda: opened.checkout(checked.version))
             require_bases_declared(checked, self.source, table)
-        self._keep(key, _Opened(table=opened, until=reusable_until(checked.initial_storage_options), checked=checked))
+        self._keep(key, _Opened(table=opened, until=reusable_until(checked.initial_storage_options), checked=checked, identity=identity))
         return opened
 
     def table_identity(self, table: str, *, readable: bool = False) -> str | None:
@@ -361,11 +412,13 @@ class DatasetHandle(BaseModel):
         key = ("lance", table)
         with translate_catalog_errors():
             try:
-                cached = self._reusable(key)
-                if isinstance(cached, lance.LanceDataset):
-                    latest = bounded(lambda: cached.checkout_version(cached.latest_version))
-                    require_bases_declared(latest, self.source, table)
-                    return latest
+                entry = self._still_the_table(key, table)
+                if entry is not None and isinstance(entry.table, lance.LanceDataset):
+                    latest = self._latest_or_none(key, entry.table)
+                    if latest is not None:
+                        require_bases_declared(latest, self.source, table)
+                        return latest
+                identity = self.table_identity(table)
                 opened = _open(self.source, self.client, self.table_id(table), self.sessions.lance)
             except (ValueError, OSError) as exc:
                 if reads_as_absent(exc):
@@ -373,12 +426,41 @@ class DatasetHandle(BaseModel):
                 if reads_as_store_outage(exc):
                     raise ServiceUnavailableError(f"the store behind {table!r} is not answering") from exc
                 raise
-        self._remember(key, opened, opened.initial_storage_options)
+        self._keep(key, _Opened(table=opened, until=reusable_until(opened.initial_storage_options), identity=identity))
         return opened
 
-    def _reusable(self, key: tuple[str, str]) -> lance.LanceDataset | lancedb.table.Table | None:
+    def _still_the_table(self, key: tuple[str, str], table: str) -> _Opened | None:
+        """The caller's reusable open of ``table``, while the source still gives the table the identity it was opened
+        with: a lakehouse's uuid, asked of its DescribeTable without a vend (no store credential is minted;
+        `lance_docs/ns_catalog/spec.yaml:2883-2892`, `:2908-2918`), so an open of a table since dropped or made again
+        under its name is never served and a dropped one answers 404. Any other source gives no identity
+        (`table_identity`), and its table made again in place is told by its version's commit time (:func:`latest_of`).
+
+        Raises:
+            NotFoundError: The catalog holds no such table now.
+        """
         entry = self._reusable_entry(key)
-        return entry.table if entry is not None else None
+        if entry is None or not isinstance(self.source, RaskSource):
+            return entry
+        if self.table_identity(table) != entry.identity:
+            self._forget_open(key)
+            return None
+        return entry
+
+    def _latest_or_none(self, key: tuple[str, str], held: lance.LanceDataset) -> lance.LanceDataset | None:
+        """``held``'s table at its latest version (:func:`latest_of`), or ``None`` (the open forgotten) where nothing is
+        at its location any more: a table dropped there, which the next open asks the catalog about again."""
+        try:
+            return bounded(lambda: latest_of(held))
+        except (ValueError, OSError) as exc:
+            if not reads_as_absent(exc):
+                raise
+        self._forget_open(key)
+        return None
+
+    def _forget_open(self, key: tuple[str, str]) -> None:
+        with self._opened_lock:
+            self._opened.pop(key, None)
 
     def _reusable_entry(self, key: tuple[str, str]) -> _Opened | None:
         with self._opened_lock:
@@ -392,9 +474,10 @@ class DatasetHandle(BaseModel):
         with self._opened_lock:
             self._opened[key] = opened
 
-    def _remember(self, key: tuple[str, str], table: lance.LanceDataset | lancedb.table.Table, storage_options: Mapping[str, str] | None) -> None:
-        with self._opened_lock:
-            self._opened[key] = _Opened(table=table, until=reusable_until(storage_options))
+
+def _same_version(a: lance.LanceDataset, b: lance.LanceDataset) -> bool:
+    """Whether two reads of one location are of the same commit: the version and its commit time."""
+    return int(a.version) == int(b.version) and a.get_version()["timestamp"] == b.get_version()["timestamp"]
 
 
 def table_dataset(handle: DatasetHandle, table: str) -> lance.LanceDataset:

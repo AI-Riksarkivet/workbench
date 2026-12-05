@@ -5,9 +5,9 @@ the descriptor's ``graph`` capability (its value IS the entities table name);
 the three sibling tables are derived by replacing its ``entities`` suffix with
 ``chunks`` / ``mentions`` / ``relationships`` (the KG adapter's naming
 contract). A single :class:`lance_graph.CypherEngine` is built over pyarrow
-snapshots of the four tables and cached PER APP (see :class:`_GraphCache`), keyed by
-``(db path, entities-table version)`` — so a KG rebuild is picked up without a
-server restart (the cache key changes), while repeat requests reuse the
+snapshots of the four tables and kept in the pod's answers (`workbench.lancekit.answers`), keyed by
+the four tables as read — so a KG rebuild is picked up without a
+server restart (the key changes), while repeat requests reuse the
 engine and a cold build for one dataset never blocks a read of another. Every endpoint returns ``built: false`` when the capability is
 undeclared or any table is absent.
 
@@ -21,9 +21,6 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
-import weakref
-from collections import OrderedDict
 from typing import TYPE_CHECKING, Annotated, Any, Final
 
 import lance_graph as lg
@@ -36,12 +33,13 @@ from viewer.api.security import READS_DATASET, CallerDep
 from viewer.schemas.graph import GraphStatusResponse
 from workbench.arrow_answers import CLOSED_TEXT, arrow_answer, compute, constant, key_of, part, take_matching, with_metadata
 from workbench.lancekit import capability_tables
+from workbench.lancekit.answers import AnswerKey, IfNoneMatch, keyed_reads, not_modified, request_digest, table_bytes
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    import lance
 
     from workbench.lancekit.descriptor import Declared
     from workbench.lancekit.registry import DatasetHandle
@@ -168,98 +166,11 @@ class _GraphResources(BaseModel):
     n_mentions: int
     n_videos: int
     clip_title_column: str | None
-
-
-#: Bound the KG engine cache — each built engine is ~hundreds of MB, so a
-#: superseded version must not linger. Small: KGs rebuild rarely.
-_CACHE_MAX = 2
-
-#: Cache key: (dataset id, the versions of the four KG tables). A write to any of them changes the key, so a stale engine
-#: is never served.
-type _CacheKey = tuple[str, tuple[int, ...]]
-
-
-class _GraphCache:
-    """One app's KG engines, bounded, with SINGLE-FLIGHT PER KEY.
-
-    *Per app*, not per module: ``create_viewer_app`` can build several apps over different ``AppState``s — the
-    composition seam the codebase deliberately has — and a module-global cache would make them contend for one
-    ``_CACHE_MAX`` budget while nothing released the ~370 MB engines when an app was torn down.
-
-    *Its lock never wraps the BUILD*: one lock around a ~20 s ``_build_resources`` would make a cold build for dataset
-    A block every ``/api/graph/*`` request for dataset B — including the cheap ``GET /status`` — for that whole window,
-    each waiter holding a threadpool thread. With 40 workers, a handful of cold graph requests would starve every sync
-    route in the process.
-
-    So: a short guard around the dict operations ONLY, plus one lock per cache key. Concurrent first
-    requests for the SAME key still collapse into one build (the thundering-herd guarantee, and the reason a plain
-    ``setdefault`` is not enough); a build for another key
-    runs in parallel.
-    """
-
-    def __init__(self, max_entries: int = _CACHE_MAX) -> None:
-        self._entries: OrderedDict[_CacheKey, _GraphResources] = OrderedDict()
-        self._locks: dict[_CacheKey, threading.Lock] = {}
-        # Held only for dict reads/writes — NEVER across a build. That is the whole fix.
-        self._guard = threading.Lock()
-        self._max = max_entries
-
-    def get_or_build(self, key: _CacheKey, build: Callable[[], _GraphResources]) -> _GraphResources:
-        with self._guard:
-            cached = self._entries.get(key)
-            if cached is not None:
-                self._entries.move_to_end(key)
-                return cached
-            lock = self._locks.setdefault(key, threading.Lock())
-        with lock:
-            with self._guard:
-                # The winner of the race built it while we waited on ITS key's lock.
-                cached = self._entries.get(key)
-                if cached is not None:
-                    return cached
-            try:
-                built = build()
-            except BaseException:
-                # Drop the key lock on failure too, so a transient error does not leave `_locks`
-                # holding an entry for a key that has no engine.
-                with self._guard:
-                    self._locks.pop(key, None)
-                raise
-            with self._guard:
-                # Publish and retire the key lock UNDER ONE GUARD. Retiring it first would open a
-                # window in which a newly arriving thread finds neither the entry nor the lock,
-                # mints a second lock, and runs a second ~20 s build.
-                self._entries[key] = built
-                while len(self._entries) > self._max:
-                    self._entries.popitem(last=False)
-                self._locks.pop(key, None)
-            return built
-
-
-#: Per-app caches, keyed by ``id(state)`` with a finalizer that drops the entry when the app's
-#: ``AppState`` is collected — which is what makes an engine die with the app that built it.
-#: ``id()`` rather than a ``WeakKeyDictionary`` because ``AppState`` is a Pydantic model and
-#: therefore unhashable; the finalizer gives the same lifetime guarantee. It is deliberately NOT a
-#: field on ``AppState``: that model lives in ``workbench`` and is shared with the search service
-#: and the annotator, and the knowledge graph is a viewer-only concern.
-_CACHES: dict[int, _GraphCache] = {}
-_CACHES_GUARD = threading.Lock()
-
-
-def _cache_for(state: AppState) -> _GraphCache:
-    """This app's engine cache, created on first use and released with the app."""
-    with _CACHES_GUARD:
-        cache = _CACHES.get(id(state))
-        if cache is None:
-            cache = _GraphCache()
-            _CACHES[id(state)] = cache
-            weakref.finalize(state, _drop_cache, id(state))
-        return cache
-
-
-def _drop_cache(state_id: int) -> None:
-    with _CACHES_GUARD:
-        _CACHES.pop(state_id, None)
+    #: What it holds, counted against the pod's one answer budget (`workbench.lancekit.answers`): the four tables, which
+    #: the engine keeps alive without copying them (measured on lance_graph with 2,000,000-row tables: +11 MiB resident
+    #: at the build, the Arrow pool unchanged), and the two derived from them, which share their buffers, so the count
+    #: is over, never under.
+    size: int
 
 
 def _clip_title_column(declared: Declared) -> str | None:
@@ -275,14 +186,14 @@ def _clip_title_column(declared: Declared) -> str | None:
     return column
 
 
-def _build_resources(handle: DatasetHandle, names: _KgTables) -> _GraphResources:
+def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, lance.LanceDataset]) -> _GraphResources:
     files = {
         "Entity": names.entities,
         "Chunk": names.chunks,
         "MENTIONS": names.mentions,
         "RELATIONSHIP": names.relationships,
     }
-    tables = {label: handle.dataset(name).to_table() for label, name in files.items()}
+    tables = {label: opened[name].to_table() for label, name in files.items()}
     cfg = (
         lg.GraphConfigBuilder()
         .with_node_label("Entity", _ENTITY_ID_COL)
@@ -314,18 +225,35 @@ def _build_resources(handle: DatasetHandle, names: _KgTables) -> _GraphResources
         n_mentions=mentions.num_rows,
         n_videos=len(compute("unique", chunks.column(_CHUNK_DOC_COL))),
         clip_title_column=_clip_title_column(handle.declared),
+        size=sum(table_bytes(t) for t in [*tables.values(), nodes, rels]),
     )
 
 
-def _resources(state: AppState, handle: DatasetHandle) -> _GraphResources | None:
-    """This APP's cached graph engine + lookups, or ``None`` if the graph isn't built.
+class _Engine(BaseModel):
+    """The engine a request is answered from, and the key of the tables it was built over."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    res: _GraphResources
+    key: AnswerKey
+
+    def door(self, if_none_match: str | None, *request: object) -> tuple[AnswerKey, Response | None]:
+        """The key of one door's answer from this engine, and the 304 where the browser holds it."""
+        key = AnswerKey(dataset=self.key.dataset, reads=self.key.reads, request=request_digest(self.key.request, *request))
+        return key, not_modified(key, if_none_match)
+
+
+def _resources(state: AppState, handle: DatasetHandle) -> _Engine | None:
+    """The pod's graph engine and lookups for the caller's dataset, or ``None`` if the graph isn't built.
 
     Existence is asked of the catalog per request (not read off the descriptor's startup
     table snapshot) so a KG built after the app started is served without a
     restart.
 
-    ``state`` is what the cache hangs from: the engines are one app's resources, released when that
-    app is (see :class:`_GraphCache`), and a build for one dataset never blocks a read of another.
+    Every table the engine is built from is opened AS THE CALLER before anything kept is served (a refusal propagates),
+    and the versions of all four key it (`workbench.lancekit.answers`), so a write to any one builds it again. Kept in
+    the pod's one answer budget and built once however many ask for it cold: a build for one dataset never blocks a read
+    of another.
     """
     names = _kg_tables(handle.declared)
     if names is None:
@@ -333,13 +261,9 @@ def _resources(state: AppState, handle: DatasetHandle) -> _GraphResources | None
     all_names = (names.entities, names.chunks, names.mentions, names.relationships)
     if not all(handle.has_table(n) for n in all_names):
         return None
-    # Every table the engine is built from is opened AS THE CALLER before anything cached is served: the cache is shared
-    # by every caller of the app, and an engine is served only to a caller whose own open of each of its tables succeeded
-    # in this request (a refusal propagates). The versions of all four key it, so a write to any one rebuilds it.
-    versions = tuple(int(handle.dataset(n).version) for n in all_names)
-    # Single-flight + bounded: the ~20s/~370MB build must not run N times under a
-    # cold-start thundering herd, and superseded versions must not accumulate.
-    return _cache_for(state).get_or_build((handle.id, versions), lambda: _build_resources(handle, names))
+    opened, key = keyed_reads(handle, all_names, "graph-engine")
+    res = state.answers.get_or_build(key, lambda: _build_resources(handle, names, opened), lambda built: built.size)
+    return _Engine(res=res, key=key)
 
 
 def _entity(res: _GraphResources, entity_id: str) -> pa.Table:
@@ -357,9 +281,10 @@ def _not_built(*parts: str) -> Response:
 @router.get("/status", dependencies=[READS_DATASET])
 def get_status(caller: CallerDep, state: StateDep, dataset: DatasetParam = None) -> GraphStatusResponse:
     """Row counts for the explorer header, or ``built: false`` if the KG is absent."""
-    res = _resources(state, dataset_handle(state, dataset, caller))
-    if res is None:
+    engine = _resources(state, dataset_handle(state, dataset, caller))
+    if engine is None:
         return GraphStatusResponse(built=False)
+    res = engine.res
     return GraphStatusResponse(
         built=True,
         entities=res.nodes.num_rows,
@@ -380,9 +305,10 @@ class CypherRequest(BaseModel):
 def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, dataset: DatasetParam = None) -> Response:
     """Run arbitrary read Cypher: one Arrow IPC stream, the engine's answer as it is, ``built`` and ``error`` in the
     metadata; an invalid query answers no columns with its ``error`` (HTTP 200)."""
-    res = _resources(state, dataset_handle(state, dataset, caller))
-    if res is None:
+    engine = _resources(state, dataset_handle(state, dataset, caller))
+    if engine is None:
         return _not_built()
+    res = engine.res
     raw = body.query.strip()
     statements = [s for s in raw.split(";") if s.strip()]
     error: str | None = None
@@ -401,19 +327,22 @@ def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, dataset:
 
 
 @router.get("/search", dependencies=[READS_DATASET])
-def search_entities(caller: CallerDep, q: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+def search_entities(caller: CallerDep, q: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
     """Entity-name substring matches (top 10 by mention count): one Arrow IPC stream of the entities' rows with their
-    ``videos``, ``built`` in the metadata. ``q`` never hits Cypher."""
-    res = _resources(state, dataset_handle(state, dataset, caller))
-    if res is None:
+    ``videos``, ``built`` in the metadata, tagged by the tables the engine was built over. ``q`` never hits Cypher."""
+    engine = _resources(state, dataset_handle(state, dataset, caller))
+    if engine is None:
         return _not_built()
     needle = q.strip().lower()
-    nodes = res.nodes
+    key, unchanged = engine.door(if_none_match, "search", needle)
+    if unchanged is not None:
+        return unchanged
+    nodes = engine.res.nodes
     if len(needle) < 2:
-        return arrow_answer(with_metadata(nodes.slice(0, 0), built=True))
+        return arrow_answer(with_metadata(nodes.slice(0, 0), built=True), headers=key.headers)
     found = nodes.filter(compute("match_substring", compute("utf8_lower", nodes.column(_ENTITY_NAME_COL)), options=pc.MatchSubstringOptions(needle)))
     ranked = found.sort_by([(_ENTITY_MENTIONS_COL, "descending")]).slice(0, 10)
-    return arrow_answer(with_metadata(ranked, built=True))
+    return arrow_answer(with_metadata(ranked, built=True), headers=key.headers)
 
 
 def _clips(res: _GraphResources, entity_id: str) -> pa.Table:
@@ -476,7 +405,7 @@ _NEIGHBORS: Final = pa.schema(
 
 
 @router.get("/entity/{entity_id}", dependencies=[READS_DATASET])
-def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: DatasetParam = None) -> Response:
+def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
     """An entity's row, its clips, its relationship neighbours and its co-occurrences: four Arrow parts, ``entity`` (no
     row for an unknown or malformed id, and then no others), ``clips``, ``neighbors`` and ``cooccur``, ``built`` on the
     first.
@@ -485,13 +414,17 @@ def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: Data
     Cypher preset strings below are corpus content pending descriptor-ization (they name the KG writer contract's
     columns, no corpus schema).
     """
-    res = _resources(state, dataset_handle(state, dataset, caller))
-    if res is None:
+    engine = _resources(state, dataset_handle(state, dataset, caller))
+    if engine is None:
         return _not_built("entity", "clips", "neighbors", "cooccur")
+    key, unchanged = engine.door(if_none_match, "entity", entity_id)
+    if unchanged is not None:
+        return unchanged
+    res = engine.res
     entity = _entity(res, entity_id) if _ENTITY_ID.match(entity_id) else res.nodes.slice(0, 0)
     if entity.num_rows == 0:
         empty = [part(pa.table({}), name) for name in ("clips", "neighbors", "cooccur")]
-        return arrow_answer(part(entity.drop_columns(["videos"]), "entity", built=True), *empty)
+        return arrow_answer(part(entity.drop_columns(["videos"]), "entity", built=True), *empty, headers=key.headers)
     cooccur = res.engine.execute(
         f"MATCH (a:Entity {{entity_id:'{entity_id}'}})-[:MENTIONS]->(c:Chunk)"
         "<-[:MENTIONS]-(b:Entity) "
@@ -504,6 +437,7 @@ def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: Data
         part(_clips(res, entity_id), "clips"),
         part(_neighbors(res, entity_id), "neighbors"),
         part(cooccur, "cooccur"),
+        headers=key.headers,
     )
 
 
@@ -516,6 +450,7 @@ def get_subgraph(
     # schema never said so.
     limit: Annotated[int, Query(ge=1, le=_MAX_LIMIT)] = 150,
     dataset: DatasetParam = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
     """Nodes and edges for the force-layout view: two Arrow parts, ``nodes`` (``id``, ``name``, ``type``, ``mentions``,
     ``videos``, the entities table's types) and ``edges`` (``source``, ``target``, ``description``), ``built`` on the
@@ -525,10 +460,14 @@ def get_subgraph(
     relationship among them). With one → that entity plus its 1-hop relationship
     neighbourhood.
     """
-    res = _resources(state, dataset_handle(state, dataset, caller))
-    if res is None:
+    engine = _resources(state, dataset_handle(state, dataset, caller))
+    if engine is None:
         return _not_built("nodes", "edges")
     limit = max(1, min(limit, _MAX_LIMIT))
+    key, unchanged = engine.door(if_none_match, "subgraph", entity_id, limit)
+    if unchanged is not None:
+        return unchanged
+    res = engine.res
     nodes, rels = res.nodes, res.rels
     ids = nodes.column(_ENTITY_ID_COL)
 
@@ -577,4 +516,4 @@ def get_subgraph(
     keep = indexed.group_by("pair", use_threads=False).aggregate([("i", "min")]).column("i_min")
     edges = among.take(keep.take(compute("sort_indices", keep))) if among.num_rows else among
     graph_nodes = chosen.rename_columns(["id", "name", "type", "mentions", "videos"])
-    return arrow_answer(part(graph_nodes, "nodes", built=True), part(edges, "edges"))
+    return arrow_answer(part(graph_nodes, "nodes", built=True), part(edges, "edges"), headers=key.headers)

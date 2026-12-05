@@ -29,7 +29,7 @@ from workbench.lancekit.catalog import bounded
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.registry import TABLE_UUID_PROPERTY, DatasetHandle
 from workbench.media.state import dataset_handle
-from workbench.sources import NamespaceSource, RaskSource, TablesSource, annotatable, connect_as
+from workbench.sources import NamespaceSource, RaskSource, TablesSource, annotatable, connect_as  # noqa: TID251 - the annotator's own reads, outside WB-157
 
 
 if TYPE_CHECKING:
@@ -194,7 +194,7 @@ def unheld_versions(state: AppState, captured: set[tuple[str, int]], caller: Lak
             continue
         client = connect_as(located.source, caller)
         try:
-            bounded(lambda c=client, i=located.identifier, v=version: lance.dataset(namespace_client=c, table_id=i, version=v))
+            bounded(lambda c=client, i=located.identifier, v=version: lance.dataset(namespace_client=c, table_id=i, version=v))  # noqa: TID251 - the annotator's own reads, outside WB-157
         except (ValueError, OSError) as exc:
             if not reads_as_absent(exc):
                 logger.warning("send could not read version %s of %s; not accepting a version it did not check", version, table)
