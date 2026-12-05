@@ -40,10 +40,11 @@ RRF_SCORE = "_rrf"
 #: The provenance column a hit names its dataset by (`postprocess.postprocess_hits`).
 DATASET = "_dataset"
 
-#: What separates an identity's fields, and what stands for a null one, in its one text value (ASCII control
+#: What separates an identity's fields, and what stands for a null one and for one a list lacks, in its one text value (ASCII control
 #: characters, which no key segment the services name holds).
 _SEPARATOR = "\x1f"
 _NULL = "\x00"
+_MISSING = "\x00\x01"
 
 
 def _identity_fields(tables: Sequence[pa.Table], key_fields: Sequence[str]) -> list[str]:
@@ -67,9 +68,11 @@ def _identity_fields(tables: Sequence[pa.Table], key_fields: Sequence[str]) -> l
 
 
 def _identity(table: pa.Table, fields: Sequence[str]) -> pa.Array | pa.ChunkedArray:
-    """One text value per hit naming its identity ``fields`` together, a null field as a value of its own: two hits
-    alike but for a field one of them leaves null are different documents, and two that both leave it null are one."""
-    parts = [table.column(field).cast(pa.string()) for field in fields]
+    """One text value per hit naming its identity ``fields`` together, a null field and a field its list does not have
+    each a value of its own: two hits alike but for a field one of them leaves null are different documents, and two that
+    both leave it null are one. Corpora fused together may each be keyed by fields the others lack, and ``_dataset`` in
+    the identity keeps their hits apart."""
+    parts = [table.column(field).cast(pa.string()) if field in table.column_names else pa.array([_MISSING] * table.num_rows, pa.string()) for field in fields]
     return compute("binary_join_element_wise", *parts, _SEPARATOR, options=pc.JoinOptions(null_handling="replace", null_replacement=_NULL))
 
 

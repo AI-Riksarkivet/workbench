@@ -198,8 +198,9 @@ def _fused_search(
         except DomainError as exc:
             logger.warning("fan-out: skipping corpus %s — %s", dataset_id, exc)
             continue
-        if hits.num_rows and not key_fields:
-            key_fields = list(handle.declared.identity.key_fields)
+        if hits.num_rows:
+            # Every corpus's key fields: each is keyed by its own, which the others may not have (`fuse._identity`).
+            key_fields = list(dict.fromkeys([*key_fields, *handle.declared.identity.key_fields]))
         ranked.append(hits)
 
     if not key_fields:

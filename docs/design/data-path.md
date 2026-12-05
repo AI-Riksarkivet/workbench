@@ -329,7 +329,7 @@ Common rules:
   column name may be typed differently in two of them (a year as `int64` in one and as text in another). A column the
   corpora type alike keeps that type; one they type apart is a dense union with one child per type, named by its type,
   each hit's cell in its own corpus's child, which arrow-js reads as the member it holds. Fusion ranks by the hits'
-  identity (`_dataset` and the key fields, a null field a value of its own) and their ranks alone, so no column's type
+  identity (`_dataset` and every corpus's key fields, a null field and a field a corpus lacks each a value of its own) and their ranks alone, so no column's type
   decides whether hits fuse.
 - **A blob cell is its size alone** (`struct<size: uint64>`). The rest of Lance's blob descriptor says where the bytes
   are kept, an external blob's object location among it, which no reader is told; the bytes are reached through the
@@ -347,7 +347,7 @@ Common rules:
 | Door | Answer |
 |---|---|
 | `GET` and `POST /api/search`, `GET /api/search/similar` | one stream of hits: the row table's hit projection with its own types (a union of them where fused corpora type a column apart), `_score` or `_distance` as the leg ranked, `_rrf` (`float64`) where hits were fused, `_dataset` and `_table` (dictionary), and `caption` and the document-only titles and details with their tables' types where declared |
-| `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key`, `GET /api/atlas/chunk/{doc}/{group}/{chunk}` | one stream of hits as above, from the viewer, with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata; the single chunk is one row, 404 when none |
+| `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key`, `GET /api/atlas/chunk/{doc}/{group}/{chunk}` | one stream of the row table's hit projection with its own types and the document-only titles, details and caption as above, without `_dataset`, `_table` or a score: each door reads the one dataset its request names, from its row table, and ranks nothing; with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata; the single chunk is one row, 404 when none |
 | `GET /api/rows`, `GET /api/documents`, `GET /api/documents/{doc}` | one stream of hits or documents; a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`) and `cut_at` (the characters a text cell is cut to) |
 | `GET /api/doc-chunks/{doc}` | one stream of the document's rows ordered by the declared start, with `alignments`; `doc_id` in the metadata |
 | `GET /api/datasets/{id}/tables/{t}/rows`, `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and `_score` or `_distance` for a search or a ranking; a plain binary column, and in a page a vector (its dimension is its column's), is not read and answered as nulls of its own type; `page` (JSON: `table`, `qualified`, `version`, `columns`, `total`, `offset`, `limit`, `max_offset`, `unread`, the columns not read, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |

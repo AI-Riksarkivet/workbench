@@ -170,20 +170,21 @@ def search(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[TestClien
         }
     )
     write_table(root, ["wh", "corpus", "frames"], frames)
-    # A second corpus whose columns share names with the first's and not their types: a wider chunk id, a confidence
-    # written as text.
+    # A second corpus whose columns share names with the first's and not their types (a wider chunk id, a confidence
+    # written as text), and whose hits are told apart by key fields the first does not have: two lines of one letter.
     other = pa.table(
         {
-            "doc_id": ["e1"],
-            "chunk_id": pa.array([0], pa.int64()),
-            "text": ["harbour lights"],
-            "conf": ["high"],
-            "vec": pa.array([[1.0, 0.0]], pa.list_(pa.float32(), 2)),
+            "letter_id": ["e1", "e1"],
+            "line": pa.array([0, 1], pa.int32()),
+            "chunk_id": pa.array([0, 1], pa.int64()),
+            "text": ["harbour lights", "the harbour wall"],
+            "conf": ["high", "low"],
+            "vec": pa.array([[1.0, 0.0], [0.0, 1.0]], pa.list_(pa.float32(), 2)),
         }
     )
     lone = {
-        "identity": _SEARCHED["identity"],
-        "display": {"body": "text", "metadata": _SEARCHED["display"]["metadata"]},
+        "identity": {"key_fields": ["letter_id", "line"]},
+        "display": {"body": "text", "metadata": [*_SEARCHED["display"]["metadata"], {"field": "chunk_id", "label": "Chunk"}]},
         "search": {"row_table": "chunks", "fts": {"table": "chunks", "column": "text"}},
     }
     write_table(root, ["wh", "other", "chunks"], other, descriptor=lone).create_scalar_index("text", index_type="INVERTED")
@@ -308,6 +309,6 @@ def test_every_data_answer_is_arrow_in_its_tables_own_types(request: pytest.Fixt
     if service == "search":
         assert answers[0].schema.field("_dataset").type == CLOSED_TEXT
     if case == "fanned-out-mixed":
-        assert sorted(answers[0].column("_dataset").to_pylist()) == ["lake~wh$corpus", "lake~wh$corpus", "lake~wh$other"]
+        assert sorted(answers[0].column("_dataset").to_pylist()) == ["lake~wh$corpus", "lake~wh$corpus", "lake~wh$other", "lake~wh$other"]
     if case == "peaks":
         assert (answers[0].schema.field("levels").type, answers[0].schema.field("cut").type) == (pa.binary(), CLOSED_TEXT)

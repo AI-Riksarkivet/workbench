@@ -14,6 +14,7 @@ import {
 	DataType,
 	makeVector,
 	Message,
+	Precision,
 	Table,
 	tableFromIPC,
 	TimeUnit,
@@ -71,6 +72,17 @@ function timestampText(millis: number, zoned: boolean): string {
 	return `${at}${fraction(micros)}${zoned ? '+00:00' : ''}`;
 }
 
+/** A float32 value (held as the float64 arrow-js reads it as) as the shortest number that reads back as the same
+ *  float32: `0.13`, not the float64 digits of its nearest float32, `0.12999999523162842`. */
+function single(value: number): number {
+	if (!Number.isFinite(value)) return value;
+	for (let digits = 1; digits < 9; digits++) {
+		const shortest = Number(value.toPrecision(digits));
+		if (Math.fround(shortest) === value) return shortest;
+	}
+	return Number(value.toPrecision(9));
+}
+
 /**
  * One Arrow value as plain JavaScript: a list as an array, a struct or a map as an object (its null
  * members left out, as a null cell is), bytes as they are. A 64-bit integer is a `number` where it is a
@@ -78,13 +90,14 @@ function timestampText(millis: number, zoned: boolean): string {
  * its exact decimal text past that, since a `number` would lose its digits and JSON cannot carry a `BigInt`.
  *
  * Where `type` (the value's column's) is given, a value arrow-js reads as a count of units is written as what it
- * counts: a decimal as its digits with their point (`12.34`), a duration as seconds (`1.5`), a time of day as
+ * counts, and a float32 as its shortest digits ({@link single}): a decimal as its digits with their point (`12.34`), a duration as seconds (`1.5`), a time of day as
  * `hh:mm:ss[.ffffff]`, a timestamp as ISO 8601 text (`2024-01-02T03:04:05.123456`), a date as `YYYY-MM-DD`; a list's
  * items and a struct's members by their own types.
  */
 function plainValue(value: unknown, type?: DataType): unknown {
 	if (value === null || value === undefined) return null;
 	if (type !== undefined) {
+		if (DataType.isFloat(type) && type.precision === Precision.SINGLE) return single(Number(value));
 		if (DataType.isDecimal(type)) return decimalText(String(value), type.scale);
 		if (DataType.isDuration(type)) return Number(value as bigint | number) / PER_SECOND[type.unit];
 		if (DataType.isTime(type)) return timeText(value as bigint | number, type.unit);
