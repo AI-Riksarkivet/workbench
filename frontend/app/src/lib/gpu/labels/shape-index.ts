@@ -2,18 +2,18 @@ import Flatbush from 'flatbush';
 
 /**
  * Picking with a CPU spatial index (`docs/design/renderer.md` §2.7): flatbush over the rows' boxes answers which shapes
- * are near the cursor, and each of those is tested exactly. A pick has a tolerance: shapes that contain the cursor come
- * first, smallest area first (a line or a keypoint under the cursor among them, by its box's area); after them the
- * shapes within the tolerance of it, nearest first, so a thin line, a keypoint or a box a few pixels wide is picked
- * without landing on it exactly.
+ * are near the cursor, and each of those is tested exactly. A pick is judged against what is drawn, the stroke
+ * included, and has a tolerance past it: shapes whose drawing holds the cursor come first, smallest area first (a line or
+ * a keypoint under the cursor among them, by its box's area); after them the shapes whose drawing is within the
+ * tolerance of it, nearest first, so a thin line, a keypoint or a box a few pixels wide is picked without landing on it
+ * exactly.
  */
 
-/** How far from a shape, in CSS pixels, a pick still finds it. */
+/** How far past what is drawn of a shape, in CSS pixels, a pick still finds it. */
 export const PICK_TOLERANCE_PX = 5;
 
-/** How a shape is tested: a box by its box and a polygon by its outline, each containing what is inside it; a line and
- *  a keypoint, which have no inside, by their distance, holding the cursor within their `reach` (the line's stroke, the
- *  keypoint's marker). */
+/** How a shape is tested: a box by its box and a polygon by its outline, each holding what is inside it; a line and a
+ *  keypoint, which have no inside, by their distance. */
 export type PickKind = 'box' | 'polygon' | 'line' | 'point';
 
 /** One shape as a pick tests it; `points[start..end]` is its flat outline or path for a polygon or a line. */
@@ -26,12 +26,15 @@ export interface PickShape {
 	points: ArrayLike<number>;
 	start: number;
 	end: number;
-	/** For a line or a keypoint, how far from it the cursor is on it, in the units of the shapes. */
+	/** How far its drawing reaches past its geometry, in the units of the shapes: half its stroke for a box, an outline
+	 *  or a path, and for a keypoint its marker's radius with half the marker's stroke. */
 	reach: number;
 }
 
 /** What a pick asks of the layer. */
 export interface PickSource {
+	/** The farthest any shape's drawing reaches past its geometry (`PickShape.reach`), in the units of the shapes. */
+	readonly reach: number;
 	/** The rows whose shape may lie within the box, each once: the index's, and the rows it does not hold. */
 	near(minX: number, minY: number, maxX: number, maxY: number): number[];
 	/** Row `i`'s shape written into `out`; false when the row cannot be picked (hidden, deleted, or not on the
@@ -93,13 +96,13 @@ function finiteBox(x: number, y: number, w: number, h: number): boolean {
 }
 
 /**
- * Every shape a pick at `(x, y)` finds, in the order a click cycles through them: those containing the point, smallest
- * area first, then those within `tolerance` of it, nearest first (the smaller first at the same distance). `tolerance`
- * is in the units of the shapes.
+ * Every shape a pick at `(x, y)` finds, in the order a click cycles through them: those whose drawing holds the point,
+ * smallest area first, then those whose drawing is within `tolerance` of it, nearest first (the smaller first at the
+ * same distance). `tolerance` is in the units of the shapes.
  */
 export function pickAt(x: number, y: number, tolerance: number, source: PickSource): number[] {
-	const rows = source.near(x - tolerance, y - tolerance, x + tolerance, y + tolerance);
-	const reach = tolerance * tolerance;
+	const margin = tolerance + source.reach;
+	const rows = source.near(x - margin, y - margin, x + margin, y + margin);
 	// The hits, kept sorted as they are found: few rows are near a point, so an insertion is cheaper than a sort.
 	const inside: number[] = [];
 	const insideArea: number[] = [];
@@ -110,29 +113,28 @@ export function pickAt(x: number, y: number, tolerance: number, source: PickSour
 	for (let k = 0; k < rows.length; k += 1) {
 		const row = rows[k]!;
 		if (!source.shape(row, shape)) continue;
-		const squared = squaredDistanceTo(x, y, shape, reach);
-		if (squared > reach) continue;
+		const limit = shape.reach + tolerance;
+		const squared = squaredDistanceTo(x, y, shape, limit * limit);
+		if (squared > limit * limit) continue;
 		const area = Math.abs(shape.w * shape.h);
-		const on =
-			shape.kind === 'box' || shape.kind === 'polygon'
-				? squared === 0
-				: squared <= shape.reach * shape.reach;
-		if (on) {
+		if (squared <= shape.reach * shape.reach) {
 			let at = inside.length;
 			while (at > 0 && before(area, row, insideArea[at - 1]!, inside[at - 1]!)) at -= 1;
 			inside.splice(at, 0, row);
 			insideArea.splice(at, 0, area);
 		} else {
+			// How far the point is from what is drawn: past the stroke, not the geometry.
+			const distance = Math.sqrt(squared) - shape.reach;
 			let at = nearBy.length;
 			while (
 				at > 0 &&
-				(squared < nearDistance[at - 1]! ||
-					(squared === nearDistance[at - 1]! &&
+				(distance < nearDistance[at - 1]! ||
+					(distance === nearDistance[at - 1]! &&
 						before(area, row, nearArea[at - 1]!, nearBy[at - 1]!)))
 			)
 				at -= 1;
 			nearBy.splice(at, 0, row);
-			nearDistance.splice(at, 0, squared);
+			nearDistance.splice(at, 0, distance);
 			nearArea.splice(at, 0, area);
 		}
 	}
@@ -161,11 +163,11 @@ const SHAPE: PickShape = {
 };
 
 /**
- * The square of how far `(px, py)` is from a shape: 0 inside a box or a polygon; from a line's path or a keypoint's
- * position. A shape whose box is farther than `reach` (a squared distance) answers that of its box, without its outline
- * being read.
+ * The square of how far `(px, py)` is from a shape's geometry: 0 inside a box or a polygon; from a line's path or a
+ * keypoint's position. A shape whose box is farther than `limit` (a squared distance) answers that of its box, without
+ * its outline being read.
  */
-function squaredDistanceTo(px: number, py: number, shape: PickShape, reach: number): number {
+function squaredDistanceTo(px: number, py: number, shape: PickShape, limit: number): number {
 	const { kind, x, y, w, h, points, start, end } = shape;
 	if (kind === 'point') return (px - x) ** 2 + (py - y) ** 2;
 	const x0 = Math.min(x, x + w);
@@ -175,7 +177,7 @@ function squaredDistanceTo(px: number, py: number, shape: PickShape, reach: numb
 	const dx = Math.max(x0 - px, 0, px - x1);
 	const dy = Math.max(y0 - py, 0, py - y1);
 	const toBox = dx * dx + dy * dy;
-	if (toBox > reach) return toBox;
+	if (toBox > limit) return toBox;
 	if (kind === 'line') return squaredDistanceToPath(px, py, points, start, end, false);
 	if (kind === 'polygon') {
 		if (toBox === 0 && insidePolygon(px, py, points, start, end)) return 0;

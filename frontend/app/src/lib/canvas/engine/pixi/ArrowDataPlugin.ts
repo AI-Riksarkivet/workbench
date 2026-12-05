@@ -1220,9 +1220,9 @@ export class ArrowDataPlugin {
 	}
 
 	/**
-	 * Every shape a pick at a point finds, in the order Alt+click cycles through them: those containing it, smallest
-	 * first, then those within `PICK_TOLERANCE_PX` CSS pixels of it, nearest first (`shape-index.ts`). Hidden, deleted and
-	 * track-hidden rows are never found.
+	 * Every shape a pick at a point finds, in the order Alt+click cycles through them: those whose drawing holds it,
+	 * smallest first, then those whose drawing is within `PICK_TOLERANCE_PX` CSS pixels of it, nearest first
+	 * (`shape-index.ts`). Hidden, deleted and track-hidden rows are never found.
 	 */
 	getAllAnnotationsAtPoint(x: number, y: number): number[] {
 		if (!this.table || this.columns === null) return [];
@@ -1231,6 +1231,7 @@ export class ArrowDataPlugin {
 		// (`ImageStage.svelte`), so the tolerance is in CSS pixels at any ratio.
 		const scale = this.app.stage.scale.x || 1;
 		this.pickScale = scale;
+		this.pickSource.reach = this.style.strokeWidth / 2 + POINT_MARKER_PX / scale;
 		const hits = pickAt(x, y, PICK_TOLERANCE_PX / scale, this.pickSource);
 		const meter = this.meter;
 		if (meter) {
@@ -1249,8 +1250,10 @@ export class ArrowDataPlugin {
 	private pickScale = 1;
 
 	/** What a pick asks of this layer: the index's rows near the point and every row an overlay moved, and each row's
-	 *  shape as it is drawn now (an edit's or a track's box over the table's). */
-	private readonly pickSource: PickSource = {
+	 *  shape as it is drawn now (an edit's or a track's box over the table's). Its `reach` is set at each pick, from the
+	 *  stage's scale then. */
+	private readonly pickSource: Omit<PickSource, 'reach'> & { reach: number } = {
+		reach: 0,
 		near: (minX, minY, maxX, maxY) => {
 			const rows = this.shapeIndex?.search(minX, minY, maxX, maxY) ?? [];
 			const dirty = this.dirtyOverrides;
@@ -1297,14 +1300,14 @@ export class ArrowDataPlugin {
 		}
 		const length = out.end - out.start;
 		const kind = this.kinds[i];
-		// A keypoint holds the cursor on its marker, a line within its stroke: both drawn sizes (`drawAnnotation`).
-		out.reach = 0;
+		// What is drawn of it reaches half the stroke past its geometry, and a keypoint's marker past its point
+		// (`drawAnnotation`): a pick is judged against that.
+		out.reach = this.style.strokeWidth / 2;
 		if (kind === KIND_POINT) {
 			out.kind = 'point';
-			out.reach = POINT_MARKER_PX / this.pickScale;
+			out.reach += POINT_MARKER_PX / this.pickScale;
 		} else if (kind === KIND_LINE && length >= 4) {
 			out.kind = 'line';
-			out.reach = this.style.strokeWidth / 2;
 		} else if (length >= 6 && !(length === 8 && axisAlignedAt(out.points, out.start)))
 			out.kind = 'polygon';
 		else out.kind = 'box';

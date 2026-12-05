@@ -1,0 +1,455 @@
+{
+	"case": "video-playing",
+	"what": "the stress video (20 tracks of 30 keyframes) played from its start to its end",
+	"commit": "826fc898",
+	"uncommittedChanges": true,
+	"base": "http://127.0.0.1:8894",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"playbackQuality": {
+		"totalVideoFrames": 150,
+		"droppedVideoFrames": 0,
+		"ended": true,
+		"seconds": 6.008
+	},
+	"reading": {
+		"taken": "2026-12-05T13:37:49.658Z",
+		"commit": null,
+		"commitNote": "the build does not carry its commit",
+		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+		"devicePixelRatio": 1,
+		"window": 240,
+		"canvases": [
+			{
+				"name": "time strip",
+				"renderer": "typegpu",
+				"canvas": {
+					"cssWidth": 964,
+					"cssHeight": 126,
+					"width": 964,
+					"height": 126
+				},
+				"adapter": {
+					"vendor": "nvidia",
+					"architecture": "",
+					"device": "",
+					"description": "",
+					"isFallbackAdapter": false,
+					"software": false,
+					"softwareBy": null
+				},
+				"drawn": {
+					"rectangles": 2258
+				},
+				"drawCalls": 1,
+				"drawCallsNote": null,
+				"frames": 152,
+				"rebuilds": 13,
+				"rate": 24.4225094175824,
+				"phases": {
+					"wait": {
+						"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
+						"ms": {
+							"count": 152,
+							"median": 1.8999996185302734,
+							"p95": 4,
+							"p99": 4.700000286102295,
+							"max": 162.80000019073486,
+							"over16": 1,
+							"over33": 1
+						}
+					},
+					"prepare": {
+						"about": "the app’s CPU work from the start of the draw to the command encoder, less the uploads inside it, plus the work done for the frame before it began (carriedMs: a time strip’s rectangle layout)",
+						"ms": {
+							"count": 152,
+							"median": 0.09999990463256836,
+							"p95": 0.6999998092651367,
+							"p99": 1.4000000953674316,
+							"max": 2.999999523162842,
+							"over16": 0,
+							"over33": 0
+						},
+						"carriedMs": {
+							"count": 13,
+							"median": 0.5999999046325684,
+							"p95": 1.5999999046325684,
+							"p99": 1.5999999046325684,
+							"max": 1.5999999046325684,
+							"over16": 0,
+							"over33": 0
+						}
+					},
+					"upload": {
+						"about": "every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel",
+						"ms": {
+							"count": 152,
+							"median": 0,
+							"p95": 0.09999990463256836,
+							"p99": 0.10000038146972656,
+							"max": 0.10000038146972656,
+							"over16": 0,
+							"over33": 0
+						},
+						"calls": {
+							"count": 152,
+							"total": 317,
+							"median": 2,
+							"p95": 3,
+							"max": 3
+						},
+						"bytes": {
+							"count": 152,
+							"total": 927456,
+							"median": 40,
+							"p95": 71656,
+							"max": 72328
+						},
+						"totalCalls": 317,
+						"totalBytes": 927456
+					},
+					"encode": {
+						"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
+						"ms": {
+							"count": 152,
+							"median": 0.09999990463256836,
+							"p95": 0.20000028610229492,
+							"p99": 0.3000001907348633,
+							"max": 1.4000000953674316,
+							"over16": 0,
+							"over33": 0
+						}
+					},
+					"gpu": {
+						"about": "timestamp queries: the render pass’s own begin and end on the GPU",
+						"ms": {
+							"count": 151,
+							"median": 0.012224,
+							"p95": 0.017184,
+							"p99": 0.02128,
+							"max": 0.023456,
+							"over16": 0,
+							"over33": 0
+						},
+						"resolutionMs": 0.00003199999999999904
+					},
+					"done": {
+						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
+						"ms": {
+							"count": 152,
+							"median": 4.099999904632568,
+							"p95": 6.599999904632568,
+							"p99": 15,
+							"max": 42.59999990463257,
+							"over16": 1,
+							"over33": 1
+						},
+						"backlogMax": 2
+					}
+				},
+				"cpuMs": {
+					"count": 152,
+					"median": 0.19999980926513672,
+					"p95": 0.8999996185302734,
+					"p99": 1.5999999046325684,
+					"max": 4.5,
+					"over16": 0,
+					"over33": 0
+				},
+				"stalls": {
+					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
+					"count": 0,
+					"recent": []
+				}
+			},
+			{
+				"name": "labeling canvas (video)",
+				"renderer": "pixi",
+				"canvas": {
+					"cssWidth": 1048,
+					"cssHeight": 658,
+					"width": 1048,
+					"height": 658
+				},
+				"adapter": {
+					"vendor": "nvidia",
+					"architecture": "",
+					"device": "",
+					"description": "",
+					"isFallbackAdapter": false,
+					"software": false,
+					"softwareBy": null
+				},
+				"drawn": {
+					"shapes: masks drawn": 0,
+					"shapes: masks waiting": 0,
+					"shapes: masks kept": 0,
+					"shapes: masks kept MiB": 0,
+					"shapes: masks budget MiB": 256,
+					"shapes: masks decoded": 0,
+					"shapes: masks decoded again": 0,
+					"shapes: view re-syncs": 0,
+					"shapes: boxes": 20,
+					"shapes: polygons": 0,
+					"shapes: polygon vertices": 0,
+					"shapes: points and lines": 0,
+					"shapes: graphics objects": 5,
+					"scene sprites": 1,
+					"scene graphics": 18,
+					"scene containers": 8
+				},
+				"drawCalls": null,
+				"drawCallsNote": "pixi 8 reports no draw-call count; what was drawn is counted by the app",
+				"frames": 160,
+				"rebuilds": 152,
+				"rate": 25.00250024764034,
+				"phases": {
+					"wait": {
+						"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
+						"ms": {
+							"count": 150,
+							"median": 16.800000190734863,
+							"p95": 17.199999999999818,
+							"p99": 18.700000095367614,
+							"max": 25.799999999999955,
+							"over16": 122,
+							"over33": 0
+						}
+					},
+					"prepare": {
+						"about": "the app’s own work before pixi renders, less the uploads inside it: the annotation layer’s culling, its Graphics rebuilt per group and colour and its mask pass, or the stage’s transform; with the work done for the frame before it began (carriedMs: the mask pass a pan leaves for the next frame) and the decoded masks handed their textures in pixi’s prerender step; zero for a render no rebuild led to",
+						"ms": {
+							"count": 160,
+							"median": 0.7000002861022949,
+							"p95": 1.1000003814697266,
+							"p99": 5.400000095367432,
+							"max": 7,
+							"over16": 0,
+							"over33": 0
+						},
+						"carriedMs": null
+					},
+					"upload": {
+						"about": "every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel",
+						"ms": {
+							"count": 160,
+							"median": 0.39999961853027344,
+							"p95": 0.6999998092651367,
+							"p99": 0.9000000953674316,
+							"max": 1.5999999046325684,
+							"over16": 0,
+							"over33": 0
+						},
+						"calls": {
+							"count": 160,
+							"total": 650,
+							"median": 4,
+							"p95": 4,
+							"max": 16
+						},
+						"bytes": {
+							"count": 160,
+							"total": 49191820,
+							"median": 316556,
+							"p95": 316556,
+							"max": 537260
+						},
+						"totalCalls": 650,
+						"totalBytes": 49191820
+					},
+					"encode": {
+						"about": "pixi’s own synchronous render, from its prerender step to its postrender step (scene walk, tessellation, batching, encoding and submit), less the uploads inside it and the app’s own prerender work",
+						"ms": {
+							"count": 160,
+							"median": 0.2999997138977051,
+							"p95": 0.5,
+							"p99": 11.000000476837158,
+							"max": 13.400000095367432,
+							"over16": 0,
+							"over33": 0
+						}
+					},
+					"gpu": {
+						"about": "timestamp queries: the begin and end of each render pass pixi’s encoder system begins in the frame, on the GPU, summed; a mipmap generation, a depth copy and a clear outside a frame are passes of their own and are not in it",
+						"ms": {
+							"count": 151,
+							"median": 0.0464,
+							"p95": 0.070784,
+							"p99": 0.198976,
+							"max": 0.273856,
+							"over16": 0,
+							"over33": 0
+						},
+						"resolutionMs": 0.00003199999999999037
+					},
+					"done": {
+						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
+						"ms": {
+							"count": 160,
+							"median": 4.399999618530273,
+							"p95": 13.5,
+							"p99": 39.5,
+							"max": 52.30000019073486,
+							"over16": 7,
+							"over33": 3
+						},
+						"backlogMax": 6
+					}
+				},
+				"cpuMs": {
+					"count": 160,
+					"median": 1.4000000953674316,
+					"p95": 2.1000003814697266,
+					"p99": 13.899999618530273,
+					"max": 18.699999809265137,
+					"over16": 1,
+					"over33": 0
+				},
+				"stalls": {
+					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
+					"count": 1,
+					"recent": [
+						{
+							"at": 1346.9000000953674,
+							"until": 1365.5999999046326,
+							"cpuMs": 18.699999809265137,
+							"prepareMs": 7,
+							"uploadMs": 0.6999993324279785,
+							"uploadCalls": 16,
+							"uploadBytes": 537260,
+							"encodeMs": 11.000000476837158,
+							"scripts": [
+								{
+									"invoker": "Response.arrayBuffer.then",
+									"sourceURL": "http://127.0.0.1:8894/_app/immutable/chunks/DBJvAMuL.js",
+									"sourceFunctionName": "",
+									"durationMs": 70.09999990463257
+								}
+							]
+						}
+					]
+				}
+			}
+		],
+		"spans": {
+			"about": "not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
+			"open": [
+				{
+					"canvas": "labeling canvas (video)",
+					"at": 1341,
+					"marks": [
+						{
+							"name": "label table arrived",
+							"ms": 0
+						},
+						{
+							"name": "columns read",
+							"ms": 9.699999809265137
+						},
+						{
+							"name": "first frame submitted",
+							"ms": 24.59999990463257
+						},
+						{
+							"name": "fills ready",
+							"ms": 24.59999990463257
+						},
+						{
+							"name": "masks ready",
+							"ms": 24.59999990463257
+						},
+						{
+							"name": "settled",
+							"ms": 76.90000009536743
+						}
+					],
+					"complete": true,
+					"frame": null
+				}
+			],
+			"edit": []
+		},
+		"offFrame": {
+			"about": "work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture’s download)",
+			"imageDecodes": {
+				"count": 0,
+				"ms": null
+			},
+			"workerJobs": {
+				"count": 0,
+				"ms": null
+			},
+			"tileFetches": {
+				"count": 0,
+				"ms": null
+			}
+		},
+		"longAnimationFrames": {
+			"about": "the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
+			"supported": true,
+			"count": 4,
+			"recent": [
+				{
+					"at": 13.900000095367432,
+					"durationMs": 492.5,
+					"blockingMs": 0,
+					"beforeRenderingMs": 492.40000009536743,
+					"scripts": []
+				},
+				{
+					"at": 575.5,
+					"durationMs": 57.80000019073486,
+					"blockingMs": 7.4,
+					"beforeRenderingMs": 56.69999980926514,
+					"scripts": [
+						{
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8894/_app/immutable/entry/app.L_VLoPj2.js",
+							"sourceFunctionName": "",
+							"durationMs": 56.19999980926514
+						}
+					]
+				},
+				{
+					"at": 755.4000000953674,
+					"durationMs": 345.90000009536743,
+					"blockingMs": 0,
+					"beforeRenderingMs": 339.40000009536743,
+					"scripts": []
+				},
+				{
+					"at": 1335.5999999046326,
+					"durationMs": 80.80000019073486,
+					"blockingMs": 25.5,
+					"beforeRenderingMs": 75.40000009536743,
+					"scripts": [
+						{
+							"invoker": "Response.arrayBuffer.then",
+							"sourceURL": "http://127.0.0.1:8894/_app/immutable/chunks/DBJvAMuL.js",
+							"sourceFunctionName": "",
+							"durationMs": 70.09999990463257
+						}
+					]
+				}
+			]
+		},
+		"animationFrames": {
+			"about": "the intervals between animation frames (requestAnimationFrame), read by a loop of its own while the readout is on. On a display they follow its refresh, so an interval over 1.5 times the usual one missed a refresh; one that overlaps no stall and no long animation frame was not the main thread’s doing. A headless browser has no display: its intervals are the browser’s own pacing",
+			"intervalMs": {
+				"count": 240,
+				"median": 16.699999999999818,
+				"p95": 16.700000000000728,
+				"p99": 16.800000000000182,
+				"max": 16.800000000000182,
+				"over16": 151,
+				"over33": 0
+			},
+			"refreshMs": 16.699999999999818,
+			"missed": 0,
+			"missedDuringStall": 0
+		}
+	}
+}

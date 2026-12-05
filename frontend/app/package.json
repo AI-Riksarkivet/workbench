@@ -14,7 +14,7 @@
 		"start": "bun ./serve.ts",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && svelte-check --tsconfig ./tsconfig.tools.json",
 		"test": "vitest run --dir src",
-		"test:e2e": "vite build && playwright test",
+		"test:e2e": "vite build --mode e2e && playwright test",
 		"perf:readings": "playwright test --config perf/playwright.config.ts",
 		"lint": "oxlint .",
 		"fmt": "rsvelte-fmt .",

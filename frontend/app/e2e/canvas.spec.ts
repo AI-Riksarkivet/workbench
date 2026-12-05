@@ -1040,6 +1040,139 @@ test.describe('on a display of pixel ratio 2', () => {
 	});
 });
 
+/** The edges of what the page drew inside `clip` (CSS pixels, at a pixel ratio of 1) that `before` did not show, each
+ *  to a fraction of a pixel: the first and last column and row that changed, less the share of it the edge left bare. */
+async function drawnEdges(
+	page: Page,
+	clip: { x: number; y: number; width: number; height: number },
+	before: Buffer,
+): Promise<{ left: number; right: number; top: number; bottom: number }> {
+	const after = await page.screenshot({ clip });
+	const edges = await page.evaluate(
+		async ([a, b]) => {
+			const read = async (bytes: readonly number[]) => {
+				const bitmap = await createImageBitmap(
+					new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+				);
+				const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+				if (!context) throw new Error('no 2D context');
+				context.drawImage(bitmap, 0, 0);
+				return context.getImageData(0, 0, bitmap.width, bitmap.height);
+			};
+			const [was, now] = [await read(a), await read(b)];
+			const { width, height } = now;
+			const columns = new Array<number>(width).fill(0);
+			const rows = new Array<number>(height).fill(0);
+			for (let y = 0; y < height; y += 1)
+				for (let x = 0; x < width; x += 1) {
+					const i = (y * width + x) * 4;
+					let change = 0;
+					for (let c = 0; c < 3; c += 1)
+						change = Math.max(change, Math.abs((now.data[i + c] ?? 0) - (was.data[i + c] ?? 0)));
+					columns[x] = Math.max(columns[x]!, change);
+					rows[y] = Math.max(rows[y]!, change);
+				}
+			const full = Math.max(...columns);
+			const span = (line: number[]) => {
+				const first = line.findIndex((v) => v > full * 0.05);
+				const last = line.findLastIndex((v) => v > full * 0.05);
+				return [first + 1 - line[first]! / full, last + line[last]! / full] as const;
+			};
+			const [left, right] = span(columns);
+			const [top, bottom] = span(rows);
+			return { left, right, top, bottom };
+		},
+		[[...before], [...after]] as const,
+	);
+	return {
+		left: clip.x + edges.left,
+		right: clip.x + edges.right,
+		top: clip.y + edges.top,
+		bottom: clip.y + edges.bottom,
+	};
+}
+
+/** Open the item with the rows `holding()` answers at each load, and wait until its picture is still. */
+async function openHolding(page: Page, holding: () => Row[]): Promise<void> {
+	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		await route.fulfill({
+			body: Buffer.from(ipc(holding(), [])),
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '1',
+			},
+		});
+	});
+	await openItem(page);
+}
+
+test('the pointer over a box and a click on it reach 5 pixels past what is drawn of it on every side, and no further', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const BOX = { x: 60, y: 60, width: 40, height: 40 };
+	let rows: Row[] = [];
+	await openHolding(page, () => rows);
+	const from = await onScreen(page, { x: BOX.x - 20, y: BOX.y - 20 });
+	const to = await onScreen(page, { x: BOX.x + BOX.width + 20, y: BOX.y + BOX.height + 20 });
+	const clip = { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y };
+	await page.mouse.move(0, 0);
+	const bare = await page.screenshot({ clip });
+	rows = [shape({ id: 'b', shape_type: 'bbox', ...BOX, label: 'caption' })];
+	await page.reload();
+	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(1);
+	await ready(page);
+	await fitted(page);
+	await page.mouse.move(0, 0);
+	const drawn = await drawnEdges(page, clip, bare);
+	const middle = { x: (drawn.left + drawn.right) / 2, y: (drawn.top + drawn.bottom) / 2 };
+	const canvas = page.locator('canvas').first();
+	// What the pointer shows at a point and whether a click there selects the box; Escape lets it go again.
+	const probe = async (x: number, y: number): Promise<[string, boolean]> => {
+		await page.mouse.move(x, y);
+		const cursor = await canvas.evaluate((el) => getComputedStyle(el).cursor);
+		await page.mouse.click(x, y);
+		const selected = (await page.getByTestId('detail-name').count()) > 0;
+		await page.keyboard.press('Escape');
+		await page.mouse.move(0, 0);
+		return [cursor, selected];
+	};
+	// A pixel inside the band and a pixel past it, on each side: an edge's place is read to within half a pixel of what
+	// the rasterizer drew (measured 2026-12-05 on the suite's software adapter: a stroke's edges 0.2 to 0.5 px off where
+	// their geometry puts them).
+	const points: Record<string, [number, number][]> = {
+		left: [
+			[drawn.left - 4, middle.y],
+			[drawn.left - 6, middle.y],
+		],
+		right: [
+			[drawn.right + 4, middle.y],
+			[drawn.right + 6, middle.y],
+		],
+		top: [
+			[middle.x, drawn.top - 4],
+			[middle.x, drawn.top - 6],
+		],
+		bottom: [
+			[middle.x, drawn.bottom + 4],
+			[middle.x, drawn.bottom + 6],
+		],
+	};
+	const found: Record<string, [string, boolean][]> = {};
+	for (const [side, [inside, past]] of Object.entries(points))
+		found[side] = [await probe(...inside!), await probe(...past!)];
+	const band: [string, boolean][] = [
+		['pointer', true],
+		['default', false],
+	];
+	expect({ drawn, found }).toEqual({
+		drawn,
+		found: { left: band, right: band, top: band, bottom: band },
+	});
+});
+
 test('a relation is drawn by two picks, undone and redone, and saved on its own into the task’s work', async ({
 	page,
 	context,

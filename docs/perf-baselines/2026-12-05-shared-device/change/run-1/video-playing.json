@@ -1,9 +1,9 @@
 {
 	"case": "video-playing",
 	"what": "the stress video (20 tracks of 30 keyframes) played from its start to its end",
-	"commit": "1e175fe4",
+	"commit": "826fc898",
 	"uncommittedChanges": true,
-	"base": "http://127.0.0.1:8860",
+	"base": "http://127.0.0.1:8890",
 	"headed": false,
 	"viewport": {
 		"width": 1600,
@@ -11,12 +11,12 @@
 	},
 	"playbackQuality": {
 		"totalVideoFrames": 150,
-		"droppedVideoFrames": 6,
+		"droppedVideoFrames": 0,
 		"ended": true,
 		"seconds": 6.008
 	},
 	"reading": {
-		"taken": "2026-12-05T10:55:56.658Z",
+		"taken": "2026-12-05T13:36:08.754Z",
 		"commit": null,
 		"commitNote": "the build does not carry its commit",
 		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
@@ -46,18 +46,18 @@
 				},
 				"drawCalls": 1,
 				"drawCallsNote": null,
-				"frames": 146,
-				"rebuilds": 13,
-				"rate": 23.455027536443858,
+				"frames": 152,
+				"rebuilds": 14,
+				"rate": 25.027530280922203,
 				"phases": {
 					"wait": {
 						"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
 						"ms": {
-							"count": 146,
-							"median": 1.8000001907348633,
-							"p95": 4.599999904632568,
-							"p99": 5.400000095367432,
-							"max": 371.30000019073486,
+							"count": 152,
+							"median": 3.1999998092651367,
+							"p95": 3.9000000953674316,
+							"p99": 7.900000095367432,
+							"max": 167.09999990463257,
 							"over16": 1,
 							"over33": 1
 						}
@@ -65,60 +65,60 @@
 					"prepare": {
 						"about": "the app’s CPU work from the start of the draw to the command encoder, less the uploads inside it, plus the work done for the frame before it began (carriedMs: a time strip’s rectangle layout)",
 						"ms": {
-							"count": 146,
-							"median": 0.09999990463256836,
+							"count": 152,
+							"median": 0,
 							"p95": 0.5,
-							"p99": 1.4999995231628418,
-							"max": 3.3999991416931152,
+							"p99": 1.200000286102295,
+							"max": 2.900001049041748,
 							"over16": 0,
 							"over33": 0
 						},
 						"carriedMs": {
-							"count": 13,
+							"count": 14,
 							"median": 0.5,
-							"p95": 2.09999942779541,
-							"p99": 2.09999942779541,
-							"max": 2.09999942779541,
+							"p95": 1.5000004768371582,
+							"p99": 1.5000004768371582,
+							"max": 1.5000004768371582,
 							"over16": 0,
 							"over33": 0
 						}
 					},
 					"upload": {
-						"about": "every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel",
+						"about": "every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas’s whose frame or whose own upload was running when it was made",
 						"ms": {
-							"count": 146,
+							"count": 152,
 							"median": 0,
 							"p95": 0.09999990463256836,
-							"p99": 0.20000028610229492,
+							"p99": 0.19999980926513672,
 							"max": 0.20000028610229492,
 							"over16": 0,
 							"over33": 0
 						},
 						"calls": {
-							"count": 146,
-							"total": 305,
-							"median": 2,
-							"p95": 3,
+							"count": 152,
+							"total": 167,
+							"median": 1,
+							"p95": 2,
 							"max": 3
 						},
 						"bytes": {
-							"count": 146,
-							"total": 926608,
-							"median": 40,
-							"p95": 71656,
-							"max": 72328
+							"count": 152,
+							"total": 998520,
+							"median": 32,
+							"p95": 71648,
+							"max": 72320
 						},
-						"totalCalls": 305,
-						"totalBytes": 926608
+						"totalCalls": 167,
+						"totalBytes": 998520
 					},
 					"encode": {
 						"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
 						"ms": {
-							"count": 146,
+							"count": 152,
 							"median": 0.09999990463256836,
-							"p95": 0.20000028610229492,
-							"p99": 0.5,
-							"max": 1.5999999046325684,
+							"p95": 0.19999980926513672,
+							"p99": 0.20000028610229492,
+							"max": 1.299999713897705,
 							"over16": 0,
 							"over33": 0
 						}
@@ -126,11 +126,11 @@
 					"gpu": {
 						"about": "timestamp queries: the render pass’s own begin and end on the GPU",
 						"ms": {
-							"count": 131,
-							"median": 0.012384,
-							"p95": 0.020672,
-							"p99": 0.024864,
-							"max": 0.039904,
+							"count": 152,
+							"median": 0.012128,
+							"p95": 0.02096,
+							"p99": 0.026304,
+							"max": 0.029664,
 							"over16": 0,
 							"over33": 0
 						},
@@ -139,23 +139,23 @@
 					"done": {
 						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
 						"ms": {
-							"count": 146,
-							"median": 4.200000286102295,
-							"p95": 83.40000009536743,
-							"p99": 125.7999997138977,
-							"max": 125.80000019073486,
-							"over16": 26,
-							"over33": 23
+							"count": 152,
+							"median": 2.299999713897705,
+							"p95": 5.300000190734863,
+							"p99": 16.300000190734863,
+							"max": 49.40000009536743,
+							"over16": 1,
+							"over33": 1
 						},
-						"backlogMax": 4
+						"backlogMax": 1
 					}
 				},
 				"cpuMs": {
-					"count": 146,
-					"median": 0.19999980926513672,
-					"p95": 0.7000002861022949,
-					"p99": 1.6999993324279785,
-					"max": 5.1999993324279785,
+					"count": 152,
+					"median": 0.10000038146972656,
+					"p95": 0.5999999046325684,
+					"p99": 1.4000005722045898,
+					"max": 4.40000057220459,
 					"over16": 0,
 					"over33": 0
 				},
@@ -203,141 +203,130 @@
 				},
 				"drawCalls": null,
 				"drawCallsNote": "pixi 8 reports no draw-call count; what was drawn is counted by the app",
-				"frames": 154,
-				"rebuilds": 146,
-				"rate": 23.390623406425906,
+				"frames": 160,
+				"rebuilds": 152,
+				"rate": 25.00500100735546,
 				"phases": {
 					"wait": {
 						"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
 						"ms": {
-							"count": 144,
-							"median": 16.699999904632932,
-							"p95": 17.300000000000182,
-							"p99": 31.09999961853009,
-							"max": 33.600000000000364,
-							"over16": 87,
-							"over33": 1
+							"count": 150,
+							"median": 16.799999904632386,
+							"p95": 17.200000095367614,
+							"p99": 17.600000095367477,
+							"max": 19.99999980926532,
+							"over16": 117,
+							"over33": 0
 						}
 					},
 					"prepare": {
 						"about": "the app’s own work before pixi renders, less the uploads inside it: the annotation layer’s culling, its Graphics rebuilt per group and colour and its mask pass, or the stage’s transform; with the work done for the frame before it began (carriedMs: the mask pass a pan leaves for the next frame) and the decoded masks handed their textures in pixi’s prerender step; zero for a render no rebuild led to",
 						"ms": {
-							"count": 154,
+							"count": 160,
 							"median": 0.6999998092651367,
-							"p95": 1.1999998092651367,
-							"p99": 4.599999904632568,
-							"max": 7.400000095367432,
+							"p95": 1.0999999046325684,
+							"p99": 4.400000095367432,
+							"max": 7.600000381469727,
 							"over16": 0,
 							"over33": 0
 						},
 						"carriedMs": null
 					},
 					"upload": {
-						"about": "every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel",
+						"about": "every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas’s whose frame or whose own upload was running when it was made",
 						"ms": {
-							"count": 154,
+							"count": 160,
 							"median": 0.3000001907348633,
 							"p95": 0.5999999046325684,
-							"p99": 0.7999997138977051,
+							"p99": 0.7000002861022949,
 							"max": 0.9000000953674316,
 							"over16": 0,
 							"over33": 0
 						},
 						"calls": {
-							"count": 154,
-							"total": 626,
+							"count": 160,
+							"total": 650,
 							"median": 4,
 							"p95": 4,
 							"max": 16
 						},
 						"bytes": {
-							"count": 154,
-							"total": 47292484,
+							"count": 160,
+							"total": 49191820,
 							"median": 316556,
 							"p95": 316556,
 							"max": 537260
 						},
-						"totalCalls": 626,
-						"totalBytes": 47292484
+						"totalCalls": 650,
+						"totalBytes": 49191820
 					},
 					"encode": {
 						"about": "pixi’s own synchronous render, from its prerender step to its postrender step (scene walk, tessellation, batching, encoding and submit), less the uploads inside it and the app’s own prerender work",
 						"ms": {
-							"count": 154,
-							"median": 0.2999997138977051,
-							"p95": 0.5999999046325684,
-							"p99": 11.09999942779541,
-							"max": 17.700000286102295,
-							"over16": 1,
+							"count": 160,
+							"median": 0.3000001907348633,
+							"p95": 0.5,
+							"p99": 10.099999904632568,
+							"max": 12.90000057220459,
+							"over16": 0,
 							"over33": 0
 						}
 					},
 					"gpu": {
 						"about": "timestamp queries: the begin and end of each render pass pixi’s encoder system begins in the frame, on the GPU, summed; a mipmap generation, a depth copy and a clear outside a frame are passes of their own and are not in it",
 						"ms": {
-							"count": 132,
-							"median": 0.047744,
-							"p95": 0.065728,
-							"p99": 0.102144,
-							"max": 0.197088,
+							"count": 151,
+							"median": 0.062624,
+							"p95": 0.088352,
+							"p99": 0.091488,
+							"max": 0.215168,
 							"over16": 0,
 							"over33": 0
 						},
-						"resolutionMs": 0.00003199999999999731
+						"resolutionMs": 0.00003199999999999037
 					},
 					"done": {
 						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
 						"ms": {
-							"count": 154,
-							"median": 5.799999713897705,
-							"p95": 83.90000009536743,
-							"p99": 118.80000019073486,
-							"max": 121,
-							"over16": 30,
-							"over33": 22
+							"count": 160,
+							"median": 5.899999618530273,
+							"p95": 15.199999809265137,
+							"p99": 43.59999990463257,
+							"max": 51.09999990463257,
+							"over16": 8,
+							"over33": 2
 						},
 						"backlogMax": 6
 					}
 				},
 				"cpuMs": {
-					"count": 154,
+					"count": 160,
 					"median": 1.3000001907348633,
-					"p95": 2.299999713897705,
-					"p99": 18.300000190734863,
-					"max": 18.90000009536743,
-					"over16": 2,
+					"p95": 2.000000476837158,
+					"p99": 13.5,
+					"max": 18.300000190734863,
+					"over16": 1,
 					"over33": 0
 				},
 				"stalls": {
 					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
-					"count": 2,
+					"count": 1,
 					"recent": [
 						{
-							"at": 1332.7999997138977,
-							"until": 1351.0999999046326,
+							"at": 1377.2999997138977,
+							"until": 1395.5999999046326,
 							"cpuMs": 18.300000190734863,
-							"prepareMs": 0.40000009536743164,
-							"uploadMs": 0.19999980926513672,
-							"uploadCalls": 1,
-							"uploadBytes": 262140,
-							"encodeMs": 17.700000286102295,
-							"scripts": null
-						},
-						{
-							"at": 1383.6999998092651,
-							"until": 1402.5999999046326,
-							"cpuMs": 18.90000009536743,
-							"prepareMs": 7.400000095367432,
-							"uploadMs": 0.40000057220458984,
+							"prepareMs": 7.600000381469727,
+							"uploadMs": 0.5999999046325684,
 							"uploadCalls": 16,
 							"uploadBytes": 537260,
-							"encodeMs": 11.09999942779541,
+							"encodeMs": 10.099999904632568,
 							"scripts": [
 								{
 									"invoker": "Response.arrayBuffer.then",
-									"sourceURL": "http://127.0.0.1:8860/_app/immutable/chunks/DBJvAMuL.js",
+									"sourceURL": "http://127.0.0.1:8890/_app/immutable/chunks/DBJvAMuL.js",
 									"sourceFunctionName": "",
-									"durationMs": 70.30000019073486
+									"durationMs": 68.19999980926514
 								}
 							]
 						}
@@ -350,7 +339,7 @@
 			"open": [
 				{
 					"canvas": "labeling canvas (video)",
-					"at": 1377.7999997138977,
+					"at": 1371.5,
 					"marks": [
 						{
 							"name": "label table arrived",
@@ -358,23 +347,23 @@
 						},
 						{
 							"name": "columns read",
-							"ms": 10.099999904632568
+							"ms": 8.199999809265137
 						},
 						{
 							"name": "first frame submitted",
-							"ms": 24.800000190734863
+							"ms": 24.09999990463257
 						},
 						{
 							"name": "fills ready",
-							"ms": 24.800000190734863
+							"ms": 24.09999990463257
 						},
 						{
 							"name": "masks ready",
-							"ms": 24.800000190734863
+							"ms": 24.09999990463257
 						},
 						{
 							"name": "settled",
-							"ms": 77.40000009536743
+							"ms": 75.19999980926514
 						}
 					],
 					"complete": true,
@@ -401,105 +390,77 @@
 		"longAnimationFrames": {
 			"about": "the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
 			"supported": true,
-			"count": 12,
+			"count": 6,
 			"recent": [
 				{
-					"at": 8.099999904632568,
-					"durationMs": 541.1999998092651,
+					"at": 8.699999809265137,
+					"durationMs": 526.2000002861023,
 					"blockingMs": 0,
-					"beforeRenderingMs": 541.0999999046326,
+					"beforeRenderingMs": 526,
 					"scripts": []
 				},
 				{
-					"at": 733.8999996185303,
-					"durationMs": 401.5,
-					"blockingMs": 0,
-					"beforeRenderingMs": 393.2000002861023,
+					"at": 609.5999999046326,
+					"durationMs": 55.59999990463257,
+					"blockingMs": 5.2,
+					"beforeRenderingMs": 54.69999980926514,
 					"scripts": [
 						{
-							"invoker": "VIDEO[src=\"/api/viewer/api/signed-media/eyJzb3VyY2UiOiJsYWtlIiwicmVhZGVyIjoiYW5vbiIsInRhYmxlIjpbImRlbW8iLCJmaWxtcyIsImZpbG1zIl0sInZlcnNpb24iOjEsInJvdyI6MCwiY29sdW1uIjoidmlkZW8iLCJtaW1lIjoidmlkZW8vd2VibSIsImV4cCI6MTc5NjQ2ODQ0OX0.1.8QXO5lavG3_VIdZr7us0v_sYxDuy0IaFvOCjSVEQTRfButpgHKfFasvz3kSa2BHs0I7X9KrmuOv0TtU_fX-HDg\"].ondurationchange",
-							"sourceURL": "http://127.0.0.1:8860/_app/immutable/chunks/t_CbdLaE.js",
-							"sourceFunctionName": "a",
-							"durationMs": 8.899999618530273
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8890/_app/immutable/entry/app.3j2y8GIk.js",
+							"sourceFunctionName": "",
+							"durationMs": 54.299999713897705
 						}
 					]
 				},
 				{
-					"at": 1167.0999999046326,
-					"durationMs": 152.69999980926514,
+					"at": 691.2999997138977,
+					"durationMs": 56.30000019073486,
 					"blockingMs": 0,
-					"beforeRenderingMs": 151.90000009536743,
+					"beforeRenderingMs": 55.60000038146973,
+					"scripts": [
+						{
+							"invoker": "Response.json.then",
+							"sourceURL": "http://127.0.0.1:8890/_app/immutable/chunks/DBJvAMuL.js",
+							"sourceFunctionName": "",
+							"durationMs": 40.5
+						}
+					]
+				},
+				{
+					"at": 787.2999997138977,
+					"durationMs": 345.7000002861023,
+					"blockingMs": 0,
+					"beforeRenderingMs": 339.6000003814697,
 					"scripts": []
 				},
 				{
-					"at": 1368.1999998092651,
-					"durationMs": 85.19999980926514,
-					"blockingMs": 25.7,
-					"beforeRenderingMs": 79.80000019073486,
+					"at": 1190.2999997138977,
+					"durationMs": 166.5,
+					"blockingMs": 0,
+					"beforeRenderingMs": 163.7000002861023,
+					"scripts": [
+						{
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8890/_app/immutable/chunks/BCXiERrZ.js",
+							"sourceFunctionName": "",
+							"durationMs": 34.40000009536743
+						}
+					]
+				},
+				{
+					"at": 1358.1999998092651,
+					"durationMs": 87,
+					"blockingMs": 23.8,
+					"beforeRenderingMs": 81.5,
 					"scripts": [
 						{
 							"invoker": "Response.arrayBuffer.then",
-							"sourceURL": "http://127.0.0.1:8860/_app/immutable/chunks/DBJvAMuL.js",
+							"sourceURL": "http://127.0.0.1:8890/_app/immutable/chunks/DBJvAMuL.js",
 							"sourceFunctionName": "",
-							"durationMs": 70.30000019073486
+							"durationMs": 68.19999980926514
 						}
 					]
-				},
-				{
-					"at": 2108.199999809265,
-					"durationMs": 55.5,
-					"blockingMs": 0,
-					"beforeRenderingMs": 50,
-					"scripts": []
-				},
-				{
-					"at": 2324.5,
-					"durationMs": 53.09999990463257,
-					"blockingMs": 0,
-					"beforeRenderingMs": 48.09999990463257,
-					"scripts": []
-				},
-				{
-					"at": 2390.199999809265,
-					"durationMs": 54.59999990463257,
-					"blockingMs": 0,
-					"beforeRenderingMs": 45.19999980926514,
-					"scripts": []
-				},
-				{
-					"at": 4637.699999809265,
-					"durationMs": 73.69999980926514,
-					"blockingMs": 0,
-					"beforeRenderingMs": 65.80000019073486,
-					"scripts": []
-				},
-				{
-					"at": 4769.299999713898,
-					"durationMs": 64.30000019073486,
-					"blockingMs": 0,
-					"beforeRenderingMs": 59.5,
-					"scripts": []
-				},
-				{
-					"at": 4852.89999961853,
-					"durationMs": 58.10000038146973,
-					"blockingMs": 0,
-					"beforeRenderingMs": 53.200000286102295,
-					"scripts": []
-				},
-				{
-					"at": 7217.099999904633,
-					"durationMs": 58.69999980926514,
-					"blockingMs": 0,
-					"beforeRenderingMs": 55.59999990463257,
-					"scripts": []
-				},
-				{
-					"at": 7417.5,
-					"durationMs": 58.69999980926514,
-					"blockingMs": 0,
-					"beforeRenderingMs": 57.299999713897705,
-					"scripts": []
 				}
 			]
 		},
@@ -508,15 +469,15 @@
 			"intervalMs": {
 				"count": 240,
 				"median": 16.699999999999818,
-				"p95": 16.800000000000182,
-				"p99": 50,
-				"max": 66.60000000000036,
-				"over16": 149,
-				"over33": 10
+				"p95": 16.700000000000728,
+				"p99": 16.800000000000182,
+				"max": 16.800000000000182,
+				"over16": 150,
+				"over33": 0
 			},
 			"refreshMs": 16.699999999999818,
-			"missed": 11,
-			"missedDuringStall": 5
+			"missed": 0,
+			"missedDuringStall": 0
 		}
 	}
 }

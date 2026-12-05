@@ -15,7 +15,7 @@ import {
 	type TgpuUniform,
 } from 'typegpu';
 import type { FrameMeter } from '../frame.ts';
-import { acquireGpu, deterministicCoverage, host, type Gpu } from './host.ts';
+import { acquireGpu, deterministicCoverage, host, retryGpu, type Gpu } from './host.ts';
 import { View } from './view.ts';
 
 export type { TgpuRenderPass as RenderPass } from 'typegpu';
@@ -34,7 +34,7 @@ export interface SurfaceOptions {
 	ready(gpu: SurfaceGpu): void;
 	/** The device is gone, and everything made on it: drop it. */
 	lost?(): void;
-	/** No device: the reason the canvas says instead of drawing. */
+	/** No device: the reason the canvas says instead of drawing, beside a Try again that calls `retry`. */
 	refused(reason: string): void;
 	/** Draw a frame: what `requestFrame` asked for, at the next animation frame. */
 	draw(): void;
@@ -80,7 +80,17 @@ class PassStamps {
 	}
 }
 
+/** Every surface not closed: what the browser suite reads each one's view from (`test-hooks.ts`). */
+const open = new Set<Surface>();
+
 export class Surface {
+	/** Each open surface's canvas and its view as its shaders read it, while it is set up on a device. */
+	static openViews(): { canvas: HTMLCanvasElement; view: TgpuUniform<typeof View> }[] {
+		return [...open].flatMap((surface) =>
+			surface.#gpu ? [{ canvas: surface.#canvas, view: surface.#gpu.view }] : [],
+		);
+	}
+
 	readonly #canvas: HTMLCanvasElement;
 	readonly #options: SurfaceOptions;
 	readonly #unhost: () => void;
@@ -101,7 +111,7 @@ export class Surface {
 			ready: (gpu) => this.#ready(gpu),
 			refused: ({ reason }) => this.#options.refused(reason),
 		});
-		canvas.dataset.coverage = deterministicCoverage() ? 'deterministic' : 'feathered';
+		open.add(this);
 	}
 
 	/** A surface on `canvas`, set up on the app's device as soon as there is one (`options.ready`), or refused. */
@@ -168,6 +178,13 @@ export class Surface {
 		this.#options.meter?.withdraw();
 	}
 
+	/** Ask for the app's device again after a refusal: every surface waiting for one is set up on the device that comes,
+	 *  or told again that none did (`host.ts`). */
+	retry(): void {
+		if (this.#closed) return;
+		void retryGpu();
+	}
+
 	/** Size the canvas's drawing buffer to `width` x `height` CSS pixels at `dpr`, and write the view when it changed. */
 	resize(width: number, height: number, dpr: number): void {
 		const gpu = this.#gpu;
@@ -224,6 +241,7 @@ export class Surface {
 		this.#closed = true;
 		this.#cancelFrame();
 		this.#unhost();
+		open.delete(this);
 		const gpu = this.#gpu;
 		this.#gpu = null;
 		if (gpu) {

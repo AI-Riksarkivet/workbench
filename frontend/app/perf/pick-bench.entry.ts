@@ -32,9 +32,12 @@ function pickBenchmark(bytes: Uint8Array, picks: number, rounds: number, scale: 
 	const index = new ShapeIndex(c.x, c.y, c.width, c.height, c.numRows);
 	const indexMs = performance.now() - began;
 	const names = c.shapeType.names;
-	// Each row as the canvas tests it (`ArrowDataPlugin.pickShape`), with no overlay: a keypoint by its 4-pixel marker,
-	// a line by its 1.5-unit stroke, a polygon by its outline, anything else by its box.
+	// Each row as the canvas tests it (`ArrowDataPlugin.pickShape`), with no overlay: every shape's drawing reaching half
+	// its 1.5-unit stroke past it, a keypoint's its 4-pixel marker too; a line by its path, a polygon by its outline,
+	// anything else by its box.
+	const STROKE_HALF = 0.75;
 	const source: PickSource = {
+		reach: STROKE_HALF + 4 / scale,
 		near: (minX, minY, maxX, maxY) => index.search(minX, minY, maxX, maxY),
 		shape: (i: number, out: PickShape) => {
 			out.x = c.x[i]!;
@@ -46,13 +49,12 @@ function pickBenchmark(bytes: Uint8Array, picks: number, rounds: number, scale: 
 			out.end = c.polygon.offsets[i + 1]!;
 			const name = names[c.shapeType.codes[i]!];
 			const length = out.end - out.start;
-			out.reach = 0;
+			out.reach = STROKE_HALF;
 			if (name === 'keypoint' || name === 'point') {
 				out.kind = 'point';
-				out.reach = 4 / scale;
+				out.reach += 4 / scale;
 			} else if ((name === 'polyline' || name === 'line' || name === 'baseline') && length >= 4) {
 				out.kind = 'line';
-				out.reach = 0.75;
 			} else out.kind = length >= 6 ? 'polygon' : 'box';
 			return true;
 		},

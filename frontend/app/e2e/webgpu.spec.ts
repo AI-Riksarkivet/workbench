@@ -19,8 +19,13 @@ test('the atlas draws its points under the CSP, revalidates them by ETag, and a 
 	await expect(page.getByText('60 pts')).toBeVisible();
 	const canvas = page.locator('canvas').first();
 	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
-	// The suite's screenshots are taken with every edge drawn hard (`e2e/session.ts`), and the map's view says so.
-	await expect(canvas).toHaveAttribute('data-coverage', 'deterministic');
+	// The suite's screenshots are taken with every edge drawn hard (`e2e/session.ts`): the map's view, read back from
+	// the GPU buffer its shaders read, carries the switch.
+	await expect
+		.poll(async () =>
+			(await views(page)).filter((v) => v.canvas === 'atlas-canvas').map((v) => v.deterministic),
+		)
+		.toEqual([1]);
 
 	// A legend's cluster is a selection: its rows are listed, and one opens in the player.
 	await page.getByRole('button', { name: 'Select cluster #0, 20 points' }).click();
@@ -835,6 +840,18 @@ test('an atlas selection is sent to a project whole, each item from the dataset 
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
 });
 
+/** Each open surface's view as its shaders read it, read back from the GPU, by the test id of its canvas or of the
+ *  nearest element around it that has one (the suite's hook, `#lib/gpu/core/test-hooks.ts`). */
+function views(page: Page): Promise<{ canvas: string | null; deterministic: number }[]> {
+	return page.evaluate(() =>
+		(
+			globalThis as unknown as {
+				__workbenchViews: () => Promise<{ canvas: string | null; deterministic: number }[]>;
+			}
+		).__workbenchViews(),
+	);
+}
+
 /** The dataset page with the stand-in's letters as a recording, its first one open in the player (its time strip
  *  drawn), the atlas in front of the views and the graph opened over the results, so all three canvases are on screen.
  */
@@ -861,33 +878,61 @@ async function threeCanvases(
 	return { strip, atlas, graph };
 }
 
-/** Count the GPU devices the page asks the browser for. */
-async function countDevices(page: Page): Promise<() => Promise<number>> {
+/** What the page asks of the GPU: the devices it asks the browser for, and the shader modules and render pipelines it
+ *  asks a device to compile. */
+async function countGpuWork(
+	page: Page,
+): Promise<() => Promise<{ devices: number; modules: number; pipelines: number }>> {
 	await page.addInitScript(() => {
-		const count = { created: 0 };
-		(window as unknown as { __devices: typeof count }).__devices = count;
+		const count = { devices: 0, modules: 0, pipelines: 0 };
+		(window as unknown as { __gpuWork: typeof count }).__gpuWork = count;
 		const requestDevice = GPUAdapter.prototype.requestDevice;
 		GPUAdapter.prototype.requestDevice = function (this: GPUAdapter, descriptor) {
-			count.created += 1;
+			count.devices += 1;
 			return requestDevice.call(this, descriptor);
+		};
+		const createShaderModule = GPUDevice.prototype.createShaderModule;
+		GPUDevice.prototype.createShaderModule = function (this: GPUDevice, descriptor) {
+			count.modules += 1;
+			return createShaderModule.call(this, descriptor);
+		};
+		const createRenderPipeline = GPUDevice.prototype.createRenderPipeline;
+		GPUDevice.prototype.createRenderPipeline = function (this: GPUDevice, descriptor) {
+			count.pipelines += 1;
+			return createRenderPipeline.call(this, descriptor);
+		};
+		const createRenderPipelineAsync = GPUDevice.prototype.createRenderPipelineAsync;
+		GPUDevice.prototype.createRenderPipelineAsync = function (this: GPUDevice, descriptor) {
+			count.pipelines += 1;
+			return createRenderPipelineAsync.call(this, descriptor);
 		};
 	});
 	return () =>
 		page.evaluate(
-			() => (window as unknown as { __devices: { created: number } }).__devices.created,
+			() =>
+				(
+					window as unknown as {
+						__gpuWork: { devices: number; modules: number; pipelines: number };
+					}
+				).__gpuWork,
 		);
 }
 
-test('the atlas, the graph and a recording’s time strip draw on one device, which opening and closing their panels fifty times, maximizing the graph and popping it out never adds to', async ({
+test('the atlas, the graph and a recording’s time strip draw on one device, which opening and closing their panels fifty times, maximizing the graph and popping it out never adds to, and compile each shader and pipeline once', async ({
 	page,
 	context,
 }) => {
 	// Fifty openings of the atlas, each drawn on the CPU's adapter beside the suite's other workers.
 	test.setTimeout(300_000);
 	await signIn(context, person('Ada'));
-	const created = await countDevices(page);
+	const work = await countGpuWork(page);
+	const created = async () => (await work()).devices;
 	const { strip, atlas, graph } = await threeCanvases(page);
 	expect(await created()).toBe(1);
+	// What the three canvases compiled when they first opened: every later opening finds it on the device.
+	const first = await work();
+	expect(first.modules).toBeGreaterThan(0);
+	expect(first.pipelines).toBeGreaterThan(0);
 
 	// The views' group is the last: closing the atlas brings the tree in front of it, and its panel picker opens the
 	// atlas there again, set up afresh on the device the page has.
@@ -922,21 +967,26 @@ test('the atlas, the graph and a recording’s time strip draw on one device, wh
 	await window.close();
 	await expect.poll(() => drawnPixels(page, graph)).toBeGreaterThan(100);
 	await expect(strip).toHaveAttribute('data-ready', 'true');
-	expect(await created()).toBe(1);
+	expect(await work()).toEqual(first);
 });
 
-test('a lost GPU device brings the atlas, the graph and a recording’s time strip back on a new one, with no reload', async ({
+test('a lost GPU device brings the atlas, the graph and a recording’s time strip back on a new one, with no reload, and when none comes, Try again asks for one for all three', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Ada'));
 	// The browser loses a device on its own (a driver reset, the GPU reclaimed); the test loses the page's with
-	// `destroy()`. Every canvas configured on the newest device and drawn on it is noted.
+	// `destroy()`. Every canvas configured on the newest device and drawn on it is noted. While `refuse` is set, an ask
+	// for an adapter finds none, as when the GPU does not come back.
 	await page.addInitScript(() => {
 		const devices: GPUDevice[] = [];
 		const drew = new Set<HTMLCanvasElement | OffscreenCanvas>();
-		const hook = { devices, drew, lose: () => devices.at(-1)?.destroy() };
+		const hook = { devices, drew, lose: () => devices.at(-1)?.destroy(), refuse: false };
 		(window as unknown as { __gpu: typeof hook }).__gpu = hook;
+		const gpu = navigator.gpu;
+		const requestAdapter = gpu.requestAdapter.bind(gpu);
+		gpu.requestAdapter = (options) =>
+			hook.refuse ? Promise.resolve(null) : requestAdapter(options);
 		const requestDevice = GPUAdapter.prototype.requestDevice;
 		GPUAdapter.prototype.requestDevice = async function (this: GPUAdapter, descriptor) {
 			const device = await requestDevice.call(this, descriptor);
@@ -991,6 +1041,26 @@ test('a lost GPU device brings the atlas, the graph and a recording’s time str
 	expect(
 		await page.evaluate(() => (window as unknown as { __samePage?: boolean }).__samePage),
 	).toBe(true);
+
+	// Lost again with no GPU to be had, each canvas says so; one Try again, once the GPU is back, sets all three up on
+	// the one new device.
+	await page.evaluate(() => {
+		const hook = (window as unknown as { __gpu: { lose: () => void; refuse: boolean } }).__gpu;
+		hook.refuse = true;
+		hook.lose();
+	});
+	const retries = page.getByRole('button', { name: 'Try again' });
+	await expect(retries).toHaveCount(3);
+	await page.evaluate(() => {
+		(window as unknown as { __gpu: { refuse: boolean } }).__gpu.refuse = false;
+	});
+	await retries.first().click();
+	await expect.poll(async () => (await gpu()).devices).toBe(3);
+	await expect
+		.poll(async () => (await gpu()).drew.sort())
+		.toEqual(['atlas-canvas', 'graph-canvas', 'time-strip']);
+	await expect(retries).toHaveCount(0);
+	await expect(strip).toHaveAttribute('data-ready', 'true');
 });
 
 test('every shader in the app’s registry compiles on the browser’s own WGSL compiler with no error and no warning', async ({
@@ -1001,23 +1071,22 @@ test('every shader in the app’s registry compiles on the browser’s own WGSL 
 	// Asked once the app has settled on its page: the sign-in round trip navigates first.
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 	await expect(page.getByText('60 pts')).toBeVisible();
-	// The app builds every render pipeline it has on its device and names every shader in its registry no pipeline
-	// took (`#lib/gpu/core/programs.ts`): the list is the app's, so a shader added anywhere is compiled here.
+	// The app builds every render pipeline it has on its device and answers for every shader in its registry
+	// (`#lib/gpu/core/programs.ts`): the list is the app's, so a shader added anywhere is compiled here.
 	const check = await page.evaluate(() =>
 		(
 			globalThis as unknown as {
 				__workbenchShaders: () => Promise<{
-					programs: string[];
-					compiled: { label: string; messages: string[] }[];
+					shaders: { name: string; modules: number; messages: string[] }[];
 					errors: string[];
-					untaken: string[];
 				}>;
 			}
 		).__workbenchShaders(),
 	);
-	expect(check.programs.length).toBeGreaterThan(0);
-	expect(check.compiled.length).toBeGreaterThan(0);
-	expect(check.untaken).toEqual([]);
+	// Every shader of the registry, each with the modules it was compiled into and every error and warning the
+	// compiler gave them: none left out of a module, and none with a message.
+	expect(check.shaders.length).toBeGreaterThan(0);
+	expect(check.shaders.filter((shader) => shader.modules === 0)).toEqual([]);
+	expect(check.shaders.filter((shader) => shader.messages.length > 0)).toEqual([]);
 	expect(check.errors).toEqual([]);
-	expect(check.compiled.filter((shader) => shader.messages.length > 0)).toEqual([]);
 });

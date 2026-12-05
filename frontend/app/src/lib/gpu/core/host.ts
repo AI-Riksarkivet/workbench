@@ -13,6 +13,9 @@
  *   the GPU, a `destroy()`), every surface is told it is gone, a new adapter and device are asked for, and every surface
  *   is set up again on it. Each canvas builds what it draws from what it holds on the CPU, so its restore is its open.
  *   One loss blanks every canvas at once, and they come back together.
+ * - **No device.** A refusal is not kept: each canvas that was refused says so and offers Try again (`retryGpu`), which
+ *   asks the browser again, and a device made on any ask sets up every surface still waiting for one, so one Try again
+ *   brings every canvas back on the one device.
  *
  * The image stage and the labeling canvas draw with pixi on pixi's own device and are not surfaces here.
  */
@@ -81,27 +84,39 @@ async function makeGpu(): Promise<Gpu | Refusal> {
 	}
 }
 
-/** The device was lost: every surface drops what it made on it, then is set up on a new one. */
+/** The device was lost: every surface drops what it made on it, then is set up on a new one, or told there is none. */
 async function restore(gone: Gpu): Promise<void> {
 	const now = current === null ? null : await current;
 	if (now !== gone) return;
 	current = null;
 	for (const surface of hosted) surface.lost();
-	const next = await acquireGpu();
-	for (const surface of hosted) {
-		if ('reason' in next) surface.refused(next);
-		else surface.ready(next);
-	}
+	await retryGpu();
 }
 
-/** The app's device, made on the first ask and the same one on every later ask while it lives. */
+/** The app's device, made on the first ask and the same one on every later ask while it lives. A device made on any ask
+ *  sets up every surface hosted then; a surface already on it is not set up again (`surface.ts`). */
 export function acquireGpu(): Promise<Gpu | Refusal> {
 	current ??= makeGpu().then((made) => {
-		// A refusal is not kept: a later ask (a canvas opened again) asks the browser again.
+		// A refusal is not kept: a later ask (a canvas opened again, a Try again) asks the browser again.
 		if ('reason' in made) current = null;
+		else
+			for (const surface of hosted) {
+				// One canvas that fails to set itself up is reported, and keeps no other from its device.
+				try {
+					surface.ready(made);
+				} catch (error) {
+					reportError(error);
+				}
+			}
 		return made;
 	});
 	return current;
+}
+
+/** Ask for the app's device again, and tell every hosted surface that none came. */
+export async function retryGpu(): Promise<void> {
+	const next = await acquireGpu();
+	if ('reason' in next) for (const surface of hosted) surface.refused(next);
 }
 
 /** Tell `surface` of every loss and restore from now on, until the function returned is called. */

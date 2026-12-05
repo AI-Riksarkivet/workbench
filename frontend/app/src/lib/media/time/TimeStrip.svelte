@@ -9,6 +9,7 @@
 	// playing, the view follows the playhead.
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { appearance } from '@riksarkivet/ui/appearance';
+	import { Button } from '@riksarkivet/ui/button';
 	import { RectRenderer } from '#lib/gpu/rects.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { perfMeter } from '#lib/gpu/perf.ts';
@@ -376,9 +377,17 @@
 	>
 		<canvas bind:this={canvas} class="absolute inset-0 h-full w-full" aria-hidden="true"></canvas>
 		{#if failure}
-			<p class="text-muted-foreground absolute inset-x-2 top-5 text-xs" role="status">
-				{failure}: the time line draws with WebGPU.
-			</p>
+			<!-- Its own presses are not the strip's: Try again asks for the app's device, and seeks nothing. -->
+			<div
+				class="absolute inset-x-2 top-5 flex items-center gap-2"
+				role="presentation"
+				onpointerdown={(e) => e.stopPropagation()}
+			>
+				<p class="text-muted-foreground text-xs" role="status">
+					{failure}: the time line draws with WebGPU.
+				</p>
+				<Button variant="outline" size="sm" onclick={() => renderer?.retry()}>Try again</Button>
+			</div>
 		{/if}
 		<!-- The ruler's times. -->
 		<div

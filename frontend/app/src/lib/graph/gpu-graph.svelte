@@ -1,15 +1,18 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { vertexBufferFor, writeVertices, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+	import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
 	import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
 	import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
+	import { Button } from '@riksarkivet/ui/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import {
 		colourLayout,
 		edgeLayout,
-		graphPipelines,
+		graphLayout,
 		GraphUniforms as Uniforms,
+		program,
 		positionLayout,
 		sizeLayout,
 		stateLayout,
@@ -130,10 +133,17 @@
 		uniforms: Uniform<typeof Uniforms>;
 	};
 
-	// One shared uniform; two pipelines (edges drawn first, beneath).
+	// One uniform of its own, read by the device's two pipelines (edges drawn first, beneath) through one bind group.
 	function initGpu(on: SurfaceGpu): GpuHandles {
 		const uniforms = on.root.createUniform(Uniforms);
-		return { root: on.root, ...graphPipelines(on, uniforms), uniforms };
+		const group = on.root.createBindGroup(graphLayout, { u: uniforms, view: on.view });
+		const { edgePipeline, nodePipeline } = pipelinesOf(on, program);
+		return {
+			root: on.root,
+			edgePipeline: edgePipeline.with(group),
+			nodePipeline: nodePipeline.with(group),
+			uniforms,
+		};
 	}
 
 	/** Run `work`'s uploads, made outside a frame, as this canvas's own (`#lib/gpu/frame.ts`). */
@@ -326,6 +336,7 @@
 			refused: (reason) => (gpuError = reason),
 			// Set up at open and again on the device made after a loss, from what the props hold.
 			ready: (on) => {
+				gpuError = null;
 				gpu = initGpu(on);
 				ready = true;
 				upload(() => {
@@ -517,40 +528,46 @@
 	});
 </script>
 
-{#if gpuError}
-	<div class="text-destructive grid h-full place-items-center p-6 text-center text-sm">
-		{gpuError} — the graph view needs WebGPU.
-	</div>
-{:else}
-	<canvas
-		bind:this={gpuCanvas}
-		data-testid="graph-canvas"
-		class="absolute inset-0 block touch-none"
-		style:width="{width}px"
-		style:height="{height}px"
-		style:cursor="grab"
-		onpointerdown={onPointerDown}
-		onpointermove={onPointerMove}
-		onpointerup={onPointerUp}
-		onpointerleave={onPointerLeave}
-		onpointercancel={onPointerCancel}
-		onwheel={onWheel}
-	></canvas>
+<!-- The canvas stays while there is no device, so Try again (or another canvas's) sets it up on the one that comes. -->
+<canvas
+	bind:this={gpuCanvas}
+	data-testid="graph-canvas"
+	class="absolute inset-0 block touch-none"
+	style:width="{width}px"
+	style:height="{height}px"
+	style:cursor="grab"
+	onpointerdown={onPointerDown}
+	onpointermove={onPointerMove}
+	onpointerup={onPointerUp}
+	onpointerleave={onPointerLeave}
+	onpointercancel={onPointerCancel}
+	onwheel={onWheel}
+></canvas>
+<div
+	class="pointer-events-none absolute inset-0"
+	style:background-image="radial-gradient(rgba(130,130,130,0.12) 1px, transparent 1.5px)"
+	style:background-size="24px 24px"
+></div>
+{#if meter}
+	<!-- Top right: the panels lay their legend and their controls along the bottom. -->
+	<PerfReadout {meter} class="absolute top-2 right-2 z-20" />
+{/if}
+{#if markerScreen}
 	<div
-		class="pointer-events-none absolute inset-0"
-		style:background-image="radial-gradient(rgba(130,130,130,0.12) 1px, transparent 1.5px)"
-		style:background-size="24px 24px"
+		class="border-primary pointer-events-none absolute z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
+		style:left="{markerScreen.left}px"
+		style:top="{markerScreen.top}px"
+		style:box-shadow="0 0 0 2px rgba(0,0,0,0.45), 0 0 10px 2px var(--color-primary)"
 	></div>
-	{#if meter}
-		<!-- Top right: the panels lay their legend and their controls along the bottom. -->
-		<PerfReadout {meter} class="absolute top-2 right-2 z-20" />
-	{/if}
-	{#if markerScreen}
-		<div
-			class="border-primary pointer-events-none absolute z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
-			style:left="{markerScreen.left}px"
-			style:top="{markerScreen.top}px"
-			style:box-shadow="0 0 0 2px rgba(0,0,0,0.45), 0 0 10px 2px var(--color-primary)"
-		></div>
-	{/if}
+{/if}
+{#if gpuError}
+	<div
+		class="bg-background absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"
+		role="alert"
+	>
+		<div class="flex flex-col items-center gap-2">
+			<p class="text-destructive">{gpuError} — the graph view needs WebGPU.</p>
+			<Button variant="outline" size="sm" onclick={() => surface?.retry()}>Try again</Button>
+		</div>
+	</div>
 {/if}

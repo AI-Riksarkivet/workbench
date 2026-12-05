@@ -280,12 +280,16 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
   plain "WebGPU is required" state where it is missing. An oxlint rule (`no-restricted-imports`,
   `frontend/.oxlintrc.json`) keeps every `typegpu` import under `#lib/gpu/core`. Every shader is a `.wgsl` file beside its
   renderer, in one registry (`#lib/gpu/core/shaders.ts`, `import.meta.glob`) that each pipeline takes its body from,
-  and each renderer declares its pipelines in a `*.pipeline.ts` beside it; the browser suite's shader test asks the app
-  to build every one and compile every shader in the registry (`#lib/gpu/core/programs.ts`), and fails on an error, a
-  warning or a shader no pipeline takes. The atlas, the graph and the time strip are surfaces on the app's ONE device
-  (`#lib/gpu/core`: `host.ts` makes it when the first canvas opens and keeps it for the tab, and on a loss sets every
-  surface up again on a new one; `surface.ts` is a canvas on it with its own size, view and frame scheduler). The
-  browser suite draws with the deterministic-coverage switch on (`e2e/session.ts`).
+  and each renderer declares its pipelines in a `*.pipeline.ts` beside it (`program`), reading what it draws with through a
+  bind group layout (`bound`), so the pipelines are built once per device and kept with it (`#lib/gpu/core/pipelines.ts`)
+  and each canvas fills the layout with its own bind group; the browser suite's shader test asks the app to build every
+  one and answer for every shader in the registry (`#lib/gpu/core/programs.ts`, through the suite's hooks,
+  `#lib/gpu/core/test-hooks.ts`, which only a `vite build --mode e2e` or `vite dev` carries), and fails on an error, a
+  warning or a shader compiled into no module. The atlas, the graph and the time strip are surfaces on the app's ONE
+  device (`#lib/gpu/core`: `host.ts` makes it when the first canvas opens and keeps it for the tab, on a loss sets every
+  surface up again on a new one, and when none comes each canvas offers Try again, which sets every waiting surface up on
+  the one that comes; `surface.ts` is a canvas on it with its own size, view and frame scheduler). The browser suite draws
+  with the deterministic-coverage switch on (`e2e/session.ts`), which every surface's view carries.
 - **A row lands as one reviewed commit on `main`** (coherent rows together; `docs/agents/issue-tracker.md`). Two
   reviewers read it in parallel, one for standards and security and one for the spec and usability (a browser walk
   with `playwright-cli` for UI), and every finding in the row's own code is fixed, LOWs included. Then the gates

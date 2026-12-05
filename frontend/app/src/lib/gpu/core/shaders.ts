@@ -3,8 +3,10 @@
  * and stage shells, and pipelines made here. This folder is the only one that imports `typegpu` (an oxlint rule,
  * `frontend/.oxlintrc.json`), so a release of it that breaks something breaks it here.
  *
- * A pipeline is made on the device's root (`root.createRenderPipeline`), named for its shader module (`<name> - Shader`,
- * which the browser suite's shader test lists), and built at once (`initSync`) rather than at its first draw.
+ * A pipeline is made on the device's root (`root.createRenderPipeline`), named for its shader module (`<name> - Shader`),
+ * built at once (`initSync`) rather than at its first draw, and kept with the device (`pipelines.ts`). What its shaders
+ * read is a bind group layout's entries (`bindGroupLayout`, named in a body through `bound`), never a buffer or texture
+ * of its own, so one pipeline serves every canvas that draws with it, each through a bind group of its own.
  *
  * Every shader body is WGSL in a `.wgsl` file of its own beside its renderer, and every one of them is in one registry
  * (`SHADERS`, Vite's `import.meta.glob` over `src/lib`, as text): a pipeline takes its bodies from it by name (`wgsl`),
@@ -13,7 +15,7 @@
  * a helper function's file starts at its parameter list. TypeGPU puts each external (`u`, `view`, `in`) in place by its
  * name wherever the name stands, a comment included, so a comment in a body names none of them.
  */
-import { d, tgpu } from 'typegpu';
+import { d, tgpu, type TgpuBindGroupLayout, type TgpuLayoutEntry } from 'typegpu';
 
 export { d };
 export type {
@@ -22,6 +24,25 @@ export type {
 	TgpuRoot as Root,
 	TgpuUniform as Uniform,
 } from 'typegpu';
+
+/** A bind group layout: the entries a pipeline's shaders read, each filled by a renderer's own bind group. */
+export const bindGroupLayout = tgpu.bindGroupLayout;
+
+/**
+ * The entries of `layout` as a shader body's externals, each by its key, with `also` beside them:
+ * `$uses(bound(layout, { toClip }))`. An entry is named only while TypeGPU resolves the body (in any other moment its
+ * value is the GPU's, and asking for it throws), so each is a getter it reads then.
+ */
+export function bound<E extends Record<string, TgpuLayoutEntry | null>>(
+	layout: TgpuBindGroupLayout<E>,
+	also: Record<string, unknown> = {},
+): Record<string, unknown> {
+	const externals: Record<string, unknown> = { ...also };
+	const entries = layout.$ as Record<string, unknown>;
+	for (const key of Object.keys(layout.entries))
+		Object.defineProperty(externals, key, { enumerable: true, get: () => entries[key] });
+	return externals;
+}
 
 /** A vertex layout: one array of `T` a draw steps through per instance or per vertex. */
 export const vertexLayout = tgpu.vertexLayout;

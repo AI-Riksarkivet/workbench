@@ -3,7 +3,7 @@
  * waveform's columns, the lanes, the segments and regions, a track's keyframes, the playhead). Hand-written rather than a
  * plotting library because the waveform must draw with WebGPU (#10) and needs nothing a quad does not give. The canvas is
  * a surface on the app's one device (`core/surface.ts`); the buffers, the layout and the pipeline are TypeGPU's, laid out
- * by their schemas, and the pipeline is `rects.pipeline.ts`.
+ * by their schemas, and the pipeline is `rects.pipeline.ts`, built once on the device (`core/pipelines.ts`).
  *
  * Rectangles are in CSS pixels from the canvas's top left, with straight (not premultiplied) colours. Drawn on demand:
  * nothing animates unless the caller draws again.
@@ -14,15 +14,17 @@
  */
 import type { FrameMeter } from './frame.ts';
 import { writeVertices, type VertexBuffer } from './core/buffers.ts';
+import { pipelinesOf } from './core/pipelines.ts';
 import { Surface, type SurfaceGpu } from './core/surface.ts';
 import type { RenderPipeline } from './core/shaders.ts';
-import { RECT_FLOATS, rectLayout, rectPipeline } from './rects.pipeline.ts';
+import { program, RECT_FLOATS, rectLayout, rectsLayout } from './rects.pipeline.ts';
 
 export { RECT_FLOATS };
 
 /** What the renderer holds on the device: dropped with it, made again on the next. */
 interface OnDevice {
 	gpu: SurfaceGpu;
+	/** The device's pipeline with this surface's view bound. */
 	pipeline: RenderPipeline;
 	instances: VertexBuffer<typeof rectLayout> | null;
 	bound: RenderPipeline | null;
@@ -40,7 +42,7 @@ export class RectRenderer {
 	 * A renderer on `canvas`, set up on the app's device as soon as there is one and again after a loss (`ready`, after
 	 * which the caller draws), or the reason it cannot draw (`refused`, no WebGPU here). `draw` is called at each frame
 	 * `requestFrame` asks for. `meter` times its frames while the performance readout is on (`frame.ts`); null, it adds
-	 * nothing.
+	 * nothing. A refusal is not final: `retry` asks for the app's device again.
 	 */
 	constructor(
 		canvas: HTMLCanvasElement,
@@ -75,7 +77,9 @@ export class RectRenderer {
 	}
 
 	static #setUp(gpu: SurfaceGpu): OnDevice {
-		const pipeline = rectPipeline(gpu);
+		const pipeline = pipelinesOf(gpu, program).with(
+			gpu.root.createBindGroup(rectsLayout, { view: gpu.view }),
+		);
 		return { gpu, pipeline, instances: null, bound: null, capacity: 0, held: null };
 	}
 
@@ -87,6 +91,11 @@ export class RectRenderer {
 	/** Draw at the next animation frame; several asks before it are one. */
 	requestFrame(): void {
 		this.#surface.requestFrame();
+	}
+
+	/** Ask for the app's device again after a refusal (`core/host.ts` `retryGpu`). */
+	retry(): void {
+		this.#surface.retry();
 	}
 
 	/** Draw `rects` (`RECT_FLOATS` floats each, `count` of them), then `over` (whole rectangles, drawn last), over a

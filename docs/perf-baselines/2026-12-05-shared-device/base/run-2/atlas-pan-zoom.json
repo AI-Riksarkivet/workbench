@@ -1,16 +1,16 @@
 {
-	"case": "graph-pan-zoom",
-	"what": "the demo corpus's graph, maximized: 40 pan steps then 20 wheel steps, 100 ms apart",
-	"commit": "1e175fe4",
+	"case": "atlas-pan-zoom",
+	"what": "the demo corpus's atlas, maximized: 40 pan steps then 20 wheel steps, 100 ms apart",
+	"commit": "826fc898",
 	"uncommittedChanges": true,
-	"base": "http://127.0.0.1:8860",
+	"base": "http://127.0.0.1:8894",
 	"headed": false,
 	"viewport": {
 		"width": 1600,
 		"height": 1000
 	},
 	"reading": {
-		"taken": "2026-12-05T11:12:00.382Z",
+		"taken": "2026-12-05T13:36:55.116Z",
 		"commit": null,
 		"commitNote": "the build does not carry its commit",
 		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
@@ -18,13 +18,13 @@
 		"window": 240,
 		"canvases": [
 			{
-				"name": "graph",
+				"name": "atlas",
 				"renderer": "typegpu",
 				"canvas": {
-					"cssWidth": 1550,
-					"cssHeight": 797,
-					"width": 1550,
-					"height": 797
+					"cssWidth": 1023,
+					"cssHeight": 582,
+					"width": 1023,
+					"height": 582
 				},
 				"adapter": {
 					"vendor": "nvidia",
@@ -36,10 +36,12 @@
 					"softwareBy": null
 				},
 				"drawn": {
-					"nodes": 10,
-					"edges": 9
+					"points": 10,
+					"pictures": 0,
+					"picture tiles MiB": 0,
+					"picture tiles held": 0
 				},
-				"drawCalls": 2,
+				"drawCalls": 1,
 				"drawCallsNote": null,
 				"frames": 61,
 				"rebuilds": null,
@@ -50,11 +52,11 @@
 						"ms": {
 							"count": 61,
 							"median": 0.09999990463256836,
-							"p95": 0.19999980926513672,
-							"p99": 0.3000001907348633,
-							"max": 0.3000001907348633,
-							"over16": 0,
-							"over33": 0
+							"p95": 0.20000028610229492,
+							"p99": 212.39999961853027,
+							"max": 212.39999961853027,
+							"over16": 1,
+							"over33": 1
 						}
 					},
 					"prepare": {
@@ -62,16 +64,16 @@
 						"ms": {
 							"count": 61,
 							"median": 0.09999990463256836,
-							"p95": 0.20000028610229492,
-							"p99": 0.40000009536743164,
-							"max": 0.40000009536743164,
+							"p95": 0.10000038146972656,
+							"p99": 0.5999999046325684,
+							"max": 0.5999999046325684,
 							"over16": 0,
 							"over33": 0
 						},
 						"carriedMs": null
 					},
 					"upload": {
-						"about": "every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas’s whose frame or whose own upload was running when it was made",
+						"about": "every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel",
 						"ms": {
 							"count": 61,
 							"median": 0,
@@ -83,20 +85,20 @@
 						},
 						"calls": {
 							"count": 61,
-							"total": 67,
+							"total": 64,
 							"median": 1,
 							"p95": 1,
-							"max": 7
+							"max": 4
 						},
 						"bytes": {
 							"count": 61,
-							"total": 3296,
-							"median": 48,
-							"p95": 48,
-							"max": 416
+							"total": 2072,
+							"median": 32,
+							"p95": 32,
+							"max": 152
 						},
-						"totalCalls": 67,
-						"totalBytes": 3296
+						"totalCalls": 64,
+						"totalBytes": 2072
 					},
 					"encode": {
 						"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
@@ -104,8 +106,8 @@
 							"count": 61,
 							"median": 0.10000038146972656,
 							"p95": 0.20000028610229492,
-							"p99": 0.7999997138977051,
-							"max": 0.7999997138977051,
+							"p99": 1.5,
+							"max": 1.5,
 							"over16": 0,
 							"over33": 0
 						}
@@ -114,24 +116,24 @@
 						"about": "timestamp queries: the render pass’s own begin and end on the GPU",
 						"ms": {
 							"count": 61,
-							"median": 0.01728,
-							"p95": 0.018592,
-							"p99": 0.042016,
-							"max": 0.042016,
+							"median": 0.008192,
+							"p95": 0.009568,
+							"p99": 0.010848,
+							"max": 0.010848,
 							"over16": 0,
 							"over33": 0
 						},
-						"resolutionMs": 0.00003199999999999731
+						"resolutionMs": 0.00003199999999999904
 					},
 					"done": {
 						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
 						"ms": {
 							"count": 61,
-							"median": 3.5,
-							"p95": 13.400000095367432,
-							"p99": 29,
-							"max": 29,
-							"over16": 3,
+							"median": 3.799999713897705,
+							"p95": 4.5,
+							"p99": 10.600000381469727,
+							"max": 10.600000381469727,
+							"over16": 0,
 							"over33": 0
 						},
 						"backlogMax": 1
@@ -139,10 +141,10 @@
 				},
 				"cpuMs": {
 					"count": 61,
-					"median": 0.19999980926513672,
-					"p95": 0.40000009536743164,
-					"p99": 1.1999998092651367,
-					"max": 1.1999998092651367,
+					"median": 0.20000028610229492,
+					"p95": 0.3000001907348633,
+					"p99": 2.200000286102295,
+					"max": 2.200000286102295,
 					"over16": 0,
 					"over33": 0
 				},
@@ -176,27 +178,41 @@
 		"longAnimationFrames": {
 			"about": "the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
 			"supported": true,
-			"count": 2,
+			"count": 3,
 			"recent": [
 				{
-					"at": 114.09999990463257,
-					"durationMs": 60,
-					"blockingMs": 4.6,
-					"beforeRenderingMs": 58.30000019073486,
+					"at": 6.300000190734863,
+					"durationMs": 127.89999961853027,
+					"blockingMs": 41,
+					"beforeRenderingMs": 127.7999997138977,
 					"scripts": [
 						{
 							"invoker": "import.then",
-							"sourceURL": "http://127.0.0.1:8860/_app/immutable/entry/app.DJYlgRN9.js",
+							"sourceURL": "http://127.0.0.1:8894/_app/immutable/entry/start.BB-bnxmh.js",
 							"sourceFunctionName": "",
-							"durationMs": 52.90000009536743
+							"durationMs": 86.30000019073486
 						}
 					]
 				},
 				{
-					"at": 229.5,
-					"durationMs": 174.19999980926514,
+					"at": 248.5,
+					"durationMs": 70.19999980926514,
+					"blockingMs": 7.8,
+					"beforeRenderingMs": 68.59999990463257,
+					"scripts": [
+						{
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8894/_app/immutable/entry/app.L_VLoPj2.js",
+							"sourceFunctionName": "",
+							"durationMs": 56.19999980926514
+						}
+					]
+				},
+				{
+					"at": 379.90000009536743,
+					"durationMs": 184.2999997138977,
 					"blockingMs": 0,
-					"beforeRenderingMs": 171.90000009536743,
+					"beforeRenderingMs": 180.59999990463257,
 					"scripts": []
 				}
 			]
@@ -206,7 +222,7 @@
 			"intervalMs": {
 				"count": 240,
 				"median": 16.69999999999891,
-				"p95": 16.799999999999272,
+				"p95": 16.700000000000728,
 				"p99": 16.80000000000109,
 				"max": 16.80000000000109,
 				"over16": 149,

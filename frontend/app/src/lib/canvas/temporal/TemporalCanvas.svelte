@@ -164,18 +164,15 @@
 	// ── the annotations: a recording's rows are read here; a video's with its frame, through the stage ──
 	let alive = true;
 	/** What this canvas attached the controller to: a canvas mounted again (the page narrowing moves it) attaches its
-	 *  own before this one is destroyed, and this one must not take that away. */
-	let attachedCtx: PixiContext | null = null;
+	 *  own before this one is destroyed, and this one must not take that away. A video's shapes are let go of by the
+	 *  stage that drew them (`onstage`), before they are destroyed. */
 	let attachedTable: unknown = null;
 	onDestroy(() => {
 		alive = false;
 		if (controller.timeKeys === timeKey) controller.timeKeys = null;
 		if (controller.seekTime === seek) controller.seekTime = null;
 		if (controller.timeGesture === holdsRegion) controller.timeGesture = null;
-		if (kind === 'video' && controller.ctx !== null && controller.ctx === attachedCtx) {
-			controller.setTrackMode(false);
-			controller.detach();
-		} else if (kind === 'audio' && controller.table !== null && controller.table === attachedTable)
+		if (kind === 'audio' && controller.table !== null && controller.table === attachedTable)
 			controller.detachTable();
 	});
 
@@ -261,6 +258,8 @@
 		// A box is kept within the picture it is drawn on.
 		im.frameOf = () => ({ width: image.imageWidth, height: image.imageHeight });
 		im.onGestureStart = holdFrame;
+		/** The stage was put away: its shapes are destroyed, and a load that lands after it attaches nothing. */
+		let gone = false;
 		void (async () => {
 			const loaded = await loadAnnotations(
 				annotationsUrl,
@@ -272,7 +271,7 @@
 						}
 					: undefined,
 			);
-			if (!alive) return;
+			if (!alive || gone) return;
 			if (!loaded.ok) {
 				onerror?.(loaded.detail, loaded.status);
 				return;
@@ -281,7 +280,6 @@
 			shapes.sync();
 			controller.frameTolerance = 0.5 / fps;
 			controller.attach(ctx, loaded.data.table, annotationsUrl, loaded.data.version);
-			attachedCtx = ctx;
 			controller.setTrackMode(true);
 			controller.setTimeCursor(media?.currentTime ?? 0);
 			image.showVideoFrame();
@@ -289,7 +287,15 @@
 		})();
 		watchFrames();
 		return () => {
+			gone = true;
 			stage = null;
+			// The controller lets go of these shapes before they are destroyed: the stage is put away before this canvas's
+			// own teardown runs, and a track drawn at the playhead must not be synced onto a destroyed layer. A canvas
+			// mounted again in its place has attached its own, which is left alone.
+			if (controller.ctx === ctx) {
+				controller.detach();
+				controller.setTrackMode(false);
+			}
 			im.destroy();
 			shapes.destroy();
 			interaction = undefined;

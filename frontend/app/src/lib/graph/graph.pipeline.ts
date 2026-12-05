@@ -3,8 +3,10 @@
  * uniform: the edges as instanced ribbons (`graph-edges.*.wgsl`), the nodes as instanced round sprites
  * (`graph-nodes.*.wgsl`), through one helper to clip space (`graph-clip.wgsl`).
  */
-import type { PipelineGpu, Program } from '#lib/gpu/core/programs.ts';
+import type { Program } from '#lib/gpu/core/pipelines.ts';
 import {
+	bindGroupLayout,
+	bound,
 	d,
 	fragmentFn,
 	premultipliedTarget,
@@ -13,8 +15,8 @@ import {
 	wgsl,
 	wgslFn,
 	type RenderPipeline,
-	type Uniform,
 } from '#lib/gpu/core/shaders.ts';
+import { View } from '#lib/gpu/core/view.ts';
 
 /** The uniforms both pipelines read; their layout is the schema's. The canvas's size is the surface's view. */
 export const GraphUniforms = d.struct({
@@ -37,74 +39,69 @@ export const colourLayout = vertexLayout(d.disarrayOf(d.unorm8x4), 'instance');
 /** The state enum in `.x`, its one byte padded to the four a vertex attribute takes. */
 export const stateLayout = vertexLayout(d.disarrayOf(d.uint8x4), 'instance');
 
-/** The edge and node pipelines on `gpu`, reading `uniforms`, built now rather than at their first draw. */
-export function graphPipelines(
-	{ root, format, view }: PipelineGpu,
-	uniforms: Uniform<typeof GraphUniforms>,
-): { edgePipeline: RenderPipeline; nodePipeline: RenderPipeline } {
-	const toClip = wgslFn([d.vec2f], d.vec4f)(wgsl('graph/graph-clip')).$uses({ view });
-	const vsEdge = vertexFn({
-		in: { vi: d.builtin.vertexIndex, seg: d.vec4f },
-		out: { pos: d.builtin.position },
-	})(wgsl('graph/graph-edges.vertex')).$uses({ u: uniforms, view, toClip });
-	const fsEdge = fragmentFn({ in: {}, out: d.vec4f })(wgsl('graph/graph-edges.fragment')).$uses({
-		u: uniforms,
-	});
-	const vsNode = vertexFn({
-		in: {
-			vi: d.builtin.vertexIndex,
-			iPos: d.vec2f,
-			iSize: d.f32,
-			iColor: d.vec4f,
-			iState: d.vec4u,
-		},
-		out: {
-			pos: d.builtin.position,
-			rgb: d.vec3f,
-			quad: d.vec2f,
-			state: d.interpolate('flat', d.u32),
-		},
-	})(wgsl('graph/graph-nodes.vertex')).$uses({ u: uniforms, view, toClip });
-	const fsNode = fragmentFn({
-		in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
-		out: d.vec4f,
-	})(wgsl('graph/graph-nodes.fragment')).$uses({ u: uniforms });
+/** What both pipelines read: the graph's uniforms and the surface's view. */
+export const graphLayout = bindGroupLayout({
+	u: { uniform: GraphUniforms },
+	view: { uniform: View },
+});
 
-	const edgePipeline = root
-		.createRenderPipeline({
-			attribs: { seg: edgeLayout.attrib },
-			vertex: vsEdge,
-			fragment: fsEdge,
-			targets: premultipliedTarget(format),
-			primitive: { topology: 'triangle-list' },
-		})
-		.$name('graph edges');
-	const nodePipeline = root
-		.createRenderPipeline({
-			attribs: {
-				iPos: positionLayout.attrib,
-				iSize: sizeLayout.attrib,
-				iColor: colourLayout.attrib,
-				iState: stateLayout.attrib,
-			},
-			vertex: vsNode,
-			fragment: fsNode,
-			targets: premultipliedTarget(format),
-			primitive: { topology: 'triangle-list' },
-		})
-		.$name('graph nodes');
-	edgePipeline.initSync();
-	nodePipeline.initSync();
-	return { edgePipeline, nodePipeline };
-}
-
-export const program: Program = {
+/** The edge and node pipelines, built now rather than at their first draw. */
+export const program: Program<{ edgePipeline: RenderPipeline; nodePipeline: RenderPipeline }> = {
 	name: 'graph',
-	build: (gpu) => {
-		const { edgePipeline, nodePipeline } = graphPipelines(
-			gpu,
-			gpu.root.createUniform(GraphUniforms),
+	build: ({ root, format }) => {
+		const toClip = wgslFn([d.vec2f], d.vec4f)(wgsl('graph/graph-clip')).$uses(bound(graphLayout));
+		const vsEdge = vertexFn({
+			in: { vi: d.builtin.vertexIndex, seg: d.vec4f },
+			out: { pos: d.builtin.position },
+		})(wgsl('graph/graph-edges.vertex')).$uses(bound(graphLayout, { toClip }));
+		const fsEdge = fragmentFn({ in: {}, out: d.vec4f })(wgsl('graph/graph-edges.fragment')).$uses(
+			bound(graphLayout),
 		);
-		return [edgePipeline, nodePipeline];
+		const vsNode = vertexFn({
+			in: {
+				vi: d.builtin.vertexIndex,
+				iPos: d.vec2f,
+				iSize: d.f32,
+				iColor: d.vec4f,
+				iState: d.vec4u,
+			},
+			out: {
+				pos: d.builtin.position,
+				rgb: d.vec3f,
+				quad: d.vec2f,
+				state: d.interpolate('flat', d.u32),
+			},
+		})(wgsl('graph/graph-nodes.vertex')).$uses(bound(graphLayout, { toClip }));
+		const fsNode = fragmentFn({
+			in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
+			out: d.vec4f,
+		})(wgsl('graph/graph-nodes.fragment')).$uses(bound(graphLayout));
+
+		const edgePipeline = root
+			.createRenderPipeline({
+				attribs: { seg: edgeLayout.attrib },
+				vertex: vsEdge,
+				fragment: fsEdge,
+				targets: premultipliedTarget(format),
+				primitive: { topology: 'triangle-list' },
+			})
+			.$name('graph edges');
+		const nodePipeline = root
+			.createRenderPipeline({
+				attribs: {
+					iPos: positionLayout.attrib,
+					iSize: sizeLayout.attrib,
+					iColor: colourLayout.attrib,
+					iState: stateLayout.attrib,
+				},
+				vertex: vsNode,
+				fragment: fsNode,
+				targets: premultipliedTarget(format),
+				primitive: { topology: 'triangle-list' },
+			})
+			.$name('graph nodes');
+		edgePipeline.initSync();
+		nodePipeline.initSync();
+		return { edgePipeline, nodePipeline };
 	},
 };

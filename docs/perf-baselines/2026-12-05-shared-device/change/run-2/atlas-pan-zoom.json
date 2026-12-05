@@ -1,16 +1,16 @@
 {
 	"case": "atlas-pan-zoom",
 	"what": "the demo corpus's atlas, maximized: 40 pan steps then 20 wheel steps, 100 ms apart",
-	"commit": "1e175fe4",
+	"commit": "826fc898",
 	"uncommittedChanges": true,
-	"base": "http://127.0.0.1:8860",
+	"base": "http://127.0.0.1:8890",
 	"headed": false,
 	"viewport": {
 		"width": 1600,
 		"height": 1000
 	},
 	"reading": {
-		"taken": "2026-12-05T10:56:09.522Z",
+		"taken": "2026-12-05T13:37:28.766Z",
 		"commit": null,
 		"commitNote": "the build does not carry its commit",
 		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
@@ -53,10 +53,10 @@
 							"count": 61,
 							"median": 0.09999990463256836,
 							"p95": 0.20000028610229492,
-							"p99": 197.69999980926514,
-							"max": 197.69999980926514,
-							"over16": 1,
-							"over33": 1
+							"p99": 0.2999997138977051,
+							"max": 0.2999997138977051,
+							"over16": 0,
+							"over33": 0
 						}
 					},
 					"prepare": {
@@ -65,15 +65,15 @@
 							"count": 61,
 							"median": 0.09999990463256836,
 							"p95": 0.20000028610229492,
-							"p99": 0.5,
-							"max": 0.5,
+							"p99": 0.6000003814697266,
+							"max": 0.6000003814697266,
 							"over16": 0,
 							"over33": 0
 						},
 						"carriedMs": null
 					},
 					"upload": {
-						"about": "every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel",
+						"about": "every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas’s whose frame or whose own upload was running when it was made",
 						"ms": {
 							"count": 61,
 							"median": 0,
@@ -85,29 +85,29 @@
 						},
 						"calls": {
 							"count": 61,
-							"total": 64,
+							"total": 65,
 							"median": 1,
 							"p95": 1,
-							"max": 4
+							"max": 5
 						},
 						"bytes": {
 							"count": 61,
-							"total": 2072,
-							"median": 32,
-							"p95": 32,
-							"max": 152
+							"total": 1608,
+							"median": 24,
+							"p95": 24,
+							"max": 168
 						},
-						"totalCalls": 64,
-						"totalBytes": 2072
+						"totalCalls": 65,
+						"totalBytes": 1608
 					},
 					"encode": {
 						"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
 						"ms": {
 							"count": 61,
-							"median": 0.19999980926513672,
-							"p95": 0.3000001907348633,
-							"p99": 0.9000000953674316,
-							"max": 0.9000000953674316,
+							"median": 0.09999990463256836,
+							"p95": 0.2999997138977051,
+							"p99": 0.7999997138977051,
+							"max": 0.7999997138977051,
 							"over16": 0,
 							"over33": 0
 						}
@@ -116,10 +116,10 @@
 						"about": "timestamp queries: the render pass’s own begin and end on the GPU",
 						"ms": {
 							"count": 61,
-							"median": 0.0088,
-							"p95": 0.010944,
-							"p99": 0.01776,
-							"max": 0.01776,
+							"median": 0.008096,
+							"p95": 0.009504,
+							"p99": 0.010272,
+							"max": 0.010272,
 							"over16": 0,
 							"over33": 0
 						},
@@ -129,20 +129,20 @@
 						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
 						"ms": {
 							"count": 61,
-							"median": 2.0999999046325684,
-							"p95": 22.699999809265137,
-							"p99": 80.40000009536743,
-							"max": 80.40000009536743,
-							"over16": 4,
-							"over33": 2
+							"median": 3.4000000953674316,
+							"p95": 4.800000190734863,
+							"p99": 9.899999618530273,
+							"max": 9.899999618530273,
+							"over16": 0,
+							"over33": 0
 						},
 						"backlogMax": 1
 					}
 				},
 				"cpuMs": {
 					"count": 61,
-					"median": 0.20000028610229492,
-					"p95": 0.5,
+					"median": 0.19999980926513672,
+					"p95": 0.40000009536743164,
 					"p99": 1.4000000953674316,
 					"max": 1.4000000953674316,
 					"over16": 0,
@@ -181,24 +181,24 @@
 			"count": 2,
 			"recent": [
 				{
-					"at": 235.5,
-					"durationMs": 73.5,
-					"blockingMs": 12.3,
-					"beforeRenderingMs": 71.59999990463257,
+					"at": 262.09999990463257,
+					"durationMs": 71.5,
+					"blockingMs": 15.6,
+					"beforeRenderingMs": 69.90000009536743,
 					"scripts": [
 						{
 							"invoker": "import.then",
-							"sourceURL": "http://127.0.0.1:8860/_app/immutable/entry/app.BtY7vWxM.js",
+							"sourceURL": "http://127.0.0.1:8890/_app/immutable/entry/app.3j2y8GIk.js",
 							"sourceFunctionName": "",
-							"durationMs": 60.40000009536743
+							"durationMs": 63.90000009536743
 						}
 					]
 				},
 				{
-					"at": 413.90000009536743,
-					"durationMs": 172.09999990463257,
+					"at": 395.2999997138977,
+					"durationMs": 175.80000019073486,
 					"blockingMs": 0,
-					"beforeRenderingMs": 169.2999997138977,
+					"beforeRenderingMs": 173.40000009536743,
 					"scripts": []
 				}
 			]
@@ -208,10 +208,10 @@
 			"intervalMs": {
 				"count": 240,
 				"median": 16.69999999999891,
-				"p95": 16.700000000000728,
-				"p99": 16.799999999999272,
+				"p95": 16.799999999999272,
+				"p99": 16.80000000000109,
 				"max": 16.80000000000109,
-				"over16": 148,
+				"over16": 143,
 				"over33": 0
 			},
 			"refreshMs": 16.69999999999891,

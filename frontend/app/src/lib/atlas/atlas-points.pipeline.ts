@@ -3,8 +3,10 @@
  * sprite, its opacity from its membership state, and left out where a picture stands for its cell
  * (`atlas-points.*.wgsl`).
  */
-import type { PipelineGpu, Program } from '#lib/gpu/core/programs.ts';
+import type { PipelineGpu, Program } from '#lib/gpu/core/pipelines.ts';
 import {
+	bindGroupLayout,
+	bound,
 	d,
 	fragmentFn,
 	premultipliedTarget,
@@ -15,6 +17,7 @@ import {
 	type RenderPipeline,
 	type Uniform,
 } from '#lib/gpu/core/shaders.ts';
+import { View } from '#lib/gpu/core/view.ts';
 import { ScatterUniforms } from './scatter-uniforms.ts';
 
 // One instance per point, each attribute in a buffer of its own so each is re-uploaded alone.
@@ -39,7 +42,7 @@ export const Cover = d.struct({
 export const COVER_WORDS = 1024;
 export const CoverBits = d.arrayOf(d.u32, COVER_WORDS);
 
-/** What the dot pipeline reads besides the view. */
+/** What the dot pipeline reads besides the view, made by a map of its own. */
 export interface PointsInputs {
 	uniforms: Uniform<typeof ScatterUniforms>;
 	cover: Uniform<typeof Cover>;
@@ -55,42 +58,45 @@ export function pointsInputs({ root }: PipelineGpu): PointsInputs {
 	};
 }
 
-/** The dot pipeline on `gpu`, reading `inputs`, built now rather than at its first draw. */
-export function pointsPipeline(
-	{ root, format, view }: PipelineGpu,
-	{ uniforms, cover, coverBits }: PointsInputs,
-): RenderPipeline {
-	const vertex = vertexFn({
-		in: { vi: d.builtin.vertexIndex, iPos: d.vec2f, iColor: d.vec4f, iState: d.vec4u },
-		out: {
-			pos: d.builtin.position,
-			rgb: d.vec3f, // per-point category hue
-			quad: d.vec2f, // [-0.5,0.5] local, for the round mask
-			state: d.interpolate('flat', d.u32), // membership enum
-		},
-	})(wgsl('atlas/atlas-points.vertex')).$uses({ u: uniforms, view, cv: cover, bits: coverBits });
-	const fragment = fragmentFn({
-		in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
-		out: d.vec4f,
-	})(wgsl('atlas/atlas-points.fragment')).$uses({ u: uniforms });
-	const pipeline = root
-		.createRenderPipeline({
-			attribs: {
-				iPos: positionLayout.attrib,
-				iColor: colourLayout.attrib,
-				iState: stateLayout.attrib,
-			},
-			vertex,
-			fragment,
-			targets: premultipliedTarget(format),
-			primitive: { topology: 'triangle-list' },
-		})
-		.$name('atlas points');
-	pipeline.initSync();
-	return pipeline;
-}
+/** What the dot pipeline reads: the map's uniforms and its picture cells, and the surface's view. */
+export const pointsLayout = bindGroupLayout({
+	u: { uniform: ScatterUniforms },
+	view: { uniform: View },
+	cv: { uniform: Cover },
+	bits: { storage: CoverBits, access: 'readonly' },
+});
 
-export const program: Program = {
+/** The dot pipeline, built now rather than at its first draw. */
+export const program: Program<RenderPipeline> = {
 	name: 'atlas points',
-	build: (gpu) => [pointsPipeline(gpu, pointsInputs(gpu))],
+	build: ({ root, format }) => {
+		const vertex = vertexFn({
+			in: { vi: d.builtin.vertexIndex, iPos: d.vec2f, iColor: d.vec4f, iState: d.vec4u },
+			out: {
+				pos: d.builtin.position,
+				rgb: d.vec3f, // per-point category hue
+				quad: d.vec2f, // [-0.5,0.5] local, for the round mask
+				state: d.interpolate('flat', d.u32), // membership enum
+			},
+		})(wgsl('atlas/atlas-points.vertex')).$uses(bound(pointsLayout));
+		const fragment = fragmentFn({
+			in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
+			out: d.vec4f,
+		})(wgsl('atlas/atlas-points.fragment')).$uses(bound(pointsLayout));
+		const pipeline = root
+			.createRenderPipeline({
+				attribs: {
+					iPos: positionLayout.attrib,
+					iColor: colourLayout.attrib,
+					iState: stateLayout.attrib,
+				},
+				vertex,
+				fragment,
+				targets: premultipliedTarget(format),
+				primitive: { topology: 'triangle-list' },
+			})
+			.$name('atlas points');
+		pipeline.initSync();
+		return pipeline;
+	},
 };

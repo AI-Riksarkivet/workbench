@@ -800,3 +800,65 @@ test('a frame the video presents after the press, before the seek that holds its
 		.toBe(true);
 	await expect(strip(page).locator('[data-row="objects"]')).toHaveAttribute('data-markers', '1');
 });
+
+test('a video’s item holding a track, left while it opens, as it is drawn and once it is ready, is put away with no error', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	// One track of two keyframes, so the canvas has a track to stop drawing when it is put away.
+	const rows = [0, 1].map((t) => ({
+		id: `k${t}`,
+		shape_type: 'bbox',
+		x: 20 + t * 10,
+		y: 20,
+		width: 40,
+		height: 30,
+		rotation: 0,
+		polygon: [],
+		t_start: t,
+		t_end: t,
+		text: '',
+		parent_id: '',
+		char_start: null,
+		char_end: null,
+		label: 'cart',
+		status: 'accepted',
+		source: 'human',
+		reviewer: '',
+		confidence: null,
+		uncertainty: null,
+		model_version: '',
+		group: 'trk-0',
+		metadata: '',
+		links: '',
+	}));
+	await page.route('**/api/annotations/**', async (route) => {
+		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
+			return route.fallback();
+		await route.fulfill({
+			body: Buffer.from(ipc(rows, [])),
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '0',
+			},
+		});
+	});
+	await page.goto('/projects/films?project=films');
+	const item = page.locator('a[href*="/tasks/films-t1"]').first();
+	const frame = page.getByTestId('video-frame');
+	// Each stage of the opening the canvas can be left at: the page shown, the frame's stage made, and the track drawn
+	// at the playhead. The suite fails the test on any error the page throws while it puts the canvas away.
+	const stages: (() => Promise<void>)[] = [
+		() => expect(frame).toBeVisible(),
+		() => expect(frame.getByTestId('pixi-canvas')).toHaveAttribute('data-renderer', 'webgpu'),
+		() => expect(page.getByTestId('annotation-list').getByTestId('track-number')).toHaveCount(1),
+	];
+	for (const reached of stages) {
+		await item.click();
+		await reached();
+		await page.goBack();
+		await expect(item).toBeVisible();
+	}
+	await expect(frame).toHaveCount(0);
+});

@@ -1,7 +1,7 @@
 /**
  * The view every surface's shaders read (`docs/design/renderer.md` §2.2, §6.1 item 9): the canvas's size in CSS pixels
  * and in device pixels, and the deterministic-coverage switch. One uniform per surface, written when its size changes;
- * a pipeline that reads it names it `view` in its shaders.
+ * a pipeline reads it as the `view` entry of its bind group layout, which each renderer fills with its surface's.
  */
 import { d } from 'typegpu';
 

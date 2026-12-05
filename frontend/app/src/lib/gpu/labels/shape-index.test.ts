@@ -28,6 +28,7 @@ function layer(rows: Row[]): PickSource {
 		rows.length,
 	);
 	return {
+		reach: Math.max(0, ...rows.map((row) => row.reach ?? 0)),
 		near: (minX, minY, maxX, maxY) => index.search(minX, minY, maxX, maxY),
 		shape: (i: number, out: PickShape) => {
 			const row = rows[i]!;

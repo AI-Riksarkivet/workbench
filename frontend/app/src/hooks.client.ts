@@ -14,14 +14,13 @@ import { startPerf } from '#lib/gpu/perf.ts';
  * canvases agree; an answer later than `ADAPTER_WAIT_MS` lets the app start, and the canvases refuse plainly if no
  * adapter comes. The performance readout's switch is read from the address the app started at (`#lib/gpu/perf.ts`).
  *
- * `__workbenchShaders` builds every render pipeline the app has and compiles every shader in its registry on the app's
- * device (`#lib/gpu/core/programs.ts`), for the browser suite's shader test; its module is loaded only when it is called.
+ * The browser suite's hooks into the GPU layer (`#lib/gpu/core/test-hooks.ts`) are installed only in a build for the
+ * suite (`vite build --mode e2e`, its `test:e2e`) or for development: the condition is the build's own constant, so a
+ * production build leaves the branch and the module it imports out.
  */
 export const init: ClientInit = async () => {
-	Object.assign(globalThis, {
-		__workbenchShaders: () =>
-			import('#lib/gpu/core/programs.ts').then((programs) => programs.checkShaders()),
-	});
+	if (import.meta.env.DEV || import.meta.env.MODE === 'e2e')
+		(await import('#lib/gpu/core/test-hooks.ts')).installTestHooks();
 	startPerf(new URL(location.href));
 	const reason = missingAtOnce() ?? (await answerWithin(gpuUnsupportedReason(), ADAPTER_WAIT_MS));
 	if (reason === null) return;

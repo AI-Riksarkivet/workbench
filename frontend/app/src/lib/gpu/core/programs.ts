@@ -2,51 +2,39 @@
  * Every render pipeline the app draws with, built and compiled on the app's device in one call (`docs/design/renderer.md`
  * §6.1 item 8), for the browser suite's shader test: no shader can land that it does not compile.
  *
- * A renderer declares its pipelines in a `*.pipeline.ts` module beside it, which exports `program`: its name and a
- * `build` that makes them on a device with resources of their own. The renderer builds the same pipelines through the
- * same functions with its own resources. `checkShaders` builds every program found under `src/lib`, captures each
- * shader module the browser compiles and every validation error, and names every shader in the registry
- * (`shaders.ts`) no program took: one a pipeline never reaches is never compiled, so it is reported, not passed over.
+ * A renderer declares its pipelines in a `*.pipeline.ts` module beside it, which exports `program` (`pipelines.ts`): the
+ * renderer draws with what `program.build` makes, once per device. `checkShaders` builds every program found under
+ * `src/lib` afresh, outside the device's cache, and answers for every shader in the registry (`shaders.ts`): how many
+ * shader modules the builds that took it made, and every error and warning the browser's compiler gave those modules.
+ * A shader no pipeline takes is in no module, so it is reported, not passed over. A pipeline reads its resources through
+ * a bind group layout, so a build makes no buffer, texture or sampler, and leaves nothing on the device but the
+ * pipeline and its modules, which the device keeps until it goes.
  *
- * Loaded only when asked (`hooks.client.ts` imports it on demand), so no page carries it otherwise.
+ * Loaded only by the browser suite's hooks (`test-hooks.ts`), which no production build carries.
  */
-import type { TgpuRenderPipeline, TgpuRoot, TgpuUniform } from 'typegpu';
 import { acquireGpu } from './host.ts';
+import type { Program } from './pipelines.ts';
 import { noteShaders, shaderNames } from './shaders.ts';
-import { View } from './view.ts';
 
-/** What a pipeline is made on: the device's root, the canvas's format and the surface's view. */
-export interface PipelineGpu {
-	readonly root: TgpuRoot;
-	readonly format: GPUTextureFormat;
-	readonly view: TgpuUniform<typeof View>;
-}
-
-/** A renderer's pipelines, made on `gpu` with resources of their own. */
-export interface Program {
-	readonly name: string;
-	build(gpu: PipelineGpu): TgpuRenderPipeline[];
-}
-
-/** One compiled shader module: its label and the errors and warnings the browser's compiler gave. */
-export interface CompiledShader {
-	label: string;
+/** One shader of the registry: the modules it was compiled into, and the compiler's errors and warnings on them. */
+export interface ShaderReport {
+	name: string;
+	modules: number;
 	messages: string[];
 }
 
 export interface ShaderCheck {
-	/** The programs built. */
-	programs: string[];
-	/** Every shader module the builds made, compiled. */
-	compiled: CompiledShader[];
-	/** Validation errors the builds raised (a pipeline whose module did not compile is one). */
+	/** Every shader in the registry. */
+	shaders: ShaderReport[];
+	/** Validation errors the builds raised, and a build that threw (a pipeline whose module did not compile is one). */
 	errors: string[];
-	/** Shaders in the registry no program took: never compiled. */
-	untaken: string[];
 }
 
 const PROGRAMS = Object.values(
-	import.meta.glob<Program>('/src/lib/**/*.pipeline.ts', { import: 'program', eager: true }),
+	import.meta.glob<Program<unknown>>('/src/lib/**/*.pipeline.ts', {
+		import: 'program',
+		eager: true,
+	}),
 );
 
 /** Build every program on the app's device and compile every shader module they make. */
@@ -54,24 +42,24 @@ export async function checkShaders(): Promise<ShaderCheck> {
 	const gpu = await acquireGpu();
 	if ('reason' in gpu) throw new Error(gpu.reason);
 	const { device, root, format } = gpu;
-	const view = root.createUniform(View);
-	const made: { label: string; info: Promise<GPUCompilationInfo> }[] = [];
-	const createShaderModule = device.createShaderModule;
-	// Covered on this one device for the builds alone, and shown through again after.
-	device.createShaderModule = (descriptor: GPUShaderModuleDescriptor) => {
-		const module = createShaderModule.call(device, descriptor);
-		made.push({ label: descriptor.label ?? '', info: module.getCompilationInfo() });
-		return module;
-	};
-	const taken = new Set<string>();
+	const builds: { taken: Set<string>; modules: GPUShaderModule[] }[] = [];
 	const errors: string[] = [];
+	const createShaderModule = device.createShaderModule;
 	device.pushErrorScope('validation');
 	try {
 		for (const program of PROGRAMS) {
+			const build = { taken: new Set<string>(), modules: [] as GPUShaderModule[] };
+			builds.push(build);
+			// Covered on this one device for this build alone, and shown through again after.
+			device.createShaderModule = (descriptor: GPUShaderModuleDescriptor) => {
+				const module = createShaderModule.call(device, descriptor);
+				build.modules.push(module);
+				return module;
+			};
 			try {
 				noteShaders(
-					(name) => taken.add(name),
-					() => program.build({ root, format, view }),
+					(name) => build.taken.add(name),
+					() => program.build({ root, format }),
 				);
 			} catch (error) {
 				errors.push(`${program.name}: ${error instanceof Error ? error.message : String(error)}`);
@@ -82,19 +70,22 @@ export async function checkShaders(): Promise<ShaderCheck> {
 	}
 	const scoped = await device.popErrorScope();
 	if (scoped) errors.push(scoped.message);
-	view.buffer.destroy();
-	const compiled = await Promise.all(
-		made.map(async ({ label, info }) => ({
-			label,
-			messages: (await info).messages
-				.filter((m) => m.type === 'error' || m.type === 'warning')
-				.map((m) => `${m.type} ${m.lineNum}:${m.linePos} ${m.message}`),
-		})),
+	const reports = new Map<string, ShaderReport>(
+		shaderNames().map((name) => [name, { name, modules: 0, messages: [] }]),
 	);
-	return {
-		programs: PROGRAMS.map((program) => program.name),
-		compiled,
-		errors,
-		untaken: shaderNames().filter((name) => !taken.has(name)),
-	};
+	for (const { taken, modules } of builds) {
+		const messages = (await Promise.all(modules.map((m) => m.getCompilationInfo()))).flatMap(
+			(info) =>
+				info.messages
+					.filter((m) => m.type === 'error' || m.type === 'warning')
+					.map((m) => `${m.type} ${m.lineNum}:${m.linePos} ${m.message}`),
+		);
+		for (const name of taken) {
+			const report = reports.get(name);
+			if (!report) continue;
+			report.modules += modules.length;
+			report.messages.push(...messages);
+		}
+	}
+	return { shaders: [...reports.values()], errors };
 }

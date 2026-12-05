@@ -3,8 +3,10 @@
  * one texture array of tiles, framed in its point's colour, with its count drawn from a digit strip
  * (`atlas-pictures.*.wgsl`).
  */
-import type { PipelineGpu, Program } from '#lib/gpu/core/programs.ts';
+import type { Program } from '#lib/gpu/core/pipelines.ts';
 import {
+	bindGroupLayout,
+	bound,
 	d,
 	fragmentFn,
 	premultipliedTarget,
@@ -13,8 +15,8 @@ import {
 	wgsl,
 	type RenderPipeline,
 	type Root,
-	type Uniform,
 } from '#lib/gpu/core/shaders.ts';
+import { View } from '#lib/gpu/core/view.ts';
 import { TILE_CAP, TILE_PX } from './atlas-thumbs.ts';
 import { ScatterUniforms } from './scatter-uniforms.ts';
 
@@ -52,88 +54,73 @@ export function digitsTexture(root: Root, width: number, height: number) {
 		.$usage('sampled', 'render');
 }
 
-/** What the picture pipeline reads besides the view. */
-export interface PicturesInputs {
-	uniforms: Uniform<typeof ScatterUniforms>;
-	thumbUniforms: Uniform<typeof ThumbUniforms>;
-	tiles: ReturnType<typeof tilesTexture>;
-	digits: ReturnType<typeof digitsTexture>;
-}
+/** What the picture pipeline reads: the map's uniforms, the surface's view, the pictures' own uniforms, the tiles, the
+ *  digit strip and the sampler both are read through. */
+export const picturesLayout = bindGroupLayout({
+	u: { uniform: ScatterUniforms },
+	view: { uniform: View },
+	t: { uniform: ThumbUniforms },
+	tiles: { texture: d.texture2dArray(d.f32) },
+	digits: { texture: d.texture2d(d.f32) },
+	smp: { sampler: 'filtering' },
+});
 
-/** The picture pipeline on `gpu`, reading `inputs`, built now rather than at its first draw. */
-export function picturesPipeline(
-	{ root, format, view }: PipelineGpu,
-	{ uniforms, thumbUniforms, tiles, digits }: PicturesInputs,
-): RenderPipeline {
-	const vertex = vertexFn({
-		in: {
-			vi: d.builtin.vertexIndex,
-			iCenter: d.vec2f,
-			iHalf: d.vec2f,
-			iUv: d.vec2f,
-			iTile: d.u32,
-			iState: d.u32,
-			iCount: d.u32,
-			iRgb: d.vec4f,
-		},
-		out: {
-			pos: d.builtin.position,
-			local: d.vec2f, // 0..1 across the quad, y down
-			size: d.vec2f, // the quad's size, device px
-			uvMax: d.vec2f,
-			rgb: d.vec3f,
-			tile: d.interpolate('flat', d.u32),
-			state: d.interpolate('flat', d.u32),
-			count: d.interpolate('flat', d.u32),
-		},
-	})(wgsl('atlas/atlas-pictures.vertex')).$uses({ u: uniforms, view });
-	const fragment = fragmentFn({
-		in: {
-			local: d.vec2f,
-			size: d.vec2f,
-			uvMax: d.vec2f,
-			rgb: d.vec3f,
-			tile: d.interpolate('flat', d.u32),
-			state: d.interpolate('flat', d.u32),
-			count: d.interpolate('flat', d.u32),
-		},
-		out: d.vec4f,
-	})(wgsl('atlas/atlas-pictures.fragment')).$uses({
-		u: uniforms,
-		t: thumbUniforms,
-		tiles: tiles.createView(d.texture2dArray(d.f32)),
-		digits: digits.createView(d.texture2d(d.f32)),
-		smp: root.createSampler({ magFilter: 'linear', minFilter: 'linear' }),
-	});
-	const pipeline = root
-		.createRenderPipeline({
-			attribs: {
-				iCenter: thumbLayout.attrib.center,
-				iHalf: thumbLayout.attrib.half,
-				iUv: thumbLayout.attrib.uvMax,
-				iTile: thumbLayout.attrib.tile,
-				iState: thumbLayout.attrib.state,
-				iCount: thumbLayout.attrib.count,
-				iRgb: thumbLayout.attrib.rgb,
-			},
-			vertex,
-			fragment,
-			targets: premultipliedTarget(format),
-			primitive: { topology: 'triangle-list' },
-		})
-		.$name('atlas pictures');
-	pipeline.initSync();
-	return pipeline;
-}
-
-export const program: Program = {
+/** The picture pipeline, built now rather than at its first draw. */
+export const program: Program<RenderPipeline> = {
 	name: 'atlas pictures',
-	build: (gpu) => [
-		picturesPipeline(gpu, {
-			uniforms: gpu.root.createUniform(ScatterUniforms),
-			thumbUniforms: gpu.root.createUniform(ThumbUniforms),
-			tiles: tilesTexture(gpu.root),
-			digits: digitsTexture(gpu.root, 10, 1),
-		}),
-	],
+	build: ({ root, format }) => {
+		const vertex = vertexFn({
+			in: {
+				vi: d.builtin.vertexIndex,
+				iCenter: d.vec2f,
+				iHalf: d.vec2f,
+				iUv: d.vec2f,
+				iTile: d.u32,
+				iState: d.u32,
+				iCount: d.u32,
+				iRgb: d.vec4f,
+			},
+			out: {
+				pos: d.builtin.position,
+				local: d.vec2f, // 0..1 across the quad, y down
+				size: d.vec2f, // the quad's size, device px
+				uvMax: d.vec2f,
+				rgb: d.vec3f,
+				tile: d.interpolate('flat', d.u32),
+				state: d.interpolate('flat', d.u32),
+				count: d.interpolate('flat', d.u32),
+			},
+		})(wgsl('atlas/atlas-pictures.vertex')).$uses(bound(picturesLayout));
+		const fragment = fragmentFn({
+			in: {
+				local: d.vec2f,
+				size: d.vec2f,
+				uvMax: d.vec2f,
+				rgb: d.vec3f,
+				tile: d.interpolate('flat', d.u32),
+				state: d.interpolate('flat', d.u32),
+				count: d.interpolate('flat', d.u32),
+			},
+			out: d.vec4f,
+		})(wgsl('atlas/atlas-pictures.fragment')).$uses(bound(picturesLayout));
+		const pipeline = root
+			.createRenderPipeline({
+				attribs: {
+					iCenter: thumbLayout.attrib.center,
+					iHalf: thumbLayout.attrib.half,
+					iUv: thumbLayout.attrib.uvMax,
+					iTile: thumbLayout.attrib.tile,
+					iState: thumbLayout.attrib.state,
+					iCount: thumbLayout.attrib.count,
+					iRgb: thumbLayout.attrib.rgb,
+				},
+				vertex,
+				fragment,
+				targets: premultipliedTarget(format),
+				primitive: { topology: 'triangle-list' },
+			})
+			.$name('atlas pictures');
+		pipeline.initSync();
+		return pipeline;
+	},
 };

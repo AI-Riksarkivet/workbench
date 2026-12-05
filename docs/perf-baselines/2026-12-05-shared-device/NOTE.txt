@@ -1,0 +1,4 @@
+Every file names the driver's checkout, 826fc898 with uncommitted changes (the change's own code, committed with these
+readings). base/ was read through an edge serving the app built at d3e8c101 (port 8894); change/ through the local
+stack's edge serving the app built from the change's tree (port 8890); both in front of the same services. Three runs a
+side, base and change taking turns; loads.txt has the one-minute load average before and after each run.

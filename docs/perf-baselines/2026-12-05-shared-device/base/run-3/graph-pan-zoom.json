@@ -1,16 +1,16 @@
 {
 	"case": "graph-pan-zoom",
 	"what": "the demo corpus's graph, maximized: 40 pan steps then 20 wheel steps, 100 ms apart",
-	"commit": "1e175fe4",
+	"commit": "826fc898",
 	"uncommittedChanges": true,
-	"base": "http://127.0.0.1:8860",
+	"base": "http://127.0.0.1:8894",
 	"headed": false,
 	"viewport": {
 		"width": 1600,
 		"height": 1000
 	},
 	"reading": {
-		"taken": "2026-12-05T10:56:22.254Z",
+		"taken": "2026-12-05T13:38:15.065Z",
 		"commit": null,
 		"commitNote": "the build does not carry its commit",
 		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
@@ -51,8 +51,8 @@
 							"count": 61,
 							"median": 0.09999990463256836,
 							"p95": 0.20000028610229492,
-							"p99": 1,
-							"max": 1,
+							"p99": 0.2999997138977051,
+							"max": 0.2999997138977051,
 							"over16": 0,
 							"over33": 0
 						}
@@ -62,9 +62,9 @@
 						"ms": {
 							"count": 61,
 							"median": 0.09999990463256836,
-							"p95": 0.20000028610229492,
-							"p99": 0.5999999046325684,
-							"max": 0.5999999046325684,
+							"p95": 0.19999980926513672,
+							"p99": 0.40000009536743164,
+							"max": 0.40000009536743164,
 							"over16": 0,
 							"over33": 0
 						},
@@ -103,9 +103,9 @@
 						"ms": {
 							"count": 61,
 							"median": 0.10000038146972656,
-							"p95": 0.20000028610229492,
-							"p99": 0.9000000953674316,
-							"max": 0.9000000953674316,
+							"p95": 0.2999997138977051,
+							"p99": 0.7000002861022949,
+							"max": 0.7000002861022949,
 							"over16": 0,
 							"over33": 0
 						}
@@ -114,10 +114,10 @@
 						"about": "timestamp queries: the render pass’s own begin and end on the GPU",
 						"ms": {
 							"count": 61,
-							"median": 0.018144,
-							"p95": 0.024064,
-							"p99": 0.049792,
-							"max": 0.049792,
+							"median": 0.01792,
+							"p95": 0.021024,
+							"p99": 0.040416,
+							"max": 0.040416,
 							"over16": 0,
 							"over33": 0
 						},
@@ -127,12 +127,12 @@
 						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
 						"ms": {
 							"count": 61,
-							"median": 3.6999998092651367,
-							"p95": 24,
-							"p99": 48.90000009536743,
-							"max": 48.90000009536743,
-							"over16": 5,
-							"over33": 2
+							"median": 3.799999713897705,
+							"p95": 4.199999809265137,
+							"p99": 11.299999713897705,
+							"max": 11.299999713897705,
+							"over16": 0,
+							"over33": 0
 						},
 						"backlogMax": 1
 					}
@@ -140,9 +140,9 @@
 				"cpuMs": {
 					"count": 61,
 					"median": 0.20000028610229492,
-					"p95": 0.3000001907348633,
-					"p99": 1.5,
-					"max": 1.5,
+					"p95": 0.40000009536743164,
+					"p99": 1.1000003814697266,
+					"max": 1.1000003814697266,
 					"over16": 0,
 					"over33": 0
 				},
@@ -179,24 +179,24 @@
 			"count": 2,
 			"recent": [
 				{
-					"at": 120,
-					"durationMs": 66.59999990463257,
-					"blockingMs": 11.5,
-					"beforeRenderingMs": 64.7000002861023,
+					"at": 122.89999961853027,
+					"durationMs": 60.60000038146973,
+					"blockingMs": 6.8,
+					"beforeRenderingMs": 59.200000286102295,
 					"scripts": [
 						{
 							"invoker": "import.then",
-							"sourceURL": "http://127.0.0.1:8860/_app/immutable/entry/app.BtY7vWxM.js",
+							"sourceURL": "http://127.0.0.1:8894/_app/immutable/entry/app.L_VLoPj2.js",
 							"sourceFunctionName": "",
-							"durationMs": 59.59999990463257
+							"durationMs": 55.30000019073486
 						}
 					]
 				},
 				{
-					"at": 270.80000019073486,
-					"durationMs": 194.5,
+					"at": 246.89999961853027,
+					"durationMs": 171.90000009536743,
 					"blockingMs": 0,
-					"beforeRenderingMs": 191.19999980926514,
+					"beforeRenderingMs": 169.80000019073486,
 					"scripts": []
 				}
 			]
@@ -209,7 +209,7 @@
 				"p95": 16.700000000000728,
 				"p99": 16.80000000000109,
 				"max": 16.80000000000109,
-				"over16": 149,
+				"over16": 148,
 				"over33": 0
 			},
 			"refreshMs": 16.69999999999891,

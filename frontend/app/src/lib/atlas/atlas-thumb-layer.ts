@@ -6,16 +6,19 @@
  * dimmed one at the dimmed opacity, noise at the noise opacity, a hidden one not at all), is framed in its point's
  * colour, and carries the number of points it stands for, drawn from a digit strip made once. A lost device takes the
  * tiles with it: the scatter makes the layer again on the next one, and its pictures are asked for again. The pipeline
- * is `atlas-pictures.pipeline.ts`.
+ * is `atlas-pictures.pipeline.ts`, the device's own (`#lib/gpu/core/pipelines.ts`), which this layer fills with its
+ * resources through a bind group of its own.
  */
 import { vertexBufferFor, writeVertices, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
 import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
 import type { RenderPass, SurfaceGpu } from '#lib/gpu/core/surface.ts';
 import { TILE_CAP, TILE_PX } from './atlas-thumbs.ts';
 import { ScatterUniforms } from './scatter-uniforms.ts';
 import {
 	digitsTexture,
-	picturesPipeline,
+	picturesLayout,
+	program,
 	STRIDE,
 	thumbLayout,
 	ThumbUniforms,
@@ -62,12 +65,16 @@ export class ThumbLayer {
 			border: BORDER * dpr,
 		});
 
-		this.#pipeline = picturesPipeline(gpu, {
-			uniforms,
-			thumbUniforms: this.#thumbUniforms,
-			tiles: this.#tiles,
-			digits: this.#digits,
-		});
+		this.#pipeline = pipelinesOf(gpu, program).with(
+			root.createBindGroup(picturesLayout, {
+				u: uniforms,
+				view: gpu.view,
+				t: this.#thumbUniforms,
+				tiles: this.#tiles.createView(d.texture2dArray(d.f32)),
+				digits: this.#digits.createView(d.texture2d(d.f32)),
+				smp: root.createSampler({ magFilter: 'linear', minFilter: 'linear' }),
+			}),
+		);
 	}
 
 	/** Copy a decoded picture into `tile`; answers the share of the tile it fills. */

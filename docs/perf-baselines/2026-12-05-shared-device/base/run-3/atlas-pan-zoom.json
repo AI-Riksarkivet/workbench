@@ -1,16 +1,16 @@
 {
 	"case": "atlas-pan-zoom",
 	"what": "the demo corpus's atlas, maximized: 40 pan steps then 20 wheel steps, 100 ms apart",
-	"commit": "1e175fe4",
+	"commit": "826fc898",
 	"uncommittedChanges": true,
-	"base": "http://127.0.0.1:8860",
+	"base": "http://127.0.0.1:8894",
 	"headed": false,
 	"viewport": {
 		"width": 1600,
 		"height": 1000
 	},
 	"reading": {
-		"taken": "2026-12-05T11:11:47.700Z",
+		"taken": "2026-12-05T13:38:02.448Z",
 		"commit": null,
 		"commitNote": "the build does not carry its commit",
 		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
@@ -52,11 +52,11 @@
 						"ms": {
 							"count": 61,
 							"median": 0.09999990463256836,
-							"p95": 0.20000028610229492,
-							"p99": 0.20000028610229492,
-							"max": 0.20000028610229492,
-							"over16": 0,
-							"over33": 0
+							"p95": 0.19999980926513672,
+							"p99": 206.90000009536743,
+							"max": 206.90000009536743,
+							"over16": 1,
+							"over33": 1
 						}
 					},
 					"prepare": {
@@ -64,50 +64,50 @@
 						"ms": {
 							"count": 61,
 							"median": 0.09999990463256836,
-							"p95": 0.20000028610229492,
-							"p99": 0.5,
-							"max": 0.5,
+							"p95": 0.19999980926513672,
+							"p99": 0.40000009536743164,
+							"max": 0.40000009536743164,
 							"over16": 0,
 							"over33": 0
 						},
 						"carriedMs": null
 					},
 					"upload": {
-						"about": "every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas’s whose frame or whose own upload was running when it was made",
+						"about": "every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel",
 						"ms": {
 							"count": 61,
 							"median": 0,
 							"p95": 0,
-							"p99": 0.10000038146972656,
-							"max": 0.10000038146972656,
+							"p99": 0.09999990463256836,
+							"max": 0.09999990463256836,
 							"over16": 0,
 							"over33": 0
 						},
 						"calls": {
 							"count": 61,
-							"total": 65,
+							"total": 64,
 							"median": 1,
 							"p95": 1,
-							"max": 5
+							"max": 4
 						},
 						"bytes": {
 							"count": 61,
-							"total": 1608,
-							"median": 24,
-							"p95": 24,
-							"max": 168
+							"total": 2072,
+							"median": 32,
+							"p95": 32,
+							"max": 152
 						},
-						"totalCalls": 65,
-						"totalBytes": 1608
+						"totalCalls": 64,
+						"totalBytes": 2072
 					},
 					"encode": {
 						"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
 						"ms": {
 							"count": 61,
-							"median": 0.10000038146972656,
-							"p95": 0.2999997138977051,
-							"p99": 0.5999999046325684,
-							"max": 0.5999999046325684,
+							"median": 0.09999990463256836,
+							"p95": 0.20000028610229492,
+							"p99": 0.7999997138977051,
+							"max": 0.7999997138977051,
 							"over16": 0,
 							"over33": 0
 						}
@@ -116,10 +116,10 @@
 						"about": "timestamp queries: the render pass’s own begin and end on the GPU",
 						"ms": {
 							"count": 61,
-							"median": 0.008032,
-							"p95": 0.010912,
-							"p99": 0.021504,
-							"max": 0.021504,
+							"median": 0.008,
+							"p95": 0.009152,
+							"p99": 0.009824,
+							"max": 0.009824,
 							"over16": 0,
 							"over33": 0
 						},
@@ -129,12 +129,12 @@
 						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
 						"ms": {
 							"count": 61,
-							"median": 2,
-							"p95": 19.90000009536743,
-							"p99": 56,
-							"max": 56,
-							"over16": 5,
-							"over33": 2
+							"median": 2.1999998092651367,
+							"p95": 4.099999904632568,
+							"p99": 5.400000095367432,
+							"max": 5.400000095367432,
+							"over16": 0,
+							"over33": 0
 						},
 						"backlogMax": 1
 					}
@@ -142,9 +142,9 @@
 				"cpuMs": {
 					"count": 61,
 					"median": 0.20000028610229492,
-					"p95": 0.40000009536743164,
-					"p99": 1.0999999046325684,
-					"max": 1.0999999046325684,
+					"p95": 0.3000001907348633,
+					"p99": 1.299999713897705,
+					"max": 1.299999713897705,
 					"over16": 0,
 					"over33": 0
 				},
@@ -181,24 +181,24 @@
 			"count": 2,
 			"recent": [
 				{
-					"at": 196.90000009536743,
-					"durationMs": 71.80000019073486,
-					"blockingMs": 10.7,
-					"beforeRenderingMs": 70.09999990463257,
+					"at": 265.09999990463257,
+					"durationMs": 68.90000009536743,
+					"blockingMs": 10.3,
+					"beforeRenderingMs": 67.40000009536743,
 					"scripts": [
 						{
 							"invoker": "import.then",
-							"sourceURL": "http://127.0.0.1:8860/_app/immutable/entry/app.DJYlgRN9.js",
+							"sourceURL": "http://127.0.0.1:8894/_app/immutable/entry/app.L_VLoPj2.js",
 							"sourceFunctionName": "",
-							"durationMs": 58.90000009536743
+							"durationMs": 58.69999980926514
 						}
 					]
 				},
 				{
-					"at": 331.09999990463257,
-					"durationMs": 158.80000019073486,
+					"at": 396.59999990463257,
+					"durationMs": 175.7999997138977,
 					"blockingMs": 0,
-					"beforeRenderingMs": 156.60000038146973,
+					"beforeRenderingMs": 173.2999997138977,
 					"scripts": []
 				}
 			]
@@ -208,10 +208,10 @@
 			"intervalMs": {
 				"count": 240,
 				"median": 16.69999999999891,
-				"p95": 16.700000000000728,
+				"p95": 16.799999999999272,
 				"p99": 16.80000000000109,
 				"max": 16.80000000000109,
-				"over16": 150,
+				"over16": 142,
 				"over33": 0
 			},
 			"refreshMs": 16.69999999999891,

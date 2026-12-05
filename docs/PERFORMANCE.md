@@ -146,7 +146,9 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   jitter, so one pick (a few microseconds) mostly reads 0 and now and then one step; their sum over many picks is the
   estimate, not any one of them. A pick in the app runs between renders, so it meets cold caches; `pick-benchmark-p5000`
   times the same code with nothing between the picks. The budget for 1,000 picks at 5,000 rows is 2 ms in the
-  benchmark and 15 ms in the app (owner, 2026-12-05).
+  benchmark and 15 ms in the app (owner, 2026-12-05). The benchmark is judged on its warm rounds, the third to the
+  fifth: the first round is the page's first pick, with cold caches, and the app reading covers picks as people make
+  them (owner, 2026-12-05).
 - **The atlas's pictures** (#45, `frontend/app/src/lib/atlas/atlas-thumbs.ts`): with the pictures switch on, the atlas
   holds one texture array of 256 tiles of 128 × 128 RGBA texels, **16 MiB** whatever the dataset's size, made when the
   switch goes on and destroyed when it goes off or the panel closes (the browser suite counts it). The least recently
@@ -236,28 +238,33 @@ wait, so this is read from the code and the counts, not seen frame by frame.
 
 ## One device for the atlas, the graph and the time strip (#63)
 
-When the atlas, the graph and the time strip moved from a device each onto the app's one device (`#lib/gpu/core`), both
-sides were read on the same machine in the same session with the same gestures: the base at `d3e8c101` (the code before
-the change, served by the same local stack) and the change itself, each on the NVIDIA GB10 in headless Chromium
-159.0.8154.6 over ANGLE and Vulkan, 1600 × 1000, device pixel ratio 1. The one-minute load average was 3.66 to 3.67
-across the base run and 3.94 to 3.04 across the change run. Both runs' files name the commit they were built at
-(`1e175fe4`) and say there were uncommitted changes: the base run served `d3e8c101`'s app source checked out over that
-commit, the change run its own. The readings are in `docs/perf-baselines/2026-12-05-shared-device/` (`base/` and
-`change/`), one JSON per case. The pixi baseline above has no atlas or graph case, so those two cases were added for
-this (`atlas-pan-zoom`, `graph-pan-zoom`); the strip's case is `video-playing`. Milliseconds; CPU is the median, the
-95th percentile and the most.
+When the atlas, the graph and the time strip moved from a device each onto the app's one device (`#lib/gpu/core`), with
+their pipelines built once on it, both sides were read on the same machine in one session on 2026-12-05 with the same
+gestures, three runs a side, base and change taking turns: the base is the app built at `d3e8c101` (the code before the
+change), served by its own edge in front of the same local stack's services; the change is the app built from the tree
+of the commit that carries these readings. Each ran on the NVIDIA GB10 in headless Chromium 159.0.8154.6 over ANGLE and
+Vulkan, 1600 × 1000, device pixel ratio 1. Every file names the driver's checkout (`826fc898`, with uncommitted changes:
+the change's own code) and the edge it read through (`8894` the base, `8890` the change). The one-minute load average
+before each run was 1.09 and 1.28 (round 1, base then change), 1.09 and 1.50 (round 2), 1.42 and 1.26 (round 3), and no
+run waited for it to fall under 5 (`loads.txt`). The readings are in `docs/perf-baselines/2026-12-05-shared-device/`
+(`base/run-<n>/` and `change/run-<n>/`), one JSON per case. The pixi baseline above has no atlas or graph case, so those
+two cases were added for this (`atlas-pan-zoom`, `graph-pan-zoom`); the strip's case is `video-playing`. Milliseconds;
+CPU is the median, the 95th percentile and the most, each run's, runs 1 / 2 / 3.
 
-| Case | Frames | CPU, base → change | GPU median, base → change | Done median, base → change | Upload calls (bytes), base → change |
-|---|---|---|---|---|---|
-| Atlas, demo corpus, pan then zoom | 61 → 61 | 0.2, 0.5, 1.4 → 0.2, 0.4, 1.1 | 0.0088 → 0.0080 | 2.1 → 2.0 | 64 (2,072) → 65 (1,608) |
-| Graph, demo corpus, pan then zoom | 61 → 61 | 0.2, 0.3, 1.5 → 0.2, 0.4, 1.2 | 0.0181 → 0.0173 | 3.7 → 3.5 | 66 (3,272) → 67 (3,296) |
-| Time strip, the stress video played to its end | 146 → 144 | 0.2, 0.7, 5.2 → 0.1, 0.7, 4.2 | 0.0124 → 0.0122 | 4.2 → 5.0 | 305 (926,608) → 158 (926,680) |
+| Case | Frames | CPU, base | CPU, change | GPU median, base → change | Done median, base → change | Upload calls (bytes), base → change |
+|---|---|---|---|---|---|---|
+| Atlas, demo corpus, pan then zoom | 61 each | 0.2, 0.5, 1.4 / 0.2, 0.3, 2.2 / 0.2, 0.3, 1.3 | 0.2, 0.4, 1.3 / 0.2, 0.4, 1.4 / 0.2, 0.4, 1.4 | 0.0081, 0.0082, 0.0080 → 0.0080, 0.0081, 0.0082 | 3.5, 3.8, 2.2 → 2.3, 3.4, 3.7 | 64 (2,072) → 65 (1,608) |
+| Graph, demo corpus, pan then zoom | 61 each | 0.2, 0.3, 1.1 / 0.2, 0.5, 1.4 / 0.2, 0.4, 1.1 | 0.2, 0.4, 1.2 / 0.2, 0.3, 1.2 / 0.3, 0.6, 1.3 | 0.0180, 0.0178, 0.0179 → 0.0172, 0.0179, 0.0181 | 3.8, 3.8, 3.8 → 4.3, 3.8, 3.9 | 66 (3,272) → 67 (3,296) |
+| Time strip, the stress video played to its end | 152 each | 0.2, 0.9, 3.9 / 0.1, 0.7, 4.1 / 0.2, 0.9, 4.5 | 0.1, 0.6, 4.4 / 0.1, 0.6, 3.2 / 0.1, 0.8, 3.1 | 0.0122 each → 0.0121, 0.0122, 0.0121 | 4.3, 2.2, 4.1 → 2.3, 3.5, 3.1 | 317 to 318 (927,456 to 999,776) → 167 (998,520 to 998,584) |
 
-No case stalled on either side. The CPU figures sit on `performance.now()`'s 0.1 ms step, so a change of 10 % in them
-cannot be seen; the graph's 95th percentile moving from 0.3 to 0.4 is one step. The GPU's own time is within 10 % in
-every case. The strip makes half the upload calls it did, because its view is written when its size changes rather than
-on every frame. Its done median rose from 4.2 to 5.0 (19 %): done is a latency bound (it includes the callback's
-delivery and the frames before it), each side is one run, and nothing here tells that rise apart from noise.
+No run stalled on either side. The CPU figures sit on `performance.now()`'s 0.1 ms step, so a change of 10 % in them
+cannot be seen; their spread between runs of one side is as large as any difference between the sides. The GPU's own
+time is within 2 % in every case. The strip makes about half the upload calls it did (167 against 317 to 318), because
+its view is written when its size changes rather than on every frame; its bytes move with the waveform's columns drawn,
+which differ by run. Done is a latency bound (it includes the callback's delivery
+and the frames before it), and within one side it moves between runs by up to a factor of two (the strip's base: 2.2 to
+4.3); its median over the three runs is 4.1 → 3.1 for the strip, 3.5 → 3.4 for the atlas and 3.8 → 3.9 for the graph,
+so the rise of 19 % one run a side once showed for the strip is not borne out.
 
 ## A task's labels read as columns, and a pick through an index (#64)
 
@@ -285,6 +292,8 @@ decodes after ten shapes, a new shape 58.2). Milliseconds, the median.
 
 The pan is unchanged: the same median, and a 95th percentile 0.5 apart over 48 frames, one run a side. A new shape no longer
 decodes every mask again, because masks are kept by shape id; its prepare fell from 43 to 10. The row asked for 1,000
-picks at 5,000 rows in ≤ 2 ms; the owner amended that target on 2026-12-05 to the measured result, **≤ 10 ms per 1,000
-picks**. The same index code takes under 2 ms in a back-to-back benchmark in the browser; the gap in the app was not fully
-explained.
+picks at 5,000 rows in ≤ 2 ms; the owner set the target on 2026-12-05 as **≤ 2 ms per 1,000 in the benchmark's warm
+rounds and ≤ 15 ms in the app**. Taken on a quiet machine at the follow-up commit (one-minute load 2.3 to 2.8; files in
+`docs/perf-baselines/2026-12-05-labels-as-columns/quiet-picks/`): the benchmark's five rounds read 3.7, 2.2, 1.6, 1.5, 1.0
+and 3.6, 2.2, 1.8, 1.4, 1.0 ms, so its warm rounds hold; main before the follow-up read 3.4, 1.7, 1.4, 1.3, 0.9 in the
+same session. The app read 12.1 and 10.8 ms per 1,000 picks, the load rising to 4.6 during it.
