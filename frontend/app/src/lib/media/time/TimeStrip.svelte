@@ -84,7 +84,9 @@
 	/** The width of the rows' names, beside the axis: the spans start at its right, so a name never covers one. */
 	const GUTTER = 68;
 	let width = $state(0);
-	let renderer = $state.raw<RectRenderer | null>(null);
+	let renderer: RectRenderer | null = null;
+	/** Whether the renderer is set up on the device: false before, and from a loss of the device to its restore. */
+	let drawable = $state(false);
 	let failure = $state<string | null>(null);
 	let colours = $state.raw<StripColours | null>(null);
 	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
@@ -118,20 +120,23 @@
 	});
 
 	onMount(() => {
-		let alive = true;
-		void (async () => {
-			if (!canvas) return;
-			const made = await RectRenderer.create(canvas, meter);
-			if (!alive) {
-				if (made instanceof RectRenderer) made.destroy();
-				return;
-			}
-			if (made instanceof RectRenderer) renderer = made;
-			else failure = made.reason;
-		})();
+		if (!canvas) return;
+		const made = new RectRenderer(canvas, {
+			meter,
+			draw,
+			ready: () => {
+				drawable = true;
+				failure = null;
+			},
+			lost: () => (drawable = false),
+			refused: (reason) => {
+				drawable = false;
+				failure = reason;
+			},
+		});
+		renderer = made;
 		return () => {
-			alive = false;
-			renderer?.destroy();
+			made.close();
 			renderer = null;
 			meter?.dispose();
 		};
@@ -159,19 +164,12 @@
 
 	function draw(): void {
 		const r = renderer;
-		if (!r || !canvas || !built || !colours) {
+		if (!r?.drawable || !canvas || !built || !colours) {
 			// Nothing can be drawn yet: the ask this frame answered is not left to stretch a later frame's wait.
 			meter?.withdraw();
 			return;
 		}
 		meter?.begin();
-		const dpr = window.devicePixelRatio || 1;
-		const w = Math.round(width * dpr);
-		const h = Math.round(height * dpr);
-		if (canvas.width !== w || canvas.height !== h) {
-			canvas.width = w;
-			canvas.height = h;
-		}
 		if (built.rects !== drawn) {
 			drawn = built.rects;
 			meter?.rebuilt();
@@ -181,26 +179,18 @@
 			built.count,
 			width,
 			height,
+			window.devicePixelRatio || 1,
 			playheadRect(view, width, height, playhead, colours.playhead),
 		);
 		if (!drew) meter?.withdraw();
 	}
 
 	// Drawn again whenever what it shows changes: its rectangles, the playhead, the size. Several
-	// changes in one frame (a tick, the element's time, a row) are one draw, at the next animation frame.
-	let pending = 0;
-	function scheduleDraw(): void {
-		if (pending !== 0) return;
-		meter?.request();
-		pending = requestAnimationFrame(() => {
-			pending = 0;
-			draw();
-		});
-	}
-	onMount(() => () => cancelAnimationFrame(pending));
+	// changes in one frame (a tick, the element's time, a row) are one draw, at the next animation frame
+	// (the surface's scheduler, `#lib/gpu/core/surface.ts`), which also draws once the device is set up.
 	$effect(() => {
-		void [built, playhead, width, height, renderer];
-		scheduleDraw();
+		void [built, playhead, width, height];
+		renderer?.requestFrame();
 	});
 
 	/** Every animation frame: the beat a strip with no ticker of its own is paced by. */
@@ -373,7 +363,7 @@
 		tabindex="0"
 		data-testid="time-strip"
 		data-view={`${view.start.toFixed(2)}-${view.end.toFixed(2)}`}
-		data-ready={known && renderer !== null && (waveform !== null || wave === 0) ? 'true' : 'false'}
+		data-ready={known && drawable && (waveform !== null || wave === 0) ? 'true' : 'false'}
 		{onpointerdown}
 		{onpointermove}
 		{onpointerup}
@@ -456,7 +446,7 @@
 				{/each}
 			</ul>
 		</div>
-		{#if meter && renderer}
+		{#if meter && drawable}
 			<!-- Top right, over the ruler: the zoomed stretch's label moves left of it while it is shown. -->
 			<PerfReadout {meter} class={`absolute top-0 z-20 ${zoomed ? 'right-24' : 'right-1'}`} />
 		{/if}

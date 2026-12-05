@@ -8,8 +8,10 @@
  * - `prepare`: the app's CPU work for the frame, from `begin` to `encode`, less the uploads made inside it, plus the
  *   work done for it before it began (`carry`: a time strip's rectangle layout, the labeling canvas's mask pass after a
  *   pan).
- * - `upload`: every write of a buffer or a texture to the canvas's GPU device since the frame before, wherever it was
- *   made (`tapUploads`), as milliseconds, calls and bytes.
+ * - `upload`: every write of a buffer or a texture the canvas made to its GPU device since the frame before
+ *   (`tapUploads`), as milliseconds, calls and bytes. A pixi stage's device is its own, so every write to it is the
+ *   stage's; on the device the hand-written canvases share, a write is the canvas's whose frame is open, or whose
+ *   upload outside a frame runs through `uploading`.
  * - `encode`: building the GPU commands up to their submission, from `encode` to `end`, less the uploads inside it. On
  *   a pixi stage it is pixi's own synchronous render, its `prerender` step to its `postrender` step.
  * - `gpu`: the render passes' own begin and end timestamps, where the adapter offers `timestamp-query`.
@@ -20,7 +22,6 @@
  * phases so the scripts the browser names for it (`perf.ts`, long animation frames) can be set beside it.
  */
 import type { Application, GpuEncoderSystem, WebGPURenderer } from 'pixi.js';
-import type { TgpuQuerySet, TgpuRoot } from 'typegpu';
 import {
 	distribution,
 	frameRate,
@@ -141,7 +142,7 @@ function adapterOf(device: GPUDevice): AdapterReading | null {
 const WAIT =
 	'from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample';
 const UPLOAD =
-	'every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel';
+	'every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas’s whose frame or whose own upload was running when it was made';
 const DONE =
 	'a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it';
 const TYPEGPU_PREPARE =
@@ -155,13 +156,6 @@ const PIXI_ENCODE =
 
 /** How many stalls a canvas keeps for its reading. */
 const STALLS_KEPT = 16;
-
-/** The timestamp writes a pass carries: its begin into query 0, its end into query 1. */
-interface PassTimestamps {
-	querySet: TgpuQuerySet<'timestamp'>;
-	beginningOfPassWriteIndex: number;
-	endOfPassWriteIndex: number;
-}
 
 /**
  * Count every upload to `device`: its queue's three writes, and a buffer created mapped (pixi fills a new buffer that
@@ -284,11 +278,8 @@ export class FrameMeter {
 	#renderer: CanvasReading['renderer'] = null;
 	#device: GPUDevice | null = null;
 	#canvas: HTMLCanvasElement | null = null;
-	#writes: PassTimestamps | null = null;
-	/** Whether this frame's pass carries the timestamp writes. */
-	#stamped = false;
-	/** Whether a timestamp read is in flight: the query set is busy until it ends. */
-	#reading = false;
+	/** Whether the device is the one the hand-written canvases share, whose uploads are told apart by `#uploader`. */
+	#shared = false;
 	#gpuNote = 'not available: the canvas has no GPU device yet';
 	#drawn: Record<string, number> = {};
 	#drawCalls: number | null = null;
@@ -306,37 +297,87 @@ export class FrameMeter {
 	#tap(device: GPUDevice): void {
 		this.#untap?.();
 		this.#device = device;
-		this.#untap = tapUploads(device, (ms, bytes) => {
-			this.#up.ms += ms;
-			this.#up.calls += 1;
-			this.#up.bytes += bytes;
-			if (this.#beginAt < 0) {
-				const now = performance.now();
-				if (this.#workFrom < 0) this.#workFrom = now - ms;
-				this.#workUntil = now;
-			}
-			if (this.#encodeAt >= 0) this.#upInEncode += ms;
-			else if (this.#beginAt >= 0) this.#upInPrepare += ms;
-		});
+		this.#shared = false;
+		this.#untap = tapUploads(device, (ms, bytes) => this.#uploaded(ms, bytes));
 	}
 
-	/** A TypeGPU canvas: its device, and the query set its passes write timestamps into where the device has them. */
-	attachRoot(root: TgpuRoot, canvas: HTMLCanvasElement): void {
-		this.#writes?.querySet.destroy();
-		this.#writes = null;
+	/** A surface on the device the hand-written canvases share (`core/surface.ts`), and whether its passes are stamped
+	 *  with the GPU's own times (`gpuTime` takes them). Called again on the device made after a loss. */
+	attachSurface(device: GPUDevice, canvas: HTMLCanvasElement, stamped: boolean): void {
+		this.#untap?.();
 		this.#renderer = 'typegpu';
 		this.#canvas = canvas;
-		this.#tap(root.device);
-		if (root.enabledFeatures.has('timestamp-query')) {
-			this.#writes = {
-				querySet: root.createQuerySet('timestamp', 2),
-				beginningOfPassWriteIndex: 0,
-				endOfPassWriteIndex: 1,
-			};
-			this.#gpuNote = 'timestamp queries: the render pass’s own begin and end on the GPU';
-		} else {
-			this.#gpuNote = 'not available: the adapter does not offer timestamp-query';
+		this.#device = device;
+		this.#shared = true;
+		this.#untap = FrameMeter.#tapShared(device);
+		this.#gpuNote = stamped
+			? 'timestamp queries: the render pass’s own begin and end on the GPU'
+			: 'not available: the adapter does not offer timestamp-query';
+	}
+
+	/** The GPU's own time for one of the canvas's frames, in milliseconds. */
+	gpuTime(ms: number): void {
+		this.#gpu.push(ms);
+	}
+
+	/** The meter whose canvas makes the uploads to a shared device now: the one whose frame is open, else the one
+	 *  `uploading` runs for. An upload to a shared device with neither is no canvas's and is counted by none. */
+	static #uploader: FrameMeter | null = null;
+	static readonly #sharedTaps = new Map<GPUDevice, { users: number; untap: () => void }>();
+
+	/** One tap on a device several canvases draw on, kept while any of their meters is attached to it. */
+	static #tapShared(device: GPUDevice): () => void {
+		let tap = FrameMeter.#sharedTaps.get(device);
+		if (!tap) {
+			const untap = tapUploads(device, (ms, bytes) => {
+				const uploader = FrameMeter.#uploader;
+				if (uploader !== null && uploader.#device === device) uploader.#uploaded(ms, bytes);
+			});
+			tap = { users: 0, untap };
+			FrameMeter.#sharedTaps.set(device, tap);
 		}
+		const held = tap;
+		held.users += 1;
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			held.users -= 1;
+			if (held.users > 0) return;
+			held.untap();
+			FrameMeter.#sharedTaps.delete(device);
+		};
+	}
+
+	/** Run `work`, a canvas's uploads made outside its frames (data arriving, a picture placed), counted as its own. */
+	uploading<T>(work: () => T): T {
+		const before = FrameMeter.#uploader;
+		FrameMeter.#uploader = this;
+		try {
+			return work();
+		} finally {
+			FrameMeter.#uploader = before;
+		}
+	}
+
+	#uploaded(ms: number, bytes: number): void {
+		this.#up.ms += ms;
+		this.#up.calls += 1;
+		this.#up.bytes += bytes;
+		if (this.#beginAt < 0) {
+			const now = performance.now();
+			if (this.#workFrom < 0) this.#workFrom = now - ms;
+			this.#workUntil = now;
+		}
+		if (this.#encodeAt >= 0) this.#upInEncode += ms;
+		else if (this.#beginAt >= 0) this.#upInPrepare += ms;
+	}
+
+	/** This meter's frame is open, or it is not: a shared device's uploads in between are this canvas's. */
+	#owns(open: boolean): void {
+		if (!this.#shared) return;
+		if (open) FrameMeter.#uploader = this;
+		else if (FrameMeter.#uploader === this) FrameMeter.#uploader = null;
 	}
 
 	/** A pixi stage: its renderer's own prerender and postrender steps are where its encoding begins and its frame is
@@ -388,6 +429,7 @@ export class FrameMeter {
 	 *  holds. */
 	begin(began: number = performance.now()): void {
 		if (this.#beginAt >= 0) return;
+		this.#owns(true);
 		this.#beginAt = began;
 		this.#waitFrom = this.#requestAt;
 		this.#requestAt = -1;
@@ -399,6 +441,7 @@ export class FrameMeter {
 	abandon(): void {
 		// The ask that work answered is still unanswered.
 		if (this.#beginAt >= 0 && this.#waitFrom >= 0) this.#requestAt = this.#waitFrom;
+		this.#owns(false);
 		this.#waitFrom = -1;
 		this.#beginAt = -1;
 		this.#upInPrepare = 0;
@@ -407,6 +450,7 @@ export class FrameMeter {
 	/** The frame asked for is not drawn at all (the canvas cannot draw yet, or there was nothing to render): the ask
 	 *  and any work begun for it are forgotten, so the next frame's wait starts at its own ask. */
 	withdraw(): void {
+		this.#owns(false);
 		this.#requestAt = -1;
 		this.#waitFrom = -1;
 		this.#beginAt = -1;
@@ -435,13 +479,6 @@ export class FrameMeter {
 		this.#shift = 0;
 	}
 
-	/** The timestamp writes for this frame's render pass, or undefined when the device has none or a read is busy. */
-	timestampWrites(): PassTimestamps | undefined {
-		if (this.#writes === null || this.#reading) return undefined;
-		this.#stamped = true;
-		return this.#writes;
-	}
-
 	/** Run `then` when the frame in progress, or else the next, is submitted. */
 	atSubmit(then: (at: number) => void): void {
 		this.#atSubmit.push(then);
@@ -455,6 +492,7 @@ export class FrameMeter {
 	/** The frame was submitted. */
 	end(): void {
 		const now = performance.now();
+		this.#owns(false);
 		const beginAt = this.#beginAt >= 0 ? this.#beginAt : now;
 		const encodeAt = this.#encodeAt >= 0 ? this.#encodeAt : now;
 		const carried = this.#carry;
@@ -529,10 +567,6 @@ export class FrameMeter {
 				() => (this.#inFlight -= 1),
 			);
 		} else for (const then of finished) then(now);
-		if (this.#stamped) {
-			this.#stamped = false;
-			this.#readTimestamps();
-		}
 	}
 
 	/** The canvas built its geometry again (every rectangle of a strip, every shape of a layer) for the frame it is
@@ -582,25 +616,6 @@ export class FrameMeter {
 	/** How many draw calls the frame made. */
 	calls(value: number): void {
 		this.#drawCalls = value;
-	}
-
-	#readTimestamps(): void {
-		const writes = this.#writes;
-		if (writes === null) return;
-		this.#reading = true;
-		try {
-			writes.querySet.resolve();
-		} catch {
-			this.#reading = false;
-			return;
-		}
-		writes.querySet
-			.read()
-			.then(([begin = 0n, end = 0n]) => {
-				if (end > begin) this.#gpu.push(Number(end - begin) / 1e6);
-			})
-			.catch(() => {})
-			.finally(() => (this.#reading = false));
 	}
 
 	/** The readings as they stand at `now`. */
@@ -663,8 +678,7 @@ export class FrameMeter {
 		this.#detach = null;
 		this.#untap?.();
 		this.#untap = null;
-		this.#writes?.querySet.destroy();
-		this.#writes = null;
+		this.#owns(false);
 		this.#device = null;
 		this.#atSubmit = [];
 		this.#atDone = [];

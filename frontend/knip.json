@@ -15,7 +15,8 @@
 				"edge.ts",
 				"e2e/mock-*.ts",
 				"perf/playwright.config.ts",
-				"perf/gestures.ts"
+				"perf/gestures.ts",
+				"src/lib/**/*.pipeline.ts"
 			],
 			"ignore": [
 				"scripts/gen-corner-fixture.ts"

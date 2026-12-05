@@ -55,10 +55,22 @@ function said(why: string): void {
 }
 
 /**
- * The suite's `test`: every test fails, after its own assertions passed, on a console warning or error or an uncaught
+ * The suite's `test`: every page is drawn with deterministic coverage, and every test fails, after its own assertions passed, on a console warning or error or an uncaught
  * error left by any page of its own context, of a context it opened, or of one it handed to `consoleGuard.watch`.
  */
-export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
+export const test = base.extend<{ consoleGuard: ConsoleGuard; deterministicCoverage: void }>({
+	// The suite's screenshots read what a canvas drew, so every page is drawn with the deterministic-coverage switch on
+	// (`docs/design/renderer.md` §6.1 item 9, `#lib/gpu/core/host.ts`): an analytic edge is drawn hard, the same on
+	// every adapter, rather than feathered by the adapter's own rounding.
+	deterministicCoverage: [
+		async ({ context }, use) => {
+			await context.addInitScript(() =>
+				Object.assign(globalThis, { __workbenchDeterministicCoverage: true }),
+			);
+			await use();
+		},
+		{ auto: true },
+	],
 	consoleGuard: [
 		async ({ context, browser }, use, testInfo) => {
 			const project = testInfo.project.name;

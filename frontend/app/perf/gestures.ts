@@ -28,6 +28,12 @@ const RUNS = Number(process.env.PERF_RUNS ?? 5);
 const EDITS = Number(process.env.PERF_EDITS ?? 10);
 /** How many steps a pan takes. */
 const PANS = Number(process.env.PERF_PANS ?? 40);
+/** How many wheel steps a zoom takes. */
+const ZOOMS = Number(process.env.PERF_ZOOMS ?? 20);
+/** The demo corpus `make local` seeds, which declares an atlas and a knowledge graph. */
+const CORPUS = process.env.PERF_CORPUS ?? 'lake~demo%24corpus';
+/** How many picks the pick case asks for. */
+const PICKS = Number(process.env.PERF_PICKS ?? 1000);
 const ANNOTATOR = '/api/annotator';
 
 interface Stress {
@@ -194,6 +200,43 @@ test('new shape p5000', async ({ page, request }) => {
 	});
 });
 
+test('picks p5000', async ({ page, request }) => {
+	const at = await stress(request);
+	await page.goto(address(at, 'p5000'));
+	await opened(page);
+	await page.waitForTimeout(1000);
+	const box = await picture(page);
+	// The pointer crosses the picture in a grid of PICKS points with the select tool, each move one pick (the hover's),
+	// twice: the first sweep is the page's first picks, the second the same picks again.
+	const side = Math.ceil(Math.sqrt(PICKS));
+	const counted = async (): Promise<{ picks: number; ms: number }> => {
+		const shapes = (await copyReadings(page)).canvases.find(
+			(canvas) => canvas.name === 'labeling canvas',
+		);
+		return {
+			picks: Number(shapes?.drawn['shapes: picks'] ?? 0),
+			ms: Number(shapes?.drawn['shapes: picks ms'] ?? 0),
+		};
+	};
+	const sweeps: { picks: number; ms: number }[] = [];
+	let before = await counted();
+	for (let sweep = 0; sweep < 2; sweep += 1) {
+		for (let step = 0; step < PICKS; step += 1) {
+			const x = box.x + box.width * (0.05 + (0.9 * (step % side)) / side);
+			const y = box.y + box.height * (0.05 + (0.9 * Math.floor(step / side)) / side);
+			await page.mouse.move(x, y);
+		}
+		const after = await counted();
+		sweeps.push({ picks: after.picks - before.picks, ms: after.ms - before.ms });
+		before = after;
+	}
+	write(
+		'picks-p5000',
+		`${PICKS} pointer moves across the item of 5,000 shapes, each one pick, swept twice`,
+		{ sweeps, reading: await copyReadings(page) },
+	);
+});
+
 test('pan p5000', async ({ page, request }) => {
 	const at = await stress(request);
 	await page.goto(address(at, 'p5000'));
@@ -248,3 +291,50 @@ test('video playing', async ({ page, request }) => {
 		},
 	);
 });
+
+/**
+ * Pan the canvas the readout `name` is on, then zoom it: `PANS` drag steps out and back, then `ZOOMS` wheel steps in and
+ * out, each 100 ms apart and each one frame asked for by its own event. Shift is held through the drag, with which the
+ * atlas pans (its plain drag draws a lasso); the graph pans with or without it.
+ */
+async function panAndZoom(page: Page, name: string): Promise<void> {
+	const readout = page.locator(`[data-testid="perf-readout"][data-canvas="${name}"]`);
+	await readout.waitFor();
+	// The canvas the readout is drawn over: the first beside it in the nearest box holding one.
+	const canvas = readout.locator('xpath=ancestor::*[.//canvas][1]//canvas').first();
+	const box = await canvas.boundingBox();
+	if (!box) throw new Error('the canvas has no box');
+	const from = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.5 };
+	await page.mouse.move(from.x, from.y);
+	await page.keyboard.down('Shift');
+	await page.mouse.down();
+	for (let step = 1; step <= PANS; step += 1) {
+		const along = step <= PANS / 2 ? step : PANS - step;
+		await page.mouse.move(from.x - along * 12, from.y - along * 8);
+		await page.waitForTimeout(100);
+	}
+	await page.mouse.up();
+	await page.keyboard.up('Shift');
+	for (let step = 1; step <= ZOOMS; step += 1) {
+		await page.mouse.wheel(0, step <= ZOOMS / 2 ? -120 : 120);
+		await page.waitForTimeout(100);
+	}
+	await page.waitForTimeout(1000);
+}
+
+for (const panel of ['atlas', 'graph']) {
+	test(`${panel} pan and zoom`, async ({ page }) => {
+		await page.goto(`/datasets/${CORPUS}?max=${panel}&perf=1`);
+		// The map draws once its points arrive; the graph's layout settles over its first seconds.
+		await page
+			.locator(`[data-testid="perf-readout"][data-canvas="${panel}"]`)
+			.waitFor({ timeout: 60_000 });
+		await page.waitForTimeout(4000);
+		await panAndZoom(page, panel);
+		write(
+			`${panel}-pan-zoom`,
+			`the demo corpus's ${panel}, maximized: ${PANS} pan steps then ${ZOOMS} wheel steps, 100 ms apart`,
+			{ reading: await copyReadings(page) },
+		);
+	});
+}

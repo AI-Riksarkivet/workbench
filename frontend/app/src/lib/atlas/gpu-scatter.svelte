@@ -1,35 +1,8 @@
-<script lang="ts" module>
-	import { d, tgpu } from 'typegpu';
-
-	import { ScatterUniforms as Uniforms } from './scatter-uniforms.ts';
-
-	// One instance per point, each attribute in a buffer of its own so each is re-uploaded alone.
-	/** Position: the raw float16 x/y bits; the shader reads them as a vec2f. */
-	const positionLayout = tgpu.vertexLayout(d.disarrayOf(d.float16x2), 'instance');
-	/** Base colour: the category RGB (alpha byte unused); the shader applies the state's alpha itself. */
-	const colourLayout = tgpu.vertexLayout(d.disarrayOf(d.unorm8x4), 'instance');
-	/** State: the membership enum in `.x`, its one byte padded to the four a vertex attribute takes. */
-	const stateLayout = tgpu.vertexLayout(d.disarrayOf(d.uint8x4), 'instance');
-
-	/** The cells a picture is drawn in, whose dots the dot pass leaves out (#45): the laid-out cell grid (its first
-	 *  cell and its size, in units of `side` from the data origin) and a bit per cell. A rest writes these few KiB;
-	 *  no per-point buffer is written for it. */
-	const Cover = d.struct({ origin: d.vec2f, side: d.f32, cols: d.u32, rows: d.u32, on: d.u32 });
-	/** 32,768 cells: a 4K panel at the smallest cell holds under 2,000. */
-	const COVER_WORDS = 1024;
-	const CoverBits = d.arrayOf(d.u32, COVER_WORDS);
-</script>
-
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { TgpuReadonly, TgpuRenderPipeline, TgpuRoot, TgpuUniform } from 'typegpu';
-	import LoadFailure from '#lib/shell/load-failure.svelte';
-	import {
-		acquireGpuCanvas,
-		vertexBufferFor,
-		writeVertices,
-		type VertexBuffer,
-	} from '#lib/gpu/webgpu.ts';
+	import { vertexBufferFor, writeVertices, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+	import { d, type RenderPipeline } from '#lib/gpu/core/shaders.ts';
+	import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
@@ -52,11 +25,21 @@
 		type Rect,
 		type ThumbPlacement,
 	} from './atlas-thumbs.ts';
+	import {
+		colourLayout,
+		COVER_WORDS,
+		pointsInputs,
+		pointsPipeline,
+		positionLayout,
+		stateLayout,
+		type PointsInputs,
+	} from './atlas-points.pipeline.ts';
 	/**
 	 * gpu-scatter — a self-contained WebGPU point-scatter renderer for the atlas.
 	 *
-	 * Modern WebGPU only, through TypeGPU (its schemas lay out the uniforms and the
-	 * vertex buffers): the point renderer uses instanced quads (WebGPU has no
+	 * Modern WebGPU only, a surface on the app's one device (`#lib/gpu/core`), through
+	 * TypeGPU (its schemas lay out the uniforms and the vertex buffers; the pipeline is
+	 * `atlas-points.pipeline.ts`): the point renderer uses instanced quads (WebGPU has no
 	 * point-size primitive) shaded into round, premultiplied-alpha sprites. The
 	 * component owns ONLY pixels + camera + pointer gestures; all data/colour/
 	 * selection logic stays in AtlasMap, which feeds us split GPU data and
@@ -84,6 +67,9 @@
 	 * `data-ready` on the canvas is true once the map has drawn and no page transition covers it: while one runs the
 	 * browser hit-tests every pointer and wheel event to the document root (`#lib/view-transition.svelte.ts`), so a
 	 * gesture made then never reaches the map.
+	 *
+	 * A lost device is restored by the app (`#lib/gpu/core/host.ts`): the pipelines, the buffers and the pictures are made
+	 * again on the new one from the props this holds, with the camera where the reader left it.
 	 */
 
 	type Mode = 'lasso' | 'pan';
@@ -159,8 +145,6 @@
 	let gpuCanvas = $state<HTMLCanvasElement | null>(null);
 	let overlayCanvas = $state<HTMLCanvasElement | null>(null);
 	let gpuError = $state<string | null>(null);
-	/** Why the GPU device was lost while drawing; the canvas is set up again on Try again. */
-	let lostDetail = $state<string | null>(null);
 
 	// ── camera (data coords at canvas centre + device-px per data unit) ───────
 	let center = $state.raw<[number, number]>([0, 0]);
@@ -171,7 +155,10 @@
 	let fitScale = 1;
 
 	// ── GPU handles (plain refs; not reactive) ────────────────────────────────
+	let surface: Surface | null = null;
 	let gpu: GpuHandles | null = null;
+	/** Whether the camera was fitted on a first device: one set up after a loss keeps the reader's. */
+	let opened = false;
 	// Each vertex buffer is reused across recolours/repositions (a write only) and replaced ONLY when the data
 	// outgrows it (`vertexBufferFor`). The hot path (a filterAlpha slider tick) touches NO vertex buffer at all, it
 	// writes the uniform, and a selection change re-uploads only the state buffer.
@@ -199,99 +186,16 @@
 		return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255, a: 1 };
 	}
 
-	type GpuHandles = {
-		root: TgpuRoot;
-		context: GPUCanvasContext;
-		format: GPUTextureFormat;
-		pipeline: TgpuRenderPipeline;
-		uniforms: TgpuUniform<typeof Uniforms>;
-		cover: TgpuUniform<typeof Cover>;
-		coverBits: TgpuReadonly<typeof CoverBits>;
-	};
+	type GpuHandles = PointsInputs & { on: SurfaceGpu; pipeline: RenderPipeline };
 
-	// Returns the freshly-created handles WITHOUT writing the shared refs. The
-	// caller assigns them only if its effect wasn't torn down mid-await; otherwise
-	// it destroys the root (and with it the device), so an unmount during
-	// requestAdapter/requestDevice can't orphan a live GPUDevice that nothing destroys.
-	async function initGpu(canvas: HTMLCanvasElement): Promise<GpuHandles | null> {
-		const acquired = await acquireGpuCanvas(canvas);
-		if (!acquired.ok) {
-			gpuError = acquired.reason;
-			return null;
-		}
-		const { root, context, format } = acquired;
-		const uniforms = root.createUniform(Uniforms);
-		const cover = root.createUniform(Cover);
-		const coverBits = root.createReadonly(CoverBits);
+	function initGpu(on: SurfaceGpu): GpuHandles {
+		const inputs = pointsInputs(on);
+		return { on, pipeline: pointsPipeline(on, inputs), ...inputs };
+	}
 
-		// WebGPU has no point-size primitive: each point is an instanced quad, its corner from the vertex index.
-		const vertex = tgpu.vertexFn({
-			in: { vi: d.builtin.vertexIndex, iPos: d.vec2f, iColor: d.vec4f, iState: d.vec4u },
-			out: {
-				pos: d.builtin.position,
-				rgb: d.vec3f, // per-point category hue
-				quad: d.vec2f, // [-0.5,0.5] local, for the round mask
-				state: d.interpolate('flat', d.u32), // membership enum
-			},
-		}) /* wgsl */ `{
-  var C = array<vec2f,6>(
-    vec2f(-0.5,-0.5), vec2f(0.5,-0.5), vec2f(-0.5,0.5),
-    vec2f(-0.5,0.5),  vec2f(0.5,-0.5), vec2f(0.5,0.5));
-  let corner = C[in.vi];
-  // A dot whose cell draws a picture is left out: the picture stands for it. Its cell is found as the layout found
-  // it (the same float16 position over the same power-of-two side), and the quad is put outside the clip volume.
-  if (cv.on == 1u) {
-    let cell = floor(in.iPos / cv.side) - cv.origin;
-    if (cell.x >= 0.0 && cell.y >= 0.0 && cell.x < f32(cv.cols) && cell.y < f32(cv.rows)) {
-      let idx = u32(cell.y) * cv.cols + u32(cell.x);
-      if (((bits[idx >> 5u] >> (idx & 31u)) & 1u) == 1u) {
-        return Out(vec4f(2.0, 2.0, 0.0, 1.0), in.iColor.rgb, corner, 3u);
-      }
-    }
-  }
-  let screen = (in.iPos - u.center) * u.scale + u.resolution * 0.5;
-  let p = screen + corner * u.pointSize;
-  let clip = (p / u.resolution) * 2.0 - vec2f(1.0, 1.0);
-  // flip Y (screen is y-down)
-  return Out(vec4f(clip.x, -clip.y, 0.0, 1.0), in.iColor.rgb, corner, in.iState.x);
-}`.$uses({ u: uniforms, cv: cover, bits: coverBits });
-
-		const fragment = tgpu.fragmentFn({
-			in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
-			out: d.vec4f,
-		}) /* wgsl */ `{
-  // alpha per membership state — reproduces AtlasMap's old alphaFor() exactly.
-  // Priority: HIDDEN > DIMMED (filtered-out / not-selected) > NOISE > NORMAL.
-  if (in.state == 3u) { discard; }                 // HIDDEN
-  if (dot(in.quad, in.quad) > 0.25) { discard; }   // round point
-  var a : f32 = 1.0;                               // NORMAL
-  if (in.state == 2u) { a = u.filterAlpha; }       // DIMMED
-  else if (in.state == 1u) { a = u.noiseAlpha; }   // NOISE
-  return vec4f(in.rgb * a, a);                     // premultiplied (a=0 → invisible no-op)
-}`.$uses({ u: uniforms });
-
-		const pipeline = root.createRenderPipeline({
-			attribs: {
-				iPos: positionLayout.attrib,
-				iColor: colourLayout.attrib,
-				iState: stateLayout.attrib,
-			},
-			vertex,
-			fragment,
-			targets: {
-				format,
-				blend: {
-					color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-					alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-				},
-			},
-			primitive: { topology: 'triangle-list' },
-		});
-
-		// Build it now rather than on the first draw, as a raw `createRenderPipeline` did.
-		pipeline.initSync();
-
-		return { root, context, format, pipeline, uniforms, cover, coverBits };
+	/** Run `work`'s uploads, made outside a frame, as this canvas's own (`#lib/gpu/frame.ts`). */
+	function upload(work: () => void): void {
+		if (surface) surface.uploading(work);
 	}
 
 	// ── data → GPU buffers ────────────────────────────────────────────────────
@@ -299,7 +203,7 @@
 	 *  float16x2 positions (half a float32x2 buffer). */
 	function uploadPositions(): void {
 		if (!gpu) return;
-		const { root } = gpu;
+		const { root } = gpu.on;
 		const n = Math.min(xBits.length, yBits.length);
 		count = n;
 		const interleaved = new Uint16Array(n * 2);
@@ -319,7 +223,7 @@
 	 *  Rebuilt rarely (colorBy / theme change), so the expand cost is negligible. */
 	function uploadBase(): void {
 		if (!gpu) return;
-		const { root } = gpu;
+		const { root } = gpu.on;
 		const n = count;
 		let rgba4: Uint8Array;
 		if (baseRgb.length >= n * 4) {
@@ -343,7 +247,7 @@
 	 *  each byte is expanded into `.x` with the rest zero. */
 	function uploadState(): void {
 		if (!gpu) return;
-		const { root } = gpu;
+		const { root } = gpu.on;
 		const n = count;
 		const padded = new Uint8Array(n * 4);
 		for (let i = 0; i < n; i++) padded[i * 4] = pointState[i] ?? 0;
@@ -384,26 +288,21 @@
 		moved = false;
 	}
 
-	// ── coalesced redraw (one rAF, never a synchronous loop) ──────────────────
-	let drawRaf = 0;
+	// ── coalesced redraw (one animation frame, the surface's; never a synchronous loop) ───
 	function requestDraw(): void {
-		if (drawRaf !== 0) return;
-		meter?.request();
-		drawRaf = requestAnimationFrame(() => {
-			drawRaf = 0;
-			draw();
-		});
+		surface?.requestFrame();
 	}
 
 	function draw(): void {
-		const canvas = gpuCanvas;
-		if (!gpu || !canvas) return;
-		const { root, context, pipeline, uniforms } = gpu;
+		const s = surface;
+		if (!gpu || !s) {
+			// Nothing can be drawn: the ask this frame answered is not left to stretch a later frame's wait.
+			meter?.withdraw();
+			return;
+		}
+		const { pipeline, uniforms } = gpu;
 		meter?.begin();
-		const resW = Math.max(1, Math.round(width * dpr));
-		const resH = Math.max(1, Math.round(height * dpr));
-		if (canvas.width !== resW) canvas.width = resW;
-		if (canvas.height !== resH) canvas.height = resH;
+		s.resize(width, height, dpr);
 
 		// Byte alphas → 0..1 here. A slider tick changes only filterAlpha and is
 		// picked up on the next draw — no vertex buffer re-upload.
@@ -411,7 +310,6 @@
 			center: d.vec2f(center[0], center[1]),
 			scale,
 			pointSize: Math.max(1.5, pointSize),
-			resolution: d.vec2f(resW, resH),
 			filterAlpha: filterAlpha / 255,
 			noiseAlpha: noiseAlpha / 255,
 		});
@@ -422,31 +320,22 @@
 			rebuildThumbs();
 		}
 
-		meter?.encode();
-		const encoder = root.createCommandEncoder();
-		const pass = encoder.beginRenderPass({
-			colorAttachments: [
-				{ view: context, clearValue: clearRgb(background), loadOp: 'clear', storeOp: 'store' },
-			],
-			timestampWrites: meter?.timestampWrites(),
-		});
 		let drawn = 0;
-		if (count > 0 && posBuffer && colorBuffer && stateBuffer) {
-			pipeline
-				.with(positionLayout, posBuffer)
-				.with(colourLayout, colorBuffer)
-				.with(stateLayout, stateBuffer)
-				.with(pass)
-				.draw(6, count);
-			drawn = count;
-		}
-		thumbLayer?.draw(pass);
-		pass.end();
-		encoder.submit();
+		s.render(clearRgb(background), (pass) => {
+			if (count > 0 && posBuffer && colorBuffer && stateBuffer) {
+				pipeline
+					.with(positionLayout, posBuffer)
+					.with(colourLayout, colorBuffer)
+					.with(stateLayout, stateBuffer)
+					.with(pass)
+					.draw(6, count);
+				drawn = count;
+			}
+			thumbLayer?.draw(pass);
+		});
 		if (!drawnOnce) drawnOnce = true;
 		if (meter) {
 			const pictures = thumbLayer?.count ?? 0;
-			meter.end();
 			meter.count('points', drawn);
 			meter.count('pictures', pictures);
 			meter.count('picture tiles MiB', thumbLayer ? TILE_BYTES / 2 ** 20 : 0);
@@ -540,8 +429,9 @@
 	}
 
 	function startThumbs(input: ThumbsInput): void {
-		if (!gpu) return;
-		thumbLayer = new ThumbLayer(gpu.root, gpu.format, gpu.uniforms, dpr);
+		const handles = gpu;
+		if (!handles) return;
+		upload(() => (thumbLayer = new ThumbLayer(handles.on, handles.uniforms, dpr)));
 		lru = new TileLru(TILE_CAP);
 		loader = new ThumbLoader({
 			sign: input.sign,
@@ -549,7 +439,7 @@
 			loaded: (key, bitmap) => {
 				// While the camera moves, a picture waits for it to rest: a gesture's frames upload nothing.
 				if (restTimer !== null) arrived.push({ key, bitmap });
-				else placeAndClose(key, bitmap);
+				else upload(() => placeAndClose(key, bitmap));
 			},
 			failed: markThumbs,
 		});
@@ -574,7 +464,7 @@
 		offCentre = 0;
 		coverGrid = null;
 		thumbsDirty = false;
-		writeCover([]);
+		upload(() => writeCover([]));
 		if (ready) requestDraw();
 	}
 
@@ -608,7 +498,9 @@
 		restTimer = null;
 		const input = thumbs;
 		if (!input || !loader || !ready) return;
-		for (const { key, bitmap } of arrived.splice(0)) placeAndClose(key, bitmap);
+		upload(() => {
+			for (const { key, bitmap } of arrived.splice(0)) placeAndClose(key, bitmap);
+		});
 		cellSideNow = cellSide(scale, dpr);
 		const view = viewRect();
 		// Below the zoom floor nothing is laid out, so the fitted view draws as it does with the switch off.
@@ -687,7 +579,7 @@
 			rows: grid?.rows ?? 0,
 			on: fits ? 1 : 0,
 		});
-		gpu.root.device.queue.writeBuffer(gpu.root.unwrap(gpu.coverBits), 0, words);
+		gpu.on.device.queue.writeBuffer(gpu.on.root.unwrap(gpu.coverBits), 0, words);
 		coverRead = grid !== null && fits ? { grid, side: cellSideNow, words } : null;
 	}
 
@@ -780,60 +672,58 @@
 		scheduleRest();
 	}
 
-	// ── lifecycle: init once the canvas mounts ────────────────────────────────
-	$effect(() => {
-		const canvas = gpuCanvas;
-		if (!canvas) return;
-		let cancelled = false;
-		(async () => {
-			const h = await initGpu(canvas);
-			if (!h) return; // init failed — gpuError is set, nothing to clean up
-			if (cancelled) {
-				// Torn down while requestAdapter/requestDevice was still pending:
-				// destroy the just-created root and its device rather than orphaning
-				// it (the cleanup below already ran with the refs still null).
-				h.root.destroy();
-				return;
-			}
-			gpu = h;
-			meter?.attachRoot(h.root, canvas);
-			// A device lost while drawing (a driver reset, the browser reclaiming the GPU) is said, with a way
-			// to draw again; one this component destroyed on unmount is not.
-			void h.root.device.lost.then((info) => {
-				if (cancelled || info.reason === 'destroyed') return;
-				lostDetail = info.message || 'the browser gave no reason';
-			});
-			ready = true;
-			uploadPositions();
-			uploadBase();
-			uploadState();
-			lastXBits = xBits;
-			lastBaseRgb = baseRgb;
-			lastState = pointState;
-			fit();
-			requestDraw();
-			gpuGeneration += 1;
-		})();
-		return () => {
-			cancelled = true;
-			stopThumbs();
-			if (drawRaf !== 0) {
-				cancelAnimationFrame(drawRaf);
-				drawRaf = 0;
-			}
+	// ── lifecycle: a surface once the canvas mounts, set up again after a loss ──
+	/** Drop everything made on the device: released on an unmount, merely forgotten on a loss (it went with it). */
+	function dropGpu(release: boolean): void {
+		const held = gpu;
+		gpu = null;
+		ready = false;
+		stopThumbs();
+		if (release) {
 			posBuffer?.destroy();
 			colorBuffer?.destroy();
 			stateBuffer?.destroy();
-			gpu?.uniforms.buffer.destroy();
-			gpu?.cover.buffer.destroy();
-			gpu?.coverBits.buffer.destroy();
-			gpu?.root.destroy();
-			gpu = null;
-			drawnOnce = false;
-			posBuffer = null;
-			colorBuffer = null;
-			stateBuffer = null;
-			ready = false;
+			held?.uniforms.buffer.destroy();
+			held?.cover.buffer.destroy();
+			held?.coverBits.buffer.destroy();
+		}
+		drawnOnce = false;
+		posBuffer = null;
+		colorBuffer = null;
+		stateBuffer = null;
+	}
+
+	$effect(() => {
+		const canvas = gpuCanvas;
+		if (!canvas) return;
+		const opening = Surface.open(canvas, {
+			meter,
+			draw,
+			refused: (reason) => (gpuError = reason),
+			// Set up at open and again on the device made after a loss, from what the props hold.
+			ready: (on) => {
+				gpu = initGpu(on);
+				ready = true;
+				upload(() => {
+					uploadPositions();
+					uploadBase();
+					uploadState();
+				});
+				lastXBits = xBits;
+				lastBaseRgb = baseRgb;
+				lastState = pointState;
+				if (!opened) fit();
+				opened = true;
+				gpuGeneration += 1;
+			},
+			lost: () => dropGpu(false),
+		});
+		surface = opening;
+		return () => {
+			dropGpu(true);
+			opening.close();
+			surface = null;
+			opened = false;
 		};
 	});
 
@@ -843,7 +733,7 @@
 		void xBits;
 		void yBits;
 		if (!ready || xBits === lastXBits) return;
-		uploadPositions();
+		upload(uploadPositions);
 		lastXBits = xBits;
 		fit();
 		requestDraw();
@@ -865,7 +755,7 @@
 	$effect(() => {
 		void baseRgb;
 		if (!ready || baseRgb === lastBaseRgb) return;
-		uploadBase();
+		upload(uploadBase);
 		lastBaseRgb = baseRgb;
 		requestDraw();
 	});
@@ -875,7 +765,7 @@
 	$effect(() => {
 		void pointState;
 		if (!ready || pointState === lastState) return;
-		uploadState();
+		upload(uploadState);
 		lastState = pointState;
 		requestDraw();
 	});
@@ -1151,18 +1041,10 @@
 	<div class="text-destructive grid h-full place-items-center p-6 text-center text-sm">
 		{gpuError} — the embedding map needs WebGPU.
 	</div>
-{:else if lostDetail}
-	<div class="grid h-full place-items-center p-6">
-		<LoadFailure
-			what="WebGPU stopped drawing the embedding map: the GPU device was lost."
-			detail={lostDetail}
-			hint="Try again to set the GPU up afresh. If it keeps failing, reload the page."
-			onretry={() => (lostDetail = null)}
-		/>
-	</div>
 {:else}
 	<canvas
 		bind:this={gpuCanvas}
+		data-testid="atlas-canvas"
 		class="absolute inset-0 block touch-none"
 		style:width="{width}px"
 		style:height="{height}px"

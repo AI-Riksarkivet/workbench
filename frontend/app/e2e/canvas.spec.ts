@@ -4,7 +4,9 @@ import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { openScreen } from './rail';
 import { canvasReading, copyReadings } from './readings';
 import { EDGE } from './ports';
+import { ipc } from './mock-annotations';
 import type { MockIdentity } from './mock-oidc';
+import type { Row } from './mock-projects';
 
 // The labeling canvas on the built app, drawn by pixi's WebGPU renderer on Chromium's software adapter (the `webgpu`
 // project in `playwright.config.ts`) under the app's real CSP. The item is `pages-t1` of the seeded `pages` project
@@ -799,6 +801,212 @@ test('a deleted annotation leaves the canvas at once, and its neighbour stays', 
 	await expect(detail).toHaveCount(0);
 	await clickImage(page, FIGURE);
 	await expect(detail).toContainText('figure');
+});
+
+/** A row of the item's work, its class and status settled. */
+const shape = (row: Row): Row => ({ polygon: [], status: 'accepted', source: 'human', ...row });
+
+/**
+ * Open the item with `work` as its rows, each placed knowing how many CSS pixels an image unit is on the canvas (the
+ * picture's fit, read from a first opening). Answers where an image point is on the page, and that scale.
+ */
+async function openWith(
+	page: Page,
+	work: (scale: number) => Row[],
+): Promise<{ at: (point: { x: number; y: number }) => Promise<{ x: number; y: number }> }> {
+	await openItem(page);
+	const origin = await onScreen(page, { x: 0, y: 0 });
+	const scale = ((await onScreen(page, { x: SIZE, y: 0 })).x - origin.x) / SIZE;
+	const rows = work(scale);
+	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		await route.fulfill({
+			body: Buffer.from(ipc(rows, [])),
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '1',
+			},
+		});
+	});
+	await page.reload();
+	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(rows.length);
+	return { at: (point) => onScreen(page, point) };
+}
+
+/** A click `dx`, `dy` CSS pixels off an image point. */
+async function clickOff(
+	page: Page,
+	at: { x: number; y: number },
+	dx: number,
+	dy: number,
+): Promise<void> {
+	await page.mouse.click(at.x + dx, at.y + dy);
+}
+
+test('Alt+click goes through the shapes under the pointer smallest first, the lasso highlights every shape it goes round, and the pointer over a shape is a hand', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const detail = page.getByTestId('annotation-detail');
+	// A caption drawn inside the figure (10, 10 to 60, 50): the second class, by its key.
+	await page.keyboard.press('b');
+	const from = await onScreen(page, { x: 20, y: 20 });
+	const to = await onScreen(page, { x: 30, y: 30 });
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await page.mouse.up();
+	await page.keyboard.press('2');
+	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(3);
+	await page.keyboard.press('v');
+	await page.keyboard.press('Escape');
+
+	const inBoth = await onScreen(page, { x: 25, y: 25 });
+	const altClick = async () => {
+		await page.keyboard.down('Alt');
+		await page.mouse.click(inBoth.x, inBoth.y);
+		await page.keyboard.up('Alt');
+	};
+	await altClick();
+	await expect(detail).toContainText('caption');
+	await altClick();
+	await expect(detail).toContainText('figure');
+	await altClick();
+	await expect(detail).toContainText('caption');
+	await page.keyboard.press('Escape');
+
+	// The pointer over a shape is a hand, and over the bare picture an arrow.
+	const canvas = page.locator('canvas').first();
+	const cursor = () => canvas.evaluate((el) => getComputedStyle(el).cursor);
+	const caption = await onScreen(page, CAPTION);
+	await page.mouse.move(caption.x, caption.y);
+	await expect.poll(cursor).toBe('pointer');
+	const bare = await onScreen(page, { x: 80, y: 75 });
+	await page.mouse.move(bare.x, bare.y);
+	await expect.poll(cursor).toBe('default');
+
+	// A lasso round the whole picture selects every shape: each is drawn highlighted.
+	const FIGURE_BOX = { x: 6, y: 6, width: 58, height: 48 };
+	const figureBefore = await settledPixels(page, FIGURE_BOX);
+	const captionBefore = await settledPixels(page);
+	await page.keyboard.press('l');
+	const corners = [
+		{ x: 2, y: 2 },
+		{ x: 158, y: 2 },
+		{ x: 158, y: 158 },
+		{ x: 2, y: 158 },
+	];
+	const first = await onScreen(page, corners[0]!);
+	await page.mouse.move(first.x, first.y);
+	await page.mouse.down();
+	for (const corner of [...corners.slice(1), corners[0]!]) {
+		const p = await onScreen(page, corner);
+		await page.mouse.move(p.x, p.y, { steps: 6 });
+	}
+	await page.mouse.up();
+	await expect
+		.poll(async () => Buffer.compare(await pixels(page, FIGURE_BOX), figureBefore))
+		.not.toBe(0);
+	await expect.poll(async () => Buffer.compare(await pixels(page), captionBefore)).not.toBe(0);
+});
+
+// The pick tolerance is 5 CSS pixels at any pixel ratio: these picks run on a display of ratio 2, where the stage's
+// scale (CSS pixels to an image unit) and the pointer's position (CSS pixels) both stay in CSS pixels.
+test.describe('on a display of pixel ratio 2', () => {
+	test.use({ deviceScaleFactor: 2 });
+
+	test('a click 4 pixels off a line selects it', async ({ page, context }) => {
+		await as(context, 'Annotator');
+		const { at } = await openWith(page, () => [
+			shape({
+				id: 'l',
+				shape_type: 'polyline',
+				x: 40,
+				y: 80,
+				width: 80,
+				height: 0,
+				polygon: [40, 80, 120, 80],
+				label: 'caption',
+			}),
+		]);
+		await clickOff(page, await at({ x: 80, y: 80 }), 0, -4);
+		await expect(page.getByTestId('detail-name')).toContainText('polyline');
+	});
+
+	test('a click 4 pixels off a keypoint selects it', async ({ page, context }) => {
+		await as(context, 'Annotator');
+		const { at } = await openWith(page, () => [
+			shape({
+				id: 'k',
+				shape_type: 'keypoint',
+				x: 80,
+				y: 80,
+				width: 0,
+				height: 0,
+				label: 'caption',
+			}),
+		]);
+		await clickOff(page, await at({ x: 80, y: 80 }), 4, 0);
+		await expect(page.getByTestId('detail-name')).toContainText('keypoint');
+	});
+
+	test('a click 4 pixels off a box 3 pixels wide selects it', async ({ page, context }) => {
+		await as(context, 'Annotator');
+		let side = 0;
+		const { at } = await openWith(page, (scale) => {
+			side = 3 / scale;
+			return [
+				shape({
+					id: 's',
+					shape_type: 'bbox',
+					x: 80,
+					y: 80,
+					width: side,
+					height: side,
+					label: 'caption',
+				}),
+			];
+		});
+		await clickOff(page, await at({ x: 80, y: 80 + side / 2 }), -4, 0);
+		await expect(page.getByTestId('detail-name')).toContainText('bbox');
+	});
+
+	test('a shape that contains the click wins over a keypoint 4 pixels away', async ({
+		page,
+		context,
+	}) => {
+		await as(context, 'Annotator');
+		let gap = 0;
+		const { at } = await openWith(page, (scale) => {
+			gap = 2 / scale;
+			return [
+				shape({
+					id: 'big',
+					shape_type: 'bbox',
+					x: 20,
+					y: 20,
+					width: 60,
+					height: 60,
+					label: 'figure',
+				}),
+				// 2 pixels past the box's right edge.
+				shape({
+					id: 'k',
+					shape_type: 'keypoint',
+					x: 80 + gap,
+					y: 50,
+					width: 0,
+					height: 0,
+					label: 'caption',
+				}),
+			];
+		});
+		// 2 pixels inside the box's edge, so 4 from the keypoint.
+		await clickOff(page, await at({ x: 80 - gap, y: 50 }), 0, 0);
+		await expect(page.getByTestId('detail-name')).toContainText('bbox');
+	});
 });
 
 test('a relation is drawn by two picks, undone and redone, and saved on its own into the task’s work', async ({

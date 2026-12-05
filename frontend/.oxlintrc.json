@@ -68,6 +68,30 @@
 			}
 		},
 		{
+			// TypeGPU is imported in one folder, `#lib/gpu/core` (docs/design/renderer.md §2.1): a release of it that breaks
+			// something breaks it there, and every renderer declares its GPU work through that folder.
+			"files": ["app/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			"files": ["app/src/lib/gpu/core/**"],
+			"rules": {
+				"no-restricted-imports": "off"
+			}
+		},
+		{
 			// The app's shell renders hrefs its caller made with `resolve()` (`#lib/nav.ts`, the `link`
 			// prop), so the rule, which reads only the expression at the attribute, cannot see them resolved.
 			"files": ["app/src/lib/shell/**"],

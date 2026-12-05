@@ -1,45 +1,23 @@
-<script lang="ts" module>
-	import { d, tgpu } from 'typegpu';
-
-	/** The uniforms both pipelines read; their layout is the schema's. */
-	const Uniforms = d.struct({
-		center: d.vec2f,
-		scale: d.f32,
-		lineWidth: d.f32, // device px
-		resolution: d.vec2f,
-		edgeAlpha: d.f32, // 0..1
-		dimmed: d.f32, // 0..1
-		edgeRgb: d.vec3f,
-	});
-
-	/** An edge: its two ends in data coords (ax, ay, bx, by). */
-	const edgeLayout = tgpu.vertexLayout(d.arrayOf(d.vec4f), 'instance');
-	// A node's attributes, each in a buffer of its own so each is re-uploaded alone.
-	const positionLayout = tgpu.vertexLayout(d.arrayOf(d.vec2f), 'instance');
-	/** Diameter, device px. */
-	const sizeLayout = tgpu.vertexLayout(d.arrayOf(d.f32), 'instance');
-	/** The category RGB (alpha byte unused). */
-	const colourLayout = tgpu.vertexLayout(d.disarrayOf(d.unorm8x4), 'instance');
-	/** The state enum in `.x`, its one byte padded to the four a vertex attribute takes. */
-	const stateLayout = tgpu.vertexLayout(d.disarrayOf(d.uint8x4), 'instance');
-</script>
-
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { TgpuRenderPipeline, TgpuRoot, TgpuUniform } from 'typegpu';
-	import LoadFailure from '#lib/shell/load-failure.svelte';
-	import {
-		acquireGpuCanvas,
-		vertexBufferFor,
-		writeVertices,
-		type VertexBuffer,
-	} from '#lib/gpu/webgpu.ts';
+	import { vertexBufferFor, writeVertices, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+	import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
+	import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
+	import {
+		colourLayout,
+		edgeLayout,
+		graphPipelines,
+		GraphUniforms as Uniforms,
+		positionLayout,
+		sizeLayout,
+		stateLayout,
+	} from './graph.pipeline.ts';
 	/**
 	 * gpu-graph — a self-contained WebGPU node-link renderer for the KG explorer.
 	 *
-	 * A sibling of atlas/gpu-scatter, also drawn through TypeGPU: same device/context init, data-space pan +
+	 * A sibling of atlas/gpu-scatter, also a surface on the app's one device (`#lib/gpu/core`): data-space pan +
 	 * cursor-anchored wheel zoom, coalesced rAF redraw, and instanced-quad node
 	 * sprites. Two differences make it a graph renderer:
 	 *   1. positions arrive as plain Float32Array (node counts are small, ≤ ~2000),
@@ -54,6 +32,9 @@
 	 *   • onHover(index | null, clientX, clientY) — rAF-throttled
 	 *   • onPick(index | null)                    — a drag-free click
 	 * Hidden nodes (state 3) are skipped in both render and picking.
+	 *
+	 * A lost device is restored by the app (`#lib/gpu/core/host.ts`): the pipelines and the buffers are made again on the
+	 * new one from the props this holds, with the camera where the reader left it.
 	 */
 
 	type FitBounds = { minX: number; minY: number; maxX: number; maxY: number };
@@ -103,8 +84,6 @@
 
 	let gpuCanvas = $state<HTMLCanvasElement | null>(null);
 	let gpuError = $state<string | null>(null);
-	/** Why the GPU device was lost while drawing; the canvas is set up again on Try again. */
-	let lostDetail = $state<string | null>(null);
 
 	// camera (data coords at canvas centre + device-px per data unit)
 	let center = $state.raw<[number, number]>([0, 0]);
@@ -116,7 +95,10 @@
 	let posTick = $state(0);
 
 	// GPU handles (plain refs; not reactive)
+	let surface: Surface | null = null;
 	let gpu: GpuHandles | null = null;
+	/** Whether the camera was fitted on a first device: one set up after a loss keeps the reader's. */
+	let opened = false;
 	let posBuffer: VertexBuffer<typeof positionLayout> | null = null;
 	let sizeBuffer: VertexBuffer<typeof sizeLayout> | null = null;
 	let colorBuffer: VertexBuffer<typeof colourLayout> | null = null;
@@ -142,117 +124,21 @@
 	}
 
 	type GpuHandles = {
-		root: TgpuRoot;
-		context: GPUCanvasContext;
-		nodePipeline: TgpuRenderPipeline;
-		edgePipeline: TgpuRenderPipeline;
-		uniforms: TgpuUniform<typeof Uniforms>;
+		root: Root;
+		nodePipeline: RenderPipeline;
+		edgePipeline: RenderPipeline;
+		uniforms: Uniform<typeof Uniforms>;
 	};
 
 	// One shared uniform; two pipelines (edges drawn first, beneath).
-	async function initGpu(canvas: HTMLCanvasElement): Promise<GpuHandles | null> {
-		const acquired = await acquireGpuCanvas(canvas);
-		if (!acquired.ok) {
-			gpuError = acquired.reason;
-			return null;
-		}
-		const { root, context, format } = acquired;
-		const uniforms = root.createUniform(Uniforms);
-		const target = {
-			format,
-			blend: {
-				color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-				alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-			},
-		} as const;
+	function initGpu(on: SurfaceGpu): GpuHandles {
+		const uniforms = on.root.createUniform(Uniforms);
+		return { root: on.root, ...graphPipelines(on, uniforms), uniforms };
+	}
 
-		const toClip = tgpu.fn([d.vec2f], d.vec4f) /* wgsl */ `(screen) {
-  let clip = (screen / u.resolution) * 2.0 - vec2f(1.0, 1.0);
-  return vec4f(clip.x, -clip.y, 0.0, 1.0);   // flip Y (screen is y-down)
-}`.$uses({ u: uniforms });
-
-		// ── edges: one instance per edge, a unit quad expanded into a screen ribbon ──
-		const vsEdge = tgpu.vertexFn({
-			in: { vi: d.builtin.vertexIndex, seg: d.vec4f },
-			out: { pos: d.builtin.position },
-		}) /* wgsl */ `{
-  var T = array<f32,6>(0.0, 1.0, 0.0, 0.0, 1.0, 1.0);
-  var S = array<f32,6>(-0.5, -0.5, 0.5, 0.5, -0.5, 0.5);
-  let a = (in.seg.xy - u.center) * u.scale + u.resolution * 0.5;
-  let b = (in.seg.zw - u.center) * u.scale + u.resolution * 0.5;
-  var dir = b - a;
-  let len = max(length(dir), 1e-4);
-  dir = dir / len;
-  let perp = vec2f(-dir.y, dir.x);
-  let p = mix(a, b, T[in.vi]) + perp * (S[in.vi] * u.lineWidth);
-  return Out(toClip(p));
-}`.$uses({ u: uniforms, toClip });
-
-		const fsEdge = tgpu.fragmentFn({ in: {}, out: d.vec4f }) /* wgsl */ `{
-  return vec4f(u.edgeRgb * u.edgeAlpha, u.edgeAlpha);  // premultiplied
-}`.$uses({ u: uniforms });
-
-		// ── nodes: instanced round sprites, per-node size + colour + state ───────────
-		const vsNode = tgpu.vertexFn({
-			in: {
-				vi: d.builtin.vertexIndex,
-				iPos: d.vec2f,
-				iSize: d.f32,
-				iColor: d.vec4f,
-				iState: d.vec4u,
-			},
-			out: {
-				pos: d.builtin.position,
-				rgb: d.vec3f,
-				quad: d.vec2f,
-				state: d.interpolate('flat', d.u32),
-			},
-		}) /* wgsl */ `{
-  var C = array<vec2f,6>(
-    vec2f(-0.5,-0.5), vec2f(0.5,-0.5), vec2f(-0.5,0.5),
-    vec2f(-0.5,0.5),  vec2f(0.5,-0.5), vec2f(0.5,0.5));
-  let corner = C[in.vi];
-  let screen = (in.iPos - u.center) * u.scale + u.resolution * 0.5;
-  let p = screen + corner * in.iSize;
-  return Out(toClip(p), in.iColor.rgb, corner, in.iState.x);
-}`.$uses({ u: uniforms, toClip });
-
-		const fsNode = tgpu.fragmentFn({
-			in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
-			out: d.vec4f,
-		}) /* wgsl */ `{
-  if (in.state == 3u) { discard; }              // HIDDEN
-  if (dot(in.quad, in.quad) > 0.25) { discard; }   // round mask
-  var a : f32 = 1.0;
-  if (in.state == 2u) { a = u.dimmed; }         // DIMMED
-  return vec4f(in.rgb * a, a);                   // premultiplied
-}`.$uses({ u: uniforms });
-
-		const edgePipeline = root.createRenderPipeline({
-			attribs: { seg: edgeLayout.attrib },
-			vertex: vsEdge,
-			fragment: fsEdge,
-			targets: target,
-			primitive: { topology: 'triangle-list' },
-		});
-		const nodePipeline = root.createRenderPipeline({
-			attribs: {
-				iPos: positionLayout.attrib,
-				iSize: sizeLayout.attrib,
-				iColor: colourLayout.attrib,
-				iState: stateLayout.attrib,
-			},
-			vertex: vsNode,
-			fragment: fsNode,
-			targets: target,
-			primitive: { topology: 'triangle-list' },
-		});
-
-		// Build both now rather than on the first draw, as a raw `createRenderPipeline` did.
-		edgePipeline.initSync();
-		nodePipeline.initSync();
-
-		return { root, context, nodePipeline, edgePipeline, uniforms };
+	/** Run `work`'s uploads, made outside a frame, as this canvas's own (`#lib/gpu/frame.ts`). */
+	function upload(work: () => void): void {
+		if (surface) surface.uploading(work);
 	}
 
 	function uploadPositions(): void {
@@ -347,62 +233,47 @@
 		fitted = true;
 	}
 
-	let drawRaf = 0;
 	function requestDraw(): void {
-		if (drawRaf !== 0) return;
-		meter?.request();
-		drawRaf = requestAnimationFrame(() => {
-			drawRaf = 0;
-			draw();
-		});
+		surface?.requestFrame();
 	}
 
 	function draw(): void {
-		const canvas = gpuCanvas;
-		if (!gpu || !canvas) return;
-		const { root, context, nodePipeline, edgePipeline, uniforms } = gpu;
+		const s = surface;
+		if (!gpu || !s) {
+			// Nothing can be drawn: the ask this frame answered is not left to stretch a later frame's wait.
+			meter?.withdraw();
+			return;
+		}
+		const { nodePipeline, edgePipeline, uniforms } = gpu;
 		meter?.begin();
-		const resW = Math.max(1, Math.round(width * dpr));
-		const resH = Math.max(1, Math.round(height * dpr));
-		if (canvas.width !== resW) canvas.width = resW;
-		if (canvas.height !== resH) canvas.height = resH;
+		s.resize(width, height, dpr);
 
 		uniforms.write({
 			center: d.vec2f(center[0], center[1]),
 			scale,
 			lineWidth: Math.max(1, 2 * dpr),
-			resolution: d.vec2f(resW, resH),
 			edgeAlpha: Math.max(0, Math.min(255, edgeAlpha)) / 255,
 			dimmed: DIMMED_ALPHA,
 			edgeRgb: d.vec3f(...EDGE_RGB),
 		});
 
-		meter?.encode();
-		const encoder = root.createCommandEncoder();
-		const pass = encoder.beginRenderPass({
-			colorAttachments: [
-				{ view: context, clearValue: clearRgb(background), loadOp: 'clear', storeOp: 'store' },
-			],
-			timestampWrites: meter?.timestampWrites(),
+		s.render(clearRgb(background), (pass) => {
+			if (edgeCount > 0 && edgeBuffer) {
+				edgePipeline.with(edgeLayout, edgeBuffer).with(pass).draw(6, edgeCount);
+			}
+			if (nodeCount > 0 && posBuffer && sizeBuffer && colorBuffer && stateBuffer) {
+				nodePipeline
+					.with(positionLayout, posBuffer)
+					.with(sizeLayout, sizeBuffer)
+					.with(colourLayout, colorBuffer)
+					.with(stateLayout, stateBuffer)
+					.with(pass)
+					.draw(6, nodeCount);
+			}
 		});
-		if (edgeCount > 0 && edgeBuffer) {
-			edgePipeline.with(edgeLayout, edgeBuffer).with(pass).draw(6, edgeCount);
-		}
-		if (nodeCount > 0 && posBuffer && sizeBuffer && colorBuffer && stateBuffer) {
-			nodePipeline
-				.with(positionLayout, posBuffer)
-				.with(sizeLayout, sizeBuffer)
-				.with(colourLayout, colorBuffer)
-				.with(stateLayout, stateBuffer)
-				.with(pass)
-				.draw(6, nodeCount);
-		}
-		pass.end();
-		encoder.submit();
 		if (meter) {
 			const edgesDrawn = edgeCount > 0 && edgeBuffer ? edgeCount : 0;
 			const nodesDrawn = nodeCount > 0 && posBuffer ? nodeCount : 0;
-			meter.end();
 			meter.count('nodes', nodesDrawn);
 			meter.count('edges', edgesDrawn);
 			meter.calls((edgesDrawn > 0 ? 1 : 0) + (nodesDrawn > 0 ? 1 : 0));
@@ -435,52 +306,52 @@
 		return best < 0 ? null : best;
 	}
 
+	/** Every buffer made on the device: what a loss drops and an unmount releases. */
+	function dropBuffers(release: boolean): void {
+		if (release) {
+			for (const b of [posBuffer, sizeBuffer, colorBuffer, stateBuffer, edgeBuffer]) b?.destroy();
+			gpu?.uniforms.buffer.destroy();
+		}
+		gpu = null;
+		posBuffer = sizeBuffer = colorBuffer = stateBuffer = edgeBuffer = null;
+		ready = false;
+	}
+
 	$effect(() => {
 		const canvas = gpuCanvas;
 		if (!canvas) return;
-		let cancelled = false;
-		(async () => {
-			const h = await initGpu(canvas);
-			if (!h) return;
-			if (cancelled) {
-				h.root.destroy();
-				return;
-			}
-			gpu = h;
-			meter?.attachRoot(h.root, canvas);
-			// A device lost while drawing (a driver reset, the browser reclaiming the GPU) is said, with a way
-			// to draw again; one this component destroyed on unmount is not.
-			void h.root.device.lost.then((info) => {
-				if (cancelled || info.reason === 'destroyed') return;
-				lostDetail = info.message || 'the browser gave no reason';
-			});
-			ready = true;
-			uploadPositions();
-			uploadSize();
-			uploadColor();
-			uploadState();
-			uploadEdges();
-			lastLayout = layoutVersion;
-			lastEdges = edges;
-			lastRgb = nodeRgb;
-			lastSize = nodeSize;
-			lastState = nodeState;
-			lastFit = fitBounds;
-			fit();
-			requestDraw();
-		})();
+		const opening = Surface.open(canvas, {
+			meter,
+			draw,
+			refused: (reason) => (gpuError = reason),
+			// Set up at open and again on the device made after a loss, from what the props hold.
+			ready: (on) => {
+				gpu = initGpu(on);
+				ready = true;
+				upload(() => {
+					uploadPositions();
+					uploadSize();
+					uploadColor();
+					uploadState();
+					uploadEdges();
+				});
+				lastLayout = layoutVersion;
+				lastEdges = edges;
+				lastRgb = nodeRgb;
+				lastSize = nodeSize;
+				lastState = nodeState;
+				lastFit = fitBounds;
+				if (!opened) fit();
+				opened = true;
+			},
+			lost: () => dropBuffers(false),
+		});
+		surface = opening;
 		return () => {
-			cancelled = true;
-			if (drawRaf !== 0) {
-				cancelAnimationFrame(drawRaf);
-				drawRaf = 0;
-			}
-			for (const b of [posBuffer, sizeBuffer, colorBuffer, stateBuffer, edgeBuffer]) b?.destroy();
-			gpu?.uniforms.buffer.destroy();
-			gpu?.root.destroy();
-			gpu = null;
-			posBuffer = sizeBuffer = colorBuffer = stateBuffer = edgeBuffer = null;
-			ready = false;
+			dropBuffers(true);
+			opening.close();
+			surface = null;
+			opened = false;
 		};
 	});
 
@@ -489,8 +360,10 @@
 		void layoutVersion;
 		if (!ready || layoutVersion === lastLayout) return;
 		lastLayout = layoutVersion;
-		uploadPositions();
-		uploadEdges(); // endpoints are derived from the (moved) positions
+		upload(() => {
+			uploadPositions();
+			uploadEdges(); // endpoints are derived from the (moved) positions
+		});
 		posTick++;
 		requestDraw();
 	});
@@ -500,7 +373,7 @@
 		void edges;
 		if (!ready || edges === lastEdges) return;
 		lastEdges = edges;
-		uploadEdges();
+		upload(uploadEdges);
 		requestDraw();
 	});
 
@@ -508,7 +381,7 @@
 		void nodeRgb;
 		if (!ready || nodeRgb === lastRgb) return;
 		lastRgb = nodeRgb;
-		uploadColor();
+		upload(uploadColor);
 		requestDraw();
 	});
 
@@ -516,7 +389,7 @@
 		void nodeSize;
 		if (!ready || nodeSize === lastSize) return;
 		lastSize = nodeSize;
-		uploadSize();
+		upload(uploadSize);
 		requestDraw();
 	});
 
@@ -524,7 +397,7 @@
 		void nodeState;
 		if (!ready || nodeState === lastState) return;
 		lastState = nodeState;
-		uploadState();
+		upload(uploadState);
 		requestDraw();
 	});
 
@@ -648,18 +521,10 @@
 	<div class="text-destructive grid h-full place-items-center p-6 text-center text-sm">
 		{gpuError} — the graph view needs WebGPU.
 	</div>
-{:else if lostDetail}
-	<div class="grid h-full place-items-center p-6">
-		<LoadFailure
-			what="WebGPU stopped drawing the graph: the GPU device was lost."
-			detail={lostDetail}
-			hint="Try again to set the GPU up afresh. If it keeps failing, reload the page."
-			onretry={() => (lostDetail = null)}
-		/>
-	</div>
 {:else}
 	<canvas
 		bind:this={gpuCanvas}
+		data-testid="graph-canvas"
 		class="absolute inset-0 block touch-none"
 		style:width="{width}px"
 		style:height="{height}px"

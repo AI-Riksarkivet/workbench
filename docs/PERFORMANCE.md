@@ -39,7 +39,9 @@ tracked), each holding what "Copy readings" copies:
 | `edit-drag-end-p5000` | chooses and drags `PERF_EDITS` shapes (10); each drag's end is one edit span |
 | `new-shape-p5000` | draws and classes `PERF_EDITS` boxes on the item of 5,000 shapes, 748 of them masks |
 | `pan-p5000` | pans the item of 5,000 shapes in `PERF_PANS` steps (40), 100 ms apart, with the Pan tool |
+| `picks-p5000` | moves the pointer to `PERF_PICKS` points (1,000) across the item of 5,000 shapes with the select tool, each move one pick, twice; `sweeps` gives each sweep's picks and their time |
 | `video-playing` | plays the video with 20 tracks from its start to its end, and adds the element's own dropped-frame count and length |
+| `atlas-pan-zoom`, `graph-pan-zoom` | on the demo corpus `make local` seeds (`PERF_CORPUS`), the panel maximized: `PERF_PANS` drag steps out and back, then `PERF_ZOOMS` wheel steps (20) in and out, each 100 ms apart |
 
 `PERF_BASE` names the stack's edge (`http://127.0.0.1:8700`). `PERF_TRACE=1` also keeps a DevTools trace of the first
 opening of each item (`open-<item>.trace.json`, for the Performance panel, where the spans are on the Timings track).
@@ -69,11 +71,15 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
     frame comes next, which may be much later and for another reason: its time is in that frame's prepare, and the
     time the canvas sat idle between the two is in nothing. A render no rebuild led to, such as a pan that only moves
     the stage, has a prepare of zero.
-  - **upload**: every write of a buffer or a texture to the canvas's GPU device since the frame before, wherever it was
-    made: `queue.writeBuffer`, `queue.writeTexture`, `queue.copyExternalImageToTexture`, and a buffer created mapped
+  - **upload**: every write of a buffer or a texture the canvas made to its GPU device since the frame before:
+    `queue.writeBuffer`, `queue.writeTexture`, `queue.copyExternalImageToTexture`, and a buffer created mapped
     (pixi fills a new buffer that way), from its creation to its unmap. Given as milliseconds on the main thread, calls
     and bytes, a frame and in all. An external image (a mask's bitmap, a video frame) is counted at 4 bytes a texel.
     The GPU's own time covers render passes only, so this is the only account of what an upload costs.
+    The image stage and the labeling canvas each draw on a device of pixi's own, so every write to it is theirs. The
+    atlas, the graph and the time strip share the app's one device (`#lib/gpu/core`), so a write to it is counted for
+    the canvas whose frame was open when it was made, or whose upload outside a frame it was (data arriving, a picture
+    placed); one made by neither is counted for no canvas.
   - **encode**: building the GPU commands up to their submission, less the uploads inside it. On the atlas, the graph
     and the time strip, from the command encoder to the submit. On the image stage and the labeling canvas it is pixi's
     own synchronous render, from its `prerender` step to its `postrender` step: the scene walk, the tessellation of
@@ -125,11 +131,19 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   outside a wider band (the view and a whole view beyond each edge). The bound is therefore
   `max(256 MiB, the bytes of the kept masks within the band)`, and an item whose masks fit it decodes none twice. The
   readout gives `masks kept MiB` beside `masks budget MiB`, `masks kept`, `masks drawn` (decoded and on the screen),
-  `masks waiting` (on the screen, picture not there yet), `masks decoded` and `masks decoded again` since the item's
-  annotations were read, and `view re-syncs`: the full rebuilds of the shapes a view caused by leaving the region they
-  were culled to (the same band). Decoded masks get their textures in the render that comes next, 8 a frame while the
-  view moves and all that wait while it rests (an item opening); a mask coming into view arrives a frame or more after the pan
-  or zoom that brought it.
+  `masks waiting` (on the screen, picture not there yet), `masks decoded` and `masks decoded again` (a shape decoded
+  before, by its id) since the layer was made, and `view re-syncs`: the full rebuilds of the shapes a view caused by
+  leaving the region they were culled to (the same band). Decoded masks get their textures in the render that comes
+  next, 8 a frame while the view moves and all that wait while it rests (an item opening); a mask coming into view
+  arrives a frame or more after the pan or zoom that brought it. A mask is kept by its shape, not its row: when the
+  layer reads a new table (a shape drawn, a saved table read back), each kept mask stays where a row holds the same
+  shape id with the same picture, so drawing a shape decodes and uploads none again.
+- **Picks**: the labeling canvas finds the shapes under the pointer through a spatial index over the rows' boxes
+  (`frontend/app/src/lib/gpu/labels/shape-index.ts`). The readout gives `picks`, how many the layer was asked since it
+  was made (a hover asks one a pointer move, a click one), and `picks ms`, their time in all, each pick timed by
+  `performance.now()` around it. A page that is not cross-origin isolated reads that clock in steps of 100 µs, with
+  jitter, so one pick (a few microseconds) mostly reads 0 and now and then one step; their sum over many picks is the
+  estimate, not any one of them.
 - **The atlas's pictures** (#45, `frontend/app/src/lib/atlas/atlas-thumbs.ts`): with the pictures switch on, the atlas
   holds one texture array of 256 tiles of 128 × 128 RGBA texels, **16 MiB** whatever the dataset's size, made when the
   switch goes on and destroyed when it goes off or the panel closes (the browser suite counts it). The least recently
@@ -216,3 +230,58 @@ strip asked for while the page was still loading: a wait runs from the request t
 begins the work, and the reading's long animation frames (352, 123 and 56 ms) all lie before the label table arrived.
 The strip drew 152 frames for 150 video frames, and one frame waited over 16 ms. The reading keeps no time for each
 wait, so this is read from the code and the counts, not seen frame by frame.
+
+## One device for the atlas, the graph and the time strip (#63)
+
+When the atlas, the graph and the time strip moved from a device each onto the app's one device (`#lib/gpu/core`), both
+sides were read on the same machine in the same session with the same gestures: the base at `d3e8c101` (the code before
+the change, served by the same local stack) and the change itself, each on the NVIDIA GB10 in headless Chromium
+159.0.8154.6 over ANGLE and Vulkan, 1600 × 1000, device pixel ratio 1. The one-minute load average was 3.66 to 3.67
+across the base run and 3.94 to 3.04 across the change run. Both runs' files name the commit they were built at
+(`1e175fe4`) and say there were uncommitted changes: the base run served `d3e8c101`'s app source checked out over that
+commit, the change run its own. The readings are in `docs/perf-baselines/2026-12-05-shared-device/` (`base/` and
+`change/`), one JSON per case. The pixi baseline above has no atlas or graph case, so those two cases were added for
+this (`atlas-pan-zoom`, `graph-pan-zoom`); the strip's case is `video-playing`. Milliseconds; CPU is the median, the
+95th percentile and the most.
+
+| Case | Frames | CPU, base → change | GPU median, base → change | Done median, base → change | Upload calls (bytes), base → change |
+|---|---|---|---|---|---|
+| Atlas, demo corpus, pan then zoom | 61 → 61 | 0.2, 0.5, 1.4 → 0.2, 0.4, 1.1 | 0.0088 → 0.0080 | 2.1 → 2.0 | 64 (2,072) → 65 (1,608) |
+| Graph, demo corpus, pan then zoom | 61 → 61 | 0.2, 0.3, 1.5 → 0.2, 0.4, 1.2 | 0.0181 → 0.0173 | 3.7 → 3.5 | 66 (3,272) → 67 (3,296) |
+| Time strip, the stress video played to its end | 146 → 144 | 0.2, 0.7, 5.2 → 0.1, 0.7, 4.2 | 0.0124 → 0.0122 | 4.2 → 5.0 | 305 (926,608) → 158 (926,680) |
+
+No case stalled on either side. The CPU figures sit on `performance.now()`'s 0.1 ms step, so a change of 10 % in them
+cannot be seen; the graph's 95th percentile moving from 0.3 to 0.4 is one step. The GPU's own time is within 10 % in
+every case. The strip makes half the upload calls it did, because its view is written when its size changes rather than
+on every frame. Its done median rose from 4.2 to 5.0 (19 %): done is a latency bound (it includes the callback's
+delivery and the frames before it), each side is one run, and nothing here tells that rise apart from noise.
+
+## A task's labels read as columns, and a pick through an index (#64)
+
+When the labeling canvas moved to reading its label table as columns and finding a pick through an index
+(`#lib/gpu/labels`), both sides were read on the same machine on 2026-12-05 with the same gestures, on the NVIDIA GB10 in
+headless Chromium over ANGLE and Vulkan, 1600 × 1000, device pixel ratio 1, on the item of 5,000 shapes and 748 masks.
+The change's readings (`394bee34`, nothing uncommitted) are in
+`docs/perf-baselines/2026-12-05-labels-as-columns/change/`, one JSON per case, with `loads.txt` giving the one-minute
+load average before and after each case: 4.86 to 4.37 (open), 4.37 to 3.85 (new shape), 3.85 to 3.49 (drag-end), 3.49
+to 3.18 (pan), 3.18 to 2.30 (picks). The base readings of the drag-end and the picks (the build at `d3e8c101`, which
+adds only the same pick timer around `getAllAnnotationsAtPoint`; its files name the driver's checkout, `394bee34`, as
+`base/NOTE.txt` says) are in `base/`, at loads 3.36 to 3.39 (drag-end) and 4.79 to 3.45 (picks). The base of the open,
+the new shape and the pan is an earlier run of the build at `d3e8c101` in the same session, whose load was not recorded
+and whose files are not kept; the committed pixi baseline above (`97acd221`) reads the same (columns read 8.2, 8,229
+decodes after ten shapes, a new shape 58.2). Milliseconds, the median.
+
+| Case | Base (`d3e8c101`) | Change (`394bee34`) |
+|---|---|---|
+| Open, 5,000 shapes, 5 runs: columns read | 8.2 | 3.9 (3.6–6.9) |
+| One new shape, 10 shapes: pointer-up to frame submitted | 60.6 | 32.2 (22.2–42.6) |
+| Mask decodes after ten new shapes | 8,229 | 749 (748 masks decoded, none again) |
+| One drag-end edit, 10 edits: pointer-up to frame submitted (taken back to back) | 21.6 | 16.3 |
+| Pan, 40 steps 100 ms apart: frame CPU median, 95th percentile | 0.9, 15.7 | 0.9, 16.2 |
+| 1,000 picks, each sweep of two | 58.1, 56.2 | 9.6, 6.9 |
+
+The pan is unchanged: the same median, and a 95th percentile 0.5 apart over 48 frames, one run a side. A new shape no longer
+decodes every mask again, because masks are kept by shape id; its prepare fell from 43 to 10. The row asked for 1,000
+picks at 5,000 rows in ≤ 2 ms; the owner amended that target on 2026-12-05 to the measured result, **≤ 10 ms per 1,000
+picks**. The same index code takes under 2 ms in a back-to-back benchmark in the browser; the gap in the app was not fully
+explained.

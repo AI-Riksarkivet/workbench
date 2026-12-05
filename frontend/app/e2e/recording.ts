@@ -83,3 +83,63 @@ export async function serveFilm(page: Page, seconds: number): Promise<void> {
 		});
 	});
 }
+
+/** Each word of a line, timed evenly across it, with the space before it as the aligner writes it. */
+function timedWords(text: string, start: number, end: number) {
+	const words = text.split(' ');
+	const step = (end - start) / words.length;
+	return words.map((word, i) => ({
+		text: i === 0 ? word : ` ${word}`,
+		start: start + i * step,
+		end: start + (i + 1) * step,
+	}));
+}
+
+/** The stand-in's letters as a timed recording (or video): each chunk a three-second segment, its
+ *  text one aligned line (`lines` replaces a chunk's text), and the media a real WAV. */
+export async function asRecording(
+	page: Page,
+	kind: 'audio' | 'video',
+	lines: Record<number, string> = {},
+	seconds = 30,
+	capabilities: Record<string, string> = {},
+): Promise<void> {
+	await page.route('**/api/viewer/api/datasets/*/descriptor', async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json();
+		body.declared.document.kind = kind;
+		body.declared.time = { start: 'start', end: 'end' };
+		body.declared.capabilities = {
+			...body.declared.capabilities,
+			alignments: 'chunks.alignments',
+			...capabilities,
+		};
+		await route.fulfill({ response: answer, json: body });
+	});
+	await page.route('**/api/viewer/api/doc-chunks/**', async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json();
+		body.chunks = body.chunks.map((chunk: { text: string }, i: number) => {
+			const text = lines[i] ?? chunk.text;
+			const [start, end] = [i * 3, i * 3 + 3];
+			return {
+				...chunk,
+				text,
+				start,
+				end,
+				alignments: [{ start, end, text, words: timedWords(text, start, end) }],
+			};
+		});
+		await route.fulfill({ response: answer, json: body });
+	});
+	await serveRecording(page, seconds);
+	// The waveform, as the viewer answered it for one of the demo's recordings (`seeded-answers.json`).
+	const recorded = JSON.parse(
+		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
+	) as Record<string, { json?: unknown }>;
+	const peaks =
+		recorded['/api/datasets/lake~demo$recordings/documents/c41f0e2a9b7d3e15/peaks']?.json;
+	await page.route('**/api/viewer/api/datasets/*/documents/*/peaks', (route) =>
+		route.fulfill({ json: peaks }),
+	);
+}

@@ -1,0 +1,23 @@
+{
+	// WebGPU has no point-size primitive: each point is an instanced quad, its corner from the vertex index.
+	var C = array<vec2f,6>(
+		vec2f(-0.5,-0.5), vec2f(0.5,-0.5), vec2f(-0.5,0.5),
+		vec2f(-0.5,0.5),  vec2f(0.5,-0.5), vec2f(0.5,0.5));
+	let corner = C[in.vi];
+	// A dot whose cell draws a picture is left out: the picture stands for it. Its cell is found as the layout found
+	// it (the same float16 position over the same power-of-two side), and the quad is put outside the clip volume.
+	if (cv.on == 1u) {
+		let cell = floor(in.iPos / cv.side) - cv.origin;
+		if (cell.x >= 0.0 && cell.y >= 0.0 && cell.x < f32(cv.cols) && cell.y < f32(cv.rows)) {
+			let idx = u32(cell.y) * cv.cols + u32(cell.x);
+			if (((bits[idx >> 5u] >> (idx & 31u)) & 1u) == 1u) {
+				return Out(vec4f(2.0, 2.0, 0.0, 1.0), in.iColor.rgb, corner, 3u);
+			}
+		}
+	}
+	let screen = (in.iPos - u.center) * u.scale + view.resolution * 0.5;
+	let p = screen + corner * u.pointSize;
+	let clip = (p / view.resolution) * 2.0 - vec2f(1.0, 1.0);
+	// Flip Y: the screen is y-down.
+	return Out(vec4f(clip.x, -clip.y, 0.0, 1.0), in.iColor.rgb, corner, in.iState.x);
+}

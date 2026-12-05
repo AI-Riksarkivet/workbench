@@ -1,0 +1,96 @@
+/**
+ * The atlas's dot pipeline (`gpu-scatter.svelte`): one instanced quad per point, shaded into a round premultiplied
+ * sprite, its opacity from its membership state, and left out where a picture stands for its cell
+ * (`atlas-points.*.wgsl`).
+ */
+import type { PipelineGpu, Program } from '#lib/gpu/core/programs.ts';
+import {
+	d,
+	fragmentFn,
+	premultipliedTarget,
+	vertexFn,
+	vertexLayout,
+	wgsl,
+	type ReadonlyBuffer,
+	type RenderPipeline,
+	type Uniform,
+} from '#lib/gpu/core/shaders.ts';
+import { ScatterUniforms } from './scatter-uniforms.ts';
+
+// One instance per point, each attribute in a buffer of its own so each is re-uploaded alone.
+/** Position: the raw float16 x/y bits; the shader reads them as a vec2f. */
+export const positionLayout = vertexLayout(d.disarrayOf(d.float16x2), 'instance');
+/** Base colour: the category RGB (alpha byte unused); the shader applies the state's alpha itself. */
+export const colourLayout = vertexLayout(d.disarrayOf(d.unorm8x4), 'instance');
+/** State: the membership enum in `.x`, its one byte padded to the four a vertex attribute takes. */
+export const stateLayout = vertexLayout(d.disarrayOf(d.uint8x4), 'instance');
+
+/** The cells a picture is drawn in, whose dots the dot pass leaves out (#45): the laid-out cell grid (its first
+ *  cell and its size, in units of `side` from the data origin) and a bit per cell. A rest writes these few KiB;
+ *  no per-point buffer is written for it. */
+export const Cover = d.struct({
+	origin: d.vec2f,
+	side: d.f32,
+	cols: d.u32,
+	rows: d.u32,
+	on: d.u32,
+});
+/** 32,768 cells: a 4K panel at the smallest cell holds under 2,000. */
+export const COVER_WORDS = 1024;
+export const CoverBits = d.arrayOf(d.u32, COVER_WORDS);
+
+/** What the dot pipeline reads besides the view. */
+export interface PointsInputs {
+	uniforms: Uniform<typeof ScatterUniforms>;
+	cover: Uniform<typeof Cover>;
+	coverBits: ReadonlyBuffer<typeof CoverBits>;
+}
+
+/** The inputs the dot pipeline reads, made on `gpu`. */
+export function pointsInputs({ root }: PipelineGpu): PointsInputs {
+	return {
+		uniforms: root.createUniform(ScatterUniforms),
+		cover: root.createUniform(Cover),
+		coverBits: root.createReadonly(CoverBits),
+	};
+}
+
+/** The dot pipeline on `gpu`, reading `inputs`, built now rather than at its first draw. */
+export function pointsPipeline(
+	{ root, format, view }: PipelineGpu,
+	{ uniforms, cover, coverBits }: PointsInputs,
+): RenderPipeline {
+	const vertex = vertexFn({
+		in: { vi: d.builtin.vertexIndex, iPos: d.vec2f, iColor: d.vec4f, iState: d.vec4u },
+		out: {
+			pos: d.builtin.position,
+			rgb: d.vec3f, // per-point category hue
+			quad: d.vec2f, // [-0.5,0.5] local, for the round mask
+			state: d.interpolate('flat', d.u32), // membership enum
+		},
+	})(wgsl('atlas/atlas-points.vertex')).$uses({ u: uniforms, view, cv: cover, bits: coverBits });
+	const fragment = fragmentFn({
+		in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
+		out: d.vec4f,
+	})(wgsl('atlas/atlas-points.fragment')).$uses({ u: uniforms });
+	const pipeline = root
+		.createRenderPipeline({
+			attribs: {
+				iPos: positionLayout.attrib,
+				iColor: colourLayout.attrib,
+				iState: stateLayout.attrib,
+			},
+			vertex,
+			fragment,
+			targets: premultipliedTarget(format),
+			primitive: { topology: 'triangle-list' },
+		})
+		.$name('atlas points');
+	pipeline.initSync();
+	return pipeline;
+}
+
+export const program: Program = {
+	name: 'atlas points',
+	build: (gpu) => [pointsPipeline(gpu, pointsInputs(gpu))],
+};

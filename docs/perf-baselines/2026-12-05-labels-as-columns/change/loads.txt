@@ -1,0 +1,5 @@
+open p5000 load 4.86 4.37
+new shape p5000 load 4.37 3.85
+edit drag-end p5000 load 3.85 3.49
+pan p5000 load 3.49 3.18
+picks p5000 load 3.18 2.30

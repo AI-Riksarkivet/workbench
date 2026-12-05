@@ -1,0 +1,1 @@
+Taken on the base build d3e8c101 (served from the wb64 stack); the JSON's commit field names the driver's checkout (394bee34), not the build. The base copy adds only the pick timer around getAllAnnotationsAtPoint, as the change has it.

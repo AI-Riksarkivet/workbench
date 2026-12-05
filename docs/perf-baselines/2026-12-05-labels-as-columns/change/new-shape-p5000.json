@@ -1,0 +1,1120 @@
+{
+	"case": "new-shape-p5000",
+	"what": "10 boxes drawn on the stress item p5000 (5,000 shapes, 748 of them masks), each classed",
+	"commit": "394bee34",
+	"uncommittedChanges": false,
+	"base": "http://127.0.0.1:8870",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"reading": {
+		"taken": "2026-12-05T12:16:42.545Z",
+		"commit": null,
+		"commitNote": "the build does not carry its commit",
+		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+		"devicePixelRatio": 1,
+		"window": 240,
+		"canvases": [
+			{
+				"name": "labeling canvas",
+				"renderer": "pixi",
+				"canvas": {
+					"cssWidth": 1048,
+					"cssHeight": 876,
+					"width": 1048,
+					"height": 876
+				},
+				"adapter": {
+					"vendor": "nvidia",
+					"architecture": "",
+					"device": "",
+					"description": "",
+					"isFallbackAdapter": false,
+					"software": false,
+					"softwareBy": null
+				},
+				"drawn": {
+					"compared: masks drawn": 0,
+					"compared: masks waiting": 0,
+					"compared: masks kept": 0,
+					"compared: masks kept MiB": 0,
+					"compared: masks budget MiB": 256,
+					"compared: masks decoded": 0,
+					"compared: masks decoded again": 0,
+					"compared: view re-syncs": 0,
+					"compared: boxes": 0,
+					"compared: polygons": 0,
+					"compared: polygon vertices": 0,
+					"compared: points and lines": 0,
+					"compared: graphics objects": 0,
+					"shapes: masks drawn": 748,
+					"shapes: masks waiting": 0,
+					"shapes: masks kept": 748,
+					"shapes: masks kept MiB": 13.1,
+					"shapes: masks budget MiB": 256,
+					"shapes: masks decoded": 748,
+					"shapes: masks decoded again": 0,
+					"shapes: view re-syncs": 0,
+					"shapes: boxes": 2727,
+					"shapes: polygons": 1535,
+					"shapes: polygon vertices": 34803,
+					"shapes: points and lines": 0,
+					"shapes: graphics objects": 5,
+					"scene sprites": 749,
+					"scene graphics": 21,
+					"scene containers": 10
+				},
+				"drawCalls": null,
+				"drawCallsNote": "pixi 8 reports no draw-call count; what was drawn is counted by the app",
+				"frames": 106,
+				"rebuilds": 43,
+				"rate": 19.26977687626775,
+				"phases": {
+					"wait": {
+						"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
+						"ms": {
+							"count": 2,
+							"median": 2.200000286102295,
+							"p95": 17.299999713897705,
+							"p99": 17.299999713897705,
+							"max": 17.299999713897705,
+							"over16": 1,
+							"over33": 0
+						}
+					},
+					"prepare": {
+						"about": "the app’s own work before pixi renders, less the uploads inside it: the annotation layer’s culling, its Graphics rebuilt per group and colour and its mask pass, or the stage’s transform; with the work done for the frame before it began (carriedMs: the mask pass a pan leaves for the next frame) and the decoded masks handed their textures in pixi’s prerender step; zero for a render no rebuild led to",
+						"ms": {
+							"count": 106,
+							"median": 0,
+							"p95": 11.899999618530273,
+							"p99": 15,
+							"max": 87,
+							"over16": 1,
+							"over33": 1
+						},
+						"carriedMs": null
+					},
+					"upload": {
+						"about": "every write of a buffer or a texture to this canvas’s GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel",
+						"ms": {
+							"count": 106,
+							"median": 0.09999990463256836,
+							"p95": 3.0999999046325684,
+							"p99": 3.40000057220459,
+							"max": 6.000000476837158,
+							"over16": 0,
+							"over33": 0
+						},
+						"calls": {
+							"count": 106,
+							"total": 1482,
+							"median": 4,
+							"p95": 14,
+							"max": 752
+						},
+						"bytes": {
+							"count": 106,
+							"total": 237430552,
+							"median": 82756,
+							"p95": 6972448,
+							"max": 9204712
+						},
+						"totalCalls": 1482,
+						"totalBytes": 237430552
+					},
+					"encode": {
+						"about": "pixi’s own synchronous render, from its prerender step to its postrender step (scene walk, tessellation, batching, encoding and submit), less the uploads inside it and the app’s own prerender work",
+						"ms": {
+							"count": 106,
+							"median": 0.6999998092651367,
+							"p95": 21.200000762939453,
+							"p99": 24.100000381469727,
+							"max": 35.5,
+							"over16": 11,
+							"over33": 1
+						}
+					},
+					"gpu": {
+						"about": "timestamp queries: the begin and end of each render pass pixi’s encoder system begins in the frame, on the GPU, summed; a mipmap generation, a depth copy and a clear outside a frame are passes of their own and are not in it",
+						"ms": {
+							"count": 62,
+							"median": 0.126432,
+							"p95": 0.140032,
+							"p99": 0.215168,
+							"max": 0.215168,
+							"over16": 0,
+							"over33": 0
+						},
+						"resolutionMs": 0.00003199999999999037
+					},
+					"done": {
+						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
+						"ms": {
+							"count": 106,
+							"median": 70,
+							"p95": 156.10000038146973,
+							"p99": 277.2000002861023,
+							"max": 325.80000019073486,
+							"over16": 64,
+							"over33": 54
+						},
+						"backlogMax": 5
+					}
+				},
+				"cpuMs": {
+					"count": 106,
+					"median": 0.7000002861022949,
+					"p95": 36.39999961853027,
+					"p99": 39.39999961853027,
+					"max": 123.7999997138977,
+					"over16": 17,
+					"over33": 6
+				},
+				"stalls": {
+					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
+					"count": 17,
+					"recent": [
+						{
+							"at": 1459.2000002861023,
+							"until": 1490.3000001907349,
+							"cpuMs": 31.09999990463257,
+							"prepareMs": 3.5999999046325684,
+							"uploadMs": 3.3999996185302734,
+							"uploadCalls": 14,
+							"uploadBytes": 9204712,
+							"encodeMs": 24.100000381469727,
+							"scripts": [
+								{
+									"invoker": "Response.arrayBuffer.then",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/DBJvAMuL.js",
+									"sourceFunctionName": "",
+									"durationMs": 317.30000019073486
+								}
+							]
+						},
+						{
+							"at": 2121.6000003814697,
+							"until": 2161,
+							"cpuMs": 39.39999961853027,
+							"prepareMs": 15,
+							"uploadMs": 3.40000057220459,
+							"uploadCalls": 14,
+							"uploadBytes": 6967696,
+							"encodeMs": 20.999999046325684,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 126.60000038146973
+								}
+							]
+						},
+						{
+							"at": 2320.9000000953674,
+							"until": 2340.6000003814697,
+							"cpuMs": 19.700000286102295,
+							"prepareMs": 2.0999999046325684,
+							"uploadMs": 3,
+							"uploadCalls": 14,
+							"uploadBytes": 6967768,
+							"encodeMs": 14.600000381469727,
+							"scripts": [
+								{
+									"invoker": "DIV.onpointerdown",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+									"sourceFunctionName": "ri",
+									"durationMs": 90.2999997138977
+								}
+							]
+						},
+						{
+							"at": 2816.9000000953674,
+							"until": 2841,
+							"cpuMs": 24.09999990463257,
+							"prepareMs": 8.700000286102295,
+							"uploadMs": 2.000000476837158,
+							"uploadCalls": 14,
+							"uploadBytes": 6968152,
+							"encodeMs": 13.399999141693115,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 110
+								}
+							]
+						},
+						{
+							"at": 3450.9000000953674,
+							"until": 3473.4000000953674,
+							"cpuMs": 22.5,
+							"prepareMs": 8.599999904632568,
+							"uploadMs": 1.9000000953674316,
+							"uploadCalls": 14,
+							"uploadBytes": 6968608,
+							"encodeMs": 12,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 105.90000009536743
+								}
+							]
+						},
+						{
+							"at": 4068.5,
+							"until": 4107.60000038147,
+							"cpuMs": 39.10000038146973,
+							"prepareMs": 13.900000095367432,
+							"uploadMs": 3.0999999046325684,
+							"uploadCalls": 14,
+							"uploadBytes": 6969064,
+							"encodeMs": 22.100000381469727,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 139.40000009536743
+								}
+							]
+						},
+						{
+							"at": 4107.700000286102,
+							"until": 4133.700000286102,
+							"cpuMs": 26,
+							"prepareMs": 2.299999713897705,
+							"uploadMs": 2.40000057220459,
+							"uploadCalls": 14,
+							"uploadBytes": 6969280,
+							"encodeMs": 21.299999713897705,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 139.40000009536743
+								}
+							]
+						},
+						{
+							"at": 4749.800000190735,
+							"until": 4771.5,
+							"cpuMs": 21.699999809265137,
+							"prepareMs": 7.599999904632568,
+							"uploadMs": 2.0999999046325684,
+							"uploadCalls": 14,
+							"uploadBytes": 6969520,
+							"encodeMs": 12,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 110.39999961853027
+								}
+							]
+						},
+						{
+							"at": 5400.800000190735,
+							"until": 5438.5,
+							"cpuMs": 37.69999980926514,
+							"prepareMs": 14.199999809265137,
+							"uploadMs": 3.000000476837158,
+							"uploadCalls": 14,
+							"uploadBytes": 6969976,
+							"encodeMs": 20.499999523162842,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 137.09999990463257
+								}
+							]
+						},
+						{
+							"at": 5438.700000286102,
+							"until": 5464.60000038147,
+							"cpuMs": 25.90000009536743,
+							"prepareMs": 2.1999998092651367,
+							"uploadMs": 3.000000476837158,
+							"uploadCalls": 14,
+							"uploadBytes": 6970336,
+							"encodeMs": 20.699999809265137,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 137.09999990463257
+								}
+							]
+						},
+						{
+							"at": 6050.900000095367,
+							"until": 6071.700000286102,
+							"cpuMs": 20.800000190734863,
+							"prepareMs": 7.200000286102295,
+							"uploadMs": 1.8000001907348633,
+							"uploadCalls": 14,
+							"uploadBytes": 6970432,
+							"encodeMs": 11.799999713897705,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 108.09999990463257
+								}
+							]
+						},
+						{
+							"at": 6683.60000038147,
+							"until": 6704.800000190735,
+							"cpuMs": 21.199999809265137,
+							"prepareMs": 7.399999618530273,
+							"uploadMs": 1.8999996185302734,
+							"uploadCalls": 14,
+							"uploadBytes": 6970888,
+							"encodeMs": 11.90000057220459,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 109.80000019073486
+								}
+							]
+						},
+						{
+							"at": 7334.10000038147,
+							"until": 7370.5,
+							"cpuMs": 36.39999961853027,
+							"prepareMs": 11.899999618530273,
+							"uploadMs": 3.299999237060547,
+							"uploadCalls": 14,
+							"uploadBytes": 6971344,
+							"encodeMs": 21.200000762939453,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 141.39999961853027
+								}
+							]
+						},
+						{
+							"at": 7370.60000038147,
+							"until": 7396.200000286102,
+							"cpuMs": 25.59999990463257,
+							"prepareMs": 2.299999713897705,
+							"uploadMs": 3.000000476837158,
+							"uploadCalls": 14,
+							"uploadBytes": 6971920,
+							"encodeMs": 20.299999713897705,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 141.39999961853027
+								}
+							]
+						},
+						{
+							"at": 8034.400000095367,
+							"until": 8072.10000038147,
+							"cpuMs": 37.700000286102295,
+							"prepareMs": 12.300000190734863,
+							"uploadMs": 3.0999999046325684,
+							"uploadCalls": 14,
+							"uploadBytes": 6971800,
+							"encodeMs": 22.300000190734863,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 138.7000002861023
+								}
+							]
+						},
+						{
+							"at": 8072.200000286102,
+							"until": 8098,
+							"cpuMs": 25.799999713897705,
+							"prepareMs": 2.5,
+							"uploadMs": 3.09999942779541,
+							"uploadCalls": 14,
+							"uploadBytes": 6972448,
+							"encodeMs": 20.200000286102295,
+							"scripts": [
+								{
+									"invoker": "CANVAS.onpointerup",
+									"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+									"sourceFunctionName": "onPointerUp",
+									"durationMs": 138.7000002861023
+								}
+							]
+						}
+					]
+				}
+			}
+		],
+		"spans": {
+			"about": "not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
+			"open": [
+				{
+					"canvas": "labeling canvas",
+					"at": 1284.4000000953674,
+					"marks": [
+						{
+							"name": "label table arrived",
+							"ms": 0
+						},
+						{
+							"name": "columns read",
+							"ms": 8
+						},
+						{
+							"name": "first frame submitted",
+							"ms": 126
+						},
+						{
+							"name": "fills ready",
+							"ms": 126
+						},
+						{
+							"name": "masks ready",
+							"ms": 485.7000002861023
+						},
+						{
+							"name": "settled",
+							"ms": 704.4000000953674
+						}
+					],
+					"complete": true,
+					"frame": null
+				}
+			],
+			"edit": [
+				{
+					"canvas": "labeling canvas",
+					"at": 2118.4000000953674,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 42.59999990463257
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 15,
+						"uploadMs": 3.40000057220459,
+						"uploadCalls": 14,
+						"uploadBytes": 6967696,
+						"encodeMs": 20.999999046325684
+					}
+				},
+				{
+					"canvas": "labeling canvas",
+					"at": 2815.5,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 25.5
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 8.700000286102295,
+						"uploadMs": 2.000000476837158,
+						"uploadCalls": 14,
+						"uploadBytes": 6968152,
+						"encodeMs": 13.399999141693115
+					}
+				},
+				{
+					"canvas": "labeling canvas",
+					"at": 3449.1000003814697,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 24.299999713897705
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 8.599999904632568,
+						"uploadMs": 1.9000000953674316,
+						"uploadCalls": 14,
+						"uploadBytes": 6968608,
+						"encodeMs": 12
+					}
+				},
+				{
+					"canvas": "labeling canvas",
+					"at": 4065.800000190735,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 41.80000019073486
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 13.900000095367432,
+						"uploadMs": 3.0999999046325684,
+						"uploadCalls": 14,
+						"uploadBytes": 6969064,
+						"encodeMs": 22.100000381469727
+					}
+				},
+				{
+					"canvas": "labeling canvas",
+					"at": 4748.200000286102,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 23.299999713897705
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 7.599999904632568,
+						"uploadMs": 2.0999999046325684,
+						"uploadCalls": 14,
+						"uploadBytes": 6969520,
+						"encodeMs": 12
+					}
+				},
+				{
+					"canvas": "labeling canvas",
+					"at": 5398.700000286102,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 39.799999713897705
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 14.199999809265137,
+						"uploadMs": 3.000000476837158,
+						"uploadCalls": 14,
+						"uploadBytes": 6969976,
+						"encodeMs": 20.499999523162842
+					}
+				},
+				{
+					"canvas": "labeling canvas",
+					"at": 6049.5,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 22.200000286102295
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 7.200000286102295,
+						"uploadMs": 1.8000001907348633,
+						"uploadCalls": 14,
+						"uploadBytes": 6970432,
+						"encodeMs": 11.799999713897705
+					}
+				},
+				{
+					"canvas": "labeling canvas",
+					"at": 6682.10000038147,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 22.699999809265137
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 7.399999618530273,
+						"uploadMs": 1.8999996185302734,
+						"uploadCalls": 14,
+						"uploadBytes": 6970888,
+						"encodeMs": 11.90000057220459
+					}
+				},
+				{
+					"canvas": "labeling canvas",
+					"at": 7331.60000038147,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 38.89999961853027
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 11.899999618530273,
+						"uploadMs": 3.299999237060547,
+						"uploadCalls": 14,
+						"uploadBytes": 6971344,
+						"encodeMs": 21.200000762939453
+					}
+				},
+				{
+					"canvas": "labeling canvas",
+					"at": 8031.5,
+					"marks": [
+						{
+							"name": "pointer-up",
+							"ms": 0
+						},
+						{
+							"name": "frame submitted",
+							"ms": 40.60000038146973
+						}
+					],
+					"complete": true,
+					"frame": {
+						"prepareMs": 12.300000190734863,
+						"uploadMs": 3.0999999046325684,
+						"uploadCalls": 14,
+						"uploadBytes": 6971800,
+						"encodeMs": 22.300000190734863
+					}
+				}
+			]
+		},
+		"offFrame": {
+			"about": "work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture’s download)",
+			"imageDecodes": {
+				"count": 749,
+				"ms": {
+					"count": 240,
+					"median": 389,
+					"p95": 393,
+					"p99": 393.5,
+					"max": 393.8999996185303,
+					"over16": 240,
+					"over33": 240
+				}
+			},
+			"workerJobs": {
+				"count": 0,
+				"ms": null
+			},
+			"tileFetches": {
+				"count": 0,
+				"ms": null
+			}
+		},
+		"longAnimationFrames": {
+			"about": "the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
+			"supported": true,
+			"count": 26,
+			"recent": [
+				{
+					"at": 15.200000286102295,
+					"durationMs": 470.90000009536743,
+					"blockingMs": 0,
+					"beforeRenderingMs": 470.7999997138977,
+					"scripts": [
+						{
+							"invoker": "http://127.0.0.1:8870/_app/immutable/chunks/BDfyv2v4.js",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/BDfyv2v4.js",
+							"sourceFunctionName": "",
+							"durationMs": 6
+						}
+					]
+				},
+				{
+					"at": 583.3000001907349,
+					"durationMs": 61.5,
+					"blockingMs": 11,
+					"beforeRenderingMs": 60.40000009536743,
+					"scripts": [
+						{
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/entry/app.B-wR0pID.js",
+							"sourceFunctionName": "",
+							"durationMs": 59.89999961853027
+						}
+					]
+				},
+				{
+					"at": 929.7000002861023,
+					"durationMs": 164.40000009536743,
+					"blockingMs": 0,
+					"beforeRenderingMs": 164.2999997138977,
+					"scripts": []
+				},
+				{
+					"at": 742.2000002861023,
+					"durationMs": 172.90000009536743,
+					"blockingMs": 0,
+					"beforeRenderingMs": 171.90000009536743,
+					"scripts": []
+				},
+				{
+					"at": 1281.3000001907349,
+					"durationMs": 425.59999990463257,
+					"blockingMs": 372.6,
+					"beforeRenderingMs": 320.5,
+					"scripts": [
+						{
+							"invoker": "Response.arrayBuffer.then",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/DBJvAMuL.js",
+							"sourceFunctionName": "",
+							"durationMs": 317.30000019073486
+						}
+					]
+				},
+				{
+					"at": 1779.6000003814697,
+					"durationMs": 212.2999997138977,
+					"blockingMs": 0,
+					"beforeRenderingMs": 209.89999961853027,
+					"scripts": []
+				},
+				{
+					"at": 2117.1000003814697,
+					"durationMs": 133.7999997138977,
+					"blockingMs": 82.3,
+					"beforeRenderingMs": 132.7999997138977,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 126.60000038146973
+						}
+					]
+				},
+				{
+					"at": 2315,
+					"durationMs": 103.40000009536743,
+					"blockingMs": 48.3,
+					"beforeRenderingMs": 103,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 90.2999997138977
+						}
+					]
+				},
+				{
+					"at": 2813.7000002861023,
+					"durationMs": 115.2999997138977,
+					"blockingMs": 63.3,
+					"beforeRenderingMs": 114.90000009536743,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 110
+						}
+					]
+				},
+				{
+					"at": 2980.1000003814697,
+					"durationMs": 87.89999961853027,
+					"blockingMs": 34.9,
+					"beforeRenderingMs": 87.69999980926514,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 78.5
+						}
+					]
+				},
+				{
+					"at": 3447.300000190735,
+					"durationMs": 111.09999990463257,
+					"blockingMs": 59.2,
+					"beforeRenderingMs": 110.69999980926514,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 105.90000009536743
+						}
+					]
+				},
+				{
+					"at": 3596.4000000953674,
+					"durationMs": 86.59999990463257,
+					"blockingMs": 34.8,
+					"beforeRenderingMs": 86.5,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 78.40000009536743
+						}
+					]
+				},
+				{
+					"at": 4064.5,
+					"durationMs": 144.60000038146973,
+					"blockingMs": 93.2,
+					"beforeRenderingMs": 144.2000002861023,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 139.40000009536743
+						}
+					]
+				},
+				{
+					"at": 4263.200000286102,
+					"durationMs": 93,
+					"blockingMs": 41,
+					"beforeRenderingMs": 92.7999997138977,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 83.90000009536743
+						}
+					]
+				},
+				{
+					"at": 4747.200000286102,
+					"durationMs": 115.2999997138977,
+					"blockingMs": 64.1,
+					"beforeRenderingMs": 114.90000009536743,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 110.39999961853027
+						}
+					]
+				},
+				{
+					"at": 4913.5,
+					"durationMs": 94,
+					"blockingMs": 40,
+					"beforeRenderingMs": 93.80000019073486,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 83
+						}
+					]
+				},
+				{
+					"at": 5397.300000190735,
+					"durationMs": 142.09999990463257,
+					"blockingMs": 90.4,
+					"beforeRenderingMs": 141.69999980926514,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 137.09999990463257
+						}
+					]
+				},
+				{
+					"at": 5580.200000286102,
+					"durationMs": 88.69999980926514,
+					"blockingMs": 35.4,
+					"beforeRenderingMs": 88.59999990463257,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 78.60000038146973
+						}
+					]
+				},
+				{
+					"at": 6047.300000190735,
+					"durationMs": 113.80000019073486,
+					"blockingMs": 61.4,
+					"beforeRenderingMs": 113.40000009536743,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 108.09999990463257
+						}
+					]
+				},
+				{
+					"at": 6213.400000095367,
+					"durationMs": 89.5,
+					"blockingMs": 36.8,
+					"beforeRenderingMs": 89.30000019073486,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 80.10000038146973
+						}
+					]
+				},
+				{
+					"at": 6680.5,
+					"durationMs": 115,
+					"blockingMs": 63.3,
+					"beforeRenderingMs": 114.7000002861023,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 109.80000019073486
+						}
+					]
+				},
+				{
+					"at": 6846.700000286102,
+					"durationMs": 93.90000009536743,
+					"blockingMs": 41,
+					"beforeRenderingMs": 93.69999980926514,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 84
+						}
+					]
+				},
+				{
+					"at": 7330.5,
+					"durationMs": 146.30000019073486,
+					"blockingMs": 94.9,
+					"beforeRenderingMs": 145.90000009536743,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 141.39999961853027
+						}
+					]
+				},
+				{
+					"at": 7538.5,
+					"durationMs": 97.80000019073486,
+					"blockingMs": 43.6,
+					"beforeRenderingMs": 97.60000038146973,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 86.40000009536743
+						}
+					]
+				},
+				{
+					"at": 8029.700000286102,
+					"durationMs": 144.2999997138977,
+					"blockingMs": 92.3,
+					"beforeRenderingMs": 143.7999997138977,
+					"scripts": [
+						{
+							"invoker": "CANVAS.onpointerup",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/nodes/15.DPItINDG.js",
+							"sourceFunctionName": "onPointerUp",
+							"durationMs": 138.7000002861023
+						}
+					]
+				},
+				{
+					"at": 8229.900000095367,
+					"durationMs": 92.30000019073486,
+					"blockingMs": 40.4,
+					"beforeRenderingMs": 92.09999990463257,
+					"scripts": [
+						{
+							"invoker": "DIV.onpointerdown",
+							"sourceURL": "http://127.0.0.1:8870/_app/immutable/chunks/t_CbdLaE.js",
+							"sourceFunctionName": "ri",
+							"durationMs": 83.39999961853027
+						}
+					]
+				}
+			]
+		},
+		"animationFrames": {
+			"about": "the intervals between animation frames (requestAnimationFrame), read by a loop of its own while the readout is on. On a display they follow its refresh, so an interval over 1.5 times the usual one missed a refresh; one that overlaps no stall and no long animation frame was not the main thread’s doing. A headless browser has no display: its intervals are the browser’s own pacing",
+			"intervalMs": {
+				"count": 240,
+				"median": 16.699999999999818,
+				"p95": 66.60000000000036,
+				"p99": 116.59999999999945,
+				"max": 133.39999999999964,
+				"over16": 158,
+				"over33": 15
+			},
+			"refreshMs": 16.699999999999818,
+			"missed": 15,
+			"missedDuringStall": 15
+		}
+	}
+}

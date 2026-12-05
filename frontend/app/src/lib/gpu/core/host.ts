@@ -1,0 +1,123 @@
+/**
+ * The app's one GPU device (#63, `docs/design/renderer.md` §2.3). Every hand-written canvas (the atlas, the knowledge
+ * graph, a recording's time strip) is a surface configured on it (`surface.ts`), so a shader compiles on one device and
+ * opening a panel pays for no device of its own.
+ *
+ * - The adapter and the device are requested when the first surface opens, and the device is kept for the life of the
+ *   tab: no surface destroys it, and closing the last one leaves it for the next.
+ * - The device is asked for the adapter's own `maxTextureDimension2D`, `maxBufferSize` and
+ *   `maxStorageBufferBindingSize`, and for `timestamp-query` only while the performance readout is on (`perf.ts`), so
+ *   with it off the device is the same as one asked for with nothing.
+ * - TypeGPU wraps it (`initFromDevice`), so its root never owns the device and `root.destroy()` never ends it.
+ * - **Loss.** One `device.lost` handler for the app: whatever ended the device (a driver reset, the browser reclaiming
+ *   the GPU, a `destroy()`), every surface is told it is gone, a new adapter and device are asked for, and every surface
+ *   is set up again on it. Each canvas builds what it draws from what it holds on the CPU, so its restore is its open.
+ *   One loss blanks every canvas at once, and they come back together.
+ *
+ * The image stage and the labeling canvas draw with pixi on pixi's own device and are not surfaces here.
+ */
+import { setGlobalJITPreference, tgpu, type TgpuRoot } from 'typegpu';
+import { perfEnabled } from '../perf.ts';
+
+// TypeGPU can compile its buffer writers with `new Function`, after probing whether it may; under the app's CSP (no
+// 'unsafe-eval') the probe alone is a violation, so it is told never to, and writes through its plain writer.
+setGlobalJITPreference('disabled');
+
+/** The device, its TypeGPU root and the format every surface's canvas is configured with. */
+export interface Gpu {
+	readonly device: GPUDevice;
+	readonly root: TgpuRoot;
+	readonly format: GPUTextureFormat;
+}
+
+/** Why there is no device: an unsupported browser is a canvas's outcome (it says so), not an exception. */
+export interface Refusal {
+	readonly reason: string;
+}
+
+/** What the host tells a surface. */
+export interface HostedSurface {
+	/** The device is gone: drop everything made on it. */
+	lost(): void;
+	/** A device is here (the first, or the one made after a loss): set everything up on it. */
+	ready(gpu: Gpu): void;
+	/** No device could be had after a loss. */
+	refused(why: Refusal): void;
+}
+
+const REASON = 'WebGPU is required (not available in this browser)';
+
+/** The limits asked for at the adapter's own value rather than WebGPU's default. */
+const RAISED: readonly (
+	| 'maxTextureDimension2D'
+	| 'maxBufferSize'
+	| 'maxStorageBufferBindingSize'
+)[] = ['maxTextureDimension2D', 'maxBufferSize', 'maxStorageBufferBindingSize'];
+
+let current: Promise<Gpu | Refusal> | null = null;
+const hosted = new Set<HostedSurface>();
+
+async function makeGpu(): Promise<Gpu | Refusal> {
+	if (typeof navigator === 'undefined' || !navigator.gpu) return { reason: REASON };
+	try {
+		const adapter = await navigator.gpu.requestAdapter();
+		if (!adapter) return { reason: REASON };
+		const requiredLimits: Record<string, number> = {};
+		for (const limit of RAISED) requiredLimits[limit] = adapter.limits[limit];
+		// The performance readout's GPU time needs `timestamp-query` (`frame.ts`); asked for only while it is on, and only
+		// where the adapter offers it.
+		const requiredFeatures: GPUFeatureName[] =
+			perfEnabled() && adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
+		const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
+		const gpu: Gpu = {
+			device,
+			root: tgpu.initFromDevice({ device }),
+			format: navigator.gpu.getPreferredCanvasFormat(),
+		};
+		void device.lost.then(() => restore(gpu));
+		return gpu;
+	} catch {
+		return { reason: REASON };
+	}
+}
+
+/** The device was lost: every surface drops what it made on it, then is set up on a new one. */
+async function restore(gone: Gpu): Promise<void> {
+	const now = current === null ? null : await current;
+	if (now !== gone) return;
+	current = null;
+	for (const surface of hosted) surface.lost();
+	const next = await acquireGpu();
+	for (const surface of hosted) {
+		if ('reason' in next) surface.refused(next);
+		else surface.ready(next);
+	}
+}
+
+/** The app's device, made on the first ask and the same one on every later ask while it lives. */
+export function acquireGpu(): Promise<Gpu | Refusal> {
+	current ??= makeGpu().then((made) => {
+		// A refusal is not kept: a later ask (a canvas opened again) asks the browser again.
+		if ('reason' in made) current = null;
+		return made;
+	});
+	return current;
+}
+
+/** Tell `surface` of every loss and restore from now on, until the function returned is called. */
+export function host(surface: HostedSurface): () => void {
+	hosted.add(surface);
+	return () => hosted.delete(surface);
+}
+
+/**
+ * Whether every analytic coverage a shader computes is drawn as `step(0.5)` (`docs/design/renderer.md` §6.1 item 9), so
+ * a picture does not depend on an adapter's rounding of a feathered edge: set before the app starts by a screenshot
+ * test (`globalThis.__workbenchDeterministicCoverage`), and carried in every surface's view (`view.ts`).
+ */
+export function deterministicCoverage(): boolean {
+	return (
+		(globalThis as { __workbenchDeterministicCoverage?: unknown })
+			.__workbenchDeterministicCoverage === true
+	);
+}

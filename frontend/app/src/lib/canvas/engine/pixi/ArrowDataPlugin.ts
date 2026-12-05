@@ -2,8 +2,24 @@ import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import type { FrameMeter } from '#lib/gpu/frame.ts';
 import { perfWorkBegan, perfWorked, type OpenSpan } from '#lib/gpu/perf.ts';
 import type { Table } from 'apache-arrow';
+import {
+	codeOf,
+	readCodes,
+	readLabelColumns,
+	textAt,
+	textBytes,
+	type Codes,
+	type LabelColumns,
+} from '#lib/gpu/labels/columns.ts';
+import {
+	PICK_TOLERANCE_PX,
+	pickAt,
+	ShapeIndex,
+	type PickShape,
+	type PickSource,
+} from '#lib/gpu/labels/shape-index.ts';
 import type { ViewportBounds } from './types.js';
-import { isAxisAlignedRect, pointInPolygon } from '../interaction/geometry.js';
+import { isAxisAlignedRect } from '../interaction/geometry.js';
 import {
 	bandOf,
 	maskBytes,
@@ -50,34 +66,30 @@ const ENGINE_SHAPE: Readonly<Record<string, string>> = {
 };
 const engineShape = (shapeType: string): string => ENGINE_SHAPE[shapeType] ?? shapeType;
 
-/** Interpolate between two hex colors. t=0→a, t=1→b */
-function lerpColor(a: number, b: number, t: number): number {
-	const ar = (a >> 16) & 0xff,
-		ag = (a >> 8) & 0xff,
-		ab = a & 0xff;
-	const br = (b >> 16) & 0xff,
-		bg = (b >> 8) & 0xff,
-		bb = b & 0xff;
-	const r = Math.round(ar + (br - ar) * t);
-	const g = Math.round(ag + (bg - ag) * t);
-	const bv = Math.round(ab + (bb - ab) * t);
-	return (r << 16) | (g << 8) | bv;
+/** A row's kind, from its shape type's code: what drawing, picking and the mask pass tell apart. */
+const KIND_OTHER = 0;
+const KIND_MASK = 1;
+const KIND_POINT = 2;
+/** A line or a baseline: an open path. */
+const KIND_LINE = 3;
+
+function kindOf(engineName: string): number {
+	if (engineName === 'mask') return KIND_MASK;
+	if (engineName === 'point') return KIND_POINT;
+	if (engineName === 'line' || engineName === 'baseline') return KIND_LINE;
+	return KIND_OTHER;
 }
 
-/** 3-stop gradient: red → yellow → green */
-function heatColor(t: number): number {
-	const clamped = Math.max(0, Math.min(1, t));
-	if (clamped < 0.5) {
-		return lerpColor(0xef4444, 0xeab308, clamped * 2); // red → yellow
-	}
-	return lerpColor(0xeab308, 0x22c55e, (clamped - 0.5) * 2); // yellow → green
-}
+/** `data:` in UTF-8: a mask cell that starts with it is a picture the mask pass decodes. */
+const DATA_URL = [0x64, 0x61, 0x74, 0x61, 0x3a];
 
-/** Categorical palette (10 distinct colors) */
-const CATEGORY_PALETTE = [
-	0x3b82f6, 0xef4444, 0x22c55e, 0xeab308, 0xa855f7, 0xf97316, 0x06b6d4, 0xec4899, 0x6366f1,
-	0x14b8a6,
-];
+/** The columns a layer can be grouped by that are read with the rest, each with no text for a null row as the group
+ *  wants (status is not among them: its null row reads as a proposal). */
+const READ_CODES: Readonly<Record<string, 'label' | 'group' | 'source'>> = {
+	label: 'label',
+	group: 'group',
+	source: 'source',
+};
 
 const DEFAULT_STYLE: AnnotationStyle = {
 	fillAlpha: 0.08,
@@ -190,11 +202,15 @@ export class ArrowDataPlugin {
 	/** When the view last moved (`performance.now()`), for the uploads a frame takes. */
 	private movedAt = Number.NEGATIVE_INFINITY;
 	/** Decoded masks waiting for their texture, given a few a frame (`takeArrived`). */
-	private maskArrived: { i: number; sprite: Sprite; bitmap: ImageBitmap }[] = [];
-	/** For the performance readout, since the table was loaded: masks decoded, and those decoded again after a release. */
+	private maskArrived: { sprite: Sprite; bitmap: ImageBitmap }[] = [];
+	/** The row each kept mask's sprite is at now: a reload that renumbers the rows moves it, so a picture still decoding
+	 *  finds its sprite's row when it arrives (`takeArrived`). */
+	private maskRowOf = new Map<Sprite, number>();
+	/** For the performance readout, since the layer was made: masks decoded, and those decoded again (by the shape's id)
+	 *  after a release. */
 	private masksDecoded = 0;
 	private masksReDecoded = 0;
-	private everDecoded = new Set<number>();
+	private everDecoded = new Set<string>();
 	/** For the performance readout: the full syncs a view leaving the shapes' region caused. */
 	private viewSyncs = 0;
 
@@ -206,26 +222,33 @@ export class ArrowDataPlugin {
 	private links: LinkEdge[] = [];
 	private hoverGraphics: Graphics;
 
-	// ── Arrow column cache ──
-	// Only re-materialized when the Table reference changes (tracked via cachedTable).
-	// Float32 columns are zero-copy views into the Arrow buffer — no allocation.
-	// String columns (status, group-by) are materialized once as string[].
+	// ── The table's columns ──
+	// Read once per table (`readLabelColumns`): the floats are views of the Arrow buffers, the text columns small integer
+	// codes, the polygons one offsets and one values array.
 	private cachedTable: Table | null = null;
 	private table: Table | null = null;
+	private columns: LabelColumns | null = null;
 	private numRows = 0;
 	private xArr: Float32Array = new Float32Array(0);
 	private yArr: Float32Array = new Float32Array(0);
 	private wArr: Float32Array = new Float32Array(0);
 	private hArr: Float32Array = new Float32Array(0);
-	private polygonCache: (number[] | null)[] = []; // materialized once per table load
-	private statusStr: string[] = []; // materialized once per table load
-	private shapeTypeStr: string[] = []; // materialized once per table load
-	private maskStr: string[] = []; // base64 mask data URLs, materialized once per load
+	/** Each row's kind (`KIND_*`), and the engine's name of its shape type by code. */
+	private kinds: Uint8Array = new Uint8Array(0);
+	private shapeNames: string[] = [];
+	/** 1 where a mask row's cell is a `data:` URL the mask pass decodes. */
+	private maskData: Uint8Array = new Uint8Array(0);
+	/** Each row's status, by code; `setFieldOverride` writes an edit's into it. */
+	private statusCodes: Codes = { codes: new Uint32Array(0), names: [] };
+	/** A row's polygon as the arrays pixi and the editors are given, made the first time it is asked for. */
+	private polygonCache: (number[] | null | undefined)[] = [];
+	/** The index picks ask (`shape-index.ts`), built when a table is read, after its columns. */
+	private shapeIndex: ShapeIndex | null = null;
 
-	// ── Group-by column cache ──
-	// Re-materialized when table OR groupByColumn changes.
+	// ── Group-by column ──
+	// Read again when the table or the group-by column changes.
 	private cachedGroupByCol = '';
-	private groupByStr: string[] = []; // materialized once per column switch
+	private groupCodes: Codes = { codes: new Uint32Array(0), names: [] };
 
 	// ── Hidden mask ──
 	// Reused allocation — only grows, never shrinks (avoids GC churn).
@@ -274,10 +297,6 @@ export class ArrowDataPlugin {
 	 *  everything. A view that leaves it is synced again in the next frame: a pan of up to a whole view rebuilds
 	 *  nothing. */
 	private shapeReach: ViewportBounds | null = null;
-
-	// ── Heatmap ──
-	private heatmapColumn: string | null = null;
-	private heatmapColors: number[] = []; // pre-computed per-row color
 
 	constructor(app: Application, colorFn?: ColorFn, style?: Partial<AnnotationStyle>) {
 		this.app = app;
@@ -451,43 +470,14 @@ export class ArrowDataPlugin {
 	 * WITHOUT triggering a full Phase 1 re-cache from the Arrow table.
 	 */
 	setFieldOverride(index: number, field: string, value: string): void {
-		if (field === 'status' && index < this.statusStr.length) {
-			this.statusStr[index] = value;
+		if (field === 'status' && index < this.statusCodes.codes.length) {
+			this.statusCodes.codes[index] = codeOf(this.statusCodes, value);
 			this.dirty = true;
 		}
-		if (field === this.groupByColumn && index < this.groupByStr.length) {
-			this.groupByStr[index] = value;
+		if (field === this.groupByColumn && index < this.groupCodes.codes.length) {
+			this.groupCodes.codes[index] = codeOf(this.groupCodes, value);
 			this.dirty = true;
 		}
-	}
-
-	/** Set heatmap column — null to disable */
-	setHeatmap(column: string | null): void {
-		this.heatmapColumn = column;
-		this.heatmapColors = [];
-		this.dirty = true;
-	}
-
-	/** Get column info for heatmap UI (name + whether numeric) */
-	getColumnInfo(): { name: string; numeric: boolean }[] {
-		if (!this.table) return [];
-		const numericTypes = new Set([
-			'Float32',
-			'Float64',
-			'Int32',
-			'Int16',
-			'Int8',
-			'Uint32',
-			'Uint16',
-			'Uint8',
-		]);
-		return this.table.schema.fields.map((f) => ({
-			name: f.name,
-			numeric:
-				numericTypes.has(f.type.toString()) ||
-				f.type.typeId === 3 /* Float */ ||
-				f.type.typeId === 2 /* Int */,
-		}));
 	}
 
 	/** Update all layer filtering state — triggers full rebuild on next sync */
@@ -506,11 +496,10 @@ export class ArrowDataPlugin {
 		const c = this.groupContainers.get(group);
 		if (!c) return false;
 		c.visible = visible;
-		// Update hiddenMask using pre-cached string[] — no String() allocation
-		for (let i = 0; i < this.numRows; i++) {
-			if (this.groupByStr[i] === group) {
-				this.hiddenMask[i] = visible ? 0 : 1;
-			}
+		const code = this.groupCodes.names.indexOf(group);
+		const { codes } = this.groupCodes;
+		for (let i = 0; i < this.numRows && code >= 0; i++) {
+			if (codes[i] === code) this.hiddenMask[i] = visible ? 0 : 1;
 		}
 		this.app.render();
 		return true;
@@ -528,71 +517,57 @@ export class ArrowDataPlugin {
 		this.numRows = table.numRows;
 		const numRows = this.numRows;
 
-		// ── Phase 1: Cache Arrow columns ──
-		// Only re-materialize when the Table reference changes.
-		// Float32 columns → zero-copy views (no allocation)
-		// String columns → materialized once into reusable string[]
+		// ── Phase 1: Read the table's columns ──
+		// Once per table: every column in bulk, no row and no vertex read one at a time.
 		if (table !== this.cachedTable) {
 			this.cachedTable = table;
-			this.xArr = table.getChild('x')!.toArray() as Float32Array;
-			this.yArr = table.getChild('y')!.toArray() as Float32Array;
-			this.wArr = table.getChild('width')!.toArray() as Float32Array;
-			this.hArr = table.getChild('height')!.toArray() as Float32Array;
-
-			// Materialize polygons once — avoids per-access Arrow Vector decode
-			const polyCol = table.getChild('polygon');
+			const previous = this.columns;
+			const columns = readLabelColumns(table);
+			this.columns = columns;
+			this.xArr = columns.x;
+			this.yArr = columns.y;
+			this.wArr = columns.width;
+			this.hArr = columns.height;
+			this.statusCodes = columns.status;
+			this.shapeNames = columns.shapeType.names.map(engineShape);
+			const kindByCode = Uint8Array.from(this.shapeNames, kindOf);
+			const shapeCodes = columns.shapeType.codes;
+			this.kinds = new Uint8Array(numRows);
+			this.maskData = new Uint8Array(numRows);
+			const { offsets, values, nulls } = columns.mask;
+			for (let i = 0; i < numRows; i++) {
+				const kind = kindByCode[shapeCodes[i]!]!;
+				this.kinds[i] = kind;
+				if (kind !== KIND_MASK || nulls[i] === 1) continue;
+				const at = offsets[i]!;
+				if (offsets[i + 1]! - at < DATA_URL.length) continue;
+				let prefixed = 1;
+				for (let k = 0; k < DATA_URL.length; k++) if (values[at + k] !== DATA_URL[k]) prefixed = 0;
+				this.maskData[i] = prefixed;
+			}
 			this.polygonCache = new Array(numRows);
-			for (let i = 0; i < numRows; i++) {
-				if (polyCol) {
-					const val = polyCol.get(i);
-					if (val && val.length > 0) {
-						const arr = new Array(val.length);
-						for (let j = 0; j < val.length; j++) arr[j] = val.get(j);
-						this.polygonCache[i] = arr;
-					} else {
-						this.polygonCache[i] = null;
-					}
-				} else {
-					this.polygonCache[i] = null;
-				}
-			}
-
-			// Use vector.memoize() for string columns — caches decoded strings
-			// after first access instead of eagerly materializing all N strings
-			const statusCol = table.getChild('status')?.memoize();
-			this.statusStr = new Array(numRows);
-			for (let i = 0; i < numRows; i++) {
-				this.statusStr[i] = String(statusCol?.get(i) ?? 'prediction');
-			}
-
-			// shape_type + mask columns (absent in older tables → "")
-			const shapeCol = table.getChild('shape_type')?.memoize();
-			const maskCol = table.getChild('mask')?.memoize();
-			this.shapeTypeStr = new Array(numRows);
-			this.maskStr = new Array(numRows);
-			for (let i = 0; i < numRows; i++) {
-				this.shapeTypeStr[i] = engineShape(shapeCol ? String(shapeCol.get(i) ?? '') : '');
-				this.maskStr[i] = maskCol ? String(maskCol.get(i) ?? '') : '';
-			}
 			this.opening?.mark('columns read');
+			this.shapeIndex = new ShapeIndex(this.xArr, this.yArr, this.wArr, this.hArr, numRows);
 
-			// Table changed — release every mask; syncMasks() decodes those within reach again.
-			this.releaseMasks();
-			this.masksDecoded = 0;
-			this.masksReDecoded = 0;
-			this.everDecoded.clear();
+			// The masks already decoded are kept for the rows of the new table that hold the same shape with the same
+			// picture (an appended shape, a reload of the saved table); the rest are released, and `syncMasks()` decodes
+			// what is within reach.
+			this.adoptMasks(previous, columns);
 
 			this.cachedGroupByCol = '';
 		}
 
-		// ── Phase 2: Cache group-by column ──
+		// ── Phase 2: The group-by column ──
 		if (this.groupByColumn !== this.cachedGroupByCol) {
+			const fresh = this.cachedGroupByCol !== '';
 			this.cachedGroupByCol = this.groupByColumn;
-			const col = table.getChild(this.groupByColumn)?.memoize();
-			this.groupByStr = new Array(numRows);
-			for (let i = 0; i < numRows; i++) {
-				this.groupByStr[i] = String(col?.get(i) ?? '');
-			}
+			const read = READ_CODES[this.groupByColumn];
+			// A column read with the table is its codes as read; one chosen later is read again from the table, as
+			// every edit since is re-applied by its caller.
+			this.groupCodes =
+				read !== undefined && !fresh && this.columns
+					? this.columns[read]
+					: readCodes(table.getChild(this.groupByColumn), numRows, '', this.groupByColumn);
 		}
 
 		// ── Phase 3: Compute hidden mask ──
@@ -602,11 +577,14 @@ export class ArrowDataPlugin {
 		} else {
 			this.hiddenMask.fill(0, 0, numRows);
 		}
+		const groupNames = this.groupCodes.names;
+		const groupCodes = this.groupCodes.codes;
 		if (this.hiddenGroups.size > 0) {
+			const hiddenCode = Uint8Array.from(groupNames, (name) =>
+				this.hiddenGroups.has(name) ? 1 : 0,
+			);
 			for (let i = 0; i < numRows; i++) {
-				if (this.hiddenGroups.has(this.groupByStr[i]!)) {
-					this.hiddenMask[i] = 1;
-				}
+				if (hiddenCode[groupCodes[i]!]) this.hiddenMask[i] = 1;
 			}
 		}
 		// Deleted rows ride the SAME mask as a hidden layer, which is what makes this cheap and
@@ -624,55 +602,11 @@ export class ArrowDataPlugin {
 			if (i < numRows) this.hiddenMask[i] = 1;
 		}
 
-		// ── Phase 3.5: Compute heatmap colors ──
-		if (this.heatmapColumn && this.heatmapColors.length !== numRows) {
-			const col = table.getChild(this.heatmapColumn);
-			this.heatmapColors = new Array(numRows);
-			if (col) {
-				// Detect if numeric by checking first non-null value
-				let isNumeric = false;
-				for (let i = 0; i < numRows; i++) {
-					const v = col.get(i);
-					if (v != null) {
-						isNumeric = typeof v === 'number';
-						break;
-					}
-				}
-
-				if (isNumeric) {
-					// Numeric: find min/max, map to gradient
-					let min = Infinity,
-						max = -Infinity;
-					for (let i = 0; i < numRows; i++) {
-						const v = col.get(i) as number;
-						if (v != null) {
-							if (v < min) min = v;
-							if (v > max) max = v;
-						}
-					}
-					const range = max - min || 1;
-					for (let i = 0; i < numRows; i++) {
-						const v = col.get(i) as number;
-						this.heatmapColors[i] = v != null ? heatColor((v - min) / range) : DEFAULT_COLOR;
-					}
-				} else {
-					// Categorical: assign palette colors
-					const categories = new Map<string, number>();
-					for (let i = 0; i < numRows; i++) {
-						const v = String(col.get(i) ?? '');
-						if (!categories.has(v)) {
-							categories.set(v, CATEGORY_PALETTE[categories.size % CATEGORY_PALETTE.length]!);
-						}
-						this.heatmapColors[i] = categories.get(v)!;
-					}
-				}
-			} else {
-				this.heatmapColors.fill(DEFAULT_COLOR);
-			}
-		}
-
 		// ── Phase 4: Build per-group, per-color row indices ──
-		const useHeatmap = this.heatmapColumn !== null && this.heatmapColors.length === numRows;
+		// Each group's colour, and each status's, once per code.
+		const groupColour = groupNames.map((name) => this.groupColors.get(name));
+		const statusColour = this.statusCodes.names.map((name) => this.colorFn(name));
+		const statusCodes = this.statusCodes.codes;
 		// Culled to the view and one view beyond each edge, so a pan within that finds the shapes drawn; a view that
 		// leaves the region is synced again (`setViewport`).
 		const vp = bandOf(this.viewportBounds);
@@ -704,11 +638,8 @@ export class ArrowDataPlugin {
 				}
 			}
 
-			// All lookups are pre-cached string[] — zero allocation in this loop
-			const groupVal = this.groupByStr[i];
-			const color = useHeatmap
-				? this.heatmapColors[i]
-				: (this.groupColors.get(groupVal!) ?? this.colorFn(this.statusStr[i]!));
+			const groupVal = groupNames[groupCodes[i]!];
+			const color = groupColour[groupCodes[i]!] ?? statusColour[statusCodes[i]!];
 
 			let colorMap = grouped.get(groupVal!);
 			if (!colorMap) {
@@ -823,13 +754,13 @@ export class ArrowDataPlugin {
 			graphics += colours.size;
 			for (const rows of colours.values()) {
 				for (const i of rows) {
-					const kind = this.shapeTypeStr[i];
-					const poly = this.polygonCache[i];
-					if (kind === 'mask') continue; // counted by the mask pass (`countMasks`)
-					if (kind === 'point' || kind === 'line' || kind === 'baseline') other += 1;
-					else if (poly && poly.length >= 6 && !this.trackOverrides.has(i)) {
+					const kind = this.kinds[i];
+					const length = this.polygonLength(i);
+					if (kind === KIND_MASK) continue; // counted by the mask pass (`countMasks`)
+					if (kind === KIND_POINT || kind === KIND_LINE) other += 1;
+					else if (length >= 6 && !this.trackOverrides.has(i)) {
 						polygons += 1;
-						vertices += poly.length / 2;
+						vertices += length / 2;
 					} else boxes += 1;
 				}
 			}
@@ -890,8 +821,8 @@ export class ArrowDataPlugin {
 
 	/** Draw a single annotation shape into a Graphics object */
 	private drawAnnotation(g: Graphics, i: number): void {
-		const st = this.shapeTypeStr[i];
-		if (st === 'mask') return; // drawn by the mask overlay layer
+		const kind = this.kinds[i];
+		if (kind === KIND_MASK) return; // drawn by the mask overlay layer
 
 		const override = this.dirtyOverrides.get(i);
 		if (override) {
@@ -908,14 +839,14 @@ export class ArrowDataPlugin {
 			return;
 		}
 
-		if (st === 'point') {
+		if (kind === KIND_POINT) {
 			const scale = this.app.stage.scale.x || 1;
 			g.circle(this.xArr[i]!, this.yArr[i]!, 4 / scale);
 			return;
 		}
 
 		const poly = this.getPolygonSlice(i);
-		if ((st === 'line' || st === 'baseline') && poly && poly.length >= 4) {
+		if (kind === KIND_LINE && poly && poly.length >= 4) {
 			g.poly(poly, false); // OPEN polyline — do not close
 			return;
 		}
@@ -934,14 +865,13 @@ export class ArrowDataPlugin {
 	 * reach.
 	 */
 	private syncMasks(): void {
-		if (this.shapeTypeStr.length !== this.numRows) return;
+		if (this.kinds.length !== this.numRows) return;
 		const reachRegion = reachOf(this.viewportBounds);
 		const bandRegion = bandOf(this.viewportBounds);
 		const reach: number[] = [];
 		const band: number[] = [];
 		for (let i = 0; i < this.numRows; i++) {
-			if (this.shapeTypeStr[i] !== 'mask' || this.hiddenMask[i]) continue;
-			if (!this.maskStr[i]?.startsWith('data:')) continue;
+			if (this.maskData[i] !== 1 || this.hiddenMask[i]) continue;
 			const geo = this.getGeometry(i);
 			if (!touches(geo, bandRegion)) continue;
 			band.push(i);
@@ -968,11 +898,13 @@ export class ArrowDataPlugin {
 		const sprite = new Sprite();
 		sprite.alpha = 0.45;
 		this.maskSprites.set(i, sprite);
+		this.maskRowOf.set(sprite, i);
 		this.maskContainer.addChild(sprite);
 		this.placeMask(i, sprite);
 		const began = perfWorkBegan();
 		if (began >= 0) this.decoding += 1;
-		void decodeMask(this.maskStr[i]!).then((bitmap) => {
+		const data = this.columns === null ? null : textAt(this.columns.mask, i);
+		void decodeMask(data ?? '').then((bitmap) => {
 			if (began >= 0) this.decoding -= 1;
 			perfWorked('imageDecodes', began);
 			if (bitmap === null) {
@@ -981,7 +913,7 @@ export class ArrowDataPlugin {
 				if (this.opening && !this.opening.has('settled')) this.requestRender();
 				return;
 			}
-			this.maskArrived.push({ i, sprite, bitmap });
+			this.maskArrived.push({ sprite, bitmap });
 			this.requestFrame();
 		});
 	}
@@ -1005,8 +937,9 @@ export class ArrowDataPlugin {
 		let given = 0;
 		const moving = performance.now() - this.movedAt < MOVING_FOR_MS;
 		const take = moving ? UPLOADS_WHILE_MOVING : UPLOADS_AT_REST;
-		for (const { i, sprite, bitmap } of this.maskArrived.splice(0, take)) {
-			if (sprite.destroyed || this.maskSprites.get(i) !== sprite) {
+		for (const { sprite, bitmap } of this.maskArrived.splice(0, take)) {
+			const i = this.maskRowOf.get(sprite);
+			if (sprite.destroyed || i === undefined || this.maskSprites.get(i) !== sprite) {
 				bitmap.close();
 				continue;
 			}
@@ -1015,9 +948,12 @@ export class ArrowDataPlugin {
 			const bytes = decodedBytes(bitmap.width, bitmap.height);
 			this.maskBytes.set(i, bytes);
 			this.keptBytes += bytes;
-			this.masksDecoded += 1;
-			if (this.everDecoded.has(i)) this.masksReDecoded += 1;
-			this.everDecoded.add(i);
+			if (this.meter !== null && this.columns !== null) {
+				this.masksDecoded += 1;
+				const id = textAt(this.columns.id, i) ?? `#${i}`;
+				if (this.everDecoded.has(id)) this.masksReDecoded += 1;
+				this.everDecoded.add(id);
+			}
 			// Placed again on arrival: its geometry may have been edited meanwhile.
 			this.placeMask(i, sprite);
 			given += 1;
@@ -1038,7 +974,7 @@ export class ArrowDataPlugin {
 			sprite.width = geo.w;
 			sprite.height = geo.h;
 		}
-		sprite.tint = this.colorFn(this.statusStr[i]!);
+		sprite.tint = this.colorFn(this.statusName(i));
 		sprite.visible = !this.hiddenMask[i];
 	}
 
@@ -1047,6 +983,7 @@ export class ArrowDataPlugin {
 		const sprite = this.maskSprites.get(i);
 		if (sprite === undefined) return;
 		this.maskSprites.delete(i);
+		this.maskRowOf.delete(sprite);
 		this.keptBytes -= this.maskBytes.get(i) ?? 0;
 		this.maskBytes.delete(i);
 		this.maskBitmaps.get(sprite)?.close();
@@ -1059,9 +996,69 @@ export class ArrowDataPlugin {
 		for (const i of this.maskSprites.keys()) this.releaseMask(i);
 	}
 
+	/**
+	 * Masks are kept by shape, not by row: when a new table is read, a mask decoded (or being decoded) for the old one
+	 * stays when a row of the new table holds the same shape (its id) with the same picture, and moves to that row; every
+	 * other is released. A drawn shape is appended, so every row is where it was and is found there first; a reload,
+	 * which may renumber the rows, finds each by its id.
+	 */
+	private adoptMasks(previous: LabelColumns | null, next: LabelColumns): void {
+		if (this.maskSprites.size === 0) return;
+		if (previous === null) {
+			this.releaseMasks();
+			return;
+		}
+		let byId: Map<string, number> | null = null;
+		const moved = new Map<number, number>();
+		const taken = new Set<number>();
+		for (const old of this.maskSprites.keys()) {
+			let row = -1;
+			if (old < next.numRows && sameText(previous.id, old, next.id, old)) row = old;
+			else {
+				byId ??= this.maskRowsById(next);
+				const id = textAt(previous.id, old);
+				row = id === null ? -1 : (byId.get(id) ?? -1);
+			}
+			if (
+				row >= 0 &&
+				!taken.has(row) &&
+				this.maskData[row] === 1 &&
+				sameText(previous.mask, old, next.mask, row)
+			) {
+				moved.set(old, row);
+				taken.add(row);
+			}
+		}
+		for (const old of this.maskSprites.keys()) if (!moved.has(old)) this.releaseMask(old);
+		const sprites = new Map<number, Sprite>();
+		for (const [old, sprite] of this.maskSprites) {
+			const row = moved.get(old)!;
+			sprites.set(row, sprite);
+			this.maskRowOf.set(sprite, row);
+		}
+		const bytes = new Map<number, number>();
+		for (const [old, held] of this.maskBytes) bytes.set(moved.get(old)!, held);
+		this.maskSprites = sprites;
+		this.maskBytes = bytes;
+		// A picture still decoding, or decoded and waiting for its texture, finds its sprite's new row when it is taken
+		// (`maskRowOf`); one whose sprite was released is closed then.
+		this.lastBand = [];
+	}
+
+	/** The rows of a table holding a mask picture, by their shape's id. */
+	private maskRowsById(columns: LabelColumns): Map<string, number> {
+		const byId = new Map<string, number>();
+		for (let i = 0; i < columns.numRows; i++) {
+			if (this.maskData[i] !== 1) continue;
+			const id = textAt(columns.id, i);
+			if (id !== null && !byId.has(id)) byId.set(id, i);
+		}
+		return byId;
+	}
+
 	/** The masks for the performance readout: drawn (decoded, shown and on the screen), kept, and the memory they hold
-	 *  against the budget it may exceed only within the keep band (`mask-residency.ts`), decoded and decoded again since
-	 *  the table was loaded, and the full syncs a moved view caused. */
+	 *  against the budget it may exceed only within the keep band (`mask-residency.ts`), decoded and decoded again (a
+	 *  shape decoded before, by its id) since the layer was made, and the full syncs a moved view caused. */
 	private countMasks(): void {
 		const meter = this.meter;
 		if (meter === null) return;
@@ -1076,10 +1073,9 @@ export class ArrowDataPlugin {
 		}
 		// The masks on the screen still waiting for their picture: what a pan or a zoom has yet to bring.
 		let waiting = 0;
-		if (this.shapeTypeStr.length === this.numRows) {
+		if (this.kinds.length === this.numRows) {
 			for (let i = 0; i < this.numRows; i++) {
-				if (this.shapeTypeStr[i] !== 'mask' || this.hiddenMask[i]) continue;
-				if (!this.maskStr[i]?.startsWith('data:')) continue;
+				if (this.maskData[i] !== 1 || this.hiddenMask[i]) continue;
 				if (!touches(this.getGeometry(i), this.viewportBounds)) continue;
 				const sprite = this.maskSprites.get(i);
 				if (sprite === undefined || !this.maskBitmaps.has(sprite)) waiting += 1;
@@ -1098,7 +1094,13 @@ export class ArrowDataPlugin {
 
 	/** Shape kind for a row ("rectangle"|"polygon"|"point"|"line"|"baseline"|"mask"|...). */
 	getShapeType(index: number): string {
-		return this.shapeTypeStr[index] ?? '';
+		if (this.columns === null || index >= this.numRows) return '';
+		return this.shapeNames[this.columns.shapeType.codes[index]!] ?? '';
+	}
+
+	/** A row's status, an edit's included. */
+	private statusName(i: number): string {
+		return this.statusCodes.names[this.statusCodes.codes[i]!] ?? 'prediction';
 	}
 
 	/** Whether a row is left undrawn at the last sync: a hidden layer, a local delete, or a track's keyframe that another
@@ -1214,36 +1216,87 @@ export class ArrowDataPlugin {
 		return hits.length > 0 ? hits[0]! : null;
 	}
 
-	/** All visible annotations at point, sorted by area ascending (smallest first) */
+	/**
+	 * Every shape a pick at a point finds, in the order Alt+click cycles through them: those containing it, smallest
+	 * first, then those within `PICK_TOLERANCE_PX` CSS pixels of it, nearest first (`shape-index.ts`). Hidden, deleted and
+	 * track-hidden rows are never found.
+	 */
 	getAllAnnotationsAtPoint(x: number, y: number): number[] {
-		if (!this.table) return [];
-
-		const hits: { index: number; area: number }[] = [];
-
-		for (let i = 0; i < this.numRows; i++) {
-			if (this.hiddenMask[i]) continue;
-
-			const override = this.dirtyOverrides.get(i);
-			const trk = override ? undefined : this.trackOverrides.get(i);
-			const ax = override ? override.x : trk ? trk.x : this.xArr[i];
-			const ay = override ? override.y : trk ? trk.y : this.yArr[i];
-			const aw = override ? override.w : trk ? trk.w : this.wArr[i];
-			const ah = override ? override.h : trk ? trk.h : this.hArr[i];
-
-			if (x >= ax! && x <= ax! + aw! && y >= ay! && y <= ay! + ah!) {
-				// A track-positioned row hit-tests as its interpolated BOX — the stored keyframe
-				// polygon lives at another moment and would reject clicks on the visible shape.
-				const poly = override?.polygon ?? (trk ? null : this.getPolygonSlice(i));
-				if (poly && poly.length >= 6 && !isAxisAlignedRect(poly)) {
-					if (!pointInPolygon(x, y, poly)) continue;
-				}
-
-				hits.push({ index: i, area: aw! * ah! });
-			}
+		if (!this.table || this.columns === null) return [];
+		const began = this.meter ? performance.now() : 0;
+		// The stage's scale is CSS pixels to an image unit: the renderer takes the device pixel ratio as its resolution
+		// (`ImageStage.svelte`), so the tolerance is in CSS pixels at any ratio.
+		const scale = this.app.stage.scale.x || 1;
+		const hits = pickAt(x, y, PICK_TOLERANCE_PX / scale, this.pickSource);
+		const meter = this.meter;
+		if (meter) {
+			this.picks += 1;
+			this.pickMs += performance.now() - began;
+			meter.count(`${this.meterName}: picks`, this.picks);
+			meter.count(`${this.meterName}: picks ms`, Math.round(this.pickMs * 1000) / 1000);
 		}
+		return hits;
+	}
 
-		hits.sort((a, b) => a.area - b.area);
-		return hits.map((h) => h.index);
+	/** For the performance readout: the picks asked since the layer was made, and the time they took in all. */
+	private picks = 0;
+	private pickMs = 0;
+
+	/** What a pick asks of this layer: the index's rows near the point and every row an overlay moved, and each row's
+	 *  shape as it is drawn now (an edit's or a track's box over the table's). */
+	private readonly pickSource: PickSource = {
+		near: (minX, minY, maxX, maxY) => {
+			const rows = this.shapeIndex?.search(minX, minY, maxX, maxY) ?? [];
+			const dirty = this.dirtyOverrides;
+			const tracked = this.trackOverrides;
+			if (dirty.size === 0 && tracked.size === 0) return rows;
+			// A row an overlay moved is asked where it is now, whatever box the index holds for it.
+			const moved = rows.filter((i) => !dirty.has(i) && !tracked.has(i));
+			for (const i of dirty.keys()) moved.push(i);
+			for (const i of tracked.keys()) if (!dirty.has(i)) moved.push(i);
+			return moved;
+		},
+		shape: (i, out) => this.pickShape(i, out),
+	};
+
+	private pickShape(i: number, out: PickShape): boolean {
+		const columns = this.columns;
+		if (columns === null || i < 0 || i >= this.numRows || this.hiddenMask[i]) return false;
+		const override = this.dirtyOverrides.get(i);
+		// A track-positioned row is picked as its interpolated box: the stored keyframe polygon lives at another moment.
+		const trk = override ? undefined : this.trackOverrides.get(i);
+		if (override) {
+			out.x = override.x;
+			out.y = override.y;
+			out.w = override.w;
+			out.h = override.h;
+			out.points = override.polygon;
+			out.start = 0;
+			out.end = override.polygon.length;
+		} else if (trk) {
+			out.x = trk.x;
+			out.y = trk.y;
+			out.w = trk.w;
+			out.h = trk.h;
+			out.start = 0;
+			out.end = 0;
+		} else {
+			out.x = this.xArr[i]!;
+			out.y = this.yArr[i]!;
+			out.w = this.wArr[i]!;
+			out.h = this.hArr[i]!;
+			out.points = columns.polygon.values;
+			out.start = columns.polygon.offsets[i]!;
+			out.end = columns.polygon.offsets[i + 1]!;
+		}
+		const length = out.end - out.start;
+		const kind = this.kinds[i];
+		if (kind === KIND_POINT) out.kind = 'point';
+		else if (kind === KIND_LINE && length >= 4) out.kind = 'line';
+		else if (length >= 6 && !(length === 8 && axisAlignedAt(out.points, out.start)))
+			out.kind = 'polygon';
+		else out.kind = 'box';
+		return true;
 	}
 
 	/** The animation frame asked for, or 0, and what it is for: a render, and a view that moved. */
@@ -1313,7 +1366,22 @@ export class ArrowDataPlugin {
 
 	/** Get polygon vertices for row i (pre-cached, no Arrow decode) */
 	getPolygonSlice(i: number): number[] | null {
-		return this.polygonCache[i] ?? null;
+		const cached = this.polygonCache[i];
+		if (cached !== undefined) return cached;
+		const polygon = this.columns?.polygon;
+		if (polygon === undefined || i >= this.numRows) return null;
+		const from = polygon.offsets[i]!;
+		const to = polygon.offsets[i + 1]!;
+		const made = to > from ? Array.from(polygon.values.subarray(from, to)) : null;
+		this.polygonCache[i] = made;
+		return made;
+	}
+
+	/** How many numbers row `i`'s polygon holds, read off the column's offsets. */
+	private polygonLength(i: number): number {
+		const polygon = this.columns?.polygon;
+		if (polygon === undefined || i >= this.numRows) return 0;
+		return polygon.offsets[i + 1]! - polygon.offsets[i]!;
 	}
 }
 
@@ -1328,4 +1396,21 @@ async function decodeMask(data: string): Promise<ImageBitmap | null> {
 	} catch {
 		return null;
 	}
+}
+
+/** Whether row `i` of one text column and row `j` of another hold the same text (both null, or the same bytes). */
+function sameText(a: LabelColumns['id'], i: number, b: LabelColumns['id'], j: number): boolean {
+	if (a.nulls[i] === 1 || b.nulls[j] === 1) return a.nulls[i] === b.nulls[j];
+	const left = textBytes(a, i);
+	const right = textBytes(b, j);
+	if (left.length !== right.length) return false;
+	for (let k = 0; k < left.length; k++) if (left[k] !== right[k]) return false;
+	return true;
+}
+
+/** Whether the four corners at `points[start..start + 8]` are an axis-aligned rectangle (`isAxisAlignedRect`). */
+function axisAlignedAt(points: ArrayLike<number>, start: number): boolean {
+	const corners = new Array<number>(8);
+	for (let k = 0; k < 8; k++) corners[k] = points[start + k]!;
+	return isAxisAlignedRect(corners);
 }

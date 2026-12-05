@@ -10,7 +10,7 @@
  *
  * **Zero cost when off.** `perfMeter` and `perfOpen` answer null and `perfWorkBegan` a negative, so a canvas holds no
  * meter and its every call is `meter?.…`: one null check, its arguments never evaluated, no timer, no allocation, no
- * observer, no timestamp query, no DOM. The device a canvas creates is requested exactly as without it (`webgpu.ts`
+ * observer, no timestamp query, no DOM. The app's GPU device is requested exactly as without it (`core/host.ts`
  * asks for `timestamp-query` only when this is on), and none of its methods is covered.
  *
  * **What is measured.**
