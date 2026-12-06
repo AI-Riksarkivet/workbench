@@ -34,13 +34,16 @@ export type ColorBy = 'cluster' | 'none' | (string & {});
  *  key is the joined identity key fields — the doc key resolved through the
  *  point's `doc` dictionary, the remaining key fields read from `points.keys` —
  *  so it matches {@link hitKey}/`rowKey` and a search hit shares its point's key. */
-export function buildKeyIndex(pts: AtlasPoints): Map<string, number> {
+export function buildKeyIndex(
+	pts: AtlasPoints,
+	from = 0,
+	to: number = pts.doc.length,
+	map: Map<string, number> = new Map<string, number>(),
+): Map<string, number> {
 	const view = activeView();
 	const keyFields = view.keyFields;
 	const docKeyField = view.docKeyField;
-	const map = new Map<string, number>();
-	const n = pts.doc.length;
-	for (let i = 0; i < n; i++) {
+	for (let i = from; i < to; i++) {
 		const parts: string[] = [];
 		let ok = true;
 		for (const field of keyFields) {
@@ -121,6 +124,7 @@ class CrossFilter {
 
 	/** Project a search's hits to point indices via the current key→index map, read from the hits' key columns. */
 	setFilteredFromHits(hits: Rows): void {
+		this.#hits = hits;
 		const map = this.keyToIndex;
 		const next = new Set<number>();
 		for (const key of rowKeysOf(hits)) {
@@ -132,6 +136,7 @@ class CrossFilter {
 
 	/** Clear the search→map filter (back to the whole corpus). */
 	clearFilter(): void {
+		this.#hits = null;
 		this.filteredIds = null;
 	}
 
@@ -184,14 +189,22 @@ class CrossFilter {
 	/** Which dataset's space the selection indexes, so the same points loaded again keep it. */
 	#universe: string | null = null;
 
+	/** The hits the filter was projected from, so points of the same universe that arrive later are projected too. */
+	#hits: Rows | null = null;
+
 	/** Reset everything tied to the loaded universe (`universe`, the dataset and space the points are of)
 	 *  when it changes. The same points loaded again (a panel remounted by the dock when it is moved,
 	 *  maximized or popped out) keep the selection, the filter and what is hidden. */
 	resetForSpace(keyToIndex: Map<string, number>, universe: string): void {
 		this.keyToIndex = keyToIndex;
-		if (this.#universe === universe) return;
+		if (this.#universe === universe) {
+			// More of the same points (a chunk arrived): the filter holds the ones of them the search found.
+			if (this.#hits && this.filteredIds !== null) this.setFilteredFromHits(this.#hits);
+			return;
+		}
 		this.#universe = universe;
 		this.selectedIds = new Set();
+		this.#hits = null;
 		this.filteredIds = null;
 		this.hiddenByMode = new Map();
 	}

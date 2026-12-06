@@ -337,3 +337,41 @@ is one long animation frame of 2.1 s that starts near 0.4 s with no script attri
 as on the change; the documents answer is in by 0.25 s in every run. #76's 576 ms was taken at load 5.5 with a
 description this session's tv2~ does not have (its state was not kept), which is also why the answer bytes differ:
 they are equal on both sides of this session. A quiet machine was not available while these were taken.
+
+## Large reads found, then fetched, as chunks (#79)
+
+The atlas's points and a recording's rows are a manifest, then chunks (`docs/design/data-path.md` §8). Taken 2026-12-06
+with #78's method (Chromium SwiftShader at 1600 × 1000, `perf=1`, 5 runs each from a cleared cache, paint by a
+MutationObserver, bytes from the resource timings) on tv2~ described with its suggestion, on `origin/main` (`060d29d6`)
+and on the change (`060d29d6` with this row uncommitted), one after the other against the same services' state, each
+started only while the 1-minute load was below 6; then one run more of each without clearing the cache (a second view).
+The atlas's first points are the first time the status bar counts any, all of them when it counts every one. A
+recording's open is from the click the page received on a search hit to the last of its rows' answers, on tv2~'s
+longest recording (`0dc233ed27a7eebe`, 664 parts, 5.2 hours), and its read is the first of those answers' start to the
+last one's end. Playwright's click first waits for the hit to stop moving, and that wait (`settle`) lasts as long as the
+page's first WebGPU frame, which builds the map's pipelines; #78's open counted it, so it is listed apart. Files in
+`docs/perf-baselines/2026-12-05-chunks/` (`measure.ts`, `base.json`, `change.json`, `loads.txt`). Medians of 5 (range).
+
+| Case | Before | This change |
+|---|---|---|
+| Load, 1-minute, at start → end | 5.9 → 11.2 | 3.2 → 8.2 |
+| Atlas, 145,175 points: first points painted | 526 (298–603) | 488 (340–554) |
+| Atlas: every point painted | 526 (298–603) | 568 (462–587) |
+| Atlas: bytes | 5,977,456, one answer | 6,019,016: a manifest and 5 chunks (1.35 MB at most), one round |
+| Atlas, second view: bytes travelled | 300 (a 304) | 300 (a 304 for the manifest; every chunk from the browser's cache, 0) |
+| Recording, 664 parts: open · read | 53 (45–94) · 22 (16–45) | 61 (56–73) · 40 (29–43) |
+| Recording: the hit's settle before the click | 1,658 (1,635–1,690) | 1,793 (1,617–3,391) |
+| Recording: bytes | 3,412,048, one answer | 3,413,472: a 1,488-byte manifest and 1 chunk |
+| Recording, second view: bytes travelled | 300 | 300 (the chunk from the browser's cache) |
+
+What it shows, at this size: the first points paint a little sooner, and every point about 40 ms later than the one
+answer did, which is the manifest's round trip (the last chunk lands about 30 ms after the one answer did) and a second
+pass over what arrived. Three things were measured on the way to that and fixed in the change: the whole fit view's
+chunks fly in one round (`IN_FLIGHT_BYTES` 8 MiB, where 4 MiB took two); arrived chunks are shown in the next task, not
+the next animation frame, which on SwiftShader waits 1 to 2.6 s behind the map's first frame (frames logged per run);
+and the scatter draws only the runs of points that arrived (`spans`), where it drew every instance of the space from
+the manifest on, which lengthened that first frame from about 2.2 s to 3.7 to 4.3 s and so the hit's settle (frame
+gaps measured 2026-12-06). A recording is one chunk here, so its read is a manifest's round trip more. What the change
+buys is not this first paint: an append fetches only the new fragments' chunks, a chunk once fetched is never asked
+again (the browser's cache answers, with no request), and a view zoomed in fetches only the chunks it holds. The load
+rose during each set of runs (the machine is shared); no quiet window was available.

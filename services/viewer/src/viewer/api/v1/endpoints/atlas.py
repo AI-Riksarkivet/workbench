@@ -5,12 +5,12 @@ columns and source table), so nothing here knows the corpus:
 
 * ``GET /status?space=`` — which declared spaces are built (x column has
   non-null rows), and how many rows carry the requested one.
-* ``GET /points?space=`` — one Apache Arrow IPC **stream** (binary,
-  parse-free): f16 coords, per-point keys, ``DICTIONARY<int32, utf8>``
-  categorical channels, int64 ``rowid``, per-doc labels in ``docFiles``
-  metadata. Serialization lives in :mod:`viewer.services.points`; the bytes
-  are kept in the pod's answers keyed by the table read (`workbench.lancekit.answers`),
-  built once per key however many callers ask cold, and revalidated by ETag.
+* ``GET /points?space=`` — find: the manifest of the space's points, one Arrow row
+  per chunk (`viewer.services.find_fetch`), version-keyed and revalidated by ETag.
+* ``GET /points/{chunk}`` — fetch: one chunk of points by its id (f16 coords,
+  per-point keys, ``DICTIONARY<int32, utf8>`` channels, int64 ``rowid``, per-doc
+  labels in ``docFiles``), kept by the browser for good. Serialization lives in
+  :mod:`viewer.services.points`.
 * ``GET /chunk/..`` / ``POST /chunks`` — full hits for one chunk / a lasso
   selection (detail pane + playback), the latter addressed by ``_rowid``.
 * ``POST /chunks/by-key`` — the same full hits addressed BY KEY, for callers
@@ -21,23 +21,36 @@ columns and source table), so nothing here knows the corpus:
 
 import json
 import logging
+from collections.abc import Callable
 from typing import Annotated
 
 import lance
 import pyarrow as pa
 import pyarrow.compute as pc
-from fastapi import APIRouter, Query, Response
-from starlette.concurrency import run_in_threadpool
+from fastapi import APIRouter, Path, Query, Response
 
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.endpoints.system import DURATION_COLUMN
 from viewer.schemas.atlas import AtlasStatusResponse, ChunkKeys, ChunkRowIds
-from viewer.services.points import build_points
-from workbench.arrow_answers import arrow_answer, arrow_body, binary_columns, compute, key_of, null_columns, take_matching, with_metadata
+from viewer.services import find_fetch
+from viewer.services.find_fetch import CHUNK_REVISION, LONG_LIVED, Span, TableIdentity, chunk_id, marker_of, read_span, require_current, whole_fragments
+from viewer.services.points import PointsChunk, encode_points, points_plan
+from workbench.arrow_answers import (
+    CLOSED_TEXT,
+    arrow_answer,
+    arrow_body,
+    arrow_bytes_answer,
+    binary_columns,
+    compute,
+    key_of,
+    null_columns,
+    take_matching,
+    with_metadata,
+)
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, keyed_reads, not_modified, tagged
+from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, request_digest
 from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
@@ -105,41 +118,113 @@ def atlas_status(caller: CallerDep, state: StateDep, space: SpaceParam = None, d
 
 
 @router.get("/points", dependencies=[READS_DATASET])
-async def atlas_points(
+def atlas_points_manifest(
     caller: CallerDep,
     state: StateDep,
     space: SpaceParam = None,
     dataset: DatasetParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
-    """One Apache Arrow IPC stream for the scatter renderer (coords + codes + keys).
+    """Find a space's points: the manifest, one Arrow row per chunk (`docs/design/data-path.md` §8.3), which the map
+    fetches by id from ``/points/{chunk}`` as its view needs them.
 
-    The payload is one per (table read, space, what the dataset declares) and is shared by every caller, so it is reached
-    only after the caller's own read of the table: the dataset is resolved and the table opened and counted as the
-    caller, and a caller the catalog refuses gets that refusal, never the shared bytes. It carries that key's tag and
-    ``Cache-Control: private, no-cache`` (`workbench.lancekit.answers`): a browser keeps it and revalidates on each use,
-    which runs the caller's read again and answers 304 while the version stands. Built once however many callers ask
-    for it cold.
-    """
-    declared, requested, ds, key = await run_in_threadpool(_read_as_caller, state, caller, space, dataset)
-    if (unchanged := not_modified(key, if_none_match)) is not None:
-        return unchanged
-    body = await state.answers.get_or_build_async(key, lambda _stop: build_points(declared, requested, ds), len)
-    return tagged(body, key)
+    Each row names a chunk's ``id``, its ``fragment``, its row range (``start``, ``end``), its ``points``, its
+    ``group``, its ``bytes`` on the wire and the box its points lie in as drawn (``min_x``, ``min_y``, ``max_x``,
+    ``max_y``); the metadata carries the ``space``, the ``count`` of points and each channel's ``labels`` (JSON: every
+    label the chunks hold, in table order), which a chunk's own dictionary is read against. Versioned like every answer
+    (`workbench.lancekit.answers`): reached only after the caller's own open of the table, tagged by its version, 304
+    while it stands. Each chunk is built once and kept by its id, so a commit plans again only the chunks it added."""
+    declared, requested, ds, key, handle = _read_as_caller(state, caller, space, dataset)
+    table = _identity(handle, requested.table, ds)
+    return answer_bytes(state.answers, key, if_none_match, lambda: _manifest(state, table, declared, requested, ds))
+
+
+@router.get("/points/{chunk}", dependencies=[READS_DATASET])
+def atlas_points_chunk(
+    caller: CallerDep,
+    state: StateDep,
+    chunk: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")],
+    fragment: Annotated[int, Query(ge=0, lt=2**32)],
+    start: Annotated[int, Query(ge=0, lt=2**32)],
+    end: Annotated[int, Query(ge=1, le=2**32)],
+    space: SpaceParam = None,
+    dataset: DatasetParam = None,
+) -> Response:
+    """Fetch one chunk of a space's points by its id: one Arrow IPC stream (float16 ``x``/``y``, the identity keys,
+    ``rowid``, the ``doc`` dictionary, the ``cluster`` codes and the channels, each dictionary the chunk's own; the doc
+    labels in ``docFiles``). Sent ``private, max-age`` of a year and ``immutable``: the id fixes the bytes.
+
+    Read as the caller on every fetch, like any read: the dataset resolved and the table opened as them (a refusal
+    is theirs, whatever id they name), and the id derived again from the fragment that open holds, so an id the table no
+    longer holds (a delete or an update on its fragment, a compaction) is a 404 and the page finds again."""
+    handle = dataset_handle(state, dataset, caller)
+    declared = handle.declared
+    requested = _space(declared, space)
+    ds = handle.dataset(requested.table)
+    table = _identity(handle, requested.table, ds)
+    plan = points_plan(declared, requested, ds.schema)
+    span = Span(fragment=fragment, start=start, end=end)
+    require_current(ds, table, span, plan.group, chunk)
+    built = _points_chunk(state, table, chunk, lambda: encode_points(plan, ds.schema, read_span(ds, span, plan.read, with_row_id=True)))
+    return arrow_bytes_answer(built.body, headers=LONG_LIVED)
+
+
+def _identity(handle: DatasetHandle, table: str, ds: lance.LanceDataset) -> TableIdentity:
+    return TableIdentity(dataset=dataset_of(handle), table=handle.qualified_table(table), location=ds.uri)
+
+
+def _points_chunk(state: AppState, table: TableIdentity, chunk: str, build: Callable[[], PointsChunk]) -> PointsChunk:
+    """A chunk of points, built once and kept by its id in the pod's answers (its id fixes its bytes, so no version is
+    in its key)."""
+    key = AnswerKey(dataset=table.dataset, reads=(), request=request_digest("atlas-points-chunk", chunk))
+    return state.answers.get_or_build(key, build, lambda c: len(c.body) + 256)
+
+
+def _manifest(state: AppState, table: TableIdentity, declared: Declared, space: AtlasSpace, ds: lance.LanceDataset) -> bytes:
+    """The manifest of ``space``'s points in ``ds``: each chunk planned from the fragments the open lists, built once
+    by its id (an append builds only its own), and listed where it holds a point."""
+    plan = points_plan(declared, space, ds.schema)
+    listed: list[tuple[str, Span, PointsChunk]] = []
+    for span in whole_fragments(ds):
+        cid = chunk_id(table, marker_of(ds, span.fragment, plan.group), span, plan.group)
+        built = _points_chunk(state, table, cid, lambda span=span: encode_points(plan, ds.schema, read_span(ds, span, plan.read, with_row_id=True)))
+        if built.rows > 0:
+            listed.append((cid, span, built))
+    labels: dict[str, list[str]] = {out: [] for out, _ in plan.channels}
+    for _, _, built in listed:
+        for name, values in built.labels.items():
+            seen = labels.setdefault(name, [])
+            seen.extend(v for v in values if v not in seen)
+    manifest = pa.table(
+        {
+            "id": pa.array([c for c, _, _ in listed], pa.string()),
+            "fragment": pa.array([s.fragment for _, s, _ in listed], pa.uint32()),
+            "start": pa.array([s.start for _, s, _ in listed], pa.uint32()),
+            "end": pa.array([s.end for _, s, _ in listed], pa.uint32()),
+            "points": pa.array([b.rows for _, _, b in listed], pa.uint32()),
+            "group": pa.array([plan.group.name] * len(listed), pa.string()).dictionary_encode().cast(CLOSED_TEXT),
+            "bytes": pa.array([len(b.body) for _, _, b in listed], pa.uint32()),
+            "min_x": pa.array([b.min_x for _, _, b in listed], pa.float32()),
+            "min_y": pa.array([b.min_y for _, _, b in listed], pa.float32()),
+            "max_x": pa.array([b.max_x for _, _, b in listed], pa.float32()),
+            "max_y": pa.array([b.max_y for _, _, b in listed], pa.float32()),
+        }
+    )
+    return arrow_body(with_metadata(manifest, space=space.name, count=str(sum(b.rows for _, _, b in listed)), labels=labels))
 
 
 def _read_as_caller(
     state: AppState, caller: LakehouseCaller, space: str | None, dataset: str | None
-) -> tuple[Declared, AtlasSpace, lance.LanceDataset, AnswerKey]:
+) -> tuple[Declared, AtlasSpace, lance.LanceDataset, AnswerKey, DatasetHandle]:
     """The caller's own read of the space's table: resolved, opened and counted as them, or their refusal."""
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
     requested = _space(declared, space)
-    opened, key = keyed_reads(handle, [requested.table], "atlas-points", requested.name)
+    opened, key = keyed_reads(handle, [requested.table], "atlas-manifest", requested.name, CHUNK_REVISION, find_fetch.CHUNK_ROWS)
     ds = opened[requested.table]
     if _built_rows(ds, requested) == 0:
         raise ValidationError(f"{requested.name} 2D projection not built yet")
-    return declared, requested, ds, key
+    return declared, requested, ds, key, handle
 
 
 def hit_tables(handle: DatasetHandle) -> list[str]:

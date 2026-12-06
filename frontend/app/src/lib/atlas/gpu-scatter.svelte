@@ -106,6 +106,9 @@
 		thumbs = null,
 		thumbPlacement = 'grid',
 		obstacles = () => [],
+		onView,
+		arrivals = null,
+		spans = null,
 	}: {
 		xBits: Uint16Array; // raw float16 bits, length count — GPU position X
 		yBits: Uint16Array; // raw float16 bits, length count — GPU position Y
@@ -137,6 +140,15 @@
 		thumbPlacement?: ThumbPlacement;
 		/** The overlays drawn over the map, in css px from the canvas's top left: no picture is laid out under one. */
 		obstacles?: () => Box[];
+		/** Told the box of data the canvas shows, each time the camera or the canvas changes: what its points' chunks
+		 *  are fetched for. */
+		onView?: (box: { minX: number; minY: number; maxX: number; maxY: number }) => void;
+		/** The ranges of points whose positions alone changed since the last `xBits` (a chunk of them arriving into
+		 *  arrays of the same length), numbered so each is written once: only those are written to the GPU. */
+		arrivals?: { seq: number; ranges: readonly (readonly [number, number])[] } | null;
+		/** The runs of points to draw, each `[from, to)`, in order; null draws every point. A point whose chunk has not
+		 *  arrived is in none, so it costs the GPU no vertex: on a software adapter a frame's cost is its instances. */
+		spans?: readonly (readonly [number, number])[] | null;
 	} = $props();
 
 	const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 1.5);
@@ -211,6 +223,21 @@
 	// ── data → GPU buffers ────────────────────────────────────────────────────
 	/** Interleave the raw f16 x/y bits into ONE Uint16Array(n*2), the GPU's
 	 *  float16x2 positions (half a float32x2 buffer). */
+	/** Write the positions of `ranges` alone into the buffer that holds every point's. */
+	function uploadPositionRanges(ranges: readonly (readonly [number, number])[]): void {
+		if (!gpu || !posBuffer) return;
+		const { root } = gpu.on;
+		for (const [from, to] of ranges) {
+			const interleaved = new Uint16Array((to - from) * 2);
+			for (let i = from; i < to; i++) {
+				interleaved[(i - from) * 2] = xBits[i]!;
+				interleaved[(i - from) * 2 + 1] = yBits[i]!;
+			}
+			// Two float16 a point: four bytes.
+			writeVertices(root, posBuffer, interleaved, from * 4);
+		}
+	}
+
 	function uploadPositions(): void {
 		if (!gpu) return;
 		const { root } = gpu.on;
@@ -331,15 +358,21 @@
 		}
 
 		let drawn = 0;
+		let calls = 0;
 		s.render(clearRgb(background), (pass) => {
 			if (count > 0 && posBuffer && colorBuffer && stateBuffer) {
-				pipeline
+				const points = pipeline
 					.with(positionLayout, posBuffer)
 					.with(colourLayout, colorBuffer)
 					.with(stateLayout, stateBuffer)
-					.with(pass)
-					.draw(6, count);
-				drawn = count;
+					.with(pass);
+				for (const [from, to] of spans ?? [[0, count] as const]) {
+					const n = Math.min(to, count) - from;
+					if (n <= 0) continue;
+					points.draw(6, n, 0, from);
+					drawn += n;
+					calls += 1;
+				}
 			}
 			thumbLayer?.draw(pass);
 		});
@@ -350,7 +383,7 @@
 			meter.count('pictures', pictures);
 			meter.count('picture tiles MiB', thumbLayer ? TILE_BYTES / 2 ** 20 : 0);
 			meter.count('picture tiles held', lru?.size ?? 0);
-			meter.calls((drawn > 0 ? 1 : 0) + (pictures > 0 ? 1 : 0));
+			meter.calls(calls + (pictures > 0 ? 1 : 0));
 		}
 		// Test hook: expose how many instanced points and pictures the last frame drew, and with which camera, so an
 		// e2e check can assert the WebGPU scatter actually rendered (pointsDrawn > 0), which pictures it drew, and wait
@@ -723,7 +756,10 @@
 				lastXBits = xBits;
 				lastBaseRgb = baseRgb;
 				lastState = pointState;
-				if (!opened) fit();
+				if (!opened) {
+					fit();
+					lastFit = fitBounds;
+				}
 				opened = true;
 				gpuGeneration += 1;
 			},
@@ -738,14 +774,31 @@
 		};
 	});
 
-	// Re-upload + refit when the position bits swap identity (space change / new
-	// data). Identity keys on xBits (x and y always swap together on a load).
+	/** The arrival whose ranges were last written, so a later identity swap of the same arrays writes them all. */
+	let lastArrival: number | null = null;
+	// Re-upload when the position bits swap identity (a space's points, or a chunk of them arriving). Identity keys on
+	// xBits (x and y always swap together).
 	$effect(() => {
 		void xBits;
 		void yBits;
 		if (!ready || xBits === lastXBits) return;
-		upload(uploadPositions);
+		const written = untrack(() => arrivals);
+		if (written && written.seq !== lastArrival && posBuffer && xBits.length === count) {
+			const ranges = written.ranges;
+			upload(() => uploadPositionRanges(ranges));
+		} else upload(uploadPositions);
+		lastArrival = written?.seq ?? null;
 		lastXBits = xBits;
+		requestDraw();
+	});
+
+	// Refit when the extent swaps (another space or dataset): the manifest gives it before any point arrives, so the
+	// camera stays where the reader put it while the points come in.
+	let lastFit: FitBounds | null = null;
+	$effect(() => {
+		void fitBounds;
+		if (!ready || fitBounds === lastFit) return;
+		lastFit = fitBounds;
 		fit();
 		requestDraw();
 	});
@@ -809,6 +862,15 @@
 		untrack(() => {
 			hoverAgain();
 			cameraMoved();
+			if (ready && onView) {
+				const view = viewRect();
+				onView({
+					minX: Math.min(view.minX, view.maxX),
+					minY: Math.min(view.minY, view.maxY),
+					maxX: Math.max(view.minX, view.maxX),
+					maxY: Math.max(view.minY, view.maxY),
+				});
+			}
 		});
 	});
 

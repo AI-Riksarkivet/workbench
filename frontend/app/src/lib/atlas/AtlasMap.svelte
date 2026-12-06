@@ -19,15 +19,26 @@
 	 * their stable row id.
 	 */
 	import GpuScatter from './gpu-scatter.svelte';
-	import { Rows, type AtlasPoints, type AtlasSpace, type Hit } from '@workbench/explorer-api';
-	import { atlasPoints, atlasRows, atlasStatus } from '#lib/api/atlas.api.ts';
+	import {
+		ChunkReader,
+		overlaps,
+		Rows,
+		type AtlasAssembly,
+		type AtlasPoints,
+		type AtlasSpace,
+		type Box,
+		type ChunkRef,
+		type Hit,
+	} from '@workbench/explorer-api';
+	import { untrack } from 'svelte';
+	import { atlasChunk, atlasManifest, atlasRows, atlasStatus } from '#lib/api/atlas.api.ts';
 	import { failureText } from '#lib/failure.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { crossFilter, buildKeyIndex, hitKey, type ColorBy } from './cross-filter.svelte.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
-	import { buildGrid, nearestIndex, type SpatialGrid } from './atlas-grid.ts';
+	import { addToGrid, buildGrid, nearestIndex, type SpatialGrid } from './atlas-grid.ts';
 	import {
 		ATLAS_PALETTE,
 		NOISE_ALPHA,
@@ -175,56 +186,170 @@
 	// Spatial-grid hover picking (`buildGrid`/`nearestIndex`) lives in ./atlas-grid;
 	// lasso geometry in ./atlas-geometry; colour math in ./atlas-colors — all pure.
 
-	/** Data extent of the decoded f32 coords (drives GpuScatter's camera fit). */
-	function boundsOf(
-		xs: Float32Array,
-		ys: Float32Array,
-	): { minX: number; minY: number; maxX: number; maxY: number } {
-		let minX = Infinity;
-		let minY = Infinity;
-		let maxX = -Infinity;
-		let maxY = -Infinity;
-		const n = Math.min(xs.length, ys.length);
-		for (let i = 0; i < n; i++) {
-			const xi = xs[i]!;
-			const yi = ys[i]!;
-			if (xi < minX) minX = xi;
-			if (xi > maxX) maxX = xi;
-			if (yi < minY) minY = yi;
-			if (yi > maxY) maxY = yi;
+	// ── find a space's points, then fetch the chunks in view ─────────────────
+	/** The chunks of the space shown, read as the view needs them (`docs/design/data-path.md` §8). */
+	let reader: ChunkReader | null = null;
+	/** The box of data the canvas shows, as the scatter last told it; null before it has drawn. */
+	let viewBox = $state.raw<Box | null>(null);
+	/** The universe (dataset and space) the camera was last fitted to. */
+	let fittedUniverse: string | null = null;
+	/** Which load is current: a load superseded while it waited lets go of everything it started. */
+	let loadSeq = 0;
+	/** The ranges of points that arrived since they were last shown, shown together in the next task. A task, not an
+	 *  animation frame: a frame waits on the one before it, and the map's first frame (its pipelines built) took 1 to 2.6 s
+	 *  on SwiftShader under load (measured 2026-12-06, `docs/PERFORMANCE.md` § #79), so points in hand waited on it. */
+	let arrivedRanges: [number, number][] = [];
+	let arrivalTask: ReturnType<typeof setTimeout> | null = null;
+	/** The ranges the scatter writes to its buffers alone, numbered so each arrival is written once. */
+	let arrivals = $state.raw<{ seq: number; ranges: readonly (readonly [number, number])[] } | null>(
+		null,
+	);
+
+	/** The runs of points the scatter draws, `[from, to)` in order: those arrived, none of the rest. */
+	let spans = $state.raw<[number, number][] | null>(null);
+
+	/** The runs of `loaded`'s set entries; null (every point) when the points carry no such mask. */
+	function spansOf(loaded: Uint8Array | undefined): [number, number][] | null {
+		if (!loaded) return null;
+		const runs: [number, number][] = [];
+		for (let i = 0; i < loaded.length; i++) {
+			if (!loaded[i]) continue;
+			const last = runs.at(-1);
+			if (last && last[1] === i) last[1] = i + 1;
+			else runs.push([i, i + 1]);
 		}
-		if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 1, maxY: 1 };
-		return { minX, minY, maxX, maxY };
+		return runs;
 	}
 
-	// ── load points for a space + (re)build the shared key→index map ──────────
-	/** Load `space`'s points; `again` reads them afresh (a retry), never reusing a failed answer. */
-	async function load(space: AtlasSpace, again = false): Promise<void> {
-		loading = true;
+	/** `runs` with `ranges` added, in order, touching runs made one: as many runs as the chunks, not the points. */
+	function withRanges(runs: [number, number][], ranges: [number, number][]): [number, number][] {
+		const all = [...runs, ...ranges].sort((a, b) => a[0] - b[0]);
+		const merged: [number, number][] = [];
+		for (const [from, to] of all) {
+			const last = merged.at(-1);
+			if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+			else merged.push([from, to]);
+		}
+		return merged;
+	}
+
+	/** Show the space's points as they stand (`p`, its arrays sized to every point), indexed afresh for the hover and
+	 *  the cross-filter: the same universe keeps its selection, its filter and what is hidden. */
+	function show(p: AtlasPoints, universe: string, bounds: Box): void {
+		pts = p;
+		x = p.x;
+		y = p.y;
+		xBits = p.xBits;
+		yBits = p.yBits;
+		arrivals = null;
+		spans = spansOf(p.loaded);
+		grid = buildGrid(p.x, p.y, bounds);
+		crossFilter.resetForSpace(buildKeyIndex(p), universe);
+	}
+
+	/** Show the points of `ranges`, which just arrived: only they are bucketed for the hover, keyed for the
+	 *  cross-filter and written to the GPU; what the rest of the map derives from the points is read again once. */
+	function showArrived(
+		assembly: AtlasAssembly,
+		universe: string,
+		ranges: [number, number][],
+	): void {
+		const p = assembly.points();
+		const keys = crossFilter.keyToIndex;
+		for (const [from, to] of ranges) {
+			if (grid) addToGrid(grid, p.x, p.y, from, to);
+			buildKeyIndex(p, from, to, keys);
+		}
+		arrivals = { seq: (arrivals?.seq ?? 0) + 1, ranges };
+		spans = withRanges(spans ?? [], ranges);
+		pts = p;
+		x = p.x;
+		y = p.y;
+		xBits = p.xBits;
+		yBits = p.yBits;
+		crossFilter.resetForSpace(keys, universe);
+	}
+
+	/** Whether a chunk lies in the view (every chunk, before the canvas has told its view). */
+	function inView(ref: ChunkRef): boolean {
+		const box = viewBox;
+		return box === null || ref.box === null || overlaps(ref.box, box);
+	}
+
+	/** Whether a failure is the viewer's 404 for a chunk its table no longer lists. */
+	const isGone = (e: unknown): boolean =>
+		typeof e === 'object' && e !== null && (e as { status?: unknown }).status === 404;
+
+	/** Load `space`'s manifest, then its chunks in view; `again` reads the manifest afresh (a retry, or a chunk the
+	 *  table no longer lists), never reusing the answer it had. */
+	async function load(space: AtlasSpace, again = false, refound = false): Promise<void> {
+		const seq = ++loadSeq;
+		// Finding a shown space's chunks again keeps the map (and its camera) on screen meanwhile.
+		if (!refound) loading = true;
 		error = null;
+		reader?.dispose();
+		reader = null;
+		if (arrivalTask !== null) clearTimeout(arrivalTask);
+		arrivalTask = null;
+		arrivedRanges = [];
 		try {
-			const read = atlasPoints({ dataset: view.id, space });
+			const read = atlasManifest({ dataset: view.id, space });
 			if (again) await read.refresh().catch(() => {});
-			const p = await read;
-			pts = p;
-			// x/y arrive already decoded to owned Float32Arrays (api.ts) — consume the
-			// views directly, no `Float32Array.from(...)` copy. The raw f16 bits feed
-			// the GPU vertex buffer.
-			const xs = p.x;
-			const ys = p.y;
-			x = xs;
-			y = ys;
-			xBits = p.xBits;
-			yBits = p.yBits;
-			grid = buildGrid(xs, ys);
-			// Compute the data extent from the SAME decoded f32 so GpuScatter's fit
-			// lines up with the f16 GPU positions (both derive from these bits).
-			fitBounds = boundsOf(xs, ys);
-			crossFilter.resetForSpace(buildKeyIndex(p), `${view.id}\u0000${space}`);
+			const assembly = await read;
+			// A later load started while this one waited: it owns the map.
+			if (seq !== loadSeq) return;
+			const universe = `${view.id}\u0000${space}`;
+			// The extent is the manifest's, so the camera is fitted once, before any point arrives; the same extent read
+			// again (a manifest found afresh) leaves the camera where the reader put it.
+			const box = assembly.manifest.box;
+			if (
+				universe !== fittedUniverse ||
+				box.minX !== fitBounds.minX ||
+				box.minY !== fitBounds.minY ||
+				box.maxX !== fitBounds.maxX ||
+				box.maxY !== fitBounds.maxY
+			) {
+				fitBounds = box;
+				fittedUniverse = universe;
+			}
+			show(assembly.points(), universe, assembly.manifest.box);
 			// A selection the same points kept is listed again; a new universe starts with none.
 			if (crossFilter.hasSelection) void loadTableForIndices([...crossFilter.selectedIds]);
 			else onSelectionHits?.(Rows.empty(), 0);
+			const next = new ChunkReader(
+				'atlas-chunk',
+				assembly.manifest.chunks,
+				atlasChunk(view.id, space),
+				(ref, entry) => {
+					if (reader !== next) return;
+					let range: [number, number] | null;
+					try {
+						range = assembly.add(ref, entry);
+					} catch (e) {
+						error = failureText(e);
+						return;
+					}
+					if (range === null) return;
+					arrivedRanges.push(range);
+					// Chunks landing before the next task are shown together.
+					arrivalTask ??= setTimeout(() => {
+						arrivalTask = null;
+						const ranges = arrivedRanges;
+						arrivedRanges = [];
+						if (reader === next && ranges.length > 0) showArrived(assembly, universe, ranges);
+					});
+				},
+				(_ref, e) => {
+					if (reader !== next) return;
+					// The table changed since its manifest was read: find its chunks again, once.
+					if (isGone(e) && !refound) void load(space, true, true);
+					else error = failureText(e);
+				},
+			);
+			reader = next;
+			next.want(inView);
 		} catch (e) {
+			if (seq !== loadSeq) return;
 			pts = null;
 			x = null;
 			y = null;
@@ -233,9 +358,22 @@
 			grid = null;
 			error = failureText(e);
 		} finally {
-			loading = false;
+			if (seq === loadSeq) loading = false;
 		}
 	}
+
+	// The view moved: the chunks it now holds are fetched, and those that left it are given up while in flight.
+	$effect(() => {
+		void viewBox;
+		untrack(() => reader?.want(inView));
+	});
+	$effect(() => () => {
+		// A load still waiting when the map goes starts nothing after it.
+		loadSeq += 1;
+		reader?.dispose();
+		reader = null;
+		if (arrivalTask !== null) clearTimeout(arrivalTask);
+	});
 
 	// Keep the shown space valid for THIS dataset: if the persisted/default space
 	// isn't one the descriptor declares, fall back to the first declared space.
@@ -460,6 +598,12 @@
 		}
 		return buf;
 	});
+
+	/** How many of the space's points have arrived (a sum over the drawn runs): all of them once every chunk in view
+	 *  has. */
+	const arrived = $derived(
+		spans ? spans.reduce((n, [from, to]) => n + to - from, 0) : (pts?.count ?? 0),
+	);
 
 	const autoPointSize = $derived(pointSize > 0 ? pointSize : 5);
 
@@ -828,6 +972,9 @@
 					insets={fitInsets}
 					{thumbs}
 					thumbPlacement={crossFilter.picturePlacement}
+					onView={(box) => (viewBox = box)}
+					{arrivals}
+					{spans}
 					{obstacles}
 				/>
 			{/if}
@@ -840,7 +987,11 @@
 				bind:offsetHeight={toolbarH}
 				class="border-border bg-card/85 absolute top-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 rounded-lg border p-1 text-xs shadow-sm backdrop-blur"
 			>
-				<span class="text-muted-foreground px-1.5">{(pts.count ?? 0).toLocaleString()} pts</span>
+				<span class="text-muted-foreground px-1.5"
+					>{arrived < pts.count
+						? `${arrived.toLocaleString()} of `
+						: ''}{pts.count.toLocaleString()} pts</span
+				>
 
 				<!-- projection space (segmented) -->
 				<div class="border-border flex items-center gap-0.5 rounded-lg border p-0.5">

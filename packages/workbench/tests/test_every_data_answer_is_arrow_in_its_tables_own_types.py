@@ -28,7 +28,7 @@ from scripts.seed_demo_corpus import ARCHIVE_NAMESPACE, OBSERVATIONS, seed, seed
 from search.api.dependencies import get_embedder
 from search.core.config import SearchSettings
 from search.main import create_search_app
-from tests.arrow_answer import read_parts, read_tables
+from tests.arrow_answer import read_by_chunks, read_parts, read_tables
 from tests.media_catalog import lakehouse_dir, namespace_client, write_table
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
@@ -239,7 +239,7 @@ DOORS: dict[str, tuple[Ask, tuple[str, list[str], tuple[str, ...]], dict[str, st
     "documents": (lambda c: c.get("/api/documents", params={"dataset": FILMS}), ("lake", ["demo", "films"], ("films",)), {}),
     "document": (lambda c: c.get("/api/documents/a93e5d1f0c7b2846", params={"dataset": FILMS}), ("lake", ["demo", "films"], ("films",)), {}),
     "doc-chunks": (
-        lambda c: c.get("/api/doc-chunks/c41f0e2a9b7d3e15", params={"dataset": RECORDINGS}),
+        lambda c: read_by_chunks(c, "/api/doc-chunks/c41f0e2a9b7d3e15", {"dataset": RECORDINGS})[1][0],
         ("lake", ["demo", "recordings"], ("segments",)),
         {"alignments": "alignments"},
     ),

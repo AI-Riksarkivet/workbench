@@ -1,11 +1,17 @@
 /**
  * A document's time as the viewer answers it, for a canvas over its recording or video: its waveform
  * (`GET /api/datasets/{id}/documents/{doc}/peaks`, `viewer.services.peaks`), built into its zoom levels here, its parts
- * (`/api/doc-chunks`) and its speaker turns (`/api/diarization`). Each names its dataset itself rather than the
+ * (`/api/doc-chunks`, found then fetched as chunks) and its speaker turns (`/api/diarization`). Each names its dataset itself rather than the
  * explorer's active one, so a canvas reads the task's own dataset whatever page was open before. Read as the person.
  */
 import * as v from 'valibot';
-import { turnsOf, type DiarTurns, type Rows } from '@workbench/explorer-api';
+import {
+	ApiError,
+	getDocChunks,
+	turnsOf,
+	type DiarTurns,
+	type Rows,
+} from '@workbench/explorer-api';
 import { peaksOf, waveformOf, type Waveform } from '#lib/media/time/waveform/peaks.ts';
 import { stored } from '#lib/reads.svelte.ts';
 import { answerEntry, readBytes, type ApiResult } from './client.ts';
@@ -35,16 +41,18 @@ export const documentPeaks = stored(
 	},
 );
 
-/** `docId`'s parts in `dataset`, in order, as the answer's columns: read through the dataset's view for their times
- *  and text. */
+/** `docId`'s parts in `dataset`, in order, as the answer's columns: found, then fetched as chunks
+ *  (`@workbench/explorer-api`'s `getDocChunks`), read through the dataset's view for their times and text. */
 export const documentParts = stored(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	async ({ dataset, docId }): Promise<ApiResult<Rows>> => {
-		const url = serviceUrl('viewer', `/api/doc-chunks/${enc(docId)}?dataset=${enc(dataset)}`);
-		const answer = await readBytes(url, 'the viewer');
-		return answer.ok
-			? { ok: true, data: answerEntry('doc-chunks', url, answer.data).rows }
-			: answer;
+		try {
+			return { ok: true, data: (await getDocChunks(docId, undefined, dataset)).rows };
+		} catch (e) {
+			return e instanceof ApiError
+				? { ok: false, status: e.status, detail: e.detail }
+				: { ok: false, status: 0, detail: `the viewer is unreachable (${String(e)})` };
+		}
 	},
 );
 

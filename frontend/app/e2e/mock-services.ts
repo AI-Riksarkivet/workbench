@@ -37,6 +37,7 @@
 // `POST /api/viewer/__reread?sub=&service=` is that service's background refresher reading the issuer now, and
 // `GET /api/viewer/__keysets?sub=` answers, per service, how many forced reads it made, how many requests waited and
 // how many it told to come back.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import {
@@ -51,6 +52,7 @@ import {
 	List,
 	Struct,
 	Table,
+	Uint32,
 	Uint64,
 	Utf8,
 	type DataType,
@@ -1098,11 +1100,81 @@ const MAP_POINTS: Point[] = Array.from({ length: 24 }, (_, i) => ({
 	y: Math.sin(i / 2) * (2 + (i % 3)),
 }));
 
-const pointsEtag = (dataset: string): string => `"points-${dataset.replace('$', '-')}-umap-v5"`;
+const pointsEtag = (dataset: string): string => `"points-${dataset.replace('$', '-')}-umap-v6"`;
 
-/** The points as the viewer's `build_points` writes them: float16 `x`/`y`, the non-doc key fields, the
- *  stable `rowid`, the `doc` dictionary and the `cluster` codes, with `count`, `space` and `docFiles`. */
-function pointsStream(points: Point[]): Uint8Array {
+/** The most rows one of the stand-in's chunks holds: small, so a dataset's points are several chunks. */
+const MOCK_CHUNK_ROWS = 16;
+/** What the reels' manifest says each chunk weighs: past half the page's in-flight bytes, so it fetches one at a time. */
+const REEL_CHUNK_BYTES = 5 * 1024 * 1024;
+
+/** A chunk's id as the viewer's is (32 hex characters), here fixed by what it is a chunk of and its place. */
+const chunkIdOf = (...parts: (string | number)[]): string =>
+	createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 32);
+
+/** `count` rows in spans of at most {@link MOCK_CHUNK_ROWS}, one fragment's. */
+const spansOf = (count: number): { start: number; end: number }[] =>
+	Array.from({ length: Math.ceil(count / MOCK_CHUNK_ROWS) }, (_, i) => ({
+		start: i * MOCK_CHUNK_ROWS,
+		end: Math.min((i + 1) * MOCK_CHUNK_ROWS, count),
+	}));
+
+/** Whether a chunk door was asked for one of the chunks `spans` lists, by its id, fragment and range. */
+function spanAsked(
+	url: URL,
+	id: string,
+	ids: (span: { start: number; end: number }, i: number) => string,
+	spans: { start: number; end: number }[],
+): { start: number; end: number } | null {
+	const [start, end] = [Number(url.searchParams.get('start')), Number(url.searchParams.get('end'))];
+	const at = spans.findIndex((span) => span.start === start && span.end === end);
+	return at >= 0 && url.searchParams.get('fragment') === '0' && ids(spans[at]!, at) === id
+		? spans[at]!
+		: null;
+}
+
+/** The atlas's manifest of `dataset`'s points, as the viewer's `atlas_points_manifest` writes it. */
+function pointsManifest(dataset: string): Uint8Array {
+	const points = pointsOf(dataset);
+	const rows = spansOf(points.length).map((span, i) => {
+		const part = points.slice(span.start, span.end);
+		return {
+			id: chunkIdOf(dataset, 'umap', i),
+			fragment: 0,
+			start: span.start,
+			end: span.end,
+			points: part.length,
+			group: 'atlas:umap',
+			bytes: dataset === REELS ? REEL_CHUNK_BYTES : pointsStream(part, span.start).byteLength,
+			min_x: Math.min(...part.map((p) => p.x)),
+			min_y: Math.min(...part.map((p) => p.y)),
+			max_x: Math.max(...part.map((p) => p.x)),
+			max_y: Math.max(...part.map((p) => p.y)),
+		};
+	});
+	const u32 = new Uint32();
+	const f32 = new Float32();
+	return answerBytes(
+		tableOf(rows, {
+			types: {
+				fragment: u32,
+				start: u32,
+				end: u32,
+				points: u32,
+				bytes: u32,
+				min_x: f32,
+				min_y: f32,
+				max_x: f32,
+				max_y: f32,
+			},
+			metadata: { space: 'umap', count: String(points.length), labels: '{}' },
+		}),
+	);
+}
+
+/** The points as the viewer's `encode_points` writes a chunk of them: float16 `x`/`y`, the non-doc key fields, the
+ *  stable `rowid` (`first` the first's), the `doc` dictionary and the `cluster` codes, with `count`, `space` and
+ *  `docFiles`. */
+function pointsStream(points: Point[], first = 0): Uint8Array {
 	const table = new Table({
 		x: vectorFromArray(
 			points.map((p) => p.x),
@@ -1117,7 +1189,7 @@ function pointsStream(points: Point[]): Uint8Array {
 			new Int32(),
 		),
 		rowid: vectorFromArray(
-			points.map((_, i) => BigInt(i)),
+			points.map((_, i) => BigInt(first + i)),
 			new Int64(),
 		),
 		doc: vectorFromArray(
@@ -1859,21 +1931,52 @@ Bun.serve({
 			ok(200);
 			return json([{ name: 'collection', type: 'string' }]);
 		}
-		const docChunks = /^\/api\/doc-chunks\/([^/]+)$/.exec(url.pathname);
+		const docChunks = /^\/api\/doc-chunks\/([^/]+)(?:\/([0-9a-f]{32}))?$/.exec(url.pathname);
 		if (docChunks && req.method === 'GET') {
 			const doc = DOCS.find((d) => d.doc_id === decodeURIComponent(docChunks[1] ?? ''));
 			if (!doc) {
 				ok(404);
 				return json({ detail: 'doc_id not found' }, 404);
 			}
+			// Found, then fetched: the manifest lists the document's rows in chunks, each fetched by its id.
+			const rows = CHUNKS.filter((c) => c.doc === doc).map((c) => chunkRow(c));
+			const spans = spansOf(rows.length);
+			const idOf = (_span: unknown, i: number) => chunkIdOf(doc.doc_id, 'parts', i);
+			const body = (span: { start: number; end: number }) =>
+				answerBytes(
+					chunkTable(rows.slice(span.start, span.end), { doc_id: doc.doc_id, binary: '[]' }),
+				);
+			const chunk = docChunks[2];
+			if (chunk) {
+				const span = spanAsked(url, chunk, idOf, spans);
+				if (!span) {
+					ok(404);
+					return json({ detail: 'the chunk is no longer part of the table' }, 404);
+				}
+				ok(200);
+				return arrow(body(span), { 'cache-control': 'private, max-age=31536000, immutable' });
+			}
+			const u32 = new Uint32();
 			ok(200);
 			return arrow(
 				answerBytes(
-					chunkTable(
-						CHUNKS.filter((c) => c.doc === doc).map((c) => chunkRow(c)),
-						{ doc_id: doc.doc_id, binary: '[]' },
+					tableOf(
+						spans.map((span, i) => ({
+							id: idOf(span, i),
+							fragment: 0,
+							start: span.start,
+							end: span.end,
+							rows: span.end - span.start,
+							group: 'parts',
+							bytes: body(span).byteLength,
+						})),
+						{
+							types: { fragment: u32, start: u32, end: u32, rows: u32, bytes: u32 },
+							metadata: { doc_id: doc.doc_id },
+						},
 					),
 				),
+				{ 'cache-control': 'private, no-cache' },
 			);
 		}
 		const diarization = /^\/api\/diarization\/([^/]+)$/.exec(url.pathname);
@@ -1888,6 +1991,7 @@ Bun.serve({
 				),
 			);
 		}
+		const pointsChunk = /^\/api\/atlas\/points\/([0-9a-f]{32})$/.exec(url.pathname);
 		const fault = faultOf(who.sub, url.pathname);
 		if (fault === 'slow') await Bun.sleep(2500);
 		if (fault === 'fail') {
@@ -2169,7 +2273,7 @@ Bun.serve({
 				noise_label: 'unclustered',
 			});
 		}
-		if (url.pathname === '/api/atlas/points' && req.method === 'GET') {
+		if ((url.pathname === '/api/atlas/points' || pointsChunk) && req.method === 'GET') {
 			if (
 				(dataset !== 'lake~acme$letters' &&
 					dataset !== 'lake~acme$maps' &&
@@ -2181,6 +2285,24 @@ Bun.serve({
 				ok(400);
 				return json({ detail: 'umap 2D projection not built yet' }, 400);
 			}
+			if (pointsChunk) {
+				// A chunk is the person's read like the manifest (the gate above), sent to be kept: its id fixes its bytes.
+				const points = pointsOf(dataset);
+				const span = spanAsked(
+					url,
+					pointsChunk[1]!,
+					(_s, i) => chunkIdOf(dataset, 'umap', i),
+					spansOf(points.length),
+				);
+				if (!span) {
+					ok(404);
+					return json({ detail: 'the chunk is no longer part of the table' }, 404);
+				}
+				ok(200);
+				return arrow(pointsStream(points.slice(span.start, span.end), span.start), {
+					'cache-control': 'private, max-age=31536000, immutable',
+				});
+			}
 			const etag = pointsEtag(dataset);
 			const headers = { etag, 'cache-control': 'private, no-cache' };
 			if (req.headers.get('if-none-match') === etag) {
@@ -2188,7 +2310,7 @@ Bun.serve({
 				return new Response(null, { status: 304, headers });
 			}
 			ok(200);
-			return arrow(pointsStream(pointsOf(dataset)), headers);
+			return arrow(pointsManifest(dataset), headers);
 		}
 		ok(404);
 		return json({ detail: `unstubbed ${req.method} ${url.pathname}` }, 404);

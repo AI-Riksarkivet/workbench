@@ -8,11 +8,12 @@
  * `$lib/descriptor`), which every renderer reads instead of hardcoding fields.
  */
 
-import type { Vector } from 'apache-arrow';
+import { Table, type Vector } from 'apache-arrow';
 import * as v from 'valibot';
 
 import { cellValue, Rows } from './arrow';
 import { store, type Entry } from './store';
+import { chunksOf, readAllChunks, type Box, type ChunkRef } from './chunks';
 
 import { apiFetch, apiUrl, type Fetcher } from './base';
 import {
@@ -36,6 +37,7 @@ export {
 	viewForHit,
 } from './descriptor';
 export { cellValue, Rows } from './arrow';
+export { ChunkReader, overlaps, type Box, type ChunkRef } from './chunks';
 export { apiUrl, setApiBase, setTransport, type Fetcher, type Transport } from './base';
 
 /** A search or browse result row, as a list builds it from the answer's columns. Field access goes through
@@ -269,15 +271,61 @@ export interface DocChunks {
 	rows: Rows;
 }
 
-/** A document's chunks, ordered by declared start. Lazy-fetched when a row opens so playback past the selected chunk
- *  still has its aligned track; re-opening a row of the same document is the entry the store holds. */
-export async function getDocChunks(docId: string, fetcher: Fetcher = apiFetch): Promise<DocChunks> {
-	const url = apiUrl(`/api/doc-chunks/${encodeURIComponent(docId)}${datasetSuffix()}`);
-	const entry = await answerOf('doc-chunks', await fetcher(url), url);
-	return entry.derive('doc-chunks', (e) => ({
+/** A document's rows, found then fetched (`docs/design/data-path.md` §8): the manifest at `/api/doc-chunks/{doc}`, then
+ *  every chunk it lists, within the page's in-flight bytes, put together in the manifest's order (by the time each
+ *  chunk starts; each chunk's rows ordered by their declared start). Lazy-fetched when a row opens so playback past the
+ *  selected chunk still has its aligned track; re-opening a row of the same document is the entries the store holds.
+ *  `dataset` names the dataset, the active one where none is given. */
+export async function getDocChunks(
+	docId: string,
+	fetcher: Fetcher = apiFetch,
+	dataset?: string,
+): Promise<DocChunks> {
+	const ds = dataset ?? activeView().datasetParam();
+	const query = ds ? `?dataset=${encodeURIComponent(ds)}` : '';
+	const base = `/api/doc-chunks/${encodeURIComponent(docId)}`;
+	const url = apiUrl(`${base}${query}`);
+	const manifest = await answerOf('doc-rows-manifest', await fetcher(url), url);
+	const chunks = chunksOf(manifest.rows);
+	const { entries, release } = await readAllChunks(
+		'doc-rows-chunk',
+		chunks,
+		async (ref, signal) => {
+			const where = new URLSearchParams({
+				...(ds ? { dataset: ds } : {}),
+				fragment: String(ref.fragment),
+				start: String(ref.start),
+				end: String(ref.end),
+			});
+			const r = await fetcher(apiUrl(`${base}/${ref.id}?${where}`), { signal });
+			if (!r.ok) throw await apiErrorFrom(r);
+			return new Uint8Array(await r.arrayBuffer());
+		},
+	);
+	// The rows are views onto the chunks' bodies, kept with the manifest's entry: the chunks are let go as the manifest is.
+	const unlisten = store.listen(({ gone }) => {
+		if (gone !== manifest) return;
+		release();
+		unlisten();
+	});
+	return manifest.derive('doc-chunks', (e) => ({
 		doc_id: e.rows.meta('doc_id') ?? docId,
-		rows: e.rows,
+		rows: joinedRows(entries.map((entry) => entry.rows)),
 	}));
+}
+
+/** Rows of several answers of one schema as one, their batches unchanged (no row is copied). */
+function joinedRows(parts: Rows[]): Rows {
+	const tables = parts
+		.map((rows) => rows.table)
+		.filter((table) => table.numRows > 0 || parts.length === 1);
+	if (tables.length === 0) return Rows.empty();
+	return new Rows(
+		new Table(
+			tables[0]!.schema,
+			tables.flatMap((table) => table.batches),
+		),
+	);
 }
 
 // ── Diarization (Speakers tab, capability-gated) ────────────────────────────
@@ -384,8 +432,15 @@ export interface ListingPage {
 	rows: Rows;
 }
 
-async function listingOf(fetcher: Fetcher, url: string, door: string): Promise<ListingPage> {
-	const entry = await answerOf(door, await fetcher(url), url);
+/** A page of a listing, an entry of the store under `kind` (what the answer is, as every entry names it), its metadata
+ *  read as `door` answers it. */
+async function listingOf(
+	fetcher: Fetcher,
+	url: string,
+	kind: string,
+	door: string,
+): Promise<ListingPage> {
+	const entry = await answerOf(kind, await fetcher(url), url);
 	return entry.derive('listing', ({ rows }) => {
 		const page = metaOf(rows, 'page', ListingPageSchema, door);
 		return { total: page.total, page: page.page, rows };
@@ -404,6 +459,7 @@ export async function listDocuments(
 	return listingOf(
 		fetcher,
 		apiUrl(`/api/documents?page=${page}&per_page=${perPage}${ds}`),
+		'documents',
 		'/api/documents',
 	);
 }
@@ -429,7 +485,12 @@ export async function listRows(
 ): Promise<RowsPage> {
 	const suffix = activeView().datasetParam();
 	const ds = suffix ? `&dataset=${encodeURIComponent(suffix)}` : '';
-	return listingOf(fetcher, apiUrl(`/api/rows?page=${page}&per_page=${perPage}${ds}`), '/api/rows');
+	return listingOf(
+		fetcher,
+		apiUrl(`/api/rows?page=${page}&per_page=${perPage}${ds}`),
+		'rows',
+		'/api/rows',
+	);
 }
 
 // ── Filterable columns ───────────────────────────────────────────────────
@@ -524,6 +585,9 @@ export interface AtlasPoints {
 	keys: Record<string, number[]>;
 	/** Categorical colour channels (language/topic/…) by channel name. */
 	channels: Record<string, DictColumn>;
+	/** One byte a point, set where its chunk has arrived; absent where every point is (one chunk decoded alone). A point
+	 *  not yet arrived has no position, no doc (-1) and no codes, and is not drawn. */
+	loaded?: Uint8Array;
 }
 
 function dictColumn(vec: Vector | null): DictColumn | null {
@@ -577,28 +641,6 @@ function numberColumn(vec: Vector | null): number[] {
 	const out: number[] = [];
 	for (const v of vec) out.push(Number(v));
 	return out;
-}
-
-/** The bytes the decoded points hold beyond the answer's own buffers: the float32 positions and the row ids and keys
- *  read out as numbers (the float16 bits, the codes and the cluster are views onto the answer). */
-function atlasPointsBytes(points: AtlasPoints): number {
-	const keys = Object.values(points.keys).reduce((sum, col) => sum + col.length * 8, 0);
-	return points.x.byteLength + points.y.byteLength + (points.rowid?.length ?? 0) * 8 + keys;
-}
-
-/** The viewer's `/api/atlas/points` answer for `space` of `view`, decoded once per entry: the float16 bits and their
- *  decoded coordinates, the identity keys, the stable row ids, the cluster codes and the declared channels. Throws an
- *  {@link ApiError} on a payload missing what the map needs. */
-export function atlasPointsOf(
-	entry: Entry,
-	view: ReturnType<typeof activeView>,
-	space: AtlasSpace,
-): AtlasPoints {
-	return entry.derive(
-		`atlas-points ${view.id} ${space}`,
-		() => decodeAtlasPoints(entry.rows.table, view, space),
-		atlasPointsBytes,
-	);
 }
 
 function decodeAtlasPoints(
@@ -677,6 +719,218 @@ function decodeAtlasPoints(
 		}
 	}
 	return data;
+}
+
+/** What the atlas's manifest says of a space (`GET /api/atlas/points`, `docs/design/data-path.md` §8.3): its chunks,
+ *  the points in all, each channel's labels in the order every chunk's codes are read against, and the box every point
+ *  lies in. */
+export interface AtlasManifest {
+	space?: string;
+	count: number;
+	chunks: ChunkRef[];
+	labels: Record<string, string[]>;
+	box: Box;
+}
+
+const LabelsSchema = v.record(v.string(), v.array(v.string()));
+
+/** The atlas's manifest of `space`, read once per entry. */
+export function atlasManifestOf(entry: Entry): AtlasManifest {
+	return entry.derive('atlas-manifest', ({ rows }) => {
+		const chunks = chunksOf(rows);
+		const count = Number(rows.meta('count') ?? 0);
+		if (!Number.isInteger(count) || count < 0)
+			throw new ApiError(502, `malformed /api/atlas/points manifest: count ${rows.meta('count')}`);
+		const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+		for (const c of chunks) {
+			if (!c.box) continue;
+			box.minX = Math.min(box.minX, c.box.minX);
+			box.minY = Math.min(box.minY, c.box.minY);
+			box.maxX = Math.max(box.maxX, c.box.maxX);
+			box.maxY = Math.max(box.maxY, c.box.maxY);
+		}
+		const space = rows.meta('space');
+		return {
+			...(space ? { space } : {}),
+			count,
+			chunks,
+			labels: metaOf(rows, 'labels', LabelsSchema, '/api/atlas/points'),
+			box: Number.isFinite(box.minX) ? box : { minX: 0, minY: 0, maxX: 1, maxY: 1 },
+		};
+	});
+}
+
+/** The float16 bits of NaN: a point not yet arrived has no position. */
+const F16_NAN = 0x7e00;
+
+/**
+ * A space's points as its chunks arrive: one array per column for every point the manifest counts, each chunk written
+ * at its place in the manifest's order (the points before it in the manifest come first, whichever chunk arrived
+ * first), so a point's index is the same however its chunks arrived and the same as the whole table's scan order. Each
+ * chunk's own dictionaries are read against the manifest's labels (a channel) or one list of the docs seen
+ * (`docs`, `docFiles`), so a code means one thing across chunks.
+ */
+export class AtlasAssembly {
+	readonly manifest: AtlasManifest;
+	readonly #view: ReturnType<typeof activeView>;
+	readonly #space: AtlasSpace;
+	readonly #at = new Map<string, number>();
+	readonly #filled = new Set<string>();
+	readonly #docIndex = new Map<string, number>();
+	readonly #labelIndex: Record<string, Map<string, number>> = {};
+	readonly #points: AtlasPoints;
+	#hasRowid = false;
+	#hasCluster = false;
+
+	constructor(manifest: AtlasManifest, view: ReturnType<typeof activeView>, space: AtlasSpace) {
+		this.manifest = manifest;
+		this.#view = view;
+		this.#space = space;
+		let at = 0;
+		for (const chunk of manifest.chunks) {
+			this.#at.set(chunk.id, at);
+			at += chunk.rows;
+		}
+		const n = manifest.count;
+		const keys: Record<string, number[]> = {};
+		for (const field of view.keyFields)
+			if (field !== view.docKeyField) keys[field] = new Array<number>(n).fill(Number.NaN);
+		const channels: Record<string, DictColumn> = {};
+		for (const [name, labels] of Object.entries(manifest.labels)) {
+			channels[name] = { codes: new Int32Array(n).fill(-1), labels: [...labels] };
+			this.#labelIndex[name] = new Map(labels.map((label, i) => [label, i]));
+		}
+		this.#points = {
+			count: n,
+			x: new Float32Array(n).fill(Number.NaN),
+			y: new Float32Array(n).fill(Number.NaN),
+			xBits: new Uint16Array(n).fill(F16_NAN),
+			yBits: new Uint16Array(n).fill(F16_NAN),
+			docs: [],
+			doc: new Int32Array(n).fill(-1),
+			docFiles: [],
+			rowid: new Array<number>(n).fill(Number.NaN),
+			cluster: new Int32Array(n).fill(-1),
+			keys,
+			channels,
+			loaded: new Uint8Array(n),
+			...(manifest.space ? { space: manifest.space } : {}),
+		};
+	}
+
+	/** The bytes its arrays hold (counted with the manifest's entry). */
+	get bytes(): number {
+		const p = this.#points;
+		const n = p.count;
+		return (
+			n * (4 + 4 + 2 + 2 + 4 + 8 + 4 + 1) +
+			Object.keys(p.keys).length * n * 8 +
+			Object.keys(p.channels).length * n * 4
+		);
+	}
+
+	/** Whether the chunk `id` has been written. */
+	has(id: string): boolean {
+		return this.#filled.has(id);
+	}
+
+	/** Write `chunk`'s points (its entry, `/api/atlas/points/{chunk}`) at its place: the range of indices it filled, or
+	 *  null where it was written already or is not the manifest's. */
+	add(chunk: ChunkRef, entry: Entry): [number, number] | null {
+		const at = this.#at.get(chunk.id);
+		if (at === undefined || this.#filled.has(chunk.id)) return null;
+		const part = decodeAtlasPoints(entry.rows.table, this.#view, this.#space);
+		if (part.count !== chunk.rows)
+			throw new ApiError(
+				502,
+				`malformed /api/atlas/points chunk: ${part.count} points where the manifest lists ${chunk.rows}`,
+			);
+		const p = this.#points;
+		p.xBits.set(part.xBits, at);
+		p.yBits.set(part.yBits, at);
+		p.x.set(part.x, at);
+		p.y.set(part.y, at);
+		const docCode = part.docs.map((doc, code) => {
+			let index = this.#docIndex.get(doc);
+			if (index === undefined) {
+				index = p.docs.length;
+				this.#docIndex.set(doc, index);
+				p.docs.push(doc);
+				p.docFiles!.push(part.docFiles?.[code] ?? doc);
+			}
+			return index;
+		});
+		for (let i = 0; i < part.count; i++) p.doc[at + i] = docCode[part.doc[i]!] ?? -1;
+		if (part.rowid) {
+			this.#hasRowid = true;
+			for (let i = 0; i < part.count; i++) p.rowid![at + i] = part.rowid[i]!;
+		}
+		if (part.cluster) {
+			this.#hasCluster = true;
+			p.cluster!.set(part.cluster, at);
+		}
+		for (const [field, values] of Object.entries(part.keys)) {
+			const into = (p.keys[field] ??= new Array<number>(p.count).fill(Number.NaN));
+			for (let i = 0; i < part.count; i++) into[at + i] = values[i]!;
+		}
+		for (const [name, column] of Object.entries(part.channels)) {
+			const into = p.channels[name];
+			const index = this.#labelIndex[name];
+			if (!into || !index) continue;
+			const codeOf = column.labels.map((label) => {
+				let code = index.get(label);
+				if (code === undefined) {
+					code = into.labels.length;
+					index.set(label, code);
+					into.labels.push(label);
+				}
+				return code;
+			});
+			for (let i = 0; i < part.count; i++) into.codes[at + i] = codeOf[column.codes[i]!] ?? -1;
+		}
+		p.loaded!.fill(1, at, at + part.count);
+		this.#filled.add(chunk.id);
+		return [at, at + part.count];
+	}
+
+	/** The points as they stand: a new value over the same arrays, so a view that compares what it was given sees each
+	 *  arrival (its typed arrays are new views onto the same buffers). */
+	points(): AtlasPoints {
+		const p = this.#points;
+		const channels: Record<string, DictColumn> = {};
+		for (const [name, column] of Object.entries(p.channels))
+			channels[name] = { codes: column.codes.subarray(0), labels: [...column.labels] };
+		const out: AtlasPoints = {
+			...p,
+			x: p.x.subarray(0),
+			y: p.y.subarray(0),
+			xBits: p.xBits.subarray(0),
+			yBits: p.yBits.subarray(0),
+			doc: p.doc.subarray(0),
+			docs: [...p.docs],
+			docFiles: [...p.docFiles!],
+			loaded: p.loaded!.subarray(0),
+			channels,
+		};
+		if (!this.#hasRowid) delete out.rowid;
+		if (this.#hasCluster) out.cluster = p.cluster!.subarray(0);
+		else delete out.cluster;
+		return out;
+	}
+}
+
+/** The assembly of `space`'s points over the manifest `entry`: one per manifest, shared by every view of it and counted
+ *  with its entry. */
+export function atlasAssemblyOf(
+	entry: Entry,
+	view: ReturnType<typeof activeView>,
+	space: AtlasSpace,
+): AtlasAssembly {
+	return entry.derive(
+		`atlas-assembly ${view.id} ${space}`,
+		() => new AtlasAssembly(atlasManifestOf(entry), view, space),
+		(assembly) => assembly.bytes,
+	);
 }
 
 /** Full rows for a selection, addressed by stable Lance `_rowid` (up to 1000 of them per lasso), as columns. */

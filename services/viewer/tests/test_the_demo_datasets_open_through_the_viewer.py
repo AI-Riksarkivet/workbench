@@ -23,7 +23,7 @@ import lancedb
 from fastapi.testclient import TestClient
 
 from scripts.seed_demo_corpus import seed
-from tests.arrow_answer import decoded, meta, read_parts, read_table
+from tests.arrow_answer import chunk_rows, decoded, meta, read_by_chunks, read_parts, read_table
 from tests.derived_recording import record, recorded
 from tests.media_catalog import lake, lakehouse_dir
 from tests.openbao import WorkbenchStore
@@ -57,11 +57,11 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
         cover = _signed(client, pages, {"role": "media", "doc_id": "fe00cd746463ad2c"})
         thumb = _signed(client, pages, {"role": "thumbnail", "doc_id": "fe00cd746463ad2c"})
         audio = _signed(client, recordings, {"role": "media", "doc_id": "c41f0e2a9b7d3e15"})
-        chunks = read_table(client.get("/api/doc-chunks/c41f0e2a9b7d3e15", params={"dataset": recordings})).to_pylist()
+        chunks = chunk_rows(read_by_chunks(client, "/api/doc-chunks/c41f0e2a9b7d3e15", {"dataset": recordings})[1])
         turns = read_table(client.get("/api/diarization/c41f0e2a9b7d3e15", params={"dataset": recordings}))
         [sound] = read_table(client.get(f"/api/datasets/{recordings}/documents/c41f0e2a9b7d3e15/peaks")).to_pylist()
         video = _signed(client, films, {"role": "media", "doc_id": "f1a07c3e9d2b4e68"})
-        shots = read_table(client.get("/api/doc-chunks/f1a07c3e9d2b4e68", params={"dataset": films})).to_pylist()
+        shots = chunk_rows(read_by_chunks(client, "/api/doc-chunks/f1a07c3e9d2b4e68", {"dataset": films})[1])
         [soundtrack] = read_table(client.get(f"/api/datasets/{films}/documents/f1a07c3e9d2b4e68/peaks")).to_pylist()
         [silent_page] = read_table(client.get(f"/api/datasets/{pages}/documents/fe00cd746463ad2c/peaks")).to_pylist()
         topics = client.get("/api/topics", params={"dataset": pages}).json()
@@ -136,7 +136,8 @@ def test_the_plain_tables_answer_the_set_ups_the_browser_suite_draws_as_its_reco
 
     assert {node: (rows == total, first) for node, (rows, total, first) in listed.items()} == dict.fromkeys(listed, (True, True))
     assert listed["s:Lübeck"] == (12, 12, True)
-    said = {key: _read(answer) for key, answer in recorded().items() if _compared(key, answer)}
+    said = _by_place({key: _read(answer) for key, answer in recorded().items() if _compared(key, answer)})
+    answers = _by_place(answers)
     stale = "the recording is not what the viewer answers: uv run python -m scripts.record_derived_answers"
     assert {key: _beside_its_waveform(body) for key, body in answers.items()} == {key: _beside_its_waveform(body) for key, body in said.items()}, stale
     # A waveform is the levels a decoder heard. A film's sound is a lossy codec's, whose decoded samples differ in the
@@ -157,6 +158,28 @@ def _compared(key: str, answer: dict[str, object]) -> bool:
 def _read(answer: dict[str, object]) -> Any:
     """A recorded answer as values: a JSON answer as it is, an Arrow one as its streams (`tests.arrow_answer.decoded`)."""
     return answer["json"] if "json" in answer else decoded(base64.b64decode(str(answer["arrow"])))
+
+
+def _by_place(answers: dict[str, Any]) -> dict[str, Any]:
+    """``answers`` with each chunk id put as its place in its manifest: an id is a digest of where the table lies and its
+    data files' names, which every seed writes anew (`viewer.services.find_fetch.chunk_id`)."""
+
+    def manifest(body: object) -> bool:
+        return isinstance(body, list) and bool(body) and {"id", "fragment", "group"} <= {name for name, _ in body[0]["schema"]}
+
+    places: dict[str, str] = {}
+    for body in answers.values():
+        if manifest(body):
+            for at, row in enumerate(body[0]["rows"]):
+                places[row["id"]] = f"chunk-{at}"
+    placed: dict[str, Any] = {}
+    for key, body in answers.items():
+        for chunk, place in places.items():
+            key = key.replace(chunk, place)
+        if manifest(body):
+            body = [{**body[0], "rows": [{**row, "id": places[row["id"]]} for row in body[0]["rows"]]}]
+        placed[key] = body
+    return placed
 
 
 def _beside_its_waveform(body: object) -> object:

@@ -55,3 +55,19 @@ def meta(answer: pa.Table, key: str) -> Any:
         return json.loads(raw)
     except json.JSONDecodeError:
         return raw
+
+
+def read_by_chunks(client: Any, path: str, params: dict[str, str]) -> tuple[pa.Table, list[Any]]:
+    """Find, then fetch, as the browser does (`docs/design/data-path.md` §8): the manifest at ``path``, and each chunk it
+    lists fetched by its id at ``path/<id>`` with its fragment and row range, in the manifest's order."""
+    manifest = read_table(client.get(path, params=params))
+    fetched = [
+        client.get(f"{path}/{row['id']}", params={**params, "fragment": row["fragment"], "start": row["start"], "end": row["end"]})
+        for row in manifest.to_pylist()
+    ]
+    return manifest, fetched
+
+
+def chunk_rows(fetched: list[Any]) -> list[dict[str, Any]]:
+    """The rows of every chunk ``fetched``, in order."""
+    return [row for response in fetched for row in read_table(response).to_pylist()]

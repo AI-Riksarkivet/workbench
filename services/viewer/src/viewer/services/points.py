@@ -1,13 +1,14 @@
-"""Atlas ``/points`` payload builder — the Arrow IPC serialization behind the map.
+"""The atlas's points, as chunks: what each chunk of a space reads, and its Arrow IPC encoding (`docs/design/data-path.md` §8).
 
 Descriptor-driven: the space's x/y/cluster columns and source table come from ``declared.atlas``, the
 per-point keys from ``declared.identity``, the categorical colour channels from
 ``declared.search.filterable`` (those that exist on the space's table), and the
 per-doc labels (``docFiles`` metadata) from the first ``declared.display.title``
-field present on the table. Pure data path (no HTTP): scan the projected
-columns and encode one Apache Arrow IPC stream (float16 coords + int keys + a
-few ``DICTIONARY<int32, utf8>`` colour columns). :mod:`viewer.api.v1.endpoints.atlas`
-wires this to the ``/api/atlas`` routes and memoizes the bytes.
+field present on the table. Pure data path (no HTTP): a chunk's rows of the
+projected columns encoded as one Apache Arrow IPC stream (float16 coords + int keys
++ a few ``DICTIONARY<int32, utf8>`` colour columns, each dictionary the chunk's own),
+with what the manifest lists of it (:class:`PointsChunk`). :mod:`viewer.api.v1.endpoints.atlas`
+wires this to the ``/api/atlas`` routes and keeps each chunk by its id.
 """
 
 from __future__ import annotations
@@ -15,11 +16,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import lance
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
+from pydantic import BaseModel, ConfigDict
 
+from viewer.services.find_fetch import ColumnGroup
+from workbench.arrow_answers import compute
 from workbench.arrow_ipc import encode_arrow_stream
 from workbench.exceptions import ValidationError
 from workbench.lancekit.descriptor import AtlasSpace, Declared
@@ -88,96 +91,130 @@ def _resolve_channels(space: AtlasSpace, present: set[str]) -> list[tuple[str, s
     return resolved
 
 
-def build_points(declared: Declared, space: AtlasSpace, ds: lance.LanceDataset) -> bytes:
-    """The expensive part of /points: full-table scan → one Arrow IPC stream.
+class PointsPlan(BaseModel):
+    """What a space's chunks read and answer: the group (its id's columns), the columns read, and how each is answered."""
 
-    Builds a single ``pyarrow.Table`` (float16 coords, ~3 sig-digit precision —
-    fine for a ~2000px scatter, and it halves both the wire payload and the GPU
-    vertex buffer; int32/int64 keys, and the descriptor-declared categorical
-    channels as ``DICTIONARY<int32, utf8>``) and serializes it to Arrow IPC
-    **stream** bytes. Pulled out so the router can memoize the bytes per
-    (dataset, space, version).
-    """
-    schema = ds.schema
+    model_config = ConfigDict(frozen=True)
+
+    group: ColumnGroup
+    read: tuple[str, ...]
+    doc_key: str
+    label_field: str | None
+    other_keys: tuple[str, ...]
+    cluster: str | None
+    channels: tuple[tuple[str, str], ...]
+    x: str
+    y: str
+
+
+class PointsChunk(BaseModel):
+    """One chunk of a space's points: its body, and what the manifest lists of it (its points, their bounding box as
+    drawn, and each channel's labels in the order the chunk's own dictionary holds them)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    body: bytes
+    rows: int
+    min_x: float
+    min_y: float
+    max_x: float
+    max_y: float
+    labels: dict[str, list[str]]
+
+
+def points_plan(declared: Declared, space: AtlasSpace, schema: pa.Schema) -> PointsPlan:
+    """What ``space``'s chunks read from a table of ``schema``: the doc key, the first title, the other keys, the
+    coordinates, the cluster and the declared channels (the filterable fields where a space declares none)."""
     present = set(schema.names)
     identity = declared.identity
     if identity.doc_key not in present:
         raise ValidationError(f"atlas table lacks the doc key column '{identity.doc_key}'")
-    other_keys = [k for k in identity.key_fields if k != identity.doc_key and k in present]
+    other_keys = tuple(k for k in identity.key_fields if k != identity.doc_key and k in present)
     label_field = _label_field(declared, present)
     cluster = space.cluster if space.cluster in present else None
-    # Declared atlas channels (output name → source column) resolved against the
-    # live schema; a broadest-prefix channel picks the highest-numbered layer
-    # column present. Falls back to the declared filterable fields (legacy
-    # behavior) when a space declares no channels.
     resolved = _resolve_channels(space, present)
     if not resolved:
         filterable = declared.search.filterable if declared.search is not None else []
         resolved = [(f, f) for f in filterable if f in present and f != identity.doc_key]
+    names = {"x", "y", "rowid", "doc", *other_keys, *(["cluster"] if cluster is not None else [])}
+    channels = tuple((out, src) for out, src in resolved if out not in names)
+    wanted = [identity.doc_key, label_field, *other_keys, space.x, space.y, cluster, *(src for _, src in resolved)]
+    read = tuple(c for c in dict.fromkeys(wanted) if c is not None)
+    group = ColumnGroup(
+        name=f"atlas:{space.name}",
+        columns=(*read, *(f"{out}={src}" for out, src in channels), *(f"{k}:{schema.field(k).type}" for k in other_keys)),
+        reads=read,
+    )
+    return PointsPlan(
+        group=group,
+        read=read,
+        doc_key=identity.doc_key,
+        label_field=label_field,
+        other_keys=other_keys,
+        cluster=cluster,
+        channels=channels,
+        x=space.x,
+        y=space.y,
+    )
 
-    source_cols = [src for _, src in resolved]
-    wanted = [identity.doc_key, label_field, *other_keys, space.x, space.y, cluster, *source_cols]
-    columns = [c for c in dict.fromkeys(wanted) if c is not None]
 
-    # `with_row_id` ships each point's stable Lance row address (`_rowid`) so the
-    # selection table can be fetched with an O(selection) `take` (see /chunks)
-    # instead of a per-key filtered full-table scan.
-    tbl = ds.scanner(columns=columns, filter=f"{space.x} IS NOT NULL", with_row_id=True).to_table()
+def encode_points(plan: PointsPlan, schema: pa.Schema, read: pa.Table) -> PointsChunk:
+    """One chunk's rows (``read``: the plan's columns and ``_rowid``) as the points the map draws: those with a
+    position, float16 coordinates (about 3 significant digits, sub-pixel on a 2,000 px scatter, half the bytes on the wire
+    and in the GPU's vertex buffer), integer keys, the stable ``_rowid`` as ``rowid``, and the doc key and each channel as
+    ``DICTIONARY<int32, utf8>`` of the chunk's own values, with ``docFiles`` in the metadata aligned with the ``doc``
+    dictionary."""
+    tbl = read.filter(compute("is_valid", read.column(plan.x)))
 
     def halves(name: str) -> pa.Array:
-        # Ship coords as float16 — ~3 sig-digit precision, sub-pixel on the
-        # ~2000px scatter — halving the /points payload AND the GPU vertex
-        # buffer. The frontend reads the raw f16 bits for the GPU and decodes
-        # them to f32 for CPU hover/lasso math.
         arr = tbl.column(name).to_numpy(zero_copy_only=False).astype(np.float16)
         return pa.array(arr, type=pa.float16())
 
     def ints(name: str, dtype: pa.DataType) -> pa.Array:
         return tbl.column(name).combine_chunks().cast(dtype)
 
-    doc_dict = _dictionary(tbl.column(identity.doc_key))
-    label_values = tbl.column(label_field).to_pylist() if label_field else None
-    doc_files = _doc_labels(doc_dict, tbl.column(identity.doc_key).to_pylist(), label_values)
+    doc_dict = _dictionary(tbl.column(plan.doc_key))
+    label_values = tbl.column(plan.label_field).to_pylist() if plan.label_field else None
+    doc_files = _doc_labels(doc_dict, tbl.column(plan.doc_key).to_pylist(), label_values)
 
-    arrays: list[pa.Array] = [halves(space.x), halves(space.y)]
+    xs, ys = halves(plan.x), halves(plan.y)
+    arrays: list[pa.Array] = [xs, ys]
     names: list[str] = ["x", "y"]
-    for key in other_keys:
-        field = schema.field(key)
-        if pa.types.is_integer(field.type):
-            arrays.append(ints(key, pa.int32()))
-        else:
-            arrays.append(_dictionary(tbl.column(key)))
+    for key in plan.other_keys:
+        arrays.append(ints(key, pa.int32()) if pa.types.is_integer(schema.field(key).type) else _dictionary(tbl.column(key)))
         names.append(key)
-    # Stable address for take-based selection fetch.
+    # Each point's stable row id, which a selection's rows are read back by (`POST /api/atlas/chunks`).
     arrays.append(ints("_rowid", pa.int64()))
     names.append("rowid")
-    # DICTIONARY<int32, utf8>: indices = `doc`, values = the distinct doc keys.
     arrays.append(doc_dict)
     names.append("doc")
-    if cluster is not None:
-        arrays.append(ints(cluster, pa.int32()))
+    if plan.cluster is not None:
+        arrays.append(ints(plan.cluster, pa.int32()))
         names.append("cluster")
-    for out_name, source_col in resolved:
-        if out_name in names:
-            continue
-        # Declared categorical channel — low-cardinality metadata for
-        # legend/hover. A small label list + a per-point int32; high-cardinality
-        # text stays out and is lazy-fetched per chunk via /atlas/chunk.
-        arrays.append(_dictionary(tbl.column(source_col)))
+    labels: dict[str, list[str]] = {}
+    for out_name, source_col in plan.channels:
+        encoded = _dictionary(tbl.column(source_col))
+        labels[out_name] = [str(v) for v in encoded.dictionary.to_pylist()]
+        arrays.append(encoded)
         names.append(out_name)
 
-    # count + space + docFiles ride along in the schema metadata. `docFiles` has
-    # one entry per distinct doc (not one per point), so it can't be a column in
-    # this per-point table — it's JSON-encoded here, aligned with the `doc`
-    # dictionary order so the frontend can index it by the same code.
     out_schema = pa.schema(
         [pa.field(n, a.type) for n, a in zip(names, arrays, strict=True)],
-        metadata={
-            b"count": str(tbl.num_rows).encode(),
-            b"space": space.name.encode(),
-            b"docFiles": json.dumps(doc_files).encode(),
-        },
+        metadata={b"count": str(tbl.num_rows).encode(), b"docFiles": json.dumps(doc_files).encode()},
     )
-    out = pa.table(arrays, schema=out_schema)
-
-    return encode_arrow_stream(out)
+    body = encode_arrow_stream(pa.table(arrays, schema=out_schema))
+    # The box of the positions as drawn (float16), so a view that holds a point holds the chunk it lies in.
+    fx = xs.to_numpy(zero_copy_only=False).astype(np.float32)
+    fy = ys.to_numpy(zero_copy_only=False).astype(np.float32)
+    finite = np.isfinite(fx) & np.isfinite(fy)
+    fx, fy = fx[finite], fy[finite]
+    empty = fx.size == 0
+    return PointsChunk(
+        body=body,
+        rows=tbl.num_rows,
+        min_x=0.0 if empty else float(fx.min()),
+        min_y=0.0 if empty else float(fy.min()),
+        max_x=0.0 if empty else float(fx.max()),
+        max_y=0.0 if empty else float(fy.max()),
+        labels=labels,
+    )

@@ -119,12 +119,16 @@ export async function asRecording(
 		};
 		await route.fulfill({ response: answer, json: body });
 	});
-	await page.route('**/api/viewer/api/doc-chunks/**', async (route) => {
+	// A document's rows are found, then fetched as chunks: each chunk's rows (`/doc-chunks/<doc>/<chunk>`), its first at
+	// `start` of the document's rows, are made timed; the manifest passes as it is.
+	await page.route(/\/api\/viewer\/api\/doc-chunks\/[^/?]+\/[0-9a-f]{32}\?/, async (route) => {
 		const answer = await route.fetch();
 		const [chunks] = tablesOf(new Uint8Array(await answer.body()));
 		if (!chunks) return route.fulfill({ response: answer });
+		const first = Number(new URL(route.request().url()).searchParams.get('start') ?? 0);
 		// Each chunk a timed segment with its alignments, as a dataset's JSON alignments column holds them.
-		const timed = rowsOf(chunks).map((chunk, i) => {
+		const timed = rowsOf(chunks).map((chunk, at) => {
+			const i = first + at;
 			const text = lines[i] ?? String(chunk.text ?? '');
 			const [start, end] = [i * 3, i * 3 + 3];
 			return {

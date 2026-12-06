@@ -105,7 +105,7 @@ test('a maximized atlas refuses plainly without WebGPU and downloads no points',
 		page.getByText('Click a point on the map, or a row of the selection, to play it.'),
 	).toBeVisible();
 	const calls = await callsOf(page, who);
-	expect(calls.map((call) => call.path)).not.toContain('/api/atlas/points');
+	expect(calls.filter((call) => call.path.startsWith('/api/atlas/points'))).toEqual([]);
 	// Only the space the dataset declares is asked about.
 	const statuses = calls.filter((call) => call.path === '/api/atlas/status');
 	expect(statuses.length).toBeGreaterThan(0);

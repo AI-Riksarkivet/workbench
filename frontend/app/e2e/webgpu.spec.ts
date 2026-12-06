@@ -7,7 +7,7 @@ import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 // (SwiftShader, `--enable-unsafe-webgpu`; the `webgpu` project in `playwright.config.ts`), under the
 // app's real CSP header.
 
-test('the atlas draws its points under the CSP, revalidates them by ETag, and a cluster lists its rows', async ({
+test('the atlas draws its points under the CSP, revalidates its manifest by ETag, keeps its chunks, and a cluster lists its rows', async ({
 	page,
 	context,
 }) => {
@@ -41,10 +41,17 @@ test('the atlas draws its points under the CSP, revalidates them by ETag, and a 
 			.getByRole('img', { name: 'A letter from the harbour' }),
 	).toBeVisible();
 
-	// A second visit revalidates the points the browser holds: the viewer runs the read again and answers
-	// 304, and no bytes travel. A reload signs in again (the tokens were in memory) and asks.
+	// The points were found (the manifest), then fetched as the chunks it lists: four of sixteen points or fewer.
+	const chunkCalls = async () =>
+		(await callsOf(page, who)).filter((call) => call.path.startsWith('/api/atlas/points/'));
+	expect((await chunkCalls()).map((call) => call.status)).toEqual([200, 200, 200, 200]);
+	// A second visit revalidates the manifest the browser holds: the viewer runs the read again and answers 304, and no
+	// bytes travel. A reload signs in again (the tokens were in memory) and asks. Its chunks are the browser's own: their
+	// ids fix their bytes, so the second view asks no one for them.
 	await page.reload();
 	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(60);
+	await expect(page.getByText(/ of 60 pts/)).toHaveCount(0);
 	await expect
 		.poll(async () =>
 			(await callsOf(page, who))
@@ -52,6 +59,7 @@ test('the atlas draws its points under the CSP, revalidates them by ETag, and a 
 				.map((call) => call.status),
 		)
 		.toEqual([200, 304]);
+	expect(await chunkCalls()).toHaveLength(4);
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
 	expect(await violations()).toEqual([]);
 });
@@ -357,11 +365,107 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	await expect(pictures).toHaveAttribute('aria-pressed', 'false');
 	await expect(page).not.toHaveURL(/thumbs=1/);
 
+	// Left for the maps and back before the maps' manifest answered: the letters stay, and the maps' late answer starts
+	// nothing.
+	let answer = () => {};
+	const answered = new Promise<void>((done) => (answer = done));
+	await page.route(/\/api\/atlas\/points\?dataset=lake%7Eacme%24maps/, async (route) => {
+		await answered;
+		await route.continue().catch(() => {});
+	});
+	await gotoInPage(page, '/datasets/lake~acme%24maps?panel=atlas');
+	await expect(page.getByText('Loading embedding map…')).toBeVisible();
+	await gotoInPage(page, '/datasets/lake~acme%24letters?panel=atlas');
+	await expect(page.getByText('60 pts')).toBeVisible();
+	answer();
+	await expect
+		.poll(async () =>
+			(await callsOf(page, who)).some(
+				(c) => c.path === '/api/atlas/points' && /maps/.test(c.query ?? ''),
+			),
+		)
+		.toBe(true);
+	await page.waitForTimeout(500);
+	await expect(page.getByText('60 pts')).toBeVisible();
+	const mapsChunks = async () =>
+		(await callsOf(page, who)).filter(
+			(c) => c.path.startsWith('/api/atlas/points/') && /maps/.test(c.query ?? ''),
+		);
+	expect(await mapsChunks()).toEqual([]);
+	await page.unroute(/\/api\/atlas\/points\?dataset=lake%7Eacme%24maps/);
+
 	// Straight from one dataset's atlas to another's, client-side, inside the dataset layout.
 	await gotoInPage(page, '/datasets/lake~acme%24maps?panel=atlas');
 	await expect(page.getByText('24 pts')).toBeVisible();
-	const points = (await callsOf(page, who)).filter((c) => c.path === '/api/atlas/points');
+	const points = (await callsOf(page, who)).filter((c) => c.path.startsWith('/api/atlas/points'));
 	expect(points.at(-1)?.query).toContain('dataset=lake%7Eacme%24maps');
+});
+
+test('the atlas fetches only the chunks in view, a few bytes at a time, gives up one that left the view, and finds its chunks again when one is gone', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/atlas\/points\/[0-9a-f]{32}\?/,
+		'the test answers one chunk as gone from its table',
+	);
+	const who = person('Grace');
+	await signIn(context, who);
+	// The reels' two groups are a chunk each (x = -40, then x = 40), each listed at 5 MiB, so the page has one in flight
+	// at a time. The first is held on its way until the view has left it.
+	const asked: string[] = [];
+	const failed: string[] = [];
+	let release = () => {};
+	const held = new Promise<void>((done) => (release = done));
+	const chunk = /\/api\/viewer\/api\/atlas\/points\/[0-9a-f]{32}\?/;
+	page.on('requestfailed', (request) => {
+		if (chunk.test(request.url()))
+			failed.push(
+				`${new URL(request.url()).searchParams.get('start')} ${request.failure()?.errorText}`,
+			);
+	});
+	await page.route(chunk, async (route) => {
+		const start = new URL(route.request().url()).searchParams.get('start') ?? '';
+		asked.push(start);
+		if (start === '0') await held;
+		// The far chunk is first answered as one its table no longer lists.
+		if (start === '16' && asked.filter((at) => at === '16').length === 1)
+			return route.fulfill({
+				status: 404,
+				contentType: 'application/problem+json',
+				json: {
+					status: 404,
+					title: 'Not Found',
+					detail: 'the chunk is no longer part of the table',
+				},
+			});
+		await route.continue().catch(() => {});
+	});
+	await page.goto('/datasets/lake~acme%24reels?max=atlas');
+	const canvas = page.locator('canvas').first();
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	await expect(page.getByText('0 of 32 pts')).toBeVisible();
+	await expect.poll(() => asked).toEqual(['0']);
+
+	// Zoomed in on the far group: the near group's chunk, still on its way, is given up, and the far one fetched.
+	const box = (await canvas.boundingBox())!;
+	const across = (0.9 * (box.width - 40)) / 83;
+	await page.mouse.move(box.x + box.width / 2 + 40 * across, box.y + box.height / 2);
+	for (let i = 0; i < 6; i++) {
+		const before = (await atlasStats(page))!.camera.scale;
+		await page.mouse.wheel(0, -400);
+		await expect.poll(async () => (await atlasStats(page))?.camera.scale).toBeGreaterThan(before);
+	}
+	// The far chunk was gone: the manifest is read again, and the far chunk fetched by what it lists.
+	await expect(page.getByText('16 of 32 pts')).toBeVisible();
+	expect(asked).toEqual(['0', '16', '16']);
+	expect(failed).toEqual(['0 net::ERR_ABORTED']);
+	expect(
+		(await callsOf(page, who)).filter((c) => c.path === '/api/atlas/points').length,
+	).toBeGreaterThan(1);
+	release();
 });
 
 type AtlasStats = {

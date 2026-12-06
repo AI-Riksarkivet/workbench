@@ -1,7 +1,7 @@
 # Design: the data path from a Lance table to the browser, columnar end to end
 
-Status: design; §5 is built by WB-156 (issue #76), §6 by WB-157 (issue #77), §7 by WB-158 (issue #78); find/fetch is a
-later row (#79).
+Status: design; §5 is built by WB-156 (issue #76), §6 by WB-157 (issue #77), §7 by WB-158 (issue #78), §8 (find, then
+fetch) by WB-159 (issue #79) for the atlas's points and a recording's rows.
 
 ## What this rests on
 
@@ -102,25 +102,24 @@ Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. T
 
 ### 1.4 The atlas's points → TypeGPU (the path that is already Rerun's idea)
 
-1. Browser → viewer `GET /api/atlas/points`, DPoP; `readBytes` → `Uint8Array` (`app/api/atlas.api.ts`,
-   `app/api/client.ts`).
-2. Viewer → Lance: one whole-table scan, `ds.scanner(columns, filter="x IS NOT NULL", with_row_id=True).to_table()`
-   (`viewer/services/points.py`).
-3. Arrow → Arrow: x and y become float16 through numpy, categorical channels dictionary-encoded, the per-document file
-   names in schema metadata. `encode_arrow_stream` writes one IPC stream (`pkg/arrow_ipc.py`).
-4. Wire: `application/vnd.apache.arrow.stream`, one body. ETag of (dataset, space, table version),
-   `Cache-Control: private, no-cache`, 304 on a match; kept server-side in the pod's one answer store with single-flight,
-   inside the one `WORKBENCH_ANSWER_BYTES` budget every kept answer shares (§6).
-5. Browser decode: `tableFromIPC` (`xapi/api.ts`); x and y by `toArray()` (zero-copy for one chunk); dictionary codes by
-   `subarray`; float16 → float32 copies; rowid and key columns through a per-value loop.
+1. Browser → viewer `GET /api/atlas/points`, DPoP: the space's manifest, one Arrow row per chunk (§8); then
+   `GET /api/atlas/points/{chunk}` for each chunk in view (`app/api/atlas.api.ts`, `xapi/chunks.ts`).
+2. Viewer → Lance: one fragment's run of rows a chunk, `fragment.scanner(columns, offset, limit, with_row_id=True)`
+   (`viewer/services/find_fetch.py`); rows with no `x` are left out of the chunk (`viewer/services/points.py`).
+3. Arrow → Arrow: x and y become float16, categorical channels dictionary-encoded, the per-document file names in schema
+   metadata. `encode_arrow_stream` writes one IPC stream a chunk (`pkg/arrow_ipc.py`).
+4. Wire: `application/vnd.apache.arrow.stream`. The manifest: ETag of (dataset, space, table version),
+   `Cache-Control: private, no-cache`, 304 on a match. A chunk: `private, max-age=31536000, immutable`. Both kept
+   server-side in the pod's one answer store with single-flight (§6).
+5. Browser decode: each chunk is an entry of the page's store under its id; `AtlasAssembly` (`xapi/api.ts`) writes its
+   points into arrays sized to the manifest's count, at the chunk's place in the manifest's order.
 6. Browser → GPU (`app/atlas/gpu-scatter.svelte`): positions interleaved, colours expanded to RGBA, state padded, each
    through `writeVertices`, a raw `device.queue.writeBuffer` (`app/gpu/webgpu.ts`).
 7. Thumbnails: signed media links in batches of 48, `createImageBitmap(blob, {resizeWidth: 128})`, copied into one
    128×128×256 `texture_2d_array`, an LRU of tiles (`app/atlas/atlas-thumb-loader.ts`, `atlas-thumb-layer.ts`).
 
-Form: Arrow (Lance) → Arrow (wire) → typed-array views → one repack → GPU: "columns in, memcpy out". What it lacks
-against Rerun is everything around it: one monolithic body per table version (a new version refetches every point),
-held twice (the reads map's decoded value and the GPU buffers) with no budget.
+Form: Arrow (Lance) → Arrow (wire) → typed-array views → one repack → GPU: "columns in, memcpy out", a chunk at a time;
+a new table version refetches only the chunks of the fragments it changed (§8).
 
 ### 1.5 Graph and tree
 
@@ -350,7 +349,7 @@ Common rules:
 | `GET` and `POST /api/search`, `GET /api/search/similar` | one stream of hits: the row table's hit projection with its own types (a union of them where fused corpora type a column apart), `_score` or `_distance` as the leg ranked, `_rrf` (`float64`) where hits were fused, `_dataset` and `_table` (dictionary), and `caption` and the document-only titles and details with their tables' types where declared |
 | `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key`, `GET /api/atlas/chunk/{doc}/{group}/{chunk}` | one stream of the row table's hit projection with its own types and the document-only titles, details and caption as above, without `_dataset`, `_table` or a score: each door reads the one dataset its request names, from its row table, and ranks nothing; with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata; the single chunk is one row, 404 when none |
 | `GET /api/rows`, `GET /api/documents`, `GET /api/documents/{doc}` | one stream of hits or documents; a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`) and `cut_at` (the characters a text cell is cut to) |
-| `GET /api/doc-chunks/{doc}` | one stream of the document's rows ordered by the declared start, with `alignments`; `doc_id` in the metadata |
+| `GET /api/doc-chunks/{doc}`, then `GET /api/doc-chunks/{doc}/{chunk}` | the manifest of the document's rows (§8), then each chunk: the document's rows in it ordered by the declared start, with `alignments`; `doc_id` in the metadata of both |
 | `GET /api/datasets/{id}/tables/{t}/rows`, `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and `_score` or `_distance` for a search or a ranking; a plain binary column, and in a page a vector (its dimension is its column's), is not read and answered as nulls of its own type; `page` (JSON: `table`, `qualified`, `version`, `columns`, `total`, `offset`, `limit`, `max_offset`, `unread`, the columns not read, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
 | `GET /api/pages` | one stream: `id`, `source_uri`, `stage` with the table's types, `size` (`int64`), `has_payload` (`bool`, null where unknowable); `dataset` in the metadata |
 | `GET /api/diarization/{doc}` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
@@ -594,3 +593,134 @@ watches is not kept), `frontend/app/e2e/plain.spec.ts` ("the Rows and the Row pa
 read of it decodes nothing again"), `frontend/app/e2e/canvas.spec.ts`
 ("the item's labels are one layer of the page's store …") and the `since` read in
 `services/annotator/tests/test_annotate_versions.py`.
+
+## 8. Large reads: found, then fetched, as chunks whose ids never change (WB-159)
+
+The atlas's points and a recording's rows are read in two steps, option C of §2 over Lance's own fragments. **Find**
+answers a manifest, one Arrow row per chunk; **fetch** answers one chunk by its id. The page fetches the chunks its view
+needs, within a byte limit, and gives up those that leave the view (`viewer/services/find_fetch.py`,
+`@workbench/explorer-api`'s `chunks.ts`).
+
+### 8.1 What a chunk is
+
+A chunk is a run of one fragment's live rows, read as one column group. A fragment is Lance's own unit of a table's rows:
+a `uint32` id assigned incrementally from the dataset's maximum, one or more data files, and at most one deletion file of
+0-based row positions (rask's `lance_docs/lance/format/table/index.md:109-114`, `index.md:207-226`). Fragment ids are
+never reused (`transaction.md:759`). A data file is named from a fresh UUID and never written again (`layout.md:192-199`);
+each deletion file is new, named by fragment, read version and id, or held inline in the manifest (`layout.md:203-214`).
+An append adds fragments and changes none (`transaction.md:89-92`); a compaction writes its rows to new fragments under
+newly reserved ids (`transaction.md:225-229`); an update either deletes rows in place and writes them to new fragments or
+rewrites columns within the fragment (`transaction.md:410-412`), which gives it new data files.
+
+A chunk's range counts the fragment's **live** rows, as pylance's fragment scanner reads them: measured on pylance
+15.0.0, after row 1 of a five-row fragment is deleted, `fragment.scanner(offset=1, limit=2)` reads rows 2 and 3.
+
+### 8.2 The chunk id
+
+`sha256` over, in order: the encoding revision (`CHUNK_REVISION`), the table's identity as an answer's key names it (§6:
+dataset, qualified table name, location), the fragment id, the fragment's marker (each data file's path, `base_id` and
+the field ids it holds; its deletion file's `read_version`, `id`, `file_type`, `num_deleted_rows`, `base_id` and `path`,
+an inline vector by its bytes' sha256, or none), the Lance fields the group reads (each column's field id, its
+children's and its type), the row range `[start, end)`, and the column group (its name and its columns); the first 32
+hex characters (`find_fetch.chunk_id`). The fields are there because a rename or a reorder keeps a field's id
+(`lance_docs/lance/format/table/schema.md:398-399`) and is a schema-only change that writes no data file
+(`transaction.md:315-333`): two columns swapped by name read other values from the same files, and only the ids their
+names resolve to tell the chunks apart (measured on pylance 15.0.0: after `alter_columns` swaps `a` and `b`, `a` reads
+what `b` held, under the same files). A type replacement mints a new id (`schema.md:401`). Each part is what fixes the chunk's bytes, and nothing a commit to another fragment
+moves: an append changes no existing id; a delete on a fragment gives that fragment's chunks new ids (its marker
+changed); a compaction drops the old fragments, so their ids are simply not listed again. A table made again at the same
+place restarts its fragment ids but writes new UUID data files, so no id repeats.
+
+Data overlay files would add files to a fragment without the fragment's id changing; they are experimental and "not yet
+supported in any library" (`lance_docs/lance/format/table/index.md:253`, `data_overlay_file.md:5`). Were they adopted,
+they would belong in the marker.
+
+### 8.3 The manifest
+
+One Arrow stream, one row per chunk, in the table's scan order:
+
+| Column | Type | |
+|---|---|---|
+| `id` | `utf8` | the chunk id (§8.2) |
+| `fragment`, `start`, `end` | `uint32` | where its rows lie: the fragment and the live-row range |
+| `group` | dictionary | the column group it is read as |
+| `bytes` | `uint32` | its body's bytes on the wire, which the page budgets its in-flight fetches by |
+| `points` (atlas) / `rows` (recording) | `uint32` | the rows it holds |
+| `min_x`, `min_y`, `max_x`, `max_y` (atlas) | `float32` | the box its points lie in, as the float16 the GPU draws |
+| `t_start`, `t_end` (recording) | `float64` | the time its rows span |
+
+Metadata: the atlas's `space`, `count` (every point) and `labels` (JSON: each channel's labels in one order, which every
+chunk's codes are read against); a recording's `doc_id`. The manifest is version-keyed like every answer: ETag of the
+table versions it read, `private, no-cache`, 304 on a match through `workbench.lancekit.answers` (§6); its key also
+names the chunk size and revision.
+
+### 8.4 The chunk size
+
+`CHUNK_ROWS = 32,768`, chosen once on the server for every table and group. The atlas's points answer about 41 bytes a
+point (§7's reading: 5,977,456 bytes for 145,175 points), so a full chunk is about 1.3 MB; the page keeps at most
+`IN_FLIGHT_BYTES` (8 MiB: the five chunks of the owner's largest atlas in one round) in flight, and always lets one
+through. A recording's rows are runs of
+the fragment's consecutive live rows that are all the document's (from `_rowaddr`, `fragment << 32 | offset`,
+`row_id_lineage.md:23`), split at the same size; most documents are one chunk per fragment their rows lie in.
+
+### 8.5 Column groups
+
+A group is read from the descriptor git declares, the roles a view already names, so no new field: an atlas space's
+group `atlas:<space>` is its coordinates, the identity keys, its cluster and channel columns; a recording's group `parts`
+is its keys, times, body, alignments and order columns. A descriptor that names none of a role reads none of it. A
+descriptor that changes what a group reads changes the group's columns, and so every id of it.
+
+### 8.6 Fetch: authorized as the person, kept by the browser
+
+`GET /api/atlas/points/{chunk}?dataset&space&fragment&start&end` and `GET /api/doc-chunks/{doc}/{chunk}?dataset&fragment&start&end`
+open the table as the person, exactly as the manifest does (§1.0), and derive the id again from what that open lists
+(`find_fetch.require_current`): a fragment gone, a range past its rows or past a chunk, or an id that is not the range's
+answers 404, and the page finds again. Only then is the chunk read, or taken from the pod's answers, where each built
+chunk is kept under its id. A chunk id grants nothing: another caller holding it is refused by its own open (403).
+
+A chunk is sent `Cache-Control: private, max-age=31536000, immutable`: its id fixes its bytes, so the person's browser
+keeps it and a second view of it makes no request. `private` keeps it out of every shared cache.
+
+A kept chunk outlives a sign-out and a revoked grant in the browser's HTTP cache: §7's sign-out drops the page's store,
+not the browser's cache, and §6's revocation is judged per request, which a cached chunk never makes. That is accepted,
+and bounded: every chunk is reached only through a manifest, which is `no-cache` and so revalidated as the person on
+every use (a revoked caller is refused it, and a new person signing in on the same browser profile reads their own
+manifest, whose ids they must hold to name a kept chunk); the bytes are what that person was already shown on that
+device, as any page a browser renders stays in its cache; and the browser's own controls (clearing its data, a private
+window) drop them. What is not met: a person whose grant is revoked can still read, offline on that device, the chunks
+they fetched before, until the browser evicts them.
+
+### 8.7 The page
+
+The store holds each chunk as an entry of kind `atlas-chunk` or `doc-rows-chunk`, keyed by its id (address and version
+both the id, §7). A `ChunkReader` (`xapi/chunks.ts`) is told which chunks the view needs, in the manifest's order:
+those the store holds are taken at once, the rest fetched while the bytes in flight stay within `IN_FLIGHT_BYTES`, and
+one in flight that the view no longer needs is aborted; a failed chunk frees its bytes for the next and is not asked
+again by that reader, and a 404 (a chunk its table no longer lists) reads the manifest afresh, once. The atlas tells it the view's box on each camera move
+(`gpu-scatter`'s `onView`) and picks chunks whose box meets it. Points are written into arrays sized to the manifest's
+`count`, each chunk at its place in the manifest's order (`AtlasAssembly`), so a point's index does not depend on
+arrival order and a selection survives more points arriving; a point not yet arrived is not drawn and not picked. The
+chunks landing before the next task are shown together (a task, not an animation frame, which waits on the GPU), and
+only their points are bucketed for the hover, keyed for the cross-filter and written to the GPU's position buffer
+(`writeBuffer` at their offset). A load superseded while it waited for its manifest starts nothing. A recording reads
+every chunk of its document and puts their batches together in the manifest's order with no row copied.
+
+### 8.8 Compaction
+
+A compaction writes new fragments (§8.1): the next manifest lists their chunks under new ids, and the old ids are not
+listed again. A page still holding an old manifest that fetches an old id gets 404 and finds again; nothing is
+invalidated, because nothing needs to be.
+
+Not covered:
+
+- A recording's chunks overlapping in time are put together in the manifest's order (by `t_start`), each sorted within
+  itself; rows of two chunks are not merged by time.
+- A recording's chunk entries are let go when its manifest's entry is; they are counted under the store's budget meanwhile.
+- A search filter is projected again onto the points that arrived since it was set; a selection is by index and stays.
+- Search hits, lasso selections and other gesture answers are not chunked: they are bounded by the request.
+
+Pinned by `services/viewer/tests/test_large_reads_are_found_then_fetched_as_chunks_whose_ids_never_change.py` (manifest
+then chunks, a small table one chunk; an append keeps every id, a delete renews its fragment's; the cache headers; a
+refused caller), `frontend/packages/explorer-api/src/chunks.test.ts` and `atlas-points.test.ts` (which chunks start; a
+chunk written at its place), and `frontend/app/e2e/webgpu.spec.ts` ("the atlas draws its points … keeps its chunks";
+"the atlas fetches only the chunks in view …").

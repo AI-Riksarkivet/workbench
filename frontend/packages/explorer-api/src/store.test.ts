@@ -1,10 +1,14 @@
 /**
- * The store's pure parts: what it evicts past its budget, and a label layer moved over by the rows a save changed.
+ * The store's pure parts: what it evicts past its budget, and a label layer moved over by the rows a save changed; and
+ * the kind each listing's entry is counted under.
  */
 import { Float32, Table, Utf8, tableToIPC, vectorFromArray } from 'apache-arrow';
+import * as v from 'valibot';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ArrowStore, CLAIM_MS, mergeLayer } from './store';
+import { listDocuments, listRows } from './api';
+import { DatasetDescriptorSchema, DatasetView, setActiveView } from './descriptor';
+import { ArrowStore, CLAIM_MS, mergeLayer, store } from './store';
 
 /** One answer's body: `rows` float32 values, so a body of a known size. */
 function body(rows: number): Uint8Array {
@@ -127,5 +131,29 @@ describe('mergeLayer', () => {
 		const buffersOf = (t: Table) =>
 			new Set(t.batches.map((b) => b.getChild('x')!.data[0]!.values.buffer));
 		expect(buffersOf(moved)).toEqual(new Set([...buffersOf(base), ...buffersOf(changes)]));
+	});
+});
+
+describe('a listing', () => {
+	it('is counted under the kind of answer it is, never its door', async () => {
+		setActiveView(
+			new DatasetView(
+				v.parse(DatasetDescriptorSchema, {
+					id: 'acme$letters',
+					tables: {},
+					declared: { identity: { key_fields: ['doc_id'] } },
+				}),
+			),
+		);
+		const page = new Table({ x: vectorFromArray([1], new Float32()) });
+		page.schema.metadata.set('page', JSON.stringify({ total: 1, page: 1 }));
+		const answer = (() =>
+			Promise.resolve(
+				new Response(new Blob([new Uint8Array(tableToIPC(page, 'stream'))])),
+			)) as unknown as typeof fetch;
+		await listDocuments(1, 24, answer);
+		await listRows(1, 24, answer);
+		expect(store.stats().kinds).toMatchObject({ documents: 1, rows: 1 });
+		expect(Object.keys(store.stats().kinds).filter((kind) => kind.startsWith('/'))).toEqual([]);
 	});
 });
