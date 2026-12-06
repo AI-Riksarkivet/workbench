@@ -9,12 +9,9 @@ import { serviceUrl } from './services.ts';
 import { withDescriptorRevision } from './descriptor-revision.ts';
 import type { ServiceName } from '../config.ts';
 
-/** The service that answers `path`: search's door, the annotator's, or the viewer, which owns the rest. */
+/** The service that answers `path`: search's door, or the viewer, which owns the rest. */
 function serviceOf(path: string): ServiceName {
-	const upstream = upstreamFor(path);
-	if (upstream === 'search') return 'search';
-	if (upstream === 'annotator' || upstream === 'assist') return 'annotator';
-	return 'viewer';
+	return upstreamFor(path) === 'search' ? 'search' : 'viewer';
 }
 
 const transport = {

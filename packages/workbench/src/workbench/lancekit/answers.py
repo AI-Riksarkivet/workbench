@@ -114,11 +114,6 @@ def request_digest(*parts: object) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
 
 
-def query_items(query: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
-    """A query string's items in one order, so the same question asked in another order is one request."""
-    return sorted(query)
-
-
 def dataset_of(handle: DatasetHandle) -> str:
     """The dataset a handle reads, as a key names it: its source, its namespace and its id."""
     return json.dumps([handle.source.name, handle.namespace, handle.id], separators=(",", ":"))
@@ -373,7 +368,6 @@ __all__ = [
     "merged",
     "moment_free",
     "not_modified",
-    "query_items",
     "request_digest",
     "table_bytes",
     "tagged",

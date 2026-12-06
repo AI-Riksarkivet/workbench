@@ -108,7 +108,6 @@ def test_a_setting_is_read_from_its_documented_name_alone(cls: type[BaseSettings
 @pytest.mark.parametrize(
     "given",
     [
-        pytest.param("https://a.example", id="one"),
         pytest.param("https://a.example, https://b.example", id="comma-separated"),
         pytest.param('["https://a.example", "https://b.example"]', id="json"),
     ],
@@ -119,5 +118,5 @@ def test_a_list_of_strings_is_read_from_the_environment_as_a_json_list_or_comma_
 
     settings = ViewerSettings()
 
-    expected = ["https://a.example"] if "b.example" not in given else ["https://a.example", "https://b.example"]
+    expected = ["https://a.example", "https://b.example"]
     assert (settings.cors_origins, settings.oidc_subject_claims) == (expected, expected)

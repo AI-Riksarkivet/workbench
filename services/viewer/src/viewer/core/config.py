@@ -5,7 +5,7 @@ from typing import Self
 
 from pydantic import Field, model_validator
 
-from workbench.media.config import GovernedMediaSettings, MediaSettings
+from workbench.media.config import GovernedMediaSettings
 
 
 class ViewerSettings(GovernedMediaSettings):
@@ -32,13 +32,6 @@ class ViewerSettings(GovernedMediaSettings):
         if self.media_link_transit is not None and self.secret_store_addr is None:
             raise ValueError("VIEWER_MEDIA_LINK_TRANSIT names a key in the secret store: set WORKBENCH_SECRET_STORE_ADDR")
         return self
-
-
-def viewer_settings(settings: MediaSettings) -> ViewerSettings:
-    """``settings`` as the viewer's own: the state a viewer serves from is built from them (`viewer.main`)."""
-    if not isinstance(settings, ViewerSettings):
-        raise TypeError(f"the viewer serves from ViewerSettings, not {type(settings).__name__}")
-    return settings
 
 
 @lru_cache

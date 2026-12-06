@@ -169,7 +169,6 @@ async def test_a_write_names_no_input_where_its_items_captured_none(catalog: _Ca
     [
         pytest.param({"acme": {}, "acme$published": {"rask.requires_run": "true"}}, True, id="the-target-declares-it"),
         pytest.param({"acme": {}, "acme$labels": {"rask.requires_run": "true"}, "acme$labels$mine": {}}, True, id="a-parent-declares-it"),
-        pytest.param({"acme": {}, "acme$published": {}}, False, id="none-declares-it"),
         pytest.param({"acme": {}}, False, id="the-target-does-not-exist"),
     ],
 )

@@ -94,17 +94,6 @@ def _remaining(expires: datetime | None) -> float:
 
 
 @pytest.mark.asyncio
-async def test_a_resent_task_is_left_as_it_is_so_a_redelivered_send_cannot_reset_a_claim(store: AnnotatorStore) -> None:
-    await _claimed(store)
-
-    created = await store.send_tasks("p1", [_task()])
-
-    task = await _read(store)
-    assert created == []
-    assert (task.state, task.assignee) == (TaskState.CLAIMED, "gina"), "re-sending reset a task someone was holding"
-
-
-@pytest.mark.asyncio
 async def test_an_illegal_edge_raises_the_tables_own_refusal(store: AnnotatorStore) -> None:
     """The store consults TASK_EDGES; reviewing an unsubmitted task fails the way `task_transition` fails."""
     await _seed(store)

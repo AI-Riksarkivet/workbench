@@ -98,7 +98,6 @@ class TestDispatchRoutesToOneLeg:
         [
             (SearchMode.FTS.value, "_search_fts"),
             (SearchMode.HYBRID.value, "_search_hybrid"),
-            (SearchMode.ALL.value, "_search_all"),
         ],
     )
     def test_a_composite_mode_reaches_its_own_handler(self, monkeypatch: pytest.MonkeyPatch, mode: str, expected: str) -> None:

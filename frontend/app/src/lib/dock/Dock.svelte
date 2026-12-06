@@ -70,7 +70,7 @@
 		plain &&
 		(id === 'atlas' || id === 'graph' || id === 'tree') &&
 		plainTable.setups[id] === undefined;
-	/** Unique per dock: two docks (wide and narrow) never share a reason's id. */
+	/** Unique per dock, so two docks never share a reason's id. */
 	const menuId = $props.id();
 	const maximized = $derived(layout.maximizedView);
 

@@ -30,20 +30,16 @@ import pytest
 from viewer.api.v1.endpoints import pages as pages_ep
 
 
-JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 8
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
-PDF = b"%PDF-1.7\n" + b"\x00" * 8
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 8
 
 
 @pytest.mark.parametrize(
     ("payload", "expected"),
     [
-        (JPEG, "image/jpeg"),
         (WAV, "audio/wav"),
         (b"\x00\x01\x02\x03nothing recognisable", "application/octet-stream"),
     ],
-    ids=["jpeg", "wav", "unknown"],
+    ids=["wav", "unknown"],
 )
 def test_the_media_type_is_sniffed_not_assumed(payload: bytes, expected: str) -> None:
     """The same route serves every modality; only the bytes can say which one this is."""

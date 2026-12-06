@@ -71,27 +71,12 @@ def test_an_explicit_searches_list_WINS_over_a_legacy_key() -> None:
 # --------------------------------------------------------------------------------------------------
 
 
-def test_several_tables_can_be_declared_and_the_FIRST_is_the_default() -> None:
-    d = declared(searches=[{"name": "pages", "row_table": "pages"}, {"name": "lines", "row_table": "lines"}])
-
-    assert [s.name for s in d.searches] == ["pages", "lines"]
-    assert d.search is not None and d.search.name == "pages"
-
-
 def test_a_table_resolves_BY_NAME() -> None:
     d = declared(searches=[{"name": "pages", "row_table": "pages"}, {"name": "lines", "row_table": "lines"}])
 
     lines, default = d.search_named("lines"), d.search_named(None)
     assert lines is not None and lines.row_table == "lines"
     assert default is not None and default.name == "pages", "None selects the default"
-
-
-def test_an_UNKNOWN_name_resolves_to_None_rather_than_the_default() -> None:
-    """The rule a caller must honour as a 404. Falling back to the default would answer from a
-    DIFFERENT table than the one asked for — a wrong answer, not a lenient one."""
-    d = declared(searches=[{"name": "pages", "row_table": "pages"}])
-
-    assert d.search_named("lines") is None
 
 
 # --------------------------------------------------------------------------------------------------

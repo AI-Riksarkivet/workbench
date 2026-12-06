@@ -28,35 +28,29 @@ const fits: Record<string, LayoutFit> = {
 };
 
 describe('the panel registry and the default layout', () => {
-	it('names each panel once, and every default is one the library accepts, side by side or stacked', () => {
+	it('names each panel once, and every default is one the library accepts', () => {
 		expect(new Set(PANELS.map((p) => p.id)).size).toBe(PANELS.length);
 		// A split under its minimum pane ratio renders no dock.
 		for (const fit of Object.values(fits)) {
-			for (const narrow of [false, true]) {
-				expect(() => validateConfig(defaultLayout(narrow, fit), registry)).not.toThrow();
-			}
+			expect(() => validateConfig(defaultLayout(fit), registry)).not.toThrow();
 		}
 	});
 
 	it('opens only the panels the dataset can feed, its views tabbed together with the atlas in front', () => {
-		const every = defaultLayout(false, fits['a page corpus with every view']!);
+		const every = defaultLayout(fits['a page corpus with every view']!);
 		expect(closedPanels(every)).toEqual([]);
 		expect(shownPanels(every)).toEqual(['results', 'player', 'atlas']);
-		expect(closedPanels(defaultLayout(false, fits['a page corpus with none']!))).toEqual([
+		expect(closedPanels(defaultLayout(fits['a page corpus with none']!))).toEqual([
 			'atlas',
 			'graph',
 			'tree',
 		]);
-		expect(shownPanels(defaultLayout(false, fits['a recording with an atlas']!))).toEqual([
+		expect(shownPanels(defaultLayout(fits['a recording with an atlas']!))).toEqual([
 			'results',
 			'player',
 			'atlas',
 		]);
-		expect(shownPanels(defaultLayout(true, fits['a page corpus with every view']!))).toEqual([
-			'results',
-			'player',
-		]);
-		const plain = defaultLayout(false, fits['a plain table']!);
+		const plain = defaultLayout(fits['a plain table']!);
 		expect(shownPanels(plain)).toEqual(['results', 'player']);
 		expect(closedPanels(plain)).toEqual(['atlas', 'graph', 'tree']);
 	});
@@ -64,7 +58,7 @@ describe('the panel registry and the default layout', () => {
 
 describe('bringing a panel in front', () => {
 	it('fronts a tab behind another, restores a maximized other panel, and opens a closed one', () => {
-		const base = defaultLayout(false, fits['a page corpus with every view']!);
+		const base = defaultLayout(fits['a page corpus with every view']!);
 		expect(shownPanels(revealPanel(base, 'graph'))).toEqual(['results', 'player', 'graph']);
 		expect(revealPanel(base, 'results')).toBe(base);
 
@@ -80,7 +74,7 @@ describe('bringing a panel in front', () => {
 
 describe('maximizing a panel', () => {
 	it('maximizes an open panel where it is, and opens a closed one before maximizing it', () => {
-		const base = defaultLayout(false, fits['a page corpus with none']!);
+		const base = defaultLayout(fits['a page corpus with none']!);
 		const open = maximizePanel(base, 'player');
 		expect(open.maximizedView).toBe('player');
 		expect(open.root).toEqual(base.root);
@@ -94,7 +88,7 @@ describe('maximizing a panel', () => {
 
 describe('closing and opening a panel', () => {
 	it('closes a panel out of its split and opens it again beside the panel whose control was used', () => {
-		const recording = defaultLayout(false, fits['a recording with an atlas']!);
+		const recording = defaultLayout(fits['a recording with an atlas']!);
 		const closed = closePanel(recording, 'atlas');
 		expect(closed.root).toEqual({
 			direction: 'horizontal',

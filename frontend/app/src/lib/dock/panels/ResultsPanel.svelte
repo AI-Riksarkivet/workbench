@@ -188,14 +188,16 @@
 	}
 
 	const GRID_KEY = 'workbench-results-grid-cols';
-	/** The reader's count, else two columns below a tablet's width and three above. */
+	const DEFAULT_GRID_COLS = 3;
+	/** The reader's count, else three columns. */
 	function loadGridCols(): number {
-		const fallback = window.matchMedia('(width < 768px)').matches ? 2 : 3;
 		try {
 			const stored = localStorage.getItem(GRID_KEY);
-			return stored ? Math.max(1, Math.min(6, Number(stored) || fallback)) : fallback;
+			return stored
+				? Math.max(1, Math.min(6, Number(stored) || DEFAULT_GRID_COLS))
+				: DEFAULT_GRID_COLS;
 		} catch {
-			return fallback;
+			return DEFAULT_GRID_COLS;
 		}
 	}
 	let gridCols = $state<number>(loadGridCols());

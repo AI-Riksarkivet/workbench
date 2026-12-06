@@ -50,7 +50,3 @@ export function follow(view: TimeView, t: number, duration: number, margin = 0.1
 /** Where `t` falls across a width of `width` pixels. */
 export const xOf = (view: TimeView, t: number, width: number): number =>
 	((t - view.start) / (view.end - view.start)) * width;
-
-/** The moment at `x` pixels across a width of `width`. */
-export const timeOfX = (view: TimeView, x: number, width: number): number =>
-	view.start + (x / width) * (view.end - view.start);

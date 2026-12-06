@@ -27,8 +27,6 @@ from urllib.parse import unquote
 import aiohttp
 from openfga_sdk import ClientConfiguration, OpenFgaClient
 from openfga_sdk.client.models import (
-    ClientBatchCheckItem,
-    ClientBatchCheckRequest,
     ClientCheckRequest,
     ClientListObjectsRequest,
     ClientTuple,
@@ -340,20 +338,6 @@ class Authorizer:
             return bool((await self._client.check(request, options=_fresh())).allowed)
 
         return await _guarded(_check, event="openfga_check_unavailable")
-
-    async def batch_check(self, *, user: str, relation: str, objects: list[str]) -> dict[str, bool]:
-        """``{object: allowed}`` for one principal across many objects, in one round trip; an unanswered item is a 503."""
-        if not objects:
-            return {}
-        items = [ClientBatchCheckItem(user=user_object(user), relation=relation, object=o) for o in dict.fromkeys(objects)]
-
-        async def _batch() -> dict[str, bool]:
-            response = await self._client.batch_check(ClientBatchCheckRequest(checks=items), options=_fresh())
-            if any(r.error is not None for r in response.result):
-                raise ServiceUnavailableError("authorization service unavailable")
-            return {r.request.object: bool(r.allowed) for r in response.result}
-
-        return await _guarded(_batch, event="openfga_batch_check_unavailable")
 
     async def list_objects(self, *, user: str, relation: str, object_type: str) -> list[str]:
         """The objects of ``object_type`` the principal ``user`` holds ``relation`` on."""

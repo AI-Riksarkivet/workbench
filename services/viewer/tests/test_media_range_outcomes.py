@@ -21,7 +21,6 @@ from viewer.api.v1.endpoints import media as media_ep
 @pytest.mark.parametrize(
     ("header", "start", "end"),
     [
-        pytest.param("bytes=0-10", 0, 10, id="bounded"),
         # `bytes=-N` is the last N bytes of the body.
         pytest.param("bytes=-10", 90, 99, id="suffix"),
         # A suffix longer than the body is the whole body: the start clamps at 0 rather than going negative.

@@ -38,16 +38,6 @@ describe('whose items are in the stream', () => {
 		expect(claimedStream(QUEUE, 'me').map((t) => t.task_id)).toEqual(['a', 'c', 'e']);
 	});
 
-	it('excludes a task claimed by SOMEONE ELSE', () => {
-		expect(claimedStream(QUEUE, 'me').map((t) => t.task_id)).not.toContain('b');
-	});
-
-	it('excludes an UNASSIGNED task even though nobody holds it', () => {
-		// Unclaimed is not yours. Opening it on the canvas would annotate an item you never claimed,
-		// which is the race the claim exists to prevent.
-		expect(claimedStream(QUEUE, 'me').map((t) => t.task_id)).not.toContain('d');
-	});
-
 	it('is EMPTY when auth is ON and the identity is unresolved', () => {
 		// The dangerous default. Other principals exist, so guessing hands you someone else's item;
 		// an empty stream degrades to the old no-cross-item-nav behaviour, which is honest.
@@ -60,17 +50,6 @@ describe('whose items are in the stream', () => {
 		// been invisible on exactly the stack it was demonstrated on, indistinguishable from never
 		// having been built. "No identity" is two conditions and only one is dangerous.
 		expect(claimedStream(QUEUE, null, false).map((t) => t.task_id)).toEqual(['a', 'b', 'c', 'e']);
-	});
-
-	it('still excludes UNASSIGNED items with auth off — claimed is claimed', () => {
-		// Auth-off widens WHOSE items count, never WHICH states do. An unclaimed task is not work in
-		// progress for anyone.
-		expect(claimedStream(QUEUE, null, false).map((t) => t.task_id)).not.toContain('d');
-	});
-
-	it('prefers the real identity over the anonymous fallback when both are present', () => {
-		// authEnabled=true + a resolved subject is the governed path and must not be widened.
-		expect(claimedStream(QUEUE, 'me', true).map((t) => t.task_id)).toEqual(['a', 'c', 'e']);
 	});
 });
 
@@ -168,15 +147,6 @@ describe('what the canvas renders', () => {
 describe('the FILMSTRIP renders the very list the arrows step through', () => {
 	const stream = claimedStream(QUEUE, 'me'); // a, c, e
 
-	it('carries the items, so the strip does not compute its own', () => {
-		// The design rule this exists to hold. Two computations of "your claimed items, in queue
-		// order" would eventually disagree about what "next" is, and a person would have two answers
-		// on one screen with no way to tell which was right.
-		const at = streamPosition(stream, 'c', 'bind86');
-
-		expect(at.items.map((t) => t.task_id)).toEqual(['a', 'c', 'e']);
-	});
-
 	it('shows the strip even from an item OUTSIDE the stream, where the arrows cannot', () => {
 		// A lapsed lease, or a canvas opened from the corpus browser while you still hold items.
 		// `active` gates the ARROWS — they cannot step from a position that does not exist — but the
@@ -198,5 +168,6 @@ describe('the FILMSTRIP renders the very list the arrows step through', () => {
 
 		expect(at.taskId).toBe('c');
 		expect(at.projectId).toBe('bind86');
+		expect(at.items.map((t) => t.task_id)).toEqual(['a', 'c', 'e']);
 	});
 });

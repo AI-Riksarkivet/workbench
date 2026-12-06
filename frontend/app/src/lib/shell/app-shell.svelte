@@ -8,7 +8,6 @@
 	import ActivityCenter from './activity-center.svelte';
 	import * as DropdownMenu from '@riksarkivet/ui/dropdown-menu';
 	import MenuLink from './menu-link.svelte';
-	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronRight, MoreHorizontal } from '@lucide/svelte';
 	import { gsap } from 'gsap';
 	import type { ActivityFeed, NavUser, PageNav } from './nav-config.ts';
@@ -109,11 +108,10 @@
 					};
 		}),
 	);
-	// A deep path does not fit a narrow row, so the MIDDLE of the trail folds behind an ellipsis menu
+	// A deep path does not fit one row, so the MIDDLE of the trail folds behind an ellipsis menu
 	// rather than squeezing every crumb into illegibility — and the current page, the one crumb worth
-	// keeping, is never the thing that disappears. Same breakpoint the rest of the shell folds on.
-	const narrow = new MediaQuery('max-width: 1023px');
-	const trail = $derived(collapseCrumbs(crumbs, narrow.current ? 2 : 4));
+	// keeping, is never the thing that disappears.
+	const trail = $derived(collapseCrumbs(crumbs, 4));
 	// Every crumb but the last is a link back up its own path; the last IS the current page, so it
 	// renders as text and carries aria-current instead.
 	const lastCrumbId = $derived(trail.tail.at(-1)?.id);

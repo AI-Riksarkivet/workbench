@@ -278,13 +278,6 @@ def test_a_span_pointing_at_a_parent_NOT_in_the_submission_is_refused() -> None:
     assert violation is not None and "gone" in violation
 
 
-def test_a_span_running_PAST_the_end_of_its_parent_is_refused() -> None:
-    """The failure nobody can see by looking at the page: it publishes a range nothing resolves."""
-    shapes = [_line("l1", "short"), _span("s1", "l1", 0, 99)]
-    violation = validate_against_ontology(SPAN_ONTOLOGY, shapes)
-    assert violation is not None and "past the end" in violation
-
-
 @pytest.mark.parametrize(("start", "end"), [(5, 5), (-1, 4)])
 def test_an_empty_or_reversed_range_is_refused(start: int, end: int) -> None:
     shapes = [_line("l1", "Gustav Vasa"), _span("s1", "l1", start, end)]

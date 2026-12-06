@@ -58,39 +58,6 @@ export function mediaText(task: TaskDetail): string {
 	return task.media.kind ?? '';
 }
 
-/** Every distinct value a column takes across the given tasks, sorted — the options a filter offers.
- *
- *  Derived from the DATA rather than a hardcoded list, so a corpus with an unexpected modality or a
- *  taxonomy nobody enumerated here still filters. Blank values are dropped: "filter by nothing" is
- *  what clearing the filter already means. */
-export function distinctValues(
-	tasks: readonly TaskDetail[],
-	of: (task: TaskDetail) => string,
-): string[] {
-	const seen = new Set<string>();
-	for (const task of tasks) {
-		for (const part of of(task).split(',')) {
-			const value = part.trim();
-			if (value) seen.add(value);
-		}
-	}
-	return [...seen].sort();
-}
-
-/** Does this task match a free-text query across its item columns?
- *
- *  Case-insensitive substring over the key, corpus, label and modality together, because a person
- *  typing into one box means "find this anywhere" — asking them which column it lives in is asking
- *  them to know the schema. */
-export function matchesText(task: TaskDetail, query: string): boolean {
-	const q = query.trim().toLowerCase();
-	if (!q) return true;
-	return [task.source.keys.join(' '), corpusText(task), labelText(task), mediaText(task)]
-		.join(' ')
-		.toLowerCase()
-		.includes(q);
-}
-
 // NOT DONE, and deliberately not faked: columns drawn from the corpus ROW itself — a date, a page
 // number, the transcribed text — which is what "filter to 1890s" needs. A task carries its row KEYS,
 // not the row, so those columns require joining the rows in from the viewer for the visible page (or

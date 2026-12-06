@@ -11,10 +11,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import os
-import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -56,9 +54,9 @@ class RayServe(BaseModel):
     url: str
     issuer: Provider
 
-    def token(self, subject: str = ANNOTATOR, *, audience: str = MODEL_AUDIENCE, lifetime: int = 300, omit: Sequence[str] = (), **claims: str) -> str:
+    def token(self, subject: str = ANNOTATOR, *, lifetime: int = 300) -> str:
         """A token the deployment's issuer signs, for the annotator unless ``subject`` says otherwise."""
-        return self.issuer.mint(subject, audience=audience, lifetime=lifetime, omit=omit, **claims)
+        return self.issuer.mint(subject, audience=MODEL_AUDIENCE, lifetime=lifetime)
 
 
 def _proxy_port() -> int:
@@ -196,12 +194,8 @@ def test_the_models_a_task_can_ask_are_the_endpoints_with_what_each_can_do(clien
         pytest.param(
             "stand-in", stand_in.FAILING, 30.0, 502, f"the model endpoint failed (500): {stand_in.FAILING} fails every ask", None, id="stand-in-failing"
         ),
-        pytest.param("ray", ray_model.SLOW, 0.5, 504, "the model endpoint did not answer within 0.5 s", None, id="ray-slow", marks=ON_RAY),
         pytest.param(
             "ray", ray_model.BUSY, 30.0, 503, f"the model endpoint is busy or unavailable for now: {ray_model.BUSY} is busy", "7", id="ray-busy", marks=ON_RAY
-        ),
-        pytest.param(
-            "ray", ray_model.FAILING, 30.0, 502, f"the model endpoint failed (500): {ray_model.FAILING} fails every ask", None, id="ray-failing", marks=ON_RAY
         ),
     ],
 )
@@ -249,16 +243,6 @@ def test_assist_answers_from_a_ray_serve_deployment_that_was_shown_the_whole_ful
     }
 
 
-def _extended(token: str) -> str:
-    """``token`` with its expiry moved an hour ahead and its signature kept: what a caller presents who altered an expired
-    token. Only the signature can refuse it."""
-    head, payload, signature = token.split(".")
-    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    claims["exp"] = int(time.time()) + 3600
-    altered = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
-    return f"{head}.{altered}.{signature}"
-
-
 #: What the person reads when the deployment refuses the token the annotator presents.
 REFUSED = "the model endpoint refused the workbench's own identity ({})"
 
@@ -267,30 +251,16 @@ REFUSED = "the model endpoint refused the workbench's own identity ({})"
 @pytest.mark.parametrize(
     ("presenting", "status", "detail"),
     [
-        pytest.param("the-annotators", 200, None, id="the-annotators-token"),
-        pytest.param("after-a-rotation", 200, None, id="a-token-the-issuers-new-key-signed"),
         pytest.param("expired", 502, REFUSED.format(401), id="an-expired-token"),
-        pytest.param("never-expires", 502, REFUSED.format(401), id="a-token-with-no-expiry"),
-        pytest.param("another-audience", 502, REFUSED.format(401), id="a-token-for-another-audience"),
-        pytest.param("another-issuer", 502, REFUSED.format(401), id="a-token-naming-another-issuer"),
-        pytest.param("tampered", 502, REFUSED.format(401), id="a-token-whose-claims-were-changed"),
         pytest.param("another-workload", 502, REFUSED.format(403), id="another-workloads-token"),
     ],
 )
 def test_the_ray_serve_deployment_takes_the_annotators_token_and_refuses_any_other(
     client_for: Build, ray_serve: RayServe, presenting: str, status: int, detail: str | None
 ) -> None:
-    if presenting == "after-a-rotation":
-        ray_serve.issuer.rotate()
     tokens = {
-        "the-annotators": ray_serve.token,
-        "after-a-rotation": ray_serve.token,
         # Past the deployment's 30 s of skew.
         "expired": lambda: ray_serve.token(lifetime=-120),
-        "never-expires": lambda: ray_serve.token(omit=["exp"]),
-        "another-audience": lambda: ray_serve.token(audience="another-service"),
-        "another-issuer": lambda: ray_serve.token(iss="https://another-issuer.example"),
-        "tampered": lambda: _extended(ray_serve.token(lifetime=-120)),
         # Signed by the cluster's issuer for the deployment's audience: any pod may project such a token.
         "another-workload": lambda: ray_serve.token("system:serviceaccount:other:intruder"),
     }

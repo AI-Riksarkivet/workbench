@@ -7,10 +7,6 @@
 	 * link that says otherwise opens with its default view, else its last arrangement, else the default
 	 * that fits it (`defaultLayout`): only the panels it can feed (`panelGates`).
 	 *
-	 * Below a tablet's width the dock shows the stacked arrangement instead (`defaultLayout(true)`), from
-	 * the moment the window crosses the breakpoint, whichever way: the person's own arrangement is kept,
-	 * saved and shown again once the window is wide, and the stacked one is never saved over it.
-	 *
 	 * THE ADDRESS IS THE VIEW (`#lib/dock/link.ts`): the search, the topic, the row opened, the graph's
 	 * entity, a plain table's set-ups and the node its rows are filtered to, the panels shown and the one
 	 * maximized are written into it as they change (replacing the
@@ -30,7 +26,6 @@
 	 * and the keyboard's `/` and Escape.
 	 */
 	import { onMount, tick, untrack } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
 	import type { LayoutConfig } from 'horizon-layout';
 	import { navigating, page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -135,10 +130,6 @@
 	}
 
 	let layout = $state<LayoutConfig | null>(null);
-	/** Whether the window is below a tablet's width, followed as it is resized. */
-	const narrow = new MediaQuery('width < 768px');
-	/** What the dock shows while narrow: the stacked arrangement, its edits kept for the page's life only. */
-	let narrowLayout = $state<LayoutConfig>(withLink(defaultLayout(true, fit())));
 	let session = $state.raw<WorkbenchSession | null>(null);
 	/** Why the stored layout could not be read; while set, nothing is saved over it. */
 	let unreadable = $state<string | null>(null);
@@ -230,8 +221,7 @@
 				}));
 			},
 			get shown() {
-				const shown = narrow.current ? narrowLayout : layout;
-				return shown === null ? [] : shownPanels(shown).filter(isPanelId);
+				return layout === null ? [] : shownPanels(layout).filter(isPanelId);
 			},
 			get views() {
 				if (views === null) return [];
@@ -292,10 +282,9 @@
 			},
 			remove: (viewId) => void views?.remove(viewId),
 			panelQuery: (panel) => {
-				const shown = narrow.current ? narrowLayout : layout;
-				if (shown === null || !isPanelId(panel))
+				if (layout === null || !isPanelId(panel))
 					return new URLSearchParams(location.search).toString();
-				const query = addressOf(revealPanel(shown, panel));
+				const query = addressOf(revealPanel(layout, panel));
 				query.delete('view');
 				return query.toString();
 			},
@@ -444,8 +433,8 @@
 		};
 	}
 
-	/** The first visit's arrangement: the wide one, which a narrow window shows stacked meanwhile. */
-	const firstLayout = (): LayoutConfig => defaultLayout(false, fit());
+	/** The first visit's arrangement. */
+	const firstLayout = (): LayoutConfig => defaultLayout(fit());
 
 	// A link to this same dataset (an in-app link, or Back and Forward to such a link's entry) does not remount
 	// the page: the panels it names are brought in front once it has landed. The page's own address writes are
@@ -457,7 +446,6 @@
 		if (!to || navigation.from === null || to.pathname !== location.pathname) return;
 		const link = readDockLink(to.searchParams);
 		if (layout !== null) layout = withLink(layout, link);
-		narrowLayout = withLink(narrowLayout, link);
 	});
 
 	// The address follows the view: written once the layout is restored, so the link that opened the page
@@ -466,7 +454,7 @@
 	// way: another dataset's load fills that state before this page unmounts, and writing then would put
 	// that dataset's view into this page's history entry.
 	$effect(() => {
-		const shown = narrow.current ? narrowLayout : layout;
+		const shown = layout;
 		if (shown === null || navigating.type !== null) return;
 		if (explore.dataset !== id || (!isPlain && graphExplorer.dataset !== id)) return;
 		if (isPlain && plain.facts?.id !== id) return;
@@ -594,11 +582,7 @@
 			</p>
 		{/if}
 		{#if layout}
-			{#if narrow.current}
-				<Dock bind:layout={narrowLayout} plain={isPlain} {gates} />
-			{:else}
-				<Dock bind:layout plain={isPlain} {gates} />
-			{/if}
+			<Dock bind:layout plain={isPlain} {gates} />
 		{/if}
 	</div>
 </div>

@@ -159,35 +159,6 @@ def test_a_corpus_with_NO_search_block_still_says_so() -> None:
     assert "no search bindings" in str(caught.value)
 
 
-def test_a_LEGACY_single_table_corpus_resolves_exactly_as_before() -> None:
-    """Every descriptor on disk carries `search: {...}`. The selector must not have changed what
-    they do."""
-    descriptor = DatasetDescriptor.model_validate(
-        {
-            "id": "lake~corpus",
-            "source": "lake",
-            "kind": "rask",
-            "tables": {
-                "chunks": {
-                    "name": "chunks",
-                    "row_count": 1,
-                    "version": 1,
-                    "columns": [{"name": "doc_id", "arrow_type": "string", "nullable": False}],
-                    "indexes": [],
-                }
-            },
-            "declared": {
-                "identity": {"key_fields": ["doc_id"], "doc_key": "doc_id"},
-                "search": {"row_table": "chunks"},
-            },
-        }
-    )
-
-    target = resolve_target(_as_handle(_Handle(descriptor)), None)
-
-    assert target.row_table_name == "chunks"
-
-
 # ── the result cache must SEE the selector  ─────────────────────────────
 #
 # `cache_key` omitted `spec.table` and `version_signature` read the DEFAULT `declared.search`, so

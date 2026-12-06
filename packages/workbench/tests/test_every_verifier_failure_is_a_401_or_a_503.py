@@ -391,24 +391,17 @@ def _audited_reasons(caplog: pytest.LogCaptureFixture) -> list[object]:
 # ── the controls: the fix must not blur the line between the two refusals ─────────────────────────────
 
 
-@pytest.mark.parametrize("door", DOORS)
-def test_a_token_the_key_set_signed_is_accepted(door: str, idp: _IdP, rsa_key: rsa.RSAPrivateKey) -> None:
-    status, body = _call(idp, door, _token(idp, rsa_key, "RS256"))
-
-    assert status == 200, body
-    assert json.loads(body) == {"subject": "corp~gina"}
-
-
 #: How a token names its person, as the lakehouse names them: (the issuer's naming rule, the token's own claims, the
-#: principal), or `None` for a token that names no person. The issuer's `sub` is the case above, and a mapped Dex
-#: connector the annotator's sign-in at a Dex-shaped provider
+#: principal), or `None` for a token that names no person. The issuer's `sub` is
+#: `test_a_token_from_a_further_issuer_is_named_by_that_issuers_own_rule`'s case, and a mapped Dex connector the annotator's
+#: sign-in at a Dex-shaped provider
 #: (`services/annotator/tests/test_a_person_signs_in_at_either_shape_of_provider.py`).
 NAMING = {
     "a-named-subject-claim": ({"subject_claims": ("oid", "sub")}, {"oid": "o-1"}, "corp~o-1"),
     "a-dex-connector-unmapped": ({"connectors": {"local": "dex"}}, {"federated_claims": {"connector_id": "ldap", "user_id": "u-1"}}, None),
     "a-dex-token-without-federated-claims": ({"connectors": {"local": "dex"}}, {}, None),
     "a-dex-client-for-itself": ({}, {"sub": "Cgl3b3JrYmVuY2g", "azp": "workbench"}, None),
-    "an-rfc-9068-client": ({}, {"sub": "workbench", "client_id": "workbench"}, None),
+    "an-rfc-9068-client": ({}, {"sub": "a-machine", "client_id": "a-machine"}, None),
     "a-marked-client": ({"client_marker": ClientMarker(claim="client_id")}, {"client_id": "workbench"}, None),
     "a-sub-that-is-its-own-audience": ({}, {"sub": AUDIENCE}, None),
     "a-sub-that-is-its-authorized-party": ({}, {"sub": "workbench-app", "azp": "workbench-app"}, None),

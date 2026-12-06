@@ -1,9 +1,8 @@
 <script lang="ts">
 	/**
 	 * The labeling canvas over a task's unit: the tool bar above, the items it walks down the left, the image with its
-	 * overlays in the middle and the review inspector on the right; below 740 px the inspector goes under the image and
-	 * the items collapse into the queue's arrows. It owns the controller and the keyboard; every child is controlled. The
-	 * page remounts it per task (`{#key}`), so each item loads fresh.
+	 * overlays in the middle and the review inspector on the right. It owns the controller and the keyboard; every child
+	 * is controlled. The page remounts it per task (`{#key}`), so each item loads fresh.
 	 *
 	 * KEYBOARD. A tool is chosen by its hotkey or its button, and `?` lists every key. The canvas itself is one focusable
 	 * region with a name: on it the arrow keys move a cursor over the image (Shift for ten times the step) and Space
@@ -249,12 +248,6 @@
 				: `${count} annotation${count === 1 ? '' : 's'}`,
 	);
 
-	// Measured by the layout below; until then the window's width, so a narrow page lays the canvas out stacked from its
-	// first frame rather than mounting the picture in the split and again under it (measured at 390 px: two stages
-	// built and the canvas ready after 3.9 s, against 1.9 s at 1440).
-	let width = $state(window.innerWidth);
-	/** Below the split's two minimums (420 + 320 px) the inspector goes under the image. */
-	const narrow = $derived(width < 740);
 	let helpOpen = $state(false);
 
 	// ── the keyboard's cursor, in image space ──
@@ -637,7 +630,7 @@
 			</Badge>
 			<TaskStreamNav {stream} label={walk.label} />
 			{#if media.kind === 'image'}
-				<ZoomControls target={controller} class={narrow ? 'bottom-10' : undefined} />
+				<ZoomControls target={controller} />
 			{/if}
 		</div>
 		{#if lane.length > 0}
@@ -662,52 +655,37 @@
 	<ComparePanel {controller} replicas={permissions.includes('can_review') ? replicas : []} />
 {/snippet}
 
-<div
-	class="flex min-h-0 w-full min-w-0 flex-1 flex-col"
-	bind:clientWidth={width}
-	data-layout={narrow ? 'stacked' : 'split'}
->
+<div class="flex min-h-0 w-full min-w-0 flex-1 flex-col">
 	<CanvasToolbar
 		{controller}
 		{exitHref}
-		{narrow}
 		unreadable={status === 'failed'}
 		onhelp={() => (helpOpen = true)}
 		kind={media.kind}
 	/>
 
-	{#if narrow}
-		<!-- Stacked: the image above, the inspector under it, the page scrolling in one direction (WCAG 2.2 1.4.10). -->
-		<div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-			<div class="h-[60vh] min-h-64 shrink-0">{@render viewer()}</div>
-			<div class="border-t">
-				<AnnotationSidebar {controller} head={taskPanel} />
-			</div>
+	<div class="flex min-h-0 flex-1">
+		<Filmstrip
+			items={walk.items}
+			activeTaskId={task.task_id}
+			projectId={task.project_id}
+			{link}
+			hrefOf={walk.hrefOf}
+			offset={walk.offset}
+			total={walk.total}
+			label={walk.stripLabel}
+		/>
+		<div class="min-w-0 flex-1">
+			<ResizableSplit storageKey="workbench-canvas" initial={0.72} minLeft={420} minRight={320}>
+				{#snippet left()}
+					{@render viewer()}
+				{/snippet}
+				{#snippet right()}
+					<AnnotationSidebar {controller} head={taskPanel} />
+				{/snippet}
+			</ResizableSplit>
 		</div>
-	{:else}
-		<div class="flex min-h-0 flex-1">
-			<Filmstrip
-				items={walk.items}
-				activeTaskId={task.task_id}
-				projectId={task.project_id}
-				{link}
-				hrefOf={walk.hrefOf}
-				offset={walk.offset}
-				total={walk.total}
-				label={walk.stripLabel}
-			/>
-			<div class="min-w-0 flex-1">
-				<ResizableSplit storageKey="workbench-canvas" initial={0.72} minLeft={420} minRight={320}>
-					{#snippet left()}
-						{@render viewer()}
-					{/snippet}
-					{#snippet right()}
-						<AnnotationSidebar {controller} head={taskPanel} />
-					{/snippet}
-				</ResizableSplit>
-			</div>
-		</div>
-	{/if}
+	</div>
 	<!-- The canvas's outcomes (a save, a relabel, a refusal, why it is read-only), said in a live region of one fixed
 	     line, so a notice coming or going never moves the canvas above it (the picture would be fitted again). -->
 	<div

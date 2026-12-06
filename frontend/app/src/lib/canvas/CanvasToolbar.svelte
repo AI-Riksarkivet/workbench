@@ -28,7 +28,6 @@
 	let {
 		controller,
 		exitHref,
-		narrow = false,
 		unreadable = false,
 		onhelp,
 		kind = null,
@@ -36,8 +35,6 @@
 		controller: AnnotatorController;
 		/** The way back: the project's queue. */
 		exitHref: string;
-		/** A narrow page: the bar wraps onto more rows rather than scrolling sideways (WCAG 2.2 1.4.10). */
-		narrow?: boolean;
 		/** The item's annotations could not be read: until then a canvas with no table is still loading. */
 		unreadable?: boolean;
 		/** Opens the list of the canvas's keys. */
@@ -79,10 +76,7 @@
 <!-- `overflow-x-auto` because a wide ontology can outrun a narrow canvas, and a bar that WRAPS moves the canvas down
      a row as tools appear. -->
 <div
-	class={cn(
-		'border-sidebar-border bg-sidebar flex w-full shrink-0 items-center gap-1 border-b px-2',
-		narrow ? 'min-h-11 flex-wrap py-1' : 'h-11 overflow-x-auto',
-	)}
+	class="border-sidebar-border bg-sidebar flex h-11 w-full shrink-0 items-center gap-1 overflow-x-auto border-b px-2"
 	role="toolbar"
 	aria-label="Labeling tools"
 	data-testid="annotator-toolbar"

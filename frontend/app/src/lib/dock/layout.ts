@@ -82,27 +82,17 @@ const tabGroup = (tabs: Id[]): TabGroupConfig => ({
  *   The views keep a share the person drags back.
  * - A plain table opens its rows and the row opened, nothing else.
  *
- * On a narrow screen (`narrow`) the results take most of the height, full width, and every other panel
- * shares the rest as tabs of one pane, the player in front: a pick opens it there. Split points stay inside
- * horizon-layout's minimums (a tenth of the width, a fifth of the height), or it renders no dock.
+ * Split points stay inside horizon-layout's minimums (a tenth of the width, a fifth of the height), or it
+ * renders no dock.
  */
-export function defaultLayout(narrow = false, fit: LayoutFit = EVERY_VIEW): LayoutConfig {
+export function defaultLayout(fit: LayoutFit = EVERY_VIEW): LayoutConfig {
 	const views = VIEW_PANELS.filter((id) => fit.gates[id] === null);
 	if (fit.kind === 'plain') {
 		return {
 			root: {
-				direction: narrow ? 'vertical' : 'horizontal',
+				direction: 'horizontal',
 				views: [tabGroup(['results']), tabGroup(['player'])],
 				splitPoints: [0.6],
-			},
-		};
-	}
-	if (narrow) {
-		return {
-			root: {
-				direction: 'vertical',
-				views: [tabGroup(['results']), tabGroup(['player', ...views])],
-				splitPoints: [0.55],
 			},
 		};
 	}

@@ -15,7 +15,6 @@ level. Fields are consistent across every call site, so a record never misses wh
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
 from enum import StrEnum
 from typing import Any, Final
 
@@ -42,7 +41,7 @@ class AuditOutcome(StrEnum):
 
 
 class AuditAction(StrEnum):
-    """The kit's closed action vocabulary: what its shared doors record (who was let in, a verdict, a data read).
+    """The kit's closed action vocabulary: what its shared doors record (who was let in, a verdict).
 
     An authorization verdict is ``AUTHZ`` and names the relation it decided in ``audit.relation``, so "every verdict on
     this object" is one filter however many relations the model grows. Each service records its own actions under a
@@ -52,7 +51,6 @@ class AuditAction(StrEnum):
 
     AUTHN = "authn"
     AUTHZ = "authz"
-    READ_DATA = "read_data"
 
 
 def configure_audit(*, enabled: bool) -> None:
@@ -63,44 +61,6 @@ def configure_audit(*, enabled: bool) -> None:
     startup. Without this call the logger inherits root (``WARNING``), so audit is OFF unless explicitly on.
     """
     _log.setLevel(logging.INFO if enabled else logging.CRITICAL + 1)
-
-
-#: What a read record names as its columns when the read was not narrowed to named ones.
-ALL_COLUMNS: Final = "all"
-
-
-def audit_read(
-    *,
-    subject: str,
-    resource: str,
-    version: int | None = None,
-    columns: Sequence[str] | None = None,
-    **fields: Any,
-) -> None:
-    """Record that a subject READ data — the question a lakehouse buyer expects answered (§ J1).
-
-    Every read is authorized, and without a record of it "was this table ever read by that subject" has no
-    answer even though allowing it was a deliberate decision.
-
-    NOT A MIDDLEWARE. A middleware sees the path and the principal
-    and nothing else, and `version` + `columns` are what make a read record worth keeping: only the
-    route knows which version it served and which columns it returned. So the doors call this, and this
-    fixes the action name and the field set — the part that makes the resulting log queryable.
-
-    ``columns`` is always recorded: the names joined, or :data:`ALL_COLUMNS` when the read named none, because an
-    absent field cannot be told apart from a door that forgot to say. It is joined rather than passed as a list
-    because the audit record is a FLAT structure by design (`audit()`'s own contract), and a nested value would land
-    differently in every sink.
-    """
-    audit(
-        AuditAction.READ_DATA,
-        AuditOutcome.SUCCESS,
-        subject=subject,
-        resource=resource,
-        **({"version": version} if version is not None else {}),
-        columns=",".join(columns) if columns else ALL_COLUMNS,
-        **fields,
-    )
 
 
 def audit(

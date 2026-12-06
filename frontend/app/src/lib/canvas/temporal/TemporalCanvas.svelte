@@ -164,8 +164,8 @@
 
 	// ── the annotations: a recording's rows are read here; a video's with its frame, through the stage ──
 	let alive = true;
-	/** What this canvas attached the controller to: a canvas mounted again (the page narrowing moves it) attaches its
-	 *  own before this one is destroyed, and this one must not take that away. A video's shapes are let go of by the
+	/** What this canvas attached the controller to: a canvas mounted again (the task page keys it on its task) may attach
+	 *  its own before this one is destroyed, and this one must not take that away. A video's shapes are let go of by the
 	 *  stage that drew them (`onstage`), before they are destroyed. */
 	let attachedTable: unknown = null;
 	onDestroy(() => {

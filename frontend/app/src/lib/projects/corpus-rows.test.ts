@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { indexRows, keyString, rowFor, rowKeyFor, rowKeysFor, rowText } from './corpus-rows.ts';
+import { indexRows, keyString, rowFor, rowKeyFor, rowKeysFor } from './corpus-rows.ts';
 
 const task = (keys: string[]) => ({ source: { keys } });
 const KEY_FIELDS = ['doc_id', 'speech_id', 'chunk_id'];
@@ -92,32 +92,5 @@ describe('associating returned rows back to tasks', () => {
 		const b = keyString(['vol', '1/2']);
 
 		expect(a).not.toBe(b);
-	});
-});
-
-describe('making the row reachable from the free-text filter', () => {
-	it('includes the row values, which is what "filter to the 1890s" needs', () => {
-		const text = rowText({ doc_id: 'a', speech_id: 1, year: 1893, title: 'Riksdag' }, KEY_FIELDS);
-
-		expect(text).toContain('1893');
-		expect(text).toContain('Riksdag');
-	});
-
-	it('EXCLUDES the key fields, so a doc-id search does not match every field on that row', () => {
-		const text = rowText({ doc_id: 'vol-1', speech_id: 1, chunk_id: 0, year: 1893 }, KEY_FIELDS);
-
-		expect(text).not.toContain('vol-1');
-	});
-
-	it('skips nested values rather than stringifying them into noise', () => {
-		// `alignments` rides on every hit and would otherwise dump "[object Object]" — or worse, a
-		// whole serialized array — into the searchable text of every row.
-		const text = rowText({ doc_id: 'a', alignments: [{ w: 'x' }], year: 1893 }, KEY_FIELDS);
-
-		expect(text.trim()).toBe('1893');
-	});
-
-	it('is empty for a task with no row, never the string "null"', () => {
-		expect(rowText(null, KEY_FIELDS)).toBe('');
 	});
 });

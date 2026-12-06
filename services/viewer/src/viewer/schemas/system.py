@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class VllmPing(BaseModel):
@@ -59,23 +59,3 @@ class FilterColumn(BaseModel):
 
     name: str
     type: ColumnKind
-
-
-class DocumentSummary(BaseModel):
-    """One row of the documents gallery (archival metadata + duration)."""
-
-    doc_id: str
-    audio_path: str
-    duration: float | None = None
-    referenskod: str | None = None
-    namn: str | None = None
-    bildid: str | None = None
-    extraid: str | None = None
-
-
-class DocumentsResponse(BaseModel):
-    """A page of the documents gallery."""
-
-    total: int
-    page: int
-    docs: list[DocumentSummary] = Field(default_factory=list)

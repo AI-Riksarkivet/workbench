@@ -17,9 +17,7 @@ import * as v from 'valibot';
 import {
 	corpusText,
 	datasetShortNames,
-	distinctValues,
 	labelText,
-	matchesText,
 	mediaText,
 	predictedLabels,
 } from './item-columns.ts';
@@ -122,12 +120,6 @@ describe('the label column', () => {
 
 		expect(labelText(t)).toBe('letter');
 	});
-
-	it('is a STRING, because the table sorts on a scalar', () => {
-		// An array accessor sorts by reference — an order that looks arbitrary and is stable enough
-		// that nobody notices it is wrong.
-		expect(typeof labelText(task())).toBe('string');
-	});
 });
 
 describe('the corpus and modality columns', () => {
@@ -145,72 +137,6 @@ describe('the corpus and modality columns', () => {
 
 	it('reads the modality off media.kind', () => {
 		expect(mediaText(task({ media: { kind: 'audio' } }))).toBe('audio');
-	});
-});
-
-describe('the filter options come from the DATA', () => {
-	it('lists each distinct value once, sorted', () => {
-		const tasks = [
-			task({ prediction: [{ shape_type: 'tag', label: 'letter' }] }),
-			task({ prediction: [{ shape_type: 'tag', label: 'envelope' }] }),
-			task({ prediction: [{ shape_type: 'tag', label: 'letter' }] }),
-		];
-
-		expect(distinctValues(tasks, labelText)).toEqual(['envelope', 'letter']);
-	});
-
-	it('SPLITS a multi-label cell so each label is offered separately', () => {
-		// Otherwise the dropdown offers "letter, stamp" as one option, which matches nothing when
-		// filtering for either.
-		const tasks = [
-			task({
-				prediction: [
-					{ shape_type: 'tag', label: 'letter' },
-					{ shape_type: 'bbox', label: 'stamp' },
-				],
-			}),
-		];
-
-		expect(distinctValues(tasks, labelText)).toEqual(['letter', 'stamp']);
-	});
-
-	it('offers nothing for a column no task fills', () => {
-		expect(distinctValues([task()], labelText)).toEqual([]);
-	});
-});
-
-describe('free-text search across the item columns', () => {
-	it('matches the item key', () => {
-		expect(matchesText(task(), 'doc/1')).toBe(true);
-	});
-
-	it('matches the label', () => {
-		expect(
-			matchesText(task({ prediction: [{ shape_type: 'tag', label: 'letter' }] }), 'lett'),
-		).toBe(true);
-	});
-
-	it('matches the corpus', () => {
-		expect(
-			matchesText(task({ source: { kind: 'chunks', keys: ['k'], where: 'vasa' } }), 'vas'),
-		).toBe(true);
-	});
-
-	it('is case-insensitive', () => {
-		expect(
-			matchesText(task({ prediction: [{ shape_type: 'tag', label: 'Letter' }] }), 'lETT'),
-		).toBe(true);
-	});
-
-	it('an empty query matches everything, rather than nothing', () => {
-		// The difference between "no filter" and "filter for the empty string" — getting it backwards
-		// empties the table the moment someone clears the box.
-		expect(matchesText(task(), '')).toBe(true);
-		expect(matchesText(task(), '   ')).toBe(true);
-	});
-
-	it('does not match what is not there', () => {
-		expect(matchesText(task(), 'nonsense')).toBe(false);
 	});
 });
 

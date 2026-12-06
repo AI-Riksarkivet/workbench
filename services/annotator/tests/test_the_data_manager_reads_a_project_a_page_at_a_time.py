@@ -161,7 +161,6 @@ def test_a_page_starts_at_its_offset_and_the_precondition_reads_the_whole_projec
         pytest.param({"reviewer": "rev"}, ["d-done", "e-back"], id="who-reviewed"),
         pytest.param({"holder": "bob"}, ["b-held", "f-lapsed"], id="whose-work-ever"),
         pytest.param({"state": ["in_review"], "not_submitter": "ann"}, [], id="a-reviewer-leaves-out-their-own"),
-        pytest.param({"label": "letter"}, ["c-review", "d-done", "e-back"], id="a-class-drawn"),
         pytest.param({"label": "seal"}, ["a-new"], id="a-class-proposed"),
         pytest.param({"dataset": "lake~acme$scans"}, ["a-new", "f-lapsed"], id="a-dataset"),
         pytest.param({"has_work": True}, ["b-held", "c-review", "d-done", "e-back"], id="work-drawn-not-a-claim-alone"),

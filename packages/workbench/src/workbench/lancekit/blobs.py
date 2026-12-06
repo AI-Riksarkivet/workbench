@@ -9,7 +9,7 @@ from __future__ import annotations
 import pyarrow as pa
 
 
-__all__ = ["BLOB_V2_EXTENSION_NAME", "blob_field_names", "is_blob_field"]
+__all__ = ["BLOB_V2_EXTENSION_NAME", "is_blob_field"]
 
 BLOB_V2_EXTENSION_NAME = "lance.blob.v2"
 
@@ -20,8 +20,3 @@ def is_blob_field(field: pa.Field) -> bool:
         return True
     metadata = field.metadata or {}
     return metadata.get(b"ARROW:extension:name") == BLOB_V2_EXTENSION_NAME.encode()
-
-
-def blob_field_names(schema: pa.Schema) -> list[str]:
-    """Names of the blob-v2 columns in ``schema``, empty when there are none."""
-    return [field.name for field in schema if is_blob_field(field)]

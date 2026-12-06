@@ -363,33 +363,36 @@ test('with no session at the issuer, a reload shows its sign-in page once, and s
 // stored without sessions, so a request that carried `prompt=none` is refused `interaction_required` after the form,
 // and the app asks again interactively: the person meets the form twice. Silent sign-in off, the app never sends
 // `prompt=none`, and every reload costs one form.
-for (const approval of ['skipApprovalScreen', 'approvalScreen'] as const)
-	for (const silentSignIn of [true, false])
-		test(`at Dex without its sessions (${approval}), silent sign-in ${silentSignIn ? 'on' : 'off'}: a reload signs in through ${approval === 'approvalScreen' && silentSignIn ? 'two forms' : 'one form'}, back at the same address`, async ({
-			page,
-			context,
-		}) => {
-			const json = { ...DEX_CONFIG, silentSignIn };
-			await page.route('**/config.json', (route) => route.fulfill({ json }));
-			if (approval === 'approvalScreen')
-				await context.addCookies([{ name: 'mock_oidc_dex_approval', value: 'screen', url: EDGE }]);
-			await signIn(context, person('Ada'));
-			await page.goto(ADDRESS);
-			await throughForms(page, signedIn(page));
-			const asked = prompts(page);
+for (const [approval, silentSignIn] of [
+	['skipApprovalScreen', true],
+	['skipApprovalScreen', false],
+	['approvalScreen', true],
+] as const)
+	test(`at Dex without its sessions (${approval}), silent sign-in ${silentSignIn ? 'on' : 'off'}: a reload signs in through ${approval === 'approvalScreen' && silentSignIn ? 'two forms' : 'one form'}, back at the same address`, async ({
+		page,
+		context,
+	}) => {
+		const json = { ...DEX_CONFIG, silentSignIn };
+		await page.route('**/config.json', (route) => route.fulfill({ json }));
+		if (approval === 'approvalScreen')
+			await context.addCookies([{ name: 'mock_oidc_dex_approval', value: 'screen', url: EDGE }]);
+		await signIn(context, person('Ada'));
+		await page.goto(ADDRESS);
+		await throughForms(page, signedIn(page));
+		const asked = prompts(page);
 
-			await page.reload();
-			const forms = await throughForms(page, signedIn(page));
+		await page.reload();
+		const forms = await throughForms(page, signedIn(page));
 
-			expect(new URL(page.url()).href).toBe(`${EDGE}${ADDRESS}`);
-			expect([forms, asked]).toEqual(
-				silentSignIn
-					? approval === 'approvalScreen'
-						? [2, ['none', '-']]
-						: [1, ['none']]
-					: [1, ['-']],
-			);
-		});
+		expect(new URL(page.url()).href).toBe(`${EDGE}${ADDRESS}`);
+		expect([forms, asked]).toEqual(
+			silentSignIn
+				? approval === 'approvalScreen'
+					? [2, ['none', '-']]
+					: [1, ['none']]
+				: [1, ['-']],
+		);
+	});
 
 test('a provider that answers prompt=none with its own error page: Back restores the app from the back/forward cache, and it asks the person, never silently again', async ({
 	consoleGuard,

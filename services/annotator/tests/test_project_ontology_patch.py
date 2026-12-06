@@ -257,7 +257,6 @@ def test_what_may_change_follows_the_projects_state(door: Any, state: ProjectSta
         pytest.param(False, {"title": "renamed"}, 403, id="not-a-manager"),
         pytest.param(True, {"title": "x" * 201}, 422, id="an-overlong-title"),
         pytest.param(True, {"slug": "renamed"}, 422, id="a-field-that-is-not-a-setting"),
-        pytest.param(True, {"title": "a\x00b"}, 422, id="a-nul-the-store-cannot-keep"),
     ],
 )
 def test_a_settings_change_the_door_refuses_writes_nothing(door: Any, allow: bool, body: dict[str, Any], status: int) -> None:

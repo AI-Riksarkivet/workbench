@@ -8,8 +8,6 @@ escaped by doubling single quotes at render time; field names are trusted config
 (descriptor bindings), never user input.
 """
 
-from collections.abc import Iterable
-
 
 def quote_literal(value: object) -> str:
     """Render a Python value as a SQL literal — strings quoted + escaped, numbers
@@ -24,23 +22,6 @@ def quote_literal(value: object) -> str:
 def eq(field: str, value: object) -> str:
     """``field = <literal>``."""
     return f"{field} = {quote_literal(value)}"
-
-
-def ne(field: str, value: object) -> str:
-    """``field != <literal>``."""
-    return f"{field} != {quote_literal(value)}"
-
-
-def isin(field: str, values: Iterable[object]) -> str:
-    """``field IN (<literals>)`` — deduped + sorted so the predicate is deterministic
-    regardless of input order (stable across retries, cache-friendly).
-
-    Raises ``ValueError`` on an empty iterable: ``IN ()`` is invalid SQL at every
-    consuming seam, so emptiness must be handled by the caller (skip the clause)."""
-    rendered = sorted({quote_literal(v) for v in values})
-    if not rendered:
-        raise ValueError("isin() requires at least one value")
-    return f"{field} IN ({', '.join(rendered)})"
 
 
 def and_(*clauses: str) -> str:

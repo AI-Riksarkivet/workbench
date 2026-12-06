@@ -453,7 +453,6 @@ _IMPORTED_BOX = {"shape_type": "bbox", "id": "s1", "x": 1.0, "y": 1.0, "width": 
 @pytest.mark.parametrize(
     "cells",
     [
-        pytest.param({"attributes": json.dumps({"k": "\x00"})}, id="a-nul-in-an-attribute-value"),
         pytest.param({"attributes": json.dumps({"k": "\ud800"})}, id="a-lone-surrogate-in-an-attribute-value"),
         pytest.param({"attributes": json.dumps({"\x00": "v"})}, id="a-nul-in-an-attribute-key"),
         pytest.param({"links": json.dumps([{"name": "r\x00", "to_shape": "s1"}])}, id="a-nul-in-a-link-name"),

@@ -11,10 +11,3 @@ export function datasetParts(id: string): { source: string | null; namespace: st
 	const namespace = id.slice(at + 1);
 	return { source: id.slice(0, at), namespace: namespace === '' ? null : namespace };
 }
-
-/** `source · namespace`, or the source alone for its root. */
-export function datasetLabel(id: string): string {
-	const { source, namespace } = datasetParts(id);
-	if (source === null) return id;
-	return namespace === null ? source : `${source} · ${namespace}`;
-}

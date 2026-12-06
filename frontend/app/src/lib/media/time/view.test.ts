@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampView, follow, panBy, timeOfX, xOf, zoomAt } from './view.ts';
+import { clampView, follow, panBy, xOf, zoomAt } from './view.ts';
 
 describe('a view of the time axis', () => {
 	it('zooms about a moment, which stays where it was on the axis', () => {
@@ -21,9 +21,5 @@ describe('a view of the time axis', () => {
 		const view = { start: 0, end: 10 };
 		expect(follow(view, 5, 100)).toBe(view);
 		expect(follow(view, 12, 100, 0.1)).toEqual({ start: 3, end: 13 });
-	});
-
-	it('reads a pointer’s x back as the moment it is at', () => {
-		expect(timeOfX({ start: 2, end: 4 }, 50, 100)).toBe(3);
 	});
 });

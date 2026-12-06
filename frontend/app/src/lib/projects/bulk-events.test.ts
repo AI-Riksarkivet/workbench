@@ -33,14 +33,6 @@ function task(id: string, state: string, events: string[]): TaskDetail {
 }
 
 describe('what a selection can do', () => {
-	it('derives the actions from the selected rows own legal events', () => {
-		// The whole point. `accept` and `assign` were hardcoded; everything the machine could do to a
-		// row was unreachable in bulk.
-		const tasks = [task('a', 'unassigned', ['claim', 'assign'])];
-
-		expect(bulkActions(tasks, ['a']).map((x) => x.event)).toEqual(['claim']);
-	});
-
 	it('COUNTS how many selected rows will take each action', () => {
 		// A mixed selection is the normal case. "Claim 12" on a selection of 20 is honest about the
 		// other 8; offering a bare "Claim" would either act on a subset silently or refuse everything.

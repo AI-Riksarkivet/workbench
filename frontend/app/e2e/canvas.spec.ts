@@ -39,13 +39,12 @@ async function ready(page: Page): Promise<void> {
 /** Open the item's labeling page and wait for the canvas to be ready, and, beside it, for the filmstrip the queue's
  *  read fills: the canvas refits the picture when the strip takes its width, and a click aimed before that lands
  *  beside the shape. */
-async function openItem(page: Page, { strip = true } = {}): Promise<void> {
+async function openItem(page: Page): Promise<void> {
 	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
 	await ready(page);
-	if (strip)
-		await expect(
-			page.getByRole('navigation', { name: 'Your claimed items' }).getByRole('link'),
-		).toHaveCount(2);
+	await expect(
+		page.getByRole('navigation', { name: 'Your claimed items' }).getByRole('link'),
+	).toHaveCount(2);
 }
 
 /** Plant a fault on one service path for one person (`mock-services.ts`'s `/__fault`). */
@@ -1466,27 +1465,6 @@ test('the picture is refitted and centred when the canvas’s box changes before
 			);
 		})
 		.toBeLessThanOrEqual(2);
-});
-
-test('at 390 and 320 px the inspector goes under the picture and nothing scrolls sideways', async ({
-	page,
-	context,
-}) => {
-	await as(context, 'Annotator');
-	for (const width of [390, 320]) {
-		await page.setViewportSize({ width, height: 800 });
-		await openItem(page, { strip: false });
-		await expect(page.locator('[data-layout="stacked"]')).toBeVisible();
-		await expect(page.getByRole('navigation', { name: 'Your claimed items' })).toHaveCount(0);
-		const overflow = await page.evaluate(() => {
-			const toolbar = document.querySelector('[role="toolbar"]');
-			return {
-				page: document.documentElement.scrollWidth - innerWidth,
-				toolbar: toolbar ? toolbar.scrollWidth - toolbar.clientWidth : -1,
-			};
-		});
-		expect(overflow, `at ${width} px`).toEqual({ page: 0, toolbar: 0 });
-	}
 });
 
 test('a picture the viewer could not sign is signed again by Try again', async ({

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { getHealth } from './api';
-import { resetApiBase } from './base';
+import { resetTransport } from './base';
 
 /**
  * `/api/health` answers 200 with `db: null` when the media service is up but no corpus dataset resolves,
@@ -10,7 +10,7 @@ import { resetApiBase } from './base';
  * 2026-07-28, defect 4), so the backend answers 200 with `db: null` and `db_error`, and each encoder only as reachable or
  * not. A strict client would turn that 200 into a parse error, so the client half is pinned here.
  */
-beforeEach(() => resetApiBase());
+beforeEach(() => resetTransport());
 
 /** A fetch that answers one JSON body with 200, the way the degraded probe really does. */
 function respondWith(body: unknown): typeof fetch {
@@ -39,6 +39,9 @@ describe('health with no dataset loaded', () => {
 		// The reason must survive parsing: it is what lets the UI say "no dataset" instead of guessing
 		// "unreachable".
 		expect(health.db_error).toBe('no dataset could be read');
+		// The search modes gate on `embed.ok`, so the encoders' reading must survive with no dataset too.
+		expect(health.embed.ok).toBe(false);
+		expect(health.rerank.ok).toBe(false);
 	});
 
 	it('parses a 200 that omits db entirely', async () => {
@@ -46,16 +49,6 @@ describe('health with no dataset loaded', () => {
 		// probe is the last place that should fail closed on a missing optional field.
 		const health = await getHealth(respondWith({ embed: DEAD_PING, rerank: DEAD_PING }));
 		expect(health.db ?? null).toBeNull();
-	});
-
-	it('still reports encoder capability when there is no dataset', async () => {
-		// The zone gates its Meaning/Hybrid search modes on `embed.ok`. While health 404'd, the store's
-		// reading stayed null and the modes fell back to "assume available" — offering a mode that 503s.
-		const health = await getHealth(
-			respondWith({ db: null, db_error: 'x', embed: DEAD_PING, rerank: DEAD_PING }),
-		);
-		expect(health.embed.ok).toBe(false);
-		expect(health.rerank.ok).toBe(false);
 	});
 
 	it('still parses a fully healthy response', async () => {

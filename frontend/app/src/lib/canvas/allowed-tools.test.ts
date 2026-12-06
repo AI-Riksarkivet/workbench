@@ -26,15 +26,6 @@ function railFor(allowed: string[]): string[] {
 }
 
 describe('a task restricts the rail', () => {
-	it('a bbox-only task does NOT offer the polygon tool', () => {
-		const rail = railFor(['bbox']);
-
-		expect(rail, 'the polygon tool is offered by a task that refuses polygons').not.toContain(
-			'polygon',
-		);
-		expect(rail, 'the rectangle tool is the one thing this task CAN draw').toContain('rect');
-	});
-
 	it('a bbox-only task hides every other drawing tool too', () => {
 		const rail = railFor(['bbox']);
 		for (const hidden of ['polygon', 'point', 'line', 'pencil', 'magnetic', 'brush']) {

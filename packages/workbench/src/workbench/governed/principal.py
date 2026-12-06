@@ -86,11 +86,6 @@ class Principal(BaseModel):
         """
         return f"user:{quote(self.key, safe='')}"
 
-    @property
-    def is_service(self) -> bool:
-        """Whether the cluster's service-account issuer vouched for it: a service account, whose signing key it names."""
-        return self.idp_id == SERVICE_ACCOUNT_IDP
-
 
 def is_principal(value: str) -> bool:
     """Whether `value` is a principal key: a well-formed `<idp-id>~<subject>`."""

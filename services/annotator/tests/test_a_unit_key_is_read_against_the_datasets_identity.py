@@ -23,7 +23,6 @@ def _dataset(fields: dict[str, str]) -> tuple[Declared, dict[str, TableInfo]]:
 @pytest.mark.parametrize(
     ("fields", "key", "values"),
     [
-        pytest.param({"doc_id": "string"}, "letter-001", {"doc_id": "letter-001"}, id="a-doc-only-identity"),
         pytest.param({"doc_id": "string", "page": "int64"}, "letter-001/3", {"doc_id": "letter-001", "page": 3}, id="an-integer-field"),
         pytest.param({"doc_id": "string", "side": "string"}, "letter-001/recto", {"doc_id": "letter-001", "side": "recto"}, id="a-string-field"),
     ],

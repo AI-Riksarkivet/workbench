@@ -152,33 +152,6 @@ for (const { kind, shows } of [
 	});
 }
 
-test('a dock narrowed past the breakpoint stacks its panels, and widened again shows the person’s own', async ({
-	page,
-	context,
-}) => {
-	await signIn(context, person('Ada'));
-	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.goto('/datasets/lake~acme%24letters');
-	const search = page.getByRole('searchbox');
-	const player = page.getByRole('region', { name: 'Player' });
-	await expect(player).toBeVisible();
-	/** Whether the Player sits beside the Results (wide) rather than under them (stacked); null while either is
-	 *  not laid out (the dock remounts its panels as it rearranges them). */
-	const beside = async (): Promise<boolean | null> => {
-		const [p, s] = [await player.boundingBox(), await search.boundingBox()];
-		return p && s ? p.x > s.x + 100 : null;
-	};
-	await expect.poll(beside).toBe(true);
-
-	await page.setViewportSize({ width: 390, height: 844 });
-	await expect.poll(beside).toBe(false);
-	const stacked = (await player.boundingBox())!;
-	expect(stacked.y).toBeGreaterThan((await search.boundingBox())!.y);
-
-	await page.setViewportSize({ width: 1440, height: 900 });
-	await expect.poll(beside).toBe(true);
-});
-
 test('the hits are a list, a grid or a table, and a still-image dataset offers no clip to play', async ({
 	page,
 	context,

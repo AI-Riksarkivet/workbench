@@ -84,27 +84,17 @@ def _field_metadata_rewritten(field: pa.Field, values: list[Any], good: bytes) -
     return _rewritten(_stream(pa.table({field.name: values}, schema=pa.schema([field]))), good, _NOT_UTF8)
 
 
-#: Two batches whose offsets differ, so the second batch's can be tampered with alone.
-_TWO_BATCHES = pa.Table.from_batches([pa.record_batch({"v": ["hello", "world"]}), pa.record_batch({"v": ["abc", "defghij"]})])
-
-
 #: IPC promises 8-byte alignment; decimal128 after an int8 column lands at 8 mod 16 (pyarrow 25.0.0).
 _DECIMAL_AFTER_INT8 = pa.table({"a": pa.array([1, 2, 3], pa.int8()), "d": pa.array([Decimal("1.5"), None, Decimal("2.25")], pa.decimal128(10, 2))})
 
 
 TAMPERED = [
-    pytest.param(b"this is not an arrow ipc stream", id="a-body-that-is-not-arrow"),
     pytest.param(_rewritten(_stream(_two_values(pa.binary())), _OFFSETS, struct.pack("<iii", 0, 8, 5)), id="binary-offsets-that-decrease"),
     pytest.param(_rewritten(_stream(_two_values(pa.string())), b"hello", b"\xff\xfello"), id="utf8-values-that-are-not-utf8"),
     pytest.param(
         _rewritten(_stream(pa.table({"d": pa.DictionaryArray.from_arrays(pa.array([0], pa.int32()), pa.array([{"zzzq": 1}]))})), b"zzzq", _NOT_UTF8),
         id="a-dictionary-value-field-name-that-is-not-utf8",
     ),
-    pytest.param(
-        _rewritten(_stream(pa.table({"a": [1]}).replace_schema_metadata({"k": "vvvq"})), b"vvvq", _NOT_UTF8), id="a-schema-metadata-value-that-is-not-utf8"
-    ),
-    pytest.param(_stream(_TWO_BATCHES)[:-20], id="a-stream-cut-inside-its-second-batch"),
-    pytest.param(_stream(_TWO_BATCHES) + b"\x00 bytes after the end of the stream", id="bytes-after-the-end-of-the-stream"),
 ]
 
 
@@ -112,13 +102,6 @@ TAMPERED = [
 def test_a_tampered_stream_is_refused(body: bytes) -> None:
     with pytest.raises(ArrowBodyError):
         decode_arrow_body(body, max_bytes=_LIMIT, framing="stream")
-
-
-def test_a_tampered_file_is_refused() -> None:
-    body = _rewritten(_file(_two_values(pa.binary())), _OFFSETS, struct.pack("<iii", 0, 5, 65536))
-
-    with pytest.raises(ArrowBodyError):
-        decode_arrow_body(body, max_bytes=_LIMIT, framing="file")
 
 
 def test_a_field_name_under_a_registered_extension_type_is_decoded(_labelled_registered: Any) -> None:

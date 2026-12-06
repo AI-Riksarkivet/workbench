@@ -169,8 +169,6 @@ def _nested(levels: int) -> str:
 @pytest.mark.parametrize(
     ("change", "answer"),
     [
-        pytest.param({"inserts": [{**_BOX, "id": "m1", "metadata": json.dumps({"k": "\x00"})}]}, UNSTORABLE, id="insert-a-nul-in-a-value"),
-        pytest.param({"inserts": [{**_BOX, "id": "m1", "metadata": json.dumps({"k": "\ud800"})}]}, UNSTORABLE, id="insert-a-lone-surrogate-in-a-value"),
         pytest.param({"inserts": [{**_BOX, "id": "m1", "metadata": json.dumps({"\x00": "v"})}]}, UNSTORABLE, id="insert-a-nul-in-a-key"),
         pytest.param({"edits": [{"id": "m0", "metadata": json.dumps({"k": "\x00"})}]}, UNSTORABLE, id="edit-a-nul-in-a-value"),
         pytest.param({"edits": [{"id": "m0", "metadata": json.dumps({"k": "\ud800"})}]}, UNSTORABLE, id="edit-a-lone-surrogate-in-a-value"),

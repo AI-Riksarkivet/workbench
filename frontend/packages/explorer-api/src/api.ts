@@ -38,7 +38,7 @@ export {
 } from './descriptor';
 export { cellValue, Rows } from './arrow';
 export { ChunkReader, overlaps, type Box, type ChunkRef } from './chunks';
-export { apiUrl, setApiBase, setTransport, type Fetcher, type Transport } from './base';
+export { apiUrl, setTransport, type Fetcher, type Transport } from './base';
 
 /** A search or browse result row, as a list builds it from the answer's columns. Field access goes through
  *  the active {@link DatasetView}. */
@@ -97,24 +97,18 @@ export class ApiError extends Error {
 // { title, errors:[...] } with no string `detail`. Parse both keys.
 const ProblemSchema = v.object({ detail: v.optional(v.string()), title: v.optional(v.string()) });
 
-/** Which backend a BFF path proxies to. The media plane fans out to THREE services, so a bare
- *  "502 Bad Gateway" tells an operator nothing — it does not even say which one to go look at.
+/** Which service a path belongs to: search's door, else the viewer, which owns the rest. The media plane
+ *  fans out to more than one service, so a bare "502 Bad Gateway" tells an operator nothing — it does not
+ *  even say which one to go look at.
  *
- *  Seen for real: the annotator rendered `api 502: Bad Gateway` with a Retry button and no documents,
- *  and the cause was the VIEWER being OOM-killed while serving thumbnails. Nothing in the message
- *  pointed there. Derived from the request path rather than threaded through every call site, because
- *  the path is already on the Response and the mapping is a property of the BFF routes, not of callers.
- *  Kept in sync with `microfrontends/{media,annotator}/src/routes/api/**`. */
+ *  Seen for real: a page rendered `api 502: Bad Gateway` with a Retry button and no documents, and the
+ *  cause was the VIEWER being OOM-killed while serving thumbnails. Nothing in the message pointed there.
+ *  Derived from the request path rather than threaded through every call site, because the path is
+ *  already on the Response. Every path this client asks is the viewer's or search's, so defaulting to the
+ *  viewer names a newly added viewer path correctly without touching this function. */
 export function upstreamFor(path: string): string | null {
-	const api = path.replace(/^\/(explorer|annotator)/, '');
-	if (!api.startsWith('/api/')) return null;
-	// Mirrors the BFF's own route shape: a few specific domains, and a catch-all. The catch-all
-	// (`api/[...path]/+server.ts`) is `makeViewerProxy(env)` in BOTH zones, so defaulting to the viewer is
-	// the routing table rather than a guess — and it means a newly added viewer path is named correctly
-	// without touching this function.
-	if (api.startsWith('/api/search')) return 'search';
-	if (api.startsWith('/api/annotations')) return 'annotator';
-	if (api.startsWith('/api/assist') || api.startsWith('/api/config')) return 'assist';
+	if (!path.startsWith('/api/')) return null;
+	if (path.startsWith('/api/search')) return 'search';
 	return 'viewer';
 }
 

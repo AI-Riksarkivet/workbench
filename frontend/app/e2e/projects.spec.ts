@@ -1246,22 +1246,6 @@ test('a manager changes the settings, switches on automatic acceptance, and read
 	await expect(page).toHaveURL(/tab=settings/);
 });
 
-test('the review tab lists the work waiting for the reviewer by its annotators’ names, and none of their own', async ({
-	page,
-	context,
-}) => {
-	await as(context, 'Reviewer');
-	await page.goto('/projects/judging?tab=review');
-
-	await expect(page.getByTestId('review-waiting')).toHaveText('3 items wait for your review.');
-	const list = page.getByTestId('review-list');
-	await expect(list.getByTestId('person')).toHaveText(['Alma Alpha', 'Bert Beta', 'Sam Else']);
-	await expect(page.getByTestId('review-start')).toHaveAttribute(
-		'href',
-		/\/projects\/judging\/tasks\/judging-a\?of=3&pass=review&project=judging$/,
-	);
-});
-
 // THE JUDGE (ADR 0026): `vetting` names the stand-in judge, which doubts every caption (suggesting a figure) and an item
 // nobody labelled; `appeals` names the stand-in that fails every ask (`e2e/mock-projects.ts`).
 const judgeAsks = async (page: Page, who: MockIdentity): Promise<Call[]> =>
@@ -1329,11 +1313,16 @@ test('a project with no judge lists its review as it does without one, and says 
 	await page.goto('/projects/judging?tab=review');
 
 	await expect(page.getByTestId('review-judge')).toHaveText('This project has no judge.');
+	await expect(page.getByTestId('review-waiting')).toHaveText('3 items wait for your review.');
 	await expect(page.getByTestId('review-list').getByTestId('person')).toHaveText([
 		'Alma Alpha',
 		'Bert Beta',
 		'Sam Else',
 	]);
+	await expect(page.getByTestId('review-start')).toHaveAttribute(
+		'href',
+		/\/projects\/judging\/tasks\/judging-a\?of=3&pass=review&project=judging$/,
+	);
 	await expect(page.getByTestId('review-list').getByTestId(/^judge-/)).toHaveCount(0);
 	expect(await judgeAsks(page, who)).toEqual([]);
 });
