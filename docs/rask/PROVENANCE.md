@@ -10,9 +10,12 @@ The workbench is a client of a rask lakehouse and reaches it only through what r
 
 Data goes through stock `lance_namespace` and pylance on credentials the catalog vends.
 
-These three files are copied unchanged from `AI-Riksarkivet/rask` at `fd02edf4d` (`docs/`, 2026-12-04), the commit the
-development estate's lakehouse image (`lance-rest-catalog:fd02edf4d`, helm revision 186) is built from: rask on pylance
-15.0.0, whose `version/create` takes a pylance-15 client's scalar index (manifest writer flag 2^18). Links inside
+These three files are copied unchanged from `AI-Riksarkivet/rask` at `1e10c488c` (`docs/`, 2026-12-06), the commit the
+development estate's lakehouse image (`lance-rest-catalog:1e10c488c`, helm revision 209) is built from: rask on pylance
+15.0.0, whose `version/create` takes a pylance-15 client's scalar index (manifest writer flag 2^18). There a request
+that fails validation is answered 400 code 13 at every door (rask's ADR 0232), and a query parameter a door does not
+declare is refused 400 code 13 by name; `table/describe` reads `version`, `tag`, `vend_credentials` and `branch` only
+from its body. Links inside
 them that point at rask's own tree (`adr/`, `lance_docs/`) resolve in rask's repository, not here.
 
 ## Checked against the lakehouse as it runs

@@ -7898,35 +7898,6 @@
         "title": "HistoryRow",
         "type": "object"
       },
-      "IdempotencyKeysReclaimResponse": {
-        "description": "What one reclaim of expired `Idempotency-Key` records did ([[LH-576]]).",
-        "properties": {
-          "kept": {
-            "title": "Kept",
-            "type": "integer"
-          },
-          "left": {
-            "title": "Left",
-            "type": "integer"
-          },
-          "reclaimed": {
-            "title": "Reclaimed",
-            "type": "integer"
-          },
-          "unreadable": {
-            "title": "Unreadable",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "reclaimed",
-          "kept",
-          "left",
-          "unreadable"
-        ],
-        "title": "IdempotencyKeysReclaimResponse",
-        "type": "object"
-      },
       "Identity": {
         "description": "Identity information of a request. ",
         "properties": {
@@ -12623,16 +12594,9 @@
         "description": "One recoverable drop \u2014 what the owner needs to decide whether to undrop before the deadline.",
         "properties": {
           "dropped_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dropped At"
+            "format": "date-time",
+            "title": "Dropped At",
+            "type": "string"
           },
           "dropped_by": {
             "title": "Dropped By",
@@ -12644,16 +12608,9 @@
             "type": "boolean"
           },
           "expires_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
           },
           "id": {
             "title": "Id",
@@ -12681,7 +12638,9 @@
           "id",
           "uuid",
           "location",
-          "dropped_by"
+          "dropped_by",
+          "dropped_at",
+          "expires_at"
         ],
         "title": "TrashEntry",
         "type": "object"
@@ -13622,7 +13581,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13717,7 +13676,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13812,7 +13771,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13907,7 +13866,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13992,7 +13951,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14088,7 +14047,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14182,7 +14141,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14277,7 +14236,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14372,7 +14331,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14545,7 +14504,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14638,7 +14597,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14742,7 +14701,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14836,7 +14795,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14940,7 +14899,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15025,7 +14984,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15077,7 +15036,7 @@
     },
     "/management/v1/clone-endings/{digest}/{filing}/finish": {
       "post": {
-        "description": "Release what the door that ended a registered clone named (its tag on each source, its base record where its bytes\nwent, its location's claim, fenced while the finish acts), and remove the ending last.\n\nRefused 409 (code 19) while the ending is younger than a location claim's lease, while another finish acts on it,\nwhile another table holds the location, and while the clone itself stands there, until a day after the filing, when\nthe ending is removed with nothing released; 409 (code 14) when the ending or the claim changed under the finish. No\nsuch ending answers 404.",
+        "description": "Release what the door that ended a registered clone named (its tag on each source, its base record where its bytes\nwent, its row where a destroying drop left it), and remove the ending last.\n\nRefused 409 (code 19) while the ending is younger than a request's lease, while another finish acts on it, while\nanother table holds the location, and while the clone itself stands there, until a day after the filing, when the\nending is removed with nothing released; 409 (code 14) when the ending changed under the finish. No such ending\nanswers 404.",
         "operationId": "finish_clone_ending_management_v1_clone_endings__digest___filing__finish_post",
         "parameters": [
           {
@@ -15130,7 +15089,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15284,7 +15243,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15379,7 +15338,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15474,7 +15433,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15589,7 +15548,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15687,7 +15646,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15803,7 +15762,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15897,7 +15856,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15991,7 +15950,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16076,7 +16035,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16128,7 +16087,7 @@
     },
     "/management/v1/grants/ghosts/revoke": {
       "post": {
-        "description": "Revoke every grant on each object no registry names, as a drift report found them.\n\nEach object is judged again on the catalog's own reads (a project or warehouse record, a held location claim, a trash\nrecord) and one any of them names is refused, not revoked: a trashed table keeps its grants for its undrop, and a\ntable a held claim records keeps them while its door may be writing it or while it stands ([[LH-588]]).",
+        "description": "Revoke every grant on each object no registry names, as a drift report found them.\n\nEach object is judged again on the catalog's own reads (a project or warehouse row, a table's row) and one any of them\nnames is refused, not revoked: a table's row keeps its grants from the door that brings it into being until the table\nends, its time in the trash included ([[LH-588]]).",
         "operationId": "revoke_ghost_grants_management_v1_grants_ghosts_revoke_post",
         "parameters": [
           {
@@ -16171,7 +16130,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16266,7 +16225,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16316,94 +16275,9 @@
         ]
       }
     },
-    "/management/v1/idempotency-keys/reclaim": {
-      "post": {
-        "description": "Delete the `Idempotency-Key` records nothing has written for their lifetime, at most a thousand, oldest first.\n\nA record a retry wrote again after the listing is kept for another lifetime. ``left`` counts the expired records\npast this call's limit, for the caller to ask again.",
-        "operationId": "reclaim_idempotency_keys_management_v1_idempotency_keys_reclaim_post",
-        "parameters": [
-          {
-            "description": "Identifier separator. Must match the server's, which is returned in the refusal when it does not.",
-            "in": "query",
-            "name": "delimiter",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Identifier separator. Must match the server's, which is returned in the refusal when it does not.",
-              "title": "Delimiter"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdempotencyKeysReclaimResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Service Unavailable",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before retrying.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Reclaim Idempotency Keys",
-        "tags": [
-          "idempotency-keys"
-        ]
-      }
-    },
     "/management/v1/maintenance/due": {
       "get": {
-        "description": "The tables a compaction or an index optimize is due on, listed to a caller holding ``can_maintain`` on each: what\nmade each due and the policy record that governed it. A record names its table as the table is named now, which a\nrename since its pass changed; one whose table is gone is listed to nobody, and its next pass clears it.\n\nPaged in the order of the records' keys, each keyed by its table's uuid: the door lists the keys and reads, names and\njudges records only as its page fills (:func:`visible_pages.judged_page`, [[LH-562]]), so a walk a page at a time reads\neach record a few times at most, where reading every record for every page grew with the square of the list.",
+        "description": "The tables a compaction or an index optimize is due on, listed to a caller holding ``can_maintain`` on each: what\nmade each due and the policy record that governed it. A record names its table as the table is named now, which a\nrename since its pass changed; one whose table is in the trash is listed to nobody.\n\nPaged in the order of the tables' uuids, each record a row of ``rask.maintenance_due``: the door lists the uuids and\nreads, names and judges records only as its page fills (:func:`visible_pages.judged_page`, [[LH-562]]): a batch costs\none read of its records and one of its tables' rows, however long the list.",
         "operationId": "list_due_maintenance_management_v1_maintenance_due_get",
         "parameters": [
           {
@@ -16466,7 +16340,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16551,7 +16425,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16655,7 +16529,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16759,7 +16633,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16853,7 +16727,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16947,7 +16821,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17041,7 +16915,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17145,7 +17019,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17239,7 +17113,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17343,7 +17217,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17447,7 +17321,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17541,7 +17415,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17645,7 +17519,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17739,7 +17613,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17841,7 +17715,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17945,7 +17819,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18039,7 +17913,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18141,7 +18015,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18257,7 +18131,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18309,7 +18183,7 @@
     },
     "/management/v1/namespace/{id}/undrop": {
       "post": {
-        "description": "Recover a cascade-dropped SUBTREE from the trash (#96) \u2014 the plural undrop.\n\nThe unit of a cascade is the subtree, so the unit of its recovery is too: every trashed\nnamespace under (and including) ``id`` is re-created shallowest-first, then every trashed table\nis re-registered at its old id from its still-present bytes, and each record is cleared as its\nobject recovers. Owner-gated like the table door (``undrop`` maps to the delete rung).\n\nResumable, not atomic: namespace creates run ``exist_ok`` and an already-registered table is\ntreated as recovered, so a rerun after a mid-recovery failure finishes the job instead of\n409-ing on what the first attempt already rebuilt. 404 when there is no trash record: an expired\nor never-trashed drop is genuinely unrecoverable, and saying so beats a 200 that recovers\nnothing. A declared-only table (empty recorded location) is skipped with a warning \u2014 there were\nno bytes to lose.\n\nTHE UNDROP RESTORES ONE CASCADE ([[LH-525]], ADR 0173 \u00a79). A name is free once its namespace is dropped, so the door\nrestores the namespace its caller names (``?uuid=`` when several held the name, 409 listing each one's uuid and\ndeadline otherwise) and what the cascade that dropped it filed under it, each object under its own uuid. While\nanother namespace holds the name, or the parent's name is held by a namespace other than the one it was dropped\nfrom, it answers 409.",
+        "description": "Recover a cascade-dropped SUBTREE from the trash (#96) \u2014 the plural undrop.\n\nThe unit of a cascade is the subtree, so the unit of its recovery is too. The door claims every row the cascade\nmarked under (and including) ``id`` in one statement, each where it is still restorable, so an undrop and the\ntrash's release of the same subtree have one winner (ADR 0230 \u00a71). It then re-creates each namespace\nshallowest-first and re-registers each table at its old id from its still-present bytes, and returns the rows to live\nobjects', in the transaction that owes its event. Owner-gated like the table door (``undrop`` maps\nto the delete rung).\n\nNot atomic: an undrop that fails part-way finishes what it restored and gives the rest back to the trash, where\neach branch and table is restored by an undrop of its own; one that stops is settled so by the catalog\n(`catalog.api.owed_steps`). Namespace creates keep a namespace already there and an already-registered table is\ntreated as recovered. 404 when no drop keeps the namespace: an expired or never-trashed drop is unrecoverable, and\nsaying so beats a 200 that recovers nothing. A declared-only table (no recorded location) is skipped with a\nwarning: there were no bytes to lose.\n\nTHE UNDROP RESTORES ONE CASCADE ([[LH-525]], ADR 0173 \u00a79). A name is free once its namespace is dropped, so the door\nrestores the namespace its caller names (``?uuid=`` when several held the name, 409 listing each one's uuid and\ndeadline otherwise) and what the cascade that dropped it filed under it, each object under its own uuid. While\nanother namespace holds the name, or the parent's name is held by a namespace other than the one it was dropped\nfrom, it answers 409.",
         "operationId": "undrop_namespace_management_v1_namespace__id__undrop_post",
         "parameters": [
           {
@@ -18388,7 +18262,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18482,7 +18356,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18584,7 +18458,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18688,7 +18562,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18808,7 +18682,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18901,7 +18775,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18953,7 +18827,7 @@
     },
     "/management/v1/projects/{id}/access/grant": {
       "post": {
-        "description": "Grant a rung on the project to a subject, gated by :func:`require_project_grant` ([[LH-563]]).\n\nThe rung is ``decider`` (a service's own identity may then ask the decision door about the project's objects, and\nnothing beyond them), or one of the project's two data rungs, ``modifier`` and ``describer``, which reach every\nwarehouse of the project ([[LH-570]]). Who belongs to the project is the members door's.",
+        "description": "Grant a rung on the project to a subject, gated by :func:`require_project_grant` ([[LH-563]]), written while the\ngrant holds the project's row, so no delete of it ends it meanwhile (``row_holds``).\n\nThe rung is ``decider`` (a service's own identity may then ask the decision door about the project's objects, and\nnothing beyond them), or one of the project's two data rungs, ``modifier`` and ``describer``, which reach every\nwarehouse of the project ([[LH-570]]). Who belongs to the project is the members door's.",
         "operationId": "grant_project_access_management_v1_projects__id__access_grant_post",
         "parameters": [
           {
@@ -19005,7 +18879,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19099,7 +18973,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19193,7 +19067,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19297,7 +19171,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19395,7 +19269,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19499,7 +19373,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19551,7 +19425,7 @@
     },
     "/management/v1/projects/{id}/labels/objects": {
       "get": {
-        "description": "The project's labelled tables and namespaces the caller may see (``can_get_metadata`` on each, judged on its\nuuid), each named as it is named now, with the labels whose definition stands. An object that is gone or in the\ntrash is listed to nobody. Paged in the order of the objects' kinds and uuids.",
+        "description": "The project's labelled tables and namespaces the caller may see (``can_get_metadata`` on each, judged on its\nuuid), each named as it is named now, with its labels. An object that is gone or in the trash is listed to nobody.\nPaged in the order of the objects' kinds and uuids, a keyset read of the project's own labels.",
         "operationId": "list_labelled_objects_management_v1_projects__id__labels_objects_get",
         "parameters": [
           {
@@ -19641,7 +19515,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19693,7 +19567,7 @@
     },
     "/management/v1/projects/{id}/labels/{name}/delete": {
       "post": {
-        "description": "Delete a label the project defines, once no standing object of the project carries it (409 otherwise, naming\neach as it is named now). An object in the trash does not hold the definition: restored after the delete, it shows\nno such label. The project's admin's act.",
+        "description": "Delete a label the project defines, once no standing object of the project carries it (409 otherwise, naming\neach as it is named now), with every label attached under it: an object in the trash does not hold the definition,\nand restored after the delete, it shows no such label. The project's admin's act.\n\nA carrying namespace its name no longer holds ended while its label was being attached, and nobody can address it to\nremove the label, so it is not counted: each carrying namespace's name is read before the delete.",
         "operationId": "delete_label_definition_management_v1_projects__id__labels__name__delete_post",
         "parameters": [
           {
@@ -19744,7 +19618,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19838,7 +19712,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19890,7 +19764,7 @@
     },
     "/management/v1/projects/{project_id}": {
       "delete": {
-        "description": "Retire a tenant: refuse while warehouses name it, else revoke its tuples, end its roles and its maintenance policy,\nand drop its row.\n\nGated on ``project:<id>#can_administer``, the tenant's OWN admin bar: the rungs that open its reads, the estate\nobserver's and membership, retire nothing (module docstring). Order, fail-closed and each step earning the next:\nid shape (400) \u2192 existence and authz (both 404, :func:`project_to_delete`) \u2192 deletion protection (409) \u2192\nemptiness (409) \u2192 the delete recorded on the project's row \u2192 revoke tuples \u2192 end its roles \u2192 end its maintenance\npolicy \u2192 delete its row \u2192 audit + event.\n\n**A delete that failed part-way is finished by asking again** ([[LH-576]]): the row names the caller who started\nit, whose own admin grant the revoke takes, and :func:`project_to_delete` lets that caller, an admin the revoke has\nnot reached, or the estate's owner finish it. Every later step is idempotent, and the protection and emptiness\nwere judged when the delete was recorded: from then on the project is absent to every other door\n(``project_registry.get_project``), so no warehouse, role or grant is made for it meanwhile.\n\n**Its roles go with it** ([[LH-557]]): a role belongs to one project and holds no data, so it is no content to\nempty first. Each is ended as its own delete door ends it (every tuple naming it and on it, then its row), so no\nrole of a retired tenant keeps a grant.\n\n**Emptiness is bottom-up**: a project that warehouses name refuses 409 and NAMES them, one deleted with its bucket's\nbytes kept among them, which its purge removes \u2014 a refusal that does not say what blocks it just moves the search to\nthe user. The database holds the same rule: a warehouse names its project by a foreign key. **There is deliberately no ``cascade`` parameter on this route at all.** A project cascade would\nreach warehouses, and a warehouse's own delete can purge a bucket; one request must never be able to\ndestroy a tenant's storage transitively. Emptying goes one rung at a time through\n``DELETE /management/v1/warehouses/{id}``, where the purge is its own separate opt-in.\n\n``force=true`` overrides deletion PROTECTION only (Decision 5) \u2014 the FGA gate above ran first and runs\nidentically with or without it, so forcing cannot delete a project the caller may not administer.",
+        "description": "Retire a tenant: refuse while warehouses name it, else revoke its tuples, end its roles and its maintenance policy,\nand drop its row.\n\nGated on ``project:<id>#can_administer``, the tenant's OWN admin bar: the rungs that open its reads, the estate\nobserver's and membership, retire nothing (module docstring). Order, fail-closed and each step earning the next:\nid shape (400) \u2192 existence and authz (both 404, :func:`project_to_delete`) \u2192 deletion protection (409) \u2192\nemptiness (409) \u2192 the delete recorded on the project's row \u2192 revoke tuples \u2192 end its roles \u2192 end its maintenance\npolicy \u2192 delete its row \u2192 audit + event.\n\n**A delete that failed part-way is finished by asking again** ([[LH-576]]): the row names the caller who started\nit, whose own admin grant the revoke takes, and :func:`project_to_delete` lets that caller, an admin the revoke has\nnot reached, or the estate's owner finish it. Every later step is idempotent, and each attempt judges the protection\nand emptiness again as it records itself on the row: from the first record on, the project is absent to every other\ndoor (``project_registry.get_project``), so no warehouse, role or grant is made for it meanwhile.\n\n**One attempt runs it at a time** (``delete_runs``): a second delete while one runs is told to retry, and an attempt\nanother took over past its lease changes nothing more and answers 409.\n\n**Its roles go with it** ([[LH-557]]): a role belongs to one project and holds no data, so it is no content to\nempty first. Each is ended as its own delete door ends it (every tuple naming it and on it, then its row), so no\nrole of a retired tenant keeps a grant.\n\n**Emptiness is bottom-up**: a project that warehouses name refuses 409 and NAMES them, one deleted with its bucket's\nbytes kept among them, which its purge removes \u2014 a refusal that does not say what blocks it just moves the search to\nthe user. The database holds the same rule: a warehouse names its project by a foreign key. **There is deliberately no ``cascade`` parameter on this route at all.** A project cascade would\nreach warehouses, and a warehouse's own delete can purge a bucket; one request must never be able to\ndestroy a tenant's storage transitively. Emptying goes one rung at a time through\n``DELETE /management/v1/warehouses/{id}``, where the purge is its own separate opt-in.\n\n``force=true`` overrides deletion PROTECTION only (Decision 5) \u2014 the FGA gate above ran first and runs\nidentically with or without it, so forcing cannot delete a project the caller may not administer.",
         "operationId": "delete_project_management_v1_projects__project_id__delete",
         "parameters": [
           {
@@ -19961,7 +19835,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20053,7 +19927,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20160,7 +20034,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20255,7 +20129,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20360,7 +20234,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20464,7 +20338,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20561,7 +20435,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20666,7 +20540,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20773,7 +20647,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20878,7 +20752,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20995,7 +20869,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21110,7 +20984,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21214,7 +21088,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21318,7 +21192,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21412,7 +21286,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21506,7 +21380,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21600,7 +21474,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21704,7 +21578,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21882,10 +21756,7 @@
             },
             "description": "The bytes a `Range` asked for, with `Content-Range`."
           },
-          "416": {
-            "description": "No byte the `Range` names lies in the payload; `Content-Range` gives its size."
-          },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21894,6 +21765,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "416": {
+            "description": "No byte the `Range` names lies in the payload; `Content-Range` gives its size."
           },
           "503": {
             "content": {
@@ -21979,7 +21853,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22031,7 +21905,7 @@
     },
     "/management/v1/table/{id}/branches/restore": {
       "post": {
-        "description": "Bring back a branch a recoverable delete hid, with every commit made on it ([[LH-429]]).\n\nAsks what the delete asks (``can_drop``). Refused 404 (code 22) when no deleted branch of that name is kept, and 409\nonce its deadline has passed or while an erasure of the table is in flight. Each branch brought back is announced as created, naming the incarnation it still is.",
+        "description": "Bring back a branch a recoverable delete hid, with every commit made on it ([[LH-429]]).\n\nAsks what the delete asks (``can_drop``). Refused 404 (code 22) when no deleted branch of that name is kept, and 409\nonce its deadline has passed or while an erasure of the table is in flight. Each branch brought back is announced as created, naming the incarnation it still is.\nA restore the store or the catalog's database stops part-way answers 503 and announces what it brought back before;\nthe catalog finishes the rest and announces each branch it brings back.",
         "operationId": "restore_table_branch_management_v1_table__id__branches_restore_post",
         "parameters": [
           {
@@ -22083,7 +21957,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22188,7 +22062,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22282,7 +22156,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22376,7 +22250,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22482,7 +22356,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22605,7 +22479,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22713,7 +22587,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22835,7 +22709,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22948,7 +22822,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23054,7 +22928,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23148,7 +23022,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23252,7 +23126,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23356,7 +23230,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23468,7 +23342,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23572,7 +23446,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23694,7 +23568,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23816,7 +23690,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23910,7 +23784,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24012,7 +23886,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24116,7 +23990,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24210,7 +24084,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24312,7 +24186,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24436,7 +24310,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24552,7 +24426,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24683,7 +24557,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24791,7 +24665,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24843,7 +24717,7 @@
     },
     "/management/v1/trash/{kind}/{uuid}": {
       "delete": {
-        "description": "End a trash record whose object holds no byte: revoke the grants it still holds, end the records it keeps under\nits uuid, a table's claim and base record, and the record last.\n\nRefused 409 (code 19) while its place, or a data directory its claim names, holds an object (the purge deletes them\nfirst), while a record naming no bytes is short of its deadline, at a place whose claim records another table or\nnone, and while a live object holds the place or the name again. Audited as it lands or as it fails (``trash_end``):\nit revokes grants and ends records on the catalog's own session, for whoever asked.",
+        "description": "End a trash record whose object holds no byte: revoke the grants it still holds, end the records it keeps under\nits uuid, a table's base record, and the record last.\n\nRefused 409 (code 19) while its place, or a data directory its row holds, holds an object (the purge deletes them\nfirst), while a record naming no bytes is short of its deadline, at a place another table's row holds or none\nholds, and while a live object holds the place or the name again. Audited as it lands or as it fails (``trash_end``):\nit revokes grants and ends records on the catalog's own session, for whoever asked.",
         "operationId": "end_trash_management_v1_trash__kind___uuid__delete",
         "parameters": [
           {
@@ -24898,7 +24772,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24950,7 +24824,7 @@
     },
     "/management/v1/trash/{kind}/{uuid}/credentials": {
       "post": {
-        "description": "Vend the session that deletes one trashed table's bytes: every object at its location, in both spellings, and in\nits own data directories, and nothing on the control root.\n\nVended for a table record past its deadline, at a place whose claim records the record's uuid, crossing no control\nprefix, held by no live table and read by no registered clone; anything else is refused 409 (code 19). The record and what it keeps are ended at\n``DELETE /management/v1/trash/{kind}/{uuid}`` once the bytes are gone.",
+        "description": "Vend the session that deletes one trashed table's bytes: every object at its location, in both spellings, and in\nits own data directories, and nothing on the control root.\n\nVended for a table record past its deadline, at a place the record's own row holds, crossing no control\nprefix, held by no live table and read by no registered clone; anything else is refused 409 (code 19). The record and what it keeps are ended at\n``DELETE /management/v1/trash/{kind}/{uuid}`` once the bytes are gone.",
         "operationId": "vend_reclaim_credentials_management_v1_trash__kind___uuid__credentials_post",
         "parameters": [
           {
@@ -25005,7 +24879,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25122,7 +24996,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25174,7 +25048,7 @@
     },
     "/management/v1/trash/{kind}/{uuid}/release": {
       "post": {
-        "description": "Release a drop past its deadline (ADR 0146): revoke every grant on its object, tell each person who lost one, and\nstamp the record released; its bytes wait for the purge. What it tells is filed before the revoke, so a release that\nfails after the revoke still tells them ([[LH-576]]).\n\n\nRefused 409 (code 19) until the deadline has settled (``lakehouse.records.trash.RELEASE_SETTLE``), while a door's\nannouncements on the object stand unsent, and while a live object holds the record's place or name again: an undrop\nregisters before it clears its record. Audited as it lands or as it\nfails (``trash_release``): it revokes grants on the catalog's own session, for whoever asked.",
+        "description": "Release a drop past its deadline (ADR 0146): revoke every grant on its object, tell each person who lost one, and\nstamp its row released; its bytes wait for the purge. What it tells is filed before the revoke, so a release that\nfails after the revoke still tells them ([[LH-576]]).\n\nThe release claims the object's row in one statement whose condition is its whole judgement, on the database's\nclock: past its deadline, unreleased, owed no step. An undrop claims the same row the same way, so of the two racing\nat the deadline exactly one acts (ADR 0230 \u00a71). Refused 409 (code 19) short of the deadline, while another request's\nstep on the object is owed, while a door's announcements on the object stand unsent, and while a live object holds\nthe record's place or name again. Audited as it lands or as it fails (``trash_release``): it revokes grants on the\ncatalog's own session, for whoever asked.",
         "operationId": "release_trash_management_v1_trash__kind___uuid__release_post",
         "parameters": [
           {
@@ -25229,7 +25103,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25281,7 +25155,7 @@
     },
     "/management/v1/warehouse/{id}/access/grant": {
       "post": {
-        "description": "Grant a base rung on the warehouse to a subject, gated by :func:`require_warehouse_grant` ([[LH-555]]).",
+        "description": "Grant a base rung on the warehouse to a subject, gated by :func:`require_warehouse_grant` ([[LH-555]]), written while\nthe grant holds the warehouse's row, so no delete of it ends it meanwhile (``row_holds``).",
         "operationId": "grant_warehouse_access_management_v1_warehouse__id__access_grant_post",
         "parameters": [
           {
@@ -25333,7 +25207,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25427,7 +25301,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25521,7 +25395,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25625,7 +25499,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25719,7 +25593,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25823,7 +25697,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25943,7 +25817,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26036,7 +25910,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26088,7 +25962,7 @@
     },
     "/management/v1/warehouses/{warehouse_id}": {
       "delete": {
-        "description": "Delete a warehouse: its namespaces (on ``?cascade=true``), its trash and its tuples, and end its row; its BUCKET\ngoes only if asked, and its row with it.\n\nGated on ``project#can_administer``, NOT on a relation of the\nwarehouse itself: destroying a tenant's storage is a tenant-level act, so it clears the tenant's own\nadmin bar rather than a rung someone could hold on this one warehouse.\n\nOrder, and every step is load-bearing:\n\n1. The warehouse must stand (404), read by :func:`_to_delete`; with ``?purge_bucket=true`` it may also be one an\n   earlier delete ended with its bytes kept, whose purge this delete is.\n2. **Authorize first**, in that same read. The gate runs before the protection and emptiness checks, so an unauthorized\n   caller never learns whether the warehouse is protected or what it holds \u2014 a 409 listing another\n   tenant's namespace names is a disclosure a 403 must beat to.\n3. Deletion protection (Decision 5) refuses 409 unless ``force=true``. ``force`` overrides the\n   PROTECTION ONLY \u2014 step 2 has already run, identically, with or without it.\n4. Emptiness: a warehouse still holding namespaces refuses 409 **naming them**; a refusal that does not\n   say what blocks it just moves the search to the user. ``?cascade=true`` removes exactly those, with\n   everything in them. Before anything is removed, every namespace's subtree is enumerated and held to\n   its protection (:func:`_cascade_subtrees`): a protected namespace or table refuses 409 naming it unless\n   ``force=true``, and that refusal changes nothing.\n5. The warehouse's own trash is ended first (``warehouses.trash_owned_by``): each trashed object's kept grants,\n   policy, claim and base record, its trash record last. A record is the warehouse's when its name begins with the\n   warehouse's id, so a re-issue after a failure here selects the same records. Then the cascade removes each\n   namespace's subtree against the warehouse's OWN bucket-rooted connection, one namespace fully finished before\n   the next: every table detached (:func:`warehouse_removal.detach_table`; the bytes stay unless step 7 purges them) and the\n   namespaces dropped deepest first, and only then what each object held ended, its records before its grants\n   (``object_grants.end_removed_subtree``), and the warehouse's own row in its catalog last.\n   ``namespaces_dropped`` names every namespace removed, nested ones included. The `dir` backend drops a\n   namespace Restrict whatever ``behavior`` says (measured: ``behavior=\"Cascade\"`` is ignored, not\n   refused), so emptying it first is what lets the drop land. A failure part-way leaves every object not\n   yet removed with every grant it had, and every step tolerates what an earlier attempt already removed,\n   so re-issuing the call finishes it.\n6. Before step 5 removes anything, the warehouse's row is marked as being deleted, the row the delete read and no\n   other, unchanged in its protection and in git's declaration of it since the checks above (409 code 14 otherwise,\n   with nothing changed), so no create, no door's change and no tick's adoption acts on the warehouse until the\n   delete has ended it. Last, after the bucket's purge (step 7), the tuples on ``warehouse:<id>`` and the row end in\n   one transaction holding the marked row: the row is what this door is addressed by, so a failure before it leaves\n   the warehouse marked for the re-issue that finishes it.\n7. **Bytes only on ``?purge_bucket=true``.** A catalog entry is recoverable, a customer's bucket is not, so the two\n   never share a default. A purge of reserved platform storage refuses BEFORE the cascade\n   (:func:`warehouse_removal.require_bucket_purgeable`). A delete keeping the bytes keeps the warehouse's row, marked\n   deleted, as the claim that keeps the bucket its project's, so no other project registers a bucket that still holds\n   this project's data; a delete with purge removes the row once the bytes are gone, and the bucket is free.\n\nRouting reads the warehouse's row on every request, so once it is ended no name beneath the warehouse reaches its\nbucket.",
+        "description": "Delete a warehouse: its namespaces (on ``?cascade=true``), its trash and its tuples, and end its row; its BUCKET\ngoes only if asked, and its row with it.\n\nGated on ``project#can_administer``, NOT on a relation of the\nwarehouse itself: destroying a tenant's storage is a tenant-level act, so it clears the tenant's own\nadmin bar rather than a rung someone could hold on this one warehouse.\n\nOrder, and every step is load-bearing:\n\n1. The warehouse must stand (404), read by :func:`_to_delete`; with ``?purge_bucket=true`` it may also be one an\n   earlier delete ended with its bytes kept, whose purge this delete is.\n2. **Authorize first**, in that same read. The gate runs before the protection and emptiness checks, so an unauthorized\n   caller never learns whether the warehouse is protected or what it holds \u2014 a 409 listing another\n   tenant's namespace names is a disclosure a 403 must beat to.\n3. Deletion protection (Decision 5) refuses 409 unless ``force=true``. ``force`` overrides the\n   PROTECTION ONLY \u2014 step 2 has already run, identically, with or without it.\n4. Emptiness: a warehouse still holding namespaces refuses 409 **naming them**; a refusal that does not\n   say what blocks it just moves the search to the user. ``?cascade=true`` removes exactly those, with\n   everything in them. Before anything is removed, every namespace's subtree is enumerated and held to\n   its protection (:func:`_cascade_subtrees`): a protected namespace or table refuses 409 naming it unless\n   ``force=true``, and that refusal changes nothing.\n5. A delete keeping its bucket refuses 409, naming them, while a destroyed table's bytes wait there for the purge\n   (:func:`_require_no_bytes_awaiting_the_purge`), judged before anything is removed and again in the transaction\n   that ends the warehouse's row, for a drop landed in between (:func:`_require_nothing_dropped_since_the_plan`).\n   The warehouse's own trash is ended first\n   (``warehouses.trash_owned_by``): each trashed object's kept grants,\n   policy, claim and base record, its trash record last. A record is the warehouse's when its name begins with the\n   warehouse's id, so a re-issue after a failure here selects the same records. Then the cascade removes each\n   namespace's subtree against the warehouse's OWN bucket-rooted connection, one namespace fully finished before\n   the next: every table detached (:func:`warehouse_removal.detach_table`; the bytes stay unless step 7 purges them) and the\n   namespaces dropped deepest first, and only then what each object held ended, its records before its grants\n   (``object_grants.end_removed_subtree``), and the warehouse's own row in its catalog last.\n   ``namespaces_dropped`` names every namespace removed, nested ones included. The `dir` backend drops a\n   namespace Restrict whatever ``behavior`` says (measured: ``behavior=\"Cascade\"`` is ignored, not\n   refused), so emptying it first is what lets the drop land. A failure part-way leaves every object not\n   yet removed with every grant it had, and every step tolerates what an earlier attempt already removed,\n   so re-issuing the call finishes it.\n6. Before step 5 removes anything, the warehouse's row is marked as being deleted, the row the delete read and no\n   other, unchanged in its protection and in git's declaration of it since the checks above (409 code 14 otherwise,\n   with nothing changed), so no create, no door's change and no tick's adoption acts on the warehouse until the\n   delete has ended it. Last, after the bucket's purge (step 7), the tuples on ``warehouse:<id>`` and the row end in\n   one transaction holding the marked row: the row is what this door is addressed by, so a failure before it leaves\n   the warehouse marked for the re-issue that finishes it.\n7. **Bytes only on ``?purge_bucket=true``.** A catalog entry is recoverable, a customer's bucket is not, so the two\n   never share a default. A purge of reserved platform storage refuses BEFORE the cascade\n   (:func:`warehouse_removal.require_bucket_purgeable`). A delete keeping the bytes keeps the warehouse's row, marked\n   deleted, as the claim that keeps the bucket its project's, so no other project registers a bucket that still holds\n   this project's data; a delete with purge removes the row once the bytes are gone, and the bucket is free.\n\nRouting reads the warehouse's row on every request, so once it is ended no name beneath the warehouse reaches its\nbucket.",
         "operationId": "delete_warehouse_management_v1_warehouses__warehouse_id__delete",
         "parameters": [
           {
@@ -26179,7 +26053,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26271,7 +26145,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26365,7 +26239,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26459,7 +26333,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26563,7 +26437,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26615,7 +26489,7 @@
     },
     "/management/v1/warehouses/{warehouse_id}/trash": {
       "get": {
-        "description": "Every recoverable drop under this warehouse its caller holds a grant on: the way back to a dropped object whose\nname is lost, and what is waiting to be purged ([[LH-556]]).\n\nThe undrop and tasks doors are addressed by name; this is the door that answers the names. The route asks\n``can_get_metadata`` on the warehouse, as its namespace listing does, and each trashed table and namespace is judged\non its own uuid (``table:<uuid>``, ``namespace:<uuid>``), the object its grants are held by and the undrop and tasks\ndoors ask on (``decisions.require_trashed``): the warehouse's rung opens upward from any one child, so it says nothing\nabout the siblings, and a listing judges its own candidates ([[LH-223]]). A record naming no uuid holds no grant and\nis listed to no one ([[LH-534]]).\n\nThe candidates are the trash a delete of this warehouse would end (``warehouses.trash_owned_by``). They sort by name\nand then uuid, the key the opaque page token resumes after (``trash_doors.listing_key``,\n`lance_docs/ns_catalog/spec.yaml` PageToken).",
+        "description": "Every recoverable drop under this warehouse its caller holds a grant on: the way back to a dropped object whose\nname is lost, and what is waiting to be purged ([[LH-556]]).\n\nThe undrop and tasks doors are addressed by name; this is the door that answers the names. The route asks\n``can_get_metadata`` on the warehouse, as its namespace listing does, and each trashed table and namespace is judged\non its own uuid (``table:<uuid>``, ``namespace:<uuid>``), the object its grants are held by and the undrop and tasks\ndoors ask on (``decisions.require_trashed``): the warehouse's rung opens upward from any one child, so it says nothing\nabout the siblings, and a listing judges its own candidates ([[LH-223]]). A record naming no uuid holds no grant and\nis listed to no one ([[LH-534]]).\n\nThe candidates are the trash a delete of this warehouse would end (``warehouses.trash_owned_by``), and with\n``namespace`` what was dropped beneath that namespace of this warehouse. They are read a page's worth at a time in the\norder of their names and then their uuids, the key the opaque page token resumes after (``trash_doors.listing_key``,\n`lance_docs/ns_catalog/spec.yaml` PageToken), so a page costs about the drops it serves or passes over.",
         "operationId": "list_warehouse_trash_management_v1_warehouses__warehouse_id__trash_get",
         "parameters": [
           {
@@ -26710,7 +26584,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26804,7 +26678,7 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29575,7 +29449,7 @@
     },
     "/v1/table/{id}/branches/delete": {
       "post": {
-        "description": "Delete a branch from the table \u2014 wraps the pylance ``delete_branch`` data-plane op.\n\nWhere the table's warehouse keeps what is dropped for a while (its delete profile, else ``LANCE_TRASH_GRACE_DAYS``),\nthe branch is HIDDEN for that long instead of destroyed ([[LH-429]]): no listing names it and no door opens it, and\n``POST /management/v1/table/{id}/branches/restore`` brings it back with every commit made on it. It is announced as\ndeleted either way, since it is gone from every reader's view.\n\n``purge=true`` destroys the branch at once whatever the warehouse keeps ([[LH-604]]), as on a table's drop.\n\nThe disappearance is the half worth announcing: a console holding a branch list has no other way\nto learn the branch is gone, and a reader that polls discovers it by a failing read. So EVERY branch the\ndelete removes is announced, each with the incarnation it was ([[LH-413]]): the branches nested inside the\nnamed one go with it, and a delete that stops part-way still announces those it removed before stopping.\n\nAuthorization alone governs it (``can_drop``): a branch holds the files it references against cleanup, so\ndeleting one makes them reclaimable, which is history reclaim, and deletion protection guards dropping the\ntable, not its history (ADR 0150).",
+        "description": "Delete a branch from the table \u2014 wraps the pylance ``delete_branch`` data-plane op.\n\nWhere the table's warehouse keeps what is dropped for a while (its delete profile, else ``LANCE_TRASH_GRACE_DAYS``),\nthe branch is HIDDEN for that long instead of destroyed ([[LH-429]]): no listing names it and no door opens it, and\n``POST /management/v1/table/{id}/branches/restore`` brings it back with every commit made on it. It is announced as\ndeleted either way, since it is gone from every reader's view.\n\n``purge=true`` destroys the branch at once whatever the warehouse keeps ([[LH-604]]), as on a table's drop.\n\nThe disappearance is the half worth announcing: a console holding a branch list has no other way\nto learn the branch is gone, and a reader that polls discovers it by a failing read. So EVERY branch the\ndelete removes is announced, each with the incarnation it was ([[LH-413]]): the branches nested inside the\nnamed one go with it, and a delete that stops part-way still announces those it removed before stopping. A branch it\nhides is announced with the step that hid it, in that step's own transaction, so the announcement outlives a request\nthat stops or dies after it.\n\nAuthorization alone governs it (``can_drop``): a branch holds the files it references against cleanup, so\ndeleting one makes them reclaimable, which is history reclaim, and deletion protection guards dropping the\ntable, not its history (ADR 0150).",
         "operationId": "delete_table_branch_v1_table__id__branches_delete_post",
         "parameters": [
           {
@@ -31008,7 +30882,7 @@
     },
     "/v1/table/{id}/deregister": {
       "post": {
-        "description": "Deregister the table at ``id`` (detach it without deleting data) via lance_namespace\n``deregister_table``, then revoke its FGA ownership and emit a best-effort ``deregister_table`` marker.\n\nProtection-gated like drop (#73): deregister keeps bytes but REMOVES the object from governance \u2014\nthe flag's whole jurisdiction \u2014 so leaving it ungated would make \"deregister, then delete the\nfiles by hand\" the unprotected path around the protected drop.\n\nA table no uuid identifies is the estate admin's to deregister (the router asks that rung for it, [[LH-534]]): it\nholds no grant, no record and no protection, since each is kept under a uuid, so its row is detached and its\nlocation's claim released, and the detach is announced on the control plane alone. Lineage refuses an event naming\na table by no uuid ([[LH-166]]), so the feed is not told, and no filing precedes that detach: its announcement names\nno uuid the relay could judge a name by. Every other deregister's announcements are filed before the detach, so a\ndoor failing after it still announces it ([[LH-576]]).",
+        "description": "Deregister the table at ``id`` (detach it without deleting data) via lance_namespace\n``deregister_table``, then revoke its FGA ownership and emit a best-effort ``deregister_table`` marker.\n\nProtection-gated like drop (#73): deregister keeps bytes but REMOVES the object from governance \u2014\nthe flag's whole jurisdiction \u2014 so leaving it ungated would make \"deregister, then delete the\nfiles by hand\" the unprotected path around the protected drop.\n\nA table no uuid identifies is the estate admin's to deregister (the router asks that rung for it, [[LH-534]]): it\nholds no grant, no record and no protection, since each is kept under a uuid, so its row is detached and its\nlocation's claim released, and the detach is announced on the control plane alone. Lineage refuses an event naming\na table by no uuid ([[LH-166]]), so the feed is not told, and no filing precedes that detach: its announcement names\nno uuid the relay could judge a name by. Every other deregister's announcements are filed before the detach, so a\ndoor failing after it still announces it ([[LH-576]]).\n\nA table's hidden branches are deleted for good before the detach, under the table's history fence, so a deregister\nwhile maintenance reclaims the table or a branch step holds its history answers 409 and detaches nothing.",
         "operationId": "deregister_table_v1_table__id__deregister_post",
         "parameters": [
           {
@@ -31188,7 +31062,7 @@
     },
     "/v1/table/{id}/describe": {
       "post": {
-        "description": "Describe the table at ``id`` (schema / uri / detailed metadata) via ``describe_table``, optionally\npinned to a ``version`` or a ``tag`` (spec 0.9: mutually exclusive).\n\nTWO DOORS, ONE MEANING. The Lance Namespace spec puts ``with_table_uri`` / ``load_detailed_metadata`` /\n``check_declared`` in the QUERY and ``version`` / ``tag`` / ``vend_credentials`` in a\n``DescribeTableRequest`` BODY (``lance_docs/ns_catalog/catalog/rest/index.md`` \u00a7DescribeTable; the generated client's\n``_describe_table_serialize`` sends exactly that split). This route once bound all six as bare scalars,\nso FastAPI made them all query params and the body was dropped unread \u2014 a spec-conformant client\n(a stock client calling ``describe_table(DescribeTableRequest(id=...))`` and merging\n``storage_options``) got a location and NO credentials, and any version pin silently read latest.\nBoth forms are now accepted: **a field present in the body wins**, because the body is the spec's form\nand the query is rask's own older shorthand that existing callers and its tests speak. Presence is decided by\nthe JSON keys actually sent, not by the model's defaults. The body is OPTIONAL here (the spec marks it\nrequired) so those existing query-only callers keep working \u2014 a superset, not a deviation in meaning.\n\n``tag`` is resolved to its version HERE via the dataplane's tag store, from either door: the native\nbackend at pylance 8.0.0 silently IGNORES a describe-request ``tag`` (probed 2026-07-10 \u2014 a nonexistent\ntag described the LATEST version with no error), so forwarding it would lie; the catalog resolves\n(404 on an unknown tag, like ``/tags/version``) and describes at the resolved version instead. A tag\non a branch is refused as ``branch`` is: its version lives in that branch's history.\n\n``branch``, in the body or the query, is REFUSED unless it names main \u2014 see the site below. ``identity`` and ``context``\nare ignored: the caller is the verified bearer token, not a field of the request body.\n\nCREDENTIALS COME WITH THE ANSWER unless the caller sets ``vend_credentials`` false: unset, the spec lets\nthe server decide (``lance_docs/ns_catalog/spec.yaml`` \u00a7 DescribeTableRequest), and a stock client opening\nthrough the namespace that gets none signs with whatever its environment holds. The tier is the highest FGA\ngrants the caller (:func:`_vend_on_spec_door`, ADR 0156 C3): the router admitted a metadata reader, and a\nwrite credential is decided by the write judge like every write.",
+        "description": "Describe the table at ``id`` (schema / uri / detailed metadata) via ``describe_table``, optionally\npinned to a ``version`` or a ``tag`` (spec 0.9: mutually exclusive).\n\nThe spec puts ``with_table_uri`` / ``load_detailed_metadata`` / ``check_declared`` in the query and ``version`` /\n``tag`` / ``vend_credentials`` in a ``DescribeTableRequest`` body (``lance_docs/ns_catalog/spec.yaml``; the generated\nclient's ``_describe_table_serialize`` sends that split), and each is read where the spec puts it: the router refuses\na query parameter this door does not define (ADR 0232). A body field also named in the query wins, by the JSON keys\nactually sent, not the model's defaults. The body is optional here (the spec marks it required), so a caller\nwanting the defaults sends none.\n\n``tag`` is resolved to its version HERE via the dataplane's tag store: the native\nbackend at pylance 8.0.0 silently IGNORES a describe-request ``tag`` (probed 2026-07-10 \u2014 a nonexistent\ntag described the LATEST version with no error), so forwarding it would lie; the catalog resolves\n(404 on an unknown tag, like ``/tags/version``) and describes at the resolved version instead. A tag\non a branch is refused as ``branch`` is: its version lives in that branch's history.\n\n``branch`` is REFUSED unless it names main \u2014 see the site below. ``identity`` and ``context``\nare ignored: the caller is the verified bearer token, not a field of the request body.\n\nCREDENTIALS COME WITH THE ANSWER unless the caller sets ``vend_credentials`` false: unset, the spec lets\nthe server decide (``lance_docs/ns_catalog/spec.yaml`` \u00a7 DescribeTableRequest), and a stock client opening\nthrough the namespace that gets none signs with whatever its environment holds. The tier is the highest FGA\ngrants the caller (:func:`_vend_on_spec_door`, ADR 0156 C3): the router admitted a metadata reader, and a\nwrite credential is decided by the write judge like every write.",
         "operationId": "describe_table_v1_table__id__describe_post",
         "parameters": [
           {
@@ -31246,72 +31120,6 @@
                 }
               ],
               "title": "Check Declared"
-            }
-          },
-          {
-            "in": "query",
-            "name": "version",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Version"
-            }
-          },
-          {
-            "in": "query",
-            "name": "tag",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Tag"
-            }
-          },
-          {
-            "description": "The ref to describe. Omit for main.",
-            "in": "query",
-            "name": "branch",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The ref to describe. Omit for main.",
-              "title": "Branch"
-            }
-          },
-          {
-            "in": "query",
-            "name": "vend_credentials",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Vend Credentials"
             }
           },
           {
@@ -31463,7 +31271,7 @@
     },
     "/v1/table/{id}/drop": {
       "post": {
-        "description": "Drop the table at ``id`` via ``drop_table``, then revoke its FGA tuples and\nemit a best-effort ``drop_table`` lineage event.\n\nDeletion protection (#73, the warehouse door's Decision-5 contract extended to the rung where a\ndrop deletes BYTES): a protection armed on the table's row refuses 409 unless ``force=true``, and\n``force`` turns the protection lock ONLY \u2014 the FGA gate ran before this handler, identically\nwith or without it.",
+        "description": "Drop the table at ``id`` and emit its ``drop_table`` lineage event; its FGA tuples go here where the drop leaves\nnothing behind, and at its release where the trash keeps it or its bytes wait for the purge.\n\nDeletion protection (#73, the warehouse door's Decision-5 contract extended to the rung where a\ndrop deletes BYTES): a protection armed on the table's row refuses 409 unless ``force=true``, and\n``force`` turns the protection lock ONLY \u2014 the FGA gate ran before this handler, identically\nwith or without it.",
         "operationId": "drop_table_v1_table__id__drop_post",
         "parameters": [
           {
@@ -32102,7 +31910,7 @@
     },
     "/v1/table/{id}/index/list": {
       "post": {
-        "description": "List the indices defined on a table (paged) \u2014 wraps the native ``list_table_indices`` op.\n\n``branch`` is DECLARED here only so it can be refused. The route did not accept it at all, which\nread as safe and was not: a caller who asked for a branch's indices got 200 and MAIN's list.\nVerified live 2026-08-31 against a table whose branch carried a BTREE on `id` that main did not \u2014\nthis door reported an empty list for the branch, for main, and for a branch never created. Being\ntold \"no indices\" about the wrong dataset is a worse answer than an error, because it is actionable.",
+        "description": "List the indices defined on a table (paged) \u2014 wraps the native ``list_table_indices`` op.\n\nThe page, the pin and the ref ride the spec's body, and the router refuses them in the query (ADR 0232). A\n``branch`` is refused: the native op answers from main whatever ref it is given, so honouring one would return\nmain's list labelled as the branch's (measured live 2026-08-31 on a table whose branch carried a BTREE main did not).",
         "operationId": "list_table_indices_v1_table__id__index_list_post",
         "parameters": [
           {
@@ -32112,40 +31920,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page_token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Page Token"
-            }
-          },
-          {
-            "description": "REFUSED: the upstream implementation answers from main regardless, so honouring this would return main's data labelled as this ref.",
-            "in": "query",
-            "name": "branch",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "REFUSED: the upstream implementation answers from main regardless, so honouring this would return main's data labelled as this ref.",
-              "title": "Branch"
             }
           },
           {
@@ -32164,25 +31938,6 @@
               ],
               "description": "Identifier separator. Must match the server's, which is returned in the refusal when it does not.",
               "title": "Delimiter"
-            }
-          },
-          {
-            "description": "An inclusive upper bound of the number of results. An absent limit, or one above 1000, is answered at most 1000 results and a page_token that continues the listing. Zero and below are refused 400.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "An inclusive upper bound of the number of results. An absent limit, or one above 1000, is answered at most 1000 results and a page_token that continues the listing. Zero and below are refused 400.",
-              "title": "Limit"
             }
           }
         ],
@@ -33425,7 +33180,7 @@
     },
     "/v1/table/{id}/register": {
       "post": {
-        "description": "Register an existing table location at ``id`` via ``register_table``, refuse it when the location\noverlaps the control root, a configured base or another table, when the dataset there carries reader\nflag 256, or when it declares a base nothing sanctions; record the bases it is admitted with, and emit a\nREGISTER_TABLE marker (who attached it + where).\n\nThe table's grants are written under the uuid this request mints before the backend records it ([[LH-588]]), and\ntaken back by every refusal. A registration killed after its grants and before the backend call leaves the grants\nalone, which the drift repair revokes. One killed between the backend call and the location's claim leaves a table\nno claim identifies (``object_uuids.UnidentifiedObjectError``, [[LH-534]]), reached only by the estate admin's\nderegister, whose grants no claim records and the drift repair revokes too: the claim is keyed by the location as\nthe backend resolved it, which only the registration makes known.\n\nWhat the registration announces is filed once the dataset is admitted, the first moment its location as the backend\nresolved it is known, so a door failing after that still announces it, and a store refusing the filing detaches the\nregistration ([[LH-576]]).",
+        "description": "Register an existing table location at ``id`` via ``register_table``, refuse it when the location\noverlaps the control root, a configured base or another table, when the dataset there carries reader\nflag 256, or when it declares a base nothing sanctions; record the bases it is admitted with, and emit a\nREGISTER_TABLE marker (who attached it + where).\n\nThe table's row claims the location the backend will hold it at before its first ``__manifest`` call, owing the\nregistration (ADR 0230 \u00a72), and its grants are written under the uuid this request mints once the row records it and\nbefore the backend records the name ([[LH-588]]); every refusal takes both back. A registration killed anywhere\nafter its claim leaves the step owed, which the catalog completes where the dataset was admitted and the name\nresolves to the location, and otherwise undoes (:mod:`catalog.api.name_steps`).\n\nWhat the registration announces is filed before its dataset is admitted, so a door failing after that still\nannounces it once the catalog has settled the step, and a store refusing the filing detaches the registration\n([[LH-576]]).",
         "operationId": "register_table_v1_table__id__register_post",
         "parameters": [
           {
@@ -36399,7 +36154,7 @@
     },
     "/v1/transaction/{id}/describe": {
       "post": {
-        "description": "Report the status of transaction ``id`` of the table it names, read by the backend's ``describe_transaction`` on that table.\n\nA recoverable drop's transaction (``<table id>$<the dropped table's uuid>``, ADR 0146) is answered from its trash\nrecord: ``Queued`` while the drop can be undone, ``Running`` past its deadline, when its grants are released and its\nbytes wait for the purge. Once the purge or an undrop clears the record, the id names nothing.",
+        "description": "Report the status of transaction ``id`` of the table it names, read by the backend's ``describe_transaction`` on that table.\n\nA recoverable drop's transaction (``<table id>$<the dropped table's uuid>``, ADR 0146) is answered from its trash\nrecord: ``Queued`` while the drop can be undone, ``Running`` past its deadline, when its grants are released and its\nbytes wait for the purge. A destroying drop's transaction, the id its answer carries, is that record's too: ``Running``\nfrom the drop on, since nothing undoes it. Once the purge or an undrop clears the record, the id names nothing.",
         "operationId": "describe_transaction_v1_transaction__id__describe_post",
         "parameters": [
           {
