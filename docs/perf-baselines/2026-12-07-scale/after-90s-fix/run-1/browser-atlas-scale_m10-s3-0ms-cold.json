@@ -1,0 +1,222 @@
+{
+	"case": "browser-atlas-scale_m10-s3-0ms-cold",
+	"what": "the atlas maximized in Chromium on the machine's GPU, on a stack that answered nothing",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "e4ac0da2",
+	"taken": "2026-12-07T20:45:24+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 3.48,
+	"load_after": 2.93,
+	"store": {
+		"kind": "s3",
+		"server": "RustFS (.localbin/rustfs) on the loopback",
+		"injected_latency_ms": 0,
+		"requests": {
+			"GET": 2137,
+			"HEAD": 22
+		},
+		"requests_total": 2159,
+		"bytes_answered": 168032437,
+		"first_requests": [
+			"GET /scale?list-type=2&prefix=scale%2F__manifest%2F_versions%2F 2673",
+			"GET /scale/scale/__manifest/_versions/18446744073709551605.manifest 824",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale?list-type=2&prefix=scale%2F07d1c9d0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/_versions/18446744073709551603.manifest 4298",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale?list-type=2&prefix=scale%2F8e1ef199_m10%24documents%2F_versions%2F 528",
+			"GET /scale/scale/8e1ef199_m10%24documents/_versions/18446744073709551614.manifest 1614",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551604.manifest 0",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale/scale/__manifest/data/11010000010011110110001013806048a48caa4dd0588e3404.lance 1826",
+			"GET /scale?list-type=2&prefix=scale%2F07d1c9d0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011001100000111010010000722a5042aeb758f872607c23a5.lance 65536",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/110000100010111101010000d44c4a4ae4973337d517e1d180.lance 65536",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 65536",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 65536",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011001100000111010010000722a5042aeb758f872607c23a5.lance 3908",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/01111100110011111110111086c8d4463b927f21dbd3b95e11.lance 65536",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/01111100110011111110111086c8d4463b927f21dbd3b95e11.lance 3908",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 3908",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100011001101100101000000c35eee4a9a928f1f50b00baf2a.lance 65536",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/110000100010111101010000d44c4a4ae4973337d517e1d180.lance 3908",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/1001101010001111101110112befae46599061fc2a8147c1ea.lance 65536",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 3908",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100101110000011000000101764d834c08b4aedbcae6e6b5fe.lance 65536",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/1001101010001111101110112befae46599061fc2a8147c1ea.lance 3908",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100011001101100101000000c35eee4a9a928f1f50b00baf2a.lance 3908",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100101110000011000000101764d834c08b4aedbcae6e6b5fe.lance 3908",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/1100100000110001000011002d00f24f639e3615d01bcaf919.lance 65536",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/001000101010010111111011ca88904342aa816577e1253286.lance 65536"
+		]
+	},
+	"reading": {
+		"case": "browser-atlas-scale_m10-s3-0ms-cold",
+		"dataset": "scale~m10",
+		"server": "cold",
+		"base": "http://127.0.0.1:8800",
+		"viewport": {
+			"width": 1600,
+			"height": 1000
+		},
+		"waitedMs": 180000,
+		"settled": true,
+		"firstPointsMs": null,
+		"allPointsMs": null,
+		"pageSaid": "New view      Atlas  Restore Atlas The embedding map could not be loaded",
+		"chunkList": null,
+		"chunks": {
+			"count": 0,
+			"bytes": 0,
+			"firstAtMs": null,
+			"lastAtMs": null,
+			"statuses": []
+		},
+		"errors": [
+			"failed: net::ERR_ABORTED"
+		],
+		"heapAfterLoadMB": 15,
+		"heapAfterExploreMB": null,
+		"pageStore": {
+			"about": "the page\u2019s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+			"budget": 268435456,
+			"bytes": 0,
+			"entries": 0,
+			"held": 0,
+			"evictions": 0,
+			"decodes": 0,
+			"kinds": {}
+		},
+		"loaded": {
+			"taken": "2026-12-07T19:45:39.212Z",
+			"commit": null,
+			"commitNote": "the build does not carry its commit",
+			"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+			"devicePixelRatio": 1,
+			"window": 240,
+			"canvases": [],
+			"store": {
+				"about": "the page\u2019s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+				"budget": 268435456,
+				"bytes": 0,
+				"entries": 0,
+				"held": 0,
+				"evictions": 0,
+				"decodes": 0,
+				"kinds": {}
+			},
+			"spans": {
+				"about": "not frames: an open runs from the label table\u2019s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event\u2019s own time) to the submission of the frame that rebuilt for what that release changed, with that frame\u2019s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
+				"open": [],
+				"edit": []
+			},
+			"offFrame": {
+				"about": "work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture\u2019s download)",
+				"imageDecodes": {
+					"count": 0,
+					"ms": null
+				},
+				"workerJobs": {
+					"count": 0,
+					"ms": null
+				},
+				"tileFetches": {
+					"count": 0,
+					"ms": null
+				}
+			},
+			"longAnimationFrames": {
+				"about": "the browser\u2019s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
+				"supported": true,
+				"count": 2,
+				"recent": [
+					{
+						"at": 9.200000286102295,
+						"durationMs": 513.5,
+						"blockingMs": 0,
+						"beforeRenderingMs": 513.2999997138977,
+						"scripts": []
+					},
+					{
+						"at": 4720.300000190735,
+						"durationMs": 104.59999990463257,
+						"blockingMs": 54.4,
+						"beforeRenderingMs": 102.69999980926514,
+						"scripts": [
+							{
+								"invoker": "import.then",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/entry/app.D9yl8YFX.js",
+								"sourceFunctionName": "",
+								"durationMs": 102.40000009536743
+							}
+						]
+					}
+				]
+			},
+			"animationFrames": {
+				"about": "the intervals between animation frames (requestAnimationFrame), read by a loop of its own while the readout is on. On a display they follow its refresh, so an interval over 1.5 times the usual one missed a refresh; one that overlaps no stall and no long animation frame was not the main thread\u2019s doing. A headless browser has no display: its intervals are the browser\u2019s own pacing",
+				"intervalMs": {
+					"count": 240,
+					"median": 16.69999999999891,
+					"p95": 16.700000000000728,
+					"p99": 16.80000000000109,
+					"max": 16.80000000000109,
+					"over16": 150,
+					"over33": 0
+				},
+				"refreshMs": 16.69999999999891,
+				"missed": 0,
+				"missedDuringStall": 0
+			}
+		},
+		"afterExplore": null
+	}
+}

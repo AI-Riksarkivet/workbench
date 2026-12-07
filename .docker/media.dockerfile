@@ -81,11 +81,18 @@ ENV PATH="/opt/venv/bin:$PATH" \
 
 # THE ALLOCATOR GIVES BACK WHAT A HEAVY READ TOOK. pylance's Rust allocates with glibc's malloc, which keeps freed memory
 # in per-thread arenas: measured 2026-12-07 on pylance 15.0.0, 75 pages of a 10,000,000-row table sorted by its text
-# column left a process +1.2-1.4 GB, past the pod's limit. Two arenas, and trimming and mmapping from 128 KiB, return
-# it: the same 75 pages (with the sort's own scan options and `workbench.media.memory.release_memory` after each)
-# peaked +170 MB and settled +55 MB. Arrow allocates with mimalloc by default, which held +508 MB after two derived
-# builds; on the system allocator under these settings two builds peaked +642 MB and settled +82 MB.
-ENV MALLOC_ARENA_MAX=2 \
+# column left a process +1.2-1.4 GB (+2.2 GB peak, past the pod's 2048Mi limit, +2.1 GB after, with nothing set). Trimming
+# and mmapping from 128 KiB return it: the same 75 pages (with the sort's own scan options and
+# `workbench.media.memory.release_memory` after each) peaked +149 MB and settled +23 MB with eight arenas, +124 and +20
+# with two. Eight, not two: two arenas halve what concurrent readers get through (full-text pages a second, 8 readers:
+# 258 at eight, 138 at two, 278 with glibc's own limit of eight per core; 64 readers: 260, 138, 280), and eight bound the
+# arenas whatever the node's core count. The thresholds, at eight arenas (sort peak and after; the atlas chunk list's
+# repeat read; resident after 64 full-text readers): 128 KiB +149/+23 MB, 39-41 ms, 743 MB; 512 KiB +151/+23, 39-40 ms,
+# 736 MB; 2 MiB +192/+27, 22-29 ms, 891 MB; glibc's default +356/+141 MB, past the sort's 256 MiB slot, 20-26 ms,
+# 921 MB. 128 KiB holds the least once readers have come. Arrow allocates with mimalloc by default, which held +508 MB
+# after two derived builds; on the system allocator under these settings a graph and a tree built at once peaked +405 MB
+# and settled +63 MB.
+ENV MALLOC_ARENA_MAX=8 \
     MALLOC_TRIM_THRESHOLD_=131072 \
     MALLOC_MMAP_THRESHOLD_=131072 \
     ARROW_DEFAULT_MEMORY_POOL=system

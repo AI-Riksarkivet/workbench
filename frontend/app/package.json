@@ -16,6 +16,7 @@
 		"test": "vitest run --dir src",
 		"test:e2e": "vite build --mode e2e && playwright test",
 		"perf:readings": "playwright test --config perf/playwright.config.ts",
+		"perf:scale": "playwright test --config perf/scale.config.ts",
 		"lint": "oxlint .",
 		"fmt": "rsvelte-fmt .",
 		"fmt:check": "rsvelte-fmt --check ."

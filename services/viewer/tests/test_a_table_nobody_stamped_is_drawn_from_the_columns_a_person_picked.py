@@ -309,21 +309,46 @@ def test_a_path_tree_skips_empty_levels_and_a_nodes_rows_are_the_rows_it_counted
     assert (tree["hierarchy"]["rows"], tree["diagnostics"]["null_rows"]) == (8, 1)
 
 
-def test_every_node_of_a_parent_tree_and_a_graph_lists_the_rows_it_counted(client: TestClient) -> None:
+def test_every_node_of_a_parent_tree_and_a_graph_lists_the_rows_it_counted_and_one_past_its_keys_is_thinned_evenly(
+    client: TestClient, make_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
     spec = {"shape": "parent", "node": "id", "parent": "parent"}
-    tree = client.get(f"{BASE}/org/tree", params=spec).json()
-    trees = {n["id"]: n["rows"] for n in _nodes(tree["hierarchy"]) if "id" in n}
-    tree_rows = {key: _rows(client.get(f"{BASE}/org/tree/rows", params={**spec, "key": key}))["total"] for key in trees}
     edges = {"shape": "edges", "source": "src", "target": "dst", "weight": "w"}
-    graph = _graph(client.get(f"{BASE}/links/graph", params=edges))
-    graph_rows = {n["id"]: _rows(client.get(f"{BASE}/links/graph/rows", params={**edges, "key": n["id"]})) for n in graph["nodes"]}
 
-    assert (tree_rows, len(trees)) == (trees, 7)
+    def drawn(reader: TestClient) -> tuple[dict[str, Any], dict[str, int], dict[str, int], dict[str, Any], dict[str, Any]]:
+        tree = reader.get(f"{BASE}/org/tree", params=spec).json()
+        trees = {n["id"]: n["rows"] for n in _nodes(tree["hierarchy"]) if "id" in n}
+        tree_rows = {key: _rows(reader.get(f"{BASE}/org/tree/rows", params={**spec, "key": key}))["total"] for key in trees}
+        graph = _graph(reader.get(f"{BASE}/links/graph", params=edges))
+        graph_rows = {n["id"]: _rows(reader.get(f"{BASE}/links/graph/rows", params={**edges, "key": n["id"]})) for n in graph["nodes"]}
+        return tree["diagnostics"]["extent"], trees, tree_rows, graph, graph_rows
+
+    extent, trees, tree_rows, graph, graph_rows = drawn(client)
+    # The tree's seven rows hold 40 bytes of typed keys (``i:1``, then ``i:2`` and ``i:1``, ...) and every second from the
+    # first 22, so ``i:2``, a child of ``i:1``, is left out of it and of ``i:1``'s rows; the graph's seven hold 59 and
+    # every third from the first 27 (``s:ada`` and ``s:bo``, ``s:bo`` twice, ``s:eve`` and ``s:ada``). Read by a pod that
+    # keeps no answer.
+    monkeypatch.setattr(derived_views, "KEY_BYTES", 27)
+    cut_extent, cut_trees, cut_tree_rows, cut_graph, cut_graph_rows = drawn(make_client(WORKBENCH_ANSWER_BYTES=0))
+
+    assert (tree_rows, len(trees), extent["cut"]) == (trees, 7, None)
+    assert (cut_tree_rows, cut_extent["read"], cut_extent["cut"]) == (
+        cut_trees,
+        4,
+        "a tree holds at most 27 bytes of ids and parents, so every 2nd row read was kept",
+    )
+    assert (cut_trees['{"id":"i:1"}'], '{"id":"i:2"}' in cut_trees) == (2, False)
     # Every node, one only ever pointed at ("zed", "bo" here) as much as one rows start from, is named by rows: its
     # count, its first row and its listing are the same rows.
-    listed = {n["id"]: (n["rows"], n["first"] in [r["_rowid"] for r in graph_rows[n["id"]]["rows"]]) for n in graph["nodes"]}
-    assert listed == {key: (page["total"], True) for key, page in graph_rows.items()}
+    for drawn_graph, rows in ((graph, graph_rows), (cut_graph, cut_graph_rows)):
+        listed = {n["id"]: (n["rows"], n["first"] in [r["_rowid"] for r in rows[n["id"]]["rows"]]) for n in drawn_graph["nodes"]}
+        assert listed == {key: (page["total"], True) for key, page in rows.items()}
     assert sorted(r["dst"] for r in graph_rows["s:bo"]["rows"]) == ["bo", "bo", "bo"]
+    assert (sorted(cut_graph_rows), cut_graph["diagnostics"]["extent"]["read"], cut_graph["diagnostics"]["extent"]["cut"]) == (
+        ["s:ada", "s:bo", "s:eve"],
+        3,
+        "a graph holds at most 27 bytes of ids (from and to together), so every 3rd row read was kept",
+    )
 
 
 def test_a_non_finite_weight_size_or_position_is_left_out_counted_and_every_answer_is_strict_json(client: TestClient) -> None:
@@ -341,9 +366,17 @@ def test_a_non_finite_weight_size_or_position_is_left_out_counted_and_every_answ
     assert far.column("x").to_pylist() == [-1.0, 1.0, 0.0, 1.0]
 
 
-def test_a_huge_cell_is_cut_at_the_read_and_a_deep_path_at_the_trees_depth(make_client: Callable[..., TestClient], tmp_path: Path) -> None:
+def test_a_huge_cell_is_cut_at_the_read_a_deep_path_at_the_trees_depth_and_a_wide_ones_smallest_branches_summed_as_one(
+    make_client: Callable[..., TestClient], tmp_path: Path
+) -> None:
     archive = tmp_path / "archive"
     write_table(archive, ["field", "deep"], pa.table({"path": ["/".join(["a"] * 40_000)]}))
+    # Forty branches of one row each, and a smallest branch, first by name, of three rows whose sizes Python's `sum` adds
+    # to 0.6 (added one by one they make 0.6000000000000001). Beside forty again, three branches of one row whose sizes,
+    # largest first, Python's `sum` adds to 1.0 (one by one, 0.9999999999999999).
+    forty = [f"r/c{i:02d}" for i in range(derived_views.TREE_CHILDREN)]
+    write_table(archive, ["field", "wide"], pa.table({"path": [*forty, "r/a/a", "r/a/b", "r/a/c"], "size": [1.0] * len(forty) + [0.1, 0.2, 0.3]}))
+    write_table(archive, ["field", "wider"], pa.table({"path": [*forty, "r/d1", "r/d2", "r/d3"], "size": [1.0] * len(forty) + [0.7, 0.2, 0.1]}))
     write_table(
         archive, ["field", "long"], pa.table({"src": [f"{i:04d}" + "x" * 20_000 for i in range(50)], "dst": [f"{i:04d}" + "y" * 20_000 for i in range(50)]})
     )
@@ -351,11 +384,16 @@ def test_a_huge_cell_is_cut_at_the_read_and_a_deep_path_at_the_trees_depth(make_
 
     tree = client.get(f"{BASE}/deep/tree", params={"shape": "path", "node": "path"})
     graph = client.get(f"{BASE}/long/graph", params={"shape": "edges", "source": "src", "target": "dst"})
+    branches = client.get(f"{BASE}/wide/tree", params={"shape": "path", "node": "path", "size": "size"}).json()
+    singles = client.get(f"{BASE}/wider/tree", params={"shape": "path", "node": "path", "size": "size"}).json()
 
     assert (tree.status_code, tree.json()["diagnostics"]["depth"], tree.json()["diagnostics"]["clipped"]) == (200, derived_views.TREE_DEPTH, 1)
     assert len(tree.content) < 64 * 1024
     assert (graph.status_code, _graph(graph)["diagnostics"]["clipped_keys"]) == (200, 100)
     assert {len(n["id"]) for n in _graph(graph)["nodes"]} == {derived_views.KEY_CHARS + 2}
+    more = branches["hierarchy"]["children"][0]["children"][-1]
+    assert (more, branches["diagnostics"]["cut_nodes"]) == ({"name": "1 more", "value": 0.6, "rows": 3}, 4)
+    assert singles["hierarchy"]["children"][0]["children"][-1] == {"name": "3 more", "value": 1.0, "rows": 3}
 
 
 @pytest.mark.parametrize(
@@ -393,10 +431,25 @@ def test_an_empty_table_is_drawn_empty(client: TestClient) -> None:
     assert (tree.status_code, tree.json()["hierarchy"]["rows"]) == (200, 0)
 
 
-def test_a_read_past_its_deadline_or_its_bytes_is_cut_and_says_so_and_work_past_it_stops(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_read_past_its_deadline_or_its_bytes_and_a_path_tree_past_its_levels_or_names_are_cut_and_say_so_and_work_past_it_stops(
+    client: TestClient, make_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(derived_views, "FIRST_CHUNK_ROWS", 2)
     monkeypatch.setattr(derived_views, "READ_BYTES", 1)
     small = client.get(f"{BASE}/org/tree", params={"shape": "path", "node": "path"}).json()
+    monkeypatch.setattr(derived_views, "READ_BYTES", 1 << 30)
+    # The nine paths hold 21 levels, the first three 9 and the fourth two more: past ten, so the tree is made again from
+    # every third row, 8 levels, from the first branch to the last.
+    monkeypatch.setattr(derived_views, "PATH_LEVELS", 10)
+    spec = {"shape": "path", "node": "path", "separator": "/"}
+    levels = client.get(f"{BASE}/paths/tree", params=spec).json()
+    counted = {n["id"]: n["rows"] for n in _nodes(levels["hierarchy"]) if "id" in n}
+    listed = {key: _rows(client.get(f"{BASE}/paths/tree/rows", params={**spec, "key": key}))["total"] for key in counted}
+    # The first three hold twelve bytes of distinct level names and the fourth two more, every third row 15 and every
+    # fifth 7; read by a pod that keeps no answer.
+    monkeypatch.setattr(derived_views, "PATH_LEVELS", 1000)
+    monkeypatch.setattr(derived_views, "PATH_TEXT_BYTES", 12)
+    named = make_client(WORKBENCH_ANSWER_BYTES=0).get(f"{BASE}/paths/tree", params=spec).json()
 
     def slow(ds: lance.LanceDataset, positions: list[int], projection: dict[str, str]) -> pa.Table:
         time.sleep(0.8)
@@ -412,7 +465,19 @@ def test_a_read_past_its_deadline_or_its_bytes_is_cut_and_says_so_and_work_past_
 
     assert (cut["diagnostics"]["extent"]["read"], cut["diagnostics"]["extent"]["cut"]) == (4, "the read stopped after 1.6 s")
     assert (stopped.status_code, "did not answer within 0 s" in stopped.text) == (503, True)
-    assert (small["diagnostics"]["extent"]["read"], small["diagnostics"]["extent"]["cut"]) == (2, "the read stopped at 0 MB of values")
+    assert (small["diagnostics"]["extent"]["read"], small["diagnostics"]["extent"]["cut"]) == (2, "the read stopped at 1 byte of values")
+    extent = levels["diagnostics"]["extent"]
+    assert (extent["read"], extent["sampled"], extent["cut"], levels["hierarchy"]["rows"]) == (
+        3,
+        True,
+        "a tree holds at most 10 path parts (each level of each row's path is one), so every 3rd row read was kept",
+        3,
+    )
+    assert ([n["name"] for n in levels["hierarchy"]["children"]], listed) == (["a", "usr", "å"], counted)
+    assert (named["diagnostics"]["extent"]["read"], named["diagnostics"]["extent"]["cut"]) == (
+        2,
+        "a tree holds at most 12 bytes of different level names, so every 5th row read was kept",
+    )
 
 
 def test_cold_builds_take_a_slot_one_answer_is_built_once_and_one_past_the_budget_is_not_kept(

@@ -375,3 +375,236 @@ gaps measured 2026-12-06). A recording is one chunk here, so its read is a manif
 buys is not this first paint: an append fetches only the new fragments' chunks, a chunk once fetched is never asked
 again (the browser's cache answers, with no request), and a view zoomed in fetches only the chunks it holds. The load
 rose during each set of runs (the machine is shared); no quiet window was available.
+
+## The data path at scale (#92)
+
+Every reading above was taken on the demo corpus or on tv2~ (10 to 145,175 rows). The data path is read at 1 and 10
+million rows by `make scale-readings`, on synthetic datasets every run writes the same:
+
+1. `scripts/seed_scale_corpus.py` (`seed`, run by the reading; `python -m scripts.seed_scale_corpus <root>` alone)
+   writes, with pylance through a lance-namespace directory catalog at `<root>/scale`, the datasets `<root>` lacks: a
+   marker each under `<root>/.seeded.d` names the generator's version (a digest of its sizes, constants, descriptor and
+   first rows), and a dataset whose marker names another is written again. `scale~m1`, 1,000,000 rows in
+   one fragment; `scale~m1f`, 1,000,000 rows in 500 fragments (a write and 499 appends of 2,000); `scale~m10`,
+   10,000,000 rows in 10. Each is the demo's page corpus in shape (twelve words of text with a full-text index, an
+   atlas projection in 60 clusters, a topic, a 32-dimension embedding, a document per 1,000 rows) with no page pictures,
+   stamped with a descriptor declaring its atlas, every value drawn from one seeded generator. On the reference machine
+   m1 is written in 2 s, m1f in 5 s and m10 in 14 s; the catalog holds about 2.6 GB. `make scale-readings` writes it
+   at `SCALE_CATALOG` (`$TMPDIR/workbench-scale-catalog`), never inside the repository.
+2. `python -m scripts.scale_readings` writes them, then, for each dataset, starts the local stack (`scripts/local-stack.sh`, sign-in
+   off, on the loopback) on ports 8800 to 8807 and 9800 (the app's own server, the edge's plus 1000), so it runs beside
+   a `make local`, reading only the scale source (`scripts/scale-sources.json`) and with the media image's allocator
+   settings (`MALLOC_ARENA_MAX=8` and the rest, `.docker/media.dockerfile`), which the local stack alone does not set
+   (`scripts/scale_stack.py`: the stack inherits none of the shell's `WORKBENCH_*`, store, allocator or seeding
+   settings). The stack keeps its database under `<root>/stack-state` and its logs under `<root>/logs`. It takes three
+   readings, each on a stack of its own, and stops it; SIGTERM and SIGHUP stop it as Ctrl-C does. A case begins only
+   while the one-minute load is under 6 (`--max-load`), and says the load before and after.
+
+Before you run it: Linux (the reading reads the services' memory from `/proc` and their processes with `ss`),
+Playwright's Chromium (`bunx playwright install chromium` in `frontend/app`) and a GPU for the browser phase, and free
+disk under `SCALE_CATALOG`: about 2.6 GB for the disk's datasets and as much again under `<catalog>/s3` for the object
+store's. On the reference machine a whole run on the disk takes about 15 minutes, the object store about 25 minutes
+at 0 ms and an hour and a half at 20 ms (most of it m1f's memory case, its sorts 12 s a page there), plus whatever the
+load rule waits. The port
+check runs first, before anything is installed or built, on the standard library alone (`uv run --isolated --no-project
+python -m scripts.scale_stack`).
+
+| Case | What it reads |
+|---|---|
+| `server-atlas-scale_<d>-cold`, `-warm` | the atlas's chunk list on a stack that has answered nothing (`-cold`), 5 repeats and a revalidation (304); every chunk, 8 at a time as the page asks them, twice; the viewer's memory (resident and peak, `/proc`) after each; then all of it again on the same stack (`-warm`) |
+| `server-table-scale_<d>-cold`, `-warm` | each read once and twice again, after the cold atlas and again after the warm one: a page, a page at offset 100,000, one past the deepest (refused 422), sorted by a number and by the text, full-text pages of one and of two words (the words are the table's own), the documents, and the search service's full-text search |
+| `server-readers-scale_<d>` | pages at random offsets, full-text pages of two random words and pages sorted by a number, by 1, 8, 32 and 64 readers at once (30 requests alone, 12 a reader else): requests a second, p50, p95, the statuses, the viewer's memory |
+| `server-memory-scale_<d>` | on a new stack: 4 × 25 pages sorted by a number, 3 × 25 sorted by the text, 3 × 100 sorted by a number by 4 readers, the viewer's memory after each round |
+| `browser-atlas-scale_<d>-cold`, `-warm` | on a new stack, the atlas maximized in Chromium on the machine's GPU (`frontend/app/perf/scale.ts`, `perf/scale.config.ts`), each its own run, first against the stack that has answered nothing, then again: when the status bar first counts points and counts them all, each answer of the atlas's door, what the page said if it gave up, the heap, the page's store against its 256 MiB (`pageStore`), and the atlas's frames over 10 wheel steps in, a 20-step pan and 10 out. A run that fails is named at the end and the reading exits 1 |
+
+Each case is one JSON under `perf-readings/<commit>[-dirty]/scale/` (or `SCALE_OUT`), naming the commit, the machine,
+pylance, lancedb, the allocator settings, the load and the store it read (`store`). On the object store the case names
+end `-s3-<delay>ms`. `SCALE_DATASETS=m1,m1f` and `SCALE_PHASES=server` narrow a run. Like every reading here, it is
+recorded and compared by a person, and no gate reads it.
+
+The baseline a later row compares against is `docs/perf-baselines/2026-12-07-scale/after-90s-fix/`, the tree this
+row's commit carries, taken with one command (the folder is named for what it is, since the commit's sha does not exist
+when it is read; each JSON names the working commit it was read at, `e4ac0da2`):
+
+    make scale-readings SCALE_STORE=disk,s3 SCALE_RUNS=2 \
+        SCALE_OUT=docs/perf-baselines/2026-12-07-scale/after-90s-fix
+
+`SCALE_RUNS=2` writes `run-1/` and `run-2/`. **The baseline is ONE run, `run-1/`**: the machine is shared with a project
+that has priority, and a whole run on both stores took over two hours of reading under the load rule (the object store
+at 20 ms an hour and a half of it). The second run is NOT MEASURED 11 in `NOTE.txt`. The spread a second run is
+expected within is the one stated from the pair of runs at `a9cff98a` (`NOTE.txt` § THE SPREAD), whose cold chunk lists
+differed by 5 to 6 %; the code between them and this one changes nothing the atlas door reads. A later row taking its
+own baseline writes it into a folder of its own named for what it reads.
+
+### Before #90, with its regression, after its fix
+
+Three readings of the same datasets on the same machine (NVIDIA GB10, 20 cores, pylance 15.0.0, headless Chromium
+159.0.8154.6 on the hardware adapter, one-minute load under 6 at each case's start but where named):
+
+1. `8efd67e6`, BEFORE #90 bounded sorts and set the allocator, by the one-off scripts this reading replaces
+   (`8efd67e6-one-off/`, history: their own shapes, read without the allocator settings);
+2. `a9cff98a`, #90 as first landed, WITH a regression in full-text reads (below), by `make scale-readings`
+   (`a9cff98a-with-90s-regression/`, history);
+3. `e4ac0da2`, the tree this row's commit carries: #90 with its fix (the session caches shared among the callers alive,
+   `MALLOC_ARENA_MAX=8`, the pod's limit 2,048 MiB), `after-90s-fix/run-1/`, THE BASELINE.
+
+`NOTE.txt` says which datasets each read, which figures #90 changed and **what none of them measured**. Milliseconds
+unless named; a cell is one-off → with the regression → after the fix; "—" is not taken.
+
+| Reading | m1 | m1f | m10 |
+|---|---|---|---|
+| Chunk list, first read after a start | 913 → 941, 986 → 938 | 1,888 → 1,949, 2,064 → 2,072 | 8,614 and 8,701 → 9,202 → 9,229 |
+| Chunk list, repeat | 7 → 7 to 10 → 7 to 8 | 21 → 46 to 54 → 25 to 27 | 22 → 37 to 40 → 35 to 38 |
+| Every chunk, 8 at a time: wall, bytes | 0.07 s, 36 MB → 0.07 s, 36.1 MB → 0.07 s, 36.1 MB | 0.79 s, 37 MB → 0.86 s, 0.90 s, 37.0 MB → 0.80 s, 37.0 MB | 11.1 s, 361 MB → 11.2 s, 361.1 MB → 11.2 s, 361.1 MB |
+| Browser, server warm: first point, every point | 0.2 to 0.7 s (the list), 1.8 to 2.4 s → 0.40 s, 2.2 s → 0.90 s, 2.5 s | 2.4 s (the list), 4.6 s at load 9.3 → 0.52 s, 3.1 s → 0.94 s, 3.5 s | not read, 59 to 108 s → 3.5 s, 58.8 s → 3.5 s, 59.1 s |
+| Browser, after a server start: first point, every point | — → 1.9 s, 3.5 s → 2.1 s, 3.7 s | — → 2.9 s, 5.5 s → 2.9 s, 5.4 s | gave up at 8 s, "The embedding map could not be loaded" → the same → the same |
+| The page's store (budget 256 MiB): bytes, entries, evicted | 89,121,424, 32, 0 → the same → the same | 90,024,344, 501, 0 → the same → the same | 891,236,344, 311, 0 → the same → the same |
+| Heap after every point, server warm | 160 to 310 MB → 160 to 301 MB → 279 MB | 240 MB → 240 MB → 238 MB | 1.5 to 2.3 GB → 2.1 GB → 2.2 GB |
+| Atlas frames over the gestures: GPU median; CPU median (prepare, upload, encode) | 0.5; — → 0.54; 0.2 → 0.54; 0.2 | 0.5; — → 0.53; 0.2 → 0.53; 0.2 | 5.4; — → 5.3; 3.0 → 5.3; 3.0 |
+| A page / at offset 100,000, first | 21 / 2.8 → 5.8 to 6.2 / 3.9 to 4.2 → 6.0 / 4.4 | — → 5.4 to 6.7 / 4.0 to 5.5 → 4.7 / 3.6 | 12.6 / 5.0 → 6.4 / 3.3 → 5.6 / 4.3 |
+| Full-text page, one word, first | 18.6 → 16.3 to 22.5 → 18.6 | — → 36 to 42 → 26 | 56.5 → 59.5 → 58.9 |
+| Full-text page, one word, after the warm atlas | — → 1.8 → 2.1 | — | — → 54 → **9.4** |
+| Sorted by a number / by the text, first (#90 changed) | 8.7 / 36 → 18.4 / 82 to 96 → 21 / 76 | — → 341 to 398 / 495 to 553 → 220 / 358 | 47 / 193 → 111 / 635 → 98 / 652 |
+| 64 readers of pages: a second, p95 | — → 385, 204 → 423, 190 | — → 363, 235 → 398, 238 | 429, 190 → 380, 211 → 405, 226 |
+| 1 / 64 readers of full-text pages: a second, p95 | — → 71, 16 / 212, 384 → **112, 10 / 318, 257** | — → 28, 38 / 52, 1,448 → **62, 18 / 212, 368** | 86, 13 / 283, 273 → 19, 55 / 123, 631 → **87, 13 / 257, 309** |
+| 64 readers sorting (#90 changed): answered, refused 503 | — → 56, 712 → 47, 721 | — → 22, 746 → 19, 749 | all 768 answered, 159 a second → 18 answered, 750 refused → 28, 740 |
+| Viewer after a start / peak over the sorted rounds (#90 changed) | — → 248 / 390 MB → 248 / 392 MB | — → 248 / 340 MB → 248 / 360 MB | 311 / 1,662 MB → 248 / 397 MB → 248 / 406 MB |
+
+What the three show:
+
+- **Within the stated spread throughout**: the atlas's chunk list cold, every chunk, the counts and bytes exactly, the
+  browser (the 10M atlas's 59 s to its last point with a warm server, and its refusal after a server start: the page's
+  8 s fetch timeout, `FETCH_TIMEOUT_MS`), the page's store holding 850 MiB against its 256 MiB with nothing evicted, the
+  GPU's 5.3 ms a frame at 10M, unsorted pages and their 64 readers.
+- **The regression, and its fix**: at `a9cff98a` full-text pages of two random words at 10M (the same queries as the
+  one-off's: the same rows, words and seed) answered 19 a second alone where the one-off answered 86, and 123 at 64
+  readers where it answered 283. Read apart, one viewer at a time and each setting alone
+  (`a9cff98a-with-90s-regression/fts-cause.txt`, a record of that commit), the causes were: for one reader, the index
+  cache ceiling #90 then gave each session, the pod's share for sessions divided by the 129 sessions it may keep however
+  few were alive (at that commit's 1,536 MiB limit, 1.6 MiB a session, against the 83 MB the 10M table's full-text index
+  holds once read, so it was read again for every query); for many readers, `MALLOC_ARENA_MAX=2` (alone it halved the
+  rate at 8 and 64 readers). #90's fix shares the session caches among the callers alive and sets `MALLOC_ARENA_MAX=8`:
+  one reader answers 87 a second again at 10M (the one-off's 86) and 64 readers 257 (283), m1's and m1f's are above
+  the regression's by 1.5 to 4 times, and a full-text page after the warm atlas is 9 ms at 10M where it was 54.
+- **What remains**: the chunk list's repeat at 10M is 35 to 38 ms where the one-off's was 22 (m1f's came back to 25 to
+  27 from 46 to 54). It is answered from memory either way; the cost is the malloc thresholds
+  (`MALLOC_TRIM_THRESHOLD_` and `MALLOC_MMAP_THRESHOLD_` at 128 KiB, 37 to 40 ms alone in `fts-cause.txt`), kept because
+  they hand a sort's memory back to the system and so hold the viewer to its memory bound: the owner's decision of
+  2026-12-07.
+- **Changed by #90, as meant**: a sort is slower to its first page (it reads with bounded readahead) and one runs at a
+  time, the rest refused 503; the viewer starts at 248 MB and the sorted rounds peak at +158 MB at 10M where they once
+  took it to 1,662 MB.
+
+The search service's full-text search was first read by `make scale-readings`: the one-off's script asked it for a
+mode it does not have, which it answered 200 with no rows (`NOTE.txt`). Its first full-text search after a start is
+83 ms at m1, 78 at m1f and 125 at 10M on the disk.
+
+### On an object store
+
+`SCALE_STORE=s3` (`--store s3`) writes the same datasets, through the same generator, into the pinned RustFS (`make
+rustfs`, the binary the suite's `tests/rustfs.py` runs, on the loopback on 8808, its volume and root's pair in two files
+under `<catalog>/s3`), and reads them from there (`scripts/scale_store.py`). Root's pair is read from its files by the
+writer alone, in the reading's own process; the stack is given no credential: it reads the bucket anonymously, through
+a bucket policy that lets anyone get and list and nobody write, and a declaration naming the bucket's endpoint, region,
+path-style addressing and `aws_skip_signature` (each on `workbench.source_keys`' list), written for the run beside the
+catalog. Between the stack and RustFS sits a proxy of the reading's own on 8809 that sleeps a stated delay before
+forwarding each request and counts the requests and the bytes it answers; each case's JSON names the store, the delay
+and those counts, and names the first 64 requests by method and path (`store`). With no delay the proxy adds nothing
+measurable: one viewer read the same table straight from RustFS and through the proxy, a repeated page in 4 to 7 ms
+both ways and full-text pages by 1 and 8 readers at the same rates (`docs/perf-baselines/2026-12-07-scale/a9cff98a-with-90s-regression/proxy-and-io-stats.txt`). Pylance's own `io_stats_incremental` was not used: measured on pylance 15.0.0 (the same file), it counts the
+reads of one `LanceDataset` object in the process that holds it, from its open or its last call, each object apart, and
+the viewer's objects answer no door, so the store's side is counted instead.
+
+The delay is taken at 0 ms and at 20 ms (`SCALE_LATENCY_MS`, each a run of its own). 20 ms is an assumption within a
+cited range: Amazon's S3 guide says requests under 512 KB see "median latencies ... often in the tens of milliseconds
+range" ([Performance design patterns for Amazon
+S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance-design-patterns.html), § Timeouts and
+retries), and 20 ms is the low end of it; an in-cluster store such as the development cluster's was not read (`NOTE.txt`, NOT
+MEASURED 9).
+Every case of the server reading is taken on the store: `-cold` on a stack that has answered nothing, `-warm` the same
+reads again on it, and the readers after. "Cold" is the viewer's and search's caches; RustFS's files stay in the
+machine's page cache, which a reading without root cannot drop.
+
+The baseline's reading on the store (`after-90s-fix/run-1/`, every dataset and phase, one run; disk is the same run's
+local NVMe). Milliseconds unless named; `first/again` is a read's first answer and the least of its two repeats; `req,
+MB` what the store answered over the case.
+
+| Reading | m1 disk | m1 S3 0 ms cold / warm | m1 S3 20 ms cold / warm | m10 disk | m10 S3 0 ms cold / warm | m10 S3 20 ms cold / warm |
+|---|---|---|---|---|---|---|
+| Chunk list, first read | 938 | 6,195 / 18 | 7,873 / 60 | 9,229 | 15,638 / 10,546 | 23,523 / 21,354 |
+| Chunk list, repeat | 7 to 8 | 12 to 17 / 16 to 18 | 56 to 58 / 58 to 61 | 35 to 38 | 46 to 64 / 37 to 55 | 105 to 521 / 89 to 160 |
+| Every chunk, 8 at a time | 0.07 s | 0.08 s / 0.08 s | 0.16 s / 0.13 s | 11.2 s | 11.3 s / 13.5 s | 12.9 s / 13.0 s |
+| The atlas case: req, MB | — | 377, 39 / 76, 28 | 377, 39 / 76, 28 | — | 8,242, 605 / 8,147, 602 | 8,242, 605 / 8,112, 602 |
+| A page, first/again | 6.0/2.5 | 13.5/5.2 / 7.2/5.7 | 52/25 / 26/26 | 5.6/2.3 | 16.3/7.8 / 14.4/5.4 | 55/27 / 2,194/29 |
+| Sorted by the text, first | 76 | 199 / 5.6 | 332 / 27 | 652 | 956 / 968 | 1,250 / 1,964 |
+| Full-text page, one word, first | 18.6 | 55 / 5.9 | 338 / 27 | 59 | 144 / 84 | 467 / 152 |
+| Documents, first | 10.3 | 1,036 / 5.3 | 1,366 / 26 | 9.5 | 1,041 / 6.7 | 1,373 / 50 |
+| Search, full text, one word, first | 83 | 8,336 / 8.4 | 10,850 / 49 | 125 | 8,434 / 12.4 | 11,132 / 2,189 |
+| The table case: req, MB | — | 881, 87 / 33, 0 | 881, 87 / 33, 0 | — | 2,120, 708 / 1,071, 641 | 2,120, 708 / 1,081, 641 |
+| 1 / 64 readers of pages, a second | 216 / 423 | 96 / 309 | 19 / 287 | 234 / 405 | 77 / 302 | 18 / 273 |
+| 1 / 64 readers of full-text pages, a second; p95 at 64 | 112 / 318; 257 | 25 / 37; 2,395 | 7.4 / 32; 3,387 | 87 / 257; 309 | 11.5 / 12.9; 6,473 | 4.8 / 10.4; 8,910 |
+| 1 reader sorting by a number, a second | 27 | 15 | 7.1 | 4.9 | 2.9 | 1.7 |
+| The readers case: req, GB | — | 128,628, 4.1 | 128,825, 4.1 | — | 346,608, 5.7 | 346,745, 5.7 |
+
+m1f, its 500 fragments (and 500 versions) on the store, the same run:
+
+| Reading | m1f disk | m1f S3 0 ms cold / warm | m1f S3 20 ms cold / warm |
+|---|---|---|---|
+| Chunk list, first read; repeat | 2,072; 25 to 27 | 10,585 / 422; 376 to 432 | 42,332 / 2,673; 468 to 534 |
+| Every chunk, 8 at a time | 0.80 s | 14.5 s / 16.5 s | 15.7 s / 15.8 s |
+| A page, first/again | 4.7/2.3 | 289/293 / 246/207 | 333/293 / 315/305 |
+| Sorted by a number, first | 220 | 911 / 2,239 | 11,512 / 274 |
+| Search, full text, one word, first | 78 | 9,444 / 2,249 | 12,119 / 339 |
+| The warm table case: req, MB | — | 43, 3.1 | 33, 3.0 |
+| 1 / 64 readers of pages, a second | 258 / 398 | 4.0 / 74 | 3.0 / 68 |
+| 1 / 64 readers of full-text pages, a second | 62 / 212 | 3.2 / 30 | 2.4 / 28 |
+| 1 reader sorting by a number, a second; p95 | 4.3; 259 | 1.1; 1,006 | 0.1; 13,611 |
+
+Memory and the atlas in the browser on the store (the same run):
+
+| Reading | m1 disk / S3 0 ms / S3 20 ms | m1f disk / S3 0 ms / S3 20 ms | m10 disk / S3 0 ms / S3 20 ms |
+|---|---|---|---|
+| Browser after a server start: chunk list, first point, all points (s) | 1.9, 2.1, 3.7 / 7.0, 7.2, 8.7 / 8.7, 8.9, 10.7 | 2.7, 2.9, 5.4 / 11.5, 12.1, 30.7 / **no point in 180 s** | gave up at 8 s, all three |
+| Browser, server warm: the same (s) | 0.7, 0.9, 2.5 / 0.7, 0.9, 2.7 / 0.8, 1.0, 2.6 | 0.8, 0.9, 3.5 / 1.6, 2.1, 20.7 / gave up at 8 s | 0.8, 3.5, 59.1 / 1.8, 4.6, 61.9 / 9.5, 12.3, 71.1 |
+| Viewer memory: start, peak over the sorted rounds (MB) | 248, 392 / 248, 410 / 248, 412 | 248, 360 / 248, 376 / 248, 372 | 248, 406 / 248, 427 / 245, 425 |
+
+What it shows:
+
+- **Full text on the store after the fix.** The fix brought the disk back (one reader 87 full-text pages a second at
+  10M), and the store's figures rose with it but stay far under the disk's: one reader 25 a second at m1 and 11.5 at
+  10M with no delay (21.9 and 7.3 at `a9cff98a`), 7.4 and 4.8 at 20 ms (6.1 and 2.4); 64 readers 37 and 13 a second
+  (31 and 11.5), p95 2.4 and 6.5 s. The readers case read 4.1 GB from the store at m1 and 5.7 GB at 10M where it read
+  4.7 and 9.0 GB: less, not none. What a full-text query still reads from the store is not named: the proxy names only
+  a case's first 64 requests, which in the readers case are its page reads (56 of the table's data files and 8 listings
+  of its `_versions/`, none of `_indices/`). That a full-text page is a cheap repeat once read (5.9 ms at m1, the warm
+  table case's 33 requests all listings) says the first query's answer is kept, not what a new query reads.
+- **The first search after a start is still 8 to 12 s on the store** (8.3, 9.4 and 8.4 s at m1, m1f and 10M with no
+  delay, 10.8, 12.1 and 11.1 s at 20 ms), down from 12 to 16 s at `a9cff98a`, against 0.08 to 0.13 s on the disk. Which of
+  the cold table case's 881 to 3,035 requests are the search's is not named (its first 64 are the viewer's first page).
+- **A warm read** that the viewer answers from its kept answers still costs one listing of the table's `_versions/`
+  per table it opens, and no other request (`a9cff98a-with-90s-regression/proxy-and-io-stats.txt`, and the warm table
+  case's named requests here): 33 requests and 29 KB over the m1 table case, so each repeat is the delay plus 4 to 7 ms
+  (25 to 28 ms at 20 ms). For m1f the listing holds its 500 versions, 126,711 bytes each, and a warm page takes 207 to
+  305 ms at either delay against 2.3 on the disk: the listing, not the delay, is its cost.
+- **Cold, the first read of a table pays the opening of every file it needs**, request by request: the documents' first
+  page 1.0 to 1.4 s against 10 ms. On m1f's 500 fragments at 20 ms this is past what the app waits for: the chunk list
+  took 42 s on the server, and the browser drew no point in 180 s after a server start (the run then hit Playwright's
+  10-minute test timeout, `FAILED-browser-atlas-scale_m1f-s3-20ms-cold.page.json`, the reading's one failed case), and
+  with the server warm it gave up at its 8 s fetch timeout, as the 10M atlas does after a start on every store. A sort
+  there takes 12 s a page.
+- At 10M the atlas's answers outgrow the answer budget (`WORKBENCH_ANSWER_BYTES`, 192 MiB, against 361 MB of chunks), so
+  the warm chunk list is read from the store again (8,112 to 8,147 requests, 602 MB), as on the disk it is read from the
+  files again (9.0 s).
+- The proxy delays each request, not each connection's bytes, so 20 ms stands for a store's time to its first byte with
+  bandwidth unbounded; a store whose bandwidth bounds it would add to the 600 MB reads.
+- What a cache of the store's bytes in front of it (foyer; not read here) could save at most, from these files: a cold
+  read's cost on the store less the same read warm, or less the disk's where the warm read goes to the store again.
+  The first full-text search of m1: 8.3 s at 0 ms and 10.8 s at 20 ms (8,336 and 10,850 ms cold, 8.4 and 49 warm); the
+  10M chunk list, which the warm stack reads from the store again: 12.4 s a read at 20 ms (21,354 ms warm, against the
+  disk's warm 8,973).
+- The sorted reads' memory on the store is the disk's within 21 MB, and the viewer peaks under 1.2 GB in every case of
+  the reading, against the pod's 2,048 MiB.
+
+At `a9cff98a`, with the regression, the store was read for m1 and m10 only (the server phase at both, memory and
+browser at m1): `a9cff98a-with-90s-regression/run-3/` and `run-4/`. Its figures other than full text are within the
+spread of these.

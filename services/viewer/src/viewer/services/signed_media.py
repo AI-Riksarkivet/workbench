@@ -243,7 +243,7 @@ class _Open(BaseModel):
 class ServiceReads:
     """The viewer's own opens of signed tables, one per (table, version), each reused until shortly before its vend expires.
 
-    One session, since every open here is the one identity's (`workbench.lancekit.registry.CallerSessions` says why a
+    One session, since every open here is the one identity's (`workbench.lancekit.sessions` says why a
     session is never shared between identities). A signed GET then costs no DescribeTable while its table's open lasts,
     however many cells of the table a page shows.
     """
@@ -252,7 +252,7 @@ class ServiceReads:
         self._lock = threading.Lock()
         self._opens: OrderedDict[tuple[str, tuple[str, ...], int], _Open] = OrderedDict()
         #: One of the sessions the pod's memory budget counts (`ViewerSettings.own_session_count`).
-        self._session = budget.session()
+        self._session = budget.own_session()
 
     def dataset(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: int) -> lance.LanceDataset:
         """``source``'s ``table`` at ``version``, opened as ``caller`` (the viewer's own identity) on the storage options

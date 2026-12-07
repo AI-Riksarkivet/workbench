@@ -1,0 +1,146 @@
+{
+	"case": "server-table-scale_m1f-warm",
+	"what": "table pages, sorted and full-text pages, documents, the search service's full-text search, again, on the same stack",
+	"dataset": "scale~m1f",
+	"rows": 1000000,
+	"commit": "e4ac0da2",
+	"taken": "2026-12-07T19:46:36+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 1.04,
+	"load_after": 1.04,
+	"store": {
+		"kind": "disk"
+	},
+	"reading": {
+		"words": {
+			"one": "aacdmc",
+			"two": "aact aaklfimrr"
+		},
+		"viewer_start": {
+			"rss_mb": 409.6,
+			"peak_mb": 409.6
+		},
+		"search_start": {
+			"rss_mb": 348.3,
+			"peak_mb": 348.3
+		},
+		"page": {
+			"status": 200,
+			"first_ms": 3.2,
+			"repeat_ms": [
+				3.0,
+				3.0
+			],
+			"bytes": 19176,
+			"rows": 50
+		},
+		"page_at_100000": {
+			"status": 200,
+			"first_ms": 2.0,
+			"repeat_ms": [
+				2.6,
+				2.3
+			],
+			"bytes": 19568,
+			"rows": 50
+		},
+		"page_past_the_deepest": {
+			"status": 422,
+			"first_ms": 1.6,
+			"repeat_ms": [],
+			"bytes": 271,
+			"detail": "{\"type\":\"https://lance.org/problems/validation\",\"title\":\"Validation Error\",\"status\":422,\"detail\":\"Validation Error\",\"code\":13,\"error\":\"Validation Error\",\"errors\":[{\"field\":\"query.offset\",\"message\":\"Input should be less than or equal to 100000\",\"type\":\"less_than_equal\"}]}"
+		},
+		"sorted_by_a_number": {
+			"status": 200,
+			"first_ms": 2.0,
+			"repeat_ms": [
+				1.9,
+				1.5
+			],
+			"bytes": 19528,
+			"rows": 50
+		},
+		"sorted_by_the_text_descending": {
+			"status": 200,
+			"first_ms": 1.4,
+			"repeat_ms": [
+				1.8,
+				1.5
+			],
+			"bytes": 19544,
+			"rows": 50
+		},
+		"full_text_one_word": {
+			"status": 200,
+			"first_ms": 1.5,
+			"repeat_ms": [
+				1.4,
+				2.2
+			],
+			"bytes": 19760,
+			"rows": 50
+		},
+		"full_text_two_words": {
+			"status": 200,
+			"first_ms": 2.6,
+			"repeat_ms": [
+				2.3,
+				2.8
+			],
+			"bytes": 19632,
+			"rows": 50
+		},
+		"documents": {
+			"status": 200,
+			"first_ms": 3.6,
+			"repeat_ms": [
+				2.6,
+				2.4
+			],
+			"bytes": 1192,
+			"rows": 20
+		},
+		"search_full_text_one_word": {
+			"status": 200,
+			"first_ms": 3.4,
+			"repeat_ms": [
+				4.3,
+				4.2
+			],
+			"bytes": 9832,
+			"rows": 50
+		},
+		"search_full_text_two_words": {
+			"status": 200,
+			"first_ms": 3.3,
+			"repeat_ms": [
+				2.4,
+				3.3
+			],
+			"bytes": 9776,
+			"rows": 50
+		},
+		"viewer_end": {
+			"rss_mb": 409.6,
+			"peak_mb": 409.6
+		},
+		"search_end": {
+			"rss_mb": 348.3,
+			"peak_mb": 348.3
+		}
+	}
+}

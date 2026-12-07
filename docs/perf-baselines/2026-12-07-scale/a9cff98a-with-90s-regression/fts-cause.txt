@@ -1,0 +1,51 @@
+A RECORD OF a9cff98a (#90 before its regression was fixed), when the pod's default limit was 1,536 MiB and the session
+caches were sized for 129 sessions however few were alive; the fix since (shared among the callers alive, 2,048 MiB,
+MALLOC_ARENA_MAX=8) is read in ../after-90s-fix/ and ../NOTE.txt.
+
+The full-text slowdown at 10M and the chunk list's slower repeat, read again apart (#92, 2026-12-07)
+
+Each line is one viewer (`uvicorn viewer.main:app` on :8801, sign-in off, nothing else running in it) from the named
+checkout over the same catalog (scripts/seed_scale_corpus.py's scale~m10), reading: the atlas's chunk list cold, then 5
+repeats; then full-text pages of two random words by 1, 8 and 64 readers, the reading's own queries (the words of the
+first 200 rows, random.Random(3) advanced past the page reads, limit 50, column=text: the viewer's rows door, the same
+door and query shape as the baseline's e6.py). 30 requests alone, 12 a reader else. Requests a second, p50 and p95 in
+ms. Load is the one-minute load at the start. NVIDIA GB10, 20 cores, pylance 15.0.0.
+
+8efd67e6 is the baseline's commit; a9cff98a is #90's. "alloc" is the media image's allocator settings
+(MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072 MALLOC_MMAP_THRESHOLD_=131072 ARROW_DEFAULT_MEMORY_POOL=system), which
+the baseline's stack did not set and `make scale-readings` does. "limit" is WORKBENCH_MEMORY_LIMIT_BYTES (default
+1536 MiB). Every line began at a load under 6 (the "limit 64 GiB, alloc" line retaken at 15:41).
+
+commit    env                     load  list cold  list repeat  fts@1        fts@8         fts@64
+8efd67e6  -                       4.95  8,704      20-24        80.8 10/12   246.7 30/44   289.0 216/265
+a9cff98a  -                       4.23  8,847      22-25        21.8 46/52   128.1 61/78   250.9 244/318
+a9cff98a  limit 16 GiB            4.06  8,738      18-24        21.1 47/55   119.2 66/83   249.3 251/323
+a9cff98a  limit 64 GiB            3.80  8,736      19-21        75.0 11/13   277.6 28/39   279.5 223/286
+a9cff98a  alloc                   3.62  9,333      43-44        17.8 59/63    88.9 89/105  124.0 498/651
+a9cff98a  limit 64 GiB, alloc     3.42  9,351      37-42        60.2 15/17   135.6 57/75   133.5 463/639
+a9cff98a  64 GiB, Arrow pool only 3.34  8,718      18-23        71.6 12/13   267.0 29/40   279.2 225/279
+a9cff98a  64 GiB, arena only      4.73  8,777      25-29        61.5 14/18   140.3 55/74   136.8 455/599
+a9cff98a  64 GiB, thresholds only 4.19  8,924      37-40        78.1 11/12   279.8 28/35   281.6 221/274
+a9cff98a  64 GiB, malloc (3 vars) 4.18  8,995      40-47        59.4 15/16   138.9 56/73   137.6 449/601
+
+The session's index cache (`Session.cache_diagnostics()` of the one caller's lance session, after 30 full-text pages,
+the viewer in process):
+
+limit     index cache capacity  held        entries  loads  bytes written  bytes evicted   median page
+1536 MiB  1,690,727 B           1,655,327   90       153    2,402,964,659  2,401,309,332   49.2 ms
+64 GiB    261,802,603 B         82,915,243  123      123    82,915,243     0               11.1 ms
+
+#90 sizes each session's caches from the pod's budget divided by every session the process may keep
+(`workbench.media.memory`: 64 callers x 2 sessions per source + its own = 129 sessions): at 1536 MiB, after the 1,120
+MiB reserved (baseline 320, answers 192, derived builds 352, sort 256), each session's index cache is 1.61 MiB and its
+metadata cache 1.61 MiB, whether one caller is reading or 64. The 10M table's full-text index holds 83 MB in the cache
+once read: in 1.6 MiB it is read again for every query (2.4 GB written to the cache over 31 queries). 16 GiB gives 59 MiB
+a session, still under it; 64 GiB gives 250 MiB, which holds it, and the single reader is back at the baseline's rate.
+
+So, measured:
+- fts@1 (86 -> 19 a second): the index cache ceiling #90 gives a session (1.6 MiB per session against an 83 MB index).
+- fts@8 and @64 (247 -> 89 and 289 -> 124 with the allocator settings): MALLOC_ARENA_MAX=2. With the ceiling lifted, arena-only halves the rate at 8 and 64
+  readers, the thresholds alone and the Arrow pool alone change nothing.
+- the chunk list's repeat (21-22 -> 37-54 ms): the malloc thresholds (MALLOC_TRIM_THRESHOLD_ and MALLOC_MMAP_THRESHOLD_ at
+  128 KiB, 37-40 ms) and, less, MALLOC_ARENA_MAX=2 (25-29 ms); the cache ceiling and the Arrow pool change nothing.
+- the handle drop on LRU was not exercised: one anonymous caller, one session pair, never dropped.

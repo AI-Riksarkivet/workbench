@@ -95,8 +95,12 @@ class SearchTarget(BaseModel):
     doc_key: str = ""
     documents: Any = None  # lance.LanceDataset
     row_tbl: Any  # lancedb sync Table
-    row_ds: Any  # row_tbl.to_lance(), resolved once per request
+    #: The row table as a Lance dataset at the version ``row_tbl`` is pinned at, on the caller's lance session
+    #: (`workbench.lancekit.registry.DatasetHandle.pinned`).
+    row_ds: Any
     tables: dict[str, Any]  # opened lancedb Tables for every vector-binding table
+    #: Each of ``tables`` as a Lance dataset at the version its table is pinned at, on the caller's lance session.
+    datasets: dict[str, Any] = {}
 
     def table_for(self, name: str) -> Any | None:
         return self.tables.get(name)
@@ -107,12 +111,12 @@ class SearchTarget(BaseModel):
         roles — ``SearchMode`` members are strings, so they still work."""
         return self.vectors.get(str(mode))
 
-    def caption_table(self) -> Any | None:
-        """The frame table carrying ``caption_column``, or None."""
+    def caption_dataset(self) -> Any | None:
+        """The frame table carrying ``caption_column``, as its pinned Lance dataset, or None."""
         scene = self.vectors.get(SearchMode.SCENE.value)
         if scene is None or not scene.caption_source:
             return None
-        return self.table_for(scene.table)
+        return self.datasets.get(scene.table)
 
 
 def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTarget:
@@ -140,17 +144,18 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
     # rebuilt or created after the dataset was first opened). Only a table the
     # catalog does not hold maps to 400 — a catalog or store outage keeps its own status.
     try:
-        row_tbl = handle.open_table(search.row_table)
+        row_tbl, row_ds = handle.pinned(search.row_table)
     except NotFoundError as e:
         raise ValidationError("search row table missing from dataset") from e
     handle.sync_table_info(search.row_table, int(row_tbl.version))
     row_info = handle.descriptor.tables[search.row_table]
     tables: dict[str, Any] = {search.row_table: row_tbl}
+    datasets: dict[str, Any] = {search.row_table: row_ds}
     for binding in search.vectors.values():
         if binding.table in tables:
             continue
         try:
-            tables[binding.table] = handle.open_table(binding.table)
+            tables[binding.table], datasets[binding.table] = handle.pinned(binding.table)
         except Exception:
             logger.warning("vector-binding table %s failed to open", binding.table, exc_info=True)
 
@@ -170,7 +175,7 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
     documents: Any = None
     if document_fields and declared.document is not None:
         try:
-            documents = handle.open_table(declared.document.table).to_lance()
+            documents = handle.pinned(declared.document.table)[1]
         except Exception:
             # Decoration: the hits are whole without it, so a document table that fails to open costs these fields only.
             logger.warning("document table %s failed to open", declared.document.table, exc_info=True)
@@ -193,6 +198,7 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
         doc_key=declared.identity.doc_key,
         documents=documents,
         row_tbl=row_tbl,
-        row_ds=row_tbl.to_lance(),
+        row_ds=row_ds,
         tables=tables,
+        datasets=datasets,
     )

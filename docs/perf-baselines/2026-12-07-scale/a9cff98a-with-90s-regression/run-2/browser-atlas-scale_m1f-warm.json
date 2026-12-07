@@ -1,0 +1,1006 @@
+{
+	"case": "browser-atlas-scale~m1f-warm",
+	"dataset": "scale~m1f",
+	"server": "warm",
+	"base": "http://127.0.0.1:8800",
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"waitedMs": 180000,
+	"settled": true,
+	"firstPointsMs": 522,
+	"allPointsMs": 3108,
+	"pageSaid": null,
+	"chunkList": {
+		"at": 364,
+		"status": 200,
+		"bytes": 52784
+	},
+	"chunks": {
+		"count": 500,
+		"bytes": 36974410,
+		"firstAtMs": 469,
+		"lastAtMs": 2790,
+		"statuses": [
+			200
+		]
+	},
+	"errors": [],
+	"heapAfterLoadMB": 240,
+	"heapAfterExploreMB": 168,
+	"store": {
+		"about": "the page’s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+		"budget": 268435456,
+		"bytes": 90024344,
+		"entries": 501,
+		"held": 501,
+		"evictions": 0,
+		"decodes": 501,
+		"kinds": {
+			"atlas-manifest": 1,
+			"atlas-chunk": 500
+		}
+	},
+	"loaded": {
+		"taken": "2026-12-07T13:15:27.751Z",
+		"commit": null,
+		"commitNote": "the build does not carry its commit",
+		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+		"devicePixelRatio": 1,
+		"window": 240,
+		"canvases": [
+			{
+				"name": "atlas",
+				"renderer": "typegpu",
+				"canvas": {
+					"cssWidth": 1023,
+					"cssHeight": 582,
+					"width": 1023,
+					"height": 582
+				},
+				"adapter": {
+					"vendor": "nvidia",
+					"architecture": "",
+					"device": "",
+					"description": "",
+					"isFallbackAdapter": false,
+					"software": false,
+					"softwareBy": null
+				},
+				"drawn": {
+					"points": 1000000,
+					"pictures": 0,
+					"picture tiles MiB": 0,
+					"picture tiles held": 0
+				},
+				"drawCalls": 1,
+				"drawCallsNote": null,
+				"frames": 13,
+				"rebuilds": null,
+				"rate": 5.445436725156431,
+				"phases": {
+					"wait": {
+						"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
+						"ms": {
+							"count": 13,
+							"median": 66.30000019073486,
+							"p95": 110.69999980926514,
+							"p99": 110.69999980926514,
+							"max": 110.69999980926514,
+							"over16": 13,
+							"over33": 13
+						}
+					},
+					"prepare": {
+						"about": "the app’s CPU work from the start of the draw to the command encoder, less the uploads inside it, plus the work done for the frame before it began (carriedMs: a time strip’s rectangle layout)",
+						"ms": {
+							"count": 13,
+							"median": 0.19999980926513672,
+							"p95": 0.5000004768371582,
+							"p99": 0.5000004768371582,
+							"max": 0.5000004768371582,
+							"over16": 0,
+							"over33": 0
+						},
+						"carriedMs": null
+					},
+					"upload": {
+						"about": "every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas’s whose frame or whose own upload was running when it was made",
+						"ms": {
+							"count": 13,
+							"median": 2.200000286102295,
+							"p95": 6.100000381469727,
+							"p99": 6.100000381469727,
+							"max": 6.100000381469727,
+							"over16": 0,
+							"over33": 0
+						},
+						"calls": {
+							"count": 13,
+							"total": 469,
+							"median": 36,
+							"p95": 81,
+							"max": 81
+						},
+						"bytes": {
+							"count": 13,
+							"total": 111424336,
+							"median": 8272024,
+							"p95": 12000048,
+							"max": 12000048
+						},
+						"totalCalls": 469,
+						"totalBytes": 111424336
+					},
+					"encode": {
+						"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
+						"ms": {
+							"count": 13,
+							"median": 0.20000028610229492,
+							"p95": 0.8999996185302734,
+							"p99": 0.8999996185302734,
+							"max": 0.8999996185302734,
+							"over16": 0,
+							"over33": 0
+						}
+					},
+					"gpu": {
+						"about": "timestamp queries: the render pass’s own begin and end on the GPU",
+						"ms": {
+							"count": 6,
+							"median": 0.466944,
+							"p95": 0.893376,
+							"p99": 0.893376,
+							"max": 0.893376,
+							"over16": 0,
+							"over33": 0
+						},
+						"resolutionMs": 0.040576
+					},
+					"done": {
+						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
+						"ms": {
+							"count": 13,
+							"median": 255.80000019073486,
+							"p95": 349.7000002861023,
+							"p99": 349.7000002861023,
+							"max": 349.7000002861023,
+							"over16": 12,
+							"over33": 12
+						},
+						"backlogMax": 3
+					}
+				},
+				"cpuMs": {
+					"count": 13,
+					"median": 2.6000003814697266,
+					"p95": 7.500000476837158,
+					"p99": 7.500000476837158,
+					"max": 7.500000476837158,
+					"over16": 0,
+					"over33": 0
+				},
+				"stalls": {
+					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
+					"count": 0,
+					"recent": []
+				}
+			}
+		],
+		"store": {
+			"about": "the page’s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+			"budget": 268435456,
+			"bytes": 90024344,
+			"entries": 501,
+			"held": 501,
+			"evictions": 0,
+			"decodes": 501,
+			"kinds": {
+				"atlas-manifest": 1,
+				"atlas-chunk": 500
+			}
+		},
+		"spans": {
+			"about": "not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
+			"open": [],
+			"edit": []
+		},
+		"offFrame": {
+			"about": "work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture’s download)",
+			"imageDecodes": {
+				"count": 0,
+				"ms": null
+			},
+			"workerJobs": {
+				"count": 0,
+				"ms": null
+			},
+			"tileFetches": {
+				"count": 0,
+				"ms": null
+			}
+		},
+		"longAnimationFrames": {
+			"about": "the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
+			"supported": true,
+			"count": 19,
+			"recent": [
+				{
+					"at": 12.699999809265137,
+					"durationMs": 64.5,
+					"blockingMs": 0,
+					"beforeRenderingMs": 64.40000009536743,
+					"scripts": [
+						{
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/entry/start.BB-bnxmh.js",
+							"sourceFunctionName": "",
+							"durationMs": 34
+						}
+					]
+				},
+				{
+					"at": 171,
+					"durationMs": 74.5,
+					"blockingMs": 16.6,
+					"beforeRenderingMs": 72.69999980926514,
+					"scripts": [
+						{
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/entry/app.D9yl8YFX.js",
+							"sourceFunctionName": "",
+							"durationMs": 64.7999997138977
+						}
+					]
+				},
+				{
+					"at": 352.40000009536743,
+					"durationMs": 112.69999980926514,
+					"blockingMs": 51.3,
+					"beforeRenderingMs": 112.09999990463257,
+					"scripts": [
+						{
+							"invoker": "Response.arrayBuffer.then",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/chunks/BonJICZV.js",
+							"sourceFunctionName": "",
+							"durationMs": 100.7000002861023
+						}
+					]
+				},
+				{
+					"at": 473,
+					"durationMs": 52.799999713897705,
+					"blockingMs": 1.5,
+					"beforeRenderingMs": 50.59999990463257,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 49.30000019073486
+						}
+					]
+				},
+				{
+					"at": 526.4000000953674,
+					"durationMs": 170.69999980926514,
+					"blockingMs": 4.2,
+					"beforeRenderingMs": 166.59999990463257,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 42.700000286102295
+						},
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 50.19999980926514
+						},
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 40.200000286102295
+						}
+					]
+				},
+				{
+					"at": 720.4000000953674,
+					"durationMs": 176,
+					"blockingMs": 15.2,
+					"beforeRenderingMs": 172.2999997138977,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 61.39999961853027
+						}
+					]
+				},
+				{
+					"at": 897.5999999046326,
+					"durationMs": 142.69999980926514,
+					"blockingMs": 87.3,
+					"beforeRenderingMs": 140.80000019073486,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 135.2999997138977
+						}
+					]
+				},
+				{
+					"at": 1063.4000000953674,
+					"durationMs": 152.69999980926514,
+					"blockingMs": 94.7,
+					"beforeRenderingMs": 150.69999980926514,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 142.69999980926514
+						}
+					]
+				},
+				{
+					"at": 1249.2999997138977,
+					"durationMs": 221.90000009536743,
+					"blockingMs": 161.9,
+					"beforeRenderingMs": 219.2000002861023,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 209.10000038146973
+						}
+					]
+				},
+				{
+					"at": 1483.4000000953674,
+					"durationMs": 125,
+					"blockingMs": 71.6,
+					"beforeRenderingMs": 123.7999997138977,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 120.40000009536743
+						}
+					]
+				},
+				{
+					"at": 1634.6999998092651,
+					"durationMs": 157.5,
+					"blockingMs": 107.3,
+					"beforeRenderingMs": 155.7000002861023,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 155.5
+						}
+					]
+				},
+				{
+					"at": 1825,
+					"durationMs": 207.2999997138977,
+					"blockingMs": 157.1,
+					"beforeRenderingMs": 205.2999997138977,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 205.09999990463257
+						}
+					]
+				},
+				{
+					"at": 2046.4000000953674,
+					"durationMs": 145.59999990463257,
+					"blockingMs": 93.8,
+					"beforeRenderingMs": 143.39999961853027,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 141.69999980926514
+						}
+					]
+				},
+				{
+					"at": 2216,
+					"durationMs": 158.2999997138977,
+					"blockingMs": 107.1,
+					"beforeRenderingMs": 156,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 154.80000019073486
+						}
+					]
+				},
+				{
+					"at": 2375.4000000953674,
+					"durationMs": 50.299999713897705,
+					"blockingMs": 0,
+					"beforeRenderingMs": 49.89999961853027,
+					"scripts": [
+						{
+							"invoker": "Response.arrayBuffer.then",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/chunks/BonJICZV.js",
+							"sourceFunctionName": "",
+							"durationMs": 15.599999904632568
+						}
+					]
+				},
+				{
+					"at": 2425.7999997138977,
+					"durationMs": 202.60000038146973,
+					"blockingMs": 152.4,
+					"beforeRenderingMs": 200.40000009536743,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 200.2999997138977
+						}
+					]
+				},
+				{
+					"at": 2639.7999997138977,
+					"durationMs": 144.30000019073486,
+					"blockingMs": 87.4,
+					"beforeRenderingMs": 142.60000038146973,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 135.7000002861023
+						}
+					]
+				},
+				{
+					"at": 2799,
+					"durationMs": 171.09999990463257,
+					"blockingMs": 119.4,
+					"beforeRenderingMs": 169.5,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 167.7000002861023
+						}
+					]
+				},
+				{
+					"at": 2974.9000000953674,
+					"durationMs": 135.19999980926514,
+					"blockingMs": 85,
+					"beforeRenderingMs": 133.69999980926514,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 133.59999990463257
+						}
+					]
+				}
+			]
+		},
+		"animationFrames": {
+			"about": "the intervals between animation frames (requestAnimationFrame), read by a loop of its own while the readout is on. On a display they follow its refresh, so an interval over 1.5 times the usual one missed a refresh; one that overlaps no stall and no long animation frame was not the main thread’s doing. A headless browser has no display: its intervals are the browser’s own pacing",
+			"intervalMs": {
+				"count": 53,
+				"median": 16.700000000000045,
+				"p95": 200,
+				"p99": 233.29999999999995,
+				"max": 233.29999999999995,
+				"over16": 38,
+				"over33": 18
+			},
+			"refreshMs": 16.700000000000045,
+			"missed": 22,
+			"missedDuringStall": 22
+		}
+	},
+	"afterExplore": {
+		"taken": "2026-12-07T13:15:36.791Z",
+		"commit": null,
+		"commitNote": "the build does not carry its commit",
+		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+		"devicePixelRatio": 1,
+		"window": 240,
+		"canvases": [
+			{
+				"name": "atlas",
+				"renderer": "typegpu",
+				"canvas": {
+					"cssWidth": 1023,
+					"cssHeight": 582,
+					"width": 1023,
+					"height": 582
+				},
+				"adapter": {
+					"vendor": "nvidia",
+					"architecture": "",
+					"device": "",
+					"description": "",
+					"isFallbackAdapter": false,
+					"software": false,
+					"softwareBy": null
+				},
+				"drawn": {
+					"points": 1000000,
+					"pictures": 0,
+					"picture tiles MiB": 0,
+					"picture tiles held": 0
+				},
+				"drawCalls": 1,
+				"drawCallsNote": null,
+				"frames": 53,
+				"rebuilds": null,
+				"rate": null,
+				"phases": {
+					"wait": {
+						"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
+						"ms": {
+							"count": 53,
+							"median": 0.20000028610229492,
+							"p95": 67.59999990463257,
+							"p99": 110.69999980926514,
+							"max": 110.69999980926514,
+							"over16": 13,
+							"over33": 13
+						}
+					},
+					"prepare": {
+						"about": "the app’s CPU work from the start of the draw to the command encoder, less the uploads inside it, plus the work done for the frame before it began (carriedMs: a time strip’s rectangle layout)",
+						"ms": {
+							"count": 53,
+							"median": 0.09999990463256836,
+							"p95": 0.20000028610229492,
+							"p99": 0.5000004768371582,
+							"max": 0.5000004768371582,
+							"over16": 0,
+							"over33": 0
+						},
+						"carriedMs": null
+					},
+					"upload": {
+						"about": "every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas’s whose frame or whose own upload was running when it was made",
+						"ms": {
+							"count": 53,
+							"median": 0,
+							"p95": 3.4000000953674316,
+							"p99": 6.100000381469727,
+							"max": 6.100000381469727,
+							"over16": 0,
+							"over33": 0
+						},
+						"calls": {
+							"count": 53,
+							"total": 509,
+							"median": 1,
+							"p95": 73,
+							"max": 81
+						},
+						"bytes": {
+							"count": 53,
+							"total": 111425296,
+							"median": 24,
+							"p95": 8576024,
+							"max": 12000048
+						},
+						"totalCalls": 509,
+						"totalBytes": 111425296
+					},
+					"encode": {
+						"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
+						"ms": {
+							"count": 53,
+							"median": 0.10000038146972656,
+							"p95": 0.2999997138977051,
+							"p99": 0.8999996185302734,
+							"max": 0.8999996185302734,
+							"over16": 0,
+							"over33": 0
+						}
+					},
+					"gpu": {
+						"about": "timestamp queries: the render pass’s own begin and end on the GPU",
+						"ms": {
+							"count": 46,
+							"median": 0.53216,
+							"p95": 0.87216,
+							"p99": 0.917632,
+							"max": 0.917632,
+							"over16": 0,
+							"over33": 0
+						},
+						"resolutionMs": 0.00003199999999992098
+					},
+					"done": {
+						"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
+						"ms": {
+							"count": 53,
+							"median": 4.600000381469727,
+							"p95": 345.59999990463257,
+							"p99": 349.7000002861023,
+							"max": 349.7000002861023,
+							"over16": 12,
+							"over33": 12
+						},
+						"backlogMax": 3
+					}
+				},
+				"cpuMs": {
+					"count": 53,
+					"median": 0.20000028610229492,
+					"p95": 3.700000286102295,
+					"p99": 7.500000476837158,
+					"max": 7.500000476837158,
+					"over16": 0,
+					"over33": 0
+				},
+				"stalls": {
+					"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
+					"count": 0,
+					"recent": []
+				}
+			}
+		],
+		"store": {
+			"about": "the page’s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+			"budget": 268435456,
+			"bytes": 90030824,
+			"entries": 504,
+			"held": 504,
+			"evictions": 0,
+			"decodes": 504,
+			"kinds": {
+				"atlas-manifest": 1,
+				"atlas-chunk": 500,
+				"atlas-rows": 3
+			}
+		},
+		"spans": {
+			"about": "not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
+			"open": [],
+			"edit": []
+		},
+		"offFrame": {
+			"about": "work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture’s download)",
+			"imageDecodes": {
+				"count": 0,
+				"ms": null
+			},
+			"workerJobs": {
+				"count": 0,
+				"ms": null
+			},
+			"tileFetches": {
+				"count": 0,
+				"ms": null
+			}
+		},
+		"longAnimationFrames": {
+			"about": "the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
+			"supported": true,
+			"count": 19,
+			"recent": [
+				{
+					"at": 12.699999809265137,
+					"durationMs": 64.5,
+					"blockingMs": 0,
+					"beforeRenderingMs": 64.40000009536743,
+					"scripts": [
+						{
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/entry/start.BB-bnxmh.js",
+							"sourceFunctionName": "",
+							"durationMs": 34
+						}
+					]
+				},
+				{
+					"at": 171,
+					"durationMs": 74.5,
+					"blockingMs": 16.6,
+					"beforeRenderingMs": 72.69999980926514,
+					"scripts": [
+						{
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/entry/app.D9yl8YFX.js",
+							"sourceFunctionName": "",
+							"durationMs": 64.7999997138977
+						}
+					]
+				},
+				{
+					"at": 352.40000009536743,
+					"durationMs": 112.69999980926514,
+					"blockingMs": 51.3,
+					"beforeRenderingMs": 112.09999990463257,
+					"scripts": [
+						{
+							"invoker": "Response.arrayBuffer.then",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/chunks/BonJICZV.js",
+							"sourceFunctionName": "",
+							"durationMs": 100.7000002861023
+						}
+					]
+				},
+				{
+					"at": 473,
+					"durationMs": 52.799999713897705,
+					"blockingMs": 1.5,
+					"beforeRenderingMs": 50.59999990463257,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 49.30000019073486
+						}
+					]
+				},
+				{
+					"at": 526.4000000953674,
+					"durationMs": 170.69999980926514,
+					"blockingMs": 4.2,
+					"beforeRenderingMs": 166.59999990463257,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 42.700000286102295
+						},
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 50.19999980926514
+						},
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 40.200000286102295
+						}
+					]
+				},
+				{
+					"at": 720.4000000953674,
+					"durationMs": 176,
+					"blockingMs": 15.2,
+					"beforeRenderingMs": 172.2999997138977,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 61.39999961853027
+						}
+					]
+				},
+				{
+					"at": 897.5999999046326,
+					"durationMs": 142.69999980926514,
+					"blockingMs": 87.3,
+					"beforeRenderingMs": 140.80000019073486,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 135.2999997138977
+						}
+					]
+				},
+				{
+					"at": 1063.4000000953674,
+					"durationMs": 152.69999980926514,
+					"blockingMs": 94.7,
+					"beforeRenderingMs": 150.69999980926514,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 142.69999980926514
+						}
+					]
+				},
+				{
+					"at": 1249.2999997138977,
+					"durationMs": 221.90000009536743,
+					"blockingMs": 161.9,
+					"beforeRenderingMs": 219.2000002861023,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 209.10000038146973
+						}
+					]
+				},
+				{
+					"at": 1483.4000000953674,
+					"durationMs": 125,
+					"blockingMs": 71.6,
+					"beforeRenderingMs": 123.7999997138977,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 120.40000009536743
+						}
+					]
+				},
+				{
+					"at": 1634.6999998092651,
+					"durationMs": 157.5,
+					"blockingMs": 107.3,
+					"beforeRenderingMs": 155.7000002861023,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 155.5
+						}
+					]
+				},
+				{
+					"at": 1825,
+					"durationMs": 207.2999997138977,
+					"blockingMs": 157.1,
+					"beforeRenderingMs": 205.2999997138977,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 205.09999990463257
+						}
+					]
+				},
+				{
+					"at": 2046.4000000953674,
+					"durationMs": 145.59999990463257,
+					"blockingMs": 93.8,
+					"beforeRenderingMs": 143.39999961853027,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 141.69999980926514
+						}
+					]
+				},
+				{
+					"at": 2216,
+					"durationMs": 158.2999997138977,
+					"blockingMs": 107.1,
+					"beforeRenderingMs": 156,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 154.80000019073486
+						}
+					]
+				},
+				{
+					"at": 2375.4000000953674,
+					"durationMs": 50.299999713897705,
+					"blockingMs": 0,
+					"beforeRenderingMs": 49.89999961853027,
+					"scripts": [
+						{
+							"invoker": "Response.arrayBuffer.then",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/chunks/BonJICZV.js",
+							"sourceFunctionName": "",
+							"durationMs": 15.599999904632568
+						}
+					]
+				},
+				{
+					"at": 2425.7999997138977,
+					"durationMs": 202.60000038146973,
+					"blockingMs": 152.4,
+					"beforeRenderingMs": 200.40000009536743,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 200.2999997138977
+						}
+					]
+				},
+				{
+					"at": 2639.7999997138977,
+					"durationMs": 144.30000019073486,
+					"blockingMs": 87.4,
+					"beforeRenderingMs": 142.60000038146973,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 135.7000002861023
+						}
+					]
+				},
+				{
+					"at": 2799,
+					"durationMs": 171.09999990463257,
+					"blockingMs": 119.4,
+					"beforeRenderingMs": 169.5,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 167.7000002861023
+						}
+					]
+				},
+				{
+					"at": 2974.9000000953674,
+					"durationMs": 135.19999980926514,
+					"blockingMs": 85,
+					"beforeRenderingMs": 133.69999980926514,
+					"scripts": [
+						{
+							"invoker": "TimerHandler:setTimeout",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.CA685HJW.js",
+							"sourceFunctionName": "",
+							"durationMs": 133.59999990463257
+						}
+					]
+				}
+			]
+		},
+		"animationFrames": {
+			"about": "the intervals between animation frames (requestAnimationFrame), read by a loop of its own while the readout is on. On a display they follow its refresh, so an interval over 1.5 times the usual one missed a refresh; one that overlaps no stall and no long animation frame was not the main thread’s doing. A headless browser has no display: its intervals are the browser’s own pacing",
+			"intervalMs": {
+				"count": 240,
+				"median": 16.69999999999891,
+				"p95": 16.700000000000728,
+				"p99": 16.80000000000109,
+				"max": 16.80000000000109,
+				"over16": 157,
+				"over33": 0
+			},
+			"refreshMs": 16.69999999999891,
+			"missed": 0,
+			"missedDuringStall": 0
+		}
+	}
+}

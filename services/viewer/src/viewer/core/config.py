@@ -10,9 +10,12 @@ from workbench.media.memory import MiB
 
 
 #: What one derived view's build may hold at its peak, over the process's baseline. Measured 2026-12-07 on pylance 15.0.0
-#: with the media image's allocator settings (`.docker/media.dockerfile`): two builds at once over a 1,000,000-row table
-#: with 300-400 character labels (a self-referencing graph and a parent tree, each reading its 96 MB of values) peaked
-#: at +642 MB, so 321 MB each; this keeps a tenth above it.
+#: with the media image's allocator settings (`.docker/media.dockerfile`), one build at a time, each at the worst input
+#: its read (96 MB of values) and its structure's bound (`viewer.services.derived_views.KEY_BYTES`, `PATH_LEVELS`,
+#: `PATH_TEXT_BYTES`, each thinning the read evenly to fit) admit: an edge graph of 1,000,000 rows peaked +301 MiB, a
+#: graph of 256-character ids +215, a parent tree of 400,000 short ids +249, a path tree of 1,000,000 distinct 16-level
+#: paths +231 (1.2 s), one of 96 MB of distinct 120-character level names +207, an atlas by PCA over 64-wide vectors
+#: +68 MiB and by two columns +53 MiB.
 DERIVED_BUILD_BYTES: Final = 352 * MiB
 #: What the one sorted read at a time may hold (`viewer.services.plain_rows.SORT_HELD_BYTES` bounds the rows it keeps).
 #: Measured 2026-12-07 on pylance 15.0.0 with the image's allocator settings and the sort's own scan options, at the
@@ -27,6 +30,10 @@ class ViewerSettings(GovernedMediaSettings):
     A lakehouse read as the person decides what they may see, on a token the viewer exchanges or passes on for them; every
     other source is read only by its declared readers, which the workbench's own OpenFGA decides (`GovernedMediaSettings`).
     """
+
+    def reads_through_lancedb(self) -> bool:
+        """Never: the viewer reads every table through Lance (`workbench.lancekit.registry.DatasetHandle.dataset`)."""
+        return False
 
     #: The secret store's transit mount holding the key media URLs are signed and verified with
     #: (`viewer.services.signed_media.MediaLinks`), and the key's name there. The key stays in the store, which the

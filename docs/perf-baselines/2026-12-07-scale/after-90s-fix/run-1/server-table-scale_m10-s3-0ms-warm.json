@@ -1,0 +1,219 @@
+{
+	"case": "server-table-scale_m10-s3-0ms-warm",
+	"what": "table pages, sorted and full-text pages, documents, the search service's full-text search, again, on the same stack",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "e4ac0da2",
+	"taken": "2026-12-07T20:40:24+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 1.78,
+	"load_after": 1.72,
+	"store": {
+		"kind": "s3",
+		"server": "RustFS (.localbin/rustfs) on the loopback",
+		"injected_latency_ms": 0,
+		"requests": {
+			"GET": 1071
+		},
+		"requests_total": 1071,
+		"bytes_answered": 641428248,
+		"first_requests": [
+			"GET /scale?list-type=2&prefix=scale%2F07d1c9d0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 3800",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 3984",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 73200",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 112",
+			"GET /scale?list-type=2&prefix=scale%2F07d1c9d0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale?list-type=2&prefix=scale%2F07d1c9d0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale?list-type=2&prefix=scale%2F07d1c9d0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 7672",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 73200",
+			"GET /scale?list-type=2&prefix=scale%2F07d1c9d0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale?list-type=2&prefix=scale%2F07d1c9d0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale?list-type=2&prefix=scale%2F07d1c9d0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 4001296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011001100000111010010000722a5042aeb758f872607c23a5.lance 4000784",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/110000100010111101010000d44c4a4ae4973337d517e1d180.lance 4000400",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100101110000011000000101764d834c08b4aedbcae6e6b5fe.lance 4001168",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 4000528",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/1001101010001111101110112befae46599061fc2a8147c1ea.lance 4000400",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/01111100110011111110111086c8d4463b927f21dbd3b95e11.lance 4001296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100011001101100101000000c35eee4a9a928f1f50b00baf2a.lance 4000656",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/1100100000110001000011002d00f24f639e3615d01bcaf919.lance 4000400",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/001000101010010111111011ca88904342aa816577e1253286.lance 4001296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 3768",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 23072",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/110000100010111101010000d44c4a4ae4973337d517e1d180.lance 3712",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 3744",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/110000100010111101010000d44c4a4ae4973337d517e1d180.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 3712",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 3984",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 3800",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/110000100010111101010000d44c4a4ae4973337d517e1d180.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 3984",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/110000100010111101010000d44c4a4ae4973337d517e1d180.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 3792",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/110000100010111101010000d44c4a4ae4973337d517e1d180.lance 8288",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 19712",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011001100000111010010000722a5042aeb758f872607c23a5.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 1296",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 3784",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/100010100010010010001101e0fce24937810f148331fcb07b.lance 4112",
+			"GET /scale/scale/07d1c9d0_m10%24chunks/data/011011001101000111010001b96de5467b83dce64881763464.lance 4112"
+		]
+	},
+	"reading": {
+		"words": {
+			"one": "aabiu",
+			"two": "aacdmc aact"
+		},
+		"viewer_start": {
+			"rss_mb": 746.6,
+			"peak_mb": 869.0
+		},
+		"search_start": {
+			"rss_mb": 467.7,
+			"peak_mb": 477.4
+		},
+		"page": {
+			"status": 200,
+			"first_ms": 14.4,
+			"repeat_ms": [
+				6.4,
+				5.4
+			],
+			"bytes": 19160,
+			"rows": 50
+		},
+		"page_at_100000": {
+			"status": 200,
+			"first_ms": 10.4,
+			"repeat_ms": [
+				6.4,
+				8.3
+			],
+			"bytes": 19520,
+			"rows": 50
+		},
+		"page_past_the_deepest": {
+			"status": 422,
+			"first_ms": 2.3,
+			"repeat_ms": [],
+			"bytes": 271,
+			"detail": "{\"type\":\"https://lance.org/problems/validation\",\"title\":\"Validation Error\",\"status\":422,\"detail\":\"Validation Error\",\"code\":13,\"error\":\"Validation Error\",\"errors\":[{\"field\":\"query.offset\",\"message\":\"Input should be less than or equal to 100000\",\"type\":\"less_than_equal\"}]}"
+		},
+		"sorted_by_a_number": {
+			"status": 200,
+			"first_ms": 177.6,
+			"repeat_ms": [
+				6.3,
+				5.4
+			],
+			"bytes": 19632,
+			"rows": 50
+		},
+		"sorted_by_the_text_descending": {
+			"status": 200,
+			"first_ms": 967.9,
+			"repeat_ms": [
+				7.7,
+				7.1
+			],
+			"bytes": 19656,
+			"rows": 50
+		},
+		"full_text_one_word": {
+			"status": 200,
+			"first_ms": 83.7,
+			"repeat_ms": [
+				6.2,
+				6.0
+			],
+			"bytes": 19712,
+			"rows": 50
+		},
+		"full_text_two_words": {
+			"status": 200,
+			"first_ms": 84.8,
+			"repeat_ms": [
+				8.1,
+				6.7
+			],
+			"bytes": 19760,
+			"rows": 50
+		},
+		"documents": {
+			"status": 200,
+			"first_ms": 6.7,
+			"repeat_ms": [
+				4.7,
+				4.4
+			],
+			"bytes": 1192,
+			"rows": 20
+		},
+		"search_full_text_one_word": {
+			"status": 200,
+			"first_ms": 12.4,
+			"repeat_ms": [
+				12.3,
+				8.0
+			],
+			"bytes": 9824,
+			"rows": 50
+		},
+		"search_full_text_two_words": {
+			"status": 200,
+			"first_ms": 8.1,
+			"repeat_ms": [
+				6.6,
+				7.3
+			],
+			"bytes": 9848,
+			"rows": 50
+		},
+		"viewer_end": {
+			"rss_mb": 706.0,
+			"peak_mb": 869.0
+		},
+		"search_end": {
+			"rss_mb": 467.7,
+			"peak_mb": 477.4
+		}
+	}
+}

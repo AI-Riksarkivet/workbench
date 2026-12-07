@@ -1,0 +1,155 @@
+{
+	"case": "server-atlas-scale_m1-s3-20ms-warm",
+	"what": "the atlas's chunk list and every chunk, again, on the same stack",
+	"dataset": "scale~m1",
+	"rows": 1000000,
+	"commit": "e4ac0da2",
+	"taken": "2026-12-07T20:47:45+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 1.29,
+	"load_after": 1.29,
+	"store": {
+		"kind": "s3",
+		"server": "RustFS (.localbin/rustfs) on the loopback",
+		"injected_latency_ms": 20,
+		"requests": {
+			"GET": 76
+		},
+		"requests_total": 76,
+		"bytes_answered": 28079452,
+		"first_requests": [
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale/scale/1a09de00_m1%24chunks/data/1100100100001010111000000c0b22460a846bb51d09d03445.lance 4001296",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale/scale/1a09de00_m1%24chunks/data/1100100100001010111000000c0b22460a846bb51d09d03445.lance 4001296",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale/scale/1a09de00_m1%24chunks/data/1100100100001010111000000c0b22460a846bb51d09d03445.lance 4001296",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale/scale/1a09de00_m1%24chunks/data/1100100100001010111000000c0b22460a846bb51d09d03445.lance 4001296",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale/scale/1a09de00_m1%24chunks/data/1100100100001010111000000c0b22460a846bb51d09d03445.lance 4001296",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale/scale/1a09de00_m1%24chunks/data/1100100100001010111000000c0b22460a846bb51d09d03445.lance 4001296",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale/scale/1a09de00_m1%24chunks/data/1100100100001010111000000c0b22460a846bb51d09d03445.lance 4001296",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020",
+			"GET /scale?list-type=2&prefix=scale%2F1a09de00_m1%24chunks%2F_versions%2F 1020"
+		]
+	},
+	"reading": {
+		"viewer_start": {
+			"rss_mb": 400.5,
+			"peak_mb": 439.1
+		},
+		"list_first": {
+			"ms": 59.8,
+			"status": 200,
+			"bytes": 17176
+		},
+		"points": 1000000,
+		"chunks": 31,
+		"viewer_after_list": {
+			"rss_mb": 400.6,
+			"peak_mb": 439.1
+		},
+		"list_repeat_ms": [
+			60.4,
+			58.5,
+			60.6,
+			60.3,
+			57.5
+		],
+		"list_unchanged": {
+			"ms": 58.4,
+			"status": 304,
+			"bytes": 0
+		},
+		"every_chunk_first": {
+			"wall_s": 0.13,
+			"mb": 36.1,
+			"statuses": [
+				200
+			],
+			"p50_ms": 29.4,
+			"p95_ms": 44.0
+		},
+		"viewer_after_every_chunk_first": {
+			"rss_mb": 400.9,
+			"peak_mb": 439.1
+		},
+		"every_chunk_again": {
+			"wall_s": 0.14,
+			"mb": 36.1,
+			"statuses": [
+				200
+			],
+			"p50_ms": 31.5,
+			"p95_ms": 40.9
+		},
+		"viewer_after_every_chunk_again": {
+			"rss_mb": 400.9,
+			"peak_mb": 439.1
+		}
+	}
+}

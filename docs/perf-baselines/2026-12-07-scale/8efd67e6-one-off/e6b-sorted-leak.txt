@@ -1,0 +1,7 @@
+start rss 3094.1
+round 1: 200 requests at 8 concurrent, statuses {200}, viewer rss 3495.3 MB
+round 2: 200 requests at 8 concurrent, statuses {200}, viewer rss 3523.9 MB
+round 3: 200 requests at 8 concurrent, statuses {200}, viewer rss 3297.6 MB
+round 4: 200 requests at 8 concurrent, statuses {200}, viewer rss 3299.2 MB
+round 5: 200 requests at 8 concurrent, statuses {200}, viewer rss 3312.2 MB
+round 6: 200 requests at 8 concurrent, statuses {200}, viewer rss 3317.4 MB

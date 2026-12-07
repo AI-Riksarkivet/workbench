@@ -557,5 +557,5 @@ class PublishRunner:
             delimiter=lakehouse.delimiter,
             token=self._own.read if self._own is not None else None,
             originator=subject,
-            session=get_annotator_settings().memory.session(),
+            session=get_annotator_settings().memory.own_session(),
         )

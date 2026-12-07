@@ -1,0 +1,31 @@
+{
+	"case": "browser-atlas-scale_m1f-s3-20ms-cold",
+	"dataset": "scale~m1f",
+	"server": "cold",
+	"base": "http://127.0.0.1:8800",
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"waitedMs": 180000,
+	"settled": false,
+	"firstPointsMs": null,
+	"allPointsMs": null,
+	"pageSaid": null,
+	"chunkList": null,
+	"chunks": {
+		"count": 0,
+		"bytes": 0,
+		"firstAtMs": null,
+		"lastAtMs": null,
+		"statuses": []
+	},
+	"errors": [],
+	"heapAfterLoadMB": 4,
+	"heapAfterExploreMB": null,
+	"pageStore": null,
+	"loaded": {
+		"error": "Error: dispatchEvent: Test timeout of 600000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByTestId('store-readout').last()\u001b[22m\n"
+	},
+	"afterExplore": null
+}

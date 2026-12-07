@@ -8,7 +8,7 @@ read, all keyed on the descriptor's identity fields, every column keeping its ta
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -20,6 +20,8 @@ from workbench.lancekit.document_fields import attach_document_fields
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    import lance
 
     from search.services.target import SearchTarget
 
@@ -54,7 +56,7 @@ def postprocess_hits(raw: pa.Table, target: SearchTarget) -> pa.Table:
             logger.warning("document fields scan failed; %d hits answer without them", raw.num_rows, exc_info=True)
     if target.caption_column:
         raw = attach_captions(
-            target.caption_table(),
+            target.caption_dataset(),
             raw,
             caption_column=target.caption_column,
             key_fields=target.key_fields,
@@ -63,7 +65,7 @@ def postprocess_hits(raw: pa.Table, target: SearchTarget) -> pa.Table:
 
 
 def attach_captions(
-    frame_tbl: Any,
+    frames: lance.LanceDataset | None,
     hits: pa.Table,
     *,
     caption_column: str,
@@ -82,7 +84,7 @@ def attach_captions(
     a broken enrichment must not take a correct result set down with it (the fused legs in
     ``service._search_all`` raise instead, because THEIR failure changes which rows come back).
     """
-    if hits.num_rows == 0 or frame_tbl is None or caption_column not in frame_tbl.schema.names or any(k not in hits.column_names for k in key_fields):
+    if hits.num_rows == 0 or frames is None or caption_column not in frames.schema.names or any(k not in hits.column_names for k in key_fields):
         return hits
     # One `<doc> IN (...)` scan over the coarse first key field, not a per-hit OR-of-ANDs: DataFusion evaluates a
     # ~100-branch OR predicate row-by-row over every frame (~180ms for a diverse search), whereas IN is a hash-membership
@@ -90,7 +92,6 @@ def attach_captions(
     # exact keys matched in Arrow below.
     doc_field = key_fields[0]
     try:
-        frames = frame_tbl.to_lance()
         docs = compute("unique", hits.column(doc_field).drop_null()).cast(frames.schema.field(doc_field).type)
         wanted = pc.field(doc_field).isin(docs) & (pc.field("frame_idx") == REPRESENTATIVE_FRAME_INDEX)
         rows = frames.to_table(columns=[*key_fields, caption_column], filter=wanted)

@@ -38,7 +38,7 @@ import threading
 import time
 from collections import defaultdict
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 import lance
 import numpy as np
@@ -46,10 +46,12 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from pydantic import BaseModel, Field
 
+from viewer.core.config import DERIVED_BUILD_BYTES
 from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnKind, ColumnView, quote_column
 from workbench.arrow_answers import arrow_body, dictionary_encoded, part
 from workbench.arrow_ipc import decode_arrow_body, encode_arrow_stream
 from workbench.exceptions import ServiceUnavailableError, ValidationError
+from workbench.media.memory import MiB
 
 
 #: How long a derived read may take, reading and working on what it read.
@@ -81,6 +83,12 @@ SEGMENT_CHARS: Final = 120
 MAX_CATEGORIES: Final = 48
 #: A numeric colour column with at most this many distinct values is coloured as categories.
 CATEGORY_LIKE: Final = 24
+#: The most bytes of keys a graph's and a parent tree's structure takes, ids, references and a graph's relations
+#: together as typed text (an id ``7`` is ``i:7``), the read thinned evenly to fit (every n-th row): each is hashed and grouped by Arrow
+#: in copies of it, so 96 MB of read 256-character ids peaked a graph at +597 MiB and a parent tree at +353. Measured
+#: 2026-12-07 at this bound, thinned: a graph of 256-character ids +215 MiB, an edge graph of the 1,000,000 rows it reads
+#: at most, of 60-level paths' rows' ids, +301, a parent tree of 256-character ids +150 and of 400,000 short ids +249.
+KEY_BYTES: Final = 32 * 1024 * 1024
 #: How many rows an edge graph and a path tree read at most: their rows are grouped by Arrow.
 STRUCTURE_ROWS: Final = 1_000_000
 #: How many rows a self-referencing graph and a parent tree read at most: each of their rows is a node walked in Python
@@ -232,7 +240,7 @@ def read_spread(ds: lance.LanceDataset, projection: dict[str, str], cap: int, *,
             cut = f"the read stopped after {DEADLINE_SECONDS * READ_SHARE:g} s"
             break
         if held >= READ_BYTES:
-            cut = f"the read stopped at {READ_BYTES // (1024 * 1024)} MB of values"
+            cut = f"the read stopped at {_size(READ_BYTES)} of values"
             break
         part = _take(ds, positions[start : start + step].tolist(), wanted)
         parts.append(part)
@@ -283,6 +291,47 @@ def _keys(column: pa.Array, kind: ColumnKind) -> tuple[pa.Array, int]:
     return _call("binary_join_element_wise", pa.scalar(prefix), text, pa.scalar("")), clipped
 
 
+def _size(n: int) -> str:
+    """A bound in bytes as a person reads it: whole mebibytes, or bytes below one."""
+    return f"{n // MiB:,} MiB" if n >= MiB else f"{n:,} byte" + ("" if n == 1 else "s")
+
+
+def _ordinal(n: int) -> str:
+    """``n`` as a person counts it: 2nd, 3rd, 11th, 21st."""
+    tail = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n:,}{tail}"
+
+
+def _thinned(table: pa.Table, extent: ReadExtent, step: int, held: str) -> tuple[pa.Table, ReadExtent]:
+    """``table``'s every ``step``-th row from its first, and its extent saying which bound (``held``, what a structure
+    holds at most) thinned it: rows left out evenly, never a run of them, of the structure and of every node's rows
+    alike."""
+    if step == 1:
+        return table, extent
+    # Taken a batch at a time: Arrow's take over a whole chunked table joins its chunks into one copy first.
+    batches, at = [], 0
+    for batch in table.to_batches():
+        first = -at % step
+        batches.append(batch.take(pa.array(np.arange(first, batch.num_rows, step))))
+        at += batch.num_rows
+    kept = pa.Table.from_batches(batches, schema=table.schema)
+    return kept, extent.model_copy(update={"read": kept.num_rows, "sampled": True, "cut": f"{held}, so every {_ordinal(step)} row read was kept"})
+
+
+def _within_keys(table: pa.Table, extent: ReadExtent, names: tuple[str, ...], held: str) -> tuple[pa.Table, ReadExtent]:
+    """``table`` thinned evenly (:func:`_thinned`) to the fewest rows left out whose keys in the columns ``names`` hold
+    at most :data:`KEY_BYTES` together. Every row's keys are measured first, from the read's own columns, so no key is
+    made for a row left out."""
+    cost = np.zeros(table.num_rows, dtype=np.int64)
+    for name in names:
+        # A key is its value as text and its two-character type (:func:`_keys`); a relation is counted alike.
+        cost += _call("binary_length", table.column(name).cast(pa.string())).fill_null(-2).to_numpy() + 2
+    step = max(1, -(-int(cost.sum()) // KEY_BYTES))
+    while int(cost[::step].sum()) > KEY_BYTES:
+        step += 1
+    return _thinned(table, extent, step, held)
+
+
 def _shown(key: str) -> str:
     """A typed key as a person reads it."""
     return key[2:]
@@ -317,7 +366,7 @@ def bounded(body: bytes) -> bytes:
         ValidationError: ``body`` is larger than :data:`ANSWER_BYTES`.
     """
     if len(body) > ANSWER_BYTES:
-        raise ValidationError(f"this view's answer would be larger than {ANSWER_BYTES // (1024 * 1024)} MB; pick columns with shorter values")
+        raise ValidationError(f"this view's answer would be larger than {_size(ANSWER_BYTES)}; pick columns with shorter values")
     return body
 
 
@@ -577,6 +626,7 @@ class _GraphRows(BaseModel):
 
     model_config = {"arbitrary_types_allowed": True}
 
+    #: The read's row ids and its relation and weight; its keys are ``src`` and ``dst``.
     table: pa.Table
     extent: ReadExtent
     src: pa.Array
@@ -617,8 +667,16 @@ def _graph_rows(ds: lance.LanceDataset, picks: _GraphPicks, spec: GraphSpec, cap
     if weight is not None:
         projection["w"] = _read_as(weight)
     table, extent = read_spread(ds, projection, cap, within=within)
+    ends = "from, to and relation" if spec.shape is GraphShape.EDGES else "id, points-to and relation"
+    if relation is None:
+        ends = ends.replace(" and relation", "").replace(", ", " and ")
+    table, extent = _within_keys(
+        table, extent, ("s", "t", *(["r"] if relation is not None else [])), f"a graph holds at most {_size(KEY_BYTES)} of ids ({ends} together)"
+    )
     src, clipped_src = _keys(_column(table, "s"), source.kind)
     dst, clipped_dst = _keys(_column(table, "t"), target.kind)
+    # The keys are read through ``src`` and ``dst`` alone from here: the read's own copy of them is let go.
+    table = table.drop_columns(["s", "t"])
     weighed = _finite(_column(table, "w")) if weight is not None else pa.array([True] * table.num_rows, pa.bool_())
     dropped = table.num_rows - _count(weighed) if weight is not None else 0
     if spec.shape is GraphShape.EDGES:
@@ -654,12 +712,15 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
     picks = _graph_columns(columns, spec)
     rows = _graph_rows(ds, picks, spec, cap or (STRUCTURE_ROWS if spec.shape is GraphShape.EDGES else NODE_ROWS), within)
     within.check()
+    # Each step below keeps only what a later one reads: the read's keys are its largest values, and a copy of them
+    # kept past its use is held to the build's peak.
     sources = rows.src.filter(rows.counted).unique()
-    nodes_seen = sources if spec.shape is GraphShape.SELF else pa.concat_arrays([sources, rows.dst.filter(rows.complete).unique()]).unique()
-    # A "to" is unmatched when no row names it as a "from", whatever else that row lacks.
     targets = rows.dst.filter(rows.complete).unique()
-    named_sources = rows.src.drop_null().unique()
-    unmatched = len(targets) - _count(_call("is_in", targets, options=pc.SetLookupOptions(value_set=named_sources)))
+    nodes_seen = len(sources) if spec.shape is GraphShape.SELF else len(pa.concat_arrays([sources, targets]).unique())
+    # A "to" is unmatched when no row names it as a "from", whatever else that row lacks.
+    unmatched = len(targets) - _count(_call("is_in", targets, options=pc.SetLookupOptions(value_set=rows.src.drop_null().unique())))
+    del targets
+    self_loops = _count(_call("and", _call("equal", rows.src, rows.dst), rows.complete))
 
     edge_cols: dict[str, pa.Array] = {"s": rows.src.filter(rows.complete), "t": rows.dst.filter(rows.complete)}
     if picks.relation is not None:
@@ -672,22 +733,26 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
     if picks.weight is not None:
         aggregates.append(("w", "sum"))
     grouped = edges_table.group_by(keys).aggregate(aggregates)
+    del edges_table, edge_cols
     within.check()
     rank = grouped.column("w_sum") if picks.weight is not None else grouped.column("s_count")
     ranked = grouped.append_column("rank", pc.fill_null(pc.cast(rank, pa.float64()), 0.0)).sort_by(
         [("rank", "descending"), ("s", "ascending"), ("t", "ascending")]
     )
-    self_loops = _count(_call("equal", edges_table.column("s"), edges_table.column("t")))
+    del grouped, rank
     if spec.shape is GraphShape.SELF:
         # A reference to no row is counted (unmatched_targets) and not drawn: there is no node for it to point at.
         ranked = ranked.filter(_call("is_in", ranked.column("t"), options=pc.SetLookupOptions(value_set=sources)))
-    kept = ranked.slice(0, GRAPH_EDGES)
+    # Taken, not sliced: a slice would hold every distinct edge's keys.
+    kept, edges_seen = ranked.take(pa.array(range(min(GRAPH_EDGES, ranked.num_rows)), pa.int64())), ranked.num_rows
+    del ranked
     heft = (pc.fill_null(kept.column("w_sum"), 0.0) if picks.weight is not None else kept.column("s_count")).cast(pa.float64())
     ends = [pa.table({"n": kept.column("s"), "h": heft}), pa.table({"n": kept.column("t"), "h": heft})]
     if spec.shape is GraphShape.SELF:
         # Every row is a node, an unreferenced root as much as a node pointing elsewhere.
-        roots = sources.slice(0, GRAPH_NODES)
+        roots = sources.take(pa.array(range(min(GRAPH_NODES, len(sources))), pa.int64()))
         ends.append(pa.table({"n": roots, "h": pa.array([0.0] * len(roots), pa.float64())}))
+    del sources
     within.check()
     degree = pa.concat_tables(ends).group_by("n", use_threads=False).aggregate([("h", "sum")])
     best = degree.sort_by([("h_sum", "descending"), ("n", "ascending")]).slice(0, GRAPH_NODES)
@@ -714,16 +779,16 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
         edges=pa.table([edges.column("s"), edges.column("t"), description], schema=EDGES),
         diagnostics=GraphDiagnostics(
             extent=rows.extent,
-            nodes=len(nodes_seen),
-            edges=ranked.num_rows,
+            nodes=nodes_seen,
+            edges=edges_seen,
             null_rows=rows.null_rows,
             dropped_weights=rows.dropped_weights,
             self_loops=self_loops,
             unmatched_targets=unmatched,
             mixed_types=picks.source.kind is not picks.target.kind,
             clipped_keys=rows.clipped,
-            cut_nodes=max(0, len(nodes_seen) - len(keys)),
-            cut_edges=max(0, ranked.num_rows - edges.num_rows),
+            cut_nodes=max(0, nodes_seen - len(keys)),
+            cut_edges=max(0, edges_seen - edges.num_rows),
         ),
     )
 
@@ -763,27 +828,40 @@ def _naming(rows: _GraphRows, key: str) -> pa.Array:
     return _call("and", _call("coalesce", mine, pa.scalar(value=False)), rows.counted)
 
 
+def _positions(end: pa.Array, keys: pa.Array) -> np.ndarray:
+    """Which of ``keys`` each value of ``end`` is, -1 for none: looked up in a set of ``keys`` alone, so a lookup holds the
+    nodes drawn, never a set of every key the read named."""
+    return _call("index_in", end, options=pc.SetLookupOptions(value_set=keys)).fill_null(-1).to_numpy(zero_copy_only=False).astype(np.int64, copy=False)
+
+
 def _first_naming(rows: _GraphRows, keys: pa.Array) -> tuple[pa.Array, pa.Array]:
     """For each of ``keys``, the first counted row naming it at its ``from`` end and at its ``to`` end (a null where no
     row does): :func:`_naming`'s rows, by end."""
-    rowids = _column(rows.table, ROW_ID).filter(rows.counted).cast(pa.int64())
+    rowids = _column(rows.table, ROW_ID).cast(pa.int64()).to_numpy(zero_copy_only=False)
+    counted = rows.counted.to_numpy(zero_copy_only=False)
     ends: list[pa.Array] = []
     for end in (rows.src, rows.dst):
-        found = _call("index_in", keys, options=pc.SetLookupOptions(value_set=end.filter(rows.counted)))
-        ends.append(rowids.take(found))
+        at = _positions(end, keys)
+        named = np.flatnonzero((at >= 0) & counted)
+        found, first = np.unique(at[named], return_index=True)
+        rowid = np.zeros(len(keys), dtype=np.int64)
+        rowid[found] = rowids[named[first]]
+        missing = np.ones(len(keys), dtype=bool)
+        missing[found] = False
+        ends.append(pa.array(rowid, pa.int64(), mask=missing))
     return ends[0], ends[1]
 
 
 def _naming_counts(rows: _GraphRows, keys: pa.Array) -> pa.Array:
     """How many counted rows name each of ``keys`` (:func:`_naming`'s rows, for every node at once): a row counts once
     for each distinct key it names."""
-    src = rows.src.filter(rows.counted)
-    dst = rows.dst.filter(rows.counted)
-    other = dst.filter(_call("coalesce", _call("not_equal", src, dst), pa.scalar(value=True)))
-    named = pa.table({"k": pa.concat_arrays([src.cast(pa.string()), other.cast(pa.string())])})
-    counts = named.group_by("k", use_threads=False).aggregate([("k", "count")])
-    found = _call("index_in", keys, options=pc.SetLookupOptions(value_set=counts.column("k").combine_chunks()))
-    return pc.fill_null(counts.column("k_count").combine_chunks().take(found), 0).cast(pa.int64())
+    counted = rows.counted.to_numpy(zero_copy_only=False)
+    other = _call("coalesce", _call("not_equal", rows.src, rows.dst), pa.scalar(value=True)).to_numpy(zero_copy_only=False)
+    counts = np.zeros(len(keys), dtype=np.int64)
+    for end, kept in ((rows.src, counted), (rows.dst, counted & other)):
+        at = _positions(end, keys)
+        counts += np.bincount(at[(at >= 0) & kept], minlength=len(keys))
+    return pa.array(counts, pa.int64())
 
 
 def name_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, graph: DerivedGraph) -> DerivedGraph:
@@ -903,81 +981,401 @@ class TreeKey(BaseModel):
         return json.dumps(self.model_dump(exclude_none=True, exclude_defaults=True), ensure_ascii=False, separators=(",", ":"))
 
 
-def _levels(path: str, separator: str) -> tuple[str, ...]:
-    """A path's levels as a tree reads them: split at ``separator``, empty levels dropped (a leading, trailing or doubled
-    separator adds none), each cut to :data:`SEGMENT_CHARS`, at most :data:`TREE_DEPTH` of them. The one definition the
-    tree's nodes and a node's rows are both read by."""
-    levels: list[str] = []
-    for level in path.split(separator):
-        if level:
-            levels.append(level[:SEGMENT_CHARS])
-            if len(levels) == TREE_DEPTH:
-                break
-    return tuple(levels)
+#: What a path tree's build holds at its peak beside its structure: its read, :data:`READ_BYTES` of values, while its
+#: paths are split. Measured 2026-12-07 (pylance 15.0.0, the media image's allocator settings): +145 MiB at most.
+PATH_READ_PEAK: Final = 145 * 1024 * 1024
+#: What one level of a path costs at the structure's peak: measured 2026-12-07 as the slope of the peak between 1,000,000
+#: and 2,500,000 levels, 87 bytes on 1,000,000 distinct 16-level paths of one-character levels (every level a node of
+#: its own) and 56 on 96 MB of 16-level paths whose levels are all distinct 12-character names.
+LEVEL_PEAK_BYTES: Final = 87
+#: The most levels of paths a path tree's structure takes, the read thinned evenly to fit; a node is a distinct path up
+#: to a level, so the structure holds at most this many nodes: what of the build's reservation its read leaves, at the
+#: dearest level measured (2,494,887). At it, thinned, the dearest build measured peaked +231 MiB (1,000,000 distinct
+#: 16-level paths, 1.2 s; 2026-12-07): a split past it stops there and lets go of what it held before the next.
+PATH_LEVELS: Final = (DERIVED_BUILD_BYTES - PATH_READ_PEAK) // LEVEL_PEAK_BYTES
+#: The most bytes of distinct level names a path tree's structure holds, the read thinned evenly to fit: they are held
+#: twice over while they are numbered, so a read of 96 MB of distinct 120-character names peaked +349 MiB without it, at
+#: the reservation's edge, and +207 at it, thinned (measured 2026-12-07).
+PATH_TEXT_BYTES: Final = 32 * 1024 * 1024
+#: How many rows' paths are split at once, and how many bytes of their text: 8,192 rows of 60-level paths of 7-character
+#: levels split into about 5 MB of levels before all but the first :data:`TREE_DEPTH` of each are dropped, and each
+#: step of a slice (its cut, its split, its kept levels and their names) is a copy of at most its text.
+SPLIT_ROWS: Final = 8_192
+SPLIT_BYTES: Final = 2 * 1024 * 1024
 
 
-class _Shaper:
-    """Turns ``children`` under the roots into :class:`TreeNode`s within the tree's bounds, counting what it leaves out."""
+class _PathLevels(BaseModel):
+    """Every row's path as a tree reads it, as arrays: split at the separator, empty levels dropped (a leading, trailing
+    or doubled separator adds none), each cut to :data:`SEGMENT_CHARS`, at most :data:`TREE_DEPTH` of them. Level ``i``
+    is row ``row[i]``'s level ``depth[i]``, the text ``segments[segment[i]]``; each distinct text is held once. The one
+    definition the tree's nodes and a node's rows are both read by."""
 
-    def __init__(
-        self, children: dict[str, list[str]], own: dict[str, float], own_rows: dict[str, int], names: dict[str, str], keys: dict[str, TreeKey]
-    ) -> None:
-        self.children = children
-        self.own = own
-        self.own_rows = own_rows
-        self.names = names
-        self.keys = keys
-        self.total: dict[str, float] = {}
-        self.rows: dict[str, int] = {}
-        self.shown = 0
-        self.cut = 0
-        self.depth = 0
+    model_config = {"arbitrary_types_allowed": True}
 
-    def weigh(self, roots: list[str]) -> None:
+    row: np.ndarray
+    depth: np.ndarray
+    segment: np.ndarray
+    segments: pa.Array
+    #: How many levels each row has.
+    count: np.ndarray
+
+
+class _PathsPast(BaseModel):
+    """A split of paths stopped at a bound: how many of its rows it had split within it, and what the bound holds."""
+
+    within: int
+    held: str
+
+
+def _path_levels(text: pa.ChunkedArray, separator: str, within: Budget, step: int = 1) -> _PathLevels | _PathsPast:
+    """The paths of ``text``'s every ``step``-th row, each cut to :data:`PATH_CHARS`, split into their levels
+    (:class:`_PathLevels`, a row numbered among those taken), :data:`SPLIT_ROWS` rows and :data:`SPLIT_BYTES` of their
+    text at a time, so neither the cut, the split nor the levels' text is ever held for the whole read: each slice's
+    levels are numbered by the slice's own distinct texts, which are numbered across the slices at the end. The split
+    stops at the first row past :data:`PATH_LEVELS` levels or :data:`PATH_TEXT_BYTES` of distinct texts the slices hold,
+    and says how far it got (:class:`_PathsPast`), so nothing past a bound is ever held."""
+    rows, depths, local, distinct = [], [], [], []
+    held, named = 0, 0
+    taken = np.arange(0, len(text), step)
+    # Each row's bytes up to it, a row's own counted at most as its cut can hold (four bytes a character).
+    widths = np.minimum(_call("binary_length", text).fill_null(0).to_numpy(), 4 * PATH_CHARS)
+    reach = np.cumsum(widths[taken] if step > 1 else widths, dtype=np.int64)
+    del widths
+    start = 0
+    while start < len(taken):
+        within.check()
+        before = int(reach[start - 1]) if start else 0
+        end = min(max(int(np.searchsorted(reach, before + SPLIT_BYTES, side="right")), start + 1), start + SPLIT_ROWS)
+        # The rows of a slice are taken from the stretch of the read they span alone, never the whole read.
+        low = int(taken[start])
+        picked = text.slice(low, int(taken[end - 1]) - low + 1).take(pa.array(taken[start:end] - low))
+        cut = _text(picked.combine_chunks(), PATH_CHARS)
+        split = _call("split_pattern", cut, options=pc.SplitPatternOptions(pattern=separator))
+        owner = np.asarray(_call("list_parent_indices", split), dtype=np.int64)
+        levels = split.flatten()
+        filled = _call("greater", _call("utf8_length", levels), pa.scalar(0)).to_numpy(zero_copy_only=False)
+        owner, levels = owner[filled], levels.filter(pa.array(filled))
+        # Each level's place in its row's path: rows are in order, so it is its distance from its row's first level.
+        first = np.flatnonzero(np.r_[True, owner[1:] != owner[:-1]]) if len(owner) else np.zeros(0, dtype=np.int64)
+        depth = np.arange(len(owner)) - np.repeat(first, np.diff(np.r_[first, len(owner)]))
+        kept = depth < TREE_DEPTH
+        owner, depth = owner[kept], depth[kept]
+        encoded = _call("dictionary_encode", _text(levels.filter(pa.array(kept)), SEGMENT_CHARS))
+        ids = encoded.indices.to_numpy(zero_copy_only=False).astype(np.int32, copy=False)
+        # Up to each row, the levels taken and the bytes of the distinct texts held, with those of the slices before:
+        # a distinct text is held from the first row that names it.
+        span = end - start
+        _, first = np.unique(ids, return_index=True)
+        widths = _call("binary_length", encoded.dictionary).to_numpy(zero_copy_only=False)
+        reached = held + np.cumsum(np.bincount(owner, minlength=span))
+        held_text = named + np.cumsum(np.bincount(owner[first], weights=widths, minlength=span))
+        over = (reached > PATH_LEVELS) | (held_text > PATH_TEXT_BYTES)
+        if over.any():
+            past = int(np.argmax(over))
+            return _PathsPast(
+                within=start + past,
+                held=(
+                    f"a tree holds at most {PATH_LEVELS:,} path parts (each level of each row's path is one)"
+                    if reached[past] > PATH_LEVELS
+                    else f"a tree holds at most {_size(PATH_TEXT_BYTES)} of different level names"
+                ),
+            )
+        held, named = int(reached[-1]) if len(reached) else held, int(held_text[-1]) if len(held_text) else named
+        rows.append((owner + start).astype(np.int32))
+        depths.append(depth.astype(np.int8))
+        local.append(ids)
+        distinct.append(encoded.dictionary)
+        start = end
+    within.check()
+    offsets = np.cumsum([0, *(len(d) for d in distinct)])
+    # The slices' texts are numbered across the slices by sorting them, not by hashing: Arrow's dictionary encoding of
+    # 2,500,000 distinct 12-character texts peaked 209 MiB over its input, their sort 97 (measured 2026-12-07).
+    joined = pa.concat_arrays(distinct) if distinct else pa.array([], pa.string())
+    distinct.clear()
+    order = _call("array_sort_indices", joined).to_numpy(zero_copy_only=False)
+    ordered = joined.take(pa.array(order))
+    del joined
+    change = np.ones(len(ordered), dtype=bool)
+    if len(ordered) > 1:
+        change[1:] = _call("not_equal", ordered.slice(1), ordered.slice(0, len(ordered) - 1)).to_numpy(zero_copy_only=False)
+    segments = ordered.filter(pa.array(change))
+    del ordered
+    numbered = np.empty(len(order), dtype=np.int32)
+    numbered[order] = np.cumsum(change, dtype=np.int32) - 1
+    del order, change
+    segment = np.concatenate([numbered[offsets[i] + ids] for i, ids in enumerate(local)]) if local else np.zeros(0, dtype=np.int32)
+    row = np.concatenate(rows) if rows else np.zeros(0, dtype=np.int32)
+    return _PathLevels(
+        row=row,
+        depth=np.concatenate(depths) if depths else np.zeros(0, dtype=np.int8),
+        segment=segment,
+        segments=segments,
+        count=np.bincount(row, minlength=len(taken)),
+    )
+
+
+def _path_step(text: pa.ChunkedArray, separator: str, within: Budget) -> tuple[int, str, _PathLevels | None]:
+    """Every how many rows of ``text`` the paths fit the bounds of :func:`_path_levels`, what the bound that thinned them
+    holds, and the split when every row fits. A split past a bound stops there, and is made again over every
+    ``step``-th row, ``step`` grown by how far the last one got, so the rows taken are spread over the whole read."""
+    step, held = 1, ""
+    while True:
+        split = _path_levels(text, separator, within, step)
+        if isinstance(split, _PathLevels):
+            return step, held, split if step == 1 else None
+        # A split stopped after ``within`` of its rows; as many fit again if each is ``step * taken / within`` apart.
+        taken = -(-len(text) // step)
+        step, held = max(step + 1, -(-step * taken // max(split.within, 1))), split.held
+
+
+class _Nodes[N](Protocol):
+    """A tree's nodes as :class:`_Shaper` draws them, whatever a node is in the store's own terms."""
+
+    @property
+    def roots(self) -> list[N]: ...
+    def kids(self, node: N) -> list[N]: ...
+    def total(self, node: N) -> float: ...
+    def rows(self, node: N) -> int: ...
+    def own(self, node: N) -> float: ...
+    def own_rows(self, node: N) -> int: ...
+    def size(self, node: N) -> int: ...
+    def order(self, nodes: list[N]) -> list[N]: ...
+    def name(self, node: N) -> str: ...
+    def key(self, node: N) -> TreeKey: ...
+
+
+class _IdNodes:
+    """A parent tree's nodes, keyed by their typed ids, with every node's area and rows (:meth:`weigh`)."""
+
+    def __init__(self, shaped: _Structure) -> None:
+        self.children = shaped.children
+        self.own_of = shaped.own
+        self.own_rows_of = shaped.own_rows
+        self.top = shaped.roots
+        self.total_of: dict[str, float] = {}
+        self.rows_of: dict[str, int] = {}
+        self.weigh()
+
+    def weigh(self) -> None:
         """Every node's area and rows: its own and its subtree's, iteratively so a deep tree does not exhaust the stack."""
-        stack: list[tuple[str, bool]] = [(r, False) for r in roots]
+        stack: list[tuple[str, bool]] = [(r, False) for r in self.top]
         while stack:
             node, done = stack.pop()
             if done:
                 kids = self.children.get(node, [])
-                self.total[node] = self.own.get(node, 0.0) + sum(self.total.get(c, 0.0) for c in kids)
-                self.rows[node] = self.own_rows.get(node, 0) + sum(self.rows.get(c, 0) for c in kids)
+                self.total_of[node] = self.own_of.get(node, 0.0) + sum(self.total_of.get(c, 0.0) for c in kids)
+                self.rows_of[node] = self.own_rows_of.get(node, 0) + sum(self.rows_of.get(c, 0) for c in kids)
                 continue
             stack.append((node, True))
-            stack.extend((c, False) for c in self.children.get(node, []) if c not in self.total)
+            stack.extend((c, False) for c in self.children.get(node, []) if c not in self.total_of)
 
-    def size_of(self, node: str) -> int:
+    @property
+    def roots(self) -> list[str]:
+        return self.top
+
+    def kids(self, node: str) -> list[str]:
+        return self.children.get(node, [])
+
+    def total(self, node: str) -> float:
+        return self.total_of.get(node, 0.0)
+
+    def rows(self, node: str) -> int:
+        return self.rows_of.get(node, 0)
+
+    def own(self, node: str) -> float:
+        return self.own_of.get(node, 0.0)
+
+    def own_rows(self, node: str) -> int:
+        return self.own_rows_of.get(node, 0)
+
+    def size(self, node: str) -> int:
         count, stack = 0, [node]
         while stack:
             count += 1
             stack.extend(self.children.get(stack.pop(), []))
         return count
 
-    def shape(self, node: str, depth: int) -> TreeNode:
+    def order(self, nodes: list[str]) -> list[str]:
+        """``nodes`` largest first, a tie by key."""
+        return sorted(nodes, key=lambda c: (-self.total(c), c))
+
+    def name(self, node: str) -> str:
+        return _shown(node)
+
+    def key(self, node: str) -> TreeKey:
+        return TreeKey(id=node)
+
+
+class _PathNodes:
+    """A path tree's nodes as integer arrays, one per distinct prefix: node ``n``'s parent is ``parent[n]`` (-1 at the
+    top) and its last level the text ``segments[segment[n]]``, numbered level by level in the order the rows first
+    reach them, so a node is two integers and its prefix's text is made only for the nodes drawn (:meth:`key`). Areas
+    and rows are summed with the parent tree's arithmetic (:class:`_IdNodes`): a node's own amounts row by row, then its
+    children's totals added to it in that order as Python's ``sum`` adds them, so both trees draw the same numbers.
+    Its size is bounded where its levels are split (:data:`PATH_LEVELS`, :data:`PATH_TEXT_BYTES`).
+    """
+
+    def __init__(self, levels: _PathLevels, counted: np.ndarray, amounts: np.ndarray, within: Budget) -> None:
+        self.segments = levels.segments
+        row, depth, segment = levels.row, levels.depth, levels.segment
+        if not counted.all():
+            take = counted[row]
+            row, depth, segment = row[take], depth[take], segment[take]
+        breadth = max(1, len(self.segments))
+        here = np.full(len(counted), -1, dtype=np.int32)
+        parents, segs, self.bounds = [], [], [0]
+        for level in range(TREE_DEPTH):
+            within.check()
+            at = np.flatnonzero(depth == level)
+            if not len(at):
+                break
+            reached = row[at]
+            above = here[reached]
+            _, first, inverse = np.unique((above.astype(np.int64) + 1) * breadth + segment[at], return_index=True, return_inverse=True)
+            made = np.argsort(first, kind="stable")
+            rank = np.empty_like(made)
+            rank[made] = np.arange(len(made))
+            here[reached] = self.bounds[-1] + rank[inverse]
+            parents.append(above[first[made]])
+            segs.append(segment[at][first[made]])
+            self.bounds.append(self.bounds[-1] + len(made))
+        self.parent = np.concatenate(parents) if parents else np.zeros(0, dtype=np.int32)
+        self.segment = np.concatenate(segs) if segs else np.zeros(0, dtype=np.int32)
+        #: Each row's node (its whole path's), -1 for a row left out.
+        self.row_node = here
+        nodes = len(self.parent)
+        leaves = here[here >= 0]
+        self.own_of = np.bincount(leaves, weights=amounts[here >= 0], minlength=nodes)
+        self.own_rows_of = np.bincount(leaves, minlength=nodes).astype(np.int32)
+        self.total_of = self.own_of.copy()
+        self.rows_of = self.own_rows_of.copy()
+        self.size_of = np.ones(nodes, dtype=np.int32)
+        # Children grouped under their parents, each group in the order its nodes were made (:meth:`kids`).
+        self.by_parent = np.argsort(self.parent, kind="stable").astype(np.int32)
+        self.groups = np.searchsorted(self.parent[self.by_parent], np.arange(-1, nodes + 1)).astype(np.int32)
+        for lo, hi in reversed(list(zip(self.bounds[1:-1], self.bounds[2:], strict=True))):
+            within.check()
+            self._lift(lo, hi)
+
+    def _lift(self, lo: int, hi: int) -> None:
+        """Add the totals of the nodes ``lo``..``hi`` (one level, complete) to their parents'."""
+        order = np.argsort(self.parent[lo:hi], kind="stable")
+        kids = (np.arange(lo, hi, dtype=np.int32))[order]
+        above = self.parent[kids]
+        np.add.at(self.rows_of, above, self.rows_of[kids])
+        np.add.at(self.size_of, above, self.size_of[kids])
+        starts = np.flatnonzero(np.r_[True, above[1:] != above[:-1]])
+        counts = np.diff(np.r_[starts, len(above)])
+        values = self.total_of[kids]
+        sums = values[starts].copy()
+        # Python's ``sum`` compensates its rounding; of one or two values it is their plain sum, so only a group of three
+        # or more is summed by it.
+        two = counts == 2
+        sums[two] += values[starts[two] + 1]
+        for group in np.flatnonzero(counts > 2):
+            sums[group] = sum(values[starts[group] : starts[group] + counts[group]].tolist())
+        heads = above[starts]
+        self.total_of[heads] = self.own_of[heads] + sums
+
+    @property
+    def roots(self) -> list[int]:
+        return self.kids(-1)
+
+    def kids(self, node: int) -> list[int]:
+        return self.by_parent[self.groups[node + 1] : self.groups[node + 2]].tolist()
+
+    def total(self, node: int) -> float:
+        return float(self.total_of[node])
+
+    def rows(self, node: int) -> int:
+        return int(self.rows_of[node])
+
+    def own(self, node: int) -> float:
+        return float(self.own_of[node])
+
+    def own_rows(self, node: int) -> int:
+        return int(self.own_rows_of[node])
+
+    def size(self, node: int) -> int:
+        return int(self.size_of[node])
+
+    def order(self, nodes: list[int]) -> list[int]:
+        """``nodes`` largest first, a tie by its last level (siblings share the rest of their path)."""
+        names = self.segments.take(pa.array(self.segment[nodes] if nodes else [], pa.int64())).to_pylist()
+        return [n for _, _, n in sorted(zip((-self.total(n) for n in nodes), names, nodes, strict=True))]
+
+    def name(self, node: int) -> str:
+        return str(self.segments[int(self.segment[node])].as_py())
+
+    def key(self, node: int) -> TreeKey:
+        path: list[str] = []
+        while node >= 0:
+            path.append(self.name(node))
+            node = int(self.parent[node])
+        return TreeKey(path=path[::-1])
+
+    def find(self, path: list[str]) -> int:
+        """The node ``path`` names, or -1."""
+        node = -1
+        for level, text in enumerate(path):
+            if level + 1 >= len(self.bounds):
+                return -1
+            index = _call("index", self.segments, options=pc.IndexOptions(pa.scalar(text, pa.string()))).as_py()
+            lo, hi = self.bounds[level], self.bounds[level + 1]
+            match = np.flatnonzero((self.parent[lo:hi] == node) & (self.segment[lo:hi] == index))
+            if index < 0 or not len(match):
+                return -1
+            node = lo + int(match[0])
+        return node
+
+    def members(self, node: int, *, alone: bool) -> np.ndarray:
+        """Whether each node is ``node`` or (unless ``alone``) below it."""
+        inside = np.zeros(len(self.parent), dtype=bool)
+        inside[node] = True
+        if not alone:
+            for lo, hi in zip(self.bounds[1:-1], self.bounds[2:], strict=True):
+                if hi > node:
+                    inside[lo:hi] |= inside[np.maximum(self.parent[lo:hi], 0)] & (self.parent[lo:hi] >= 0)
+        return inside
+
+
+class _Shaper[N]:
+    """Turns ``nodes`` under the roots into :class:`TreeNode`s within the tree's bounds, counting what it leaves out."""
+
+    def __init__(self, nodes: _Nodes[N]) -> None:
+        self.nodes = nodes
+        self.shown = 0
+        self.cut = 0
+        self.depth = 0
+
+    def shape(self, node: N, depth: int) -> TreeNode:
+        nodes = self.nodes
         self.shown += 1
         self.depth = max(self.depth, depth)
-        kids = sorted(self.children.get(node, []), key=lambda c: (-self.total.get(c, 0.0), c))
-        name = self.names.get(node, node)
-        key = self.keys[node].encoded()
+        kids = nodes.order(nodes.kids(node))
+        name = nodes.name(node)
+        key = nodes.key(node).encoded()
         if not kids:
-            return TreeNode(name=name, id=key, value=self.own.get(node, 0.0), rows=self.rows.get(node, 0))
+            return TreeNode(name=name, id=key, value=nodes.own(node), rows=nodes.rows(node))
         if depth >= TREE_DEPTH or self.shown >= TREE_NODES:
-            self.cut += self.size_of(node) - 1
-            return TreeNode(name=name, id=key, value=self.total.get(node, 0.0), rows=self.rows.get(node, 0))
+            self.cut += nodes.size(node) - 1
+            return TreeNode(name=name, id=key, value=nodes.total(node), rows=nodes.rows(node))
         out = [self.shape(c, depth + 1) for c in kids[:TREE_CHILDREN] if self.shown < TREE_NODES]
         rest = kids[len(out) :]
         if rest:
-            self.cut += sum(self.size_of(c) for c in rest)
-            out.append(TreeNode(name=f"{len(rest):,} more", value=sum(self.total.get(c, 0.0) for c in rest), rows=sum(self.rows.get(c, 0) for c in rest)))
-        if self.own_rows.get(node, 0) > 0:
-            alone = self.keys[node].model_copy(update={"alone": True}).encoded()
-            out.append(TreeNode(name=f"{name} (itself)", id=alone, value=self.own.get(node, 0.0), rows=self.own_rows[node]))
-        return TreeNode(name=name, id=key, rows=self.rows.get(node, 0), children=out)
+            self.cut += sum(nodes.size(c) for c in rest)
+            out.append(TreeNode(name=f"{len(rest):,} more", value=sum(nodes.total(c) for c in rest), rows=sum(nodes.rows(c) for c in rest)))
+        if nodes.own_rows(node) > 0:
+            alone = nodes.key(node).model_copy(update={"alone": True}).encoded()
+            out.append(TreeNode(name=f"{name} (itself)", id=alone, value=nodes.own(node), rows=nodes.own_rows(node)))
+        return TreeNode(name=name, id=key, rows=nodes.rows(node), children=out)
 
 
-def _top(shaper: _Shaper, roots: list[str]) -> TreeNode:
-    """The tree's one root over ``roots``: the largest :data:`TREE_CHILDREN` of them, the rest as one "more" leaf."""
-    ordered = sorted(roots, key=lambda r: (-shaper.total.get(r, 0.0), r))
+def _top[N](shaper: _Shaper[N]) -> TreeNode:
+    """The tree's one root over its roots: the largest :data:`TREE_CHILDREN` of them, the rest as one "more" leaf."""
+    nodes = shaper.nodes
+    roots = nodes.roots
+    ordered = nodes.order(roots)
     children: list[TreeNode] = []
     for root in ordered[:TREE_CHILDREN]:
         if shaper.shown >= TREE_NODES:
@@ -985,9 +1383,9 @@ def _top(shaper: _Shaper, roots: list[str]) -> TreeNode:
         children.append(shaper.shape(root, 1))
     rest = ordered[len(children) :]
     if rest:
-        shaper.cut += sum(shaper.size_of(r) for r in rest)
-        children.append(TreeNode(name=f"{len(rest):,} more", value=sum(shaper.total.get(r, 0.0) for r in rest), rows=sum(shaper.rows.get(r, 0) for r in rest)))
-    return TreeNode(name="All rows", rows=sum(shaper.rows.get(r, 0) for r in roots), children=children)
+        shaper.cut += sum(nodes.size(r) for r in rest)
+        children.append(TreeNode(name=f"{len(rest):,} more", value=sum(nodes.total(r) for r in rest), rows=sum(nodes.rows(r) for r in rest)))
+    return TreeNode(name="All rows", rows=sum(nodes.rows(r) for r in roots), children=children)
 
 
 class _TreeRows(BaseModel):
@@ -997,9 +1395,13 @@ class _TreeRows(BaseModel):
 
     extent: ReadExtent
     rowids: list[int]
-    #: Each row's node: its path's levels, or its typed id (``None``: the row is left out).
-    nodes: list[tuple[str, ...] | str | None]
+    #: Each row's typed id in a parent tree (``None``: the row is left out); empty in a path tree.
+    nodes: list[str | None]
     parents: list[str | None]
+    #: Each row's levels in a path tree.
+    levels: _PathLevels | None = None
+    #: Whether each row counts: it has a node and a finite size.
+    counted: list[bool]
     amounts: list[float]
     null_rows: int
     dropped_sizes: int
@@ -1035,43 +1437,48 @@ def _tree_rows(ds: lance.LanceDataset, picks: _TreePicks, spec: TreeSpec, within
         projection["z"] = _read_as(size)
     table, extent = read_spread(ds, projection, cap or (STRUCTURE_ROWS if path_shape else NODE_ROWS), within=within)
     within.check()
+    levels: _PathLevels | None = None
+    if path_shape or parent is None:
+        # The read's chunks are split as they are, never joined into one copy of the whole read.
+        step, held, levels = _path_step(table.column("n").cast(pa.string()), spec.separator, within)
+        if levels is None:
+            # Thinned, the read is let go before the rows kept are split again, so the two are never held with a split.
+            table, extent = _thinned(table, extent, step, held)
+            split = _path_levels(table.column("n").cast(pa.string()), spec.separator, within)
+            if not isinstance(split, _PathLevels):
+                raise TypeError("the rows a split fitted split past its bounds")
+            levels = split
+    else:
+        table, extent = _within_keys(table, extent, ("n", "p"), f"a tree holds at most {_size(KEY_BYTES)} of ids and parents")
     sized = _finite(_column(table, "z")) if size is not None else pa.array([True] * table.num_rows, pa.bool_())
     dropped = table.num_rows - _count(sized) if size is not None else 0
     amounts = _column(table, "z").cast(pa.float64()).to_pylist() if size is not None else [1.0] * table.num_rows
-    raw = _column(table, "n")
-    nodes: list[tuple[str, ...] | str | None]
+    nodes: list[str | None] = []
     parents: list[str | None] = [None] * table.num_rows
-    if path_shape or parent is None:
-        text = raw.cast(pa.string())
-        clipped = _count(_call("greater", _call("utf8_length", text), pa.scalar(PATH_CHARS)))
-        cache: dict[str, tuple[str, ...]] = {}
-        nodes = []
-        for i, value in enumerate(_text(text, PATH_CHARS).to_pylist()):
-            if i % CHECK_EVERY == 0:
-                within.check()
-            if value is None:
-                nodes.append(None)
-                continue
-            levels = cache.get(value)
-            if levels is None:
-                levels = cache[value] = _levels(value, spec.separator)
-            nodes.append(levels or None)
+    if levels is not None:
+        clipped = _count(_call("greater", _call("utf8_length", table.column("n").cast(pa.string())), pa.scalar(PATH_CHARS)))
+        has_node = (levels.count > 0).tolist()
+    elif parent is None:
+        raise TypeError("a parent tree's rows name their parent")
     else:
-        ids, clipped_ids = _keys(raw, node.kind)
+        ids, clipped_ids = _keys(_column(table, "n"), node.kind)
         refs, clipped_refs = _keys(_column(table, "p"), parent.kind)
         clipped = clipped_ids + clipped_refs
         nodes = list(ids.to_pylist())
         parents = list(refs.to_pylist())
+        has_node = [n is not None for n in nodes]
     sized_list = sized.to_pylist()
-    null_rows = sum(1 for n in nodes if n is None)
+    null_rows = sum(1 for n in has_node if not n)
     for i, ok in enumerate(sized_list):
-        if not ok:
+        if not ok and nodes:
             nodes[i] = None
     return _TreeRows(
         extent=extent,
         rowids=[int(r) for r in _column(table, ROW_ID).to_pylist()],
         nodes=nodes,
         parents=parents,
+        levels=levels,
+        counted=[bool(h and ok) for h, ok in zip(has_node, sized_list, strict=True)],
         amounts=[float(a) if ok else 0.0 for a, ok in zip(amounts, sized_list, strict=True)],
         null_rows=null_rows,
         dropped_sizes=dropped,
@@ -1080,14 +1487,14 @@ def _tree_rows(ds: lance.LanceDataset, picks: _TreePicks, spec: TreeSpec, within
 
 
 class _Structure(BaseModel):
-    """A tree's nodes keyed by name in its own terms (a path joined, or a typed id), with each one's key."""
+    """A parent tree's nodes keyed by their typed ids."""
 
     children: dict[str, list[str]]
     roots: list[str]
     own: dict[str, float]
     own_rows: dict[str, int]
-    keys: dict[str, TreeKey]
-    names: dict[str, str]
+    #: How many nodes the structure holds.
+    nodes: int
     first: dict[str, int]
     orphans: int = 0
     cycles: int = 0
@@ -1095,37 +1502,21 @@ class _Structure(BaseModel):
     row_node: list[str | None]
 
 
-_JOIN: Final = "\x00"
+def _path_nodes(rows: _TreeRows, within: Budget) -> _PathNodes:
+    """A path tree's nodes (:class:`_PathNodes`) over the rows that count."""
+    if rows.levels is None:
+        raise TypeError("a path tree's rows carry their levels")
+    return _PathNodes(rows.levels, np.asarray(rows.counted, dtype=bool), np.asarray(rows.amounts, dtype=np.float64), within)
 
 
-def _structure(rows: _TreeRows, spec: TreeSpec, within: Budget) -> _Structure:
+def _structure(rows: _TreeRows, within: Budget) -> _Structure:
+    """A parent tree's nodes over the rows that count, with its orphans and the nodes on a cycle (left out)."""
     own: dict[str, float] = defaultdict(float)
     own_rows: dict[str, int] = defaultdict(int)
-    keys: dict[str, TreeKey] = {}
-    names: dict[str, str] = {}
     first: dict[str, int] = {}
     children: dict[str, list[str]] = defaultdict(list)
     roots: list[str] = []
     row_node: list[str | None] = []
-    if spec.shape is TreeShape.PATH:
-        for i, levels in enumerate(rows.nodes):
-            if i % CHECK_EVERY == 0:
-                within.check()
-            if not isinstance(levels, tuple):
-                row_node.append(None)
-                continue
-            for depth in range(1, len(levels) + 1):
-                here = _JOIN.join(levels[:depth])
-                if here not in keys:
-                    keys[here] = TreeKey(path=list(levels[:depth]))
-                    names[here] = levels[depth - 1]
-                    (children[_JOIN.join(levels[: depth - 1])] if depth > 1 else roots).append(here)
-            leaf = _JOIN.join(levels)
-            own[leaf] += rows.amounts[i]
-            own_rows[leaf] += 1
-            first.setdefault(leaf, rows.rowids[i])
-            row_node.append(leaf)
-        return _Structure(children=children, roots=roots, own=own, own_rows=own_rows, keys=keys, names=names, first=first, row_node=row_node)
     parent_of: dict[str, str | None] = {}
     for i, node in enumerate(rows.nodes):
         if i % CHECK_EVERY == 0:
@@ -1138,8 +1529,6 @@ def _structure(rows: _TreeRows, spec: TreeSpec, within: Budget) -> _Structure:
         reference = rows.parents[i]
         parent_of.setdefault(node, reference if reference != node else None)
         first.setdefault(node, rows.rowids[i])
-        names.setdefault(node, _shown(node))
-        keys.setdefault(node, TreeKey(id=node))
         row_node.append(node)
     orphans = 0
     for node, reference in parent_of.items():
@@ -1166,8 +1555,7 @@ def _structure(rows: _TreeRows, spec: TreeSpec, within: Budget) -> _Structure:
         roots=roots,
         own=own,
         own_rows=own_rows,
-        keys=keys,
-        names=names,
+        nodes=len(parent_of),
         first=first,
         orphans=orphans,
         cycles=cycles,
@@ -1184,22 +1572,28 @@ def build_tree(ds: lance.LanceDataset, columns: list[ColumnView], spec: TreeSpec
     """
     picks = _tree_columns(columns, spec)
     rows = _tree_rows(ds, picks, spec, within, cap)
-    shaped = _structure(rows, spec, within)
-    within.check()
-    shaper = _Shaper(shaped.children, shaped.own, shaped.own_rows, shaped.names, shaped.keys)
-    shaper.weigh(shaped.roots)
-    top = _top(shaper, shaped.roots)
-    within.check()
     if spec.shape is TreeShape.PARENT:
+        shaped = _structure(rows, within)
+        within.check()
+        shaper: _Shaper[str] | _Shaper[int] = _Shaper(_IdNodes(shaped))
+        top = _top(shaper)
         _mark_first(top, shaped)
+        nodes, roots, orphans, cycles = shaped.nodes, len(shaped.roots) - shaped.orphans, shaped.orphans, shaped.cycles
+    else:
+        path = _path_nodes(rows, within)
+        within.check()
+        shaper = _Shaper(path)
+        top = _top(shaper)
+        nodes, roots, orphans, cycles = len(path.parent), len(path.roots), 0, 0
+    within.check()
     return DerivedTree(
         hierarchy=top,
         diagnostics=TreeDiagnostics(
             extent=rows.extent,
-            nodes=len(shaped.keys),
-            roots=len(shaped.roots) - shaped.orphans,
-            orphans=shaped.orphans,
-            cycles=shaped.cycles,
+            nodes=nodes,
+            roots=roots,
+            orphans=orphans,
+            cycles=cycles,
             null_rows=rows.null_rows,
             dropped_sizes=rows.dropped_sizes,
             clipped=rows.clipped,
@@ -1257,16 +1651,21 @@ def tree_members(ds: lance.LanceDataset, columns: list[ColumnView], spec: TreeSp
     """
     picks = _tree_columns(columns, spec)
     rows = _tree_rows(ds, picks, spec, within)
-    shaped = _structure(rows, spec, within)
-    within.check()
     if spec.shape is TreeShape.PATH:
+        nodes = _path_nodes(rows, within)
+        within.check()
         if key.path is None:
             raise ValidationError("a path tree's node is named by its levels")
-        target = _JOIN.join(key.path)
-    else:
-        if key.id is None:
-            raise ValidationError("a parent tree's node is named by its id")
-        target = key.id
+        node = nodes.find(key.path)
+        if node < 0:
+            return [], rows.extent
+        inside = nodes.members(node, alone=key.alone)
+        return [rowid for rowid, at in zip(rows.rowids, nodes.row_node.tolist(), strict=True) if at >= 0 and inside[at]], rows.extent
+    shaped = _structure(rows, within)
+    within.check()
+    if key.id is None:
+        raise ValidationError("a parent tree's node is named by its id")
+    target = key.id
     if key.alone:
         wanted = {target}
     else:

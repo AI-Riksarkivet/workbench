@@ -202,7 +202,7 @@ async def _run(
             store=store,
             project=project,
             export=export,
-            session=session_for(store_settings, export, settings.memory.session()),
+            session=session_for(store_settings, export, settings.memory.own_session()),
             owner=owner,
             batch_bytes=settings.publish_batch_bytes,
             lease_seconds=settings.export_lease_seconds,

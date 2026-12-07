@@ -1,0 +1,5 @@
+{
+  "sources": [
+    {"kind": "namespace", "name": "scale", "title": "Scale reading (synthetic, scripts/seed_scale_corpus.py)", "impl": "dir", "properties": {"root": "scale"}, "annotatable": true}
+  ]
+}

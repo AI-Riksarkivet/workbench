@@ -207,7 +207,7 @@ class ExportSession:
             ExportRefused: The store refused the write.
         """
         try:
-            written = lance.write_dataset(table, uri, mode="create" if create else "append", storage_options=self.storage_options())
+            written = lance.write_dataset(table, uri, mode="create" if create else "append", storage_options=self.storage_options(), session=self._session)
         except (OSError, ValueError) as exc:
             raise self._lance_error(exc) from None
         return written.version

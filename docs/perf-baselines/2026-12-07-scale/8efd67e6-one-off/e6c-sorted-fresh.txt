@@ -1,0 +1,16 @@
+== one reader at a time, sort by a number column
+start rss 310.7
+round 1: 25 requests at 1 concurrent, statuses {200}, viewer rss 528.6 MB
+round 2: 25 requests at 1 concurrent, statuses {200}, viewer rss 568.7 MB
+round 3: 25 requests at 1 concurrent, statuses {200}, viewer rss 581.3 MB
+round 4: 25 requests at 1 concurrent, statuses {200}, viewer rss 611.1 MB
+== one reader at a time, sort by the text column
+start rss 611.1
+round 1: 25 requests at 1 concurrent, statuses {200}, viewer rss 1438.5 MB
+round 2: 25 requests at 1 concurrent, statuses {200}, viewer rss 1585.5 MB
+round 3: 25 requests at 1 concurrent, statuses {200}, viewer rss 1661.8 MB
+== 4 readers
+start rss 1661.8
+round 1: 100 requests at 4 concurrent, statuses {200}, viewer rss 1955.2 MB
+round 2: 100 requests at 4 concurrent, statuses {200}, viewer rss 2035.8 MB
+round 3: 100 requests at 4 concurrent, statuses {200}, viewer rss 2068.2 MB

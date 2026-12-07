@@ -13,6 +13,15 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 bypass-selection = true
 
+[tool.uv]
+# The Rust every build of lance-graph compiles with. lance-graph publishes x86_64 wheels only (0.5.0 to 0.5.4, PyPI), so
+# on an arm64 host uv builds it from its sdist through maturin, which uses the host's rustup when there is one and else
+# installs its own (puccinialin) at the latest stable. The sdist's Cargo.lock pins ethnum 1.5.2, which fails to compile
+# on Rust 1.100.1 (E0512, measured 2026-12-07; on 1.99 measured 2026-10-13). rustup reads RUSTUP_TOOLCHAIN in either
+# case and installs the toolchain it names when missing, so this one setting pins a laptop's `uv sync` as the images are
+# pinned: the same value as `.docker/media.dockerfile`'s RUST_TOOLCHAIN and `.dagger/main.go`'s RustToolchain.
+extra-build-variables = { lance-graph = { RUSTUP_TOOLCHAIN = "1.90.0" } }
+
 [tool.uv.workspace]
 # Language-pure directories, so the globs are safe: every directory under packages/ and services/ carries a
 # pyproject.toml. The JS plane is frontend/, a bun workspace of its own.

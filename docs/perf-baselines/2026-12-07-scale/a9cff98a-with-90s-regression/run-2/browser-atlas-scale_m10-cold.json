@@ -1,0 +1,121 @@
+{
+	"case": "browser-atlas-scale~m10-cold",
+	"dataset": "scale~m10",
+	"server": "cold",
+	"base": "http://127.0.0.1:8800",
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"waitedMs": 180000,
+	"settled": true,
+	"firstPointsMs": null,
+	"allPointsMs": null,
+	"pageSaid": "New view      Atlas  Restore Atlas The embedding map could not be loaded",
+	"chunkList": null,
+	"chunks": {
+		"count": 0,
+		"bytes": 0,
+		"firstAtMs": null,
+		"lastAtMs": null,
+		"statuses": []
+	},
+	"errors": [
+		"failed: net::ERR_ABORTED"
+	],
+	"heapAfterLoadMB": 15,
+	"heapAfterExploreMB": null,
+	"store": {
+		"about": "the page’s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+		"budget": 268435456,
+		"bytes": 0,
+		"entries": 0,
+		"held": 0,
+		"evictions": 0,
+		"decodes": 0,
+		"kinds": {}
+	},
+	"loaded": {
+		"taken": "2026-12-07T13:19:56.923Z",
+		"commit": null,
+		"commitNote": "the build does not carry its commit",
+		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+		"devicePixelRatio": 1,
+		"window": 240,
+		"canvases": [],
+		"store": {
+			"about": "the page’s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+			"budget": 268435456,
+			"bytes": 0,
+			"entries": 0,
+			"held": 0,
+			"evictions": 0,
+			"decodes": 0,
+			"kinds": {}
+		},
+		"spans": {
+			"about": "not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
+			"open": [],
+			"edit": []
+		},
+		"offFrame": {
+			"about": "work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture’s download)",
+			"imageDecodes": {
+				"count": 0,
+				"ms": null
+			},
+			"workerJobs": {
+				"count": 0,
+				"ms": null
+			},
+			"tileFetches": {
+				"count": 0,
+				"ms": null
+			}
+		},
+		"longAnimationFrames": {
+			"about": "the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
+			"supported": true,
+			"count": 2,
+			"recent": [
+				{
+					"at": 7.899999618530273,
+					"durationMs": 518.7000002861023,
+					"blockingMs": 0,
+					"beforeRenderingMs": 518.5,
+					"scripts": []
+				},
+				{
+					"at": 669.5999999046326,
+					"durationMs": 99.69999980926514,
+					"blockingMs": 43.4,
+					"beforeRenderingMs": 96.7999997138977,
+					"scripts": [
+						{
+							"invoker": "import.then",
+							"sourceURL": "http://127.0.0.1:8800/_app/immutable/entry/app.D9yl8YFX.js",
+							"sourceFunctionName": "",
+							"durationMs": 90.40000009536743
+						}
+					]
+				}
+			]
+		},
+		"animationFrames": {
+			"about": "the intervals between animation frames (requestAnimationFrame), read by a loop of its own while the readout is on. On a display they follow its refresh, so an interval over 1.5 times the usual one missed a refresh; one that overlaps no stall and no long animation frame was not the main thread’s doing. A headless browser has no display: its intervals are the browser’s own pacing",
+			"intervalMs": {
+				"count": 240,
+				"median": 16.699999999999818,
+				"p95": 16.700000000000728,
+				"p99": 16.800000000000182,
+				"max": 16.800000000000182,
+				"over16": 148,
+				"over33": 0
+			},
+			"refreshMs": 16.699999999999818,
+			"missed": 0,
+			"missedDuringStall": 0
+		}
+	},
+	"afterExplore": null
+}

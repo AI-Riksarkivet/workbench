@@ -1,0 +1,161 @@
+The data path at 1 and 10 million rows (#92). docs/PERFORMANCE.md § The data path at scale gives the figures as
+tables and says how the reading is taken (`make scale-readings`).
+
+LAYOUT
+
+  after-90s-fix/run-1/      THE BASELINE a later row compares against: every case `make scale-readings` takes (m1,
+                            m1f, m10; server cold and warm, readers, memory, browser cold and warm; on the disk, and
+                            on the object store at 0 and 20 ms), 71 JSON as the script wrote them, nothing edited, and the page's own file
+                            of the one case that failed (FAILED-browser-atlas-scale_m1f-s3-20ms-cold.page.json: the
+                            page drew no point in 180 s, and the run hit Playwright's 10-minute timeout). Read
+                            on the tree this row's commit carries: #90 with its regression fixed. Each JSON names the
+                            working commit it was read at, `e4ac0da2` (a work-in-progress commit of the row's branch;
+                            the row lands squashed, so its own sha did not exist yet). ONE run: see PROVENANCE OF
+                            after-90s-fix/ and NOT MEASURED 11.
+  a9cff98a-with-90s-regression/
+                            `make scale-readings` at a9cff98a, #90's code, with this row's files uncommitted
+                            (`a9cff98a-dirty` in each JSON), WITH the regression fts-cause.txt explains: for one reader
+                            full-text pages at 10M are 4 times slower than at 8efd67e6. Not a baseline; kept as what the
+                            regression looked like and as the first object-store reading. Four runs, none whole:
+    run-1/                  m1 and m1f, every phase (the script's first case names: no -cold/-warm).
+    run-2/                  m1, m1f and m10: server (atlas, table), memory and browser; m1f's readers. Its m1 and m10
+                            readers were overwritten by run-3's and are not kept.
+    run-3/                  m1 and m10, the server phase, on the disk and on the object store at 0 and 20 ms
+                            (-cold/-warm). The object store's sources file was then also read by a viewer of another
+                            worktree for part of the afternoon; its counts at 0 and 20 ms agree request for request on
+                            the atlas (377 and 377; 8,242 and 8,242), so no other reader is visible in them, but they
+                            were not taken alone by construction (the stack over the store now has a directory of its
+                            own, `scripts/scale_readings.py`).
+    run-4/                  m1 on the object store at 0 and 20 ms: memory and browser.
+    fts-cause.txt           the regression's cause, read one setting at a time.
+    proxy-and-io-stats.txt  the proxy measured against no proxy, the requests of a warm repeat by path, and what
+                            pylance's `io_stats_incremental` counts.
+  8efd67e6-one-off/         the first reading, 2026-12-07 morning, BEFORE #90, by one-off scripts in their own shapes;
+                            the history the rest of this note's PROVENANCE describes.
+
+PROVENANCE OF after-90s-fix/
+
+Taken 2026-12-07 between 19:44 and 22:14 (+01:00) by `python -m scripts.scale_readings` with every dataset and phase,
+on the disk and on the object store (RustFS behind the delay proxy at 0 and then 20 ms), over a catalog the reading wrote
+(`scripts/seed_scale_corpus.py`, the generator versions in `.seeded.d`), each case started only at a one-minute load
+under 6. The session running it restarted at about 19:50, in m10's server phase on the disk: the 16 files of m1 and m1f
+on the disk (taken 19:44 to 19:49) are from before it, complete (each parses and carries its envelope), and m10's
+case in flight wrote nothing; every other file was taken after it, from 20:15, m10 on the disk first, then the object
+store. Same machine, browser and versions as below; the stack with the media image's allocator settings
+(MALLOC_ARENA_MAX=8, the malloc thresholds at 128 KiB, Arrow's system pool) and the pod's default limit, 2,048 MiB.
+
+PROVENANCE OF 8efd67e6-one-off/
+
+Taken 2026-12-07 between 08:10 and 08:45 (+01:00) at commit 8efd67e6, BEFORE a9cff98a (#90), by one-off scripts that
+`scripts/scale_readings.py` and `frontend/app/perf/scale.ts` now take in the repository; the files here are their raw
+output, in their own shapes, not the JSON the script writes today:
+
+  e1-<dataset>.json          the atlas's chunk list and every chunk (now the case `server-atlas-scale_<dataset>`);
+                             e1-m10-run2.json is a second cold run, on a restarted stack
+  e2-<dataset>.json          table pages, sorted and full-text pages, documents (`server-table-...`); its
+                             `search_keyword*` asked the search service for a mode it does not have (`keyword`),
+                             which it answered 200 with no rows: those two figures measure no search, and the script
+                             asks `mode=fts`
+  e6-m10.json                1, 8, 32 and 64 readers (`server-readers-...`), plus the search service by many readers,
+                             which its rate limit answered 429 past 10 requests and the script no longer reads
+  e6c-sorted-fresh.txt       the viewer's memory over sorted pages on a fresh stack (`server-memory-...`)
+  e6b-sorted-leak.txt        the same, 8 readers, on the stack the 64-reader run had left at 3,094 MB
+  m10-server-log.txt         the viewer's own log line for the first chunk list of 10M rows
+  browser-<dataset>.json     the atlas in the browser (`browser-atlas-...`), the server warm
+  diag-big_m10.log           the atlas of 10M rows after a server start, every 2 s: the page gave up (no chunk arrived)
+  diag-big_m10-warm.log      the same against a warm server
+
+The datasets were `big~m1`, `big~m1f` and `big~m10` (a source named `big`); `scripts/seed_scale_corpus.py` writes the
+same rows, compared value for value on 2026-12-07 (all of m1, the first 4,000 rows of m1f, the second of m10's ten
+writes), as `scale~m1`, `scale~m1f`
+and `scale~m10`. `lake~demo$corpus` is the demo's page corpus (10 rows), read beside them in the same session.
+
+Machine: NVIDIA GB10, 20 cores, local NVMe; pylance 15.0.0, lancedb 0.42.1; Playwright's headless Chromium
+159.0.8154.6 on ANGLE over Vulkan (the adapter `nvidia`, not a software one), 1600 x 1000, device pixel ratio 1. The local
+stack (`scripts/local-stack.sh`) with sign-in off, one viewer and one search process, WITHOUT the image's allocator
+settings (`.docker/media.dockerfile`: MALLOC_ARENA_MAX and the rest), which the script now sets. The one-minute load
+was under 2 at the start of each run but the last browser run (m1f, and m10 warm), which began at 9.3: its timings are
+less sure, its bytes and counts are not.
+
+WHICH FIGURES a9cff98a (#90) CHANGED
+
+#90 bounded a sort by the bytes it must read and runs one sort at a time (503 and Retry-After when busy), with bounded
+readahead and batch bytes, gives its memory back when it ends, and set the image's allocator. So every figure here of a
+SORTED read and of the viewer's MEMORY predates it and is not what the code at a9cff98a or later reads:
+
+- e2: `rows_sorted_x_asc`, `rows_sorted_text_desc` (first and repeat);
+- e6: `sorted@1` to `sorted@64` (each now answers one sort and refuses the rest 503), and every `viewer_rss` in it;
+- e6b, e6c: all of it. #90 read on the same 10M table at a9cff98a, with the image's allocator settings (#90's closing
+  comment): 75 pages sorted by text at random offsets to 100,000, start 319 MB, peak 443 MB (+124), after 338 MB (+19),
+  2.47 s a page; 64 readers sorting at once, 768 requests: 1 answered, 767 refused 503, the peak unchanged at 443 MB.
+  Before: 611 MB to 1,662 MB for the 75 pages;
+- e1: `rss_*` (the viewer's memory; the chunks' timings are the atlas door's own, which #90 did not change, and the
+  answer budget that kept no 361 MB of chunks is now part of the pod's one memory budget).
+
+The atlas's chunk list and chunks, the unsorted pages, the full-text pages and the browser's figures are the code #90
+did not touch, and a reading at a9cff98a should find them within the spread below.
+
+THE SPREAD A SECOND RUN IS EXPECTED WITHIN
+
+Stated from the two runs of 8efd67e6-one-off and a9cff98a's run-1 and run-2 (whose cold chunk lists differed by 5 to 6 %:
+941 and 986 ms at m1, 1,949 and 2,064 at m1f); the baseline is one run (NOT MEASURED 11), and the code between a9cff98a
+and it changes nothing the atlas door reads. On this machine, with the one-minute load under 6 at each case's start:
+- counts, bytes and statuses (points, chunks, chunk and answer bytes, rows, the store's bytes and entries): exactly;
+- a server read of 100 ms or more (the chunk list's first read, every chunk at once): within 15 % (the two cold runs
+  of 10M read 8,614 and 8,701 ms, the chunks 10.98 and 11.1 s);
+- a server read under 100 ms: within a factor of two, or 5 ms, whichever is larger (a repeat is 1 to 5 ms of HTTP and
+  the answer store);
+- many readers: requests a second and p95 within 25 %;
+- the viewer's memory: within 15 %, or 50 MB, whichever is larger;
+- the browser: the time to the first point within a factor of two, or 500 ms; to the last point of 10M within a factor
+  of two (59 s and 108 s in two runs at different loads); the heap within 30 %; frame times within a factor of two.
+
+NOT MEASURED
+
+1. More than one signed-in caller. The local stack runs with sign-in off: every request is one anonymous caller, so one
+   Lance session per source, and the search service's rate limit keys them all alike (it answered 429 past 10 quick
+   requests). The per-caller sessions of #90 (64 callers' per source, each an equal share of the pod's budget) were never
+   filled.
+2. Moved from #90 (owner, 2026-12-07): 64 signed-in callers, each opening a dataset with a vector index, against ONE
+   viewer pod: its peak memory, and that it is not OOM-killed. How: on the development cluster, the 10M dataset
+   (`scripts/seed_scale_corpus.py`, a claim the chart's demo volume pattern fills, or loaded into the lakehouse as the
+   demo loader loads the demo) given an IVF_PQ index on `chunks.embedding`; 64 people of the development Dex (static
+   passwords, each signed in through the app's own PKCE client, or the live suite's client), each opening the dataset
+   and asking its similar rows at once; read the viewer container's peak working set (`container_memory_working_set_bytes`
+   over the run), its restarts and last termination reason, and the pod's own budget lines in its log at start.
+3. Moved from #90: the latency of an index query under #90's per-session cache ceilings. Read for the full-text index
+   at 10M with one caller: at a9cff98a each session's ceiling was the 129-way share whether one caller read or 64 (1.6
+   MiB at that commit's 1,536 MiB limit, so the 83 MB index was read again for every query;
+   a9cff98a-with-90s-regression/fts-cause.txt, a record of that commit); after the fix, which shares the caches among the
+   callers alive, one reader answers 87 full-text pages a second at 10M again (after-90s-fix/run-1). Still not read: a
+   VECTOR index's queries.
+   How: on the same table given an IVF_PQ index on `chunks.embedding`, one signed-in caller asks the nearest rows of 100
+   random rows (`workbench.lancekit.nearest`, through the search door's vector mode or the viewer's similar rows), cold
+   after a pod start and then warm, p50 and p95, with the cache diagnostics (`Session.cache_diagnostics()`) of its
+   session; then the same while 63 other callers hold sessions.
+4. The cluster: the Gateway, OpenFGA's checks, the signed media door, the pods' limits enforced by the kernel. All of
+   this was one machine's loopback.
+5. The knowledge graph on large tables (its door's read bound and deadline were left out of #90 by the owner).
+6. Vector (semantic) search: the local stack runs no embedder, and the scale datasets carry embeddings but no vector
+   index.
+7. The annotator with many labelers: projects, claims, drafts and live streams under load.
+8. 100 million rows, and tables of thousands of fragments (the most here is 500).
+9. On the development cluster's store. The object store was read only as the pinned RustFS on this machine's loopback,
+   its files in the machine's page cache, behind a proxy that adds a stated delay per request (0 and 20 ms) with
+   bandwidth unbounded (`make scale-readings SCALE_STORE=s3`, PERFORMANCE.md § On an object store). The readings on the
+   development cluster's own store were not taken in this run, nor its real latency, bandwidth and request concurrency,
+   a store whose disks are cold, or a cache in front of it (foyer). How they would be taken: a bucket of that store set
+   aside for it (not the lakehouse's warehouses), the datasets written into it by `scripts/seed_scale_corpus.seed` with a
+   writer credential from a mounted file; a viewer pod of the release given a source naming the bucket with its region
+   and endpoint and the pod's own read identity (`aws_web_identity_token_file` under /var/run/secrets, `aws_role_arn`);
+   the reading's server cases run against that pod through the Gateway after a rollout restart (cold) and again (warm),
+   and the store's own request and byte metrics over each case read beside them.
+10. At a9cff98a the object store was read for m1 and m10 only, the server phase at both, memory and browser at m1
+   (a9cff98a-with-90s-regression/run-3, run-4), to keep the machine's other project its priority. The baseline reads
+   every dataset and phase on it.
+11. A second run of the baseline. Taken: one whole run (after-90s-fix/run-1). Not taken: run-2, because the machine is
+   shared with a project that has priority and one run on both stores took over two hours of reading under the load
+   rule (the object store at 20 ms an hour and a half of it; m1f's sorts there take 12 s a page). Its spread is the one stated above from
+   the earlier pairs. To take it: the command in PERFORMANCE.md § The data path at scale with `SCALE_RUNS=1` and
+   `SCALE_OUT=docs/perf-baselines/2026-12-07-scale/after-90s-fix/run-2` on the same tree, and the spread between the
+   two then stated here.

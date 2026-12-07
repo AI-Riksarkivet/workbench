@@ -1,22 +1,19 @@
 """A viewer pod's caches and builds share one budget, divided from the pod's memory limit.
 
-The Lance sessions are the caller's own (`workbench.lancekit.registry.CallerSessions`), and the process keeps up to
-`CALLER_SESSIONS` callers' per source. Their cache ceilings are what remains of the pod's limit once the baseline, the
-answers, the derived builds and the sort slot are reserved, divided by the sessions kept, so however many callers come
-the caches cannot be asked to hold more than the pod has. Driven on the real registry over real pylance sessions, whose
-own ceilings are read back (`lance.Session.cache_diagnostics`); a session counts while anything the registry keeps still
-holds it (a weak reference to its pair stays alive). ``lancedb.Session`` reports no capacity (lancedb 0.42.1: only
-``size_bytes`` and ``approx_num_items``), so each caller's lancedb session is counted at its lance session's ceilings,
-which the registry gives both (`CallerSessions.fresh`).
+The Lance sessions are the caller's own (`workbench.lancekit.sessions.CallerSessions`), and the process keeps up to
+`CALLER_SESSIONS` callers' per source. The room the pod's limit leaves them once the baseline, the answers, the derived
+builds, the sort slot and the viewer's own session are reserved is divided among the callers kept now, so however many
+callers come the caches cannot be asked to hold more than the pod has (driven for every service in
+`packages/workbench/tests/test_the_callers_sessions_never_hold_more_than_the_pods_room.py`), and one caller reading alone
+can keep an index. Driven on the real registry over real pylance sessions, whose index loads are read back
+(`lance.Session.cache_diagnostics`), with the registry's injected clock.
 """
 
 from __future__ import annotations
 
-import gc
-import weakref
 from pathlib import Path
 
-import lance
+import numpy as np
 import pyarrow as pa
 import pytest
 from pydantic import ValidationError
@@ -24,15 +21,13 @@ from pydantic import ValidationError
 from tests.media_catalog import LAKE, write_table
 from viewer.core.config import ViewerSettings
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit.registry import CallerSessions, DatasetRegistry
+from workbench.lancekit.registry import DatasetRegistry
 from workbench.media.memory import CALLER_SESSIONS
 
 
 MiB = 1024 * 1024
 #: The chart's viewer answer budget (chart/values.yaml, `media.viewer`).
 ANSWER_BYTES = 201326592
-#: A caller's sessions on a source: one lance and one lancedb, given the same ceilings.
-SESSIONS_PER_CALLER = 2
 
 
 def _settings(root: Path, **over: object) -> ViewerSettings:
@@ -53,27 +48,47 @@ def _settings(root: Path, **over: object) -> ViewerSettings:
     )
 
 
-def _ceiling(session: lance.Session) -> int:
-    caches = session.cache_diagnostics()
-    return sum(int(caches[name]["backend"]["capacity_bytes"]) for name in ("index", "metadata"))
+def _person(n: int) -> LakehouseCaller:
+    return LakehouseCaller(subject=f"dex~person-{n}", admitted=frozenset({"archive"}))
 
 
-def test_the_sessions_of_every_caller_a_pod_keeps_hold_no_more_than_the_budgets_share(tmp_path: Path) -> None:
+def test_a_caller_reading_alone_after_the_others_went_quiet_keeps_a_full_text_index_once_read(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
-    registry = DatasetRegistry(settings)
-    pairs: list[weakref.ref[CallerSessions]] = []
-    for person in range(3 * CALLER_SESSIONS):
-        caller = LakehouseCaller(subject=f"dex~person-{person}", admitted=frozenset({"archive"}))
+    # 400,000 rows of twelve words: an inverted index holding about 3.2 MB in the cache once read, more than the index
+    # cache of a 127th of the room (1.9 MiB of the 485 MiB at 2048Mi: the 126 pairs of the 63 callers below and this
+    # caller's) holds.
+    words = np.random.default_rng(1).integers(0, 2000, size=(400_000, 12))
+    notes = pa.table({"doc_id": [str(n) for n in range(400_000)], "text": [" ".join(f"w{w}" for w in row) for row in words.tolist()]})
+    write_table(tmp_path / "archive", ["texts", "chunks"], notes, descriptor={"identity": {"key_fields": ["doc_id"]}}).create_scalar_index("text", "INVERTED")
+    now = [0.0]
+    registry = DatasetRegistry(settings, clock=lambda: now[0])
+    for person in range(1, CALLER_SESSIONS):
         for dataset in ("lake~acme$corpus", "archive~notes"):
-            pairs.append(weakref.ref(registry.get(dataset, caller).sessions))
-    gc.collect()
-    live = {id(pair): pair for ref in pairs if (pair := ref()) is not None}
+            registry.get(dataset, _person(person))
+    now[0] += 3600.0
+    chunks = registry.get("archive~texts", _person(0)).dataset("chunks")
 
-    ceilings = SESSIONS_PER_CALLER * sum(_ceiling(pair.lance) for pair in live.values())
+    loads = []
+    for _ in range(5):
+        chunks.to_table(full_text_query={"query": "w1 w2", "columns": ["text"]}, columns=["doc_id"], limit=50)
+        loads.append(chunks.session().cache_diagnostics()["index"]["activity"]["loads_succeeded"])
 
-    assert (len(live), ceilings <= settings.memory.session_share) == (2 * CALLER_SESSIONS, True)
+    assert (loads[0] > 0, loads[1:]) == (True, [loads[0]] * 4)
 
 
-def test_settings_that_do_not_fit_the_pods_limit_are_refused_naming_the_bound(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match=r"WORKBENCH_MEMORY_LIMIT_BYTES \(1024 MiB\) does not hold .*derived builds 352 MiB, sort 256 MiB"):
-        _settings(tmp_path, WORKBENCH_MEMORY_LIMIT_BYTES=1024 * MiB)
+@pytest.mark.parametrize(
+    ("limit_mib", "named"),
+    [
+        # Nothing but the sessions fits: 1024 MiB does not hold the reserved parts at all.
+        (1024, r"derived builds 352 MiB, sort 256 MiB"),
+        # The viewer's own session tips it: 1410 - 1200 reserved (the 128 pairs' own 64 MiB included) leaves 210 MiB, 120
+        # of cache weight at 7/4, under the 128 MiB two sources' 128 pairs need at 1 MiB each; without it 129.
+        (1410, r"own sessions 16 MiB, .* and 128 callers' sessions on its sources, each pair's session given at least 1 MiB"),
+        # Only the pairs' own memory tips it: 1400 - 1200 leaves 200 MiB, 114 of weight; without the 64 MiB, 150, while
+        # without the own session alone it would still be 123.
+        (1400, r"callers' sessions' own 64 MiB and 128 callers' sessions on its sources"),
+    ],
+)
+def test_settings_that_do_not_fit_the_pods_limit_are_refused_naming_the_bound(tmp_path: Path, limit_mib: int, named: str) -> None:
+    with pytest.raises(ValidationError, match=rf"WORKBENCH_MEMORY_LIMIT_BYTES \({limit_mib} MiB\) does not hold .*{named}"):
+        _settings(tmp_path, WORKBENCH_MEMORY_LIMIT_BYTES=limit_mib * MiB)

@@ -374,9 +374,14 @@ exports:
   # `s3://<bucket>[/<prefix>]`, each.
   grants: []
 
+# The annotator divides its limit as the viewer does (`workbench.media.memory`): its baseline, its answers (192 MiB),
+# 16 MiB for each publish and export run's own session (64 MiB at two of each), 0.5 MiB for each (caller, source) pair,
+# and the rest, divided by 7/4, the callers' sessions' room. At 2048Mi with two sources: 805 MiB, 6.3 MiB a pair, a
+# quarter of it the pair's lancedb session (1.57 MiB); 2048Mi holds three sources (a lancedb session 1.02 MiB), and a
+# fourth needs a higher limit.
 resources:
   requests: { cpu: 100m, memory: 512Mi }
-  limits: { cpu: "1", memory: 1536Mi }
+  limits: { cpu: "1", memory: 2048Mi }
 
 # The workbench app: the one browser-only single-page app (`frontend/app`, the `frontend` image), a Deployment that
 # serves only static files, published at `/` on the same Gateway. It signs people in with PKCE on the workbench's own
@@ -430,26 +435,36 @@ media:
     # downward API) and refuses to start with values that do not fit it, naming the bound. Reserved first: its own
     # ~320 MiB; `answerBytes`, the answers it keeps (the atlas's points, derived views, the knowledge graph's engine,
     # pages of rows), the least recently asked dropped first; `derivedBuilds` x 352 MiB, a cold derived view's build
-    # (measured 2026-12-07 with the image's allocator settings: two builds over a 1,000,000-row table of 300-400
-    # character labels peaked at +642 MB), a build past them refused with 503 and Retry-After; and 256 MiB for the one
-    # sorted page read at a time. What remains is shared by the Lance sessions' caches: 64 callers' per source, a lance
-    # and a lancedb session each, and the viewer's own. At 1536Mi with two sources: 1536 - 320 - 192 - 352 - 256 = 416 MiB
-    # over 257 sessions, 1.6 MiB each (at least 1 MiB is required, so four sources need a higher limit). `derivedBuilds`
-    # is 1 because two builds (704 MiB) leave the sessions less than nothing at 1536Mi; each further build needs 352 MiB
-    # more of limit.
+    # (`viewer.core.config.DERIVED_BUILD_BYTES`: measured 2026-12-07 with the image's allocator settings over 1,000,000
+    # rows, one build at a time, at the structure bounds every build thins its read to and says so, at most a graph
+    # +301 MiB, a parent tree +249 MiB, a path tree +231 MiB and an atlas +68 MiB), a build past them refused with 503
+    # and Retry-After;
+    # and 256 MiB for the one sorted page read at a time; 16 MiB for its own session (signed media cells); and 0.5 MiB
+    # for each (caller, source) pair it may keep (`workbench.media.memory.PAIR_BYTES`: 64 callers on each source, the
+    # memory a pair holds that no cache ceiling bounds). What remains, divided by 7/4 (what a cache holds resident for
+    # each byte of its weight, `RESIDENT_PER_WEIGHT`, measured with the caches filled), is the room of cache weights the
+    # callers' Lance sessions share (`workbench.lancekit.sessions`), divided evenly among the pairs read in the last 5
+    # minutes. At 2048Mi with two sources: (2048 - 320 - 192 - 16 - 352 - 256 - 64) x 4/7 = 485 MiB, all of it one
+    # pair's when one is kept alone (a 10,000,000-row table's 83 MB full-text index is kept), 3.8 MiB a pair when 64
+    # read each of two (a large index is then read again for every query; only small entries stay); 7.9 MiB a pair with
+    # one source, 2.4 with three. At least 1 MiB a session when every pair is kept is required: 2048Mi holds six
+    # sources (1.07 MiB a pair), and a seventh needs a higher limit. `derivedBuilds` is 1: a second build (352 MiB)
+    # leaves two sources' pairs 1.9 MiB each, and each further build needs 352 MiB more of limit.
     answerBytes: 201326592
     derivedBuilds: 1
     resources:
       requests: { cpu: 100m, memory: 512Mi }
-      limits: { cpu: "1", memory: 1536Mi }
+      limits: { cpu: "1", memory: 2048Mi }
   search:
     enabled: true
     replicas: 1
     port: 8102
     prefix: /api/search
     # The one byte budget of the hits search keeps (`workbench.lancekit.answers`), each a page of rows with its text.
-    # Search divides its limit as the viewer does, with no builds or sort reserved: at 3Gi with two sources,
-    # 3072 - 320 - 64 = 2688 MiB over 256 sessions, 10.5 MiB each.
+    # Search divides its limit as the viewer does, with no builds, sort or own session reserved: at 3Gi with two sources,
+    # (3072 - 320 - 64 - 64) x 4/7 = 1499 MiB of room, all of it one (caller, source) pair's when one is kept alone,
+    # 11.7 MiB a pair when 64 callers read each of two sources, a quarter of it the pair's lancedb session (search opens
+    # through lancedb), 2.9 MiB; 3Gi holds five sources (a lancedb session 1.13 MiB) and a sixth needs a higher limit.
     answerBytes: 67108864
     resources:
       requests: { cpu: 100m, memory: 1Gi }

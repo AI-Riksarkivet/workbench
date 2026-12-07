@@ -1,0 +1,220 @@
+{
+	"case": "server-table-scale_m1f-s3-20ms-cold",
+	"what": "table pages, sorted and full-text pages, documents, the search service's full-text search, on a stack that answered nothing",
+	"dataset": "scale~m1f",
+	"rows": 1000000,
+	"commit": "e4ac0da2",
+	"taken": "2026-12-07T20:52:53+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 4.06,
+	"load_after": 2.15,
+	"store": {
+		"kind": "s3",
+		"server": "RustFS (.localbin/rustfs) on the loopback",
+		"injected_latency_ms": 20,
+		"requests": {
+			"GET": 2998,
+			"HEAD": 37
+		},
+		"requests_total": 3035,
+		"bytes_answered": 94552402,
+		"first_requests": [
+			"GET /scale?list-type=2&prefix=scale%2F8af9a5ac_m1f%24chunks%2F_versions%2F 126711",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/01100101101000011001010027e61f4e3eac0074c16534b730.lance 16760",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/01100101101000011001010027e61f4e3eac0074c16534b730.lance 9384",
+			"GET /scale?list-type=2&prefix=scale%2F8af9a5ac_m1f%24chunks%2F_versions%2F 126711",
+			"GET /scale?list-type=2&prefix=scale%2F8af9a5ac_m1f%24chunks%2F_versions%2F 126711",
+			"GET /scale?list-type=2&prefix=scale%2F8af9a5ac_m1f%24chunks%2F_versions%2F 126711",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/101010011011100001010011fd2f61482a91ab50423a235a40.lance 167",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/101010011011100001010011fd2f61482a91ab50423a235a40.lance 128",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/101010011011100001010011fd2f61482a91ab50423a235a40.lance 16824",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/101010011011100001010011fd2f61482a91ab50423a235a40.lance 9472",
+			"GET /scale?list-type=2&prefix=scale%2F8af9a5ac_m1f%24chunks%2F_versions%2F 126711",
+			"GET /scale?list-type=2&prefix=scale%2F8af9a5ac_m1f%24chunks%2F_versions%2F 126711",
+			"GET /scale?list-type=2&prefix=scale%2F8af9a5ac_m1f%24chunks%2F_versions%2F 126711",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1000010000011000110101101abdc346ee9c530ea02f08c9a9.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1000010110001001111011101628ca45bf99ed6bc842463b03.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/101110111011110110111000d75a4645c88faa0bed14647d31.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/011110100101000111101111c75bb24630826714bff0b891ee.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/000001001011110011010111bfd24f4520924555c8b04cf8d7.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/101010011011100001010011fd2f61482a91ab50423a235a40.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/100010001101000101010110b6fcf54b1d94d8ea9c07dce5e3.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1011110111101110111011016103db4d3f8202733d34def26e.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/11100010111010010000100097f4214bd2ba2dd69ad81d8b69.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/101000000001010000100110b88feb478293d2224ac5acc389.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1101100110110101000110012231534d21ad2000e1de1a82ef.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/100010110000100111001101fc3af54d58a8a4638ed5876e8f.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/001010111001010000000101206a7c47769732efe84972a29e.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/11100101110101110000100122291f4a7eb096d8109dc4ab41.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1011110101101001010011016b3b75449081ea984e12c14d25.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/11111001100011100100101145d2b64cef91e7c5620ca90d35.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/010011011100100111001010a322ab4414b8a2f3901b8ea7f9.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1100010101111110001111116880084aca9b6417c5762d7d4f.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/110001100010101011000011e59fed45bc958c28fc4301afb2.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/0100100000011111111010104d5eb541d19ae7b932dc4accee.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1000001110100111100110107a70b341f5ad7bbdcb6d059856.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/001000011101001111110101de869948199487578d671c8013.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/011000000000001010001010d926a9438baec3c509e3b4748d.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/000111001101111010000111ab1fd64c9dbd0b5cb28bf2d5cf.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/0101100100100010111010012182e94e1aab0eafab07c47fec.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/100111011000100001001101e25a78494fbd74960cf695df92.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/010001100100010010111000bf833540419361450e3bd5ec10.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/110001011111100100010111e5b689495a8898a091a3b6c21c.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/0111110110101101101101104fc50c4e16a0da83cb76b8e821.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1001010101101101010000010e0aeb4ae3818dc43204ba0908.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/00111101101000010001010005ef3b419faa098ca3e8ea9658.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1100110010101000101111006b128f41ab9557aa506e42cb65.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/0110010010101000111100113f2f38429d9c525aa7d5c93494.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/0100011110100010010111119451804e668116a7ce785ab246.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/001000101010110110011110294dd5452491a8206e21281fde.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/100100101101011100110111041d2e49c8b9f91e7a49f8bb35.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/01100101101000011001010027e61f4e3eac0074c16534b730.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/011110101101101100100111e2fd5b41098a9c6998a3889c2b.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/111110011001100110001111ff1b094e6dac01b8690dfbc1cf.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/111101111101101101010010e778ff4a23a33b0210eb09082e.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/000111100101100111010111e7ab8842ff987bfbd682ba5ac8.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/001101100001101100111100b57a734fc2883b5bbefaaf2da9.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/111010011111111010100110b6dbaf4728b4deb41d614123bf.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/0000011110111110001110101238b84f0b8213f7ea64a6d386.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/111101101000000110110101f5fbd847a48b8859c1e3541eba.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/001001100100111010111110fe2d9c4f1b87d2b8c97b0f34f8.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/001110011011001010011000d2a4a14f93b2276a6b6ffc4cd8.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/1110101110101101111101013cf8164861a5f710855628d808.lance 4104",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/101111011001000100100100ccc99944178f23df84d3560ae6.lance 3912",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/011010110011101011011110b2b6154248a1b108d6c8b00f15.lance 3984",
+			"GET /scale/scale/8af9a5ac_m1f%24chunks/data/11001110110101011010001013e9e84ea7b158faa77a96dd78.lance 3912"
+		]
+	},
+	"reading": {
+		"words": {
+			"one": "aacdmc",
+			"two": "aact aaklfimrr"
+		},
+		"viewer_start": {
+			"rss_mb": 404.2,
+			"peak_mb": 404.2
+		},
+		"search_start": {
+			"rss_mb": 210.5,
+			"peak_mb": 210.5
+		},
+		"page": {
+			"status": 200,
+			"first_ms": 332.6,
+			"repeat_ms": [
+				315.5,
+				293.1
+			],
+			"bytes": 19176,
+			"rows": 50
+		},
+		"page_at_100000": {
+			"status": 200,
+			"first_ms": 367.0,
+			"repeat_ms": [
+				288.4,
+				253.3
+			],
+			"bytes": 19568,
+			"rows": 50
+		},
+		"page_past_the_deepest": {
+			"status": 422,
+			"first_ms": 2.2,
+			"repeat_ms": [],
+			"bytes": 271,
+			"detail": "{\"type\":\"https://lance.org/problems/validation\",\"title\":\"Validation Error\",\"status\":422,\"detail\":\"Validation Error\",\"code\":13,\"error\":\"Validation Error\",\"errors\":[{\"field\":\"query.offset\",\"message\":\"Input should be less than or equal to 100000\",\"type\":\"less_than_equal\"}]}"
+		},
+		"sorted_by_a_number": {
+			"status": 200,
+			"first_ms": 11512.3,
+			"repeat_ms": [
+				271.2,
+				302.7
+			],
+			"bytes": 19528,
+			"rows": 50
+		},
+		"sorted_by_the_text_descending": {
+			"status": 200,
+			"first_ms": 16954.9,
+			"repeat_ms": [
+				309.0,
+				323.1
+			],
+			"bytes": 19544,
+			"rows": 50
+		},
+		"full_text_one_word": {
+			"status": 200,
+			"first_ms": 670.4,
+			"repeat_ms": [
+				330.6,
+				312.7
+			],
+			"bytes": 19640,
+			"rows": 50
+		},
+		"full_text_two_words": {
+			"status": 200,
+			"first_ms": 447.7,
+			"repeat_ms": [
+				271.2,
+				321.8
+			],
+			"bytes": 19632,
+			"rows": 50
+		},
+		"documents": {
+			"status": 200,
+			"first_ms": 1371.1,
+			"repeat_ms": [
+				25.4,
+				25.2
+			],
+			"bytes": 1192,
+			"rows": 20
+		},
+		"search_full_text_one_word": {
+			"status": 200,
+			"first_ms": 12118.5,
+			"repeat_ms": [
+				308.0,
+				318.2
+			],
+			"bytes": 9752,
+			"rows": 50
+		},
+		"search_full_text_two_words": {
+			"status": 200,
+			"first_ms": 848.5,
+			"repeat_ms": [
+				332.3,
+				338.1
+			],
+			"bytes": 9752,
+			"rows": 50
+		},
+		"viewer_end": {
+			"rss_mb": 428.7,
+			"peak_mb": 428.7
+		},
+		"search_end": {
+			"rss_mb": 369.2,
+			"peak_mb": 369.2
+		}
+	}
+}

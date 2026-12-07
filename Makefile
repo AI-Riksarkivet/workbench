@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e perf-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e perf-readings scale-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -152,6 +152,31 @@ app-e2e:
 # local stack's by default), PERF_HEADED=1 runs it in a window, PERF_TRACE=1 keeps a DevTools trace of each opening.
 perf-readings:
 	bun --cwd=frontend/app run perf:readings
+
+# The data path at scale (docs/PERFORMANCE.md § The data path at scale): writes the synthetic datasets the store lacks
+# (`scripts/seed_scale_corpus.py`: 1M rows, 1M in 500 fragments, 10M), then for each starts the local stack on ports of
+# its own (8800 to 8807 and 9800, `scripts/scale_stack.py`) reading them, takes the server readings (cold, then warm),
+# the memory and the browser readings and stops it (`scripts/scale_readings.py`), one JSON per case under SCALE_OUT
+# (`perf-readings/<commit>/scale/`), each run under SCALE_OUT/run-<n> when SCALE_RUNS is more than 1. A recording on this
+# machine, never a gate. SCALE_STORE=s3 (or disk,s3) writes and reads them in the pinned RustFS (`make rustfs`, on 8808)
+# behind a proxy on 8809 that delays each request by each of SCALE_LATENCY_MS in turn and counts what the store answered
+# (`scripts/scale_store.py`); the stack reads that bucket anonymously. SCALE_DATASETS and SCALE_PHASES narrow it; the
+# catalog, the store's volume under it and the stack's database under it stay outside git (about 2.6 GB at full size for
+# each store). The port check runs first, on the standard library alone, before anything is installed or built.
+SCALE_CATALOG ?= $(or $(TMPDIR),/tmp)/workbench-scale-catalog
+SCALE_DATASETS ?= m1,m1f,m10
+SCALE_PHASES ?= server,memory,browser
+SCALE_STORE ?= disk
+SCALE_LATENCY_MS ?= 0,20
+SCALE_RUNS ?= 1
+SCALE_OUT ?=
+scale-readings:
+	uv run --isolated --no-project python -m scripts.scale_stack --catalog $(SCALE_CATALOG) --store $(SCALE_STORE)
+	$(MAKE) sync postgres openbao $(if $(findstring s3,$(SCALE_STORE)),rustfs)
+	bun --cwd=frontend/app run build
+	uv run --no-sync python -m scripts.scale_readings --catalog $(SCALE_CATALOG) --datasets $(SCALE_DATASETS) --phases $(SCALE_PHASES) \
+		--store $(SCALE_STORE) $(if $(findstring s3,$(SCALE_STORE)),--latency-ms $(SCALE_LATENCY_MS)) --runs $(SCALE_RUNS) \
+		$(if $(SCALE_OUT),--out $(abspath $(SCALE_OUT)))
 
 # make image NAME=media    → .docker/media.dockerfile, built by Dagger (never docker); NAME=frontend is the app
 image:

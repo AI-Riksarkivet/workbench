@@ -13,9 +13,9 @@ describe("a derived read's extent as a status line says it", () => {
 				total: 3_000_000,
 				read: 182_000,
 				sampled: true,
-				cut: 'the read stopped at 96 MB of values',
+				cut: 'the read stopped at 96 MiB of values',
 			},
-			'from 182,000 of 3,000,000 rows: the read stopped at 96 MB of values',
+			'from 182,000 of 3,000,000 rows: the read stopped at 96 MiB of values',
 		],
 	])('%j reads %j', (extent, note) => {
 		expect(extentNote(extent)).toBe(note);

@@ -10,17 +10,23 @@ for is a wrong answer, and it would be invisible in the results.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import lance
+import pyarrow as pa
 import pytest
 
+from search.core.config import SearchSettings
 from search.services.filters import extract_filters
 from search.services.spec import SearchSpec
 from search.services.target import resolve_target
-from workbench.exceptions import NotFoundError, ValidationError
+from tests.media_catalog import lake, lakehouse_dir, write_table
+from workbench.exceptions import ValidationError
+from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import DatasetDescriptor
-from workbench.lancekit.registry import DatasetHandle
+from workbench.lancekit.registry import DatasetHandle, DatasetRegistry
 
 
 def _descriptor(searches: list[dict[str, Any]]) -> DatasetDescriptor:
@@ -51,8 +57,7 @@ def _descriptor(searches: list[dict[str, Any]]) -> DatasetDescriptor:
 
 
 class _Table:
-    """A LanceDB table stand-in. `row_ds` is typed `Any` on `SearchTarget` and only carried through
-    to the query layer, so a sentinel is enough — and naming it makes an accidental use obvious."""
+    """A table at version 1 as `search_key` reads it (`DatasetHandle.dataset`): its version, commit time and place."""
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -62,44 +67,6 @@ class _Table:
     def get_version(self) -> dict[str, Any]:
         return {"version": 1, "timestamp": "2026-12-05 00:00:00"}
 
-    def to_lance(self) -> str:
-        return f"lance-dataset:{self.name}"
-
-
-class _Handle:
-    """The bits of `DatasetHandle` that `resolve_target` touches.
-
-    A structural stand-in, not a subclass: building a real handle needs a catalog, and the
-    function under test only reads `descriptor`, `open_table` and `sync_table_info`. Call sites
-    go through `_as_handle`, the one seam where the stand-in is cast to the nominal type.
-    """
-
-    def __init__(self, descriptor: DatasetDescriptor) -> None:
-        self.descriptor = descriptor
-        self.opened: list[str] = []
-
-    @property
-    def declared(self) -> Any:
-        return self.descriptor.declared
-
-    def open_table(self, name: str) -> _Table:
-        self.opened.append(name)
-        if name not in self.descriptor.tables:
-            raise NotFoundError(f"table {name} not found")
-        return _Table(name)
-
-    def sync_table_info(self, _name: str, _version: int) -> None:
-        return None
-
-
-def _as_handle(fake: _Handle) -> DatasetHandle:
-    """Cast the structural stand-in to the nominal parameter type, at ONE seam.
-
-    `resolve_target`/`cache_key` take `DatasetHandle`, but a real one cannot be built without a Lance
-    DB on disk; the fakes carry exactly the attributes those functions read. Keeping the fake's own
-    type on the test-local variable is deliberate — `.opened`/`.asked` assertions stay checked."""
-    return cast("DatasetHandle", fake)
-
 
 PAGES_AND_LINES = [
     {"name": "pages", "row_table": "pages", "filterable": ["language"]},
@@ -107,54 +74,99 @@ PAGES_AND_LINES = [
 ]
 
 
-def test_omitting_the_table_selects_the_corpus_DEFAULT() -> None:
-    handle = _Handle(_descriptor(PAGES_AND_LINES))
+def _handle(root: Path, searches: list[dict[str, Any]]) -> DatasetHandle:
+    """The dataset ``lake~acme$corpus`` on a real directory catalog, its tables ``pages`` and ``lines`` stamped with a
+    descriptor declaring ``searches``, opened through the real registry as a caller."""
+    declared = {"identity": {"key_fields": ["doc_id"], "doc_key": "doc_id"}, "searches": searches}
+    rows = pa.table({"doc_id": ["d1"], "text": ["a line"], "language": ["sv"], "hand": ["scribe-1"]})
+    for table in ("pages", "lines"):
+        write_table(root, ["acme", "corpus", table], rows, descriptor=declared)
+    settings = SearchSettings.model_validate({**lakehouse_dir(root), "WORKBENCH_OIDC_ENABLED": "false", "WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED": "true"})
+    return DatasetRegistry(settings).get(lake("acme$corpus"), LakehouseCaller(subject="dex~reader"))
 
-    target = resolve_target(_as_handle(handle), None)
+
+def test_omitting_the_table_selects_the_corpus_DEFAULT(tmp_path: Path) -> None:
+    target = resolve_target(_handle(tmp_path, PAGES_AND_LINES), None)
 
     assert target.row_table_name == "pages"
 
 
-def test_naming_a_table_searches_THAT_table() -> None:
+def test_naming_a_table_searches_THAT_table(tmp_path: Path) -> None:
     """The capability, stated directly: it used to be impossible."""
-    handle = _Handle(_descriptor(PAGES_AND_LINES))
-
-    target = resolve_target(_as_handle(handle), "lines")
+    target = resolve_target(_handle(tmp_path, PAGES_AND_LINES), "lines")
 
     assert target.row_table_name == "lines"
 
 
-def test_each_table_brings_its_OWN_filterable_fields() -> None:
+def test_each_table_brings_its_OWN_filterable_fields(tmp_path: Path) -> None:
     """`filterable` is declared per table. Carrying the default's list onto another table would
     accept filters for fields the searched rows do not have, and drop the ones they do."""
-    handle = _Handle(_descriptor(PAGES_AND_LINES))
+    handle = _handle(tmp_path, PAGES_AND_LINES)
 
-    pages = resolve_target(_as_handle(handle), "pages")
-    lines = resolve_target(_as_handle(handle), "lines")
+    pages = resolve_target(handle, "pages")
+    lines = resolve_target(handle, "lines")
 
     assert pages.filterable == ["language"]
     assert lines.filterable == ["hand"]
 
 
-def test_an_UNKNOWN_table_is_refused_and_names_what_IS_declared() -> None:
+def test_the_rows_a_search_reads_are_the_pinned_tables_on_the_callers_own_session(tmp_path: Path) -> None:
+    """The row table's, the document table's and the caption table's datasets are the ones their tables are pinned at,
+    opened on the caller's lance session, whose ceilings are the pod's budget's (`workbench.lancekit.sessions`), never
+    one made at Lance's defaults per request."""
+    declared = {
+        "identity": {"key_fields": ["doc_id"], "doc_key": "doc_id"},
+        "document": {"table": "documents", "media_blob": "media"},
+        "display": {"title": ["title"]},
+        "searches": [
+            {
+                "name": "lines",
+                "row_table": "lines",
+                "vectors": {"scene": {"table": "frames", "column": "vec", "dim": 2, "query_encoder": "text", "caption_source": "caption"}},
+            }
+        ],
+    }
+    tables = {
+        "lines": pa.table({"doc_id": ["d1"], "text": ["a line"]}),
+        "documents": pa.table(
+            {"doc_id": ["d1"], "title": ["A letter"], "media": lance.blob_array([b"\x00"])},
+            schema=pa.schema([pa.field("doc_id", pa.utf8()), pa.field("title", pa.utf8()), lance.blob_field("media")]),
+        ),
+        "frames": pa.table({"doc_id": ["d1"], "vec": pa.array([[0.0, 1.0]], pa.list_(pa.float32(), 2)), "caption": ["a frame"]}),
+    }
+    for name, rows in tables.items():
+        write_table(tmp_path, ["acme", "corpus", name], rows, descriptor=declared)
+    settings = SearchSettings.model_validate({**lakehouse_dir(tmp_path), "WORKBENCH_OIDC_ENABLED": "false", "WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED": "true"})
+    handle = DatasetRegistry(settings).get(lake("acme$corpus"), LakehouseCaller(subject="dex~reader"))
+
+    target = resolve_target(handle, "lines")
+
+    def ceiling(dataset: Any) -> int:
+        caches = dataset.session().cache_diagnostics()
+        return int(caches["index"]["backend"]["capacity_bytes"]) + int(caches["metadata"]["backend"]["capacity_bytes"])
+
+    read = {"rows": target.row_ds, "documents": target.documents, "captions": target.caption_dataset()}
+    assert (target.row_ds.version, target.document_fields) == (target.row_tbl.version, ["title"])
+    assert {name: ceiling(dataset) for name, dataset in read.items()} == dict.fromkeys(read, handle.sessions.lance_ceiling)
+
+
+def test_an_UNKNOWN_table_is_refused_and_names_what_IS_declared(tmp_path: Path) -> None:
     """No fall-back. Answering from the default would be a wrong answer that looks like a right one,
     and a refusal that does not name the alternatives cannot be acted on."""
-    handle = _Handle(_descriptor(PAGES_AND_LINES))
+    handle = _handle(tmp_path, PAGES_AND_LINES)
 
     with pytest.raises(ValidationError) as caught:
-        resolve_target(_as_handle(handle), "ghost")
+        resolve_target(handle, "ghost")
 
     message = str(caught.value)
     assert "ghost" in message
     assert "pages" in message and "lines" in message
 
 
-def test_a_corpus_with_NO_search_block_still_says_so() -> None:
+def test_a_corpus_with_NO_search_block_still_says_so(tmp_path: Path) -> None:
     """The pre-existing message, unchanged — a different failure from naming an unknown table."""
-    handle = _Handle(_descriptor([]))
-
     with pytest.raises(ValidationError) as caught:
-        resolve_target(_as_handle(handle), None)
+        resolve_target(_handle(tmp_path, []), None)
 
     assert "no search bindings" in str(caught.value)
 
@@ -169,16 +181,20 @@ def test_a_corpus_with_NO_search_block_still_says_so() -> None:
 # insurance bought before the first one exists.
 
 
-class _CacheHandle(_Handle):
-    """`_Handle` plus what `cache_key` touches: the id, and each table's open, which answers a table at version 1 and
-    does no Lance IO."""
+class _CacheHandle:
+    """What `cache_key` touches of a handle: the descriptor, the id, and each table's open, which answers a table at
+    version 1 and does no Lance IO."""
 
     def __init__(self, descriptor: DatasetDescriptor, source: str = "lake") -> None:
-        super().__init__(descriptor)
+        self.descriptor = descriptor
         self.id = f"{source}~corpus"
         self.source = SimpleNamespace(name=source)
         self.namespace = ["corpus"]
         self.asked: list[str] = []
+
+    @property
+    def declared(self) -> Any:
+        return self.descriptor.declared
 
     def dataset(self, table: str) -> _Table:
         self.asked.append(table)
@@ -190,6 +206,12 @@ class _CacheHandle(_Handle):
 
 #: The settings `search_key` reads: the model endpoints a query is embedded and reranked by.
 _SETTINGS: Any = SimpleNamespace(embed_url="http://embed", rerank_url="http://rerank")
+
+
+def _as_handle(fake: _CacheHandle) -> DatasetHandle:
+    """Cast the structural stand-in to the nominal parameter type, at ONE seam; the fake's own type stays on the test's
+    variable, so `.asked` stays checked."""
+    return cast("DatasetHandle", fake)
 
 
 def cache_key(handle: Any, spec: SearchSpec, filters: Any, image: Any) -> Any:

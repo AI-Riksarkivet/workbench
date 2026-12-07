@@ -10,7 +10,7 @@ plane, both turning a genuine failure into a normal-looking 200:
     fifteen lines below logged the identical failure class, so one function disagreed with itself.
   * ``postprocess.attach_captions`` — ``except Exception: return``, which drops the ``caption`` key
     off every hit. ABSENCE is already answered by the guard above it
-    (``not hits or frame_tbl is None or caption_column not in frame_tbl.schema.names``), so the
+    (``not hits or frames is None or caption_column not in frames.schema.names``), so the
     only thing this ``except`` can catch is a genuine fault, rendered as "this corpus has no
     captions".
 
@@ -30,8 +30,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
+import lance
 import pyarrow as pa
 import pytest
 
@@ -39,6 +41,7 @@ from search.services import service
 from search.services.postprocess import attach_captions
 from search.services.spec import SearchSpec
 from search.services.target import SearchTarget
+from tests.media_catalog import write_table
 from workbench.exceptions import ValidationError
 from workbench.lancekit.descriptor import FtsBinding, VectorBinding
 
@@ -200,28 +203,10 @@ class TestEveryLegDropped:
 # ── SITE 2: the caption enrichment ────────────────────────────────────────────────────────────────
 
 
-class _CaptionScan:
-    """A frame table's Lance dataset: its schema, and a read that answers its rows or raises."""
-
-    def __init__(self, exc: Exception | None, rows: list[dict[str, Any]]) -> None:
-        self._exc = exc
-        self._rows = rows
-        self.schema = pa.schema([("doc_id", pa.string()), ("frame_idx", pa.int64()), ("caption", pa.string())])
-
-    def to_table(self, *_a: object, **_k: object) -> pa.Table:
-        if self._exc is not None:
-            raise self._exc
-        return pa.Table.from_pylist(self._rows)
-
-
-class _FrameTable:
-    def __init__(self, exc: Exception | None = None, *, names: list[str] | None = None, rows: list[dict[str, Any]] | None = None) -> None:
-        self._exc = exc
-        self._rows = rows if rows is not None else [{"doc_id": "a", "caption": "a cat"}]
-        self.schema = _Schema(names if names is not None else ["doc_id", "frame_idx", "caption"])
-
-    def to_lance(self) -> _CaptionScan:
-        return _CaptionScan(self._exc, self._rows)
+def _frames(root: Path, columns: dict[str, pa.Array] | None = None) -> lance.LanceDataset:
+    """A frame table on a real directory catalog: by default frame 0 of document ``a``, captioned "a cat"."""
+    data = pa.table(columns or {"doc_id": ["a", "a"], "frame_idx": pa.array([0, 1], pa.int64()), "caption": ["a cat", "a tail"]})
+    return write_table(root, ["acme", "corpus", "frames"], data)
 
 
 def _hits() -> pa.Table:
@@ -229,39 +214,41 @@ def _hits() -> pa.Table:
 
 
 class TestAttachCaptions:
-    def test_a_failed_scan_is_LOGGED_not_rendered_as_no_captions(self, caplog: pytest.LogCaptureFixture) -> None:
+    def test_a_failed_scan_is_LOGGED_not_rendered_as_no_captions(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
         """The finding. Absence is answered by the guard above, so this can only be a real fault —
-        and it left no trace at all."""
-        hits = _hits()
+        and it left no trace at all. Here the frame table carries captions but no ``frame_idx``, so Lance refuses the
+        scan's filter."""
+        frames = _frames(tmp_path, {"doc_id": ["a"], "caption": ["a cat"]})
 
         with caplog.at_level(logging.WARNING, logger="search.services.postprocess"):
-            hits = attach_captions(_FrameTable(OUTAGE), hits, caption_column="caption", key_fields=["doc_id"])
+            attach_captions(frames, _hits(), caption_column="caption", key_fields=["doc_id"])
 
         assert caplog.records, "the caption scan failed and NOTHING recorded it"
         assert any(r.exc_info for r in caplog.records), "the failure was logged without the exception that caused it"
 
     @pytest.mark.parametrize(
-        ("frame_tbl", "hits"),
+        ("frame_columns", "hits"),
         [
             (None, _hits()),
-            (_FrameTable(names=["doc_id", "frame_idx"]), _hits()),
-            (_FrameTable(), pa.table({"doc_id": pa.array([], pa.string()), "body": pa.array([], pa.string())})),
+            ({"doc_id": ["a"], "frame_idx": pa.array([0], pa.int64())}, _hits()),
+            ({}, pa.table({"doc_id": pa.array([], pa.string()), "body": pa.array([], pa.string())})),
         ],
         ids=["no-frame-table", "no-caption-column", "no-hits"],
     )
-    def test_genuine_ABSENCE_stays_a_silent_no_op(self, frame_tbl: Any, hits: pa.Table, caplog: pytest.LogCaptureFixture) -> None:  # noqa: ANN401
+    def test_genuine_ABSENCE_stays_a_silent_no_op(
+        self, tmp_path: Path, frame_columns: dict[str, Any] | None, hits: pa.Table, caplog: pytest.LogCaptureFixture
+    ) -> None:
         """The case the docstring sanctions, and the only one that may be silent: a corpus that
         declares no captions is not a fault, so it must not page anyone."""
+        frames = None if frame_columns is None else _frames(tmp_path, frame_columns or None)
         with caplog.at_level(logging.WARNING, logger="search.services.postprocess"):
-            hits = attach_captions(frame_tbl, hits, caption_column="caption", key_fields=["doc_id"])
+            hits = attach_captions(frames, hits, caption_column="caption", key_fields=["doc_id"])
 
         assert not caplog.records, "absence was logged as a failure"
         assert "caption" not in hits.column_names
 
-    def test_a_working_scan_still_attaches(self) -> None:
+    def test_a_working_scan_still_attaches(self, tmp_path: Path) -> None:
         """The failure mode that would hide the fix: never attaching also passes the tests above."""
-        hits = _hits()
-
-        hits = attach_captions(_FrameTable(), hits, caption_column="caption", key_fields=["doc_id"])
+        hits = attach_captions(_frames(tmp_path), _hits(), caption_column="caption", key_fields=["doc_id"])
 
         assert hits.to_pylist()[0]["caption"] == "a cat"

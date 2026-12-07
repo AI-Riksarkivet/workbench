@@ -1,0 +1,154 @@
+{
+	"case": "server-table-scale_m1-s3-20ms-cold",
+	"what": "table pages, sorted and full-text pages, documents, the search service's full-text search, on a stack that answered nothing",
+	"dataset": "scale~m1",
+	"rows": 1000000,
+	"commit": "a9cff98a-dirty",
+	"taken": "2026-12-07T14:50:49+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "2",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 2.43,
+	"load_after": 1.82,
+	"store": {
+		"kind": "s3",
+		"server": "RustFS (.localbin/rustfs) on the loopback",
+		"injected_latency_ms": 20,
+		"requests": {
+			"GET": 875,
+			"HEAD": 61
+		},
+		"requests_total": 936,
+		"bytes_answered": 91952894
+	},
+	"reading": {
+		"words": {
+			"one": "aabiu",
+			"two": "aacdmc aact"
+		},
+		"viewer_start": {
+			"rss_mb": 372.5,
+			"peak_mb": 377.0
+		},
+		"search_start": {
+			"rss_mb": 210.4,
+			"peak_mb": 210.4
+		},
+		"page": {
+			"status": 200,
+			"first_ms": 53.2,
+			"repeat_ms": [
+				26.6,
+				26.5
+			],
+			"bytes": 19160,
+			"rows": 50
+		},
+		"page_at_100000": {
+			"status": 200,
+			"first_ms": 50.3,
+			"repeat_ms": [
+				25.1,
+				25.5
+			],
+			"bytes": 19512,
+			"rows": 50
+		},
+		"page_past_the_deepest": {
+			"status": 422,
+			"first_ms": 1.6,
+			"repeat_ms": [],
+			"bytes": 271,
+			"detail": "{\"type\":\"https://lance.org/problems/validation\",\"title\":\"Validation Error\",\"status\":422,\"detail\":\"Validation Error\",\"code\":13,\"error\":\"Validation Error\",\"errors\":[{\"field\":\"query.offset\",\"message\":\"Input should be less than or equal to 100000\",\"type\":\"less_than_equal\"}]}"
+		},
+		"sorted_by_a_number": {
+			"status": 200,
+			"first_ms": 147.5,
+			"repeat_ms": [
+				26.5,
+				25.3
+			],
+			"bytes": 19512,
+			"rows": 50
+		},
+		"sorted_by_the_text_descending": {
+			"status": 200,
+			"first_ms": 333.2,
+			"repeat_ms": [
+				24.8,
+				24.8
+			],
+			"bytes": 19560,
+			"rows": 50
+		},
+		"full_text_one_word": {
+			"status": 200,
+			"first_ms": 335.4,
+			"repeat_ms": [
+				25.5,
+				26.0
+			],
+			"bytes": 19584,
+			"rows": 50
+		},
+		"full_text_two_words": {
+			"status": 200,
+			"first_ms": 185.1,
+			"repeat_ms": [
+				27.0,
+				24.6
+			],
+			"bytes": 19696,
+			"rows": 50
+		},
+		"documents": {
+			"status": 200,
+			"first_ms": 1365.3,
+			"repeat_ms": [
+				26.2,
+				26.3
+			],
+			"bytes": 1192,
+			"rows": 20
+		},
+		"search_full_text_one_word": {
+			"status": 200,
+			"first_ms": 15790.6,
+			"repeat_ms": [
+				50.3,
+				47.9
+			],
+			"bytes": 9768,
+			"rows": 50
+		},
+		"search_full_text_two_words": {
+			"status": 200,
+			"first_ms": 2932.3,
+			"repeat_ms": [
+				48.4,
+				47.7
+			],
+			"bytes": 9768,
+			"rows": 50
+		},
+		"viewer_end": {
+			"rss_mb": 391.0,
+			"peak_mb": 437.7
+		},
+		"search_end": {
+			"rss_mb": 352.5,
+			"peak_mb": 358.3
+		}
+	}
+}

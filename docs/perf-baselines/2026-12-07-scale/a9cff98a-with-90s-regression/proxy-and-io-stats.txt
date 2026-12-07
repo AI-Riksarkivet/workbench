@@ -1,0 +1,49 @@
+The object store's delay proxy against no proxy, the requests of a warm repeat, and what pylance's io_stats_incremental
+counts (#92, 2026-12-07, a9cff98a with this row's files, NVIDIA GB10, pylance 15.0.0)
+
+1. THE PROXY AT 0 MS AGAINST NO PROXY (15:40, one-minute load 5.65 at the start)
+
+One viewer (`uvicorn viewer.main:app`, sign-in off, nothing else running in it) over `scale~m1` in the pinned RustFS
+(`scripts/scale_store.py`), first given the bucket's endpoint straight (RustFS on :8808), then the proxy's (:8809, 0 ms),
+the declaration otherwise the same: 10 repeats of the first page (limit 50) on the opened table, one more page with the
+proxy's requests named, then full-text pages of two random words (the table's own words, random.Random(3)) by 1 reader
+(30 requests) and by 8 (96). Milliseconds; a second for the rates. The proxy's counts are zero when it is not used.
+
+direct  page repeats [7.0, 4.2, 5.6, 5.2, 5.0, 6.6, 5.9, 5.6, 4.1, 4.9]
+        through the proxy over the 10: 0 requests, 0 bytes
+        one more page: 5.3 ms, 0 request(s) []
+        fts@1: 23.9 a second, p50 42, max 61, statuses [200]
+        fts@8: 30.6 a second, p50 255, max 337, statuses [200]
+proxy   page repeats [10.8, 5.2, 7.2, 5.9, 5.1, 4.5, 4.4, 5.1, 4.1, 5.8]
+        through the proxy over the 10: 18 requests, 98112 bytes
+        one more page: 5.0 ms, 1 request(s) ['GET /scale?list-type=2&prefix=scale%2Fd56d04cf_m1%24chunks%2F_versions%2F 1020']
+        fts@1: 22.1 a second, p50 43, max 81, statuses [200]
+        fts@8: 31.2 a second, p50 250, max 449, statuses [200]
+
+So at 0 ms the proxy adds nothing measurable: the repeats are 4 to 7 ms both ways but the proxy's first, 10.8, and the
+full-text rates agree within 8 %.
+
+2. THE REQUESTS OF A WARM REPEAT (15:31 to 15:37, a run of its own: `--datasets m1 --phases server --store s3
+   --latency-ms 0`, the JSON kept outside the repository)
+
+Over the warm table case of m1 at 0 ms (every read of `server-table-scale_m1-s3-0ms-warm` once and twice again, after
+the stack had read them all once): 33 requests, 29,214 bytes, every one of them a listing of a table's versions:
+
+  24 x GET /scale?list-type=2&prefix=scale%2Fd56d04cf_m1%24chunks%2F_versions%2F      1,020 bytes each
+   9 x GET /scale?list-type=2&prefix=scale%2Ff36407a0_m1%24documents%2F_versions%2F     526 bytes each
+
+and the one page above, one listing of the chunks table's `_versions/`. So a warm read costs the store one ListObjectsV2
+of `_versions/` per table it opens and nothing else; the run-3 JSON counts the same 33 requests and 29,214 bytes.
+
+3. PYLANCE'S io_stats_incremental, MEASURED ON PYLANCE 15.0.0
+
+A table of 100,000 integers written to the local disk, then opened twice as `a` and `b` (`lance.dataset`):
+
+  a, after its open:                 IOStats(read_iops=1, read_bytes=375, write_iops=0, write_bytes=0)
+  a, after a.to_table():             IOStats(read_iops=3, read_bytes=203048, write_iops=0, write_bytes=0)
+  a, called again, nothing read:     IOStats(read_iops=0, read_bytes=0, write_iops=0, write_bytes=0)
+  b, which only opened:              IOStats(read_iops=1, read_bytes=375, write_iops=0, write_bytes=0)
+
+Its docstring: "Get incremental IO statistics and reset the counters." It counts one LanceDataset object's reads, from
+its open or the last call, in the process that holds the object; each object apart. The viewer's objects answer no
+door, so the reading counts the store's side at the proxy instead.

@@ -310,8 +310,10 @@ def _alignments(text: str, start: float, end: float) -> str:
     return json.dumps([{"start": start, "end": end, "text": text, "words": timed}], ensure_ascii=False)
 
 
-def _fresh_table(client: LanceNamespace, table_id: list[str], data: pa.Table) -> lance.LanceDataset:
-    """Write ``data`` as a NEW table at ``table_id``, dropping any table already there.
+def fresh_table(client: LanceNamespace, table_id: list[str], data: pa.Table, storage_options: dict[str, str] | None = None) -> lance.LanceDataset:
+    """Write ``data`` as a NEW table at ``table_id``, dropping any table already there, on ``storage_options`` where the
+    catalog lies on an object store (a directory catalog's DeclareTable answers none of its ``storage.*`` properties,
+    measured 2026-12-07 on pylance 15.0.0, so the write is handed them).
 
     Dropped rather than overwritten: an overwrite rewrites the data but leaves earlier ``_indices/<uuid>`` behind, and a
     re-index can leave the table pointing at an index whose files were collected; the reader then dies with
@@ -321,18 +323,33 @@ def _fresh_table(client: LanceNamespace, table_id: list[str], data: pa.Table) ->
     """
     with contextlib.suppress(TableNotFoundError):
         client.drop_table(DropTableRequest(id=table_id))
-    return lance.write_dataset(data, namespace_client=client, table_id=table_id, mode="create", data_storage_version="2.2", enable_stable_row_ids=True)
+    return lance.write_dataset(
+        data,
+        namespace_client=client,
+        table_id=table_id,
+        mode="create",
+        data_storage_version="2.2",
+        enable_stable_row_ids=True,
+        storage_options=storage_options,
+    )
 
 
-def _namespace(client: LanceNamespace, namespace: list[str]) -> None:
+def ensure_namespace(client: LanceNamespace, namespace: list[str]) -> None:
     """Create each level of ``namespace`` the catalog lacks."""
     for depth in range(1, len(namespace) + 1):
         with contextlib.suppress(NamespaceAlreadyExistsError):
             client.create_namespace(CreateNamespaceRequest(id=namespace[:depth]))
 
 
-def _index_and_stamp(client: LanceNamespace, connection: lancedb.DBConnection, namespace: list[str], row_table: str, declared: Declared) -> None:
-    """Index ``row_table.text`` for FTS and stamp ``declared`` on it.
+def index_and_stamp(
+    client: LanceNamespace,
+    connection: lancedb.DBConnection,
+    namespace: list[str],
+    row_table: str,
+    declared: Declared,
+    storage_options: dict[str, str] | None = None,
+) -> None:
+    """Index ``row_table.text`` for FTS and stamp ``declared`` on it (on ``storage_options``, as :func:`fresh_table`).
 
     The search service opens the row table with `lancedb` and runs `tbl.search(MatchQuery(...), query_type="fts")`,
     which needs a full-text index on the column: an unindexed column answers zero hits for every query,
@@ -342,8 +359,8 @@ def _index_and_stamp(client: LanceNamespace, connection: lancedb.DBConnection, n
     roles off the `lance_media.descriptor` schema-metadata stamp of its first table (by name) that carries one, so the
     descriptor rides the data rather than a file beside it; it is stamped on the latest version, which the index made.
     """
-    connection.open_table(row_table, namespace_path=namespace).create_index("text", config=lancedb.index.FTS(), replace=True)
-    lance.dataset(namespace_client=client, table_id=[*namespace, row_table]).update_schema_metadata(
+    connection.open_table(row_table, namespace_path=namespace, storage_options=storage_options).create_index("text", config=lancedb.index.FTS(), replace=True)
+    lance.dataset(namespace_client=client, table_id=[*namespace, row_table], storage_options=storage_options).update_schema_metadata(
         {DESCRIPTOR_METADATA_KEY.decode(): declared.model_dump_json()}
     )
 
@@ -836,10 +853,10 @@ DATASETS: dict[str, Callable[[], DemoDataset]] = {
 
 def seed_dataset(client: LanceNamespace, connection: lancedb.DBConnection, namespace: list[str], dataset: DemoDataset) -> None:
     """Write ``dataset`` as a NEW set of tables in ``namespace``, its full-text index and its descriptor stamped last."""
-    _namespace(client, namespace)
+    ensure_namespace(client, namespace)
     for name, table in dataset.tables.items():
-        _fresh_table(client, [*namespace, name], table)
-    _index_and_stamp(client, connection, namespace, dataset.text_table, dataset.declared)
+        fresh_table(client, [*namespace, name], table)
+    index_and_stamp(client, connection, namespace, dataset.text_table, dataset.declared)
 
 
 def seed(client: LanceNamespace, connection: lancedb.DBConnection, warehouse: str) -> list[str]:
@@ -895,7 +912,7 @@ def seed_archive(root: str) -> list[str]:
     follows at its site (a reference to another row), and the place as a path. No descriptor: the workbench shows it from
     its schema alone."""
     client = lance_namespace.connect("dir", {"root": root})
-    _namespace(client, ARCHIVE_NAMESPACE)
+    ensure_namespace(client, ARCHIVE_NAMESPACE)
     rows = [(year, site, what) for year in (1701, 1702, 1703) for site in SITES for what in KINDS]
     notes = [f"{site} {year}: {what}" for year, site, what in rows]
     count = len(notes)
@@ -921,7 +938,7 @@ def seed_archive(root: str) -> list[str]:
         }
     )
     table_id = [*ARCHIVE_NAMESPACE, OBSERVATIONS]
-    ds = _fresh_table(client, table_id, table)
+    ds = fresh_table(client, table_id, table)
     ds.create_scalar_index("note", "INVERTED")
     lance.dataset(namespace_client=client, table_id=table_id).create_index("embedding", "IVF_FLAT", num_partitions=1, metric="cosine")
     return [CATALOG_DELIMITER.join(ARCHIVE_NAMESPACE)]
@@ -976,7 +993,7 @@ SEEDED_MARKERS = ".seeded.d"
 WHOLE_VOLUME_MARKER = ".seeded"
 
 
-def _mark_seeded(root: str, dataset: str) -> None:
+def mark_seeded(root: str, dataset: str) -> None:
     """Record that ``dataset``'s tables under ``root`` were written, by a rename, so a seed cut short leaves no marker.
 
     The tree is flushed to the disk before the marker is, and the marker's rename after it: a node that crashes cannot
@@ -997,7 +1014,7 @@ def _mark_seeded(root: str, dataset: str) -> None:
         os.close(directory)
 
 
-def _seeded(root: str, dataset: str) -> bool:
+def is_seeded(root: str, dataset: str) -> bool:
     return os.path.isfile(os.path.join(root, SEEDED_MARKERS, dataset))
 
 
@@ -1012,8 +1029,8 @@ def _adopt_whole_volume_marker(root: str, present: Mapping[str, Callable[[], boo
     if not os.path.isfile(legacy):
         return
     for name, holds in present.items():
-        if not _seeded(root, name) and holds():
-            _mark_seeded(root, name)
+        if not is_seeded(root, name) and holds():
+            mark_seeded(root, name)
     os.remove(legacy)
     directory = os.open(root, os.O_RDONLY)
     try:
@@ -1024,7 +1041,7 @@ def _adopt_whole_volume_marker(root: str, present: Mapping[str, Callable[[], boo
 
 def _stamped_present(client: LanceNamespace, namespace: list[str]) -> bool:
     """Whether the catalog holds ``namespace`` as a completed seed leaves it: every table it lists opens, and one carries
-    the descriptor, which each stamped seeder writes last (`_index_and_stamp`)."""
+    the descriptor, which each stamped seeder writes last (`index_and_stamp`)."""
     try:
         names = client.list_tables(ListTablesRequest(id=namespace)).tables or []
         metadata = [lance.dataset(namespace_client=client, table_id=[*namespace, name]).schema.metadata or {} for name in names]
@@ -1051,10 +1068,10 @@ def _archive_present(root: str) -> bool:
 
 
 @contextlib.contextmanager
-def _seeding(root: str) -> Generator[None]:
+def seeding(root: str) -> Generator[None]:
     """Hold the root's seed lock (an exclusive ``flock`` on ``<root>/.seeding.lock``) for the whole run: a second Job
     started while one runs waits for it, then finds its markers and writes only what is still missing. The markers
-    themselves are written by an atomic rename (`_mark_seeded`), so a run cut short leaves none half-written."""
+    themselves are written by an atomic rename (`mark_seeded`), so a run cut short leaves none half-written."""
     os.makedirs(root, exist_ok=True)
     with open(os.path.join(root, ".seeding.lock"), "a", encoding="utf-8") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
@@ -1100,7 +1117,7 @@ def main() -> None:
         PAGE_SAMPLING_MARKER: partial(_seed_page_sampling, client, [DEFAULT_WAREHOUSE, PAGES]),
     }
     if once:
-        with _seeding(root):
+        with seeding(root):
             present: dict[str, Callable[[], bool]] = {
                 **{f"lakehouse-{name}": partial(_stamped_present, client, namespace) for name, (_build, namespace) in stamped.items()},
                 "archive": partial(_archive_present, os.path.join(root, "archive")),
@@ -1134,10 +1151,10 @@ def _write(root: str, writers: Mapping[str, Callable[[], str]], *, once: bool) -
     """Write each dataset (with ``once``, each one with no marker) and mark it written."""
     written = 0
     for name, write in writers.items():
-        if once and _seeded(root, name):
+        if once and is_seeded(root, name):
             continue
         print(f"seeded {write()}")
-        _mark_seeded(root, name)
+        mark_seeded(root, name)
         written += 1
     if once and written == 0:
         print(f"{root} holds every demo dataset ({SEEDED_MARKERS}): nothing written")
