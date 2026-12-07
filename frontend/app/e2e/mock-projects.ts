@@ -142,6 +142,7 @@ function shapeOf(row: Row): Record<string, unknown> {
 		width: row.width ?? null,
 		height: row.height ?? null,
 		polygon: row.polygon ?? [],
+		mask: row.mask ?? null,
 		t_start: row.t_start ?? null,
 		t_end: row.t_end ?? null,
 		parent_id: row.parent_id || null,
@@ -216,6 +217,39 @@ const box = (
 	source: 'human',
 });
 
+/** A polygon row of a consensus replica's work, with the box that holds it. */
+const poly = (id: string, polygon: number[], label: string): Row => {
+	const xs = polygon.filter((_, i) => i % 2 === 0);
+	const ys = polygon.filter((_, i) => i % 2 === 1);
+	const x = Math.min(...xs);
+	const y = Math.min(...ys);
+	return {
+		...box(id, x, y, Math.max(...xs) - x, Math.max(...ys) - y, label),
+		shape_type: 'polygon',
+		polygon,
+	};
+};
+
+/** A keypoint row of a consensus replica's work: a place, with a box of no size. */
+const keypoint = (id: string, x: number, y: number, label: string): Row => ({
+	...box(id, x, y, 0, 0, label),
+	shape_type: 'keypoint',
+	polygon: [x, y],
+});
+
+/** A picture two pixels wide and one high, as a mask's cell holds it: its left pixel inked, or its right. */
+const INKED_LEFT =
+	'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGM4wcDwn4GBgQEAC0QByCsmUdAAAAAASUVORK5CYII=';
+const INKED_RIGHT =
+	'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGNgYGBgOMHA8B8ABCgByEpbPOoAAAAASUVORK5CYII=';
+
+/** A mask row of a consensus replica's work: a picture laid over a box. */
+const mask = (id: string, picture: string, label: string): Row => ({
+	...box(id, 100, 60, 40, 30, label),
+	shape_type: 'mask',
+	mask: picture,
+});
+
 /** The work of an item a judge reads (`vetting`, `appeals`): a figure alone (`-a`, `-mine`), a figure and a caption
  *  (`-b`, `-d`), nothing (`-c`); none for any other item. */
 function vettedRows(id: string): Row[] {
@@ -224,14 +258,26 @@ function vettedRows(id: string): Row[] {
 	return /-[bd]$/.test(id) ? [figure, box(`${id}-cap`, 90, 100, 60, 40, 'caption')] : [figure];
 }
 
-/** Each replica of the `pages` consensus item has its own work: the first its figure and caption, the second the figure
- *  where the first has it, the caption called a figure, and a box the first has not. */
+/** Each replica of the `pages` consensus item has its own work: the first its figure, caption and a three-cornered
+ *  seal, ink over the left half of a box and a mark; the second the figure where the first has it, the caption called a
+ *  figure, a box the first has not, a stamp filling the other half of the seal's box, the seal a pixel aside, ink over
+ *  the right half of the same box, and the mark a pixel aside. */
 const REPLICA_ROWS: Record<string, Row[]> = {
-	'pagesg-r1': [box('r1-fig', 10, 10, 50, 40, 'figure'), box('r1-cap', 90, 100, 60, 40, 'caption')],
+	'pagesg-r1': [
+		box('r1-fig', 10, 10, 50, 40, 'figure'),
+		box('r1-cap', 90, 100, 60, 40, 'caption'),
+		poly('r1-seal', [10, 60, 60, 95, 10, 95], 'seal'),
+		mask('r1-ink', INKED_LEFT, 'ink'),
+		keypoint('r1-mark', 30, 130, 'mark'),
+	],
 	'pagesg-r2': [
 		box('r2-fig', 11, 10, 50, 40, 'figure'),
 		box('r2-cap', 90, 100, 60, 40, 'figure'),
 		box('r2-new', 100, 10, 40, 30, 'figure'),
+		poly('r2-stamp', [10, 60, 60, 60, 60, 95], 'stamp'),
+		poly('r2-seal', [11, 60, 61, 95, 11, 95], 'seal'),
+		mask('r2-ink', INKED_RIGHT, 'ink'),
+		keypoint('r2-mark', 31, 130, 'mark'),
 	],
 };
 

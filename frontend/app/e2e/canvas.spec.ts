@@ -1881,22 +1881,35 @@ test('a reviewer compares a consensus item with its other replica’s draft on t
 	await page.getByTestId('compare-version').selectOption('pagesg-r2');
 	await draft;
 	const summary = page.getByTestId('compare-summary');
-	await expect(summary).toHaveText('2 differences · 1 alike');
+	await expect(summary).toHaveText('6 differences · 2 alike');
 	const differences = page.getByTestId('compare-differences').getByRole('listitem');
-	await expect(differences).toHaveText([/differs: caption → figure/, /only theirs: figure · bbox/]);
+	// Each kind is paired by what it is. The seal, a polygon, pairs with the other replica's seal a pixel aside and
+	// never with the stamp filling the other half of its box. The two inks, masks over one box, share no pixel and
+	// stand apart. The mark, a keypoint, is the other's mark a pixel aside, moved.
+	await expect(differences).toHaveText([
+		/differs: caption → figure/,
+		/only yours: ink · mask/,
+		/differs: mark · keypoint/,
+		/only theirs: figure · bbox/,
+		/only theirs: stamp · polygon/,
+		/only theirs: ink · mask/,
+	]);
 	// The other replica's box only it has is drawn on the picture, where the item has none.
 	expect(Buffer.compare(await settledPixels(page, extra), before)).not.toBe(0);
 
 	await differences
-		.filter({ hasText: 'only theirs' })
+		.filter({ hasText: 'only theirs: figure' })
 		.getByRole('button', { name: 'Take' })
 		.click();
-	await expect(summary).toHaveText('1 difference · 2 alike');
-	await differences.filter({ hasText: 'differs' }).getByRole('button', { name: 'Take' }).click();
-	await expect(summary).toHaveText('0 differences · 3 alike');
-	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(3);
+	await expect(summary).toHaveText('5 differences · 3 alike');
+	await differences
+		.filter({ hasText: 'differs: caption' })
+		.getByRole('button', { name: 'Take' })
+		.click();
+	await expect(summary).toHaveText('4 differences · 4 alike');
+	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(6);
 	await page.keyboard.press('Control+z');
-	await expect(summary).toHaveText('1 difference · 2 alike');
+	await expect(summary).toHaveText('5 differences · 3 alike');
 
 	const save = page.waitForRequest(
 		(req) => req.method() === 'POST' && req.url().includes('/api/annotations/letter-002/0?'),

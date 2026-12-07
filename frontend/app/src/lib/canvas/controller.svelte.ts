@@ -55,7 +55,14 @@ import {
 	type TrackRow,
 } from './temporal/tracks.ts';
 import { formatFrameClock } from '#lib/media/time/timeline.ts';
-import { type CompareShape, type DiffEntry, diffVersions } from './compare/compare.ts';
+import { untrack } from 'svelte';
+import {
+	type CompareShape,
+	type DiffEntry,
+	type MaskBits,
+	diffVersions,
+} from './compare/compare.ts';
+import { decodeMask } from './compare/mask-bits.ts';
 import {
 	type AssistModel,
 	type AssistPoint,
@@ -3012,6 +3019,51 @@ export class AnnotatorController implements Zoomable {
 	/** The version shown beside the item's own rows, or null. */
 	compare = $state.raw<CompareVersion | null>(null);
 
+	/** The compared masks' pixels by their cell (the row's `data:` URL), once its decode has ended: null for a cell the
+	 *  browser could not read, which stays compared by its box. */
+	private readonly _maskBits = new SvelteMap<string, MaskBits | null>();
+	/** The mask cells being decoded now. */
+	private readonly _maskDecoding = new Set<string>();
+	/** Each table's polygon outlines as arrays, one per row for as long as the table lives, so the comparison knows an
+	 *  outline it has measured (`compare.ts`). */
+	private readonly _outlines = new WeakMap<Table, Map<number, number[]>>();
+
+	/**
+	 * Decode the masks of both compared versions, so the comparison pairs them by their pixels; until a mask's picture
+	 * is decoded it is compared by its box. Called by the compare panel whenever the compared rows change. The masks
+	 * asked for together are handed over together, so the comparison is made again once; with nothing compared, the
+	 * decoded pixels are let go.
+	 */
+	decodeComparedMasks(): void {
+		const version = this.compare;
+		const table = this.table;
+		if (version === null || table === null) {
+			this._maskBits.clear();
+			return;
+		}
+		const cells = (from: Table, rows: readonly AnnoRow[]) =>
+			rows.flatMap((r) => {
+				const cell: unknown = r.shape === 'mask' ? from.getChild('mask')?.get(r.index) : null;
+				return typeof cell === 'string' && cell !== '' ? [cell] : [];
+			});
+		const asked = untrack(() =>
+			[
+				...new Set([
+					...cells(table, this.rows),
+					...cells(version.table ?? table, this.compareRows),
+				]),
+			].filter((cell) => !this._maskBits.has(cell) && !this._maskDecoding.has(cell)),
+		);
+		if (asked.length === 0) return;
+		for (const cell of asked) this._maskDecoding.add(cell);
+		void Promise.all(asked.map((cell) => decodeMask(cell))).then((decoded) => {
+			asked.forEach((cell, i) => {
+				this._maskDecoding.delete(cell);
+				if (this.compare !== null) this._maskBits.set(cell, decoded[i] ?? null);
+			});
+		});
+	}
+
 	/** A row of a table as the comparison reads it. */
 	private _compareShape(table: Table, row: AnnoRow, texts: Map<string, string>): CompareShape {
 		const num = (field: string): number => {
@@ -3026,12 +3078,28 @@ export class AnnotatorController implements Zoomable {
 					? { x: own.x, y: own.y, w: own.w, h: own.h }
 					: { x: num('x'), y: num('y'), w: num('width'), h: num('height') };
 		const parentText = texts.get(row.parentId);
+		const cell = (field: string): unknown => table.getChild(field)?.get(row.index);
+		const stored = (): number[] | null => {
+			let kept = this._outlines.get(table);
+			if (!kept) this._outlines.set(table, (kept = new Map()));
+			let outline = kept.get(row.index);
+			if (outline === undefined) {
+				const drawn = cell('polygon');
+				if (drawn == null) return null;
+				kept.set(row.index, (outline = Array.from(drawn as Iterable<number>, Number)));
+			}
+			return outline;
+		};
+		const outline = row.shape === 'polygon' ? (own?.polygon ?? stored()) : null;
+		const picture = row.shape === 'mask' ? cell('mask') : null;
 		return {
 			index: row.index,
 			id: row.id,
 			shape: row.shape,
 			label: row.label,
 			box,
+			outline,
+			mask: typeof picture === 'string' ? (this._maskBits.get(picture) ?? null) : null,
 			time: row.tStart !== null && row.tEnd !== null ? { start: row.tStart, end: row.tEnd } : null,
 			span:
 				row.shape === 'text' &&
@@ -3071,7 +3139,7 @@ export class AnnotatorController implements Zoomable {
 				textsOf(version.table === null ? this.rows : this.compareRows),
 			),
 		);
-		return diffVersions(mine, theirs);
+		return diffVersions(mine, theirs, this.ctx?.plugins.interaction.frameOf?.() ?? null);
 	});
 
 	/**

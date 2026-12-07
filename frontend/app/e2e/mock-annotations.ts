@@ -30,6 +30,7 @@ const COLUMNS: [string, DataType][] = [
 	['height', new Float32()],
 	['rotation', new Float32()],
 	['polygon', new List(new Field('item', new Float32(), true))],
+	['mask', new Utf8()],
 	['t_start', new Float32()],
 	['t_end', new Float32()],
 	['text', new Utf8()],

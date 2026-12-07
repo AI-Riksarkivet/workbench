@@ -89,6 +89,9 @@
 		mine: 'bg-sky-600',
 		same: 'bg-muted-foreground/50',
 	};
+	// Masks are paired by their pixels, which the browser decodes from each row's picture.
+	$effect(() => controller.decodeComparedMasks());
+
 	const differences = $derived(controller.compareDiff.filter((e) => e.kind !== 'same'));
 	const alike = $derived(controller.compareDiff.length - differences.length);
 
