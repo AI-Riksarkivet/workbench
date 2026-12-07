@@ -32,6 +32,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Final
 
+import lance
 import pyarrow as pa
 
 from annotator.projects.export_store import ExportSession, StoreSettings, not_granted
@@ -308,7 +309,8 @@ def _write_batch(session: ExportSession, uri: str, batch: PublishBatch, plan: Pu
     return session.write(table, uri, create=batch.index == 0)
 
 
-def session_for(settings: StoreSettings, export: ProjectExport) -> ExportSession:
-    """The session one export writes on: narrowed to its own keys (the table, or the folder)."""
+def session_for(settings: StoreSettings, export: ProjectExport, lance_session: lance.Session) -> ExportSession:
+    """The session one export writes on: narrowed to its own keys (the table, or the folder), its read-backs on
+    ``lance_session``."""
     bucket, root = split_location(export.uri)
-    return ExportSession(settings, bucket=bucket, root=root, location=export.location)
+    return ExportSession(settings, bucket=bucket, root=root, location=export.location, session=lance_session)

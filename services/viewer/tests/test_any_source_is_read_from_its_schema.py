@@ -15,13 +15,17 @@ from __future__ import annotations
 import io
 import logging
 import shutil
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import cast
 
 import lance
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
+from lance import FieldStatistics
 from PIL import Image
 
 from tests.arrow_answer import meta, read_table
@@ -183,27 +187,69 @@ def test_a_dataset_that_cannot_be_opened_is_said_so_by_the_lists_own_read_and_re
     ]
 
 
-def test_a_page_is_sorted_where_lance_orders_the_column(client: TestClient) -> None:
+def test_a_page_is_sorted_where_lance_orders_the_column_one_sort_at_a_time(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from viewer.services import plain_rows
+
     answer = read_table(client.get(ROWS, params={"sort": "n", "order": "desc", "limit": 2, "offset": 1}))
     page = meta(answer, "page")
+    released = plain_rows.release_memory
+
+    def slow() -> None:
+        time.sleep(0.6)
+        released()
+
+    # A sort holds its slot until its memory is given back: slowed there, a second sort meanwhile finds none free.
+    monkeypatch.setattr(plain_rows, "release_memory", slow)
+    held: list[int] = []
+    first = threading.Thread(target=lambda: held.append(client.get(ROWS, params={"sort": "n", "offset": 2}).status_code))
+    first.start()
+    time.sleep(0.2)
+    busy = client.get(ROWS, params={"sort": "note", "offset": 3})
+    first.join()
 
     assert ([c["name"] for c in page["columns"] if c["sortable"]], page["total"]) == (["n", "note"], 4)
     assert [(r["n"], r["tags"], r["embedding"]) for r in answer.to_pylist()] == [(3, ["a"], None), (2, [], None)]
     assert ([c["dim"] for c in page["columns"] if c["name"] == "embedding"], page["unread"]) == ([2], ["embedding"])
+    assert (held, busy.status_code, busy.headers.get("retry-after")) == ([200], 503, "5")
 
 
 @pytest.mark.parametrize(
-    ("params", "status", "detail"),
+    ("params", "bounds", "status", "detail"),
     [
-        pytest.param({"sort": "tags"}, 400, "holds json values, which Lance does not order", id="sort-a-list"),
-        pytest.param({"q": "salt", "column": "n"}, 400, "needs a full-text index", id="search-an-unindexed-column"),
-        pytest.param({"near": 0, "vector": "note"}, 400, "need a vector index", id="rank-by-a-text-column"),
+        pytest.param({"sort": "tags"}, {}, 400, "holds json values, which Lance does not order", id="sort-a-list"),
+        pytest.param({"q": "salt", "column": "n"}, {}, 400, "needs a full-text index", id="search-an-unindexed-column"),
+        pytest.param({"near": 0, "vector": "note"}, {}, 400, "need a vector index", id="rank-by-a-text-column"),
+        pytest.param(
+            {"sort": "note"},
+            {"SORT_READ_BYTES": 1},
+            400,
+            "sorting by 'note' reads its whole column, {figure:,} bytes on disk, past the 1-byte bound a sort may read",
+            id="sort-past-what-a-sort-may-read",
+        ),
+        pytest.param(
+            {"sort": "note", "offset": 2},
+            {"SORT_HELD_BYTES": 1},
+            400,
+            "a page sorted by 'note' at offset 2 keeps about",
+            id="sort-past-what-a-sort-may-keep",
+        ),
     ],
 )
-def test_what_the_table_cannot_answer_is_refused_with_the_reason(client: TestClient, params: dict[str, object], status: int, detail: str) -> None:
+def test_what_the_table_cannot_answer_is_refused_with_the_reason(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, params: dict[str, object], bounds: dict[str, int], status: int, detail: str
+) -> None:
+    from viewer.services import plain_rows
+
+    for bound, size in bounds.items():
+        monkeypatch.setattr(plain_rows, bound, size)
+    ds = lance.dataset(namespace_client=namespace_client(tmp_path / "archive"), table_id=["a", "b", "c", "observations"])
+    note = ds.lance_schema.field("note")
+    stats = cast("list[FieldStatistics]", ds.stats.data_stats().fields)
+    figure = next(field.bytes_on_disk for field in stats if note is not None and field.id == note.id())
     refused = client.get(ROWS, params=params)
 
-    assert (refused.status_code, detail in refused.json()["detail"]) == (status, True)
+    assert refused.status_code == status
+    assert detail.format(figure=figure) in refused.json()["detail"]
 
 
 def test_a_text_search_runs_where_a_full_text_index_is(client: TestClient) -> None:

@@ -125,8 +125,8 @@ def open_page_table(state: AppState, table: str, caller: LakehouseCaller) -> lan
         raise NotFoundError(f"no table {table!r}: {exc}") from exc
     try:
         with translate_catalog_errors():
-            # This open lives for the request alone (`workbench.lancekit.registry.open_once`).
-            return open_once(located.source, caller, located.identifier)
+            # This open lives for the request alone, on the caller's own budgeted session (`workbench.lancekit.registry.open_once`).
+            return open_once(located.source, caller, located.identifier, state.registry.caller_sessions(located.source.name, caller.subject).lance)
     except UnauthorizedError as exc:
         # "No credential sent" and "credential refused" send a reader in opposite directions, so the detail says which.
         detail = "no bearer was sent (the caller is anonymous)" if caller.token is None else "the caller's bearer was refused"

@@ -18,10 +18,13 @@ of the table it is handed out at (`DatasetHandle.open_table`). Refreshing a cred
 pylance's: a dataset opened through a namespace client builds a storage options provider that asks the namespace again
 as the credential nears expiry (pylance 13.0.0, ``lance/__init__.py`` ``dataset`` notes and ``LanceDataset.__init__``).
 
-One ``lance.Session`` and one ``lancedb.Session`` serve every open in the process, so the index and metadata caches are
-shared across callers. Measured 2026-11-14 on pylance 13.0.0 and lancedb 0.40.0, against a store that admits one access
-key only: a caller opening a table after another, on the same session, signs every request with its own vended key and
-is refused, so a session shares no credential between callers.
+Every open a caller makes on a source shares that caller's own ``lance.Session`` and ``lancedb.Session``
+(:class:`CallerSessions`), never another caller's: a session reuses a live store for a location whatever credential the
+next open was vended. The process keeps :data:`~workbench.media.memory.CALLER_SESSIONS` callers' sessions per source, and
+each session's index and metadata cache ceilings are the pod's memory budget's share for sessions divided by how many it
+keeps (`workbench.media.memory.MemoryBudget`). When a caller's sessions on a source are dropped, so are their handles
+there, so however many callers come the registry keeps alive no more sessions than the budget divides by; a request
+already reading on a dropped pair holds it until it answers.
 """
 
 from __future__ import annotations
@@ -57,6 +60,7 @@ from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLoca
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, DeclaredBy, validate_descriptor
 from workbench.lancekit.introspect import TableInfo, dataset_info
 from workbench.media.config import MediaSettings
+from workbench.media.memory import CALLER_SESSIONS, MemoryBudget
 from workbench.outage import reads_as_store_outage
 from workbench.source_names import check_segments
 from workbench.sources import (
@@ -74,11 +78,6 @@ from workbench.sources import (
 
 logger = logging.getLogger(__name__)
 
-#: How many callers' sessions one process keeps (see :class:`CallerSessions`), least recently used dropped first.
-CALLER_SESSIONS: Final = 64
-#: Each caller's Lance index cache and metadata cache ceilings: a session per caller multiplies what they may hold.
-INDEX_CACHE_BYTES: Final = 256 * 1024 * 1024
-METADATA_CACHE_BYTES: Final = 64 * 1024 * 1024
 #: How many (caller, dataset) handles one process keeps per source. A handle holds a namespace client and a descriptor,
 #: not table bytes. A listing finds up to :data:`DISCOVERY_NAMESPACES` datasets of each source and opens none of them;
 #: each is opened when it is read, so the cache holds several listings' worth of a person's reads.
@@ -161,7 +160,8 @@ class CallerSessions(BaseModel):
     credential the next open was vended: measured 2026-11-14 on pylance 13.0.0 and lancedb 0.40.0, against a store that
     admits one access key, a second caller opening a table on a session where the first caller's open of it was still
     alive read the table signed with the first caller's key, and on a session of its own was refused on its own key.
-    So the caches a session holds (indices, metadata, stores) are shared only by one caller's opens.
+    So the caches a session holds (indices, metadata, stores) are shared only by one caller's opens, and each is given
+    the ceilings the pod's memory budget leaves every session it keeps.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -170,10 +170,11 @@ class CallerSessions(BaseModel):
     lancedb: lancedb.Session
 
     @classmethod
-    def fresh(cls) -> CallerSessions:
+    def fresh(cls, budget: MemoryBudget) -> CallerSessions:
+        """Two new sessions, each with the cache ceilings ``budget`` gives one session."""
         return cls(
-            lance=lance.Session(index_cache_size_bytes=INDEX_CACHE_BYTES, metadata_cache_size_bytes=METADATA_CACHE_BYTES),
-            lancedb=lancedb.Session(index_cache_size_bytes=INDEX_CACHE_BYTES, metadata_cache_size_bytes=METADATA_CACHE_BYTES),
+            lance=lance.Session(index_cache_size_bytes=budget.index_cache_bytes, metadata_cache_size_bytes=budget.metadata_cache_bytes),
+            lancedb=lancedb.Session(index_cache_size_bytes=budget.index_cache_bytes, metadata_cache_size_bytes=budget.metadata_cache_bytes),
         )
 
 
@@ -196,13 +197,14 @@ def _open(source: RaskSource | NamespaceSource | TablesSource, client: LanceName
     return ds
 
 
-def open_once(source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str]) -> lance.LanceDataset:
+def open_once(source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], session: lance.Session) -> lance.LanceDataset:
     """``source``'s table ``table_id`` at its latest version, opened for one request as ``caller`` through the source's
-    namespace on the storage options its DescribeTable answers, its storage bases held to the source; on no session, so
-    nothing it opened is reused by anyone (:class:`CallerSessions` says why a session is never shared). Catalog and store
-    failures reach the caller as pylance raises them, for the door to name."""
+    namespace on the storage options its DescribeTable answers, its storage bases held to the source; on ``session``, the
+    caller's own on that source (:meth:`DatasetRegistry.caller_sessions`), so its caches are within the pod's budget and
+    never another caller's (:class:`CallerSessions` says why a session is never shared). Catalog and store failures reach
+    the caller as pylance raises them, for the door to name."""
     client = connect_as(source, caller)
-    ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id))
+    ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
     require_bases_declared(ds, source, table_id[-1])
     return ds
 
@@ -1039,7 +1041,7 @@ class DatasetRegistry:
             if handle is not None and self._recheck.get(key, now + 1) > now:
                 return handle
         client = self.client(located.source, caller)
-        sessions = self._caller_sessions(located.source.name, caller.subject)
+        sessions = self.caller_sessions(located.source.name, caller.subject)
         if handle is not None and self._still_gone(client, located.source, located.identifier, handle.descriptor, sessions.lance):
             # Nothing that can have changed has: the handle stands, its gone tables asked again after the next interval.
             with self._lock:
@@ -1093,6 +1095,10 @@ class DatasetRegistry:
         if descriptor.transient:
             return handle
         with self._lock:
+            if self._sessions.get((located.source.name, caller.subject)) is not sessions:
+                # The caller's sessions were dropped while this opened: served once and kept nowhere, so every pair the
+                # registry keeps alive is one the budget divides by.
+                return handle
             self._unopenable.pop(key, None)
             self._handles[key] = handle
             self._handles.move_to_end(key)
@@ -1101,12 +1107,7 @@ class DatasetRegistry:
             # seen: one ListTables per caller and dataset per interval, and a whole open only where it changed.
             self._recheck[key] = self._clock() + ABSENT_RECHECK_S
             while len(self._handles) > self._handle_cap:
-                evicted, _ = self._handles.popitem(last=False)
-                self._recheck.pop(evicted, None)
-                self._record_checked.pop(evicted, None)
-                self._known.pop(evicted, None)
-                self._forced_at.pop(evicted, None)
-                self._check_locks.pop(evicted, None)
+                self._drop_handle(next(iter(self._handles)))
         logger.info("opened dataset %s (%d tables)", dataset_id, len(descriptor.tables))
         return handle
 
@@ -1233,9 +1234,11 @@ class DatasetRegistry:
             return False
         return True
 
-    def _caller_sessions(self, source: str, caller: str) -> CallerSessions:
+    def caller_sessions(self, source: str, caller: str) -> CallerSessions:
         """``caller``'s sessions on ``source``, made on first use; the least recently used are dropped past
-        :data:`CALLER_SESSIONS` per source (a handle that still holds them keeps them alive).
+        :data:`CALLER_SESSIONS` per source, and with them every handle of that caller on that source, so the pairs the
+        registry keeps alive are never more than the pod's memory budget divides its share by. An open for one request
+        on the caller's own source (`open_once`) takes its session from here too.
 
         Per source as well as per caller: a session reuses a live store for a location whatever credential the next open
         carries, so a store one source's catalog vended is never reused for another source's table at the same place.
@@ -1244,11 +1247,22 @@ class DatasetRegistry:
         with self._lock:
             sessions = self._sessions.get(key)
             if sessions is None:
-                sessions = self._sessions[key] = CallerSessions.fresh()
+                sessions = self._sessions[key] = CallerSessions.fresh(self._settings.memory)
             self._sessions.move_to_end(key)
             while len(self._sessions) > CALLER_SESSIONS * len(self._settings.sources.items):
-                self._sessions.popitem(last=False)
+                (dropped_source, dropped_caller), _ = self._sessions.popitem(last=False)
+                for held in [k for k, h in self._handles.items() if k[0] == dropped_caller and h.source.name == dropped_source]:
+                    self._drop_handle(held)
             return sessions
+
+    def _drop_handle(self, key: tuple[str, str]) -> None:
+        """Forget the handle ``key`` and what is kept beside it; under the registry's lock."""
+        self._handles.pop(key, None)
+        self._recheck.pop(key, None)
+        self._record_checked.pop(key, None)
+        self._known.pop(key, None)
+        self._forced_at.pop(key, None)
+        self._check_locks.pop(key, None)
 
     def default(self, caller: LakehouseCaller) -> DatasetHandle:
         """The caller's handle on the configured default dataset.

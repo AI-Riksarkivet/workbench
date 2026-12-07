@@ -113,8 +113,11 @@ class ExportSession:
 
     Every method blocks (botocore and Lance): call it off the event loop."""
 
-    def __init__(self, store: StoreSettings, *, bucket: str, root: str, location: str) -> None:
+    def __init__(self, store: StoreSettings, *, bucket: str, root: str, location: str, session: lance.Session) -> None:
         self._store = store
+        #: The session its read-back opens on: one of the annotator's own the pod's memory budget counts
+        #: (`AnnotatorSettings.own_session_count`).
+        self._session = session
         self._bucket = bucket
         self._root = root
         #: The target's location, which a refusal names.
@@ -185,7 +188,7 @@ class ExportSession:
             ExportRefused: The store refused the read.
         """
         try:
-            dataset = lance.dataset(uri, storage_options=self.storage_options())  # noqa: TID251 - the annotator's export store, no source's table
+            dataset = lance.dataset(uri, storage_options=self.storage_options(), session=self._session)  # noqa: TID251 - the annotator's export store, no source's table
         except ValueError as exc:
             if "was not found" in str(exc):
                 return None

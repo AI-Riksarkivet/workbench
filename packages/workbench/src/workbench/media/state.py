@@ -64,6 +64,9 @@ class AppState(BaseModel):
     # The slots a derived view's build takes (viewer.services.build_slots.BuildSlots), made on the first build from the viewer's
     # settings: a count of builds under way, which opens nothing; only the app's event loop touches it.
     derived_slots: Any | None = None
+    # The slots a sorted page takes (viewer.services.build_slots.BuildSlots, `viewer.services.plain_rows.SORT_SLOTS`), made
+    # on the first sorted page by the event loop, as the derived slots are.
+    sort_slots: Any | None = None
     # The viewer's own opens of the tables its signed media URLs name (viewer.services.signed_media.ServiceReads), built
     # with the viewer's state (`viewer.main.create_viewer_state`).
     service_reads: Any | None = None

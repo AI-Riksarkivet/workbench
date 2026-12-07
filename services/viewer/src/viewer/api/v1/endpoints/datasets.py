@@ -24,10 +24,12 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from viewer.api.security import AUTHENTICATED, READS_DATASET, CallerDep
+from viewer.services.build_slots import BuildSlots
 from viewer.services.derived_views import VECTOR_MAX_DIM
 from viewer.services.plain_rows import (
     MAX_OFFSET,
     MAX_PAGE,
+    SORT_SLOTS,
     RowsQuery,
     SortOrder,
     at_version,
@@ -320,8 +322,11 @@ async def table_rows(
             reads=(TableRead.of(qualified, ds),),
             request=request_digest(declared_digest(handle), "rows", query.model_dump(mode="json")),
         )
-        return answer_bytes(state.answers, key, if_none_match, lambda: arrow_body(read_page(ds, info, qualified, query)))
+        return answer_bytes(state.answers, key, if_none_match, lambda: arrow_body(read_page(ds, info, qualified, query, sorts)))
 
+    if not isinstance(state.sort_slots, BuildSlots):
+        state.sort_slots = BuildSlots("sort", SORT_SLOTS)
+    sorts = state.sort_slots
     return await run_in_threadpool(_read)
 
 

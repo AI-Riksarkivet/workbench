@@ -25,6 +25,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable, Iterator
 
+import lance
 import pyarrow as pa
 import pytest
 import uvicorn
@@ -133,7 +134,7 @@ def catalog() -> Iterator[_Catalog]:
 @pytest.mark.asyncio
 async def test_the_first_batch_is_the_tables_create_under_its_key_naming_its_run_and_inputs(catalog: _Catalog) -> None:
     catalog.version = 9
-    publisher = CatalogPublisher(catalog.url, source="lake", token=lambda: "svc-token", originator="alice")
+    publisher = CatalogPublisher(catalog.url, source="lake", session=lance.Session(), token=lambda: "svc-token", originator="alice")
     run = RUN.model_copy(update={"inputs": [("lake~acme$media$pages", 24), ("lake~acme$media$letters", 3)]})
 
     version = await publisher.write_batch("annotations$acme$vasa_0123456789ab", _body(rows=2), create=True, key=KEY, run=run)
@@ -157,7 +158,7 @@ async def test_the_first_batch_is_the_tables_create_under_its_key_naming_its_run
 @pytest.mark.asyncio
 async def test_a_write_names_no_input_where_its_items_captured_none(catalog: _Catalog) -> None:
     """§7.2: never fabricate an input; the run is still named, its three headers together."""
-    await CatalogPublisher(catalog.url, source="lake").write_batch("annotations$acme$t_1", _body(), create=True, key=KEY, run=RUN)
+    await CatalogPublisher(catalog.url, source="lake", session=lance.Session()).write_batch("annotations$acme$t_1", _body(), create=True, key=KEY, run=RUN)
 
     headers = catalog.calls[0].headers
     assert ("x-rask-inputs" in headers, headers["x-rask-run-id"]) == (False, RUN.run_id)
@@ -177,7 +178,7 @@ async def test_the_run_rule_is_read_off_every_namespace_on_the_targets_path(cata
     catalog.namespaces = namespaces
     target = max(namespaces, key=len) if required else "acme$published"
 
-    assert await CatalogPublisher(catalog.url, source="lake").requires_run(target) is required
+    assert await CatalogPublisher(catalog.url, source="lake", session=lance.Session()).requires_run(target) is required
 
 
 @pytest.mark.asyncio
@@ -188,7 +189,7 @@ async def test_every_publish_call_presents_the_workbench_token_of_the_moment_and
     construction would present an expired credential to every call after the first.
     """
     issued = iter(["token-1", "token-2"])
-    publisher = CatalogPublisher(catalog.url, source="lake", token=lambda: next(issued), originator="keycloak~gina")
+    publisher = CatalogPublisher(catalog.url, source="lake", session=lance.Session(), token=lambda: next(issued), originator="keycloak~gina")
 
     await publisher.write_batch("annotations$acme$labels_p1", _body(), create=True, key=KEY, run=RUN)
     await publisher.write_batch("annotations$acme$labels_p1", _body(), create=True, key=KEY, run=RUN)
@@ -217,7 +218,9 @@ async def test_a_write_the_catalog_does_not_take_is_sent_again_as_it_was(
     body = _body()
 
     async def write() -> int:
-        return await CatalogPublisher(catalog.url, source="lake").write_batch("annotations$acme$t_1", body, create=True, key=KEY, run=RUN)
+        return await CatalogPublisher(catalog.url, source="lake", session=lance.Session()).write_batch(
+            "annotations$acme$t_1", body, create=True, key=KEY, run=RUN
+        )
 
     if isinstance(outcome, int):
         assert await write() == outcome
@@ -236,4 +239,4 @@ async def test_a_namespace_the_catalog_will_not_describe_refuses_the_publish_nam
     catalog.refused = {"acme$published"}
 
     with pytest.raises(PublishRefusal, match=r"does not let the workbench read namespace acme\$published"):
-        await CatalogPublisher(catalog.url, source="lake").requires_run("acme$published")
+        await CatalogPublisher(catalog.url, source="lake", session=lance.Session()).requires_run("acme$published")

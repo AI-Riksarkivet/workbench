@@ -106,6 +106,10 @@ spec:
             # credential its catalog vends the person, so the pod holds no store key. The work in progress is the annotator's
             # own state below; only a publish writes to a lakehouse.
             {{- include "workbench.sourcesEnv" . | nindent 12 }}
+            # The pod's one memory budget (`workbench.media.memory`) divides the container's own memory limit, read
+            # through the downward API, so it follows `resources` and no value repeats it.
+            - name: WORKBENCH_MEMORY_LIMIT_BYTES
+              valueFrom: { resourceFieldRef: { resource: limits.memory } }
             # The annotator's own state: a database of the platform's PostgreSQL, by the address `state` names, the
             # server verified against the CA it names, each new connection on a login the secret store issues the pod.
             - { name: ANNOTATOR_STATE_HOST, value: {{ required "state.host: the PostgreSQL the annotator keeps its state on, which the platform provides" $state.host | quote }} }

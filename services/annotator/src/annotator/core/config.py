@@ -145,6 +145,11 @@ class AnnotatorSettings(GovernedMediaSettings):
     export_concurrency: int = Field(default=2, ge=1, le=20, alias="ANNOTATOR_EXPORT_CONCURRENCY")
     export_lease_seconds: int = Field(default=300, ge=2, le=3600, alias="ANNOTATOR_EXPORT_LEASE_SECONDS")
 
+    def own_session_count(self) -> int:
+        """The annotator's own reads as itself: a publish's read-back of what it wrote (`CatalogPublisher`) and an
+        export's (`ExportSession`), each on a session of its own, at most as many at once as runs of each."""
+        return self.publish_concurrency + self.export_concurrency
+
     @model_validator(mode="after")
     def _default_is_annotatable(self) -> Self:
         """A default dataset is what an item naming none is sent from, so it must be one that can be annotated: a

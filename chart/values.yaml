@@ -426,16 +426,19 @@ media:
     replicas: 1
     port: 8101
     prefix: /api/viewer
-    # The memory the viewer holds beyond its own ~300 MB is two things, and both are bounded here. The answers it keeps
-    # (every data answer: the atlas's points, the derived views a set-up draws, the knowledge graph's engine, pages of
-    # rows) share ONE byte budget, `answerBytes`, the least recently asked dropped first; an answer larger than the
-    # whole budget is served and not kept. A cold derived view takes one of `derivedBuilds` slots or is refused with
-    # 503 and Retry-After; each build reads at most 96 MB of values (the read says where it
-    # stopped). Measured on 1,000,000- and 3,000,000-row tables with labels of 300-400 characters: one build peaks at
-    # about 400 MB over the baseline, two at about 800 MB, so 300 + 192 + 2 x 400 MB stays under the 1536Mi limit.
-    # Raising `derivedBuilds` needs the limit raised with it.
+    # The viewer divides its memory limit into ONE budget (`workbench.media.memory`, from the limit below through the
+    # downward API) and refuses to start with values that do not fit it, naming the bound. Reserved first: its own
+    # ~320 MiB; `answerBytes`, the answers it keeps (the atlas's points, derived views, the knowledge graph's engine,
+    # pages of rows), the least recently asked dropped first; `derivedBuilds` x 352 MiB, a cold derived view's build
+    # (measured 2026-12-07 with the image's allocator settings: two builds over a 1,000,000-row table of 300-400
+    # character labels peaked at +642 MB), a build past them refused with 503 and Retry-After; and 256 MiB for the one
+    # sorted page read at a time. What remains is shared by the Lance sessions' caches: 64 callers' per source, a lance
+    # and a lancedb session each, and the viewer's own. At 1536Mi with two sources: 1536 - 320 - 192 - 352 - 256 = 416 MiB
+    # over 257 sessions, 1.6 MiB each (at least 1 MiB is required, so four sources need a higher limit). `derivedBuilds`
+    # is 1 because two builds (704 MiB) leave the sessions less than nothing at 1536Mi; each further build needs 352 MiB
+    # more of limit.
     answerBytes: 201326592
-    derivedBuilds: 2
+    derivedBuilds: 1
     resources:
       requests: { cpu: 100m, memory: 512Mi }
       limits: { cpu: "1", memory: 1536Mi }
@@ -445,6 +448,8 @@ media:
     port: 8102
     prefix: /api/search
     # The one byte budget of the hits search keeps (`workbench.lancekit.answers`), each a page of rows with its text.
+    # Search divides its limit as the viewer does, with no builds or sort reserved: at 3Gi with two sources,
+    # 3072 - 320 - 64 = 2688 MiB over 256 sessions, 10.5 MiB each.
     answerBytes: 67108864
     resources:
       requests: { cpu: 100m, memory: 1Gi }

@@ -120,7 +120,7 @@ def test_a_create_whose_answer_was_lost_is_answered_from_the_lakehouses_record_a
     proxy = LosesTheFirstCreatesAnswer()
 
     with proxy.serving() as url:
-        publisher = CatalogPublisher(url, source="lake", token=lambda: workbench.bearer)
+        publisher = CatalogPublisher(url, source="lake", session=lance.Session(), token=lambda: workbench.bearer)
         version = asyncio.run(publisher.write_batch(table_id, encode_batch(rows, {}), create=True, key=str(uuid.uuid4()), run=run))
 
     first = proxy.creates[0]

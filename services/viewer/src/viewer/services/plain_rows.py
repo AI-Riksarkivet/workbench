@@ -17,22 +17,27 @@ full-text query and a nearest-neighbour query on its own (pylance 13.0.0 ``Lance
 
 from __future__ import annotations
 
+import threading
+from collections import OrderedDict
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import lance
 import pyarrow as pa
 import pyarrow.compute as pc
+from lance import FieldStatistics
 from lance.dataset import ColumnOrdering
 from pydantic import BaseModel, Field
 
 from viewer.api.v1.endpoints.pages import sniff_media_type
+from viewer.services.build_slots import BuildSlots
 from workbench.arrow_answers import compute, take_matching, with_metadata
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.blob_reads import MediaFileMissing, MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.confined import OutsideDeclaredMedia
 from workbench.lancekit.introspect import TableInfo
+from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
@@ -50,6 +55,45 @@ LIST_ITEMS: Final = 50
 #: The deepest a page may start: a page past it reads as many keys as it skips, and a person paging that far is better
 #: served by a sort or a search.
 MAX_OFFSET: Final = 100_000
+#: A sort is a TopK over a read of its WHOLE key column (pylance 15.0.0's plan: ``SortExec: TopK(fetch=offset+limit)``
+#: over a ``LanceRead`` of the column; a BTREE on it is not used, measured 2026-12-07), so before it runs its cost is
+#: judged and a sort past either bound is refused:
+#:
+#: - :data:`SORT_READ_BYTES`, what the sort reads: its column's bytes on disk, from the table's own statistics
+#:   (``LanceDataset.stats.data_stats``, read from the data files' footers and kept in the session's metadata cache). The
+#:   10,000,000-row table's text column (590 MB) sorts in 2.2-2.8 s on a local disk.
+#: - :data:`SORT_HELD_BYTES`, what the TopK keeps: ``offset + limit`` rows of :data:`SORT_ROW_FACTOR` times the column's
+#:   DECODED width plus :data:`SORT_ROW_OVERHEAD`. The width is Arrow's size of :data:`SORT_SAMPLE_ROWS` evenly spaced
+#:   values (a take), kept per table version and column (:func:`decoded_width`); the width on disk is not it, since a
+#:   compressible column decodes to many times its size there.
+#:
+#: Measured 2026-12-07 on pylance 15.0.0 with the media image's allocator settings and this sort's scan options, peak
+#: over the process: at offset 0, 88-104 MB on all three corpora below; what each row past it kept, against its decoded
+#: width, 451 B over 88 B (10,000,000 rows of text, 5.1 times), 1,474 B over 333 B (1,000,000 rows of 350 characters,
+#: 4.4 times) and 11.9 KB over 2,986 B (150,000 rows of repetitive 3,000-character text, 59 MB on disk, 4.0 times). So
+#: 104 MB plus what the estimate admits (at most :data:`SORT_HELD_BYTES`, always above what was kept) stays within the
+#: sort slot the pod's budget reserves (`viewer.core.config.SORT_SLOT_BYTES`), and one sort runs at a time
+#: (:data:`SORT_SLOTS`).
+SORT_READ_BYTES: Final = 1024 * 1024 * 1024
+SORT_HELD_BYTES: Final = 144 * 1024 * 1024
+SORT_ROW_FACTOR: Final = 5
+SORT_ROW_OVERHEAD: Final = 128
+SORT_SAMPLE_ROWS: Final = 256
+#: How many sorts run at once in a pod; a sort past them is refused with 503 and Retry-After.
+SORT_SLOTS: Final = 1
+#: The sort's scan: one fragment and one batch decoded ahead, at most :data:`SORT_IO_BUFFER_BYTES` of storage reads
+#: buffered and batches of about :data:`SORT_BATCH_BYTES` (pylance 15.0.0 ``scanner``; `lance_docs/lance/guide/performance.md`
+#: § Scanning Data: a scan holds up to twice its ``io_buffer_size`` plus a batch per thread, the default buffer is 1/32 of
+#: the cgroup limit or 256 MiB without one, and a batch is 8,192 rows whatever their width). Measured 2026-12-07 at
+#: offset 0: the 350-character column peaked at +273 MB with the default buffer and +90 MB with 32 MiB; the 3,000-character
+#: column at +168 MB with 8,192-row batches and +92 MB with 4 MiB ones; 75 text-sorted pages of the 10,000,000-row table
+#: took 2.2 s each, not 1.7 s.
+SORT_IO_BUFFER_BYTES: Final = 32 * 1024 * 1024
+SORT_BATCH_BYTES: Final = 4 * 1024 * 1024
+#: How many (table, version, column) decoded widths one process keeps.
+WIDTHS_KEPT: Final = 1024
+_widths: OrderedDict[tuple[str, int, str], int] = OrderedDict()
+_widths_lock = threading.Lock()
 #: How many leading bytes name a binary cell's media type (`pages.sniff_media_type`).
 SNIFF_BYTES: Final = 12
 #: The index kinds `workbench.lancekit.introspect` names (the type URL's tail, measured on pylance 13.0.0:
@@ -302,18 +346,21 @@ def at_version(ds: lance.LanceDataset, version: int | None) -> lance.LanceDatase
         raise NotFoundError(f"the table holds no version {version}") from exc
 
 
-def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: RowsQuery) -> pa.Table:
+def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: RowsQuery, sort_slots: BuildSlots) -> pa.Table:
     """One page of ``ds`` as the Arrow Lance reads it: its rows in table order or sorted, a text search's hits, or the
     rows most like one row, each with its ``_rowid`` and, for a search or a ranking, its ``_score`` or ``_distance``; what
     the page is cut from in the metadata's ``page`` (:class:`RowsPage`).
 
     Every read is bounded: a page starts no deeper than :data:`MAX_OFFSET`; a sort reads only its key column and row ids
-    for the rows it skips, then the page's rows; a search or a ranking reads at most :data:`MAX_HITS` row ids and scores,
-    then the page's rows; and each row is read through :func:`_projection`.
+    for the rows it skips, then the page's rows, within its bytes bounds and one of ``sort_slots``; a search or a ranking
+    reads at most :data:`MAX_HITS` row ids and scores, then the page's rows; and each row is read through
+    :func:`_projection`.
 
     Raises:
-        ValidationError: The page asks for what the table cannot answer: a sort on a column Lance does not order, text
-            search where no full-text index is, similar rows where no vector index is.
+        ValidationError: The page asks for what the table cannot answer: a sort on a column Lance does not order or past
+            its bytes bounds (:func:`_require_sort_within`), text search where no full-text index is, similar rows where
+            no vector index is.
+        BuildsBusy: Every sort slot is taken (503 with Retry-After).
         NotFoundError: The row similar rows are asked for is not in the table.
     """
     columns = columns_of(ds.schema, info)
@@ -357,14 +404,70 @@ def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: Ro
     sort = _named(columns, query.sort, "sort by")
     if not sort.sortable:
         raise ValidationError(f"column {sort.name!r} holds {sort.kind} values, which Lance does not order")
-    keys = ds.to_table(
-        columns=[sort.name],
-        offset=query.offset,
-        limit=query.limit,
-        order_by=[ColumnOrdering(sort.name, ascending=query.order is SortOrder.ASC)],
-        with_row_id=True,
-    )
+    _require_sort_within(ds, sort.name, page.total, query)
+    with sort_slots.acquire():
+        try:
+            keys = ds.to_table(
+                columns=[sort.name],
+                offset=query.offset,
+                limit=query.limit,
+                order_by=[ColumnOrdering(sort.name, ascending=query.order is SortOrder.ASC)],
+                with_row_id=True,
+                fragment_readahead=1,
+                batch_readahead=1,
+                io_buffer_size=SORT_IO_BUFFER_BYTES,
+                batch_size_bytes=SORT_BATCH_BYTES,
+            )
+        finally:
+            release_memory()
     return _answer(_by_rowid(ds, columns, projection, keys.column(ROW_ID).combine_chunks()), page, projection)
+
+
+def _require_sort_within(ds: lance.LanceDataset, name: str, rows: int, query: RowsQuery) -> None:
+    """Refuse a sort by ``name`` that would read or keep more than its bounds (:data:`SORT_READ_BYTES`,
+    :data:`SORT_HELD_BYTES`), judged from the table's own statistics before anything is read.
+
+    Raises:
+        ValidationError: The column's bytes on disk pass :data:`SORT_READ_BYTES`, or the rows the page's TopK keeps pass
+            :data:`SORT_HELD_BYTES`; the message names the bound and the table's figure.
+    """
+    field = ds.lance_schema.field(name)
+    if field is None:
+        raise ValidationError(f"the table has no column {name!r} to sort by")
+    # pylance 15.0.0 annotates `fields` as one FieldStatistics; it is a list of them, one per field id (measured).
+    stats = cast("list[FieldStatistics]", ds.stats.data_stats().fields)
+    on_disk = sum(stat.bytes_on_disk for stat in stats if stat.id == field.id())
+    if on_disk > SORT_READ_BYTES:
+        raise ValidationError(
+            f"sorting by {name!r} reads its whole column, {on_disk:,} bytes on disk, past the {SORT_READ_BYTES:,}-byte bound a sort may read; "
+            "search or page it unsorted instead"
+        )
+    held = (query.offset + query.limit) * (SORT_ROW_FACTOR * decoded_width(ds, name, rows) + SORT_ROW_OVERHEAD)
+    if held > SORT_HELD_BYTES:
+        raise ValidationError(
+            f"a page sorted by {name!r} at offset {query.offset:,} keeps about {held:,} bytes of its rows, past the {SORT_HELD_BYTES:,}-byte bound "
+            "a sort may keep; ask for a page nearer the start"
+        )
+
+
+def decoded_width(ds: lance.LanceDataset, name: str, rows: int) -> int:
+    """The bytes Arrow holds per value of column ``name`` once decoded, from :data:`SORT_SAMPLE_ROWS` evenly spaced rows
+    (one take), kept per table version and column for the process (a version's values never change)."""
+    key = (ds.uri, int(ds.version), name)
+    with _widths_lock:
+        if (kept := _widths.get(key)) is not None:
+            _widths.move_to_end(key)
+            return kept
+    if rows == 0:
+        return 0
+    taken = min(rows, SORT_SAMPLE_ROWS)
+    sample = ds.take([i * (rows - 1) // max(1, taken - 1) for i in range(taken)], columns=[name])
+    width = -(-sample.nbytes // max(1, sample.num_rows))
+    with _widths_lock:
+        _widths[key] = width
+        while len(_widths) > WIDTHS_KEPT:
+            _widths.popitem(last=False)
+    return width
 
 
 def page_of_rowids(ds: lance.LanceDataset, info: TableInfo, qualified: str, rowids: pa.Array, offset: int, limit: int, **more: object) -> pa.Table:

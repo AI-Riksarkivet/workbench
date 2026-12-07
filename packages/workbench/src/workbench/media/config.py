@@ -19,6 +19,7 @@ from workbench.config import Settings as ServiceSettings
 from workbench.descriptors import DescriptorReads
 from workbench.governed.secret_store import PoolLogin, SecretStoreSettings
 from workbench.governed.settings import GovernedAuthSettings, LakehouseTokenSettings
+from workbench.media.memory import BASELINE_BYTES, CALLER_SESSIONS, DEFAULT_LIMIT_BYTES, SESSIONS_PER_CALLER, MemoryBudget
 from workbench.sources import RaskSource, Source, SourceIdentity, Sources, workbench_decides
 
 
@@ -68,6 +69,10 @@ class MediaSettings(SecretStoreSettings, ServiceSettings):
     #: answer is still tagged and revalidated. The chart sets it per service from `media.<service>.answerBytes`, sized
     #: against the pod's memory limit.
     answer_bytes: int = Field(default=192 * 1024 * 1024, ge=0, alias="WORKBENCH_ANSWER_BYTES")
+    #: The pod's memory limit, which the chart renders from the container's own ``resources.limits.memory`` (the
+    #: downward API), and which the pod's one memory budget divides (`workbench.media.memory`). A process that names none
+    #: assumes the chart's viewer limit.
+    memory_limit_bytes: int = Field(default=DEFAULT_LIMIT_BYTES, gt=0, alias="WORKBENCH_MEMORY_LIMIT_BYTES")
 
     #: The sources the media plane reads (`workbench.sources`): the declaration git holds, as the file the deployment
     #: mounts (``WORKBENCH_SOURCES_FILE``) or, for a test or a one-off run, its ``sources`` list inline
@@ -78,6 +83,7 @@ class MediaSettings(SecretStoreSettings, ServiceSettings):
     default_dataset: str | None = Field(default=None, alias="WORKBENCH_DEFAULT_DATASET")
 
     _sources: Sources = PrivateAttr()
+    _memory: MemoryBudget = PrivateAttr()
 
     @model_validator(mode="after")
     def _read_sources(self) -> Self:
@@ -93,6 +99,27 @@ class MediaSettings(SecretStoreSettings, ServiceSettings):
     @property
     def sources(self) -> Sources:
         return self._sources
+
+    def own_session_count(self) -> int:
+        """How many Lance sessions the service holds at once as itself, beside its callers' kept ones."""
+        return 0
+
+    def reserved_memory(self) -> dict[str, int]:
+        """What the pod holds besides its Lance sessions' caches, by name: a service adds its own heavy work."""
+        return {"baseline": BASELINE_BYTES, "answers": self.answer_bytes}
+
+    @model_validator(mode="after")
+    def _memory_fits(self) -> Self:
+        """The pod's budget, checked at load: settings whose parts do not fit the pod's limit fail here, naming it, rather
+        than when the pod is killed for memory (`workbench.media.memory.MemoryBudget.of`)."""
+        sessions = CALLER_SESSIONS * SESSIONS_PER_CALLER * len(self._sources.items) + self.own_session_count()
+        self._memory = MemoryBudget.of(self.memory_limit_bytes, self.reserved_memory(), sessions)
+        return self
+
+    @property
+    def memory(self) -> MemoryBudget:
+        """The pod's one memory budget: what each Lance session's caches are given (`workbench.lancekit.registry`)."""
+        return self._memory
 
     @model_validator(mode="after")
     def _descriptor_reads_verify_their_server(self) -> Self:

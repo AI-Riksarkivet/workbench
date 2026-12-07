@@ -18,6 +18,7 @@ from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from typing import Any
 
+import lance
 import psycopg
 import pyarrow as pa
 import pytest
@@ -667,7 +668,7 @@ FOUR_ITEMS = [(f"t{i}", TaskState.ACCEPTED, 1, PAGES, 24) for i in range(4)]
 async def _publish_over_http(
     store: AnnotatorStore, project_id: str, running: StandInLakehouse, *, batch_bytes: int = ROW_BY_ROW, key_trusted_seconds: float = KEY_TRUSTED
 ) -> Any:
-    publisher = CatalogPublisher(running.url, source="lake", originator="henry", token=_annotator_pod(running).read)
+    publisher = CatalogPublisher(running.url, source="lake", session=lance.Session(), originator="henry", token=_annotator_pod(running).read)
     return await run_publish(
         store=store,
         project_id=project_id,
@@ -849,7 +850,7 @@ async def test_a_run_that_lost_its_lease_and_then_fails_never_fails_the_retry_an
     project_id = await _publishing(store, *FOUR_ITEMS)
 
     def publisher(subject: str) -> CatalogPublisher:
-        return CatalogPublisher(lakehouse.url, source="lake", originator=subject, token=_annotator_pod(lakehouse).read)
+        return CatalogPublisher(lakehouse.url, source="lake", session=lance.Session(), originator=subject, token=_annotator_pod(lakehouse).read)
 
     def runner(lease: int, heartbeat: float | None = None) -> PublishRunner:
         return PublishRunner(store, None, lease_seconds=lease, redrive_seconds=30, concurrency=1, publisher_for=publisher, heartbeat_seconds=heartbeat)

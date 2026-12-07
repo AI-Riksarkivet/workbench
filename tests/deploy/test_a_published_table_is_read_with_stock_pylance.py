@@ -20,6 +20,7 @@ from pathlib import Path
 
 import httpx
 import jwt
+import lance
 import pyarrow.parquet as pq
 import pytest
 from lance_namespace import CreateNamespaceRequest
@@ -46,7 +47,11 @@ def lakehouse(tmp_path: Path) -> Iterator[StandInLakehouse]:
         rows = [dict.fromkeys(PUBLISHED_LABELS_SCHEMA.names) | {"task_id": f"t{i}", "label": "ship", "item_keys": [f"k{i}"]} for i in range(2)]
         body = encode_batch(rows, {"annotation.row_count": "2"})
         run = PublishRun(run_id="0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a07")
-        asyncio.run(CatalogPublisher(running.url, source="lake").write_batch(TABLE, body, create=True, key="6f1c3b9e-2d4a-5b8c-9e0f-1a2b3c4d5e6f", run=run))
+        asyncio.run(
+            CatalogPublisher(running.url, source="lake", session=lance.Session()).write_batch(
+                TABLE, body, create=True, key="6f1c3b9e-2d4a-5b8c-9e0f-1a2b3c4d5e6f", run=run
+            )
+        )
         yield running
 
 

@@ -128,8 +128,12 @@ class CatalogPublisher:
         delimiter: str = CATALOG_DELIMITER,
         token: Callable[[], str] | None = None,
         originator: str | None = None,
+        session: lance.Session,
     ) -> None:
         self._source = source
+        #: The session its read-back opens on: one of the annotator's own the pod's memory budget counts
+        #: (`AnnotatorSettings.own_session_count`).
+        self._session = session
         self._base_url = base_url
         self._delimiter = delimiter
         self._token = token
@@ -196,7 +200,7 @@ class CatalogPublisher:
     def _table_rows(self, table_id: str) -> tuple[int, int] | None:
         client = self._client()
         try:
-            dataset = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id.split(self._delimiter)))  # noqa: TID251 - publish's read-back, outside WB-157
+            dataset = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id.split(self._delimiter), session=self._session))  # noqa: TID251 - publish's read-back, outside WB-157
         except lance_namespace.TableNotFoundError:
             return None
         return dataset.version, bounded(dataset.count_rows)
@@ -553,4 +557,5 @@ class PublishRunner:
             delimiter=lakehouse.delimiter,
             token=self._own.read if self._own is not None else None,
             originator=subject,
+            session=get_annotator_settings().memory.session(),
         )

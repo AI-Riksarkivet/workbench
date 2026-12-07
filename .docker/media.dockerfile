@@ -79,6 +79,17 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# THE ALLOCATOR GIVES BACK WHAT A HEAVY READ TOOK. pylance's Rust allocates with glibc's malloc, which keeps freed memory
+# in per-thread arenas: measured 2026-12-07 on pylance 15.0.0, 75 pages of a 10,000,000-row table sorted by its text
+# column left a process +1.2-1.4 GB, past the pod's limit. Two arenas, and trimming and mmapping from 128 KiB, return
+# it: the same 75 pages (with the sort's own scan options and `workbench.media.memory.release_memory` after each)
+# peaked +170 MB and settled +55 MB. Arrow allocates with mimalloc by default, which held +508 MB after two derived
+# builds; on the system allocator under these settings two builds peaked +642 MB and settled +82 MB.
+ENV MALLOC_ARENA_MAX=2 \
+    MALLOC_TRIM_THRESHOLD_=131072 \
+    MALLOC_MMAP_THRESHOLD_=131072 \
+    ARROW_DEFAULT_MEMORY_POOL=system
+
 WORKDIR /srv
 # The venv is root-owned and the app runs as 10001, so it is immutable to the account running it.
 COPY --from=builder --link /opt/venv /opt/venv

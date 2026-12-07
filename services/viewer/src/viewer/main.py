@@ -42,7 +42,7 @@ def create_viewer_state(settings: MediaSettings) -> AppState:
     """The viewer's state: the media plane's (its registry and HTTP pool), the viewer's own opens of the tables its
     signed media URLs name, and its signer of those URLs, on the process's secret store session."""
     state = make_media_state(settings)
-    state.service_reads = ServiceReads()
+    state.service_reads = ServiceReads(settings.memory)
     login = settings.store_login()
     if isinstance(settings, ViewerSettings) and settings.media_link_transit is not None and login is not None:
         state.media_links = MediaLinks(session(login), settings.media_link_transit, settings.media_link_key)

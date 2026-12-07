@@ -1,11 +1,24 @@
 """The viewer's settings: the media services' shared ones (``WORKBENCH_*``) and its own (``VIEWER_*``)."""
 
 from functools import lru_cache
-from typing import Self
+from typing import Final, Self
 
 from pydantic import Field, model_validator
 
 from workbench.media.config import GovernedMediaSettings
+from workbench.media.memory import MiB
+
+
+#: What one derived view's build may hold at its peak, over the process's baseline. Measured 2026-12-07 on pylance 15.0.0
+#: with the media image's allocator settings (`.docker/media.dockerfile`): two builds at once over a 1,000,000-row table
+#: with 300-400 character labels (a self-referencing graph and a parent tree, each reading its 96 MB of values) peaked
+#: at +642 MB, so 321 MB each; this keeps a tenth above it.
+DERIVED_BUILD_BYTES: Final = 352 * MiB
+#: What the one sorted read at a time may hold (`viewer.services.plain_rows.SORT_HELD_BYTES` bounds the rows it keeps).
+#: Measured 2026-12-07 on pylance 15.0.0 with the image's allocator settings and the sort's own scan options, at the
+#: deepest offset each admits: +150 MB on the 10,000,000-row text column (offset 100,000), +218 MB on a 1,000,000-row
+#: 350-character column (83,929) and +215 MB on 150,000 rows of repetitive 3,000-character text (9,977).
+SORT_SLOT_BYTES: Final = 256 * MiB
 
 
 class ViewerSettings(GovernedMediaSettings):
@@ -21,11 +34,19 @@ class ViewerSettings(GovernedMediaSettings):
     media_link_transit: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_./-]*$", alias="VIEWER_MEDIA_LINK_TRANSIT")
     media_link_key: str = Field(default="media-links", pattern=r"^[a-z0-9][a-z0-9_.-]*$", alias="VIEWER_MEDIA_LINK_KEY")
     #: How many views set up on a table nobody stamped are built at once (`viewer.services.build_slots`): each is bounded
-    #: (`viewer.services.derived_views`; the heaviest measured at about 330 MB on a 3,000,000-row table), and a build
+    #: (`viewer.services.derived_views`) and reserved :data:`DERIVED_BUILD_BYTES` of the pod's memory budget, and a build
     #: past this many is refused with 503 and Retry-After. The chart sets it from `media.viewer.derivedBuilds`.
-    derived_builds: int = Field(default=2, ge=1, le=8, alias="VIEWER_DERIVED_BUILDS")
+    derived_builds: int = Field(default=1, ge=1, le=8, alias="VIEWER_DERIVED_BUILDS")
     #: How long a signed media URL serves its object.
     media_url_ttl_seconds: int = Field(default=300, ge=10, le=3600, alias="VIEWER_MEDIA_URL_TTL_SECONDS")
+
+    def own_session_count(self) -> int:
+        """The viewer's own reads of the tables its signed media URLs name (`viewer.services.signed_media.ServiceReads`)."""
+        return 1
+
+    def reserved_memory(self) -> dict[str, int]:
+        """The media plane's parts, the derived builds that may run at once, and the one sort slot."""
+        return {**super().reserved_memory(), "derived builds": self.derived_builds * DERIVED_BUILD_BYTES, "sort": SORT_SLOT_BYTES}
 
     @model_validator(mode="after")
     def _links_are_signed_in_a_store(self) -> Self:

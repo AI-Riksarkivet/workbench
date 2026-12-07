@@ -41,7 +41,8 @@ from workbench.exceptions import ForbiddenError, ServiceUnavailableError
 from workbench.governed.secret_store import SecretStore, SecretStoreError, SecretStoreUnanswered
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.catalog import translate_catalog_errors
-from workbench.lancekit.registry import INDEX_CACHE_BYTES, METADATA_CACHE_BYTES, open_at, reusable_until
+from workbench.lancekit.registry import open_at, reusable_until
+from workbench.media.memory import MemoryBudget
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
@@ -247,10 +248,11 @@ class ServiceReads:
     however many cells of the table a page shows.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, budget: MemoryBudget) -> None:
         self._lock = threading.Lock()
         self._opens: OrderedDict[tuple[str, tuple[str, ...], int], _Open] = OrderedDict()
-        self._session = lance.Session(index_cache_size_bytes=INDEX_CACHE_BYTES, metadata_cache_size_bytes=METADATA_CACHE_BYTES)
+        #: One of the sessions the pod's memory budget counts (`ViewerSettings.own_session_count`).
+        self._session = budget.session()
 
     def dataset(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: int) -> lance.LanceDataset:
         """``source``'s ``table`` at ``version``, opened as ``caller`` (the viewer's own identity) on the storage options

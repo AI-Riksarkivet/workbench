@@ -105,6 +105,10 @@ spec:
             # Each service's doors are at the `/api/...` paths it names itself, below its public prefix.
             - { name: WORKBENCH_DOCS, value: {{ $.Values.docs | quote }} }
             {{- include "workbench.sourcesEnv" $ | nindent 12 }}
+            # The pod's one memory budget (`workbench.media.memory`) divides the container's own memory limit, read
+            # through the downward API, so it follows `resources` and no value repeats it.
+            - name: WORKBENCH_MEMORY_LIMIT_BYTES
+              valueFrom: { resourceFieldRef: { resource: limits.memory } }
             {{- if hasKey $s "answerBytes" }}
             # The one memory budget of the data answers the pod keeps (`workbench.lancekit.answers`); 0 keeps none.
             - { name: WORKBENCH_ANSWER_BYTES, value: {{ $s.answerBytes | int64 | quote }} }
