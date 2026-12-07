@@ -5,10 +5,13 @@ import {
 	Int32,
 	LargeUtf8,
 	List,
+	Schema,
 	Table,
 	Utf8,
+	tableToIPC,
 	vectorFromArray,
 } from 'apache-arrow';
+import { ArrowStore } from '@workbench/explorer-api/store';
 import { describe, expect, it } from 'vitest';
 import { readLabelColumns, textAt, type Codes } from './columns.ts';
 
@@ -112,6 +115,25 @@ describe('a label table read as columns', () => {
 		expect(decode(columns.label)).toEqual(['figure', 'Bildtext å', 'figure', '']);
 		expect(decode(columns.status)).toEqual(['accepted', 'prediction', 'prediction', 'accepted']);
 		expect(['a', 'b', 'c', 'd'].map((_, i) => textAt(columns.id, i))).toEqual(['a', 'b', 'c', 'd']);
+
+		// An item with no labels yet is answered as its schema alone, which arrow-js reads as a placeholder batch whose
+		// list column has no child data; a shape drawn on it is appended as a second chunk.
+		const listOfFloats = new List(new Field('item', new Float32(), true));
+		const empty = new ArrowStore(1024 * 1024).admit(
+			'labels',
+			'/empty',
+			'1',
+			tableToIPC(new Table(new Schema([new Field('polygon', listOfFloats, true)])), 'stream'),
+		).rows.table;
+		const drawn = empty.concat(
+			new Table({
+				polygon: vectorFromArray(
+					[[1, 2, 3, 4, 5, 6]],
+					new List(new Field('item', new Float32(), true)),
+				),
+			}),
+		);
+		expect([...readLabelColumns(drawn).polygon.values]).toEqual([1, 2, 3, 4, 5, 6]);
 	});
 
 	it('reads a dictionary-encoded and a large text column as their text, and refuses a column that is not text', () => {

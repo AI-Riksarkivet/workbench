@@ -136,6 +136,8 @@ function readPolygons(vector: Vector | null, numRows: number): PolygonColumn {
 	let row = 0;
 	let at = 0;
 	for (const chunk of chunks) {
+		// A chunk with no rows may be arrow-js's placeholder for a stream with no record batch, whose list has no child.
+		if (chunk.length === 0) continue;
 		const source = chunk.valueOffsets as Int32Array;
 		const child = chunk.children[0]!.values as ArrayLike<number>;
 		for (let i = 0; i < chunk.length; i += 1) {

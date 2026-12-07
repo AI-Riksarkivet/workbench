@@ -2,7 +2,16 @@
  * The store's pure parts: what it evicts past its budget, and a label layer moved over by the rows a save changed; and
  * the kind each listing's entry is counted under.
  */
-import { Float32, Table, Utf8, tableToIPC, vectorFromArray } from 'apache-arrow';
+import {
+	Field,
+	Float32,
+	List,
+	Schema,
+	Table,
+	Utf8,
+	tableToIPC,
+	vectorFromArray,
+} from 'apache-arrow';
 import * as v from 'valibot';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -68,6 +77,24 @@ describe('ArrowStore', () => {
 		shown('e');
 		expect(kept()).toEqual([b, d]);
 		expect(store.stats()).toMatchObject({ bytes: size * 3, entries: 3, held: 0, evictions: 2 });
+	});
+
+	it('admits a stream with no record batch, whose list column arrow-js reads with no child data', () => {
+		// A table with no rows is written as its schema alone (the annotator's answer for an item with no labels yet), and
+		// arrow-js reads it back as one placeholder batch whose list column has no child at all.
+		const schema = new Schema([
+			new Field('polygon', new List(new Field('item', new Float32(), true)), true),
+		]);
+		const entry = new ArrowStore(1024 * 1024).admit(
+			'labels',
+			'/empty',
+			'1',
+			tableToIPC(new Table(schema), 'stream'),
+		);
+		expect([entry.rows.table.numRows, entry.rows.table.schema.fields.map((f) => f.name)]).toEqual([
+			0,
+			['polygon'],
+		]);
 	});
 
 	it('keeps an entry admitted for a reader that has not held it yet, until its first hold or its claim lapses', () => {

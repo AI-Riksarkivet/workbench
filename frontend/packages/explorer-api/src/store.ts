@@ -99,14 +99,22 @@ function partsOf(bytes: Uint8Array): Map<string, Rows> {
 /** The distinct buffers a table's columns lie on, every child and dictionary included. */
 function buffersOf(table: Table): Set<ArrayBufferLike> {
 	const out = new Set<ArrayBufferLike>();
-	const visit = (data: {
-		values?: ArrayBufferView | null;
-		nullBitmap?: ArrayBufferView | null;
-		valueOffsets?: ArrayBufferView | null;
-		typeIds?: ArrayBufferView | null;
-		children: readonly unknown[];
-		dictionary?: { data: readonly unknown[] } | null;
-	}): void => {
+	// A batch with no rows may be arrow-js's placeholder for a stream with no record batch, whose nested columns carry
+	// no child data and hold no buffer.
+	const visit = (
+		data:
+			| {
+					values?: ArrayBufferView | null;
+					nullBitmap?: ArrayBufferView | null;
+					valueOffsets?: ArrayBufferView | null;
+					typeIds?: ArrayBufferView | null;
+					children: readonly unknown[];
+					dictionary?: { data: readonly unknown[] } | null;
+			  }
+			| null
+			| undefined,
+	): void => {
+		if (data == null) return;
 		for (const view of [data.values, data.nullBitmap, data.valueOffsets, data.typeIds])
 			if (view && view.byteLength > 0) out.add(view.buffer);
 		for (const child of data.children) visit(child as Parameters<typeof visit>[0]);
