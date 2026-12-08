@@ -28,7 +28,7 @@ export const rectsLayout = bindGroupLayout({ view: { uniform: View } });
 
 export const program: Program<RenderPipeline> = {
 	name: 'time strip',
-	build: ({ root, format }) => {
+	build: ({ root, format }, compile) => {
 		const vertex = vertexFn({
 			in: { corner: d.builtin.vertexIndex, rect: d.vec4f, colour: d.vec4f },
 			out: { position: d.builtin.position, colour: d.vec4f },
@@ -45,7 +45,7 @@ export const program: Program<RenderPipeline> = {
 				primitive: { topology: 'triangle-list' },
 			})
 			.$name('time strip');
-		pipeline.initSync();
+		compile(pipeline);
 		return pipeline;
 	},
 };

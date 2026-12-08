@@ -13,7 +13,7 @@ import * as v from 'valibot';
 
 import { cellValue, Rows } from './arrow';
 import { store, type Entry } from './store';
-import { chunksOf, readAllChunks, type Box, type ChunkRef } from './chunks';
+import { chunksOf, overlaps, readAllChunks, type Box, type ChunkRef } from './chunks';
 
 import { apiFetch, apiUrl, type Fetcher } from './base';
 import {
@@ -535,7 +535,6 @@ export type AtlasSpace = string;
 
 const AtlasStatusSchema = v.object({
 	projected: v.boolean(),
-	rows: v.pipe(v.number(), v.integer()),
 	space: v.optional(v.string()),
 	// Which named spaces are built (gates the space toggle).
 	spaces: v.optional(v.record(v.string(), v.boolean())),
@@ -564,7 +563,12 @@ export interface DictColumn {
  *  categorical colour channels are keyed by name (descriptor-driven), so no
  *  corpus column appears in the type. */
 export interface AtlasPoints {
+	/** How many points the arrays hold room for. */
 	count: number;
+	/** How many points the space holds as far as the page knows (its rows, until every chunk has said its points). */
+	total?: number;
+	/** Where the space is drawn from its sample: how many of the arrays' first points are the sample's. */
+	sample?: number;
 	space?: string;
 	x: Float32Array;
 	y: Float32Array;
@@ -716,86 +720,164 @@ function decodeAtlasPoints(
 }
 
 /** What the atlas's manifest says of a space (`GET /api/atlas/points`, `docs/design/data-path.md` §8.3): its chunks,
- *  the points in all, each channel's labels in the order every chunk's codes are read against, and the box every point
- *  lies in. */
+ *  the rows in all, the box the chunks it bounds lie in, and how many points a page reads whole and holds in detail. */
 export interface AtlasManifest {
 	space?: string;
+	/** The rows in all: the most points the space holds (a row with no position is no point). */
 	count: number;
+	/** The table version the chunks were planned at, which its sample is read at; null where the answer names none. */
+	version: number | null;
 	chunks: ChunkRef[];
-	labels: Record<string, string[]>;
-	box: Box;
+	/** The box every chunk the manifest bounds lies in; null where it bounds none. */
+	box: Box | null;
+	/** The most points the page reads whole; a space past it is drawn from its sample first. */
+	whole: number;
+	/** The most points of a sampled space held in detail at once. */
+	detail: number;
 }
 
-const LabelsSchema = v.record(v.string(), v.array(v.string()));
+/** The union of `boxes`, or null where there is none. */
+function unionOf(boxes: Iterable<Box | null>): Box | null {
+	const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+	for (const b of boxes) {
+		if (!b) continue;
+		box.minX = Math.min(box.minX, b.minX);
+		box.minY = Math.min(box.minY, b.minY);
+		box.maxX = Math.max(box.maxX, b.maxX);
+		box.maxY = Math.max(box.maxY, b.maxY);
+	}
+	return Number.isFinite(box.minX) ? box : null;
+}
+
+/** A whole number the manifest's metadata says, or `fallback` where it says none. */
+function countMeta(rows: Rows, key: string, fallback: number): number {
+	const raw = rows.meta(key);
+	if (raw === null || raw === undefined) return fallback;
+	const n = Number(raw);
+	if (!Number.isInteger(n) || n < 0)
+		throw new ApiError(502, `malformed /api/atlas/points manifest: ${key} ${raw}`);
+	return n;
+}
 
 /** The atlas's manifest of `space`, read once per entry. */
 export function atlasManifestOf(entry: Entry): AtlasManifest {
 	return entry.derive('atlas-manifest', ({ rows }) => {
 		const chunks = chunksOf(rows);
-		const count = Number(rows.meta('count') ?? 0);
-		if (!Number.isInteger(count) || count < 0)
-			throw new ApiError(502, `malformed /api/atlas/points manifest: count ${rows.meta('count')}`);
-		const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-		for (const c of chunks) {
-			if (!c.box) continue;
-			box.minX = Math.min(box.minX, c.box.minX);
-			box.minY = Math.min(box.minY, c.box.minY);
-			box.maxX = Math.max(box.maxX, c.box.maxX);
-			box.maxY = Math.max(box.maxY, c.box.maxY);
-		}
 		const space = rows.meta('space');
 		return {
 			...(space ? { space } : {}),
-			count,
+			count: countMeta(rows, 'count', 0),
+			version: rows.meta('version') ? countMeta(rows, 'version', 0) : null,
 			chunks,
-			labels: metaOf(rows, 'labels', LabelsSchema, '/api/atlas/points'),
-			box: Number.isFinite(box.minX) ? box : { minX: 0, minY: 0, maxX: 1, maxY: 1 },
+			box: unionOf(chunks.map((c) => c.box)),
+			whole: countMeta(rows, 'whole', Number.MAX_SAFE_INTEGER),
+			detail: countMeta(rows, 'detail', 0),
 		};
 	});
 }
 
+/** Whether a space of `manifest` is drawn from its sample first: past the points a page reads whole. */
+export const isSampled = (manifest: AtlasManifest): boolean => manifest.count > manifest.whole;
+
 /** The float16 bits of NaN: a point not yet arrived has no position. */
 const F16_NAN = 0x7e00;
 
+/** The box a chunk's or a sample's own metadata says its points lie in, or null. */
+function boxOfMeta(table: Rows['table']): Box | null {
+	const md = table.schema.metadata;
+	const [minX, minY, maxX, maxY] = ['min_x', 'min_y', 'max_x', 'max_y'].map((k) =>
+		md.has(k) ? Number(md.get(k)) : Number.NaN,
+	) as [number, number, number, number];
+	return [minX, minY, maxX, maxY].every(Number.isFinite) ? { minX, minY, maxX, maxY } : null;
+}
+
 /**
- * A space's points as its chunks arrive: one array per column for every point the manifest counts, each chunk written
- * at its place in the manifest's order (the points before it in the manifest come first, whichever chunk arrived
- * first), so a point's index is the same however its chunks arrived and the same as the whole table's scan order. Each
- * chunk's own dictionaries are read against the manifest's labels (a channel) or one list of the docs seen
- * (`docs`, `docFiles`), so a code means one thing across chunks.
+ * A space's points as they arrive, in arrays of a fixed size whose indices do not move while a point is held.
+ *
+ * A space within the points a page reads whole ({@link AtlasManifest.whole}) is laid out in the manifest's order: each
+ * chunk at its place (the rows before it in the manifest come first, whichever chunk arrived first), so a point's index
+ * is the same however its chunks arrived. A space past it is **sampled**: its sample's points first, then an arena of
+ * slots, each the size of the manifest's largest chunk and as many as {@link AtlasManifest.detail} points hold, into
+ * which the chunks that fill the view are written, one a slot, and from which they are released when the view leaves
+ * them ({@link AtlasAssembly.wanted}, {@link AtlasAssembly.release}). A slot fits any chunk, so a chunk the view wants
+ * always finds room once those it no longer wants are released, whatever the sizes held before (a fragment's last chunk
+ * is short, and a chunk's rows with no position are no points); a sample point whose chunk is held is not drawn, since
+ * the chunk draws it. Each chunk's own dictionaries are read against
+ * one list per channel and of the docs seen, so a code means one thing across chunks.
  */
 export class AtlasAssembly {
 	readonly manifest: AtlasManifest;
+	/** Whether the space is drawn from its sample first. */
+	readonly sampled: boolean;
 	readonly #view: ReturnType<typeof activeView>;
 	readonly #space: AtlasSpace;
-	readonly #at = new Map<string, number>();
-	readonly #filled = new Set<string>();
+	readonly #order = new Map<string, number>();
+	/** Where each placed chunk lies: its first index and the indices it may take. */
+	readonly #placed = new Map<string, { at: number; size: number }>();
+	/** How many points each written chunk holds. */
+	readonly #filled = new Map<string, number>();
+	/** The points a slot of the detail arena holds, and the first index of each slot free, lowest last. */
+	#slot = 0;
+	#free: number[] = [];
+	/** The sample's points, by the chunk whose rows they are. */
+	readonly #sampleOf = new Map<string, Uint32Array>();
+	/** The cluster and channel codes of the sample points a held chunk hides, kept to be drawn again at its release: a
+	 *  hidden point has none, so no legend counts it and no cluster's selection takes it. */
+	readonly #hiddenCodes = new Map<
+		string,
+		{ cluster: Int32Array; channels: Record<string, Int32Array> }
+	>();
+	/** The boxes chunks said of themselves, and those their sample points bound. */
+	readonly #learned = new Map<string, Box>();
+	readonly #sampleBox = new Map<string, Box>();
+	readonly #sampleCount: number;
 	readonly #docIndex = new Map<string, number>();
 	readonly #labelIndex: Record<string, Map<string, number>> = {};
+	readonly #seen = new Set<string>();
 	readonly #points: AtlasPoints;
 	#hasRowid = false;
 	#hasCluster = false;
 
-	constructor(manifest: AtlasManifest, view: ReturnType<typeof activeView>, space: AtlasSpace) {
+	constructor(
+		manifest: AtlasManifest,
+		view: ReturnType<typeof activeView>,
+		space: AtlasSpace,
+		sample: Entry | null = null,
+	) {
 		this.manifest = manifest;
 		this.#view = view;
 		this.#space = space;
-		let at = 0;
-		for (const chunk of manifest.chunks) {
-			this.#at.set(chunk.id, at);
-			at += chunk.rows;
+		this.sampled = sample !== null;
+		manifest.chunks.forEach((chunk, i) => this.#order.set(chunk.id, i));
+		const sampleTable = sample?.rows.table ?? null;
+		this.#sampleCount = sampleTable
+			? Number(sampleTable.schema.metadata.get('count') ?? sampleTable.numRows)
+			: 0;
+		let n: number;
+		if (this.sampled) {
+			this.#slot = Math.max(1, ...manifest.chunks.map((chunk) => chunk.rows));
+			const slots = Math.floor(manifest.detail / this.#slot);
+			n = this.#sampleCount + slots * this.#slot;
+			for (let k = slots - 1; k >= 0; k--) this.#free.push(this.#sampleCount + k * this.#slot);
+		} else {
+			let at = 0;
+			for (const chunk of manifest.chunks) {
+				this.#placed.set(chunk.id, { at, size: chunk.rows });
+				at += chunk.rows;
+			}
+			n = at;
 		}
-		const n = manifest.count;
 		const keys: Record<string, number[]> = {};
 		for (const field of view.keyFields)
 			if (field !== view.docKeyField) keys[field] = new Array<number>(n).fill(Number.NaN);
 		const channels: Record<string, DictColumn> = {};
-		for (const [name, labels] of Object.entries(manifest.labels)) {
-			channels[name] = { codes: new Int32Array(n).fill(-1), labels: [...labels] };
-			this.#labelIndex[name] = new Map(labels.map((label, i) => [label, i]));
+		for (const name of view.atlasChannels(space)) {
+			channels[name] = { codes: new Int32Array(n).fill(-1), labels: [] };
+			this.#labelIndex[name] = new Map();
 		}
 		this.#points = {
 			count: n,
+			total: manifest.count,
 			x: new Float32Array(n).fill(Number.NaN),
 			y: new Float32Array(n).fill(Number.NaN),
 			xBits: new Uint16Array(n).fill(F16_NAN),
@@ -808,8 +890,10 @@ export class AtlasAssembly {
 			keys,
 			channels,
 			loaded: new Uint8Array(n),
+			...(this.sampled ? { sample: this.#sampleCount } : {}),
 			...(manifest.space ? { space: manifest.space } : {}),
 		};
+		if (sampleTable) this.#addSample(sampleTable);
 	}
 
 	/** The bytes its arrays hold (counted with the manifest's entry). */
@@ -823,22 +907,229 @@ export class AtlasAssembly {
 		);
 	}
 
-	/** Whether the chunk `id` has been written. */
+	/** Whether the chunk `id` is written and held. */
 	has(id: string): boolean {
 		return this.#filled.has(id);
 	}
 
-	/** Write `chunk`'s points (its entry, `/api/atlas/points/{chunk}`) at its place: the range of indices it filled, or
-	 *  null where it was written already or is not the manifest's. */
+	/** The sample's points that are rows of the chunk `id` (none where the space is not sampled). */
+	samplePoints(id: string): Uint32Array {
+		return this.#sampleOf.get(id) ?? new Uint32Array();
+	}
+
+	/** The chunks written and held. */
+	held(): string[] {
+		return [...this.#filled.keys()];
+	}
+
+	/** The box `chunk`'s points lie in: the manifest's, else what the chunk said of itself, else what its sample points
+	 *  bound (a box that may be smaller than its chunk's), else null. */
+	boxOf(chunk: ChunkRef): Box | null {
+		return chunk.box ?? this.#learned.get(chunk.id) ?? this.#sampleBox.get(chunk.id) ?? null;
+	}
+
+	/** The box every point the page knows of lies in: the manifest's, else the one the sample and the chunks arrived
+	 *  bound (which grows as they arrive), else the unit square. */
+	get box(): Box {
+		return (
+			this.manifest.box ??
+			unionOf([...this.#sampleBox.values(), ...this.#learned.values()]) ?? {
+				minX: 0,
+				minY: 0,
+				maxX: 1,
+				maxY: 1,
+			}
+		);
+	}
+
+	/** The points the space holds as far as the page knows: every point of a chunk written, and the rows of the rest. */
+	get total(): number {
+		if (this.sampled) return this.manifest.count;
+		let n = 0;
+		for (const chunk of this.manifest.chunks) n += this.#filled.get(chunk.id) ?? chunk.rows;
+		return n;
+	}
+
+	/**
+	 * The chunks the view `view` (every point, where null) should hold. Whole: each whose box meets it, or that has none.
+	 * Sampled: those whose box meets it, ranked by how many of their sample points lie in it (equals in the manifest's
+	 * order), as many as the arena has slots; so where a table's rows lie in spatial order a zoom fills the
+	 * view whole, where they do not the chunks that add the most points to it come first, and one view always wants the
+	 * same chunks, so a view returned to is drawn from the chunks it had.
+	 */
+	wanted(view: Box | null): Set<string> {
+		const meets = (box: Box | null): boolean =>
+			view === null || box === null || overlaps(box, view);
+		if (!this.sampled)
+			return new Set(this.manifest.chunks.filter((c) => meets(c.box)).map((c) => c.id));
+		const p = this.#points;
+		const ranked: { chunk: ChunkRef; score: number; order: number }[] = [];
+		for (const chunk of this.manifest.chunks) {
+			if (!meets(this.boxOf(chunk))) continue;
+			const mine = this.#sampleOf.get(chunk.id);
+			let score = 0;
+			if (mine) {
+				if (view === null) score = mine.length;
+				else
+					for (const i of mine) {
+						const x = p.x[i]!;
+						const y = p.y[i]!;
+						if (x >= view.minX && x <= view.maxX && y >= view.minY && y <= view.maxY) score += 1;
+					}
+			}
+			ranked.push({ chunk, score, order: this.#order.get(chunk.id) ?? 0 });
+		}
+		ranked.sort((a, b) => b.score - a.score || a.order - b.order);
+		const slots = (this.#points.count - this.#sampleCount) / this.#slot;
+		return new Set(ranked.slice(0, slots).map(({ chunk }) => chunk.id));
+	}
+
+	/** Write `chunk`'s points (its entry, `/api/atlas/points/{chunk}`) at its place, or in a free slot of the detail
+	 *  arena: the range of indices it filled, or null where it was written already, is not the manifest's, or every slot
+	 *  is held (a chunk the view wants finds one once those it left are released). */
 	add(chunk: ChunkRef, entry: Entry): [number, number] | null {
-		const at = this.#at.get(chunk.id);
-		if (at === undefined || this.#filled.has(chunk.id)) return null;
-		const part = decodeAtlasPoints(entry.rows.table, this.#view, this.#space);
-		if (part.count !== chunk.rows)
+		if (this.#filled.has(chunk.id) || !this.#order.has(chunk.id)) return null;
+		const table = entry.rows.table;
+		const part = decodeAtlasPoints(table, this.#view, this.#space);
+		if (part.count > chunk.rows)
 			throw new ApiError(
 				502,
-				`malformed /api/atlas/points chunk: ${part.count} points where the manifest lists ${chunk.rows}`,
+				`malformed /api/atlas/points chunk: ${part.count} points where the manifest lists ${chunk.rows} rows`,
 			);
+		const free = this.sampled ? this.#free.pop() : undefined;
+		if (this.sampled && free === undefined) return null;
+		const place = free !== undefined ? { at: free, size: this.#slot } : this.#placed.get(chunk.id)!;
+		this.#placed.set(chunk.id, place);
+		this.#write(part, place.at);
+		this.#filled.set(chunk.id, part.count);
+		const box = boxOfMeta(table);
+		if (box) this.#learned.set(chunk.id, box);
+		const p = this.#points;
+		p.loaded!.fill(1, place.at, place.at + part.count);
+		const hidden = this.#sampleOf.get(chunk.id);
+		if (hidden && hidden.length > 0) {
+			const kept = {
+				cluster: Int32Array.from(hidden, (i) => p.cluster![i]!),
+				channels: {} as Record<string, Int32Array>,
+			};
+			for (const [name, column] of Object.entries(p.channels))
+				kept.channels[name] = Int32Array.from(hidden, (i) => column.codes[i]!);
+			this.#hiddenCodes.set(chunk.id, kept);
+			for (const i of hidden) {
+				p.loaded![i] = 0;
+				p.cluster![i] = -1;
+				for (const column of Object.values(p.channels)) column.codes[i] = -1;
+			}
+		}
+		return [place.at, place.at + part.count];
+	}
+
+	/** Let go of the held chunk `id` of a sampled space: its indices emptied and given back to the arena, and its sample
+	 *  points drawn again. The range it held, or null where it held none. */
+	release(id: string): [number, number] | null {
+		const place = this.#placed.get(id);
+		if (!this.sampled || !place || !this.#filled.has(id)) return null;
+		const count = this.#filled.get(id)!;
+		this.#filled.delete(id);
+		this.#placed.delete(id);
+		const p = this.#points;
+		const [from, to] = [place.at, place.at + place.size];
+		p.loaded!.fill(0, from, to);
+		p.x.fill(Number.NaN, from, to);
+		p.y.fill(Number.NaN, from, to);
+		p.xBits.fill(F16_NAN, from, to);
+		p.yBits.fill(F16_NAN, from, to);
+		p.doc.fill(-1, from, to);
+		p.rowid!.fill(Number.NaN, from, to);
+		p.cluster!.fill(-1, from, to);
+		for (const column of Object.values(p.keys)) column.fill(Number.NaN, from, to);
+		for (const column of Object.values(p.channels)) column.codes.fill(-1, from, to);
+		const hidden = this.#sampleOf.get(id) ?? new Uint32Array();
+		const kept = this.#hiddenCodes.get(id);
+		this.#hiddenCodes.delete(id);
+		hidden.forEach((i, k) => {
+			p.loaded![i] = 1;
+			if (!kept) return;
+			p.cluster![i] = kept.cluster[k]!;
+			for (const [name, codes] of Object.entries(kept.channels)) {
+				const column = p.channels[name];
+				if (column) column.codes[i] = codes[k]!;
+			}
+		});
+		this.#free.push(from);
+		this.#free.sort((a, b) => b - a);
+		return [from, from + count];
+	}
+
+	/** The points as they stand: a new value over the same arrays, so a view that compares what it was given sees each
+	 *  arrival (its typed arrays are new views onto the same buffers). */
+	points(): AtlasPoints {
+		const p = this.#points;
+		const channels: Record<string, DictColumn> = {};
+		for (const [name, column] of Object.entries(p.channels))
+			if (this.#seen.has(name))
+				channels[name] = { codes: column.codes.subarray(0), labels: [...column.labels] };
+		const out: AtlasPoints = {
+			...p,
+			total: this.total,
+			x: p.x.subarray(0),
+			y: p.y.subarray(0),
+			xBits: p.xBits.subarray(0),
+			yBits: p.yBits.subarray(0),
+			doc: p.doc.subarray(0),
+			docs: [...p.docs],
+			docFiles: [...p.docFiles!],
+			loaded: p.loaded!.subarray(0),
+			channels,
+		};
+		if (!this.#hasRowid) delete out.rowid;
+		if (this.#hasCluster) out.cluster = p.cluster!.subarray(0);
+		else delete out.cluster;
+		return out;
+	}
+
+	/** The sample's points at the arrays' start, each put under the chunk whose rows it is (by its fragment and live-row
+	 *  offset), with the box they bound as that chunk's until it says its own. */
+	#addSample(table: Rows['table']): void {
+		const part = decodeAtlasPoints(table, this.#view, this.#space);
+		this.#write(part, 0);
+		this.#points.loaded!.fill(1, 0, part.count);
+		const fragments = table.getChild('fragment');
+		const offsets = table.getChild('offset');
+		if (!fragments || !offsets) return;
+		const byFragment = new Map<number, ChunkRef[]>();
+		for (const chunk of this.manifest.chunks) {
+			const list = byFragment.get(chunk.fragment) ?? [];
+			list.push(chunk);
+			byFragment.set(chunk.fragment, list);
+		}
+		const members = new Map<string, number[]>();
+		for (let i = 0; i < part.count; i++) {
+			const offset = Number(offsets.get(i));
+			const chunk = byFragment
+				.get(Number(fragments.get(i)))
+				?.find((c) => c.start <= offset && offset < c.end);
+			if (!chunk) continue;
+			const list = members.get(chunk.id) ?? [];
+			list.push(i);
+			members.set(chunk.id, list);
+		}
+		const p = this.#points;
+		for (const [id, list] of members) {
+			this.#sampleOf.set(id, Uint32Array.from(list));
+			const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+			for (const i of list) {
+				box.minX = Math.min(box.minX, p.x[i]!);
+				box.minY = Math.min(box.minY, p.y[i]!);
+				box.maxX = Math.max(box.maxX, p.x[i]!);
+				box.maxY = Math.max(box.maxY, p.y[i]!);
+			}
+			if (Number.isFinite(box.minX)) this.#sampleBox.set(id, box);
+		}
+	}
+
+	/** `part`'s values written from index `at`. */
+	#write(part: AtlasPoints, at: number): void {
 		const p = this.#points;
 		p.xBits.set(part.xBits, at);
 		p.yBits.set(part.yBits, at);
@@ -871,6 +1162,7 @@ export class AtlasAssembly {
 			const into = p.channels[name];
 			const index = this.#labelIndex[name];
 			if (!into || !index) continue;
+			this.#seen.add(name);
 			const codeOf = column.labels.map((label) => {
 				let code = index.get(label);
 				if (code === undefined) {
@@ -882,47 +1174,20 @@ export class AtlasAssembly {
 			});
 			for (let i = 0; i < part.count; i++) into.codes[at + i] = codeOf[column.codes[i]!] ?? -1;
 		}
-		p.loaded!.fill(1, at, at + part.count);
-		this.#filled.add(chunk.id);
-		return [at, at + part.count];
-	}
-
-	/** The points as they stand: a new value over the same arrays, so a view that compares what it was given sees each
-	 *  arrival (its typed arrays are new views onto the same buffers). */
-	points(): AtlasPoints {
-		const p = this.#points;
-		const channels: Record<string, DictColumn> = {};
-		for (const [name, column] of Object.entries(p.channels))
-			channels[name] = { codes: column.codes.subarray(0), labels: [...column.labels] };
-		const out: AtlasPoints = {
-			...p,
-			x: p.x.subarray(0),
-			y: p.y.subarray(0),
-			xBits: p.xBits.subarray(0),
-			yBits: p.yBits.subarray(0),
-			doc: p.doc.subarray(0),
-			docs: [...p.docs],
-			docFiles: [...p.docFiles!],
-			loaded: p.loaded!.subarray(0),
-			channels,
-		};
-		if (!this.#hasRowid) delete out.rowid;
-		if (this.#hasCluster) out.cluster = p.cluster!.subarray(0);
-		else delete out.cluster;
-		return out;
 	}
 }
 
-/** The assembly of `space`'s points over the manifest `entry`: one per manifest, shared by every view of it and counted
- *  with its entry. */
+/** The assembly of `space`'s points over the manifest `entry` (and the space's `sample`, where it is drawn from one):
+ *  one per manifest, shared by every view of it and counted with its entry. */
 export function atlasAssemblyOf(
 	entry: Entry,
 	view: ReturnType<typeof activeView>,
 	space: AtlasSpace,
+	sample: Entry | null = null,
 ): AtlasAssembly {
 	return entry.derive(
-		`atlas-assembly ${view.id} ${space}`,
-		() => new AtlasAssembly(atlasManifestOf(entry), view, space),
+		`atlas-assembly ${view.id} ${space}${sample ? ` ${sample.version}` : ''}`,
+		() => new AtlasAssembly(atlasManifestOf(entry), view, space, sample),
 		(assembly) => assembly.bytes,
 	);
 }

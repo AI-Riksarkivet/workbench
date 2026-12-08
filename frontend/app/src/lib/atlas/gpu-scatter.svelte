@@ -3,7 +3,7 @@
 	import { vertexBufferFor, writeVertices, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 	import { d, type RenderPipeline } from '#lib/gpu/core/shaders.ts';
 	import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
-	import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
+	import { pipelinesCompiled } from '#lib/gpu/core/pipelines.ts';
 	import { Button } from '@riksarkivet/ui/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
@@ -87,6 +87,7 @@
 		xBits,
 		yBits,
 		fitBounds,
+		fitGrows = false,
 		baseRgb,
 		// aliased: a bare `state` binding shadows the `$state` rune (svelte error).
 		state: pointState,
@@ -113,6 +114,9 @@
 		xBits: Uint16Array; // raw float16 bits, length count — GPU position X
 		yBits: Uint16Array; // raw float16 bits, length count — GPU position Y
 		fitBounds: FitBounds; // data extent (from decoded f32 in AtlasMap) for fit()
+		/** Whether `fitBounds` is the extent of the points arrived so far, which grows as more arrive: refitted to while
+		 *  the reader has not moved the camera, never after. */
+		fitGrows?: boolean;
 		baseRgb: Uint8Array; // length 3*count or 4*count, per-point category RGB hue
 		state: Uint8Array; // length count, membership enum (0 NORMAL / 1 NOISE / 2 DIMMED / 3 HIDDEN)
 		filterAlpha: number; // 0..120 byte-scale opacity of DIMMED points (slider)
@@ -204,7 +208,7 @@
 	type GpuHandles = PointsInputs & { on: SurfaceGpu; pipeline: RenderPipeline };
 
 	/** The map's own inputs, and the device's dot pipeline reading them and the surface's view through a bind group. */
-	function initGpu(on: SurfaceGpu): GpuHandles {
+	function initGpu(on: SurfaceGpu, dots: RenderPipeline): GpuHandles {
 		const inputs = pointsInputs(on);
 		const group = on.root.createBindGroup(pointsLayout, {
 			u: inputs.uniforms,
@@ -212,7 +216,7 @@
 			cv: inputs.cover,
 			bits: inputs.coverBits,
 		});
-		return { on, pipeline: pipelinesOf(on, program).with(group), ...inputs };
+		return { on, pipeline: dots.with(group), ...inputs };
 	}
 
 	/** Run `work`'s uploads, made outside a frame, as this canvas's own (`#lib/gpu/frame.ts`). */
@@ -743,28 +747,44 @@
 			meter,
 			draw,
 			refused: (reason) => (gpuError = reason),
-			// Set up at open and again on the device made after a loss, from what the props hold.
+			// Set up at open and again on the device made after a loss, from what the props hold, once the dot pipeline
+			// is compiled: off the frame (`pipelinesCompiled`), which the atlas started when it began to read
+			// (`compileAhead`), so the first frame to draw points does not wait on the driver.
 			ready: (on) => {
 				gpuError = null;
-				gpu = initGpu(on);
-				ready = true;
-				upload(() => {
-					uploadPositions();
-					uploadBase();
-					uploadState();
-				});
-				lastXBits = xBits;
-				lastBaseRgb = baseRgb;
-				lastState = pointState;
-				if (!opened) {
-					fit();
-					lastFit = fitBounds;
-				}
-				opened = true;
-				gpuGeneration += 1;
+				pipelinesCompiled(on, program).then(
+					(dots) => {
+						// Closed, lost or set up again on another device while it compiled.
+						if (opening.gpu === on) setUp(on, dots);
+					},
+					(error: unknown) => {
+						if (opening.gpu === on)
+							gpuError = error instanceof Error ? error.message : String(error);
+					},
+				);
 			},
 			lost: () => dropGpu(false),
 		});
+		/** What `ready` does once the dot pipeline is there. */
+		function setUp(on: SurfaceGpu, dots: RenderPipeline): void {
+			gpu = initGpu(on, dots);
+			ready = true;
+			upload(() => {
+				uploadPositions();
+				uploadBase();
+				uploadState();
+			});
+			lastXBits = xBits;
+			lastBaseRgb = baseRgb;
+			lastState = pointState;
+			if (!opened) {
+				fit();
+				lastFit = fitBounds;
+			}
+			opened = true;
+			gpuGeneration += 1;
+			requestDraw();
+		}
 		surface = opening;
 		return () => {
 			dropGpu(true);
@@ -798,7 +818,9 @@
 	$effect(() => {
 		void fitBounds;
 		if (!ready || fitBounds === lastFit) return;
+		const grown = fitGrows && lastFit !== null;
 		lastFit = fitBounds;
+		if (grown && untrack(() => moved)) return;
 		fit();
 		requestDraw();
 	});

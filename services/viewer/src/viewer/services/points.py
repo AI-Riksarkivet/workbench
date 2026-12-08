@@ -14,6 +14,7 @@ wires this to the ``/api/atlas`` routes and keeps each chunk by its id.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -48,23 +49,28 @@ def _label_field(declared: Declared, present: set[str]) -> str | None:
     return next((f for f in declared.display.title if f != doc_key and f in present), None)
 
 
-def _doc_labels(doc_dict: pa.Array, doc_values: list[str], label_values: list[str | None] | None) -> list[str]:
+def _doc_labels(doc_dict: pa.Array, labels: pa.ChunkedArray | None) -> list[str]:
     """One label per distinct doc, aligned with the ``doc`` dictionary order.
 
     The map view colours/labels by document using a readable stem rather than
     the hashed doc key. The result is one value per dictionary entry, in
     dictionary order, so the frontend can index it by the same code it uses
     for ``doc``. Shipped in schema metadata (not a column: it has one entry
-    per distinct doc, not one per point).
+    per distinct doc, not one per point). A doc's label is its first row's,
+    found from the codes without a Python object a row: measured on pylance
+    15.0.0 and the scale reading's m1, a chunk of 32,768 rows built in 31 ms
+    when every row's doc and title became a Python string, most of it this.
     """
-    labels = doc_dict.dictionary.to_pylist()
-    if label_values is None:
-        return [str(d) for d in labels]
-    first: dict[str, str] = {}
-    for d, v in zip(doc_values, label_values, strict=True):
-        if d not in first:
-            first[d] = Path(str(v)).stem if v else d
-    return [first.get(d, d) for d in labels]
+    if not isinstance(doc_dict, pa.DictionaryArray):
+        raise TypeError(f"the doc column is encoded as a dictionary, not {doc_dict.type}")
+    keys = doc_dict.dictionary.to_pylist()
+    if labels is None:
+        return [str(d) for d in keys]
+    codes = doc_dict.indices.to_numpy(zero_copy_only=False)
+    present, first = np.unique(codes, return_index=True)
+    chosen = labels.take(pa.array(first)).to_pylist()
+    by_code = {int(code): (Path(str(value)).stem if value else keys[int(code)]) for code, value in zip(present, chosen, strict=True)}
+    return [by_code.get(code, str(key)) for code, key in enumerate(keys)]
 
 
 def _resolve_channels(space: AtlasSpace, present: set[str]) -> list[tuple[str, str]]:
@@ -108,18 +114,12 @@ class PointsPlan(BaseModel):
 
 
 class PointsChunk(BaseModel):
-    """One chunk of a space's points: its body, and what the manifest lists of it (its points, their bounding box as
-    drawn, and each channel's labels in the order the chunk's own dictionary holds them)."""
+    """One chunk of a space's points: its body, and how many points it holds (a row with no position is no point)."""
 
     model_config = ConfigDict(frozen=True)
 
     body: bytes
     rows: int
-    min_x: float
-    min_y: float
-    max_x: float
-    max_y: float
-    labels: dict[str, list[str]]
 
 
 def points_plan(declared: Declared, space: AtlasSpace, schema: pa.Schema) -> PointsPlan:
@@ -158,13 +158,18 @@ def points_plan(declared: Declared, space: AtlasSpace, schema: pa.Schema) -> Poi
     )
 
 
-def encode_points(plan: PointsPlan, schema: pa.Schema, read: pa.Table) -> PointsChunk:
-    """One chunk's rows (``read``: the plan's columns and ``_rowid``) as the points the map draws: those with a
-    position, float16 coordinates (about 3 significant digits, sub-pixel on a 2,000 px scatter, half the bytes on the wire
-    and in the GPU's vertex buffer), integer keys, the stable ``_rowid`` as ``rowid``, and the doc key and each channel as
+def encode_points(plan: PointsPlan, schema: pa.Schema, read: pa.Table, *, carried: Mapping[str, pa.Array] | None = None, **metadata: str) -> PointsChunk:
+    """Rows (``read``: the plan's columns and ``_rowid``) as the points the map draws: those with a position, float16
+    coordinates (about 3 significant digits, sub-pixel on a 2,000 px scatter, half the bytes on the wire and in the GPU's
+    vertex buffer), integer keys, the stable ``_rowid`` as ``rowid``, and the doc key and each channel as
     ``DICTIONARY<int32, utf8>`` of the chunk's own values, with ``docFiles`` in the metadata aligned with the ``doc``
-    dictionary."""
-    tbl = read.filter(compute("is_valid", read.column(plan.x)))
+    dictionary. ``carried`` columns (one value per row of ``read``) travel beside them, kept for the same points.
+
+    The metadata says the box the points lie in as drawn (``min_x``, ``min_y``, ``max_x``, ``max_y``: the float16 values'
+    extremes, absent where no point has a finite position), so a chunk's box travels with it and the page learns it from
+    the chunk itself; ``metadata`` adds to it."""
+    kept = compute("is_valid", read.column(plan.x))
+    tbl = read.filter(kept)
 
     def halves(name: str) -> pa.Array:
         arr = tbl.column(name).to_numpy(zero_copy_only=False).astype(np.float16)
@@ -174,8 +179,7 @@ def encode_points(plan: PointsPlan, schema: pa.Schema, read: pa.Table) -> Points
         return tbl.column(name).combine_chunks().cast(dtype)
 
     doc_dict = _dictionary(tbl.column(plan.doc_key))
-    label_values = tbl.column(plan.label_field).to_pylist() if plan.label_field else None
-    doc_files = _doc_labels(doc_dict, tbl.column(plan.doc_key).to_pylist(), label_values)
+    doc_files = _doc_labels(doc_dict, tbl.column(plan.label_field) if plan.label_field else None)
 
     xs, ys = halves(plan.x), halves(plan.y)
     arrays: list[pa.Array] = [xs, ys]
@@ -191,30 +195,22 @@ def encode_points(plan: PointsPlan, schema: pa.Schema, read: pa.Table) -> Points
     if plan.cluster is not None:
         arrays.append(ints(plan.cluster, pa.int32()))
         names.append("cluster")
-    labels: dict[str, list[str]] = {}
     for out_name, source_col in plan.channels:
-        encoded = _dictionary(tbl.column(source_col))
-        labels[out_name] = [str(v) for v in encoded.dictionary.to_pylist()]
-        arrays.append(encoded)
+        arrays.append(_dictionary(tbl.column(source_col)))
         names.append(out_name)
+    for name, values in (carried or {}).items():
+        arrays.append(values.filter(kept.combine_chunks() if isinstance(kept, pa.ChunkedArray) else kept))
+        names.append(name)
 
-    out_schema = pa.schema(
-        [pa.field(n, a.type) for n, a in zip(names, arrays, strict=True)],
-        metadata={b"count": str(tbl.num_rows).encode(), b"docFiles": json.dumps(doc_files).encode()},
-    )
-    body = encode_arrow_stream(pa.table(arrays, schema=out_schema))
     # The box of the positions as drawn (float16), so a view that holds a point holds the chunk it lies in.
     fx = xs.to_numpy(zero_copy_only=False).astype(np.float32)
     fy = ys.to_numpy(zero_copy_only=False).astype(np.float32)
     finite = np.isfinite(fx) & np.isfinite(fy)
     fx, fy = fx[finite], fy[finite]
-    empty = fx.size == 0
-    return PointsChunk(
-        body=body,
-        rows=tbl.num_rows,
-        min_x=0.0 if empty else float(fx.min()),
-        min_y=0.0 if empty else float(fy.min()),
-        max_x=0.0 if empty else float(fx.max()),
-        max_y=0.0 if empty else float(fy.max()),
-        labels=labels,
+    box = {} if fx.size == 0 else {"min_x": float(fx.min()), "min_y": float(fy.min()), "max_x": float(fx.max()), "max_y": float(fy.max())}
+    described = {"count": str(tbl.num_rows), "docFiles": json.dumps(doc_files), **{k: repr(v) for k, v in box.items()}, **metadata}
+    out_schema = pa.schema(
+        [pa.field(n, a.type) for n, a in zip(names, arrays, strict=True)],
+        metadata={k.encode(): v.encode() for k, v in described.items()},
     )
+    return PointsChunk(body=encode_arrow_stream(pa.table(arrays, schema=out_schema)), rows=tbl.num_rows)

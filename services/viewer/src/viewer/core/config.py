@@ -44,6 +44,16 @@ class ViewerSettings(GovernedMediaSettings):
     #: (`viewer.services.derived_views`) and reserved :data:`DERIVED_BUILD_BYTES` of the pod's memory budget, and a build
     #: past this many is refused with 503 and Retry-After. The chart sets it from `media.viewer.derivedBuilds`.
     derived_builds: int = Field(default=1, ge=1, le=8, alias="VIEWER_DERIVED_BUILDS")
+    #: The most points of one atlas space a page reads whole (every chunk, held as it arrives); a space past it is drawn
+    #: from its sample first, with detail filled in for the view. 1,048,576 holds the 1,000,000-point datasets of the scale
+    #: reading whole, as before, at about 89 MB of the page's 256 MiB store (`docs/PERFORMANCE.md` § The data path at scale).
+    #: The chart sets it from `media.viewer.atlasWholePoints`.
+    atlas_whole_points: int = Field(default=1_048_576, ge=1, le=16_777_216, alias="VIEWER_ATLAS_WHOLE_POINTS")
+    #: The most points of a space drawn from its sample the page holds in detail at once: the chunks that fill the view.
+    #: 131,072 is four full chunks, about 13 MB of the page's store, and keeps each showing of the points held (the sample
+    #: and the detail, recoloured whole) within a frame's budget at 10,000,000 points (`docs/design/data-path.md` §8.9).
+    #: The chart sets it from `media.viewer.atlasDetailPoints`.
+    atlas_detail_points: int = Field(default=131_072, ge=1, le=4_194_304, alias="VIEWER_ATLAS_DETAIL_POINTS")
     #: How long a signed media URL serves its object.
     media_url_ttl_seconds: int = Field(default=300, ge=10, le=3600, alias="VIEWER_MEDIA_URL_TTL_SECONDS")
 

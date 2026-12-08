@@ -4,9 +4,10 @@
  * `frontend/.oxlintrc.json`), so a release of it that breaks something breaks it here.
  *
  * A pipeline is made on the device's root (`root.createRenderPipeline`), named for its shader module (`<name> - Shader`),
- * built at once (`initSync`) rather than at its first draw, and kept with the device (`pipelines.ts`). What its shaders
- * read is a bind group layout's entries (`bindGroupLayout`, named in a body through `bound`), never a buffer or texture
- * of its own, so one pipeline serves every canvas that draws with it, each through a bind group of its own.
+ * compiled when it is built rather than at its first draw (at once, or off the frame: `pipelines.ts`), and kept with the
+ * device. What its shaders read is a bind group layout's entries (`bindGroupLayout`, named in a body through `bound`),
+ * never a buffer or texture of its own, so one pipeline serves every canvas that draws with it, each through a bind
+ * group of its own.
  *
  * Every shader body is WGSL in a `.wgsl` file of its own beside its renderer, and every one of them is in one registry
  * (`SHADERS`, Vite's `import.meta.glob` over `src/lib`, as text): a pipeline takes its bodies from it by name (`wgsl`),

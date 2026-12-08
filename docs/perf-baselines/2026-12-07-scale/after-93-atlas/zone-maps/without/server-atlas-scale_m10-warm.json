@@ -1,0 +1,99 @@
+{
+	"case": "server-atlas-scale_m10-warm",
+	"what": "the atlas's chunk list and every chunk, again, on the same stack",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "9fe599c1-dirty",
+	"taken": "2026-12-08T00:21:04+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 1.67,
+	"load_after": 1.67,
+	"store": {
+		"kind": "disk"
+	},
+	"reading": {
+		"viewer_start": {
+			"rss_mb": 647.7,
+			"peak_mb": 672.0
+		},
+		"list_first": {
+			"ms": 13.2,
+			"status": 200,
+			"bytes": 25416
+		},
+		"points": 10000000,
+		"whole": 1048576,
+		"chunks": 310,
+		"boxed_chunks": 0,
+		"viewer_after_list": {
+			"rss_mb": 647.9,
+			"peak_mb": 672.0
+		},
+		"sample_first": {
+			"ms": 63.6,
+			"status": 200,
+			"bytes": 1299168,
+			"points": 20000
+		},
+		"sample_repeat_ms": [
+			2.8,
+			3.3,
+			4.4
+		],
+		"viewer_after_sample": {
+			"rss_mb": 659.3,
+			"peak_mb": 738.9
+		},
+		"list_repeat_ms": [
+			2.8,
+			2.8,
+			1.9,
+			1.8,
+			3.2
+		],
+		"list_unchanged": {
+			"ms": 2.7,
+			"status": 304,
+			"bytes": 0
+		},
+		"every_chunk_first": {
+			"wall_s": 1.46,
+			"mb": 361.1,
+			"statuses": [
+				200
+			],
+			"p50_ms": 36.7,
+			"p95_ms": 49.8
+		},
+		"viewer_after_every_chunk_first": {
+			"rss_mb": 706.3,
+			"peak_mb": 738.9
+		},
+		"every_chunk_again": {
+			"wall_s": 1.45,
+			"mb": 361.1,
+			"statuses": [
+				200
+			],
+			"p50_ms": 36.3,
+			"p95_ms": 49.4
+		},
+		"viewer_after_every_chunk_again": {
+			"rss_mb": 705.6,
+			"peak_mb": 738.9
+		}
+	}
+}

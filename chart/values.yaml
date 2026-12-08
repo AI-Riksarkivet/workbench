@@ -452,6 +452,13 @@ media:
     # leaves two sources' pairs 1.9 MiB each, and each further build needs 352 MiB more of limit.
     answerBytes: 201326592
     derivedBuilds: 1
+    # The atlas's bounds (`docs/design/data-path.md` §8.9), part of every manifest's key and metadata: a space of more
+    # than `atlasWholePoints` points is drawn from its sample first, with at most `atlasDetailPoints` held in detail for
+    # the view. 1,048,576 reads the 1,000,000-point datasets of the scale reading whole at about 89 MB of the page's
+    # 256 MiB store; 131,072 is four full chunks, about 13 MB, and keeps each showing of a sampled space's points within
+    # a frame's budget at 10,000,000 points (`docs/PERFORMANCE.md` § The data path at scale).
+    atlasWholePoints: 1048576
+    atlasDetailPoints: 131072
     resources:
       requests: { cpu: 100m, memory: 512Mi }
       limits: { cpu: "1", memory: 2048Mi }

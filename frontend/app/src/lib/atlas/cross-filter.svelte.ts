@@ -64,15 +64,88 @@ export function buildKeyIndex(
 	return map;
 }
 
+/**
+ * A space's `descriptor-identity → point index` map, keyed only when it is first read: a search's hits projected onto
+ * the map, a selection restored, the active point ringed. The map adds each range of points as it arrives and reads
+ * nothing until then, so a load with no search keys no point. Measured on the scale reading's 1M read whole: keying the
+ * chunks of one showing took 200 of its 366 ms. The points of a range are keyed from the points last added, which an
+ * arriving range only extends; a range let go is dropped unkeyed (`without`).
+ */
+export class KeyIndex {
+	#keys = new Map<string, number>();
+	#pending: [number, number][] = [];
+	#points: AtlasPoints | null = null;
+
+	/** The points `[from, to)` of `pts`, keyed when the index is next read. */
+	add(pts: AtlasPoints, from: number, to: number): void {
+		this.#points = pts;
+		this.#pending.push([from, to]);
+	}
+
+	/** This index without the points `[from, to)` (a range let go), and with the
+	 *  points `restored` names drawn again in their place; what is still to be keyed stays so. */
+	without(from: number, to: number, restored: ReadonlyMap<string, number>): KeyIndex {
+		const next = new KeyIndex();
+		next.#points = this.#points;
+		for (const [f, t] of this.#pending) {
+			if (f < Math.min(t, from)) next.#pending.push([f, Math.min(t, from)]);
+			if (Math.max(f, to) < t) next.#pending.push([Math.max(f, to), t]);
+		}
+		for (const [key, i] of this.#keys) if (i < from || i >= to) next.#keys.set(key, i);
+		for (const [key, i] of restored) if (!next.#keys.has(key)) next.#keys.set(key, i);
+		return next;
+	}
+
+	get(key: string): number | undefined {
+		return this.#keyed().get(key);
+	}
+
+	/** The keys of the points `indices` (keying what is still to be keyed). */
+	keysOf(indices: ReadonlySet<number>): string[] {
+		const keys: string[] = [];
+		for (const [key, i] of this.#keyed()) if (indices.has(i)) keys.push(key);
+		return keys;
+	}
+
+	/** Whether any point is (or is to be) keyed, without keying them. */
+	get empty(): boolean {
+		return this.#keys.size === 0 && this.#pending.length === 0;
+	}
+
+	#keyed(): Map<string, number> {
+		const points = this.#points;
+		if (points)
+			for (const [from, to] of this.#pending.splice(0)) buildKeyIndex(points, from, to, this.#keys);
+		return this.#keys;
+	}
+}
+
 // `hitKey` lives in `#lib/explore/utils.ts` (single source); re-exported here so atlas
 // consumers keep importing it alongside `buildKeyIndex`. Its descriptor-identity
 // shape must stay in lock-step with `buildKeyIndex` above.
 export { hitKey };
 
+/** The codes, among a colour mode's `labels`, of the categories `hidden` names by label; `labels` is null for the
+ *  cluster mode, whose label is a cluster's id as text (`-1` its noise). */
+export function hiddenCodesOf(
+	hidden: ReadonlySet<string>,
+	labels: readonly string[] | null,
+): Set<number> {
+	const codes = new Set<number>();
+	if (labels === null) for (const label of hidden) codes.add(Number(label));
+	else labels.forEach((label, code) => hidden.has(label) && codes.add(code));
+	return codes;
+}
+
+/** The label the category `code` of a colour mode's `labels` is hidden by (null labels: the cluster mode). */
+export function hiddenLabelOf(code: number, labels: readonly string[] | null): string {
+	return labels === null ? String(code) : (labels[code] ?? '');
+}
+
 /** Shared sentinel for colour modes with nothing hidden. The store always
  *  reassigns the Map (never this Set), so a plain frozen-by-contract empty Set
  *  is safe to hand out — callers only ever read `.size` / `.has`. */
-const EMPTY: ReadonlySet<number> = new Set<number>();
+const EMPTY: ReadonlySet<string> = new Set<string>();
 
 class CrossFilter {
 	// All collection fields are `$state.raw` — every mutator below REPLACES the
@@ -102,12 +175,14 @@ class CrossFilter {
 	/** Where the pictures are drawn: at their cells' centres (the default) or at their points; part of the address and
 	 *  the saved views beside the switch. */
 	picturePlacement = $state<ThumbPlacement>('grid');
-	/** Per-colour-mode hidden codes (a code only means something within its own
-	 *  colour channel). Keyed by ColorBy; recoloured to background on the map. */
-	hiddenByMode = $state.raw<Map<ColorBy, Set<number>>>(new Map());
+	/** Per-colour-mode hidden categories, by their label (a cluster's id as text, `-1` its noise; a channel's value), not
+	 *  their code: a channel's codes are given in the order its labels arrive, which differs between two assemblies of
+	 *  the same points (chunks arriving in another order), so a code would name another category in the next. Keyed by
+	 *  ColorBy; recoloured to background on the map. */
+	hiddenByMode = $state.raw<Map<ColorBy, Set<string>>>(new Map());
 
 	/** Descriptor-identity → index for the CURRENT space (rebuilt on space swap). */
-	keyToIndex = $state.raw<Map<string, number>>(new Map());
+	keyToIndex = $state.raw<KeyIndex>(new KeyIndex());
 
 	get hasSelection(): boolean {
 		return this.selectedIds.size > 0;
@@ -115,8 +190,8 @@ class CrossFilter {
 	get hasFilter(): boolean {
 		return this.filteredIds !== null;
 	}
-	/** Hidden codes for the CURRENT colour mode (shared EMPTY set if none). */
-	get hidden(): ReadonlySet<number> {
+	/** Hidden labels for the CURRENT colour mode (shared EMPTY set if none). */
+	get hidden(): ReadonlySet<string> {
 		return this.hiddenByMode.get(this.colorBy) ?? EMPTY;
 	}
 
@@ -142,16 +217,19 @@ class CrossFilter {
 
 	/** Replace the map selection with an explicit FULL index set (no truncation). */
 	setSelectedIndices(idx: readonly number[]): void {
+		this.#selectedKeys = null;
 		this.selectedIds = new Set(idx);
 	}
 
 	clearSelection(): void {
+		this.#selectedKeys = null;
 		if (this.selectedIds.size > 0) this.selectedIds = new Set();
 	}
 
 	/** Select every point in a cluster — a first-class lasso-equivalent.
 	 *  `clusters` is `ArrayLike<number>` (an `Int32Array` from the points payload). */
 	selectCluster(clusterId: number, clusters: ArrayLike<number>): void {
+		this.#selectedKeys = null;
 		const next = new Set<number>();
 		for (let i = 0; i < clusters.length; i++) {
 			if (clusters[i] === clusterId) next.add(i);
@@ -163,14 +241,14 @@ class CrossFilter {
 		this.space = s;
 	}
 
-	/** Toggle a code's visibility on the map for the CURRENT colour mode
+	/** Toggle a category's visibility on the map for the CURRENT colour mode, by its label
 	 *  (reassigns Set + Map so reactivity fires). */
-	toggleHidden(code: number): void {
+	toggleHidden(label: string): void {
 		const mode = this.colorBy;
 		const cur = this.hiddenByMode.get(mode) ?? EMPTY;
 		const next = new Set(cur);
-		if (next.has(code)) next.delete(code);
-		else next.add(code);
+		if (next.has(label)) next.delete(label);
+		else next.add(label);
 		const nextMap = new Map(this.hiddenByMode);
 		if (next.size > 0) nextMap.set(mode, next);
 		else nextMap.delete(mode); // keep the map clean → getter falls back to EMPTY
@@ -186,8 +264,26 @@ class CrossFilter {
 		this.hiddenByMode = nextMap;
 	}
 
+	/** Forget the points `[from, to)`, given up by the map (a sampled space's detail the view left): no key names them,
+	 *  and the selection and the filter no longer hold them, so the indices may be given to other points. A key one of
+	 *  them named is named again by `restored` (the sample's points drawn again in their place). */
+	forgetRange(from: number, to: number, restored: Map<string, number>): void {
+		this.keyToIndex = this.keyToIndex.without(from, to, restored);
+		const outside = (ids: Set<number>): Set<number> =>
+			new Set([...ids].filter((i) => i < from || i >= to));
+		if ([...this.selectedIds].some((i) => i >= from && i < to))
+			this.selectedIds = outside(this.selectedIds);
+		if (this.filteredIds !== null) this.filteredIds = outside(this.filteredIds);
+	}
+
 	/** Which dataset's space the selection indexes, so the same points loaded again keep it. */
 	#universe: string | null = null;
+	/** The assembly the indices are of: another one of the same universe (a table version found again, a manifest the
+	 *  store let go and read again) lays the same rows at other indices. */
+	#layout: object | null = null;
+	/** The selection's rows by their identity keys, kept while a selection made in one assembly is projected onto
+	 *  another, whose points arrive chunk by chunk; null once the reader picks again. */
+	#selectedKeys: string[] | null = null;
 
 	/** The hits the filter was projected from, so points of the same universe that arrive later are projected too. */
 	#hits: Rows | null = null;
@@ -195,14 +291,29 @@ class CrossFilter {
 	/** Reset everything tied to the loaded universe (`universe`, the dataset and space the points are of)
 	 *  when it changes. The same points loaded again (a panel remounted by the dock when it is moved,
 	 *  maximized or popped out) keep the selection, the filter and what is hidden. */
-	resetForSpace(keyToIndex: Map<string, number>, universe: string): void {
+	resetForSpace(keyToIndex: KeyIndex, universe: string, layout: object): void {
+		const before = this.keyToIndex;
 		this.keyToIndex = keyToIndex;
 		if (this.#universe === universe) {
+			// The same rows laid out afresh: the selection is carried by their keys, not their old indices.
+			if (layout !== this.#layout && this.#selectedKeys === null && this.selectedIds.size > 0)
+				this.#selectedKeys = before.keysOf(this.selectedIds);
+			this.#layout = layout;
+			if (this.#selectedKeys !== null) {
+				const next = new Set<number>();
+				for (const key of this.#selectedKeys) {
+					const i = keyToIndex.get(key);
+					if (i !== undefined) next.add(i);
+				}
+				this.selectedIds = next;
+			}
 			// More of the same points (a chunk arrived): the filter holds the ones of them the search found.
 			if (this.#hits && this.filteredIds !== null) this.setFilteredFromHits(this.#hits);
 			return;
 		}
 		this.#universe = universe;
+		this.#layout = layout;
+		this.#selectedKeys = null;
 		this.selectedIds = new Set();
 		this.#hits = null;
 		this.filteredIds = null;

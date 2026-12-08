@@ -1,0 +1,173 @@
+{
+	"case": "server-atlas-scale_m10-s3-20ms-cold",
+	"what": "the atlas's chunk list and every chunk, on a stack that answered nothing",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "9fe599c1-dirty",
+	"taken": "2026-12-08T00:45:26+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 2.69,
+	"load_after": 2.82,
+	"store": {
+		"kind": "s3",
+		"server": "RustFS (.localbin/rustfs) on the loopback",
+		"injected_latency_ms": 20,
+		"requests": {
+			"GET": 5743,
+			"HEAD": 13
+		},
+		"requests_total": 5756,
+		"bytes_answered": 323848566,
+		"first_requests": [
+			"GET /scale?list-type=2&prefix=scale%2F__manifest%2F_versions%2F 4601",
+			"GET /scale/scale/__manifest/_versions/18446744073709551597.manifest 824",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale?list-type=2&prefix=scale%2Fc25820a0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale/scale/c25820a0_m10%24chunks/_versions/18446744073709551603.manifest 4298",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale?list-type=2&prefix=scale%2Fad30e961_m10%24documents%2F_versions%2F 528",
+			"GET /scale/scale/ad30e961_m10%24documents/_versions/18446744073709551614.manifest 1614",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale?list-type=2&prefix=scale%2Fc25820a0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale?list-type=2&prefix=scale%2Fc25820a0_m10%24chunks%2F_versions%2F 3283",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/111110000000001011001010e68d294e1fa052969d2d68e695.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/1011111101100011010110108c67ca4caeb6491898679ee5b5.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/0010100110101001111101107c310c445eaa0f7b2ed8e6fe9b.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/01000101011110111001010196f7a0445ca45cdde85f21ca88.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/010110010011000101101100fe14ac4eabb719fb62c1adda91.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/1110111111100100101110107d7e88474a82e5e7900b7b1766.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/010100101101000000100101751c35457a8a3b78d89b83e7da.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/10010010000000000100110000785a4692a36f83616f0bc71f.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/000100101110101100001110fd59d74ef5bde70e50e97b1462.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/1011001001010000011010106361d744c8bd7b7e146e7a9566.lance 65536",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/111110000000001011001010e68d294e1fa052969d2d68e695.lance 3908",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/111110000000001011001010e68d294e1fa052969d2d68e695.lance 980",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/1011111101100011010110108c67ca4caeb6491898679ee5b5.lance 3908",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/0010100110101001111101107c310c445eaa0f7b2ed8e6fe9b.lance 3908",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/0010100110101001111101107c310c445eaa0f7b2ed8e6fe9b.lance 3908",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/10010010000000000100110000785a4692a36f83616f0bc71f.lance 3908",
+			"GET /scale/scale/c25820a0_m10%24chunks/data/10010010000000000100110000785a4692a36f83616f0bc71f.lance 3908"
+		]
+	},
+	"reading": {
+		"viewer_start": {
+			"rss_mb": 242.7,
+			"peak_mb": 242.7
+		},
+		"list_first": {
+			"ms": 6125.8,
+			"status": 200,
+			"bytes": 25416
+		},
+		"points": 10000000,
+		"whole": 1048576,
+		"chunks": 310,
+		"boxed_chunks": 0,
+		"viewer_after_list": {
+			"rss_mb": 314.8,
+			"peak_mb": 314.8
+		},
+		"sample_first": {
+			"ms": 229.6,
+			"status": 200,
+			"bytes": 1299168,
+			"points": 20000
+		},
+		"sample_repeat_ms": [
+			30.2,
+			27.9,
+			27.9
+		],
+		"viewer_after_sample": {
+			"rss_mb": 342.5,
+			"peak_mb": 406.1
+		},
+		"list_repeat_ms": [
+			28.8,
+			28.1,
+			29.2,
+			31.3,
+			28.1
+		],
+		"list_unchanged": {
+			"ms": 29.9,
+			"status": 304,
+			"bytes": 0
+		},
+		"every_chunk_first": {
+			"wall_s": 2.73,
+			"mb": 361.1,
+			"statuses": [
+				200
+			],
+			"p50_ms": 68.0,
+			"p95_ms": 86.3
+		},
+		"viewer_after_every_chunk_first": {
+			"rss_mb": 555.1,
+			"peak_mb": 571.7
+		},
+		"every_chunk_again": {
+			"wall_s": 2.83,
+			"mb": 361.1,
+			"statuses": [
+				200
+			],
+			"p50_ms": 71.3,
+			"p95_ms": 86.7
+		},
+		"viewer_after_every_chunk_again": {
+			"rss_mb": 562.1,
+			"peak_mb": 583.6
+		}
+	}
+}

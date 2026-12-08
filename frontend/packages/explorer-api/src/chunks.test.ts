@@ -48,13 +48,36 @@ describe('ChunkReader', () => {
 			},
 			() => {},
 			(ref) => failed.push(ref.id),
-			6,
+			{ limit: 6 },
 		);
 		reader.want(() => true);
 		await expect.poll(() => asked).toEqual(['gone', 'next']);
 		reader.want(() => true);
 		expect(asked).toEqual(['gone', 'next']);
 		expect(failed).toEqual(['gone']);
+		reader.dispose();
+	});
+
+	it('reads on past the chunks its caller already has, though it let them go', async () => {
+		const asked: string[] = [];
+		const kept = new Set<string>();
+		const reader = new ChunkReader(
+			'test-chunk-kept',
+			[chunk('a', 5), chunk('b', 5), chunk('c', 5)],
+			(ref) => {
+				asked.push(ref.id);
+				return Promise.resolve(new Uint8Array());
+			},
+			(ref) => {
+				kept.add(ref.id);
+				reader.release(ref.id);
+			},
+			() => {},
+			{ limit: 6, has: (id) => kept.has(id) },
+		);
+		reader.want(() => true);
+		await expect.poll(() => [...kept]).toEqual(['a', 'b', 'c']);
+		expect(asked).toEqual(['a', 'b', 'c']);
 		reader.dispose();
 	});
 });

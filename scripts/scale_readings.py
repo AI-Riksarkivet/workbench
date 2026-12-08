@@ -7,7 +7,8 @@ read once for each ``--latency-ms``, or both in turn) it writes the datasets the
 on the loopback, on ports of its own so a `make local` beside it is untouched, `scripts/scale_stack.py`) reading only
 those datasets, takes a reading, and stops the stack, three times:
 
-- **server**: on a stack that has answered nothing (``-cold``), the atlas's chunk list and every chunk; then table pages,
+- **server**: on a stack that has answered nothing (``-cold``), the atlas's chunk list, its sample where the space is past
+  what a page reads whole, and every chunk; then table pages,
   sorted pages and full-text pages, first and repeated, and the search service's full-text search; the same again on that
   stack (``-warm``); then 1, 8, 32 and 64 readers at once of pages, full-text pages and sorted pages. The viewer's memory (its resident set and its peak, from
   ``/proc``) after each.
@@ -221,8 +222,19 @@ def _atlas(stack: Stack, dataset: str, client: httpx.Client) -> dict[str, Any]:
     chunks = _table(response.content)
     metadata = chunks.schema.metadata or {}
     out["points"] = int(metadata[b"count"]) if b"count" in metadata else None
+    out["whole"] = int(metadata[b"whole"]) if b"whole" in metadata else None
     out["chunks"] = chunks.num_rows
+    out["boxed_chunks"] = sum(1 for box in chunks.column("min_x").to_pylist() if box is not None) if "min_x" in chunks.column_names else 0
     out["viewer_after_list"] = _memory(viewer)
+    # A space past what a page reads whole is drawn from its sample first: its first read, as the page asks it next.
+    if out["points"] is not None and out["whole"] is not None and out["points"] > out["whole"]:
+        # Read at the table version the chunk list was planned at, as the page asks it.
+        at = f"{stack.viewer}/atlas/sample?dataset={_quote(dataset)}&version={int(metadata[b'version'])}"
+        sampled, ms = _timed(client, at)
+        drawn = _table(sampled.content).num_rows if sampled.status_code == 200 else None
+        out["sample_first"] = {"ms": ms, "status": sampled.status_code, "bytes": len(sampled.content), "points": drawn}
+        out["sample_repeat_ms"] = [_timed(client, at)[1] for _ in range(3)]
+        out["viewer_after_sample"] = _memory(viewer)
     out["list_repeat_ms"] = [_timed(client, listed)[1] for _ in range(5)]
     revalidated, ms = _timed(client, listed, headers={"If-None-Match": response.headers.get("etag", "")})
     out["list_unchanged"] = {"ms": ms, "status": revalidated.status_code, "bytes": len(revalidated.content)}

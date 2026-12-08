@@ -68,7 +68,7 @@ export const picturesLayout = bindGroupLayout({
 /** The picture pipeline, built now rather than at its first draw. */
 export const program: Program<RenderPipeline> = {
 	name: 'atlas pictures',
-	build: ({ root, format }) => {
+	build: ({ root, format }, compile) => {
 		const vertex = vertexFn({
 			in: {
 				vi: d.builtin.vertexIndex,
@@ -120,7 +120,7 @@ export const program: Program<RenderPipeline> = {
 				primitive: { topology: 'triangle-list' },
 			})
 			.$name('atlas pictures');
-		pipeline.initSync();
+		compile(pipeline);
 		return pipeline;
 	},
 };

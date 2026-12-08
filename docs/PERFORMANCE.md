@@ -411,11 +411,11 @@ python -m scripts.scale_stack`).
 
 | Case | What it reads |
 |---|---|
-| `server-atlas-scale_<d>-cold`, `-warm` | the atlas's chunk list on a stack that has answered nothing (`-cold`), 5 repeats and a revalidation (304); every chunk, 8 at a time as the page asks them, twice; the viewer's memory (resident and peak, `/proc`) after each; then all of it again on the same stack (`-warm`) |
+| `server-atlas-scale_<d>-cold`, `-warm` | the atlas's chunk list on a stack that has answered nothing (`-cold`), 5 repeats and a revalidation (304); its sample, first and 3 repeats, where the space is past what a page reads whole; every chunk, 8 at a time as the page asks them, twice; the viewer's memory (resident and peak, `/proc`) after each; then all of it again on the same stack (`-warm`) |
 | `server-table-scale_<d>-cold`, `-warm` | each read once and twice again, after the cold atlas and again after the warm one: a page, a page at offset 100,000, one past the deepest (refused 422), sorted by a number and by the text, full-text pages of one and of two words (the words are the table's own), the documents, and the search service's full-text search |
 | `server-readers-scale_<d>` | pages at random offsets, full-text pages of two random words and pages sorted by a number, by 1, 8, 32 and 64 readers at once (30 requests alone, 12 a reader else): requests a second, p50, p95, the statuses, the viewer's memory |
 | `server-memory-scale_<d>` | on a new stack: 4 × 25 pages sorted by a number, 3 × 25 sorted by the text, 3 × 100 sorted by a number by 4 readers, the viewer's memory after each round |
-| `browser-atlas-scale_<d>-cold`, `-warm` | on a new stack, the atlas maximized in Chromium on the machine's GPU (`frontend/app/perf/scale.ts`, `perf/scale.config.ts`), each its own run, first against the stack that has answered nothing, then again: when the status bar first counts points and counts them all, each answer of the atlas's door, what the page said if it gave up, the heap, the page's store against its 256 MiB (`pageStore`), and the atlas's frames over 10 wheel steps in, a 20-step pan and 10 out. A run that fails is named at the end and the reading exits 1 |
+| `browser-atlas-scale_<d>-cold`, `-warm` | on a new stack, the atlas maximized in Chromium on the machine's GPU (`frontend/app/perf/scale.ts`, `perf/scale.config.ts`), each its own run, first against the stack that has answered nothing, then again: when the status bar first counts points and counts them all, each answer of the atlas's door, what the page said if it gave up, the heap, the page's store against its 256 MiB (`pageStore`), every long frame from the atlas's request on, and the atlas's frames over 10 wheel steps in, a 20-step pan away and back and 10 out, with the chunks asked at each step and whether the browser's cache answered them; a sampled space is settled once its count stands still for 2 s. A run that fails is named at the end and the reading exits 1 |
 
 Each case is one JSON under `perf-readings/<commit>[-dirty]/scale/` (or `SCALE_OUT`), naming the commit, the machine,
 pylance, lancedb, the allocator settings, the load and the store it read (`store`). On the object store the case names
@@ -435,6 +435,104 @@ at 20 ms an hour and a half of it). The second run is NOT MEASURED 11 in `NOTE.t
 expected within is the one stated from the pair of runs at `a9cff98a` (`NOTE.txt` § THE SPREAD), whose cold chunk lists
 differed by 5 to 6 %; the code between them and this one changes nothing the atlas door reads. A later row taking its
 own baseline writes it into a folder of its own named for what it reads.
+
+### After #93: the atlas at 10 million points
+
+`docs/perf-baselines/2026-12-07-scale/after-93-atlas/` holds the readings of #93 (`docs/design/data-path.md` §8.3 and
+§8.9: the manifest planned from fragment metadata and zone maps with no row read, a sample first past 1,048,576 points,
+detail for the view, chunks let go once copied, nothing that holds a frame). Every JSON names `9fe599c1-dirty` (the row's
+tree, uncommitted); `NOTE.txt` says which code each folder read. `red-before-93/`: the server's atlas case of m10 on
+main's viewer files, the defect. `run-1/`: the row's first pass, whose chunks and frames the second pass fixed (below).
+`run-2/`: the row's second pass, on the disk. `run-3/`: the browser cases of m10 and m1 retaken after the review
+round (the detail arena cut into slots, what is hidden and selected carried by label and identity key, the sample read
+at its manifest's version), with the page opened again after the exploring. `s3/`: m10 and m1f on RustFS behind 0 and 20 ms, on a copy of the
+corpus's store. `zone-maps/`: m10 with ZONEMAP indices on its projection's x and y, beside the same code without.
+Milliseconds unless named; the baseline is `after-90s-fix/run-1/`.
+
+| Reading | baseline m1 | #93 m1 | baseline m1f | #93 m1f | baseline m10 | #93 m10 |
+|---|---|---|---|---|---|---|
+| Chunk list, first read after a start | 938 | 55 | 2,072 | 69 | 9,229 (9,627 in `red-before-93/`) | 59 |
+| Chunk list, revalidated (304) | 8.3 | 0.9 | 23.7 | 1.5 | 35.6 | 2.3 |
+| Sample, first read; repeat | — | — | — | — | — | 95; 3.5 to 4.2 (1.3 MB, 20,000 points) |
+| Every chunk, 8 at a time, after a start (s; p50) | 0.07; 14.5 | 0.17; 37.6 (`run-1/`: 1.16; 300) | 0.80; 12.6 | 1.77; 27.6 | 11.2; 291 | 1.48; 37.6 |
+| Browser after a start: the atlas asked, first point, all points | —, 2,065, 3,659 | 840, 1,178, 1,697 | —, 2,852, 5,373 | 766, 1,150, 2,906 | gave up at 8 s | 828, 1,036, sample (never all) |
+| Browser, server warm: the same | —, 897, 2,507 | 665, 800 (1,081 in a second run), 1,640 | —, 943, 3,476 | 981, 1,331, 2,766 | —, 3,525, 59,060 | 662, 745, sample |
+| The page's store after the load; after exploring (MB of 256 MiB) | 89; 89 | 89; 89 | 90; 90 | 90; 90 | 891 (warm) | 14; 22 |
+| The page's heap after the load; held once collected (MB) | 160 to 310 | 191 to 194; 46 | 240 | 241 to 279; 50 | 2,200 | 39; 22 |
+| Frames over 100 ms from the atlas's request, cold / warm (the longest) | — | 4 (159) / 4 (172) | — | 9 (160) / 7 (214) | up to 1.1 s | 0 (58) / 0 (86), and none exploring (96 / 92) |
+| The viewer's peak over the sorted rounds (MB) | 392 | 384 | 360 | 352 | 406 | 397 |
+
+What it shows:
+
+- **The chunk list reads no row**: 59 ms at 10M after a start, 2.3 ms revalidated, against 9.2 to 9.6 s, which built
+  every chunk to know its box.
+- **A chunk is one range of one fragment again.** In `run-1/` every chunk of m1 took 1.16 s after a start (300 ms each,
+  8 at a time). Measured in-process on one chunk of 32,768 rows: the read 1.6 to 1.9 ms, the encoding 22 to 31 ms, of
+  which nearly all was labelling each doc by its first row's title through a Python string a row (`to_pylist` of the doc
+  and title columns); 8 requests at a time held the GIL in turn. Labelled from the dictionary's codes
+  (`viewer.services.points._doc_labels`), a chunk builds in 4 to 5 ms, and every chunk of m1 in 0.17 s.
+- **10M opens, and clause 3 depends on where it is counted from** (the owner's call; the coordinator recommends from the
+  atlas's ask). Counted from the page's request for the atlas's manifest, first points come in 208 ms cold and 83 ms
+  warm (`run-3/`: 219 and 88), under 1 s. Counted from the navigation, they come in 1,036 ms cold and 745 ms warm
+  (`run-3/`: 1,011 and 725): the cold case is past 1 s, because the app's boot, sign-in, the dataset and the status come
+  first (the boot bullet below). The page shows 150,808 points (the sample's 20,000, the detail's four chunks in place of their
+  sample points), marked a sample of 10,000,000.
+- **No frame held while 10M loads or is explored** (clause 6): the longest 58 and 86 ms during the load, 96 and 92 ms over
+  ten wheel steps in, a pan away and back and ten out. `run-1/` had one frame of 212 / 147 ms in the load. Its cause, in a
+  trace of the unminified build: the app's GPU device was made by the first canvas, and `requestDevice` held the GPU
+  process 170 ms (a minimal page on the same machine: 170 ms, while a pipeline of the atlas's own shaders compiled in
+  14 to 30 ms), so the frame that drew the first points waited on it; besides it, one task of 112 ms decoded the sample
+  and showed the first points, and the chunks landing together from the browser's cache were keyed and written in one
+  task of 88 ms (`docs/design/data-path.md` §8.9 says what each became).
+- **The boot before the atlas asks** (cold, a traced run of the unminified build, asked at 425 ms): the app's code
+  fetched and evaluated to 143 ms; config, sign-in, the dataset and its descriptor one after another to 216 ms; the
+  route's components to 305 ms; then the viewer's health and the saved views, and the atlas's status, which the atlas
+  waits on (331 to 418 ms, 87 ms: it counted every row of the space to say whether it is built; it now finds one row,
+  4 to 6 ms in-process). The minified runs ask at 660 to 980 ms; the trace's runs at 290 to 425 ms.
+- **The page's store stays bounded**: 14 MB after the load and 22 MB after exploring, against 891 MB read whole, with no
+  eviction (the store's 256 MiB is never reached at 10M).
+- **The pan back at 10M revisits released chunks, from the page's store** (`run-3/` `chunksByStep`, `panBack`): the
+  arena holds four chunks; the zoom in fetched four more (so the load's four were released), the pan away three more
+  (three of those released), and the pan back, over chunks the arena had released, asked the viewer for none: their
+  entries were still in the page's store, which had evicted nothing. **What the 10M reading does not show is the
+  browser's cache answering a chunk the store let go.** Opened again in the same tab after the exploring (`reopened`,
+  the store empty), the page asked 4 chunks at 10M and 31 at 1M, and the browser's cache answered none of them; the
+  chunk list was read again with 200, not revalidated with 304. Why was not established: one cause consistent with it
+  is that Playwright's test context keeps its HTTP cache in memory, sized far below the 13 to 36 MB these cases read,
+  where a person's browser profile keeps a disk cache, but that was not measured. The browser's cache answering a
+  chunk with nothing sent to the viewer is proved by the mock suite only (`e2e/webgpu.spec.ts`, "the atlas draws its
+  points … keeps its chunks": after a reload, no chunk request reaches the viewer and the manifest is a 304).
+- **The heap.** `run-1/`'s 307 MB at m1 was garbage not yet collected: collected (`heapHeld…MB`), the page holds 46 MB at
+  m1 and 22 MB at 10M; the baseline's 160 to 310 MB at m1 was read the same uncollected way.
+- **Read whole, a million points still has long frames**: each showing (at most every 250 ms) writes every point's colour
+  and state to the GPU and recounts the legend (about 150 ms), 4 frames of 159 to 172 ms at m1, 7 to 9 at m1f, against
+  frames of 90 to 213 ms in the baseline; every point arrives 0.9 to 2.5 s sooner. Not changed in this row.
+- **The object store** (`s3/`, RustFS behind 0 and 20 ms, the code before the status and key-index changes):
+
+  | Reading | baseline m10, 0 / 20 ms | #93 m10, 0 / 20 ms | baseline m1f, 0 / 20 ms | #93 m1f, 0 / 20 ms |
+  |---|---|---|---|---|
+  | Chunk list after a start; warm; revalidated | 15,638 / 23,523; 10,546 / 21,354; 52 / 201 | 5,202 / 6,126; 47 / 70; 3.8 / 30 | 10,585 / 42,332; 422 / 2,673; 415 / 499 | 5,789 / 6,771; 281 / 319; 292 / 299 |
+  | Every chunk, 8 at a time, after a start (s) | 11.3 / 12.9 | 1.87 / 2.73 | 14.5 / 15.7 | 14.8 / 19.8 |
+  | Browser after a start: asked, first, all | refused / refused | 5,983, 6,243, sample / 6,942, 7,376, sample | —, 12,076, 30,699 / **never drew** | 7,146, 7,974, 27,201 / 8,116, 8,928, 34,681 |
+  | Browser, server warm: asked, first, all | —, 4,592, 61,892 / —, 12,338, 71,110 | 792, 903, sample / 823, 1,003, sample | —, 2,061, 20,701 / refused | 1,048, 1,757, 20,241 / 1,221, 2,034, 23,919 |
+  | Frames over 100 ms, cold (the longest) | — | 0 (86) / 0 (82) | — | 79 (182) / 106 (169) |
+
+  The m1f atlas after a start at 20 ms, which never drew in the baseline, now draws its first points at 8.9 s and its
+  last at 34.7 s. After a start the first list is 5.2 to 6.8 s on the store, and the page asks the atlas only at 6 to 8 s:
+  both wait on the store's first open of the dataset and its tables, which this row does not change. m1f's 500 chunks
+  still take 15 to 20 s on the store, a chunk a fragment of 2,000 rows each costing its own reads.
+- **Zone maps** (`zone-maps/`, m10 on this row's own copy, indices built in 0.05 s each): every chunk of the manifest has a
+  box (310 of 310, none without), and the list is no slower (77 ms after a start, 1.5 ms revalidated, against 90 and
+  1.5). First points (229 / 101 ms from the ask, against 180 / 102), the chunks the view wanted at each step (4, 4, 3, 0,
+  0) and the bytes read (13.0 MB) are the same: a sampled space ranks the chunks it wants by the sample's points in view,
+  and in this corpus a zone of 8,192 rows spans a median 80 % of the extent in x and 84 % in y (a chunk is four zones), so
+  the boxes exclude no chunk the sample did not.
+- **The demo corpus: clause 8 is not met by these readings.** The reading's stack serves the scale catalog only, and the
+  demo's datasets were not read (NOTE.txt, NOT MEASURED 14); the clause waits on the coordinator's live read-back.
+- **After the review round** (`run-3/`, m10 and m1, the page opened again after the exploring): m10 first points 219 /
+  88 ms from the ask, 150,808 points shown, no frame over 100 ms (the longest 94 / 83), held heap 22 MB; m1 every point
+  1,633 / 1,557 ms after the navigation (run-2: 1,697 / 1,640), 4 frames of 157 to 170 ms as before, held heap 46 MB.
+  The slotted arena, the label- and key-carried cross-filter and the versioned sample cost nothing measurable.
 
 ### Before #90, with its regression, after its fix
 

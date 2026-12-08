@@ -249,6 +249,8 @@ export interface StoreStats {
 	decodes: number;
 	/** How many entries of each kind. */
 	kinds: Record<string, number>;
+	/** How many entries of each kind a view holds (a kind none holds is absent). */
+	heldKinds: Record<string, number>;
 }
 
 /** What a listener hears: an entry gone (evicted past the budget, superseded and let go, or cleared). */
@@ -287,8 +289,12 @@ export class ArrowStore {
 	stats(): StoreStats {
 		let held = 0;
 		const kinds: Record<string, number> = {};
+		const heldKinds: Record<string, number> = {};
 		for (const entry of this.#entries.values()) {
-			if (entry.holds > 0) held += 1;
+			if (entry.holds > 0) {
+				held += 1;
+				heldKinds[entry.kind] = (heldKinds[entry.kind] ?? 0) + 1;
+			}
 			kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;
 		}
 		return {
@@ -299,6 +305,7 @@ export class ArrowStore {
 			evictions: this.#evictions,
 			decodes: this.#decodes,
 			kinds,
+			heldKinds,
 		};
 	}
 

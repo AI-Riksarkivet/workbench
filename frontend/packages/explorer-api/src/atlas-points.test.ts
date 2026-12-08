@@ -1,7 +1,9 @@
 /**
  * The atlas's points arrive as chunks: each is written at its place in the manifest's order whichever arrives first,
- * its codes read against the manifest's labels; a chunk is decoded only when every per-point column holds one value per
- * point, and one that disagrees with its own count is refused, naming the column, rather than drawn.
+ * one code a label across chunks; a sampled space draws its sample first, holds the chunks that fill the view in its
+ * detail arena, hides the sample points they hold, and gives their room back when released; a chunk is decoded only when
+ * every per-point column holds one value per point, and one that disagrees with its own count is refused, naming the
+ * column, rather than drawn.
  */
 import {
 	Dictionary,
@@ -9,6 +11,7 @@ import {
 	Int32,
 	Int64,
 	Table,
+	Uint32,
 	Utf8,
 	tableToIPC,
 	vectorFromArray,
@@ -48,7 +51,7 @@ const VIEW = new DatasetView(
 	}),
 );
 
-/** The viewer's `encode_points` shape for three points, with `count` as given. */
+/** The viewer's `encode_points` shape for three points, with `count` as given and the box they lie in. */
 function payload(
 	count: string,
 	{ docs = ['a', 'a', 'b'], collections = ['Letters', 'Letters', 'Maps'], first = 0n } = {},
@@ -64,6 +67,8 @@ function payload(
 	});
 	table.schema.metadata.set('count', count);
 	table.schema.metadata.set('space', 'umap');
+	for (const [key, value] of Object.entries({ min_x: -2, min_y: -1, max_x: 1.5, max_y: 1 }))
+		table.schema.metadata.set(key, String(value));
 	return tableToIPC(table, 'stream');
 }
 
@@ -82,18 +87,20 @@ const chunk = (id: string) => ({
 /** `bytes` written into an assembly whose manifest lists one chunk of three points. */
 const decodeAtlasPoints = (bytes: Uint8Array, view: DatasetView, space: string) =>
 	new AtlasAssembly(
-		{ count: 3, chunks: [chunk('only')], labels: {}, box: { minX: 0, minY: 0, maxX: 1, maxY: 1 } },
+		{ count: 3, chunks: [chunk('only')], box: null, whole: 3, detail: 0, version: null },
 		view,
 		space,
 	).add(chunk('only'), new ArrowStore().admit('atlas-chunk', 'only', 'only', bytes));
 
 describe('AtlasAssembly', () => {
-	it('writes each chunk at its place in the manifest whichever arrives first, its codes the manifest’s', () => {
+	it('writes each chunk at its place in the manifest whichever arrives first, one code a label across chunks', () => {
 		const manifest: AtlasManifest = {
 			count: 6,
 			chunks: [chunk('first'), chunk('second')],
-			labels: { collection: ['Letters', 'Maps'] },
-			box: { minX: -2, minY: -1, maxX: 1.5, maxY: 1 },
+			box: null,
+			whole: 6,
+			detail: 0,
+			version: null,
 		};
 		const store = new ArrowStore();
 		const assembly = new AtlasAssembly(manifest, VIEW, 'umap');
@@ -117,8 +124,118 @@ describe('AtlasAssembly', () => {
 			'c',
 			'a',
 		]);
-		expect(Array.from(points.channels.collection!.codes)).toEqual([0, 0, 1, 1, 1, 0]);
-		expect(points.channels.collection!.labels).toEqual(['Letters', 'Maps']);
+		expect(Array.from(points.channels.collection!.codes)).toEqual([1, 1, 0, 0, 0, 1]);
+		expect(points.channels.collection!.labels).toEqual(['Maps', 'Letters']);
+	});
+
+	it('draws a sampled space’s sample first, holds the chunks that fill the view in its arena, and gives their room back', () => {
+		const store = new ArrowStore();
+		const sample = new Table({
+			x: vectorFromArray([0.5, -2], new Float16()),
+			y: vectorFromArray([1, 0.25], new Float16()),
+			chunk_id: vectorFromArray([0, 0], new Int32()),
+			rowid: vectorFromArray([0n, 5n], new Int64()),
+			doc: vectorFromArray(['a', 'b'], new Dictionary(new Utf8(), new Int32())),
+			cluster: vectorFromArray([0, 1], new Int32()),
+			collection: vectorFromArray(['Letters', 'Maps'], new Dictionary(new Utf8(), new Int32())),
+			fragment: vectorFromArray([0, 0], new Uint32()),
+			offset: vectorFromArray([0, 5], new Uint32()),
+		});
+		sample.schema.metadata.set('count', '2');
+		// As the viewer lists a table with no zone map: no chunk's box is known until it arrives, and until then the box its
+		// sample points lie in stands for it.
+		const near = chunk('near');
+		const far = { ...chunk('far'), start: 3, end: 6 };
+		const assembly = new AtlasAssembly(
+			{ count: 6, chunks: [near, far], box: null, whole: 4, detail: 3, version: null },
+			VIEW,
+			'umap',
+			store.admit('atlas-sample', 's', 's', tableToIPC(sample, 'stream')),
+		);
+		expect([assembly.points().count, Array.from(assembly.points().loaded!)]).toEqual([
+			5,
+			[1, 1, 0, 0, 0],
+		]);
+		expect(assembly.boxOf(far)).toEqual({ minX: -2, minY: 0.25, maxX: -2, maxY: 0.25 });
+		// The arena holds one chunk: the one whose sample points the view holds.
+		expect([...assembly.wanted({ minX: -3, minY: 0, maxX: -1, maxY: 1 })]).toEqual(['far']);
+		expect(
+			assembly.add(far, store.admit('atlas-chunk', 'far', 'far', payload('3', { first: 3n }))),
+		).toEqual([2, 5]);
+		// Once it arrived, the box its own metadata says stands for it, and for the space's with the sample's.
+		expect(assembly.boxOf(far)).toEqual({ minX: -2, minY: -1, maxX: 1.5, maxY: 1 });
+		expect(assembly.box).toEqual({ minX: -2, minY: -1, maxX: 1.5, maxY: 1 });
+		// The sample point the far chunk holds is hidden: drawn by no flag and counted in no cluster.
+		expect(Array.from(assembly.points().loaded!)).toEqual([1, 0, 1, 1, 1]);
+		expect(Array.from(assembly.points().cluster!)).toEqual([0, -1, 0, 0, 1]);
+		expect(assembly.add(near, store.admit('atlas-chunk', 'near', 'near', payload('3')))).toBeNull();
+		expect(assembly.release('far')).toEqual([2, 5]);
+		expect(Array.from(assembly.points().loaded!)).toEqual([1, 1, 0, 0, 0]);
+		expect(Array.from(assembly.points().cluster!)).toEqual([0, 1, -1, -1, -1]);
+		expect(assembly.add(near, store.admit('atlas-chunk', 'near', 'near', payload('3')))).toEqual([
+			2, 5,
+		]);
+		expect(assembly.points().total).toBe(6);
+	});
+
+	it('finds a chunk the view wants room once those it left are released, whatever sizes held the arena before', () => {
+		const store = new ArrowStore();
+		/** `n` points on the line y = 0.5, all of doc `a`, first row id `first`. */
+		const points = (n: number, first: number, more: Record<string, unknown> = {}): Uint8Array => {
+			const table = new Table({
+				x: vectorFromArray(
+					Array.from({ length: n }, (_, i) => i * 0.1),
+					new Float16(),
+				),
+				y: vectorFromArray(new Array<number>(n).fill(0.5), new Float16()),
+				chunk_id: vectorFromArray(
+					Array.from({ length: n }, (_, i) => i),
+					new Int32(),
+				),
+				rowid: vectorFromArray(
+					Array.from({ length: n }, (_, i) => BigInt(first + i)),
+					new Int64(),
+				),
+				doc: vectorFromArray(
+					new Array<string>(n).fill('a'),
+					new Dictionary(new Utf8(), new Int32()),
+				),
+				cluster: vectorFromArray(new Array<number>(n).fill(0), new Int32()),
+				...more,
+			} as never);
+			table.schema.metadata.set('count', String(n));
+			return tableToIPC(table, 'stream');
+		};
+		const ref = (id: string, rows: number, start: number, far = false) => ({
+			...chunk(id),
+			start,
+			end: start + rows,
+			rows,
+			box: far
+				? { minX: 10, minY: 10, maxX: 11, maxY: 11 }
+				: { minX: 0, minY: 0, maxX: 1, maxY: 1 },
+		});
+		const chunks = [ref('X', 2, 0, true), ref('Y', 2, 2), ref('Z', 2, 4, true), ref('C', 3, 6)];
+		const sample = points(1, 0, {
+			fragment: vectorFromArray([0], new Uint32()),
+			offset: vectorFromArray([0], new Uint32()),
+		});
+		const assembly = new AtlasAssembly(
+			{ count: 9, chunks, box: null, whole: 1, detail: 6, version: null },
+			VIEW,
+			'umap',
+			store.admit('atlas-sample', 's', 's', sample),
+		);
+		const entry = (id: string, n: number, first: number) =>
+			store.admit('atlas-chunk', id, id, points(n, first));
+		expect(assembly.add(chunks[0]!, entry('X', 2, 0))).not.toBeNull();
+		expect(assembly.add(chunks[1]!, entry('Y', 2, 2))).not.toBeNull();
+		assembly.release('X');
+		// C is wanted beside Y, and finds room though the arena held chunks of other sizes.
+		expect([...assembly.wanted({ minX: 0, minY: 0, maxX: 1, maxY: 1 })].sort()).toEqual(['C', 'Y']);
+		expect(assembly.add(chunks[3]!, entry('C', 3, 6))).not.toBeNull();
+		// The sample point X held is drawn again, and Y and C draw theirs.
+		expect(Array.from(assembly.points().loaded!).reduce((a, b) => a + b, 0)).toBe(1 + 2 + 3);
 	});
 
 	it('refuses a payload whose columns disagree with its count, naming the column', () => {

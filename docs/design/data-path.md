@@ -102,8 +102,9 @@ Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. T
 
 ### 1.4 The atlas's points → TypeGPU (the path that is already Rerun's idea)
 
-1. Browser → viewer `GET /api/atlas/points`, DPoP: the space's manifest, one Arrow row per chunk (§8); then
-   `GET /api/atlas/points/{chunk}` for each chunk in view (`app/api/atlas.api.ts`, `xapi/chunks.ts`).
+1. Browser → viewer `GET /api/atlas/points`, DPoP: the space's manifest, one Arrow row per chunk, planned from the
+   table's fragment metadata with no row read (§8); a space past what a page reads whole then `GET /api/atlas/sample`
+   (§8.9); then `GET /api/atlas/points/{chunk}` for each chunk the view wants (`app/api/atlas.api.ts`, `xapi/chunks.ts`).
 2. Viewer → Lance: one fragment's run of rows a chunk, `fragment.scanner(columns, offset, limit, with_row_id=True)`
    (`viewer/services/find_fetch.py`); rows with no `x` are left out of the chunk (`viewer/services/points.py`).
 3. Arrow → Arrow: x and y become float16, categorical channels dictionary-encoded, the per-document file names in schema
@@ -112,7 +113,8 @@ Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. T
    `Cache-Control: private, no-cache`, 304 on a match. A chunk: `private, max-age=31536000, immutable`. Both kept
    server-side in the pod's one answer store with single-flight (§6).
 5. Browser decode: each chunk is an entry of the page's store under its id; `AtlasAssembly` (`xapi/api.ts`) writes its
-   points into arrays sized to the manifest's count, at the chunk's place in the manifest's order.
+   points into arrays sized to the manifest's rows, at the chunk's place in the manifest's order, or, past what a page
+   reads whole, after the sample in an arena of bounded size (§8.9).
 6. Browser → GPU (`app/atlas/gpu-scatter.svelte`): positions interleaved, colours expanded to RGBA, state padded, each
    through `writeVertices`, a raw `device.queue.writeBuffer` (`app/gpu/webgpu.ts`).
 7. Thumbnails: signed media links in batches of 48, `createImageBitmap(blob, {resizeWidth: 128})`, copied into one
@@ -643,16 +645,34 @@ One Arrow stream, one row per chunk, in the table's scan order:
 |---|---|---|
 | `id` | `utf8` | the chunk id (§8.2) |
 | `fragment`, `start`, `end` | `uint32` | where its rows lie: the fragment and the live-row range |
+| `rows` | `uint32` | the rows it reads; an atlas chunk's points are at most these (a row with no position is no point) |
 | `group` | dictionary | the column group it is read as |
-| `bytes` | `uint32` | its body's bytes on the wire, which the page budgets its in-flight fetches by |
-| `points` (atlas) / `rows` (recording) | `uint32` | the rows it holds |
-| `min_x`, `min_y`, `max_x`, `max_y` (atlas) | `float32` | the box its points lie in, as the float16 the GPU draws |
+| `bytes` | `uint32` | its body's bytes on the wire, which the page budgets its in-flight fetches by: for an atlas chunk an estimate, `POINT_BYTES` (40) a row, from 36.1 bytes a point measured on the scale reading's datasets and 41 on the owner's corpus |
+| `min_x`, `min_y`, `max_x`, `max_y` (atlas) | `float32`, nullable | the box its points lie in, from the table's zone maps (below); null where it keeps none |
 | `t_start`, `t_end` (recording) | `float64` | the time its rows span |
 
-Metadata: the atlas's `space`, `count` (every point) and `labels` (JSON: each channel's labels in one order, which every
-chunk's codes are read against); a recording's `doc_id`. The manifest is version-keyed like every answer: ETag of the
-table versions it read, `private, no-cache`, 304 on a match through `workbench.lancekit.answers` (§6); its key also
-names the chunk size and revision.
+**The atlas's manifest reads no row.** Its spans are planned from what the table's manifest already records of each
+fragment, read by the caller's open: the physical rows less the deletion file's `num_deleted_rows`
+(`lance_docs/lance/format/table/fragment_metadata.md`; `find_fetch.live_rows`, measured on pylance 15.0.0 to read no
+data or deletion file, with a fallback to counting where a deletion file records no count). A chunk's box comes from a
+**zone map** where the table keeps one on the space's x and on its y (`create_scalar_index(column, "ZONEMAP")`): one row
+per zone of 8,192 rows with its min and max, read from the index alone (`dataset.stats.zone_statistics`); a chunk's live
+rows lie within the physical rows from its start up to its end plus its fragment's deletions, and the zones over those
+bound it (`lance_docs/lance/format/index/scalar/zonemap.md`: a zone's bounds may be wider than its values, never
+narrower). A fragment the index does not cover (appended after it was built), a zone with no bound or a bound that is not
+finite leaves the box null; measured on pylance 15.0.0, 1,230 zones of a 10,000,000-row column read in 4 to 8 ms. Where
+the manifest gives no box, each chunk says its own box in its body's metadata (`min_x`, `min_y`, `max_x`, `max_y`, the
+float16 extremes as drawn), and the page keeps what it learns for as long as it holds the manifest. A box learned from a
+chunk is not written back into the manifest, which is the same bytes for a table version whatever was read before it.
+
+Metadata: the atlas's `space`, `version` (the table version it was planned at, which its sample is read at), `count`
+(the rows in all), `whole` and `detail` (the viewer's settings `VIEWER_ATLAS_WHOLE_POINTS`, 1,048,576, and
+`VIEWER_ATLAS_DETAIL_POINTS`, 131,072, which the chart sets from `media.viewer.atlasWholePoints` and
+`atlasDetailPoints`: §8.9); a recording's `doc_id`. Each
+chunk carries its own channel dictionaries, which the page reads into one list per channel as chunks arrive. The
+manifest is version-keyed like every answer: ETag of the table versions it read, `private, no-cache`, 304 on a match
+through `workbench.lancekit.answers` (§6), answered after the caller's open and before anything is counted or read; its
+key also names the chunk size, the revision, `POINT_BYTES` and both settings.
 
 ### 8.4 The chunk size
 
@@ -693,14 +713,22 @@ they fetched before, until the browser evicts them.
 ### 8.7 The page
 
 The store holds each chunk as an entry of kind `atlas-chunk` or `doc-rows-chunk`, keyed by its id (address and version
-both the id, §7). A `ChunkReader` (`xapi/chunks.ts`) is told which chunks the view needs, in the manifest's order:
+both the id, §7). A `ChunkReader` (`xapi/chunks.ts`) is told which chunks the view wants, in the manifest's order:
 those the store holds are taken at once, the rest fetched while the bytes in flight stay within `IN_FLIGHT_BYTES`, and
-one in flight that the view no longer needs is aborted; a failed chunk frees its bytes for the next and is not asked
-again by that reader, and a 404 (a chunk its table no longer lists) reads the manifest afresh, once. The atlas tells it the view's box on each camera move
-(`gpu-scatter`'s `onView`) and picks chunks whose box meets it. Points are written into arrays sized to the manifest's
-`count`, each chunk at its place in the manifest's order (`AtlasAssembly`), so a point's index does not depend on
-arrival order and a selection survives more points arriving; a point not yet arrived is not drawn and not picked. The
-chunks landing before the next task are shown together (a task, not an animation frame, which waits on the GPU), and
+one in flight that the view no longer wants is aborted; a failed chunk frees its bytes for the next and is not asked
+again by that reader, and a 404 (a chunk its table no longer lists) reads the manifest afresh, once. A chunk its caller
+already has (`has`) is neither taken nor fetched, nor counted against the bytes in flight.
+
+The atlas's points live in `AtlasAssembly`'s arrays. A whole space's chunk entry is let go as soon as its points are
+copied in; a sampled space's is held while its points are in the arena, and let go when the view releases the chunk or
+when it found no free slot (§8.9). A let-go entry is the store's to evict, and a chunk wanted again is taken from the
+store while it keeps it and else from the browser's cache (§8.6), with nothing asked of the viewer. A space within `whole` points is read whole: its arrays are sized to the
+manifest's rows, each chunk written at its place in the manifest's order, so a point's index does not depend on arrival
+order and a selection survives more points arriving; a point not yet arrived is not drawn and not picked. A space past it
+is drawn from its sample first (§8.9). The atlas tells the reader the view's box on each camera move (`gpu-scatter`'s
+`onView`). Where the manifest gives no box, the camera is fitted to what the points arrived so far bound, and refitted as
+that grows until the reader moves it. Arrived chunks are shown together in the next task, a whole space's at most every
+250 ms (each showing recolours every point held: about 150 ms at 1,000,000 points on the scale reading's machine), and
 only their points are bucketed for the hover, keyed for the cross-filter and written to the GPU's position buffer
 (`writeBuffer` at their offset). A load superseded while it waited for its manifest starts nothing. A recording reads
 every chunk of its document and puts their batches together in the manifest's order with no row copied.
@@ -716,11 +744,68 @@ Not covered:
 - A recording's chunks overlapping in time are put together in the manifest's order (by `t_start`), each sorted within
   itself; rows of two chunks are not merged by time.
 - A recording's chunk entries are let go when its manifest's entry is; they are counted under the store's budget meanwhile.
-- A search filter is projected again onto the points that arrived since it was set; a selection is by index and stays.
+- A search filter is projected again onto the points that arrived since it was set. A selection is by index while the
+  points it was made on are shown; when the same space is assembled afresh (a new manifest read, its chunks arriving in
+  another order or into other slots of a sampled space's arena), it is carried by its rows' identity keys, and a hidden
+  category by its label, never by a code, which is given in the order labels arrive.
 - Search hits, lasso selections and other gesture answers are not chunked: they are bounded by the request.
 
+### 8.9 A space past what a page reads whole: a sample first, detail for the view
+
+Read whole, the atlas of 10,000,000 points did not open: its manifest built every chunk to know its box (9.6 s on the
+scale reading's machine, past the page's 8 s read timeout), and the page's arrays sized to every point took about
+530 MB, past its 256 MiB store (`docs/PERFORMANCE.md` § The data path at scale). Past `whole` points the page draws a
+**sample** first and fills in **detail** for the view:
+
+- **The sample.** `GET /api/atlas/sample?dataset&space&version` answers, at the table version the manifest was planned
+  at (its `version` metadata), the rows at `SAMPLE_POINTS` (20,000, the plain-table
+  atlas's bound) evenly spaced live positions in the table's scan order, read through Lance's random read
+  (`LanceDataset.take`, `lance_docs/lance/guide/read_and_write.md` § Random read), encoded as a chunk is, with each point's
+  `fragment` and live-row `offset`, and `rows` (the rows it was drawn from) in its metadata. Read at the manifest's
+  version, each point's fragment and offset name a chunk that manifest lists whatever was committed between the two
+  reads; a version the table no longer keeps answers 404, and the page finds its chunks again. It is version-keyed like
+  the manifest (`private, no-cache`, 304 on a match), so one version always gives the same sample, and it is read as the
+  caller like every door. Measured on the disk: 99 ms at 10,000,000 rows, 1.3 MB.
+- **Marked as a sample.** The map's toolbar says `<drawn> of <rows> pts` and a `sample` badge whose title says a sample
+  of the total is shown; a selection's count says it is among the points shown, a sample of the total
+  (`<n> selected of the points shown, a sample of <rows>`), and the rows it lists are those points' rows.
+- **Detail.** The assembly's arrays hold the sample and an arena of `detail` points, cut into slots each the size of the
+  manifest's largest chunk (32,768 points at the chunk size: 4 slots). A slot fits any chunk, so a chunk the view wants
+  always finds one once the chunks it left are released, whatever sizes were held before (a fragment's last chunk is
+  short, and a row with no position is no point); a chunk that arrives while every slot is held by chunks the view still
+  wants is written nowhere and its entry let go, to be read again when wanted. The view wants the chunks whose box
+  meets it, ranked by how many of their sample points it holds (equals in the manifest's order), as many as the arena
+  has slots; so where a table's rows lie in spatial order a zoom fills the view whole, and where they do not (rows in document
+  order: every chunk spans the plane) the chunks that add the most points to it come first. One view always wants the same
+  chunks, so a view returned to is drawn from the chunks it had. The view is followed once it has rested 200 ms. A chunk
+  written into the arena hides the sample's points that are its rows (they are one run of the sample, which is in the
+  manifest's order) and takes their codes off the legend; released, its room goes back to the arena, its points' keys and
+  their place in a selection are forgotten, and the sample's points are drawn again.
+- **What the page holds.** The sample's and the arena's arrays (about 150,000 points of 44 bytes or so each) and the
+  entries of the chunks it read, which the store evicts past its budget: measured at 10,000,000 points, 14 MB after the
+  load and 22 MB after a zoom and a pan away and back, of 256 MiB.
+- **No frame held while it loads.** What held a frame past 100 ms at 10,000,000 points was, in a trace of the
+  unminified build: making the app's GPU device (`requestDevice` holds the GPU process about 170 ms, and every frame the
+  page renders meanwhile waits on it), the sample's decoding and the first showing in one task (112 ms), and the chunks
+  that land together from the browser's cache keyed and written in one task (88 ms). So the device is asked for as the
+  app starts (`hooks.client.ts`), the dot pipeline is compiled off the frame (`createRenderPipelineAsync`) when the atlas
+  begins to read (`#lib/gpu/core/pipelines.ts` `compileAhead`), the decoding and the first showing are tasks apart, a
+  sampled space's chunks are shown one a task, and a point's identity key is made only when one is first looked up
+  (`KeyIndex`: a search's hits, a selection, the ringed point). Measured after: no frame over 100 ms from the atlas's
+  request at 10,000,000 points, cold or warm, the longest 79 to 87 ms. Whether a space is built (`/api/atlas/status`,
+  which the atlas waits on before it asks its manifest) is answered by one row found, not by counting every row.
+
+What is not met: a lasso or a legend's cluster over a sampled view selects the points drawn, never the rows of the whole
+space it covers; the status says so, and a selection of every row in a region of a sampled space is not offered.
+
 Pinned by `services/viewer/tests/test_large_reads_are_found_then_fetched_as_chunks_whose_ids_never_change.py` (manifest
-then chunks, a small table one chunk; an append keeps every id, a delete renews its fragment's; the cache headers; a
-refused caller), `frontend/packages/explorer-api/src/chunks.test.ts` and `atlas-points.test.ts` (which chunks start; a
-chunk written at its place), and `frontend/app/e2e/webgpu.spec.ts` ("the atlas draws its points … keeps its chunks";
-"the atlas fetches only the chunks in view …").
+then chunks, a small table one chunk, the sample's spaced rows and their places at its manifest's version; an append
+keeps every id, a delete renews its fragment's; the manifest of a table with no zone map read with every data file gone,
+and its revalidation; boxes from zone maps over a fragment's physical rows and none for an appended fragment; the cache
+headers; a refused caller), `frontend/packages/explorer-api/src/chunks.test.ts` and `atlas-points.test.ts` (which chunks
+start, and past those its caller has; a chunk written at its place; a sampled space's arena, its boxes from the sample
+and then from each chunk, and a wanted chunk finding a slot whatever sizes held the arena before),
+`frontend/app/src/lib/atlas/cross-filter.svelte.test.ts` (what is hidden and selected carried across two assemblies of
+the same points; a range let go dropped unkeyed), and `frontend/app/e2e/webgpu.spec.ts` ("the atlas draws its points …
+keeps its chunks"; "the atlas fetches only the chunks in view …", whose chunk the store keeps and no view holds once
+copied; "a space past what the page reads whole draws its sample at once …").

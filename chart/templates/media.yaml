@@ -119,6 +119,8 @@ spec:
             - { name: VIEWER_MEDIA_LINK_TRANSIT, value: {{ $.Values.secretStore.transit | quote }} }
             - { name: VIEWER_MEDIA_LINK_KEY, value: {{ $.Values.secretStore.mediaLinkKey | quote }} }
             - { name: VIEWER_DERIVED_BUILDS, value: {{ $s.derivedBuilds | int | quote }} }
+            - { name: VIEWER_ATLAS_WHOLE_POINTS, value: {{ $s.atlasWholePoints | int | quote }} }
+            - { name: VIEWER_ATLAS_DETAIL_POINTS, value: {{ $s.atlasDetailPoints | int | quote }} }
             {{- end }}
             {{- include "workbench.otelEnv" (list $ $service) | nindent 12 }}
             {{- with $.Values.state.descriptorReader }}

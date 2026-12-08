@@ -12,6 +12,20 @@ LAYOUT
                             working commit it was read at, `e4ac0da2` (a work-in-progress commit of the row's branch;
                             the row lands squashed, so its own sha did not exist yet). ONE run: see PROVENANCE OF
                             after-90s-fix/ and NOT MEASURED 11.
+  after-93-atlas/            #93, the atlas at 10 million points: PERFORMANCE.md § After #93. See PROVENANCE OF
+                            after-93-atlas/.
+    run-1/                  the row's first pass: m1, m1f and m10 on the disk, server (atlas, table, readers) and
+                            browser, cold and warm; 21 JSON as the script wrote them. ONE run. Its chunks after a
+                            start (1.16 s at m1) and its long frames are what the second pass fixed: the red reading.
+    run-2/                  the row as it stands, on the disk: m1, m1f and m10, server and browser, cold and warm, and
+                            the memory phase; 24 JSON. See PROVENANCE OF after-93-atlas/ for which code each read.
+    run-3/                  m10 and m1, the browser cases (cold, warm) only, after the review round; 4 JSON. See
+                            PROVENANCE OF after-93-atlas/.
+    s3/                     m10 and m1f on RustFS behind 0 and 20 ms: server and browser, cold and warm; 28 JSON.
+    zone-maps/with/         m10 with ZONEMAP indices on atlas_x and atlas_y (this row's own copy of the corpus).
+    zone-maps/without/      the same code on m10 without them.
+    red-before-93/          the server's atlas case of m10 (cold, warm) with main's (9fe599c1) atlas door, points,
+                            find-and-fetch and settings in place of #93's: the first read 9,627 ms cold.
   a9cff98a-with-90s-regression/
                             `make scale-readings` at a9cff98a, #90's code, with this row's files uncommitted
                             (`a9cff98a-dirty` in each JSON), WITH the regression fts-cause.txt explains: for one reader
@@ -43,6 +57,44 @@ on the disk (taken 19:44 to 19:49) are from before it, complete (each parses and
 case in flight wrote nothing; every other file was taken after it, from 20:15, m10 on the disk first, then the object
 store. Same machine, browser and versions as below; the stack with the media image's allocator settings
 (MALLOC_ARENA_MAX=8, the malloc thresholds at 128 KiB, Arrow's system pool) and the pod's default limit, 2,048 MiB.
+
+PROVENANCE OF after-93-atlas/
+
+Taken 2026-12-07 between 23:24 and 23:56 (+01:00) by `make scale-readings` (`SCALE_PHASES=server,browser`, the disk
+only), the same machine, browser and versions as the baseline, each case started at a one-minute load under 6 (1.3 to
+3.5 before each). The catalog was the baseline's own (the reading's datasets read in place, the stack's state in a
+directory of its own), so the rows are the baseline's. Each JSON names `9fe599c1-dirty`: the row's changes, uncommitted.
+red-before-93/ was read first, on that tree with four files put back to 9fe599c1's (under services/viewer/src/viewer/:
+api/v1/endpoints/atlas.py, services/points.py, services/find_fetch.py and core/config.py), so its viewer answered the
+atlas as main does; its frontend files were the row's and are not read by the server phase. The browser JSON add to
+the baseline's: `atlasAskedMs` and `firstPointsFromAskMs` (from the page's request for the manifest), `sampledOf`,
+`countSaid`, `sample` (its answer), `chunksByStep` and `panBack` (the chunks asked at each step of the exploring, and
+whether the browser's cache answered them) and `longFramesSinceAsked` (every long animation frame from the manifest's
+request on). Not taken in run-1/: the object store, the memory phase, a second run.
+
+The second pass, 2026-12-08 between 00:20 and 03:10 (+01:00), read a copy of the corpus (its `scale` and `s3`
+directories copied into a scratch catalog of its own, so RustFS and the zone maps wrote only there), each case at a
+one-minute load under 6 (the script waits). The browser JSON add `heapHeldAfterLoadMB` and `heapHeldAfterExploreMB`
+(the heap once the page's garbage is collected through CDP). Which code each folder read, in the order taken:
+  zone-maps/without/  and run-2/'s server-memory-*: the doc labels from the codes, the device asked at the app's
+                      start, the dot pipeline compiled ahead, the decoding and the first showing tasks apart, a sampled
+                      space's chunks one a task.
+  s3/                 the same code.
+  zone-maps/with/     the same code, after `create_scalar_index(<x or y>, "ZONEMAP")` on m10's chunks table (versions
+                      13 and 14); restored to the version without them (15) afterwards.
+  run-2/ server-*, browser-atlas-scale_m1f-*: with the status door finding one row and the key index made when read.
+  run-2/ browser-atlas-scale_m1-*, browser-atlas-scale_m10-*: with, besides, a let-go range dropped from the key index
+                      unkeyed. The final code.
+  run-3/ (2026-12-08, 08:44 to 08:47 +01:00, the same copy of the corpus, each case at a one-minute load under 6:
+                      4.4 to 5.1 for m10, 2.8 to 2.9 for m1): the final code, with the detail arena in slots of the
+                      largest chunk, the hidden categories by label and the selection by identity key across
+                      assemblies, and the sample read at the manifest's version. Its browser JSON add `reopened` (the
+                      page reloaded in the same tab after the exploring: the chunk requests, how many the browser's
+                      cache answered, the chunk list's and sample's statuses). In these four files
+                      `chunksByStep.out` also counts the reopen's chunk requests (4 at m10, 31 at m1): the exploring's
+                      own `out` is 0 in each, which `perf/scale.ts` now writes.
+The cause of run-1/'s long frame at 10M was read from Chromium traces (`browser.startTracing` in a scratch copy of
+`perf/scale.ts`, on `vite build --minify false --sourcemap`), not kept here: 12 to 15 MB each.
 
 PROVENANCE OF 8efd67e6-one-off/
 
@@ -159,3 +211,17 @@ NOT MEASURED
    the earlier pairs. To take it: the command in PERFORMANCE.md § The data path at scale with `SCALE_RUNS=1` and
    `SCALE_OUT=docs/perf-baselines/2026-12-07-scale/after-90s-fix/run-2` on the same tree, and the spread between the
    two then stated here.
+12. #93 on the object store: taken (after-93-atlas/s3/), the code before the last two changes (above); one run.
+13. The page's heap at m1 under #93: taken. run-1/'s 307 MB was uncollected garbage; collected, the page holds 46 MB at
+   m1 (run-2/, `heapHeldAfterLoadMB`). Not taken: a heap snapshot by constructor.
+14. The owner's demo corpus under #93 (`make perf-readings`): not read in this row, so its clause is not met here; the
+   1,000,000-row datasets were.
+   The reading's stack serves the scale catalog alone (`scripts/scale-sources.json`), and the demo's one-off reading in
+   8efd67e6-one-off/ was taken by a script that no longer exists, so no like-for-like reading of it was available here.
+15. More than one run of #93's readings: run-2/ is one run, with m1's warm first point read once more at 1,081 ms
+   beside its 800; run-3/ retook m10's and m1's browser cases once.
+16. A chunk the page's store let go answered by the browser's cache at 10M: not shown. In run-3/'s reopen the cache
+   answered none of the chunks asked (4 at m10, 31 at m1) and the chunk list came back 200, not 304; the cause was not
+   established (the test context's in-memory HTTP cache is one candidate, not measured). How: the browser case run in a
+   persistent context (`chromium.launchPersistentContext` on a profile directory, whose HTTP cache is on disk), its
+   reopen read the same way.

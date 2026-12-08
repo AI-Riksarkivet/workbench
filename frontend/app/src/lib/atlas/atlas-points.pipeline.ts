@@ -66,10 +66,10 @@ export const pointsLayout = bindGroupLayout({
 	bits: { storage: CoverBits, access: 'readonly' },
 });
 
-/** The dot pipeline, built now rather than at its first draw. */
+/** The dot pipeline, compiled ahead of its first draw (`gpu-scatter.svelte` waits on `pipelinesCompiled`). */
 export const program: Program<RenderPipeline> = {
 	name: 'atlas points',
-	build: ({ root, format }) => {
+	build: ({ root, format }, compile) => {
 		const vertex = vertexFn({
 			in: { vi: d.builtin.vertexIndex, iPos: d.vec2f, iColor: d.vec4f, iState: d.vec4u },
 			out: {
@@ -96,7 +96,7 @@ export const program: Program<RenderPipeline> = {
 				primitive: { topology: 'triangle-list' },
 			})
 			.$name('atlas points');
-		pipeline.initSync();
+		compile(pipeline);
 		return pipeline;
 	},
 };

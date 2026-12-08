@@ -38,7 +38,7 @@
 	// has indexed its points (a search run before the points arrived is applied when they do).
 	$effect(() => {
 		const hits = explore.hits;
-		const indexed = crossFilter.keyToIndex.size > 0;
+		const indexed = !crossFilter.keyToIndex.empty;
 		if (!explore.browsing && hits.length > 0 && indexed) crossFilter.setFilteredFromHits(hits);
 		else crossFilter.clearFilter();
 	});

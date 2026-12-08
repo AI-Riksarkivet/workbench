@@ -6,7 +6,10 @@ columns and source table), so nothing here knows the corpus:
 * ``GET /status?space=`` — which declared spaces are built (x column has
   non-null rows), and how many rows carry the requested one.
 * ``GET /points?space=`` — find: the manifest of the space's points, one Arrow row
-  per chunk (`viewer.services.find_fetch`), version-keyed and revalidated by ETag.
+  per chunk (`viewer.services.find_fetch`), planned from the table's fragment metadata
+  and zone maps with no row read, version-keyed and revalidated by ETag.
+* ``GET /sample?space=`` — a bounded sample of the space's points, evenly spaced over
+  its rows, which a page draws first where a space is past what it reads whole.
 * ``GET /points/{chunk}`` — fetch: one chunk of points by its id (f16 coords,
   per-point keys, ``DICTIONARY<int32, utf8>`` channels, int64 ``rowid``, per-doc
   labels in ``docFiles``), kept by the browser for good. Serialization lives in
@@ -22,19 +25,34 @@ columns and source table), so nothing here knows the corpus:
 import json
 import logging
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Final
 
 import lance
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 from fastapi import APIRouter, Path, Query, Response
 
-from viewer.api.security import READS_DATASET, CallerDep
+from viewer.api.security import READS_DATASET, CallerDep, SettingsDep
 from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.endpoints.system import DURATION_COLUMN
+from viewer.core.config import ViewerSettings
 from viewer.schemas.atlas import AtlasStatusResponse, ChunkKeys, ChunkRowIds
 from viewer.services import find_fetch
-from viewer.services.find_fetch import CHUNK_REVISION, LONG_LIVED, Span, TableIdentity, chunk_id, marker_of, read_span, require_current, whole_fragments
+from viewer.services.derived_views import ATLAS_POINTS
+from viewer.services.find_fetch import (
+    CHUNK_REVISION,
+    LONG_LIVED,
+    Span,
+    TableIdentity,
+    chunk_id,
+    live_rows,
+    marker_of,
+    read_span,
+    require_current,
+    whole_fragments,
+)
+from viewer.services.plain_rows import at_version
 from viewer.services.points import PointsChunk, encode_points, points_plan
 from workbench.arrow_answers import (
     CLOSED_TEXT,
@@ -67,6 +85,13 @@ router = APIRouter(prefix="/api/atlas", tags=["atlas"])
 #: Rows per caption-attach scan when decorating a selection with frame captions.
 _FRAME_CAPTION_BATCH_SIZE = 500
 
+#: How many points a space's sample holds: the plain-table atlas's bound, 20,000 points of 10,000,000 read in 38 ms on the
+#: disk (measured 2026-12-07 on pylance 15.0.0, the scale reading's m10, the plan's eight columns and the row id).
+SAMPLE_POINTS: int = ATLAS_POINTS
+#: What a chunk is expected to take on the wire, a point: 36.1 bytes measured on the scale reading's datasets (361,084,193
+#: bytes for 10,000,000 points) and 41 on the owner's corpus, rounded up. Only the page's in-flight bound reads it.
+POINT_BYTES: Final = 40
+
 SpaceParam = Annotated[str | None, Query(description="Projection space to read (first declared when omitted).")]
 
 
@@ -83,44 +108,36 @@ def _space(declared: Declared, name: str | None) -> AtlasSpace:
     return space
 
 
-def _built_rows(ds: lance.LanceDataset, space: AtlasSpace) -> int:
-    """Non-null projected rows — the 'is this space built?' signal. Descriptor
-    validation guarantees the columns exist, so presence alone can't gate."""
+def _built(ds: lance.LanceDataset, space: AtlasSpace) -> bool:
+    """Whether the space is built: its x column holds a value in any row. One row found is the answer, so no row past it
+    is read (a scan with ``limit=1``); counting them read every row, and the atlas asks its points only once this is
+    answered. Measured on pylance 15.0.0 and the scale reading's 10M: 16 to 35 ms counted, 4 to 6 ms found."""
     if space.x not in ds.schema.names:
-        return 0
-    return ds.count_rows(filter=f"{space.x} IS NOT NULL")
+        return False
+    return ds.scanner(columns=[], filter=f"{space.x} IS NOT NULL", limit=1, with_row_id=True).to_table().num_rows > 0
 
 
 @router.get("/status", dependencies=[READS_DATASET])
 def atlas_status(caller: CallerDep, state: StateDep, space: SpaceParam = None, dataset: DatasetParam = None) -> AtlasStatusResponse:
-    """Which projection spaces are built, plus the requested space's row count.
-
-    ``spaces`` always reports every declared space's built-ness (so the UI can
-    gate its toggle); ``projected``/``rows`` reflect the requested ``space``
-    (the single-space fields beside the per-space map).
-    """
+    """Which projection spaces are built: ``spaces`` reports every declared space's (so the UI can gate its toggle), and
+    ``projected`` the requested ``space``'s."""
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
     requested = _space(declared, space)
     datasets: dict[str, lance.LanceDataset] = {}
-    rows_by_space: dict[str, int] = {}
+    built: dict[str, bool] = {}
     for s in declared.atlas:
         if s.table not in datasets:
             datasets[s.table] = table_dataset(handle, s.table)
-        rows_by_space[s.name] = _built_rows(datasets[s.table], s)
-    rows = rows_by_space[requested.name]
-    return AtlasStatusResponse(
-        projected=rows > 0,
-        rows=rows,
-        space=requested.name,
-        spaces={name: n > 0 for name, n in rows_by_space.items()},
-    )
+        built[s.name] = _built(datasets[s.table], s)
+    return AtlasStatusResponse(projected=built[requested.name], space=requested.name, spaces=built)
 
 
 @router.get("/points", dependencies=[READS_DATASET])
 def atlas_points_manifest(
     caller: CallerDep,
     state: StateDep,
+    settings: SettingsDep,
     space: SpaceParam = None,
     dataset: DatasetParam = None,
     if_none_match: IfNoneMatch = None,
@@ -128,15 +145,40 @@ def atlas_points_manifest(
     """Find a space's points: the manifest, one Arrow row per chunk (`docs/design/data-path.md` §8.3), which the map
     fetches by id from ``/points/{chunk}`` as its view needs them.
 
-    Each row names a chunk's ``id``, its ``fragment``, its row range (``start``, ``end``), its ``points``, its
-    ``group``, its ``bytes`` on the wire and the box its points lie in as drawn (``min_x``, ``min_y``, ``max_x``,
-    ``max_y``); the metadata carries the ``space``, the ``count`` of points and each channel's ``labels`` (JSON: every
-    label the chunks hold, in table order), which a chunk's own dictionary is read against. Versioned like every answer
-    (`workbench.lancekit.answers`): reached only after the caller's own open of the table, tagged by its version, 304
-    while it stands. Each chunk is built once and kept by its id, so a commit plans again only the chunks it added."""
-    declared, requested, ds, key, handle = _read_as_caller(state, caller, space, dataset)
+    Each row names a chunk's ``id``, its ``fragment``, its row range (``start``, ``end``) and ``rows``, its ``group``,
+    the ``bytes`` it is expected to take on the wire (:data:`POINT_BYTES` a row) and, where the table keeps a zone map of
+    the space's x and of its y, the box its points lie in as drawn (``min_x``, ``min_y``, ``max_x``, ``max_y``; null
+    where it does not, and a chunk then says its box itself). The metadata carries the ``space``, the ``count`` of rows
+    in all, and the most points a page reads ``whole`` and holds in ``detail`` past that (the viewer's settings).
+
+    Planned from what the table's manifest records of each fragment and from its zone maps alone, so no row is read,
+    and only after the caller's own open of the table: tagged by its version, 304 while it stands, with nothing counted
+    first."""
+    declared, requested, ds, key, handle = _read_as_caller(state, caller, space, dataset, settings)
     table = _identity(handle, requested.table, ds)
-    return answer_bytes(state.answers, key, if_none_match, lambda: _manifest(state, table, declared, requested, ds))
+    return answer_bytes(state.answers, key, if_none_match, lambda: _manifest(table, declared, requested, ds, settings))
+
+
+@router.get("/sample", dependencies=[READS_DATASET])
+def atlas_points_sample(
+    caller: CallerDep,
+    state: StateDep,
+    settings: SettingsDep,
+    version: Annotated[int, Query(ge=1)],
+    space: SpaceParam = None,
+    dataset: DatasetParam = None,
+    if_none_match: IfNoneMatch = None,
+) -> Response:
+    """A sample of a space's points, drawn by a page before any chunk where the space is past what it reads whole: the
+    rows at :data:`SAMPLE_POINTS` evenly spaced live positions in the table's scan order (every row where it holds no
+    more), read through Lance's random read (``LanceDataset.take``, rask's `lance_docs/lance/guide/read_and_write.md` §
+    Random read), the plain-table atlas's read and bound (`viewer.services.derived_views.ATLAS_POINTS`). Encoded as a
+    chunk is, with each point's ``fragment`` and live-row ``offset`` beside it, so the page knows which chunk holds it;
+    the metadata says the ``rows`` it was drawn from. Read at ``version``, the table version the manifest was planned at
+    (its ``version`` metadata), so each point's fragment and offset name a chunk of that manifest whatever was committed
+    between the two reads; a version the table no longer holds is a 404, and the page finds its chunks again."""
+    declared, requested, ds, key, _ = _read_as_caller(state, caller, space, dataset, settings, "sample", SAMPLE_POINTS, version)
+    return answer_bytes(state.answers, key, if_none_match, lambda: _sample(declared, requested, at_version(ds, version)))
 
 
 @router.get("/points/{chunk}", dependencies=[READS_DATASET])
@@ -180,49 +222,120 @@ def _points_chunk(state: AppState, table: TableIdentity, chunk: str, build: Call
     return state.answers.get_or_build(key, build, lambda c: len(c.body) + 256)
 
 
-def _manifest(state: AppState, table: TableIdentity, declared: Declared, space: AtlasSpace, ds: lance.LanceDataset) -> bytes:
-    """The manifest of ``space``'s points in ``ds``: each chunk planned from the fragments the open lists, built once
-    by its id (an append builds only its own), and listed where it holds a point."""
+def _zone_boxes(ds: lance.LanceDataset, space: AtlasSpace) -> Callable[[Span, int], tuple[float, float, float, float] | None]:
+    """Each chunk's box from the table's zone maps of the space's x and y, where it keeps both: one row per zone of
+    8,192 rows, its min and max, read from the index alone (``dataset.stats.zone_statistics``; rask's
+    `lance_docs/lance/format/index/scalar/zonemap.md`: a zone's bounds may be wider than its values but never narrower,
+    and its offsets are physical). A chunk's live rows lie in the physical rows from its start up to its end plus its
+    fragment's deletions, so the zones over those bound it. A fragment no index covers (appended after it was built), a
+    zone with no bounds or a bound that is not finite gives no box. As drawn: each bound in float16, whose rounding
+    keeps the order of values. Measured on pylance 15.0.0: 1,230 zones of a 10,000,000-row column in 4 to 8 ms."""
+    zones: dict[str, dict[int, list[tuple[int, int, float | None, float | None]]]] = {}
+    for column in (space.x, space.y):
+        named = [i for i in ds.describe_indices() if i.index_type == "ZoneMap" and i.field_names == [column]]
+        if not named:
+            return lambda _span, _deleted: None
+        covered = {int(f) for segment in named[0].segments for f in segment.fragment_ids}
+        by_fragment: dict[int, list[tuple[int, int, float | None, float | None]]] = {}
+        for zone in ds.stats.zone_statistics(named[0].name).to_pylist():
+            if zone["fragment_id"] in covered:
+                start = int(zone["zone_start"])
+                by_fragment.setdefault(int(zone["fragment_id"]), []).append((start, start + int(zone["zone_length"]), zone["min"], zone["max"]))
+        zones[column] = by_fragment
+
+    def bounds(column: str, span: Span, deleted: int) -> tuple[float, float] | None:
+        found = [(low, high) for start, end, low, high in zones[column].get(span.fragment, []) if start < span.end + deleted and span.start < end]
+        if not found or any(low is None or high is None for low, high in found):
+            return None
+        low = float(np.float16(min(float(low) for low, _ in found if low is not None)))
+        high = float(np.float16(max(float(high) for _, high in found if high is not None)))
+        return (low, high) if np.isfinite(low) and np.isfinite(high) else None
+
+    def box(span: Span, deleted: int) -> tuple[float, float, float, float] | None:
+        x, y = bounds(space.x, span, deleted), bounds(space.y, span, deleted)
+        return None if x is None or y is None else (x[0], y[0], x[1], y[1])
+
+    return box
+
+
+def _manifest(table: TableIdentity, declared: Declared, space: AtlasSpace, ds: lance.LanceDataset, settings: ViewerSettings) -> bytes:
+    """The manifest of ``space``'s points in ``ds``: a chunk per span of each fragment's live rows, in scan order, from
+    the fragment metadata the open holds and the zone maps, with no row read."""
     plan = points_plan(declared, space, ds.schema)
-    listed: list[tuple[str, Span, PointsChunk]] = []
-    for span in whole_fragments(ds):
-        cid = chunk_id(table, marker_of(ds, span.fragment, plan.group), span, plan.group)
-        built = _points_chunk(state, table, cid, lambda span=span: encode_points(plan, ds.schema, read_span(ds, span, plan.read, with_row_id=True)))
-        if built.rows > 0:
-            listed.append((cid, span, built))
-    labels: dict[str, list[str]] = {out: [] for out, _ in plan.channels}
-    for _, _, built in listed:
-        for name, values in built.labels.items():
-            seen = labels.setdefault(name, [])
-            seen.extend(v for v in values if v not in seen)
+    box_of = _zone_boxes(ds, space)
+    deletions = {f.fragment_id: (f.metadata.deletion_file.num_deleted_rows or 0) if f.metadata.deletion_file is not None else 0 for f in ds.get_fragments()}
+    spans = whole_fragments(ds)
+    ids = [chunk_id(table, marker_of(ds, span.fragment, plan.group), span, plan.group) for span in spans]
+    boxes = [box_of(span, deletions.get(span.fragment, 0)) for span in spans]
+
+    def edge(at: int) -> pa.Array:
+        return pa.array([None if b is None else b[at] for b in boxes], pa.float32())
+
     manifest = pa.table(
         {
-            "id": pa.array([c for c, _, _ in listed], pa.string()),
-            "fragment": pa.array([s.fragment for _, s, _ in listed], pa.uint32()),
-            "start": pa.array([s.start for _, s, _ in listed], pa.uint32()),
-            "end": pa.array([s.end for _, s, _ in listed], pa.uint32()),
-            "points": pa.array([b.rows for _, _, b in listed], pa.uint32()),
-            "group": pa.array([plan.group.name] * len(listed), pa.string()).dictionary_encode().cast(CLOSED_TEXT),
-            "bytes": pa.array([len(b.body) for _, _, b in listed], pa.uint32()),
-            "min_x": pa.array([b.min_x for _, _, b in listed], pa.float32()),
-            "min_y": pa.array([b.min_y for _, _, b in listed], pa.float32()),
-            "max_x": pa.array([b.max_x for _, _, b in listed], pa.float32()),
-            "max_y": pa.array([b.max_y for _, _, b in listed], pa.float32()),
+            "id": pa.array(ids, pa.string()),
+            "fragment": pa.array([s.fragment for s in spans], pa.uint32()),
+            "start": pa.array([s.start for s in spans], pa.uint32()),
+            "end": pa.array([s.end for s in spans], pa.uint32()),
+            "rows": pa.array([s.end - s.start for s in spans], pa.uint32()),
+            "group": pa.array([plan.group.name] * len(spans), pa.string()).dictionary_encode().cast(CLOSED_TEXT),
+            "bytes": pa.array([(s.end - s.start) * POINT_BYTES for s in spans], pa.uint32()),
+            "min_x": edge(0),
+            "min_y": edge(1),
+            "max_x": edge(2),
+            "max_y": edge(3),
         }
     )
-    return arrow_body(with_metadata(manifest, space=space.name, count=str(sum(b.rows for _, _, b in listed)), labels=labels))
+    return arrow_body(
+        with_metadata(
+            manifest,
+            space=space.name,
+            version=str(ds.version),
+            count=str(sum(s.end - s.start for s in spans)),
+            whole=str(settings.atlas_whole_points),
+            detail=str(settings.atlas_detail_points),
+        )
+    )
+
+
+def _sample(declared: Declared, space: AtlasSpace, ds: lance.LanceDataset) -> bytes:
+    """``space``'s points at :data:`SAMPLE_POINTS` evenly spaced live positions of ``ds`` (all of them where it holds no
+    more), each with its fragment and its live-row offset there."""
+    plan = points_plan(declared, space, ds.schema)
+    fragments = ds.get_fragments()
+    live = np.array([live_rows(f) for f in fragments], dtype=np.int64)
+    total = int(live.sum())
+    positions = np.arange(total, dtype=np.int64) if total <= SAMPLE_POINTS else (np.arange(SAMPLE_POINTS, dtype=np.int64) * total) // SAMPLE_POINTS
+    firsts = np.concatenate([[0], np.cumsum(live)[:-1]]) if len(live) else np.zeros(0, dtype=np.int64)
+    at = np.searchsorted(firsts, positions, side="right") - 1
+    ids = np.array([f.fragment_id for f in fragments], dtype=np.int64)
+    read = ds.take(positions.tolist(), columns={**{c: c for c in plan.read}, "_rowid": "_rowid"})
+    carried = {"fragment": pa.array(ids[at] if len(at) else [], pa.uint32()), "offset": pa.array(positions - firsts[at] if len(at) else [], pa.uint32())}
+    return encode_points(plan, ds.schema, read, carried=carried, rows=str(total)).body
 
 
 def _read_as_caller(
-    state: AppState, caller: LakehouseCaller, space: str | None, dataset: str | None
+    state: AppState, caller: LakehouseCaller, space: str | None, dataset: str | None, settings: ViewerSettings, *request: object
 ) -> tuple[Declared, AtlasSpace, lance.LanceDataset, AnswerKey, DatasetHandle]:
-    """The caller's own read of the space's table: resolved, opened and counted as them, or their refusal."""
+    """The caller's own open of the space's table, resolved and opened as them, or their refusal, and the key of what it
+    answers: nothing is read past the table's manifest."""
     handle = dataset_handle(state, dataset, caller)
     declared = handle.declared
     requested = _space(declared, space)
-    opened, key = keyed_reads(handle, [requested.table], "atlas-manifest", requested.name, CHUNK_REVISION, find_fetch.CHUNK_ROWS)
+    opened, key = keyed_reads(
+        handle,
+        [requested.table],
+        "atlas-manifest",
+        requested.name,
+        CHUNK_REVISION,
+        find_fetch.CHUNK_ROWS,
+        POINT_BYTES,
+        settings.atlas_whole_points,
+        settings.atlas_detail_points,
+        *request,
+    )
     ds = opened[requested.table]
-    if _built_rows(ds, requested) == 0:
+    if requested.x not in ds.schema.names:
         raise ValidationError(f"{requested.name} 2D projection not built yet")
     return declared, requested, ds, key, handle
 

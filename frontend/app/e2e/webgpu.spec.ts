@@ -1,6 +1,8 @@
 import type { Locator, Page } from '@playwright/test';
 import { drawnPixels, pixelAt } from './canvas-pixels';
+import { EDGE } from './ports';
 import { asRecording } from './recording';
+import { storeReading } from './readings';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 
 // The atlas and the graph drawn by their WebGPU renderers, on Chromium's software adapter
@@ -443,7 +445,7 @@ test('the atlas fetches only the chunks in view, a few bytes at a time, gives up
 			});
 		await route.continue().catch(() => {});
 	});
-	await page.goto('/datasets/lake~acme%24reels?max=atlas');
+	await page.goto('/datasets/lake~acme%24reels?max=atlas&perf=1');
 	const canvas = page.locator('canvas').first();
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByText('0 of 32 pts')).toBeVisible();
@@ -461,11 +463,98 @@ test('the atlas fetches only the chunks in view, a few bytes at a time, gives up
 	// The far chunk was gone: the manifest is read again, and the far chunk fetched by what it lists.
 	await expect(page.getByText('16 of 32 pts')).toBeVisible();
 	expect(asked).toEqual(['0', '16', '16']);
+	// A whole space's chunk is the store's to evict once its points are copied out: the store keeps it, and no view holds it.
+	const kept = await storeReading(page);
+	expect([kept.kinds['atlas-chunk'], kept.heldKinds['atlas-chunk']]).toEqual([1, undefined]);
 	expect(failed).toEqual(['0 net::ERR_ABORTED']);
 	expect(
 		(await callsOf(page, who)).filter((c) => c.path === '/api/atlas/points').length,
 	).toBeGreaterThan(1);
 	release();
+});
+
+test('a space past what the page reads whole draws its sample at once, marked with its total, fills in the chunk the view holds, draws a region it left again from what it kept, and a lasso says it selected among the sample', async ({
+	page,
+	context,
+}) => {
+	test.setTimeout(60_000);
+	const who = person('Grace');
+	await signIn(context, who);
+	// The reels' thirty-two points, past the sixteen the manifest says a page reads whole: thirteen sampled, and one of
+	// the two chunks held in detail at a time (`mock-services.ts`'s `sampled`).
+	await page.request.post(
+		`${EDGE}/api/viewer/__fault?${new URLSearchParams({ sub: who.sub, path: '/api/atlas/points', kind: 'sampled' })}`,
+	);
+	await page.goto('/datasets/lake~acme%24reels?max=atlas');
+	const canvas = page.locator('canvas').first();
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	const sample = page.locator('[data-atlas-sample]');
+	await expect(sample).toHaveText('sample');
+	await expect(sample).toHaveAttribute('data-atlas-sample', '32');
+	// The near chunk holds seven of the sample's points and the far one six: the near one fills in first, and its
+	// sixteen points are drawn in place of its seven.
+	await expect(page.getByText('22 of 32 pts')).toBeVisible();
+	const chunkStarts = async () =>
+		(await callsOf(page, who))
+			.filter((c) => c.path.startsWith('/api/atlas/points/'))
+			.map((c) => new URLSearchParams(c.query ?? '').get('start'));
+	expect(await chunkStarts()).toEqual(['0']);
+
+	const box = (await canvas.boundingBox())!;
+	const across = (0.9 * (box.width - 40)) / 83;
+	const fitted = (await atlasStats(page))!.camera.scale;
+	const zoom = async (dataX: number, inwards: boolean) => {
+		await page.mouse.move(box.x + box.width / 2 + dataX * across, box.y + box.height / 2);
+		const done = (scale: number) => (inwards ? scale >= 4 * fitted : scale <= fitted * 1.01);
+		while (!done((await atlasStats(page))!.camera.scale)) {
+			const before = (await atlasStats(page))!.camera.scale;
+			await page.mouse.wheel(0, inwards ? -400 : 400);
+			await expect
+				.poll(async () => (await atlasStats(page))!.camera.scale)
+				[inwards ? 'toBeGreaterThan' : 'toBeLessThan'](before);
+		}
+	};
+	// Zoomed in on the far group: the near chunk is let go and the far one filled in.
+	await zoom(40, true);
+	await expect(page.getByText('23 of 32 pts')).toBeVisible();
+	expect(await chunkStarts()).toEqual(['0', '16']);
+	// Back on the near group: its chunk is drawn again from what the page kept, with nothing asked of the viewer.
+	await zoom(40, false);
+	await zoom(-40, true);
+	await expect(page.getByText('22 of 32 pts')).toBeVisible();
+	expect(await chunkStarts()).toEqual(['0', '16']);
+
+	// A lasso round the near group, panned (a shift-drag) to the canvas's middle, selects its sixteen points as drawn,
+	// and says they are among a sample of the whole.
+	const onScreen = (camera: AtlasStats['camera'], dx: number, dy: number) => ({
+		x: box.x + box.width / 2 + (dx - camera.x) * camera.scale,
+		y: box.y + box.height / 2 + (dy - camera.y) * camera.scale,
+	});
+	const from = onScreen((await atlasStats(page))!.camera, -40, 0);
+	await page.keyboard.down('Shift');
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
+	await page.mouse.up();
+	await page.keyboard.up('Shift');
+	await expect
+		.poll(async () => Math.abs((await atlasStats(page))!.camera.x + 40))
+		.toBeLessThan(0.5);
+	const camera = (await atlasStats(page))!.camera;
+	const ring = [
+		[-42, -2],
+		[-38, -2],
+		[-38, 2],
+		[-42, 2],
+		[-42, -1.9],
+	].map(([dx, dy]) => onScreen(camera, dx!, dy!));
+	await page.mouse.move(ring[0]!.x, ring[0]!.y);
+	await page.mouse.down();
+	for (const corner of ring.slice(1)) await page.mouse.move(corner.x, corner.y, { steps: 4 });
+	await page.mouse.up();
+	await expect(page.locator('[data-atlas-selection]')).toHaveText(
+		'16 selected of the points shown, a sample of 32',
+	);
 });
 
 type AtlasStats = {

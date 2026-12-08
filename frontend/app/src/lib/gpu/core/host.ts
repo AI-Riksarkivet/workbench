@@ -3,8 +3,14 @@
  * graph, a recording's time strip) is a surface configured on it (`surface.ts`), so a shader compiles on one device and
  * opening a panel pays for no device of its own.
  *
- * - The adapter and the device are requested when the first surface opens, and the device is kept for the life of the
- *   tab: no surface destroys it, and closing the last one leaves it for the next.
+ * - The adapter and the device are requested as the app starts (`hooks.client.ts`, where a GPU adapter answered the
+ *   probe), not when the first surface opens, and the device is kept for the life of the tab: no surface destroys it,
+ *   and closing the last one leaves it for the next. Making the device holds the GPU process, and every frame the page
+ *   renders meanwhile waits on it: measured on the scale reading's machine (an NVIDIA GB10), `requestDevice` held it
+ *   170 ms, and asked by the atlas's first surface it held the frame that drew a 10M space's first points 191 ms,
+ *   the load's one frame past 100 ms. Asked at the start it overlaps the sign-in and the first reads, where no canvas draws.
+ *   Asking later and narrower (when a page with a canvas opens) puts the same wait on that page's first frames, so it
+ *   would not keep a load free of a frame past 100 ms.
  * - The device is asked for the adapter's own `maxTextureDimension2D`, `maxBufferSize` and
  *   `maxStorageBufferBindingSize`, and for `timestamp-query` only while the performance readout is on (`perf.ts`), so
  *   with it off the device is the same as one asked for with nothing.

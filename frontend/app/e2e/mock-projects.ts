@@ -1523,7 +1523,8 @@ const refuse = (sub: string, relation: string, obj: string): Response => {
  *  names no model endpoint (`no-endpoint`), or on one unit's `/api/assist/<unit>` an endpoint busy for it (`busy`) or
  *  a model that answers it a shape its classes may not take, beside what it found (`mixed`) or in its place
  *  (`polygon`), on one unit's `/api/annotations/<unit>` another save landing on top of a save (`moved-after`), or on
- *  one unit's `/api/judge/<unit>` an item that left review while its judge was asked (`left-review`). */
+ *  one unit's `/api/judge/<unit>` an item that left review while its judge was asked (`left-review`), or on
+ *  `/api/atlas/points` a space past what the page reads whole, drawn from its sample first (`sampled`). */
 const FAULTS = [
 	'fail',
 	'unbuilt',
@@ -1536,6 +1537,7 @@ const FAULTS = [
 	'polygon',
 	'moved-after',
 	'left-review',
+	'sampled',
 ] as const;
 export type Fault = (typeof FAULTS)[number];
 

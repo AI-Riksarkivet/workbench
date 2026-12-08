@@ -6,17 +6,16 @@ from pydantic import BaseModel, Field
 
 
 class AtlasStatusResponse(BaseModel):
-    """Which projection spaces are built + the requested space's projected rows.
+    """Which projection spaces are built, and whether the requested one is.
 
     ``spaces`` always reports every DECLARED space's built-ness (so the UI can gate its toggle);
-    ``projected``/``rows`` reflect the requested ``space``.
+    ``projected`` reflects the requested ``space``.
 
     ``space`` is a plain string — the descriptor names its own projection spaces, so a fixed enum
     here could not describe a corpus that declares any others.
     """
 
     projected: bool
-    rows: int
     space: str
     spaces: dict[str, bool]
 

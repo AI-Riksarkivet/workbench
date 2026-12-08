@@ -59,7 +59,7 @@ export async function checkShaders(): Promise<ShaderCheck> {
 			try {
 				noteShaders(
 					(name) => build.taken.add(name),
-					() => program.build({ root, format }),
+					() => program.build({ root, format }, (pipeline) => pipeline.initSync()),
 				);
 			} catch (error) {
 				errors.push(`${program.name}: ${error instanceof Error ? error.message : String(error)}`);

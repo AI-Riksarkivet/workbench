@@ -33,11 +33,11 @@ export interface ChunkRef {
 	fragment: number;
 	start: number;
 	end: number;
-	/** The rows (an atlas's points) it holds. */
+	/** The rows it reads: an atlas chunk's points are at most these (a row with no position is no point). */
 	rows: number;
-	/** Its body's bytes on the wire. */
+	/** Its body's bytes on the wire, as the manifest expects them: what the in-flight bound is counted in. */
 	bytes: number;
-	/** The box its points lie in, as drawn; null where the manifest gives none. */
+	/** The box its points lie in, as drawn; null where the manifest gives none (the chunk then says it itself). */
 	box: Box | null;
 	/** The time its rows span; null where the manifest gives none. */
 	time: { start: number; end: number } | null;
@@ -51,7 +51,6 @@ const num = (rows: Rows, name: string, i: number): number | null => {
 /** The chunks a manifest lists, in its order. */
 export function chunksOf(manifest: Rows): ChunkRef[] {
 	const out: ChunkRef[] = [];
-	const counted = manifest.has('points') ? 'points' : 'rows';
 	for (let i = 0; i < manifest.length; i++) {
 		const minX = num(manifest, 'min_x', i);
 		const minY = num(manifest, 'min_y', i);
@@ -64,7 +63,7 @@ export function chunksOf(manifest: Rows): ChunkRef[] {
 			fragment: num(manifest, 'fragment', i) ?? 0,
 			start: num(manifest, 'start', i) ?? 0,
 			end: num(manifest, 'end', i) ?? 0,
-			rows: num(manifest, counted, i) ?? 0,
+			rows: num(manifest, 'rows', i) ?? 0,
 			bytes: num(manifest, 'bytes', i) ?? 0,
 			box:
 				minX !== null && minY !== null && maxX !== null && maxY !== null
@@ -112,7 +111,8 @@ export type FetchChunk = (ref: ChunkRef, signal: AbortSignal) => Promise<Uint8Ar
 /**
  * The chunks one view reads: those it wants ({@link ChunkReader.want}) fetched within {@link IN_FLIGHT_BYTES}, those it
  * stopped wanting given up while in flight, and each arrived chunk handed to `onChunk` as a store entry the reader holds
- * until it is disposed.
+ * until it is disposed or the chunk is {@link ChunkReader.release}d. A chunk `has` says its caller already has (its
+ * values copied out of the entry) is neither taken nor fetched.
  */
 export class ChunkReader {
 	readonly #kind: string;
@@ -121,6 +121,7 @@ export class ChunkReader {
 	readonly #onChunk: (ref: ChunkRef, entry: Entry) => void;
 	readonly #onError: (ref: ChunkRef, error: unknown) => void;
 	readonly #limit: number;
+	readonly #has: (id: string) => boolean;
 	readonly #held = new Map<string, () => void>();
 	readonly #inFlight = new Map<string, { bytes: number; abort: AbortController }>();
 	/** The chunks whose fetch failed: not asked again by this reader (its caller decides what a failure means). */
@@ -134,7 +135,10 @@ export class ChunkReader {
 		fetch: FetchChunk,
 		onChunk: (ref: ChunkRef, entry: Entry) => void,
 		onError: (ref: ChunkRef, error: unknown) => void = () => {},
-		limit: number = IN_FLIGHT_BYTES,
+		{
+			limit = IN_FLIGHT_BYTES,
+			has = () => false,
+		}: { limit?: number; has?: (id: string) => boolean } = {},
 	) {
 		this.#kind = kind;
 		this.#refs = refs;
@@ -142,13 +146,14 @@ export class ChunkReader {
 		this.#onChunk = onChunk;
 		this.#onError = onError;
 		this.#limit = limit;
+		this.#has = has;
 	}
 
 	/** Read the chunks `inView` keeps, in the manifest's order: those already in the store at once, the rest fetched;
 	 *  a chunk in flight that `inView` no longer keeps is given up. */
 	want(inView: (ref: ChunkRef) => boolean): void {
 		if (this.#disposed) return;
-		this.#wanted = this.#refs.filter(inView);
+		this.#wanted = this.#refs.filter((ref) => inView(ref) && !this.#has(ref.id));
 		const keep = new Set(this.#wanted.map((ref) => ref.id));
 		for (const [id, flight] of this.#inFlight) {
 			if (keep.has(id)) continue;
@@ -161,6 +166,13 @@ export class ChunkReader {
 			if (entry) this.#take(ref, entry);
 		}
 		this.#pump();
+	}
+
+	/** Let go of the chunk `id`: its entry is the store's to evict, and the chunk is taken again when it is wanted and
+	 *  its caller no longer has it, from the store while it keeps it and else from the browser's cache. */
+	release(id: string): void {
+		this.#held.get(id)?.();
+		this.#held.delete(id);
 	}
 
 	/** Give up every chunk in flight and let go of every one held. */
@@ -180,7 +192,10 @@ export class ChunkReader {
 	#pump(): void {
 		const inFlight = new Map([...this.#inFlight].map(([id, f]) => [id, f.bytes]));
 		const held = new Set([...this.#held.keys(), ...this.#failed]);
-		for (const ref of chunksToStart(this.#wanted, held, inFlight, this.#limit)) {
+		// A chunk its caller came to have since it was wanted is not counted against the bytes, or it would hold back the
+		// ones behind it while nothing is in flight to start them later.
+		const wanted = this.#wanted.filter((ref) => !this.#has(ref.id));
+		for (const ref of chunksToStart(wanted, held, inFlight, this.#limit)) {
 			const abort = new AbortController();
 			this.#inFlight.set(ref.id, { bytes: ref.bytes, abort });
 			void this.#fetch(ref, abort.signal).then(

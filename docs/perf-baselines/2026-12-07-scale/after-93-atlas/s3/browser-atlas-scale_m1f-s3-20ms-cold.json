@@ -1,0 +1,2497 @@
+{
+	"case": "browser-atlas-scale_m1f-s3-20ms-cold",
+	"what": "the atlas maximized in Chromium on the machine's GPU, on a stack that answered nothing",
+	"dataset": "scale~m1f",
+	"rows": 1000000,
+	"commit": "9fe599c1-dirty",
+	"taken": "2026-12-08T07:33:24+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 3.35,
+	"load_after": 3.62,
+	"store": {
+		"kind": "s3",
+		"server": "RustFS (.localbin/rustfs) on the loopback",
+		"injected_latency_ms": 20,
+		"requests": {
+			"GET": 4594,
+			"HEAD": 28
+		},
+		"requests_total": 4622,
+		"bytes_answered": 155301306,
+		"first_requests": [
+			"GET /scale?list-type=2&prefix=scale%2F__manifest%2F_versions%2F 4601",
+			"GET /scale/scale/__manifest/_versions/18446744073709551597.manifest 824",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale?list-type=2&prefix=scale%2F6b8acf54_m1f%24chunks%2F_versions%2F 126711",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/_versions/18446744073709551113.manifest 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/_versions/18446744073709551113.manifest 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/_versions/18446744073709551113.manifest 8082",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/_versions/18446744073709551113.manifest 65536",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale?list-type=2&prefix=scale%2F7ed6abb3_m1f%24documents%2F_versions%2F 528",
+			"GET /scale/scale/7ed6abb3_m1f%24documents/_versions/18446744073709551614.manifest 1612",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"HEAD /scale/scale/__manifest/_versions/18446744073709551596.manifest 0",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale/scale/__manifest/data/001111100111000101101011ff16d548d48a7258390b38176b.lance 1826",
+			"GET /scale?list-type=2&prefix=scale%2F6b8acf54_m1f%24chunks%2F_versions%2F 126711",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/000111011111001001001111db0e97418a9d51964cb72c7fa0.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/10101111111010110001010056ff944f3dabaf6d6020f776b7.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/01010110010000000010111195755246fe894346ab824991d2.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/001001010011100000001111fada8440ff9e879a763092a64a.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/101110011111000011111000cff38344c29270722700d04dcb.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/1100011001100010111100005cdb104193b7f588eb57eb29e0.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/1010100011110101111000002afe3d4c4a8b5b25c5fa356f13.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/010000011010000000111000e451d245739c3e6ba5eb9cf3f7.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/100110000101011100010001b07626405ca3ba4cdcd3649d22.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/011110000000000100010111dace2c4f1cb2de20ea747d0d71.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/100101101100001100000001a838414a13a23150912615dc03.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/1010100101110000111010111c1ea84eb2b59be0d1b28218dd.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/111000110101010011000110b4f72045c3aedc05ba21729cea.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/1001100111111100101000104338594ab38155eb97be9b692f.lance 65536",
+			"GET /scale/scale/6b8acf54_m1f%24chunks/data/1100011001010110110010101bd17d47e4bb82472fdfbd237b.lance 65536"
+		]
+	},
+	"reading": {
+		"case": "browser-atlas-scale_m1f-s3-20ms-cold",
+		"dataset": "scale~m1f",
+		"server": "cold",
+		"base": "http://127.0.0.1:8800",
+		"viewport": {
+			"width": 1600,
+			"height": 1000
+		},
+		"waitedMs": 180000,
+		"settled": true,
+		"firstPointsMs": 8928,
+		"allPointsMs": 34681,
+		"atlasAskedMs": 8116,
+		"firstPointsFromAskMs": 812,
+		"sampledOf": null,
+		"countSaid": "1,000,000 pts",
+		"settledAtMs": 34681,
+		"pageSaid": null,
+		"chunkList": {
+			"at": 8400,
+			"status": 200,
+			"bytes": 39952
+		},
+		"sample": null,
+		"chunks": {
+			"count": 500,
+			"bytes": 37057743,
+			"firstAtMs": 8807,
+			"lastAtMs": 34535,
+			"statuses": [
+				200
+			]
+		},
+		"chunksByStep": {
+			"about": "the chunk answers that arrived from the start of each step of the exploring to the next",
+			"load": 500,
+			"in": 0,
+			"away": 0,
+			"back": 0,
+			"out": 0
+		},
+		"panBack": {
+			"about": "the chunk requests made while the view panned back over where it had been: asked before on this page, and answered by the browser\u2019s cache with nothing sent to the viewer",
+			"requests": 0,
+			"askedBefore": 0,
+			"fromBrowserCache": 0
+		},
+		"longFramesSinceAsked": {
+			"about": "every long animation frame (50 ms and over) from the page\u2019s request for the manifest to the end of the case, load and exploring both",
+			"count": 106,
+			"maxMs": 169,
+			"over100": 106,
+			"frames": [
+				{
+					"at": 8423,
+					"durationMs": 169,
+					"blockingMs": 118
+				},
+				{
+					"at": 8804,
+					"durationMs": 128,
+					"blockingMs": 74
+				},
+				{
+					"at": 9058,
+					"durationMs": 117,
+					"blockingMs": 67
+				},
+				{
+					"at": 9293,
+					"durationMs": 148,
+					"blockingMs": 83
+				},
+				{
+					"at": 9558,
+					"durationMs": 111,
+					"blockingMs": 61
+				},
+				{
+					"at": 9808,
+					"durationMs": 107,
+					"blockingMs": 57
+				},
+				{
+					"at": 10048,
+					"durationMs": 117,
+					"blockingMs": 57
+				},
+				{
+					"at": 10326,
+					"durationMs": 107,
+					"blockingMs": 53
+				},
+				{
+					"at": 10577,
+					"durationMs": 143,
+					"blockingMs": 89
+				},
+				{
+					"at": 10827,
+					"durationMs": 112,
+					"blockingMs": 58
+				},
+				{
+					"at": 11077,
+					"durationMs": 148,
+					"blockingMs": 94
+				},
+				{
+					"at": 11327,
+					"durationMs": 109,
+					"blockingMs": 57
+				},
+				{
+					"at": 11577,
+					"durationMs": 132,
+					"blockingMs": 79
+				},
+				{
+					"at": 11827,
+					"durationMs": 107,
+					"blockingMs": 54
+				},
+				{
+					"at": 12076,
+					"durationMs": 110,
+					"blockingMs": 58
+				},
+				{
+					"at": 12327,
+					"durationMs": 112,
+					"blockingMs": 60
+				},
+				{
+					"at": 12577,
+					"durationMs": 110,
+					"blockingMs": 59
+				},
+				{
+					"at": 12826,
+					"durationMs": 110,
+					"blockingMs": 59
+				},
+				{
+					"at": 13077,
+					"durationMs": 109,
+					"blockingMs": 59
+				},
+				{
+					"at": 13326,
+					"durationMs": 102,
+					"blockingMs": 51
+				},
+				{
+					"at": 13576,
+					"durationMs": 130,
+					"blockingMs": 80
+				},
+				{
+					"at": 13826,
+					"durationMs": 106,
+					"blockingMs": 56
+				},
+				{
+					"at": 14069,
+					"durationMs": 135,
+					"blockingMs": 78
+				},
+				{
+					"at": 14319,
+					"durationMs": 134,
+					"blockingMs": 77
+				},
+				{
+					"at": 14559,
+					"durationMs": 118,
+					"blockingMs": 53
+				},
+				{
+					"at": 14819,
+					"durationMs": 112,
+					"blockingMs": 56
+				},
+				{
+					"at": 15069,
+					"durationMs": 117,
+					"blockingMs": 62
+				},
+				{
+					"at": 15319,
+					"durationMs": 112,
+					"blockingMs": 57
+				},
+				{
+					"at": 15565,
+					"durationMs": 119,
+					"blockingMs": 61
+				},
+				{
+					"at": 15814,
+					"durationMs": 133,
+					"blockingMs": 75
+				},
+				{
+					"at": 16059,
+					"durationMs": 114,
+					"blockingMs": 52
+				},
+				{
+					"at": 16319,
+					"durationMs": 110,
+					"blockingMs": 57
+				},
+				{
+					"at": 16569,
+					"durationMs": 130,
+					"blockingMs": 78
+				},
+				{
+					"at": 16819,
+					"durationMs": 108,
+					"blockingMs": 57
+				},
+				{
+					"at": 17069,
+					"durationMs": 110,
+					"blockingMs": 59
+				},
+				{
+					"at": 17319,
+					"durationMs": 103,
+					"blockingMs": 53
+				},
+				{
+					"at": 17569,
+					"durationMs": 135,
+					"blockingMs": 84
+				},
+				{
+					"at": 17819,
+					"durationMs": 109,
+					"blockingMs": 58
+				},
+				{
+					"at": 18069,
+					"durationMs": 108,
+					"blockingMs": 58
+				},
+				{
+					"at": 18318,
+					"durationMs": 110,
+					"blockingMs": 60
+				},
+				{
+					"at": 18567,
+					"durationMs": 111,
+					"blockingMs": 61
+				},
+				{
+					"at": 18817,
+					"durationMs": 126,
+					"blockingMs": 76
+				},
+				{
+					"at": 19059,
+					"durationMs": 116,
+					"blockingMs": 59
+				},
+				{
+					"at": 19316,
+					"durationMs": 132,
+					"blockingMs": 82
+				},
+				{
+					"at": 19559,
+					"durationMs": 117,
+					"blockingMs": 61
+				},
+				{
+					"at": 19816,
+					"durationMs": 132,
+					"blockingMs": 82
+				},
+				{
+					"at": 20059,
+					"durationMs": 117,
+					"blockingMs": 61
+				},
+				{
+					"at": 20329,
+					"durationMs": 106,
+					"blockingMs": 55
+				},
+				{
+					"at": 20576,
+					"durationMs": 115,
+					"blockingMs": 61
+				},
+				{
+					"at": 20826,
+					"durationMs": 116,
+					"blockingMs": 62
+				},
+				{
+					"at": 21076,
+					"durationMs": 116,
+					"blockingMs": 62
+				},
+				{
+					"at": 21326,
+					"durationMs": 136,
+					"blockingMs": 82
+				},
+				{
+					"at": 21576,
+					"durationMs": 133,
+					"blockingMs": 79
+				},
+				{
+					"at": 21826,
+					"durationMs": 112,
+					"blockingMs": 58
+				},
+				{
+					"at": 22076,
+					"durationMs": 118,
+					"blockingMs": 65
+				},
+				{
+					"at": 22326,
+					"durationMs": 137,
+					"blockingMs": 84
+				},
+				{
+					"at": 22576,
+					"durationMs": 142,
+					"blockingMs": 88
+				},
+				{
+					"at": 22826,
+					"durationMs": 114,
+					"blockingMs": 62
+				},
+				{
+					"at": 23076,
+					"durationMs": 109,
+					"blockingMs": 57
+				},
+				{
+					"at": 23326,
+					"durationMs": 145,
+					"blockingMs": 93
+				},
+				{
+					"at": 23576,
+					"durationMs": 142,
+					"blockingMs": 91
+				},
+				{
+					"at": 23826,
+					"durationMs": 116,
+					"blockingMs": 64
+				},
+				{
+					"at": 24076,
+					"durationMs": 134,
+					"blockingMs": 83
+				},
+				{
+					"at": 24326,
+					"durationMs": 113,
+					"blockingMs": 62
+				},
+				{
+					"at": 24576,
+					"durationMs": 112,
+					"blockingMs": 61
+				},
+				{
+					"at": 24826,
+					"durationMs": 122,
+					"blockingMs": 71
+				},
+				{
+					"at": 25076,
+					"durationMs": 142,
+					"blockingMs": 92
+				},
+				{
+					"at": 25326,
+					"durationMs": 115,
+					"blockingMs": 65
+				},
+				{
+					"at": 25559,
+					"durationMs": 150,
+					"blockingMs": 84
+				},
+				{
+					"at": 25811,
+					"durationMs": 123,
+					"blockingMs": 59
+				},
+				{
+					"at": 26069,
+					"durationMs": 122,
+					"blockingMs": 67
+				},
+				{
+					"at": 26319,
+					"durationMs": 120,
+					"blockingMs": 66
+				},
+				{
+					"at": 26569,
+					"durationMs": 152,
+					"blockingMs": 98
+				},
+				{
+					"at": 26819,
+					"durationMs": 121,
+					"blockingMs": 67
+				},
+				{
+					"at": 27069,
+					"durationMs": 115,
+					"blockingMs": 61
+				},
+				{
+					"at": 27319,
+					"durationMs": 140,
+					"blockingMs": 86
+				},
+				{
+					"at": 27560,
+					"durationMs": 130,
+					"blockingMs": 68
+				},
+				{
+					"at": 27819,
+					"durationMs": 121,
+					"blockingMs": 68
+				},
+				{
+					"at": 28060,
+					"durationMs": 129,
+					"blockingMs": 67
+				},
+				{
+					"at": 28314,
+					"durationMs": 121,
+					"blockingMs": 65
+				},
+				{
+					"at": 28569,
+					"durationMs": 117,
+					"blockingMs": 66
+				},
+				{
+					"at": 28819,
+					"durationMs": 120,
+					"blockingMs": 68
+				},
+				{
+					"at": 29069,
+					"durationMs": 129,
+					"blockingMs": 79
+				},
+				{
+					"at": 29319,
+					"durationMs": 133,
+					"blockingMs": 83
+				},
+				{
+					"at": 29559,
+					"durationMs": 126,
+					"blockingMs": 67
+				},
+				{
+					"at": 29818,
+					"durationMs": 137,
+					"blockingMs": 87
+				},
+				{
+					"at": 30060,
+					"durationMs": 127,
+					"blockingMs": 69
+				},
+				{
+					"at": 30317,
+					"durationMs": 140,
+					"blockingMs": 90
+				},
+				{
+					"at": 30560,
+					"durationMs": 129,
+					"blockingMs": 72
+				},
+				{
+					"at": 30813,
+					"durationMs": 123,
+					"blockingMs": 69
+				},
+				{
+					"at": 31066,
+					"durationMs": 115,
+					"blockingMs": 65
+				},
+				{
+					"at": 31316,
+					"durationMs": 119,
+					"blockingMs": 69
+				},
+				{
+					"at": 31566,
+					"durationMs": 141,
+					"blockingMs": 91
+				},
+				{
+					"at": 31810,
+					"durationMs": 145,
+					"blockingMs": 89
+				},
+				{
+					"at": 32059,
+					"durationMs": 142,
+					"blockingMs": 85
+				},
+				{
+					"at": 32309,
+					"durationMs": 144,
+					"blockingMs": 88
+				},
+				{
+					"at": 32559,
+					"durationMs": 122,
+					"blockingMs": 67
+				},
+				{
+					"at": 32814,
+					"durationMs": 123,
+					"blockingMs": 73
+				},
+				{
+					"at": 33063,
+					"durationMs": 143,
+					"blockingMs": 92
+				},
+				{
+					"at": 33309,
+					"durationMs": 125,
+					"blockingMs": 71
+				},
+				{
+					"at": 33560,
+					"durationMs": 125,
+					"blockingMs": 72
+				},
+				{
+					"at": 33812,
+					"durationMs": 139,
+					"blockingMs": 89
+				},
+				{
+					"at": 34059,
+					"durationMs": 126,
+					"blockingMs": 74
+				},
+				{
+					"at": 34311,
+					"durationMs": 145,
+					"blockingMs": 95
+				},
+				{
+					"at": 34560,
+					"durationMs": 123,
+					"blockingMs": 72
+				},
+				{
+					"at": 35759,
+					"durationMs": 107,
+					"blockingMs": 0
+				}
+			]
+		},
+		"errors": [],
+		"heapAfterLoadMB": 273,
+		"heapAfterExploreMB": 167,
+		"heapHeldAfterLoadMB": 93,
+		"heapHeldAfterExploreMB": 94,
+		"pageStore": {
+			"about": "the page\u2019s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+			"budget": 268435456,
+			"bytes": 90097296,
+			"entries": 501,
+			"held": 1,
+			"evictions": 0,
+			"decodes": 501,
+			"kinds": {
+				"atlas-manifest": 1,
+				"atlas-chunk": 500
+			}
+		},
+		"loaded": {
+			"taken": "2026-12-08T06:34:00.755Z",
+			"commit": null,
+			"commitNote": "the build does not carry its commit",
+			"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+			"devicePixelRatio": 1,
+			"window": 240,
+			"canvases": [
+				{
+					"name": "atlas",
+					"renderer": "typegpu",
+					"canvas": {
+						"cssWidth": 1023,
+						"cssHeight": 582,
+						"width": 1023,
+						"height": 582
+					},
+					"adapter": {
+						"vendor": "nvidia",
+						"architecture": "",
+						"device": "",
+						"description": "",
+						"isFallbackAdapter": false,
+						"software": false,
+						"softwareBy": null
+					},
+					"drawn": {
+						"points": 1000000,
+						"pictures": 0,
+						"picture tiles MiB": 0,
+						"picture tiles held": 0
+					},
+					"drawCalls": 1,
+					"drawCallsNote": null,
+					"frames": 105,
+					"rebuilds": null,
+					"rate": null,
+					"phases": {
+						"wait": {
+							"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
+							"ms": {
+								"count": 105,
+								"median": 64.7999997138977,
+								"p95": 67,
+								"p99": 68.09999990463257,
+								"max": 101.19999980926514,
+								"over16": 105,
+								"over33": 105
+							}
+						},
+						"prepare": {
+							"about": "the app\u2019s CPU work from the start of the draw to the command encoder, less the uploads inside it, plus the work done for the frame before it began (carriedMs: a time strip\u2019s rectangle layout)",
+							"ms": {
+								"count": 105,
+								"median": 0.09999990463256836,
+								"p95": 0.20000028610229492,
+								"p99": 0.5,
+								"max": 2.8999996185302734,
+								"over16": 0,
+								"over33": 0
+							},
+							"carriedMs": null
+						},
+						"upload": {
+							"about": "every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas\u2019s whose frame or whose own upload was running when it was made",
+							"ms": {
+								"count": 105,
+								"median": 2.0999999046325684,
+								"p95": 2.3000001907348633,
+								"p99": 2.40000057220459,
+								"max": 6.299999713897705,
+								"over16": 0,
+								"over33": 0
+							},
+							"calls": {
+								"count": 105,
+								"total": 817,
+								"median": 9,
+								"p95": 9,
+								"max": 9
+							},
+							"bytes": {
+								"count": 105,
+								"total": 848002544,
+								"median": 8048024,
+								"p95": 8048024,
+								"max": 12000048
+							},
+							"totalCalls": 817,
+							"totalBytes": 848002544
+						},
+						"encode": {
+							"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
+							"ms": {
+								"count": 105,
+								"median": 0.09999990463256836,
+								"p95": 0.20000028610229492,
+								"p99": 0.40000009536743164,
+								"max": 0.5999999046325684,
+								"over16": 0,
+								"over33": 0
+							}
+						},
+						"gpu": {
+							"about": "timestamp queries: the render pass\u2019s own begin and end on the GPU",
+							"ms": {
+								"count": 105,
+								"median": 0.470304,
+								"p95": 0.853248,
+								"p99": 0.875392,
+								"max": 0.9128,
+								"over16": 0,
+								"over33": 0
+							},
+							"resolutionMs": 3.2000000000032e-05
+						},
+						"done": {
+							"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback\u2019s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
+							"ms": {
+								"count": 105,
+								"median": 5.5,
+								"p95": 6.900000095367432,
+								"p99": 9.5,
+								"max": 9.900000095367432,
+								"over16": 0,
+								"over33": 0
+							},
+							"backlogMax": 1
+						}
+					},
+					"cpuMs": {
+						"count": 105,
+						"median": 2.3000001907348633,
+						"p95": 2.5999999046325684,
+						"p99": 5.199999809265137,
+						"max": 7.199999809265137,
+						"over16": 0,
+						"over33": 0
+					},
+					"stalls": {
+						"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
+						"count": 0,
+						"recent": []
+					}
+				}
+			],
+			"store": {
+				"about": "the page\u2019s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+				"budget": 268435456,
+				"bytes": 90097296,
+				"entries": 501,
+				"held": 1,
+				"evictions": 0,
+				"decodes": 501,
+				"kinds": {
+					"atlas-manifest": 1,
+					"atlas-chunk": 500
+				}
+			},
+			"spans": {
+				"about": "not frames: an open runs from the label table\u2019s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event\u2019s own time) to the submission of the frame that rebuilt for what that release changed, with that frame\u2019s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
+				"open": [],
+				"edit": []
+			},
+			"offFrame": {
+				"about": "work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture\u2019s download)",
+				"imageDecodes": {
+					"count": 0,
+					"ms": null
+				},
+				"workerJobs": {
+					"count": 0,
+					"ms": null
+				},
+				"tileFetches": {
+					"count": 0,
+					"ms": null
+				}
+			},
+			"longAnimationFrames": {
+				"about": "the browser\u2019s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
+				"supported": true,
+				"count": 108,
+				"recent": [
+					{
+						"at": 22576.199999809265,
+						"durationMs": 141.5,
+						"blockingMs": 88.4,
+						"beforeRenderingMs": 140.30000019073486,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 137.30000019073486
+							}
+						]
+					},
+					{
+						"at": 22826.099999904633,
+						"durationMs": 114.40000009536743,
+						"blockingMs": 61.7,
+						"beforeRenderingMs": 113,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 110.30000019073486
+							}
+						]
+					},
+					{
+						"at": 23076.099999904633,
+						"durationMs": 109.2999997138977,
+						"blockingMs": 56.8,
+						"beforeRenderingMs": 108.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 105.90000009536743
+							}
+						]
+					},
+					{
+						"at": 23326,
+						"durationMs": 145.39999961853027,
+						"blockingMs": 93,
+						"beforeRenderingMs": 144.5,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 142
+							}
+						]
+					},
+					{
+						"at": 23576,
+						"durationMs": 142.2999997138977,
+						"blockingMs": 90.6,
+						"beforeRenderingMs": 138.2999997138977,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 136.69999980926514
+							}
+						]
+					},
+					{
+						"at": 23826,
+						"durationMs": 115.5,
+						"blockingMs": 64,
+						"beforeRenderingMs": 114.2999997138977,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 112.90000009536743
+							}
+						]
+					},
+					{
+						"at": 24076.099999904633,
+						"durationMs": 133.59999990463257,
+						"blockingMs": 82.8,
+						"beforeRenderingMs": 132.69999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 131.80000019073486
+							}
+						]
+					},
+					{
+						"at": 24326.099999904633,
+						"durationMs": 112.5,
+						"blockingMs": 61.7,
+						"beforeRenderingMs": 111.19999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 110.40000009536743
+							}
+						]
+					},
+					{
+						"at": 24575.89999961853,
+						"durationMs": 111.5,
+						"blockingMs": 60.6,
+						"beforeRenderingMs": 110.60000038146973,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 109.59999990463257
+							}
+						]
+					},
+					{
+						"at": 24825.89999961853,
+						"durationMs": 121.7000002861023,
+						"blockingMs": 71.4,
+						"beforeRenderingMs": 120.7000002861023,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.30000019073486
+							}
+						]
+					},
+					{
+						"at": 25076,
+						"durationMs": 141.59999990463257,
+						"blockingMs": 91.7,
+						"beforeRenderingMs": 140.69999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 140.59999990463257
+							}
+						]
+					},
+					{
+						"at": 25325.89999961853,
+						"durationMs": 115.10000038146973,
+						"blockingMs": 65.2,
+						"beforeRenderingMs": 114.10000038146973,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 114.10000038146973
+							}
+						]
+					},
+					{
+						"at": 25559.199999809265,
+						"durationMs": 149.90000009536743,
+						"blockingMs": 83.8,
+						"beforeRenderingMs": 148.80000019073486,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 132.90000009536743
+							}
+						]
+					},
+					{
+						"at": 25810.699999809265,
+						"durationMs": 122.5,
+						"blockingMs": 58.9,
+						"beforeRenderingMs": 121.59999990463257,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 108
+							}
+						]
+					},
+					{
+						"at": 26068.599999904633,
+						"durationMs": 122.40000009536743,
+						"blockingMs": 66.8,
+						"beforeRenderingMs": 120.90000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 115.30000019073486
+							}
+						]
+					},
+					{
+						"at": 26318.599999904633,
+						"durationMs": 120.2999997138977,
+						"blockingMs": 65.5,
+						"beforeRenderingMs": 119.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 114.59999990463257
+							}
+						]
+					},
+					{
+						"at": 26568.599999904633,
+						"durationMs": 152.40000009536743,
+						"blockingMs": 98.1,
+						"beforeRenderingMs": 151.19999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 146.7999997138977
+							}
+						]
+					},
+					{
+						"at": 26818.599999904633,
+						"durationMs": 120.5,
+						"blockingMs": 66.9,
+						"beforeRenderingMs": 119.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 115.80000019073486
+							}
+						]
+					},
+					{
+						"at": 27068.5,
+						"durationMs": 114.7999997138977,
+						"blockingMs": 60.9,
+						"beforeRenderingMs": 114,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 110.2000002861023
+							}
+						]
+					},
+					{
+						"at": 27318.599999904633,
+						"durationMs": 139.7999997138977,
+						"blockingMs": 86.3,
+						"beforeRenderingMs": 138.69999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 135.40000009536743
+							}
+						]
+					},
+					{
+						"at": 27560,
+						"durationMs": 129.59999990463257,
+						"blockingMs": 67.7,
+						"beforeRenderingMs": 128.19999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 116.2000002861023
+							}
+						]
+					},
+					{
+						"at": 27818.599999904633,
+						"durationMs": 120.90000009536743,
+						"blockingMs": 67.5,
+						"beforeRenderingMs": 120,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 116.40000009536743
+							}
+						]
+					},
+					{
+						"at": 28060.39999961853,
+						"durationMs": 128.5,
+						"blockingMs": 67.2,
+						"beforeRenderingMs": 127.60000038146973,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 116.19999980926514
+							}
+						]
+					},
+					{
+						"at": 28314.39999961853,
+						"durationMs": 121.30000019073486,
+						"blockingMs": 64.7,
+						"beforeRenderingMs": 120.30000019073486,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 113.69999980926514
+							}
+						]
+					},
+					{
+						"at": 28568.599999904633,
+						"durationMs": 117.2999997138977,
+						"blockingMs": 65.5,
+						"beforeRenderingMs": 116.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 114.60000038146973
+							}
+						]
+					},
+					{
+						"at": 28818.599999904633,
+						"durationMs": 120,
+						"blockingMs": 68.4,
+						"beforeRenderingMs": 118.90000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 117.19999980926514
+							}
+						]
+					},
+					{
+						"at": 29068.599999904633,
+						"durationMs": 129.40000009536743,
+						"blockingMs": 78.6,
+						"beforeRenderingMs": 128,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 127.30000019073486
+							}
+						]
+					},
+					{
+						"at": 29318.5,
+						"durationMs": 132.7999997138977,
+						"blockingMs": 82.7,
+						"beforeRenderingMs": 131.69999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 131.59999990463257
+							}
+						]
+					},
+					{
+						"at": 29558.89999961853,
+						"durationMs": 126,
+						"blockingMs": 66.8,
+						"beforeRenderingMs": 125,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 115.89999961853027
+							}
+						]
+					},
+					{
+						"at": 29817.699999809265,
+						"durationMs": 137.19999980926514,
+						"blockingMs": 87.1,
+						"beforeRenderingMs": 136.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 136.30000019073486
+							}
+						]
+					},
+					{
+						"at": 30060.299999713898,
+						"durationMs": 126.59999990463257,
+						"blockingMs": 69.2,
+						"beforeRenderingMs": 125.7000002861023,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 118.2999997138977
+							}
+						]
+					},
+					{
+						"at": 30317.299999713898,
+						"durationMs": 140.2000002861023,
+						"blockingMs": 90.3,
+						"beforeRenderingMs": 139.30000019073486,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 139.30000019073486
+							}
+						]
+					},
+					{
+						"at": 30560,
+						"durationMs": 128.5,
+						"blockingMs": 71.6,
+						"beforeRenderingMs": 127.09999990463257,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.10000038146973
+							}
+						]
+					},
+					{
+						"at": 30812.599999904633,
+						"durationMs": 123,
+						"blockingMs": 68.7,
+						"beforeRenderingMs": 122.09999990463257,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 117.7000002861023
+							}
+						]
+					},
+					{
+						"at": 31066.099999904633,
+						"durationMs": 114.7999997138977,
+						"blockingMs": 64.9,
+						"beforeRenderingMs": 114,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 114
+							}
+						]
+					},
+					{
+						"at": 31316.099999904633,
+						"durationMs": 119.40000009536743,
+						"blockingMs": 69.4,
+						"beforeRenderingMs": 118.5,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 118.40000009536743
+							}
+						]
+					},
+					{
+						"at": 31566.099999904633,
+						"durationMs": 140.7999997138977,
+						"blockingMs": 90.8,
+						"beforeRenderingMs": 139.90000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 139.7999997138977
+							}
+						]
+					},
+					{
+						"at": 31809.699999809265,
+						"durationMs": 145,
+						"blockingMs": 89.3,
+						"beforeRenderingMs": 143.90000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 138.30000019073486
+							}
+						]
+					},
+					{
+						"at": 32058.799999713898,
+						"durationMs": 141.59999990463257,
+						"blockingMs": 84.9,
+						"beforeRenderingMs": 140.2000002861023,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 133.60000038146973
+							}
+						]
+					},
+					{
+						"at": 32308.599999904633,
+						"durationMs": 144.40000009536743,
+						"blockingMs": 88,
+						"beforeRenderingMs": 143.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 137
+							}
+						]
+					},
+					{
+						"at": 32558.699999809265,
+						"durationMs": 122.19999980926514,
+						"blockingMs": 66.7,
+						"beforeRenderingMs": 121.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 116
+							}
+						]
+					},
+					{
+						"at": 32813.5,
+						"durationMs": 122.7999997138977,
+						"blockingMs": 72.8,
+						"beforeRenderingMs": 121.7999997138977,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 121.7999997138977
+							}
+						]
+					},
+					{
+						"at": 33062.7999997139,
+						"durationMs": 142.59999990463257,
+						"blockingMs": 92.4,
+						"beforeRenderingMs": 141.5,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 141.5
+							}
+						]
+					},
+					{
+						"at": 33308.59999990463,
+						"durationMs": 125.2999997138977,
+						"blockingMs": 70.9,
+						"beforeRenderingMs": 124.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.10000038146973
+							}
+						]
+					},
+					{
+						"at": 33560.09999990463,
+						"durationMs": 124.5,
+						"blockingMs": 72.1,
+						"beforeRenderingMs": 123.19999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.80000019073486
+							}
+						]
+					},
+					{
+						"at": 33811.7999997139,
+						"durationMs": 139.2000002861023,
+						"blockingMs": 89.2,
+						"beforeRenderingMs": 138.2000002861023,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 138.2000002861023
+							}
+						]
+					},
+					{
+						"at": 34058.59999990463,
+						"durationMs": 126.40000009536743,
+						"blockingMs": 73.5,
+						"beforeRenderingMs": 125.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 122.5
+							}
+						]
+					},
+					{
+						"at": 34310.699999809265,
+						"durationMs": 145.30000019073486,
+						"blockingMs": 95.3,
+						"beforeRenderingMs": 144.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 144.30000019073486
+							}
+						]
+					},
+					{
+						"at": 34559.699999809265,
+						"durationMs": 122.80000019073486,
+						"blockingMs": 72.1,
+						"beforeRenderingMs": 121.59999990463257,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.90000009536743
+							}
+						]
+					},
+					{
+						"at": 35759.2999997139,
+						"durationMs": 107.40000009536743,
+						"blockingMs": 0,
+						"beforeRenderingMs": 107.2000002861023,
+						"scripts": []
+					}
+				]
+			},
+			"animationFrames": {
+				"about": "the intervals between animation frames (requestAnimationFrame), read by a loop of its own while the readout is on. On a display they follow its refresh, so an interval over 1.5 times the usual one missed a refresh; one that overlaps no stall and no long animation frame was not the main thread\u2019s doing. A headless browser has no display: its intervals are the browser\u2019s own pacing",
+				"intervalMs": {
+					"count": 240,
+					"median": 16.69999999999709,
+					"p95": 100,
+					"p99": 116.69999999999709,
+					"max": 116.79999999999927,
+					"over16": 155,
+					"over33": 20
+				},
+				"refreshMs": 16.69999999999709,
+				"missed": 21,
+				"missedDuringStall": 21
+			}
+		},
+		"afterExplore": {
+			"taken": "2026-12-08T06:34:16.634Z",
+			"commit": null,
+			"commitNote": "the build does not carry its commit",
+			"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+			"devicePixelRatio": 1,
+			"window": 240,
+			"canvases": [
+				{
+					"name": "atlas",
+					"renderer": "typegpu",
+					"canvas": {
+						"cssWidth": 1023,
+						"cssHeight": 582,
+						"width": 1023,
+						"height": 582
+					},
+					"adapter": {
+						"vendor": "nvidia",
+						"architecture": "",
+						"device": "",
+						"description": "",
+						"isFallbackAdapter": false,
+						"software": false,
+						"softwareBy": null
+					},
+					"drawn": {
+						"points": 1000000,
+						"pictures": 0,
+						"picture tiles MiB": 0,
+						"picture tiles held": 0
+					},
+					"drawCalls": 1,
+					"drawCallsNote": null,
+					"frames": 165,
+					"rebuilds": null,
+					"rate": null,
+					"phases": {
+						"wait": {
+							"about": "from the request for the frame (a pointer event, a video frame presented, data arriving, a draw scheduled) to its work beginning; a frame nobody announced has no sample",
+							"ms": {
+								"count": 165,
+								"median": 64.30000019073486,
+								"p95": 66.19999980926514,
+								"p99": 68.09999990463257,
+								"max": 101.19999980926514,
+								"over16": 105,
+								"over33": 105
+							}
+						},
+						"prepare": {
+							"about": "the app\u2019s CPU work from the start of the draw to the command encoder, less the uploads inside it, plus the work done for the frame before it began (carriedMs: a time strip\u2019s rectangle layout)",
+							"ms": {
+								"count": 165,
+								"median": 0.09999990463256836,
+								"p95": 0.20000028610229492,
+								"p99": 0.5,
+								"max": 2.8999996185302734,
+								"over16": 0,
+								"over33": 0
+							},
+							"carriedMs": null
+						},
+						"upload": {
+							"about": "every write of a buffer or a texture this canvas made to its GPU device since the frame before (queue.writeBuffer, queue.writeTexture, queue.copyExternalImageToTexture, and a buffer created mapped, from its creation to its unmap), in milliseconds, calls and bytes; an external image is counted at 4 bytes a texel. On the device the atlas, the graph and the time strip share, a write is the canvas\u2019s whose frame or whose own upload was running when it was made",
+							"ms": {
+								"count": 165,
+								"median": 2.0999999046325684,
+								"p95": 2.299999713897705,
+								"p99": 2.40000057220459,
+								"max": 6.299999713897705,
+								"over16": 0,
+								"over33": 0
+							},
+							"calls": {
+								"count": 165,
+								"total": 877,
+								"median": 7,
+								"p95": 9,
+								"max": 9
+							},
+							"bytes": {
+								"count": 165,
+								"total": 848003984,
+								"median": 8032024,
+								"p95": 8048024,
+								"max": 12000048
+							},
+							"totalCalls": 877,
+							"totalBytes": 848003984
+						},
+						"encode": {
+							"about": "from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it",
+							"ms": {
+								"count": 165,
+								"median": 0.09999990463256836,
+								"p95": 0.20000028610229492,
+								"p99": 0.40000009536743164,
+								"max": 0.5999999046325684,
+								"over16": 0,
+								"over33": 0
+							}
+						},
+						"gpu": {
+							"about": "timestamp queries: the render pass\u2019s own begin and end on the GPU",
+							"ms": {
+								"count": 165,
+								"median": 0.531968,
+								"p95": 0.8544,
+								"p99": 0.9128,
+								"max": 0.930176,
+								"over16": 0,
+								"over33": 0
+							},
+							"resolutionMs": 3.199999999992098e-05
+						},
+						"done": {
+							"about": "a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback\u2019s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it",
+							"ms": {
+								"count": 165,
+								"median": 4.900000095367432,
+								"p95": 6.700000286102295,
+								"p99": 9.5,
+								"max": 9.900000095367432,
+								"over16": 0,
+								"over33": 0
+							},
+							"backlogMax": 1
+						}
+					},
+					"cpuMs": {
+						"count": 165,
+						"median": 2.299999713897705,
+						"p95": 2.500000476837158,
+						"p99": 5.199999809265137,
+						"max": 7.199999809265137,
+						"over16": 0,
+						"over33": 0
+					},
+					"stalls": {
+						"about": "a frame whose CPU time (prepare + upload + encode) was over 16.7 ms held the main thread past a 60 Hz refresh: a main-thread stall, not a missed refresh (animationFrames tells those). The latest 16 are given, each with its phases and the scripts of the long animation frames that overlap it; scripts is null when none does, since the browser reports a long animation frame only from 50 ms",
+						"count": 0,
+						"recent": []
+					}
+				}
+			],
+			"store": {
+				"about": "the page\u2019s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held",
+				"budget": 268435456,
+				"bytes": 90103776,
+				"entries": 504,
+				"held": 4,
+				"evictions": 0,
+				"decodes": 504,
+				"kinds": {
+					"atlas-manifest": 1,
+					"atlas-chunk": 500,
+					"atlas-rows": 3
+				}
+			},
+			"spans": {
+				"about": "not frames: an open runs from the label table\u2019s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event\u2019s own time) to the submission of the frame that rebuilt for what that release changed, with that frame\u2019s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment",
+				"open": [],
+				"edit": []
+			},
+			"offFrame": {
+				"about": "work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture\u2019s download)",
+				"imageDecodes": {
+					"count": 0,
+					"ms": null
+				},
+				"workerJobs": {
+					"count": 0,
+					"ms": null
+				},
+				"tileFetches": {
+					"count": 0,
+					"ms": null
+				}
+			},
+			"longAnimationFrames": {
+				"about": "the browser\u2019s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it",
+				"supported": true,
+				"count": 108,
+				"recent": [
+					{
+						"at": 22576.199999809265,
+						"durationMs": 141.5,
+						"blockingMs": 88.4,
+						"beforeRenderingMs": 140.30000019073486,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 137.30000019073486
+							}
+						]
+					},
+					{
+						"at": 22826.099999904633,
+						"durationMs": 114.40000009536743,
+						"blockingMs": 61.7,
+						"beforeRenderingMs": 113,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 110.30000019073486
+							}
+						]
+					},
+					{
+						"at": 23076.099999904633,
+						"durationMs": 109.2999997138977,
+						"blockingMs": 56.8,
+						"beforeRenderingMs": 108.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 105.90000009536743
+							}
+						]
+					},
+					{
+						"at": 23326,
+						"durationMs": 145.39999961853027,
+						"blockingMs": 93,
+						"beforeRenderingMs": 144.5,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 142
+							}
+						]
+					},
+					{
+						"at": 23576,
+						"durationMs": 142.2999997138977,
+						"blockingMs": 90.6,
+						"beforeRenderingMs": 138.2999997138977,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 136.69999980926514
+							}
+						]
+					},
+					{
+						"at": 23826,
+						"durationMs": 115.5,
+						"blockingMs": 64,
+						"beforeRenderingMs": 114.2999997138977,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 112.90000009536743
+							}
+						]
+					},
+					{
+						"at": 24076.099999904633,
+						"durationMs": 133.59999990463257,
+						"blockingMs": 82.8,
+						"beforeRenderingMs": 132.69999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 131.80000019073486
+							}
+						]
+					},
+					{
+						"at": 24326.099999904633,
+						"durationMs": 112.5,
+						"blockingMs": 61.7,
+						"beforeRenderingMs": 111.19999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 110.40000009536743
+							}
+						]
+					},
+					{
+						"at": 24575.89999961853,
+						"durationMs": 111.5,
+						"blockingMs": 60.6,
+						"beforeRenderingMs": 110.60000038146973,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 109.59999990463257
+							}
+						]
+					},
+					{
+						"at": 24825.89999961853,
+						"durationMs": 121.7000002861023,
+						"blockingMs": 71.4,
+						"beforeRenderingMs": 120.7000002861023,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.30000019073486
+							}
+						]
+					},
+					{
+						"at": 25076,
+						"durationMs": 141.59999990463257,
+						"blockingMs": 91.7,
+						"beforeRenderingMs": 140.69999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 140.59999990463257
+							}
+						]
+					},
+					{
+						"at": 25325.89999961853,
+						"durationMs": 115.10000038146973,
+						"blockingMs": 65.2,
+						"beforeRenderingMs": 114.10000038146973,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 114.10000038146973
+							}
+						]
+					},
+					{
+						"at": 25559.199999809265,
+						"durationMs": 149.90000009536743,
+						"blockingMs": 83.8,
+						"beforeRenderingMs": 148.80000019073486,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 132.90000009536743
+							}
+						]
+					},
+					{
+						"at": 25810.699999809265,
+						"durationMs": 122.5,
+						"blockingMs": 58.9,
+						"beforeRenderingMs": 121.59999990463257,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 108
+							}
+						]
+					},
+					{
+						"at": 26068.599999904633,
+						"durationMs": 122.40000009536743,
+						"blockingMs": 66.8,
+						"beforeRenderingMs": 120.90000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 115.30000019073486
+							}
+						]
+					},
+					{
+						"at": 26318.599999904633,
+						"durationMs": 120.2999997138977,
+						"blockingMs": 65.5,
+						"beforeRenderingMs": 119.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 114.59999990463257
+							}
+						]
+					},
+					{
+						"at": 26568.599999904633,
+						"durationMs": 152.40000009536743,
+						"blockingMs": 98.1,
+						"beforeRenderingMs": 151.19999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 146.7999997138977
+							}
+						]
+					},
+					{
+						"at": 26818.599999904633,
+						"durationMs": 120.5,
+						"blockingMs": 66.9,
+						"beforeRenderingMs": 119.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 115.80000019073486
+							}
+						]
+					},
+					{
+						"at": 27068.5,
+						"durationMs": 114.7999997138977,
+						"blockingMs": 60.9,
+						"beforeRenderingMs": 114,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 110.2000002861023
+							}
+						]
+					},
+					{
+						"at": 27318.599999904633,
+						"durationMs": 139.7999997138977,
+						"blockingMs": 86.3,
+						"beforeRenderingMs": 138.69999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 135.40000009536743
+							}
+						]
+					},
+					{
+						"at": 27560,
+						"durationMs": 129.59999990463257,
+						"blockingMs": 67.7,
+						"beforeRenderingMs": 128.19999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 116.2000002861023
+							}
+						]
+					},
+					{
+						"at": 27818.599999904633,
+						"durationMs": 120.90000009536743,
+						"blockingMs": 67.5,
+						"beforeRenderingMs": 120,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 116.40000009536743
+							}
+						]
+					},
+					{
+						"at": 28060.39999961853,
+						"durationMs": 128.5,
+						"blockingMs": 67.2,
+						"beforeRenderingMs": 127.60000038146973,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 116.19999980926514
+							}
+						]
+					},
+					{
+						"at": 28314.39999961853,
+						"durationMs": 121.30000019073486,
+						"blockingMs": 64.7,
+						"beforeRenderingMs": 120.30000019073486,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 113.69999980926514
+							}
+						]
+					},
+					{
+						"at": 28568.599999904633,
+						"durationMs": 117.2999997138977,
+						"blockingMs": 65.5,
+						"beforeRenderingMs": 116.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 114.60000038146973
+							}
+						]
+					},
+					{
+						"at": 28818.599999904633,
+						"durationMs": 120,
+						"blockingMs": 68.4,
+						"beforeRenderingMs": 118.90000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 117.19999980926514
+							}
+						]
+					},
+					{
+						"at": 29068.599999904633,
+						"durationMs": 129.40000009536743,
+						"blockingMs": 78.6,
+						"beforeRenderingMs": 128,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 127.30000019073486
+							}
+						]
+					},
+					{
+						"at": 29318.5,
+						"durationMs": 132.7999997138977,
+						"blockingMs": 82.7,
+						"beforeRenderingMs": 131.69999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 131.59999990463257
+							}
+						]
+					},
+					{
+						"at": 29558.89999961853,
+						"durationMs": 126,
+						"blockingMs": 66.8,
+						"beforeRenderingMs": 125,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 115.89999961853027
+							}
+						]
+					},
+					{
+						"at": 29817.699999809265,
+						"durationMs": 137.19999980926514,
+						"blockingMs": 87.1,
+						"beforeRenderingMs": 136.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 136.30000019073486
+							}
+						]
+					},
+					{
+						"at": 30060.299999713898,
+						"durationMs": 126.59999990463257,
+						"blockingMs": 69.2,
+						"beforeRenderingMs": 125.7000002861023,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 118.2999997138977
+							}
+						]
+					},
+					{
+						"at": 30317.299999713898,
+						"durationMs": 140.2000002861023,
+						"blockingMs": 90.3,
+						"beforeRenderingMs": 139.30000019073486,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 139.30000019073486
+							}
+						]
+					},
+					{
+						"at": 30560,
+						"durationMs": 128.5,
+						"blockingMs": 71.6,
+						"beforeRenderingMs": 127.09999990463257,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.10000038146973
+							}
+						]
+					},
+					{
+						"at": 30812.599999904633,
+						"durationMs": 123,
+						"blockingMs": 68.7,
+						"beforeRenderingMs": 122.09999990463257,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 117.7000002861023
+							}
+						]
+					},
+					{
+						"at": 31066.099999904633,
+						"durationMs": 114.7999997138977,
+						"blockingMs": 64.9,
+						"beforeRenderingMs": 114,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 114
+							}
+						]
+					},
+					{
+						"at": 31316.099999904633,
+						"durationMs": 119.40000009536743,
+						"blockingMs": 69.4,
+						"beforeRenderingMs": 118.5,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 118.40000009536743
+							}
+						]
+					},
+					{
+						"at": 31566.099999904633,
+						"durationMs": 140.7999997138977,
+						"blockingMs": 90.8,
+						"beforeRenderingMs": 139.90000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 139.7999997138977
+							}
+						]
+					},
+					{
+						"at": 31809.699999809265,
+						"durationMs": 145,
+						"blockingMs": 89.3,
+						"beforeRenderingMs": 143.90000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 138.30000019073486
+							}
+						]
+					},
+					{
+						"at": 32058.799999713898,
+						"durationMs": 141.59999990463257,
+						"blockingMs": 84.9,
+						"beforeRenderingMs": 140.2000002861023,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 133.60000038146973
+							}
+						]
+					},
+					{
+						"at": 32308.599999904633,
+						"durationMs": 144.40000009536743,
+						"blockingMs": 88,
+						"beforeRenderingMs": 143.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 137
+							}
+						]
+					},
+					{
+						"at": 32558.699999809265,
+						"durationMs": 122.19999980926514,
+						"blockingMs": 66.7,
+						"beforeRenderingMs": 121.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 116
+							}
+						]
+					},
+					{
+						"at": 32813.5,
+						"durationMs": 122.7999997138977,
+						"blockingMs": 72.8,
+						"beforeRenderingMs": 121.7999997138977,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 121.7999997138977
+							}
+						]
+					},
+					{
+						"at": 33062.7999997139,
+						"durationMs": 142.59999990463257,
+						"blockingMs": 92.4,
+						"beforeRenderingMs": 141.5,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 141.5
+							}
+						]
+					},
+					{
+						"at": 33308.59999990463,
+						"durationMs": 125.2999997138977,
+						"blockingMs": 70.9,
+						"beforeRenderingMs": 124.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.10000038146973
+							}
+						]
+					},
+					{
+						"at": 33560.09999990463,
+						"durationMs": 124.5,
+						"blockingMs": 72.1,
+						"beforeRenderingMs": 123.19999980926514,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.80000019073486
+							}
+						]
+					},
+					{
+						"at": 33811.7999997139,
+						"durationMs": 139.2000002861023,
+						"blockingMs": 89.2,
+						"beforeRenderingMs": 138.2000002861023,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 138.2000002861023
+							}
+						]
+					},
+					{
+						"at": 34058.59999990463,
+						"durationMs": 126.40000009536743,
+						"blockingMs": 73.5,
+						"beforeRenderingMs": 125.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 122.5
+							}
+						]
+					},
+					{
+						"at": 34310.699999809265,
+						"durationMs": 145.30000019073486,
+						"blockingMs": 95.3,
+						"beforeRenderingMs": 144.40000009536743,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 144.30000019073486
+							}
+						]
+					},
+					{
+						"at": 34559.699999809265,
+						"durationMs": 122.80000019073486,
+						"blockingMs": 72.1,
+						"beforeRenderingMs": 121.59999990463257,
+						"scripts": [
+							{
+								"invoker": "TimerHandler:setTimeout",
+								"sourceURL": "http://127.0.0.1:8800/_app/immutable/nodes/8.BbrhAiJq.js",
+								"sourceFunctionName": "r",
+								"durationMs": 120.90000009536743
+							}
+						]
+					},
+					{
+						"at": 35759.2999997139,
+						"durationMs": 107.40000009536743,
+						"blockingMs": 0,
+						"beforeRenderingMs": 107.2000002861023,
+						"scripts": []
+					}
+				]
+			},
+			"animationFrames": {
+				"about": "the intervals between animation frames (requestAnimationFrame), read by a loop of its own while the readout is on. On a display they follow its refresh, so an interval over 1.5 times the usual one missed a refresh; one that overlaps no stall and no long animation frame was not the main thread\u2019s doing. A headless browser has no display: its intervals are the browser\u2019s own pacing",
+				"intervalMs": {
+					"count": 240,
+					"median": 16.69999999999709,
+					"p95": 16.700000000004366,
+					"p99": 16.80000000000291,
+					"max": 16.80000000000291,
+					"over16": 150,
+					"over33": 0
+				},
+				"refreshMs": 16.69999999999709,
+				"missed": 0,
+				"missedDuringStall": 0
+			}
+		}
+	}
+}

@@ -1,0 +1,158 @@
+{
+	"case": "server-memory-scale_m1f",
+	"what": "the viewer's memory over sorted pages, on a new stack",
+	"dataset": "scale~m1f",
+	"rows": 1000000,
+	"commit": "9fe599c1-dirty",
+	"taken": "2026-12-08T00:29:26+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"cpus": 20,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"pylance": "15.0.0",
+	"lancedb": "0.42.1",
+	"load_before": 5.6,
+	"load_after": 4.56,
+	"store": {
+		"kind": "disk"
+	},
+	"reading": {
+		"viewer_start": {
+			"rss_mb": 242.5,
+			"peak_mb": 242.5
+		},
+		"rounds": [
+			{
+				"sorted_by": "a number",
+				"readers": 1,
+				"requests": 25,
+				"statuses": {
+					"200": 25
+				},
+				"viewer": {
+					"rss_mb": 337.8,
+					"peak_mb": 337.8
+				}
+			},
+			{
+				"sorted_by": "a number",
+				"readers": 1,
+				"requests": 25,
+				"statuses": {
+					"200": 25
+				},
+				"viewer": {
+					"rss_mb": 339.2,
+					"peak_mb": 339.2
+				}
+			},
+			{
+				"sorted_by": "a number",
+				"readers": 1,
+				"requests": 25,
+				"statuses": {
+					"200": 25
+				},
+				"viewer": {
+					"rss_mb": 340.3,
+					"peak_mb": 340.3
+				}
+			},
+			{
+				"sorted_by": "a number",
+				"readers": 1,
+				"requests": 25,
+				"statuses": {
+					"200": 25
+				},
+				"viewer": {
+					"rss_mb": 340.6,
+					"peak_mb": 340.6
+				}
+			},
+			{
+				"sorted_by": "the text, descending",
+				"readers": 1,
+				"requests": 25,
+				"statuses": {
+					"200": 25
+				},
+				"viewer": {
+					"rss_mb": 347.4,
+					"peak_mb": 349.1
+				}
+			},
+			{
+				"sorted_by": "the text, descending",
+				"readers": 1,
+				"requests": 25,
+				"statuses": {
+					"200": 25
+				},
+				"viewer": {
+					"rss_mb": 348.4,
+					"peak_mb": 350.1
+				}
+			},
+			{
+				"sorted_by": "the text, descending",
+				"readers": 1,
+				"requests": 25,
+				"statuses": {
+					"200": 25
+				},
+				"viewer": {
+					"rss_mb": 349.3,
+					"peak_mb": 350.9
+				}
+			},
+			{
+				"sorted_by": "a number",
+				"readers": 4,
+				"requests": 100,
+				"statuses": {
+					"200": 5,
+					"503": 95
+				},
+				"viewer": {
+					"rss_mb": 350.7,
+					"peak_mb": 350.9
+				}
+			},
+			{
+				"sorted_by": "a number",
+				"readers": 4,
+				"requests": 100,
+				"statuses": {
+					"200": 5,
+					"503": 95
+				},
+				"viewer": {
+					"rss_mb": 351.3,
+					"peak_mb": 351.7
+				}
+			},
+			{
+				"sorted_by": "a number",
+				"readers": 4,
+				"requests": 100,
+				"statuses": {
+					"200": 6,
+					"503": 94
+				},
+				"viewer": {
+					"rss_mb": 351.6,
+					"peak_mb": 351.7
+				}
+			}
+		]
+	}
+}

@@ -4,11 +4,16 @@ The atlas's points (`GET /api/atlas/points`, then `/points/{chunk}`) and a recor
 then `/doc-chunks/{doc}/{chunk}`) are a manifest, one Arrow row per chunk, and the chunks it lists, each a run of one Lance
 fragment's rows read as one column group. Driven over HTTP against real pylance tables:
 
-- a small table is one chunk, and the chunks hold exactly the table's rows;
+- a small table is one chunk, and the chunks hold exactly the table's rows; each chunk carries the box its points lie
+  in; a space's sample is its rows at evenly spaced live positions, each naming its fragment and offset, read at the
+  version its manifest names whatever was committed between;
 - an append adds chunks and changes no id the table already held; a delete on a fragment gives that fragment's chunks
   new ids, even one whose range it left as it was, and a swap of two columns' names gives every chunk reading them new
   ids; a fetch of an id the table no longer holds is a 404;
-- the manifest is revalidated by its tag, and a chunk is sent for the browser to keep;
+- the manifest is planned from the table's own fragment metadata, so after a server start a table with no zone map has
+  its manifest read, and revalidated by its tag, with its data files gone; where x and y keep zone maps, a chunk's box is
+  theirs over the physical rows it was read from (a deleted row's included), and a fragment appended after them has
+  none; a chunk is sent for the browser to keep;
 - a chunk id grants nothing: a caller the catalog refuses is refused whatever id it names. Driven against a REST catalog
   on a real socket that answers per bearer (``tests.vending_catalog``).
 """
@@ -17,17 +22,20 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+from urllib.parse import urlparse
 
 import lance
 import pyarrow as pa
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from lance.indices import IndexConfig
 
 from tests.arrow_answer import chunk_rows, meta, read_by_chunks, read_table
 from tests.media_catalog import lakehouse_dir, lakehouse_rest, write_table
 from tests.vending_catalog import VendingCatalog
 from viewer.api import security
+from viewer.api.v1.endpoints import atlas
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from viewer.services import find_fetch
@@ -45,7 +53,7 @@ _DESCRIPTOR = {
     "identity": {"key_fields": ["doc_id", "chunk_id"]},
     "search": {"row_table": "chunks"},
     "time": {"start": "start", "end": "end"},
-    "display": {"body": "text"},
+    "display": {"body": "text", "title": ["title"]},
     "atlas": [{"name": "text", "x": "x", "y": "y", "cluster": "cluster", "table": "chunks", "channels": [{"name": "lang", "column": "lang"}]}],
 }
 
@@ -65,6 +73,7 @@ def _rows(docs: list[str], first: int = 0) -> pa.Table:
             "start": pa.array([float(i) for i in at], pa.float64()),
             "end": pa.array([i + 0.5 for i in at], pa.float64()),
             "text": [f"part {i}" for i in at],
+            "title": [f"scans/{doc}-{i}.tif" if i else None for doc, i in zip(docs, at, strict=True)],
             "lang": ["sv" if i % 2 else "en" for i in at],
             "x": pa.array([0.5 * i for i in at], pa.float32()),
             "y": pa.array([-0.25 * i for i in at], pa.float32()),
@@ -78,16 +87,25 @@ def _app(root: Path) -> FastAPI:
 
 
 def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_one_is_one_chunk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_table(tmp_path, ["wh", "corpus", "chunks"], _rows(["a", "a", "a", "b", "b"]), descriptor=_DESCRIPTOR)
+    location = write_table(tmp_path, ["wh", "corpus", "chunks"], _rows(["a", "a", "a", "b", "b"]), descriptor=_DESCRIPTOR).uri
 
     with TestClient(_app(tmp_path)) as client:
+        status = client.get("/api/atlas/status", params=_DATASET).json()
         small, small_chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
         recording, recording_chunks = read_by_chunks(client, "/api/doc-chunks/a", _DATASET)
         monkeypatch.setattr(find_fetch, "CHUNK_ROWS", 2)
         split, split_chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
         parts, parts_chunks = read_by_chunks(client, "/api/doc-chunks/a", _DATASET)
+        monkeypatch.setattr(atlas, "SAMPLE_POINTS", 2)
+        planned = meta(read_table(client.get("/api/atlas/points", params=_DATASET)), "version")
+        lance.dataset(location).delete("chunk_id = 1")
+        replanned = meta(read_table(client.get("/api/atlas/points", params=_DATASET)), "version")
+        # The sample of the version the manifest was planned at, though a delete was committed between the two reads.
+        sampled_before = read_table(client.get("/api/atlas/sample", params={**_DATASET, "version": planned}))
+        sample = read_table(client.get("/api/atlas/sample", params={**_DATASET, "version": replanned}))
 
-    assert (small.num_rows, meta(small, "count"), meta(small, "labels")) == (1, 5, {"lang": ["en", "sv"]})
+    assert status == {"projected": True, "space": "text", "spaces": {"text": True}}
+    assert (small.num_rows, meta(small, "count"), meta(small, "whole"), meta(small, "detail")) == (1, 5, 1_048_576, 131_072)
     assert [(r["chunk_id"], r["doc"], r["lang"]) for r in chunk_rows(small_chunks)] == [
         (0, "a", "en"),
         (1, "a", "sv"),
@@ -100,17 +118,23 @@ def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_
         "fragment": 0,
         "start": 0,
         "end": 5,
-        "points": 5,
+        "rows": 5,
         "group": "atlas:text",
-        "bytes": len(small_chunks[0].content),
-        "min_x": 0.0,
-        "min_y": -1.0,
-        "max_x": 2.0,
-        "max_y": 0.0,
+        "bytes": 5 * atlas.POINT_BYTES,
+        "min_x": None,
+        "min_y": None,
+        "max_x": None,
+        "max_y": None,
     }
+    # Each doc is labelled by its first row's title, or its key where that row has none.
+    assert [meta(read_table(small_chunks[0]), k) for k in ("count", "min_x", "min_y", "max_x", "max_y", "docFiles")] == [5, 0.0, -1.0, 2.0, 0.0, ["a", "b-3"]]
+    # Two of the five, at live positions 0 and 2 (5 * i // 2): after row 1's delete, rows 0 and 3 of the fragment.
+    assert [(r["chunk_id"], r["fragment"], r["offset"]) for r in sampled_before.to_pylist()] == [(0, 0, 0), (2, 0, 2)]
+    assert [(r["chunk_id"], r["fragment"], r["offset"]) for r in sample.to_pylist()] == [(0, 0, 0), (3, 0, 2)]
+    assert [meta(sample, k) for k in ("count", "rows")] == [2, 4]
     assert [(r["rows"], r["t_start"], r["t_end"]) for r in recording.to_pylist()] == [(3, 0.0, 2.5)]
     assert [r["text"] for r in chunk_rows(recording_chunks)] == ["part 0", "part 1", "part 2"]
-    assert [(r["start"], r["end"], r["points"]) for r in split.to_pylist()] == [(0, 2, 2), (2, 4, 2), (4, 5, 1)]
+    assert [(r["start"], r["end"], r["rows"]) for r in split.to_pylist()] == [(0, 2, 2), (2, 4, 2), (4, 5, 1)]
     assert [r["chunk_id"] for r in chunk_rows(split_chunks)] == [0, 1, 2, 3, 4]
     assert [(r["start"], r["end"], r["t_start"], r["t_end"]) for r in parts.to_pylist()] == [(0, 2, 0.0, 1.5), (2, 3, 2.0, 2.5)]
     assert [r["text"] for r in chunk_rows(parts_chunks)] == ["part 0", "part 1", "part 2"]
@@ -161,18 +185,41 @@ def test_an_append_changes_no_chunk_id_and_a_delete_or_a_swap_renews_the_chunks_
     assert unswapped == 404
 
 
-def test_the_manifest_is_revalidated_and_a_chunk_is_sent_to_be_kept(tmp_path: Path) -> None:
-    write_table(tmp_path, ["wh", "corpus", "chunks"], _rows(["a", "b"]), descriptor=_DESCRIPTOR)
-
-    with TestClient(_app(tmp_path)) as client:
-        _, [chunk] = read_by_chunks(client, "/api/atlas/points", _DATASET)
+def test_the_manifest_reads_no_row_first_or_revalidated_and_a_chunk_is_sent_to_be_kept(tmp_path: Path) -> None:
+    # A table with no zone map: nothing but the table's manifest can say what its chunks are.
+    plain = write_table(tmp_path / "plain", ["wh", "corpus", "chunks"], _rows(["a", "a", "b"]), descriptor=_DESCRIPTOR)
+    lance.write_dataset(_rows(["c", "c"], first=3), plain.uri, mode="append")
+    with TestClient(_app(tmp_path / "plain")) as client:
+        _, chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
+    # No row can be read once the data files are gone: the manifest is answered from the table's manifest alone.
+    for data in Path(urlparse(plain.uri).path, "data").iterdir():
+        data.unlink()
+    with TestClient(_app(tmp_path / "plain")) as client:
         found = client.get("/api/atlas/points", params=_DATASET)
-        again = client.get("/api/atlas/points", params=_DATASET, headers={"If-None-Match": found.headers["etag"]})
+        again = client.get("/api/atlas/points", params=_DATASET, headers={"If-None-Match": found.headers.get("etag", "")})
 
+    # A table whose x and y keep zone maps (a zone a row, so a chunk's box shows which rows it was read from), one of the
+    # rows they cover deleted and a fragment appended after them.
+    zoned = write_table(tmp_path / "zoned", ["wh", "corpus", "chunks"], _rows(["a", "a", "b"]), descriptor=_DESCRIPTOR)
+    for column in ("x", "y"):
+        zoned.create_scalar_index(column, IndexConfig(index_type="zonemap", parameters={"rows_per_zone": 1}))
+    lance.dataset(zoned.uri).delete("chunk_id = 0")
+    lance.write_dataset(_rows(["c", "c"], first=3), zoned.uri, mode="append")
+    with TestClient(_app(tmp_path / "zoned")) as client:
+        boxed = read_table(client.get("/api/atlas/points", params=_DATASET))
+
+    assert found.status_code == 200, found.text
     assert found.headers["cache-control"] == "private, no-cache"
+    assert [(r["fragment"], r["rows"], r["min_x"]) for r in read_table(found).to_pylist()] == [(0, 3, None), (1, 2, None)]
     assert (again.status_code, again.content, again.headers["etag"]) == (304, b"", found.headers["etag"])
-    assert chunk.status_code == 200, chunk.text
-    assert chunk.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert [chunk.status_code for chunk in chunks] == [200, 200]
+    assert chunks[0].headers["cache-control"] == "private, max-age=31536000, immutable"
+    # The live rows of fragment 0 lie in its physical rows 0 to 2, the deleted one's included; the appended fragment
+    # has no box.
+    assert [(r["fragment"], r["rows"], r["min_x"], r["min_y"], r["max_x"], r["max_y"]) for r in boxed.to_pylist()] == [
+        (0, 2, 0.0, -0.5, 1.0, 0.0),
+        (1, 2, None, None, None, None),
+    ]
 
 
 def test_a_chunk_id_grants_nothing_to_a_caller_the_catalog_refuses(tmp_path: Path) -> None:

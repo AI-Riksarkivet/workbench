@@ -3,7 +3,8 @@
  *
  * Points, found then fetched (`docs/design/data-path.md` §8): `GET /api/atlas/points` answers the space's manifest, one
  * Arrow row per chunk, with a strong ETag of (dataset, space, table version) and `private, no-cache`, so the browser
- * revalidates it on every use and the viewer runs the person's own read again each time. Each chunk is then fetched by
+ * revalidates it on every use and the viewer runs the person's own read again each time. A space past the points a page
+ * reads whole is drawn first from its sample, `GET /api/atlas/sample`, tagged the same way. Each chunk is then fetched by
  * its id from `GET /api/atlas/points/{chunk}`, which the viewer sends `private, max-age` of a year: the id fixes the
  * bytes, so a chunk the page's store dropped is answered by the browser's own cache with no request. Every fetch is
  * still the person's read: a chunk id grants nothing.
@@ -17,8 +18,10 @@
 import * as v from 'valibot';
 import {
 	atlasAssemblyOf,
+	atlasManifestOf,
 	getAtlasChunks,
 	getAtlasStatus,
+	isSampled,
 	type AtlasAssembly,
 	type ChunkRef,
 	type Rows,
@@ -31,17 +34,27 @@ import { serviceUrl } from './services.ts';
 
 const AtlasInput = v.object({ dataset: v.string(), space: v.string() });
 
-/** One space's manifest, and the points it lists assembled as their chunks arrive, decoded with `dataset`'s own view
- *  (its identity keys and channels), never with whichever dataset is active when the answer lands. */
+/** One space's manifest, and the points it lists assembled as their chunks arrive (after its sample, where the space is
+ *  past what a page reads whole), decoded with `dataset`'s own view (its identity keys and channels), never with
+ *  whichever dataset is active when the answer lands. */
 export const atlasManifest = stored(
 	AtlasInput,
 	async ({ dataset, space }): Promise<AtlasAssembly> => {
-		const url = serviceUrl(
-			'viewer',
-			`/api/atlas/points?${new URLSearchParams({ dataset, space })}`,
-		);
+		const query = new URLSearchParams({ dataset, space });
+		const url = serviceUrl('viewer', `/api/atlas/points?${query}`);
 		const [view, read] = await Promise.all([datasetView(dataset), readBytes(url, 'the viewer')]);
-		return atlasAssemblyOf(answerEntry('atlas-manifest', url, orFail(read)), view, space);
+		const manifest = answerEntry('atlas-manifest', url, orFail(read));
+		const planned = atlasManifestOf(manifest);
+		if (!isSampled(planned)) return atlasAssemblyOf(manifest, view, space);
+		// The sample of the version the chunks were planned at, so its points fall in those chunks.
+		const at = new URLSearchParams({ dataset, space, version: String(planned.version ?? '') });
+		const sampleUrl = serviceUrl('viewer', `/api/atlas/sample?${at}`);
+		const sample = answerEntry(
+			'atlas-sample',
+			sampleUrl,
+			orFail(await readBytes(sampleUrl, 'the viewer')),
+		);
+		return atlasAssemblyOf(manifest, view, space, sample);
 	},
 );
 

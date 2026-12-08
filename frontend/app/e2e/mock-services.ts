@@ -1132,8 +1132,19 @@ function spanAsked(
 		: null;
 }
 
-/** The atlas's manifest of `dataset`'s points, as the viewer's `atlas_points_manifest` writes it. */
-function pointsManifest(dataset: string): Uint8Array {
+/** The table version every stand-in space's manifest is planned at. */
+const MOCK_POINTS_VERSION = 7;
+
+/** What a sampled space's manifest says a page reads whole and holds in detail: one chunk of the stand-in's each, so
+ *  the reels' thirty-two points are past it and the page holds one of their two chunks at a time. */
+const SAMPLED_WHOLE = MOCK_CHUNK_ROWS;
+/** How many points the stand-in's sample holds: thirteen of the reels' thirty-two, seven of them the first chunk's
+ *  rows and six the second's, so which chunk the page holds is told by how many points it draws (22 or 23). */
+const MOCK_SAMPLE_POINTS = 13;
+
+/** The atlas's manifest of `dataset`'s points, as the viewer's `atlas_points_manifest` writes it: past what a page
+ *  reads whole where `sampled`. */
+function pointsManifest(dataset: string, sampled: boolean): Uint8Array {
 	const points = pointsOf(dataset);
 	const rows = spansOf(points.length).map((span, i) => {
 		const part = points.slice(span.start, span.end);
@@ -1142,13 +1153,19 @@ function pointsManifest(dataset: string): Uint8Array {
 			fragment: 0,
 			start: span.start,
 			end: span.end,
-			points: part.length,
+			rows: part.length,
 			group: 'atlas:umap',
 			bytes: dataset === REELS ? REEL_CHUNK_BYTES : pointsStream(part, span.start).byteLength,
-			min_x: Math.min(...part.map((p) => p.x)),
-			min_y: Math.min(...part.map((p) => p.y)),
-			max_x: Math.max(...part.map((p) => p.x)),
-			max_y: Math.max(...part.map((p) => p.y)),
+			// A sampled space stands for a table with no zone map: the viewer bounds none of its chunks, and each says its box
+			// when it arrives.
+			...(sampled
+				? { min_x: null, min_y: null, max_x: null, max_y: null }
+				: {
+						min_x: Math.min(...part.map((p) => p.x)),
+						min_y: Math.min(...part.map((p) => p.y)),
+						max_x: Math.max(...part.map((p) => p.x)),
+						max_y: Math.max(...part.map((p) => p.y)),
+					}),
 		};
 	});
 	const u32 = new Uint32();
@@ -1159,22 +1176,44 @@ function pointsManifest(dataset: string): Uint8Array {
 				fragment: u32,
 				start: u32,
 				end: u32,
-				points: u32,
+				rows: u32,
 				bytes: u32,
 				min_x: f32,
 				min_y: f32,
 				max_x: f32,
 				max_y: f32,
 			},
-			metadata: { space: 'umap', count: String(points.length), labels: '{}' },
+			metadata: {
+				space: 'umap',
+				version: String(MOCK_POINTS_VERSION),
+				count: String(points.length),
+				whole: String(sampled ? SAMPLED_WHOLE : 1_048_576),
+				detail: String(sampled ? SAMPLED_WHOLE : 131_072),
+			},
 		}),
 	);
 }
 
+/** The sample of `dataset`'s points, as the viewer's `atlas_points_sample` writes it: those at evenly spaced positions,
+ *  each with its fragment and offset, and the rows it was drawn from. */
+function pointsSample(dataset: string): Uint8Array {
+	const points = pointsOf(dataset);
+	const at = Array.from({ length: MOCK_SAMPLE_POINTS }, (_, i) =>
+		Math.floor((i * points.length) / MOCK_SAMPLE_POINTS),
+	);
+	return pointsStream(
+		at.map((i) => points[i]!),
+		0,
+		at,
+		points.length,
+	);
+}
+
 /** The points as the viewer's `encode_points` writes a chunk of them: float16 `x`/`y`, the non-doc key fields, the
- *  stable `rowid` (`first` the first's), the `doc` dictionary and the `cluster` codes, with `count`, `space` and
- *  `docFiles`. */
-function pointsStream(points: Point[], first = 0): Uint8Array {
+ *  stable `rowid` (`first` the first's, or each `sampled` position's), the `doc` dictionary and the `cluster` codes,
+ *  with `count`, `space`, `docFiles` and the box they lie in (`min_x` … `max_y`); a sample's points carry their
+ *  `fragment` and `offset`, and it says its `rows`. */
+function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: number): Uint8Array {
 	const table = new Table({
 		x: vectorFromArray(
 			points.map((p) => p.x),
@@ -1189,7 +1228,7 @@ function pointsStream(points: Point[], first = 0): Uint8Array {
 			new Int32(),
 		),
 		rowid: vectorFromArray(
-			points.map((_, i) => BigInt(first + i)),
+			points.map((_, i) => BigInt(sampled ? sampled[i]! : first + i)),
 			new Int64(),
 		),
 		doc: vectorFromArray(
@@ -1200,7 +1239,26 @@ function pointsStream(points: Point[], first = 0): Uint8Array {
 			points.map((p) => p.cluster),
 			new Int32(),
 		),
+		...(sampled
+			? {
+					fragment: vectorFromArray(
+						sampled.map(() => 0),
+						new Uint32(),
+					),
+					offset: vectorFromArray(sampled, new Uint32()),
+				}
+			: {}),
 	});
+	if (rows !== undefined) table.schema.metadata.set('rows', String(rows));
+	if (points.length > 0) {
+		const box = {
+			min_x: Math.min(...points.map((p) => p.x)),
+			min_y: Math.min(...points.map((p) => p.y)),
+			max_x: Math.max(...points.map((p) => p.x)),
+			max_y: Math.max(...points.map((p) => p.y)),
+		};
+		for (const [key, value] of Object.entries(box)) table.schema.metadata.set(key, String(value));
+	}
 	const docs = table.getChild('doc')?.data[0]?.dictionary?.toArray() as string[] | undefined;
 	table.schema.metadata.set('count', String(points.length));
 	table.schema.metadata.set('space', 'umap');
@@ -2003,7 +2061,6 @@ Bun.serve({
 			const built = fault !== 'unbuilt';
 			return json({
 				projected: built,
-				rows: built ? pointsOf(dataset).length : 0,
 				space: 'umap',
 				spaces: { umap: built },
 			});
@@ -2273,7 +2330,13 @@ Bun.serve({
 				noise_label: 'unclustered',
 			});
 		}
-		if ((url.pathname === '/api/atlas/points' || pointsChunk) && req.method === 'GET') {
+		const sampled = faultOf(who.sub, '/api/atlas/points') === 'sampled';
+		if (
+			(url.pathname === '/api/atlas/points' ||
+				url.pathname === '/api/atlas/sample' ||
+				pointsChunk) &&
+			req.method === 'GET'
+		) {
 			if (
 				(dataset !== 'lake~acme$letters' &&
 					dataset !== 'lake~acme$maps' &&
@@ -2303,14 +2366,20 @@ Bun.serve({
 					'cache-control': 'private, max-age=31536000, immutable',
 				});
 			}
-			const etag = pointsEtag(dataset);
+			const sample = url.pathname === '/api/atlas/sample';
+			// A sample is read at the version the manifest was planned at, which the page names.
+			if (sample && url.searchParams.get('version') !== String(MOCK_POINTS_VERSION)) {
+				ok(422);
+				return json({ detail: 'the sample is read at the version its manifest names' }, 422);
+			}
+			const etag = pointsEtag(`${dataset}${sampled ? '-sampled' : ''}${sample ? '-sample' : ''}`);
 			const headers = { etag, 'cache-control': 'private, no-cache' };
 			if (req.headers.get('if-none-match') === etag) {
 				ok(304);
 				return new Response(null, { status: 304, headers });
 			}
 			ok(200);
-			return arrow(pointsManifest(dataset), headers);
+			return arrow(sample ? pointsSample(dataset) : pointsManifest(dataset, sampled), headers);
 		}
 		ok(404);
 		return json({ detail: `unstubbed ${req.method} ${url.pathname}` }, 404);

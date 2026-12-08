@@ -48,7 +48,7 @@ export const graphLayout = bindGroupLayout({
 /** The edge and node pipelines, built now rather than at their first draw. */
 export const program: Program<{ edgePipeline: RenderPipeline; nodePipeline: RenderPipeline }> = {
 	name: 'graph',
-	build: ({ root, format }) => {
+	build: ({ root, format }, compile) => {
 		const toClip = wgslFn([d.vec2f], d.vec4f)(wgsl('graph/graph-clip')).$uses(bound(graphLayout));
 		const vsEdge = vertexFn({
 			in: { vi: d.builtin.vertexIndex, seg: d.vec4f },
@@ -100,8 +100,8 @@ export const program: Program<{ edgePipeline: RenderPipeline; nodePipeline: Rend
 				primitive: { topology: 'triangle-list' },
 			})
 			.$name('graph nodes');
-		edgePipeline.initSync();
-		nodePipeline.initSync();
+		compile(edgePipeline);
+		compile(nodePipeline);
 		return { edgePipeline, nodePipeline };
 	},
 };

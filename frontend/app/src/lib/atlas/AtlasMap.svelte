@@ -19,6 +19,8 @@
 	 * their stable row id.
 	 */
 	import GpuScatter from './gpu-scatter.svelte';
+	import { program as dotProgram } from './atlas-points.pipeline.ts';
+	import { compileAhead } from '#lib/gpu/core/pipelines.ts';
 	import {
 		ChunkReader,
 		overlaps,
@@ -35,7 +37,15 @@
 	import { failureText } from '#lib/failure.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
-	import { crossFilter, buildKeyIndex, hitKey, type ColorBy } from './cross-filter.svelte.ts';
+	import {
+		crossFilter,
+		buildKeyIndex,
+		hitKey,
+		KeyIndex,
+		hiddenCodesOf,
+		hiddenLabelOf,
+		type ColorBy,
+	} from './cross-filter.svelte.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { addToGrid, buildGrid, nearestIndex, type SpatialGrid } from './atlas-grid.ts';
@@ -200,6 +210,14 @@
 	 *  on SwiftShader under load (measured 2026-12-06, `docs/PERFORMANCE.md` § #79), so points in hand waited on it. */
 	let arrivedRanges: [number, number][] = [];
 	let arrivalTask: ReturnType<typeof setTimeout> | null = null;
+	/** The least time between two showings of a whole space's arrived points, and when they were last shown. Each showing
+	 *  recolours and re-flags every point held (a million in a space read whole, about 150 ms on the scale reading's
+	 *  machine, `docs/PERFORMANCE.md` § The data path at scale), so chunks arriving one at a time are shown a few at once.
+	 *  A sampled space holds few points and is shown one chunk a task, however many landed together (from the browser's
+	 *  cache they land at once: eleven chunks of the scale reading's 10M keyed and written in one task of 88 ms), so no
+	 *  showing grows past one chunk's work. */
+	const ARRIVALS_EVERY_MS = 250;
+	let lastArrivalShown = Number.NEGATIVE_INFINITY;
 	/** The ranges the scatter writes to its buffers alone, numbered so each arrival is written once. */
 	let arrivals = $state.raw<{ seq: number; ranges: readonly (readonly [number, number])[] } | null>(
 		null,
@@ -207,6 +225,15 @@
 
 	/** The runs of points the scatter draws, `[from, to)` in order: those arrived, none of the rest. */
 	let spans = $state.raw<[number, number][] | null>(null);
+	/** Whether the camera's extent is what the points arrived so far bound (a manifest with no boxes), refitted to as
+	 *  more arrive until the reader moves it. */
+	let fitGrows = $state(false);
+	/** How many points the space holds, where it is drawn from its sample: the rows the sample was drawn from. */
+	let sampledOf = $state<number | null>(null);
+	/** The pause after the view moves before a sampled space's detail follows it: a pan or a zoom is many views in a row,
+	 *  and only where it comes to rest is filled in. */
+	const DETAIL_SETTLE_MS = 200;
+	let detailTask: ReturnType<typeof setTimeout> | null = null;
 
 	/** The runs of `loaded`'s set entries; null (every point) when the points carry no such mask. */
 	function spansOf(loaded: Uint8Array | undefined): [number, number][] | null {
@@ -235,7 +262,8 @@
 
 	/** Show the space's points as they stand (`p`, its arrays sized to every point), indexed afresh for the hover and
 	 *  the cross-filter: the same universe keeps its selection, its filter and what is hidden. */
-	function show(p: AtlasPoints, universe: string, bounds: Box): void {
+	function show(assembly: AtlasAssembly, universe: string, bounds: Box): void {
+		const p = assembly.points();
 		pts = p;
 		x = p.x;
 		y = p.y;
@@ -244,7 +272,10 @@
 		arrivals = null;
 		spans = spansOf(p.loaded);
 		grid = buildGrid(p.x, p.y, bounds);
-		crossFilter.resetForSpace(buildKeyIndex(p), universe);
+		// Only the points held are keyed: a point not yet arrived has no identity.
+		const keys = new KeyIndex();
+		for (const [from, to] of spans ?? [[0, p.doc.length]]) keys.add(p, from, to);
+		crossFilter.resetForSpace(keys, universe, assembly);
 	}
 
 	/** Show the points of `ranges`, which just arrived: only they are bucketed for the hover, keyed for the
@@ -256,18 +287,25 @@
 	): void {
 		const p = assembly.points();
 		const keys = crossFilter.keyToIndex;
+		// Where the extent grows with the points, the hover's buckets are laid over it afresh when it does: the points
+		// bound most of it once the first chunks are in, so it is laid again while few have arrived.
+		const grown = fitGrows && !sameBox(assembly.box, fitBounds);
+		if (grown) fitBounds = assembly.box;
 		for (const [from, to] of ranges) {
-			if (grid) addToGrid(grid, p.x, p.y, from, to);
-			buildKeyIndex(p, from, to, keys);
+			if (grid && !grown) addToGrid(grid, p.x, p.y, from, to);
+			keys.add(p, from, to);
 		}
+		if (grown) grid = buildGrid(p.x, p.y, fitBounds);
 		arrivals = { seq: (arrivals?.seq ?? 0) + 1, ranges };
-		spans = withRanges(spans ?? [], ranges);
+		// A sampled space hides the sample points a chunk holds, so its runs are read again from what is drawn (a few
+		// hundred thousand flags at most); a whole one only gains runs.
+		spans = assembly.sampled ? spansOf(p.loaded) : withRanges(spans ?? [], ranges);
 		pts = p;
 		x = p.x;
 		y = p.y;
 		xBits = p.xBits;
 		yBits = p.yBits;
-		crossFilter.resetForSpace(keys, universe);
+		crossFilter.resetForSpace(keys, universe, assembly);
 	}
 
 	/** Whether a chunk lies in the view (every chunk, before the canvas has told its view). */
@@ -275,6 +313,48 @@
 		const box = viewBox;
 		return box === null || ref.box === null || overlaps(ref.box, box);
 	}
+
+	/** The assembly the map shows, while it shows one, and its universe (dataset and space). */
+	let shown: AtlasAssembly | null = null;
+	let shownUniverse = '';
+
+	/** A sampled space follows the view: the chunks it no longer wants are let go (their room given back, their sample
+	 *  points drawn again), and those it wants are read, from the store or the browser's cache where they were before. */
+	function followView(assembly: AtlasAssembly, next: ChunkReader, universe: string): void {
+		const wanted = assembly.wanted(viewBox);
+		const freed: [number, number][] = [];
+		for (const id of assembly.held()) {
+			if (wanted.has(id)) continue;
+			const range = assembly.release(id);
+			next.release(id);
+			if (range) {
+				const p = assembly.points();
+				const restored = new Map<string, number>();
+				for (const i of assembly.samplePoints(id)) buildKeyIndex(p, i, i + 1, restored);
+				crossFilter.forgetRange(range[0], range[1], restored);
+				freed.push(range);
+			}
+		}
+		if (freed.length > 0) showHeld(assembly, universe);
+		next.want((ref) => wanted.has(ref.id));
+	}
+
+	/** Show a sampled space's points as they stand after chunks were let go: the runs drawn and the hover's buckets read
+	 *  again from what is held (at most the sample and the detail, a few hundred thousand points). */
+	function showHeld(assembly: AtlasAssembly, universe: string): void {
+		const p = assembly.points();
+		pts = p;
+		x = p.x;
+		y = p.y;
+		xBits = p.xBits;
+		yBits = p.yBits;
+		spans = spansOf(p.loaded);
+		grid = buildGrid(p.x, p.y, assembly.box);
+		crossFilter.resetForSpace(crossFilter.keyToIndex, universe, assembly);
+	}
+
+	const sameBox = (a: Box, b: Box): boolean =>
+		a.minX === b.minX && a.minY === b.minY && a.maxX === b.maxX && a.maxY === b.maxY;
 
 	/** Whether a failure is the viewer's 404 for a chunk its table no longer lists. */
 	const isGone = (e: unknown): boolean =>
@@ -284,35 +364,41 @@
 	 *  table no longer lists), never reusing the answer it had. */
 	async function load(space: AtlasSpace, again = false, refound = false): Promise<void> {
 		const seq = ++loadSeq;
+		// The dot pipeline compiles while the reads below wait, not in the frame that first draws (`pipelines.ts`).
+		compileAhead(dotProgram);
 		// Finding a shown space's chunks again keeps the map (and its camera) on screen meanwhile.
 		if (!refound) loading = true;
 		error = null;
 		reader?.dispose();
 		reader = null;
+		shown = null;
 		if (arrivalTask !== null) clearTimeout(arrivalTask);
 		arrivalTask = null;
+		if (detailTask !== null) clearTimeout(detailTask);
+		detailTask = null;
 		arrivedRanges = [];
 		try {
 			const read = atlasManifest({ dataset: view.id, space });
 			if (again) await read.refresh().catch(() => {});
 			const assembly = await read;
+			// Its decoding (the manifest, the sample) and the first showing are tasks apart, so no one frame holds both:
+			// measured on the scale reading's 10M, one task of 112 ms, 50 of them decoding and 35 showing.
+			await new Promise((resolve) => setTimeout(resolve, 0));
 			// A later load started while this one waited: it owns the map.
 			if (seq !== loadSeq) return;
 			const universe = `${view.id}\u0000${space}`;
-			// The extent is the manifest's, so the camera is fitted once, before any point arrives; the same extent read
-			// again (a manifest found afresh) leaves the camera where the reader put it.
-			const box = assembly.manifest.box;
-			if (
-				universe !== fittedUniverse ||
-				box.minX !== fitBounds.minX ||
-				box.minY !== fitBounds.minY ||
-				box.maxX !== fitBounds.maxX ||
-				box.maxY !== fitBounds.maxY
-			) {
+			// The extent is the manifest's where its chunks have boxes (a table with zone maps of the space), so the camera
+			// is fitted once, before any point arrives; else the sample's, or what the points bound as they arrive, refitted
+			// to until the reader moves the camera. The same universe found afresh leaves the camera where the reader put it.
+			const box = assembly.box;
+			const grows = assembly.manifest.box === null && !assembly.sampled;
+			if (universe !== fittedUniverse || (!grows && !sameBox(box, fitBounds))) {
 				fitBounds = box;
 				fittedUniverse = universe;
 			}
-			show(assembly.points(), universe, assembly.manifest.box);
+			fitGrows = grows;
+			show(assembly, universe, box);
+			sampledOf = assembly.sampled ? assembly.manifest.count : null;
 			// A selection the same points kept is listed again; a new universe starts with none.
 			if (crossFilter.hasSelection) void loadTableForIndices([...crossFilter.selectedIds]);
 			else onSelectionHits?.(Rows.empty(), 0);
@@ -329,15 +415,33 @@
 						error = failureText(e);
 						return;
 					}
-					if (range === null) return;
+					// Its values are the assembly's now: the entry is the store's to evict, and the chunk is not read again while
+					// the assembly holds it.
+					if (!assembly.sampled) next.release(ref.id);
+					if (range === null) {
+						// A chunk written nowhere (every slot held by chunks the view still wants) gives its entry back, so the
+						// reader asks for it again when the view next wants it.
+						if (assembly.sampled && !assembly.has(ref.id)) next.release(ref.id);
+						return;
+					}
 					arrivedRanges.push(range);
-					// Chunks landing before the next task are shown together.
-					arrivalTask ??= setTimeout(() => {
+					// A whole space's chunks landing before the next task are shown together, and at most every
+					// ARRIVALS_EVERY_MS: each showing recolours every point held, so chunks that arrive one at a time are not
+					// each paid for. A sampled space's are shown one a task.
+					const showNext = (): void => {
 						arrivalTask = null;
-						const ranges = arrivedRanges;
-						arrivedRanges = [];
-						if (reader === next && ranges.length > 0) showArrived(assembly, universe, ranges);
-					});
+						const ranges = assembly.sampled ? arrivedRanges.splice(0, 1) : arrivedRanges.splice(0);
+						if (reader !== next || ranges.length === 0) return;
+						lastArrivalShown = performance.now();
+						showArrived(assembly, universe, ranges);
+						if (arrivedRanges.length > 0) arrivalTask = setTimeout(showNext, 0);
+					};
+					arrivalTask ??= setTimeout(
+						showNext,
+						assembly.sampled
+							? 0
+							: Math.max(0, lastArrivalShown + ARRIVALS_EVERY_MS - performance.now()),
+					);
 				},
 				(_ref, e) => {
 					if (reader !== next) return;
@@ -345,12 +449,17 @@
 					if (isGone(e) && !refound) void load(space, true, true);
 					else error = failureText(e);
 				},
+				{ has: (id) => assembly.has(id) },
 			);
 			reader = next;
-			next.want(inView);
+			shown = assembly;
+			shownUniverse = universe;
+			if (assembly.sampled) followView(assembly, next, universe);
+			else next.want(inView);
 		} catch (e) {
 			if (seq !== loadSeq) return;
 			pts = null;
+			sampledOf = null;
 			x = null;
 			y = null;
 			xBits = null;
@@ -362,17 +471,34 @@
 		}
 	}
 
-	// The view moved: the chunks it now holds are fetched, and those that left it are given up while in flight.
+	// The view moved: the chunks it now holds are fetched, and those that left it are given up while in flight; a
+	// sampled space's detail follows once the view comes to rest.
 	$effect(() => {
 		void viewBox;
-		untrack(() => reader?.want(inView));
+		untrack(() => {
+			const assembly = shown;
+			const next = reader;
+			if (!assembly || !next) return;
+			if (!assembly.sampled) {
+				next.want(inView);
+				return;
+			}
+			if (detailTask !== null) clearTimeout(detailTask);
+			const universe = shownUniverse;
+			detailTask = setTimeout(() => {
+				detailTask = null;
+				if (reader === next && shown === assembly) followView(assembly, next, universe);
+			}, DETAIL_SETTLE_MS);
+		});
 	});
 	$effect(() => () => {
 		// A load still waiting when the map goes starts nothing after it.
 		loadSeq += 1;
 		reader?.dispose();
 		reader = null;
+		shown = null;
 		if (arrivalTask !== null) clearTimeout(arrivalTask);
+		if (detailTask !== null) clearTimeout(detailTask);
 	});
 
 	// Keep the shown space valid for THIS dataset: if the persisted/default space
@@ -544,6 +670,14 @@
 	 * filterAlpha slider (a uniform) and NOT on theme. This is the buffer a
 	 * selection/filter change re-uploads (8× smaller than the old RGBA).
 	 */
+	/** The labels of the colour mode shown: a channel's, or null for the clusters (a cluster's id is its label). */
+	const modeLabels = $derived(
+		crossFilter.colorBy === 'cluster' ? null : (channelFor(pts, crossFilter.colorBy)?.labels ?? []),
+	);
+	/** The codes of the categories hidden in the colour mode shown: a hidden category is kept by its label
+	 *  (`cross-filter.svelte.ts`), and its code is this assembly's. */
+	const hiddenCodes = $derived(hiddenCodesOf(crossFilter.hidden, modeLabels));
+
 	const pointState = $derived.by((): Uint8Array | null => {
 		const p = pts;
 		if (!p) return null;
@@ -557,7 +691,7 @@
 		const fIds = crossFilter.filteredIds;
 		const sel = crossFilter.selectedIds;
 		const selActive = sel.size > 0;
-		const hidden = crossFilter.hidden;
+		const hidden = hiddenCodes;
 
 		// Cluster mode: noise (c<0) shares one hide key (-1); clusters use their id.
 		if (colorBy === 'cluster' && p.cluster) {
@@ -721,8 +855,12 @@
 
 	// Pure geometry/grid helpers live in ./atlas-geometry + ./atlas-grid; these
 	// thin wrappers bind them to the component's currently-loaded points/grid.
+	/** The points drawn under `poly`: a sample point a chunk held stands for no point, since the chunk draws it. */
 	function indicesInLasso(poly: Pt[]): number[] {
-		return x && y ? indicesInPolygon(x, y, poly) : [];
+		if (!x || !y) return [];
+		const loaded = pts?.loaded;
+		const found = indicesInPolygon(x, y, poly);
+		return loaded ? found.filter((i) => loaded[i] === 1) : found;
 	}
 	/** The dot nearest data `(qx, qy)`; none where the position lies under a cell's picture (its dots are not drawn,
 	 *  and the picture itself, where it reaches, is found before this), and never a dot left out under one. */
@@ -730,7 +868,15 @@
 		const xs = x;
 		const ys = y;
 		if (!grid || !xs || !ys || covered(qx, qy)) return null;
-		return nearestIndex(grid, xs, ys, qx, qy, (i) => covered(xs[i]!, ys[i]!));
+		const loaded = pts?.loaded;
+		return nearestIndex(
+			grid,
+			xs,
+			ys,
+			qx,
+			qy,
+			(i) => (loaded !== undefined && loaded[i] !== 1) || covered(xs[i]!, ys[i]!),
+		);
 	}
 
 	// ── load the table for a set of indices (1000-cap; full set stays in store) ─
@@ -955,6 +1101,7 @@
 					{xBits}
 					{yBits}
 					{fitBounds}
+					{fitGrows}
 					{baseRgb}
 					state={pointState}
 					{filterAlpha}
@@ -988,10 +1135,18 @@
 				class="border-border bg-card/85 absolute top-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 rounded-lg border p-1 text-xs shadow-sm backdrop-blur"
 			>
 				<span class="text-muted-foreground px-1.5"
-					>{arrived < pts.count
-						? `${arrived.toLocaleString()} of `
-						: ''}{pts.count.toLocaleString()} pts</span
+					>{arrived < (pts.total ?? pts.count) ? `${arrived.toLocaleString()} of ` : ''}{(
+						pts.total ?? pts.count
+					).toLocaleString()} pts</span
 				>
+				{#if sampledOf !== null}
+					<span
+						class="bg-muted text-muted-foreground rounded px-1.5 py-0.5"
+						data-atlas-sample={sampledOf}
+						title={`A sample of ${sampledOf.toLocaleString()} points is shown; zoom in and the points in view fill in`}
+						>sample</span
+					>
+				{/if}
 
 				<!-- projection space (segmented) -->
 				<div class="border-border flex items-center gap-0.5 rounded-lg border p-0.5">
@@ -1168,11 +1323,11 @@
 					categoryTitle={categoryTitleValue}
 					{categoryTotal}
 					{legendFiltered}
-					hidden={crossFilter.hidden}
+					hidden={hiddenCodes}
 					{isDark}
 					onPickCluster={pickCluster}
 					onPickCategory={pickCategory}
-					onToggleHidden={(code) => crossFilter.toggleHidden(code)}
+					onToggleHidden={(code) => crossFilter.toggleHidden(hiddenLabelOf(code, modeLabels))}
 					onShowAll={() => crossFilter.showAll()}
 				/>
 			</div>
@@ -1187,7 +1342,11 @@
 					<Loader2 class="text-muted-foreground size-3.5 animate-spin" />
 				{/if}
 				{#if selectionCount > 0}
-					<span class="text-foreground">{selectionCount.toLocaleString()} selected</span>
+					<span class="text-foreground" data-atlas-selection
+						>{selectionCount.toLocaleString()} selected{sampledOf !== null
+							? ` of the points shown, a sample of ${sampledOf.toLocaleString()}`
+							: ''}</span
+					>
 					{#if selectionCount > 1000}
 						<span class="text-muted-foreground">· table shows 1000</span>
 					{/if}

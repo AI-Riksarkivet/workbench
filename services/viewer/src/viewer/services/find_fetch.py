@@ -48,7 +48,7 @@ CHUNK_ROWS: Final = 32_768
 
 #: The revision of the code that encodes a chunk: raised when a chunk's bytes for the same rows and group change, so a
 #: chunk a browser kept under an id from before is never taken for the new one.
-CHUNK_REVISION: Final = "wb159.1"
+CHUNK_REVISION: Final = "wb173.1"
 
 #: How a chunk is sent: its id fixes its bytes, so the person's browser keeps it for a year and never asks again.
 LONG_LIVED: Final = {"Cache-Control": "private, max-age=31536000, immutable"}
@@ -153,9 +153,22 @@ def runs(fragment: int, offsets: Sequence[int]) -> list[Span]:
     return spans
 
 
+def live_rows(fragment: LanceFragment) -> int:
+    """How many live rows ``fragment`` holds, from what the manifest records of it alone: its physical rows less its
+    deletion file's count (rask's `lance_docs/lance/format/table/fragment_metadata.md`, ``physical_rows``; a deletion
+    file's ``num_deleted_rows``). Measured on pylance 15.0.0: both are answered with no read of a data or deletion file.
+    A deletion file that records no count is read for it."""
+    metadata = fragment.metadata
+    deletion = metadata.deletion_file
+    if metadata.physical_rows is None or (deletion is not None and deletion.num_deleted_rows is None):
+        return fragment.count_rows()
+    return metadata.physical_rows - (deletion.num_deleted_rows if deletion is not None else 0)
+
+
 def whole_fragments(ds: lance.LanceDataset) -> list[Span]:
-    """Every live row of ``ds``, fragment by fragment, in spans of at most :data:`CHUNK_ROWS`."""
-    return [span for fragment in ds.get_fragments() for span in split(fragment.fragment_id, 0, fragment.count_rows())]
+    """Every live row of ``ds``, fragment by fragment, in spans of at most :data:`CHUNK_ROWS`, planned from the manifest's
+    fragment metadata with no row read (:func:`live_rows`)."""
+    return [span for fragment in ds.get_fragments() for span in split(fragment.fragment_id, 0, live_rows(fragment))]
 
 
 def live_offsets(ds: lance.LanceDataset, addresses: Sequence[int]) -> dict[int, list[int]]:
@@ -195,7 +208,7 @@ def require_current(ds: lance.LanceDataset, table: TableIdentity, span: Span, gr
     if span.start < 0 or span.end <= span.start or span.end - span.start > CHUNK_ROWS:
         raise ValidationError(f"a chunk is a range of 1 to {CHUNK_ROWS} rows")
     fragment = ds.get_fragment(span.fragment)
-    if fragment is None or span.end > fragment.count_rows() or chunk_id(table, marker_of_fragment(ds, fragment, group), span, group) != wanted:
+    if fragment is None or span.end > live_rows(fragment) or chunk_id(table, marker_of_fragment(ds, fragment, group), span, group) != wanted:
         raise NotFoundError("the chunk is no longer part of the table; find its chunks again")
 
 
@@ -218,6 +231,7 @@ __all__ = [
     "field_marker",
     "fragment_marker",
     "live_offsets",
+    "live_rows",
     "marker_of",
     "marker_of_fragment",
     "read_span",
