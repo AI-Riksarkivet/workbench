@@ -1309,6 +1309,10 @@ R13 after R9.
    | A track as one row with keyframe lists | one row a keyframe, sharing `group` | groups and sorts the rows at load, as `tracks.ts` does (§4.2) |
    | A mask as bytes (run lengths) | a base64 PNG `data:` string | decodes the PNGs in a worker into the atlas (§2.4) |
 
+   Each of the three names the format's version (`annotation.format_version` in the two tables' schema metadata,
+   `format_version` in the draft; `docs/PUBLISHED-LABELS.md` § The format's version), so any of these changes moves it
+   and is told apart from today's format on all three.
+
    The studies do not agree on the unit for integer time: the media study argues for each media's own timescale with
    a frame or sample number, the types study for nanoseconds in Arrow `duration[ns]` with the frame number beside it.
    This design uses the first **inside the renderer** and takes no position on what is stored.

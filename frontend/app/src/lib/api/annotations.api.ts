@@ -21,6 +21,7 @@ import { store, type Entry } from '@workbench/explorer-api/store';
 import * as v from 'valibot';
 import { parseVersions, signaturesOf, type AnnotationVersion } from '@workbench/labeling/history';
 import type { SavePayload } from '@workbench/labeling/annotations-client';
+import { labelFormatRefusal } from '@workbench/labeling/label-format';
 import { proposalsFrom } from '#lib/canvas/proposal-rows.ts';
 import { ownText, type OwnText, type TextRow } from '#lib/projects/grid-text.ts';
 import { readBytes, readJSON, writeJSON, type ApiResult } from './client.ts';
@@ -68,17 +69,32 @@ const layerOf = (entry: Entry): Layer => ({
 	version: Number(entry.version ?? '0'),
 });
 
-/** `bytes` read as a store entry by `admit`, or the annotator's body refused as no Arrow. */
+/** A table of a label format this page does not read, refused in `labelFormatRefusal`'s words. */
+class RefusedFormat extends Error {}
+
+/** `bytes` read as a store entry by `admit`, or the annotator's body refused: no Arrow, or a table of a label format
+ *  this page does not read (`@workbench/labeling/label-format`). */
 function admitted(admit: () => Entry): ApiResult<Layer> {
 	try {
-		return { ok: true, data: layerOf(admit()) };
+		const entry = admit();
+		judgeFormat(entry.rows.table);
+		return { ok: true, data: layerOf(entry) };
 	} catch (err) {
 		return {
 			ok: false,
 			status: 502,
-			detail: `${UPSTREAM} answered a body that is not Arrow IPC: ${String(err)}`,
+			detail:
+				err instanceof RefusedFormat
+					? `${UPSTREAM} answered a table that ${err.message}`
+					: `${UPSTREAM} answered a body that is not Arrow IPC: ${String(err)}`,
 		};
 	}
+}
+
+/** Refuse `table` when it names a label format this page does not read. */
+function judgeFormat(table: Table): void {
+	const refusal = labelFormatRefusal(table.schema.metadata);
+	if (refusal !== null) throw new RefusedFormat(refusal);
 }
 
 /** The revision an annotations answer is at. */
@@ -116,7 +132,9 @@ export async function moveLayer(
 	if (!read.ok) return read.status === 404 ? readLayer(url, signal) : read;
 	const version = revisionOf(read.data.headers);
 	if (version === since) return { ok: true, data: layerOf(base) };
-	return admitted(() => store.moveLayer(base, version, read.data.bytes));
+	// The merged layer keeps its base's schema, so the changes are judged by the format they name before they are put
+	// over it.
+	return admitted(() => store.moveLayer(base, version, read.data.bytes, judgeFormat));
 }
 
 /** The unit's work now: the layer the store holds moved to the revision it is at, or read whole when it holds none. */

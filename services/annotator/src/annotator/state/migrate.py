@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 #: The revision of the annotator's schema this image applies and its pods require. Move it forward with every change
 #: to `schema.sql` or to what the script is rendered from (the state enums).
-REVISION: Final = 1
+REVISION: Final = 2
 
 #: The advisory lock a migration run takes first, so two runs at once apply the schema one after the other: any
 #: constant no other lock in this database uses.

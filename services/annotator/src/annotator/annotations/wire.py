@@ -91,7 +91,7 @@ def _changes(unit: Unit, task_id: str, before: Draft | None, draft: Draft | None
     changed = [s for s in shapes if prior.get(s.shape_id) != s or prior_links.get(s.shape_id) != links.get(s.shape_id)]
     gone = sorted(prior.keys() - {s.shape_id for s in shapes})
     rows = wire_table(unit, task_id, draft.model_copy(update={"shapes": changed}) if draft else None)
-    rows = rows.replace_schema_metadata({"deleted": json.dumps(gone, separators=(",", ":"))})
+    rows = rows.replace_schema_metadata({**(rows.schema.metadata or {}), b"deleted": json.dumps(gone, separators=(",", ":")).encode()})
     return Response(
         content=encode_arrow_stream(rows),
         media_type=ARROW_STREAM_MEDIA_TYPE,

@@ -50,6 +50,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from annotator.judgement import Judgement, Verdict, agreed_with
 from annotator.projects import auto_accept, issued
+from annotator.projects.label_format import LABEL_FORMAT_VERSION
 from annotator.projects.machines import (
     EDIT_PERMISSION,
     FROZEN_PROJECT_STATES,
@@ -234,6 +235,27 @@ def _stored(kind: str, document: Any) -> Jsonb:
     the check and the write; ``kind`` names the document in a refusal."""
     text = storable_json(kind, document)
     return Jsonb(document, dumps=lambda _document: text)
+
+
+def _read_draft(document: dict[str, Any]) -> Draft:
+    """A stored draft, read only when it names the label format this annotator reads.
+
+    The release's migration names the format of every draft written before the version was named, and the database
+    holds every draft to name one (`schema.sql`), so a draft naming none is not one this annotator wrote; one naming
+    another was written by an annotator of another label format. Either is refused by name rather than read as this one.
+
+    Raises:
+        ConflictError: The draft names no label format version, or another than :data:`LABEL_FORMAT_VERSION`.
+    """
+    task = document.get("task_id")
+    if "format_version" not in document:
+        raise ConflictError(f"the draft of task {task} names no label format version", extensions={"task": task})
+    named = document["format_version"]
+    if named != LABEL_FORMAT_VERSION:
+        raise ConflictError(
+            f"the draft of task {task} is label format {named}, and this annotator reads label format {LABEL_FORMAT_VERSION}", extensions={"task": task}
+        )
+    return Draft.model_validate(document)
 
 
 def _stored_draft(draft: Draft) -> Jsonb:
@@ -1188,7 +1210,7 @@ class AnnotatorStore:
     async def get_draft(self, task_id: str) -> Draft | None:
         async with self._transaction() as conn:
             row = await (await conn.execute("SELECT document FROM drafts WHERE task_id = %s", (task_id,))).fetchone()
-        return None if row is None else Draft.model_validate(row[0])
+        return None if row is None else _read_draft(row[0])
 
     async def task_index(self, project_id: str) -> TaskIndex:
         async with self._transaction() as conn:
@@ -1377,7 +1399,7 @@ class AnnotatorStore:
         for task_document, draft_document, now in rows:
             task = _task(task_document)
             lapse_expired_claim(task, now)
-            material.append((task, None if draft_document is None else Draft.model_validate(draft_document)))
+            material.append((task, None if draft_document is None else _read_draft(draft_document)))
         return material
 
     # ---------------------------------------------------------------------------------------------
@@ -1805,7 +1827,7 @@ class AnnotatorStore:
         shapes, links = await change(conn, current, now)
         if shapes == (current.shapes if current else []) and links == (current.links if current else []):
             # A change that changes nothing writes nothing: no revision, no history slot, no renewed lease.
-            return current or Draft(task_id=task_id, project_id=task.project_id, author=author, revision=0)
+            return current or Draft(task_id=task_id, project_id=task.project_id, author=author, revision=0, format_version=LABEL_FORMAT_VERSION)
         shapes, answered = await _admit_proposals(conn, task, current, shapes, now)
         acceptance = None
         task.auto_refused = None
@@ -1860,7 +1882,16 @@ class AnnotatorStore:
         for row in rows[:-1]:
             shapes, links = ReverseChange.model_validate(row[3]).undo(shapes, links)
         _rev, saved_at, author, _undo = rows[-1]
-        return Draft(task_id=task_id, project_id=current.project_id, author=str(author), shapes=shapes, links=links, revision=revision, updated_at=saved_at)
+        return Draft(
+            task_id=task_id,
+            project_id=current.project_id,
+            author=str(author),
+            shapes=shapes,
+            links=links,
+            revision=revision,
+            updated_at=saved_at,
+            format_version=current.format_version,
+        )
 
 
 def _as_left_by(later: list[ReverseChange], current: Draft) -> bool:
@@ -1886,6 +1917,7 @@ async def _put_draft(
         revision=(current.revision if current is not None else 0) + 1,
         updated_at=now,
         origin=origin,
+        format_version=LABEL_FORMAT_VERSION,
     )
     await conn.execute(
         "INSERT INTO drafts (task_id, revision, document) VALUES (%s, %s, %s) "
@@ -2075,7 +2107,7 @@ async def _settle_verdict(conn: Connection, task: Task, *, event: str, said: boo
 
 async def _draft(conn: Connection, task_id: str) -> Draft | None:
     row = await (await conn.execute("SELECT document FROM drafts WHERE task_id = %s", (task_id,))).fetchone()
-    return None if row is None else Draft.model_validate(row[0])
+    return None if row is None else _read_draft(row[0])
 
 
 def _task_row(task: Task) -> tuple[Any, ...]:

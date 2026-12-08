@@ -718,6 +718,8 @@ export const DraftSchema = v.object({
 	),
 	revision: v.number(),
 	origin: v.optional(v.string(), 'human'),
+	/** The label format the draft is written in, which a reader checks (`@workbench/labeling/label-format`). */
+	format_version: v.number(),
 });
 
 export type Draft = v.InferOutput<typeof DraftSchema>;

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -18,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from annotator.annotations.schema import MAX_SAVE_ROWS
+from annotator.projects.label_format import FORMAT_VERSION_KEY, LABEL_FORMAT_VERSION
 from annotator.state.store import MAX_DRAFT_BYTES, MAX_DRAFT_HISTORY, MAX_DRAFT_LINKS, MAX_DRAFT_SHAPES, MAX_HISTORY_BYTES
 from tests.model_item import issue
 from tests.postgres import StateDatabase
@@ -34,16 +36,21 @@ def _save(client: TestClient, base: int, **body: Any) -> Any:
     return response.json()
 
 
+#: The app's copy of the label format's version and key, which its canvas checks the wire table by.
+APP_LABEL_FORMAT = Path(__file__).parents[3] / "frontend" / "packages" / "labeling" / "src" / "label-format.json"
+
+
 def _rows(client: TestClient, **query: Any) -> tuple[list[dict[str, Any]], str]:
     response = client.get(UNIT, params={**QUERY, **query})
     assert response.status_code == 200, response.text
     return pa.ipc.open_stream(response.content).read_all().to_pylist(), response.headers["X-Annotations-Version"]
 
 
-def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_from_it(work_client: TestClient) -> None:
+def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_from_it(work_client: TestClient, state_database: StateDatabase) -> None:
     """Drawn shapes (one relabelled before the save, which sends its insert and its edit together), an edit, a move and
     a relation drawn on its own each land in the draft the submit and the publish read, and the canvas's read serves the
-    same rows, each with the links leaving it, at the draft's revision."""
+    same rows, each with the links leaving it, at the draft's revision. The draft as stored, the wire table and the app's
+    copy name the same label format version, and a stored draft naming another is refused by name."""
     _save(
         work_client,
         0,
@@ -58,7 +65,19 @@ def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_
 
     draft = work_client.get("/tasks/t1/draft").json()
     rows, version = _rows(work_client)
+    wire = pa.ipc.open_stream(work_client.get(UNIT, params=QUERY).content).schema.metadata
+    with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
+        stored = conn.execute("SELECT document -> 'format_version' FROM drafts WHERE task_id = 't1'").fetchone()
+    # The shared contract file, read as the published OpenAPI document is: the app's image builds the frontend tree alone
+    # and the annotator's image the Python tree alone, so neither plane can import the other's copy of the version.
+    app = json.loads(APP_LABEL_FORMAT.read_text())
 
+    assert (stored, draft["format_version"], wire[FORMAT_VERSION_KEY.encode()]) == (
+        (LABEL_FORMAT_VERSION,),
+        LABEL_FORMAT_VERSION,
+        str(LABEL_FORMAT_VERSION).encode(),
+    )
+    assert app == {"version": LABEL_FORMAT_VERSION, "key": FORMAT_VERSION_KEY}, f"{APP_LABEL_FORMAT} is not the annotator's label format"
     assert draft["revision"] == 3
     assert draft["links"] == [{"name": "answered_by", "from_shape": "q", "to_shape": "a"}]
     assert [(s["shape_id"], s["label"], s["x"], s["attributes"], s["reviewer"]) for s in draft["shapes"]] == [
@@ -70,6 +89,14 @@ def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_
         ("a" * 16, 19, "q", "t1", '[{"name":"answered_by","to_shape":"a"}]', "{}"),
         ("a" * 16, 19, "a", "t1", "[]", '{"order":"2"}'),
     ]
+
+    with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
+        conn.execute("UPDATE drafts SET document = jsonb_set(document, '{format_version}', '2') WHERE task_id = 't1'")
+    refused = work_client.get("/tasks/t1/draft")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        f"the draft of task t1 is label format 2, and this annotator reads label format {LABEL_FORMAT_VERSION}",
+    )
 
 
 def test_deleting_a_shape_takes_its_links_and_a_link_to_a_shape_the_work_lacks_is_refused(work_client: TestClient) -> None:
@@ -108,6 +135,7 @@ def test_the_history_lists_each_save_newest_first_and_a_past_save_reads_back_as_
     table = pa.ipc.open_stream(changed.content).read_all()
     assert [row["id"] for row in table.to_pylist()] == ["a3"]
     assert (json.loads(table.schema.metadata[b"deleted"]), changed.headers["X-Annotations-Version"]) == (["a1"], "3")
+    assert table.schema.metadata[FORMAT_VERSION_KEY.encode()] == str(LABEL_FORMAT_VERSION).encode()
     unchanged, at_now = _rows(work_client, since=3)
     assert (unchanged, at_now) == ([], "3")
     assert work_client.get(UNIT, params={**QUERY, "since": 4}).status_code == 404

@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from annotator.projects.label_format import LABEL_FORMAT_VERSION
 from annotator.projects.models import AnnotationProject, Draft, Link, Shape, Task, TaskState
 from annotator.projects.ontology import LabelClass, LabelOntology
 from annotator.projects.publish import (
@@ -68,6 +69,7 @@ def _task(task_id: str, state: TaskState, **kw: Any) -> Task:
 
 def _draft(task_id: str, n: int, author: str = "gina") -> Draft:
     return Draft(
+        format_version=LABEL_FORMAT_VERSION,
         task_id=task_id,
         project_id="p1",
         author=author,
@@ -206,8 +208,8 @@ def test_a_replayed_publish_produces_an_identical_plan() -> None:
 
 def test_table_metadata_is_strings_naming_the_ontology_and_how_many_rows_make_the_table_whole() -> None:
     """Schema metadata is a string map, so the numbers are rendered here; `annotation.row_count` is how a pipeline tells
-    a whole publish from one whose later batches are not committed yet, and the ontology says what shape of labels it
-    holds."""
+    a whole publish from one whose later batches are not committed yet, the ontology says what shape of labels it
+    holds, and `annotation.format_version` which label format its rows are."""
     project = _project(ontology=LabelOntology(kind="reading-order", classes=[LabelClass(name="ship"), LabelClass(name="person")]))
     plan = _plan([(_task("t0", TaskState.ACCEPTED), _draft("t0", 2)), (_task("t1", TaskState.SKIPPED), None)], project)
 
@@ -222,6 +224,7 @@ def test_table_metadata_is_strings_naming_the_ontology_and_how_many_rows_make_th
         "annotation.review_required": "true",
         "annotation.label_classes": "person,ship",
         "annotation.task_kind": "reading-order",
+        "annotation.format_version": "1",
     }
 
 
@@ -254,6 +257,7 @@ def test_the_plan_converts_to_arrow_under_the_declared_schema_with_what_a_pipeli
 
     made, kept = datetime(2026, 7, 27, 9, 0, tzinfo=UTC), datetime(2026, 7, 27, 10, 0, tzinfo=UTC)
     draft = Draft(
+        format_version=LABEL_FORMAT_VERSION,
         task_id="t0",
         project_id="p1",
         author="gina",
@@ -289,7 +293,7 @@ def test_the_plan_converts_to_arrow_under_the_declared_schema_with_what_a_pipeli
         shape_id="auto", shape_type="bbox", label="ship", source="model:detector", model_version="v7", confidence=0.97, reviewer="gina",
         auto_accepted=True, created_at=made, updated_at=made,
     )  # fmt: skip
-    auto_draft = Draft(task_id="t3", project_id="p1", author="gina", shapes=[auto_shape])
+    auto_draft = Draft(format_version=LABEL_FORMAT_VERSION, task_id="t3", project_id="p1", author="gina", shapes=[auto_shape])
     auto = {"at": made, "asked_by": "gina", "threshold": 0.95, "sample_rate": 0.01, "draw": 0.5, "checked": False, "shape_ids": ["auto"]}
     plan = _plan(
         [
@@ -403,6 +407,7 @@ def _replica_task(task_id: str, replica_of: str, labels: list[str]) -> tuple[Tas
         media={"kind": "image"},
     )
     draft = Draft(
+        format_version=LABEL_FORMAT_VERSION,
         task_id=task_id,
         project_id="p1",
         author=f"annotator-{task_id}",
@@ -468,6 +473,7 @@ def test_a_span_publishes_its_anchor_not_just_its_substring() -> None:
     from annotator.projects.models import Link
 
     draft = Draft(
+        format_version=LABEL_FORMAT_VERSION,
         task_id="t0",
         project_id="p1",
         author="gina",

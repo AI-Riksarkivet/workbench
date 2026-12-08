@@ -1356,6 +1356,21 @@ test('annotations that cannot be read leave the canvas read-only, and say why', 
 	await expect(page.getByRole('button', { name: 'Rectangle', exact: true })).toHaveCount(0);
 });
 
+test('a task’s work in a label format this page does not read is refused on the canvas, naming both', async ({
+	page,
+	context,
+}) => {
+	const who = await as(context, 'Annotator');
+	await fault(page, who, `/api/annotations/${UNIT}`, 'other-format');
+
+	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+
+	await expect(page.getByTestId('annotate-status')).toContainText(
+		'load failed — the annotator answered a table that is label format 999, and this page reads label format 1: reload the page',
+	);
+	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
+});
+
 test('a unit key its dataset cannot name is refused on the canvas in the door’s words', async ({
 	consoleGuard,
 	page,

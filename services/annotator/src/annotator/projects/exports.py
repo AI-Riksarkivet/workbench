@@ -36,6 +36,7 @@ import lance
 import pyarrow as pa
 
 from annotator.projects.export_store import ExportSession, StoreSettings, not_granted
+from annotator.projects.label_format import FORMAT_VERSION_KEY, LABEL_FORMAT_VERSION
 from annotator.projects.models import (
     AnnotationProject,
     ExportKind,
@@ -113,7 +114,8 @@ def table_uri(export: ProjectExport) -> str:
 
 
 def dataset_card(project: AnnotationProject, export: ProjectExport, plan: PublishPlan) -> str:
-    """The dataset card of a Hugging Face–layout export: its one split, what its columns say, and how to load it.
+    """The dataset card of a Hugging Face–layout export: its one split, the label format its rows are, what its columns
+    say, and how to load it.
 
     The ``configs`` path ends ``/**``: `datasets` 5.2.0 matches no file for a bare Lance directory (measured 2026-12-03).
     The usage is the call measured against RustFS 1.0.3 the same day: from S3, `datasets` 5.2.0 loads a Lance table only
@@ -137,7 +139,8 @@ configs:
 The labels accepted in the workbench project `{project.slug}` (`{project.project_id}`), exported as `{export.export_id}`
 at {export.exported_at.isoformat()} by `{export.started_by}`: {len(plan.rows)} rows. {plan.accepted_count} accepted items
 contribute their labels, {plan.skipped_count} skipped items one row each (`shape_type` `none`, `task_outcome` `skipped`).
-These are the rows the workbench publishes to a lakehouse, column for column.
+These are the rows the workbench publishes to a lakehouse, column for column,
+in label format version {LABEL_FORMAT_VERSION} (`{FORMAT_VERSION_KEY}` in the table's schema metadata).
 
 ## What a row says
 

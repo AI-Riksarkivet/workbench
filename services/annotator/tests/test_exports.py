@@ -26,6 +26,7 @@ from annotator.api.v1.endpoints.projects import router as projects_router
 from annotator.core.config import get_annotator_settings
 from annotator.projects import export_store
 from annotator.projects.issued import IssuedProposal, answered
+from annotator.projects.label_format import FORMAT_VERSION_KEY, LABEL_FORMAT_VERSION
 from annotator.projects.models import AnnotationProject, Draft, ExportState, Link, ProjectExport, ProjectState, Shape, Task
 from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, build_plan
 from annotator.state.store import AnnotatorStore
@@ -168,6 +169,7 @@ def test_a_lance_export_writes_the_rows_a_lakehouse_publish_writes_under_its_tar
     table = lance.dataset(export["uri"], storage_options=rustfs.root_storage_options()).to_table()
     assert _without_publish(table.to_pylist()) == _publish_rows(client, store, project_id)
     assert set(table.column("publish_id").to_pylist()) == {export["export_id"]}
+    assert table.schema.metadata[FORMAT_VERSION_KEY.encode()] == str(LABEL_FORMAT_VERSION).encode(), "the export names no label format version"
 
 
 def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(
@@ -294,6 +296,9 @@ def test_a_hugging_face_export_loads_with_datasets_as_its_card_says(exports: tup
     card = rustfs.root_client().get_object(Bucket=bucket, Key=f"{key}/README.md")["Body"].read().decode()
     call = f'load_dataset("lance", data_files={{"train": "{folder}/data/train.lance/**"}}, split="train", streaming=True)'
     assert call in card
+    assert f"label format version {LABEL_FORMAT_VERSION} (`{FORMAT_VERSION_KEY}`" in card, "the card names no label format version"
+    table = lance.dataset(f"{folder}/data/train.lance", storage_options=rustfs.root_storage_options())
+    assert table.schema.metadata[FORMAT_VERSION_KEY.encode()] == str(LABEL_FORMAT_VERSION).encode(), "the export's table names no label format version"
     rows = sorted(training_script_load(call, rustfs.root_environment()), key=lambda row: (row["task_id"], row["annotation_id"] or ""))
     said = ["task_id", "item_dataset", "item_keys", "label", "shape_type", "accepted_kind", "accepted_by", "annotated_by", "model_id", "model_version"]
     assert [{k: row[k] for k in said} for row in rows] == [{k: row[k] for k in said} for row in _publish_rows(client, store, project_id)]

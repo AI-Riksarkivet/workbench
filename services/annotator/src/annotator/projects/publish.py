@@ -36,6 +36,7 @@ from typing import Any, Final, Literal
 import pyarrow as pa
 from pydantic import BaseModel, Field
 
+from annotator.projects.label_format import format_metadata
 from annotator.projects.models import MODEL_SOURCE, AnnotationProject, Draft, Link, Shape, Task, TaskState, labels_of
 from workbench.arrow_ipc import encode_arrow_stream
 from workbench.source_names import SOURCE_SEPARATOR
@@ -471,7 +472,9 @@ def table_metadata(project: AnnotationProject, plan: PublishPlan, *, batches: in
     strings, as schema metadata is a bytes map: the numbers are rendered here rather than left to a serializer.
 
     ``annotation.row_count`` is how a pipeline tells a whole publish from one still being written: a publish of several
-    batches commits one version per batch, and its table holds every row only once it holds this many."""
+    batches commits one version per batch, and its table holds every row only once it holds this many.
+    ``annotation.format_version`` is the label format's version (`annotator.projects.label_format`), which the table's
+    create fixes for every later version of it."""
     return {
         "annotation.project_id": project.project_id,
         "annotation.publish_id": plan.publish_id,
@@ -487,6 +490,7 @@ def table_metadata(project: AnnotationProject, plan: PublishPlan, *, batches: in
         # a real answer — an unconstrained project genuinely has no task type, and inventing
         # "bbox-detection" for it would be a claim nothing made.
         "annotation.task_kind": project.ontology.kind,
+        **format_metadata(),
     }
 
 

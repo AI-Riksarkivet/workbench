@@ -12,6 +12,7 @@ from typing import Annotated, Literal, Self
 import pyarrow as pa
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from annotator.projects.label_format import format_metadata
 from annotator.projects.models import MODEL_SOURCE, PROPOSED, Link, ShapeType
 from annotator.text import MAX_ID, MAX_MASK, MAX_METADATA, MAX_TEXT, Id, Name, Text
 
@@ -287,7 +288,8 @@ class TagBatch(BaseModel):
 #: The columns of a unit's work as the canvas reads it (`annotator.annotations.work.wire_table`), aligned to the
 #: engine's reader, with the active-learning columns (confidence/uncertainty/source/model_version) so a model's
 #: proposals round-trip and the review queue can rank by them. ``links`` carries each row's outgoing relations
-#: (``[{"name", "to_shape"}]``, the shape an import reads back) and ``metadata`` its attributes, both as JSON.
+#: (``[{"name", "to_shape"}]``, the shape an import reads back) and ``metadata`` its attributes, both as JSON. Its
+#: schema metadata names the label format's version (`annotator.projects.label_format`), which the canvas checks.
 EMPTY_SCHEMA = pa.schema(
     [
         ("id", pa.string()),
@@ -330,5 +332,6 @@ EMPTY_SCHEMA = pa.schema(
         # row lifecycle — stamped server-side: both at row birth, updated_at again on every edit.
         ("created_at", pa.timestamp("us", tz="UTC")),
         ("updated_at", pa.timestamp("us", tz="UTC")),
-    ]
+    ],
+    metadata=format_metadata(),
 )

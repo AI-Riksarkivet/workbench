@@ -186,9 +186,9 @@ def _id_type(value: str | int) -> pa.DataType:
 
 
 def wire_table(unit: Unit, task_id: str, draft: Draft | None) -> pa.Table:
-    """The draft's shapes as the rows the canvas reads: the unit's identity columns, then `EMPTY_SCHEMA`'s. A row's
-    ``links`` are the links leaving it."""
-    schema = pa.schema([*(pa.field(name, _id_type(value)) for name, value in unit.values.items()), *EMPTY_SCHEMA])
+    """The draft's shapes as the rows the canvas reads: the unit's identity columns, then `EMPTY_SCHEMA`'s, under its
+    schema metadata. A row's ``links`` are the links leaving it."""
+    schema = pa.schema([*(pa.field(name, _id_type(value)) for name, value in unit.values.items()), *EMPTY_SCHEMA], metadata=EMPTY_SCHEMA.metadata)
     shapes = draft.shapes if draft else []
     outgoing: dict[str, list[dict[str, str]]] = {}
     for link in draft.links if draft else []:

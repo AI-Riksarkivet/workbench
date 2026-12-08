@@ -32,7 +32,7 @@ BEFORE_REVISIONS = Path(__file__).parent / "fixtures" / "schema_before_revisions
 #: The digest of each revision's rendered script. A change to `schema.sql`, or to the enums it is rendered from, that
 #: leaves REVISION where it is fails here: it would reach a database at that revision as another script, which the Job
 #: and every pod refuse. A change moves REVISION and adds its digest.
-DIGESTS = {1: "6405e37040a06ca4"}
+DIGESTS = {1: "6405e37040a06ca4", 2: "65e64c9f5c1c3662"}
 
 
 def _as_the_image_before_revisions_left_it(database: StateDatabase) -> None:

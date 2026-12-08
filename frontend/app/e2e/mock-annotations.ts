@@ -8,6 +8,7 @@
 // words: a key whose parts are not the dataset's identity (422), a project the caller may not view (404), a task that is
 // not that project's (404), a unit that is not the task's (404), and a save the task takes no edit for (409 for its
 // state, 403 for the caller).
+import { LABEL_FORMAT } from '@workbench/labeling/label-format';
 import { mayReadWork, type Draft, type Fault, type Row, type Task } from './mock-projects';
 import {
 	Field,
@@ -49,8 +50,12 @@ const COLUMNS: [string, DataType][] = [
 	['links', new Utf8()],
 ];
 
-/** The rows the canvas reads, each with the links leaving it as its `links` cell (`[{"name", "to_shape"}]`). A spec
- *  answering a task's work itself (`page.route`) builds its body here. */
+/** The schema metadata of a label format no page reads (the `other-format` fault). */
+const OTHER_FORMAT = Object.fromEntries(Object.keys(LABEL_FORMAT).map((key) => [key, '999']));
+
+/** The rows the canvas reads, each with the links leaving it as its `links` cell (`[{"name", "to_shape"}]`), under the
+ *  label format's version as the annotator stamps it. A spec answering a task's work itself (`page.route`) builds its
+ *  body here. */
 export function ipc(
 	rows: Row[],
 	links: Draft['links'],
@@ -70,7 +75,8 @@ export function ipc(
 		]),
 	);
 	const table = new Table(columns);
-	for (const [key, value] of Object.entries(metadata)) table.schema.metadata.set(key, value);
+	for (const [key, value] of Object.entries({ ...LABEL_FORMAT, ...metadata }))
+		table.schema.metadata.set(key, value);
 	return tableToIPC(table, 'stream');
 }
 
@@ -323,7 +329,11 @@ export async function annotationsDoor(
 		return new Response(
 			new Blob([
 				new Uint8Array(
-					ipc(past ? past.rows : (draft?.rows ?? []), past ? [] : (draft?.links ?? [])),
+					ipc(
+						past ? past.rows : (draft?.rows ?? []),
+						past ? [] : (draft?.links ?? []),
+						fault === 'other-format' ? OTHER_FORMAT : {},
+					),
 				),
 			]),
 			{

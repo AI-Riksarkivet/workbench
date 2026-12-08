@@ -23,6 +23,7 @@ from uuid import uuid4
 from pydantic import AfterValidator, BaseModel, Field
 
 from annotator.model_endpoint.protocol import NAME_PATTERN
+from annotator.projects.label_format import LabelFormatVersion
 from annotator.projects.ontology import LabelOntology
 from annotator.text import MAX_ID, MAX_NAME, Text
 
@@ -250,6 +251,9 @@ class Draft(BaseModel):
     revision: int = 0
     updated_at: datetime | None = None
     origin: DraftOrigin = "human"
+    #: The label format the draft is written in (`annotator.projects.label_format`): every draft names it, which the
+    #: database holds it to, and the store refuses one naming none or another by name.
+    format_version: LabelFormatVersion
 
 
 def labels_of(draft: Draft | None) -> tuple[list[Shape], list[Link]]:

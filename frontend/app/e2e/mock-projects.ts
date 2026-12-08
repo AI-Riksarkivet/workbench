@@ -6,6 +6,7 @@
 // other name (`person('Stranger')`) belongs to no organisation and holds no role. Each door asks the role the
 // annotator's does (`workbench/governed/auth/model.fga`'s ladder: owner > manager > reviewer > annotator > viewer)
 // and refuses as it does: 403 naming the relation, before it says whether the project exists or what state it is in.
+import { LABEL_FORMAT_VERSION } from '@workbench/labeling/label-format';
 
 /** The ladder, highest first, and the permissions each rung holds (`model.fga`). */
 const ROLES = ['owner', 'manager', 'reviewer', 'annotator', 'viewer'] as const;
@@ -1524,7 +1525,8 @@ const refuse = (sub: string, relation: string, obj: string): Response => {
  *  a model that answers it a shape its classes may not take, beside what it found (`mixed`) or in its place
  *  (`polygon`), on one unit's `/api/annotations/<unit>` another save landing on top of a save (`moved-after`), or on
  *  one unit's `/api/judge/<unit>` an item that left review while its judge was asked (`left-review`), or on
- *  `/api/atlas/points` a space past what the page reads whole, drawn from its sample first (`sampled`). */
+ *  `/api/atlas/points` a space past what the page reads whole, drawn from its sample first (`sampled`), or on one
+ *  unit's `/api/annotations/<unit>` a task's work answered in a label format the page does not read (`other-format`). */
 const FAULTS = [
 	'fail',
 	'unbuilt',
@@ -1538,6 +1540,7 @@ const FAULTS = [
 	'moved-after',
 	'left-review',
 	'sampled',
+	'other-format',
 ] as const;
 export type Fault = (typeof FAULTS)[number];
 
@@ -2716,6 +2719,7 @@ export async function projectsDoor(
 						links: current.links,
 						revision: current.revision,
 						origin: 'human',
+						format_version: LABEL_FORMAT_VERSION,
 					}
 				: null,
 		);
@@ -2746,6 +2750,7 @@ export async function projectsDoor(
 					links: [],
 					revision: 1,
 					origin: 'import',
+					format_version: LABEL_FORMAT_VERSION,
 				},
 			});
 		}

@@ -28,6 +28,7 @@ from lance_namespace import CreateNamespaceRequest
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.projects import lakehouse as lakehouse_module
 from annotator.projects import saga
+from annotator.projects.label_format import FORMAT_VERSION_KEY, LABEL_FORMAT_VERSION
 from annotator.projects.lakehouse import CatalogPublisher, PublishRunner
 from annotator.projects.models import AnnotationProject, ProjectState, PublishFence, PublishRecord, Shape, Task, TaskState
 from annotator.projects.publish import PublishRefusal, build_plan, row_bytes
@@ -693,6 +694,7 @@ async def test_a_publish_of_several_batches_writes_each_once_and_the_lakehouse_h
     table = lakehouse.table(out.table_id)
     assert record is not None and (record.version, record.versions, out.batches_written) == (4, [1, 2, 3, 4], 4)
     assert (table.version, table.count_rows(), table.schema.metadata[b"annotation.row_count"]) == (4, 4, b"4")
+    assert table.schema.metadata[FORMAT_VERSION_KEY.encode()] == str(LABEL_FORMAT_VERSION).encode(), "the published table names no label format version"
     published = [w for w in lakehouse.applied() if w.object_id != "annotations"]
     assert [w.door for w in published] == ["namespace/create", "table/create", "table/insert", "table/insert", "table/insert"]
     assert len({w.key for w in published}) == 5, "two writes shared a key"

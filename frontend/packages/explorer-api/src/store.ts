@@ -348,9 +348,15 @@ export class ArrowStore {
 	 * A task's label layer moved from `base` to `revision`: `changes` (the body of the rows that changed since `base`'s
 	 * revision, the ids gone since it in its metadata's `deleted`, a JSON list) put over it by id ({@link mergeLayer}).
 	 * The base is not read again. Past {@link LAYER_BATCHES} batches the layer is written afresh into one body, so a long
-	 * session of saves does not keep every replaced row's body alive.
+	 * session of saves does not keep every replaced row's body alive. `judge` sees the decoded changes before they are
+	 * put over the base, whose schema the merged layer keeps, and throws to refuse them.
 	 */
-	moveLayer(base: Entry, revision: number, changes: Uint8Array): Entry {
+	moveLayer(
+		base: Entry,
+		revision: number,
+		changes: Uint8Array,
+		judge: (changed: Table) => void = () => {},
+	): Entry {
 		const version = String(revision);
 		const key = this.#key(base.kind, base.address, version);
 		const held = this.#entries.get(key);
@@ -361,6 +367,7 @@ export class ArrowStore {
 		this.#decodes += 1;
 		const update = streamsOf(changes)[0];
 		const changed = update === undefined ? new Table(base.rows.table.schema) : tableFromIPC(update);
+		judge(changed);
 		const deleted: unknown = JSON.parse(changed.schema.metadata.get(DELETED_KEY) ?? '[]');
 		if (!Array.isArray(deleted) || !deleted.every((id) => typeof id === 'string'))
 			throw new TypeError(`a layer's changes name the ids gone in ${DELETED_KEY}, a list of text`);

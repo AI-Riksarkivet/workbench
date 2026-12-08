@@ -226,6 +226,12 @@ SELECT annotator_drop_superseded('annotator_instant');
 SELECT annotator_drop_superseded('annotator_work_tags');
 -- A column a development build once carried (each tag shape whole) and nothing reads.
 ALTER TABLE drafts DROP COLUMN IF EXISTS tags;
+-- Every draft names the label format it is written in (`annotator.projects.label_format`), and the store reads only its
+-- own. A draft that names none was written in version 1, the format every draft had before the version was named, so
+-- this run names it; the check then holds every draft written after it to name one.
+UPDATE drafts SET document = jsonb_set(document, '{format_version}', '1') WHERE NOT document ? 'format_version';
+ALTER TABLE drafts DROP CONSTRAINT IF EXISTS drafts_name_their_label_format;
+ALTER TABLE drafts ADD CONSTRAINT drafts_name_their_label_format CHECK (document ? 'format_version');
 
 -- Each task's last saves: who saved each revision and when, how many shapes it left, and what undoes it (the shapes as
 -- they were before it for every shape it changed or removed, the ids it added, and the links before it when it changed

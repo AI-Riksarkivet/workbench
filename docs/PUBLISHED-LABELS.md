@@ -61,6 +61,24 @@ The schema's metadata also carries `annotation.project_id`, `annotation.publish_
 `annotation.accepted_count`, `annotation.skipped_count`, `annotation.batch_count`, `annotation.review_required`,
 `annotation.label_classes` (comma-separated, sorted) and `annotation.task_kind` (the ontology's kind; empty for none).
 
+## The format's version
+
+The rows below are **label format version 1**, named in the schema's metadata as `annotation.format_version` (`"1"`, as
+schema metadata is a string map). The number moves with any change to what the rows say, and it is the same number the
+workbench's draft of each item and the wire table its canvas reads name (`annotator.projects.label_format`). A table's
+create fixes it: a later insert does not replace a Lance table's schema metadata and compaction keeps it (measured on
+pylance 15.0.0), so every version of a published table names the format it was created in. Every export names it the
+same way, and a `huggingface` export's card says it too.
+
+```python
+assert ds.schema.metadata[b"annotation.format_version"] == b"1"
+```
+
+A table with no `annotation.format_version` key predates versioning and is test data: nothing is published before
+production, and no reader is kept for it. Inside the workbench, every draft names its version: the annotator's database
+holds each to one (the release's migration named version 1 on the drafts written before it), its store refuses a draft
+naming none or another, by name, and the app refuses a wire table or a draft that does.
+
 ## The rows
 
 One row per label, and one row per item that has none:

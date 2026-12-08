@@ -2,7 +2,8 @@
 
 The release's migration Job applies the schema (`annotator.state.migrate`), so an upgrade is that apply over rows an
 earlier release wrote, made by the request role as that release applied its schema at every start: the listing's columns are generated from each document by Postgres, so the rows already there get
-them as the columns are added, with no step that rewrites a document. Driven on the real PostgreSQL fixture: each earlier
+them as the columns are added, and the one step that rewrites a document names the label format of each draft written
+before the version was named (1), which the database then holds every draft to name. Driven on the real PostgreSQL fixture: each earlier
 release's schema (`fixtures/schema_before_the_data_manager.sql`, the release before the data manager, and
 `fixtures/schema_at_the_data_manager.sql`, the data manager's own, before a draft said whether it holds work) and documents
 shaped as its code wrote them (no `sent_at`; one item never touched, so with no transition at all; one whose instant
@@ -141,6 +142,10 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
 ) -> None:
     _fill_as_the_previous_release(state_database, FIXTURES / previous)
     state_database.migrate()
+    with _connect(state_database) as conn:
+        stamped = conn.execute("SELECT task_id, document -> 'format_version' FROM drafts ORDER BY task_id").fetchall()
+    with pytest.raises(psycopg.errors.CheckViolation), _connect(state_database) as conn:
+        conn.execute("UPDATE drafts SET document = document - 'format_version' WHERE task_id = 'b-submitted'")
 
     async def allow(**_kw: object) -> bool:
         return True
@@ -168,6 +173,7 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
         read = client.get("/projects/p1")
         draft = client.get("/tasks/b-submitted/draft")
 
+    assert stamped == [("b-submitted", 1), ("c-no-offset", 1)], "a draft the earlier release wrote names label format 1 after the migration"
     assert (whole["total"], whole["matched"], {k: v for k, v in whole["counts"].items() if v}) == (3, 3, {"unassigned": 1, "in_review": 2})
     assert [d.get("sent_at") for d in whole["details"]] == [None, None, None], "an item the previous release sent records no send instant"
     assert (by_submitted, by_sent, seals, worked, sent_this_year, submitted_that_day) == (
