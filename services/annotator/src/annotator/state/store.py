@@ -583,6 +583,19 @@ class AnnotatorStore:
             rows = await (await conn.execute("SELECT document FROM projects WHERE tenant = %s ORDER BY created_at, project_id", (tenant,))).fetchall()
             return await self._with_counts(conn, [_project(row[0]) for row in rows])
 
+    async def projects_among(self, project_ids: Collection[str] | None) -> list[AnnotationProject]:
+        """The projects named, oldest first, those the store does not hold left out; every project with ``None``. One
+        read by primary key, their counts in one more."""
+        async with self._transaction() as conn:
+            if project_ids is None:
+                cursor = await conn.execute("SELECT document FROM projects ORDER BY created_at, project_id")
+            else:
+                cursor = await conn.execute(
+                    "SELECT document FROM projects WHERE project_id = ANY(%s) ORDER BY created_at, project_id", (sorted(set(project_ids)),)
+                )
+            rows = await cursor.fetchall()
+            return await self._with_counts(conn, [_project(row[0]) for row in rows])
+
     # ---------------------------------------------------------------------------------------------
     # The publish lease
     # ---------------------------------------------------------------------------------------------

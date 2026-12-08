@@ -397,12 +397,42 @@ def test_a_viewer_reads_the_unit_of_a_task_and_no_other(door: _Door, openfga_sto
     assert (other.status_code, other.json()["detail"]) == (404, f"unit {OTHER_UNIT} of dataset {DATASET} is not this item's")
 
 
-def test_me_is_the_persons_standing_in_each_organisation_the_store_holds(door: _Door) -> None:
-    by_admin, by_member, by_stranger = (door.as_(person).get("/me").json() for person in ("olga", "alice", "mallory"))
+def test_me_is_the_persons_standing_in_each_organisation_and_their_working_role_on_each_project(door: _Door, openfga_store: OpenFgaStore) -> None:
+    """`/me` answers the caller's own standing from the store: each organisation's admin or member, and their strongest
+    working role on each project (an org admin owns every project of the org; a viewer's grant is no working role), so a
+    person who only labels is told apart from a reviewer and an org admin. tom, granted one more project than OpenFGA
+    lists, is told his list was cut."""
+    project = _create(door, "alice").json()["project_id"]
+    openfga_store.write(
+        ("user:keycloak~fay", "annotator", f"project:{project}"),
+        ("user:keycloak~rita", "reviewer", f"project:{project}"),
+        ("user:keycloak~vic", "viewer", f"project:{project}"),
+    )
+    _annotates(openfga_store, "tom", fga.LIST_OBJECTS_MAX + 1)
 
-    assert (by_admin["estate_admin"], by_admin["orgs"], by_admin["name"]) == (True, [{"org": "acme", "role": "admin"}], None)
-    assert (by_member["estate_admin"], by_member["orgs"], by_member["name"]) == (False, [{"org": "acme", "role": "member"}], "Alice Ek")
-    assert (by_stranger["sub"], by_stranger["estate_admin"], by_stranger["orgs"]) == ("keycloak~mallory", False, [])
+    by = {person: door.as_(person).get("/me").json() for person in ("olga", "alice", "rita", "fay", "vic", "mallory", "tom")}
+    many = by.pop("tom")
+
+    assert (by["olga"]["estate_admin"], by["olga"]["orgs"], by["olga"]["name"]) == (True, [{"org": "acme", "role": "admin"}], None)
+    assert (by["alice"]["estate_admin"], by["alice"]["orgs"], by["alice"]["name"]) == (False, [{"org": "acme", "role": "member"}], "Alice Ek")
+    assert (by["mallory"]["sub"], by["mallory"]["estate_admin"], by["mallory"]["orgs"]) == ("keycloak~mallory", False, [])
+    assert {person: (me["estate_admin"], me["projects"]) for person, me in by.items()} == {
+        "olga": (True, [{"project": project, "role": "owner"}]),
+        "alice": (False, [{"project": project, "role": "owner"}]),
+        "rita": (False, [{"project": project, "role": "reviewer"}]),
+        "fay": (False, [{"project": project, "role": "annotator"}]),
+        "vic": (False, []),
+        "mallory": (False, []),
+    }
+    assert {person: me["projects_truncated"] for person, me in by.items()} == dict.fromkeys(by, False)
+    assert (len(many["projects"]), many["projects_truncated"]) == (fga.LIST_OBJECTS_MAX, True)
+
+
+def _annotates(openfga_store: OpenFgaStore, person: str, count: int) -> None:
+    """Grant ``person`` annotator on ``count`` projects the state store holds none of, a write's worth at a time."""
+    grants = [(f"user:keycloak~{person}", "annotator", f"project:many-{i:05d}") for i in range(count)]
+    for start in range(0, count, fga.MAX_TUPLES_PER_WRITE):
+        openfga_store.write(*grants[start : start + fga.MAX_TUPLES_PER_WRITE])
 
 
 def test_a_projects_page_names_what_its_reader_may_do_there(door: _Door, openfga_store: OpenFgaStore) -> None:
@@ -423,19 +453,39 @@ def test_a_projects_page_names_what_its_reader_may_do_there(door: _Door, openfga
     assert (held["mallory"].status_code, held["mallory"].json()["detail"]) == (404, f"No project {project} that you can see")
 
 
-def test_a_listing_narrowed_to_sending_names_only_the_projects_the_caller_may_send_to(door: _Door, openfga_store: OpenFgaStore) -> None:
+def test_a_listing_names_an_organisations_projects_or_the_callers_own_in_every_organisation(door: _Door, openfga_store: OpenFgaStore) -> None:
     """An org member views every project of the org and may send to none they hold no role on: `?can=can_send_items`
-    lists only those the store says they may send items to."""
+    lists only those the store says they may send items to. Naming no organisation, `?can=can_annotate` lists the
+    projects the caller labels in across organisations, theirs or not: fay, in none, annotates one of acme's and one
+    of bravo's; vic, a member of acme, annotates only bravo's, and is not listed acme's he merely views. A list the
+    store cut at its maximum says so."""
+    openfga_store.write(("user:keycloak~bea", "admin", "org:bravo"))
     project = _create(door, "alice").json()["project_id"]
+    elsewhere = door.as_("bea").post("/projects", json={"tenant": "bravo", "slug": "deeds"}).json()["project_id"]
     openfga_store.write(
-        ("user:keycloak~fay", "annotator", f"project:{project}"), ("user:keycloak~fay", "member", "org:acme"), ("user:keycloak~vic", "member", "org:acme")
+        ("user:keycloak~fay", "annotator", f"project:{project}"),
+        ("user:keycloak~fay", "annotator", f"project:{elsewhere}"),
+        ("user:keycloak~vic", "member", "org:acme"),
+        ("user:keycloak~vic", "annotator", f"project:{elsewhere}"),
     )
+    _annotates(openfga_store, "tom", fga.LIST_OBJECTS_MAX)
 
-    def listed(person: str, **query: str) -> list[str]:
-        r = door.as_(person).get("/projects", params={"tenant": "acme", **query})
-        return [p["project_id"] for p in r.json()["projects"]]
+    def listed(person: str, **query: str) -> tuple[list[str], bool]:
+        r = door.as_(person).get("/projects", params=query)
+        return [p["project_id"] for p in r.json()["projects"]], r.json()["truncated"]
 
-    assert (listed("vic"), listed("vic", can="can_send_items"), listed("fay", can="can_send_items")) == ([project], [], [project])
+    assert (listed("vic", tenant="acme"), listed("vic", tenant="acme", can="can_send_items")) == (([project], False), ([], False))
+    assert {person: listed(person, can="can_annotate") for person in ("fay", "vic", "mallory", "tom")} == {
+        "fay": ([project, elsewhere], False),
+        "vic": ([elsewhere], False),
+        "mallory": ([], False),
+        "tom": ([], True),
+    }
+    unnamed = door.as_("fay").get("/projects")
+    assert (unnamed.status_code, unnamed.json()["detail"]) == (
+        400,
+        "name the organisation (tenant), or an action (can) to list the projects you may take it on in every organisation",
+    )
 
 
 def test_a_granter_is_offered_by_name_the_people_of_the_projects_they_manage_in_its_organisation(door: _Door, openfga_store: OpenFgaStore) -> None:

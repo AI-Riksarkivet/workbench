@@ -1,8 +1,11 @@
 import { redirect } from '@sveltejs/kit';
-import { linkWith, projectOf } from '#lib/project.ts';
+import { landingOf } from '#lib/landing.ts';
+import { projectOf } from '#lib/project.ts';
 import type { PageLoad } from './$types';
 
-// The datasets are the place: the landing is their list, with the reader's project kept.
-export const load: PageLoad = ({ url }) => {
-	redirect(307, linkWith(projectOf(url))('/datasets'));
+// The root is where a person lands, after signing in too: their tasks when labeling is their only work, else the
+// datasets, with the reader's project kept (`#lib/landing.ts`). A deep link names its page and never passes here.
+export const load: PageLoad = async ({ parent, url }) => {
+	const { me } = await parent();
+	redirect(307, landingOf(me, projectOf(url)));
 };

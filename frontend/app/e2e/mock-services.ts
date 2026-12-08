@@ -79,6 +79,7 @@ import {
 	draftOf,
 	isFault,
 	orgsOf,
+	projectRolesOf,
 	permissionsOn,
 	changeWorkElsewhere,
 	judgeDoor,
@@ -2465,6 +2466,8 @@ Bun.serve({
 				email: who.email,
 				estate_admin: orgsOf(who.sub).some((o) => o.role === 'admin'),
 				orgs: orgsOf(who.sub),
+				projects: projectRolesOf(who.sub),
+				projects_truncated: false,
 			});
 		}
 		// A write tells the live streams of the person's world what it changed (`announcing`).

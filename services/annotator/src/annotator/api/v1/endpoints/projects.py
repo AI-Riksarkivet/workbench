@@ -38,10 +38,11 @@ from annotator.projects.models import (
 )
 from annotator.projects.ontology import RequestOntology
 from annotator.state.outcomes import ModelOutcomes
+from annotator.state.store import AnnotatorStore
 from annotator.text import Text
-from workbench.exceptions import NotFoundError
+from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.audit import AuditOutcome, audit
-from workbench.governed.fga import Authorizer, Grant, user_object
+from workbench.governed.fga import LIST_OBJECTS_MAX, Authorizer, Grant, user_object
 
 
 logger = logging.getLogger(__name__)
@@ -156,34 +157,57 @@ class ListedFor(StrEnum):
     """An action a listing can be narrowed to: only the projects the caller may take it on."""
 
     SEND_ITEMS = "can_send_items"
+    ANNOTATE = "can_annotate"
 
 
 @router.get("")
 async def list_projects(
-    tenant: Annotated[Text, Query(min_length=1, max_length=256)],
     checker: CheckerDep,
     authz: AuthorizerDep,
     subject: CurrentSubject,
     store: StoreDep,
+    tenant: Annotated[Text | None, Query(min_length=1, max_length=256)] = None,
     can: ListedFor | None = None,
 ) -> ProjectListing:
-    """The tenant's projects — A1's landing read, oldest first.
+    """An organisation's projects (``tenant``), oldest first: A1's landing read. Or, naming only ``can``, the projects
+    the caller holds that relation on in every organisation, theirs or not: where a person who labels in a project of an
+    organisation they do not belong to finds it.
 
-    Gated on tenant MEMBERSHIP, and a refusal is a 403, never an empty 200: "you may not look"
-    and "there is nothing here" are different answers, and collapsing them hides the former.
+    The organisation's listing is gated on its MEMBERSHIP, and a refusal is a 403, never an empty 200: "you may not
+    look" and "there is nothing here" are different answers, and collapsing them hides the former. The listing across
+    organisations needs no gate of its own: it is the store's answer about the caller alone, each project one they hold
+    ``can`` on, which includes viewing it.
     """
+    if tenant is None:
+        if can is None:
+            raise ValidationError("name the organisation (tenant), or an action (can) to list the projects you may take it on in every organisation")
+        return await _held_projects(authz, subject, store, can)
     parent = f"org:{tenant}"
     if not await checker(user=subject, relation=LIST_RELATION, obj=parent):
         audit(AnnotatorAuditAction.ANNOTATION_PROJECT_LIST, AuditOutcome.FAILURE, subject=subject, resource=parent, relation=LIST_RELATION)
         raise lacking(subject, LIST_RELATION, parent)
 
     projects = await store.list_projects(tenant)
+    truncated = False
     if can is not None and authz is not None:
         # `?can=` narrows the list to the projects the caller holds that relation on, asked of the store in one call, so
         # a page offers a project only to someone its door would let act on it.
-        held = set(await authz.list_objects(user=subject, relation=can.value, object_type="project"))
-        projects = [project for project in projects if project.authz_object in held]
-    return ProjectListing(projects=projects, total=len(projects))
+        held = await authz.list_objects(user=subject, relation=can.value, object_type="project")
+        holds = set(held)
+        projects = [project for project in projects if project.authz_object in holds]
+        truncated = len(held) >= LIST_OBJECTS_MAX
+    return ProjectListing(projects=projects, total=len(projects), truncated=truncated)
+
+
+async def _held_projects(authz: Authorizer | None, subject: str, store: AnnotatorStore, can: ListedFor) -> ProjectListing:
+    """The projects ``subject`` holds ``can`` on, in any organisation: one ListObjects, then their rows in one read by
+    primary key. With authorization off everyone holds every relation, so every project is listed."""
+    if authz is None:
+        projects = await store.projects_among(None)
+        return ProjectListing(projects=projects, total=len(projects), truncated=False)
+    held = await authz.list_objects(user=subject, relation=can.value, object_type="project")
+    projects = await store.projects_among([obj.removeprefix("project:") for obj in held])
+    return ProjectListing(projects=projects, total=len(projects), truncated=len(held) >= LIST_OBJECTS_MAX)
 
 
 @router.get("/{project_id}")

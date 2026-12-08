@@ -201,7 +201,15 @@ def test_the_local_person_holds_every_role_and_the_members_doors_say_so(service:
     granted = client.put(f"/projects/{project}/members", json={"user": "dex~bob", "relation": "annotator"})
     revoked = client.delete(f"/projects/{project}/members", params={"user": "dex~bob", "relation": "annotator"})
 
-    assert me.json() == {"sub": "anon", "name": None, "email": None, "estate_admin": True, "orgs": [{"org": "local", "role": "admin"}]}
+    assert me.json() == {
+        "sub": "anon",
+        "name": None,
+        "email": None,
+        "estate_admin": True,
+        "orgs": [{"org": "local", "role": "admin"}],
+        "projects": [],
+        "projects_truncated": False,
+    }
     assert (listed.status_code, listed.json()) == (200, {"members": [], "grantable": [], "people": {}, "authorization_off": True})
     assert unknown.status_code == 404, unknown.text
     assert (offered.status_code, offered.json()) == (200, {"people": [], "truncated": False})

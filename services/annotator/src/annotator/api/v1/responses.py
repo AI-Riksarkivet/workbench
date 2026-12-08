@@ -37,10 +37,14 @@ class LegalEvent(BaseModel):
 
 
 class ProjectListing(BaseModel):
-    """`GET /projects?tenant=` — the tenant's projects, oldest first."""
+    """`GET /projects?tenant=`, the tenant's projects, or `GET /projects?can=`, the caller's in every organisation:
+    oldest first."""
 
     projects: list[AnnotationProject]
     total: int
+    #: Whether the store's list of the projects the caller holds ``can`` on reached OpenFGA's ListObjects maximum, so
+    #: the listing may leave some out.
+    truncated: bool = False
 
 
 class ExportReach(BaseModel):

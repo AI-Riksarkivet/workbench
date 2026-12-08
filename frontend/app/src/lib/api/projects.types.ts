@@ -303,6 +303,8 @@ export type ModelOutcomes = v.InferOutput<typeof ModelOutcomesSchema>;
 export const ProjectListSchema = v.object({
 	projects: v.array(ProjectSchema),
 	total: v.number(),
+	/** Whether the store's list of the projects the reader holds `can` on was cut at its maximum. */
+	truncated: v.boolean(),
 });
 export type ProjectList = v.InferOutput<typeof ProjectListSchema>;
 

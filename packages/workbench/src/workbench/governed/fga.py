@@ -63,6 +63,9 @@ _RETRY_BUDGET_SECONDS: Final = 15.0
 _PAGE_SIZE: Final = 100
 #: The most tuples one OpenFGA write may carry (`maxTuplesPerWrite`, 100 by default); the server refuses a larger one.
 MAX_TUPLES_PER_WRITE: Final = 100
+#: How many objects OpenFGA's ListObjects answers at most (its server's default `listObjects-max-results`): an answer this
+#: long may have been cut, and a reader built on it says it may be incomplete.
+LIST_OBJECTS_MAX: Final = 1000
 #: A listing that has not ended after this many pages is refused rather than answered short.
 _MAX_PAGES: Final = 400
 #: How long a booting service waits for the model writer to have written its image's model.

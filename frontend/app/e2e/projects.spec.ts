@@ -84,7 +84,8 @@ test('a person in no organisation is told so, and nothing is listed for them', a
 
 	await expect(page.getByText('You belong to no organisation.')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'New project' })).toBeDisabled();
-	expect((await annotatorCalls(page, who)).map((call) => call.path)).toEqual(['/me']);
+	// The one read besides `/me`: the projects they label in, in any organisation, of which they hold none.
+	expect((await annotatorCalls(page, who)).map((call) => call.path)).toEqual(['/me', '/projects']);
 });
 
 test('a failed list says what failed and tries again', async ({ consoleGuard, page, context }) => {
@@ -99,14 +100,18 @@ test('a failed list says what failed and tries again', async ({ consoleGuard, pa
 	);
 
 	await page.goto('/projects');
-	await expect(page.getByRole('alert')).toHaveText('The projects of acme could not be read.');
+	// Each read of the page says it failed: the organisation's list and the list of the projects the reader labels in.
+	await expect(page.getByRole('alert')).toHaveText([
+		'The projects of acme could not be read.',
+		'The projects you label in could not be read.',
+	]);
 	await expect(
 		page.getByText('Details: the annotator could not reach its state store'),
-	).toBeVisible();
+	).toHaveCount(2);
 	await page.request.post(
 		`${EDGE}/api/viewer/__fault?sub=${encodeURIComponent(who.sub)}&path=/projects&kind=clear`,
 	);
-	await page.getByRole('button', { name: 'Try again' }).click();
+	await page.getByRole('button', { name: 'Try again' }).first().click();
 
 	await expect(page.getByRole('link', { name: /Letters/ })).toBeVisible();
 });

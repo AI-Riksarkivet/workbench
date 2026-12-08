@@ -3,7 +3,10 @@
 //
 // A person's ROLE is the first word of their name, lowercased, as `person('Manager')` mints `user:manager-…`: owner,
 // manager, reviewer, annotator or viewer holds that role on every seeded project of the organisation `acme`, and any
-// other name (`person('Stranger')`) belongs to no organisation and holds no role. Each door asks the role the
+// other name (`person('Stranger')`) belongs to no organisation and holds no role. Three hold annotator on some projects
+// alone (`ONLY_ON`): `labeler`, a member of `acme`, on `letters`; `outsider`, in no organisation, on `letters` and on
+// `charters`, which in their world is the organisation `bravo`'s; `steward`, who administers `bravo` (which has no
+// projects) and belongs to no other, on `letters`. Each door asks the role the
 // annotator's does (`workbench/governed/auth/model.fga`'s ladder: owner > manager > reviewer > annotator > viewer)
 // and refuses as it does: 403 naming the relation, before it says whether the project exists or what state it is in.
 import { LABEL_FORMAT_VERSION } from '@workbench/labeling/label-format';
@@ -508,9 +511,21 @@ const labelledKeys = (world: World, projectId: string, dataset: string): string[
 /** A lease an hour from the seed, as a claim takes one. */
 const later = (): string => new Date(Date.now() + 3600_000).toISOString();
 
+/** The name words of the people who annotate some projects alone, and those projects. */
+const ONLY_ON: Record<string, string[]> = {
+	labeler: ['letters'],
+	outsider: ['letters', 'charters'],
+	steward: ['letters'],
+};
+/** The organisation `outsider`'s `charters` is of, and that `steward` administers. */
+const OTHER_ORG = 'bravo';
+
+const nameWord = (sub: string): string => sub.replace(/^user:/, '').split('-')[0] ?? '';
+
 function roleOf(sub: string): Role | null {
-	const word = sub.replace(/^user:/, '').split('-')[0] as Role;
-	return ROLES.includes(word) ? word : null;
+	const word = nameWord(sub);
+	if (word in ONLY_ON) return 'annotator';
+	return (ROLES as readonly string[]).includes(word) ? (word as Role) : null;
 }
 
 function task(
@@ -1079,8 +1094,15 @@ function seed(sub: string): World {
 		),
 	);
 	const grants = new Map<string, { user: string; relation: string }[]>();
+	const only = ONLY_ON[nameWord(sub)] ?? null;
+	if (nameWord(sub) === 'outsider') projects.set('charters', { ...charters, tenant: OTHER_ORG });
 	for (const id of projects.keys())
-		grants.set(id, role ? [{ user: sub.replace(/^user:/, ''), relation: role }] : []);
+		grants.set(
+			id,
+			role && (only === null || only.includes(id))
+				? [{ user: sub.replace(/^user:/, ''), relation: role }]
+				: [],
+		);
 	// Alma Alpha annotates the judging project, so a manager of it is offered her by name elsewhere.
 	grants.get('judging')?.push({ user: 'alpha', relation: 'annotator' });
 	const drafts = new Map<string, Draft>();
@@ -1617,19 +1639,29 @@ export async function projectsDoor(
 
 	if (path === '/projects' && req.method === 'GET') {
 		const tenant = url.searchParams.get('tenant');
-		if (world.role === null || tenant !== 'acme') {
+		const can = url.searchParams.get('can');
+		if (tenant === null && can === null)
+			return answer(
+				{
+					detail:
+						'name the organisation (tenant), or an action (can) to list the projects you may take it on in every organisation',
+				},
+				400,
+			);
+		if (tenant !== null && !inOrg(sub, tenant)) {
 			record(403);
 			return refuse(sub, 'can_list_projects', `org:${tenant}`);
 		}
-		const can = url.searchParams.get('can');
+		// Naming no organisation lists the reader's projects in every one (`?can=`), theirs or not.
 		const projects = [...world.projects.values()]
+			.filter((p) => tenant === null || p.tenant === tenant)
 			.filter((p) => can === null || held(world, sub, p.project_id).includes(can))
 			.map((p) => withCounts(world, p));
-		return answer({ projects, total: projects.length });
+		return answer({ projects, total: projects.length, truncated: false });
 	}
 	if (path === '/projects' && req.method === 'POST') {
 		const b = await body();
-		if (world.role === null || b.tenant !== 'acme') {
+		if (!inOrg(sub, b.tenant)) {
 			record(403);
 			return refuse(sub, 'can_create_project', `org:${String(b.tenant)}`);
 		}
@@ -3027,6 +3059,26 @@ export const registerName = (sub: string, name: string | undefined): void => {
 	if (name) worldOf(sub).people.set(sub, name);
 };
 
+/** The person's strongest working role on each project they hold one on, as `GET /me` answers them: owner, manager,
+ *  reviewer or annotator, a viewer's grant left out. */
+export const projectRolesOf = (sub: string): { project: string; role: Role }[] => {
+	const user = sub.replace(/^user:/, '');
+	return [...worldOf(sub).grants]
+		.flatMap(([project, grants]) => {
+			const held = grants.filter((g) => g.user === user).map((g) => g.relation as Role);
+			const role = ROLES.find((r) => r !== 'viewer' && held.includes(r));
+			return role === undefined ? [] : [{ project, role }];
+		})
+		.sort((a, b) => a.project.localeCompare(b.project));
+};
+
 /** The person's organisations, as `GET /me` answers them. */
-export const orgsOf = (sub: string): { org: string; role: 'admin' | 'member' }[] =>
-	roleOf(sub) === null ? [] : [{ org: 'acme', role: roleOf(sub) === 'owner' ? 'admin' : 'member' }];
+export const orgsOf = (sub: string): { org: string; role: 'admin' | 'member' }[] => {
+	const word = nameWord(sub);
+	if (word === 'outsider') return [];
+	if (word === 'steward') return [{ org: OTHER_ORG, role: 'admin' }];
+	return roleOf(sub) === null
+		? []
+		: [{ org: 'acme', role: roleOf(sub) === 'owner' ? 'admin' : 'member' }];
+};
+const inOrg = (sub: string, org: unknown): boolean => orgsOf(sub).some((o) => o.org === org);

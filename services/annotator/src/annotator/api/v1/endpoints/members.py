@@ -44,7 +44,7 @@ from annotator.text import Text
 from workbench.exceptions import ConflictError, NotFoundError, ValidationError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.deps import FgaChecker
-from workbench.governed.fga import Authorizer, Grant, subject_of, user_object
+from workbench.governed.fga import LIST_OBJECTS_MAX, Authorizer, Grant, subject_of, user_object
 from workbench.governed.principal import is_principal
 
 
@@ -155,9 +155,6 @@ async def list_members(
 #: The most projects whose members a candidates read gathers (the one granted on first), and the most people it answers.
 MAX_CANDIDATE_PROJECTS = 100
 MAX_CANDIDATES = 500
-#: How many objects OpenFGA's ListObjects answers at most (its server's default `listObjects-max-results`): an answer
-#: this long may have been cut, and the candidates then say they may be incomplete.
-LIST_OBJECTS_MAX = 1000
 #: How long the read of the other projects' members may take, all of them at once; past it the candidates are the ones
 #: read so far, said to be incomplete.
 CANDIDATES_DEADLINE_S = 5.0

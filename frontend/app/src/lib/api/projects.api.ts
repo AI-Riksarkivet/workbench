@@ -71,12 +71,20 @@ const at = (path: string): string => serviceUrl('annotator', path);
 
 /** Every project of one organisation, with its state and progress counts, or with `can` only those the reader holds
  *  that relation on, as the workbench's store answers it. Gated on membership of the organisation: a refusal is a
- *  403, never an empty list. */
+ *  403, never an empty list. Naming `can` and no organisation, the projects the reader holds it on in every
+ *  organisation, theirs or not. */
 export const listProjects = query(
 	'unchecked',
-	({ tenant, can }: { tenant: string; can?: 'can_send_items' }): Promise<ApiResult<ProjectList>> =>
+	({
+		tenant,
+		can,
+	}:
+		| { tenant: string; can?: 'can_send_items' }
+		| { tenant?: undefined; can: 'can_annotate' }): Promise<ApiResult<ProjectList>> =>
 		readJSON(
-			at(`/projects?${new URLSearchParams({ tenant, ...(can ? { can } : {}) })}`),
+			at(
+				`/projects?${new URLSearchParams({ ...(tenant ? { tenant } : {}), ...(can ? { can } : {}) })}`,
+			),
 			ProjectListSchema,
 			UPSTREAM,
 		),

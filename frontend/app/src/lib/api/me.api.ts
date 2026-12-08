@@ -11,6 +11,15 @@ export const MeSchema = v.object({
 	estate_admin: v.boolean(),
 	/** The organisations the person belongs to, and whether they administer each. */
 	orgs: v.array(v.object({ org: v.string(), role: v.picklist(['admin', 'member']) })),
+	/** The person's strongest working role on each project they hold one on (a viewer's is none). */
+	projects: v.array(
+		v.object({
+			project: v.string(),
+			role: v.picklist(['owner', 'manager', 'reviewer', 'annotator']),
+		}),
+	),
+	/** Whether the store cut a role's list at its maximum, so `projects` may leave some out. */
+	projects_truncated: v.boolean(),
 });
 export type Me = v.InferOutput<typeof MeSchema>;
 

@@ -1,6 +1,7 @@
 <script lang="ts">
-	// The projects the reader can see, across every organisation they belong to, each with its state and progress, and
-	// the designer that creates one. Items arrive by being SENT into a project, from a dataset's search or atlas.
+	// The projects the reader can see, across every organisation they belong to, and those they label in elsewhere, each
+	// with its state and progress, and the designer that creates one. Items arrive by being SENT into a project, from a
+	// dataset's search or atlas.
 	import { resolve } from '$app/paths';
 	import { Plus } from '@lucide/svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -37,6 +38,14 @@
 
 	// One read per organisation: a refusal or a failure is that organisation's, and the others still list.
 	const reads = $derived(orgs.map((org) => ({ org, read: listProjects({ tenant: org }) })));
+	// The projects the reader labels in across organisations: those of an organisation they do not belong to are listed
+	// apart, since no organisation's list above holds them.
+	const labelled = listProjects({ can: 'can_annotate' });
+	const elsewhere = $derived(
+		labelled.current?.ok
+			? labelled.current.data.projects.filter((p) => !orgs.includes(p.tenant))
+			: [],
+	);
 	/** The organisation a new project is created in: the only one, or the one the reader picks. */
 	let tenant = $derived(orgs[0] ?? '');
 
@@ -196,8 +205,14 @@
 		};
 	});
 
+	/** Told they belong to no organisation: only once the projects they label in are read and none of them is listed. */
+	const inNoOrganisation = $derived(
+		orgs.length === 0 && labelled.current?.ok === true && elsewhere.length === 0,
+	);
+
 	function refreshAll(): void {
 		for (const { read } of reads) void read.refresh();
+		void labelled.refresh();
 	}
 
 	/** A project's page, carrying it as the reader's project (`?project=`), as every in-app link does. */
@@ -248,13 +263,13 @@
 			</p>
 		</div>
 		<div class="flex items-center gap-2">
-			<Button variant="outline" size="sm" disabled={orgs.length === 0} onclick={refreshAll}>
+			<Button variant="outline" size="sm" onclick={refreshAll}>
 				<RefreshCw class="size-3.5" /> Refresh
 			</Button>
 			<Button
 				size="sm"
 				disabled={orgs.length === 0}
-				aria-describedby={orgs.length === 0 ? 'projects-no-org' : undefined}
+				aria-describedby={inNoOrganisation ? 'projects-no-org' : undefined}
 				aria-expanded={createOpen}
 				onclick={() => (createOpen = !createOpen)}
 			>
@@ -267,7 +282,7 @@
 		{@render createTaskPanel()}
 	{/if}
 
-	{#if orgs.length === 0}
+	{#if inNoOrganisation}
 		<Card class="flex flex-col items-start gap-1 px-4 py-6 text-sm" data-testid="no-org">
 			<p>You belong to no organisation.</p>
 			<p class="text-muted-foreground" id="projects-no-org">
@@ -316,58 +331,76 @@
 					</Button>
 				</Card>
 			{:else}
-				<ul
-					class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
-					aria-label="Projects of {org}"
-				>
-					{#each read.current.data.projects as project (project.project_id)}
-						{@const progress = taskProgress(project.counts)}
-						<li>
-							<!-- `projectHref` resolves the route id. -->
-							<!-- eslint-disable svelte/no-navigation-without-resolve -->
-							<a
-								href={projectHref(project.project_id)}
-								class="group focus-visible:ring-ring/50 block h-full rounded-xl outline-none focus-visible:ring-3"
-							>
-								<!-- eslint-enable svelte/no-navigation-without-resolve -->
-								<Card
-									class="group-hover:border-ring flex h-full flex-col gap-2 p-4 transition-colors"
-								>
-									<div class="flex items-start justify-between gap-2">
-										<span class="min-w-0 text-sm break-words">{project.title || project.slug}</span>
-										<Badge variant={projectStateVariant(project.state)}
-											>{project.state.replace('_', ' ')}</Badge
-										>
-									</div>
-									<span class="text-muted-foreground font-mono text-xs break-all"
-										>{project.slug}</span
-									>
-									{#if project.description}
-										<p class="text-muted-foreground line-clamp-2 text-xs">{project.description}</p>
-									{/if}
-									<Progress
-										value={progress.done}
-										max={Math.max(progress.total, 1)}
-										aria-label="Items finished in {project.title || project.slug}"
-									/>
-									<p class="text-muted-foreground text-xs">
-										{progress.done}/{progress.total}
-										{(project.consensus_n ?? 1) > 1 ? 'replicas' : 'items'} finished
-										{#if project.publish_error}
-											· <span class="text-destructive">publish failed</span>
-										{:else if project.state === 'publishing'}
-											· {project.publish_progress ?? 'publishing…'}
-										{/if}
-									</p>
-								</Card>
-							</a>
-						</li>
-					{/each}
-				</ul>
+				{@render projectCards(read.current.data.projects, `Projects of ${org}`)}
 			{/if}
 		</section>
 	{/each}
+
+	{#if labelled.current && !labelled.current.ok}
+		<LoadFailure
+			what="The projects you label in could not be read."
+			detail={labelled.current.detail}
+			hint={ANNOTATOR_HINT}
+			onretry={() => void labelled.refresh()}
+		/>
+	{:else if elsewhere.length > 0}
+		<section class="flex flex-col gap-3" aria-labelledby="projects-elsewhere">
+			<h2 id="projects-elsewhere" class="text-muted-foreground text-sm">
+				Projects you label in, in organisations you do not belong to
+			</h2>
+			{@render projectCards(elsewhere, 'Projects you label in elsewhere')}
+			{#if labelled.current?.ok && labelled.current.data.truncated}
+				<p class="text-muted-foreground text-xs" role="status">
+					You label in more projects than the workbench lists at once; some are not shown.
+				</p>
+			{/if}
+		</section>
+	{/if}
 </div>
+
+{#snippet projectCards(projects: Project[], label: string)}
+	<ul class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={label}>
+		{#each projects as project (project.project_id)}
+			{@const progress = taskProgress(project.counts)}
+			<li>
+				<!-- `projectHref` resolves the route id. -->
+				<!-- eslint-disable svelte/no-navigation-without-resolve -->
+				<a
+					href={projectHref(project.project_id)}
+					class="group focus-visible:ring-ring/50 block h-full rounded-xl outline-none focus-visible:ring-3"
+				>
+					<!-- eslint-enable svelte/no-navigation-without-resolve -->
+					<Card class="group-hover:border-ring flex h-full flex-col gap-2 p-4 transition-colors">
+						<div class="flex items-start justify-between gap-2">
+							<span class="min-w-0 text-sm break-words">{project.title || project.slug}</span>
+							<Badge variant={projectStateVariant(project.state)}
+								>{project.state.replace('_', ' ')}</Badge
+							>
+						</div>
+						<span class="text-muted-foreground font-mono text-xs break-all">{project.slug}</span>
+						{#if project.description}
+							<p class="text-muted-foreground line-clamp-2 text-xs">{project.description}</p>
+						{/if}
+						<Progress
+							value={progress.done}
+							max={Math.max(progress.total, 1)}
+							aria-label="Items finished in {project.title || project.slug}"
+						/>
+						<p class="text-muted-foreground text-xs">
+							{progress.done}/{progress.total}
+							{(project.consensus_n ?? 1) > 1 ? 'replicas' : 'items'} finished
+							{#if project.publish_error}
+								· <span class="text-destructive">publish failed</span>
+							{:else if project.state === 'publishing'}
+								· {project.publish_progress ?? 'publishing…'}
+							{/if}
+						</p>
+					</Card>
+				</a>
+			</li>
+		{/each}
+	</ul>
+{/snippet}
 
 {#snippet createTaskPanel()}
 	<!-- INLINE, deliberately: a task DESIGNER (template gallery, per-label rows, a YAML pane, relations)
