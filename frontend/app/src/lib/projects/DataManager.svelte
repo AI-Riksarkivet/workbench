@@ -52,7 +52,7 @@
 		fireTaskEvent,
 		pageTasks,
 	} from '#lib/api/projects.api.ts';
-	import { askJudgeAfterSubmit } from '#lib/api/judge.api.ts';
+	import { askJudgeAfterSubmit } from './judge.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { bulkActions, targetsFor } from './bulk-events.ts';
@@ -69,7 +69,7 @@
 	import LeaseChip from './LeaseChip.svelte';
 	import PersonName from './PersonName.svelte';
 	import { personName } from './people.ts';
-	import { itemNameParts } from './item-name.ts';
+	import { itemNameParts } from '#lib/item-name.ts';
 	import {
 		ANNOTATOR_HINT,
 		EVENT_LABELS,
@@ -77,7 +77,8 @@
 		taskStateVariant,
 		VERDICTS,
 	} from './presentation.ts';
-	import { assignWording, eventWording, told } from './event-words.ts';
+	import { told } from '#lib/told.ts';
+	import { assignWording, eventWording } from './event-words.ts';
 	import {
 		DATE_FIELDS,
 		DEFAULT_QUERY,
@@ -96,7 +97,7 @@
 		SamplingStrategy,
 		TaskDetail,
 		TaskState,
-	} from './types.ts';
+	} from '#lib/api/projects.types.ts';
 	import { standsBehind } from './auto-accept.ts';
 	import AutoMark from './AutoMark.svelte';
 

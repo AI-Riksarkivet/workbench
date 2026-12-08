@@ -24,7 +24,6 @@ import {
 	type ApiResult,
 } from './client.ts';
 import { serviceUrl } from './services.ts';
-import type { CorpusRow, RowKey } from '#lib/projects/corpus-rows.ts';
 
 /** The rows of one dataset behind a page of tasks, and which of their columns form the key. */
 export interface CorpusRows {
@@ -60,7 +59,9 @@ import {
 	type SendReceipt,
 	type TaskDetail,
 	type TaskListing,
-} from '#lib/projects/types.ts';
+	type CorpusRow,
+	type RowKey,
+} from './projects.types.ts';
 
 const UPSTREAM = 'the annotator';
 const enc = encodeURIComponent;

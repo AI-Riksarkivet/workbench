@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-	eventWording,
-	labelWording,
-	markerText,
-	stepWording,
-	told,
-	verdictDone,
-} from './event-words.ts';
+import { eventWording, labelWording, markerText, stepWording, verdictDone } from './event-words.ts';
 
 describe('what an action is called', () => {
 	it('tells a run in the present and a finished action in the past', () => {
@@ -42,14 +35,6 @@ describe('what an action is called', () => {
 			stepWording('undo', 2, 2, asked).done,
 			stepWording('redo', 1, 2, asked).running,
 		]).toEqual(['Undone step 2 of 2 (Asked a model)', 'Redoing step 1 of 2 (Asked a model)']);
-	});
-
-	it('names the item an action was done to, or counts the items', () => {
-		expect([told('Claimed', 'letter-001'), told('Claimed', 1), told('Claimed', 3)]).toEqual([
-			'Claimed: letter-001.',
-			'Claimed: 1 item.',
-			'Claimed: 3 items.',
-		]);
 	});
 
 	it('says a cell’s marker in one clause, whatever left the item out', () => {

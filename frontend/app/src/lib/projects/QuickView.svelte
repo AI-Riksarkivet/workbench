@@ -23,7 +23,7 @@
 	import { taskImageUrl } from './task-media.ts';
 	import PersonName from './PersonName.svelte';
 	import SamplingReason from './SamplingReason.svelte';
-	import type { People, SamplingStrategy, TaskDetail } from './types.ts';
+	import type { People, SamplingStrategy, TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
 		open = $bindable(false),

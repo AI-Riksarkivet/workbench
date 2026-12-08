@@ -10,7 +10,7 @@
 	import { Dialog } from '@riksarkivet/ui/dialog';
 
 	import OntologyForm from './OntologyForm.svelte';
-	import type { Project } from './types.ts';
+	import type { Project } from '#lib/api/projects.types.ts';
 
 	let {
 		projectId,

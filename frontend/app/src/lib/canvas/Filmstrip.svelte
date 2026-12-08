@@ -14,7 +14,7 @@
 	import { cn } from '@riksarkivet/ui/utils';
 	import MediaThumb from '#lib/projects/MediaThumb.svelte';
 	import { taskImageUrl } from '#lib/projects/task-media.ts';
-	import type { TaskDetail } from '#lib/projects/types.ts';
+	import type { TaskDetail } from '#lib/api/projects.types.ts';
 	import { taskCanvasHref } from './task-stream.ts';
 
 	let {

@@ -14,7 +14,7 @@
  * belongs on the canvas.
  */
 
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 /** Where the open item sits, and what is either side of it. */
 export interface Neighbours {

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ApiResult } from '#lib/api/client.ts';
 import { chosenLine, sampleEach, samplingChip, samplingLine } from './sampling.ts';
-import type { ItemSampling, SamplingState, TaskDetail } from './types.ts';
+import type { ItemSampling, SamplingState, TaskDetail } from '#lib/api/projects.types.ts';
 
 const score = (kind: 'least_sure' | 'proposed_nothing', doubt: number | null) => ({
 	task_id: 't',

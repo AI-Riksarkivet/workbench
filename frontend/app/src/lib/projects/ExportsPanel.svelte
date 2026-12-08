@@ -19,7 +19,7 @@
 		removeExportTarget,
 		resumeExport,
 	} from '#lib/api/projects.api.ts';
-	import type { ExportKind, ExportReach, Project, ProjectExport } from './types.ts';
+	import type { ExportKind, ExportReach, Project, ProjectExport } from '#lib/api/projects.types.ts';
 
 	let {
 		project,

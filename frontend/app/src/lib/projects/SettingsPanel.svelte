@@ -19,7 +19,7 @@
 	import { personName } from './people.ts';
 	import { sentence } from './presentation.ts';
 	import { STRATEGY_LABELS } from './sampling.ts';
-	import type { People, Project, SamplingStrategy } from './types.ts';
+	import type { People, Project, SamplingStrategy } from '#lib/api/projects.types.ts';
 
 	let {
 		project,

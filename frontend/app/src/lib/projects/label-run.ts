@@ -69,7 +69,7 @@ import {
 	type Intent,
 } from './label-grid.ts';
 import { textSave, type OwnText, type Transcription } from './grid-text.ts';
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 /** How many items are written at once: enough to hide a round trip, few enough to leave the annotator's pool to others. */
 export const IN_FLIGHT = 4;

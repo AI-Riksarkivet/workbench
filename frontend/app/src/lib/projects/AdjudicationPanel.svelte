@@ -9,7 +9,7 @@
 
 	import { adjudicate, clearAdjudication, pageTasks } from '#lib/api/projects.api.ts';
 	import { taskStateVariant } from './presentation.ts';
-	import type { Adjudication, TaskDetail } from './types.ts';
+	import type { Adjudication, TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
 		projectId,

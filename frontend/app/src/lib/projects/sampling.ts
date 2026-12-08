@@ -9,8 +9,15 @@
  */
 import type { ApiResult } from '#lib/api/client.ts';
 import { formatDateTime } from '#lib/dates.ts';
+import { reasonText } from '#lib/sampling-reason.ts';
 import { pooled, type Control } from './label-run.ts';
-import type { Chosen, ItemSampling, SamplingState, SamplingStrategy, TaskDetail } from './types.ts';
+import type {
+	Chosen,
+	ItemSampling,
+	SamplingState,
+	SamplingStrategy,
+	TaskDetail,
+} from '#lib/api/projects.types.ts';
 
 /** Each strategy as a person reads it. */
 export const STRATEGY_LABELS: Record<SamplingStrategy, string> = {
@@ -27,13 +34,6 @@ export const scores = (strategy: SamplingStrategy): boolean => SCORED.includes(s
 export const diverse = (strategy: SamplingStrategy): boolean => DIVERSE.includes(strategy);
 
 const number = (n: number): string => n.toFixed(2);
-
-/** Why one item stands where it does: the model's doubt (0..1), or its distance from the nearest labelled item. */
-export function reasonText(kind: 'least_sure' | 'least_alike', score: number): string {
-	return kind === 'least_sure'
-		? `Least sure · doubt ${number(score)}`
-		: `Least alike · ${number(score)}`;
-}
 
 /** The reason an item of a list shows while ``strategy`` is on: what placed it there, or else what sampling knows of
  *  it; null while sampling is off. A quiet one says it has no number yet. */

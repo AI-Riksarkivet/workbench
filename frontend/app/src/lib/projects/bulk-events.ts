@@ -11,7 +11,7 @@
  * task machine shows up in both at once, or in neither.
  */
 
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 /**
  * Events that are deliberately NOT bulk actions.

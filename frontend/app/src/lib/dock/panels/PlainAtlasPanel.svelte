@@ -47,7 +47,8 @@
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import { extentNote } from '#lib/plain/extent.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
-	import { missingColumns, type AtlasSetup } from '#lib/plain/setup.ts';
+	import type { AtlasSetup } from '#lib/api/setups.ts';
+	import { missingColumns } from '#lib/plain/setup.ts';
 	import { qualifiedTable } from '#lib/plain/tables.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import RowPanel from './RowPanel.svelte';

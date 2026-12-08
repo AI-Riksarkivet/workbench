@@ -28,7 +28,7 @@ import type { ApiResult } from '#lib/api/client.ts';
 import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
 import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import { parseSetups } from '#lib/plain/setup.ts';
-import { told } from '#lib/projects/event-words.ts';
+import { told } from '#lib/told.ts';
 import { readStoredLayout } from './layout.ts';
 import type { StoredView, ViewSnapshot, ViewsStore } from './store.ts';
 

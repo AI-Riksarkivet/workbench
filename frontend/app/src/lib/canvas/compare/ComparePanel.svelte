@@ -10,7 +10,7 @@
 	import { cn } from '@riksarkivet/ui/utils';
 	import { fetchDraft } from '#lib/api/projects.api.ts';
 	import { buildBatchTable } from '../engine/index.ts';
-	import type { TaskDetail } from '#lib/projects/types.ts';
+	import type { TaskDetail } from '#lib/api/projects.types.ts';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import type { DiffEntry, DiffKind } from './compare.ts';
 	import { pointSlice } from '../text/codepoints.ts';

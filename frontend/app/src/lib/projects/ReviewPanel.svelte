@@ -30,9 +30,10 @@
 		writeItemQuery,
 		type ItemQuery,
 	} from './item-query.ts';
-	import { ANNOTATOR_HINT, reviewRefusal } from './presentation.ts';
+	import { reviewRefusal } from '#lib/nav.ts';
+	import { ANNOTATOR_HINT } from './presentation.ts';
 	import { takeVerdict } from './pass-verdict.ts';
-	import type { TaskDetail } from './types.ts';
+	import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
 		projectId,

@@ -8,7 +8,7 @@
 	import * as Tooltip from '@riksarkivet/ui/tooltip';
 
 	import { chosenLine, samplingChip, samplingDetail } from './sampling.ts';
-	import type { Chosen, ItemSampling, SamplingStrategy } from './types.ts';
+	import type { Chosen, ItemSampling, SamplingStrategy } from '#lib/api/projects.types.ts';
 
 	let {
 		sampling,

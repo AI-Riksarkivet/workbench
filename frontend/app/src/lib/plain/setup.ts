@@ -1,7 +1,8 @@
 /**
  * A person's set-up of the Atlas, Graph and Tree for a table nobody stamped: which columns feed each, as a
- * value the panels read, a view saves and a link carries. Nothing here reads or writes the table; the
- * viewer's derived doors (`viewer.api.v1.endpoints.derived_views`) take a set-up as their query.
+ * value the panels read, a view saves and a link carries. Nothing here reads or writes the table; each set-up is the
+ * query of a viewer's derived door (`viewer.api.v1.endpoints.derived_views`), whose shape `#lib/api/setups.ts`
+ * declares.
  *
  * A set-up names columns only. One the table no longer holds is reported by the panel (`missingColumns`),
  * never sent; one read from a link or a stored view is validated here first (`readSetups`), and what does
@@ -10,54 +11,10 @@
  * Pure, so the codec and its bounds are testable without a browser.
  */
 import * as v from 'valibot';
+import { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
 
-/** The longest column name a set-up names (the viewer's own bound). */
-const MAX_COLUMN = 256;
 /** The most characters a link's set-up parameters may hold together; past it the set-up is ignored. */
 const MAX_SETUP_CHARS = 2048;
-
-const Column = v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_COLUMN));
-const Optional = v.optional(Column);
-
-const AtlasSetup = v.variant('place', [
-	v.object({
-		place: v.literal('columns'),
-		x: Column,
-		y: Column,
-		color: Optional,
-		label: Optional,
-	}),
-	v.object({ place: v.literal('vector'), vector: Column, color: Optional, label: Optional }),
-]);
-export type AtlasSetup = v.InferOutput<typeof AtlasSetup>;
-
-const GraphSetup = v.object({
-	shape: v.picklist(['edges', 'self']),
-	source: Column,
-	target: Column,
-	relation: Optional,
-	weight: Optional,
-	label: Optional,
-	group: Optional,
-});
-export type GraphSetup = v.InferOutput<typeof GraphSetup>;
-
-const TreeSetup = v.variant('shape', [
-	v.object({
-		shape: v.literal('parent'),
-		node: Column,
-		parent: Column,
-		label: Optional,
-		size: Optional,
-	}),
-	v.object({
-		shape: v.literal('path'),
-		node: Column,
-		separator: v.pipe(v.string(), v.minLength(1), v.maxLength(8)),
-		size: Optional,
-	}),
-]);
-export type TreeSetup = v.InferOutput<typeof TreeSetup>;
 
 export const Setups = v.object({
 	atlas: v.optional(AtlasSetup),
@@ -97,16 +54,6 @@ export function missingColumns(
 ): string[] {
 	const held = new Set(columns);
 	return columnsOf(setup).filter((name) => !held.has(name));
-}
-
-/** The query a derived door reads `setup` with. */
-export function setupQuery(setup: AtlasSetup | GraphSetup | TreeSetup): URLSearchParams {
-	const params = new URLSearchParams();
-	for (const [key, value] of Object.entries(setup)) {
-		if (key === 'place' || value === undefined) continue;
-		params.set(key, String(value));
-	}
-	return params;
 }
 
 /**

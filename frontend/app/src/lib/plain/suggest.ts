@@ -9,7 +9,7 @@
  *
  * Pure, so the ranking and the rule for filling in are testable without a browser.
  */
-import type { GraphSetup } from './setup.ts';
+import type { GraphSetup } from '#lib/api/setups.ts';
 
 /** One column as the viewer's profile describes it. */
 export interface ProfiledColumn {

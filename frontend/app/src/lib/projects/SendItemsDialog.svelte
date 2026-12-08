@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Items sent by key path, pasted one per line. A dataset's search results and atlas selection send theirs
-	// with `SendToProjectDialog`; this is the way in for keys from anywhere else.
+	// with the explorer's send dialog (`#lib/explore/components/send-to-project-dialog.svelte`); this is the way in for keys
+	// from anywhere else.
 	import { Button } from '@riksarkivet/ui/button';
 	import { Dialog } from '@riksarkivet/ui/dialog';
 	import { Textarea } from '@riksarkivet/ui/textarea';

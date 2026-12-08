@@ -11,11 +11,11 @@
 	import { page } from '$app/state';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
-	import SendToProjectDialog from '#lib/projects/SendToProjectDialog.svelte';
+	import SendToProjectDialog from '#lib/explore/components/send-to-project-dialog.svelte';
 	import { GatedAction } from '@riksarkivet/ui/gated-action';
 	import { sendGate } from '#lib/explore/pane-capabilities.ts';
-	import { itemName } from '#lib/projects/item-name.ts';
-	import { namesByKey, selectionKeys } from '#lib/projects/send.ts';
+	import { itemName } from '#lib/item-name.ts';
+	import { namesByKey, selectionKeys } from '#lib/explore/send.ts';
 	import { projectOf } from '#lib/project.ts';
 	import {
 		Inbox,

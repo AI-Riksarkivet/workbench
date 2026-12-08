@@ -4,7 +4,7 @@
 	import { Badge } from '@riksarkivet/ui/badge';
 
 	import PersonName from './PersonName.svelte';
-	import type { Contributor, People } from './types.ts';
+	import type { Contributor, People } from '#lib/api/projects.types.ts';
 
 	let { rows, people = {} }: { rows: readonly Contributor[]; people?: People } = $props();
 

@@ -4,7 +4,7 @@
  */
 import type { BadgeVariant } from '@riksarkivet/ui/badge';
 
-import type { ProjectState, TaskState } from './types.ts';
+import type { ProjectState, TaskState } from '#lib/api/projects.types.ts';
 
 /** State → badge variant. `publish_failed` is destructive on purpose: it is an operator condition
  *  with a retry action, not a neutral fact. */
@@ -111,25 +111,6 @@ export function roleSummary(permissions: readonly string[]): string {
 		return 'You review in this project: you label items and judge what others submit.';
 	if (has('can_annotate')) return 'You annotate in this project: you claim items and label them.';
 	return 'You can view this project; your role does not let you change it.';
-}
-
-/** A project page's screens, in the order its tabs and the sidebar list them: each one's `?tab=` and its name. */
-export const PROJECT_SCREENS = [
-	{ id: 'items', title: 'Items' },
-	{ id: 'label', title: 'Label' },
-	{ id: 'browse', title: 'Browse' },
-	{ id: 'review', title: 'Review' },
-	{ id: 'settings', title: 'Settings' },
-	{ id: 'publish', title: 'Publish' },
-] as const;
-export type ProjectScreen = (typeof PROJECT_SCREENS)[number]['id'];
-
-/** Why the Review screen holds nothing for this reader, or null when it is theirs: it lists the work waiting for a
- *  reviewer, so a reader without `can_review` is shown only this. */
-export function reviewRefusal(permissions: readonly string[]): string | null {
-	return permissions.includes('can_review')
-		? null
-		: "Reviewing is for this project's reviewers and managers.";
 }
 
 /** ``text`` as a sentence: its first letter upper-cased (a service's reason, written to follow a colon). */

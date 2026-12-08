@@ -22,7 +22,7 @@
 	} from '#lib/api/projects.api.ts';
 	import PersonName from './PersonName.svelte';
 	import { shortPrincipal } from './people.ts';
-	import type { People } from './types.ts';
+	import type { People } from '#lib/api/projects.types.ts';
 
 	let { projectId }: { projectId: string } = $props();
 

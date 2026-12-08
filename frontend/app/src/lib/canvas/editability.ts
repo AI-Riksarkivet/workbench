@@ -8,7 +8,7 @@
  */
 import { standsBehind } from '#lib/projects/auto-accept.ts';
 import { personName } from '#lib/projects/people.ts';
-import type { People } from '#lib/projects/types.ts';
+import type { People } from '#lib/api/projects.types.ts';
 
 export interface EditableTask {
 	state: string;

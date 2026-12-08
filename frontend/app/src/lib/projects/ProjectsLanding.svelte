@@ -17,7 +17,7 @@
 	import { FolderPlus, RefreshCw } from '@lucide/svelte';
 
 	import { createProject, listProjects } from '#lib/api/projects.api.ts';
-	import type { Project } from './types.ts';
+	import type { Project } from '#lib/api/projects.types.ts';
 	import { projectStateVariant, taskProgress } from './presentation.ts';
 	import { PROJECT_TEMPLATES, templateById } from './templates.ts';
 	import TaskPreview from './TaskPreview.svelte';

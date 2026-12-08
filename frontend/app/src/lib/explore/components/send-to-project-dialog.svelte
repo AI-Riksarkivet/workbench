@@ -21,9 +21,9 @@
 	import { Switch } from '@riksarkivet/ui/switch';
 	import { createProject, fetchProject, listProjects, sendItems } from '#lib/api/projects.api.ts';
 	import { PROPOSAL_CAP, proposeItems } from '#lib/api/sampling.api.ts';
-	import { reasonText } from './sampling.ts';
-	import { keysToSend, sendItemsFor, sendRefusal, type SendSource } from './send.ts';
-	import type { Proposal } from './types.ts';
+	import { reasonText } from '#lib/sampling-reason.ts';
+	import { keysToSend, sendItemsFor, sendRefusal, type SendSource } from '#lib/explore/send.ts';
+	import type { Proposal } from '#lib/api/projects.types.ts';
 
 	let {
 		open = $bindable(false),

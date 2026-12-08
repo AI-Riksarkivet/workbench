@@ -100,6 +100,20 @@
 		{
 			// TypeGPU is imported in one folder, `#lib/gpu/core` (docs/design/renderer.md §2.1): a release of it that breaks
 			// something breaks it there, and every renderer declares its GPU work through that folder.
+			//
+			// Explore and Annotate are two halves of one app (ADR 0002), kept apart by this rule: each half imports the shared
+			// modules and never the other half, and a shared module imports neither. An override replaces this rule's options
+			// for the files it names rather than adding to them, so each one below repeats the Arrow and typegpu restrictions.
+			//   Explore:  #lib/explore, dock, atlas, graph, plain, topics, describe; routes/datasets.
+			//   Annotate: #lib/canvas, #lib/projects; routes/projects.
+			//   Shared:   the rest of app/: #lib/api, media, gpu, shell, identity and the modules at #lib's top (nav.ts among
+			//             them), the other route files (the landing, the error page, sign-in), the app's files outside src/lib
+			//             and src/routes, and the e2e and perf suites.
+			//   Root:     the three route files that assemble the halves into the one app: the root layout (the sidebar's
+			//             dataset rows, whose saved searches the tab keeps) and the sign-out page (the canvas edits it forgets).
+			//             No file imports a route module (+layout, +page, +error) and nothing outside src/routes imports from it,
+			//             so the root's imports of both halves reach no other file.
+			// A pattern matches the import as written: its `#lib/` (or `$lib/`) path, or a relative path through a half's folder.
 			"files": ["app/**"],
 			"rules": {
 				"no-restricted-imports": [
@@ -126,6 +140,30 @@
 							{
 								"group": ["typegpu", "typegpu/*"],
 								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+							},
+							{
+								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
+								"message": "No module imports a route file (+layout, +page, +error): SvelteKit loads them, and the root's imports of both halves stay in the root"
+							},
+							{
+								"regex": "(^|/)routes/",
+								"message": "Code outside src/routes imports nothing from src/routes: a page imports the modules, never the reverse"
+							},
+							{
+								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe)(/|$)",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|datasets)/",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+							},
+							{
+								"regex": "^[#$]lib/(canvas|projects)(/|$)",
+								"message": "A shared module imports no Annotate code (#lib/canvas, #lib/projects): Annotate imports it, never the reverse"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?(canvas|projects)/",
+								"message": "A shared module imports no Annotate code (#lib/canvas, #lib/projects): Annotate imports it, never the reverse"
 							}
 						]
 					}
@@ -133,6 +171,145 @@
 			}
 		},
 		{
+			// Explore imports no Annotate code.
+			"files": ["app/src/lib/explore/**", "app/src/lib/dock/**", "app/src/lib/atlas/**", "app/src/lib/graph/**", "app/src/lib/plain/**", "app/src/lib/topics/**", "app/src/lib/describe/**", "app/src/routes/datasets/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+							},
+							{
+								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
+								"message": "No module imports a route file (+layout, +page, +error): SvelteKit loads them, and the root's imports of both halves stay in the root"
+							},
+							{
+								"regex": "(^|/)routes/",
+								"message": "Code outside src/routes imports nothing from src/routes: a page imports the modules, never the reverse"
+							},
+							{
+								"regex": "^[#$]lib/(canvas|projects)(/|$)",
+								"message": "Explore imports no Annotate code (#lib/canvas, #lib/projects, routes/projects): what both halves use belongs in a shared module"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?(canvas|projects)/",
+								"message": "Explore imports no Annotate code (#lib/canvas, #lib/projects, routes/projects): what both halves use belongs in a shared module"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// Annotate imports no Explore code.
+			"files": ["app/src/lib/canvas/**", "app/src/lib/projects/**", "app/src/routes/projects/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+							},
+							{
+								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
+								"message": "No module imports a route file (+layout, +page, +error): SvelteKit loads them, and the root's imports of both halves stay in the root"
+							},
+							{
+								"regex": "(^|/)routes/",
+								"message": "Code outside src/routes imports nothing from src/routes: a page imports the modules, never the reverse"
+							},
+							{
+								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe)(/|$)",
+								"message": "Annotate imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, routes/datasets): what both halves use belongs in a shared module"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|datasets)/",
+								"message": "Annotate imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, routes/datasets): what both halves use belongs in a shared module"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// The root may import either half: it is where they meet.
+			"files": ["app/src/routes/+layout.svelte", "app/src/routes/+layout.ts", "app/src/routes/auth/logout/+page.svelte"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+							},
+							{
+								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
+								"message": "No module imports a route file (+layout, +page, +error): SvelteKit loads them, and the root's imports of both halves stay in the root"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// `#lib/gpu/core` is shared: the one folder that imports typegpu, and it imports neither half.
 			"files": ["app/src/lib/gpu/core/**"],
 			"rules": {
 				"no-restricted-imports": [
@@ -153,6 +330,32 @@
 									"Message"
 								],
 								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+							}
+						],
+						"patterns": [
+							{
+								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
+								"message": "No module imports a route file (+layout, +page, +error): SvelteKit loads them, and the root's imports of both halves stay in the root"
+							},
+							{
+								"regex": "(^|/)routes/",
+								"message": "Code outside src/routes imports nothing from src/routes: a page imports the modules, never the reverse"
+							},
+							{
+								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe)(/|$)",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|datasets)/",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+							},
+							{
+								"regex": "^[#$]lib/(canvas|projects)(/|$)",
+								"message": "A shared module imports no Annotate code (#lib/canvas, #lib/projects): Annotate imports it, never the reverse"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?(canvas|projects)/",
+								"message": "A shared module imports no Annotate code (#lib/canvas, #lib/projects): Annotate imports it, never the reverse"
 							}
 						]
 					}

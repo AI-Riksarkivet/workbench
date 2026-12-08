@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TaskDetail } from '#lib/projects/types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 import { panelState } from './task-panel.ts';
 
 const EVENTS: Record<string, [string, string][]> = {

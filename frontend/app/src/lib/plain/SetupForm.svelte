@@ -15,7 +15,8 @@
 	import { graphCheck, treeCheck, type TableProfile } from '#lib/api/derived.api.ts';
 	import { failureText } from '#lib/failure.ts';
 	import { prefillAtlas, prefillGraph, prefillTree, suggest, type Candidate } from './suggest.ts';
-	import type { AtlasSetup, GraphSetup, SetupPanel, TreeSetup } from './setup.ts';
+	import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
+	import type { SetupPanel } from './setup.ts';
 
 	type AnySetup = AtlasSetup | GraphSetup | TreeSetup;
 

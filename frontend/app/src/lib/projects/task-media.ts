@@ -5,7 +5,7 @@
  */
 import { mediaLinks } from '#lib/api/media.api.ts';
 import { taskMediaItem } from './queue-view.ts';
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 export function taskImageUrl(task: TaskDetail): string | undefined {
 	const address = taskMediaItem(task);

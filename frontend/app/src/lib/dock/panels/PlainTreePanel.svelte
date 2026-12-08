@@ -28,7 +28,8 @@
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import { extentNote } from '#lib/plain/extent.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
-	import { missingColumns, type TreeSetup } from '#lib/plain/setup.ts';
+	import type { TreeSetup } from '#lib/api/setups.ts';
+	import { missingColumns } from '#lib/plain/setup.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import TopicTreemap from '#lib/topics/topic-treemap.svelte';
 	import RowsPanel from './RowsPanel.svelte';

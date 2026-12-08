@@ -9,8 +9,10 @@
  * judge it): that item stays unread, and the rest are still asked.
  */
 import type { ApiResult } from '#lib/api/client.ts';
+import { requestJudgement } from '#lib/api/judge.api.ts';
+import { fetchProject } from '#lib/api/projects.api.ts';
 import { IN_FLIGHT, pooled, type Control } from './label-run.ts';
-import type { JudgeState, TaskDetail } from './types.ts';
+import type { JudgeState, TaskDetail } from '#lib/api/projects.types.ts';
 
 /** The judge's line over a reviewer's list: how it has read the items waiting, why it cannot be asked, or (quietly)
  *  that the project names none. */
@@ -118,4 +120,20 @@ export class SubmitAsks {
 		}
 		if (await named) await this.#judge(task).catch(() => undefined);
 	}
+}
+
+/** The page's one queue of asks after a submit (`SubmitAsks`): each submit that lands in review asks the project's judge
+ *  about the item, a few at a time, when the project names one. */
+const submitAsks = new SubmitAsks(
+	async (projectId) => {
+		const read = await fetchProject({ projectId });
+		return read.ok && read.data.project.judge_model !== '';
+	},
+	(task) => requestJudgement(task),
+);
+
+/** Ask the project's judge about ``task`` in the background after its submit, if it landed in review. The submit never
+ *  waits for it, and its failure is not said: the Review tab asks about every item still unread. */
+export function askJudgeAfterSubmit(task: TaskDetail): void {
+	submitAsks.add(task);
 }

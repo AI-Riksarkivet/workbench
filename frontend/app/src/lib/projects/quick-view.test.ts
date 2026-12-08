@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { afterVerdict, neighbours } from './quick-view.ts';
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 const t = (id: string) => ({ task_id: id }) as TaskDetail;
 const page = [t('a'), t('b'), t('c')];

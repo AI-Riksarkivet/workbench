@@ -25,7 +25,7 @@
 	import { cn } from '@riksarkivet/ui/utils';
 	import { readItem } from '#lib/api/projects.api.ts';
 	import { beforeSigningInAgain } from '#lib/reauth.svelte.ts';
-	import type { Judgement, TaskDetail } from '#lib/projects/types.ts';
+	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { AnnotatorController, UNSAVABLE } from './controller.svelte.ts';
 	import AnnotationSidebar from './AnnotationSidebar.svelte';
@@ -45,7 +45,7 @@
 	import TaskStreamNav from './TaskStreamNav.svelte';
 	import ZoomControls from '#lib/media/image/ZoomControls.svelte';
 	import { dropPendingEdits, isEmpty, keepPendingEdits, keptPendingEdits } from './pending.ts';
-	import { canvasSettings } from './settings.ts';
+	import { canvasSettings } from '#lib/config.ts';
 	import type { StreamPosition } from './task-stream.ts';
 	import { TOOL_DEFS, TOOL_KEYS, gestureOf, isCvTool } from './tool-defs.ts';
 	import { TIME_KEYS, TIME_LETTERS, timeKeyDoes } from './temporal/time-keys.ts';

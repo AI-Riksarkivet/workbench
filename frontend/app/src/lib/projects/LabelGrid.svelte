@@ -36,11 +36,10 @@
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
 	import { classColours, SETTLES_PROPOSALS, unsettledProposals } from '#lib/canvas/classes.ts';
 	import { keyIsNotTheCanvas } from '#lib/canvas/walk-keys.ts';
+	import { proposalsOf } from '#lib/canvas/proposal-rows.ts';
 	import {
 		annotationsUrl,
 		heldAsAt,
-		ownTextOf,
-		proposalsOf,
 		revertSave,
 		revisionHolding,
 		saveWork,
@@ -54,7 +53,7 @@
 		pageTasks,
 		readItem,
 	} from '#lib/api/projects.api.ts';
-	import { askJudgeAfterSubmit } from '#lib/api/judge.api.ts';
+	import { askJudgeAfterSubmit } from './judge.ts';
 	import { itemsLacking, readSamples, requestSampling, READ_BATCH } from '#lib/api/sampling.api.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { requestAssist, type AssistModel, type AssistUnit } from '#lib/api/assist.api.ts';
@@ -62,7 +61,7 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { bulkActions, targetsFor } from './bulk-events.ts';
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
-	import { itemNameParts } from './item-name.ts';
+	import { itemNameParts } from '#lib/item-name.ts';
 	import GridAskPanel from './GridAskPanel.svelte';
 	import MediaThumb from './MediaThumb.svelte';
 	import { ANNOTATOR_HINT, EVENT_LABELS, taskStateVariant } from './presentation.ts';
@@ -110,7 +109,7 @@
 		type GridQuery,
 		type Intent,
 	} from './label-grid.ts';
-	import type { Transcription } from './grid-text.ts';
+	import { ownTextOf, type Transcription } from './grid-text.ts';
 	import {
 		applyIntent,
 		askEach,
@@ -125,7 +124,7 @@
 		type Run,
 		type Written,
 	} from './label-run.ts';
-	import type { SamplingStrategy, TaskDetail } from './types.ts';
+	import type { SamplingStrategy, TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
 		projectId,

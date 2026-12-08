@@ -19,7 +19,7 @@
 
 	import { fireProjectEvent } from '#lib/api/projects.api.ts';
 	import { personName } from './people.ts';
-	import type { Contributor, People, Project, TaskListing } from './types.ts';
+	import type { Contributor, People, Project, TaskListing } from '#lib/api/projects.types.ts';
 
 	let {
 		project,

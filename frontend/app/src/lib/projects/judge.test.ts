@@ -4,7 +4,7 @@ import type { ApiResult } from '#lib/api/client.ts';
 import { JudgeTopUp } from './judge-top-up.svelte.ts';
 import { judgeEach, SubmitAsks } from './judge.ts';
 import { IN_FLIGHT } from './label-run.ts';
-import type { Judgement, TaskDetail } from './types.ts';
+import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
 
 const item = (id: string, over: Partial<TaskDetail> = {}): TaskDetail =>
 	({

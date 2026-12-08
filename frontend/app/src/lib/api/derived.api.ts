@@ -21,8 +21,7 @@ import {
 	type GraphNodes,
 } from '@workbench/explorer-api';
 import { serviceUrl } from './services.ts';
-import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/plain/setup.ts';
-import { setupQuery } from '#lib/plain/setup.ts';
+import { setupQuery, type AtlasSetup, type GraphSetup, type TreeSetup } from './setups.ts';
 
 const Extent = v.object({
 	total: v.number(),

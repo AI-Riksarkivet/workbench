@@ -12,7 +12,7 @@
 	import { listModels, proposes, type AssistModel } from '#lib/api/assist.api.ts';
 	import { fits, gridAsk } from './label-grid.ts';
 	import { sentence } from './presentation.ts';
-	import type { TaskDetail } from './types.ts';
+	import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
 		projectId,

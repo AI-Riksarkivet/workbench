@@ -55,8 +55,9 @@
 	import { fitView } from '#lib/dock/view-fit.ts';
 	import { readSharedView, type ViewRead } from '#lib/dock/views.svelte.ts';
 	import type { ApiResult } from '#lib/api/client.ts';
-	import { openSharedView, sharedViewsOf, type SharedView } from '#lib/api/views.api.ts';
-	import { told } from '#lib/projects/event-words.ts';
+	import { openSharedView, type SharedView } from '#lib/api/views.api.ts';
+	import { sharedViewsOf } from '#lib/dock/shared-views.ts';
+	import { told } from '#lib/told.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
 	import { panelGates, sendGate } from '#lib/explore/pane-capabilities.ts';

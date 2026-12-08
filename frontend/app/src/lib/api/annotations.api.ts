@@ -22,8 +22,6 @@ import * as v from 'valibot';
 import { parseVersions, signaturesOf, type AnnotationVersion } from '@workbench/labeling/history';
 import type { SavePayload } from '@workbench/labeling/annotations-client';
 import { labelFormatRefusal } from '@workbench/labeling/label-format';
-import { proposalsFrom } from '#lib/canvas/proposal-rows.ts';
-import { ownText, type OwnText, type TextRow } from '#lib/projects/grid-text.ts';
 import { readBytes, readJSON, writeJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 
@@ -138,7 +136,7 @@ export async function moveLayer(
 }
 
 /** The unit's work now: the layer the store holds moved to the revision it is at, or read whole when it holds none. */
-function layerNow(url: string, signal?: AbortSignal): Promise<ApiResult<Layer>> {
+export function layerNow(url: string, signal?: AbortSignal): Promise<ApiResult<Layer>> {
 	const held = store.latest(LABELS, url);
 	return held ? moveLayer(url, held, signal) : readLayer(url, signal);
 }
@@ -249,29 +247,6 @@ export async function revisionHolding(url: string, ids: readonly string[]): Prom
 	if (!now.ok) return null;
 	const held = signaturesOf(now.data.table);
 	return ids.every((id) => held.has(id)) ? now.data.version : null;
-}
-
-/** The ids of the unit's proposals that ``source`` (a model, `modelSource`) made and nobody kept or removed, read until
- *  ``signal`` aborts. */
-export async function proposalsOf(
-	url: string,
-	source: string,
-	signal: AbortSignal,
-): Promise<ApiResult<{ ids: string[] }>> {
-	const now = await layerNow(url, signal);
-	if (!now.ok) return now;
-	return { ok: true, data: { ids: proposalsFrom(now.data.table.toArray(), source) } };
-}
-
-/** The row of the unit's work that holds the item's own text (null: none does yet, so its dataset row's body is all
- *  there is), and the revision the work was read at. */
-export async function ownTextOf(
-	url: string,
-): Promise<ApiResult<{ revision: number; own: OwnText | null }>> {
-	const now = await layerNow(url);
-	if (!now.ok) return now;
-	const rows = now.data.table.toArray().map((row: { toJSON(): TextRow }) => row.toJSON());
-	return { ok: true, data: { revision: now.data.version, own: ownText(rows) } };
 }
 
 /** The revision the unit's work is at now when its rows are those it held at ``before`` (0: before its first save, no

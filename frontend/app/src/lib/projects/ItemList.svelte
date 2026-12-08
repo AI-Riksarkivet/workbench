@@ -10,10 +10,10 @@
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
 	import AutoMark from './AutoMark.svelte';
-	import { itemName } from './item-name.ts';
+	import { itemName } from '#lib/item-name.ts';
 	import PersonName from './PersonName.svelte';
 	import { taskStateVariant } from './presentation.ts';
-	import type { People, TaskDetail } from './types.ts';
+	import type { People, TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
 		tasks,

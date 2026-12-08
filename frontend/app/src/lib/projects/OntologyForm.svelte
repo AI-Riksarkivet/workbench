@@ -14,7 +14,7 @@
 	import { Select } from '@riksarkivet/ui/select';
 
 	import { updateProjectOntology } from '#lib/api/projects.api.ts';
-	import type { Project } from './types.ts';
+	import type { Project } from '#lib/api/projects.types.ts';
 
 	let {
 		projectId,

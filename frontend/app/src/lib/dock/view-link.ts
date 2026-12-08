@@ -3,7 +3,7 @@
  * for anyone who may read the dataset. Said through the views' own notices, as every act on a view is.
  */
 import { resolve } from '$app/paths';
-import { told } from '#lib/projects/event-words.ts';
+import { told } from '#lib/told.ts';
 import type { DockViews } from './views.svelte.ts';
 
 /** The link that opens the shared view `id` of `dataset`. */

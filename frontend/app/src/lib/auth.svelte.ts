@@ -46,12 +46,11 @@ import {
 } from 'oidc-client-ts';
 import type { DPoPState, OidcMetadata, UserManagerSettings } from 'oidc-client-ts';
 import * as v from 'valibot';
-import { readConfig } from './config.ts';
+import { readConfig, setCanvasSettings } from './config.ts';
 import { ENDED, setSigner, type Signer } from './api/client.ts';
 import { setServices } from './api/services.ts';
 import { forgetDescriptorRevisions } from './api/descriptor-revision.ts';
 import { store } from '@workbench/explorer-api/store';
-import { setCanvasSettings } from './canvas/settings.ts';
 import { sameOriginPath } from './return-path.ts';
 
 type DPoPStore = NonNullable<UserManagerSettings['dpop']>['store'];

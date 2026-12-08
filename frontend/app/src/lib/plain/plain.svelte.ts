@@ -13,7 +13,8 @@
 import type { DatasetFacts, RowsQuery } from '#lib/api/datasets.api.ts';
 import type { NodePick } from '#lib/api/derived.api.ts';
 import type { LinkedNode } from '#lib/dock/link.ts';
-import type { AtlasSetup, GraphSetup, SetupPanel, Setups, TreeSetup } from './setup.ts';
+import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
+import type { SetupPanel, Setups } from './setup.ts';
 
 const PAGE_ROWS = 50;
 

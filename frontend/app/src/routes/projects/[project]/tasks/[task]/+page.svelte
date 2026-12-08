@@ -38,10 +38,10 @@
 	} from '#lib/projects/item-query.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { documentParts, documentTurns } from '#lib/api/timeline.api.ts';
-	import { itemName } from '#lib/projects/item-name.ts';
+	import { itemName } from '#lib/item-name.ts';
 	import { nameCrumb } from '#lib/shell/crumb-names.svelte.ts';
 	import type { CanvasMedia, Part } from '#lib/canvas/media.ts';
-	import type { TaskDetail } from '#lib/projects/types.ts';
+	import type { TaskDetail } from '#lib/api/projects.types.ts';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { linkWith } from '#lib/project.ts';

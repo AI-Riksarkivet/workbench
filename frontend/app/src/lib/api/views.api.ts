@@ -9,7 +9,6 @@
  * browser's storage is, part by part, when it is applied (`#lib/dock/views.svelte.ts`).
  */
 import * as v from 'valibot';
-import type { SharedViewsDoor } from '#lib/dock/views.svelte.ts';
 import { command } from '#lib/reads.svelte.ts';
 import { readJSON, writeJSON, writeNoContent, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
@@ -41,7 +40,7 @@ export function openSharedView(viewId: string): Promise<ApiResult<SharedView>> {
 }
 
 /** The views the caller shares of `dataset`, newest first, and whether there are more than it answers. */
-function listSharedViews(dataset: string): Promise<ApiResult<SharedViewsListing>> {
+export function listSharedViews(dataset: string): Promise<ApiResult<SharedViewsListing>> {
 	return readJSON(
 		serviceUrl('annotator', `/views?${new URLSearchParams({ dataset })}`),
 		SharedViewsSchema,
@@ -50,7 +49,7 @@ function listSharedViews(dataset: string): Promise<ApiResult<SharedViewsListing>
 }
 
 /** Share a saved view of `dataset`: its name and what it holds. */
-const shareView = command(
+export const shareView = command(
 	(input: { name: string }) => `Share view ${input.name}`,
 	'unchecked',
 	({
@@ -71,29 +70,9 @@ const shareView = command(
 );
 
 /** Stop sharing a view the caller shares: its link opens nothing after. */
-const stopSharingView = command(
+export const stopSharingView = command(
 	(input: { name: string }) => `Stop sharing view ${input.name}`,
 	'unchecked',
 	({ viewId }: { viewId: string; name: string }): Promise<ApiResult<null>> =>
 		writeNoContent(serviceUrl('annotator', `/views/${enc(viewId)}`), UPSTREAM),
 );
-
-/** One dataset's shared views, as the views sidebar's state model calls them (`DockViews`). */
-export function sharedViewsOf(dataset: string): SharedViewsDoor {
-	return {
-		list: () => listSharedViews(dataset),
-		share: (name, snapshot) =>
-			shareView({
-				dataset,
-				name,
-				snapshot: {
-					layout: snapshot.layout,
-					table: snapshot.table,
-					setups: snapshot.setups,
-					q: snapshot.q,
-					node: snapshot.node,
-				},
-			}),
-		stop: (viewId, name) => stopSharingView({ viewId, name }),
-	};
-}

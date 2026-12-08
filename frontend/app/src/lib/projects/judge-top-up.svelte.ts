@@ -7,7 +7,7 @@
 import { SvelteSet } from 'svelte/reactivity';
 import type { ApiResult } from '#lib/api/client.ts';
 import { judgeEach } from './judge.ts';
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 export class JudgeTopUp {
 	/** A round is out. */

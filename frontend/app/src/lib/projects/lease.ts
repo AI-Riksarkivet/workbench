@@ -7,7 +7,7 @@
  * These helpers derive the honest presentation from the task document and the current time; they decide nothing (the
  * backend refuses stale writes regardless).
  */
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 export type LeaseView =
 	| { kind: 'unheld' }

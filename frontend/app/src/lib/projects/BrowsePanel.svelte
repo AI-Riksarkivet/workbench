@@ -24,7 +24,7 @@
 		type ItemQuery,
 	} from './item-query.ts';
 	import { ANNOTATOR_HINT } from './presentation.ts';
-	import type { TaskDetail } from './types.ts';
+	import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
 		projectId,

@@ -6,14 +6,12 @@
  * review it), so the app asks it when a submit lands and when a reviewer's list holds items no judge has read.
  *
  * A verdict decides nothing: the reviewer still accepts or sends back every item. The calls here are not a person's
- * writes, so none is recorded in their activity log. Every submit site calls `askJudgeAfterSubmit` itself, so firing
- * a transition never asks a judge unseen.
+ * writes, so none is recorded in their activity log. Every submit site calls `askJudgeAfterSubmit`
+ * (`#lib/projects/judge.ts`) itself, so firing a transition never asks a judge unseen.
  */
 import { writeJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
-import { JudgementSchema, type Judgement, type TaskDetail } from '#lib/projects/types.ts';
-import { SubmitAsks } from '#lib/projects/judge.ts';
-import { fetchProject } from './projects.api.ts';
+import { JudgementSchema, type Judgement, type TaskDetail } from './projects.types.ts';
 
 /** The item a judge reads: its task, its project and the unit it names. */
 type Judged = Pick<TaskDetail, 'task_id' | 'project_id' | 'source'>;
@@ -35,20 +33,4 @@ export function requestJudgement(
 		'the annotator',
 		signal ? { signal } : {},
 	);
-}
-
-/** The page's one queue of asks after a submit (`SubmitAsks`): each submit that lands in review asks the project's judge
- *  about the item, a few at a time, when the project names one. */
-const submitAsks = new SubmitAsks(
-	async (projectId) => {
-		const read = await fetchProject({ projectId });
-		return read.ok && read.data.project.judge_model !== '';
-	},
-	(task) => requestJudgement(task),
-);
-
-/** Ask the project's judge about ``task`` in the background after its submit, if it landed in review. The submit never
- *  waits for it, and its failure is not said: the Review tab asks about every item still unread. */
-export function askJudgeAfterSubmit(task: TaskDetail): void {
-	submitAsks.add(task);
 }

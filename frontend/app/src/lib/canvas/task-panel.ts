@@ -10,7 +10,7 @@
 import { standsBehind } from '#lib/projects/auto-accept.ts';
 import { personName as nameIn } from '#lib/projects/people.ts';
 import { sentence, VERDICTS } from '#lib/projects/presentation.ts';
-import type { TaskDetail } from '#lib/projects/types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 export type PanelMode =
 	| 'annotating'

@@ -21,8 +21,8 @@ import {
 	mediaText,
 	predictedLabels,
 } from './item-columns.ts';
-import { TaskDetailSchema } from './types.ts';
-import type { TaskDetail } from './types.ts';
+import { TaskDetailSchema } from '#lib/api/projects.types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 function task(over: Partial<TaskDetail> = {}): TaskDetail {
 	return {

@@ -7,7 +7,7 @@
 	import { Badge } from '@riksarkivet/ui/badge';
 	import { Button } from '@riksarkivet/ui/button';
 
-	import type { Judgement } from './types.ts';
+	import type { Judgement } from '#lib/api/projects.types.ts';
 
 	let {
 		judgement,

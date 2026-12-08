@@ -2,7 +2,7 @@
  * Turning a selection (a dataset's search results, or a region of its atlas) into items sent to a project. Pure, so the
  * rules that decide what a project receives are pinned without a page; the dangerous one is the partial selection.
  */
-import type { SendItem } from './types.ts';
+import type { SendItem } from '#lib/api/projects.types.ts';
 
 /** The annotator's own bound on one send (`SendItemsRequest.items`, `max_length=1000`); a send of more is refused. */
 export const SEND_TASK_CAP = 1000;

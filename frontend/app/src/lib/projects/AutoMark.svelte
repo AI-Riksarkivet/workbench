@@ -4,7 +4,7 @@
 	 *  decided, or one reopened into people's work. */
 	import { Badge } from '@riksarkivet/ui/badge';
 	import { autoMark } from './auto-accept.ts';
-	import type { TaskDetail } from './types.ts';
+	import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 	let { acceptance }: { acceptance: TaskDetail['auto_acceptance'] } = $props();
 

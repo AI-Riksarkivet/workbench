@@ -26,7 +26,8 @@
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import { extentNote } from '#lib/plain/extent.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
-	import { missingColumns, type GraphSetup } from '#lib/plain/setup.ts';
+	import type { GraphSetup } from '#lib/api/setups.ts';
+	import { missingColumns } from '#lib/plain/setup.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import RowsPanel from './RowsPanel.svelte';
 

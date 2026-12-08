@@ -85,13 +85,6 @@ export function stepWording(
 		: { running: `Redoing ${which}`, done: `Redone ${which}` };
 }
 
-/** A done action told as a sentence: naming the item (``subject`` a name) or counting the items (a number). */
-export function told(done: string, subject: string | number): string {
-	return typeof subject === 'number'
-		? `${done}: ${subject} item${subject === 1 ? '' : 's'}.`
-		: `${done}: ${subject}.`;
-}
-
 /** What a grid cell's marker says of an item an action left out: refused, not attempted, or part of an answer left
  *  out, each with its reason, in one clause. The visible marker and the cell's accessible name read the same words. */
 export function markerText(kind: 'refused' | 'not-attempted' | 'left-out', reason: string): string {

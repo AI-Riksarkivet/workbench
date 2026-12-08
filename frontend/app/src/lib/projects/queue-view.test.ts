@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { cardCaption, parseView, taskMediaItem } from './queue-view.ts';
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 function task(over: Record<string, unknown> = {}): TaskDetail {
 	return {

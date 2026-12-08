@@ -6,7 +6,9 @@
  */
 import { canonicalShapeType } from '@workbench/labeling/shape-types';
 import type { InsertRow } from '@workbench/labeling/annotations-client';
+import { layerNow } from '#lib/api/annotations.api.ts';
 import type { AssistAnswer, AssistProposal } from '#lib/api/assist.api.ts';
+import type { ApiResult } from '#lib/api/client.ts';
 
 /** The `source` a model's rows are saved under. */
 export const modelSource = (model: string): string => `model:${model}`;
@@ -21,6 +23,18 @@ export function proposalsFrom(
 	for (const row of rows)
 		if (row.status === 'prediction' && row.source === source) ids.push(String(row.id));
 	return ids;
+}
+
+/** The ids of the proposals that ``source`` (a model, `modelSource`) made on the work of the unit at ``url`` (its
+ *  annotations door) and nobody kept or removed, read until ``signal`` aborts. */
+export async function proposalsOf(
+	url: string,
+	source: string,
+	signal: AbortSignal,
+): Promise<ApiResult<{ ids: string[] }>> {
+	const now = await layerNow(url, signal);
+	if (!now.ok) return now;
+	return { ok: true, data: { ids: proposalsFrom(now.data.table.toArray(), source) } };
 }
 
 /** The fields of the row ``proposal`` of ``answer`` is saved as, for `makeInsertRow`: under the id the annotator issued

@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ApiResult } from '#lib/api/client.ts';
 import { SamplingTopUp, type SamplingDoors } from './sampling-top-up.svelte.ts';
-import type { SamplingReads, SamplingState, SamplingStrategy, TaskDetail } from './types.ts';
+import type {
+	SamplingReads,
+	SamplingState,
+	SamplingStrategy,
+	TaskDetail,
+} from '#lib/api/projects.types.ts';
 
 const item = (id: string): TaskDetail => ({ task_id: id }) as TaskDetail;
 const items = (n: number, prefix = 't'): TaskDetail[] =>

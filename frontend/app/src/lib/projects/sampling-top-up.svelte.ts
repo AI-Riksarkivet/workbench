@@ -17,7 +17,12 @@
  */
 import type { ApiResult } from '#lib/api/client.ts';
 import { diverse, sampleEach, scores } from './sampling.ts';
-import type { SamplingReads, SamplingState, SamplingStrategy, TaskDetail } from './types.ts';
+import type {
+	SamplingReads,
+	SamplingState,
+	SamplingStrategy,
+	TaskDetail,
+} from '#lib/api/projects.types.ts';
 
 /** The doors a round goes through. */
 export interface SamplingDoors {

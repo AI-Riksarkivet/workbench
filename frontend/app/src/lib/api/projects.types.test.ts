@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import * as v from 'valibot';
 
-import { ProjectDetailSchema, TaskListingSchema } from './types.ts';
+import { ProjectDetailSchema, TaskListingSchema } from './projects.types.ts';
 
 describe('ProjectDetailSchema', () => {
 	it('decodes the detail read with legal_events', () => {

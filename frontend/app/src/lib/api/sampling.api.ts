@@ -24,7 +24,7 @@ import {
 	type Sampling,
 	type SamplingReads,
 	type TaskDetail,
-} from '#lib/projects/types.ts';
+} from './projects.types.ts';
 
 const UPSTREAM = 'the annotator';
 const enc = encodeURIComponent;

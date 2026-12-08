@@ -9,9 +9,9 @@
 	import { Check, CheckCheck, CornerUpLeft, Hand, Send, Trash2, Undo } from '@lucide/svelte';
 	import { Button } from '@riksarkivet/ui/button';
 	import { cn } from '@riksarkivet/ui/utils';
-	import { askJudgeAfterSubmit } from '#lib/api/judge.api.ts';
+	import { askJudgeAfterSubmit } from '#lib/projects/judge.ts';
 	import { fireTaskEvent } from '#lib/api/projects.api.ts';
-	import type { Judgement, TaskDetail } from '#lib/projects/types.ts';
+	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
 	import JudgeQuestion from '#lib/projects/JudgeQuestion.svelte';
 	import JudgeVerdict from '#lib/projects/JudgeVerdict.svelte';
 	import SendBackDialog from '#lib/projects/SendBackDialog.svelte';

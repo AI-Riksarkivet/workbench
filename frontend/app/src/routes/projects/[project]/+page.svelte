@@ -39,16 +39,14 @@
 		ANNOTATOR_HINT,
 		EVENT_LABELS,
 		EVERY_ROLE,
-		PROJECT_SCREENS,
 		projectStateVariant,
 		roleSummary,
-		type ProjectScreen,
 	} from '#lib/projects/presentation.ts';
-	import type { LegalEvent } from '#lib/projects/types.ts';
+	import type { LegalEvent } from '#lib/api/projects.types.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import LiveNotice from '#lib/projects/LiveNotice.svelte';
 	import { gathered, projectLive } from '#lib/api/live.svelte.ts';
-	import { titleOf } from '#lib/nav.ts';
+	import { PROJECT_SCREENS, titleOf, type ProjectScreen } from '#lib/nav.ts';
 	import { nameCrumb } from '#lib/shell/crumb-names.svelte.ts';
 
 	let { data } = $props();

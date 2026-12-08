@@ -7,6 +7,8 @@
  * (`span-remap.ts`): a span whose words are gone is removed.
  */
 import { makeInsertRow, type SavePayload } from '@workbench/labeling/annotations-client';
+import { layerNow } from '#lib/api/annotations.api.ts';
+import type { ApiResult } from '#lib/api/client.ts';
 import { remapSpans } from '#lib/canvas/span-remap.ts';
 
 /** A row of an item's work, as far as its own text reads it. */
@@ -36,7 +38,7 @@ export interface Transcription {
 }
 
 /** The row of ``rows`` holding the item's own text, with the spans in it; null when no row holds it yet. */
-export function ownText(rows: readonly TextRow[]): OwnText | null {
+function ownText(rows: readonly TextRow[]): OwnText | null {
 	const own = rows.find((r) => r.shape_type === 'text' && !r.parent_id && r.source === 'dataset');
 	if (!own) return null;
 	const spans = rows
@@ -49,6 +51,17 @@ export function ownText(rows: readonly TextRow[]): OwnText | null {
 		)
 		.map((r) => ({ id: r.id, start: r.char_start ?? 0, end: r.char_end ?? 0 }));
 	return { id: own.id, text: own.text ?? '', spans };
+}
+
+/** The row of the work of the unit at ``url`` (its annotations door) that holds the item's own text (null: none does
+ *  yet, so its dataset row's body is all there is), and the revision the work was read at. */
+export async function ownTextOf(
+	url: string,
+): Promise<ApiResult<{ revision: number; own: OwnText | null }>> {
+	const now = await layerNow(url);
+	if (!now.ok) return now;
+	const rows = now.data.table.toArray().map((row: { toJSON(): TextRow }) => row.toJSON());
+	return { ok: true, data: { revision: now.data.version, own: ownText(rows) } };
 }
 
 /** The save that makes ``read``'s text ``text``, built on the revision it was read at: the row that holds it changed

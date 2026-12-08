@@ -13,7 +13,7 @@
 
 import type { MediaItem } from '#lib/api/media-links.svelte.ts';
 import { rowKeyFor } from './corpus-rows.ts';
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 /** How the queue is being read right now. */
 export type QueueView = 'list' | 'grid';

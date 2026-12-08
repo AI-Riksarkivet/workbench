@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { bulkActions, NOT_BULK, targetsFor } from './bulk-events.ts';
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 function task(id: string, state: string, events: string[]): TaskDetail {
 	return {

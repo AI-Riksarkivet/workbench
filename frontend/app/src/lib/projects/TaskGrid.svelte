@@ -16,7 +16,7 @@
 	import { taskStateVariant } from './presentation.ts';
 	import { cardCaption } from './queue-view.ts';
 	import { taskImageUrl } from './task-media.ts';
-	import type { TaskDetail } from './types.ts';
+	import type { TaskDetail } from '#lib/api/projects.types.ts';
 	import MediaThumb from './MediaThumb.svelte';
 
 	let {

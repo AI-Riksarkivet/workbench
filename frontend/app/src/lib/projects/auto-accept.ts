@@ -2,7 +2,7 @@
  * A project's automatic acceptance of a model's confident proposals (ADR 0031), as the pages word and send it. Pure:
  * the settings form, the model counts and the item lists call these.
  */
-import type { AutoAccept } from './types.ts';
+import type { AutoAccept } from '#lib/api/projects.types.ts';
 
 /** The setting as the settings door takes it: whole. */
 export interface AutoAcceptSetting {

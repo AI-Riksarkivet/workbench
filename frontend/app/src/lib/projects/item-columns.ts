@@ -13,7 +13,7 @@
  * joined in and are deliberately not faked here — see the note at the bottom.
  */
 
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 /** The labels a task's pre-annotations carry, de-duplicated, in order of appearance.
  *

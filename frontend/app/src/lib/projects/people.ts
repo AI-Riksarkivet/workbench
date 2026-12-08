@@ -3,7 +3,7 @@
  * principals an answer names, from their own verified token, `annotator.people`), else a short form of their
  * principal. The principal itself is always the tooltip, so two people with one name stay tellable apart.
  */
-import type { People } from './types.ts';
+import type { People } from '#lib/api/projects.types.ts';
 
 /** The principal's subject, after its idp (`dex~ada` reads `ada`), cut when it is an opaque id. */
 export function shortPrincipal(principal: string): string {

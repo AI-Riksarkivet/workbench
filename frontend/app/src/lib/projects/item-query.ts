@@ -5,7 +5,7 @@
  * into it (`writeItemQuery`) leaving out what is the default. The annotator filters, sorts and pages (`doorParams`);
  * the browser never holds more than one page.
  */
-import type { TaskState } from './types.ts';
+import type { TaskState } from '#lib/api/projects.types.ts';
 
 export const TASK_STATES: readonly TaskState[] = [
 	'unassigned',

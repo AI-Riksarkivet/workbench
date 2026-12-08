@@ -18,7 +18,7 @@ import {
 	DEFAULT_GRID,
 	type Tag,
 } from './label-grid.ts';
-import type { TaskDetail } from './types.ts';
+import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 describe('which classes a grid labels', () => {
 	it('labels the tag classes with their digits, and names every other class with what it is drawn with', () => {

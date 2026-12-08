@@ -36,7 +36,7 @@ import { moveLayer, readLayer, saveAnnotations, type Layer } from '#lib/api/anno
 import { store, type Entry } from '@workbench/explorer-api/store';
 import { type AnnoRow, effectiveField, projectRows, rawField } from './annotation-rows.ts';
 import { type PendingEdits, rebased, type Standing } from './pending.ts';
-import { ontologyTools, type TaskDetail } from '#lib/projects/types.ts';
+import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
 import {
 	type ClassDef,
 	classColours,

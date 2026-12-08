@@ -12,7 +12,7 @@
 import type { AssistAnswer, AssistModel } from '#lib/api/assist.api.ts';
 import { ACCEPTED_BY_MODEL } from '#lib/canvas/annotation-rows.ts';
 import type { ClassDef } from '#lib/canvas/classes.ts';
-import { ontologyTools, type TaskDetail } from './types.ts';
+import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
 
 /** One of the project's classes as the grid offers it: a grid label, or one to label on the canvas and why. */
 export interface GridClass extends ClassDef {

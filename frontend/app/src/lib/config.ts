@@ -62,6 +62,18 @@ const CanvasSchema = v.object({
 export type CanvasSettings = v.InferOutput<typeof CanvasSchema>;
 const DEFAULT_CANVAS: CanvasSettings = { autosaveIdleSeconds: 4 };
 
+/** The canvas's settings this page's `/config.json` named, kept by the boot (`auth.svelte.ts`) before any canvas opens. */
+let canvas: CanvasSettings = DEFAULT_CANVAS;
+
+export function setCanvasSettings(next: CanvasSettings): void {
+	canvas = next;
+}
+
+/** The labeling canvas's settings, as `/config.json` named them (`canvas`). */
+export function canvasSettings(): CanvasSettings {
+	return canvas;
+}
+
 const SignInSchema = v.object({
 	/** Absolute, or a path on this origin when the Gateway serves the issuer same-origin. */
 	issuer: v.pipe(v.string(), v.minLength(1)),
