@@ -92,9 +92,10 @@ def postgres(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PostgresServe
 
 
 @pytest.fixture
-def state_database(postgres: PostgresServer) -> StateDatabase:
-    """A database of this test's own, so no test reads another's rows."""
-    return StateDatabase(postgres)
+def state_database(postgres: PostgresServer, request: pytest.FixtureRequest) -> StateDatabase:
+    """A database of this test's own, so no test reads another's rows, migrated as a release's Job leaves it; a test
+    parametrizing it indirectly with ``"bare"`` takes it before any migration."""
+    return StateDatabase(postgres, migrated=getattr(request, "param", "migrated") != "bare")
 
 
 @pytest.fixture(scope="session")

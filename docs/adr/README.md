@@ -67,3 +67,4 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0039](0039-an-export-writes-the-published-rows-to-a-granted-s3-location.md) | An export writes the published rows to an S3 location the workbench was granted | 2026-12-03 | accepted |
 | [0040](0040-a-projects-changes-are-told-over-a-stream-the-browser-reads-with-its-own-token.md) | A project's changes are told over a stream the browser reads with its own token | 2026-12-04 | accepted |
 | [0041](0041-flows-leaves-the-workbench.md) | Flows leaves the workbench | 2026-12-05 | accepted; supersedes 0011, amends 0021 |
+| [0042](0042-the-annotators-schema-is-applied-once-a-release-by-a-migration-job.md) | The annotator's schema is applied once a release by a migration Job | 2026-12-08 | accepted; amends 0036 |

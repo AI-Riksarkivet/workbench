@@ -21,11 +21,35 @@ from pydantic import Field, model_validator
 
 from annotator.model_endpoint.client import ModelEndpoint
 from annotator.projects.models import ExportLocation
+from workbench.config import Settings
 from workbench.descriptors import DescriptorReads
-from workbench.governed.secret_store import PoolLogin
+from workbench.governed.secret_store import PoolLogin, SecretStoreSettings
 from workbench.media.config import GovernedMediaSettings
 from workbench.naming import CATALOG_DELIMITER, CONTROL_ID_PATTERN, is_safe_project
 from workbench.sources import annotatable
+
+
+_LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
+
+#: A PostgreSQL role name as the settings take one: a plain identifier, so it is quoted nowhere it is used.
+ROLE_PATTERN = r"^[a-z_][a-z0-9_]{0,62}$"
+
+
+def refuse_unsafe_state_connection(host: str, sslmode: str, ca_file: Path | None, logins: str | None, user: str | None) -> None:
+    """Refuse a state connection that could not verify its server, would cross the network unencrypted, or names not
+    exactly one way in: a login the secret store issues, or a role a loopback server trusts.
+
+    Raises:
+        ValueError: what is wrong, by the settings' names.
+    """
+    if sslmode == "verify-full" and ca_file is None:
+        raise ValueError("ANNOTATOR_STATE_SSLMODE=verify-full needs ANNOTATOR_STATE_CA_FILE: the CA the database's certificate is checked against")
+    if sslmode == "disable" and host not in _LOOPBACK:
+        raise ValueError(f"ANNOTATOR_STATE_SSLMODE=disable is for a database on the loopback; {host} is not")
+    if (logins is None) == (user is None):
+        raise ValueError("set exactly one of ANNOTATOR_STATE_LOGINS (the secret store issues the logins) and ANNOTATOR_STATE_USER (a loopback role)")
+    if user is not None and host not in _LOOPBACK:
+        raise ValueError(f"ANNOTATOR_STATE_USER logs in with no credential, which only a database on the loopback takes; {host} is not")
 
 
 class AnnotatorSettings(GovernedMediaSettings):
@@ -73,8 +97,9 @@ class AnnotatorSettings(GovernedMediaSettings):
     state_database: str = Field(default="annotator", min_length=1, alias="ANNOTATOR_STATE_DATABASE")
     state_logins: str | None = Field(default=None, alias="ANNOTATOR_STATE_LOGINS")
     state_user: str | None = Field(default=None, alias="ANNOTATOR_STATE_USER")
-    #: The role every state session acts as (`-c role=`), so the schema and every row's objects are that role's and an
-    #: issued login owns nothing when the store drops it.
+    #: The role every state session acts as (`-c role=`): the request role, which owns nothing and holds no DDL (the
+    #: migrator owns the schema and grants it what requests do, `MigrateSettings`), so an issued login owns nothing when
+    #: the store drops it.
     state_role: str | None = Field(default=None, alias="ANNOTATOR_STATE_ROLE")
     #: How the server is verified. `verify-full` by default, against `state_ca_file`: the annotator trusts a database
     #: by its certificate, never by its address. `disable` is for a server on the loopback only (the local stack).
@@ -83,15 +108,10 @@ class AnnotatorSettings(GovernedMediaSettings):
     #: The most connections one process holds.
     state_pool_size: int = Field(default=10, ge=2, le=100, alias="ANNOTATOR_STATE_POOL_SIZE")
     #: How long one statement may run, waiting included, before the database cancels it, so one slow query cannot hold
-    #: a connection, a row lock or a request without end. The schema applied at start is exempt (`apply_schema`).
+    #: a connection, a row lock or a request without end.
     state_statement_timeout_seconds: float = Field(default=30.0, gt=0, le=3600, alias="ANNOTATOR_STATE_STATEMENT_TIMEOUT_SECONDS")
     #: How long one statement may wait for another request's lock before the database cancels it.
     state_lock_timeout_seconds: float = Field(default=10.0, gt=0, le=3600, alias="ANNOTATOR_STATE_LOCK_TIMEOUT_SECONDS")
-
-    #: The role the viewer and search read the descriptors people set as (`workbench.descriptors`): the schema the
-    #: annotator applies grants it SELECT on that table and on nothing else. The role itself is the platform's, made with
-    #: the database. Unset, no other service is granted a read.
-    state_descriptor_reader: str | None = Field(default=None, pattern=r"^[a-z_][a-z0-9_]{0,62}$", alias="ANNOTATOR_STATE_DESCRIPTOR_READER")
 
     #: How long a publish run's lease on its project lasts past each renewal. A live run renews it every third of it by
     #: a heartbeat whatever step it is in (`PublishRunner`), and before each step, send and wait, so the lease lapses
@@ -206,16 +226,8 @@ class AnnotatorSettings(GovernedMediaSettings):
                 f"ANNOTATOR_PUBLISH_CONCURRENCY ({self.publish_concurrency}) must stay below ANNOTATOR_STATE_POOL_SIZE ({self.state_pool_size}), "
                 "so publish runs never hold every connection requests are served from"
             )
-        if self.state_host is None:
-            return self
-        if self.state_sslmode == "verify-full" and self.state_ca_file is None:
-            raise ValueError("ANNOTATOR_STATE_SSLMODE=verify-full needs ANNOTATOR_STATE_CA_FILE: the CA the database's certificate is checked against")
-        if self.state_sslmode == "disable" and self.state_host not in {"127.0.0.1", "::1", "localhost"}:
-            raise ValueError(f"ANNOTATOR_STATE_SSLMODE=disable is for a database on the loopback; {self.state_host} is not")
-        if (self.state_logins is None) == (self.state_user is None):
-            raise ValueError("set exactly one of ANNOTATOR_STATE_LOGINS (the secret store issues the logins) and ANNOTATOR_STATE_USER (a loopback role)")
-        if self.state_user is not None and self.state_host not in {"127.0.0.1", "::1", "localhost"}:
-            raise ValueError(f"ANNOTATOR_STATE_USER logs in with no credential, which only a database on the loopback takes; {self.state_host} is not")
+        if self.state_host is not None:
+            refuse_unsafe_state_connection(self.state_host, self.state_sslmode, self.state_ca_file, self.state_logins, self.state_user)
         return self
 
     def state_login(self) -> PoolLogin:
@@ -235,6 +247,42 @@ class AnnotatorSettings(GovernedMediaSettings):
             ca_file=self.state_ca_file,
             application_name="annotator",
         )
+
+
+class MigrateSettings(SecretStoreSettings, Settings):
+    """The release's migration Job (`python -m annotator.state.migrate`): the annotator's database by the same names a
+    pod's settings give it, logged in to as the migrator (`ANNOTATOR_STATE_LOGINS` names the migrator's logins at the
+    secret store, `ANNOTATOR_STATE_ROLE` the migrator's base role, which owns the schema), granting the request role
+    the pods act as what requests do, and the descriptor reader its one read. Names only, never a credential."""
+
+    state_host: str = Field(alias="ANNOTATOR_STATE_HOST")
+    state_port: int = Field(default=5432, ge=1, le=65535, alias="ANNOTATOR_STATE_PORT")
+    state_database: str = Field(default="annotator", min_length=1, alias="ANNOTATOR_STATE_DATABASE")
+    state_logins: str | None = Field(default=None, alias="ANNOTATOR_STATE_LOGINS")
+    state_user: str | None = Field(default=None, alias="ANNOTATOR_STATE_USER")
+    #: The migrator's base role every session of the migration acts as; unset, the login's own role (a loopback
+    #: superuser on the local stack, which is its own database's administrator).
+    state_role: str | None = Field(default=None, pattern=ROLE_PATTERN, alias="ANNOTATOR_STATE_ROLE")
+    state_sslmode: Literal["disable", "verify-full"] = Field(default="verify-full", alias="ANNOTATOR_STATE_SSLMODE")
+    state_ca_file: Path | None = Field(default=None, alias="ANNOTATOR_STATE_CA_FILE")
+    #: The request role the pods' sessions act as (their `ANNOTATOR_STATE_ROLE`): what it owns is moved to the migrator,
+    #: and it is granted reads and writes of the rows and nothing more.
+    request_role: str = Field(pattern=ROLE_PATTERN, alias="ANNOTATOR_MIGRATE_REQUEST_ROLE")
+    #: The role the viewer and search read the descriptors people set as: granted SELECT on that table alone.
+    descriptor_reader: str | None = Field(default=None, pattern=ROLE_PATTERN, alias="ANNOTATOR_STATE_DESCRIPTOR_READER")
+    #: The deployment's default dataset, given to the items an earlier release sent naming none (`schema.sql`).
+    default_dataset: str | None = Field(default=None, alias="WORKBENCH_DEFAULT_DATASET")
+    #: How long each of the migration's changes waits for a lock a request holds before the run fails, for the Job to
+    #: run it again: set after the migration's own advisory lock, so a change never queues the requests behind it for
+    #: longer than this, while a second run waits for the first as long as its Job lets it.
+    lock_timeout_seconds: float = Field(default=10.0, gt=0, le=600, alias="ANNOTATOR_MIGRATE_LOCK_TIMEOUT_SECONDS")
+
+    @model_validator(mode="after")
+    def _validate_connection(self) -> Self:
+        refuse_unsafe_state_connection(self.state_host, self.state_sslmode, self.state_ca_file, self.state_logins, self.state_user)
+        if self.state_role == self.request_role:
+            raise ValueError("ANNOTATOR_STATE_ROLE (the migrator) and ANNOTATOR_MIGRATE_REQUEST_ROLE (the pods' role) must be two roles")
+        return self
 
 
 @lru_cache

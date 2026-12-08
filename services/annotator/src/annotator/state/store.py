@@ -39,8 +39,6 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Ite
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from http import HTTPStatus
-from importlib import resources
-from string import Template
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 import psycopg.errors
@@ -105,6 +103,7 @@ from annotator.projects.models import (
 )
 from annotator.projects.ontology import LabelOntology, LinkLike, ShapeLike, membership_violation, validate_against_ontology
 from annotator.sampling import KEPT_PROPOSALS, Measure, Novelty, Proposal, Sampling, Score
+from annotator.state.migrate import require_schema
 from annotator.state.outcomes import ModelOutcomes, model_outcomes
 from annotator.state.task_query import (
     Contributor,
@@ -132,10 +131,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 type Connection = AsyncConnection[tuple[Any, ...]]
-
-#: The advisory lock every start takes while it applies the schema, so two replicas starting together apply it one
-#: after the other. Any constant no other lock in this database uses.
-SCHEMA_LOCK: Final = 0x616E6E6F74617465
 
 #: The project states a task may still be dropped in. Past `frozen` the answer set is closed and a publish is being
 #: prepared against it, so removing an item would change what the run facet describes after the description was fixed.
@@ -338,30 +333,6 @@ def _shared_view(row: tuple[Any, ...]) -> SharedView:
     return SharedView(view_id=view_id, owner=owner, dataset=dataset, name=name, snapshot=snapshot, shared_at=shared_at)
 
 
-def _sql_list(values: Iterable[str]) -> str:
-    return ", ".join(f"'{value}'" for value in values)
-
-
-async def apply_schema(pool: AsyncConnectionPool[Any], default_dataset: str | None) -> None:
-    """Apply `schema.sql`, every statement of which is safe to re-run, in one transaction under `SCHEMA_LOCK`, its state
-    checks filled from the enums the models use, and the deployment's default dataset its items naming none are of."""
-    template = Template(resources.files("annotator.state").joinpath("schema.sql").read_text())
-    schema = template.substitute(project_states=_sql_list(ProjectState), task_states=_sql_list(TaskState))
-    async with pool.connection() as conn, conn.transaction():
-        # Exempt from the timeouts: a start that computes a generated column again for every row, or waits for another
-        # replica's apply, takes as long as it takes, and a cancelled apply would leave the service unable to start.
-        await conn.execute("SET LOCAL statement_timeout = 0")
-        await conn.execute("SET LOCAL lock_timeout = 0")
-        await conn.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEMA_LOCK,))
-        await conn.execute("SELECT set_config('annotator.default_dataset', %s, true)", (default_dataset or "",))
-        await conn.execute(schema.encode())
-
-
-#: How the descriptor reader's grant stands (`/readyz`'s `descriptor_reader` component): no reader configured, granted,
-#: or the reason it is not yet.
-READER_OFF, READER_GRANTED = "off", "granted"
-
-
 def _project(document: dict[str, Any]) -> AnnotationProject:
     try:
         return AnnotationProject.model_validate(document)
@@ -394,34 +365,16 @@ class AnnotatorStore:
         self._pool = pool
         self._settings = settings
         self._logins = logins
-        #: Whether the role the viewer and search read the descriptors as holds its grant (:meth:`grant_descriptor_reads`).
-        self.descriptor_reader = READER_OFF if settings.state_descriptor_reader is None else "not granted yet"
-
-    async def grant_descriptor_reads(self) -> None:
-        """Grant the descriptor reader SELECT on the descriptors table, which only its owner, this role, can grant once the
-        table exists; once granted, nothing more is asked. The role is the platform's to make (docs/DEPLOY.md): one not
-        made yet is logged and reported in `/readyz`, the annotator serves on, and the grant is tried again at the start
-        of the next descriptor save or clear, until it holds."""
-        reader = self._settings.state_descriptor_reader
-        if reader is None or self.descriptor_reader == READER_GRANTED:
-            return
-        try:
-            async with self._pool.connection() as conn, conn.transaction():
-                await conn.execute(sql.SQL("GRANT SELECT ON descriptors TO {}").format(sql.Identifier(reader)))
-        except psycopg.errors.UndefinedObject:
-            self.descriptor_reader = f"role {reader} does not exist: the viewer and search read no descriptor a person set"
-            logger.warning("the role %s the descriptors are read as does not exist: the viewer and search read no descriptor a person set", reader)
-            return
-        except psycopg.Error as exc:
-            # Whatever else the database answers, the save or the start goes on, and the grant is asked again next time.
-            self.descriptor_reader = f"the grant to {reader} failed ({type(exc).__name__}): asked again at the next save or clear"
-            logger.warning("the grant to the descriptor reader %s failed", reader, exc_info=True)
-            return
-        self.descriptor_reader = READER_GRANTED
 
     @classmethod
     async def open(cls, settings: AnnotatorSettings) -> AnnotatorStore:
-        """Connect, wait for the first connection, and apply the schema. Raises when the database cannot be reached."""
+        """Connect, wait for the first connection, and check that the database holds this image's schema revision. A pod
+        applies none of it: the release's migration Job does, before the pods roll (`annotator.state.migrate`).
+
+        Raises:
+            SchemaMismatch: The schema is behind or ahead of this image's revision, as its message says.
+            psycopg.Error: The database cannot be reached.
+        """
         logins = PoolLogins(settings.state_login())
         pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
             kwargs=lambda: connection_kwargs(settings, logins),
@@ -439,13 +392,12 @@ class AnnotatorStore:
         )
         await pool.open(wait=True, timeout=30)
         try:
-            await apply_schema(pool, settings.default_dataset)
+            async with pool.connection() as conn:
+                await require_schema(conn)
         except BaseException:
             await pool.close()
             raise
-        store = cls(pool, settings, logins)
-        await store.grant_descriptor_reads()
-        return store
+        return cls(pool, settings, logins)
 
     async def close(self) -> None:
         await self._pool.close()

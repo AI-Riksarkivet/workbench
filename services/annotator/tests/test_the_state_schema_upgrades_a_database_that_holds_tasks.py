@@ -1,12 +1,12 @@
-"""A database the previous annotator filled upgrades in place at the next start, and the data manager reads it.
+"""A database the previous annotator filled upgrades in place at the next release's migration, and the data manager reads it.
 
-The schema is applied at every start (`annotator.state.store.apply_schema`), so an upgrade is that apply over rows an
-earlier release wrote: the listing's columns are generated from each document by Postgres, so the rows already there get
+The release's migration Job applies the schema (`annotator.state.migrate`), so an upgrade is that apply over rows an
+earlier release wrote, made by the request role as that release applied its schema at every start: the listing's columns are generated from each document by Postgres, so the rows already there get
 them as the columns are added, with no step that rewrites a document. Driven on the real PostgreSQL fixture: each earlier
 release's schema (`fixtures/schema_before_the_data_manager.sql`, the release before the data manager, and
 `fixtures/schema_at_the_data_manager.sql`, the data manager's own, before a draft said whether it holds work) and documents
 shaped as its code wrote them (no `sent_at`; one item never touched, so with no transition at all; one whose instant
-carries no offset), then this release's schema applied twice, under a session TimeZone far from UTC, then the listing
+carries no offset), then this release's migration, and its schema applied again, under a session TimeZone far from UTC, then the listing
 over HTTP.
 
 An item an earlier release sent records no send instant. Its `sent` is unknown, and answered as unknown (it sorts last
@@ -34,7 +34,8 @@ from annotator.api.v1.endpoints import projects, tasks
 from annotator.api.v1.endpoints.project_events import router
 from annotator.core.config import AnnotatorSettings
 from annotator.projects.models import AnnotationProject, ProjectState, Shape, Task, TaskState
-from annotator.state.store import SCHEMA_LOCK, AnnotatorStore
+from annotator.state.migrate import MIGRATION_LOCK
+from annotator.state.store import AnnotatorStore
 from annotator.text import MAX_ID
 from tests.postgres import StateDatabase
 
@@ -108,8 +109,15 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
             {"shape_id": "t-proposed", "shape_type": "tag", "label": "seal", "status": "prediction"},
         ],
     }
-    with psycopg.connect(host=database.host, port=database.port, user=database.user, dbname=database.database, autocommit=True) as conn:
+    # The release made the database's objects as its request role, the database's owner then; the platform's
+    # provisioning, converged on its next run, makes the migrator its owner.
+    with _connect(database) as conn:
+        conn.execute(sql.SQL("ALTER DATABASE {} OWNER TO {}").format(sql.Identifier(database.database), sql.Identifier(database.request_role)))
+    with _connect(database) as conn:
+        conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(database.request_role)))
         conn.execute(schema.encode())
+        conn.execute("RESET ROLE")
+        conn.execute(sql.SQL("ALTER DATABASE {} OWNER TO {}").format(sql.Identifier(database.database), sql.Identifier(database.migrator_role)))
         # Every later session (the service's own) runs fourteen hours from UTC.
         conn.execute(sql.SQL("ALTER DATABASE {} SET timezone TO 'Pacific/Kiritimati'").format(sql.Identifier(database.database)))
         conn.execute(
@@ -126,11 +134,13 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
         conn.execute("INSERT INTO drafts (task_id, revision, document) VALUES ('c-no-offset', 2, %s)", (json.dumps(emptied),))
 
 
+@pytest.mark.parametrize("state_database", ["bare"], indirect=True)
 @pytest.mark.parametrize("previous", ["schema_before_the_data_manager.sql", "schema_at_the_data_manager.sql"])
 def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_counted_and_sorted(
     previous: str, state_database: StateDatabase, state_settings: AnnotatorSettings, state_app: Callable[..., FastAPI]
 ) -> None:
     _fill_as_the_previous_release(state_database, FIXTURES / previous)
+    state_database.migrate()
 
     async def allow(**_kw: object) -> bool:
         return True
@@ -140,10 +150,8 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
     app.dependency_overrides[get_authorizer] = lambda: None
     app.dependency_overrides[current_subject] = lambda: "gina"
     with TestClient(app) as client:
-        portal = client.portal
-        assert portal is not None, "the client runs no app"
-        # The second start: the schema applied again over the columns the first one added.
-        portal.call(_open_and_close, state_settings)
+        # The schema applied again over the columns the first run added.
+        _apply_again(state_database)
 
         def ids(**params: Any) -> list[str]:
             body = client.get("/projects/p1/tasks", params={"include": "details", **params}).json()
@@ -192,6 +200,7 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
     assert [(link["from_shape"], link["to_shape"], len(link["name"])) for link in draft.json()["links"]] == [("s1", LONG_ID, 600)]
 
 
+@pytest.mark.parametrize("state_database", ["bare"], indirect=True)
 def test_items_an_earlier_release_sent_twice_keep_every_one_with_work_lose_the_empty_ones_and_take_no_third(
     state_database: StateDatabase, state_settings: AnnotatorSettings
 ) -> None:
@@ -218,7 +227,9 @@ def test_items_an_earlier_release_sent_twice_keep_every_one_with_work_lose_the_e
         drawn = {"task_id": "d-worked", "project_id": "p1", "author": "dex~bo", "revision": 1, "links": [], "origin": "human", "shapes": []}
         conn.execute("INSERT INTO drafts (task_id, revision, document) VALUES ('d-worked', 1, %s)", (json.dumps(drawn),))
 
-    async def upgrade_and_send_it_again() -> list[str]:
+    state_database.migrate()
+
+    async def send_it_again() -> list[str]:
         store = await AnnotatorStore.open(state_settings)
         try:
             again = Task.model_validate({"task_id": "d-again", "project_id": "p1", "source": twice, "media": {"kind": "image"}})
@@ -226,12 +237,19 @@ def test_items_an_earlier_release_sent_twice_keep_every_one_with_work_lose_the_e
         finally:
             await store.close()
 
-    created = asyncio.run(upgrade_and_send_it_again())
-    asyncio.run(_open_and_close(state_settings))
+    created = asyncio.run(send_it_again())
+    _apply_again(state_database)
 
     with _connect(state_database) as conn:
         kept = conn.execute("SELECT task_id, unit_twin FROM tasks WHERE unit = 'dup/0' ORDER BY task_id").fetchall()
     assert (kept, created) == ([("d-held", 0), ("d-other", 0), ("d-worked", 1)], [])
+
+
+def _apply_again(database: StateDatabase) -> None:
+    """The release's migration over a database whose revision mark says it is behind: the whole schema applied again."""
+    with _connect(database) as conn:
+        conn.execute("DELETE FROM schema_revision")
+    database.migrate()
 
 
 async def _open_and_close(settings: AnnotatorSettings) -> None:
@@ -240,7 +258,7 @@ async def _open_and_close(settings: AnnotatorSettings) -> None:
 
 
 def _connect(database: StateDatabase) -> psycopg.Connection[tuple[Any, ...]]:
-    return psycopg.connect(host=database.host, port=database.port, user=database.user, dbname=database.database, autocommit=True)
+    return database.connect()
 
 
 def _work_tags(database: StateDatabase) -> tuple[Any, int]:
@@ -266,10 +284,12 @@ def _layout(database: StateDatabase) -> tuple[list[Any], list[Any], list[str]]:
 
 
 def _apply(database: StateDatabase, text: str) -> None:
-    """Apply a schema's text as a start does (`store.apply_schema`): one transaction under the schema's lock."""
+    """Apply a schema's text as the migration does (`annotator.state.migrate`): as the migrator, in one transaction under
+    the migration's lock."""
     schema = Template(text).substitute(project_states=", ".join(f"'{s}'" for s in ProjectState), task_states=", ".join(f"'{s}'" for s in TaskState))
     with _connect(database) as conn, conn.transaction():
-        conn.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEMA_LOCK,))
+        conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(database.migrator_role)))
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (MIGRATION_LOCK,))
         conn.execute(schema.encode())
 
 
@@ -294,17 +314,20 @@ async def test_a_column_an_earlier_function_computed_is_computed_again_for_every
     state_settings: AnnotatorSettings, state_database: StateDatabase
 ) -> None:
     """A row written while a generated column called an earlier function holds what that function computed; the next
-    start makes the column again from the current one, so the OLD row answers the current function, drops the earlier
-    function, and a start after that finds everything current and changes nothing."""
+    migration makes the column again from the current one, so the OLD row answers the current function, drops the
+    earlier function, and a migration and a start after that find everything current and change nothing."""
     await _with_a_tagged_draft(state_settings)
     with _connect(state_database) as conn:
+        # As an earlier release's migration made it, as the migrator, and marked a revision before this image's.
+        conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(state_database.migrator_role)))
         conn.execute("ALTER TABLE drafts DROP COLUMN work_tags")
         conn.execute("CREATE FUNCTION annotator_work_tags_v0(document jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE STRICT AS 'SELECT ''[]''::jsonb'")
         conn.execute("ALTER TABLE drafts ADD COLUMN work_tags jsonb GENERATED ALWAYS AS (annotator_work_tags_v0(document)) STORED")
     stale = _work_tags(state_database)
 
-    await _open_and_close(state_settings)
+    _apply_again(state_database)
     converged, layout = _work_tags(state_database), _layout(state_database)
+    state_database.migrate()
     await _open_and_close(state_settings)
 
     assert (stale[0], converged[0]) == ([], [SAID])

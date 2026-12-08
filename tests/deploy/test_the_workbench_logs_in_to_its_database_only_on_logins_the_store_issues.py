@@ -4,8 +4,11 @@ store issues it, which the store drops when its lease ends.
 A real PostgreSQL that requires a password for every login, as the platform's does, provisioned by the PostgreSQL
 fixture's own script (`deploy/fixtures/postgres/chart/files/provision.sql`, with the fixture's values) as its Job runs
 it; a real OpenBao holding the workbench's objects as `deploy/openbao-client.yaml` declares them (`tests.openbao`), its
-database engine pointed at this server. The annotator serves a project over HTTP on its issued login, and the viewer's
-descriptor reads work on theirs. The development OpenFGA, which connects as one fixed user, serves on that user's
+database engine pointed at this server. The database starts as the image before schema revisions left it (its tables
+made by the annotator role, which owned the database, `services/annotator/tests/fixtures/schema_before_revisions.sql`);
+the provisioning converges, the release's migration Job runs on the migrator's issued login, and with no other step the
+migrator owns every table and the annotator's issued login can alter and drop none. The annotator then serves the
+project made before and a new one over HTTP on its issued login, and the viewer's descriptor reads work on theirs. The development OpenFGA, which connects as one fixed user, serves on that user's
 password as the store's static role rotates it, read by its sidecar's own script
 (`deploy/fixtures/openfga/chart/files/pgpass.sh`), with no restart, until the release's pre-delete hook ends it
 (`files/retire-login.sql`).
@@ -13,12 +16,14 @@ password as the store's static role rotates it, read by its sidecar's own script
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from string import Template
 from typing import Any
 
 import httpx
@@ -26,9 +31,12 @@ import psycopg
 import pytest
 import yaml
 from fastapi.testclient import TestClient
+from psycopg import sql
 from psycopg_pool import ConnectionPool
 
-from annotator.core.config import get_annotator_settings
+from annotator.core.config import MigrateSettings, get_annotator_settings
+from annotator.projects.models import ProjectState, TaskState
+from annotator.state.migrate import migrate
 from tests.identity import ServiceAccountIssuer
 from tests.openbao import OpenBaoServer, WorkbenchStore, openbao_binary
 from tests.openfga import openfga_binary
@@ -40,6 +48,7 @@ from workbench.governed.secret_store import PoolLogin, PoolLogins, StoreLogin
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "deploy" / "fixtures" / "postgres" / "chart"
+BEFORE_REVISIONS = ROOT / "services" / "annotator" / "tests" / "fixtures" / "schema_before_revisions.sql"
 PGPASS = ROOT / "deploy" / "fixtures" / "openfga" / "chart" / "files" / "pgpass.sh"
 RETIRE = ROOT / "deploy" / "fixtures" / "openfga" / "chart" / "files" / "retire-login.sql"
 SUPERUSER_PASSWORD = "the-platform-dba"
@@ -59,7 +68,10 @@ def _provision(server: PostgresServer, store: WorkbenchStore, tmp_path: Path) ->
     values = yaml.safe_load((FIXTURE / "values.yaml").read_text())["workbench"]
     password = tmp_path / "issuer-password"
     password.write_text(store.issuer_passwords[values["database"]])
-    variables = {**{name: values[name] for name in ("database", "owner", "reader", "fga", "issuer")}, "issuer_password_file": str(password)}
+    variables = {
+        **{name: values[name] for name in ("database", "migrator", "annotator", "reader", "fga", "issuer")},
+        "issuer_password_file": str(password),
+    }
     subprocess.run(  # noqa: S603 - argv is a literal around the pinned binary
         [
             str(server.tree / "bin" / "psql"),
@@ -84,13 +96,88 @@ def _refused(server: PostgresServer, role: str, password: str, database: str = "
 
 def _issued(server: PostgresServer, values: dict[str, Any]) -> dict[str, str]:
     """Each login role the store has issued and not yet dropped, with the base role it is a member of."""
+    bases = [values["migrator"], values["annotator"], values["reader"]]
     with psycopg.connect(host="127.0.0.1", port=server.port, user=server.user, password=SUPERUSER_PASSWORD, dbname="annotator") as conn:
         rows = conn.execute(
             "SELECT r.rolname, b.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member JOIN pg_roles b ON b.oid = m.roleid"
-            " WHERE b.rolname = ANY(%s) AND r.rolname <> %s",
-            ([values["owner"], values["reader"]], values["issuer"]),
+            " WHERE b.rolname = ANY(%s) AND NOT r.rolname = ANY(%s)",
+            (bases, [*bases, values["issuer"]]),
         ).fetchall()
     return {str(login): str(base) for login, base in rows}
+
+
+def _as_the_image_before_revisions_left_it(server: PostgresServer, values: dict[str, Any]) -> None:
+    """The database as the image before schema revisions left it on the estate: owned by the annotator role, which made
+    every table at its start, holding a project."""
+    schema = Template(BEFORE_REVISIONS.read_text()).substitute(
+        project_states=", ".join(f"'{s}'" for s in ProjectState), task_states=", ".join(f"'{s}'" for s in TaskState)
+    )
+    project = {"project_id": "before", "tenant": "local", "slug": "before", "state": "draft"}
+    annotator = sql.Identifier(values["annotator"])
+    with psycopg.connect(host="127.0.0.1", port=server.port, user=server.user, password=SUPERUSER_PASSWORD, dbname=values["database"], autocommit=True) as conn:
+        conn.execute(sql.SQL("ALTER DATABASE {} OWNER TO {}").format(sql.Identifier(values["database"]), annotator))
+    with psycopg.connect(host="127.0.0.1", port=server.port, user=server.user, password=SUPERUSER_PASSWORD, dbname=values["database"], autocommit=True) as conn:
+        conn.execute(sql.SQL("SET ROLE {}").format(annotator))
+        conn.execute(schema.encode())
+        conn.execute(
+            "INSERT INTO projects (project_id, tenant, state, created_at, document) VALUES ('before', 'local', 'draft', now(), %s)", (json.dumps(project),)
+        )
+
+
+#: Every object in the database a role owns: relations of every kind, functions, types, schemas, and the database.
+_OWNED = """
+SELECT format('relation %%s.%%s', c.relnamespace::regnamespace, c.relname) FROM pg_class c WHERE c.relowner = to_regrole(%(role)s)
+UNION ALL SELECT format('function %%s', p.oid::regprocedure) FROM pg_proc p WHERE p.proowner = to_regrole(%(role)s)
+UNION ALL SELECT format('type %%s', t.oid::regtype) FROM pg_type t WHERE t.typowner = to_regrole(%(role)s)
+UNION ALL SELECT format('schema %%s', n.nspname) FROM pg_namespace n WHERE n.nspowner = to_regrole(%(role)s)
+UNION ALL SELECT format('database %%s', d.datname) FROM pg_database d WHERE d.datdba = to_regrole(%(role)s)
+"""
+
+
+def _ddl_refused(server: PostgresServer, store: WorkbenchStore, values: dict[str, Any], tmp_path: Path) -> dict[str, bool]:
+    """Whether the annotator's issued login, acting as the annotator as a pod does, is refused each change of the schema
+    (a table's, a function's, a sequence's, a trigger, a temporary table) and each write of the revision the Job keeps.
+    The writes name no row, so a privilege granted would show as a statement admitted, not as data changed."""
+    login = store.settings(tmp_path, "annotator")
+    logins = PoolLogins(
+        PoolLogin(
+            store=StoreLogin(
+                address=login["WORKBENCH_SECRET_STORE_ADDR"],
+                role=login["WORKBENCH_SECRET_STORE_ROLE"],
+                auth_mount=login["WORKBENCH_SECRET_STORE_AUTH_MOUNT"],
+                token_file=Path(login["WORKBENCH_SECRET_STORE_TOKEN_FILE"]),
+            ),
+            logins=f"{store.database}/creds/annotator",
+            role=values["annotator"],
+        )
+    )
+    statements = {
+        "alter": "ALTER TABLE tasks ADD COLUMN planted text",
+        "drop": "DROP TABLE drafts",
+        "create": "CREATE TABLE planted (id int)",
+        "schema": "CREATE SCHEMA planted",
+        "truncate": "TRUNCATE drafts",
+        "trigger": "CREATE TRIGGER planted BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()",
+        "replace function": "CREATE OR REPLACE FUNCTION annotator_drop_superseded(base text) RETURNS void LANGUAGE sql AS 'SELECT 1'",
+        # Replacing a function needs CREATE on its schema as well as its ownership; altering one needs its ownership alone.
+        "alter function": "ALTER FUNCTION annotator_drop_superseded(text) SET work_mem = '64kB'",
+        "alter sequence": "ALTER SEQUENCE descriptor_revisions RESTART",
+        "temporary table": "CREATE TEMPORARY TABLE planted (id int)",
+        "insert revision": "INSERT INTO schema_revision (revision, digest, applied_at) SELECT 2, '', now() WHERE false",
+        "update revision": "UPDATE schema_revision SET revision = revision + 1 WHERE false",
+        "delete revision": "DELETE FROM schema_revision WHERE false",
+    }
+    refused: dict[str, bool] = {}
+    for name, statement in statements.items():
+        with psycopg.connect(
+            host="127.0.0.1", port=server.port, dbname=values["database"], options=f"-c role={values['annotator']}", autocommit=True, **logins.kwargs()
+        ) as conn:
+            try:
+                conn.execute(statement.encode())
+                refused[name] = False
+            except psycopg.errors.InsufficientPrivilege:
+                refused[name] = True
+    return refused
 
 
 def test_the_workbench_serves_on_issued_logins_and_its_roles_take_no_password(
@@ -100,15 +187,32 @@ def test_the_workbench_serves_on_issued_logins_and_its_roles_take_no_password(
     store = WorkbenchStore(openbao, cluster, databases={"annotator": url})
     try:
         values = _provision(database, store, tmp_path)
+        _as_the_image_before_revisions_left_it(database, values)
         _provision(database, store, tmp_path)  # converges again, as on every upgrade
-        state = {
+        address = {
             "ANNOTATOR_STATE_HOST": "127.0.0.1",
             "ANNOTATOR_STATE_PORT": str(database.port),
             "ANNOTATOR_STATE_DATABASE": values["database"],
             "ANNOTATOR_STATE_SSLMODE": "disable",
+        }
+        # The release's migration Job, on the login the store issues its own ServiceAccount as the migrator.
+        migrated = migrate(
+            MigrateSettings.model_validate(
+                {
+                    **address,
+                    "ANNOTATOR_STATE_LOGINS": f"{store.database}/creds/migrator",
+                    "ANNOTATOR_STATE_ROLE": values["migrator"],
+                    "ANNOTATOR_MIGRATE_REQUEST_ROLE": values["annotator"],
+                    "ANNOTATOR_STATE_DESCRIPTOR_READER": values["reader"],
+                    **store.settings(tmp_path, "migrate"),
+                }
+            )
+        )
+        refused = _ddl_refused(database, store, values, tmp_path)
+        state = {
+            **address,
             "ANNOTATOR_STATE_LOGINS": f"{store.database}/creds/annotator",
-            "ANNOTATOR_STATE_ROLE": values["owner"],
-            "ANNOTATOR_STATE_DESCRIPTOR_READER": values["reader"],
+            "ANNOTATOR_STATE_ROLE": values["annotator"],
             **store.settings(tmp_path, "annotator"),
         }
         for name, value in state.items():
@@ -133,8 +237,8 @@ def test_the_workbench_serves_on_issued_logins_and_its_roles_take_no_password(
         descriptors = PostgresDescriptors(reads)
         with TestClient(app) as client:
             try:
+                before = client.get("/projects/before")
                 created = client.post("/projects", json={"tenant": "local", "slug": "letters"})
-                ready = client.get("/readyz")
                 unset = descriptors.revision("scans~nothing")
                 logins = _issued(database, values)
                 # The store ends every login before its lease does, as its operator's revoke or a lease's end does: the
@@ -147,21 +251,23 @@ def test_the_workbench_serves_on_issued_logins_and_its_roles_take_no_password(
         renewed = _issued(database, values)
         with psycopg.connect(host="127.0.0.1", port=database.port, user=database.user, password=SUPERUSER_PASSWORD, dbname="annotator") as conn:
             owners = {row[0] for row in conn.execute("SELECT tableowner FROM pg_tables WHERE schemaname = 'public'").fetchall()}
+            annotator_owns = [row[0] for row in conn.execute(_OWNED, {"role": values["annotator"]}).fetchall()]
             # Set a password on a base role as a DBA might by mistake: it still logs in as nobody.
             conn.execute(f"ALTER ROLE \"{values['reader']}\" PASSWORD 'guessable'".encode())
             conn.commit()
-        refused = {role: _refused(database, role, "guessable") for role in (values["owner"], values["reader"])}
+        refused_logins = {role: _refused(database, role, "guessable") for role in (values["migrator"], values["annotator"], values["reader"])}
     finally:
         get_annotator_settings.cache_clear()
         store.close()
 
-    assert (created.status_code, again.status_code) == (201, 201), (created.text, again.text)
-    assert ready.json()["components"]["descriptor_reader"] == "granted"
+    assert migrated.revision is not None
+    assert [name for name, was_refused in refused.items() if not was_refused] == []
+    assert (owners, annotator_owns) == ({values["migrator"]}, [])
+    assert (before.status_code, created.status_code, again.status_code) == (200, 201, 201), (before.text, created.text, again.text)
     assert (unset, still_unset) == (None, None)
-    assert set(logins.values()) == set(renewed.values()) == {values["owner"], values["reader"]}
+    assert set(logins.values()) == set(renewed.values()) == {values["annotator"], values["reader"]}
     assert not set(logins) & set(renewed)
-    assert owners == {values["owner"]}
-    assert refused == {values["owner"]: True, values["reader"]: True}
+    assert refused_logins == {values["migrator"]: True, values["annotator"]: True, values["reader"]: True}
 
 
 def _free_port() -> int:

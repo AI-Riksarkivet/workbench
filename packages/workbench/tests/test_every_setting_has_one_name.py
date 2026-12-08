@@ -14,7 +14,7 @@ import pytest
 from pydantic import ValidationError
 from pydantic_settings import BaseSettings, SettingsError
 
-from annotator.core.config import AnnotatorSettings
+from annotator.core.config import AnnotatorSettings, MigrateSettings
 from search.core.config import SearchSettings
 from viewer.core.config import ViewerSettings
 from workbench.config import Settings
@@ -35,7 +35,7 @@ def _read(cls: type[BaseSettings]) -> dict[str, object] | str:
         return f"refused: {type(exc).__name__}"
 
 
-CLASSES = [Settings, MediaSettings, ViewerSettings, SearchSettings, AnnotatorSettings, WriterSettings]
+CLASSES = [Settings, MediaSettings, ViewerSettings, SearchSettings, AnnotatorSettings, WriterSettings, MigrateSettings]
 #: What a pod's environment holds besides the settings: the platform's, other services', names no setting has.
 NOISE = {
     "HOSTNAME": "pod-1",
@@ -56,6 +56,15 @@ def _required(cls: type[BaseSettings], tmp_path: Path, monkeypatch: pytest.Monke
         monkeypatch.setenv("WORKBENCH_FGA_API_URL", "http://fga.example")
         monkeypatch.setenv("WORKBENCH_FGA_ORGS_FILE", str(tmp_path / "orgs.json"))
         monkeypatch.setenv("WORKBENCH_SOURCES_FILE", str(tmp_path / "sources.json"))
+    if cls is MigrateSettings:
+        # The migration Job's required names, a loopback database's.
+        for name, value in {
+            "ANNOTATOR_STATE_HOST": "127.0.0.1",
+            "ANNOTATOR_STATE_USER": "postgres",
+            "ANNOTATOR_STATE_SSLMODE": "disable",
+            "ANNOTATOR_MIGRATE_REQUEST_ROLE": "annotator",
+        }.items():
+            monkeypatch.setenv(name, value)
 
 
 @pytest.mark.parametrize("cls", CLASSES)

@@ -1,0 +1,100 @@
+{{- /*
+The annotator's schema, applied once a release before its pods roll (`python -m annotator.state.migrate`): the Job logs
+in to the secret store as its own ServiceAccount (`<release>-annotator-migrate`), is issued a login as `state.migratorRole`,
+which owns the schema, applies every change the image's revision carries in one transaction behind an advisory lock,
+grants `state.role` (the pods' role) reads and writes of the rows and nothing more, and `state.descriptorReader.role` its
+one read, and ends its store login when it ends. A pod changes nothing in the schema; it refuses to start at any
+revision but its image's.
+
+A pre-install and pre-upgrade hook, so Helm runs it to completion before it changes the Deployment and fails the
+release when it fails (its retries spent, or past `state.migrate.deadlineSeconds`), leaving the pods as they were; Argo CD
+maps the same hook to PreSync, which blocks the sync the same way. Its ServiceAccount is a hook too, so it exists before
+the Job on a first install, and it exists only around a run: the identity the store issues the migrator's logins to is
+deleted with the Job's success, and with its failure, so between releases no pod can name it. Helm deletes a hook by
+`hook-succeeded` only once every hook of the event has run (`pkg/action/hooks.go`, v3.22.0: after the loop, and for the
+hooks before a failed one), and Argo CD only once the whole sync has succeeded, so the ServiceAccount outlives the Job's
+pods either way. The Job is kept on failure, so its refusal can be read; a run at the image's revision applies nothing.
+*/ -}}
+{{- $r := .Release.Name -}}
+{{- $state := .Values.state -}}
+{{- $s := .Values.secretStore -}}
+{{- if eq (toString $state.migratorRole) (toString $state.role) }}{{ fail "state.migratorRole must be a role of its own, not state.role: the pods' role owns nothing and holds no DDL" }}{{ end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $r }}-annotator-migrate
+  labels:
+    {{- include "annotator.selector" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "annotator.name" . }}-migrate
+  labels:
+    {{- include "annotator.selector" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: {{ $state.migrate.deadlineSeconds | int }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: workbench
+        app.kubernetes.io/instance: {{ $r }}
+        app.kubernetes.io/component: annotator-migrate
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ $r }}-annotator-migrate
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ required "image.tag must be set" .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["python", "-m", "annotator.state.migrate"]
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - { name: ANNOTATOR_STATE_HOST, value: {{ required "state.host: the PostgreSQL the annotator keeps its state on, which the platform provides" $state.host | quote }} }
+            - { name: ANNOTATOR_STATE_PORT, value: {{ $state.port | quote }} }
+            - { name: ANNOTATOR_STATE_DATABASE, value: {{ $state.database | quote }} }
+            - { name: ANNOTATOR_STATE_LOGINS, value: {{ printf "%s/creds/%s" $s.database (required "secretStore.logins.migrator: the store's database role that issues the migrator's logins" $s.logins.migrator) | quote }} }
+            - { name: ANNOTATOR_STATE_ROLE, value: {{ required "state.migratorRole: the base role that owns the annotator's schema" $state.migratorRole | quote }} }
+            - { name: ANNOTATOR_STATE_SSLMODE, value: "verify-full" }
+            - { name: ANNOTATOR_STATE_CA_FILE, value: /var/run/secrets/annotator/state-ca/ca.crt }
+            - { name: ANNOTATOR_MIGRATE_REQUEST_ROLE, value: {{ required "state.role: the base role the annotator's sessions act as" $state.role | quote }} }
+            - { name: ANNOTATOR_MIGRATE_LOCK_TIMEOUT_SECONDS, value: {{ $state.migrate.lockTimeoutSeconds | quote }} }
+            {{- with $state.descriptorReader.role }}
+            - { name: ANNOTATOR_STATE_DESCRIPTOR_READER, value: {{ . | quote }} }
+            {{- end }}
+            {{- include "workbench.secretStoreEnv" (list . "migrate") | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- include "workbench.secretStoreMount" . | nindent 12 }}
+            - { name: state-ca, mountPath: /var/run/secrets/annotator/state-ca, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: "64Mi" } }
+        {{- include "workbench.secretStoreVolume" . | nindent 8 }}
+        # The certificate authority the state database's certificate is verified against, alone.
+        - name: state-ca
+          secret:
+            secretName: {{ required "state.ca.name: the Secret holding the CA the state database's certificate is verified against" $state.ca.name }}
+            items: [{ key: {{ $state.ca.key }}, path: ca.crt }]

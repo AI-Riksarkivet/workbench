@@ -20,6 +20,9 @@ clients:
     # token's end.
     roles:
       annotator: {serviceAccount: workbench-annotator, audience: workbench-secret-store, policies: [state], tokenTtl: 1h, tokenMaxTtl: 1h}
+      # The release's migration Job (`chart/templates/annotator-migrate.yaml`), run once a release before the pods roll:
+      # the one identity issued a login as the migrator, which owns the annotator's schema.
+      migrate: {serviceAccount: workbench-annotator-migrate, audience: workbench-secret-store, policies: [migrate], tokenTtl: 1h, tokenMaxTtl: 1h}
       viewer: {serviceAccount: workbench-viewer, audience: workbench-secret-store, policies: [descriptors, media-links], tokenTtl: 1h, tokenMaxTtl: 1h}
       search: {serviceAccount: workbench-search, audience: workbench-secret-store, policies: [descriptors], tokenTtl: 1h, tokenMaxTtl: 1h}
       # The PostgreSQL fixture's provisioning Job (`deploy/fixtures/postgres`), which reads the issuer's password the
@@ -29,6 +32,8 @@ clients:
       openfga: {serviceAccount: workbench-openfga, audience: workbench-secret-store, policies: [openfga], tokenTtl: 5m, tokenMaxTtl: 5m}
     policies:
       state: {"clients/workbench/database/creds/annotator": [read]}
+      # The Job ends its store token when its run ends, and with it the login issued under it.
+      migrate: {"clients/workbench/database/creds/migrator": [read], "auth/token/revoke-self": [update]}
       descriptors: {"clients/workbench/database/creds/descriptor-reader": [read]}
       # The one login the development OpenFGA shares, which the store rotates: read, never rotated on demand.
       openfga: {"clients/workbench/database/static-creds/openfga": [read], "auth/token/revoke-self": [update]}
@@ -51,6 +56,14 @@ clients:
           annotator:
             creationStatements:
               - "CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' CONNECTION LIMIT 16 IN ROLE annotator;"
+            revocationStatements: ["DROP ROLE IF EXISTS \"{{name}}\";"]
+            defaultTtl: 15m
+            maxTtl: 1h
+          # The migration Job's login, a member of the migrator, which owns the schema: two connections at most (one run,
+          # and a second waiting on its lock).
+          migrator:
+            creationStatements:
+              - "CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' CONNECTION LIMIT 2 IN ROLE annotator_migrator;"
             revocationStatements: ["DROP ROLE IF EXISTS \"{{name}}\";"]
             defaultTtl: 15m
             maxTtl: 1h

@@ -223,13 +223,28 @@ for database in annotator; do
     pg createdb -h "$LOOPBACK" -p "$STATE_PORT" -U postgres "$database"
   fi
 done
-# The role the viewer and search read the descriptors people set as (SELECT on that one table, which the annotator
-# grants at its start), as the deployment's Postgres fixture makes it; the loopback trusts it, so it has no password.
+# The role the viewer and search read the descriptors people set as (SELECT on that one table, which the migration
+# grants), as the deployment's Postgres fixture makes it; the loopback trusts it, so it has no password. And the role the
+# annotator's requests act as, which owns nothing and may create nothing.
 if [ "$(pg psql -h "$LOOPBACK" -p "$STATE_PORT" -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'descriptor_reader'")" != 1 ]; then
   pg psql -q -h "$LOOPBACK" -p "$STATE_PORT" -U postgres -c "CREATE ROLE descriptor_reader LOGIN CONNECTION LIMIT 16"
 fi
+if [ "$(pg psql -h "$LOOPBACK" -p "$STATE_PORT" -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'annotator'")" != 1 ]; then
+  pg psql -q -h "$LOOPBACK" -p "$STATE_PORT" -U postgres -c "CREATE ROLE annotator NOLOGIN"
+fi
+# A temporary table is an object its creator owns, so no role but the schema's owner may make one, as the fixture has it.
+pg psql -q -h "$LOOPBACK" -p "$STATE_PORT" -U postgres -c "REVOKE TEMPORARY ON DATABASE annotator FROM PUBLIC"
 export ANNOTATOR_STATE_HOST="$LOOPBACK" ANNOTATOR_STATE_PORT="$STATE_PORT" ANNOTATOR_STATE_DATABASE=annotator \
-  ANNOTATOR_STATE_USER=postgres ANNOTATOR_STATE_SSLMODE=disable ANNOTATOR_STATE_DESCRIPTOR_READER=descriptor_reader
+  ANNOTATOR_STATE_USER=postgres ANNOTATOR_STATE_SSLMODE=disable
+# The release's migration, as a release runs it before its pods start: here as the loopback superuser, the local
+# database's administrator, which owns the schema; the annotator then acts as `annotator`.
+if ! ANNOTATOR_MIGRATE_REQUEST_ROLE=annotator ANNOTATOR_STATE_DESCRIPTOR_READER=descriptor_reader uv run --no-sync python -m annotator.state.migrate; then
+  echo "the annotator's schema could not be migrated; stopping" >&2
+  trap - INT TERM
+  stop
+  exit 1
+fi
+export ANNOTATOR_STATE_ROLE=annotator
 export WORKBENCH_DESCRIPTORS_HOST="$LOOPBACK" WORKBENCH_DESCRIPTORS_PORT="$STATE_PORT" \
   WORKBENCH_DESCRIPTORS_DATABASE=annotator WORKBENCH_DESCRIPTORS_USER=descriptor_reader WORKBENCH_DESCRIPTORS_SSLMODE=disable
 

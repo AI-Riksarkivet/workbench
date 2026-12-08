@@ -38,6 +38,7 @@ from annotator.api.security import authenticate, current_subject, get_authorizer
 from annotator.api.v1.endpoints import descriptors, project_events
 from annotator.core.config import AnnotatorSettings
 from annotator.projects.models import AnnotationProject, ItemSource, MediaRef, ProjectState, Task, TaskState
+from annotator.state.migrate import MigrationRefused
 from annotator.state.store import AnnotatorStore
 from tests.films import write_films, write_frames
 from tests.media_catalog import RefusingCatalog, namespace_client, write_table
@@ -149,7 +150,8 @@ def people(
         ("user:keycloak~rex", "annotator", "project:p1"),
     )
     reader = state_database.reader()
-    settings = AnnotatorSettings.model_validate({**state_database.env(), "WORKBENCH_SOURCES": _sources(tmp_path), "ANNOTATOR_STATE_DESCRIPTOR_READER": reader})
+    state_database.migrate(reader=reader)
+    settings = AnnotatorSettings.model_validate({**state_database.env(), "WORKBENCH_SOURCES": _sources(tmp_path)})
     # The archive's catalog lists rex every table and refuses him the frames' rows; the lake's answers each table's uuid.
     archive, refusing, lake = (
         RefusingCatalog(tmp_path / "archive"),
@@ -365,29 +367,23 @@ def test_the_saver_and_every_reader_who_names_the_revision_see_a_save_and_a_clea
     assert (plain, unnamed, named, cleared > revision, after) == (False, False, True, True, False)
 
 
-@pytest.mark.asyncio
-async def test_the_annotator_serves_without_the_reader_role_says_so_and_grants_it_once_the_role_exists(
-    state_settings: AnnotatorSettings, state_database: StateDatabase, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_the_migration_refuses_a_reader_that_does_not_exist_and_grants_it_the_descriptors_alone_once_it_does(state_database: StateDatabase) -> None:
+    """The descriptor reader is the platform's to make; the release's migration grants it SELECT on the descriptors and
+    nothing else, and refuses to finish, naming it, while it does not exist."""
     role = f"later_{state_database.database.removeprefix('test_')}"[:63]
-    settings = state_settings.model_copy(update={"state_descriptor_reader": role})
 
-    store = await AnnotatorStore.open(settings)
-    try:
-        project = await store.create_project(AnnotationProject(project_id="p9", tenant="acme", slug="films"))
-        before = store.descriptor_reader
-        with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
-            conn.execute(f'CREATE ROLE "{role}" LOGIN'.encode())
-        await store.grant_descriptor_reads()
-        after = store.descriptor_reader
-    finally:
-        await store.close()
+    with pytest.raises(MigrationRefused) as missing:
+        state_database.migrate(reader=role)
+    with state_database.connect() as conn:
+        conn.execute(f'CREATE ROLE "{role}" LOGIN'.encode())
+    state_database.migrate(reader=role)
+    with psycopg.connect(host=state_database.host, port=state_database.port, user=role, dbname=state_database.database, autocommit=True) as conn:
+        read = conn.execute("SELECT count(*) FROM descriptors").fetchone()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT count(*) FROM tasks")
 
-    missing = f"role {role} does not exist: the viewer and search read no descriptor a person set"
-    assert (project.project_id, before, after) == ("p9", missing, "granted")
-    assert [r.getMessage() for r in caplog.records if r.name == "annotator.state.store"] == [
-        f"the role {role} the descriptors are read as does not exist: the viewer and search read no descriptor a person set"
-    ]
+    assert str(missing.value).startswith(f"the descriptor reader {role} does not exist: the platform makes it with the database")
+    assert read == (0,)
 
 
 @pytest.mark.parametrize(

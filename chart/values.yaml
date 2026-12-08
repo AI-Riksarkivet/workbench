@@ -146,27 +146,38 @@ storeIdentity:
 
 # The annotator's own state: its projects, tasks, drafts and claims are rows in a database of a PostgreSQL the platform
 # provides and this release is given by address, as it is given OpenFGA; it renders no database and needs no operator
-# (development: `deploy/fixtures/postgres`). The database and its base roles exist before the release is installed; the
-# annotator applies its own schema at start. No password is mounted: each new connection logs in with a login the
-# secret store issues the pod (`secretStore.logins`), a role of its own that is a member of `role` and that the store
-# drops when its lease ends, and every session acts as `role`. The server's certificate is verified against `ca` on
+# (development: `deploy/fixtures/postgres`). The database and its base roles exist before the release is installed, the
+# database owned by `migratorRole`. The release's migration Job (`<release>-annotator-migrate`, a hook run before the
+# pods roll on every install and upgrade) applies the schema as `migratorRole`, which owns it, and grants `role` reads
+# and writes of the rows and nothing more; each pod checks the schema's revision at start and changes none of it. No
+# password is mounted: each new connection logs in with a login the secret store issues the pod (`secretStore.logins`),
+# a role of its own that is a member of `role` (the Job's of `migratorRole`) and that the store drops when its lease
+# ends, and every session acts as that base role. The server's certificate is verified against `ca` on
 # every connection (`verify-full`).
 state:
   # The server's name, which its certificate must carry. Required.
   host: ""
   port: 5432
   database: annotator
-  # The base role the annotator's sessions act as, which owns the database and logs in as nobody.
+  # The base role the annotator's sessions act as, which owns nothing, may create nothing, and logs in as nobody.
   role: annotator
+  # The base role the migration Job's session acts as, which owns the database and its schema and logs in as nobody: a
+  # member of `role`, so the Job can take over what `role` owns in a database an earlier image made.
+  migratorRole: annotator_migrator
   # The Secret holding the certificate authority the server's certificate is verified against. Required.
   ca:
     name: ""
     key: ca.crt
+  # How long the migration Job waits for a lock a request holds before it fails and runs again, and how long one run
+  # may take in all (its pod's `activeDeadlineSeconds`).
+  migrate:
+    lockTimeoutSeconds: 10
+    deadlineSeconds: 600
   # How long one statement may run, waiting included, and how long it may wait for another request's lock, before the
-  # database cancels it and the request answers 503. The schema the annotator applies at start is exempt.
+  # database cancels it and the request answers 503. The migration Job is exempt from the statement timeout.
   statementTimeoutSeconds: 30
   lockTimeoutSeconds: 10
-  # The base role the viewer and search read the descriptors people set as, from this database: the annotator's schema
+  # The base role the viewer and search read the descriptors people set as, from this database: the migration Job
   # grants it SELECT on that table alone, and each of the two pods logs in on a login the store issues as its member
   # (`secretStore.logins.descriptorReader`). Like the annotator's own role, the platform makes it; empty, neither reads
   # them, and a dataset only a person described is a plain table there.
@@ -190,12 +201,14 @@ secretStore:
     key: ca.crt
   roles:
     annotator: client.workbench.annotator
+    migrate: client.workbench.migrate
     viewer: client.workbench.viewer
     search: client.workbench.search
   # The database engine's mount; each pod reads its login at `<database>/creds/<logins.*>`.
   database: clients/workbench/database
   logins:
     annotator: annotator
+    migrator: migrator
     descriptorReader: descriptor-reader
   transit: clients/workbench/transit
   mediaLinkKey: media-links

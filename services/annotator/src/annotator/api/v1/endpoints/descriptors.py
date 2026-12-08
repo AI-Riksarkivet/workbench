@@ -340,7 +340,6 @@ async def set_descriptor(
     await require_write(authz, handle.source, write_scope(handle, current, declared, gone), caller, subject)
     tables = sorted(declared.tables_named())
     identities = await run_in_threadpool(lambda: {table: handle.table_identity(table) for table in tables})
-    await store.grant_descriptor_reads()
     record = PersonDescriptor.model_construct(
         dataset=handle.id, source=handle.source.name, answers=payload.answers, declared=declared, tables=identities, set_by=subject
     )
@@ -377,7 +376,6 @@ async def clear_descriptor(dataset: DatasetPath, caller: CallerDep, state: State
         raise _not_yours(handle)
     if record.set_by != subject:
         await require_write(authz, handle.source, write_scope(handle, record, None, gone), caller, subject)
-    await store.grant_descriptor_reads()
     revision = await store.clear_descriptor(handle.id, expected=record.revision)
     if revision is None:
         raise ConflictError(f"the descriptor of dataset {handle.id!r} changed while you cleared it: read it again")

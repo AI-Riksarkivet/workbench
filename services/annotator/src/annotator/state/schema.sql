@@ -1,7 +1,9 @@
--- The annotator's own state: its projects, the tasks sent into them, each task's draft. Applied at every start, inside
--- one transaction holding an advisory lock (`annotator.state.store.apply_schema`), so it is written to be re-run.
--- `$project_states` and `$task_states` are filled from the `ProjectState` and `TaskState` enums at apply time, so the
--- checks below cannot drift from the models; a literal dollar sign is written `$$`.
+-- The annotator's own state: its projects, the tasks sent into them, each task's draft. Applied once a release by the
+-- release's migration Job (`annotator.state.migrate`), as the migrator role that owns every object here, inside one
+-- transaction holding an advisory lock, so it is written to be re-run: the Job applies it over a database at any earlier
+-- revision, and a pod applies nothing (it checks the revision `schema_revision` holds). `$project_states` and
+-- `$task_states` are filled from the `ProjectState` and `TaskState` enums at apply time, so the checks below cannot drift
+-- from the models; a literal dollar sign is written `$$`.
 --
 -- Each row holds its Pydantic document whole (`document`), beside the few columns a query filters, sorts or locks on.
 -- The document is authoritative; every column is written from it in the same statement.
@@ -78,7 +80,8 @@ CREATE INDEX IF NOT EXISTS tasks_of_project ON tasks (project_id, task_id);
 --     Every function named by a base this file declares and no longer current is dropped once the columns have moved on.
 -- Each convergence drops a column and adds it again, which takes one of a table's 1,600 column numbers for good (a
 -- dropped column keeps its number), so it must happen only on a real change; the comparisons above make it so.
--- All of it runs inside the schema's transaction under its advisory lock (`apply_schema`), so a start converges alone.
+-- All of it runs inside the migration's transaction under its advisory lock (`annotator.state.migrate`), so a run
+-- converges alone.
 CREATE OR REPLACE FUNCTION annotator_declare_function(base text, args text, returns text, body text) RETURNS text
     LANGUAGE plpgsql AS $$fn$$
 DECLARE
@@ -369,7 +372,7 @@ CREATE TABLE IF NOT EXISTS descriptors (
 -- a row the project already holds adds nothing (`AnnotatorStore.send_tasks`, `ON CONFLICT DO NOTHING`). The dataset is
 -- the item's own name for it, canonical: a send writes the dataset an item comes from into its source
 -- (`annotator.corpus.item_dataset`: its `where`, else the deployment's default), and an item an earlier release sent
--- naming none is given the deployment's default here (`annotator.default_dataset`, which `apply_schema` sets for this
+-- naming none is given the deployment's default here (`annotator.default_dataset`, which the migration sets for this
 -- transaction), so "the default" and the default's name are one value. Applied last, once every table it reads exists.
 UPDATE tasks SET document = jsonb_set(document, '{source,where}', to_jsonb(current_setting('annotator.default_dataset', true)))
 WHERE dataset IS NULL AND unit IS NOT NULL AND coalesce(current_setting('annotator.default_dataset', true), '') <> '';
@@ -406,3 +409,17 @@ BEGIN
     END IF;
 END
 $$do$$;
+
+-- The helpers above change tables, and only the role that owns them may: no other role calls them.
+REVOKE EXECUTE ON FUNCTION annotator_declare_function(text, text, text, text), annotator_drop_superseded(text),
+    annotator_declare_generated(text, text, text, text) FROM PUBLIC;
+
+-- The revision this schema is at, one row, written by the migration in the transaction that applies the schema
+-- (`annotator.state.migrate.REVISION`, and the digest of the rendered script), and read by every pod at its start, which
+-- refuses a schema behind or ahead of its image. The request role may read it and nothing more.
+CREATE TABLE IF NOT EXISTS schema_revision (
+    one        boolean     PRIMARY KEY DEFAULT true CHECK (one),
+    revision   integer     NOT NULL CHECK (revision >= 1),
+    digest     text        NOT NULL,
+    applied_at timestamptz NOT NULL
+);

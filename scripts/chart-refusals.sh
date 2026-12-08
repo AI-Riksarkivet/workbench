@@ -160,6 +160,7 @@ refuses "route.doors: /api/../x is not a path" "${APIS[@]}" "${BASE[@]}" --set '
 refuses "forwardedAllowIps must not be '*'" "${APIS[@]}" "${BASE[@]}" --set 'forwardedAllowIps=*'
 refuses "lifecycle: need teardownSeconds < terminationGracePeriodSeconds - preStopSeconds" \
   "${APIS[@]}" "${BASE[@]}" --set lifecycle.teardownSeconds=60
+refuses "state.migratorRole must be a role of its own, not state.role" "${APIS[@]}" "${BASE[@]}" --set state.migratorRole=annotator
 
 # The images.
 refuses "image.tag must be set" "${APIS[@]}" "${BASE[@]}" --set image.tag=

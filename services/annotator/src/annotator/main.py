@@ -123,9 +123,6 @@ async def _state_ready(request: Request) -> Readiness:
     """
     store = getattr(request.app.state, "store", None)
     components = {"state": "open" if store is not None else "unconfigured"}
-    if store is not None:
-        # Whether the viewer and search can read the descriptors people set: reported, never a reason to leave rotation.
-        components["descriptor_reader"] = store.descriptor_reader
     return Readiness(status=ReadinessStatus.ready, components=components)
 
 

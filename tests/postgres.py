@@ -119,28 +119,68 @@ class PostgresServer:
 
 
 class StateDatabase:
-    """One test's database on the worker's server, named as the annotator's settings name it."""
+    """One test's database on the worker's server, named as the annotator's settings name it, with the roles the
+    platform's DBA makes for it (`deploy/fixtures/postgres/chart/files/provision.sql`): the request role the annotator's
+    sessions act as, and the migrator that owns the database and may take over what the request role owns. Every
+    session logs in as the loopback superuser and acts as one of them (`-c role=`), so the service runs with the request
+    role's privileges alone. ``migrated``, the release's migration has run on it (`annotator.state.migrate`), as it has
+    before any pod of a release starts."""
 
-    def __init__(self, server: PostgresServer) -> None:
+    def __init__(self, server: PostgresServer, *, migrated: bool = True) -> None:
         self.host = "127.0.0.1"
         self.port = server.port
         self.user = server.user
+        self.password = server.password
         self.database = server.create_database()
+        suffix = self.database.removeprefix("test_")
+        self.request_role = f"annotator_{suffix}"
+        self.migrator_role = f"migrator_{suffix}"
+        with self.connect() as conn:
+            conn.execute(f'CREATE ROLE "{self.request_role}" NOLOGIN'.encode())
+            conn.execute(f'CREATE ROLE "{self.migrator_role}" NOLOGIN'.encode())
+            conn.execute(f'GRANT "{self.request_role}" TO "{self.migrator_role}" WITH INHERIT TRUE, SET FALSE'.encode())
+            conn.execute(f'ALTER DATABASE "{self.database}" OWNER TO "{self.migrator_role}"'.encode())
+            conn.execute(f'REVOKE TEMPORARY ON DATABASE "{self.database}" FROM PUBLIC'.encode())
+            conn.execute(f'GRANT TEMPORARY ON DATABASE "{self.database}" TO "{self.migrator_role}"'.encode())
+        if migrated:
+            self.migrate()
+
+    def connect(self) -> psycopg.Connection[tuple[object, ...]]:
+        """A session of this database's as the superuser, committing each statement."""
+        return psycopg.connect(host=self.host, port=self.port, user=self.user, password=self.password, dbname=self.database, autocommit=True)
 
     def reader(self) -> str:
         """A role of this database's own that logs in and holds no privilege, as the platform makes the role the viewer
-        and search read the descriptors people set as; the annotator's schema grants it what it may read."""
+        and search read the descriptors people set as; the release's migration grants it what it may read."""
         role = f"reader_{self.database.removeprefix('test_')}"[:63]
-        with psycopg.connect(host=self.host, port=self.port, user=self.user, dbname=self.database, autocommit=True) as conn:
+        with self.connect() as conn:
             conn.execute(f'CREATE ROLE "{role}" LOGIN'.encode())
         return role
 
+    def migrate_env(self, *, reader: str | None = None) -> dict[str, str]:
+        """The migration Job's settings for this database, acting as its migrator."""
+        return {
+            **self.env(),
+            "ANNOTATOR_STATE_ROLE": self.migrator_role,
+            "ANNOTATOR_MIGRATE_REQUEST_ROLE": self.request_role,
+            **({"ANNOTATOR_STATE_DESCRIPTOR_READER": reader} if reader is not None else {}),
+        }
+
+    def migrate(self, *, reader: str | None = None) -> None:
+        """Run the release's migration on this database, as its Job does."""
+        from annotator.core.config import MigrateSettings  # noqa: PLC0415 - the annotator's, imported by the suites that hold its state
+        from annotator.state.migrate import migrate  # noqa: PLC0415
+
+        migrate(MigrateSettings.model_validate(self.migrate_env(reader=reader)))
+
     def env(self) -> dict[str, str]:
-        """The annotator's state settings for this database: a loopback server, so no TLS and no password."""
+        """The annotator's state settings for this database: a loopback server, so no TLS and no password, every session
+        acting as the request role."""
         return {
             "ANNOTATOR_STATE_HOST": self.host,
             "ANNOTATOR_STATE_PORT": str(self.port),
             "ANNOTATOR_STATE_DATABASE": self.database,
             "ANNOTATOR_STATE_USER": self.user,
+            "ANNOTATOR_STATE_ROLE": self.request_role,
             "ANNOTATOR_STATE_SSLMODE": "disable",
         }

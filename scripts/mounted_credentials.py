@@ -47,7 +47,8 @@ ISSUED: Final[dict[str, str]] = {
     "WORKBENCH_SECRET_STORE_ROLE": "issued in memory: the store token a login on the pod's projected token returns, at most an hour; "
     "logged in again at half its lease",
     "ANNOTATOR_STATE_LOGINS": "issued in memory: a database login of its own per lease (15 min, the store drops the role at its end); "
-    "a new one read once what is left of the held one no longer covers a pooled connection's 10 min, so no restart",
+    "a pod's pool reads a new one once what is left of the held one no longer covers a pooled connection's 10 min, so no restart; "
+    "the migration Job's one login is ended with its run (its store token revoked)",
     "WORKBENCH_DESCRIPTORS_LOGINS": "issued in memory: a database login of its own per lease, renewed as the annotator's",
     "VIEWER_MEDIA_LINK_TRANSIT": "no credential in the pod: the store's transit key signs, its public versions verify, rotated by "
     "the store on its declared schedule (`autoRotatePeriod`, 30 days in development); a retired version is refused within 30 s",
