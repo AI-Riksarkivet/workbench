@@ -103,6 +103,9 @@
 		onLasso,
 		mode,
 		markerXY = null,
+		focus = null,
+		onFocused,
+		onMoved,
 		insets = { top: 0, right: 0, bottom: 0, left: 0 },
 		thumbs = null,
 		thumbPlacement = 'grid',
@@ -136,6 +139,12 @@
 		) => void;
 		mode: Mode;
 		markerXY?: [number, number] | null; // active point in DATA coords → highlight ring
+		/** A point to centre the camera on once, in DATA coords, numbered so each request moves the camera once. */
+		focus?: { seq: number; x: number; y: number } | null;
+		/** Told the request it moved the camera for. */
+		onFocused?: (seq: number) => void;
+		/** Told each time the person pans or zooms the camera. */
+		onMoved?: () => void;
 		/** Css px the overlays drawn over the map cover at each edge: the fit keeps the points out of them. */
 		insets?: Insets;
 		/** Draw the points as their pictures where they are large enough on screen; null draws dots only. */
@@ -327,6 +336,18 @@
 			(minY + maxY) / 2 - (offsetY * dpr) / scale,
 		];
 		moved = false;
+	}
+
+	/** Centre the camera on data `(x, y)`: the point at the canvas's middle, which lies inside the area the overlays leave
+	 *  free (they sit at its edges), so the ring is where the eye lands first. The zoom is kept, floored at the fit's: at
+	 *  the fit's zoom the whole cloud is in view and the ring marks the point among its neighbours, which a zoom-in would
+	 *  push off screen; only a person's own zoom-out past the fit is undone, since the cloud is then a speck around the
+	 *  point. The camera counts as moved, so no later fit on an overlay's resize or a growing extent takes the person off
+	 *  the point. */
+	function centreOn(x: number, y: number): void {
+		scale = Math.max(scale, fitScale);
+		center = [x, y];
+		moved = true;
 	}
 
 	// ── coalesced redraw (one animation frame, the surface's; never a synchronous loop) ───
@@ -825,6 +846,19 @@
 		requestDraw();
 	});
 
+	// A focus request moves the camera once, on the device's first set-up or as soon as the request comes after it;
+	// a pan or zoom after it is the person's and stays.
+	let lastFocus: number | null = null;
+	$effect(() => {
+		void gpuGeneration;
+		const at = focus;
+		if (!ready || at === null || at.seq === lastFocus) return;
+		lastFocus = at.seq;
+		untrack(() => centreOn(at.x, at.y));
+		requestDraw();
+		onFocused?.(at.seq);
+	});
+
 	// The overlays measure after the map mounts and change size as the toolbar wraps: refit to the area they leave
 	// free, unless the reader has moved the camera since.
 	$effect(() => {
@@ -1009,6 +1043,7 @@
 				// center -= deltaDevicePx / scale
 				center = [center[0] - (dxCss * dpr) / scale, center[1] - (dyCss * dpr) / scale];
 				moved = true;
+				onMoved?.();
 			} else {
 				drag.lassoPts.push([cx, cy]);
 				drawLassoOverlay();
@@ -1079,6 +1114,7 @@
 		scale = next;
 		center = [dx - cxDev / next, dy - cyDev / next];
 		moved = true;
+		onMoved?.();
 	}
 
 	// ── lasso overlay (2D canvas, kept off the GPU surface) ───────────────────
@@ -1169,6 +1205,7 @@
 {#if markerScreen}
 	<!-- highlight ring for the active hit (the point shown in the player / table) -->
 	<div
+		data-testid="atlas-marker"
 		class="border-primary pointer-events-none absolute z-10 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
 		style:left="{markerScreen.left}px"
 		style:top="{markerScreen.top}px"

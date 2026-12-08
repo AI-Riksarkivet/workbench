@@ -95,10 +95,18 @@
 
 	let {
 		active = $bindable(null),
+		centreOn = null,
+		onCentred,
 		onSeedSearch,
 		onSelectionHits,
 	}: {
 		active?: Hit | null;
+		/** A row the map centres its camera on once its point is in (`key` as `hitKey` makes it), numbered so each
+		 *  request moves the camera once: the row a link opened. */
+		centreOn?: { key: string; seq: number } | null;
+		/** Told the request is done: the camera was moved for it, or it will not be (the person moved the camera
+		 *  first, or a whole space's points all arrived without the row's). */
+		onCentred?: (seq: number) => void;
 		/** Promote the current map selection to a search (by stable `_rowid`). */
 		onSeedSearch?: (rowids: number[]) => void;
 		/** Surface the lasso/box selection's hits to the page (drives HitTable). */
@@ -790,6 +798,30 @@
 		return mx !== undefined && my !== undefined ? [mx, my] : null;
 	});
 
+	// Data-space coords of the row the map is asked to centre on, once that row's point has arrived (a point not yet
+	// arrived has no key), resolved as the ring's is.
+	const focusXY = $derived.by((): { seq: number; x: number; y: number } | null => {
+		const want = centreOn;
+		const xs = x;
+		const ys = y;
+		if (!want || !xs || !ys) return null;
+		const i = crossFilter.keyToIndex.get(want.key);
+		if (i === undefined) return null;
+		const mx = xs[i];
+		const my = ys[i];
+		return mx !== undefined && my !== undefined ? { seq: want.seq, x: mx, y: my } : null;
+	});
+
+	// A whole space whose points have all arrived without the row's will never centre on it: the request is let go, so
+	// no later arrival moves the camera. A sampled space reads more chunks only as the person moves the camera, which
+	// lets the request go too (`onMoved`), so only its first view's chunks can serve it.
+	$effect(() => {
+		const want = centreOn;
+		if (!want || sampledOf !== null || !pts || x === null) return;
+		if (arrived < (pts.total ?? pts.count)) return;
+		if (crossFilter.keyToIndex.get(want.key) === undefined) onCentred?.(want.seq);
+	});
+
 	// ── filter-aware legend counts ────────────────────────────────────────────
 	// The legend math is PURE (./atlas-legend, unit-testable): these thin deriveds
 	// resolve the reactive store reads (filtered/selected sets, colorBy, theme),
@@ -1116,6 +1148,11 @@
 					onLasso={onScatterLasso}
 					{mode}
 					markerXY={activeMarkerXY}
+					focus={focusXY}
+					onFocused={onCentred}
+					onMoved={() => {
+						if (centreOn) onCentred?.(centreOn.seq);
+					}}
 					insets={fitInsets}
 					{thumbs}
 					thumbPlacement={crossFilter.picturePlacement}

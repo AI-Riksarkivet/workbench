@@ -1548,7 +1548,8 @@ const refuse = (sub: string, relation: string, obj: string): Response => {
  *  (`polygon`), on one unit's `/api/annotations/<unit>` another save landing on top of a save (`moved-after`), or on
  *  one unit's `/api/judge/<unit>` an item that left review while its judge was asked (`left-review`), or on
  *  `/api/atlas/points` a space past what the page reads whole, drawn from its sample first (`sampled`), or on one
- *  unit's `/api/annotations/<unit>` a task's work answered in a label format the page does not read (`other-format`). */
+ *  unit's `/api/annotations/<unit>` a task's work answered in a label format the page does not read (`other-format`), or
+ *  on a dataset's `/api/datasets/<id>/descriptor` the viewer refusing that person the dataset (`refused`). */
 const FAULTS = [
 	'fail',
 	'unbuilt',
@@ -1563,6 +1564,7 @@ const FAULTS = [
 	'left-review',
 	'sampled',
 	'other-format',
+	'refused',
 ] as const;
 export type Fault = (typeof FAULTS)[number];
 

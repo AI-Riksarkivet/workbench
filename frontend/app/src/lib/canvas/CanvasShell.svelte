@@ -60,6 +60,7 @@
 		stream,
 		walk,
 		exitHref,
+		explore = null,
 		link,
 		permissions,
 		me,
@@ -94,6 +95,8 @@
 			browsing: boolean;
 		};
 		exitHref: string;
+		/** The item opened in Explore, and its dataset; null where the person may not read the dataset. */
+		explore?: { href: string; dataset: string } | null;
 		link: (path: string) => string;
 		/** The reader's permissions on the project: which of the task's transitions the side panel offers. */
 		permissions: readonly string[];
@@ -648,6 +651,7 @@
 		{me}
 		browsing={walk.browsing}
 		{judgement}
+		{explore}
 		onchanged={ontaskchange}
 	/>
 	<!-- Another replica's work is offered only to someone who may review the item: the replicas are independent until

@@ -28,6 +28,7 @@
 		me,
 		browsing = false,
 		judgement = null,
+		explore = null,
 		onchanged,
 	}: {
 		controller: AnnotatorController;
@@ -40,6 +41,8 @@
 		browsing?: boolean;
 		/** What the project's judge said of the item's submission, where one has read it. */
 		judgement?: Judgement | null;
+		/** The item's dataset and the item opened in Explore, where the person may read the dataset. */
+		explore?: { href: string; dataset: string } | null;
 		/** The task after a transition, for the page to show. */
 		onchanged: (task: TaskDetail) => void;
 	} = $props();
@@ -168,6 +171,15 @@
 			{panel.title}
 		</h2>
 		<p class="text-muted-foreground text-xs">{panel.detail}</p>
+		{#if explore}
+			<p class="text-muted-foreground mt-1 text-xs" data-testid="task-dataset">
+				From <span class="font-mono break-all">{explore.dataset}</span> ·
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by `#lib/item-link.ts` -->
+				<a class="text-primary underline-offset-2 hover:underline" href={explore.href}
+					>Open in Explore</a
+				>
+			</p>
+		{/if}
 	</div>
 
 	{#if panel.note}

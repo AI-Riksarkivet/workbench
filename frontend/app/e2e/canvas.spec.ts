@@ -4,6 +4,7 @@ import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { openScreen } from './rail';
 import { canvasReading, copyReadings, storeReading } from './readings';
 import { EDGE } from './ports';
+import { asRecording } from './recording';
 import { ipc } from './mock-annotations';
 import type { MockIdentity } from './mock-oidc';
 import type { Row } from './mock-projects';
@@ -1443,6 +1444,111 @@ test('a URL naming another project than the task’s opens the task in its own',
 
 	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t1\?project=pages$/);
 	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
+});
+
+for (const item of [
+	{
+		name: 'a page, browsed',
+		task: '/projects/pages/tasks/pages-t1?project=pages&pass=browse',
+		recording: false,
+		row: ['letter-001', '0'],
+		t: null,
+		position: /^Page 1 of 2$/,
+	},
+	{
+		name: 'a recording’s segment past its start',
+		task: '/projects/letters/tasks/letters-t2?project=letters',
+		recording: true,
+		row: ['letter-001', '1'],
+		t: '3',
+		position: /^Segment 2 of 2 · 0:0[3-6]$/,
+	},
+] as const) {
+	test(`a task opens its item in Explore in one click, on the item in the player and centred on the atlas, and Explore returns to the task's pass in one: ${item.name}`, async ({
+		page,
+		context,
+	}) => {
+		await as(context, 'Annotator');
+		if (item.recording) await asRecording(page, 'audio');
+		await page.goto(item.task);
+		await expect(page.getByTestId('task-panel')).toBeVisible();
+
+		await page.getByRole('link', { name: 'Open in Explore' }).click();
+
+		await expect(page).toHaveURL(/\/datasets\/lake~acme%24letters\?/);
+		const params = new URL(page.url()).searchParams;
+		expect(params.getAll('row')).toEqual(item.row);
+		expect(params.get('t')).toBe(item.t);
+		const player = page.getByRole('region', { name: 'Player' });
+		await expect(player.getByTestId('viewer-title')).toHaveText('A letter from the harbour');
+		await expect(player.getByTestId('viewer-position')).toHaveText(item.position);
+		// The atlas beside it is centred on the item's point, which its ring marks.
+		const atlas = page.getByRole('region', { name: 'Atlas' });
+		const map = atlas.getByTestId('atlas-canvas');
+		const ring = atlas.getByTestId('atlas-marker');
+		await expect(map).toHaveAttribute('data-ready', 'true');
+		await expect
+			.poll(async () => {
+				const [m, r] = await Promise.all([map.boundingBox(), ring.boundingBox()]);
+				if (!m || !r) return Infinity;
+				return Math.hypot(
+					r.x + r.width / 2 - (m.x + m.width / 2),
+					r.y + r.height / 2 - (m.y + m.height / 2),
+				);
+			})
+			.toBeLessThan(1.5);
+
+		await page.getByRole('link', { name: 'Back to the task' }).click();
+
+		const back = item.task.replace(/[?.]/g, (c) => `\\${c}`);
+		await expect(page).toHaveURL(new RegExp(`${back}$`));
+		await expect(page.getByRole('link', { name: 'Open in Explore' })).toBeVisible();
+	});
+}
+
+test('the way back to a task leaves the dataset page and its address once another row is opened there', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	await page.getByRole('link', { name: 'Open in Explore' }).click();
+	await expect(page.getByRole('link', { name: 'Back to the task' })).toBeVisible();
+
+	await page
+		.getByRole('list', { name: 'Documents' })
+		.getByRole('button', { name: /A letter about the harvest/ })
+		.click();
+
+	await expect(page.getByRole('link', { name: 'Back to the task' })).toHaveCount(0);
+	await expect.poll(() => new URL(page.url()).searchParams.has('task')).toBe(false);
+	expect(new URL(page.url()).searchParams.getAll('row')).not.toEqual(['letter-001', '0']);
+});
+
+test('a person who may label a task but whom the viewer refuses its dataset is offered no link to it', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	const descriptor = '/api/datasets/lake~acme%24letters/descriptor';
+	consoleGuard.allowRefusal(
+		403,
+		/\/api\/datasets\/lake~acme%24letters\/descriptor$/,
+		'the test has the viewer refuse this person the dataset',
+	);
+	const who = await as(context, 'Annotator');
+	await fault(page, who, descriptor, 'refused');
+
+	await openItem(page);
+
+	await expect
+		.poll(async () =>
+			(await callsOf(page, who)).some((call) => call.path === descriptor && call.status === 403),
+		)
+		.toBe(true);
+	await expect(page.getByTestId('task-panel')).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Open in Explore' })).toHaveCount(0);
+	await expect(page.getByTestId('task-dataset')).toHaveCount(0);
 });
 
 test('the picture is refitted and centred when the canvas’s box changes before the person moves the view', async ({

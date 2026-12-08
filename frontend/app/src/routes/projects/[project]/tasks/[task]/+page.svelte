@@ -39,6 +39,7 @@
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { documentParts, documentTurns } from '#lib/api/timeline.api.ts';
 	import { itemName } from '#lib/item-name.ts';
+	import { exploreItemHref } from '#lib/item-link.ts';
 	import { nameCrumb } from '#lib/shell/crumb-names.svelte.ts';
 	import type { CanvasMedia, Part } from '#lib/canvas/media.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
@@ -265,6 +266,22 @@
 		dataset && rowKey && temporal ? documentTurns({ dataset, docId: rowKey.doc_id }) : null,
 	);
 	const name = $derived(view && row ? itemName(view, row) : (unitKey ?? taskId));
+	/** The item in Explore, offered only while the viewer's descriptor door (`GET /api/datasets/{id}/descriptor`, read as
+	 *  this person) answers the dataset: a dataset the person may not read, or that no longer opens with its
+	 *  description, offers nothing. The link is navigation; the dataset page reads the dataset as the person again. */
+	const explore = $derived.by(() => {
+		if (!task || !dataset || unitKey === null || rowsRead?.current === undefined) return null;
+		if (viewRead?.current === undefined || viewRead.error !== undefined) return null;
+		// A recording's or a film's item opens at its own stretch, as the dock's own row links do.
+		const at = view && row ? view.time(row) : null;
+		const href = exploreItemHref(
+			dataset,
+			unitKey,
+			{ project: task.project_id, task: task.task_id, pass },
+			at?.start ?? null,
+		);
+		return href === null ? null : { href, dataset };
+	});
 
 	const projectRead = $derived(task && !elsewhere ? fetchProject({ projectId }) : null);
 	const projectName = $derived(
@@ -429,6 +446,7 @@
 					browsing: pass === 'browse',
 				}}
 				{exitHref}
+				{explore}
 				{link}
 				{replicas}
 				{judgement}

@@ -22,6 +22,11 @@
 	 * WHAT A VIEW NAMES THAT IS GONE (a table the dataset no longer holds, a column its table no longer has) is left out
 	 * and named in the dock's one status line (`#lib/dock/view-fit.ts`), for a view kept here and a shared one alike.
 	 *
+	 * OPENED FROM A TASK (`?project=&task=&pass=`, `#lib/item-link.ts`): the page offers the way back to that task's
+	 * labeling page on its pass, built from the two ids held to an id's shape and a pass the canvas walks, never from a
+	 * URL the address carries, while the row the link opened is the one open. Another row opened drops it from the page
+	 * and the address; a saved or shared view never carries it (a view keeps a `DockLink`, a shared one names itself).
+	 *
 	 * The page also hosts what every panel shares and none owns: the health poll the search modes read,
 	 * and the keyboard's `/` and Escape.
 	 */
@@ -71,8 +76,17 @@
 	import { describing, personal } from '#lib/describe/describe.svelte.ts';
 	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
 	import { failureText } from '#lib/failure.ts';
+	import { ORIGIN_PARAMS, taskHref, taskOrigin } from '#lib/item-link.ts';
 
 	let { data } = $props();
+	/** The task this dataset was opened from (`#lib/item-link.ts`) and the row its link opened, read once as the page
+	 *  opens. The way back is offered while that row is the one open; once another row opens it is gone, from the page
+	 *  and from its address, so a link copied later does not offer someone else the way back to a task. */
+	const openedFrom = untrack(() => {
+		const origin = taskOrigin(page.url.searchParams);
+		return origin === null ? null : { origin, row: readDockLink(page.url.searchParams).row };
+	});
+	let fromTask = $state(openedFrom?.origin ?? null);
 	// The layout mounts this page afresh for each dataset: the id, the dataset's shape and its gates are
 	// read once.
 	// svelte-ignore state_referenced_locally
@@ -449,6 +463,15 @@
 		if (layout !== null) layout = withLink(layout, link);
 	});
 
+	// Another row opened than the one the task's link opened: the way back to the task goes.
+	$effect(() => {
+		const active = explore.active;
+		if (fromTask === null || openedFrom === null || active === null || view === null) return;
+		const keys = view.keyFields.map((k) => String(active[k] ?? ''));
+		if (openedFrom.row === null || keys.join('\u0000') !== openedFrom.row.join('\u0000'))
+			fromTask = null;
+	});
+
 	// The address follows the view: written once the layout is restored, so the link that opened the page
 	// is read before anything is written over it. An effect, since the address is outside Svelte's state.
 	// Written only while this page's dataset is the one the shared state holds and no navigation is under
@@ -481,6 +504,7 @@
 		// The address as it is now (a shallow replace is not a navigation), not as the page opened.
 		const here = new URLSearchParams(location.search);
 		if (sharedApplied) here.delete('view');
+		if (fromTask === null) for (const name of ORIGIN_PARAMS) here.delete(name);
 		if (isPlain && plain.table !== null && Object.keys(plain.facts?.tables ?? {}).length > 1) {
 			here.set('table', plain.table);
 		}
@@ -552,6 +576,13 @@
 <h1 class="sr-only">{id}</h1>
 <div class="wrap">
 	<div class="dock">
+		{#if fromTask}
+			<p class="note" data-testid="from-task">
+				<span>Opened from a task.</span>
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by `#lib/item-link.ts` -->
+				<a class="text-primary hover:underline" href={taskHref(fromTask)}>Back to the task</a>
+			</p>
+		{/if}
 		{#if data.facts}
 			<DescribeBar facts={data.facts} />
 			<DescribeDialog dataset={id} declaredBy={data.facts.declared_by} />

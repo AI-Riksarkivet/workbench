@@ -49,7 +49,18 @@ class Explore {
 	/** The search's hits (or the atlas selection's rows) as the answer's columns; a list builds the rows it shows. */
 	hits = $state.raw<Rows>(Rows.empty());
 	/** The item open in the player. */
-	active = $state.raw<Hit | null>(null);
+	#active = $state.raw<Hit | null>(null);
+	/** The row open in the player. Another row opened lets go of the atlas's request to centre on the one a link
+	 *  opened (`centreOn`): the camera then stays where the person is working. */
+	get active(): Hit | null {
+		return this.#active;
+	}
+	set active(hit: Hit | null) {
+		this.#active = hit;
+		const centring = this.centreOn;
+		if (hit !== null && centring !== null && activeView().rowKey(hit) !== centring.key)
+			this.centreOn = null;
+	}
 	loadingHits = $state(false);
 	loadingMore = $state(false);
 	error = $state<string | null>(null);
@@ -77,6 +88,20 @@ class Explore {
 		t: number | null;
 		seq: number;
 	} | null>(null);
+
+	/** The row a link opened, for the atlas to centre on once its point is in (`hitKey`'s key), each opening numbered
+	 *  so the camera moves once for it. It lasts while that row is the one open and the person has not moved the atlas:
+	 *  the atlas lets it go once it has centred, once the person pans or zooms it, or once its whole space is in without
+	 *  the row's point (`centred`); another row opened lets it go (`active`). An Atlas panel first opened while it lasts
+	 *  centres on the open row. */
+	centreOn = $state.raw<{ key: string; seq: number } | null>(null);
+	#centreSeq = 0;
+
+	/** The atlas is done with the opening `seq` (centred on it, or will not): a later pan or a remount of the map is the
+	 *  person's. */
+	centred(seq: number): void {
+		if (this.centreOn?.seq === seq) this.centreOn = null;
+	}
 
 	/** The row a link named that still waits for its search: the address keeps it until it opens. */
 	get linked(): { keys: readonly string[]; t: number | null } | null {
@@ -110,6 +135,7 @@ class Explore {
 		this.docsPage = 1;
 		this.mapSelection = null;
 		this.#linked = null;
+		this.centreOn = null;
 	}
 
 	/**
@@ -124,6 +150,7 @@ class Explore {
 		view.keyFields.forEach((field, i) => (extra[field] = keys[i]));
 		const doc = String(extra[view.docKeyField] ?? '');
 		const fallback = this.playerRow(doc, t ?? 0, t ?? 0, extra);
+		this.centreOn = { key: view.rowKey(fallback), seq: ++this.#centreSeq };
 		if (this.loadingHits) {
 			this.#linked = { key: view.rowKey(fallback), fallback, keys, t, seq: this.#seq };
 		} else {

@@ -6,6 +6,7 @@
  * the browser never holds more than one page.
  */
 import type { TaskState } from '#lib/api/projects.types.ts';
+import { PASSES, type Pass } from '#lib/item-link.ts';
 
 export const TASK_STATES: readonly TaskState[] = [
 	'unassigned',
@@ -30,8 +31,6 @@ export const DATE_FIELDS = ['updated', 'sent', 'submitted', 'reviewed'] as const
 export type DateField = (typeof DATE_FIELDS)[number];
 const PAGE_SIZES = [10, 25, 50, 100] as const;
 /** A screen's walk through a project's items on the canvas: labeling your claims, browsing labeled work, or reviewing. */
-export const PASSES = ['label', 'browse', 'review'] as const;
-export type Pass = (typeof PASSES)[number];
 
 /** The longest value a text filter takes, as the annotator bounds it. */
 const MAX_FILTER = 512;

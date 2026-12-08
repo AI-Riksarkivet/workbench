@@ -1825,6 +1825,10 @@ Bun.serve({
 		const descriptor = /^\/api\/datasets\/([^/]+)\/descriptor$/.exec(url.pathname);
 		if (descriptor && req.method === 'GET') {
 			const id = decodeURIComponent(descriptor[1] ?? '');
+			if (faultOf(who.sub, url.pathname) === 'refused') {
+				ok(403);
+				return json({ detail: 'the lakehouse refused the read' }, 403);
+			}
 			const described = id === FILMS_ID ? viewerRecord(who.sub, url) : null;
 			if (described) {
 				ok(200);

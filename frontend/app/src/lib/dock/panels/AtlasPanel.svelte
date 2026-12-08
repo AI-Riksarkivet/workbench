@@ -6,7 +6,8 @@
 	 *
 	 * Maximized, the panel stands in for the page it replaced: the map beside its own player, over a table
 	 * of what the map has selected (a lasso, or a legend's cluster or category), which can be sent to a
-	 * project whole. The selection and the colour choice are the map's store's
+	 * project whole. A row a link opened (`row=`, `explore.openLinked`) is centred on once, when its point arrives
+	 * (`explore.centreOn`). The selection and the colour choice are the map's store's
 	 * (`#lib/atlas/cross-filter.svelte.ts`), so maximizing and restoring keeps them.
 	 */
 	import { page } from '$app/state';
@@ -88,6 +89,8 @@
 {#snippet map()}
 	<AtlasMap
 		bind:active={active, setActive}
+		centreOn={explore.centreOn}
+		onCentred={(seq) => explore.centred(seq)}
 		onSeedSearch={(rowids) => {
 			void explore.showMapSelection(rowids, rowids.length);
 			dockControl.reveal('results');

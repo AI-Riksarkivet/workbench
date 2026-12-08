@@ -2792,8 +2792,13 @@ test('an item taken meanwhile, or whose work moved since it was read, is refused
 	);
 	await as(context, 'Annotator');
 	const asked = assistAsks(page);
-	// The reader's page is told of no change: its live stream never opens, as for an ask that races the change.
-	await page.route('**/api/annotator/projects/sorting/live', () => new Promise<void>(() => {}));
+	// The reader's page is told of no change: its live stream is held unanswered, as for an ask that races the change,
+	// and let through to the annotator once the test has read what it asserts: a route is settled before the test ends,
+	// which the suite's teardown waits for.
+	const live: Route[] = [];
+	await page.route('**/api/annotator/projects/sorting/live', (route) => {
+		live.push(route);
+	});
 	await page.goto('/projects/sorting?tab=label');
 	await cellOf(page, 'sorting-00').click();
 	await cellOf(page, 'sorting-01').click({ modifiers: ['Control'] });
@@ -2829,6 +2834,7 @@ test('an item taken meanwhile, or whose work moved since it was read, is refused
 	await expect(cellOf(page, 'sorting-00').getByTestId('grid-cell-assisted')).toHaveText(
 		'stand-in-tagger stand-in.1 proposed letter 0.60',
 	);
+	await Promise.all(live.map((route) => route.fallback()));
 });
 
 test('leaving the page while a model is asked gives up the asks in flight and claims nothing more', async ({

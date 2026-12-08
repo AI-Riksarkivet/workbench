@@ -99,7 +99,8 @@ function timedWords(text: string, start: number, end: number) {
 }
 
 /** The stand-in's letters as a timed recording (or video): each chunk a three-second segment, its
- *  text one aligned line (`lines` replaces a chunk's text), and the media a real WAV. */
+ *  text one aligned line (`lines` replaces a chunk's text), and the media a real WAV. A task's row, read by its key
+ *  (`/api/atlas/chunks/by-key`), is timed by the same rule: its document's chunk `i` from `3i` to `3i + 3` seconds. */
 export async function asRecording(
 	page: Page,
 	kind: 'audio' | 'video',
@@ -142,6 +143,20 @@ export async function asRecording(
 		await route.fulfill({
 			response: answer,
 			body: Buffer.from(answerBytes(likeTable(chunks, timed))),
+			contentType: ARROW,
+		});
+	});
+	await page.route('**/api/viewer/api/atlas/chunks/by-key*', async (route) => {
+		const answer = await route.fetch();
+		const [rows] = tablesOf(new Uint8Array(await answer.body()));
+		if (!rows) return route.fulfill({ response: answer });
+		const timed = rowsOf(rows).map((row) => {
+			const i = Number(row.chunk_id);
+			return { ...row, start: i * 3, end: i * 3 + 3 };
+		});
+		await route.fulfill({
+			response: answer,
+			body: Buffer.from(answerBytes(likeTable(rows, timed))),
 			contentType: ARROW,
 		});
 	});

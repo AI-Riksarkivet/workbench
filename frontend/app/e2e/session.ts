@@ -59,6 +59,18 @@ function said(why: string): void {
  * error left by any page of its own context, of a context it opened, or of one it handed to `consoleGuard.watch`.
  */
 export const test = base.extend<{ consoleGuard: ConsoleGuard; deterministicCoverage: void }>({
+	// A test's routes (a stand-in's answers, `recording.ts`) finish the requests they are answering before the context
+	// closes: a page reads again behind what it shows (on arrival, on a return to it), and a test whose last assertion
+	// passed on what was shown would otherwise end while a handler still reads the answer it is rewriting, which the
+	// closing context disposes under it ("Response has been disposed"). Every route of the context and of each of its
+	// pages waits for its running handlers; requests that arrive after go to the services as they are.
+	context: async ({ context }, use) => {
+		await use(context);
+		await Promise.all([
+			context.unrouteAll({ behavior: 'wait' }),
+			...context.pages().map((open) => open.unrouteAll({ behavior: 'wait' })),
+		]);
+	},
 	// The suite's screenshots read what a canvas drew, so every page is drawn with the deterministic-coverage switch on
 	// (`docs/design/renderer.md` §6.1 item 9, `#lib/gpu/core/host.ts`): an analytic edge is drawn hard, the same on
 	// every adapter, rather than feathered by the adapter's own rounding.
