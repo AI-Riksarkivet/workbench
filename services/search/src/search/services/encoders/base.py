@@ -10,6 +10,8 @@ fan-out so the clients only shape requests + parse replies.
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -18,9 +20,34 @@ from pydantic import BaseModel
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterable
 
 DEFAULT_TIMEOUT_S = 120.0
+
+
+class DeadlinePassed(httpx.TimeoutException):
+    """A search's time for the model servers ran out before a call could be made; an `httpx.HTTPError`, as a call that
+    timed out is, so its callers answer it as one."""
+
+
+class Deadline:
+    """When one search's calls to the model servers must all have answered: each is given what is left of it, so the
+    embedding and the rerank together never wait past it, where each alone would be given its own timeout."""
+
+    def __init__(self, seconds: float, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._at = clock() + seconds
+
+    def remaining(self) -> float:
+        """The seconds left.
+
+        Raises:
+            DeadlinePassed: none are.
+        """
+        left = self._at - self._clock()
+        if left <= 0:
+            raise DeadlinePassed("the search's time for the model servers ran out")
+        return left
 
 
 class VLLMTransport:
@@ -28,6 +55,7 @@ class VLLMTransport:
 
     def __init__(self, base_url: str, *, timeout_s: float = DEFAULT_TIMEOUT_S, pool_size: int = 32) -> None:
         self.base_url = base_url.rstrip("/")
+        self._timeout = timeout_s
         self._http = httpx.Client(
             timeout=timeout_s,
             limits=httpx.Limits(max_connections=pool_size * 2, max_keepalive_connections=pool_size),
@@ -37,13 +65,17 @@ class VLLMTransport:
         """Release the pooled HTTP connections."""
         self._http.close()
 
-    def post[Resp: BaseModel](self, path: str, body: dict[str, Any], *, into: type[Resp]) -> Resp:
-        """POST ``body`` to ``{base_url}{path}`` and validate the JSON reply into ``into``.
+    def post[Resp: BaseModel](self, path: str, body: dict[str, Any], *, into: type[Resp], deadline: Deadline) -> Resp:
+        """POST ``body`` to ``{base_url}{path}`` and validate the JSON reply into ``into``, waiting no longer than what is
+        left of ``deadline`` (the transport's own timeout where that is shorter).
 
         Parsing the reply at the transport boundary into a Pydantic model means
         every client gets a typed response instead of indexing ``dict[str, Any]``.
+
+        Raises:
+            httpx.HTTPError: the server did not answer in time (`DeadlinePassed` among them), or answered an error.
         """
-        r = self._http.post(f"{self.base_url}{path}", json=body)
+        r = self._http.post(f"{self.base_url}{path}", json=body, timeout=min(deadline.remaining(), self._timeout))
         r.raise_for_status()
         return into.model_validate(r.json())
 

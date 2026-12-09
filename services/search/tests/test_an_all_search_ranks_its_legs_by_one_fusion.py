@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from search.api.dependencies import get_embedder
 from search.core.config import SearchSettings
 from search.main import create_search_app
+from search.services.encoders.base import Deadline
 from search.services.fuse import DEFAULT_K
 from tests.media_catalog import lakehouse_dir, write_table
 from workbench.media.lifespan import make_media_state
@@ -37,10 +38,10 @@ _DESCRIPTOR = {
 class _Encoder:
     """Embeds every query as the same unit vector, so the vector leg ranks by each row's own vector."""
 
-    def embed_text(self, texts: list[str]) -> np.ndarray:
+    def embed_text(self, texts: list[str], *, dim: int, deadline: Deadline) -> np.ndarray:
         return np.array([[1.0, 0.0] for _ in texts], dtype=np.float32)
 
-    def embed_image(self, images: list[bytes]) -> np.ndarray:
+    def embed_image(self, images: list[bytes], *, dim: int, deadline: Deadline) -> np.ndarray:
         return np.array([[1.0, 0.0] for _ in images], dtype=np.float32)
 
 

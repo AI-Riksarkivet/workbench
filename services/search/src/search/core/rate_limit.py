@@ -9,9 +9,10 @@ PER ROUTE, NEVER A GLOBAL MIDDLEWARE: one number cannot be right for both `/sear
 fails the kubelet's checks under load, so pods cycle and the limiter becomes an outage. Probe routes carry no decorator.
 
 THE LIMITER IS MODULE-LEVEL because `@limiter.limit(...)` is evaluated when the router is imported, so a limiter built
-in the lifespan could not back it. Its storage is slowapi's in-memory backend, which is per process: the chart runs
-search at `media.search.replicas: 1`, where that is the whole count. Each further replica adds its own bucket, so N
-replicas allow N times the rate; shared storage is what scaling search out needs first.
+in the lifespan could not back it. Its storage is slowapi's in-memory backend, which is per process: each replica (the
+chart's `media.search.replicas`, 2 by default) counts its own bucket, so N replicas allow a person up to N times the rate
+as the Service spreads their searches over them (`docs/design/data-path.md` §9). An exact bound across replicas needs
+storage they share.
 """
 
 from __future__ import annotations

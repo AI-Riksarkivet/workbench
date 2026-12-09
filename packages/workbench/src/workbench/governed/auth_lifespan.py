@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
+    from workbench.governed.dpop import Replays
     from workbench.governed.fga import Authorizer
     from workbench.governed.settings import OidcProvider
     from workbench.governed.token_exchange import Delegation, PersonTokens
@@ -72,8 +73,10 @@ class _FgaSettings(Protocol):
     def fga_credential_file(self) -> str | None: ...
 
 
-async def attach_auth(app: FastAPI, settings: _AuthSettings, *, service: str) -> None:
-    """Build what ``settings`` turn on onto ``app.state``; see the module docstring. Call before the lifespan yields."""
+async def attach_auth(app: FastAPI, settings: _AuthSettings, *, service: str, replays: Replays | None) -> None:
+    """Build what ``settings`` turn on onto ``app.state``; see the module docstring. Call before the lifespan yields.
+    ``replays`` is where each DPoP proof's first use is recorded; ``None`` leaves no proof verifier, so with sign-in on
+    every authenticated route answers 503."""
     from workbench.governed.dpop import DpopVerifier
     from workbench.governed.token_exchange import PersonTokens, ServiceToken
 
@@ -83,7 +86,7 @@ async def attach_auth(app: FastAPI, settings: _AuthSettings, *, service: str) ->
     app.state.service_token = ServiceToken(path=token_file) if token_file is not None else None
     app.state.delegations = {}
     app.state.person_tokens = PersonTokens()
-    app.state.dpop = DpopVerifier(window_seconds=settings.dpop_window_seconds)
+    app.state.dpop = None if replays is None else DpopVerifier(window_seconds=settings.dpop_window_seconds, replays=replays)
     if not settings.oidc_enabled:
         log.warning("%s: AUTHENTICATION IS OFF (WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED): every route serves anyone as anon", service)
     providers = settings.oidc_person_providers
@@ -184,6 +187,11 @@ async def dispose(app: object) -> None:
     if verifier is not None:
         with suppress(Exception):
             await run_in_threadpool(verifier.close)
+    # The record of DPoP proofs' pool, when it is the replicas' shared one.
+    dpop = getattr(state, "dpop", None)
+    if dpop is not None:
+        with suppress(Exception):
+            await run_in_threadpool(dpop.replays.close)
     resolving: asyncio.Task[None] | None = getattr(state, "authz_resolving", None)
     if resolving is not None:
         resolving.cancel()

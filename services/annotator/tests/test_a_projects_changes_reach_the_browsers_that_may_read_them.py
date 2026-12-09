@@ -16,44 +16,29 @@ import json
 import queue
 import threading
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from concurrent.futures import Future
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pyarrow as pa
 import pytest
-from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 from starlette.types import Message
 
-from annotator.annotations import save
-from annotator.api.security import authenticate, current_subject, get_authorizer
-from annotator.api.v1.endpoints import live, projects
-from annotator.api.v1.endpoints import tasks as task_doors
 from annotator.core.config import AnnotatorSettings
-from annotator.main import live_hub
 from annotator.projects.models import Task
-from annotator.state.store import AnnotatorStore
-from tests.media_catalog import lakehouse_dir, write_table
+from tests.annotator_replica import FAR, PERSON_HEADER, Caught, Store, replica_app, served_replica
+from tests.media_catalog import write_table
 from tests.openfga import OpenFgaStore
 from tests.postgres import StateDatabase
-from workbench.exceptions import register_handlers
-from workbench.governed import fga
-from workbench.governed.identity import Caller
-from workbench.governed.oidc import IDToken
-from workbench.governed.principal import Principal
-from workbench.media.state import AppState
 
 
 DOC = "a" * 16
 UNIT = f"{DOC}/0/19"
 DATASET = "lake~acme$media"
-#: Long past any test: a stream whose token does not end within it.
-FAR = 4_102_444_800
 #: How long a test waits for something that is on its way. A ceiling for a broken build, never a pace.
 ARRIVES_WITHIN = 30.0
 
@@ -152,18 +137,19 @@ class Stream:
 
 
 class Replica:
-    """One annotator process over the shared database and store: its doors, and who the next request is."""
+    """One annotator replica in the suite's process over the shared database and store: its doors, and who the next
+    request is."""
 
-    def __init__(self, client: TestClient, who: list[str], expires: list[int], streams: list[Stream]) -> None:
-        self.client, self._who, self._expires, self._streams = client, who, expires, streams
+    def __init__(self, client: TestClient, caught: Caught, streams: list[Stream]) -> None:
+        self.client, self._caught, self._streams = client, caught, streams
 
     def as_(self, person: str) -> TestClient:
-        self._who[0] = f"keycloak~{person}"
+        self._caught.who = f"keycloak~{person}"
         return self.client
 
     def opens(self, person: str, project: str, *, expires: int = FAR, stalled: bool = False) -> Stream:
         """``person`` opens the project's live stream on a token that ends at ``expires``; answered once the door has."""
-        self._who[0], self._expires[0] = f"keycloak~{person}", expires
+        self._caught.who, self._caught.expires = f"keycloak~{person}", expires
         stream = Stream(self.client, f"/projects/{project}/live", stalled=stalled)
         self._streams.append(stream)
         return stream
@@ -184,53 +170,32 @@ class Replica:
         portal.call(asyncio.wait_for, self.client.app.state.live.heard(), ARRIVES_WITHIN)
 
 
-def _authz_of(request: Request) -> fga.Authorizer:
-    return request.app.state.authz
-
-
 @pytest.fixture
-def replica(openfga_store: OpenFgaStore, state_settings: AnnotatorSettings, tmp_path: Path) -> Iterator[Callable[..., Replica]]:
-    """Start one more annotator process on the test's database and store; ``backlog`` is how many changes may wait for
-    one of its streams, ``stream_seconds`` how old a stream may grow, ``listen_seconds`` how long one of its listening sessions lasts, and ``wait`` how it waits before
-    trying a lost one again. A frame may take an hour to leave, so a stream is never ended for the time a send took."""
+def lakehouse(openfga_store: OpenFgaStore, tmp_path: Path) -> str:
+    """The directory catalog every replica reads the items from, and acme's admin and member in the store."""
     chunks = pa.table({"doc_id": [DOC], "speech_id": pa.array([0], pa.int64()), "chunk_id": pa.array([19], pa.int64())})
     write_table(tmp_path, ["acme", "media", "chunks"], chunks, descriptor={"identity": {"key_fields": ["doc_id", "speech_id", "chunk_id"]}})
     openfga_store.write(("user:keycloak~olga", "admin", "org:acme"), ("user:keycloak~alice", "member", "org:acme"))
+    return str(tmp_path)
+
+
+@pytest.fixture
+def replica(openfga_store: OpenFgaStore, state_settings: AnnotatorSettings, lakehouse: str) -> Iterator[Callable[..., Replica]]:
+    """Start one more annotator replica in the suite's process on the test's database and store; ``backlog`` is how many
+    changes may wait for one of its streams, ``stream_seconds`` how old a stream may grow, ``listen_seconds`` how long one
+    of its listening sessions lasts, and ``wait`` how it waits before trying a lost one again. A frame may take an hour to
+    leave, so a stream is never ended for the time a send took."""
     running = ExitStack()
     streams: list[Stream] = []
+    store = Store(url=openfga_store.url, store_id=openfga_store.store_id, model_id=openfga_store.model_id)
 
     def start(
         *, backlog: int = 256, stream_seconds: float = 3600.0, listen_seconds: float = 3600.0, wait: Callable[[float], Awaitable[None]] = asyncio.sleep
     ) -> Replica:
-        @asynccontextmanager
-        async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-            app.state.resources = AppState(settings=AnnotatorSettings.model_validate({**lakehouse_dir(str(tmp_path))}))
-            app.state.authz = fga.Authorizer(
-                fga.make_client(openfga_store.url, credential_file=None, store_id=openfga_store.store_id, model_id=openfga_store.model_id)
-            )
-            app.state.store = await AnnotatorStore.open(state_settings)
-            settings = state_settings.model_copy(update={"live_backlog": backlog, "live_send_seconds": 3600.0, "live_stream_seconds": stream_seconds})
-            app.state.live = live_hub(app, app.state.store, settings, listen_seconds=listen_seconds, wait=wait)
-            app.state.live.start()
-            await asyncio.wait_for(app.state.live.heard(), ARRIVES_WITHIN)
-            yield
-            await app.state.live.close()
-            await app.state.store.close()
-            await app.state.authz.close()
-
-        who, expires = ["anon"], [FAR]
-        app = FastAPI(lifespan=lifespan)
-        register_handlers(app)
-        for router in (projects.router, live.router, save.router, task_doors.router):
-            app.include_router(router)
-        app.dependency_overrides[current_subject] = lambda: who[0]
-        app.dependency_overrides[authenticate] = lambda: Caller(
-            principal=Principal.parse(who[0]),
-            claims=IDToken.model_validate({"iss": "i", "sub": who[0], "aud": "workbench", "exp": expires[0], "iat": 1}),
-            access_token=SecretStr("t"),
-        )
-        app.dependency_overrides[get_authorizer] = _authz_of
-        return Replica(running.enter_context(TestClient(app)), who, expires, streams)
+        settings = state_settings.model_copy(update={"live_backlog": backlog, "live_send_seconds": 3600.0, "live_stream_seconds": stream_seconds})
+        caught = Caught()
+        app = replica_app(settings, lakehouse, store, lambda _request: caught, listen_seconds=listen_seconds, wait=wait)
+        return Replica(running.enter_context(TestClient(app)), caught, streams)
 
     with running:
         try:
@@ -325,26 +290,33 @@ def test_a_change_is_told_only_to_those_the_doors_would_let_read_it(replica: Cal
 
 
 def test_a_change_made_through_one_replica_reaches_a_stream_another_replica_holds(
-    replica: Callable[..., Replica], openfga_store: OpenFgaStore, state_database: StateDatabase
+    replica: Callable[..., Replica], openfga_store: OpenFgaStore, state_database: StateDatabase, lakehouse: str
 ) -> None:
-    """The second replica's listening session lasts a fifth of a second. Once the first one has been replaced, a save
-    through the first replica still reaches rex's stream on the second, and nothing told him to read everything again:
-    the next session listens before the one it replaces closes. (A change committed during a handover may be told twice.)
-    The project was made before the second replica listened, so nothing of its seed is that replica's to tell."""
-    first = replica()
-    project = _project(first, openfga_store)
-    firsts = _listening_sessions(state_database)
-    second = replica(listen_seconds=0.2)
-    began = _listening_sessions(state_database) - firsts
-    rexs = second.opens("rex", project)
-    assert rexs.next() == "ready"
-    replaced = time.monotonic() + ARRIVES_WITHIN
-    while began & _listening_sessions(state_database):
-        assert time.monotonic() < replaced, "the second replica's listening session was never replaced"
+    """fay saves through a replica in a process of its own, so only the database can carry her change to rex's stream on
+    the replica in the suite's process. That replica's listening session lasts a fifth of a second: once its first has
+    been replaced, the save still reaches rex, and nothing told him to read everything again, since the next session
+    listens before the one it replaces closes. (A change committed during a handover may be told twice.)"""
+    store = Store(url=openfga_store.url, store_id=openfga_store.store_id, model_id=openfga_store.model_id)
+    with served_replica(state_database.env(), lakehouse, store) as elsewhere:
+        theirs = _listening_sessions(state_database)
+        here = replica(listen_seconds=0.2)
+        project = _project(here, openfga_store)
+        rexs = here.opens("rex", project)
+        assert rexs.next() == "ready"
+        began = _listening_sessions(state_database) - theirs
+        replaced = time.monotonic() + ARRIVES_WITHIN
+        while began & _listening_sessions(state_database):
+            assert time.monotonic() < replaced, "the listening session of the replica in the suite's process was never replaced"
 
-    _saves(first, "fay", project, "g1-r1")
+        saved = elsewhere.post(
+            f"/annotations/{UNIT}",
+            params={"project": project, "task": "g1-r1", "dataset": DATASET},
+            json={"base_version": 0, "inserts": [{"id": "fay-box", "shape_type": "bbox", "label": "a"}]},
+            headers={PERSON_HEADER: "fay"},
+        )
+        assert saved.status_code == 200, saved.text
 
-    told = rexs.until("change:task:g1-r1")
+        told = rexs.until("change:task:g1-r1")
     assert set(told) == {"change:draft:g1-r1:1", "change:task:g1-r1"}, told
 
 

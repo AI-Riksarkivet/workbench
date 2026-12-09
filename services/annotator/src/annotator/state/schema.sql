@@ -374,6 +374,19 @@ CREATE TABLE IF NOT EXISTS descriptors (
     document jsonb       NOT NULL CHECK (jsonb_typeof(document) = 'object')
 );
 
+-- Each DPoP proof any replica of any service accepted, until it can no longer be replayed (`workbench.governed.proof_records`):
+-- a proof's first use is an insert this key refuses a second time, so a proof used at one replica is refused at every
+-- other. Keyed by the person whose token it travelled with, so one person cannot refuse another's proof by sending its
+-- `jti` first. Each service records as a role of its own, granted INSERT, DELETE and a read of `expires_at` alone (the
+-- sweep's condition); the request role holds nothing here.
+CREATE TABLE IF NOT EXISTS dpop_proofs (
+    person     text        NOT NULL CHECK (char_length(person) BETWEEN 1 AND 512),
+    jti        text        NOT NULL CHECK (char_length(jti) BETWEEN 1 AND 256),
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (person, jti)
+);
+CREATE INDEX IF NOT EXISTS dpop_proofs_by_expiry ON dpop_proofs (expires_at);
+
 -- A project holds one item of a row: of a unit of a dataset (and on a consensus project one of each replica). A send of
 -- a row the project already holds adds nothing (`AnnotatorStore.send_tasks`, `ON CONFLICT DO NOTHING`). The dataset is
 -- the item's own name for it, canonical: a send writes the dataset an item comes from into its source

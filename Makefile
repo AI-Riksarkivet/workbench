@@ -189,7 +189,12 @@ image:
 # claim and a bare table on a store), and one with sign-in off reading one table on a claim. A platform's derive reads
 # the cluster's public issuer (`CHART_ISSUER`).
 CHART_APIS = --api-versions generators.external-secrets.io/v1alpha1/Password
-CHART_STATE = --set state.host=pg.example --set secretStore.address=https://bao.example --set state.ca.name=pg-ca
+CHART_STATE = --set state.host=pg.example --set secretStore.address=https://bao.example --set state.ca.name=pg-ca \
+	--set state.proofRecorders.annotator=proofs_annotator --set state.proofRecorders.viewer=proofs_viewer --set state.proofRecorders.search=proofs_search \
+	$(CHART_MODELS)
+# Search's model servers, which the chart requires, for the renders of a platform's values: addresses that resolve
+# nowhere (RFC 2606 `.invalid`).
+CHART_MODELS = --set media.models.embedUrl=http://embed.invalid:8001 --set media.models.rerankUrl=http://rerank.invalid:8002
 CHART_ISSUER = --set derive.callerIssuer.issuer=https://oidc.cluster.example --set 'derive.callerIssuer.peers[0].ipBlock.cidr=203.0.113.0/24'
 CHART_PLATFORM = --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
 	--set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \

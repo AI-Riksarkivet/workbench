@@ -1,3 +1,9 @@
+# NOT FOR PRODUCTION. The development estate's stand-in for every model the workbench asks: assist's model endpoint (the
+# model protocol, docs/model-protocol.md) and search's embedding and reranking servers (`/v1/embeddings`, `/v1/rerank`,
+# `/health`). Search's are EXACT TEXT ONLY: a query's vector is a hash of its text (`workbench.stand_in_vectors`, the one
+# the demo seeder writes the page corpus's query vectors with), so a semantic search finds a page whose text it repeats
+# and nothing by meaning, and the rerank scores word overlap. A platform supplies real models in production.
+#
 # The annotator's image, which carries the stand-in (`annotator.model_endpoint.stand_in`); `make dev-model-stand-in` names
 # the commit's tag.
 image:

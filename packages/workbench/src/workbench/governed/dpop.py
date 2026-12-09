@@ -16,10 +16,11 @@ The JWS and JWK work is joserfc's (signature, key import, the RFC 7638 thumbprin
 rules over it. No maintained Python library implements them (Authlib 1.9.5 has none; pydpop 0.2.1 is an alpha that
 accepts ES256 alone).
 
-THE REPLAY STORE IS PER PROCESS, AND THAT IS ITS STATED LIMIT: a proof replayed to another replica of the same service
-within the window is not caught, because the workbench runs no store its replicas share. The window and the key binding
-bound what such a replay can do: the replayer holds a proof for one method and URL, for at most the window, and no key
-to make another. Within a process it is kept per person (`ReplayStore`), so no one can flood it to forget another's.
+THE REPLAY RECORD IS SHARED BY EVERY REPLICA: a service runs two or more of them behind one route, so a proof's first
+use is recorded in the annotator's PostgreSQL (`workbench.governed.proof_records`), and a proof replayed to another
+replica within the window is refused there as at the first. `ReplayStore` keeps them in one process's memory, kept
+per person so no one can flood it to forget another's; it is used only where a caller passes it (the offline suite's
+apps), and a service with sign-in on and no proofs' database named refuses to start (`workbench.media.lifespan`).
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from typing import Final
+from typing import Final, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 from joserfc import jws
@@ -128,8 +129,25 @@ def _without_query(url: str) -> str:
     return urlunsplit((scheme, netloc, _normalised_path(parts.path) or "/", "", ""))
 
 
+class Replays(Protocol):
+    """Where a verifier records each proof's first use."""
+
+    def first_use(self, person: str, jti: str) -> bool:
+        """Record ``person``'s ``jti``; whether it was unseen within the window.
+
+        Raises:
+            workbench.governed.proof_records.ProofRecordsUnavailable: the record could not be kept.
+        """
+        ...
+
+    def close(self) -> None:
+        """Release what the record holds open."""
+        ...
+
+
 class ReplayStore:
-    """The `jti`s seen within the window, in this process, kept per person.
+    """The `jti`s seen within the window, in this process alone, kept per person: a record its caller chooses, never a
+    fallback.
 
     PER PERSON, so no one can flood it to forget another's proof: an entry is recorded only for a proof that already
     passed every other rule, so a person fills only their own bucket, with proofs only their own key signs. Each bucket
@@ -161,20 +179,30 @@ class ReplayStore:
             bucket[jti] = now + 2 * self._window
             return True
 
+    def close(self) -> None:
+        """Nothing is held open."""
+
 
 class DpopVerifier:
     """Verify one request's proof against the access token it carries."""
 
-    def __init__(self, *, window_seconds: int = DEFAULT_WINDOW_SECONDS, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, *, replays: Replays, window_seconds: int = DEFAULT_WINDOW_SECONDS, clock: Callable[[], float] = time.time) -> None:
+        """``replays`` is where each proof's first use is recorded: the replicas' shared record (`PostgresProofs`), or
+        a record its caller chose to keep in this process (`ReplayStore`). Never picked here."""
         self._window = window_seconds
         self._clock = clock
-        self.replays = ReplayStore(window_seconds=window_seconds)
+        self.replays: Replays = replays
 
     def verify(self, proof: str, *, method: str, url: str, access_token: str, jkt: str | None, person: str) -> None:
         """Accept the proof, or raise :class:`InvalidProofError` naming the rule it breaks.
 
         ``jkt`` is the access token's ``cnf.jkt``; a token that names no key is not DPoP-bound and is refused. ``person`` is
         the token's verified principal, whose replay bucket the `jti` is recorded in.
+
+        Raises:
+            InvalidProofError: the proof breaks a rule.
+            workbench.governed.proof_records.ProofRecordsUnavailable: the proof passed every other rule and its first use
+                could not be recorded.
         """
         try:
             extracted = jws.extract_compact(proof.encode("ascii"))

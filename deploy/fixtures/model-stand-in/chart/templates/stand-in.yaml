@@ -60,16 +60,17 @@ spec:
               type: RuntimeDefault
           ports:
             - { name: http, containerPort: {{ .Values.port }} }
-          # A TCP probe: every door of the protocol asks for the caller's token, and a probe has none.
+          # `/health`, which asks no token (the protocol's doors each ask the caller's): the door search's model servers
+          # answer the viewer's health report on.
           startupProbe:
-            tcpSocket: { port: http }
+            httpGet: { path: /health, port: http }
             periodSeconds: 2
             failureThreshold: 30
           readinessProbe:
-            tcpSocket: { port: http }
+            httpGet: { path: /health, port: http }
             periodSeconds: 10
           livenessProbe:
-            tcpSocket: { port: http }
+            httpGet: { path: /health, port: http }
             periodSeconds: 20
           resources:
             {{- toYaml .Values.resources | nindent 12 }}

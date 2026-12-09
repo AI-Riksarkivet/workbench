@@ -73,6 +73,21 @@ carries "the pod's token for the store, as a file" "WORKBENCH_FGA_CREDENTIAL_FIL
 carries "the pod's token for the store, projected for its audience" 'serviceAccountToken: { path: token, audience: "workbench-openfga"' \
   "${APIS[@]}" "${BASE[@]}"
 
+# renders <what> <template> <Deployment> <line> <helm args beyond the base...>: that Deployment, of that template, renders
+# that line.
+renders() {
+  local what="$1" template="$2" name="$3" line="$4"
+  shift 4
+  local rendered
+  checked=$((checked + 1))
+  rendered="$(helm template workbench chart -n workbench "$@" --show-only "templates/$template" | deployment "$name")"
+  if ! grep -qF -- "$line" <<<"$rendered"; then
+    echo "NOT RENDERED: $name renders no \"$line\" ($what)" >&2
+    echo "  rendered with: $*" >&2
+    failed=$((failed + 1))
+  fi
+}
+
 # configures <what> <text> <helm args beyond the base...>: the app's /config.json renders that text.
 configures() {
   local what="$1" text="$2"
@@ -96,6 +111,8 @@ configures "silent sign-in, on by default" 'silentSignIn\":true' "${APIS[@]}" --
   --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' \
   --set 'sources[0].uri=https://lakehouse.example' --set auth.fga.apiUrl=https://fga.example \
   --set state.host=pg.example --set secretStore.address=https://bao.example --set state.ca.name=pg-ca \
+  --set media.models.embedUrl=http://embed.invalid:8001 --set media.models.rerankUrl=http://rerank.invalid:8002 \
+  --set state.proofRecorders.annotator=proofs_annotator --set state.proofRecorders.viewer=proofs_viewer --set state.proofRecorders.search=proofs_search \
   --set 'route.parentRefs[0].name=gw' --set derive.callerIssuer.issuer=https://oidc.cluster.example \
   --set 'derive.callerIssuer.peers[0].ipBlock.cidr=203.0.113.0/24'
 configures "silent sign-in, on for the dev Dex" 'silentSignIn\":true' "${APIS[@]}" "${BASE[@]}"
@@ -338,6 +355,69 @@ confined "rendered with network policies off, sign-in off: no key set to reach" 
   ingress: [{from: $VIEWER_PEER, ports: [{protocol: TCP, port: 8103}]}],
   egress: [{to: $VIEWER_PEER, ports: [{protocol: TCP, port: 8101}]}, $DNS_RULE]}" \
   "${APIS[@]}" "${BASE[@]}" --set networkPolicy.enabled=false --set auth.enabled=false --set demo.lakehouse.enabled=false
+
+# available <what> <checker args...> -- <helm args...>: every service renders its replicas, its disruption budget, its
+# spread and its routes' timeouts, and an autoscaler only where one is on (`scripts/available_services.py`).
+available() {
+  local what="$1"
+  shift
+  local checker=()
+  while [ "$1" != "--" ]; do
+    checker+=("$1")
+    shift
+  done
+  shift
+  checked=$((checked + 1))
+  if ! helm template workbench chart -n workbench "$@" | uv run --no-sync python scripts/available_services.py "${checker[@]}"; then
+    echo "  ($what) rendered with: $*" >&2
+    failed=$((failed + 1))
+  fi
+}
+available "the dev overlay" -- "${APIS[@]}" "${BASE[@]}"
+available "a platform's values" -- "${APIS[@]}" --set state.host=pg.example --set secretStore.address=https://bao.example --set state.ca.name=pg-ca \
+  --set media.models.embedUrl=http://embed.invalid:8001 --set media.models.rerankUrl=http://rerank.invalid:8002 \
+  --set state.proofRecorders.annotator=proofs_annotator --set state.proofRecorders.viewer=proofs_viewer --set state.proofRecorders.search=proofs_search \
+  --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
+  --set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse \
+  --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \
+  --set auth.fga.apiUrl=https://fga.example --set 'route.parentRefs[0].name=gw' --set derive.callerIssuer.issuer=https://oidc.cluster.example \
+  --set 'derive.callerIssuer.peers[0].ipBlock.cidr=203.0.113.0/24'
+available "search and the viewer autoscaled" --autoscaled search --autoscaled viewer -- "${APIS[@]}" "${BASE[@]}" \
+  --set media.search.autoscaling.enabled=true --set media.viewer.autoscaling.enabled=true
+refuses "media.search.autoscaling.maxReplicas (1) is below media.search.replicas (2)" "${APIS[@]}" "${BASE[@]}" \
+  --set media.search.autoscaling.enabled=true --set media.search.autoscaling.maxReplicas=1
+# A live stream lasts `live.streamSeconds`, and the annotator's route must not cut it first.
+refuses "route.timeoutSeconds (300) must outlast live.streamSeconds (300): a route that times out first cuts every live stream" \
+  "${APIS[@]}" "${BASE[@]}" --set route.timeoutSeconds=300
+# An assist ask waits up to `models.endpoint.timeoutSeconds` for the endpoint, and the annotator's route must not cut it.
+refuses "route.timeoutSeconds (400) must outlast models.endpoint.timeoutSeconds (600): a route that times out first cuts an assist ask the annotator would answer" \
+  "${APIS[@]}" "${BASE[@]}" --set route.timeoutSeconds=400 --set models.endpoint.timeoutSeconds=600
+# A search waits up to `modelsDeadlineSeconds` for its model calls, and its route must not cut it.
+refuses "media.search.routeTimeoutSeconds (100) must outlast media.search.modelsDeadlineSeconds (100): a route that times out first cuts a search the service would answer" \
+  "${APIS[@]}" "${BASE[@]}" --set media.search.routeTimeoutSeconds=100
+renders "search's deadline for its model calls" media.yaml workbench-search 'WORKBENCH_MODELS_DEADLINE_SECONDS, value: "100"' "${APIS[@]}" "${BASE[@]}"
+# A proof accepted at one replica is refused at every other: every service that checks proofs records them in the
+# annotator's database, as a role of its own.
+refuses "state.proofRecorders.viewer: the base role viewer records the DPoP proofs it accepts as, which the platform makes" "${APIS[@]}" "${BASE[@]}" \
+  --set state.proofRecorders.viewer=
+renders "the viewer's proof recorder" media.yaml workbench-viewer 'WORKBENCH_PROOFS_ROLE, value: "proofs_viewer"' "${APIS[@]}" "${BASE[@]}"
+renders "search's proof recorder" media.yaml workbench-search 'WORKBENCH_PROOFS_ROLE, value: "proofs_search"' "${APIS[@]}" "${BASE[@]}"
+renders "the annotator's proof recorder" annotator.yaml workbench-annotator 'WORKBENCH_PROOFS_ROLE, value: "proofs_annotator"' "${APIS[@]}" "${BASE[@]}"
+migration="$(helm template workbench chart -n workbench "${APIS[@]}" "${BASE[@]}" --show-only templates/annotator-migrate.yaml)"
+checked=$((checked + 1))
+if ! grep -qF -- 'ANNOTATOR_STATE_PROOF_RECORDERS, value: "[\"proofs_annotator\",\"proofs_search\",\"proofs_viewer\"]"' <<<"$migration"; then
+  echo "NOT RENDERED: the migration Job grants no proof recorders" >&2
+  failed=$((failed + 1))
+fi
+renders "the dev overlay's search asks the model stand-in" media.yaml workbench-search 'WORKBENCH_EMBED_URL, value: "http://workbench-model-stand-in:8120"' "${APIS[@]}" "${BASE[@]}"
+# Search's semantic and reranked queries, and the viewer's report on them, reach the model servers the release names.
+refuses "media.models.embedUrl: the text-embedding server search's semantic queries ask" "${APIS[@]}" "${BASE[@]}" \
+  --set media.models.embedUrl=
+refuses "media.models.rerankUrl: the reranking server search's reranked queries ask" "${APIS[@]}" "${BASE[@]}" \
+  --set media.models.rerankUrl=
+carries "the embedding server the release names" 'WORKBENCH_EMBED_URL, value: "http://embed.example:8001"' "${APIS[@]}" "${BASE[@]}" \
+  --set media.models.embedUrl=http://embed.example:8001
+
 if [ "$failed" -gt 0 ]; then
   echo "$failed of $checked checks did not hold as declared" >&2
   exit 1

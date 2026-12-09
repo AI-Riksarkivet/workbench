@@ -396,6 +396,24 @@ login. Called with (list $ "<service>"). */ -}}
 {{- end }}
 {{- end -}}
 
+{{- /*
+Where a service records the DPoP proofs it accepts, so one is accepted once across every replica of every service
+(`workbench.governed.proof_records`): the annotator's database, as the service's own recorder role
+(`state.proofRecorders.<service>`), on a login the secret store issues it, verified against the CA at `$ca`. Rendered
+whenever authentication is on: a replica that kept the record in its own memory would accept a proof another replica
+had already accepted.
+*/ -}}
+{{- define "workbench.proofsEnv" -}}
+{{- $ := index . 0 }}{{- $service := index . 1 }}{{- $ca := index . 2 }}
+- { name: WORKBENCH_PROOFS_HOST, value: {{ required "state.host: the PostgreSQL the annotator keeps its state on, which the platform provides" $.Values.state.host | quote }} }
+- { name: WORKBENCH_PROOFS_PORT, value: {{ $.Values.state.port | quote }} }
+- { name: WORKBENCH_PROOFS_DATABASE, value: {{ $.Values.state.database | quote }} }
+- { name: WORKBENCH_PROOFS_LOGINS, value: {{ printf "%s/creds/%s" $.Values.secretStore.database (required (printf "secretStore.logins.proofRecorders.%s: the store's database role that issues %s's logins to record DPoP proofs" $service $service) (index $.Values.secretStore.logins.proofRecorders $service)) | quote }} }
+- { name: WORKBENCH_PROOFS_ROLE, value: {{ required (printf "state.proofRecorders.%s: the base role %s records the DPoP proofs it accepts as, which the platform makes" $service $service) (index $.Values.state.proofRecorders $service) | quote }} }
+- { name: WORKBENCH_PROOFS_SSLMODE, value: "verify-full" }
+- { name: WORKBENCH_PROOFS_CA_FILE, value: {{ $ca | quote }} }
+{{- end -}}
+
 {{- define "workbench.secretStoreMount" -}}
 - { name: secret-store-identity, mountPath: /var/run/secrets/workbench/secret-store, readOnly: true }
 {{- if .Values.secretStore.ca.name }}
@@ -417,5 +435,78 @@ login. Called with (list $ "<service>"). */ -}}
     name: {{ .ca.name }}
     items: [{ key: {{ .ca.key }}, path: ca.crt }]
 {{- end }}
+{{- end }}
+{{- end -}}
+
+{{- /* A service's availability (`availability`, and the service's own `replicas` and `autoscaling`): its Deployment's
+replica count, rendered only while no autoscaler owns it (a count in the Deployment would reset the autoscaler's at every
+upgrade). Called with the service's values. */ -}}
+{{- define "workbench.replicas" -}}
+{{- if not .autoscaling.enabled }}
+replicas: {{ .replicas }}
+{{- end }}
+{{- end -}}
+
+{{- /* The spread a service's pods are scheduled by: across `availability.spread.topologyKey`, counted per revision
+(`pod-template-hash`), so a rollout's new pods spread among themselves rather than against the ones they replace. Called
+with (list $ <the pods' selector>). */ -}}
+{{- define "workbench.spread" -}}
+{{- $s := (index . 0).Values.availability.spread -}}
+topologySpreadConstraints:
+  - maxSkew: {{ $s.maxSkew }}
+    topologyKey: {{ $s.topologyKey }}
+    whenUnsatisfiable: {{ $s.whenUnsatisfiable }}
+    labelSelector:
+      matchLabels:
+        {{- toYaml (index . 1) | nindent 8 }}
+    matchLabelKeys: [pod-template-hash]
+{{- end -}}
+
+{{- /* A service's PodDisruptionBudget and, where it is on, its HorizontalPodAutoscaler. Called with (list $ <the
+Deployment's name> <the pods' selector> <the service's values> <where they lie in the values, `media.search.` or
+empty, for a refusal>). */ -}}
+{{- define "workbench.availability" -}}
+{{- $ := index . 0 }}{{- $name := index . 1 }}{{- $selector := index . 2 }}{{- $v := index . 3 }}{{- $path := index . 4 -}}
+{{- $a := $v.autoscaling -}}
+{{- if and $a.enabled (lt (int $a.maxReplicas) (int $v.replicas)) }}{{ fail (printf "%sautoscaling.maxReplicas (%d) is below %sreplicas (%d)" $path (int $a.maxReplicas) $path (int $v.replicas)) }}{{ end }}
+---
+# A voluntary disruption (a node drain, a cluster upgrade) takes at most this many of the service's pods at once; a pod
+# that is not ready may always be evicted, so a crash-looping one never holds a drain up.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  maxUnavailable: {{ $.Values.availability.maxUnavailable }}
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+{{- if $a.enabled }}
+---
+# Scaled on CPU alone: a pod's memory is one budget its caches fill by design (`workbench.media.memory`), so it says
+# nothing of load.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ $v.replicas }}
+  maxReplicas: {{ $a.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $a.cpuUtilization }}
 {{- end }}
 {{- end -}}

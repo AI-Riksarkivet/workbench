@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.identity import IDP_ID, WORKBENCH_AUDIENCE, BrowserKey, Provider
+from tests.media_services import proofs_in_memory
 from tests.openfga import OpenFgaStore
 from viewer import main as main_mod
 from viewer.core.config import ViewerSettings, get_viewer_settings
@@ -50,7 +51,7 @@ def test_a_proof_for_a_percent_encoded_path_is_accepted(
     browser = BrowserKey()
     token = oidc_provider.mint("ada", jkt=browser.jkt)
     try:
-        with TestClient(main_mod.app) as client:
+        with proofs_in_memory(main_mod.app), TestClient(main_mod.app) as client:
             response = client.get(
                 "/api/datasets/acme%24letters/descriptor",
                 headers={"Authorization": f"DPoP {token}", "DPoP": browser.proof("GET", signed, token)},

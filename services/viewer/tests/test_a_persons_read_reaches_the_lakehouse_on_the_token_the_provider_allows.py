@@ -43,6 +43,7 @@ from tests.identity import (
     ServiceAccountIssuer,
 )
 from tests.media_catalog import lakehouse_rest, write_table
+from tests.media_services import proofs_in_memory
 from tests.openbao import WorkbenchStore
 from tests.openfga import OpenFgaStore
 from tests.vending_catalog import VendingCatalog
@@ -125,7 +126,7 @@ def _viewer(settings: ViewerSettings, monkeypatch: pytest.MonkeyPatch) -> Genera
     monkeypatch.setattr(main_mod, "get_viewer_settings", lambda: settings)
     main_mod.app.dependency_overrides[get_viewer_settings] = lambda: settings
     try:
-        with TestClient(main_mod.app) as client:
+        with proofs_in_memory(main_mod.app), TestClient(main_mod.app) as client:
             yield client
     finally:
         main_mod.app.dependency_overrides.clear()
@@ -152,7 +153,7 @@ def test_a_persons_read_reaches_the_lakehouse_exchanged_or_passed_on_as_the_prov
         token = provider.mint("ada", audience=[WORKBENCH_AUDIENCE, LAKEHOUSE_AUDIENCE, "workbench-app"], azp="workbench-app")
         headers = {"Authorization": f"Bearer {token}"}
     try:
-        with TestClient(main_mod.app) as client:
+        with proofs_in_memory(main_mod.app), TestClient(main_mod.app) as client:
             response = client.get("/api/datasets/lake~wh%24ns/descriptor", headers=headers)
     finally:
         main_mod.app.dependency_overrides.clear()
@@ -191,7 +192,7 @@ def test_a_token_passed_on_must_name_the_lakehouse_and_no_key_or_the_read_is_nev
     token = dex.mint("ada", audience=audiences, jkt=browser.jkt if bound else None)
     headers = {"Authorization": f"DPoP {token}", "DPoP": browser.proof("GET", URL, token)} if bound else {"Authorization": f"Bearer {token}"}
     try:
-        with TestClient(main_mod.app) as client:
+        with proofs_in_memory(main_mod.app), TestClient(main_mod.app) as client:
             response = client.get("/api/datasets/lake~wh%24ns/descriptor", headers=headers)
     finally:
         main_mod.app.dependency_overrides.clear()

@@ -157,6 +157,14 @@ class StateDatabase:
             conn.execute(f'CREATE ROLE "{role}" LOGIN'.encode())
         return role
 
+    def recorder(self, service: str) -> str:
+        """A role of this database's own that logs in and holds no privilege, as the platform makes the role a service
+        records the DPoP proofs it accepts as; the release's migration grants it what recording takes."""
+        role = f"proofs_{service}_{self.database.removeprefix('test_')}"[:63]
+        with self.connect() as conn:
+            conn.execute(f'CREATE ROLE "{role}" LOGIN'.encode())
+        return role
+
     def migrate_env(self, *, reader: str | None = None) -> dict[str, str]:
         """The migration Job's settings for this database, acting as its migrator."""
         return {
@@ -166,12 +174,13 @@ class StateDatabase:
             **({"ANNOTATOR_STATE_DESCRIPTOR_READER": reader} if reader is not None else {}),
         }
 
-    def migrate(self, *, reader: str | None = None) -> None:
+    def migrate(self, *, reader: str | None = None, recorders: list[str] | None = None) -> None:
         """Run the release's migration on this database, as its Job does."""
         from annotator.core.config import MigrateSettings  # noqa: PLC0415 - the annotator's, imported by the suites that hold its state
         from annotator.state.migrate import migrate  # noqa: PLC0415
 
-        migrate(MigrateSettings.model_validate(self.migrate_env(reader=reader)))
+        recorded = {} if recorders is None else {"ANNOTATOR_STATE_PROOF_RECORDERS": recorders}
+        migrate(MigrateSettings.model_validate(self.migrate_env(reader=reader) | recorded))
 
     def env(self) -> dict[str, str]:
         """The annotator's state settings for this database: a loopback server, so no TLS and no password, every session

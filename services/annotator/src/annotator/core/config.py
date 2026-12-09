@@ -15,9 +15,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import ClassVar, Literal, Self
+from typing import Annotated, ClassVar, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, StringConstraints, model_validator
 
 from annotator.model_endpoint.client import ModelEndpoint
 from annotator.projects.models import ExportLocation
@@ -270,6 +270,9 @@ class MigrateSettings(SecretStoreSettings, Settings):
     request_role: str = Field(pattern=ROLE_PATTERN, alias="ANNOTATOR_MIGRATE_REQUEST_ROLE")
     #: The role the viewer and search read the descriptors people set as: granted SELECT on that table alone.
     descriptor_reader: str | None = Field(default=None, pattern=ROLE_PATTERN, alias="ANNOTATOR_STATE_DESCRIPTOR_READER")
+    #: The roles the services record the DPoP proofs they accept as, one per service (a JSON list): granted INSERT,
+    #: DELETE and a read of the expiry on that table alone, and every other role's hold on it taken.
+    proof_recorders: list[Annotated[str, StringConstraints(pattern=ROLE_PATTERN)]] = Field(default_factory=list, alias="ANNOTATOR_STATE_PROOF_RECORDERS")
     #: The deployment's default dataset, given to the items an earlier release sent naming none (`schema.sql`).
     default_dataset: str | None = Field(default=None, alias="WORKBENCH_DEFAULT_DATASET")
     #: How long each of the migration's changes waits for a lock a request holds before the run fails, for the Job to

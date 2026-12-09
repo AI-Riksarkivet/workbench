@@ -359,7 +359,7 @@ def _client(
     verifier = OIDCVerifier([provider.issuer for provider in providers], AUDIENCE, cache_ttl=discovery_ttl, allow_insecure=True, clock=clock)
     _verifiers.append(verifier)
     app.state.oidc = PersonVerifier(verifier, providers)
-    app.state.dpop = DpopVerifier()
+    app.state.dpop = DpopVerifier(replays=dpop_mod.ReplayStore(window_seconds=dpop_mod.DEFAULT_WINDOW_SECONDS))
 
     @app.get("/gated")
     def _gated(subject: _Subject) -> dict[str, str]:

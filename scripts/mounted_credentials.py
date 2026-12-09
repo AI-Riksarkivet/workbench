@@ -42,8 +42,8 @@ WORKLOADS: Final = frozenset({"Deployment", "StatefulSet", "DaemonSet", "Job", "
 RENEWED: Final[dict[str, str]] = {
     "oidc-client": "the issuer's: the exchange client's secret, which the platform's issuer rotates and its secret operator "
     "refreshes in the Secret; read at every exchange, so no restart (rendered only under auth.lakehouse.delegation=exchange)",
-    "state-ca": "public material: the CA the state database's certificate is verified against, renewed with that CA by the platform",
-    "descriptors-ca": "public material: the same CA, for the descriptor reader",
+    "state-ca": "public material: the CA the state database's certificate is verified against (by the annotator, the descriptor reader "
+    "and each service's proof recorder), renewed with that CA by the platform",
 }
 #: The credentials a pod is issued in memory by the platform's secret store, keyed by the setting that asks for them
 #: (`workbench.governed.secret_store`). None is mounted, so none is in a Secret.
@@ -54,6 +54,7 @@ ISSUED: Final[dict[str, str]] = {
     "a pod's pool reads a new one once what is left of the held one no longer covers a pooled connection's 10 min, so no restart; "
     "the migration Job's one login is ended with its run (its store token revoked)",
     "WORKBENCH_DESCRIPTORS_LOGINS": "issued in memory: a database login of its own per lease, renewed as the annotator's",
+    "WORKBENCH_PROOFS_LOGINS": "issued in memory: a database login of its own per lease, as the service's own proof recorder, renewed as the annotator's",
     "VIEWER_MEDIA_LINK_TRANSIT": "no credential in the pod: the store's transit key signs, its public versions verify, rotated by "
     "the store on its declared schedule (`autoRotatePeriod`, 30 days in development); a retired version is refused within 30 s",
 }
@@ -65,6 +66,7 @@ _GRANTS: Final = (
     "WORKBENCH_LAKEHOUSE",
     "WORKBENCH_FGA",
     "WORKBENCH_DESCRIPTORS",
+    "WORKBENCH_PROOFS",
     "ANNOTATOR_STATE",
     "WORKBENCH_OIDC",
     "WORKBENCH_OTEL_TOKEN",

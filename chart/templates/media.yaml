@@ -18,8 +18,10 @@ the prefix is what the browser's DPoP proofs name.
 {{- $name := printf "%s-%s" $r $service -}}
 {{- $selector := dict "app.kubernetes.io/name" "workbench" "app.kubernetes.io/instance" $r "app.kubernetes.io/component" $service -}}
 {{- $store := and $.Values.auth.enabled (include "workbench.decidesASource" $) }}
-{{- /* The viewer logs in to the secret store to sign media links; search only to read the descriptors people set. */ -}}
-{{- $secrets := or (eq $service "viewer") $.Values.state.descriptorReader.role }}
+{{- /* The viewer logs in to the secret store to sign media links; both to read the descriptors people set and to record
+the DPoP proofs they accept. */ -}}
+{{- $secrets := or (eq $service "viewer") $.Values.state.descriptorReader.role $.Values.auth.enabled }}
+{{- $stateCa := or $.Values.state.descriptorReader.role $.Values.auth.enabled }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -51,7 +53,7 @@ metadata:
   labels:
     {{- toYaml $selector | nindent 4 }}
 spec:
-  replicas: {{ $s.replicas }}
+  {{- include "workbench.replicas" $s | nindent 2 }}
   selector:
     matchLabels:
       {{- toYaml $selector | nindent 6 }}
@@ -67,6 +69,7 @@ spec:
       terminationGracePeriodSeconds: {{ $l.terminationGracePeriodSeconds }}
       serviceAccountName: {{ $r }}-{{ $service }}
       automountServiceAccountToken: false
+      {{- include "workbench.spread" (list $ $selector) | nindent 6 }}
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -104,6 +107,22 @@ spec:
           env:
             # Each service's doors are at the `/api/...` paths it names itself, below its public prefix.
             - { name: WORKBENCH_DOCS, value: {{ $.Values.docs | quote }} }
+            {{- $models := $m.models }}
+            {{- if $m.search.enabled }}
+            {{- $_ := required "media.models.embedUrl: the text-embedding server search's semantic queries ask" $models.embedUrl }}
+            {{- $_ := required "media.models.rerankUrl: the reranking server search's reranked queries ask" $models.rerankUrl }}
+            {{- end }}
+            {{- with $models.embedUrl }}
+            # The model servers search's semantic and reranked queries ask, and the viewer reports on.
+            - { name: WORKBENCH_EMBED_URL, value: {{ . | quote }} }
+            {{- end }}
+            {{- if eq $service "search" }}
+            {{- if le (int $s.routeTimeoutSeconds) (int $s.modelsDeadlineSeconds) }}{{ fail (printf "media.search.routeTimeoutSeconds (%d) must outlast media.search.modelsDeadlineSeconds (%d): a route that times out first cuts a search the service would answer" (int $s.routeTimeoutSeconds) (int $s.modelsDeadlineSeconds)) }}{{ end }}
+            - { name: WORKBENCH_MODELS_DEADLINE_SECONDS, value: {{ $s.modelsDeadlineSeconds | int | quote }} }
+            {{- end }}
+            {{- with $models.rerankUrl }}
+            - { name: WORKBENCH_RERANK_URL, value: {{ . | quote }} }
+            {{- end }}
             {{- include "workbench.sourcesEnv" $ | nindent 12 }}
             # The pod's one memory budget (`workbench.media.memory`) divides the container's own memory limit, read
             # through the downward API, so it follows `resources` and no value repeats it.
@@ -139,8 +158,11 @@ spec:
             - { name: WORKBENCH_DESCRIPTORS_LOGINS, value: {{ printf "%s/creds/%s" $.Values.secretStore.database $.Values.secretStore.logins.descriptorReader | quote }} }
             - { name: WORKBENCH_DESCRIPTORS_ROLE, value: {{ .role | quote }} }
             - { name: WORKBENCH_DESCRIPTORS_SSLMODE, value: "verify-full" }
-            - { name: WORKBENCH_DESCRIPTORS_CA_FILE, value: /var/run/secrets/workbench/descriptors-ca/ca.crt }
+            - { name: WORKBENCH_DESCRIPTORS_CA_FILE, value: /var/run/secrets/workbench/state-ca/ca.crt }
             {{- end }}
+            {{- end }}
+            {{- if $.Values.auth.enabled }}
+            {{- include "workbench.proofsEnv" (list $ $service "/var/run/secrets/workbench/state-ca/ca.crt") | nindent 12 }}
             {{- end }}
             {{- if $secrets }}
             {{- include "workbench.secretStoreEnv" (list $ $service) | nindent 12 }}
@@ -190,8 +212,8 @@ spec:
             {{- if $.Values.storeIdentity.audience }}
             - { name: store-identity, mountPath: /var/run/secrets/workbench/store, readOnly: true }
             {{- end }}
-            {{- if $.Values.state.descriptorReader.role }}
-            - { name: descriptors-ca, mountPath: /var/run/secrets/workbench/descriptors-ca, readOnly: true }
+            {{- if $stateCa }}
+            - { name: state-ca, mountPath: /var/run/secrets/workbench/state-ca, readOnly: true }
             {{- end }}
             {{- include "workbench.otelMount" $ | nindent 12 }}
             {{- if and (eq $service "viewer") $.Values.auth.enabled }}
@@ -223,9 +245,9 @@ spec:
             sources:
               - serviceAccountToken: { path: token, audience: {{ . | quote }}, expirationSeconds: {{ $.Values.storeIdentity.expirationSeconds }} }
         {{- end }}
-        {{- if $.Values.state.descriptorReader.role }}
+        {{- if $stateCa }}
         # The certificate authority the state database's certificate is verified against, alone (no credential).
-        - name: descriptors-ca
+        - name: state-ca
           secret:
             secretName: {{ required "state.ca.name: the Secret holding the CA the state database's certificate is verified against" $.Values.state.ca.name }}
             items: [{ key: {{ $.Values.state.ca.key }}, path: ca.crt }]
@@ -253,10 +275,31 @@ spec:
         - type: URLRewrite
           urlRewrite:
             path: { type: ReplacePrefixMatch, replacePrefixMatch: / }
+      timeouts:
+        request: {{ printf "%ds" (int $s.routeTimeoutSeconds) }}
       backendRefs:
         - name: {{ $name }}
           port: {{ $s.port }}
+    {{- range $s.streamDoors | default list }}
+    {{- if not (regexMatch "^/[a-z0-9/_-]+$" .) }}{{ fail (printf "media.%s.streamDoors: %s is not a path" $service .) }}{{ end }}
+    {{- /* A media element's read (GET) holds this door's answer open for as long as it plays, paused by its own
+    reading: no request timeout ("0s" disables it). The longer prefix wins over the service's own (Gateway API), and any
+    other method (a signed link's mint, a POST) keeps the service's timeout. */}}
+    - matches:
+        - path: { type: PathPrefix, value: {{ printf "%s%s" $s.prefix . | quote }} }
+          method: GET
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path: { type: ReplacePrefixMatch, replacePrefixMatch: {{ . | quote }} }
+      timeouts:
+        request: 0s
+      backendRefs:
+        - name: {{ $name }}
+          port: {{ $s.port }}
+    {{- end }}
 {{- end }}
+{{ include "workbench.availability" (list $ $name $selector $s (printf "media.%s." $service)) }}
 {{- if $.Values.networkPolicy.enabled }}
 ---
 # The Gateway's traffic on the service's port (from `networkPolicy.edgeFrom` when named); each request still proves its

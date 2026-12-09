@@ -1,7 +1,8 @@
 # Design: the data path from a Lance table to the browser, columnar end to end
 
 Status: design; §5 is built by WB-156 (issue #76), §6 by WB-157 (issue #77), §7 by WB-158 (issue #78), §8 (find, then
-fetch) by WB-159 (issue #79) for the atlas's points and a recording's rows.
+fetch) by WB-159 (issue #79) for the atlas's points and a recording's rows, §9 (what each replica keeps of its own) by
+WB-169 (issue #89).
 
 ## What this rests on
 
@@ -41,7 +42,7 @@ Path shorthands inside the workbench: `pkg/` is `packages/workbench/src/workbenc
 |---|---|---|---|
 | Browser → issuer | PKCE sign-in; tokens kept in memory; a non-extractable P-256 DPoP key where the issuer offers DPoP | OIDC | `app/auth.svelte.ts` |
 | Browser → a service | `Authorization: DPoP <token>` and a `dpop` proof per request (or `Bearer` where the issuer binds none), only to the app's own origin | headers | `app/api/client.ts`, `app/auth.svelte.ts` |
-| Service door | token and proof verified on every request (htm, htu, ath, `cnf.jkt`, jti replay) | | `pkg/governed/deps.py`, `pkg/governed/dpop.py` |
+| Service door | token and proof verified on every request (htm, htu, ath, `cnf.jkt`, jti replay across every replica) | | `pkg/governed/deps.py`, `pkg/governed/dpop.py`, `pkg/governed/proof_records.py` |
 | Service → source gate | for a source the workbench decides (every non-rask source, and rask read as the service): OpenFGA `can_read` on `source:<name>` | check | `pkg/media/source_gate.py`, `pkg/sources.py` |
 
 The browser calls three same-origin bases only, `viewer`, `search`, `annotator` (`app/config.ts`), plus `/config.json`
@@ -809,3 +810,59 @@ and then from each chunk, and a wanted chunk finding a slot whatever sizes held 
 the same points; a range let go dropped unkeyed), and `frontend/app/e2e/webgpu.spec.ts` ("the atlas draws its points …
 keeps its chunks"; "the atlas fetches only the chunks in view …", whose chunk the store keeps and no view holds once
 copied; "a space past what the page reads whole draws its sample at once …").
+
+## 9. Per replica: what each pod keeps of its own (WB-169)
+
+Every service runs two replicas or more (the chart's `replicas`, `availability`), the Gateway and each Service spread
+requests over them with no affinity, and any replica serves any request: nothing a request needs lives only in the pod
+that served the one before it. Read 2026-12-09 from the code at `9f6285fd`. What is shared, and through what:
+
+- **The annotator's state** is its Postgres: a transition locks its rows there, and a publish or an export run holds a
+  lease on its row, so two replicas never drive one run. What happens to a run whose replica stops depends on how it
+  stops. A drain (a rollout, an eviction, `SIGTERM`) cancels the runs in flight, and each releases its lease on the way
+  out (`annotator.projects.lakehouse.PublishDriver.close`): another replica's re-drive claims a publish at its next sweep,
+  within about `ANNOTATOR_PUBLISH_REDRIVE_SECONDS` (30 s, jittered). A replica killed outright (`SIGKILL`, out of memory,
+  its node lost) releases nothing: its publish waits for its lease to expire (`ANNOTATOR_PUBLISH_LEASE_SECONDS`, 300 s
+  by default, `annotator.core.config`) and then for the next sweep, about five and a half minutes in all, since a sweep
+  claims only a publish whose lease is absent or expired. **An export has no re-drive**: a run whose replica stopped,
+  either way, stays stopped until a manager resumes it (`POST /projects/{id}/exports/{export_id}/resume`), which takes it
+  up where its table stands once no run holds its lease (`ANNOTATOR_EXPORT_LEASE_SECONDS`, 300 s by default; a resume
+  while one does is refused). The schema is applied by the release's migration Job alone; a pod
+  checks the revision at start and changes nothing (`annotator.state.migrate.require_schema`, ADR 0042).
+- **DPoP proofs** are recorded in the annotator's Postgres (`dpop_proofs`, `pkg/governed/proof_records.py`): a proof's
+  first use is an insert the table's key refuses a second time, so a proof accepted at one replica of any service is
+  refused at every other within its window. Each service records as a role of its own that may insert and sweep the
+  proofs and read nothing else, on a login the secret store issues it; a proof whose first use cannot be recorded is
+  refused 503, never let through. Pinned by `services/annotator/tests/test_a_dpop_proof_used_at_one_replica_is_refused_at_every_other.py`.
+- **Live updates** reach every replica: each holds its own listening session on `annotator_live`, and a write through any
+  replica notifies all of them at its commit (`annotator.live`). A stream ends when its replica drains, and the app opens
+  the next, on whichever replica the Gateway picks. Pinned by `services/annotator/tests/test_a_projects_changes_reach_the_browsers_that_may_read_them.py`
+  (`test_a_change_made_through_one_replica_reaches_a_stream_another_replica_holds`: the write made through an annotator
+  in a process of its own, `tests/annotator_replica.py`, so only the database carries it).
+- **Signed media links** are signed by the secret store's transit key and verified against its public versions, which
+  every viewer reads from the store: a link signed on one viewer is served by any other (`viewer.services.signed_media`).
+- **The descriptors people set** are rows in the annotator's Postgres; a reader's stated revision (`?descriptor_revision=`)
+  makes whichever replica serves the next read check the row again (`pkg/lancekit/registry.py`).
+
+What each pod keeps for itself, and what a second replica changes:
+
+- **The answer store** (`pkg/lancekit/answers.py`, §6) and **the Lance sessions** (`pkg/lancekit/sessions.py`) are per
+  pod, each in the pod's one memory budget. An answer one replica built is built again by the other when a request lands
+  there: two replicas build each answer up to twice and halve the hit rate of a reader whose requests alternate. Accepted
+  (the owner, #89) until a shared cache (foyer) arrives with the read path's next step. Correctness is unchanged: every
+  answer is keyed by its tables' versions.
+- **Admission bounds are per pod**: the viewer's derived-view build slots and its one sort slot (`media.viewer.derivedBuilds`,
+  `workbench.build_slots`), derive's decodes (`derive.decodes`), and the annotator's live streams (`live.streams`,
+  `live.streamsPerPerson`). They bound one pod's memory and CPU, so N replicas admit N times as much in all; a person may
+  hold `live.streamsPerPerson` streams on each annotator replica.
+- **Search's rate limit is per pod** (`search.core.rate_limit`, 30 searches a minute per person, slowapi's in-memory
+  store): N replicas allow a person up to N times that, as the Service spreads their searches. An exact bound across
+  replicas needs a store they share.
+- **Each process's key sets** (the OIDC verifier's, derive's of the cluster issuer, the viewer's of the transit key's
+  public versions) are read by each pod on its own schedule: a rotated key is seen by each replica within the same bound,
+  not at the same instant.
+
+A volume a source reads from a claim (`sources[].claim`, the demo's `<release>-demo`) is mounted by every replica. On a
+cluster of more than one node a ReadWriteOnce claim is attached on one node only: a volume pinned to its node (k3s's
+local-path) schedules every pod that mounts it there, whatever the spread, and an attachable one leaves a replica placed
+on another node unstarted. Spreading them takes a class that serves ReadWriteMany.

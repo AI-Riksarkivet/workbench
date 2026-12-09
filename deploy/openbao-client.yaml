@@ -19,12 +19,12 @@ clients:
     # half of it (`workbench.governed.secret_store`), so a login the store issued under it is never cut short by the
     # token's end.
     roles:
-      annotator: {serviceAccount: workbench-annotator, audience: workbench-secret-store, policies: [state], tokenTtl: 1h, tokenMaxTtl: 1h}
+      annotator: {serviceAccount: workbench-annotator, audience: workbench-secret-store, policies: [state, proofs-annotator], tokenTtl: 1h, tokenMaxTtl: 1h}
       # The release's migration Job (`chart/templates/annotator-migrate.yaml`), run once a release before the pods roll:
       # the one identity issued a login as the migrator, which owns the annotator's schema.
       migrate: {serviceAccount: workbench-annotator-migrate, audience: workbench-secret-store, policies: [migrate], tokenTtl: 1h, tokenMaxTtl: 1h}
-      viewer: {serviceAccount: workbench-viewer, audience: workbench-secret-store, policies: [descriptors, media-links], tokenTtl: 1h, tokenMaxTtl: 1h}
-      search: {serviceAccount: workbench-search, audience: workbench-secret-store, policies: [descriptors], tokenTtl: 1h, tokenMaxTtl: 1h}
+      viewer: {serviceAccount: workbench-viewer, audience: workbench-secret-store, policies: [descriptors, media-links, proofs-viewer], tokenTtl: 1h, tokenMaxTtl: 1h}
+      search: {serviceAccount: workbench-search, audience: workbench-secret-store, policies: [descriptors, proofs-search], tokenTtl: 1h, tokenMaxTtl: 1h}
       # The PostgreSQL fixture's provisioning Job (`deploy/fixtures/postgres`), which reads the issuer's password the
       # store keeps and creates the issuer with it, as the platform's DBA does in production.
       provision: {serviceAccount: workbench-postgres-provision, audience: workbench-secret-store, policies: [issuer], tokenTtl: 5m, tokenMaxTtl: 5m}
@@ -35,6 +35,10 @@ clients:
       # The Job ends its store token when its run ends, and with it the login issued under it.
       migrate: {"clients/workbench/database/creds/migrator": [read], "auth/token/revoke-self": [update]}
       descriptors: {"clients/workbench/database/creds/descriptor-reader": [read]}
+      # Each service's own proof recorder, which may insert and sweep the DPoP proofs and nothing else.
+      proofs-annotator: {"clients/workbench/database/creds/proofs-annotator": [read]}
+      proofs-viewer: {"clients/workbench/database/creds/proofs-viewer": [read]}
+      proofs-search: {"clients/workbench/database/creds/proofs-search": [read]}
       # The one login the development OpenFGA shares, which the store rotates: read, never rotated on demand.
       openfga: {"clients/workbench/database/static-creds/openfga": [read], "auth/token/revoke-self": [update]}
       # Sign, and read the key's public versions to verify a link with: no rotation, no export, no private key.
@@ -70,6 +74,25 @@ clients:
           descriptor-reader:
             creationStatements:
               - "CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' CONNECTION LIMIT 4 IN ROLE descriptor_reader;"
+            revocationStatements: ["DROP ROLE IF EXISTS \"{{name}}\";"]
+            defaultTtl: 15m
+            maxTtl: 1h
+          # Each service's proof recorder login: a pod's pool holds four connections, and twice that covers a renewal.
+          proofs-annotator:
+            creationStatements:
+              - "CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' CONNECTION LIMIT 8 IN ROLE proofs_annotator;"
+            revocationStatements: ["DROP ROLE IF EXISTS \"{{name}}\";"]
+            defaultTtl: 15m
+            maxTtl: 1h
+          proofs-viewer:
+            creationStatements:
+              - "CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' CONNECTION LIMIT 8 IN ROLE proofs_viewer;"
+            revocationStatements: ["DROP ROLE IF EXISTS \"{{name}}\";"]
+            defaultTtl: 15m
+            maxTtl: 1h
+          proofs-search:
+            creationStatements:
+              - "CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' CONNECTION LIMIT 8 IN ROLE proofs_search;"
             revocationStatements: ["DROP ROLE IF EXISTS \"{{name}}\";"]
             defaultTtl: 15m
             maxTtl: 1h

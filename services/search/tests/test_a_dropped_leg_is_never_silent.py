@@ -38,6 +38,7 @@ import pyarrow as pa
 import pytest
 
 from search.services import service
+from search.services.encoders.base import Deadline
 from search.services.postprocess import attach_captions
 from search.services.spec import SearchSpec
 from search.services.target import SearchTarget
@@ -136,6 +137,7 @@ def _ctx(target: SearchTarget) -> service.SearchContext:
         spec=SearchSpec(q="hello", mode="all"),
         where=None,
         rerank_query="hello",
+        deadline=Deadline(60),
         text_vec=_Vec(),
     )
 

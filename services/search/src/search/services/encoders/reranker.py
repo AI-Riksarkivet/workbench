@@ -17,7 +17,7 @@ byte-compatible; drift silently degrades rerank quality.
 
 from __future__ import annotations
 
-from search.services.encoders.base import DEFAULT_TIMEOUT_S, RerankResponse, VLLMTransport
+from search.services.encoders.base import DEFAULT_TIMEOUT_S, Deadline, RerankResponse, VLLMTransport
 
 
 RERANK_MODEL = "Qwen/Qwen3-VL-Reranker-2B"
@@ -61,8 +61,9 @@ class VLLMReranker:
         """Release the transport's HTTP connection pool."""
         self._t.close()
 
-    def rerank(self, query: str, candidates: list[str]) -> list[float]:
-        """Return one relevance score per candidate, in input order — always ``len(candidates)`` of them.
+    def rerank(self, query: str, candidates: list[str], *, deadline: Deadline) -> list[float]:
+        """Return one relevance score per candidate, in input order — always ``len(candidates)`` of them, within
+        ``deadline``.
 
         The reply MAY be unordered, short (fewer scores than documents) or sparse (an index skipped),
         so the answer is rebuilt BY INDEX rather than by the reply's own order: `sorted()`-then-strip
@@ -78,7 +79,7 @@ class VLLMReranker:
             "query": f"{_PREFIX}<Instruct>: {self.instruction}\n<Query>: {query}\n",
             "documents": [f"<Document>: {c}{_SUFFIX}" for c in candidates],
         }
-        results = self._t.post("/v1/rerank", body, into=RerankResponse).results
+        results = self._t.post("/v1/rerank", body, into=RerankResponse, deadline=deadline).results
         by_index: dict[int, float] = {}
         for item in results:
             if not 0 <= item.index < len(candidates):

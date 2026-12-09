@@ -83,6 +83,9 @@ from pydantic import BaseModel, ConfigDict
 
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, Declared
 from workbench.naming import CATALOG_DELIMITER
+from workbench.stand_in_vectors import DIM as QUERY_VECTOR_DIM
+from workbench.stand_in_vectors import MODEL as QUERY_VECTOR_MODEL
+from workbench.stand_in_vectors import hash_vector
 
 
 class DemoDataset(BaseModel):
@@ -459,7 +462,7 @@ def pages_dataset() -> DemoDataset:
                 "metadata": [{"field": "title", "label": "Title"}, {"field": "n_chunks", "label": "Pages"}],
             },
             # `topic` is the one filter that matches the topic layers rather than a column of its name.
-            "search": {"row_table": "chunks", "fts": {"table": "chunks", "column": "text"}, "filterable": ["doc_id", "topic"]},
+            "search": PAGE_TEXT_SEARCH,
             # The channel colours points by volume, which makes a lasso selection legible as a selection.
             "atlas": [
                 {
@@ -487,11 +490,24 @@ def pages_dataset() -> DemoDataset:
     )
 
 
+#: The page corpus's column of query vectors: each page's text as the model stand-in embeds a query
+#: (`workbench.stand_in_vectors`), so a semantic search whose text repeats a page's finds that page first. Exact text
+#: only: a hash has no meaning, and the sampling `embedding` beside it (near its volume's point) is no query's space.
+QUERY_VECTOR_COLUMN = "text_embedding"
+#: What the page corpus declares for search as it is written: full text over its pages.
+PAGE_TEXT_SEARCH = {"row_table": "chunks", "fts": {"table": "chunks", "column": "text"}, "filterable": ["doc_id", "topic"]}
+#: What it declares once its query vectors are added (`add_page_query_vectors`, a step of the seeder's own, so the
+#: lakehouse loader's definition of the corpus, which carries no descriptor, stays the one it loaded): the semantic mode
+#: over them too.
+PAGE_SEARCH = PAGE_TEXT_SEARCH | {
+    "vectors": {"semantic": {"table": "chunks", "column": QUERY_VECTOR_COLUMN, "dim": QUERY_VECTOR_DIM, "query_encoder": "text", "model": QUERY_VECTOR_MODEL}}
+}
 #: What the page corpus declares for sampling: the model its score column is by (the stand-in endpoint's scorer, so a
 #: project that samples by it reads these and asks the endpoint only about the pages the column leaves out), and what
-#: made its embeddings (a hash, a fixture's stand-in for a model's vectors).
+#: made its embeddings (a hash near its volume's point, a fixture's stand-in for a model's vectors; another space than the
+#: query vectors', so another name).
 PAGE_SCORER = "stand-in-scorer"
-PAGE_EMBEDDER = "demo-hash-vectors"
+PAGE_EMBEDDER = "demo-clustered-vectors"
 PAGE_SAMPLING = {
     "scores": {"table": "chunks", "column": "model_score", "model": PAGE_SCORER},
     "embeddings": {"table": "chunks", "column": "embedding", "model": PAGE_EMBEDDER},
@@ -519,6 +535,27 @@ def _page_sampling_columns(batch: pa.RecordBatch | pa.Table) -> pa.RecordBatch:
             "embedding": _clustered(titles, texts, 16),
         }
     )
+
+
+def _page_query_vectors(batch: pa.RecordBatch | pa.Table) -> pa.RecordBatch:
+    """A batch of pages' query vectors, from their text."""
+    return pa.RecordBatch.from_pydict({QUERY_VECTOR_COLUMN: _vectors(batch.column("text").to_pylist(), QUERY_VECTOR_DIM)})
+
+
+def add_page_query_vectors(client: LanceNamespace, namespace: list[str]) -> bool:
+    """Give the page corpus its query vectors and declare its semantic search over them, unless it holds them: a column
+    added to the rows that are there (Lance's `add_columns`), as `add_page_sampling`. Whether it wrote."""
+    table_id = [*namespace, "chunks"]
+    ds = lance.dataset(namespace_client=client, table_id=table_id)
+    if QUERY_VECTOR_COLUMN in ds.schema.names:
+        return False
+    ds.add_columns(_page_query_vectors, read_columns=["text"])
+    stamped = json.loads((ds.schema.metadata or {})[DESCRIPTOR_METADATA_KEY])
+    # A stamp carries its searches as `searches`, and `search` as a computed copy of the first, which is dropped here.
+    kept = {key: value for key, value in stamped.items() if key != "search"}
+    declared = Declared.model_validate(kept | {"searches": [PAGE_SEARCH], "sampling": PAGE_SAMPLING})
+    lance.dataset(namespace_client=client, table_id=table_id).update_schema_metadata({DESCRIPTOR_METADATA_KEY.decode(): declared.model_dump_json()})
+    return True
 
 
 def add_page_sampling(client: LanceNamespace, namespace: list[str]) -> bool:
@@ -863,6 +900,7 @@ def seed(client: LanceNamespace, connection: lancedb.DBConnection, warehouse: st
     """Write every demo dataset, stamped, into ``warehouse``; their ids in the catalog."""
     for name, build in DATASETS.items():
         seed_dataset(client, connection, [warehouse, name], build())
+    add_page_query_vectors(client, [warehouse, PAGES])
     return [CATALOG_DELIMITER.join([warehouse, name]) for name in DATASETS]
 
 
@@ -874,12 +912,10 @@ SCANS = "scans"
 
 
 def _vectors(texts: Sequence[str], dim: int) -> pa.FixedSizeListArray:
-    """A deterministic small embedding per text (a hash spread over ``dim`` floats), so similar-row queries have something
-    to rank; it is a fixture's stand-in for a model's vectors, not one."""
-    values: list[float] = []
-    for text in texts:
-        digest = hashlib.sha256(text.encode()).digest()
-        values.extend((digest[i] - 128) / 128 for i in range(dim))
+    """A deterministic small embedding per text (`workbench.stand_in_vectors.hash_vector`, which the model stand-in
+    answers a query with too), so similar-row queries have something to rank and an exact-text search finds its row; a
+    fixture's stand-in for a model's vectors, not one."""
+    values = [value for text in texts for value in hash_vector(text, dim)]
     return pa.FixedSizeListArray.from_arrays(pa.array(values, pa.float32()), dim)
 
 
@@ -1115,6 +1151,7 @@ def main() -> None:
         "loose": lambda: f"{seed_loose(os.path.join(root, 'loose'))} (a bare table)",
         # After the corpus itself: a volume whose corpus an earlier seeder wrote gains the columns in place.
         PAGE_SAMPLING_MARKER: partial(_seed_page_sampling, client, [DEFAULT_WAREHOUSE, PAGES]),
+        PAGE_VECTORS_MARKER: partial(_seed_page_query_vectors, client, [DEFAULT_WAREHOUSE, PAGES]),
     }
     if once:
         with seeding(root):
@@ -1123,6 +1160,7 @@ def main() -> None:
                 "archive": partial(_archive_present, os.path.join(root, "archive")),
                 "loose": lambda: _table_present(os.path.join(root, "loose", f"{SCANS}.lance")),
                 PAGE_SAMPLING_MARKER: partial(_page_sampling_present, client, [DEFAULT_WAREHOUSE, PAGES]),
+                PAGE_VECTORS_MARKER: partial(_page_query_vectors_present, client, [DEFAULT_WAREHOUSE, PAGES]),
             }
             _adopt_whole_volume_marker(root, present)
             _write(root, writers, once=True)
@@ -1137,6 +1175,23 @@ PAGE_SAMPLING_MARKER = f"lakehouse-{PAGES}-sampling"
 def _seed_page_sampling(client: LanceNamespace, namespace: list[str]) -> str:
     wrote = add_page_sampling(client, namespace)
     return f"lakehouse {CATALOG_DELIMITER.join(namespace)} sampling columns ({'added to its rows' if wrote else 'already there'})"
+
+
+#: The marker of the page corpus's query vectors, a step of its own after its sampling columns'.
+PAGE_VECTORS_MARKER = f"lakehouse-{PAGES}-vectors"
+
+
+def _seed_page_query_vectors(client: LanceNamespace, namespace: list[str]) -> str:
+    wrote = add_page_query_vectors(client, namespace)
+    return f"lakehouse {CATALOG_DELIMITER.join(namespace)} query vectors ({'added to its rows' if wrote else 'already there'})"
+
+
+def _page_query_vectors_present(client: LanceNamespace, namespace: list[str]) -> bool:
+    try:
+        names = lance.dataset(namespace_client=client, table_id=[*namespace, "chunks"]).schema.names
+    except (LanceNamespaceError, OSError, ValueError):
+        return False
+    return QUERY_VECTOR_COLUMN in names
 
 
 def _page_sampling_present(client: LanceNamespace, namespace: list[str]) -> bool:

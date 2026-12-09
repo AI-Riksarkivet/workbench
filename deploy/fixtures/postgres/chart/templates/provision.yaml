@@ -102,7 +102,7 @@ spec:
               printf '*:*:*:postgres:%s\n' "$(cat /run/secrets/superuser/password)" > /tmp/pgpass
               chmod 600 /tmp/pgpass
               until pg_isready -q; do sleep 2; done
-              psql -X -q -v database={{ $w.database | quote }} -v migrator={{ $w.migrator | quote }} -v annotator={{ $w.annotator | quote }} -v reader={{ $w.reader | quote }} -v fga={{ $w.fga | quote }} \
+              psql -X -q -v database={{ $w.database | quote }} -v migrator={{ $w.migrator | quote }} -v annotator={{ $w.annotator | quote }} -v reader={{ $w.reader | quote }} -v recorders={{ join "," $w.recorders | quote }} -v fga={{ $w.fga | quote }} \
                 -v issuer={{ $w.issuer | quote }} -v issuer_password_file=/run/issuer/password -f /etc/provision/provision.sql
           securityContext:
             allowPrivilegeEscalation: false

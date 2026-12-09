@@ -25,6 +25,7 @@ from search.api.dependencies import EmbedderFactoryDep, RerankerFactoryDep, Stat
 from search.api.security import READS_DATASET, CallerDep, FanOut
 from search.core.rate_limit import SEARCH_LIMIT, SEARCH_SCOPE, limiter
 from search.services.answer_keys import search_key, searched_tables
+from search.services.encoders.base import Deadline
 from search.services.filters import extract_filters
 from search.services.fuse import reciprocal_rank_fusion
 from search.services.postprocess import postprocess_hits
@@ -98,6 +99,7 @@ def _cached_search(
                 spec=spec,
                 filters=filters,
                 image_bytes=image_bytes,
+                deadline=Deadline(state.settings.models_deadline_seconds),
             )
         )
 

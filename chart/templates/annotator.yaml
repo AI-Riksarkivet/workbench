@@ -36,7 +36,7 @@ metadata:
   labels:
     {{- toYaml $selector | nindent 4 }}
 spec:
-  replicas: {{ .Values.replicas }}
+  {{- include "workbench.replicas" .Values | nindent 2 }}
   selector:
     matchLabels:
       {{- toYaml $selector | nindent 6 }}
@@ -51,6 +51,7 @@ spec:
     spec:
       terminationGracePeriodSeconds: {{ $l.terminationGracePeriodSeconds }}
       serviceAccountName: {{ $r }}-annotator
+      {{- include "workbench.spread" (list . $selector) | nindent 6 }}
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -162,6 +163,7 @@ spec:
             {{- include "workbench.otelEnv" (list . "annotator") | nindent 12 }}
             {{- if .Values.auth.enabled }}
             {{- include "annotator.authEnv" . | nindent 12 }}
+            {{- include "workbench.proofsEnv" (list . "annotator" "/var/run/secrets/annotator/state-ca/ca.crt") | nindent 12 }}
             {{- else }}
             # Authentication off, said the one loud way the services accept: a local stack only.
             - { name: WORKBENCH_OIDC_ENABLED, value: "false" }
@@ -216,3 +218,4 @@ spec:
         {{- end }}
         {{- end }}
         {{- include "workbench.otelVolume" . | nindent 8 }}
+{{ include "workbench.availability" (list . $name $selector .Values "") }}

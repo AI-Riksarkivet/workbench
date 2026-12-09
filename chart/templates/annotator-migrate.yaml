@@ -82,6 +82,9 @@ spec:
             {{- with $state.descriptorReader.role }}
             - { name: ANNOTATOR_STATE_DESCRIPTOR_READER, value: {{ . | quote }} }
             {{- end }}
+            {{- $recorders := list }}
+            {{- range $service, $role := $state.proofRecorders }}{{ if $role }}{{ $recorders = append $recorders $role }}{{ end }}{{ end }}
+            - { name: ANNOTATOR_STATE_PROOF_RECORDERS, value: {{ $recorders | sortAlpha | toJson | quote }} }
             {{- include "workbench.secretStoreEnv" (list . "migrate") | nindent 12 }}
           volumeMounts:
             - { name: tmp, mountPath: /tmp }

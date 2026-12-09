@@ -49,7 +49,7 @@ metadata:
   labels:
     {{- toYaml $selector | nindent 4 }}
 spec:
-  replicas: {{ .Values.app.replicas }}
+  {{- include "workbench.replicas" .Values.app | nindent 2 }}
   selector:
     matchLabels:
       {{- toYaml $selector | nindent 6 }}
@@ -63,6 +63,7 @@ spec:
     spec:
       serviceAccountName: {{ $r }}-app
       automountServiceAccountToken: false
+      {{- include "workbench.spread" (list . $selector) | nindent 6 }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -123,10 +124,14 @@ spec:
   rules:
     - matches:
         - path: { type: PathPrefix, value: / }
+      # Static files, the largest the app's bundle: the request bound of a file server.
+      timeouts:
+        request: {{ printf "%ds" (int .Values.app.routeTimeoutSeconds) }}
       backendRefs:
         - name: {{ $name }}
           port: {{ .Values.app.port }}
 {{- end }}
+{{ include "workbench.availability" (list . $name $selector .Values.app "app.") }}
 {{- if .Values.networkPolicy.enabled }}
 ---
 # The Gateway's traffic on the app's port, and nothing out: the app serves files and dials nothing.

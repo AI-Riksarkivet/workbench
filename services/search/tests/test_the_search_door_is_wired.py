@@ -23,6 +23,7 @@ from search import main as main_mod
 from search.core.config import SearchSettings, get_search_settings
 from tests.identity import IDP_ID, WORKBENCH_AUDIENCE, Provider
 from tests.media_catalog import write_table
+from tests.media_services import proofs_in_memory
 from tests.openfga import OpenFgaServer, OpenFgaStore
 from workbench.governed import fga
 from workbench.governed.fga import user_object
@@ -40,7 +41,7 @@ def _search(settings: SearchSettings, monkeypatch: pytest.MonkeyPatch, *requests
     monkeypatch.setattr(main_mod, "get_search_settings", lambda: settings)
     main_mod.app.dependency_overrides[get_search_settings] = lambda: settings
     try:
-        with TestClient(main_mod.app) as client:
+        with proofs_in_memory(main_mod.app), TestClient(main_mod.app) as client:
             return [client.get("/api/search", params=params, headers=headers) for params, headers in requests]
     finally:
         main_mod.app.dependency_overrides.clear()
@@ -151,7 +152,7 @@ def test_a_store_that_appears_after_start_is_taken_up_without_a_restart(tmp_path
     monkeypatch.setattr(main_mod, "get_search_settings", lambda: settings)
     main_mod.app.dependency_overrides[get_search_settings] = lambda: settings
     try:
-        with TestClient(main_mod.app) as client:
+        with proofs_in_memory(main_mod.app), TestClient(main_mod.app) as client:
             before = client.get("/api/search", params=query, headers=headers).status_code
             OpenFgaStore(openfga.url, name).write((user_object(f"{IDP_ID}~reader"), "reader", "source:src"))
             deadline = time.monotonic() + 10

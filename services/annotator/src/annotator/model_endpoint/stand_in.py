@@ -17,6 +17,17 @@ same answer. Each way an endpoint can behave is a model of its own, so a person 
 
 The slow and the failing model assess as they propose: never, and with a 500.
 
+It also stands in for search's model servers, on the wire search's clients speak to vLLM (`search.services.encoders`),
+outside the protocol and its OpenAPI document, and with no token asked, as such a server asks none:
+
+- ``POST /v1/embeddings``: a text's vector is its hash (`workbench.stand_in_vectors`, model ``demo-hash-vectors``, the
+  one the demo seeder writes the page corpus's query vectors with), so a query that repeats a page's text finds that
+  page first. EXACT TEXT ONLY: a hash has no meaning, other words for the same thing land elsewhere, and an image is
+  refused. A deployment's embedding model is the platform's to supply.
+- ``POST /v1/rerank``: each document scored by the share of the query's words it holds, so the rerank orders by word
+  overlap, not by meaning.
+- ``GET /health``: answers 200, as the viewer's health report asks.
+
 It accepts any bearer token and refuses a call with none (401): who a token names is a real endpoint's to verify.
 
 ``python -m annotator.model_endpoint.stand_in`` serves it on ``MODEL_STAND_IN_HOST``:``MODEL_STAND_IN_PORT``
@@ -29,15 +40,17 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import sys
 from collections.abc import AsyncIterator
 from http import HTTPStatus
 from typing import Annotated, Final, get_args
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException
 
 from annotator.model_endpoint.protocol import (
@@ -56,6 +69,7 @@ from annotator.model_endpoint.protocol import (
     ProposalsRequest,
     ProposalsResponse,
 )
+from workbench import stand_in_vectors
 
 
 VERSION: Final = "stand-in.1"
@@ -285,7 +299,115 @@ def create_stand_in() -> FastAPI:
             raise _Refused(HTTPStatus.INTERNAL_SERVER_ERROR, f"{FAILING} fails every ask")
         return AssessmentResponse(model=model.name, version=model.version, disagreements=_judge(ask))
 
+    @app.post("/v1/embeddings", include_in_schema=False)
+    async def embed(ask: _EmbeddingAsk) -> _Embedded:
+        """The asked text's hash vector: exact text only."""
+        return _Embedded(model=stand_in_vectors.MODEL, data=[_Embedding(index=0, embedding=stand_in_vectors.hash_vector(_asked_text(ask)))])
+
+    @app.post("/v1/rerank", include_in_schema=False)
+    async def rerank(ask: _RerankAsk) -> _Reranked:
+        """Each document's share of the query's words."""
+        asked = _words(ask.query.rsplit(_QUERY_MARK, 1)[-1])
+        return _Reranked(
+            model=RERANKER,
+            results=[_Score(index=i, relevance_score=_overlap(asked, document.rsplit(_DOCUMENT_MARK, 1)[-1])) for i, document in enumerate(ask.documents)],
+        )
+
+    @app.get("/health", include_in_schema=False)
+    async def health() -> Response:
+        """Up."""
+        return Response(status_code=HTTPStatus.OK)
+
     return app
+
+
+#: The model the stand-in's rerank answers as.
+RERANKER: Final = "stand-in-word-overlap"
+#: Where a reranker's prompt template puts the query and a document (`search.services.encoders.reranker`): the words
+#: after the last mark are the text; a query or document with no mark is all text.
+_QUERY_MARK: Final = "<Query>:"
+_DOCUMENT_MARK: Final = "<Document>:"
+_WORD: Final = re.compile(r"\w+")
+
+
+class _Part(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    type: str
+    text: str | None = None
+
+
+class _Message(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    role: str
+    content: str | list[_Part]
+
+
+class _EmbeddingAsk(BaseModel):
+    """An OpenAI-style chat embedding ask, as search sends it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    model: str
+    messages: list[_Message]
+
+
+class _Embedding(BaseModel):
+    object: str = "embedding"
+    index: int
+    embedding: list[float]
+
+
+class _Embedded(BaseModel):
+    object: str = "list"
+    model: str
+    data: list[_Embedding]
+
+
+class _RerankAsk(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    model: str
+    query: str
+    documents: list[str]
+
+
+class _Score(BaseModel):
+    index: int
+    relevance_score: float
+
+
+class _Reranked(BaseModel):
+    model: str
+    results: list[_Score]
+
+
+def _asked_text(ask: _EmbeddingAsk) -> str:
+    """The text of the ask's user messages: what is embedded (the system's instruction and the empty answer are not)."""
+    parts: list[str] = []
+    for message in ask.messages:
+        if message.role != "user":
+            continue
+        if isinstance(message.content, str):
+            parts.append(message.content)
+            continue
+        for part in message.content:
+            if part.type != "text" or part.text is None:
+                raise _Refused(HTTPStatus.UNPROCESSABLE_ENTITY, f"{stand_in_vectors.MODEL} embeds text alone, not {part.type}")
+            parts.append(part.text)
+    if not parts:
+        raise _Refused(HTTPStatus.UNPROCESSABLE_ENTITY, "the ask carries no user text to embed")
+    return "".join(parts)
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD.findall(text.lower()))
+
+
+def _overlap(asked: set[str], document: str) -> float:
+    """The share of the asked words ``document`` holds, from 0 to 1."""
+    return len(asked & _words(document)) / len(asked) if asked else 0.0
 
 
 def published_protocol() -> str:

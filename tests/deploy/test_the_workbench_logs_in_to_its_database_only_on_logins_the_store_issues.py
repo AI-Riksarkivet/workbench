@@ -8,7 +8,8 @@ database engine pointed at this server. The database starts as the image before 
 made by the annotator role, which owned the database, `services/annotator/tests/fixtures/schema_before_revisions.sql`);
 the provisioning converges, the release's migration Job runs on the migrator's issued login, and with no other step the
 migrator owns every table and the annotator's issued login can alter and drop none. The annotator then serves the
-project made before and a new one over HTTP on its issued login, and the viewer's descriptor reads work on theirs. The development OpenFGA, which connects as one fixed user, serves on that user's
+project made before and a new one over HTTP on its issued login, and the viewer's descriptor reads and its proof
+recorder's first uses work on theirs. The development OpenFGA, which connects as one fixed user, serves on that user's
 password as the store's static role rotates it, read by its sidecar's own script
 (`deploy/fixtures/openfga/chart/files/pgpass.sh`), with no restart, until the release's pre-delete hook ends it
 (`files/retire-login.sql`).
@@ -43,6 +44,7 @@ from tests.openfga import openfga_binary
 from tests.postgres import PostgresServer, postgres_tree, server_env
 from viewer.core.config import ViewerSettings
 from workbench.descriptors import PostgresDescriptors
+from workbench.governed.proof_records import PostgresProofs
 from workbench.governed.secret_store import PoolLogin, PoolLogins, StoreLogin
 
 
@@ -70,6 +72,7 @@ def _provision(server: PostgresServer, store: WorkbenchStore, tmp_path: Path) ->
     password.write_text(store.issuer_passwords[values["database"]])
     variables = {
         **{name: values[name] for name in ("database", "migrator", "annotator", "reader", "fga", "issuer")},
+        "recorders": ",".join(values["recorders"]),
         "issuer_password_file": str(password),
     }
     subprocess.run(  # noqa: S603 - argv is a literal around the pinned binary
@@ -96,7 +99,7 @@ def _refused(server: PostgresServer, role: str, password: str, database: str = "
 
 def _issued(server: PostgresServer, values: dict[str, Any]) -> dict[str, str]:
     """Each login role the store has issued and not yet dropped, with the base role it is a member of."""
-    bases = [values["migrator"], values["annotator"], values["reader"]]
+    bases = [values["migrator"], values["annotator"], values["reader"], *values["recorders"]]
     with psycopg.connect(host="127.0.0.1", port=server.port, user=server.user, password=SUPERUSER_PASSWORD, dbname="annotator") as conn:
         rows = conn.execute(
             "SELECT r.rolname, b.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member JOIN pg_roles b ON b.oid = m.roleid"
@@ -204,6 +207,7 @@ def test_the_workbench_serves_on_issued_logins_and_its_roles_take_no_password(
                     "ANNOTATOR_STATE_ROLE": values["migrator"],
                     "ANNOTATOR_MIGRATE_REQUEST_ROLE": values["annotator"],
                     "ANNOTATOR_STATE_DESCRIPTOR_READER": values["reader"],
+                    "ANNOTATOR_STATE_PROOF_RECORDERS": values["recorders"],
                     **store.settings(tmp_path, "migrate"),
                 }
             )
@@ -229,25 +233,36 @@ def test_the_workbench_serves_on_issued_logins_and_its_roles_take_no_password(
                 "WORKBENCH_DESCRIPTORS_SSLMODE": "disable",
                 "WORKBENCH_DESCRIPTORS_LOGINS": f"{store.database}/creds/descriptor-reader",
                 "WORKBENCH_DESCRIPTORS_ROLE": values["reader"],
+                "WORKBENCH_PROOFS_HOST": "127.0.0.1",
+                "WORKBENCH_PROOFS_PORT": str(database.port),
+                "WORKBENCH_PROOFS_DATABASE": values["database"],
+                "WORKBENCH_PROOFS_SSLMODE": "disable",
+                "WORKBENCH_PROOFS_LOGINS": f"{store.database}/creds/proofs-viewer",
+                "WORKBENCH_PROOFS_ROLE": "proofs_viewer",
                 **store.settings(tmp_path, "viewer"),
             }
         )
         reads = viewer.descriptor_reads()
-        assert reads is not None
+        records = viewer.proof_records("viewer")
+        assert reads is not None and records is not None
         descriptors = PostgresDescriptors(reads)
+        proofs = PostgresProofs(records, window_seconds=60)
         with TestClient(app) as client:
             try:
                 before = client.get("/projects/before")
                 created = client.post("/projects", json={"tenant": "local", "slug": "letters"})
                 unset = descriptors.revision("scans~nothing")
+                recorded = (proofs.first_use("keycloak~gina", "a-proof"), proofs.first_use("keycloak~gina", "a-proof"))
                 logins = _issued(database, values)
                 # The store ends every login before its lease does, as its operator's revoke or a lease's end does: the
                 # pods go on, each on a new login, with no restart.
                 openbao.call("POST", f"sys/leases/revoke-prefix/{store.database}/creds")
                 again = client.post("/projects", json={"tenant": "local", "slug": "letters-again"})
                 still_unset = descriptors.revision("scans~nothing")
+                recorded_again = proofs.first_use("keycloak~gina", "another-proof")
             finally:
                 descriptors.close()
+                proofs.close()
         renewed = _issued(database, values)
         with psycopg.connect(host="127.0.0.1", port=database.port, user=database.user, password=SUPERUSER_PASSWORD, dbname="annotator") as conn:
             owners = {row[0] for row in conn.execute("SELECT tableowner FROM pg_tables WHERE schemaname = 'public'").fetchall()}
@@ -265,7 +280,8 @@ def test_the_workbench_serves_on_issued_logins_and_its_roles_take_no_password(
     assert (owners, annotator_owns) == ({values["migrator"]}, [])
     assert (before.status_code, created.status_code, again.status_code) == (200, 201, 201), (before.text, created.text, again.text)
     assert (unset, still_unset) == (None, None)
-    assert set(logins.values()) == set(renewed.values()) == {values["annotator"], values["reader"]}
+    assert (recorded, recorded_again) == ((True, False), True)
+    assert set(logins.values()) == set(renewed.values()) == {values["annotator"], values["reader"], "proofs_viewer"}
     assert not set(logins) & set(renewed)
     assert refused_logins == {values["migrator"]: True, values["annotator"]: True, values["reader"]: True}
 

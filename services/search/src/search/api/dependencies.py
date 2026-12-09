@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends
 
-from search.api.security import CallerDep
 from search.services.clients import ensure_embedder, ensure_reranker
 from workbench.media.deps import StateDep
 
@@ -28,10 +27,9 @@ if TYPE_CHECKING:
 __all__ = ["EmbedderFactoryDep", "RerankerFactoryDep", "StateDep", "get_embedder", "get_reranker"]
 
 
-def get_embedder(caller: CallerDep, state: StateDep) -> Callable[[], EmbeddingClient]:
-    """A zero-arg getter that lazily connects (then caches) the embedding client; its dimension is read off the default
-    dataset as the caller."""
-    return lambda: ensure_embedder(state, caller)
+def get_embedder(state: StateDep) -> Callable[[], EmbeddingClient]:
+    """A zero-arg getter that lazily connects (then caches) the embedding client."""
+    return lambda: ensure_embedder(state)
 
 
 def get_reranker(state: StateDep) -> Callable[[], VLLMReranker]:

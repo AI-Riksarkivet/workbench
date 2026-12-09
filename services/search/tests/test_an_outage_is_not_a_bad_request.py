@@ -26,6 +26,7 @@ import pyarrow as pa
 import pytest
 
 from search.services import frames, service, similar
+from search.services.encoders.base import Deadline
 from search.services.spec import SearchSpec
 from search.services.target import SearchTarget
 from workbench.exceptions import ValidationError
@@ -120,6 +121,7 @@ def _ctx(target: SearchTarget) -> service.SearchContext:
         spec=SearchSpec(q="hello"),
         where="n = 1",
         rerank_query="hello",
+        deadline=Deadline(60),
         text_vec=_Vec(),
     )
 
@@ -135,6 +137,7 @@ def _browse_args() -> dict[str, Any]:
     return {
         "get_embedder": cast("Any", lambda: None),
         "get_reranker": cast("Any", lambda: None),
+        "deadline": Deadline(60),
     }
 
 

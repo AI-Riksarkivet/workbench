@@ -84,6 +84,12 @@ image:
 media:
   image:
     repository: localhost:5000/workbench-media
+  # Search's model servers: the model stand-in (`models.endpoint` above) also answers search's `/v1/embeddings` with the
+  # hash the demo seeder writes the page corpus's query vectors with, and `/v1/rerank` by word overlap. EXACT TEXT ONLY:
+  # a semantic search finds a page whose text it repeats, and nothing by meaning; a platform supplies real models.
+  models:
+    embedUrl: http://workbench-model-stand-in:8120
+    rerankUrl: http://workbench-model-stand-in:8120
 derive:
   image:
     repository: localhost:5000/workbench-derive
@@ -149,6 +155,11 @@ state:
   # The fixture's reader role (its `workbench.reader`), which the viewer and search read the descriptors people set as.
   descriptorReader:
     role: descriptor_reader
+  # The fixture's proof recorders (its `workbench.proofRecorders`), one per service that checks DPoP proofs.
+  proofRecorders:
+    annotator: proofs_annotator
+    viewer: proofs_viewer
+    search: proofs_search
 # The dev estate's secret store: rask's `openbao` fixture (Service `rask-openbao` in `default`, plain HTTP), holding
 # the workbench's objects as `deploy/openbao-client.yaml` declares them (the chart's defaults name them).
 secretStore:

@@ -10,7 +10,7 @@ storage: 2Gi
 # The workbench's own database and roles, made and converged on every install and upgrade by the Job
 # `<release>-provision` (`files/provision.sql`) as the platform's DBA makes them: the migrator (the database's owner,
 # which only the release's migration Job acts as), the annotator (which requests act as, owning nothing) and the
-# descriptors' reader log in as nobody, and the issuer is the role the secret store logs in as to issue each pod a login of its own
+# descriptors' reader and the proof recorders log in as nobody, and the issuer is the role the secret store logs in as to issue each pod a login of its own
 # (`deploy/openbao-client.yaml`). The issuer's password is the store's: the Job logs in to the store as its own
 # ServiceAccount (`<release>-provision`, the store's role `store.role`) and reads it from `store.path`.
 workbench:
@@ -18,6 +18,8 @@ workbench:
   migrator: annotator_migrator
   annotator: annotator
   reader: descriptor_reader
+  # The roles the services record the DPoP proofs they accept as, one each (the chart's `state.proofRecorders`).
+  recorders: [proofs_annotator, proofs_viewer, proofs_search]
   # The development OpenFGA's login and database (`deploy/fixtures/openfga`), its password set only by the store, which
   # rotates it as a static role (`deploy/openbao-client.yaml`).
   fga: openfga

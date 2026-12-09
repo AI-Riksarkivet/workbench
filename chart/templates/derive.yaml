@@ -50,7 +50,7 @@ metadata:
   labels:
     {{- toYaml $selector | nindent 4 }}
 spec:
-  replicas: {{ $d.replicas }}
+  {{- include "workbench.replicas" $d | nindent 2 }}
   selector:
     matchLabels:
       {{- toYaml $selector | nindent 6 }}
@@ -63,6 +63,7 @@ spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- include "workbench.spread" (list . $selector) | nindent 6 }}
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -135,6 +136,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       volumes:
         - { name: tmp, emptyDir: { sizeLimit: "256Mi" } }
+{{ include "workbench.availability" (list . $name $selector $d "derive.") }}
 ---
 # derive is reached by the viewer alone, and reaches the viewer's port (its signed media door), the issuer's key set and
 # the cluster's DNS, and nothing else. Rendered whenever derive is, whatever `networkPolicy.enabled` says: the parser's

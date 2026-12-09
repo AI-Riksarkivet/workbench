@@ -23,6 +23,8 @@ from fastapi import FastAPI
 
 from workbench.governed.auth_lifespan import _AuthSettings, attach_auth
 from workbench.governed.auth_lifespan import dispose as auth_dispose
+from workbench.governed.dpop import Replays
+from workbench.governed.proof_records import PostgresProofs
 from workbench.media.config import MediaSettings
 from workbench.media.state import AppState
 
@@ -78,7 +80,8 @@ async def media_lifespan(
     # every settings object that reaches here is a `MediaSettings` ALSO mixing in `OidcSettings` — `ViewerSettings`,
     # `SearchSettings` and `AnnotatorSettings` do. Python has no intersection type to say that, and typing the parameter
     # as the protocol instead would lose the `MediaSettings` that `AppState` requires.
-    await attach_auth(app, cast(_AuthSettings, settings), service=service)
+    auth = cast(_AuthSettings, settings)
+    await attach_auth(app, auth, service=service, replays=_proof_replays(app, settings, service=service, window_seconds=auth.dpop_window_seconds))
     try:
         if setup is not None:
             await setup(app, state)
@@ -97,6 +100,30 @@ async def media_lifespan(
                     close()
                 except Exception:
                     log.warning("error closing %s on shutdown", type(resource).__name__)
+
+
+class ProofStoreMissingError(RuntimeError):
+    """Sign-in is on and the service was given nowhere to record the DPoP proofs it accepts."""
+
+
+def _proof_replays(app: FastAPI, settings: MediaSettings, *, service: str, window_seconds: int) -> Replays | None:
+    """Where this service records each DPoP proof's first use: the store a caller put on ``app.state.proof_replays``,
+    else the proofs' database the settings name. ``None`` only with sign-in off, when no proof is ever verified.
+
+    Raises:
+        ProofStoreMissingError: sign-in is on and neither names a store. A replica that kept its proofs to itself would
+            accept a proof another replica had already taken, so the service refuses to start rather than pick a
+            weaker record on its own; the chart names the database whenever sign-in is on (`workbench.proofsEnv`).
+    """
+    given: Replays | None = getattr(app.state, "proof_replays", None)
+    if given is not None:
+        return given
+    records = settings.proof_records(service)
+    if records is not None:
+        return PostgresProofs(records, window_seconds=window_seconds)
+    if cast(_AuthSettings, settings).oidc_enabled:
+        raise ProofStoreMissingError(f"{service}: sign-in is on and no DPoP proofs store is named (WORKBENCH_PROOFS_HOST): refusing to start")
+    return None
 
 
 def make_media_lifespan(

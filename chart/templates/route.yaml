@@ -1,6 +1,9 @@
 {{- $name := include "annotator.name" . -}}
 {{- if .Values.route.enabled }}
 {{- if not .Values.route.parentRefs }}{{ fail "route.parentRefs must name the Gateway the workbench's routes attach to" }}{{ end }}
+{{- $timeout := int .Values.route.timeoutSeconds }}
+{{- if le $timeout (int .Values.live.streamSeconds) }}{{ fail (printf "route.timeoutSeconds (%d) must outlast live.streamSeconds (%d): a route that times out first cuts every live stream" $timeout (int .Values.live.streamSeconds)) }}{{ end }}
+{{- if le $timeout (int .Values.models.endpoint.timeoutSeconds) }}{{ fail (printf "route.timeoutSeconds (%d) must outlast models.endpoint.timeoutSeconds (%d): a route that times out first cuts an assist ask the annotator would answer" $timeout (int .Values.models.endpoint.timeoutSeconds)) }}{{ end }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -23,6 +26,8 @@ spec:
         - type: URLRewrite
           urlRewrite:
             path: { type: ReplacePrefixMatch, replacePrefixMatch: {{ . | quote }} }
+      timeouts:
+        request: {{ printf "%ds" $timeout }}
       backendRefs:
         - name: {{ $name }}
           port: {{ $.Values.port }}

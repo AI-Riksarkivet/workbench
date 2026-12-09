@@ -32,6 +32,7 @@ import httpx
 import pyarrow as pa
 from pydantic import BaseModel, ConfigDict
 
+from search.services.encoders.base import Deadline
 from search.services.filters import build_where_clause
 from search.services.frames import frame_fts_search, frame_search
 from search.services.fuse import reciprocal_rank_fusion
@@ -74,6 +75,8 @@ class SearchContext(BaseModel):
     # Text fed to the cross-encoder reranker = the user's full text intent
     # (keyword + meaning question). The reranker is text-only.
     rerank_query: str
+    #: When the search's calls to the model servers must all have answered.
+    deadline: Deadline
     text_vec: Any | None = None
     image_vec: Any | None = None
 
@@ -95,6 +98,7 @@ def _maybe_rerank(ctx: SearchContext, hits: pa.Table) -> pa.Table:
             body_column=ctx.target.body_column,
             rerank_n=ctx.spec.rerank_n,
             n=ctx.spec.n,
+            deadline=ctx.deadline,
         )
     except httpx.HTTPError as e:
         logger.warning("rerank call failed", exc_info=True)
@@ -393,6 +397,19 @@ def _mode_needs_query_vector(target: SearchTarget, mode: str) -> bool:
     return target.binding(mode) is not None
 
 
+def _query_dim(target: SearchTarget) -> int:
+    """The dimension of the searched table's query vectors: its semantic binding's, else its first vector binding's (every
+    binding a query encoder reaches shares the encoder's space).
+
+    Raises:
+        ValidationError: the table declares no vector search, so no mode that ranks by a query vector applies to it.
+    """
+    binding = target.binding(SearchMode.SEMANTIC.value) or next(iter(target.vectors.values()), None)
+    if binding is None:
+        raise ValidationError("the searched table declares no vector search")
+    return binding.dim
+
+
 def run_search(
     handle: DatasetHandle,
     *,
@@ -401,8 +418,9 @@ def run_search(
     spec: SearchSpec,
     filters: Mapping[str, str] | None = None,
     image_bytes: bytes | None,
+    deadline: Deadline,
 ) -> pa.Table:
-    """Mode-aware search router over one dataset.
+    """Mode-aware search router over one dataset; its calls to the model servers answer within ``deadline``.
 
     ``filters`` maps descriptor-declared filterable field names to values (the
     router extracts them from the request). All paths return the same hit table
@@ -440,13 +458,14 @@ def run_search(
     text_vec = None
     image_vec = None
     if _mode_needs_query_vector(target, spec.mode):
+        dim = _query_dim(target)
         client = get_embedder()
         vec_text = spec.q_vec or spec.q  # empty q_vec falls back to q
         try:
             if vec_text:
-                text_vec = client.embed_text([vec_text])[0]
+                text_vec = client.embed_text([vec_text], dim=dim, deadline=deadline)[0]
             if image_bytes:
-                image_vec = client.embed_image([image_bytes])[0]
+                image_vec = client.embed_image([image_bytes], dim=dim, deadline=deadline)[0]
         except Exception as e:
             logger.warning("embedding request failed", exc_info=True)
             raise ServiceUnavailableError("embedding service unavailable") from e
@@ -457,6 +476,7 @@ def run_search(
         spec=spec,
         where=where,
         rerank_query=" ".join(p for p in (spec.q, spec.q_vec) if p),
+        deadline=deadline,
         text_vec=text_vec,
         image_vec=image_vec,
     )

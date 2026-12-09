@@ -18,6 +18,7 @@ from workbench.arrow_answers import compute
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from search.services.encoders.base import Deadline
     from search.services.encoders.reranker import VLLMReranker
 
 
@@ -29,6 +30,7 @@ def rerank_by_text(
     body_column: str | None,
     rerank_n: int,
     n: int,
+    deadline: Deadline,
 ) -> pa.Table:
     """Cross-encoder rerank the top ``rerank_n`` of ``hits``, then return ``n``
     results: the reranked head followed by the remaining first-stage hits.
@@ -46,7 +48,7 @@ def rerank_by_text(
     # `fill_null("")`: frame-joined hits can carry a null body — the reranker rejects
     # null documents, and an empty string scores neutrally instead.
     texts = pc.fill_null(head.column(body_column).cast(pa.string()), "").to_pylist()
-    scores = get_reranker().rerank(query, texts)
+    scores = get_reranker().rerank(query, texts, deadline=deadline)
     if len(scores) != head.num_rows:
         # `rerank` guarantees one score per candidate, so a length mismatch is a contract violation to surface, not a
         # tail to silently drop.

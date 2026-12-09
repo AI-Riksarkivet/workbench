@@ -11,16 +11,39 @@ Every name is a ``WORKBENCH_*`` one; what only one service reads is that service
 from __future__ import annotations
 
 from pathlib import Path
-from typing import ClassVar, Literal, Self
+from typing import ClassVar, Final, Literal, Self
 
 from pydantic import Field, PrivateAttr, model_validator
 
 from workbench.config import Settings as ServiceSettings
 from workbench.descriptors import DescriptorReads
+from workbench.governed.proof_records import ProofRecords
 from workbench.governed.secret_store import PoolLogin, SecretStoreSettings
 from workbench.governed.settings import GovernedAuthSettings, LakehouseTokenSettings
 from workbench.media.memory import BASELINE_BYTES, CALLER_SESSIONS, DEFAULT_LIMIT_BYTES, OWN_SESSION_BYTES, MemoryBudget
 from workbench.sources import RaskSource, Source, SourceIdentity, Sources, workbench_decides
+
+
+_LOOPBACK: Final = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def _refuse_unsafe_session(prefix: str, host: str | None, sslmode: str, ca_file: Path | None, logins: str | None, user: str | None) -> None:
+    """Refuse a session to the annotator's database (``<prefix>_*``) that trusts an unverified server or a login with no
+    credential off the loopback.
+
+    Raises:
+        ValueError: naming the setting at fault.
+    """
+    if host is None:
+        return
+    if sslmode == "verify-full" and ca_file is None:
+        raise ValueError(f"{prefix}_SSLMODE=verify-full needs {prefix}_CA_FILE: the CA the database's certificate is checked against")
+    if sslmode == "disable" and host not in _LOOPBACK:
+        raise ValueError(f"{prefix}_SSLMODE=disable is for a database on the loopback; {host} is not")
+    if (logins is None) == (user is None):
+        raise ValueError(f"set exactly one of {prefix}_LOGINS (the secret store issues the logins) and {prefix}_USER (a loopback role)")
+    if user is not None and host not in _LOOPBACK:
+        raise ValueError(f"{prefix}_USER logs in with no credential, which only a database on the loopback takes; {host} is not")
 
 
 class MediaSettings(SecretStoreSettings, ServiceSettings):
@@ -31,6 +54,10 @@ class MediaSettings(SecretStoreSettings, ServiceSettings):
     #: badge, which reports whether each answers.
     embed_url: str = Field(default="http://127.0.0.1:8001", alias="WORKBENCH_EMBED_URL")
     rerank_url: str = Field(default="http://127.0.0.1:8002", alias="WORKBENCH_RERANK_URL")
+    #: How long one search may wait on the model servers in all, its embedding and its rerank together: each call is
+    #: given what is left (`search.services.encoders.base.Deadline`), and a search past it answers 503. The route in
+    #: front of search must outlast it (the chart's `media.search.routeTimeoutSeconds`).
+    models_deadline_seconds: float = Field(default=100.0, gt=0, le=600, alias="WORKBENCH_MODELS_DEADLINE_SECONDS")
     #: Where a dataset's descriptor may be given as a file (`<dataset id>.json`) instead of stamped on its table.
     descriptor_dir: Path = Field(default=Path("config/descriptors"), alias="WORKBENCH_DESCRIPTOR_DIR")
     #: The annotator's PostgreSQL, where the descriptors people set are kept (`workbench.descriptors`), read as a role that
@@ -53,6 +80,21 @@ class MediaSettings(SecretStoreSettings, ServiceSettings):
     descriptors_role: str | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_ROLE")
     descriptors_sslmode: Literal["disable", "verify-full"] = Field(default="verify-full", alias="WORKBENCH_DESCRIPTORS_SSLMODE")
     descriptors_ca_file: Path | None = Field(default=None, alias="WORKBENCH_DESCRIPTORS_CA_FILE")
+    #: The annotator's database, where every replica of every service records the DPoP proofs it accepts, so one is
+    #: accepted once across them (`workbench.governed.proof_records`). Unset, this process records them in its own
+    #: memory, which only a single process may rely on; the chart names it whenever authentication is on.
+    proofs_host: str | None = Field(default=None, alias="WORKBENCH_PROOFS_HOST")
+    proofs_port: int = Field(default=5432, ge=1, le=65535, alias="WORKBENCH_PROOFS_PORT")
+    proofs_database: str = Field(default="annotator", min_length=1, alias="WORKBENCH_PROOFS_DATABASE")
+    #: The secret store's `creds/<role>` path that issues this service's logins to record proofs; or, for a database on
+    #: the loopback with no store (the local stack), the role ``WORKBENCH_PROOFS_USER`` it trusts there. Exactly one.
+    proofs_logins: str | None = Field(default=None, alias="WORKBENCH_PROOFS_LOGINS")
+    proofs_user: str | None = Field(default=None, alias="WORKBENCH_PROOFS_USER")
+    #: The role every proofs session acts as (`-c role=`): this service's own recorder, which may insert and sweep the
+    #: proofs and read nothing else.
+    proofs_role: str | None = Field(default=None, alias="WORKBENCH_PROOFS_ROLE")
+    proofs_sslmode: Literal["disable", "verify-full"] = Field(default="verify-full", alias="WORKBENCH_PROOFS_SSLMODE")
+    proofs_ca_file: Path | None = Field(default=None, alias="WORKBENCH_PROOFS_CA_FILE")
     #: The request-body ceiling for the media apps.
     #:
     #: Search takes a query image as a MULTIPART UPLOAD, and a file part is spooled to a SpooledTemporaryFile in FULL
@@ -130,23 +172,11 @@ class MediaSettings(SecretStoreSettings, ServiceSettings):
         return self._memory
 
     @model_validator(mode="after")
-    def _descriptor_reads_verify_their_server(self) -> Self:
-        if self.descriptors_host is None:
-            return self
-        if self.descriptors_sslmode == "verify-full" and self.descriptors_ca_file is None:
-            raise ValueError(
-                "WORKBENCH_DESCRIPTORS_SSLMODE=verify-full needs WORKBENCH_DESCRIPTORS_CA_FILE: the CA the database's certificate is checked against"
-            )
-        if self.descriptors_sslmode == "disable" and self.descriptors_host not in {"127.0.0.1", "::1", "localhost"}:
-            raise ValueError(f"WORKBENCH_DESCRIPTORS_SSLMODE=disable is for a database on the loopback; {self.descriptors_host} is not")
-        if (self.descriptors_logins is None) == (self.descriptors_user is None):
-            raise ValueError(
-                "set exactly one of WORKBENCH_DESCRIPTORS_LOGINS (the secret store issues the logins) and WORKBENCH_DESCRIPTORS_USER (a loopback role)"
-            )
-        if self.descriptors_user is not None and self.descriptors_host not in {"127.0.0.1", "::1", "localhost"}:
-            raise ValueError(
-                f"WORKBENCH_DESCRIPTORS_USER logs in with no credential, which only a database on the loopback takes; {self.descriptors_host} is not"
-            )
+    def _state_sessions_verify_their_server(self) -> Self:
+        _refuse_unsafe_session(
+            "WORKBENCH_DESCRIPTORS", self.descriptors_host, self.descriptors_sslmode, self.descriptors_ca_file, self.descriptors_logins, self.descriptors_user
+        )
+        _refuse_unsafe_session("WORKBENCH_PROOFS", self.proofs_host, self.proofs_sslmode, self.proofs_ca_file, self.proofs_logins, self.proofs_user)
         return self
 
     def descriptor_reads(self) -> DescriptorReads | None:
@@ -161,6 +191,20 @@ class MediaSettings(SecretStoreSettings, ServiceSettings):
             sslmode=self.descriptors_sslmode,
             ca_file=self.descriptors_ca_file,
             application_name="workbench-media",
+        )
+
+    def proof_records(self, service: str) -> ProofRecords | None:
+        """Where this service records the DPoP proofs it accepts, or ``None`` when no proofs' database is named (refused at start with sign-in on)."""
+        if self.proofs_host is None:
+            return None
+        return ProofRecords(
+            host=self.proofs_host,
+            port=self.proofs_port,
+            database=self.proofs_database,
+            login=PoolLogin(store=self.store_login(), logins=self.proofs_logins, user=self.proofs_user, role=self.proofs_role),
+            sslmode=self.proofs_sslmode,
+            ca_file=self.proofs_ca_file,
+            application_name=f"workbench-{service}-proofs",
         )
 
     @property

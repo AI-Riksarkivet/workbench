@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 
 from annotator.core.config import get_annotator_settings
 from tests.identity import WORKBENCH_AUDIENCE, BrowserKey, Provider
+from tests.media_services import proofs_in_memory
 from tests.openfga import OpenFgaStore
 from tests.postgres import StateDatabase
 
@@ -71,7 +72,7 @@ def client(
     from annotator.main import app
 
     try:
-        with TestClient(app) as running:
+        with proofs_in_memory(app), TestClient(app) as running:
             yield running
     finally:
         get_annotator_settings.cache_clear()

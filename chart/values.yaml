@@ -7,9 +7,29 @@ image:
   tag: dev
   pullPolicy: IfNotPresent
 
-# Replicas share the state in the database `state` names: a transition locks its rows there, so any replica may serve any request.
-replicas: 1
+# Replicas share the state in the database `state` names: a transition locks its rows there, so any replica may serve any
+# request, and each hears every change on its own listening session (`live`). What each replica keeps of its own is
+# `docs/design/data-path.md` § 9.
+replicas: 2
 port: 8103
+# Off, `replicas` is the count; on, a HorizontalPodAutoscaler scales the Deployment between `replicas` and `maxReplicas`
+# on the pods' CPU (`availability`).
+autoscaling:
+  enabled: false
+  maxReplicas: 4
+  cpuUtilization: 75
+
+# How every service (the annotator, the viewer, search, the app and derive) stays up through a pod's loss, a node drain
+# and an upgrade: each runs its `replicas` (2 by default), a PodDisruptionBudget lets a voluntary disruption take at most
+# `maxUnavailable` of its pods at once, and its pods are spread across `spread.topologyKey`, scheduled anyway where the
+# cluster cannot spread them (one node holds both). A Deployment's rollout starts a new pod before it stops an old one
+# (its default `maxSurge` of 25% rounds up to one, `maxUnavailable` down to none).
+availability:
+  maxUnavailable: 1
+  spread:
+    topologyKey: kubernetes.io/hostname
+    maxSkew: 1
+    whenUnsatisfiable: ScheduleAnyway
 
 # The Gateway routes publishing the workbench: the app at `/`, each service at its prefix. They attach to the platform's
 # Gateway (`parentRefs`), under `hostnames` where the workbench has a host of its own.
@@ -46,6 +66,11 @@ route:
   # The hosts the routes answer for; empty answers every host the Gateway serves. A route naming a host wins over one
   # naming none (Gateway API precedence), so a workbench host coexists with another app holding `/` on the same Gateway.
   hostnames: []
+  # How long the Gateway gives one request to the annotator, its answer included (`timeouts.request`). A live stream
+  # (`live`) is one request that lasts up to `live.streamSeconds`, so this must outlast it, or the Gateway cuts every
+  # stream; the app gives a write 120 s, and the longest of the rest (an assist ask) `models.endpoint.timeoutSeconds`,
+  # which it must outlast too. The chart refuses a value that does not outlast both.
+  timeoutSeconds: 330
 
 # On, this release renders its own policies and depends on no other policy (`templates/route.yaml`, `app.yaml`,
 # `media.yaml`), each selecting only this release's pods:
@@ -189,6 +214,14 @@ state:
   # them, and a dataset only a person described is a plain table there.
   descriptorReader:
     role: ""
+  # The base role each service records the DPoP proofs it accepts as, in this database's `dpop_proofs`, so a proof is
+  # accepted once across every replica of every service: the migration Job grants each INSERT, DELETE and a read of the
+  # expiry on that table alone, and each pod logs in on a login the store issues as its member
+  # (`secretStore.logins.proofRecorders`). The platform makes them; required whenever `auth.enabled`.
+  proofRecorders:
+    annotator: ""
+    viewer: ""
+    search: ""
 
 # The platform's secret store (OpenBao), which the workbench holds no credential for: each pod logs in to it as itself,
 # on its projected ServiceAccount token for `audience`, at the store's Kubernetes auth method (`authMount`) as the role
@@ -216,6 +249,10 @@ secretStore:
     annotator: annotator
     migrator: migrator
     descriptorReader: descriptor-reader
+    proofRecorders:
+      annotator: proofs-annotator
+      viewer: proofs-viewer
+      search: proofs-search
   transit: clients/workbench/transit
   mediaLinkKey: media-links
 
@@ -413,8 +450,14 @@ app:
     repository: workbench-app
     tag: dev
     pullPolicy: IfNotPresent
-  replicas: 1
+  replicas: 2
+  autoscaling:
+    enabled: false
+    maxReplicas: 4
+    cpuUtilization: 75
   port: 3000
+  # How long the Gateway gives one request for a file the app serves.
+  routeTimeoutSeconds: 30
   # The workbench's own PUBLIC client at the provider (no secret): authorization code with PKCE.
   oidc:
     clientId: workbench-app
@@ -445,11 +488,26 @@ media:
     repository: media
     tag: dev
     pullPolicy: IfNotPresent
+  # The model servers search's semantic and reranked queries ask (vLLM's `/v1/embeddings` and `/v1/rerank`), which the
+  # viewer's health report reaches too. Required while search is enabled: the workbench deploys no model.
+  models:
+    embedUrl: ""
+    rerankUrl: ""
   viewer:
     enabled: true
-    replicas: 1
+    replicas: 2
+    autoscaling:
+      enabled: false
+      maxReplicas: 4
+      cpuUtilization: 75
     port: 8101
     prefix: /api/viewer
+    # How long the Gateway gives one request to the viewer, its answer included. Its longest is a document's waveform,
+    # which it waits 160 s for derive to decode (`viewer.services.waveform.DERIVE_SECONDS`) and the app 170 s for.
+    routeTimeoutSeconds: 180
+    # The doors that stream a media cell's bytes (`/api/media/<doc>`, `/api/signed-media/<token>`): a media element holds
+    # the answer open for as long as it plays, so the Gateway gives them no request timeout.
+    streamDoors: [/api/media, /api/signed-media]
     # The viewer divides its memory limit into ONE budget (`workbench.media.memory`, from the limit below through the
     # downward API) and refuses to start with values that do not fit it, naming the bound. Reserved first: its own
     # ~320 MiB; `answerBytes`, the answers it keeps (the atlas's points, derived views, the knowledge graph's engine,
@@ -483,9 +541,19 @@ media:
       limits: { cpu: "1", memory: 2048Mi }
   search:
     enabled: true
-    replicas: 1
+    replicas: 2
+    autoscaling:
+      enabled: false
+      maxReplicas: 4
+      cpuUtilization: 75
     port: 8102
     prefix: /api/search
+    # How long one search may wait on the model servers in all, its embedding and its rerank together
+    # (`WORKBENCH_MODELS_DEADLINE_SECONDS`): each call is given what is left, and a search past it answers 503.
+    modelsDeadlineSeconds: 100
+    # How long the Gateway gives one search, its answer included: it must outlast `modelsDeadlineSeconds`, with room for
+    # the table reads around the model calls, or the Gateway cuts a search the service would have answered.
+    routeTimeoutSeconds: 130
     # The one byte budget of the hits search keeps (`workbench.lancekit.answers`), each a page of rows with its text.
     # Search divides its limit as the viewer does, with no builds, sort or own session reserved: at 3Gi with two sources,
     # (3072 - 320 - 64 - 64) x 4/7 = 1499 MiB of room, all of it one (caller, source) pair's when one is kept alone,
@@ -508,7 +576,12 @@ derive:
     repository: derive
     tag: dev
     pullPolicy: IfNotPresent
-  replicas: 1
+  # Not published on the Gateway: only the viewer reaches it, and waits 160 s for its answer.
+  replicas: 2
+  autoscaling:
+    enabled: false
+    maxReplicas: 4
+    cpuUtilization: 75
   port: 8103
   # The audience the viewer's token for derive is issued for; no other service is issued one.
   audience: workbench-derive

@@ -10,7 +10,9 @@ a login the secret store issues it for this run, and in ONE transaction behind a
    image before revisions left it (its tables were made by the request role);
 3. applies `schema.sql` when the database is at no revision or behind this image's, and writes the revision it now
    holds; at this image's revision and digest it applies nothing;
-4. grants the request role reads and writes of the rows, the revision a read, and the descriptor reader its one read;
+4. grants the request role reads and writes of the rows (the DPoP proofs' excepted), the revision a read, the descriptor
+   reader its one read, and each proof recorder its insert, delete and read of an expiry, taking from every other role
+   what it held of the proofs;
 5. refuses to commit while the request role still holds DDL: owns an object, or may create one in the database, its
    schema, or as a temporary table (which the database's owner and its grants, the platform's to set, decide).
 
@@ -52,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 #: The revision of the annotator's schema this image applies and its pods require. Move it forward with every change
 #: to `schema.sql` or to what the script is rendered from (the state enums).
-REVISION: Final = 2
+REVISION: Final = 3
 
 #: The advisory lock a migration run takes first, so two runs at once apply the schema one after the other: any
 #: constant no other lock in this database uses.
@@ -255,8 +257,8 @@ def migrate(settings: MigrateSettings) -> HeldRevision:
     Raises:
         SchemaAhead: The database is at a revision past this image's; nothing was changed.
         SchemaForeign: The database is at this image's revision from another script; nothing was changed.
-        MigrationRefused: The descriptor reader does not exist, or the request role would still hold DDL; nothing was
-            changed.
+        MigrationRefused: The descriptor reader or a proof recorder does not exist, or the request role would still hold
+            DDL; nothing was changed.
         psycopg.Error: The database could not be reached, refused the login (the secret store issued none), or refused a
             statement; nothing was changed.
     """
@@ -283,6 +285,7 @@ def migrate(settings: MigrateSettings) -> HeldRevision:
                 (image.revision, image.digest),
             )
         _grant(conn, request, settings.descriptor_reader)
+        _grant_proofs(conn, settings.proof_recorders)
         if held_ddl := [str(row[0]) for row in conn.execute(_DDL_HELD, {"role": request}).fetchall()]:
             raise MigrationRefused(
                 f"the request role {request} would still hold DDL: {'; '.join(held_ddl)}. The database and its schema must be owned "
@@ -298,6 +301,7 @@ def _grant(conn: psycopg.Connection[Any], request: str, reader: str | None) -> N
     conn.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {}").format(role))
     conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {}").format(role))
     conn.execute(sql.SQL("REVOKE INSERT, UPDATE, DELETE ON schema_revision FROM {}").format(role))
+    conn.execute(sql.SQL("REVOKE ALL ON dpop_proofs FROM {}").format(role))
     conn.execute(sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {}").format(role))
     conn.execute(sql.SQL("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {}").format(role))
     if reader is None:
@@ -308,6 +312,32 @@ def _grant(conn: psycopg.Connection[Any], request: str, reader: str | None) -> N
             "and the viewer and search read the descriptors people set as it"
         )
     conn.execute(sql.SQL("GRANT SELECT ON descriptors TO {}").format(sql.Identifier(reader)))
+
+
+#: Every role other than the table's owner that holds a privilege on the proofs' table or one of its columns.
+_PROOF_GRANTEES: Final = """
+SELECT DISTINCT a.grantee::regrole::text FROM pg_class c, aclexplode(c.relacl) a
+    WHERE c.oid = 'dpop_proofs'::regclass AND a.grantee <> c.relowner AND a.grantee <> 0
+UNION SELECT DISTINCT a.grantee::regrole::text FROM pg_attribute t, aclexplode(t.attacl) a
+    WHERE t.attrelid = 'dpop_proofs'::regclass AND a.grantee <> 0
+"""
+
+
+def _grant_proofs(conn: psycopg.Connection[Any], recorders: list[str]) -> None:
+    """Grant each proof recorder what recording a proof's first use and sweeping the expired ones take (INSERT, DELETE,
+    and SELECT of `expires_at`, which the sweep's condition reads) and nothing more, and take from every other role what
+    it held of the table, so a recorder the release no longer names records nothing."""
+    for role in recorders:
+        if conn.execute("SELECT to_regrole(%s)", (role,)).fetchone() == (None,):
+            raise MigrationRefused(
+                f"the proof recorder {role} does not exist: the platform makes it with the database (docs/DEPLOY.md), and a service records "
+                "the DPoP proofs it accepts as it"
+            )
+    for (held,) in conn.execute(_PROOF_GRANTEES).fetchall():
+        # A table's privileges revoked take its columns' with them.
+        conn.execute(sql.SQL("REVOKE ALL ON dpop_proofs FROM {}").format(sql.Identifier(str(held))))
+    for role in recorders:
+        conn.execute(sql.SQL("GRANT INSERT, DELETE, SELECT (expires_at) ON dpop_proofs TO {}").format(sql.Identifier(role)))
 
 
 def main() -> int:

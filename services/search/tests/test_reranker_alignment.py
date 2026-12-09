@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from search.services.encoders.base import RerankResponse, RerankResult
+from search.services.encoders.base import Deadline, RerankResponse, RerankResult
 from search.services.encoders.reranker import VLLMReranker
 
 
@@ -35,7 +35,7 @@ class _FakeTransport:
         self._results = results
         self.sent: dict[str, Any] | None = None
 
-    def post(self, _path: str, body: dict[str, Any], *, into: type[Any]) -> Any:
+    def post(self, _path: str, body: dict[str, Any], *, into: type[Any], deadline: Deadline) -> Any:
         self.sent = body
         assert into is RerankResponse
         return RerankResponse(results=self._results)
@@ -56,13 +56,15 @@ def test_a_full_unordered_reply_still_maps_each_score_to_its_candidate(monkeypat
     r = _reranker(
         [RerankResult(index=2, relevance_score=0.9), RerankResult(index=0, relevance_score=0.1), RerankResult(index=1, relevance_score=0.5)], monkeypatch
     )
-    assert r.rerank("q", ["a", "b", "c"]) == [0.1, 0.5, 0.9]
+    assert r.rerank("q", ["a", "b", "c"], deadline=Deadline(60)) == [0.1, 0.5, 0.9]
 
 
 def test_a_sparse_reply_does_not_shift_scores_onto_the_wrong_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
     """The server scored candidates 0 and 2 and skipped 1. Candidate 2 must keep 0.9 — not inherit
     it at position 1 the way the sorted-and-stripped list did."""
-    scores = _reranker([RerankResult(index=0, relevance_score=0.1), RerankResult(index=2, relevance_score=0.9)], monkeypatch).rerank("q", ["a", "b", "c"])
+    scores = _reranker([RerankResult(index=0, relevance_score=0.1), RerankResult(index=2, relevance_score=0.9)], monkeypatch).rerank(
+        "q", ["a", "b", "c"], deadline=Deadline(60)
+    )
     assert len(scores) == 3, "the reply was short and the result silently lost a candidate"
     assert scores[0] == 0.1
     assert scores[2] == 0.9, "candidate 2's score landed on candidate 1"
@@ -72,14 +74,14 @@ def test_the_result_length_always_equals_the_candidate_count(monkeypatch: pytest
     """The contract the caller relies on: N candidates in, N scores out — so its zip needs no
     `strict=False` to hide a length mismatch."""
     for reply in ([], [RerankResult(index=1, relevance_score=0.5)]):
-        assert len(_reranker(reply, monkeypatch).rerank("q", ["a", "b", "c", "d"])) == 4
+        assert len(_reranker(reply, monkeypatch).rerank("q", ["a", "b", "c", "d"], deadline=Deadline(60))) == 4
 
 
 def test_an_out_of_range_index_is_refused_not_silently_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
     """A server bug that returns index 9 for 3 candidates must not corrupt the mapping silently."""
     with pytest.raises(ValueError, match="out of range"):
-        _reranker([RerankResult(index=9, relevance_score=0.9)], monkeypatch).rerank("q", ["a", "b", "c"])
+        _reranker([RerankResult(index=9, relevance_score=0.9)], monkeypatch).rerank("q", ["a", "b", "c"], deadline=Deadline(60))
 
 
 def test_no_candidates_is_still_an_empty_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert _reranker([], monkeypatch).rerank("q", []) == []
+    assert _reranker([], monkeypatch).rerank("q", [], deadline=Deadline(60)) == []
