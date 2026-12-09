@@ -8,6 +8,10 @@ moves this number for all three, so a reader tells today's format from the next 
 An integer, as the draft's JSON holds it; Arrow schema metadata is a bytes map, so the two tables carry it as its decimal
 text under :data:`FORMAT_VERSION_KEY`. The app's copy is `frontend/packages/labeling/src/label-format.json`, held to these
 values by the suite (`test_annotate_versions.py`), by which it reads only a wire table and a draft of this version.
+
+Version 2 holds a label's time as a whole number of its media's own units, a frame or a sample, with the media's time
+base beside it (`time_start`, `time_end`, `time_base_num`, `time_base_den`; `workbench.media_time`): a float second
+cannot name frame 269,999 of a 25 fps film. `docs/PUBLISHED-LABELS.md` § Time says why.
 """
 
 from __future__ import annotations
@@ -16,10 +20,10 @@ from typing import Final, Literal
 
 
 #: The label format's version: the one a draft may name (`annotator.projects.models.Draft.format_version`).
-type LabelFormatVersion = Literal[1]
+type LabelFormatVersion = Literal[2]
 
 #: The label format's version.
-LABEL_FORMAT_VERSION: Final[LabelFormatVersion] = 1
+LABEL_FORMAT_VERSION: Final[LabelFormatVersion] = 2
 
 #: The schema metadata key the published table, each export's table and the wire table carry the version under. On a
 #: Lance table it is fixed by the table's create: an append's schema metadata does not replace it, and compaction keeps

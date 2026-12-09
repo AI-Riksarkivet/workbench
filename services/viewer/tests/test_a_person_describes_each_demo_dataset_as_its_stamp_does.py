@@ -80,6 +80,7 @@ def _stamp_answers(stamp: Declared, tables: dict[str, TableInfo]) -> dict[str, A
         "document.mime": None if doc is None else doc.mime,
         "document.thumbnail": None if doc is None else doc.thumbnail,
         "document.thumbnail_mime": None if doc is None else doc.thumbnail_mime,
+        "document.time_base": None if doc is None or doc.time_base is None else [doc.time_base.num, doc.time_base.den],
         "document.title": [f for f in display.title if held(doc_info, f)],
         "document.metadata": [m.model_dump() for m in display.metadata if held(doc_info, m.field)],
         "search": search.row_table,
@@ -127,7 +128,7 @@ def _asked_answers(suggestion: DescriptorSuggestion, want: dict[str, AnswerValue
 
     document = ask("document", suggestion.document, lambda d: f"{d.table}.{d.media_blob}")
     if document is not None:
-        for role in ("kind", "mime", "thumbnail", "thumbnail_mime", "title", "metadata"):
+        for role in ("kind", "mime", "thumbnail", "thumbnail_mime", "time_base", "title", "metadata"):
             ask(f"document.{role}", getattr(document, role))
     search = ask("search", suggestion.search, lambda s: s.row_table)
     assert search is not None, "the row table is a choice every description makes"

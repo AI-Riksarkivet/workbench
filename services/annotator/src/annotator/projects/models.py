@@ -17,15 +17,16 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 from uuid import uuid4
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from annotator.model_endpoint.protocol import NAME_PATTERN
 from annotator.projects.label_format import LabelFormatVersion
 from annotator.projects.ontology import LabelOntology
 from annotator.text import MAX_ID, MAX_NAME, Text
+from workbench.media_time import TimeBase, Unit
 
 
 def new_id() -> str:
@@ -82,6 +83,10 @@ class MediaRef(BaseModel):
     kind: MediaKind
     width: int | None = None
     height: int | None = None
+    #: How long one of a recording's samples or a film's frames lasts, as its dataset declares it (`annotator.item_time`):
+    #: read from the dataset when the item is sent, or by the first door that reads the item once its dataset declares
+    #: one, never taken from a sender. None until then, and on an item no time is counted in.
+    time_base: TimeBase | None = None
 
 
 class ItemSource(BaseModel):
@@ -176,8 +181,12 @@ class Shape(BaseModel):
     height: float | None = None
     rotation: float | None = None
     polygon: list[float] = Field(default_factory=list)
-    t_start: float | None = None
-    t_end: float | None = None
+    #: WHEN, on a recording or a film: the first and the last of its media's units the shape covers (a keyframe's or a
+    #: shape pinned to a frame: the one frame twice), counted from 0 in its media's own `time_base` (a frame at the film's
+    #: frame rate, a sample at the recording's sample rate). All three or none: a shape on a picture or a text has no time.
+    time_start: Unit | None = None
+    time_end: Unit | None = None
+    time_base: TimeBase | None = None
     #: TEXT SPAN. A `text` shape may be a range INTO another annotation's `text`: token-classification
     #: and the value half of KIE on transcribed text are spans, and no amount of pixel geometry
     #: expresses one. `parent_id` addresses the row by ID — rows renumber on reload, so an index would
@@ -212,6 +221,15 @@ class Shape(BaseModel):
     reviewer: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _a_time_is_its_units_and_their_base(self) -> Self:
+        timed = (self.time_start is not None, self.time_end is not None, self.time_base is not None)
+        if any(timed) and not all(timed):
+            raise ValueError("a shape's time is its first and last unit and their time base, all three or none")
+        if self.time_start is not None and self.time_end is not None and self.time_end < self.time_start:
+            raise ValueError(f"time_end {self.time_end} is before time_start {self.time_start}")
+        return self
 
 
 class Link(BaseModel):

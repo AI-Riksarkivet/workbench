@@ -27,7 +27,9 @@ from typing import TYPE_CHECKING, Any
 import pyarrow as pa
 import pydantic
 
+from annotator.annotations.schema import time_base_of
 from annotator.arrow_body import decode_arrow_stream_or_file
+from annotator.item_time import held_to
 from annotator.projects.models import Link, Shape
 from annotator.projects.ontology import ShapeLike, membership_violation
 from annotator.text import MAX_ID, MAX_METADATA, MAX_NAME, embedded_json
@@ -37,6 +39,7 @@ from workbench.exceptions import ValidationError
 
 if TYPE_CHECKING:
     from annotator.projects.ontology import LabelOntology
+    from workbench.media_time import TimeBase
 
 
 #: Foreign shape names → the canonical vocabulary the draft, ontology and published table speak.
@@ -63,8 +66,12 @@ CANONICAL_SHAPE: dict[str, str] = {
 #: than refused: `created_at`, `reviewer` and the identity key fields belong to the table the draft
 #: is eventually written into, and are stamped there by the server, never accepted from a caller.
 _TEXTUAL = ("label", "text", "mask", "group", "model_version", "parent_id")
-_NUMERIC = ("x", "y", "width", "height", "rotation", "t_start", "t_end", "confidence")
-_INTEGER = ("char_start", "char_end")
+_NUMERIC = ("x", "y", "width", "height", "rotation", "confidence")
+_INTEGER = ("char_start", "char_end", "time_start", "time_end")
+
+#: Label format 1's time columns, float seconds. A table carrying them states its times in a format this import does not
+#: read, and taking its rows without them would land timed labels with no time.
+_SECONDS = ("t_start", "t_end")
 
 #: The one column an imported row cannot do without. Everything else has a defensible default; a row
 #: with no shape type is not an annotation, it is a row.
@@ -88,8 +95,11 @@ def shapes_from_ipc(
     max_bytes: int,
     ontology: LabelOntology | None = None,
     taken_ids: set[str] | None = None,
+    time_base: TimeBase | None = None,
 ) -> tuple[list[Shape], list[Link]]:
-    """Decode Arrow IPC into draft shapes + links, or raise `ValidationError` naming the offender.
+    """Decode Arrow IPC into draft shapes + links, or raise `ValidationError` naming the offender. A row's time is held to
+    ``time_base``, the item's (`annotator.item_time.held_to`): a 422 for another base, or for a time on an item that has
+    none.
 
     Fails CLOSED, as the whole service does on an unreadable ontology: an import is a
     bulk write of somebody else's data that nobody is watching, so a label outside the taxonomy must
@@ -97,6 +107,11 @@ def shapes_from_ipc(
     through the item.
     """
     table = _read_table(payload, max_bytes=max_bytes)
+    if seconds := [name for name in _SECONDS if name in table.schema.names]:
+        raise ValidationError(
+            f"import refused — the table carries {seconds}, label format 1's float seconds: a time is time_start and time_end, the item's frame or "
+            "sample numbers (docs/PUBLISHED-LABELS.md § Time)"
+        )
     taken = set(taken_ids or ())
 
     shapes: list[Shape] = []
@@ -104,7 +119,7 @@ def shapes_from_ipc(
     # A string the store cannot hold (a NUL, a lone surrogate), in a cell or in JSON a cell carries, is refused where the
     # draft is written (`annotator.text.storable_json`), on the document the rows become.
     for index, row in enumerate(table.to_pylist()):
-        shape = _shape(row, index, taken)
+        shape = _shape(row, index, taken, time_base)
         taken.add(shape.shape_id)
         shapes.append(shape)
         links.extend(_links(row, shape.shape_id, index))
@@ -157,7 +172,17 @@ def _read_table(payload: bytes, *, max_bytes: int) -> pa.Table:
         raise ValidationError(f"import refused — the payload is not valid Arrow IPC ({exc})") from exc
 
 
-def _shape(row: dict[str, Any], index: int, taken: set[str]) -> Shape:
+def _whole(value: object, name: str) -> int:
+    """``value`` as the whole number it is; a fraction or a non-number is refused, never truncated (a time of 12.6 frames
+    names no frame)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"{name} {value!r} is not a whole number")
+    if isinstance(value, float) and not value.is_integer():
+        raise ValueError(f"{name} {value!r} is not a whole number")
+    return int(value)
+
+
+def _shape(row: dict[str, Any], index: int, taken: set[str], time_base: TimeBase | None) -> Shape:
     raw_type = _cell(row, _REQUIRED)
     if raw_type is None or str(raw_type) == "":
         raise ValidationError(f"import refused — row {index} has no {_REQUIRED}")
@@ -190,12 +215,23 @@ def _shape(row: dict[str, Any], index: int, taken: set[str]) -> Shape:
         for name in _INTEGER:
             value = _cell(row, name)
             if value is not None:
-                fields[name] = int(value)
+                fields[name] = _whole(value, name)
         polygon = _cell(row, "polygon")
         if polygon is not None:
             fields["polygon"] = [float(v) for v in polygon]
+        num, den = _cell(row, "time_base_num"), _cell(row, "time_base_den")
+        stated = (
+            None
+            if num is None and den is None
+            else time_base_of(None if num is None else _whole(num, "time_base_num"), None if den is None else _whole(den, "time_base_den"))
+        )
     except (TypeError, ValueError) as exc:
         raise ValidationError(f"import refused — row {index} holds a number that is not one ({exc})") from exc
+    # The row's time is the item's frames or samples, in the base its dataset declares (`annotator.item_time`).
+    if fields.get("time_start") is not None or fields.get("time_end") is not None:
+        fields["time_base"] = held_to(stated, time_base, what=f"import row {index}")
+    elif stated is not None:
+        raise ValidationError(f"import refused — row {index} states a time base and no time")
     difficult = _cell(row, "difficult")
     if difficult is not None:
         fields["difficult"] = bool(difficult)

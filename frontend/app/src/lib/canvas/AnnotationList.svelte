@@ -10,15 +10,24 @@
 	import { provenanceOf } from './annotation-rows.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import TrackControls from './temporal/TrackControls.svelte';
+	import { secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
 	let filter = $state('');
 
-	// m:ss for a segment's time range (audio/video rows); null when it has no time span.
-	function timeRange(tStart: number | null, tEnd: number | null): string | null {
-		if (tStart == null || tEnd == null || tEnd <= tStart) return null;
-		const at = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+	// m:ss.s for a segment's time range (audio/video rows), its units read in their time base; null when it has no time
+	// span.
+	function timeRange(
+		tStart: number | null,
+		tEnd: number | null,
+		base: TimeBase | null,
+	): string | null {
+		if (tStart == null || tEnd == null || base == null || tEnd <= tStart) return null;
+		const at = (unit: number) => {
+			const s = secondsOf(unit, base);
+			return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+		};
 		return `${at(tStart)}–${at(tEnd)}`;
 	}
 
@@ -32,9 +41,13 @@
 		}),
 	);
 
-	/** A track's keyframes and the stretch they cover, as the list says it. */
+	/** A track's keyframes and the stretch they cover, as the list says it: `from` and `to` are units of the media's
+	 *  time base, the controller's clock (`controller.clockBase`), which the rows are projected in. */
 	function trackLine(keyframes: number, from: number, to: number): string {
-		const at = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+		const at = (unit: number) => {
+			const s = secondsOf(unit, controller.clockBase);
+			return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+		};
 		return `track · ${keyframes} keyframe${keyframes === 1 ? '' : 's'} · ${at(from)}–${at(to)}`;
 	}
 </script>
@@ -48,7 +61,7 @@
 		{#each queue as { row: r, track } (track ? `track:${track.group}` : r.index)}
 			{@const range = track
 				? trackLine(track.keyframes.length, track.from, track.to)
-				: timeRange(r.tStart, r.tEnd)}
+				: timeRange(r.tStart, r.tEnd, r.timeBase)}
 			{@const made = provenanceOf(r)}
 			<li>
 				<button

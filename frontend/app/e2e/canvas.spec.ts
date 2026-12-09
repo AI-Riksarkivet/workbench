@@ -1367,7 +1367,7 @@ test('a task’s work in a label format this page does not read is refused on th
 	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
 
 	await expect(page.getByTestId('annotate-status')).toContainText(
-		'load failed — the annotator answered a table that is label format 999, and this page reads label format 1: reload the page',
+		'load failed — the annotator answered a table that is label format 999, and this page reads label format 2: reload the page',
 	);
 	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
 });

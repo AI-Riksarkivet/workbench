@@ -86,13 +86,13 @@ Three things found while reading the app:
 | Picking is a linear scan with two `Map.get` per row | `getAllAnnotationsAtPoint` |
 | Masks: a base64 PNG `data:` URL in a **string** column; `createImageBitmap` each; one texture each; 8 B/px counted | `mask-residency.ts` (`decodedBytes`), `takeArrived` (:914), `UPLOADS_AT_REST = Infinity` |
 | The image is one texture from one `ImageBitmap`, no mipmaps; filters are a `ColorMatrixFilter` (an extra pass) | `ImagePlugin.ts` `showStill`, `setImageAdjustments` |
-| Video: a hidden `<video>`; each `requestVideoFrameCallback` copies the frame to a texture (`copyExternalImageToTexture` through pixi's `ImageSource`); seeking is `currentTime =`; the frame rate is assumed 25 until measured from callback gaps; keyframe matching uses a half-frame tolerance | `ImagePlugin.attachVideo/showVideoFrame`, `TemporalCanvas.svelte:23-25, 103, 260-290` |
+| Video: a hidden `<video>`; each `requestVideoFrameCallback` copies the frame to a texture (`copyExternalImageToTexture` through pixi's `ImageSource`); seeking is `currentTime =`; the frame rate is the time base the item's dataset declares, which the annotator names with the rows, and a keyframe is on a frame when their numbers are equal | `ImagePlugin.attachVideo/showVideoFrame`, `TemporalCanvas.svelte`, `media/time/time-base.ts` |
 | Audio: the viewer answers ≤ 360,000 buckets of 3 bytes (100 a second up to an hour, so a 3-hour file gets 33 a second), base64 inside JSON; the app builds the pyramid in floats with `pow`/`log10`; every draw rebuilds every rectangle into a `number[]` | `waveform/peaks.ts`, `strip.ts` `stripRects`, CLAUDE.md § viewer peaks |
 | There is no spectrogram anywhere today | grep of `frontend/app/src`, `docs`, CLAUDE.md |
 | Each TypeGPU canvas makes and destroys its own device | `gpu/webgpu.ts` `acquireGpuCanvas`, `rects.ts` `destroy` |
 | TypeGPU is already bypassed on the hot path: `writeVertices` writes through `device.queue` because TypeGPU's `write` keeps a host-side shadow copy; `root.unwrap` at `gpu-scatter.svelte:655`; JIT disabled for the CSP; a 29-line patch to `fnCore.js` | `gpu/webgpu.ts`, `frontend/patches/typegpu@0.12.11.patch` |
 | CSP: `default-src 'self'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; script-src 'self' 'sha256-…'`. No `unsafe-eval`, no `wasm-unsafe-eval`. The "shim" is the import `pixi.js/unsafe-eval` in `media/image/pixi.ts`, which replaces pixi's `new Function` | `frontend/app/vite.config.ts:152-162`, built `index.html` |
-| Label wire schema: `x,y,width,height,rotation,t_start,t_end,confidence,uncertainty` float32; `polygon` list<float32>; `shape_type,status,label,group,source,mask,…` plain strings | `services/annotator/src/annotator/annotations/schema.py:293-328`, `work.py:188` |
+| Label wire schema: `x,y,width,height,rotation,confidence,uncertainty` float32; `time_start,time_end` int64 and `time_base_num,time_base_den` int32 (label format 2); `polygon` list<float32>; `shape_type,status,label,group,source,mask,…` plain strings | `services/annotator/src/annotator/annotations/schema.py:293-328`, `work.py:188` |
 
 ### 1.2 The readings (`gpu-readings/`, NVIDIA GB10, headless Chromium 154)
 
@@ -360,7 +360,7 @@ runs). Rerun's own default is 30 labels an entity, viewport-culled. An MSDF text
 
 `columns.ts` reads a table once, by chunk, with no per-row object:
 
-1. **Floats** (`x, y, width, height, rotation, t_start, t_end, confidence`): `chunk.values`, a zero-copy `Float32Array`
+1. **Floats** (`x, y, width, height, rotation, confidence`): `chunk.values`, a zero-copy `Float32Array`
    view (as today for four of them). A table grown by `concat` has several chunks; they are copied into one array.
 2. **`polygon`**: `chunk.valueOffsets` (`Int32Array`) and `chunk.children[0].values` (`Float32Array`), rebased per
    chunk. 0.11 ms warm for the stress item.
@@ -375,10 +375,10 @@ runs). Rerun's own default is 30 labels an entity, viewport-culled. An MSDF text
    with a palette lookup), spatial index (0.5 ms).
 6. **Upload**: one `queue.writeBuffer` per buffer. Counted and timed (§6).
 
-Times: `t_start`/`t_end` are float32 seconds, so at 3 hours a stored value has about 1 ms of resolution. `columns.ts`
-converts them once at load to integers in the item's time base (§5.3) and the renderers use only those. That is exact
-enough to name a video frame (a frame is 8 ms or longer) and too coarse to store a sample-exact audio edge; the
-stored format is an open owner decision (§11).
+Times: `time_start`/`time_end` are whole units of the row's time base (`time_base_num`/`time_base_den` seconds a
+unit; a frame on a film, a sample on a recording, `docs/PUBLISHED-LABELS.md` § Time), read as they are stored. A row in
+another base than its item's (a migrated one, in microseconds) is rebased once at load in integer arithmetic
+(`media/time/time-base.ts`), and the renderers use only the item's units.
 
 ### 2.6 Incremental edits
 
@@ -604,14 +604,11 @@ fragment shader is the quad SDF.
 - An edit rewrites one or two instances.
 - Picking evaluates `boxAt` on the CPU only on a pointer event.
 - `tracks.ts` stays the single definition of the rules; a unit test compares the instances' evaluation with `boxAt`.
-- **On today's label format.** A keyframe is a row with `t_start` in float32 seconds
-  (`annotations/schema.py:304-306`, `docs/PUBLISHED-LABELS.md`). At load each keyframe time is resolved once to an
-  integer: with a sample table (R11) to the PTS of the nearest frame, which is exact and removes the half-frame
-  tolerance; without one (before R11, or a codec the paused path cannot decode) to `round(seconds × timescale)` on
-  the stand-in time base, with today's half-frame tolerance subtracted from `tA`. Nothing is written in a new
-  format: a saved keyframe is still float32 seconds. Storing a keyframe as a frame number, or a track as one row with
-  keyframe lists, would make the resolution step unnecessary; both are label-format changes and an open owner
-  decision (§11).
+- **On the label format.** A keyframe is a row whose `time_start` is its frame's number at the film's frame rate, its
+  time base one over that rate (`docs/PUBLISHED-LABELS.md` § Time). A keyframe is on the playhead's frame exactly when
+  the two numbers are equal, so no tolerance decides it (`tracks.ts`). With a sample table (R11) frame `n` is drawn
+  at `pts[n]`. A track as one row with keyframe lists is a further label-format change and an open owner decision
+  (§11).
 
 At 20 tracks this saves well under a millisecond a frame (prepare p99 is 0.7 ms today). Its value is the shape: it
 removes the full `sync()` per presented frame and holds for thousands of tracks.
@@ -819,18 +816,18 @@ integers in that track's timescale, and so does this design:
   - *Video item*: the timescale is the video track's own (from the sample table, R11). A time is `pts[n]`, and the
     frame is its **frame number** `n`. The film's waveform lane converts from its own sample rate in the shader,
     after the integer subtraction.
-  - *Video item with no sample table* (before R11, or a codec the paused path cannot decode): a stand-in time base
-    of 1,000,000 units a second, with today's measured rate and half-frame tolerance. R11 replaces the stand-in.
+  - *Video item with no sample table* (before R11, or a codec the paused path cannot decode): the frame number at the
+    frame rate the item's dataset declares (`docs/PUBLISHED-LABELS.md` § Time), the label's own unit. R11 adds each
+    frame's `pts[n]`.
 - On the GPU a time is a 64-bit integer as two `u32` words. The view is an origin in the same integers and a float
   "units per pixel"; the shader subtracts the origin with borrow and converts only the difference to float. At
   90,000 units a second a single `u32` would end at 13 hours, and at a microsecond timescale at 71 minutes; two words
   have no such limit, and an `int64` Arrow column is already this layout.
-- **On today's label format.** Regions and keyframes are stored as float32 seconds (`t_start`, `t_end`). They are
-  converted to the item's integers once at load (`round(seconds × timescale)`, or the nearest frame's PTS, §4.2) and
-  back to float32 seconds at save. Drawing is then exact and free of jitter at any zoom, but what is **stored** keeps
-  float32's resolution, about 1 ms at 3 hours: an edge dragged at deep zoom is saved to the nearest millisecond, and
-  a sample-exact region cannot be stored. Integer time in the label format fixes that and is an open owner decision
-  (§11); no row here needs it.
+- **On the label format.** Regions and keyframes are stored as whole units of their media's time base: samples of a
+  recording, frames of a film (`time_start`, `time_end`, `time_base_num`, `time_base_den`; label format 2,
+  `docs/PUBLISHED-LABELS.md` § Time). The canvas holds and saves those integers as read, so an edge dragged at deep
+  zoom is saved to its sample and a keyframe to its frame. Seconds remain only where the media element and the strip
+  speak them: the element's clock read into the unit it falls in, and a unit drawn at its start.
 
 **Lanes** (speakers, segments, regions, a track's presence) are quads with (start, end, lane, row); edges, the
 selected outline and the hollow "unlabelled" style are flags in the fragment shader. Keyframes are diamonds, ticks
@@ -1252,8 +1249,7 @@ Depends on: R4, R9. Owner first: accept mediabunny's MPL-2.0, or name another de
 - [ ] A long seek shows no intermediate frame: only a frame within 3 frames of the target, else the stale frame,
       with a spinner after 400 ms.
 - [ ] Stepping 100 frames forward and 100 back on an H.264 MP4 and on a VP9 WebM lands on the starting frame; each
-      keyframe row resolves to a real frame's time; the assumed 25 fps and the half-frame tolerance are deleted for
-      files with a sample table.
+      keyframe row's frame number resolves to that frame's `pts[n]`.
 - [ ] A playing frame and the same frame paused agree within 2/255 a channel on a clip of colour bars.
 - [ ] A step inside the ring is ≤ 50 ms p95; cold ≤ 250 ms p95 (reading), or the measured numbers and why.
 - [ ] The demuxer's requests survive the link's expiry: a session longer than 300 s still steps.
@@ -1299,12 +1295,12 @@ R13 after R9.
 
 **Open, and no chosen row waits on them** unless it says so:
 
-1. **The label format** (the draft's JSON, the wire table and the published table, `docs/PUBLISHED-LABELS.md`). Four
-   changes were proposed by the studies, and every chosen row works without them, on today's format:
+1. **The label format** (the draft's JSON, the wire table and the published table, `docs/PUBLISHED-LABELS.md`). Of
+   the four changes the studies proposed, integer time is made (label format 2: a frame or sample number and the
+   media's time base on every row, § Time there). Three remain, and every chosen row works without them:
 
    | Change | Today | What the renderer does meanwhile |
    |---|---|---|
-   | Integer time (a frame or sample number, or an integer duration) | `t_start`, `t_end` float32 seconds | converts to the item's integers at load and back at save (§5.3); drawing is exact, the stored value keeps about 1 ms at 3 hours |
    | Class ids, or dictionary-encoded strings | plain strings | interns the strings to codes once per load (§2.5) |
    | A track as one row with keyframe lists | one row a keyframe, sharing `group` | groups and sorts the rows at load, as `tracks.ts` does (§4.2) |
    | A mask as bytes (run lengths) | a base64 PNG `data:` string | decodes the PNGs in a worker into the atlas (§2.4) |
@@ -1313,9 +1309,9 @@ R13 after R9.
    `format_version` in the draft; `docs/PUBLISHED-LABELS.md` § The format's version), so any of these changes moves it
    and is told apart from today's format on all three.
 
-   The studies do not agree on the unit for integer time: the media study argues for each media's own timescale with
-   a frame or sample number, the types study for nanoseconds in Arrow `duration[ns]` with the frame number beside it.
-   This design uses the first **inside the renderer** and takes no position on what is stored.
+   Integer time is each media's own unit, a frame or a sample, with its time base (`int64` units, `int32`
+   numerator and denominator, FFmpeg's `AVRational`): a frame number names the frame in every container, and a
+   nanosecond duration would need the frame number beside it to do the same.
 2. mediabunny under MPL-2.0 for R11, or another demuxer. **R11 waits on this.**
 3. The reference laptop for the integrated-GPU readings.
 4. Draw order (§2.6): an edited shape is drawn above the others until the next idle fold. R5 builds this and states

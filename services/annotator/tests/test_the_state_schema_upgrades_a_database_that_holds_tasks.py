@@ -2,8 +2,9 @@
 
 The release's migration Job applies the schema (`annotator.state.migrate`), so an upgrade is that apply over rows an
 earlier release wrote, made by the request role as that release applied its schema at every start: the listing's columns are generated from each document by Postgres, so the rows already there get
-them as the columns are added, and the one step that rewrites a document names the label format of each draft written
-before the version was named (1), which the database then holds every draft to name. Driven on the real PostgreSQL fixture: each earlier
+them as the columns are added, and the steps that rewrite a document name the label format of each draft written
+before the version was named (1), which the database then holds every draft to name, and move it to label format 2,
+a film's float seconds becoming microseconds in the time base 1/1000000. Driven on the real PostgreSQL fixture: each earlier
 release's schema (`fixtures/schema_before_the_data_manager.sql`, the release before the data manager, and
 `fixtures/schema_at_the_data_manager.sql`, the data manager's own, before a draft said whether it holds work) and documents
 shaped as its code wrote them (no `sent_at`; one item never touched, so with no transition at all; one whose instant
@@ -90,10 +91,28 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
     submit = {"at": SUBMITTED, "by": "dex~ann", "event": "submit", "from": "claimed", "to": "in_review"}
     tasks = [
         _task("a-untouched", "unassigned", source={"kind": "chunks", "keys": [f"k{i}-" + "k" * 5000 for i in range(70)], "where": "w" * 600}),
-        _task("b-submitted", "in_review", holders=["dex~ann"], submitted_by="dex~ann", submitted_at=SUBMITTED, transitions=[claim, submit]),
+        _task(
+            "b-submitted",
+            "in_review",
+            media={"kind": "video", "width": None, "height": None},
+            holders=["dex~ann"],
+            submitted_by="dex~ann",
+            submitted_at=SUBMITTED,
+            transitions=[claim, submit],
+            # A model's box sent with the film, on its frames 1 and 2 at 25 fps.
+            prediction=[{"shape_id": "p-box", "shape_type": "bbox", "label": "seal", "t_start": 0.04, "t_end": 0.08, "source": "bulk"}],
+        ),
         # An instant with no offset: the store never stamps one, and the models would carry one written by hand. It names
-        # no instant without the session's TimeZone, so it is read as none, whatever the session.
-        _task("c-no-offset", "in_review", holders=["dex~bo"], submitted_by="dex~bo", submitted_at="2026-11-10T09:45:00"),
+        # no instant without the session's TimeZone, so it is read as none, whatever the session. Its picture's predicted
+        # box carries the zero seconds format 1 wrote for every row.
+        _task(
+            "c-no-offset",
+            "in_review",
+            holders=["dex~bo"],
+            submitted_by="dex~bo",
+            submitted_at="2026-11-10T09:45:00",
+            prediction=[{"shape_id": "p-picture", "shape_type": "bbox", "t_start": 0.0, "t_end": 0.0, "source": "bulk"}],
+        ),
     ]
     draft = {
         "task_id": "b-submitted",
@@ -103,10 +122,12 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
         "links": [{"name": "n" * 600, "from_shape": "s1", "to_shape": LONG_ID}],
         "origin": "human",
         "shapes": [
-            {"shape_id": "s1", "shape_type": "bbox", "label": "seal"},
+            # A keyframe of the film at 1.32 s, in label format 1's float32 seconds.
+            {"shape_id": "s1", "shape_type": "bbox", "label": "seal", "t_start": 1.32, "t_end": 1.32},
             {"shape_id": LONG_ID, "shape_type": "bbox", "label": "seal"},
-            # Whole-item tags as an earlier release wrote them, one carrying text, one a model's proposal.
-            {"shape_id": "t-said", "shape_type": "tag", "label": "seal", "text": "a seal in red wax"},
+            # Whole-item tags as an earlier release wrote them, one carrying text and format 1's zero seconds, one a model's
+            # proposal.
+            {"shape_id": "t-said", "shape_type": "tag", "label": "seal", "text": "a seal in red wax", "t_start": 0.0, "t_end": 0.0},
             {"shape_id": "t-proposed", "shape_type": "tag", "label": "seal", "status": "prediction"},
         ],
     }
@@ -130,6 +151,12 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
                 (task["task_id"], task["state"], json.dumps(task)),
             )
         conn.execute("INSERT INTO drafts (task_id, revision, document) VALUES ('b-submitted', 1, %s)", (json.dumps(draft),))
+        # The save that wrote revision 1 moved the keyframe from frame 269,999 of the film (10,799.96 s), as float32 held it.
+        undo = {"restore": [{"shape_id": "s1", "shape_type": "bbox", "label": "seal", "t_start": 10799.9599609375, "t_end": 10799.9599609375}]}
+        conn.execute(
+            "INSERT INTO draft_history (task_id, revision, saved_at, author, shapes, bytes, undo) VALUES ('b-submitted', 1, %s, 'dex~ann', 4, 0, %s)",
+            (SUBMITTED, json.dumps(undo)),
+        )
         # A draft whose every shape was taken away again: it holds no work.
         emptied = {**draft, "task_id": "c-no-offset", "author": "dex~bo", "links": [], "shapes": []}
         conn.execute("INSERT INTO drafts (task_id, revision, document) VALUES ('c-no-offset', 2, %s)", (json.dumps(emptied),))
@@ -144,6 +171,11 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
     state_database.migrate()
     with _connect(state_database) as conn:
         stamped = conn.execute("SELECT task_id, document -> 'format_version' FROM drafts ORDER BY task_id").fetchall()
+        times = conn.execute(
+            "SELECT 'draft', s FROM drafts d, jsonb_array_elements(d.document -> 'shapes') s WHERE d.task_id = 'b-submitted' "
+            "UNION ALL SELECT 'undo', s FROM draft_history h, jsonb_array_elements(h.undo -> 'restore') s "
+            "UNION ALL SELECT 'prediction', s FROM tasks t, jsonb_array_elements(t.document -> 'prediction') s"
+        ).fetchall()
     with pytest.raises(psycopg.errors.CheckViolation), _connect(state_database) as conn:
         conn.execute("UPDATE drafts SET document = document - 'format_version' WHERE task_id = 'b-submitted'")
 
@@ -173,7 +205,26 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
         read = client.get("/projects/p1")
         draft = client.get("/tasks/b-submitted/draft")
 
-    assert stamped == [("b-submitted", 1), ("c-no-offset", 1)], "a draft the earlier release wrote names label format 1 after the migration"
+    assert stamped == [("b-submitted", 2), ("c-no-offset", 2)], "a draft the earlier release wrote is in label format 2 after the migration"
+    micro = {"num": 1, "den": 1_000_000}
+    assert sorted(
+        (where, shape["shape_id"], shape.get("time_start"), shape.get("time_end"), shape.get("time_base"), "t_start" in shape or "t_end" in shape)
+        for where, shape in times
+    ) == sorted(
+        [
+            # The film's drawn shapes keep their moment in microseconds; the box with no time keeps none.
+            ("draft", LONG_ID, None, None, None, False),
+            ("draft", "s1", 1_320_000, 1_320_000, micro, False),
+            # A tag is of the whole item: format 1's zero goes.
+            ("draft", "t-proposed", None, None, None, False),
+            ("draft", "t-said", None, None, None, False),
+            ("prediction", "p-box", 40_000, 80_000, micro, False),
+            # A picture has no time.
+            ("prediction", "p-picture", None, None, None, False),
+            # Float32's 10,799.9599609375 s, to the microsecond: 0.001 of a frame before frame 269,999's start.
+            ("undo", "s1", 10_799_959_961, 10_799_959_961, micro, False),
+        ]
+    ), "every shape kept in format 1 is moved: timed where it was placed in time, and with no time where format 1 wrote a zero"
     assert (whole["total"], whole["matched"], {k: v for k, v in whole["counts"].items() if v}) == (3, 3, {"unassigned": 1, "in_review": 2})
     assert [d.get("sent_at") for d in whole["details"]] == [None, None, None], "an item the previous release sent records no send instant"
     assert (by_submitted, by_sent, seals, worked, sent_this_year, submitted_that_day) == (

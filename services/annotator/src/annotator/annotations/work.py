@@ -19,10 +19,15 @@ import pyarrow as pa
 
 from annotator.annotations.schema import EMPTY_SCHEMA, NewAnnotation, SaveAnnotations
 from annotator.annotations.unit import Unit
+from annotator.item_time import held_to, in_item_base
 from annotator.projects.models import MODEL_SOURCE, PROPOSED, Draft, Link, Shape
 from annotator.text import MAX_METADATA, embedded_json
 from workbench.exceptions import ConflictError, NotFoundError, ValidationError
+from workbench.media_time import TimeBase
 
+
+#: The wire table's metadata key naming the item's time base, ``num/den``; absent when none is known.
+WIRE_TIME_BASE: Final = b"time_base"
 
 #: How many ids a refusal names: enough to find them, bounded so a refusal is never as large as the save.
 NAMED_IDS: Final = 20
@@ -52,7 +57,7 @@ def _metadata(attributes: dict[str, str]) -> str:
 type SettleAction = Literal["keep", "remove"]
 
 
-def _new_shape(row: NewAnnotation, *, author: str, now: datetime) -> Shape:
+def _new_shape(row: NewAnnotation, time_base: TimeBase | None, *, author: str, now: datetime) -> Shape:
     return Shape(
         shape_id=row.id,
         shape_type=row.shape_type,
@@ -62,8 +67,9 @@ def _new_shape(row: NewAnnotation, *, author: str, now: datetime) -> Shape:
         height=row.height,
         rotation=row.rotation,
         polygon=list(row.polygon),
-        t_start=row.t_start,
-        t_end=row.t_end,
+        time_start=row.time_start,
+        time_end=row.time_end,
+        time_base=time_base,
         parent_id=row.parent_id or None,
         char_start=row.char_start if row.char_start >= 0 else None,
         char_end=row.char_end if row.char_end >= 0 else None,
@@ -90,17 +96,35 @@ def _refuse_unheld(ids: set[str], held: dict[str, Shape]) -> None:
 
 #: What a person changes of a row beyond keeping or turning it down: a model's row whose any of these a person changed is
 #: a proposal they changed (`Shape.edited`).
-_CONTENT: Final = ("label", "text", "attributes", "group", "x", "y", "width", "height", "polygon", "t_start", "t_end", "char_start", "char_end")
+_CONTENT: Final = (
+    "label",
+    "text",
+    "attributes",
+    "group",
+    "x",
+    "y",
+    "width",
+    "height",
+    "polygon",
+    "time_start",
+    "time_end",
+    "time_base",
+    "char_start",
+    "char_end",
+)
 
 
 def _content(shape: Shape) -> tuple[object, ...]:
     return tuple(getattr(shape, field) for field in _CONTENT)
 
 
-def apply_save(draft: Draft | None, body: SaveAnnotations, *, author: str, now: datetime) -> tuple[list[Shape], list[Link]]:
-    """The draft's shapes and links once ``body`` is applied to them.
+def apply_save(draft: Draft | None, body: SaveAnnotations, *, author: str, now: datetime, time_base: TimeBase | None) -> tuple[list[Shape], list[Link]]:
+    """The draft's shapes and links once ``body`` is applied to them. A time the save writes is in ``time_base``, the
+    item's (`annotator.item_time.held_to`).
 
     Raises:
+        UndeclaredTimeBase: The save writes a time, and the item's dataset declares no time base.
+        ForeignTimeBase: The save states a time base other than the item's.
         NotFoundError: The save edits, moves or deletes an id the draft does not hold.
         ConflictError: A new shape names an id the draft holds.
         ValidationError: A metadata edit is not a JSON object, or a link names a shape the draft will not hold.
@@ -113,7 +137,8 @@ def apply_save(draft: Draft | None, body: SaveAnnotations, *, author: str, now: 
     # New shapes first: the canvas sends a shape drawn and then moved, relabelled or deleted before the save as its
     # insert and those changes together, by its new id.
     for row in body.inserts:
-        shapes[row.id] = _new_shape(row, author=author, now=now)
+        base = None if row.time_start is None else held_to(row.time_base, time_base, what=f"new annotation {row.id}")
+        shapes[row.id] = _new_shape(row, base, author=author, now=now)
     named = {e.id for e in body.edits} | {g.id for g in body.geometry} | {t.id for t in body.temporal} | {s.id for s in body.spans} | set(body.deletes)
     _refuse_unheld(named, shapes)
 
@@ -134,7 +159,9 @@ def apply_save(draft: Draft | None, body: SaveAnnotations, *, author: str, now: 
         shape.x, shape.y, shape.width, shape.height, shape.polygon = move.x, move.y, move.width, move.height, list(move.polygon)
         touched.add(move.id)
     for stretch in body.temporal:
-        shapes[stretch.id].t_start, shapes[stretch.id].t_end = stretch.t_start, stretch.t_end
+        shape = shapes[stretch.id]
+        base = held_to(stretch.time_base, time_base, what=f"annotation {stretch.id}'s new time")
+        shape.time_start, shape.time_end, shape.time_base = stretch.time_start, stretch.time_end, base
         touched.add(stretch.id)
     for span in body.spans:
         shapes[span.id].char_start, shapes[span.id].char_end = span.char_start, span.char_end
@@ -185,11 +212,18 @@ def _id_type(value: str | int) -> pa.DataType:
     return pa.string() if isinstance(value, str) else pa.int64()
 
 
-def wire_table(unit: Unit, task_id: str, draft: Draft | None) -> pa.Table:
+def wire_table(unit: Unit, task_id: str, draft: Draft | None, time_base: TimeBase | None) -> pa.Table:
     """The draft's shapes as the rows the canvas reads: the unit's identity columns, then `EMPTY_SCHEMA`'s, under its
-    schema metadata. A row's ``links`` are the links leaving it."""
-    schema = pa.schema([*(pa.field(name, _id_type(value)) for name, value in unit.values.items()), *EMPTY_SCHEMA], metadata=EMPTY_SCHEMA.metadata)
-    shapes = draft.shapes if draft else []
+    schema metadata. A row's ``links`` are the links leaving it.
+
+    ``time_base`` is the item's (`annotator.item_time`): each timed row is read in it, and it rides the metadata as
+    ``time_base`` (``num/den``), so the canvas counts frames or samples in the one base its dataset declares and draws
+    nothing a save could not keep. Absent, the item has none known, and its labels cannot be timed."""
+    metadata = {**(EMPTY_SCHEMA.metadata or {})}
+    if time_base is not None:
+        metadata[WIRE_TIME_BASE] = f"{time_base.num}/{time_base.den}".encode()
+    schema = pa.schema([*(pa.field(name, _id_type(value)) for name, value in unit.values.items()), *EMPTY_SCHEMA], metadata=metadata)
+    shapes = [in_item_base(s, time_base) for s in (draft.shapes if draft else [])]
     outgoing: dict[str, list[dict[str, str]]] = {}
     for link in draft.links if draft else []:
         outgoing.setdefault(link.from_shape, []).append({"name": link.name, "to_shape": link.to_shape})
@@ -205,8 +239,10 @@ def wire_table(unit: Unit, task_id: str, draft: Draft | None) -> pa.Table:
             "height": s.height,
             "rotation": s.rotation,
             "polygon": s.polygon,
-            "t_start": s.t_start,
-            "t_end": s.t_end,
+            "time_start": s.time_start,
+            "time_end": s.time_end,
+            "time_base_num": s.time_base.num if s.time_base else None,
+            "time_base_den": s.time_base.den if s.time_base else None,
             "text": s.text or "",
             "parent_id": s.parent_id or "",
             "char_start": -1 if s.char_start is None else s.char_start,
@@ -232,4 +268,4 @@ def wire_table(unit: Unit, task_id: str, draft: Draft | None) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=schema)
 
 
-__all__ = ["apply_save", "attributes_of", "wire_table"]
+__all__ = ["WIRE_TIME_BASE", "apply_save", "attributes_of", "wire_table"]

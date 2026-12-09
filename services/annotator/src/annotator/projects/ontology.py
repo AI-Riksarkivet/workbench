@@ -21,13 +21,13 @@ lives in the classes and relations below.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from annotator.text import Text
+from workbench.media_time import TimeBase
 
 
 #: The drawable primitives. A class declares which of these it may be drawn with, so "allowed tools"
@@ -269,9 +269,11 @@ class ShapeLike(BaseModel):
     parent_id: str | None = None
     char_start: int | None = None
     char_end: int | None = None
-    #: The temporal facet, in seconds — a region of a recording or a keyframe of a video. See `_time_violation`.
-    t_start: float | None = None
-    t_end: float | None = None
+    #: The temporal facet, in its media's units (a frame, a sample) — a region of a recording or a keyframe of a video.
+    #: See `_time_violation`.
+    time_start: int | None = None
+    time_end: int | None = None
+    time_base: TimeBase | None = None
 
 
 class LinkLike(BaseModel):
@@ -321,16 +323,21 @@ def _span_violation(shapes: list[ShapeLike]) -> str | None:
 
 
 def _time_violation(shapes: list[ShapeLike]) -> str | None:
-    """A shape's moments are finite, not before the media's start, and its end not before its start.
+    """A shape's time is two units of its media in their time base, not before the media's start, its end not before
+    its start.
 
     The save door refuses such times, but a submission is also built from an import and from a draft another path
     wrote, and a reversed stretch publishes a region no player can seek to."""
     for shape in shapes:
-        times = [t for t in (shape.t_start, shape.t_end) if t is not None]
-        if any(not math.isfinite(t) or t < 0 for t in times):
-            return f"shape {shape.shape_id} has a time that is not a moment of the media ({shape.t_start}, {shape.t_end})"
-        if shape.t_start is not None and shape.t_end is not None and shape.t_end < shape.t_start:
-            return f"shape {shape.shape_id} ends at {shape.t_end}, before it starts at {shape.t_start}"
+        timed = (shape.time_start, shape.time_end, shape.time_base)
+        if any(t is not None for t in timed) and any(t is None for t in timed):
+            return f"shape {shape.shape_id} has a time without its units or their time base ({shape.time_start}, {shape.time_end}, {shape.time_base})"
+        if shape.time_start is None or shape.time_end is None:
+            continue
+        if shape.time_start < 0 or shape.time_end < 0:
+            return f"shape {shape.shape_id} has a time that is not a moment of the media ({shape.time_start}, {shape.time_end})"
+        if shape.time_end < shape.time_start:
+            return f"shape {shape.shape_id} ends at unit {shape.time_end}, before it starts at {shape.time_start}"
     return None
 
 

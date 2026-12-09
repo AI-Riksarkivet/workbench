@@ -5,6 +5,7 @@
  */
 import {
 	type Data,
+	DataType,
 	makeBuilder,
 	makeData,
 	RecordBatch,
@@ -13,6 +14,15 @@ import {
 	type Table,
 	Table as ArrowTable,
 } from 'apache-arrow';
+
+/** A cell as its field's builder takes it: a 64-bit integer field (a label's `time_start` and `time_end`) holds a
+ *  `bigint`, and its builder refuses a JS number (`Invalid argument type in ToBigInt`); a row states one as a number,
+ *  which holds every frame or sample number a medium has (2^53 samples at 192 kHz is 1,500 years). */
+function cell(type: DataType, value: unknown): unknown {
+	if (typeof value === 'number' && DataType.isInt(type) && type.bitWidth === 64)
+		return BigInt(value);
+	return value ?? null;
+}
 
 /**
  * Build a Table containing only `rows`, using `schema`'s EXACT field types
@@ -27,7 +37,7 @@ export function buildBatchTable(schema: Schema, rows: Record<string, unknown>[])
 			type: field.type,
 			nullValues: [null, undefined],
 		});
-		for (const row of rows) builder.append(row[field.name] ?? null);
+		for (const row of rows) builder.append(cell(field.type, row[field.name]));
 		children.push(builder.finish().flush());
 	}
 	const structData = makeData({

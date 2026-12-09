@@ -9,7 +9,6 @@
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { provenanceOf } from './annotation-rows.ts';
 	import TrackControls from './temporal/TrackControls.svelte';
-	import { formatFrameClock } from '#lib/media/time/timeline.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
@@ -33,8 +32,6 @@
 	const fromModel = $derived(row !== null && row.source.startsWith('model:'));
 	/** The track the selection is a keyframe of, on a video: named, and its keyframes listed to go to. */
 	const track = $derived(controller.selectedTrack);
-	/** A keyframe's moment, to the hundredth. */
-	const at = (t: number): string => formatFrameClock(t, 0).clock;
 </script>
 
 {#if row}
@@ -88,7 +85,7 @@
 				<span id="detail-keyframes" class="text-muted-foreground">Keyframes</span>
 				<ul class="flex flex-wrap gap-1" data-testid="detail-keyframes">
 					{#each track.keyframes as k (k.id)}
-						{@const here = Math.abs(k.t - controller.timeCursor) <= controller.frameTolerance}
+						{@const here = k.t === controller.timeCursor}
 						<li>
 							<Button
 								variant={here ? 'secondary' : 'outline'}
@@ -98,7 +95,7 @@
 								title={k.outside ? 'It leaves the picture here' : 'Go to this keyframe'}
 								disabled={controller.seekTime === null}
 								onclick={() => controller.seekTime?.(k.t)}
-								>{at(k.t)}{k.outside ? ' · outside' : ''}</Button
+								>{controller.clockAt(k.t)}{k.outside ? ' · outside' : ''}</Button
 							>
 						</li>
 					{/each}

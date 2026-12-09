@@ -90,6 +90,8 @@ export const FILMS_TABLES = {
 			blob('media_blob'),
 			blob('thumbnail'),
 			col('thumbnail_mime', 'string'),
+			col('frame_num', 'int32'),
+			col('frame_den', 'int32'),
 		],
 		indexes: [],
 		primary_key: [],
@@ -191,6 +193,7 @@ function filmsSuggestion(record: PersonDescriptor | null): Json {
 				kind: suggested('video', 'mime-sample'),
 				thumbnail: suggested('thumbnail', 'thumbnail-name'),
 				thumbnail_mime: suggested('thumbnail_mime', 'mime-column-name'),
+				time_base: suggested({ num: 'frame_num', den: 'frame_den' }, 'time-base-names'),
 				title: asked('text-columns', 'namn'),
 				metadata: asked('detail-columns', 'namn'),
 			},
@@ -230,7 +233,13 @@ function filmsSuggestion(record: PersonDescriptor | null): Json {
 /** The declared roles a stamped dataset carries, as far as the suggestion reads them. */
 interface Declared {
 	identity: { doc_key?: string; key_fields: readonly string[] };
-	document?: { table: string; media_blob: string; mime?: string; thumbnail?: string };
+	document?: {
+		table: string;
+		media_blob: string;
+		mime?: string;
+		thumbnail?: string;
+		time_base?: { num: string; den: string };
+	};
 	display?: {
 		title?: readonly string[];
 		body?: string;
@@ -255,6 +264,7 @@ export function stampedSuggestion(dataset: string, declared: Declared): Json {
 				kind: ABSENT,
 				thumbnail: given(document.thumbnail),
 				thumbnail_mime: ABSENT,
+				time_base: given(document.time_base),
 				title: ABSENT,
 				metadata: ABSENT,
 			},
@@ -352,6 +362,7 @@ const CHOICES = new Set([
 	'document.mime',
 	'document.thumbnail',
 	'document.thumbnail_mime',
+	'document.time_base',
 	'document.title',
 	'document.metadata',
 	'search',
@@ -416,6 +427,7 @@ function declare(answers: Record<string, unknown>): Response | Json {
 			);
 	}
 	const time = answers['search.time'];
+	const rate = answers['document.time_base'];
 	return {
 		identity: { key_fields: keys, doc_key: 'doc_id', doc_key_pattern: '^[A-Za-z0-9_-]{1,64}$' },
 		document: {
@@ -425,6 +437,12 @@ function declare(answers: Record<string, unknown>): Response | Json {
 			mime: 'media_mime',
 			thumbnail: 'thumbnail',
 			thumbnail_mime: 'thumbnail_mime',
+			time_base:
+				rate === null
+					? null
+					: Array.isArray(rate)
+						? { num: rate[0], den: rate[1] }
+						: { num: 'frame_num', den: 'frame_den' },
 		},
 		time:
 			time === null

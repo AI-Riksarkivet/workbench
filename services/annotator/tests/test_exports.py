@@ -33,6 +33,7 @@ from annotator.state.store import AnnotatorStore
 from tests.identity import ServiceAccountIssuer
 from tests.rustfs import REGION, STORE_AUDIENCE, RustfsServer, rustfs_binary, training_script_load
 from workbench.exceptions import ServiceUnavailableError
+from workbench.media_time import TimeBase
 
 
 GRANTED = "s3://workbench-exports/projects"
@@ -74,9 +75,13 @@ def _proposed(task_id: str) -> IssuedProposal:
     )  # fmt: skip
 
 
+#: The frame the kept box is pinned to: frame 269,999 of a 25 fps film, which float seconds cannot name.
+FRAME = {"time_start": 269_999, "time_end": 269_999, "time_base": TimeBase(num=1, den=25)}
+
+
 def _kept(task_id: str) -> Callable[[Draft | None, datetime], tuple[list[Shape], list[Link]]]:
-    """The annotator keeps the model's box: its row names the model and its version."""
-    box = answered(_proposed(task_id)).model_copy(update={"source": "model:stand-in", "model_version": "v7", "confidence": 0.9})
+    """The annotator keeps the model's box, on one frame of the film: its row names the model and its version."""
+    box = answered(_proposed(task_id)).model_copy(update={"source": "model:stand-in", "model_version": "v7", "confidence": 0.9, **FRAME})
     return lambda _current, _now: ([box], [])
 
 
@@ -95,7 +100,7 @@ def _frozen(client: TestClient, store: AnnotatorStore, slug: str = "vasa", *, se
                 "task_id": f"{name}{i}",
                 "project_id": project.project_id,
                 "source": {"kind": "chunks", "keys": [f"{name}{i}"], "where": "lake~acme$notes"},
-                "media": {"kind": "image"},
+                "media": {"kind": "video", "time_base": {"num": 1, "den": 25}},
             }
         )
         for i in range(3)
@@ -170,6 +175,9 @@ def test_a_lance_export_writes_the_rows_a_lakehouse_publish_writes_under_its_tar
     assert _without_publish(table.to_pylist()) == _publish_rows(client, store, project_id)
     assert set(table.column("publish_id").to_pylist()) == {export["export_id"]}
     assert table.schema.metadata[FORMAT_VERSION_KEY.encode()] == str(LABEL_FORMAT_VERSION).encode(), "the export names no label format version"
+    assert table.select(["time_start", "time_end", "time_base_num", "time_base_den"]).to_pylist() == [
+        {"time_start": 269_999, "time_end": 269_999, "time_base_num": 1, "time_base_den": 25}
+    ] * 2 + [{"time_start": None, "time_end": None, "time_base_num": None, "time_base_den": None}], "the export holds a label's frame as publish does"
 
 
 def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(

@@ -234,7 +234,16 @@ def test_an_administrator_describes_a_plain_dataset_and_every_reader_reads_it_as
         "Olga Ek",
         ANSWERS,
         {"key_fields": ["doc_id", "chunk_id"], "doc_key": "doc_id", "doc_key_pattern": r"^[A-Za-z0-9_-]{1,64}$"},
-        {"table": "documents", "media_blob": "media_blob", "kind": "video", "mime": "media_mime", "thumbnail": "thumbnail", "thumbnail_mime": "thumbnail_mime"},
+        {
+            "table": "documents",
+            "media_blob": "media_blob",
+            "kind": "video",
+            "mime": "media_mime",
+            "thumbnail": "thumbnail",
+            "thumbnail_mime": "thumbnail_mime",
+            # The films' frame rate, the one pair of int32 columns named as a time base, filled in and kept.
+            "time_base": {"num": "frame_num", "den": "frame_den"},
+        },
     )
     assert (record["declared"]["sampling"], record["declared"]["capabilities"]) == (
         {

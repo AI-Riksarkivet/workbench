@@ -147,8 +147,12 @@ function shapeOf(row: Row): Record<string, unknown> {
 		height: row.height ?? null,
 		polygon: row.polygon ?? [],
 		mask: row.mask ?? null,
-		t_start: row.t_start ?? null,
-		t_end: row.t_end ?? null,
+		time_start: row.time_start ?? null,
+		time_end: row.time_end ?? null,
+		time_base:
+			row.time_base_num == null || row.time_base_den == null
+				? null
+				: { num: row.time_base_num, den: row.time_base_den },
 		parent_id: row.parent_id || null,
 		char_start: offset(row.char_start),
 		char_end: offset(row.char_end),

@@ -296,6 +296,12 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await expect(suggested).toContainText(
 		'The media types read from a sample of the rows name this kind.',
 	);
+	// The films' frame rate, the one pair of int32 columns named as a time base, filled in for the person to confirm.
+	await expect(
+		suggested
+			.getByRole('group', { name: 'Frame or sample rate' })
+			.getByRole('radio', { name: 'frame_num / frame_den' }),
+	).toBeChecked();
 	const stated = dialog.locator('details');
 	await expect(stated).not.toHaveAttribute('open');
 	await stated.locator('summary').click();

@@ -4,6 +4,7 @@
  * these; anything else (a future table view, a test) can too.
  */
 import type { Table } from 'apache-arrow';
+import { rebase, type TimeBase } from '#lib/media/time/time-base.ts';
 
 /** One annotation row projected into the flat shape the sidebar/list render.
  *  Identity is the engine's ROW INDEX (the engine is index-based); `id` is just
@@ -23,8 +24,11 @@ export interface AnnoRow {
 	modelVersion: string | null;
 	/** Accepted by its model with no person (`auto_accepted`, ADR 0031): the project's automatic acceptance took it. */
 	autoAccepted: boolean;
+	/** Where the row is in its media's time, as whole units of `timeBase` (`#lib/media/time/time-base.ts`): a frame or a
+	 *  sample. Null on a row with no time. */
 	tStart: number | null;
 	tEnd: number | null;
+	timeBase: TimeBase | null;
 	/** The textual facet — set only on a SPAN row (a range into `parentId`'s text). */
 	parentId: string;
 	charStart: number | null;
@@ -85,8 +89,32 @@ function numField(t: Table, field: string, i: number): number | null {
 	return typeof v === 'number' ? v : null;
 }
 
-/** Project the whole table to AnnoRows, overlay-aware, with pending deletes filtered
- *  (the sidebar reflects a delete immediately; the canvas reconciles on save+reload). */
+/** A whole-number cell: an `int64` arrives as a `bigint`, an `int32` as a number. A unit past 2^53 is no frame or
+ *  sample any media holds (2^53 samples at 192 kHz is 1,500 years), so a number holds every real one exactly. */
+function intField(t: Table, field: string, i: number): number | null {
+	const v: unknown = t.getChild(field)?.get(i);
+	return typeof v === 'bigint' ? Number(v) : typeof v === 'number' ? v : null;
+}
+
+/** A row's time: its units and their base; with `base`, the media's own, its units as units of that base. A row the
+ *  canvas added states its units alone (the annotator stamps the item's base on them), so a row with units and no base
+ *  is in `base`, and has no time when there is none. */
+export function timeOf(
+	t: Table,
+	i: number,
+	base: TimeBase | null = null,
+): { start: number; end: number; base: TimeBase } | null {
+	const start = intField(t, 'time_start', i);
+	const end = intField(t, 'time_end', i);
+	const num = intField(t, 'time_base_num', i);
+	const den = intField(t, 'time_base_den', i);
+	if (start === null || end === null) return null;
+	const own = num !== null && den !== null ? { num, den } : base;
+	if (own === null) return null;
+	if (!base) return { start, end, base: own };
+	return { start: rebase(start, own, base), end: rebase(end, own, base), base };
+}
+
 /** The `order` attribute out of a row's metadata JSON — null unless a finite number was declared.
  *  Tolerant of malformed JSON (a bad row must not take the whole projection down). */
 function orderOf(metadata: string): number | null {
@@ -99,14 +127,18 @@ function orderOf(metadata: string): number | null {
 	}
 }
 
+/** Project the whole table to AnnoRows, overlay-aware, with pending deletes filtered (the sidebar reflects a delete
+ *  immediately; the canvas reconciles on save+reload); with `base`, every time as units of the media's own base. */
 export function projectRows(
 	t: Table,
 	overrides: ReadonlyMap<string, string>,
 	deletes: readonly string[],
+	base: TimeBase | null = null,
 ): AnnoRow[] {
 	const out: AnnoRow[] = [];
 	for (let i = 0; i < t.numRows; i++) {
 		const metadata = effectiveField(t, overrides, 'metadata', i) ?? '{}';
+		const time = timeOf(t, i, base);
 		out.push({
 			index: i,
 			id: rawField(t, 'id', i) ?? String(i),
@@ -120,8 +152,9 @@ export function projectRows(
 			uncertainty: numField(t, 'uncertainty', i),
 			modelVersion: rawField(t, 'model_version', i),
 			autoAccepted: t.getChild('auto_accepted')?.get(i) === true,
-			tStart: numField(t, 't_start', i),
-			tEnd: numField(t, 't_end', i),
+			tStart: time?.start ?? null,
+			tEnd: time?.end ?? null,
+			timeBase: time?.base ?? null,
 			parentId: rawField(t, 'parent_id', i) ?? '',
 			charStart: numField(t, 'char_start', i),
 			charEnd: numField(t, 'char_end', i),

@@ -20,10 +20,10 @@ from __future__ import annotations
 
 import logging
 from enum import StrEnum
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Self
 
 from fastapi import APIRouter, Depends, Path, Query, status
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import work_unit
@@ -45,7 +45,8 @@ from annotator.api.v1.endpoints.tasks import TaskId, caller_facts, reads_work
 from annotator.api.v1.responses import DropReceipt, JudgeState, SamplingState, SendReceipt, SimilarTo, TaskListing
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import get_annotator_settings
-from annotator.corpus import InputTable, input_tables, item_dataset, not_annotatable, unheld_versions
+from annotator.corpus import InputTable, input_tables, item_dataset, not_annotatable, resolve, unheld_versions
+from annotator.item_time import TIMED_KINDS, UndeclaredTimeBase, doc_of, held_to, read_time_bases
 from annotator.judgement import NO_JUDGE
 from annotator.model_endpoint.client import NO_ENDPOINT, ModelEndpoint
 from annotator.people import RECORDS_PERSON
@@ -84,6 +85,7 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.media.deps import StateDep
 from workbench.media.source_gate import require_read
 from workbench.media.state import AppState
+from workbench.media_time import TimeBase, Unit
 
 
 logger = logging.getLogger(__name__)
@@ -134,8 +136,11 @@ class PredictionShape(BaseModel):
     height: float | None = None
     rotation: float | None = None
     polygon: list[float] = Field(default_factory=list)
-    t_start: float | None = None
-    t_end: float | None = None
+    #: Its time on a recording or a film: its first and last unit (a frame, a sample), both or neither, in the item's
+    #: time base, which its dataset declares (`annotator.item_time`). A base the sender states is held to the item's.
+    time_start: Unit | None = None
+    time_end: Unit | None = None
+    time_base: TimeBase | None = None
     parent_id: Id | None = None
     char_start: int | None = None
     char_end: int | None = None
@@ -147,6 +152,16 @@ class PredictionShape(BaseModel):
     #: suggestion, not who made it — and the uncertainty selector (`open_browse.md` §4) reads it.
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     model_version: Annotated[Text, Field(max_length=128)] | None = None
+
+    @model_validator(mode="after")
+    def _a_time_is_whole(self) -> Self:
+        if (self.time_start is None) != (self.time_end is None):
+            raise ValueError("a prediction's time is time_start and time_end, both or neither")
+        if self.time_base is not None and self.time_start is None:
+            raise ValueError("a prediction with no time states no time base")
+        if self.time_start is not None and self.time_end is not None and self.time_end < self.time_start:
+            raise ValueError(f"time_end {self.time_end} is before time_start {self.time_start}")
+        return self
 
 
 class SendItem(BaseModel):
@@ -191,9 +206,45 @@ async def _project(store: AnnotatorStore, project_id: str) -> AnnotationProject:
     return project
 
 
+async def _known_time_bases(store: AnnotatorStore, state: AppState, project_id: str, caller: LakehouseCaller) -> None:
+    """Keep the time base of every accepted item whose timed labels no door has read it for (a label migrated from
+    seconds, on an item not opened since), read from its dataset as the publisher, so the publish writes each in its
+    item's frames or samples (`annotator.item_time`).
+
+    Raises:
+        UndeclaredTimeBase: An item's dataset declares no time base, so its timed labels name no frame or sample.
+    """
+    unknown = await store.timed_without_base(project_id)
+    by_dataset: dict[str, list[Task]] = {}
+    for task in unknown:
+        by_dataset.setdefault(item_dataset(task.source.where, state.settings.default_dataset) or "", []).append(task)
+    missing: list[str] = []
+    for dataset, tasks in by_dataset.items():
+        corpus = await run_in_threadpool(resolve, state, dataset or None, caller)
+        bases = await run_in_threadpool(read_time_bases, corpus, [doc for task in tasks if (doc := doc_of(task.source.keys)) is not None])
+        for task in tasks:
+            base = bases.get(doc_of(task.source.keys) or "")
+            if base is None:
+                missing.append(task.task_id)
+            else:
+                await store.pin_time_base(task.task_id, base)
+    if missing:
+        raise UndeclaredTimeBase(
+            f"annotation project {project_id} cannot be published: the timed labels of item(s) {sorted(missing)[:20]} are on items whose dataset declares "
+            "no frame or sample rate, so they name no frame or sample. The dataset must declare its time base (the descriptor's document.time_base)."
+        )
+
+
 @router.post("/{project_id}/events", status_code=status.HTTP_200_OK)
 async def fire_project_event(
-    project_id: ProjectId, payload: ProjectEventRequest, checker: CheckerDep, subject: CurrentSubject, store: StoreDep, runner: PublishRunnerDep
+    project_id: ProjectId,
+    payload: ProjectEventRequest,
+    checker: CheckerDep,
+    subject: CurrentSubject,
+    store: StoreDep,
+    runner: PublishRunnerDep,
+    caller: CallerDep,
+    state: StateDep,
 ) -> AnnotationProject:
     """Drive one project transition.
 
@@ -226,6 +277,7 @@ async def fire_project_event(
                 f"annotation project {project_id} cannot be published: this deployment reads no rask lakehouse, so there is nowhere to publish to. "
                 "Its work stays here until a lakehouse is declared among the sources."
             )
+        await _known_time_bases(store, state, project_id, caller)
     elif permission is not None:
         await _check(checker, subject, permission, obj, AnnotatorAuditAction.PROJECT_TRANSITION, event=payload.event)
 
@@ -364,8 +416,33 @@ def _refuse_unheld_versions(state: AppState, payload: SendItemsRequest, tables: 
 BULK_SOURCE: Final[str] = "bulk"
 
 
-def _validated_predictions(project: AnnotationProject, payload: SendItemsRequest) -> list[list[Shape]]:
-    """Every item's pre-annotations, checked against the project's taxonomy and stamped.
+def _item_time_bases(state: AppState, payload: SendItemsRequest, caller: LakehouseCaller) -> list[TimeBase | None]:
+    """Each item's time base, as its dataset declares it and the sender reads it (`annotator.item_time`), aligned with
+    ``payload.items``: None for an item of a picture or a text, and for one whose dataset declares none.
+
+    Raises:
+        ForeignTimeBase: An item's media states a base other than the one its dataset declares.
+    """
+    wanted: dict[str, set[str]] = {}
+    for item in payload.items:
+        doc = doc_of(item.source.keys)
+        dataset = item_dataset(item.source.where, state.settings.default_dataset)
+        if item.media.kind in TIMED_KINDS and doc is not None and dataset is not None:
+            wanted.setdefault(dataset, set()).add(doc)
+    read = {dataset: read_time_bases(resolve(state, dataset, caller), docs) for dataset, docs in wanted.items()}
+    bases: list[TimeBase | None] = []
+    for index, item in enumerate(payload.items):
+        doc, dataset = doc_of(item.source.keys), item_dataset(item.source.where, state.settings.default_dataset)
+        base = read.get(dataset or "", {}).get(doc or "")
+        if item.media.time_base is not None:
+            held_to(item.media.time_base, base, what=f"item {index + 1} of {len(payload.items)}'s media")
+        bases.append(base)
+    return bases
+
+
+def _validated_predictions(project: AnnotationProject, payload: SendItemsRequest, bases: list[TimeBase | None]) -> list[list[Shape]]:
+    """Every item's pre-annotations, checked against the project's taxonomy and stamped, a timed one with its item's time
+    base (``bases``, aligned with the items).
 
     Returns one list per item, positionally aligned with ``payload.items``. Raises before returning
     if ANY item violates, so the caller can write knowing the whole send is legal.
@@ -377,7 +454,16 @@ def _validated_predictions(project: AnnotationProject, payload: SendItemsRequest
     out: list[list[Shape]] = []
     for index, item in enumerate(payload.items):
         # `source` is set HERE and nowhere else: `PredictionShape` does not declare it.
-        shapes = [Shape(**shape.model_dump(), source=BULK_SOURCE) for shape in item.prediction]
+        shapes = [
+            Shape(
+                **shape.model_dump(exclude={"time_base"}),
+                time_base=None
+                if shape.time_start is None
+                else held_to(shape.time_base, bases[index], what=f"item {index + 1} of {len(payload.items)}'s prediction"),
+                source=BULK_SOURCE,
+            )
+            for shape in item.prediction
+        ]
         violation = membership_violation(project.ontology, [ShapeLike.model_validate(s.model_dump()) for s in shapes])
         if violation is not None:
             raise ConflictError(f"item {index + 1} of {len(payload.items)}: {violation}")
@@ -445,7 +531,8 @@ async def send_items(
 
     # Every prediction validated against the project's taxonomy and stamped BEFORE anything is written: a half-applied
     # bulk action is worse than a refused one. The store judges them again against the ontology it holds.
-    predictions = _validated_predictions(project, payload)
+    bases = await run_in_threadpool(_item_time_bases, state, payload, caller)
+    predictions = _validated_predictions(project, payload, bases)
     chosen = await _chosen(store, project_id, payload, subject, default=state.settings.default_dataset)
 
     # One task per item, built from the two client-supplied descriptive fields. Every provenance and state field takes its
@@ -468,7 +555,14 @@ async def send_items(
         )
         # Every replica of a group gets the SAME suggestion: consensus asks several people the same question.
         tasks.append(
-            Task(task_id=item.task_id or new_id(), project_id=project_id, source=source, media=item.media, prediction=predictions[index], chosen=chosen[index])
+            Task(
+                task_id=item.task_id or new_id(),
+                project_id=project_id,
+                source=source,
+                media=item.media.model_copy(update={"time_base": bases[index]}),
+                prediction=predictions[index],
+                chosen=chosen[index],
+            )
         )
 
     created = await store.send_tasks(project_id, tasks, cap=SEND_CAP)

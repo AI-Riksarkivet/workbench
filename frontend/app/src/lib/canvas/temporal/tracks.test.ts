@@ -15,9 +15,6 @@ const kf = (id: string, t: number, x: number, over: Partial<TrackRow> = {}): Tra
 	...over,
 });
 
-/** Half a frame at 25 fps, the tolerance the canvas passes. */
-const HALF = 0.02;
-
 describe('a track', () => {
 	const [track] = tracksFrom([
 		kf('k2', 2, 40),
@@ -37,34 +34,23 @@ describe('a track', () => {
 	});
 
 	it('is interpolated linearly between two keyframes and held after its last', () => {
-		expect(track && boxAt(track, 1, HALF)).toEqual({ x: 20, y: 0, width: 10, height: 10 });
-		expect(track && boxAt(track, 7, HALF)).toEqual({ x: 100, y: 0, width: 10, height: 10 });
+		expect(track && boxAt(track, 1)).toEqual({ x: 20, y: 0, width: 10, height: 10 });
+		expect(track && boxAt(track, 7)).toEqual({ x: 100, y: 0, width: 10, height: 10 });
 	});
 
 	it('is absent before its first keyframe and from an outside keyframe to the next box, holding still toward it', () => {
-		expect(track && boxAt(track, -0.5, HALF)).toBeNull();
-		expect(track && boxAt(track, 3, HALF)).toEqual({ x: 40, y: 0, width: 10, height: 10 });
-		expect(track && boxAt(track, 5, HALF)).toBeNull();
+		expect(track && boxAt(track, -1)).toBeNull();
+		expect(track && boxAt(track, 3)).toEqual({ x: 40, y: 0, width: 10, height: 10 });
+		expect(track && boxAt(track, 5)).toBeNull();
 	});
 
-	it('is present on the frame of its first keyframe, whose time float32 rounded up', () => {
-		// The table stores a keyframe's time as float32; the playhead is a double. Every frame at 25 fps whose float32
-		// rounding is above it (k / 25 for k = 1, 3, 4, ...) must still find its own keyframe.
-		const rounded = Array.from({ length: 150 }, (_, k) => k / 25).filter((t) => Math.fround(t) > t);
-		expect(rounded.length).toBeGreaterThan(50);
-		for (const t of rounded) {
-			const [one] = tracksFrom([kf('k0', Math.fround(t), 30)]);
-			expect(one && boxAt(one, t, HALF), `frame at ${t}`).toEqual({
-				x: 30,
-				y: 0,
-				width: 10,
-				height: 10,
-			});
-		}
-		// With a keyframe after it, the box on that frame is the keyframe's own, not one extrapolated before it.
-		const [t0 = 0, t1 = 1] = rounded;
-		const [two] = tracksFrom([kf('k0', Math.fround(t0), 0), kf('k1', Math.fround(t1), 80)]);
-		expect(two && boxAt(two, t0, HALF)).toEqual({ x: 0, y: 0, width: 10, height: 10 });
+	it('is present from the very frame of its first keyframe, three hours into a film, and not on the frame before', () => {
+		// Frame 269,999 of a 25 fps film: float32 seconds read it back as frame 269,998, and a frame number is exact.
+		const [late] = tracksFrom([kf('k0', 269_999, 0), kf('k1', 270_000, 80)]);
+		if (!late) throw new Error('no track');
+		expect(boxAt(late, 269_998)).toBeNull();
+		expect(boxAt(late, 269_999)).toEqual({ x: 0, y: 0, width: 10, height: 10 });
+		expect(keyframeBeside(late, 269_999, 1)?.id).toBe('k1');
 	});
 
 	it('is present on its lane from each keyframe with a box to the next outside one', () => {
@@ -80,14 +66,14 @@ describe('the keyframe beside the playhead', () => {
 
 	it('is the one before or after it, the one it is on being neither', () => {
 		if (!track) throw new Error('no track');
-		expect(keyframeBeside(track, 2.01, -1, HALF)?.id).toBe('k0');
-		expect(keyframeBeside(track, 2.01, 1, HALF)?.id).toBe('k4');
-		expect(keyframeBeside(track, 3, -1, HALF)?.id).toBe('k2');
+		expect(keyframeBeside(track, 2, 1)?.id).toBe('k4');
+		expect(keyframeBeside(track, 2, -1)?.id).toBe('k0');
+		expect(keyframeBeside(track, 3, -1)?.id).toBe('k2');
 	});
 
 	it('is none past the first or the last', () => {
 		if (!track) throw new Error('no track');
-		expect(keyframeBeside(track, 0, -1, HALF)).toBeNull();
-		expect(keyframeBeside(track, 4, 1, HALF)).toBeNull();
+		expect(keyframeBeside(track, 0, -1)).toBeNull();
+		expect(keyframeBeside(track, 4, 1)).toBeNull();
 	});
 });

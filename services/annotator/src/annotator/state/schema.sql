@@ -249,6 +249,40 @@ CREATE TABLE IF NOT EXISTS draft_history (
     PRIMARY KEY (task_id, revision)
 );
 
+-- Label format 2 holds a shape's time as two whole units of its media and their time base (`time_start`, `time_end`,
+-- `time_base`; `workbench.media_time`), where format 1 held float32 seconds (`t_start`, `t_end`). A shape of format 1
+-- that was placed in time keeps its moment, in microseconds (the time base 1/1000000, which holds every float32 second
+-- to its own resolution, about 1 ms at 3 hours): a recording's region (`segment`), and a film's drawn shape, which the
+-- canvas pinned to the frame it was drawn on. Every other shape has no time, and the zero format 1 wrote for each goes:
+-- a tag or a text row, any shape of a picture or a text, and a recording's shape that is no region. A microsecond row
+-- is read in its item's own time base, at the nearest unit, wherever the annotator knows that base
+-- (`annotator.item_time`). Moved wherever a shape is kept: the drafts, the saves their history can undo to, and a
+-- task's predictions. Each statement moves only what is still in format 1, so a run over a database already moved
+-- changes nothing.
+CREATE OR REPLACE FUNCTION annotator_shapes_in_label_format_2(shapes jsonb, kind text) RETURNS jsonb
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$fn$$
+    SELECT coalesce(jsonb_agg(CASE
+        WHEN jsonb_typeof(s -> 't_start') = 'number' AND jsonb_typeof(s -> 't_end') = 'number'
+            AND ((kind = 'audio' AND s ->> 'shape_type' = 'segment') OR (kind = 'video' AND s ->> 'shape_type' NOT IN ('tag', 'text')))
+            THEN (s - 't_start' - 't_end') || jsonb_build_object(
+                'time_start', round((s ->> 't_start')::numeric * 1000000)::bigint,
+                'time_end', round((s ->> 't_end')::numeric * 1000000)::bigint,
+                'time_base', jsonb_build_object('num', 1, 'den', 1000000))
+        ELSE s - 't_start' - 't_end'
+    END ORDER BY n), '[]'::jsonb)
+    FROM jsonb_array_elements(coalesce(shapes, '[]'::jsonb)) WITH ORDINALITY AS e(s, n)
+$$fn$$;
+UPDATE drafts d SET document = jsonb_set(
+        jsonb_set(d.document, '{shapes}', annotator_shapes_in_label_format_2(d.document -> 'shapes', t.document #>> '{media,kind}')),
+        '{format_version}', '2')
+    FROM tasks t WHERE t.task_id = d.task_id AND d.document ->> 'format_version' = '1';
+UPDATE draft_history h SET undo = jsonb_set(h.undo, '{restore}',
+        annotator_shapes_in_label_format_2(h.undo -> 'restore', t.document #>> '{media,kind}'))
+    FROM tasks t WHERE t.task_id = h.task_id AND jsonb_path_exists(h.undo, '$$.restore[*] ? (exists(@.t_start) || exists(@.t_end))');
+UPDATE tasks t SET document = jsonb_set(t.document, '{prediction}',
+        annotator_shapes_in_label_format_2(t.document -> 'prediction', t.document #>> '{media,kind}'))
+    WHERE jsonb_path_exists(t.document, '$$.prediction[*] ? (exists(@.t_start) || exists(@.t_end))');
+
 -- A judge's verdict on one submission (`annotator.judgement`, ADR 0026): what a model the project names disagreed with
 -- among the labels submitted, and what the reviewer then decided. A row of its own, written beside the task and never to
 -- it: no item moves because of a judge. One per submission (the task and the instant it was submitted), so a resubmitted

@@ -64,7 +64,7 @@ The schema's metadata also carries `annotation.project_id`, `annotation.publish_
 
 ## The format's version
 
-The rows below are **label format version 1**, named in the schema's metadata as `annotation.format_version` (`"1"`, as
+The rows below are **label format version 2**, named in the schema's metadata as `annotation.format_version` (`"2"`, as
 schema metadata is a string map). The number moves with any change to what the rows say, and it is the same number the
 workbench's draft of each item and the wire table its canvas reads name (`annotator.projects.label_format`). A table's
 create fixes it: a later insert does not replace a Lance table's schema metadata and compaction keeps it (measured on
@@ -72,13 +72,14 @@ pylance 15.0.0), so every version of a published table names the format it was c
 same way, and a `huggingface` export's card says it too.
 
 ```python
-assert ds.schema.metadata[b"annotation.format_version"] == b"1"
+assert ds.schema.metadata[b"annotation.format_version"] == b"2"
 ```
 
 A table with no `annotation.format_version` key predates versioning and is test data: nothing is published before
 production, and no reader is kept for it. Inside the workbench, every draft names its version: the annotator's database
-holds each to one (the release's migration named version 1 on the drafts written before it), its store refuses a draft
-naming none or another, by name, and the app refuses a wire table or a draft that does.
+holds each to one (the release's migration, schema revision 4, moves every draft to version 2: a time on an audio or a
+video item becomes whole microseconds in the time base 1/1000000, and a time on any other item is dropped), its store
+refuses a draft naming none or another, by name, and the app refuses a wire table or a draft that does.
 
 ## The rows
 
@@ -117,6 +118,8 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 | `attributes` | JSON | the class's typed attributes as the ontology declares them (`{}` for none), filterable with `json_get_*` |
 | `links` | JSON | the relations leaving this label, `[{"name", "to"}]`, `to` an `annotation_id` of the same publish |
 | `group` | string | a group the label belongs to: a video track's id |
+| `time_start`, `time_end` | int64 | where the label is in its media's time, as whole units of its time base (§ Time); null on a row with no time |
+| `time_base_num`, `time_base_den` | int32 | the time base: one unit lasts `time_base_num`/`time_base_den` seconds, in lowest terms; null with the times |
 | `difficult` | bool | marked difficult |
 | `source` | string | where the shape came from: `human`, `model`, `bulk` (pre-labelled at send), `import`; `''` on a `none` row |
 | `model_id` | string | for a `model` row, the model that proposed it, as the deployment's model endpoint names it |
@@ -139,12 +142,53 @@ pixels, the origin its top-left corner:
   pixel (i, j) the item's pixel (`x` + i, `y` + j), painted where its alpha is non-zero. A semantic or instance mask is
   one row per class or instance.
 
-**Recording segments** (audio, `shape_type` `segment`): `t_start` and `t_end`, seconds from the recording's start;
-`label` the segment's class (a speaker, a part).
+**Recording segments** (audio, `shape_type` `segment`): `time_start` and `time_end`, samples from the recording's
+start (§ Time); `label` the segment's class (a speaker, a part).
 
-**Video tracks and keyframes** (`shape_type` `bbox`, `group` the track): each row is one keyframe of a track, its box at
-`t_start` seconds. Between two keyframes of one `group` the box is interpolated linearly; a keyframe of no area (`width`
-or `height` 0) ends the track until the next. A region in time with no box is a `segment` row, as for a recording.
+**Video tracks and keyframes** (`shape_type` `bbox`, `group` the track): each row is one keyframe of a track, its box on
+frame `time_start` (`time_end` the same frame). Between two keyframes of one `group` the box is interpolated linearly; a
+keyframe of no area (`width` or `height` 0) ends the track until the next. A region in time with no box is a `segment`
+row, as for a recording.
+
+### Time
+
+A label's time is a whole number of its media's own units, counted from 0 at the media's start: on a film a **frame**
+at the film's frame rate, on a recording a **sample** at its sample rate. Its time base says what one unit lasts,
+`time_base_num`/`time_base_den` seconds (FFmpeg's `AVRational`: 1/25 for a 25 fps film, 1001/30000 for NTSC, 1/48000
+for a 48 kHz recording), so the moment a unit begins is `time_start * time_base_num / time_base_den` seconds, best
+computed in integers or `fractions.Fraction`:
+
+```python
+from fractions import Fraction
+
+seconds = Fraction(row["time_start"] * row["time_base_num"], row["time_base_den"])
+```
+
+Why whole units: a float second cannot name every frame. Frame 269,999 of a 25 fps film (2 h 59 min 59.96 s) as a
+float32 second is 10799.9599609375, which multiplied back by 25 is frame 269,998 (measured with numpy, 2026-12-09); a
+recording's sample 518,399,999 at 48 kHz comes back as 518,400,000. A label must read back as the frame or sample it
+was put on through every save, publish and export, so the unit is stored, and the base beside it.
+
+The time base rides every row rather than the table's metadata because one published table holds items of many
+media: a 25 fps film, an NTSC one and a 16 kHz recording publish into the same table, and each row says its own. Every
+row of one item names the same base, its item's.
+
+An item's time base is its dataset's to declare, as data in its documents table: two int32 columns the descriptor's
+`document.time_base` names (`{"num": "<column>", "den": "<column>"}`, `workbench.lancekit.descriptor.TimeBaseColumns`),
+written by the pipeline that made the dataset, which read it from the media (one over a film's average frame rate, one
+over a recording's sample rate). A writer's stamp names the two columns, or a person describing the dataset does: the
+describe form offers the documents table's int32 column pairs (a pair named `<stem>_num` and `<stem>_den` filled in),
+and says, where the table holds none, that its pipeline must add them. The annotator reads it with the item, as the person, and keeps it on the task
+(`annotator.item_time`); a client states only units, and the annotator stamps the item's base on every timed row it
+keeps, so a publish writes it whatever a client sent. A save, an import or a send's prediction that states another
+base is refused (422, `about:blank#foreign-time-base`), and a time on an item whose dataset declares no base is
+refused (422, `about:blank#undeclared-time-base`): its dataset must declare one first. For a film of variable frame
+rate the average names frame `n` at `n` times the base only approximately; the frame's number is what identifies it.
+
+A label kept in label format 1's float seconds was moved to microseconds (time base 1/1000000) by the annotator's
+schema migration, where it was placed in time (a recording's region, a film's drawn shape); every other row lost its
+time. It is read in its item's base, at the unit whose start is nearest, wherever that base is first known: the canvas's
+read, a save, an import, or the publish, which reads it as the publisher for an item no door has read since.
 
 **Text spans** (`shape_type` `text`): a row with `text` and no `parent_id` is a line or an item's own text; a span is a
 row whose `parent_id` names that row's `annotation_id`, with `char_start` and `char_end` the span's offsets into its

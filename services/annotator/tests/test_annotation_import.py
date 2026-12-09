@@ -21,9 +21,11 @@ import json
 import pyarrow as pa
 import pytest
 
+from annotator.item_time import ForeignTimeBase
 from annotator.projects.imports import shapes_from_ipc
 from annotator.projects.ontology import LabelClass, LabelOntology, RelationClass
 from workbench.exceptions import ValidationError
+from workbench.media_time import TimeBase
 
 
 #: The annotator's default body cap (WORKBENCH_MAX_BODY_BYTES), far above every body here.
@@ -239,6 +241,35 @@ def test_a_row_with_no_shape_type_is_refused() -> None:
         shapes_from_ipc(ipc([{"id": "a1", "label": "figure"}]), max_bytes=_BODY_LIMIT)
 
     assert "shape_type" in str(caught.value)
+
+
+_FILM = TimeBase(num=1, den=25)
+_FRAMES = pa.schema([("shape_type", pa.string()), ("time_start", pa.float64()), ("time_end", pa.float64())])
+
+
+@pytest.mark.parametrize(
+    ("row", "schema", "refused"),
+    [
+        pytest.param({"shape_type": "segment", "time_start": 269_999, "time_end": 270_000}, None, None, id="frames-take-the-items-base"),
+        pytest.param({"shape_type": "segment", "time_start": 12.6, "time_end": 14.0}, _FRAMES, ValidationError, id="a-fraction-of-a-frame"),
+        pytest.param({"shape_type": "segment", "t_start": 1.5, "t_end": 2.0}, None, ValidationError, id="label-format-1-seconds"),
+        pytest.param(
+            {"shape_type": "segment", "time_start": 1, "time_end": 2, "time_base_num": 1, "time_base_den": 30}, None, ForeignTimeBase, id="another-base"
+        ),
+    ],
+)
+def test_an_imported_time_is_whole_units_of_its_items_base(row: dict[str, object], schema: pa.Schema | None, refused: type[Exception] | None) -> None:
+    """A time is the item's frame or sample numbers (`docs/PUBLISHED-LABELS.md` § Time): a fraction of one, a float
+    second, or a time in another base names no frame of this film and is refused, never truncated or converted."""
+    payload = ipc([row], schema)
+    if refused is not None:
+        with pytest.raises(refused):
+            shapes_from_ipc(payload, max_bytes=_BODY_LIMIT, time_base=_FILM)
+        return
+
+    shapes, _ = shapes_from_ipc(payload, max_bytes=_BODY_LIMIT, time_base=_FILM)
+
+    assert (shapes[0].time_start, shapes[0].time_end, shapes[0].time_base) == (269_999, 270_000, _FILM)
 
 
 def test_an_empty_body_is_refused() -> None:

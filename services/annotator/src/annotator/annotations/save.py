@@ -21,6 +21,7 @@ from annotator.annotations.work import apply_save
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import READS_DATASET, CallerDep, CurrentSubject
 from annotator.corpus import resolve
+from annotator.item_time import known_time_base
 from annotator.people import RECORDS_PERSON
 from annotator.projects.models import Draft, Link, Shape, TaskState
 from workbench.media.deps import DatasetParam, StateDep
@@ -47,9 +48,11 @@ async def save_annotations(
     corpus = await run_in_threadpool(resolve, state, dataset, caller)
     # The key is read against the dataset's identity, so a unit the dataset cannot have is refused in its own words.
     parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
+    # The item's time base, which every time the save writes is in: the dataset's word, never the client's.
+    time_base = await known_time_base(store, task, corpus)
 
     def change(current: Draft | None, now: datetime) -> tuple[list[Shape], list[Link]]:
-        return apply_save(current, body, author=author, now=now)
+        return apply_save(current, body, author=author, now=now, time_base=time_base)
 
     # A task that moved between the door's read and the transaction is an IllegalTransition, a 409.
     draft = await store.change_draft(

@@ -33,6 +33,7 @@ import json
 import math
 import random
 import sys
+from fractions import Fraction
 from typing import NoReturn
 from urllib.parse import quote, urlparse
 
@@ -65,7 +66,10 @@ SCHEMA = pa.schema(
         ("polygon", pa.list_(pa.float32())),
         ("mask", pa.string()),
         ("group", pa.string()),
-        ("t_start", pa.float32()),
+        ("time_start", pa.int64()),
+        ("time_end", pa.int64()),
+        ("time_base_num", pa.int32()),
+        ("time_base_den", pa.int32()),
     ]
 )
 
@@ -179,8 +183,10 @@ def picture_rows(rng: random.Random, n: int, width: int, height: int) -> tuple[l
     return rows, made
 
 
-def video_rows(rng: random.Random, tracks: int, keyframes: int, width: int, height: int, seconds: float) -> list[dict]:
-    """`tracks` tracks of `keyframes` boxes each, wandering over the frame across `seconds`."""
+def video_rows(rng: random.Random, tracks: int, keyframes: int, width: int, height: int, frames: int, rate: Fraction) -> list[dict]:
+    """`tracks` tracks of `keyframes` boxes each, wandering over the picture across the film's `frames` frames, each
+    keyframe on a frame by its number at the film's frame `rate` (`docs/PUBLISHED-LABELS.md` § Time)."""
+    base = 1 / rate
     rows: list[dict] = []
     for t in range(tracks):
         w, h = rng.uniform(width * 0.06, width * 0.2), rng.uniform(height * 0.06, height * 0.2)
@@ -193,7 +199,10 @@ def video_rows(rng: random.Random, tracks: int, keyframes: int, width: int, heig
                     "shape_type": "bbox",
                     "label": LABELS[t % len(LABELS)],
                     "group": f"track-{t + 1}",
-                    "t_start": seconds * k / max(1, keyframes - 1),
+                    "time_start": (frames - 1) * k // max(1, keyframes - 1),
+                    "time_end": (frames - 1) * k // max(1, keyframes - 1),
+                    "time_base_num": base.numerator,
+                    "time_base_den": base.denominator,
                     "x": x,
                     "y": y,
                     "width": w,
@@ -272,17 +281,26 @@ def main() -> None:
         )
     film = films[0]
     film_bytes = media_bytes(viewer, FILMS, {"role": "media", "doc_id": film["doc_id"]})
-    # PyAV, the demo's own encoder (`scripts/seed_demo_corpus.py`), reads the film's size and length.
+    # PyAV, the demo's own encoder (`scripts/seed_demo_corpus.py`), reads the film's size, frame rate and length.
     with av.open(io.BytesIO(film_bytes), mode="r") as container:
         stream = container.streams.video[0]
         film_size = (stream.codec_context.width, stream.codec_context.height)
+        if not (rate := stream.average_rate or stream.guessed_rate):
+            fail(f"the film {film['doc_id']} ({film['title']}) states no frame rate: its keyframes cannot name their frames")
         if stream.duration is not None and stream.time_base is not None:
             seconds = float(stream.duration * stream.time_base)
         elif container.duration is not None:
             seconds = container.duration / av.time_base
         else:
             fail(f"the film {film['doc_id']} ({film['title']}) states no duration, in its stream or its container: its tracks cannot be spread over it")
-    track_rows = video_rows(rng, args.tracks, args.keyframes, *film_size, seconds)
+    track_rows = video_rows(
+        rng,
+        args.tracks,
+        args.keyframes,
+        *film_size,
+        max(1, math.floor(seconds * rate.numerator / rate.denominator)),
+        Fraction(rate.numerator, rate.denominator),
+    )
     within_caps(track_rows, "the video's tracks")
     tracks = f"{args.tracks} tracks of {args.keyframes} keyframes ({len(track_rows):,} boxes)"
     stress.append(

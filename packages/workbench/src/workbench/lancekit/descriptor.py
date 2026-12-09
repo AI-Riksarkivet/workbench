@@ -19,7 +19,7 @@ import logging
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from workbench.lancekit.introspect import TableInfo
 
@@ -52,12 +52,27 @@ class Identity(BaseModel):
     doc_key_pattern: str = r"^[A-Za-z0-9_-]{1,64}$"
 
 
+class TimeBaseColumns(BaseModel):
+    """The two int32 columns of a document's row that hold its time base: one frame of a film or one sample of a
+    recording lasts ``num / den`` seconds (`workbench.media_time.TimeBase`), written by the pipeline that made the
+    dataset, which read it from the media. A film at 25 frames a second holds 1/25, an NTSC film 1001/30000, a 48 kHz
+    recording 1/48000. A rational in two integers, never a float rate: no binary float holds 30000/1001."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    num: str
+    den: str
+
+
 class DocumentBinding(BaseModel):
-    """Where a document's media bytes and thumbnail live, and what kind of media they are.
+    """Where a document's media bytes and thumbnail live, what kind of media they are, and how long one of their frames
+    or samples lasts.
 
     ``media_blob``, ``mime``, ``thumbnail`` and ``thumbnail_mime`` each name a COLUMN of ``table``: the mime columns hold
     each row's media type. ``kind`` is the one fact about the media no column states, which element a player hands it
-    to; undeclared, a corpus with a time binding is read as video and any other as images.
+    to; undeclared, a corpus with a time binding is read as video and any other as images. ``time_base`` names the two
+    columns a recording's or a film's time base is in: a label on a moment of one is a frame or sample number, and a
+    dataset that declares no time base has items no label can be timed on.
     """
 
     table: str
@@ -66,6 +81,7 @@ class DocumentBinding(BaseModel):
     mime: str | None = None
     thumbnail: str | None = None
     thumbnail_mime: str | None = None
+    time_base: TimeBaseColumns | None = None
 
 
 class TimeBinding(BaseModel):
@@ -348,6 +364,15 @@ def validate_descriptor(declared: Declared, tables: dict[str, TableInfo]) -> lis
                 column = getattr(declared.document, role)
                 if column is not None and doc_table.column(column) is None:
                     problems.append(f"document.{role} {column!r} is not a column of {declared.document.table!r}")
+            # Each term is an int32, `AVRational`'s width and the labels' `time_base_num`/`time_base_den`, so a term the
+            # media states is held whole and read back as the number it was.
+            if (time_base := declared.document.time_base) is not None:
+                for term, column in (("num", time_base.num), ("den", time_base.den)):
+                    info = doc_table.column(column)
+                    if info is None:
+                        problems.append(f"document.time_base.{term} {column!r} is not a column of {declared.document.table!r}")
+                    elif info.arrow_type != "int32":
+                        problems.append(f"document.time_base.{term} {column!r} is {info.arrow_type}, not int32")
 
     for search in declared.searches:
         for mode, binding in search.vectors.items():

@@ -8,8 +8,9 @@
 	// edges snap to the playhead and to other regions' edges while snapping is on. A new region opens the class picker.
 	// It calls itself ready (`data-ready`, `aria-busy`) only once a press can reach it: never while a page transition runs,
 	// which hit-tests every press to the root (`#lib/view-transition.svelte.ts`).
-	// Each is a `segment` row in the item's annotations, its times in seconds (`t_start`, `t_end`), saved through the same
-	// door, draft and versions as a drawn shape, every change on the canvas's one undo stack.
+	// Each is a `segment` row in the item's annotations, its time whole samples of the recording (`time_start`,
+	// `time_end`, in the time base its dataset declares, `#lib/media/time/time-base.ts`), saved through the same door, draft and versions as a drawn shape, every
+	// change on the canvas's one undo stack.
 	//
 	// TRACKS (video). A box drawn on a frame is a track's first keyframe; moved at another moment it gains one there, and
 	// the frames between are interpolated (`./tracks.ts`). The tracks are listed at the side, one entry each; the time
@@ -20,10 +21,14 @@
 	// THE PLAYHEAD outlives a reload: it is kept in the browser's session storage per item (`playheadKey`), and the
 	// scrubber spans the item's own stretch until the reader asks for the whole recording.
 	//
-	// FRAMES. A video's frame rate is not exposed by the element, so steps assume `FPS` until frames are presented while
-	// it plays, whose `requestVideoFrameCallback` times give the real step. A step seeks by one frame's time and then
-	// reads the presented frame's own time (`mediaTime`), so a variable-rate file pins keyframes to the frame shown, not
-	// to arithmetic.
+	// FRAMES. Every time the controller holds is a whole unit of the item's own time base, which its dataset declares and
+	// the annotator names with the rows (`controller.timeBase`), so what is drawn here and what a save keeps are counted
+	// in one base: a frame on a video, a sample on a recording. A dataset that declares none has its rows shown and no
+	// time edited, and says so (`controller.timeUndeclared`). Seconds are spoken only here, where the element and the
+	// strip speak them: the element's clock is read into the unit it falls in (`toUnit`), while a moment that is a unit's
+	// start as a float holds it (a presented frame's own `mediaTime`, a time drawn at a unit and let go) is read as the
+	// unit whose start is nearest (`atUnit`); a step or a seek to a frame lands in its middle, so the element's rounding
+	// of the time it is given cannot show the frame before.
 	// A press on the frame that begins a shape, or takes a handle of one, while the video plays stops it on the frame the
 	// press was made on (`holdFrame`): the shape is saved on the frame it was drawn over, not on one playback reached
 	// before the pointer was let go.
@@ -67,7 +72,7 @@
 		type StripSpan,
 		type Rgba,
 	} from '#lib/media/time/strip.ts';
-	import { formatClock, frameMiddle, frameRate } from '#lib/media/time/timeline.ts';
+	import { formatClock } from '#lib/media/time/timeline.ts';
 	import { wholeView, xOf, zoomAt, type TimeView } from '#lib/media/time/view.ts';
 	import { rgba } from '#lib/gpu/rects.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
@@ -79,6 +84,13 @@
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import { laneOf, neighbour, snapTargets, snapTo, type Region } from './regions.ts';
 	import { boxAt, keyframeBeside, presence } from './tracks.ts';
+	import {
+		nearestUnit,
+		secondsOf,
+		unitAt,
+		unitMiddle,
+		unitsIn,
+	} from '#lib/media/time/time-base.ts';
 	import type { Part } from '../media.ts';
 
 	let {
@@ -114,7 +126,6 @@
 		onerror?: (message: string, status?: number) => void;
 	} = $props();
 
-	const FPS = 25;
 	const noun = $derived(kind === 'video' ? 'video' : 'recording');
 
 	// ── the element's own state, bound ──
@@ -171,11 +182,20 @@
 	onDestroy(() => {
 		alive = false;
 		if (controller.timeKeys === timeKey) controller.timeKeys = null;
-		if (controller.seekTime === seek) controller.seekTime = null;
+		if (controller.seekTime === seekUnit) controller.seekTime = null;
 		if (controller.timeGesture === holdsRegion) controller.timeGesture = null;
 		if (kind === 'audio' && controller.table !== null && controller.table === attachedTable)
 			controller.detachTable();
 	});
+
+	// ── the media's own time: whole units of the base its dataset declares, which the annotator names with the rows
+	// (`controller.timeBase`), and seconds where the element and the strip speak them ──
+	/** The unit the element's clock is in: the one whose span holds it (`currentTime`, a seek landed inside a unit). */
+	const toUnit = (seconds: number): number => unitAt(seconds, controller.clockBase);
+	/** The unit whose start a moment is: a presented frame's own time, or a time drawn at a unit's start and let go. */
+	const atUnit = (seconds: number): number => nearestUnit(seconds, controller.clockBase);
+	/** Where unit `unit` begins, in seconds, as the strip draws it. */
+	const toSeconds = (unit: number): number => secondsOf(unit, controller.clockBase);
 
 	onMount(() => {
 		if (kind !== 'audio') return;
@@ -241,7 +261,6 @@
 	let stage: ImageStageContext | null = null;
 	let interaction: InteractionManager | undefined;
 	let arrow: ArrowDataPlugin | undefined;
-	let fps = $state(FPS);
 
 	function onstage(ready: ImageStageContext): () => void {
 		stage = ready;
@@ -279,10 +298,9 @@
 			}
 			shapes.load(loaded.data.table);
 			shapes.sync();
-			controller.frameTolerance = 0.5 / fps;
 			controller.attach(ctx, loaded.data, annotationsUrl);
 			controller.setTrackMode(true);
-			controller.setTimeCursor(media?.currentTime ?? 0);
+			controller.setTimeCursor(toUnit(media?.currentTime ?? 0));
 			image.showVideoFrame();
 			onload?.();
 		})();
@@ -305,8 +323,7 @@
 	}
 
 	/** Each presented frame is drawn on the stage and becomes the playhead the shapes are drawn at, the frame and its
-	 *  shapes in one render (`showVideoFrame`); the gap between two frames presented while playing is the frame step. */
-	let lastFrame: { mediaTime: number; frames: number } | null = null;
+	 *  shapes in one render (`showVideoFrame`): the frame its own time (`mediaTime`) falls in. */
 	function watchFrames(): void {
 		const video = media as HTMLVideoElement | null;
 		if (!video || !('requestVideoFrameCallback' in video)) return;
@@ -316,15 +333,7 @@
 			// playhead stay on the frame pressed on until the seek back into it lands (`holdFrame`).
 			if (heldFrame === null) {
 				stage.meter?.request(Math.min(now, meta.presentationTime));
-				stage.image.showVideoFrame(() => controller.setTimeCursor(meta.mediaTime));
-				if (lastFrame && meta.presentedFrames === lastFrame.frames + 1) {
-					const step = meta.mediaTime - lastFrame.mediaTime;
-					if (step > 0.004 && step < 0.25) {
-						fps = frameRate(step);
-						controller.frameTolerance = 0.5 * step;
-					}
-				}
-				lastFrame = { mediaTime: meta.mediaTime, frames: meta.presentedFrames };
+				stage.image.showVideoFrame(() => controller.setTimeCursor(atUnit(meta.mediaTime)));
 			}
 			video.requestVideoFrameCallback(onframe);
 		};
@@ -351,7 +360,7 @@
 		const video = media;
 		if (!video || video.paused || video.ended) return;
 		video.pause();
-		heldFrame = controller.timeCursor;
+		heldFrame = toSeconds(controller.timeCursor);
 		video.currentTime = heldFrame + INTO_FRAME;
 	}
 
@@ -368,14 +377,15 @@
 		const at = media?.currentTime ?? 0;
 		const held = heldFrame;
 		heldFrame = null;
-		const t = held !== null && holds(held) ? held : at;
-		if (stage) stage.image.showVideoFrame(() => controller.setTimeCursor(t));
-		else controller.setTimeCursor(t);
+		// The held frame is a unit's start; the element's clock is anywhere in the frame it shows.
+		const unit = held !== null && holds(held) ? atUnit(held) : toUnit(at);
+		if (stage) stage.image.showVideoFrame(() => controller.setTimeCursor(unit));
+		else controller.setTimeCursor(unit);
 	}
 
 	// On a recording the playhead the regions snap to is the element's.
 	$effect(() => {
-		if (kind === 'audio') controller.setTimeCursor(currentTime);
+		if (kind === 'audio') controller.setTimeCursor(toUnit(currentTime));
 	});
 
 	// ── rows on the strip ──
@@ -393,7 +403,11 @@
 	const regions = $derived<Region[]>(
 		controller.rows
 			.filter((r) => r.shape === 'segment' && r.tStart !== null && r.tEnd !== null)
-			.map((r) => ({ index: r.index, start: r.tStart ?? 0, end: r.tEnd ?? 0 })),
+			.map((r) => ({
+				index: r.index,
+				start: toSeconds(r.tStart ?? 0),
+				end: toSeconds(r.tEnd ?? 0),
+			})),
 	);
 
 	/** A region being drawn, resized or moved, before it is let go. */
@@ -426,16 +440,16 @@
 				label: controller.trackName(track.group),
 				height: 22,
 				edges: true,
-				spans: presence(track, duration).map((p, i) => ({
+				spans: presence(track, toUnit(duration)).map((p, i) => ({
 					key: `${track.group}:${i}`,
-					start: p.start,
-					end: p.end,
+					start: toSeconds(p.start),
+					end: toSeconds(p.end),
 					colour: c,
 					selected: true,
 				})),
 				markers: track.keyframes.map((k) => ({
 					key: k.id,
-					t: drag?.mode === 'keyframe' && drag.index === k.index ? drag.at : k.t,
+					t: drag?.mode === 'keyframe' && drag.index === k.index ? drag.at : toSeconds(k.t),
 					colour: k.outside ? colour('#64748b') : c,
 					selected: k.index === controller.selectedIndex,
 				})),
@@ -450,7 +464,7 @@
 				const c = colour(controller.classColour.get(t.label) ?? '#64748b');
 				return t.keyframes.map((k) => ({
 					key: k.id,
-					t: k.t,
+					t: toSeconds(k.t),
 					colour: k.outside ? colour('#64748b') : c,
 					tick: true,
 				}));
@@ -563,7 +577,7 @@
 					// A tick picks its track; a keyframe of the selected track is taken to drag it in time.
 					const ticked = hit.marker.tick === true;
 					controller.select(index);
-					seek(hit.marker.t);
+					seekUnit(atUnit(hit.marker.t));
 					if (!ticked && controller.canEditTime)
 						drag = { mode: 'keyframe', index, at: hit.marker.t };
 				}
@@ -627,9 +641,9 @@
 		if (d.mode === 'create') {
 			// A press with no drag is a click: it seeks rather than making a region nobody can see.
 			if (d.end - d.start < pxToSeconds(4)) seek(d.from);
-			else controller.addSegment(d.start, d.end);
-		} else if (d.mode === 'keyframe') controller.retimeKeyframe(d.index, d.at);
-		else controller.updateSegmentTime(d.index, d.start, d.end);
+			else controller.addSegment(atUnit(d.start), atUnit(d.end));
+		} else if (d.mode === 'keyframe') controller.retimeKeyframe(d.index, atUnit(d.at));
+		else controller.updateSegmentTime(d.index, atUnit(d.start), atUnit(d.end));
 		return true;
 	}
 
@@ -646,6 +660,13 @@
 	function seek(t: number): void {
 		if (!media) return;
 		media.currentTime = clampT(t);
+	}
+
+	/** Go to unit `unit` of the playhead's base: a frame's middle on a video, so the element shows that frame whatever
+	 *  it rounds the time to; a sample's own moment on a recording. */
+	function seekUnit(unit: number): void {
+		const base = controller.clockBase;
+		seek(kind === 'video' ? unitMiddle(unit, base) : secondsOf(unit, base));
 	}
 
 	const selectedRegion = $derived(
@@ -676,24 +697,27 @@
 		return () => cancelAnimationFrame(frame);
 	});
 
-	/** One frame's time at the rate measured (or assumed). */
-	const frame = $derived(1 / fps);
-
-	/** Step `n` frames, to the middle of the frame landed on, so the step is inside it whatever the element rounds. */
+	/** Step `n` frames from the one the playhead is on, to the middle of the frame landed on. A video whose dataset
+	 *  declares no frame rate has no frame to step to. */
 	function stepFrames(n: number): void {
-		if (!media) return;
+		if (!media || controller.timeBase === null) return;
 		renewSource.stayPaused();
 		media.pause();
-		seek(frameMiddle(media.currentTime || 0, n, fps));
+		seekUnit(Math.max(0, controller.timeCursor + n));
 	}
 
+	/** Move the selected region's `edge` by `delta` units, keeping it at least one unit long and on the media. */
 	function nudge(edge: 'start' | 'end', delta: number): void {
-		const r = selectedRegion;
-		if (!r) return;
-		const start = edge === 'start' ? clampT(Math.min(r.start + delta, r.end - 0.01)) : r.start;
-		const end = edge === 'end' ? clampT(Math.max(r.end + delta, r.start + 0.01)) : r.end;
+		const r = selectedRow;
+		if (!r || r.tStart === null || r.tEnd === null) return;
+		const last = Math.max(r.tEnd, toUnit(duration));
+		const start = edge === 'start' ? Math.max(0, Math.min(r.tStart + delta, r.tEnd - 1)) : r.tStart;
+		const end = edge === 'end' ? Math.min(last, Math.max(r.tEnd + delta, r.tStart + 1)) : r.tEnd;
 		controller.updateSegmentTime(r.index, start, end);
 	}
+
+	/** `seconds` of the keyboard's nudge as whole units of the item: a frame's own step is one. */
+	const unitsOf = (seconds: number): number => unitsIn(seconds, controller.clockBase);
 
 	// A region marked from the keyboard: `[` at its start, `]` at its end.
 	let markedStart = $state<number | null>(null);
@@ -709,7 +733,7 @@
 		// An open class picker takes the keys (the page's handler hands them to it).
 		if (e.ctrlKey || e.metaKey || controller.picker) return false;
 		const t = media?.currentTime ?? 0;
-		const step = kind === 'video' ? frame : 0.01;
+		const step = kind === 'video' ? 1 : unitsOf(0.01);
 		const handled = (): void => {
 			e.preventDefault();
 			e.stopPropagation();
@@ -729,28 +753,31 @@
 				else seek(t + sign * (e.shiftKey ? 1 : e.altKey ? 0.01 : 0.1));
 				return true;
 			}
+			// The element's clock, which a seek sets at once: the playhead a key just moved is where [ and ] mark, before
+			// the cursor that follows the element has caught up.
 			case '[':
 				handled();
-				if (selectedRegion) nudge('start', t - selectedRegion.start);
-				else markedStart = t;
+				if (selectedRow?.tStart != null) nudge('start', toUnit(t) - selectedRow.tStart);
+				else markedStart = toUnit(t);
 				return true;
 			case ']':
 				handled();
-				if (selectedRegion) nudge('end', t - selectedRegion.end);
+				if (selectedRow?.tEnd != null) nudge('end', toUnit(t) - selectedRow.tEnd);
 				else if (markedStart !== null && segmentsAllowed) {
-					controller.addSegment(Math.min(markedStart, t), Math.max(markedStart, t));
+					const at = toUnit(t);
+					controller.addSegment(Math.min(markedStart, at), Math.max(markedStart, at));
 					markedStart = null;
 				}
 				return true;
 			case ',':
 			case '.':
 				handled();
-				nudge('start', (e.key === ',' ? -1 : 1) * (e.altKey ? 0.1 : step));
+				nudge('start', (e.key === ',' ? -1 : 1) * (e.altKey ? unitsOf(0.1) : step));
 				return true;
 			case '<':
 			case '>':
 				handled();
-				nudge('end', (e.key === '<' ? -1 : 1) * (e.altKey ? 0.1 : step));
+				nudge('end', (e.key === '<' ? -1 : 1) * (e.altKey ? unitsOf(0.1) : step));
 				return true;
 			case 'n':
 			case 'p': {
@@ -780,7 +807,7 @@
 			case 't':
 				if (kind !== 'video') return false;
 				handled();
-				controller.copyToNextFrame(frame);
+				controller.copyToNextFrame();
 				stepFrames(1);
 				return true;
 			case '+':
@@ -822,7 +849,7 @@
 	 *  the dataset's, not a model's, so none is a proposal: the person classes each before the item is submitted. */
 	function importParts(): void {
 		for (const p of parts)
-			controller.addSegment(p.start, p.end, {
+			controller.addSegment(atUnit(p.start), atUnit(p.end), {
 				text: p.text,
 				label: '',
 				status: 'accepted',
@@ -863,7 +890,7 @@
 		regionEl?.focus();
 		controller.timeKeys = timeKey;
 		controller.timeGesture = holdsRegion;
-		controller.seekTime = seek;
+		controller.seekTime = seekUnit;
 	});
 </script>
 
@@ -872,8 +899,7 @@
 	{@const track = controller.selectedTrack}
 	{@const editable =
 		track !== null && controller.canEditTime && !controller.lockedTracks.has(track.group)}
-	{@const out =
-		track !== null && boxAt(track, controller.timeCursor, controller.frameTolerance) === null}
+	{@const out = track !== null && boxAt(track, controller.timeCursor) === null}
 	<span class="bg-border mx-1 h-4 w-px" aria-hidden="true"></span>
 	<Button
 		variant="ghost"
@@ -896,8 +922,7 @@
 		title={track
 			? `Previous keyframe of ${controller.trackName(track.group)}`
 			: 'Previous keyframe: select a track first'}
-		disabled={!track ||
-			keyframeBeside(track, controller.timeCursor, -1, controller.frameTolerance) === null}
+		disabled={!track || keyframeBeside(track, controller.timeCursor, -1) === null}
 		onclick={() => controller.stepKeyframe(-1)}><SkipBack class="size-3.5" /></Button
 	>
 	<Button
@@ -907,8 +932,7 @@
 		title={track
 			? `Next keyframe of ${controller.trackName(track.group)}`
 			: 'Next keyframe: select a track first'}
-		disabled={!track ||
-			keyframeBeside(track, controller.timeCursor, 1, controller.frameTolerance) === null}
+		disabled={!track || keyframeBeside(track, controller.timeCursor, 1) === null}
 		onclick={() => controller.stepKeyframe(1)}><SkipForward class="size-3.5" /></Button
 	>
 	<Button
@@ -926,7 +950,7 @@
 		title="Copy the selected track's box to the next frame, as a keyframe (T)"
 		disabled={!editable || out}
 		onclick={() => {
-			controller.copyToNextFrame(frame);
+			controller.copyToNextFrame();
 			stepFrames(1);
 		}}><CopyPlus class="size-3.5" /></Button
 	>
@@ -1036,7 +1060,9 @@
 	>
 		<div class="flex shrink-0 items-center gap-1 px-2 py-1 text-xs">
 			<span class="text-muted-foreground min-w-0 flex-1 truncate" data-testid="temporal-status">
-				{#if markedStart !== null}Region from {formatClock(markedStart)}: press ] at its end.
+				{#if markedStart !== null}Region from {formatClock(
+					toSeconds(markedStart),
+				)}: press ] at its end.
 				{:else if selectedRegion}Region {formatClock(selectedRegion.start)}–{formatClock(selectedRegion.end)}{selectedRow?.label
 						? ` · ${selectedRow.label}`
 						: ''}
@@ -1152,6 +1178,11 @@
 				/>
 			</label>
 		{/if}
+		{#if controller.timeUndeclared}
+			<p class="text-muted-foreground px-3 text-xs" data-testid="time-undeclared">
+				{controller.timeUndeclared}
+			</p>
+		{/if}
 		{#if mediaError}
 			<p class="text-destructive px-3 text-xs" role="alert">{mediaError}</p>
 		{/if}
@@ -1164,7 +1195,9 @@
 			{duration}
 			{noun}
 			{clip}
-			fps={kind === 'video' ? fps : null}
+			fps={kind === 'video' && controller.timeBase !== null
+				? controller.timeBase.den / controller.timeBase.num
+				: null}
 			class="border-border shrink-0 border-t"
 		>
 			{#snippet actions()}

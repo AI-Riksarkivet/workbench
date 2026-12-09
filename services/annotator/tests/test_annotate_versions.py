@@ -91,11 +91,11 @@ def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_
     ]
 
     with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
-        conn.execute("UPDATE drafts SET document = jsonb_set(document, '{format_version}', '2') WHERE task_id = 't1'")
+        conn.execute("UPDATE drafts SET document = jsonb_set(document, '{format_version}', '3') WHERE task_id = 't1'")
     refused = work_client.get("/tasks/t1/draft")
     assert (refused.status_code, refused.json()["detail"]) == (
         409,
-        f"the draft of task t1 is label format 2, and this annotator reads label format {LABEL_FORMAT_VERSION}",
+        f"the draft of task t1 is label format 3, and this annotator reads label format {LABEL_FORMAT_VERSION}",
     )
 
 

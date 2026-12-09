@@ -33,6 +33,7 @@ from workbench.lancekit.descriptor import (
     SamplingBinding,
     ScoreBinding,
     Search,
+    TimeBaseColumns,
     TimeBinding,
 )
 from workbench.lancekit.suggestion import Answers, AnswerValue, Choice, ChoiceState, DescriptorSuggestion, ListChoice, Origin
@@ -50,6 +51,7 @@ CHOICES: Final = frozenset(
         "document.mime",
         "document.thumbnail",
         "document.thumbnail_mime",
+        "document.time_base",
         "document.title",
         "document.metadata",
         "search",
@@ -167,6 +169,11 @@ def _span(time: TimeBinding) -> list[str]:
     return [time.start, time.end]
 
 
+def _pair(time_base: TimeBaseColumns) -> list[str]:
+    """A time base's columns as their answer names them, ``[num, den]``."""
+    return [time_base.num, time_base.den]
+
+
 def _left_out(answers: Answers, prefix: str, why: str) -> None:
     """Refuse an answer to a role of an option nobody chose."""
     if stray := sorted(path for path in answers if path.startswith(f"{prefix}.")):
@@ -212,6 +219,7 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
             mime=_one("document.mime", document.mime, answers, str),
             thumbnail=_one("document.thumbnail", document.thumbnail, answers, str),
             thumbnail_mime=_one("document.thumbnail_mime", document.thumbnail_mime, answers, str),
+            time_base=_one("document.time_base", document.time_base, answers, _pair),
         )
         document_title = _columns("document.title", document.title, answers)
         document_metadata = _metadata("document.metadata", document.metadata, answers)

@@ -2,9 +2,12 @@
  * OBJECT TRACKS: one object followed through a video, the way CVAT's tracks work.
  *
  * A track is a reading of rows, not a store of its own: the rows that share a `group` are one object, and each carries
- * the moment it was marked at in `t_start`, its KEYFRAME. Between two keyframes the box is interpolated, so an annotator
+ * the frame it was marked on in `time_start`, its KEYFRAME. Between two keyframes the box is interpolated, so an annotator
  * marks the object where its motion changes and the frames between are computed. The annotation schema carries all of it
- * (`group`, `t_start`, the box), so a track needs no schema change.
+ * (`group`, `time_start`, the box), so a track needs no schema change.
+ *
+ * FRAMES, NOT SECONDS. Every moment here is a frame's number at the film's own frame rate (`#lib/media/time/time-base.ts`), so a
+ * keyframe is on the frame the playhead is on exactly when the two numbers are equal: no tolerance decides it.
  *
  * LIFESPAN. A track appears at its first keyframe and stays until an OUTSIDE keyframe: one whose box has no area, which
  * says the object left the picture there. It is absent from an outside keyframe until the next keyframe with a box, and
@@ -23,7 +26,7 @@ export interface Keyframe {
 	/** Its row in the canvas's table. */
 	index: number;
 	group: string;
-	/** The moment it marks, in seconds. */
+	/** The frame it marks, counted from 0. */
 	t: number;
 	x: number;
 	y: number;
@@ -39,7 +42,7 @@ export interface Track {
 	group: string;
 	label: string;
 	keyframes: Keyframe[];
-	/** Its first and last keyframe's moments. */
+	/** Its first and last keyframe's frames. */
 	from: number;
 	to: number;
 }
@@ -104,21 +107,17 @@ export interface Box {
 }
 
 /**
- * Where the object is at `t`, or null where it is absent.
- *
- * A keyframe within `tolerance` of `t` counts as at `t`: a keyframe's time is stored as float32, which rounds a frame's
- * presentation time either way, so without it a track is absent on the very frame its first keyframe was drawn on. The
- * caller passes half a frame, the tolerance its keyframe lookups use.
+ * Where the object is on frame `t`, or null where it is absent.
  *
  * Linear between the keyframe at or before `t` and the next one, because an annotator corrects by adding a keyframe and
  * a smoother curve would move the box in places they did not touch. Toward an outside keyframe the box holds still: the
  * object leaves at that moment, it does not shrink into it.
  */
-export function boxAt(track: Track, t: number, tolerance: number): Box | null {
+export function boxAt(track: Track, t: number): Box | null {
 	let before: Keyframe | undefined;
 	let after: Keyframe | undefined;
 	for (const kf of track.keyframes) {
-		if (kf.t <= t + tolerance) before = kf;
+		if (kf.t <= t) before = kf;
 		else {
 			after = kf;
 			break;
@@ -136,8 +135,8 @@ export function boxAt(track: Track, t: number, tolerance: number): Box | null {
 	};
 }
 
-/** The stretches of time a track is present, for its lane: from each keyframe with a box to the next outside one, the
- *  last running to `end`. */
+/** The stretches of frames a track is present, for its lane: from each keyframe with a box to the next outside one, the
+ *  last running to frame `end`. */
 export function presence(track: Track, end: number): { start: number; end: number }[] {
 	const out: { start: number; end: number }[] = [];
 	let open: number | null = null;
@@ -153,23 +152,18 @@ export function presence(track: Track, end: number): { start: number; end: numbe
 }
 
 /**
- * The keyframe before (`direction` -1) or after (+1) the moment `t`, for the transport's previous and next keyframe: a
- * keyframe within `tolerance` of `t` is the one the playhead is on, and neither. Null where there is none that way.
+ * The keyframe before (`direction` -1) or after (+1) frame `t`, for the transport's previous and next keyframe: a
+ * keyframe on `t` is the one the playhead is on, and neither. Null where there is none that way.
  */
-export function keyframeBeside(
-	track: Track,
-	t: number,
-	direction: -1 | 1,
-	tolerance: number,
-): Keyframe | null {
+export function keyframeBeside(track: Track, t: number, direction: -1 | 1): Keyframe | null {
 	if (direction < 0) {
 		for (let i = track.keyframes.length - 1; i >= 0; i -= 1) {
 			const kf = track.keyframes[i];
-			if (kf && kf.t < t - tolerance) return kf;
+			if (kf && kf.t < t) return kf;
 		}
 		return null;
 	}
-	return track.keyframes.find((kf) => kf.t > t + tolerance) ?? null;
+	return track.keyframes.find((kf) => kf.t > t) ?? null;
 }
 
 /**

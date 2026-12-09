@@ -59,7 +59,7 @@ def _f32(value: float) -> float:
 def _content(shape: Shape) -> tuple[object, ...]:
     """Everything a save can say of a row beyond whose it is and how sure: what the model answered, compared field by
     field. An absent number is the 0 the canvas sends, an absent string the empty one, a span's absent offset -1."""
-    numbers = (shape.x, shape.y, shape.width, shape.height, shape.rotation, shape.t_start, shape.t_end, *shape.polygon)
+    numbers = (shape.x, shape.y, shape.width, shape.height, shape.rotation, *shape.polygon)
     return (
         shape.label or "",
         shape.text or "",
@@ -71,6 +71,9 @@ def _content(shape: Shape) -> tuple[object, ...]:
         shape.difficult,
         tuple(sorted(shape.attributes.items())),
         len(shape.polygon),
+        # Whole units in the item's one base, compared exactly. A model is asked about a picture only (`assist`), so what
+        # it answered has no time, and a saved row that has one is a row the model did not answer.
+        (shape.time_start, shape.time_end, shape.time_base),
         *(_f32(n or 0.0) for n in numbers),
     )
 

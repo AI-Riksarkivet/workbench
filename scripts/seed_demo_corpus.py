@@ -81,7 +81,7 @@ from lance_namespace import (
 from PIL import Image, ImageDraw
 from pydantic import BaseModel, ConfigDict
 
-from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, Declared
+from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, Declared, TimeBaseColumns
 from workbench.naming import CATALOG_DELIMITER
 from workbench.stand_in_vectors import DIM as QUERY_VECTOR_DIM
 from workbench.stand_in_vectors import MODEL as QUERY_VECTOR_MODEL
@@ -700,6 +700,10 @@ def recordings_dataset() -> DemoDataset:
             pa.field("duration", pa.float64()),
             lance.blob_field("audio"),
             pa.field("mime", pa.utf8()),
+            # What one sample lasts, ``sample_num / sample_den`` seconds: the time base a label's sample numbers count in
+            # (`workbench.lancekit.descriptor.TimeBaseColumns`), as the writer that made the WAV knows it.
+            pa.field(TIME_BASES[RECORDINGS].columns.num, pa.int32()),
+            pa.field(TIME_BASES[RECORDINGS].columns.den, pa.int32()),
         ]
     )
     recordings = {
@@ -708,12 +712,20 @@ def recordings_dataset() -> DemoDataset:
         "duration": [len(r["segments"]) * SEGMENT_SECONDS for r in RECORDINGS_FIXTURE],
         "audio": lance.blob_array([speech([speaker for speaker, _ in r["segments"]]) for r in RECORDINGS_FIXTURE]),
         "mime": ["audio/wav"] * len(RECORDINGS_FIXTURE),
+        TIME_BASES[RECORDINGS].columns.num: [TIME_BASES[RECORDINGS].num] * len(RECORDINGS_FIXTURE),
+        TIME_BASES[RECORDINGS].columns.den: [TIME_BASES[RECORDINGS].den] * len(RECORDINGS_FIXTURE),
     }
 
     declared = Declared.model_validate(
         {
             "identity": {"key_fields": ["doc_id", "speech_id", "chunk_id"], "doc_key": "doc_id"},
-            "document": {"table": "recordings", "media_blob": "audio", "kind": "audio", "mime": "mime"},
+            "document": {
+                "table": "recordings",
+                "media_blob": "audio",
+                "kind": "audio",
+                "mime": "mime",
+                "time_base": TIME_BASES[RECORDINGS].columns.model_dump(),
+            },
             # The time axis the player seeks a hit to and the chunk timeline draws.
             "time": {"start": "start", "end": "end"},
             "display": {
@@ -833,6 +845,10 @@ def films_dataset() -> DemoDataset:
             pa.field("duration", pa.float64()),
             lance.blob_field("video"),
             pa.field("mime", pa.utf8()),
+            # What one frame lasts, ``frame_num / frame_den`` seconds: the time base a label's frame numbers count in
+            # (`workbench.lancekit.descriptor.TimeBaseColumns`), the frame rate the film was encoded at.
+            pa.field(TIME_BASES[FILMS].columns.num, pa.int32()),
+            pa.field(TIME_BASES[FILMS].columns.den, pa.int32()),
         ]
     )
     films = {
@@ -841,11 +857,19 @@ def films_dataset() -> DemoDataset:
         "duration": [len(f["shots"]) * SHOT_SECONDS for f in FILMS_FIXTURE],
         "video": lance.blob_array([film(f["colour"], f["ground"], len(f["shots"]) * SHOT_SECONDS, i) for i, f in enumerate(FILMS_FIXTURE)]),
         "mime": ["video/webm"] * len(FILMS_FIXTURE),
+        TIME_BASES[FILMS].columns.num: [TIME_BASES[FILMS].num] * len(FILMS_FIXTURE),
+        TIME_BASES[FILMS].columns.den: [TIME_BASES[FILMS].den] * len(FILMS_FIXTURE),
     }
     declared = Declared.model_validate(
         {
             "identity": {"key_fields": ["doc_id", "speech_id", "chunk_id"], "doc_key": "doc_id"},
-            "document": {"table": "films", "media_blob": "video", "kind": "video", "mime": "mime"},
+            "document": {
+                "table": "films",
+                "media_blob": "video",
+                "kind": "video",
+                "mime": "mime",
+                "time_base": TIME_BASES[FILMS].columns.model_dump(),
+            },
             "time": {"start": "start", "end": "end"},
             "display": {"title": ["title"], "body": "text", "metadata": [{"field": "duration", "label": "Seconds"}]},
             "search": {"row_table": "shots", "fts": {"table": "shots", "column": "text"}, "filterable": ["doc_id"]},
@@ -1152,6 +1176,7 @@ def main() -> None:
         # After the corpus itself: a volume whose corpus an earlier seeder wrote gains the columns in place.
         PAGE_SAMPLING_MARKER: partial(_seed_page_sampling, client, [DEFAULT_WAREHOUSE, PAGES]),
         PAGE_VECTORS_MARKER: partial(_seed_page_query_vectors, client, [DEFAULT_WAREHOUSE, PAGES]),
+        TIME_BASES_MARKER: partial(_seed_time_bases, client, DEFAULT_WAREHOUSE),
     }
     if once:
         with seeding(root):
@@ -1161,6 +1186,7 @@ def main() -> None:
                 "loose": lambda: _table_present(os.path.join(root, "loose", f"{SCANS}.lance")),
                 PAGE_SAMPLING_MARKER: partial(_page_sampling_present, client, [DEFAULT_WAREHOUSE, PAGES]),
                 PAGE_VECTORS_MARKER: partial(_page_query_vectors_present, client, [DEFAULT_WAREHOUSE, PAGES]),
+                TIME_BASES_MARKER: partial(_time_bases_present, client, DEFAULT_WAREHOUSE),
             }
             _adopt_whole_volume_marker(root, present)
             _write(root, writers, once=True)
@@ -1184,6 +1210,75 @@ PAGE_VECTORS_MARKER = f"lakehouse-{PAGES}-vectors"
 def _seed_page_query_vectors(client: LanceNamespace, namespace: list[str]) -> str:
     wrote = add_page_query_vectors(client, namespace)
     return f"lakehouse {CATALOG_DELIMITER.join(namespace)} query vectors ({'added to its rows' if wrote else 'already there'})"
+
+
+class DemoTimeBase(BaseModel):
+    """A timed demo dataset's time base: the documents table that holds it, the table its stamp is on, the two int32
+    columns, and the value every one of its documents holds, one sample or frame lasting ``num / den`` seconds."""
+
+    table: str
+    stamped: str
+    columns: TimeBaseColumns
+    num: int
+    den: int
+
+
+#: The recordings' and the films' time bases, the one definition their tables, their stamps and the step that adds them
+#: to a volume an earlier seeder wrote all read: a sample at the WAVs' rate, a frame at the films' encoded rate.
+TIME_BASES: dict[str, DemoTimeBase] = {
+    RECORDINGS: DemoTimeBase(table="recordings", stamped="segments", columns=TimeBaseColumns(num="sample_num", den="sample_den"), num=1, den=SAMPLE_RATE),
+    FILMS: DemoTimeBase(table="films", stamped="shots", columns=TimeBaseColumns(num="frame_num", den="frame_den"), num=1, den=FILM_FPS),
+}
+
+#: The marker of the recordings' and the films' time bases, a step of its own after their datasets'.
+TIME_BASES_MARKER = "lakehouse-time-bases"
+
+
+def add_time_bases(client: LanceNamespace, warehouse: str) -> list[str]:
+    """Give each timed dataset under ``warehouse`` its time base and declare it, where it lacks either: two int32 columns
+    added to the documents that are there (Lance's `add_columns` with a SQL literal for every row, `lance_docs`
+    guide/data_evolution.md "With data backfill"; ``CAST(n AS INT)`` is an int32, measured on pylance 15.0.0), so the
+    documents keep their keys and versions and the items sent from them stay valid, and the stamp's document binding
+    naming them. The datasets it wrote to."""
+    wrote: list[str] = []
+    for name, base in TIME_BASES.items():
+        namespace = [warehouse, name]
+        documents = lance.dataset(namespace_client=client, table_id=[*namespace, base.table])
+        changed = False
+        if missing := [c for c in (base.columns.num, base.columns.den) if c not in documents.schema.names]:
+            values = {base.columns.num: base.num, base.columns.den: base.den}
+            documents.add_columns({column: f"CAST({values[column]} AS INT)" for column in missing})
+            changed = True
+        stamped = lance.dataset(namespace_client=client, table_id=[*namespace, base.stamped])
+        stamp = json.loads((stamped.schema.metadata or {})[DESCRIPTOR_METADATA_KEY])
+        if isinstance(document := stamp.get("document"), dict) and document.get("time_base") is None:
+            # A stamp carries its searches as `searches`, and `search` as a computed copy of the first, which is dropped here.
+            kept = {key: value for key, value in stamp.items() if key != "search"}
+            declared = Declared.model_validate(kept | {"document": document | {"time_base": base.columns.model_dump()}})
+            stamped.update_schema_metadata({DESCRIPTOR_METADATA_KEY.decode(): declared.model_dump_json()})
+            changed = True
+        if changed:
+            wrote.append(CATALOG_DELIMITER.join(namespace))
+    return wrote
+
+
+def _seed_time_bases(client: LanceNamespace, warehouse: str) -> str:
+    wrote = add_time_bases(client, warehouse)
+    return f"lakehouse time bases ({'added to ' + ', '.join(wrote) if wrote else 'already there'})"
+
+
+def _time_bases_present(client: LanceNamespace, warehouse: str) -> bool:
+    """Whether every timed dataset under ``warehouse`` holds its time base's columns and its stamp names them."""
+    try:
+        for name, base in TIME_BASES.items():
+            names = lance.dataset(namespace_client=client, table_id=[warehouse, name, base.table]).schema.names
+            metadata = lance.dataset(namespace_client=client, table_id=[warehouse, name, base.stamped]).schema.metadata or {}
+            declared = Declared.model_validate(json.loads(metadata[DESCRIPTOR_METADATA_KEY]))
+            if base.columns.num not in names or base.columns.den not in names or declared.document is None or declared.document.time_base is None:
+                return False
+    except (LanceNamespaceError, OSError, ValueError, KeyError):
+        return False
+    return True
 
 
 def _page_query_vectors_present(client: LanceNamespace, namespace: list[str]) -> bool:

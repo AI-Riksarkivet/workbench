@@ -20,6 +20,7 @@ from annotator.projects.ontology import (
     membership_violation,
     validate_against_ontology,
 )
+from workbench.media_time import TimeBase
 
 
 def _shape(shape_id: str = "s1", shape_type: str = "bbox", label: str | None = None, **attrs: str) -> ShapeLike:
@@ -70,18 +71,23 @@ def test_an_unlabelled_region_or_span_is_a_member_but_blocks_a_submission_naming
     assert validate_against_ontology(ontology, shapes) == "3 shape(s) carry no class: a, c, d; this task's classes are ['portrait']"
 
 
+#: A 48 kHz recording's time base.
+PER_SAMPLE = TimeBase(num=1, den=48_000)
+
+
 @pytest.mark.parametrize(
-    ("t_start", "t_end", "message"),
+    ("time_start", "time_end", "time_base", "message"),
     [
-        pytest.param(9.0, 3.0, "shape s1 ends at 3.0, before it starts at 9.0", id="reversed"),
-        pytest.param(-1.0, 3.0, "shape s1 has a time that is not a moment of the media (-1.0, 3.0)", id="before-the-media"),
-        pytest.param(1.0, float("inf"), "shape s1 has a time that is not a moment of the media (1.0, inf)", id="infinite"),
+        pytest.param(9, 3, PER_SAMPLE, "shape s1 ends at unit 3, before it starts at 9", id="reversed"),
+        pytest.param(-1, 3, PER_SAMPLE, "shape s1 has a time that is not a moment of the media (-1, 3)", id="before-the-media"),
+        pytest.param(1, 3, None, "shape s1 has a time without its units or their time base (1, 3, None)", id="without-its-time-base"),
     ],
 )
-def test_an_impossible_stretch_of_time_blocks_a_submission(t_start: float, t_end: float, message: str) -> None:
-    """A region of a recording is a stretch of its media: one that runs backwards or off the media is no region."""
+def test_an_impossible_stretch_of_time_blocks_a_submission(time_start: int, time_end: int, time_base: TimeBase | None, message: str) -> None:
+    """A region of a recording is a stretch of its media: one that runs backwards, off the media or in no time base is no
+    region."""
     ontology = LabelOntology(kind="segments", classes=[LabelClass(name="speech", tools=["segment"])])
-    shape = ShapeLike(shape_id="s1", shape_type="segment", label="speech", t_start=t_start, t_end=t_end)
+    shape = ShapeLike(shape_id="s1", shape_type="segment", label="speech", time_start=time_start, time_end=time_end, time_base=time_base)
     assert validate_against_ontology(ontology, [shape]) == message
 
 

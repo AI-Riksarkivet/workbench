@@ -30,9 +30,11 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from annotator.api.dependencies import StoreDep, get_store
-from annotator.api.security import CAN_REVIEW, Checker, CheckerDep, CurrentSubject, SettingsDep, lacking, require_view, unseen_task
+from annotator.api.security import CAN_REVIEW, CallerDep, Checker, CheckerDep, CurrentSubject, SettingsDep, lacking, require_view, unseen_task
 from annotator.api.v1.responses import DraftImport, LegalEvent, TaskDetail
 from annotator.audit_actions import AnnotatorAuditAction
+from annotator.corpus import item_dataset, resolve
+from annotator.item_time import TIMED_KINDS, known_time_base
 from annotator.people import RECORDS_PERSON
 from annotator.projects.imports import shapes_from_ipc
 from annotator.projects.machines import (
@@ -54,6 +56,7 @@ from workbench.exceptions import ConflictError, DomainError, ForbiddenError, Not
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.fga import Grant
 from workbench.governed.principal import is_principal
+from workbench.media.deps import StateDep
 
 
 router = APIRouter(prefix="/tasks", tags=["annotation-tasks"], dependencies=[Depends(get_store), *RECORDS_PERSON])
@@ -304,7 +307,14 @@ async def get_task(task_id: TaskId, checker: CheckerDep, subject: CurrentSubject
 
 @router.post("/{task_id}/import", status_code=status.HTTP_200_OK)
 async def import_annotations(
-    task_id: TaskId, request: Request, checker: CheckerDep, subject: CurrentSubject, settings: SettingsDep, store: StoreDep
+    task_id: TaskId,
+    request: Request,
+    checker: CheckerDep,
+    subject: CurrentSubject,
+    settings: SettingsDep,
+    store: StoreDep,
+    caller: CallerDep,
+    state: StateDep,
 ) -> DraftImport:
     """Import annotations made elsewhere into this task's draft, as Arrow IPC.
 
@@ -334,10 +344,19 @@ async def import_annotations(
     # The ontology CAPTURED on the task, not one the client sends: the caller must not supply the rules it is judged by.
     ontology = current.ontology if current.ontology.constrains else None
 
+    # The item's time base, which every imported time is held to: kept on the task, else read from its dataset as the
+    # caller, who may read it (they hold its claim).
+    time_base = current.media.time_base
+    if time_base is None and current.media.kind in TIMED_KINDS:
+        corpus = await run_in_threadpool(resolve, state, item_dataset(current.source.where, state.settings.default_dataset), caller)
+        time_base = await known_time_base(store, current, corpus)
+
     payload = await request.body()
     # OFF THE LOOP: the decode is synchronous CPU over a caller-sized body, and inline it would freeze every other
     # request this process serves, its own probes included.
-    shapes, links = await run_in_threadpool(shapes_from_ipc, payload, max_bytes=settings.max_body_bytes, ontology=ontology, taken_ids=taken)
+    shapes, links = await run_in_threadpool(
+        shapes_from_ipc, payload, max_bytes=settings.max_body_bytes, ontology=ontology, taken_ids=taken, time_base=time_base
+    )
 
     def append(current: Draft | None, _now: datetime) -> tuple[list[Shape], list[Link]]:
         return [*(current.shapes if current else []), *shapes], [*(current.links if current else []), *links]

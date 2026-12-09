@@ -56,6 +56,8 @@ export const REASONS = [
 	'not-an-image',
 	'integer-span',
 	'unrelated-key',
+	'time-base-names',
+	'int32-pairs',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 
@@ -86,6 +88,8 @@ function listChoice<T extends v.GenericSchema>(of: T) {
 const MediaKind = v.picklist(['image', 'audio', 'video']);
 const Fts = v.object({ table: v.string(), column: v.string() });
 const Span = v.object({ start: v.string(), end: v.string() });
+/** The two int32 columns of a document's row that hold its time base: one frame or sample lasts `num`/`den` seconds. */
+const TimeBaseColumns = v.object({ num: v.string(), den: v.string() });
 const MetadataField = v.object({ field: v.string(), label: v.string() });
 export type MetadataField = v.InferOutput<typeof MetadataField>;
 
@@ -96,6 +100,8 @@ const DocumentOption = v.object({
 	kind: choice(MediaKind),
 	thumbnail: choice(v.string()),
 	thumbnail_mime: choice(v.string()),
+	/** The columns that hold each document's time base, what a label's time on a recording or a film counts in. */
+	time_base: choice(TimeBaseColumns),
 	/** What names a document, and the details shown beside it, in the documents' list. */
 	title: listChoice(v.string()),
 	metadata: listChoice(MetadataField),

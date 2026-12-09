@@ -73,13 +73,25 @@ test('a recording opens on its waveform, a dragged region takes a class from the
 	const save = saved(page, 'c41f0e2a9b7d3e15/0/1');
 	await page.keyboard.press('Control+s');
 	const body = (await save).postDataJSON() as {
-		inserts: { shape_type: string; label: string; text: string; t_start: number; t_end: number }[];
+		inserts: {
+			shape_type: string;
+			label: string;
+			text: string;
+			time_start: number;
+			time_end: number;
+		}[];
 	};
 	expect(body.inserts.map((r) => [r.shape_type, r.label, r.text])).toEqual([
 		['segment', 'question', 'Berätta om hamnen.'],
 	]);
 	const [region] = body.inserts;
-	expect(region && region.t_end - region.t_start).toBeGreaterThan(0.3);
+	// Its time is whole samples of the 8 kHz recording its dataset declares, more than 0.3 s of them; the base is the
+	// item's, which the annotator stamps, so the canvas sends none.
+	expect(region && Object.keys(region).filter((k) => k.startsWith('time_base'))).toEqual([]);
+	expect(region && Number.isInteger(region.time_start) && Number.isInteger(region.time_end)).toBe(
+		true,
+	);
+	expect(region && region.time_end - region.time_start).toBeGreaterThan(0.3 * 8000);
 	await expect(page.getByTestId('task-panel')).toContainText('Every region has a class');
 
 	await page.reload();
@@ -109,10 +121,11 @@ test('a region is marked from the keys, its end nudged 10 ms and the nudge undon
 	const first = saved(page, 'c41f0e2a9b7d3e15/0/1');
 	await page.keyboard.press('Control+s');
 	const inserted = (await first).postDataJSON() as {
-		inserts: { id: string; t_start: number; t_end: number }[];
+		inserts: { id: string; time_start: number; time_end: number }[];
 	};
 	const [made] = inserted.inserts;
-	expect(made && Math.round((made.t_end - made.t_start) * 10) / 10).toBe(1);
+	// A second of the 8 kHz recording, in samples.
+	expect(made && Math.round((made.time_end - made.time_start) / 800) / 10).toBe(1);
 	await expect(page.getByTestId('temporal-save')).toContainText('saved');
 
 	// Its end, nudged 10 ms later from the keys, then undone; then later again.
@@ -124,11 +137,12 @@ test('a region is marked from the keys, its end nudged 10 ms and the nudge undon
 	const second = saved(page, 'c41f0e2a9b7d3e15/0/1');
 	await page.keyboard.press('Control+s');
 	const moved = (await second).postDataJSON() as {
-		temporal: { id: string; t_start: number; t_end: number }[];
+		temporal: { id: string; time_end: number }[];
 	};
-	expect(moved.temporal.map((t) => Math.round((t.t_end - (made?.t_end ?? 0)) * 1000))).toEqual([
-		10,
-	]);
+	// 10 ms later: 80 samples at 8 kHz, to the sample, sent as the units alone.
+	expect(
+		moved.temporal.map((t) => [t.time_end - (made?.time_end ?? 0), Object.keys(t).length]),
+	).toEqual([[80, 3]]);
 });
 
 test('a video’s box becomes a track, listed once by its class and number with its own controls; keyframed, stepped and put outside from visible buttons; the clock reads to the frame; and the playhead outlives a reload', async ({
@@ -212,15 +226,20 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
 	await page.keyboard.press('Control+s');
 	const body = (await save).postDataJSON() as {
-		inserts: { shape_type: string; label: string; group: string; t_start: number }[];
+		inserts: {
+			shape_type: string;
+			label: string;
+			group: string;
+			time_start: number;
+		}[];
 	};
-	expect(body.inserts.map((r) => [r.shape_type, r.label, Math.round(r.t_start * 10) / 10])).toEqual(
-		[
-			['bbox', 'cart', 0],
-			['bbox', 'cart', 1],
-			['bbox', 'cart', 1],
-		],
-	);
+	// Each keyframe on its frame of the film, which its dataset declares at 25 a second: the first, the one a second
+	// on, and the one T copied to the frame after it.
+	expect(body.inserts.map((r) => [r.shape_type, r.label, r.time_start])).toEqual([
+		['bbox', 'cart', 0],
+		['bbox', 'cart', 25],
+		['bbox', 'cart', 26],
+	]);
 	expect(new Set(body.inserts.map((r) => r.group)).size).toBe(1);
 
 	// The inspector names the track as the list does and lists its keyframes; a press goes to one, and the transport's
@@ -300,8 +319,10 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 			height: 30,
 			rotation: 0,
 			polygon: [],
-			t_start: t,
-			t_end: t,
+			time_start: t * 25,
+			time_end: t * 25,
+			time_base_num: 1,
+			time_base_den: 25,
 			text: '',
 			parent_id: '',
 			char_start: null,
@@ -322,7 +343,8 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
 			return route.fallback();
 		await route.fulfill({
-			body: Buffer.from(ipc(rows, [])),
+			// The film's rows, under the time base its dataset declares, as the annotator names it.
+			body: Buffer.from(ipc(rows, [], { time_base: '1/25' })),
 			headers: {
 				'content-type': 'application/vnd.apache.arrow.stream',
 				'x-annotations-version': '0',
@@ -690,11 +712,11 @@ test('a press that starts a box while a video plays pauses it on the frame shown
 	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
 	await page.keyboard.press('Control+s');
 	const body = (await save).postDataJSON() as {
-		inserts: { shape_type: string; t_start: number }[];
+		inserts: { shape_type: string; time_start: number }[];
 	};
 	expect(body.inserts.map((r) => r.shape_type)).toEqual(['bbox']);
-	// The frame's own time, not a moment inside it.
-	expect(Math.abs((body.inserts[0]?.t_start ?? -1) - atPress)).toBeLessThan(1e-6);
+	// The frame pressed on, by its number at the film's 25 frames a second.
+	expect(body.inserts.map((r) => r.time_start)).toEqual([Math.round(atPress * 25)]);
 });
 
 test('a frame the video presents after the press, before the seek that holds its frame has landed, does not move the box off the frame pressed on', async ({
@@ -786,9 +808,9 @@ test('a frame the video presents after the press, before the seek that holds its
 
 	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
 	await page.keyboard.press('Control+s');
-	const body = (await save).postDataJSON() as { inserts: { t_start: number }[] };
-	// The box's time against the frame its press was made on, in milliseconds: the late frame was 40 ms on.
-	expect(body.inserts.map((r) => Math.round((r.t_start - atPress) * 1000))).toEqual([0]);
+	const body = (await save).postDataJSON() as { inserts: { time_start: number }[] };
+	// The box's frame against the frame its press was made on: the late frame was the next one, 40 ms on.
+	expect(body.inserts.map((r) => r.time_start - Math.round(atPress * 25))).toEqual([0]);
 	// And once the seek has landed the film stands on that frame, where the box is drawn.
 	await expect
 		.poll(() =>
@@ -816,8 +838,10 @@ test('a video’s item holding a track, left while it opens, as it is drawn and 
 		height: 30,
 		rotation: 0,
 		polygon: [],
-		t_start: t,
-		t_end: t,
+		time_start: t * 25,
+		time_end: t * 25,
+		time_base_num: 1,
+		time_base_den: 25,
 		text: '',
 		parent_id: '',
 		char_start: null,
@@ -837,7 +861,8 @@ test('a video’s item holding a track, left while it opens, as it is drawn and 
 		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
 			return route.fallback();
 		await route.fulfill({
-			body: Buffer.from(ipc(rows, [])),
+			// The film's rows, under the time base its dataset declares, as the annotator names it.
+			body: Buffer.from(ipc(rows, [], { time_base: '1/25' })),
 			headers: {
 				'content-type': 'application/vnd.apache.arrow.stream',
 				'x-annotations-version': '0',

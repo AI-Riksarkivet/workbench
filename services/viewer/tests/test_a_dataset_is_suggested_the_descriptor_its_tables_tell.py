@@ -147,6 +147,8 @@ def test_a_dataset_with_no_descriptor_is_suggested_one_stated_filled_in_or_asked
                 "kind": suggested("video", "mime-sample"),
                 "thumbnail": suggested("thumbnail", "thumbnail-name"),
                 "thumbnail_mime": suggested("thumbnail_mime", "mime-column-name"),
+                # Two int32 columns named as a numerator and a denominator: the films' frame rate, as a time base.
+                "time_base": suggested({"num": "frame_num", "den": "frame_den"}, "time-base-names"),
                 # Which column names a document, and which details are shown beside it, is the person's.
                 "title": asked("text-columns", "namn"),
                 "metadata": asked("detail-columns", "namn"),

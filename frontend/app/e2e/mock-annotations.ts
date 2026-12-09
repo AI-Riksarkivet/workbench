@@ -11,15 +11,16 @@
 import { LABEL_FORMAT } from '@workbench/labeling/label-format';
 import { mayReadWork, type Draft, type Fault, type Row, type Task } from './mock-projects';
 import {
+	DataType,
 	Field,
 	Float32,
 	Int32,
+	Int64,
 	List,
 	Table,
 	Utf8,
 	tableToIPC,
 	vectorFromArray,
-	type DataType,
 } from 'apache-arrow';
 
 const COLUMNS: [string, DataType][] = [
@@ -32,8 +33,10 @@ const COLUMNS: [string, DataType][] = [
 	['rotation', new Float32()],
 	['polygon', new List(new Field('item', new Float32(), true))],
 	['mask', new Utf8()],
-	['t_start', new Float32()],
-	['t_end', new Float32()],
+	['time_start', new Int64()],
+	['time_end', new Int64()],
+	['time_base_num', new Int32()],
+	['time_base_den', new Int32()],
 	['text', new Utf8()],
 	['parent_id', new Utf8()],
 	['char_start', new Int32()],
@@ -53,6 +56,20 @@ const COLUMNS: [string, DataType][] = [
 /** The schema metadata of a label format no page reads (the `other-format` fault). */
 const OTHER_FORMAT = Object.fromEntries(Object.keys(LABEL_FORMAT).map((key) => [key, '999']));
 
+/** The time base each mock document's dataset declares for it (`annotator.item_time`), by doc key: the recording's
+ *  samples at its 8 kHz, the film's frames at its 25 a second (its WebM's average frame rate, measured with PyAV 19.0.2
+ *  on the recorded file, 2026-12-09). A document absent here declares none. */
+const TIME_BASES: Record<string, { num: number; den: number }> = {
+	c41f0e2a9b7d3e15: { num: 1, den: 8000 },
+	f1a07c3e9d2b4e68: { num: 1, den: 25 },
+};
+
+/** The metadata naming a unit's item's time base, as the annotator names it with the rows (`wire_table`). */
+const timeBaseOf = (key: string): Record<string, string> => {
+	const base = TIME_BASES[key.split('/')[0] ?? ''];
+	return base ? { time_base: `${base.num}/${base.den}` } : {};
+};
+
 /** The rows the canvas reads, each with the links leaving it as its `links` cell (`[{"name", "to_shape"}]`), under the
  *  label format's version as the annotator stamps it. A spec answering a task's work itself (`page.route`) builds its
  *  body here. */
@@ -65,11 +82,16 @@ export function ipc(
 		JSON.stringify(
 			links.filter((l) => l.from_shape === id).map((l) => ({ name: l.name, to_shape: l.to_shape })),
 		);
+	// An int64 column holds bigints in apache-arrow; a time is a safe integer on the wire, so it is widened here.
+	const cell = (type: DataType, value: unknown): unknown =>
+		DataType.isInt(type) && type.bitWidth === 64 && typeof value === 'number'
+			? BigInt(value)
+			: value;
 	const columns = Object.fromEntries(
 		COLUMNS.map(([name, type]) => [
 			name,
 			vectorFromArray(
-				rows.map((r) => (name === 'links' ? leaving(r.id) : (r[name] ?? null))),
+				rows.map((r) => cell(type, name === 'links' ? leaving(r.id) : (r[name] ?? null))),
 				type,
 			),
 		]),
@@ -82,7 +104,7 @@ export function ipc(
 
 /** The rows of `now` that differ from `before`'s (a new row, a changed one, one whose links changed), and the ids gone
  *  since, as the service's `?since=` read answers them (`annotator.annotations.wire._changes`). */
-function changesSince(before: Work, now: Work): Uint8Array {
+function changesSince(before: Work, now: Work, metadata: Record<string, string>): Uint8Array {
 	const leaving = (work: Work, id: string): string =>
 		canonical(work.links.filter((l) => l.from_shape === id));
 	const prior = new Map(before.rows.map((r) => [String(r.id), r]));
@@ -96,7 +118,7 @@ function changesSince(before: Work, now: Work): Uint8Array {
 	});
 	const held = new Set(now.rows.map((r) => String(r.id)));
 	const deleted = [...prior.keys()].filter((id) => !held.has(id)).sort();
-	return ipc(changed, now.links, { deleted: JSON.stringify(deleted) });
+	return ipc(changed, now.links, { ...metadata, deleted: JSON.stringify(deleted) });
 }
 
 /** Each mock dataset's identity, as its descriptor declares it (`mock-services.ts`): a doc key and an integer chunk. */
@@ -135,7 +157,13 @@ interface SaveBody {
 		polygon: number[];
 	}[];
 	spans: { id: string; char_start: number; char_end: number }[];
-	temporal: { id: string; t_start: number; t_end: number }[];
+	temporal: {
+		id: string;
+		time_start: number;
+		time_end: number;
+		time_base_num?: number | null;
+		time_base_den?: number | null;
+	}[];
 	deletes: string[];
 	links?: Draft['links'];
 	base_version: number | null;
@@ -306,7 +334,7 @@ export async function annotationsDoor(
 				404,
 			);
 		record(200);
-		return new Response(new Blob([new Uint8Array(changesSince(before, now))]), {
+		return new Response(new Blob([new Uint8Array(changesSince(before, now, timeBaseOf(key)))]), {
 			headers: {
 				'content-type': 'application/vnd.apache.arrow.stream',
 				'x-annotations-version': String(version),
@@ -332,7 +360,7 @@ export async function annotationsDoor(
 					ipc(
 						past ? past.rows : (draft?.rows ?? []),
 						past ? [] : (draft?.links ?? []),
-						fault === 'other-format' ? OTHER_FORMAT : {},
+						fault === 'other-format' ? OTHER_FORMAT : timeBaseOf(key),
 					),
 				),
 			]),
@@ -453,6 +481,33 @@ export async function annotationsDoor(
 							: null;
 		if (refusal) return answer({ detail: refusal }, 422);
 	}
+	// A time is the item's frames or samples, in the base its dataset declares, which the annotator stamps: one stated in
+	// another base is refused, and so is any time on an item whose dataset declares none (`annotator.item_time`).
+	const base = TIME_BASES[key.split('/')[0] ?? ''];
+	for (const row of [...b.inserts, ...b.temporal]) {
+		if (row.time_start == null) continue;
+		if (!base)
+			return answer(
+				{
+					type: 'about:blank#undeclared-time-base',
+					detail: `annotation ${row.id} is counted in units of time, and this item's dataset declares no frame or sample rate: the dataset must declare its time base`,
+				},
+				422,
+			);
+		if (
+			row.time_base_num != null &&
+			(row.time_base_num !== base.num || row.time_base_den !== base.den)
+		)
+			return answer(
+				{
+					type: 'about:blank#foreign-time-base',
+					detail: `annotation ${row.id} counts its time in units of ${row.time_base_num}/${row.time_base_den} s, and this item's are ${base.num}/${base.den} s`,
+				},
+				422,
+			);
+	}
+	const stamped = (row: Record<string, unknown>): Record<string, number> =>
+		row.time_start == null || !base ? {} : { time_base_num: base.num, time_base_den: base.den };
 	const rowsById = new Map([...(draft?.rows ?? []), ...b.inserts].map((r) => [r.id, r]));
 	for (const edit of b.edits) {
 		if (edit.status === undefined) continue;
@@ -497,7 +552,10 @@ export async function annotationsDoor(
 			409,
 		);
 	// New shapes first: a shape drawn and changed before the save arrives as its insert and its changes, by its new id.
-	const current = [...(draft?.rows ?? []), ...b.inserts.map((r) => ({ ...r, reviewer: sub }))];
+	const current = [
+		...(draft?.rows ?? []),
+		...b.inserts.map((r) => ({ ...r, ...stamped(r), reviewer: sub })),
+	];
 	const ids = new Set(current.map((r) => r.id));
 	const named = [
 		...b.edits.map((e) => e.id),
@@ -522,7 +580,14 @@ export async function annotationsDoor(
 			const span = b.spans.find((s) => s.id === r.id);
 			const time = b.temporal.find((t) => t.id === r.id);
 			const touched = edit || geo || span || time;
-			return { ...r, ...edit, ...geo, ...span, ...time, ...(touched ? { reviewer: sub } : {}) };
+			return {
+				...r,
+				...edit,
+				...geo,
+				...span,
+				...(time ? { ...time, ...stamped(time) } : {}),
+				...(touched ? { reviewer: sub } : {}),
+			};
 		});
 	const links =
 		b.links ?? (draft?.links ?? []).filter((l) => !gone.has(l.from_shape) && !gone.has(l.to_shape));

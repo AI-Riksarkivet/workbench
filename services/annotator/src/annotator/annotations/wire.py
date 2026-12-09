@@ -2,7 +2,8 @@
 
 The canvas's engine consumes Arrow IPC directly (zero-copy geometry views), so the task's draft, the one store of its
 work in progress, is served as an Arrow IPC stream of rows (`annotator.annotations.work.wire_table`), the same wire
-format the atlas's ``/points`` uses. ``X-Annotations-Version`` is the draft's revision (0 before the first save), which
+format the atlas's ``/points`` uses, every timed row in its item's time base, which the metadata names
+(`annotator.annotations.work.wire_table`). ``X-Annotations-Version`` is the draft's revision (0 before the first save), which
 a save echoes as its ``base_version``.
 
 ``since`` answers only the rows that changed after a revision the reader holds, and the ids gone since it, so a canvas
@@ -24,6 +25,7 @@ from annotator.annotations.work import wire_table
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import READS_DATASET, CallerDep
 from annotator.corpus import resolve
+from annotator.item_time import known_time_base
 from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE, encode_arrow_stream
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.media.deps import DatasetParam, StateDep
@@ -32,6 +34,7 @@ from workbench.media.deps import DatasetParam, StateDep
 if TYPE_CHECKING:
     from annotator.annotations.unit import Unit
     from annotator.projects.models import Draft
+    from workbench.media_time import TimeBase
 
 
 router = APIRouter(tags=["annotate"])
@@ -58,6 +61,7 @@ async def annotations(
     404 for a revision the history does not keep, or one the work has not reached."""
     corpus = await run_in_threadpool(resolve, state, dataset, caller)
     unit = parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
+    time_base = await known_time_base(store, task, corpus)
     if since is not None:
         if version is not None:
             raise ValidationError("a read names a past save or the changes since one, not both")
@@ -66,14 +70,14 @@ async def annotations(
         before = draft if since == now else (None if since == 0 else await store.draft_at(task.task_id, since))
         if since > now or (since != 0 and before is None):
             raise NotFoundError(f"annotations version {since} not found: this item's history does not keep it", extensions={"task": task.task_id})
-        return await run_in_threadpool(_changes, unit, task.task_id, before, draft, now, since)
+        return await run_in_threadpool(_changes, unit, task.task_id, before, draft, now, since, time_base)
     if version is not None:
         past = await store.draft_at(task.task_id, version)
         if past is None:
             raise NotFoundError(f"annotations version {version} not found: this item's history does not keep it", extensions={"task": task.task_id})
-        return await run_in_threadpool(_response, unit, task.task_id, past, version)
+        return await run_in_threadpool(_response, unit, task.task_id, past, version, time_base)
     draft = await store.get_draft(task.task_id)
-    return await run_in_threadpool(_response, unit, task.task_id, draft, draft.revision if draft else 0)
+    return await run_in_threadpool(_response, unit, task.task_id, draft, draft.revision if draft else 0, time_base)
 
 
 def _outgoing(draft: Draft | None) -> dict[str, list[tuple[str, str]]]:
@@ -83,14 +87,14 @@ def _outgoing(draft: Draft | None) -> dict[str, list[tuple[str, str]]]:
     return out
 
 
-def _changes(unit: Unit, task_id: str, before: Draft | None, draft: Draft | None, version: int, since: int) -> Response:
+def _changes(unit: Unit, task_id: str, before: Draft | None, draft: Draft | None, version: int, since: int, time_base: TimeBase | None) -> Response:
     """The rows of ``draft`` that differ from ``before``'s, as the full read answers them, and the ids gone since."""
     prior = {s.shape_id: s for s in (before.shapes if before else [])}
     prior_links, links = _outgoing(before), _outgoing(draft)
     shapes = draft.shapes if draft else []
     changed = [s for s in shapes if prior.get(s.shape_id) != s or prior_links.get(s.shape_id) != links.get(s.shape_id)]
     gone = sorted(prior.keys() - {s.shape_id for s in shapes})
-    rows = wire_table(unit, task_id, draft.model_copy(update={"shapes": changed}) if draft else None)
+    rows = wire_table(unit, task_id, draft.model_copy(update={"shapes": changed}) if draft else None, time_base)
     rows = rows.replace_schema_metadata({**(rows.schema.metadata or {}), b"deleted": json.dumps(gone, separators=(",", ":")).encode()})
     return Response(
         content=encode_arrow_stream(rows),
@@ -99,11 +103,11 @@ def _changes(unit: Unit, task_id: str, before: Draft | None, draft: Draft | None
     )
 
 
-def _response(unit: Unit, task_id: str, draft: Draft | None, version: int) -> Response:
+def _response(unit: Unit, task_id: str, draft: Draft | None, version: int, time_base: TimeBase | None) -> Response:
     """The wire response: rows + the version the client echoes on Save. Blocking (a draft of up to 10,000 shapes built and
     encoded as Arrow), so the route runs it in the threadpool."""
     return Response(
-        content=encode_arrow_stream(wire_table(unit, task_id, draft)),
+        content=encode_arrow_stream(wire_table(unit, task_id, draft, time_base)),
         media_type=ARROW_STREAM_MEDIA_TYPE,
         headers={"Cache-Control": "no-store", "X-Annotations-Version": str(version)},
     )

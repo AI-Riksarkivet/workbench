@@ -9,6 +9,7 @@ over one directory, every file under it read before and after the run.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,8 @@ from pathlib import Path
 import lance
 import lance_namespace
 from lance_namespace import DropNamespaceRequest, DropTableRequest
+
+from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,7 +86,11 @@ def test_a_volume_an_earlier_seeder_filled_gets_the_datasets_it_lacks_and_keeps_
     after = _files(volume)
     assert (cut_short.returncode != 0, still_marked) == (True, True), cut_short.stdout
     assert run.returncode == 0, run.stderr
-    assert [line for line in run.stdout.splitlines() if line.startswith("seeded")] == ["seeded lakehouse demo$films", "seeded lakehouse demo$letters"]
+    assert [line for line in run.stdout.splitlines() if line.startswith("seeded")] == [
+        "seeded lakehouse demo$films",
+        "seeded lakehouse demo$letters",
+        "seeded lakehouse time bases (already there)",
+    ]
     assert {name: stat for name, stat in after.items() if name in kept} == kept
     assert not (volume / ".seeded").exists(), "the earlier seeder's file outlived the conversion"
     assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
@@ -94,6 +101,7 @@ def test_a_volume_an_earlier_seeder_filled_gets_the_datasets_it_lacks_and_keeps_
         "lakehouse-films",
         "lakehouse-letters",
         "lakehouse-recordings",
+        "lakehouse-time-bases",
         "loose",
     ]
 
@@ -108,7 +116,7 @@ def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:
 
     assert [r.returncode for r in runs] == [0, 0], [r.stderr for r in runs]
     written = sorted(line for r in runs for line in r.stdout.splitlines() if line.startswith("seeded"))
-    assert len(written) == 8 and len(set(written)) == 8, written
+    assert len(written) == 9 and len(set(written)) == 9, written
     assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
         "archive",
         "lakehouse-corpus",
@@ -117,6 +125,7 @@ def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:
         "lakehouse-films",
         "lakehouse-letters",
         "lakehouse-recordings",
+        "lakehouse-time-bases",
         "loose",
     ]
 
@@ -144,4 +153,40 @@ def test_a_corpus_an_earlier_seeder_wrote_gains_its_sampling_columns_in_place(tm
     # Every fourth page of a volume is one a pipeline has not scored.
     assert [r["model_score"] is None for r in rows] == [r["chunk_id"] % 4 == 3 for r in rows]
     assert after.version > before
+    assert {name: stat for name, stat in _files(volume).items() if name in kept} == kept
+
+
+def test_recordings_and_films_an_earlier_seeder_wrote_gain_their_time_bases_in_place(tmp_path: Path) -> None:
+    """A volume whose recordings and films were written before the seeder gave them a time base: the next run adds each
+    one's two int32 columns to the documents that are there and names them in its stamp, as new versions of the same
+    tables, and rewrites no other file."""
+    volume = tmp_path / "demo"
+    assert _seed_once(volume).returncode == 0
+    lakehouse = lance_namespace.connect("dir", {"root": str(volume / "lakehouse")})
+    timed = {"recordings": ("recordings", "segments", "sample_num", "sample_den"), "films": ("films", "shots", "frame_num", "frame_den")}
+    documents: dict[str, list[str]] = {}
+    for name, (table, stamped, num, den) in timed.items():
+        held = lance.dataset(namespace_client=lakehouse, table_id=["demo", name, table])
+        documents[name] = held.to_table(columns=["doc_id"]).column("doc_id").to_pylist()
+        held.drop_columns([num, den])
+        stamp = lance.dataset(namespace_client=lakehouse, table_id=["demo", name, stamped])
+        declared = json.loads((stamp.schema.metadata or {})[DESCRIPTOR_METADATA_KEY])
+        stamp.update_schema_metadata({DESCRIPTOR_METADATA_KEY.decode(): json.dumps(declared | {"document": declared["document"] | {"time_base": None}})})
+    (volume / ".seeded.d" / "lakehouse-time-bases").unlink()
+    kept = {
+        name: stat
+        for name, stat in _files(volume).items()
+        if not any(f"{n}${t}" in name for n, (table, stamped, _num, _den) in timed.items() for t in (table, stamped))
+        and not name.startswith((".seeded", ".seeding"))
+    }
+
+    run = _seed_once(volume)
+
+    assert (run.returncode, run.stdout.strip()) == (0, "seeded lakehouse time bases (added to demo$recordings, demo$films)"), run.stderr
+    for name, (table, stamped, num, den) in timed.items():
+        rows = lance.dataset(namespace_client=lakehouse, table_id=["demo", name, table]).to_table(columns=["doc_id", num, den])
+        stamp = json.loads((lance.dataset(namespace_client=lakehouse, table_id=["demo", name, stamped]).schema.metadata or {})[DESCRIPTOR_METADATA_KEY])
+        assert (rows.column("doc_id").to_pylist(), str(rows.schema.field(num).type), str(rows.schema.field(den).type)) == (documents[name], "int32", "int32")
+        assert stamp["document"]["time_base"] == {"num": num, "den": den}
+    assert {(r["frame_num"], r["frame_den"]) for r in rows.to_pylist()} == {(1, 25)}, "every film holds its 1/25"
     assert {name: stat for name, stat in _files(volume).items() if name in kept} == kept

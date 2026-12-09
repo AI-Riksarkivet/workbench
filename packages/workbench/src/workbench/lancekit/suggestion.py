@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 
 from workbench.lancekit import capability_tables
 from workbench.lancekit.capability_tables import ValueKind
-from workbench.lancekit.descriptor import Declared, DeclaredBy, FtsBinding, MediaKind, MetadataField, TimeBinding
+from workbench.lancekit.descriptor import Declared, DeclaredBy, FtsBinding, MediaKind, MetadataField, TimeBaseColumns, TimeBinding
 from workbench.lancekit.introspect import ColumnInfo, TableInfo
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN
 
@@ -66,6 +66,10 @@ _START = re.compile(r"^(?P<head>.*?)(?P<word>start|begin)(?P<tail>.*)$")
 _ATLAS_X = re.compile(r"^(?P<stem>.+)_x$")
 #: A column a writer stored a model's confidence in.
 _SCORE = re.compile(r"(^|_)(score|confidence)$")
+#: The numerator of a time base, its denominator named alike (``frame_num`` and ``frame_den``, ``rate_numerator`` and
+#: ``rate_denominator``).
+_TIME_BASE_NUM = re.compile(r"^(?P<stem>.*?)(?P<word>num|numerator)$")
+_TIME_BASE_DEN = {"num": "den", "numerator": "denominator"}
 
 
 class Reason(StrEnum):
@@ -134,6 +138,10 @@ class Reason(StrEnum):
     INTEGER_SPAN = "integer-span"
     #: A shared key whose name points at no document table and is not the document table's own key.
     UNRELATED_KEY = "unrelated-key"
+    #: Two int32 columns named as a time base's numerator and denominator (``frame_num`` and ``frame_den``).
+    TIME_BASE_NAMES = "time-base-names"
+    #: No two int32 columns are named so: any two may hold it, which is a person's to say.
+    INT32_PAIRS = "int32-pairs"
 
 
 class ChoiceState(StrEnum):
@@ -188,6 +196,9 @@ class DocumentOption(BaseModel):
     kind: Choice[MediaKind]
     thumbnail: Choice[str]
     thumbnail_mime: Choice[str]
+    #: The two int32 columns of ``table`` that hold each document's time base, the length of one frame or one sample in
+    #: seconds (`workbench.lancekit.descriptor.TimeBaseColumns`): what a label's time on a recording or a film counts in.
+    time_base: Choice[TimeBaseColumns]
     #: What names a document, and the details shown beside it, in the documents' list: columns of ``table``.
     title: ListChoice[str]
     metadata: ListChoice[MetadataField]
@@ -453,6 +464,9 @@ def _documents(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str]
         thumbnail_mime = mimes.get(thumbnail.value) if thumbnail.value else None
         thumbnail_sample = samples.get((name, thumbnail_mime)) if thumbnail_mime else None
         thumbnail = _unless(thumbnail, not thumbnail_sample or any(v.startswith("image/") for v in thumbnail_sample), Reason.NOT_AN_IMAGE)
+        time_base = _time_bases(info)
+        # A time base's two columns, where they are named as one, are not a detail a person reads beside a document.
+        rate = {time_base.value.num, time_base.value.den} if time_base.value is not None else set()
         for blob in (b for b in blobs if b not in thumbnails):
             mime = mimes.get(blob)
             sample = samples.get((name, mime)) if mime else None
@@ -470,9 +484,10 @@ def _documents(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str]
                     thumbnail_mime=_unless(
                         pick([thumbnail_mime] if thumbnail_mime else [], Reason.MIME_COLUMN_NAME), _media_types(thumbnail_sample), Reason.NOT_MEDIA_TYPES
                     ),
+                    time_base=time_base,
                     # No table says which column names a document: even one text column may be its body, so it is asked.
                     title=_asked_list(_labels(info, set()), Reason.TEXT_COLUMNS),
-                    metadata=_asked_list(_details(info, set()), Reason.DETAIL_COLUMNS),
+                    metadata=_asked_list(_details(info, rate), Reason.DETAIL_COLUMNS),
                 )
             )
     return options
@@ -480,6 +495,23 @@ def _documents(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str]
 
 def _identifiers(info: TableInfo) -> list[str]:
     return [c.name for c in info.columns if _scalar(c) and _IDENTIFIER.search(c.name.lower())]
+
+
+def _time_bases(info: TableInfo) -> Choice[TimeBaseColumns]:
+    """The int32 column pairs of a documents table that could hold its time base: the pairs named as a numerator and a
+    denominator where there are any, else every ordered pair of its int32 columns, asked; none where it holds fewer than
+    two, which its writer must add before a label on it can be timed."""
+    int32 = [c.name for c in info.columns if c.arrow_type == "int32"]
+    named = [
+        TimeBaseColumns(num=name, den=f"{m['stem']}{_TIME_BASE_DEN[m['word']]}")
+        for name in int32
+        if (m := _TIME_BASE_NUM.match(name)) and f"{m['stem']}{_TIME_BASE_DEN[m['word']]}" in int32
+    ]
+    if named:
+        return pick(named, Reason.TIME_BASE_NAMES)
+    if len(int32) < 2:
+        return Choice(state=ChoiceState.ABSENT)
+    return _asked([TimeBaseColumns(num=num, den=den) for num in int32 for den in int32 if num != den], Reason.INT32_PAIRS)
 
 
 def _spans(info: TableInfo) -> Choice[TimeBinding]:
@@ -757,6 +789,7 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
                 kind=_given(document.kind),
                 thumbnail=_given(document.thumbnail),
                 thumbnail_mime=_given(document.thumbnail_mime),
+                time_base=_given(document.time_base),
                 title=doc_title,
                 metadata=doc_metadata,
             )

@@ -28,13 +28,15 @@ import { proposalFields } from './proposal-rows.ts';
 import { pointLength, pointSlice } from './text/codepoints.ts';
 import {
 	type InsertRow,
+	type TemporalEdit as TimeEdit,
 	buildSavePayload,
 	makeInsertRow,
 	payloadIsEmpty,
 } from '@workbench/labeling/annotations-client';
 import { moveLayer, readLayer, saveAnnotations, type Layer } from '#lib/api/annotations.api.ts';
 import { store, type Entry } from '@workbench/explorer-api/store';
-import { type AnnoRow, effectiveField, projectRows, rawField } from './annotation-rows.ts';
+import { type AnnoRow, effectiveField, projectRows, rawField, timeOf } from './annotation-rows.ts';
+import { declaredBase, MICROSECONDS, secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';
 import { type PendingEdits, rebased, type Standing } from './pending.ts';
 import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
 import {
@@ -177,8 +179,8 @@ interface LinkEdit {
 interface TemporalEdit {
 	kind: 'temporal';
 	index: number;
-	before: { t_start: number; t_end: number } | null;
-	after: { t_start: number; t_end: number };
+	before: TimeEdit | null;
+	after: TimeEdit;
 }
 
 /** A text span's edges moved (a drag of an edge, its keys, or the re-anchoring a text edit makes). `before` is null when
@@ -387,7 +389,7 @@ export class AnnotatorController implements Zoomable {
 	private readonly _spanEdits = new SvelteMap<number, { char_start: number; char_end: number }>();
 	// Moved or resized TIMES of existing rows (a region dragged on the time axis, a keyframe retimed), keyed by row index:
 	// the display overlay and the Save's `temporal` channel in one, as the span edits are for offsets.
-	private readonly _temporalEdits = new SvelteMap<number, { t_start: number; t_end: number }>();
+	private readonly _temporalEdits = new SvelteMap<number, TimeEdit>();
 
 	private _detachViewport: (() => void) | null = null;
 	// POST target for Save (same URL the annotations are GET from). Null ⇒ read-only.
@@ -430,7 +432,12 @@ export class AnnotatorController implements Zoomable {
 	readonly rows = $derived.by<AnnoRow[]>(() => {
 		const t = this.table;
 		if (!t) return [];
-		const projected = projectRows(t, this._overrides, [...this._deletes, ...this._suppressed]);
+		const projected = projectRows(
+			t,
+			this._overrides,
+			[...this._deletes, ...this._suppressed],
+			this.clockBase,
+		);
 		// The span-offset overlay (the transcription-edit remap) wins over the table, exactly as
 		// the field overlay does inside projectRows — a remapped span must RENDER remapped, or the
 		// highlight sits on the wrong characters until the save round-trips.
@@ -439,7 +446,7 @@ export class AnnotatorController implements Zoomable {
 			const edit = this._spanEdits.get(r.index);
 			const time = this._temporalEdits.get(r.index);
 			let out = edit ? { ...r, charStart: edit.char_start, charEnd: edit.char_end } : r;
-			if (time) out = { ...out, tStart: time.t_start, tEnd: time.t_end };
+			if (time) out = { ...out, ...this._inMediaTime(time) };
 			return out;
 		});
 	});
@@ -504,9 +511,7 @@ export class AnnotatorController implements Zoomable {
 			}
 			if (seen.has(track.group)) continue;
 			seen.add(track.group);
-			const at = track.keyframes.find(
-				(k) => Math.abs(k.t - this.timeCursor) <= this.frameTolerance,
-			);
+			const at = track.keyframes.find((k) => k.t === this.timeCursor);
 			const index = (at ?? track.keyframes[0])?.index;
 			out.push({ row: this.rows.find((x) => x.index === index) ?? r, track });
 		}
@@ -1331,7 +1336,7 @@ export class AnnotatorController implements Zoomable {
 	private _buildInsert(shape: CommitShape): InsertRow {
 		// On a video a drawn box is the first keyframe of a new track at the playhead; any other shape is pinned to the
 		// one frame it was drawn on (`./temporal/tracks.ts`).
-		const pinned = { t_start: this.timeCursor, t_end: this.timeCursor };
+		const pinned = this._moment(this.timeCursor, this.timeCursor);
 		const temporal = !this.trackMode
 			? {}
 			: shape.type === 'rect'
@@ -2116,7 +2121,8 @@ export class AnnotatorController implements Zoomable {
 		const sentFields = new Map(except?.fields.map((f) => [`${f.id}:${f.field}`, f.value]));
 		const sentGeometry = new Map(except?.geometry.map((g) => [g.id, JSON.stringify(g.geo)]));
 		const sentSpans = new Map(except?.spans.map((s) => [s.id, `${s.char_start}:${s.char_end}`]));
-		const sentTimes = new Map(except?.times.map((s) => [s.id, `${s.t_start}:${s.t_end}`]));
+		const timeKey = (s: TimeEdit): string => `${s.time_start}:${s.time_end}`;
+		const sentTimes = new Map(except?.times.map((s) => [s.id, timeKey(s)]));
 		const fields: PendingEdits['fields'] = [];
 		for (const [key, value] of this._overrides) {
 			const sep = key.indexOf(':');
@@ -2141,8 +2147,7 @@ export class AnnotatorController implements Zoomable {
 		const times: PendingEdits['times'] = [];
 		for (const [index, time] of this._temporalEdits) {
 			const id = idOf(index);
-			if (id !== null && sentTimes.get(id) !== `${time.t_start}:${time.t_end}`)
-				times.push({ id, ...time });
+			if (id !== null && sentTimes.get(id) !== timeKey(time)) times.push({ id, ...time });
 		}
 		return {
 			inserts: this._inserts.filter((r) => !sentInserts.has(r.id)).map((r) => ({ ...r })),
@@ -2194,8 +2199,11 @@ export class AnnotatorController implements Zoomable {
 				indexOf.has(id)
 					? { char_start: number(id, 'char_start'), char_end: number(id, 'char_end') }
 					: null,
-			time: (id) =>
-				indexOf.has(id) ? { t_start: number(id, 't_start'), t_end: number(id, 't_end') } : null,
+			time: (id) => {
+				const index = indexOf.get(id);
+				const at = t && index !== undefined ? timeOf(t, index, this.clockBase) : null;
+				return at === null ? null : this._timeEdit(at.start, at.end);
+			},
 		};
 	}
 
@@ -2266,9 +2274,9 @@ export class AnnotatorController implements Zoomable {
 			const index = indexOf.get(id);
 			if (index !== undefined) this._spanEdits.set(index, { char_start, char_end });
 		}
-		for (const { id, t_start, t_end } of edits.times) {
+		for (const { id, ...time } of edits.times) {
 			const index = indexOf.get(id);
-			if (index !== undefined) this._temporalEdits.set(index, { t_start, t_end });
+			if (index !== undefined) this._temporalEdits.set(index, time);
 		}
 		for (const id of edits.deletes) {
 			const index = indexOf.get(id);
@@ -2396,45 +2404,75 @@ export class AnnotatorController implements Zoomable {
 		this._holdLayer(null);
 	}
 
-	/** Whether this canvas takes an edit of time now: an editable item, in edit mode, its rows read. */
-	readonly canEditTime = $derived(
-		this.readOnly === null && this.mode === 'edit' && this.table !== null,
+	/** What one unit of the item's time lasts, as its dataset declares it and the annotator names it with the rows
+	 *  (`#lib/media/time/time-base.ts` `declaredBase`): a frame on a video, a sample on a recording. One source for what
+	 *  the canvas draws and what a save keeps, so the two cannot disagree. Null where the dataset declares none: no time
+	 *  is edited then. */
+	readonly timeBase = $derived<TimeBase | null>(declaredBase(this.table?.schema.metadata));
+	/** The base the playhead and every row's time are counted in here: the item's, else the microsecond a row migrated
+	 *  from seconds is kept in, so a row is still drawn where it is on an item whose dataset declares none. */
+	readonly clockBase = $derived<TimeBase>(this.timeBase ?? MICROSECONDS);
+
+	/** Why no time can be edited on this item though it has a time line, said plainly; null where it can be. */
+	readonly timeUndeclared = $derived(
+		this.table !== null && this.timeBase === null
+			? "This item's dataset declares no frame or sample rate, so a label cannot be placed in its time: whoever writes the dataset must declare its time base."
+			: null,
 	);
 
-	/** A row's own times from the table, before any pending edit. */
-	private _tableTime(index: number): { t_start: number; t_end: number } {
-		const t = this.table;
-		const at = (field: string): number => {
-			const v = t?.getChild(field)?.get(index);
-			return typeof v === 'number' ? v : 0;
-		};
-		return { t_start: at('t_start'), t_end: at('t_end') };
+	/** Whether this canvas takes an edit of time now: an editable item, in edit mode, its rows read with its time base. */
+	readonly canEditTime = $derived(
+		this.readOnly === null && this.mode === 'edit' && this.table !== null && this.timeBase !== null,
+	);
+
+	/** A row's own time from the table, before any pending edit, in units of the playhead's base; null on a row with none. */
+	private _tableTime(index: number): TimeEdit | null {
+		const at = this.table ? timeOf(this.table, index, this.clockBase) : null;
+		return at === null ? null : this._timeEdit(at.start, at.end);
+	}
+
+	/** A time as the save sends it: units `start` to `end` of the item. */
+	private _timeEdit(start: number, end: number): TimeEdit {
+		return { time_start: start, time_end: end };
+	}
+
+	/** A time edit as a row draws it. */
+	private _inMediaTime(time: TimeEdit): { tStart: number; tEnd: number } {
+		return { tStart: time.time_start, tEnd: time.time_end };
+	}
+
+	/** A new row's time, from unit `start` to `end` of the item; none on an item whose dataset declares no time base. */
+	private _moment(start: number, end: number): Partial<InsertRow> {
+		return this.timeBase === null ? {} : this._timeEdit(start, end);
 	}
 
 	/** Keep a pending insert's own times in step with its time overlay: an insert's row is what its save sends. */
-	private _patchInsert(index: number, time: { t_start: number; t_end: number }): void {
+	private _patchInsert(index: number, time: TimeEdit | null): void {
+		if (time === null) return;
 		const id = this.table ? rawField(this.table, 'id', index) : null;
 		if (id !== null && this._inserts.some((r) => r.id === id))
 			this._inserts = this._inserts.map((r) => (r.id === id ? { ...r, ...time } : r));
 	}
 
-	/** Add a region of the recording from `start` to `end` seconds, and open the class picker on it. Its index, or -1. */
+	/** Add a region of the recording from unit `start` to unit `end` of its time base, and open the class picker on it.
+	 *  Its index, or -1. */
 	addSegment(start: number, end: number, init: Partial<InsertRow> = {}): number {
 		if (!this.canEditTime || !(end > start)) return -1;
 		const index = this._appendInsert(
-			makeInsertRow({ shape_type: 'segment', t_start: start, t_end: end, ...init }),
+			makeInsertRow({ shape_type: 'segment', ...this._moment(start, end), ...init }),
 		);
 		if (index >= 0 && init.label === undefined) this.openPicker(index, 'drawn');
 		return index;
 	}
 
-	/** Move or resize a row's times: an edit on the undo stack like any other, saved on the `temporal` channel. */
-	updateSegmentTime(index: number, t_start: number, t_end: number): void {
-		if (!this.canEditTime || !(t_end >= t_start)) return;
+	/** Move or resize a row's time to unit `start`..`end` of the media's time base: an edit on the undo stack like any
+	 *  other, saved on the `temporal` channel. */
+	updateSegmentTime(index: number, start: number, end: number): void {
+		if (!this.canEditTime || !(end >= start)) return;
 		const before = this._temporalEdits.get(index) ?? null;
 		const current = before ?? this._tableTime(index);
-		if (current.t_start === t_start && current.t_end === t_end) return;
-		const after = { t_start, t_end };
+		const after = this._timeEdit(start, end);
+		if (current !== null && current.time_start === start && current.time_end === end) return;
 		this._pushUndo({ kind: 'temporal', index, before, after });
 		this._temporalEdits.set(index, after);
 		this._patchInsert(index, after);
@@ -2442,7 +2480,8 @@ export class AnnotatorController implements Zoomable {
 		this._syncTracks();
 	}
 
-	/** Where the playhead is, in seconds: a shape drawn on a video is pinned to it, and its tracks are drawn at it. */
+	/** Where the playhead is, as a unit of the media's time base: a shape drawn on a video is pinned to its frame, and its
+	 *  tracks are drawn at it. */
 	timeCursor = $state(0);
 	/** On a video the rows sharing a `group` are one object's keyframes (`./temporal/tracks.ts`): the canvas draws each
 	 *  track's box at the playhead, interpolated between its keyframes. Off for a still, where every row sits at 0. */
@@ -2453,9 +2492,9 @@ export class AnnotatorController implements Zoomable {
 		this._syncTracks();
 	}
 
-	setTimeCursor(seconds: number): void {
-		if (seconds === this.timeCursor) return;
-		this.timeCursor = seconds;
+	setTimeCursor(unit: number): void {
+		if (unit === this.timeCursor) return;
+		this.timeCursor = unit;
 		this._syncTracks();
 	}
 
@@ -2563,9 +2602,9 @@ export class AnnotatorController implements Zoomable {
 		return track;
 	}
 
-	/** Where the playhead is, to the hundredth, in a notice: the transport's clock. */
-	private _at(t: number): string {
-		return formatFrameClock(t, 0).clock;
+	/** Where unit `t` of the playhead's base is, as the transport's clock reads it, to the hundredth. */
+	clockAt(t: number): string {
+		return formatFrameClock(secondsOf(t, this.clockBase), 0).clock;
 	}
 
 	/** A keyframe of the track at the playhead, as the box is drawn there: the moment its motion is pinned. */
@@ -2575,14 +2614,17 @@ export class AnnotatorController implements Zoomable {
 		const name = this.trackName(track.group);
 		const at = this.timeCursor;
 		if (this._keyframeNear(track.group, at) !== null) {
-			this.notice = { tone: 'success', text: `${name} already has a keyframe at ${this._at(at)}.` };
+			this.notice = {
+				tone: 'success',
+				text: `${name} already has a keyframe at ${this.clockAt(at)}.`,
+			};
 			return;
 		}
-		const box = boxAt(track, at, this.frameTolerance);
+		const box = boxAt(track, at);
 		if (!box) {
 			this.notice = {
 				tone: 'error',
-				text: `${name} is outside the picture at ${this._at(at)}: bring it back in first.`,
+				text: `${name} is outside the picture at ${this.clockAt(at)}: bring it back in first.`,
 			};
 			return;
 		}
@@ -2594,39 +2636,35 @@ export class AnnotatorController implements Zoomable {
 				y: box.y,
 				width: box.width,
 				height: box.height,
-				t_start: at,
-				t_end: at,
+				...this._moment(at, at),
 				label: row?.label ?? track.label,
 				group: track.group,
 			}),
 		);
 		this._syncTracks();
-		this.notice = { tone: 'success', text: `${name}: keyframe at ${this._at(at)}.` };
+		this.notice = { tone: 'success', text: `${name}: keyframe at ${this.clockAt(at)}.` };
 	}
 
-	/** The time canvas's seek, which the inspector's keyframes and the transport's keyframe steps go through; set by the
-	 *  canvas that holds the media element. */
-	seekTime = $state.raw<((t: number) => void) | null>(null);
+	/** The time canvas's seek to a unit of the media's time base, which the inspector's keyframes and the transport's
+	 *  keyframe steps go through; set by the canvas that holds the media element. */
+	seekTime = $state.raw<((unit: number) => void) | null>(null);
 
 	/** Go to the selected track's keyframe before (-1) or after (+1) the playhead. False when there is none that way. */
 	stepKeyframe(direction: -1 | 1): boolean {
 		const track = this.selectedTrack;
 		if (!track || !this.seekTime) return false;
-		const kf = keyframeBeside(track, this.timeCursor, direction, this.frameTolerance);
+		const kf = keyframeBeside(track, this.timeCursor, direction);
 		if (!kf) return false;
 		this.seekTime(kf.t);
 		return true;
 	}
 
-	/** The keyframe of the row's track at the playhead, within half a frame, or null. */
+	/** The keyframe of the row's track on frame `at`, or null. */
 	private _keyframeNear(group: string, at: number): { index: number } | null {
 		const track = this.tracks.find((tr) => tr.group === group);
-		const kf = track?.keyframes.find((k) => Math.abs(k.t - at) <= this.frameTolerance);
+		const kf = track?.keyframes.find((k) => k.t === at);
 		return kf ? { index: kf.index } : null;
 	}
-
-	/** Half a frame at the video's rate: two moments closer than this are one frame. Set by the video viewer. */
-	frameTolerance = 0.02;
 
 	/** The time canvas's keys, while an item with time is open: the page hands them every key the focus did not take, so
 	 *  the frame a box was just drawn on steps and plays as the strip does. True when the key was one of them. */
@@ -2664,8 +2702,7 @@ export class AnnotatorController implements Zoomable {
 				width: geo.w,
 				height: geo.h,
 				polygon: geo.polygon ?? [],
-				t_start: at,
-				t_end: at,
+				...this._moment(at, at),
 				label: row.label,
 				group: row.group,
 			}),
@@ -2702,16 +2739,12 @@ export class AnnotatorController implements Zoomable {
 		let follow: number | null = null;
 		for (const track of this.tracks) {
 			// A hidden track is drawn nowhere.
-			const box = this.hiddenTracks.has(track.group)
-				? null
-				: boxAt(track, this.timeCursor, this.frameTolerance);
+			const box = this.hiddenTracks.has(track.group) ? null : boxAt(track, this.timeCursor);
 			// The row that stands for the track: its keyframe at the playhead when there is one, so a drag there edits it.
-			const near = track.keyframes.find(
-				(k) => Math.abs(k.t - this.timeCursor) <= this.frameTolerance,
-			);
+			const near = track.keyframes.find((k) => k.t === this.timeCursor);
 			// Else the keyframe whose stretch holds the playhead (the last at or before it), so the inspector, Delete and a
 			// key act on the keyframe the reader is between, not on the track's first.
-			const before = track.keyframes.findLast((k) => k.t <= this.timeCursor + this.frameTolerance);
+			const before = track.keyframes.findLast((k) => k.t <= this.timeCursor);
 			const shown = near ?? before ?? track.keyframes[0];
 			// A selected track stays selected as the playhead moves: the selection follows to the row that stands for it.
 			if (
@@ -2730,7 +2763,7 @@ export class AnnotatorController implements Zoomable {
 		for (const r of this.rows) {
 			if (tracked.has(r.index) || r.tStart === null || r.shape === 'segment' || r.shape === 'tag')
 				continue;
-			if (Math.abs(r.tStart - this.timeCursor) > this.frameTolerance) hidden.add(r.index);
+			if (r.tStart !== this.timeCursor) hidden.add(r.index);
 		}
 		arrow.setTrackDisplay(overrides, hidden);
 		arrow.sync();
@@ -2740,11 +2773,11 @@ export class AnnotatorController implements Zoomable {
 		else im?.refreshEditor();
 	}
 
-	/** Copy the selected track's box at the playhead to the frame `step` seconds on, as a keyframe there. */
-	copyToNextFrame(step: number): void {
+	/** Copy the selected track's box at the playhead to the frame `step` frames on, as a keyframe there. */
+	copyToNextFrame(step = 1): void {
 		const track = this._actionTrack(undefined);
 		const row = track ? this.rows.find((r) => r.index === track.keyframes[0]?.index) : undefined;
-		const box = track ? boxAt(track, this.timeCursor, this.frameTolerance) : null;
+		const box = track ? boxAt(track, this.timeCursor) : null;
 		if (!row || !track || !box) return;
 		const at = this.timeCursor + step;
 		const near = this._keyframeNear(track.group, at);
@@ -2766,8 +2799,7 @@ export class AnnotatorController implements Zoomable {
 					y: box.y,
 					width: box.width,
 					height: box.height,
-					t_start: at,
-					t_end: at,
+					...this._moment(at, at),
 					label: row.label,
 					group: track.group,
 				}),
@@ -2786,7 +2818,7 @@ export class AnnotatorController implements Zoomable {
 		const shape = this.rows.find((r) => r.index === index)?.shape;
 		if (shape === 'segment' || shape === 'text') return null;
 		const track = this.tracks.find((tr) => tr.keyframes.some((k) => k.index === index));
-		const box = track ? boxAt(track, this.timeCursor, this.frameTolerance) : null;
+		const box = track ? boxAt(track, this.timeCursor) : null;
 		const g = box ? { x: box.x, y: box.y, w: box.width, h: box.height } : this._geometryOf(index);
 		const a = ctx.plugins.interaction.worldToScreen(g.x, g.y);
 		const b = ctx.plugins.interaction.worldToScreen(g.x + g.w, g.y + g.h);
@@ -2822,7 +2854,7 @@ export class AnnotatorController implements Zoomable {
 			this._geoEdits.set(near.index, geo);
 			this._geoDirty = true;
 		} else {
-			const box = boxAt(track, at, this.frameTolerance);
+			const box = boxAt(track, at);
 			this._appendInsert(
 				makeInsertRow({
 					shape_type: row.shape || 'bbox',
@@ -2830,8 +2862,7 @@ export class AnnotatorController implements Zoomable {
 					y: box?.y ?? 0,
 					width: 0,
 					height: 0,
-					t_start: at,
-					t_end: at,
+					...this._moment(at, at),
 					label: row.label,
 					group: track.group,
 				}),
@@ -2839,12 +2870,12 @@ export class AnnotatorController implements Zoomable {
 		}
 		this._syncTracks();
 		const now = this.tracks.find((t) => t.group === track.group);
-		const present = now ? boxAt(now, at, this.frameTolerance) !== null : false;
+		const present = now ? boxAt(now, at) !== null : false;
 		this.notice = {
 			tone: 'success',
 			text: present
-				? `${this.trackName(track.group)} is back in the picture at ${this._at(at)}.`
-				: `${this.trackName(track.group)} leaves the picture at ${this._at(at)}: it is not drawn until a keyframe brings it back.`,
+				? `${this.trackName(track.group)} is back in the picture at ${this.clockAt(at)}.`
+				: `${this.trackName(track.group)} leaves the picture at ${this.clockAt(at)}: it is not drawn until a keyframe brings it back.`,
 		};
 	}
 
@@ -2945,8 +2976,7 @@ export class AnnotatorController implements Zoomable {
 					const temporal = !this.trackMode
 						? {}
 						: {
-								t_start: this.timeCursor,
-								t_end: this.timeCursor,
+								...this._moment(this.timeCursor, this.timeCursor),
 								...(fields.shape_type === 'bbox' ? { group: newTrackId() } : {}),
 							};
 					const row = makeInsertRow({ ...temporal, ...fields });
@@ -3116,7 +3146,7 @@ export class AnnotatorController implements Zoomable {
 		const version = this.compare;
 		if (version === null) return [];
 		if (version.table === null) return this.rows.filter((r) => isProposal(r));
-		return projectRows(version.table, new Map(), []);
+		return projectRows(version.table, new Map(), [], this.clockBase);
 	});
 
 	/** The item's own rows paired with the other version's, each pair saying how it stands. */
@@ -3177,6 +3207,7 @@ export class AnnotatorController implements Zoomable {
 			typeof row[field] === 'number' ? (row[field] as number) : 0;
 		const polygon =
 			row['polygon'] == null ? [] : Array.from(row['polygon'] as ArrayLike<number>, Number);
+		const time = timeOf(from, shape.index, this.clockBase);
 		// A model's row taken from another replica still says which model, at which version and score, made it; one
 		// that cannot say both is taken in as the reader's own, since the annotator refuses a model's row without them.
 		const version = str('model_version');
@@ -3208,8 +3239,7 @@ export class AnnotatorController implements Zoomable {
 				height: num('height'),
 				rotation: num('rotation'),
 				polygon,
-				t_start: num('t_start'),
-				t_end: num('t_end'),
+				...(time === null ? {} : this._moment(time.start, time.end)),
 				text: str('text'),
 				label: shape.label,
 				group: str('group'),

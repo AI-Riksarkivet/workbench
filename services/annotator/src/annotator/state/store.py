@@ -123,6 +123,7 @@ from annotator.text import storable_json, storable_text
 from workbench.descriptors import PersonDescriptor
 from workbench.exceptions import ConflictError, DomainError, NotFoundError, ServiceUnavailableError
 from workbench.governed.secret_store import CONNECTION_LIFETIME_SECONDS, PoolLogins
+from workbench.media_time import TimeBase
 
 
 if TYPE_CHECKING:
@@ -1190,6 +1191,31 @@ class AnnotatorStore:
         task = _task(row[0])
         lapse_expired_claim(task, row[1])
         return task
+
+    async def pin_time_base(self, task_id: str, base: TimeBase) -> None:
+        """Keep ``base`` as the task's item's time base (`MediaRef.time_base`), once its dataset declares it: written only
+        where none is kept, so the first door to read it decides it and a later read never moves rows already in it."""
+        async with self._transaction() as conn:
+            await conn.execute(
+                "UPDATE tasks SET document = jsonb_set(document, '{media,time_base}', %s) "
+                "WHERE task_id = %s AND coalesce(document #> '{media,time_base}', 'null'::jsonb) = 'null'::jsonb",
+                (_stored("a time base", base.model_dump(mode="json")), task_id),
+            )
+
+    async def timed_without_base(self, project_id: str) -> list[Task]:
+        """The project's accepted items of a recording or a film whose time base is not kept and whose draft holds a timed
+        row: what a publish must read the base of before it writes (`annotator.item_time`)."""
+        async with self._transaction() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT t.document FROM tasks t JOIN drafts d ON d.task_id = t.task_id "
+                    "WHERE t.project_id = %s AND t.state = 'accepted' AND t.document #>> '{media,kind}' IN ('audio', 'video') "
+                    "AND coalesce(t.document #> '{media,time_base}', 'null'::jsonb) = 'null'::jsonb "
+                    "AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.document -> 'shapes') s WHERE s ? 'time_base' AND s -> 'time_base' <> 'null'::jsonb)",
+                    (project_id,),
+                )
+            ).fetchall()
+        return [_task(row[0]) for row in rows]
 
     async def get_project_task(self, project_id: str, task_id: str) -> Task | None:
         """One task of the project, or `None` for a task id the project does not hold, whether it names a task of another

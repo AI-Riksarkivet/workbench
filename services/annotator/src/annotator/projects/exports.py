@@ -146,8 +146,10 @@ in label format version {LABEL_FORMAT_VERSION} (`{FORMAT_VERSION_KEY}` in the ta
 
 - **The item**: `item_dataset`, `item_table` and `item_table_version` (the table and version it was read from) and
   `item_keys` (its row there).
-- **The label**: `label`, `shape_type` and its geometry (`x`, `y`, `width`, `height`, `rotation`, `polygon`, `t_start`,
-  `t_end`, `mask`), `text` and a span's `parent_id`, `char_start` and `char_end`, `attributes` and `links` (JSON).
+- **The label**: `label`, `shape_type` and its geometry (`x`, `y`, `width`, `height`, `rotation`, `polygon`, `mask`), its
+  time on a recording or a film (`time_start` and `time_end`, its first and last frame or sample counted from 0, in the
+  item's time base of `time_base_num / time_base_den` seconds a unit), `text` and a span's `parent_id`, `char_start`
+  and `char_end`, `attributes` and `links` (JSON).
 - **Who decided**: `accepted_by` and `accepted_kind` (`person`, or `model-auto` for a model's proposal accepted with no
   person), `annotated_by`, `reviewed_by` and `review_action`.
 - **The model**: `source`, `model_id`, `model_version` and `confidence`, for a label a model proposed.

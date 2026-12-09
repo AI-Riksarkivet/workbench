@@ -24,9 +24,15 @@ export const PendingEditsSchema = v.object({
 	fields: v.array(v.object({ id: v.string(), field: v.string(), value: v.string() })),
 	geometry: v.array(v.object({ id: v.string(), geo: GeometrySchema })),
 	spans: v.array(v.object({ id: v.string(), char_start: v.number(), char_end: v.number() })),
-	/** Times moved on the time axis: a region's start and end, a keyframe's moment. */
+	/** Times moved on the time axis: a region's start and end, a keyframe's frame, as whole units of the item. */
 	times: v.optional(
-		v.array(v.object({ id: v.string(), t_start: v.number(), t_end: v.number() })),
+		v.array(
+			v.object({
+				id: v.string(),
+				time_start: v.pipe(v.number(), v.safeInteger()),
+				time_end: v.pipe(v.number(), v.safeInteger()),
+			}),
+		),
 		[],
 	),
 });
@@ -47,7 +53,7 @@ export interface Standing {
 	field: (id: string, field: string) => string | null;
 	geometry: (id: string) => PendingEdits['geometry'][number]['geo'] | null;
 	span: (id: string) => { char_start: number; char_end: number } | null;
-	time: (id: string) => { t_start: number; t_end: number } | null;
+	time: (id: string) => Omit<PendingEdits['times'][number], 'id'> | null;
 }
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
@@ -107,7 +113,7 @@ export function rebased(mine: PendingEdits, now: Standing): { edits: PendingEdit
 		times: mine.times.filter((t) =>
 			pending(t.id, () => {
 				const at = now.time(t.id);
-				return at !== null && near(at.t_start, t.t_start) && near(at.t_end, t.t_end);
+				return at !== null && at.time_start === t.time_start && at.time_end === t.time_end;
 			}),
 		),
 	};

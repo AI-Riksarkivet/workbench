@@ -17,7 +17,7 @@ def _vectors(values: list[float]) -> pa.FixedSizeListArray:
 
 
 def write_films(root: Path, namespace: list[str]) -> None:
-    """Documents with a video blob, its media type and a thumbnail; chunks with a Swedish full-text index, filter indices,
+    """Documents with a video blob, its media type, a thumbnail and its frame rate as a time base; chunks with a Swedish full-text index, filter indices,
     a span, two atlases, two vectors and a score; per-chunk frames with a second full-text index; no primary key."""
     documents = pa.table(
         {
@@ -27,6 +27,9 @@ def write_films(root: Path, namespace: list[str]) -> None:
             "media_blob": lance.blob_array([b"webm", b"mp4"]),
             "thumbnail": lance.blob_array([b"jpg", b"jpg"]),
             "thumbnail_mime": ["image/jpeg", "image/jpeg"],
+            # One frame's length in seconds, the time base a label's frame numbers count in: 25 a second, and NTSC.
+            "frame_num": pa.array([1, 1001], pa.int32()),
+            "frame_den": pa.array([25, 30000], pa.int32()),
         },
         schema=pa.schema(
             [
@@ -36,6 +39,8 @@ def write_films(root: Path, namespace: list[str]) -> None:
                 lance.blob_field("media_blob"),
                 lance.blob_field("thumbnail"),
                 pa.field("thumbnail_mime", pa.utf8()),
+                pa.field("frame_num", pa.int32()),
+                pa.field("frame_den", pa.int32()),
             ]
         ),
     )

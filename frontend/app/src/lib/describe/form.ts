@@ -78,6 +78,10 @@ const REASON_TEXT: Readonly<Record<Reason, string>> = {
 	'integer-span':
 		'Two whole-number columns named as a start and an end: offsets, frames or milliseconds as likely as seconds.',
 	'unrelated-key': 'A key both tables hold, but whose name points at no document table.',
+	'time-base-names':
+		'Two int32 columns named as a time base’s numerator and denominator: one frame or sample lasts their quotient in seconds.',
+	'int32-pairs':
+		'No two int32 columns are named as a time base: which two hold one frame’s or sample’s length in seconds is yours to say.',
 	'score-column-name':
 		'A number column named as a score or confidence: whether a model wrote it is yours to say.',
 };
@@ -227,6 +231,17 @@ const spanKey: Keyed<{ start: string; end: string }> = {
 	key: (t) => JSON.stringify([t.start, t.end]),
 	label: (t) => `${t.start} – ${t.end}`,
 };
+
+/** A time base is answered by `[num, den]`, as a span is; its option's value is that list written as JSON. */
+const timeBaseKey: Keyed<{ num: string; den: string }> = {
+	key: (b) => JSON.stringify([b.num, b.den]),
+	label: (b) => `${b.num} / ${b.den}`,
+};
+
+/** What a documents table with no column pair for a time base says: a label's time on its recordings or films counts
+ *  in one, which only the pipeline that writes the dataset knows. */
+export const NO_TIME_BASE =
+	'No two int32 columns hold a frame or sample rate: the pipeline that writes this dataset must add them (one frame’s or sample’s length in seconds, as a numerator and a denominator) before a label on its recordings or films can be timed.';
 
 /** The option a wire answer picks (a span's list is written back as its JSON). */
 function optionOf(answer: AnswerValue): string | null {
@@ -417,6 +432,22 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 				answers,
 				writable,
 			),
+		);
+		// A time base is asked of a recording or a film, or while the kind is not chosen: a picture's labels hold no time.
+		if (chosenKind(document, answers) !== 'image')
+			out.push(
+				document.time_base.state === 'absent'
+					? fact('document.time_base', 'Frame or sample rate', 'absent', NO_TIME_BASE, null, null)
+					: one(
+							'document.time_base',
+							'Frame or sample rate',
+							document.time_base,
+							timeBaseKey,
+							answers,
+							writable,
+						),
+			);
+		out.push(
 			many('document.title', 'A document’s title', document.title, answers),
 			many('document.metadata', 'Details shown with a document', document.metadata, answers),
 		);
@@ -598,6 +629,12 @@ export function describeForm(
 	};
 }
 
+/** The kind of media `document`'s items are, as answered, else as filled in; null while nobody has chosen one. */
+function chosenKind(document: DocumentOption, answers: Answers): string | null {
+	const answered = answers['document.kind'];
+	return typeof answered === 'string' ? answered : document.kind.value;
+}
+
 /** The choices whose answer swaps in another candidate's dependent roles. */
 const SWAPS = ['document', 'search', 'scores', 'graph'];
 
@@ -612,7 +649,8 @@ export function answer(answers: Answers, path: string, value: AnswerValue): Answ
 /** What an option picked in `field` answers on the wire: null to leave out, a span's `[start, end]`, else itself. */
 export function optionAnswer(field: Field, option: string): AnswerValue {
 	if (option === LEAVE_OUT) return null;
-	if (field.path === 'search.time') return JSON.parse(option) as string[];
+	if (field.path === 'search.time' || field.path === 'document.time_base')
+		return JSON.parse(option) as string[];
 	return option;
 }
 

@@ -13,6 +13,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
+import lance
+import pyarrow as pa
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -20,16 +22,33 @@ from fastapi.testclient import TestClient
 from annotator.api.security import current_subject, get_authorizer, get_checker
 from annotator.api.v1.endpoints import project_events as ev
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
-from annotator.projects.models import AnnotationProject, ProjectState, Task, TaskState
+from annotator.projects.models import AnnotationProject, ProjectState, Shape, Task, TaskState
 from annotator.state.store import AnnotatorStore
 from annotator.state.task_query import SortOrder, TaskFilter, TaskSort
-from tests.media_catalog import lakehouse_dir
+from tests.media_catalog import lake, lakehouse_dir, write_table
 from workbench.media.deps import get_state
 from workbench.media.state import AppState
+from workbench.media_time import MICROSECONDS, TimeBase
 
 
 SUBJECT = "henry"
 TARGET = "annotations$acme"
+#: A dataset of films whose documents table declares each film's time base, a frame at 25 a second.
+FILMS = lake("acme$films")
+FILM = "f" * 16
+FRAME = TimeBase(num=1, den=25)
+
+
+def _films(root: Path) -> None:
+    """`FILMS` in the lakehouse at ``root``: one film, its frame rate in two int32 columns its descriptor names."""
+    documents = pa.table(
+        {"doc_id": [FILM], "media": lance.blob_array([b"webm"]), "frame_num": pa.array([1], pa.int32()), "frame_den": pa.array([25], pa.int32())},
+        schema=pa.schema([pa.field("doc_id", pa.utf8()), lance.blob_field("media"), pa.field("frame_num", pa.int32()), pa.field("frame_den", pa.int32())]),
+    )
+    write_table(root, ["acme", "films", "documents"], documents)
+    shots = pa.table({"doc_id": [FILM], "speech_id": pa.array([0], pa.int64()), "chunk_id": pa.array([0], pa.int64())})
+    binding = {"table": "documents", "media_blob": "media", "kind": "video", "time_base": {"num": "frame_num", "den": "frame_den"}}
+    write_table(root, ["acme", "films", "shots"], shots, descriptor={"identity": {"key_fields": ["doc_id", "speech_id", "chunk_id"]}, "document": binding})
 
 
 class _Door:
@@ -115,7 +134,9 @@ def _seed(door: _Door, state: ProjectState, *, project_id: str = "p1", tasks: di
 
 @pytest.fixture
 def wired(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Callable[..., _Door]]:
-    """Build the project-events door granting the given relations; each build is its own app on the test's database."""
+    """Build the project-events door granting the given relations; each build is its own app on the test's database, over
+    a lakehouse holding `FILMS`."""
+    _films(tmp_path)
     with ExitStack() as stack:
 
         def build(grant: set[str]) -> _Door:
@@ -210,6 +231,35 @@ def test_a_publish_lands_in_the_deployments_publish_warehouse_whatever_the_reque
     project = door.project()
     assert r.status_code == 200, r.text
     assert project is not None and project.pending_target_namespace == "labels-of-record$acme"
+
+
+def test_a_publish_reads_the_time_base_of_a_film_no_door_has_read_since_its_labels_were_migrated(wired: Any) -> None:
+    """A film's keyframe kept in seconds before label format 2 is in microseconds after the migration, and its task holds
+    no time base while no door has read the film: the publish door reads it from the film's dataset as the publisher and
+    keeps it on the task, so the publish writes the keyframe on its frame."""
+    door = wired(ALL_PUBLISH_DOORS)
+    _seed(door, ProjectState.LABELING, tasks={})
+    film = Task.model_validate(
+        {"task_id": "f0", "project_id": "p1", "source": {"kind": "chunks", "keys": [f"{FILM}/0/0"], "where": FILMS}, "media": {"kind": "video"}}
+    )
+    migrated = Shape(shape_id="k", shape_type="bbox", label="it", time_start=10_799_959_961, time_end=10_799_959_961, time_base=MICROSECONDS, source="human")
+
+    async def labelled(store: AnnotatorStore) -> None:
+        await store.send_tasks("p1", [film])
+        await store.fire_task("f0", event="claim", actor="gina")
+        await store.change_draft("f0", author="gina", change=lambda _current, _now: ([migrated], []), base_revision=0)
+        await store.fire_task("f0", event="submit", actor="gina")
+        await store.fire_task("f0", event="accept", actor="carol")
+        await store.fire_project("p1", event="freeze", actor="meg")
+
+    door.store(labelled)
+    unread = door.task("f0").media.time_base
+
+    r = door.client.post("/projects/p1/events", json={"event": "publish"})
+    door.settled()
+
+    assert r.status_code == 200, r.text
+    assert (unread, door.task("f0").media.time_base) == (None, FRAME)
 
 
 @pytest.mark.parametrize(
@@ -346,7 +396,25 @@ def test_a_sender_cannot_fabricate_state_or_provenance(wired: Any) -> None:
     stored = door.task("t9")
     assert r.status_code == 201, r.text
     assert (stored.state, stored.submitted_by, stored.reviewed_by, stored.review_action) == (TaskState.UNASSIGNED, None, None, None)
-    assert stored.media.model_dump() == {"kind": "image", "width": None, "height": None}
+    assert stored.media.model_dump() == {"kind": "image", "width": None, "height": None, "time_base": None}
+
+
+def test_a_sent_films_time_base_is_its_datasets_and_its_predictions_are_kept_in_it(wired: Any) -> None:
+    """A film's time base is what its dataset declares (`annotator.item_time`): a sender stating another is refused and
+    writes nothing, and a send stating none keeps the declared base on the task and on every prediction it carries."""
+    door = wired({"can_send_items"})
+    _seed(door, ProjectState.LABELING, tasks={})
+    film = {"task_id": "f1", "source": {"kind": "chunks", "keys": [f"{FILM}/0/0"], "where": FILMS}, "media": {"kind": "video"}}
+    keyframe = {"shape_type": "bbox", "x": 1, "y": 2, "width": 3, "height": 4, "time_start": 269_999, "time_end": 269_999}
+
+    foreign = door.client.post("/projects/p1/items", json={"items": [film | {"media": {"kind": "video", "time_base": {"num": 1, "den": 30}}}]})
+    sent = door.client.post("/projects/p1/items", json={"items": [film | {"prediction": [keyframe]}]})
+
+    assert (foreign.status_code, foreign.json()["type"]) == (422, "about:blank#foreign-time-base"), foreign.text
+    assert sent.status_code == 201, sent.text
+    stored = door.task("f1")
+    assert stored.media.time_base == FRAME
+    assert [(p.time_start, p.time_end, p.time_base) for p in stored.prediction] == [(269_999, 269_999, FRAME)]
 
 
 def test_send_captures_review_required_and_the_lease_from_the_project(wired: Any) -> None:

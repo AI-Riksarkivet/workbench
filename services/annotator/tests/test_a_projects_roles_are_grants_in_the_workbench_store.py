@@ -270,16 +270,30 @@ def test_a_save_is_an_edit_the_named_task_takes_from_its_caller_now(
 
 
 _LONG_GROUP = "g" * 129
-_MANY = ",".join(f'{{"id":"d{i}","t_start":0,"t_end":1}}' for i in range(5001))
+_MANY = ",".join(f'{{"id":"d{i}","time_start":0,"time_end":1,"time_base_num":1,"time_base_den":25}}' for i in range(5001))
 
 
 @pytest.mark.parametrize(
     ("body", "status", "own"),
     [
-        pytest.param('{"temporal":[{"id":"held","t_start":NaN,"t_end":1}]}', 422, False, id="a-time-that-is-not-a-number"),
-        pytest.param('{"inserts":[{"id":"n","shape_type":"segment","t_start":0,"t_end":Infinity}]}', 422, False, id="an-infinite-end"),
-        pytest.param('{"inserts":[{"id":"n","shape_type":"segment","t_start":9,"t_end":3}]}', 422, False, id="an-end-before-its-start"),
-        pytest.param('{"temporal":[{"id":"held","t_start":-1,"t_end":1}]}', 422, False, id="a-moment-before-the-media"),
+        pytest.param(
+            '{"temporal":[{"id":"held","time_start":0,"time_end":1,"time_base_num":2,"time_base_den":50}]}', 422, False, id="a-time-base-not-in-lowest-terms"
+        ),
+        pytest.param(
+            '{"inserts":[{"id":"n","shape_type":"segment","time_start":0,"time_end":1,"time_base_num":1,"time_base_den":30}]}',
+            422,
+            False,
+            id="a-time-in-another-base-than-its-items",
+        ),
+        pytest.param(
+            '{"inserts":[{"id":"n","shape_type":"segment","time_start":9,"time_end":3,"time_base_num":1,"time_base_den":25}]}',
+            422,
+            False,
+            id="an-end-before-its-start",
+        ),
+        pytest.param(
+            '{"temporal":[{"id":"held","time_start":-1,"time_end":1,"time_base_num":1,"time_base_den":25}]}', 422, False, id="a-moment-before-the-media"
+        ),
         pytest.param('{"inserts":[{"id":"n","shape_type":"bbox","x":NaN}]}', 422, False, id="a-box-at-no-place"),
         pytest.param(f'{{"inserts":[{{"id":"n","shape_type":"bbox","group":"{_LONG_GROUP}"}}]}}', 422, False, id="a-group-past-its-bound"),
         pytest.param(f'{{"temporal":[{_MANY}]}}', 422, False, id="more-rows-than-one-save-names"),
@@ -307,9 +321,16 @@ def test_a_save_of_impossible_times_or_another_tasks_row_is_refused_and_writes_n
     of the same project (whose work is empty) or through t1 itself: the save is refused, and t1's row is as it was."""
     project = _create(door, "alice").json()["project_id"]
     openfga_store.write(("user:keycloak~fay", "annotator", f"project:{project}"))
-    _task(door, project)
-    _task(door, project, "t2", source={"kind": "chunks", "keys": [OTHER_UNIT], "where": DATASET})
-    first = _save(door, "fay", project, inserts=[{"id": "held", "shape_type": "segment", "t_start": 1.0, "t_end": 2.0, "label": "kept"}])
+    # A recording whose dataset declared its time base when it was sent: one unit lasts 1/25 s.
+    timed = {"kind": "audio", "time_base": {"num": 1, "den": 25}}
+    _task(door, project, media=timed)
+    _task(door, project, "t2", source={"kind": "chunks", "keys": [OTHER_UNIT], "where": DATASET}, media=timed)
+    first = _save(
+        door,
+        "fay",
+        project,
+        inserts=[{"id": "held", "shape_type": "segment", "time_start": 25, "time_end": 50, "time_base_num": 1, "time_base_den": 25, "label": "kept"}],
+    )
     assert first.status_code == 200, first.text
     task, unit = ("t1", UNIT) if own else ("t2", OTHER_UNIT)
     payload = {"base_version": first.json()["version"] if own else 0, **json.loads(body.replace("NaN", '"nan"').replace("Infinity", '"inf"'))}
@@ -323,8 +344,8 @@ def test_a_save_of_impossible_times_or_another_tasks_row_is_refused_and_writes_n
     )
 
     assert refused.status_code == status, refused.text
-    rows = pa.ipc.open_stream(_read(door, "fay", project).content).read_all().select(["id", "label", "t_start", "t_end"]).to_pylist()
-    assert rows == [{"id": "held", "label": "kept", "t_start": 1.0, "t_end": 2.0}]
+    rows = pa.ipc.open_stream(_read(door, "fay", project).content).read_all().select(["id", "label", "time_start", "time_end"]).to_pylist()
+    assert rows == [{"id": "held", "label": "kept", "time_start": 25, "time_end": 50}]
 
 
 def test_a_tag_batch_tags_only_the_units_of_the_task_it_names(door: _Door, openfga_store: OpenFgaStore) -> None:

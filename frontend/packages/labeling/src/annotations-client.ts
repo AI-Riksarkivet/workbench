@@ -15,8 +15,10 @@ export interface InsertRow {
 	height: number;
 	rotation: number;
 	polygon: number[];
-	t_start: number;
-	t_end: number;
+	/** Where the row is in its media's time: its first and last unit (a frame, a sample), both or neither. The units are
+	 *  the item's, whose time base its dataset declares; the annotator stamps it (`docs/PUBLISHED-LABELS.md` § Time). */
+	time_start: number | null;
+	time_end: number | null;
 	mask: string;
 	label: string;
 	text: string;
@@ -47,7 +49,7 @@ export interface InsertRow {
 }
 
 /** The ONE InsertRow factory — human-drawn defaults; callers override what differs
- *  (a segment's times, a prediction's status/source/label). Replaces three drifting
+ *  (a segment's time, a prediction's status/source/label). Replaces three drifting
  *  16-field literals. */
 export function makeInsertRow(partial: Partial<InsertRow> & { shape_type: string }): InsertRow {
 	return {
@@ -58,8 +60,8 @@ export function makeInsertRow(partial: Partial<InsertRow> & { shape_type: string
 		height: 0,
 		rotation: 0,
 		polygon: [],
-		t_start: 0,
-		t_end: 0,
+		time_start: null,
+		time_end: null,
 		mask: '',
 		label: '',
 		text: '',
@@ -98,6 +100,12 @@ export interface AssistShape {
 	uncertainty?: number | null;
 }
 
+/** A row's new time: its first and last unit of the item (backend `TemporalEdit`). */
+export interface TemporalEdit {
+	time_start: number;
+	time_end: number;
+}
+
 /** The Save wire shape (backend `SaveAnnotations`). */
 export interface SavePayload {
 	edits: Array<{ id: string } & Record<string, string>>;
@@ -110,7 +118,7 @@ export interface SavePayload {
 		height: number;
 		polygon: number[];
 	}>;
-	temporal: Array<{ id: string; t_start: number; t_end: number }>;
+	temporal: Array<{ id: string } & TemporalEdit>;
 	/** Re-anchored TEXT SPANS (the transcription-edit remap) — offsets only, keyed by id. The one
 	 *  legal writer of offsets after birth; they are deliberately not free-form editable fields. */
 	spans: Array<{ id: string; char_start: number; char_end: number }>;
@@ -130,7 +138,7 @@ export function buildSavePayload(args: {
 		number,
 		{ x: number; y: number; w: number; h: number; polygon?: number[] | null }
 	>;
-	temporalEdits: ReadonlyMap<number, { t_start: number; t_end: number }>;
+	temporalEdits: ReadonlyMap<number, TemporalEdit>;
 	spanEdits?: ReadonlyMap<number, { char_start: number; char_end: number }>;
 	inserts: InsertRow[];
 	deletes: string[];
@@ -160,11 +168,7 @@ export function buildSavePayload(args: {
 			height: g.h,
 			polygon: g.polygon ?? [],
 		})),
-		temporal: [...args.temporalEdits].map(([index, s]) => ({
-			id: id(index),
-			t_start: s.t_start,
-			t_end: s.t_end,
-		})),
+		temporal: [...args.temporalEdits].map(([index, s]) => ({ id: id(index), ...s })),
 		spans: [...(args.spanEdits ?? [])].map(([index, s]) => ({
 			id: id(index),
 			char_start: s.char_start,

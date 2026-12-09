@@ -20,38 +20,25 @@ export function formatClock(seconds: number): string {
 }
 
 /**
- * Seconds to the frame, as a labeling transport reads them: the clock with hundredths (`m:ss.cc`, `h:mm:ss.cc`), which
- * tell apart every frame up to 50 a second, and the frame's number counted from 0 at `fps` (`frameAt`). Without a
- * rate (`fps` 0) the number is 0 and the clock alone is read.
+ * Seconds to the frame, as a labeling transport reads them: the frame shown at `seconds`, its number counted from 0 at
+ * `fps` (`frameAt`), and the clock at that frame's start with hundredths (`m:ss.cc`, `h:mm:ss.cc`), which tell apart
+ * every frame up to 50 a second. A frame's start is what identifies it, wherever in the frame the element's clock is (a
+ * step seeks to a frame's middle). Without a rate (`fps` 0) the number is 0 and the clock is `seconds`.
  */
 export function formatFrameClock(seconds: number, fps: number): { clock: string; frame: number } {
 	const t = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
-	const hundredths = Math.round(t * 100);
+	const frame = fps > 0 ? frameAt(t, fps) : 0;
+	const hundredths = Math.round((fps > 0 ? frame / fps : t) * 100);
 	const whole = Math.floor(hundredths / 100);
 	const clock = `${formatClock(whole)}.${String(hundredths % 100).padStart(2, '0')}`;
-	return { clock, frame: fps > 0 ? frameAt(t, fps) : 0 };
+	return { clock, frame };
 }
 
 /** The frame shown at `seconds` at `fps`, counted from 0: a frame's time is its start, so the frame whose span holds the
  *  moment. A micro-second's slack keeps a moment computed as a frame's exact start (600 s at 30000/1001 is frame
  *  17 982.000) from reading as the frame before it. */
-export const frameAt = (seconds: number, fps: number): number =>
+const frameAt = (seconds: number, fps: number): number =>
 	Math.max(0, Math.floor(seconds * fps + 1e-6));
-
-/** The middle of the frame `n` frames on from the one shown at `seconds`: where a frame step seeks, so it lands inside
- *  that frame whatever rounding the element applies to the time it is given. */
-export const frameMiddle = (seconds: number, n: number, fps: number): number =>
-	Math.max(0, (frameAt(seconds, fps) + n + 0.5) / fps);
-
-/** The rates a video is made at, as exact fractions: the NTSC ones are 1000/1001 of the round ones. */
-const KNOWN_RATES = [24000 / 1001, 24, 25, 30000 / 1001, 30, 48, 50, 60000 / 1001, 60];
-
-/** A video's frame rate from the gap between two frames presented one after the other: the known rate it is within
- *  0.2 % of (a presented frame's time carries the decoder's rounding), else the gap's own rate, unrounded. */
-export function frameRate(step: number): number {
-	const measured = 1 / step;
-	return KNOWN_RATES.find((rate) => Math.abs(rate - measured) / rate < 0.002) ?? measured;
-}
 
 /**
  * The scrubber's positions: a fixed number over any length, so a seek slider costs the same for six seconds as for

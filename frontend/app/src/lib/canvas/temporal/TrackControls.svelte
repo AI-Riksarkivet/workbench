@@ -14,7 +14,7 @@
 		class: className,
 	}: { controller: AnnotatorController; track: Track; class?: string } = $props();
 
-	const out = $derived(boxAt(track, controller.timeCursor, controller.frameTolerance) === null);
+	const out = $derived(boxAt(track, controller.timeCursor) === null);
 	const hidden = $derived(controller.hiddenTracks.has(track.group));
 	const locked = $derived(controller.lockedTracks.has(track.group));
 	const editable = $derived(controller.canEditTime && !locked);

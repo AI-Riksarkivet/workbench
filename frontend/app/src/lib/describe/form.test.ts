@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import { SuggestionSchema } from '#lib/api/descriptors.api.ts';
 import {
 	LEAVE_OUT,
+	NO_TIME_BASE,
 	answer,
 	columnsAnswer,
 	describeForm,
@@ -49,6 +50,11 @@ const FILMS = v.parse(SuggestionSchema, {
 			kind: suggested('video', 'mime-sample'),
 			thumbnail: suggested('thumbnail', 'thumbnail-name'),
 			thumbnail_mime: suggested('thumbnail_mime', 'mime-column-name'),
+			time_base: asked(
+				'int32-pairs',
+				{ num: 'rate_n', den: 'rate_d' },
+				{ num: 'rate_d', den: 'rate_n' },
+			),
 			title: asked('text-columns', 'namn'),
 			metadata: asked('detail-columns', 'namn'),
 		},
@@ -115,6 +121,7 @@ describe('the describe form', () => {
 	it('groups what is asked, what is suggested and what the tables state, and counts what is required', () => {
 		const form = describeForm(FILMS, {});
 		expect(paths(form.asked)).toEqual([
+			'document.time_base',
 			'document.title',
 			'document.metadata',
 			'search',
@@ -151,6 +158,30 @@ describe('the describe form', () => {
 				{ value: LEAVE_OUT, label: 'Leave it out' },
 			],
 		});
+	});
+
+	it('asks a film or a recording for its rate from the int32 column pairs, says a pipeline must add one where there are none, and asks a picture nothing', () => {
+		const rate = describeForm(FILMS, {}).asked.find((f) => f.path === 'document.time_base')!;
+		expect(rate).toMatchObject({
+			options: [
+				{ value: '["rate_n","rate_d"]', label: 'rate_n / rate_d' },
+				{ value: '["rate_d","rate_n"]', label: 'rate_d / rate_n' },
+				{ value: LEAVE_OUT, label: 'Leave it out' },
+			],
+		});
+		const answers = answer({}, 'document.time_base', optionAnswer(rate, '["rate_n","rate_d"]'));
+		expect(requestBody(FILMS, answers).answers['document.time_base']).toEqual(['rate_n', 'rate_d']);
+
+		const document = FILMS.document.value!;
+		const none = {
+			...FILMS,
+			document: { ...FILMS.document, value: { ...document, time_base: ABSENT } },
+		};
+		expect(describeForm(v.parse(SuggestionSchema, none), {}).stated).toContainEqual(
+			expect.objectContaining({ path: 'document.time_base', kind: 'fact', text: NO_TIME_BASE }),
+		);
+		const picture = describeForm(FILMS, answer({}, 'document.kind', 'image'));
+		expect(paths([...picture.asked, ...picture.stated])).not.toContain('document.time_base');
 	});
 
 	it('swaps in the dependent roles of the row table chosen, dropping what the other one was answered', () => {

@@ -21,6 +21,7 @@ const row = (over: Partial<AnnoRow>): AnnoRow => ({
 	uncertainty: null,
 	tStart: null,
 	tEnd: null,
+	timeBase: null,
 	parentId: '',
 	charStart: null,
 	charEnd: null,

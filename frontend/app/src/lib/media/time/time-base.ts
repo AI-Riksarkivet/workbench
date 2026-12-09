@@ -1,0 +1,69 @@
+/**
+ * A label's time as the annotator stores it (`docs/PUBLISHED-LABELS.md` § Time): a whole number of its media's own
+ * units, a frame at the film's frame rate or a sample at the recording's sample rate, and the time base one unit lasts
+ * (`num`/`den` seconds). The canvas holds every time it draws, matches and saves as such a number, so a keyframe on
+ * frame 269,999 of a 25 fps film is that frame and no other, and two keyframes are on one frame when their numbers are
+ * equal. The base is the item's, which its dataset declares and the annotator names with the rows (`declaredBase`).
+ * Seconds appear only where the media element and the time strip speak them: the element's clock read into a unit
+ * (`unitAt`, `nearestUnit`), and a unit drawn or sought (`secondsOf`, `unitMiddle`).
+ *
+ * Pure: no element, no clock.
+ */
+
+/** What one unit lasts: `num`/`den` seconds, in lowest terms (`workbench.media_time.TimeBase`). */
+export interface TimeBase {
+	num: number;
+	den: number;
+}
+
+/** Whether two time bases are the same. */
+const sameBase = (a: TimeBase, b: TimeBase): boolean => a.num === b.num && a.den === b.den;
+
+/** The moment `unit` begins, in seconds: where the strip draws it. */
+export const secondsOf = (unit: number, base: TimeBase): number => (unit * base.num) / base.den;
+
+/** The middle of `unit`, in seconds: where a seek to it lands, so it shows that unit whatever rounding the element
+ *  applies to the time it is given. */
+export const unitMiddle = (unit: number, base: TimeBase): number =>
+	((unit + 0.5) * base.num) / base.den;
+
+/** The microsecond, the base a label written in seconds was migrated to (`annotator.item_time`): what the canvas counts in
+ *  while the item's own base is not declared, so a row is still drawn where it is. */
+export const MICROSECONDS: TimeBase = { num: 1, den: 1_000_000 };
+
+/** The unit the moment `seconds` falls in, counted from 0: the one whose span holds it. For the element's own clock
+ *  (`currentTime`, a seek that landed inside a unit), which can be anywhere in a unit. */
+export const unitAt = (seconds: number, base: TimeBase): number =>
+	Math.max(0, Math.floor((Math.max(0, seconds) * base.den) / base.num));
+
+/** The unit whose start is nearest the moment `seconds`. For a moment that is a unit's start as a float holds it: a
+ *  presented frame's own time (`mediaTime`, which carries the decoder's rounding, a hair either side of the frame's
+ *  start), or the seconds a unit was drawn at and is now let go at. Flooring such a moment just below a start names the
+ *  unit before it. */
+export const nearestUnit = (seconds: number, base: TimeBase): number =>
+	Math.max(0, Math.round((Math.max(0, seconds) * base.den) / base.num));
+
+/** How many whole units `seconds` lasts, at least one: a step of the keyboard's nudge. */
+export const unitsIn = (seconds: number, base: TimeBase): number =>
+	Math.max(1, Math.round((seconds * base.den) / base.num));
+
+/** `unit` of `from` as the unit of `to` whose start is nearest its start, a half rounding up, in whole numbers so no
+ *  float rounds it. A row kept in another base than its media's (a migrated one, in microseconds) sits a hair from a
+ *  unit's start, either side: frame 269,999 of a 25 fps film, migrated from float32 seconds, is 10,799,959,961 µs, a
+ *  thousandth of a frame before it. The annotator's rule (`workbench.media_time.TimeBase.rebase`). */
+export function rebase(unit: number, from: TimeBase, to: TimeBase): number {
+	if (sameBase(from, to)) return unit;
+	const numerator = BigInt(unit) * BigInt(from.num) * BigInt(to.den);
+	const denominator = BigInt(from.den) * BigInt(to.num);
+	return Number((2n * numerator + denominator) / (2n * denominator));
+}
+
+/** The time base a wire table's metadata names (`time_base`, `num/den`): the item's, as its dataset declares it; null
+ *  where it names none or one that is no length. */
+export function declaredBase(metadata: ReadonlyMap<string, string> | undefined): TimeBase | null {
+	const match = /^(\d{1,10})\/(\d{1,10})$/.exec(metadata?.get('time_base') ?? '');
+	if (!match) return null;
+	const num = Number(match[1]);
+	const den = Number(match[2]);
+	return num > 0 && den > 0 ? { num, den } : null;
+}

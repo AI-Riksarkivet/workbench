@@ -36,6 +36,7 @@ from typing import Any, Final, Literal
 import pyarrow as pa
 from pydantic import BaseModel, Field
 
+from annotator.item_time import in_item_base
 from annotator.projects.label_format import format_metadata
 from annotator.projects.models import MODEL_SOURCE, AnnotationProject, Draft, Link, Shape, Task, TaskState, labels_of
 from workbench.arrow_ipc import encode_arrow_stream
@@ -97,8 +98,14 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         ("height", pa.float32()),
         ("rotation", pa.float32()),
         ("polygon", pa.list_(pa.float32())),
-        ("t_start", pa.float32()),
-        ("t_end", pa.float32()),
+        # When, on a recording or a film (`docs/PUBLISHED-LABELS.md` § Time): the label's first and last unit, a frame of
+        # the film or a sample of the recording, counted from 0, and its item's time base, one unit being
+        # `time_base_num / time_base_den` seconds. Per row, since one table holds the labels of films and recordings of
+        # every rate a project sent; null on a row with no time.
+        ("time_start", pa.int64()),
+        ("time_end", pa.int64()),
+        ("time_base_num", pa.int32()),
+        ("time_base_den", pa.int32()),
         # A raster mask: a PNG data URL (`data:image/png;base64,...`) the size of the row's box, its pixel (i, j) the
         # item's pixel (x + i, y + j), painted where its alpha is non-zero (`docs/PUBLISHED-LABELS.md`).
         ("mask", pa.string()),
@@ -270,8 +277,10 @@ def _row(
         "height": shape.height if shape else None,
         "rotation": shape.rotation if shape else None,
         "polygon": list(shape.polygon) if shape else [],
-        "t_start": shape.t_start if shape else None,
-        "t_end": shape.t_end if shape else None,
+        "time_start": shape.time_start if shape else None,
+        "time_end": shape.time_end if shape else None,
+        "time_base_num": shape.time_base.num if shape and shape.time_base else None,
+        "time_base_den": shape.time_base.den if shape and shape.time_base else None,
         "mask": shape.mask if shape else None,
         "label": shape.label if shape else None,
         "text": shape.text if shape else None,
@@ -414,6 +423,15 @@ def build_plan(
             # is a proposal nobody settled, which no accepted item holds (ADR 0019) and which is left out here whatever
             # path a draft took. A link is published only between two shapes that are.
             shapes, links = labels_of(draft)
+            # Every time in its item's base, the one its dataset declares (`annotator.item_time`). A timed row of an item
+            # whose base is not kept names no frame or sample of it: the publish door reads the base of every such item
+            # before the publish starts, so one here is an item whose dataset declared none then.
+            shapes = [in_item_base(shape, task.media.time_base) for shape in shapes]
+            if unbased := [s.shape_id for s in shapes if s.time_base is not None and s.time_base != task.media.time_base]:
+                raise PublishRefusal(
+                    f"task {task.task_id}'s labels {unbased[:5]} are timed and its item's time base is not known: "
+                    "its dataset must declare one (docs/PUBLISHED-LABELS.md § Time)"
+                )
             if not shapes:
                 # Accepted with no shapes is a real decision ("nothing to annotate here"), and it is
                 # recorded as one rather than vanishing.

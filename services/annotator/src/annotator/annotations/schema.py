@@ -11,10 +11,12 @@ from typing import Annotated, Literal, Self
 
 import pyarrow as pa
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import ValidationError as PydanticValidationError
 
 from annotator.projects.label_format import format_metadata
 from annotator.projects.models import MODEL_SOURCE, PROPOSED, Link, ShapeType
 from annotator.text import MAX_ID, MAX_MASK, MAX_METADATA, MAX_TEXT, Id, Name, Text
+from workbench.media_time import Term, TimeBase, Unit
 
 
 #: An annotation's id, and either end of a link, which names one: the canvas mints ids of a few dozen characters, a chunk
@@ -36,8 +38,6 @@ RowId = Annotated[Text, Field(min_length=1, max_length=MAX_ID_LENGTH)]
 #: A tag's label: a class name, as long as a sender's prediction label may be.
 Label = Annotated[Text, Field(min_length=1, max_length=128)]
 Group = Annotated[Text, Field(max_length=MAX_GROUP_LENGTH)]
-#: A moment in the item's media, in seconds from its start.
-Seconds = Annotated[float, Field(ge=0.0)]
 #: The largest offset the table's `char_start`/`char_end` (int32) holds.
 INT32_MAX = 2**31 - 1
 #: A character of a row's text, in code points from its start: what the canvas sends and Python slices by.
@@ -47,9 +47,25 @@ Offset = Annotated[int, Field(ge=0, le=INT32_MAX)]
 FINITE = ConfigDict(allow_inf_nan=False)
 
 
-def _ends_after_it_starts(t_start: float, t_end: float) -> None:
-    if t_end < t_start:
-        raise ValueError(f"t_end {t_end} is before t_start {t_start}")
+def _ends_after_it_starts(time_start: int, time_end: int) -> None:
+    if time_end < time_start:
+        raise ValueError(f"time_end {time_end} is before time_start {time_start}")
+
+
+def time_base_of(num: int | None, den: int | None) -> TimeBase | None:
+    """The time base a row's two columns name, or None for a row with no time.
+
+    Raises:
+        ValueError: One of the two is given without the other, or they are not in lowest terms.
+    """
+    if num is None and den is None:
+        return None
+    if num is None or den is None:
+        raise ValueError("a time base is time_base_num and time_base_den, both or neither")
+    try:
+        return TimeBase(num=num, den=den)
+    except PydanticValidationError as exc:
+        raise ValueError(f"time base {num}/{den}: {exc.errors()[0]['msg']}") from exc
 
 
 def _a_range(char_start: int, char_end: int) -> None:
@@ -101,8 +117,13 @@ class NewAnnotation(BaseModel):
     height: float = 0.0
     rotation: float = 0.0
     polygon: list[float] = Field(default_factory=list)
-    t_start: Seconds = 0.0
-    t_end: Seconds = 0.0
+    #: WHEN, on a recording or a film: its first and last unit (a frame, a sample), both or neither: a shape on a picture
+    #: or a text has no time. The units are the item's, whose time base its dataset declares (`annotator.item_time`); a
+    #: client need not state it, and one it states, ``time_base_num / time_base_den`` seconds, must be the item's.
+    time_start: Unit | None = None
+    time_end: Unit | None = None
+    time_base_num: Term | None = None
+    time_base_den: Term | None = None
     text: Annotated[Text, Field(max_length=MAX_TEXT)] = ""
     label: Annotated[Text, Field(max_length=128)] = ""
     status: RowStatus = "accepted"
@@ -144,9 +165,20 @@ class NewAnnotation(BaseModel):
             raise ValueError("only a model's row names a model version")
         return self
 
+    @property
+    def time_base(self) -> TimeBase | None:
+        """The time base the row names, once its validators passed."""
+        return time_base_of(self.time_base_num, self.time_base_den)
+
     @model_validator(mode="after")
     def _a_stretch_ends_after_it_starts(self) -> Self:
-        _ends_after_it_starts(self.t_start, self.t_end)
+        base = time_base_of(self.time_base_num, self.time_base_den)
+        if (self.time_start is None) != (self.time_end is None):
+            raise ValueError("a shape's time is time_start and time_end, both or neither")
+        if base is not None and self.time_start is None:
+            raise ValueError("a shape with no time states no time base")
+        if self.time_start is not None and self.time_end is not None:
+            _ends_after_it_starts(self.time_start, self.time_end)
         # -1 on both ends is a row that is no span; a span's range is two offsets, the end not before the start.
         if (self.char_start, self.char_end) != (-1, -1):
             if self.char_start < 0 or self.char_end < 0:
@@ -169,17 +201,24 @@ class GeometryEdit(BaseModel):
 
 
 class TemporalEdit(BaseModel):
-    """A resized audio/video SEGMENT — its times only, keyed by id (waveform region drag)."""
-
-    model_config = FINITE
+    """A moved or resized stretch of a recording or a film: its first and last unit of the item, keyed by id (a region's
+    edge dragged, a keyframe moved). A time base it states must be the item's (`annotator.item_time`)."""
 
     id: RowId
-    t_start: Seconds
-    t_end: Seconds
+    time_start: Unit
+    time_end: Unit
+    time_base_num: Term | None = None
+    time_base_den: Term | None = None
+
+    @property
+    def time_base(self) -> TimeBase | None:
+        """The time base the edit states, if it states one."""
+        return time_base_of(self.time_base_num, self.time_base_den)
 
     @model_validator(mode="after")
     def _a_stretch_ends_after_it_starts(self) -> Self:
-        _ends_after_it_starts(self.t_start, self.t_end)
+        time_base_of(self.time_base_num, self.time_base_den)
+        _ends_after_it_starts(self.time_start, self.time_end)
         return self
 
 
@@ -303,9 +342,13 @@ EMPTY_SCHEMA = pa.schema(
         ("height", pa.float32()),
         ("rotation", pa.float32()),
         ("polygon", pa.list_(pa.float32())),
-        # temporal facet — audio segments + a shape pinned to a video moment (seconds)
-        ("t_start", pa.float32()),
-        ("t_end", pa.float32()),
+        # temporal facet — a region of a recording, a keyframe or a shape pinned to a frame of a film: its first and last
+        # unit (a frame, a sample) and the item's time base, one unit being `time_base_num / time_base_den` seconds; all
+        # four null on a row with no time (`workbench.media_time`).
+        ("time_start", pa.int64()),
+        ("time_end", pa.int64()),
+        ("time_base_num", pa.int32()),
+        ("time_base_den", pa.int32()),
         ("text", pa.string()),
         # TEXTUAL facet — a span INTO another row's `text`: `parent_id` is the row the span sits inside, by ID, never an
         # index (rows renumber on every reload), and -1 on both offsets is a row that is no span.
