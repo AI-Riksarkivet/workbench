@@ -41,12 +41,13 @@ BASE = "/api/datasets/archive~field/tables"
 
 
 def _points() -> pa.Table:
-    """Ten rows on a line, in two kinds; their vectors lie in two clusters along the first axis."""
+    """Ten rows on a line, in two kinds, the kind a dictionary of its names as a published label's class is; their
+    vectors lie in two clusters along the first axis."""
     vectors = [[10.0 + i * 0.1, 0.2 * (i % 2), 0.0] if i < 5 else [-10.0 - i * 0.1, 0.2 * (i % 2), 0.0] for i in range(10)]
     return pa.table(
         {
             "name": [f"p{i}" for i in range(10)],
-            "kind": ["a"] * 5 + ["b"] * 5,
+            "kind": pa.array(["a"] * 5 + ["b"] * 5).dictionary_encode().cast(pa.dictionary(pa.int32(), pa.string())),
             "east": pa.array([float(i * 1000) for i in range(10)]),
             "north": pa.array([float(-i) for i in range(10)]),
             "heat": pa.array([None, *[float(i) for i in range(1, 30, 3)]][:10]),

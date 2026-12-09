@@ -64,7 +64,7 @@ The schema's metadata also carries `annotation.project_id`, `annotation.publish_
 
 ## The format's version
 
-The rows below are **label format version 2**, named in the schema's metadata as `annotation.format_version` (`"2"`, as
+The rows below are **label format version 3**, named in the schema's metadata as `annotation.format_version` (`"3"`, as
 schema metadata is a string map). The number moves with any change to what the rows say, and it is the same number the
 workbench's draft of each item and the wire table its canvas reads name (`annotator.projects.label_format`). A table's
 create fixes it: a later insert does not replace a Lance table's schema metadata and compaction keeps it (measured on
@@ -72,14 +72,15 @@ pylance 15.0.0), so every version of a published table names the format it was c
 same way, and a `huggingface` export's card says it too.
 
 ```python
-assert ds.schema.metadata[b"annotation.format_version"] == b"2"
+assert ds.schema.metadata[b"annotation.format_version"] == b"3"
 ```
 
 A table with no `annotation.format_version` key predates versioning and is test data: nothing is published before
 production, and no reader is kept for it. Inside the workbench, every draft names its version: the annotator's database
 holds each to one (the release's migration, schema revision 4, moves every draft to version 2: a time on an audio or a
-video item becomes whole microseconds in the time base 1/1000000, and a time on any other item is dropped), its store
-refuses a draft naming none or another, by name, and the app refuses a wire table or a draft that does.
+video item becomes whole microseconds in the time base 1/1000000, and a time on any other item is dropped; revision 5
+moves it to version 3, whose drafts hold what version 2's do, § Class), its store refuses a draft naming none or
+another, by name, and the app refuses a wire table or a draft that does.
 
 ## The rows
 
@@ -114,7 +115,7 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 | --- | --- | --- |
 | `annotation_id` | string | the label's id, which `parent_id` and `links` refer to; `''` on a `none` row |
 | `shape_type` | string | `bbox`, `polygon`, `mask`, `keypoint`, `polyline`, `segment`, `tag`, `text`, or `none` |
-| `label` | string | its class |
+| `label` | dictionary (int32, string) | its class, a dictionary of the class names (§ Class) |
 | `attributes` | JSON | the class's typed attributes as the ontology declares them (`{}` for none), filterable with `json_get_*` |
 | `links` | JSON | the relations leaving this label, `[{"name", "to"}]`, `to` an `annotation_id` of the same publish |
 | `group` | string | a group the label belongs to: a video track's id |
@@ -189,6 +190,31 @@ A label kept in label format 1's float seconds was moved to microseconds (time b
 schema migration, where it was placed in time (a recording's region, a film's drawn shape); every other row lost its
 time. It is read in its item's base, at the unit whose start is nearest, wherever that base is first known: the canvas's
 read, a save, an import, or the publish, which reads it as the publisher for an item no door has read since.
+
+### Class
+
+A label's class, `label`, is a dictionary-encoded string: Arrow's `dictionary<values=string, indices=int32>`, which
+Lance names `dict:string:int32:false` (rask's `lance_docs`, `lance/format/table/schema.md` § Dictionary Type). Each
+class name is held once and each row holds its index into the names, and every reader reads names: `to_pylist()` gives
+the class's name, `datasets` a string, and a filter names the class as text (`filter="label = 'ship'"`). Nothing else
+maps an index to a class, so there is no mapping to lose. A label with no class holds the name `''`, and a `none` row
+holds null.
+
+Each version a publish wrote carries the dictionary of its own batch's classes, so a table published in several batches
+reads back as one chunk per batch, each with its own dictionary and each row its own name; a reader that wants one index
+space for the whole column unifies them (`table.unify_dictionaries()`, or `combine_chunks()`), and a reader that compares
+names needs nothing. Lance keeps the type through every insert and compaction (measured on pylance 15.0.0 with pyarrow
+25.0.0, 2026-12-09, through a lance-namespace directory catalog's doors). What becomes of a batch of plain strings is the
+writer's door's: Lance's own append and the directory catalog's insert refuse it (`Append with different schema`), while
+rask's `InsertIntoTable` casts a batch to the table's schema before it writes, so there the batch is stored as the
+column's dictionary (`services/catalog/src/catalog/services/tables/writes.py` in rask).
+
+What it costs: nothing on disk, where Lance dictionary-encodes a repeated string by itself (100,000 rows of 20 classes:
+264,568 bytes of data files against 264,549 for plain strings, reading the column in 1.3 ms either way), and a fifth of
+the Arrow a reader holds in memory or receives (405 KB against 1,970 KB). And one thing it gives up: Lance builds no
+scalar or full-text index on a dictionary column (BITMAP, BTREE and INVERTED are each refused, measured on pylance 15.0.0,
+2026-12-09), so a filter on `label` scans the column rather than an index; at a published table's sizes that scan is the
+1.3 ms read above. The draft inside the workbench keeps the name on each shape.
 
 **Text spans** (`shape_type` `text`): a row with `text` and no `parent_id` is a line or an item's own text; a span is a
 row whose `parent_id` names that row's `annotation_id`, with `char_start` and `char_end` the span's offsets into its

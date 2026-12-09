@@ -12,6 +12,7 @@ import { LABEL_FORMAT } from '@workbench/labeling/label-format';
 import { mayReadWork, type Draft, type Fault, type Row, type Task } from './mock-projects';
 import {
 	DataType,
+	Dictionary,
 	Field,
 	Float32,
 	Int32,
@@ -41,7 +42,8 @@ const COLUMNS: [string, DataType][] = [
 	['parent_id', new Utf8()],
 	['char_start', new Int32()],
 	['char_end', new Int32()],
-	['label', new Utf8()],
+	// The class, a dictionary of its names (label format 3, `annotator.projects.label_format.class_type`).
+	['label', new Dictionary(new Utf8(), new Int32())],
 	['status', new Utf8()],
 	['source', new Utf8()],
 	['reviewer', new Utf8()],

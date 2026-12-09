@@ -65,14 +65,14 @@ def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_
 
     draft = work_client.get("/tasks/t1/draft").json()
     rows, version = _rows(work_client)
-    wire = pa.ipc.open_stream(work_client.get(UNIT, params=QUERY).content).schema.metadata
+    wire = pa.ipc.open_stream(work_client.get(UNIT, params=QUERY).content).read_all()
     with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
         stored = conn.execute("SELECT document -> 'format_version' FROM drafts WHERE task_id = 't1'").fetchone()
     # The shared contract file, read as the published OpenAPI document is: the app's image builds the frontend tree alone
     # and the annotator's image the Python tree alone, so neither plane can import the other's copy of the version.
     app = json.loads(APP_LABEL_FORMAT.read_text())
 
-    assert (stored, draft["format_version"], wire[FORMAT_VERSION_KEY.encode()]) == (
+    assert (stored, draft["format_version"], wire.schema.metadata[FORMAT_VERSION_KEY.encode()]) == (
         (LABEL_FORMAT_VERSION,),
         LABEL_FORMAT_VERSION,
         str(LABEL_FORMAT_VERSION).encode(),
@@ -85,17 +85,19 @@ def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_
         ("a", "answer", 0.0, {"order": "2"}, "anon"),
     ]
     assert version == "3"
-    assert [(r["doc_id"], r["chunk_id"], r["id"], r["task_id"], r["links"], r["metadata"]) for r in rows] == [
-        ("a" * 16, 19, "q", "t1", '[{"name":"answered_by","to_shape":"a"}]', "{}"),
-        ("a" * 16, 19, "a", "t1", "[]", '{"order":"2"}'),
+    assert [(r["doc_id"], r["chunk_id"], r["id"], r["task_id"], r["label"], r["links"], r["metadata"]) for r in rows] == [
+        ("a" * 16, 19, "q", "t1", "question", '[{"name":"answered_by","to_shape":"a"}]', "{}"),
+        ("a" * 16, 19, "a", "t1", "answer", "[]", '{"order":"2"}'),
     ]
+    # The class is a dictionary of the names on the wire, and the draft keeps the names themselves.
+    assert wire.schema.field("label").type == pa.dictionary(pa.int32(), pa.string()), "the wire table's class is not dictionary-encoded"
 
     with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
-        conn.execute("UPDATE drafts SET document = jsonb_set(document, '{format_version}', '3') WHERE task_id = 't1'")
+        conn.execute("UPDATE drafts SET document = jsonb_set(document, '{format_version}', %s) WHERE task_id = 't1'", (str(LABEL_FORMAT_VERSION + 1),))
     refused = work_client.get("/tasks/t1/draft")
     assert (refused.status_code, refused.json()["detail"]) == (
         409,
-        f"the draft of task t1 is label format 3, and this annotator reads label format {LABEL_FORMAT_VERSION}",
+        f"the draft of task t1 is label format {LABEL_FORMAT_VERSION + 1}, and this annotator reads label format {LABEL_FORMAT_VERSION}",
     )
 
 

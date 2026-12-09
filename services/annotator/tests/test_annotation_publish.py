@@ -224,7 +224,7 @@ def test_table_metadata_is_strings_naming_the_ontology_and_how_many_rows_make_th
         "annotation.review_required": "true",
         "annotation.label_classes": "person,ship",
         "annotation.task_kind": "reading-order",
-        "annotation.format_version": "2",
+        "annotation.format_version": "3",
     }
 
 

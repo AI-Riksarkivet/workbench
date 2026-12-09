@@ -52,7 +52,7 @@ from viewer.services.find_fetch import (
     require_current,
     whole_fragments,
 )
-from viewer.services.plain_rows import at_version
+from viewer.services.plain_rows import at_version, cut_text
 from viewer.services.points import PointsChunk, encode_points, points_plan
 from workbench.arrow_answers import (
     CLOSED_TEXT,
@@ -71,6 +71,7 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, request_digest
 from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
+from workbench.lancekit.introspect import is_text_type
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
 from workbench.lancekit.predicate import or_
 from workbench.lancekit.registry import DatasetHandle, table_dataset
@@ -397,7 +398,9 @@ def read_hits(
     if text_max is not None:
         # Backquoted, as pylance's SQL names a column (`plain_rows._projection`); a name holding a backtick is read whole.
         projection = {
-            name: f"left(`{name}`, {text_max})" if _is_text(schema.field(name)) and "`" not in name else (f"`{name}`" if "`" not in name else name)
+            name: cut_text(f"`{name}`", text_max, dictionary=pa.types.is_dictionary(schema.field(name).type))
+            if is_text_type(schema.field(name).type) and "`" not in name
+            else (f"`{name}`" if "`" not in name else name)
             for name in read
         }
     table = ds.to_table(columns=projection, filter=filter, limit=limit, offset=offset)
@@ -411,8 +414,14 @@ def read_hits(
     return with_metadata(table, **metadata) if metadata else table
 
 
-def _is_text(field: pa.Field) -> bool:
-    return pa.types.is_string(field.type) or pa.types.is_large_string(field.type) or pa.types.is_string_view(field.type)
+def _cut(column: pa.ChunkedArray, chars: int) -> pa.ChunkedArray:
+    """``column``'s text cut to ``chars``: a dictionary's words are cut, its codes kept (Arrow's slice kernel takes no
+    dictionary, measured on pyarrow 25.0.0)."""
+    options = pc.SliceOptions(0, chars)
+    if not pa.types.is_dictionary(column.type):
+        return compute("utf8_slice_codeunits", column, options=options)
+    chunks = [pa.DictionaryArray.from_arrays(chunk.indices, compute("utf8_slice_codeunits", chunk.dictionary, options=options)) for chunk in column.chunks]
+    return pa.chunked_array(chunks, column.type)
 
 
 def finalize_hits(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
@@ -441,8 +450,8 @@ def _listed(rows: pa.Table) -> pa.Table:
     cut = metadata.get(b"cut_at")
     if cut is not None:
         for index, field in enumerate(rows.schema):
-            if _is_text(field):
-                rows = rows.set_column(index, field, compute("utf8_slice_codeunits", rows.column(index), options=pc.SliceOptions(0, int(cut))))
+            if is_text_type(field.type):
+                rows = rows.set_column(index, field, _cut(rows.column(index), int(cut)))
     return with_metadata(rows, binary=[*binary, *joined]) if joined else rows
 
 

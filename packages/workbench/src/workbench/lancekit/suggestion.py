@@ -39,18 +39,11 @@ ALIGNMENT_SAMPLE_ROWS = 4
 #: The most columns one suggestion samples: a read per column, so the reads a suggestion makes are bounded.
 COLUMNS_SAMPLED = 32
 
-_TEXT_TYPES = frozenset({"string", "large_string"})
-#: A column whose values may be JSON: text, or Arrow's JSON extension type.
-_JSON_TYPES = _TEXT_TYPES | {"extension<arrow.json>"}
+#: Arrow's JSON extension type, whose values may be JSON as a text column's may.
+_JSON_TYPE = "extension<arrow.json>"
 _FLOAT_TYPES = frozenset({"float", "double", "halffloat"})
 _INTEGER_TYPES = frozenset({"int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"})
 _NUMBER_TYPES = _FLOAT_TYPES | _INTEGER_TYPES
-_KINDS: Mapping[ValueKind, frozenset[str]] = {
-    "text": _TEXT_TYPES,
-    "integer": _INTEGER_TYPES,
-    "number": _NUMBER_TYPES,
-    "key": _TEXT_TYPES | _INTEGER_TYPES,
-}
 _FILTER_INDEXES = frozenset({"BTree", "Bitmap"})
 _MEDIA_KINDS: tuple[MediaKind, ...] = ("image", "audio", "video")
 
@@ -341,7 +334,24 @@ def _scalar(column: ColumnInfo) -> bool:
 
 def _of_kind(info: TableInfo, name: str, kind: ValueKind) -> bool:
     column = info.column(name)
-    return column is not None and column.arrow_type in _KINDS[kind]
+    return column is not None and _is_kind(column, kind)
+
+
+def _is_kind(column: ColumnInfo, kind: ValueKind) -> bool:
+    """Whether ``column`` holds values of ``kind``: text is any Arrow text, a dictionary of names among it."""
+    match kind:
+        case "text":
+            return column.text
+        case "integer":
+            return column.arrow_type in _INTEGER_TYPES
+        case "number":
+            return column.arrow_type in _NUMBER_TYPES
+        case "key":
+            return column.text or column.arrow_type in _INTEGER_TYPES
+
+
+def _may_be_json(column: ColumnInfo) -> bool:
+    return column.text or column.arrow_type == _JSON_TYPE
 
 
 def _shaped(info: TableInfo | None, columns: Mapping[str, ValueKind]) -> bool:
@@ -358,7 +368,7 @@ def _mime_pairs(info: TableInfo) -> dict[str, str]:
     """Each blob of a table and the media type column paired with it: the text column named after it, else, for the one
     blob no column is named after, the one media type column (``mime`` or ``<anything>_mime``) no other blob is paired
     with."""
-    texts = {c.name for c in info.columns if c.arrow_type in _TEXT_TYPES}
+    texts = {c.name for c in info.columns if c.text}
     blobs = [c.name for c in info.columns if c.is_blob]
     pairs = {blob: named for blob in blobs if (named := _named_mime(blob, texts)) is not None}
     unpaired = [blob for blob in blobs if blob not in pairs]
@@ -380,7 +390,7 @@ def _full_text_columns(info: TableInfo) -> list[str]:
 def _alignment_candidates(info: TableInfo) -> list[str]:
     """The columns of a table that could hold word alignments: text or JSON, and no key, media type or full-text column."""
     claimed = {*_identifiers(info), *_mime_pairs(info).values(), *_full_text_columns(info)}
-    return [c.name for c in info.columns if c.arrow_type in _JSON_TYPES and c.name not in claimed]
+    return [c.name for c in info.columns if _may_be_json(c) and c.name not in claimed]
 
 
 def sampled_columns(tables: Mapping[str, TableInfo]) -> list[tuple[str, str, int]]:
@@ -440,14 +450,14 @@ def _kind(sample: Sequence[str] | None) -> Choice[MediaKind]:
 def _labels(info: TableInfo, aside: set[str]) -> list[str]:
     """A table's text columns that could name a row: no key or media type column, and none in ``aside``."""
     claimed = {*_identifiers(info), *_mime_pairs(info).values(), *aside}
-    return [c.name for c in info.columns if c.arrow_type in _TEXT_TYPES and c.name not in claimed]
+    return [c.name for c in info.columns if c.text and c.name not in claimed]
 
 
 def _details(info: TableInfo, aside: set[str]) -> list[str]:
     """A table's text and number columns that could be shown beside a row: no key or media type column, and none in
     ``aside``."""
     claimed = {*_identifiers(info), *_mime_pairs(info).values(), *aside}
-    return [c.name for c in info.columns if c.arrow_type in _TEXT_TYPES | _NUMBER_TYPES and c.name not in claimed]
+    return [c.name for c in info.columns if (c.text or c.arrow_type in _NUMBER_TYPES) and c.name not in claimed]
 
 
 def _documents(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str], Sequence[str]]) -> list[DocumentOption]:
@@ -458,7 +468,7 @@ def _documents(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str]
             continue
         blobs = [c.name for c in info.columns if c.is_blob]
         mimes = _mime_pairs(info)
-        texts = {c.name for c in info.columns if c.arrow_type in _TEXT_TYPES}
+        texts = {c.name for c in info.columns if c.text}
         thumbnails = [b for b in blobs if _THUMBNAIL.search(b.lower())] if len(blobs) > 1 else []
         thumbnail = pick(thumbnails, Reason.THUMBNAIL_NAME)
         thumbnail_mime = mimes.get(thumbnail.value) if thumbnail.value else None
@@ -564,7 +574,7 @@ def _filterable(info: TableInfo, aside: set[str]) -> ListChoice[str]:
     index, `search.services.filters`), and the topic filter where the table has topic layers."""
     indexed = sorted({i.columns[0] for i in info.indexes if i.index_type in _FILTER_INDEXES and len(i.columns) == 1})
     claimed = {*_mime_pairs(info).values(), *aside}
-    columns = [c.name for c in info.columns if c.arrow_type in _TEXT_TYPES | _INTEGER_TYPES | {"bool"} and c.name not in claimed]
+    columns = [c.name for c in info.columns if (c.text or c.arrow_type in _INTEGER_TYPES or c.arrow_type == "bool") and c.name not in claimed]
     if capability_tables.topic_layer_columns([c.name for c in info.columns]):
         columns.append(capability_tables.TOPIC_FILTER)
     if indexed:
@@ -642,7 +652,7 @@ def _topics(tables: Mapping[str, TableInfo]) -> Choice[str]:
         for name, info in sorted(tables.items())
         if _shaped(info, capability_tables.TOPIC_COLUMNS)
         for c in info.columns
-        if c.arrow_type in _JSON_TYPES and c.name not in counts
+        if _may_be_json(c) and c.name not in counts
     ]
     return pick(found, Reason.TOPIC_TREE_COLUMNS)
 
@@ -657,7 +667,7 @@ def _graphs(tables: Mapping[str, TableInfo]) -> Choice[GraphOption]:
         if prefix == name or not all(_shaped(tables.get(f"{prefix}{suffix}"), columns) for suffix, columns in capability_tables.GRAPH_TABLES.items()):
             continue
         chunks = tables[f"{prefix}{capability_tables.GRAPH_CHUNKS_SUFFIX}"]
-        titles = [c.name for c in chunks.columns if c.arrow_type in _TEXT_TYPES and c.name not in read]
+        titles = [c.name for c in chunks.columns if c.text and c.name not in read]
         # Which of them names a clip no table says, as with a row's title: asked, even where one column is left.
         found.append(GraphOption(entities=name, clip_title=_asked(titles, Reason.GRAPH_CHUNK_COLUMNS) if titles else pick([], Reason.GRAPH_CHUNK_COLUMNS)))
     return pick(found, Reason.GRAPH_TABLES)

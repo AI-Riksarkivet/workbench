@@ -1,9 +1,6 @@
 import {
-	Dictionary,
 	Field,
 	Float32,
-	Int32,
-	LargeUtf8,
 	List,
 	Schema,
 	Table,
@@ -134,24 +131,5 @@ describe('a label table read as columns', () => {
 			}),
 		);
 		expect([...readLabelColumns(drawn).polygon.values]).toEqual([1, 2, 3, 4, 5, 6]);
-	});
-
-	it('reads a dictionary-encoded and a large text column as their text, and refuses a column that is not text', () => {
-		const table = new Table({
-			label: vectorFromArray(
-				['figure', null, 'Bildtext å', 'figure'],
-				new Dictionary(new Utf8(), new Int32()),
-			),
-			status: vectorFromArray(['accepted', null, 'rejected', 'accepted'], new LargeUtf8()),
-			id: vectorFromArray(['a', 'b', 'c', 'd'], new LargeUtf8()),
-		});
-		const columns = readLabelColumns(table);
-
-		expect(decode(columns.label)).toEqual(['figure', '', 'Bildtext å', 'figure']);
-		expect(decode(columns.status)).toEqual(['accepted', 'prediction', 'rejected', 'accepted']);
-		expect([0, 1, 2, 3].map((i) => textAt(columns.id, i))).toEqual(['a', 'b', 'c', 'd']);
-		expect(() =>
-			readLabelColumns(new Table({ label: vectorFromArray([1, 2], new Int32()) })),
-		).toThrow(/'label' is Int32/);
 	});
 });

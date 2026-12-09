@@ -47,7 +47,7 @@ import pyarrow.compute as pc
 from pydantic import BaseModel, Field
 
 from viewer.core.config import DERIVED_BUILD_BYTES
-from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnKind, ColumnView, quote_column
+from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnKind, ColumnView, cut_text, quote_column
 from workbench.arrow_answers import arrow_body, dictionary_encoded, part
 from workbench.arrow_ipc import decode_arrow_body, encode_arrow_stream
 from workbench.exceptions import ServiceUnavailableError, ValidationError
@@ -209,7 +209,9 @@ def _read_as(column: ColumnView, chars: int | None = None) -> str:
     """What a read takes of ``column``: a text cell cut to one more than ``chars`` (so a cut cell says so), anything
     else whole; the name quoted by the plain rows' one quoting."""
     quoted = quote_column(column.name)
-    return f"left({quoted}, {chars + 1})" if chars is not None and column.kind is ColumnKind.TEXT else quoted
+    if chars is None or column.kind is not ColumnKind.TEXT:
+        return quoted
+    return cut_text(quoted, chars + 1, dictionary=column.arrow_type.startswith("dictionary<"))
 
 
 def _take(ds: lance.LanceDataset, positions: list[int], projection: dict[str, str]) -> pa.Table:

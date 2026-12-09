@@ -13,7 +13,7 @@ import pyarrow as pa
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic import ValidationError as PydanticValidationError
 
-from annotator.projects.label_format import format_metadata
+from annotator.projects.label_format import class_type, format_metadata
 from annotator.projects.models import MODEL_SOURCE, PROPOSED, Link, ShapeType
 from annotator.text import MAX_ID, MAX_MASK, MAX_METADATA, MAX_TEXT, Id, Name, Text
 from workbench.media_time import Term, TimeBase, Unit
@@ -355,7 +355,8 @@ EMPTY_SCHEMA = pa.schema(
         ("parent_id", pa.string()),
         ("char_start", pa.int32()),
         ("char_end", pa.int32()),
-        ("label", pa.string()),
+        # The class, a dictionary of its names (`annotator.projects.label_format.class_type`).
+        ("label", class_type()),
         ("status", pa.string()),
         ("source", pa.string()),
         ("reviewer", pa.string()),

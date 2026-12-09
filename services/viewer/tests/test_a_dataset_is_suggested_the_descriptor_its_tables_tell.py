@@ -30,8 +30,10 @@ from workbench.lancekit import registry
 def lakehouse(tmp_path: Path) -> Path:
     root = tmp_path / "lake"
     write_films(root, ["acme", "films"])
-    keyed = pa.schema([pa.field("id", pa.int64(), nullable=False, metadata={"lance-schema:unenforced-primary-key": "true"}), pa.field("note", pa.utf8())])
-    write_table(root, ["acme", "keyed", "items"], pa.table({"id": [1, 2], "note": ["a", "b"]}, schema=keyed))
+    # The note is a dictionary of its names, as a published label's class is: text to every role that reads text.
+    note = pa.dictionary(pa.int32(), pa.string())
+    keyed = pa.schema([pa.field("id", pa.int64(), nullable=False, metadata={"lance-schema:unenforced-primary-key": "true"}), pa.field("note", note)])
+    write_table(root, ["acme", "keyed", "items"], pa.table({"id": [1, 2], "note": pa.array(["a", "b"]).dictionary_encode().cast(note)}, schema=keyed))
     # Each table's own key is `id`, and a chunk names its video by `video_id`: no relation a name proves.
     clip = pa.schema([pa.field("id", pa.utf8()), pa.field("media_mime", pa.utf8()), lance.blob_field("media_blob")])
     write_table(
@@ -204,7 +206,13 @@ def test_a_bare_id_each_table_holds_is_never_the_relation_and_an_unproven_one_is
 
 
 def test_a_table_created_with_a_primary_key_has_its_key_stated(client: TestClient) -> None:
-    assert _suggestion(client, "acme$keyed")["search"]["value"]["key_fields"] == stated(["id"], "primary-key")
+    search = _suggestion(client, "acme$keyed")["search"]["value"]
+
+    assert (search["key_fields"], search["title"], search["filterable"]["candidates"]) == (
+        stated(["id"], "primary-key"),
+        asked("text-columns", "note"),
+        ["id", "note"],
+    )
 
 
 def test_a_table_the_reader_is_refused_contributes_nothing_and_is_not_named(client: TestClient, lakehouse: Path, monkeypatch: pytest.MonkeyPatch) -> None:

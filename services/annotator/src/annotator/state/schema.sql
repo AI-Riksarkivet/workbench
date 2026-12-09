@@ -283,6 +283,10 @@ UPDATE tasks t SET document = jsonb_set(t.document, '{prediction}',
         annotator_shapes_in_label_format_2(t.document -> 'prediction', t.document #>> '{media,kind}'))
     WHERE jsonb_path_exists(t.document, '$$.prediction[*] ? (exists(@.t_start) || exists(@.t_end))');
 
+-- Label format 3 carries a label's class in the wire table and the published table as a dictionary of its names; a draft
+-- holds each shape's class as its name, as in format 2, so a draft of format 2 is one of format 3 with its version named.
+UPDATE drafts SET document = jsonb_set(document, '{format_version}', '3') WHERE document ->> 'format_version' = '2';
+
 -- A judge's verdict on one submission (`annotator.judgement`, ADR 0026): what a model the project names disagreed with
 -- among the labels submitted, and what the reviewer then decided. A row of its own, written beside the task and never to
 -- it: no item moves because of a judge. One per submission (the task and the instant it was submitted), so a resubmitted

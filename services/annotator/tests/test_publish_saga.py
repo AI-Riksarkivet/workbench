@@ -108,9 +108,13 @@ class _Publisher:
         return None
 
 
+#: The classes the items' shapes take in turn, so a publish of an item a batch writes batches of another class each.
+CLASSES = ("seal", "ship")
+
+
 async def _publishing(store: AnnotatorStore, *tasks: tuple[str, TaskState, int, str | None, int | None], publish: bool = True) -> str:
     """A project whose tasks are `(id, terminal state, shapes drawn, captured table, captured version)`, frozen and
-    taken through the `publish` transition, as a person drives it."""
+    taken through the `publish` transition, as a person drives it, the shapes of each item of the next of `CLASSES`."""
     project = AnnotationProject(tenant="acme", slug="vasa", state=ProjectState.LABELING)
     await store.create_project(project)
     await store.send_tasks(
@@ -127,10 +131,10 @@ async def _publishing(store: AnnotatorStore, *tasks: tuple[str, TaskState, int, 
             for task_id, _state, _shapes, table, version in tasks
         ],
     )
-    for task_id, state, shapes, _table, _version in tasks:
+    for n, (task_id, state, shapes, _table, _version) in enumerate(tasks):
         await store.fire_task(task_id, event="claim", actor="gina")
         if shapes:
-            drawn = [Shape(shape_type="bbox", x=1.0, y=1.0, width=1.0, height=1.0) for _ in range(shapes)]
+            drawn = [Shape(shape_type="bbox", x=1.0, y=1.0, width=1.0, height=1.0, label=CLASSES[n % len(CLASSES)]) for _ in range(shapes)]
             await store.change_draft(task_id, author="gina", change=lambda _current, _now, drawn=drawn: (drawn, []), base_revision=0)
         if state is TaskState.SKIPPED:
             await store.fire_task(task_id, event="skip", actor="gina")
@@ -695,6 +699,10 @@ async def test_a_publish_of_several_batches_writes_each_once_and_the_lakehouse_h
     assert record is not None and (record.version, record.versions, out.batches_written) == (4, [1, 2, 3, 4], 4)
     assert (table.version, table.count_rows(), table.schema.metadata[b"annotation.row_count"]) == (4, 4, b"4")
     assert table.schema.metadata[FORMAT_VERSION_KEY.encode()] == str(LABEL_FORMAT_VERSION).encode(), "the published table names no label format version"
+    # Each insert carried a dictionary of its own batch's class, and the table holds the class as a dictionary still.
+    classes = table.to_table(columns=["task_id", "label"])
+    assert classes.schema.field("label").type == pa.dictionary(pa.int32(), pa.string()), "the published table's class is not dictionary-encoded"
+    assert sorted(classes.to_pylist(), key=lambda row: row["task_id"]) == [{"task_id": f"t{i}", "label": CLASSES[i % 2]} for i in range(4)]
     published = [w for w in lakehouse.applied() if w.object_id != "annotations"]
     assert [w.door for w in published] == ["namespace/create", "table/create", "table/insert", "table/insert", "table/insert"]
     assert len({w.key for w in published}) == 5, "two writes shared a key"

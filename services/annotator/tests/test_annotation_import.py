@@ -57,8 +57,13 @@ def ontology(**kw: object) -> LabelOntology:
 
 
 def test_a_canonical_row_becomes_a_draft_shape() -> None:
+    """Its class a dictionary of names, as the wire table and a published table carry it (label format 3)."""
+    canonical = pa.schema(
+        [("id", pa.string()), ("shape_type", pa.string()), ("label", pa.dictionary(pa.int32(), pa.string()))]
+        + [(n, pa.float32()) for n in ("x", "y", "width", "height")]
+    )
     shapes, links = shapes_from_ipc(
-        ipc([{"id": "a1", "shape_type": "bbox", "label": "figure", "x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0}]),
+        ipc([{"id": "a1", "shape_type": "bbox", "label": "figure", "x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0}], canonical),
         ontology=ontology(),
         max_bytes=_BODY_LIMIT,
     )

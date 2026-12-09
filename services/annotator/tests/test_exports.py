@@ -175,6 +175,7 @@ def test_a_lance_export_writes_the_rows_a_lakehouse_publish_writes_under_its_tar
     assert _without_publish(table.to_pylist()) == _publish_rows(client, store, project_id)
     assert set(table.column("publish_id").to_pylist()) == {export["export_id"]}
     assert table.schema.metadata[FORMAT_VERSION_KEY.encode()] == str(LABEL_FORMAT_VERSION).encode(), "the export names no label format version"
+    assert table.schema.field("label").type == pa.dictionary(pa.int32(), pa.string()), "the export's class is not dictionary-encoded"
     assert table.select(["time_start", "time_end", "time_base_num", "time_base_den"]).to_pylist() == [
         {"time_start": 269_999, "time_end": 269_999, "time_base_num": 1, "time_base_den": 25}
     ] * 2 + [{"time_start": None, "time_end": None, "time_base_num": None, "time_base_den": None}], "the export holds a label's frame as publish does"

@@ -119,27 +119,29 @@ def _health(caller: LakehouseCaller, state: AppState, dataset: str | None) -> He
     )
 
 
-def _column_kind(arrow_type: str) -> ColumnKind | None:
-    """Friendly filter kind for a discovered Arrow type (None = not filterable).
+def _column_kind(column: ColumnInfo) -> ColumnKind | None:
+    """Friendly filter kind for a discovered column (None = not filterable).
 
-    Works on the stringified type carried by :class:`ColumnInfo`; list/struct/binary/json fall
+    Text is the column's own reading of its type (a dictionary of names is text, which a filter's equality reads as its
+    names); otherwise works on the stringified type carried by :class:`ColumnInfo`; list/struct/binary/json fall
     through to None because they can't appear in a SQL filter anyway.
     """
+    arrow_type = column.arrow_type
+    if column.text:
+        return ColumnKind.text
     if arrow_type == "bool":
         return ColumnKind.boolean
     if arrow_type.startswith(("int", "uint")) or arrow_type in {"float", "double", "halffloat"}:
         return ColumnKind.number
     if arrow_type.startswith(("timestamp", "date32", "date64", "time32", "time64", "duration")):
         return ColumnKind.time
-    if arrow_type in {"string", "large_string", "string_view"}:
-        return ColumnKind.text
     return None
 
 
 def _filterable(column: ColumnInfo, exclude: set[str]) -> ColumnKind | None:
     if column.name in exclude or column.vector_dim is not None or column.is_blob:
         return None
-    return _column_kind(column.arrow_type)
+    return _column_kind(column)
 
 
 @router.get("/columns", dependencies=[READS_DATASET])

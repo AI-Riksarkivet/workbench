@@ -24,12 +24,21 @@ if TYPE_CHECKING:
     from lance.lance import IndexDescription
 
 
+def is_text_type(data_type: pa.DataType) -> bool:
+    """Whether a column of ``data_type`` holds text: ``string``, ``large_string`` or ``string_view``, or a dictionary of
+    one, whose values are its names (a published label's class is one); a reader reads each as text."""
+    values = data_type.value_type if pa.types.is_dictionary(data_type) else data_type
+    return pa.types.is_string(values) or pa.types.is_large_string(values) or pa.types.is_string_view(values)
+
+
 class ColumnInfo(BaseModel):
     name: str
     arrow_type: str
     nullable: bool
     vector_dim: int | None = None
     is_blob: bool = False
+    #: Whether the column holds text (:func:`is_text_type`), a dictionary of names among it.
+    text: bool = False
 
 
 class IndexInfo(BaseModel):
@@ -68,6 +77,7 @@ def _column_info(field: pa.Field) -> ColumnInfo:
         nullable=field.nullable,
         vector_dim=dim,
         is_blob=is_blob_field(field),
+        text=is_text_type(field.type),
     )
 
 

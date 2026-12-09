@@ -92,7 +92,7 @@ Three things found while reading the app:
 | Each TypeGPU canvas makes and destroys its own device | `gpu/webgpu.ts` `acquireGpuCanvas`, `rects.ts` `destroy` |
 | TypeGPU is already bypassed on the hot path: `writeVertices` writes through `device.queue` because TypeGPU's `write` keeps a host-side shadow copy; `root.unwrap` at `gpu-scatter.svelte:655`; JIT disabled for the CSP; a 29-line patch to `fnCore.js` | `gpu/webgpu.ts`, `frontend/patches/typegpu@0.12.11.patch` |
 | CSP: `default-src 'self'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; script-src 'self' 'sha256-…'`. No `unsafe-eval`, no `wasm-unsafe-eval`. The "shim" is the import `pixi.js/unsafe-eval` in `media/image/pixi.ts`, which replaces pixi's `new Function` | `frontend/app/vite.config.ts:152-162`, built `index.html` |
-| Label wire schema: `x,y,width,height,rotation,confidence,uncertainty` float32; `time_start,time_end` int64 and `time_base_num,time_base_den` int32 (label format 2); `polygon` list<float32>; `shape_type,status,label,group,source,mask,…` plain strings | `services/annotator/src/annotator/annotations/schema.py:293-328`, `work.py:188` |
+| Label wire schema: `x,y,width,height,rotation,confidence,uncertainty` float32; `time_start,time_end` int64 and `time_base_num,time_base_den` int32 (label format 2); `polygon` list<float32>; `label` a dictionary of strings (label format 3); `shape_type,status,group,source,mask,…` plain strings | `services/annotator/src/annotator/annotations/schema.py:293-328`, `work.py:188` |
 
 ### 1.2 The readings (`gpu-readings/`, NVIDIA GB10, headless Chromium 154)
 
@@ -364,10 +364,12 @@ runs). Rerun's own default is 30 labels an entity, viewport-culled. An MSDF text
    view (as today for four of them). A table grown by `concat` has several chunks; they are copied into one array.
 2. **`polygon`**: `chunk.valueOffsets` (`Int32Array`) and `chunk.children[0].values` (`Float32Array`), rebased per
    chunk. 0.11 ms warm for the stress item.
-3. **Strings** (`shape_type, status, label, group, source, model_version`): integer codes, interned by the client
-   once per load (one pass and a `Map` per column). The wire table is read as it is today. Dictionary-encoding these
-   on the wire, or stable class ids, would remove the pass; both are label-format changes and an open owner decision
-   (§11).
+3. **Strings** (`shape_type, status, label, group, source, model_version`): integer codes. The class, `label`, arrives
+   dictionary-encoded (label format 3, `docs/PUBLISHED-LABELS.md` § Class), so its codes are the dictionary's indices
+   and its names the dictionary's words, with no pass over the rows' text; a chunk the canvas appends (a shape drawn,
+   `buildBatchTable`) carries a dictionary of its own few words, each named once, a new class taking the next code. The
+   other string columns are plain text on the wire and interned once per load (one pass and a `Map` per column); any of
+   them sent as a dictionary would be read the same way as `label`.
 4. **Kind partition**: one pass over the `shape_type` codes gives a `Uint32Array` of rows per kind (box, rotated box,
    polygon, polyline, point, mask). A box is drawn from `x, y, width, height, rotation` even when it also carries a
    4-point polygon.
@@ -1296,12 +1298,13 @@ R13 after R9.
 **Open, and no chosen row waits on them** unless it says so:
 
 1. **The label format** (the draft's JSON, the wire table and the published table, `docs/PUBLISHED-LABELS.md`). Of
-   the four changes the studies proposed, integer time is made (label format 2: a frame or sample number and the
-   media's time base on every row, § Time there). Three remain, and every chosen row works without them:
+   the four changes the studies proposed, two are made: integer time (label format 2: a frame or sample number and the
+   media's time base on every row, § Time there) and the class as a dictionary-encoded name in the wire and published
+   tables (label format 3, § Class there; the renderer reads its codes, §2.5). Two remain, and every chosen row works
+   without them:
 
    | Change | Today | What the renderer does meanwhile |
    |---|---|---|
-   | Class ids, or dictionary-encoded strings | plain strings | interns the strings to codes once per load (§2.5) |
    | A track as one row with keyframe lists | one row a keyframe, sharing `group` | groups and sorts the rows at load, as `tracks.ts` does (§4.2) |
    | A mask as bytes (run lengths) | a base64 PNG `data:` string | decodes the PNGs in a worker into the atlas (§2.4) |
 

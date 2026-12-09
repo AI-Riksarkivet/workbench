@@ -245,8 +245,9 @@ export function textAt(column: TextColumn, i: number): string | null {
 }
 
 /**
- * A text column as codes, interned in one pass over its bytes: each row's bytes are hashed (FNV-1a) and compared with
- * the first row that hashed alike, and only the first row of each distinct text is decoded. A null row is `fallback`.
+ * A text column as codes. A dictionary column's codes are its indices (`dictionaryCodes`), with no row's text read; any
+ * other text column is interned in one pass over its bytes: each row's bytes are hashed (FNV-1a) and compared with the
+ * first row that hashed alike, and only the first row of each distinct text is decoded. A null row is `fallback`.
  */
 export function readCodes(
 	vector: Vector | null,
@@ -254,6 +255,8 @@ export function readCodes(
 	fallback: string,
 	name: string,
 ): Codes {
+	if (vector !== null && DataType.isDictionary(vector.type) && isText(vector.type.dictionary))
+		return dictionaryCodes(vector, numRows, fallback, name);
 	const column = readText(vector, numRows, name);
 	const codes = new Uint32Array(numRows);
 	const names: string[] = [];
@@ -291,6 +294,46 @@ export function readCodes(
 		if (firstRow[code] === -1) firstRow[code] = i;
 		if (seen === undefined) byHash.set(hash, code);
 		codes[i] = code;
+	}
+	return { codes, names };
+}
+
+/**
+ * A dictionary column's codes: the first chunk's words are the names, in its order (a null word aside), so its indices
+ * are its rows' codes. Each later chunk (a table grown by `concat`, whose appended batch carries a dictionary of its
+ * own) has its words named once, a word already named keeping its code and a new one taking the next, and its rows
+ * coded through that. Text is decoded once per dictionary word, never per row. A null row, or a row whose word is
+ * null, is `fallback`, named when a row first needs it.
+ */
+function dictionaryCodes(vector: Vector, numRows: number, fallback: string, name: string): Codes {
+	const codes = new Uint32Array(numRows);
+	const names: string[] = [];
+	const byName = new Map<string, number>();
+	const named = (text: string): number => {
+		let code = byName.get(text);
+		if (code === undefined) {
+			code = names.length;
+			names.push(text);
+			byName.set(text, code);
+		}
+		return code;
+	};
+	let row = 0;
+	for (const chunk of vector.data) {
+		const dictionary = chunk.dictionary;
+		const words = dictionary === undefined ? 0 : dictionary.length;
+		const text = readText(dictionary ?? null, words, name);
+		// A null word is the fallback's code, named only when a row holds it: -1 until then.
+		const byWord = new Int32Array(words);
+		for (let w = 0; w < words; w += 1) {
+			const word = textAt(text, w);
+			byWord[w] = word === null ? -1 : named(word);
+		}
+		const indices = chunk.values as ArrayLike<number | bigint>;
+		for (let i = 0; i < chunk.length; i += 1, row += 1) {
+			const code = isNull(chunk, i) ? -1 : byWord[Number(indices[i]!)]!;
+			codes[row] = code < 0 ? named(fallback) : code;
+		}
 	}
 	return { codes, names };
 }

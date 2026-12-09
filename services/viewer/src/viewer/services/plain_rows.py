@@ -36,7 +36,7 @@ from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.blob_reads import MediaFileMissing, MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.confined import OutsideDeclaredMedia
-from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.introspect import TableInfo, is_text_type
 from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
@@ -183,7 +183,7 @@ def column_kind(field: pa.Field) -> ColumnKind:
         kind = ColumnKind.BLOB
     elif pa.types.is_fixed_size_list(t) and (pa.types.is_floating(t.value_type) or pa.types.is_integer(t.value_type)):
         kind = ColumnKind.VECTOR
-    elif pa.types.is_string(t) or pa.types.is_large_string(t) or pa.types.is_string_view(t):
+    elif is_text_type(t):
         kind = ColumnKind.TEXT
     elif pa.types.is_boolean(t):
         kind = ColumnKind.BOOLEAN
@@ -261,6 +261,14 @@ def quote_column(name: str) -> str:
     return f"`{name}`"
 
 
+def cut_text(quoted: str, chars: int, *, dictionary: bool) -> str:
+    """Lance's ``left()`` of the quoted text column ``quoted`` to ``chars``. A dictionary's names are cast to plain text
+    first: ``left()`` of a dictionary answers ``string_view``, which Arrow's ``take`` has no kernel for, where ``left()``
+    of a ``string`` answers ``string`` (measured on pylance 15.0.0 and pyarrow 25.0.0)."""
+    text = f"CAST({quoted} AS STRING)" if dictionary else quoted
+    return f"left({text}, {chars})"
+
+
 def _projection(columns: list[ColumnView], *, chars: int, vectors: bool) -> dict[str, str]:
     """What a read takes of each column, bounded at the read rather than after it: text to ``chars`` (one more, so a
     clipped cell says so), a list to :data:`LIST_ITEMS` items, a blob as its descriptor, a vector whole where ``vectors``
@@ -276,7 +284,7 @@ def _projection(columns: list[ColumnView], *, chars: int, vectors: bool) -> dict
             continue
         quoted = f"`{column.name}`" if "`" not in column.name else None
         if quoted and column.kind is ColumnKind.TEXT:
-            projection[column.name] = f"left({quoted}, {chars + 1})"
+            projection[column.name] = cut_text(quoted, chars + 1, dictionary=column.arrow_type.startswith("dictionary<"))
         elif quoted and column.kind is ColumnKind.JSON and column.arrow_type.startswith(("list<", "large_list<")):
             projection[column.name] = f"array_slice({quoted}, 1, {LIST_ITEMS})"
         else:
@@ -539,6 +547,7 @@ __all__ = [
     "at_version",
     "column_kind",
     "columns_of",
+    "cut_text",
     "page_of_rowids",
     "quote_column",
     "read_page",

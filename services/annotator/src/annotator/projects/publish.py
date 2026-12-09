@@ -37,7 +37,7 @@ import pyarrow as pa
 from pydantic import BaseModel, Field
 
 from annotator.item_time import in_item_base
-from annotator.projects.label_format import format_metadata
+from annotator.projects.label_format import class_type, format_metadata
 from annotator.projects.models import MODEL_SOURCE, AnnotationProject, Draft, Link, Shape, Task, TaskState, labels_of
 from workbench.arrow_ipc import encode_arrow_stream
 from workbench.source_names import SOURCE_SEPARATOR
@@ -109,7 +109,8 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         # A raster mask: a PNG data URL (`data:image/png;base64,...`) the size of the row's box, its pixel (i, j) the
         # item's pixel (x + i, y + j), painted where its alpha is non-zero (`docs/PUBLISHED-LABELS.md`).
         ("mask", pa.string()),
-        ("label", pa.string()),
+        # The class, a dictionary of its names (`annotator.projects.label_format.class_type`).
+        ("label", class_type()),
         ("text", pa.string()),
         # The TEXTUAL facet — a span INTO another published row's `text` (token classification,
         # the value half of KIE). Published with its anchors: substrings without them are not a dataset a trainer can

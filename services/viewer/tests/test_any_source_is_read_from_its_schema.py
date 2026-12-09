@@ -51,6 +51,8 @@ def _observations() -> pa.Table:
         {
             "n": pa.array([3, 1, 4, 2], pa.int64()),
             "note": notes,
+            # Closed names as a dictionary of them, as a published label's class is: text the page orders by.
+            "kind": pa.array(["cargo", "cargo", "cargo", "post"]).dictionary_encode().cast(pa.dictionary(pa.int32(), pa.string())),
             "tags": pa.array([["a"], ["b"], ["a", "b"], []], pa.list_(pa.utf8())),
             "embedding": pa.FixedSizeListArray.from_arrays(pa.array([1, 0, 0.9, 0.1, 0, 1, 0.1, 0.9], pa.float32()), 2),
         }
@@ -207,7 +209,7 @@ def test_a_page_is_sorted_where_lance_orders_the_column_one_sort_at_a_time(clien
     busy = client.get(ROWS, params={"sort": "note", "offset": 3})
     first.join()
 
-    assert ([c["name"] for c in page["columns"] if c["sortable"]], page["total"]) == (["n", "note"], 4)
+    assert ([c["name"] for c in page["columns"] if c["sortable"]], page["total"]) == (["n", "note", "kind"], 4)
     assert [(r["n"], r["tags"], r["embedding"]) for r in answer.to_pylist()] == [(3, ["a"], None), (2, [], None)]
     assert ([c["dim"] for c in page["columns"] if c["name"] == "embedding"], page["unread"]) == ([2], ["embedding"])
     assert (held, busy.status_code, busy.headers.get("retry-after")) == ([200], 503, "5")

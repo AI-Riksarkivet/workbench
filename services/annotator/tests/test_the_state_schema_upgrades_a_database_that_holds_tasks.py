@@ -4,7 +4,7 @@ The release's migration Job applies the schema (`annotator.state.migrate`), so a
 earlier release wrote, made by the request role as that release applied its schema at every start: the listing's columns are generated from each document by Postgres, so the rows already there get
 them as the columns are added, and the steps that rewrite a document name the label format of each draft written
 before the version was named (1), which the database then holds every draft to name, and move it to label format 2,
-a film's float seconds becoming microseconds in the time base 1/1000000. Driven on the real PostgreSQL fixture: each earlier
+a film's float seconds becoming microseconds in the time base 1/1000000, then to 3, whose drafts hold what 2's do. Driven on the real PostgreSQL fixture: each earlier
 release's schema (`fixtures/schema_before_the_data_manager.sql`, the release before the data manager, and
 `fixtures/schema_at_the_data_manager.sql`, the data manager's own, before a draft said whether it holds work) and documents
 shaped as its code wrote them (no `sent_at`; one item never touched, so with no transition at all; one whose instant
@@ -35,6 +35,7 @@ from annotator.api.security import current_subject, get_authorizer, get_checker
 from annotator.api.v1.endpoints import projects, tasks
 from annotator.api.v1.endpoints.project_events import router
 from annotator.core.config import AnnotatorSettings
+from annotator.projects.label_format import LABEL_FORMAT_VERSION
 from annotator.projects.models import AnnotationProject, ProjectState, Shape, Task, TaskState
 from annotator.state.migrate import MIGRATION_LOCK
 from annotator.state.store import AnnotatorStore
@@ -205,7 +206,9 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
         read = client.get("/projects/p1")
         draft = client.get("/tasks/b-submitted/draft")
 
-    assert stamped == [("b-submitted", 2), ("c-no-offset", 2)], "a draft the earlier release wrote is in label format 2 after the migration"
+    assert stamped == [("b-submitted", LABEL_FORMAT_VERSION), ("c-no-offset", LABEL_FORMAT_VERSION)], (
+        "a draft the earlier release wrote is in this release's label format after the migration"
+    )
     micro = {"num": 1, "den": 1_000_000}
     assert sorted(
         (where, shape["shape_id"], shape.get("time_start"), shape.get("time_end"), shape.get("time_base"), "t_start" in shape or "t_end" in shape)

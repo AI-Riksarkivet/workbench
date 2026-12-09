@@ -392,6 +392,8 @@ DEFAULT_READS = [
 ]
 #: The default dataset's text: longer than a listing answers of one cell (`browse.LISTED_TEXT_CHARS`).
 LONG_TEXT = "a ship sails " * 700
+#: A document's heading as a dictionary of its text.
+HEADING = pa.dictionary(pa.int32(), pa.string())
 
 
 def test_the_default_dataset_is_read_only_by_its_sources_readers_whatever_else_the_request_names(
@@ -401,7 +403,8 @@ def test_the_default_dataset_is_read_only_by_its_sources_readers_whatever_else_t
     a query parameter that names no dataset the door reads (an unknown ``table``, a ``corpus`` it takes no notice of)
     neither stands in for the default nor hides it, so the declared reader is answered and a signed-in stranger refused.
     The reader's rows are kept by their browser alone, a text cell cut and a cell of bytes that are no UTF-8 answered as
-    null, each named on its row, the row table's own and those joined on from its document's alike."""
+    null, each named on its row, the row table's own and those joined on from its document's alike (a heading held as a
+    dictionary of its text is text, cut as the rest)."""
     dex = Provider("dex")
     root = tmp_path / "catalog"
     rows = pa.table({"doc_id": ["a"], "text": [LONG_TEXT], "blob": pa.array([b"\xff\xfe\x00"], pa.binary())})
@@ -411,8 +414,8 @@ def test_the_default_dataset_is_read_only_by_its_sources_readers_whatever_else_t
         "display": {"title": ["doc_id", "heading"], "body": "text", "metadata": [{"field": "blob", "label": "Blob"}, {"field": "scan", "label": "Scan"}]},
     }
     write_table(root, ["wh", "ns", "chunks"], rows, descriptor=declared)
-    documents = pa.schema([pa.field("doc_id", pa.string()), blob_field("media"), pa.field("heading", pa.string()), pa.field("scan", pa.binary())])
-    docs = {"doc_id": ["a"], "media": blob_array([b"\x00"]), "heading": [LONG_TEXT], "scan": [b"\xff\xd8\xff"]}
+    documents = pa.schema([pa.field("doc_id", pa.string()), blob_field("media"), pa.field("heading", HEADING), pa.field("scan", pa.binary())])
+    docs = {"doc_id": ["a"], "media": blob_array([b"\x00"]), "heading": pa.array([LONG_TEXT]).dictionary_encode().cast(HEADING), "scan": [b"\xff\xd8\xff"]}
     write_table(root, ["wh", "ns", "docs"], pa.table(docs, schema=documents))
     settings = ViewerSettings.model_validate(
         {

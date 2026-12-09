@@ -23,16 +23,19 @@
 #   WORKBENCH_DEFAULT_DATASET  the dataset an item naming none is sent from (default: `lake~demo$corpus`)
 #   EDGE_PORT           the origin the browser uses (default 8700); serve.ts listens on EDGE_PORT + 1000
 #   VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT   the services' own ports (8701, 8702, 8703)
-#   DERIVE_PORT         derive's, which decodes the viewer's waveforms (default 8708; ADR 0043)
+#   DERIVE_PORT         derive's, which decodes the viewer's waveforms (default 8709; ADR 0043)
 #   STATE_PORT          the pinned PostgreSQL `make postgres` exports (default 8705), holding the annotator's database
 #                       (`annotator`)
 #   MODEL_PORT          the stand-in model endpoint assist asks (default 8706; `annotator.model_endpoint.stand_in`)
 #   STORE_PORT          the pinned OpenBao `make openbao` exports (default 8707), the secret store the viewer signs its
-#                       media links in (`scripts/local_secret_store.py`), in memory: a restart refuses earlier links
+#                       media links in (`scripts/local_secret_store.py`), in memory: a restart refuses earlier links.
+#                       It also binds STORE_PORT + 1, its cluster listener: a dev server takes the port after its API's
+#                       and no dev flag names another (measured on OpenBao 2.2.0, `bao server -h`)
 #   STATE_DIR           its data directory (default: the catalog directory's sibling `<catalog>-state`), kept between
 #                       runs, so projects and tasks survive a restart of the stack
 #
-# Every port is checked before anything starts: one that something already listens on is refused, by name.
+# Every port is checked before anything starts, the store's cluster port among them: one that something already listens
+# on, or that two of the stack's own would take, is refused, by name.
 #
 # The person is anonymous and administers the one local organisation (`annotator.api.v1.endpoints.me`). No embedder
 # runs: full-text search works, semantic search does not.
@@ -61,11 +64,12 @@ SEARCH_PORT="${SEARCH_PORT:-8702}"
 ANNOTATOR_PORT="${ANNOTATOR_PORT:-8703}"
 MODEL_PORT="${MODEL_PORT:-8706}"
 STORE_PORT="${STORE_PORT:-8707}"
-DERIVE_PORT="${DERIVE_PORT:-8708}"
+DERIVE_PORT="${DERIVE_PORT:-8709}"
 APP_CONFIG="$ROOT/frontend/app/dev/config.json"
 PID_FILE="${PID_FILE:-${TMPDIR:-/tmp}/workbench-local-stack.pid}"
 PORTS=("edge:$EDGE_PORT" "app:$((EDGE_PORT + 1000))" "viewer:$VIEWER_PORT" "search:$SEARCH_PORT" \
-  "annotator:$ANNOTATOR_PORT" "state:$STATE_PORT" "model:$MODEL_PORT" "store:$STORE_PORT" "derive:$DERIVE_PORT")
+  "annotator:$ANNOTATOR_PORT" "state:$STATE_PORT" "model:$MODEL_PORT" "store:$STORE_PORT" \
+  "store's cluster listener:$((STORE_PORT + 1))" "derive:$DERIVE_PORT")
 
 # The ports something already listens on, each with its name.
 listening() {
@@ -76,12 +80,29 @@ listening() {
   done
 }
 
-# A port something already answers on would serve another program's pages under this stack's URL: refuse it, by name.
+# The stack's own ports two of its programs would take, each with both names.
+shared() {
+  local named port
+  declare -A taken=()
+  for named in "${PORTS[@]}"; do
+    port=${named#*:}
+    if [ -n "${taken[$port]:-}" ]; then echo "$port (${taken[$port]} and ${named%%:*})"; else taken[$port]=${named%%:*}; fi
+  done
+}
+
+# A port two of the stack's programs would take stops the later one as it starts; a port something already answers on
+# would serve another program's pages under this stack's URL: refuse either, by name.
 refuse_busy_ports() {
-  local busy
+  local clash busy choose
+  choose="choose other ports (EDGE_PORT, VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT, STATE_PORT, MODEL_PORT, STORE_PORT, which takes STORE_PORT + 1 too, DERIVE_PORT)"
+  clash="$(shared | paste -sd ' ')"
+  if [ -n "$clash" ]; then
+    echo "not starting: the stack would take port $clash twice; $choose." >&2
+    exit 1
+  fi
   busy="$(listening | paste -sd ' ')"
   if [ -n "$busy" ]; then
-    echo "not starting: something already listens on port $busy. Stop it (\`make local-stop\` stops a local stack), or choose other ports (EDGE_PORT, VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT, STATE_PORT, MODEL_PORT, STORE_PORT)." >&2
+    echo "not starting: something already listens on port $busy. Stop it (\`make local-stop\` stops a local stack), or $choose." >&2
     exit 1
   fi
 }
