@@ -38,7 +38,7 @@ wrote in the lakehouse, which is its owner's to drop at the catalog's drop door.
 
 **What the workbench asks of the lakehouse's estate is declared here and carried by the lakehouse's install.** Nothing
 in this repository writes to Dex, to the catalog or to the secret store, and no administrator signs in to make a grant.
-Three values files, each for one of rask's releases:
+Four values files, each for one of rask's releases:
 
 - `deploy/dex-client.yaml`, for rask's Dex fixture: the public client `workbench-app` (PKCE, redirect
   `http://workbench.localhost:8080/auth/callback`, and its CORS origin `http://workbench.localhost:8080`), the
@@ -54,6 +54,10 @@ Three values files, each for one of rask's releases:
   (`…:workbench:workbench-annotator`), which reads the tables a publish names as its inputs, and `writer` there for the
   demo loader's Job (`…:workbench:workbench-demo-load`). The annotator's `writer` on the publish warehouse `annotations`
   (`…:workbench:workbench-annotator`) returns once rask can declare that warehouse (rask #883).
+- `deploy/operator-client.yaml`, for rask's operator release (`make k3s-operator K3S_OPERATOR_EXTRA_VALUES=<this
+  file>`, rask #896): `watchNamespaces.workbench: true`, so the operator acts on the lakehouse resources
+  (`rask.dev/v1alpha1`) the workbench declares in its own namespace, through a Role there for those kinds alone. A map,
+  so it merges with rask's values and restates none of its namespaces.
 - `deploy/openbao-client.yaml`, for rask's `openbao` fixture (rask's docs/OPERATORS.md § 10): the workbench's objects in
   the secret store, all under `clients/workbench/` (§ Credentials): a login role per pod that asks the store for
   anything (the annotator, the annotator's migration Job, the viewer, search, and the PostgreSQL fixture's provisioning Job), a policy per need, the
@@ -104,6 +108,7 @@ Three values files, each for one of rask's releases:
 make k3s-up K3S_DEX_EXTRA_VALUES=<workbench checkout>/deploy/dex-client.yaml \
             K3S_EXTRA_VALUES=<workbench checkout>/deploy/lakehouse-client.yaml \
             K3S_OPENBAO_EXTRA_VALUES=<workbench checkout>/deploy/openbao-client.yaml
+make k3s-operator K3S_OPERATOR_EXTRA_VALUES=<workbench checkout>/deploy/operator-client.yaml
 ```
 
 Both values are maps keyed by name (a client id, a grant's name), so these files merge with rask's own and with any

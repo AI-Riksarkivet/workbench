@@ -1,0 +1,6 @@
+# The rask operator's watch, for rask's operator release (`make k3s-operator K3S_OPERATOR_EXTRA_VALUES=<this file>`):
+# the operator acts on the lakehouse resources (rask.dev/v1alpha1) declared in namespace `workbench`, the workbench's
+# own tenant, through a Role it is given there for its four kinds and nothing else. A map merges with rask's own
+# values, so this file adds the one namespace and restates none of rask's.
+watchNamespaces:
+  workbench: true
