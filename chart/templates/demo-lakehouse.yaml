@@ -1,6 +1,6 @@
 {{- /*
 DEVELOPMENT ONLY (`demo.lakehouse.enabled`): the demo datasets loaded into the release's rask lakehouse, through its
-catalog's doors, as the loader's own pod (`scripts/load_demo_lakehouse.py`, which the media image carries beside the
+catalog's doors, as the loader's own pod (`scripts/load_demo_lakehouse.py`, which the demo image carries beside the
 definitions it loads, `scripts/seed_demo_corpus.py`). Each dataset is a namespace under `demo.lakehouse.namespace`
 (`<warehouse>$<namespace>`, in a warehouse the lakehouse already holds), written unstamped: a person who may write its
 tables describes it in the app. What the loader may do there is the lakehouse's to grant: a `writer` grant on the warehouse
@@ -18,13 +18,12 @@ no API server token, and nothing reaches it.
 */ -}}
 {{- if .Values.demo.lakehouse.enabled }}
 {{- $l := .Values.demo.lakehouse -}}
-{{- $m := .Values.media -}}
 {{- $lake := include "workbench.lakehouse" . | fromJson -}}
 {{- if not (include "workbench.lakehouseAuth" .) }}{{ fail "demo.lakehouse.enabled loads the demo datasets into the release's rask lakehouse as its own pod: declare a `rask` source with its `uri`, sign-in on (auth.enabled) and auth.lakehouse.audience" }}{{ end -}}
 {{- $namespace := required "demo.lakehouse.namespace: the <warehouse>$<namespace> the demo datasets are loaded under" $l.namespace -}}
 {{- if not (regexMatch "^[^$]+(\\$[^$]+)+$" $namespace) }}{{ fail (printf "demo.lakehouse.namespace %q is not <warehouse>$<namespace>: the warehouse is the lakehouse's, and the datasets are loaded into a namespace of it" $namespace) }}{{ end -}}
 {{- $selector := dict "app.kubernetes.io/name" "workbench" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "demo-load" -}}
-{{- $image := printf "%s:%s" $m.image.repository (required "media.image.tag must be set" $m.image.tag) -}}
+{{- $image := printf "%s:%s" .Values.demo.image.repository (required "demo.image.tag must be set" .Values.demo.image.tag) -}}
 {{- $identityDir := "/var/run/secrets/workbench/lakehouse" -}}
 {{- $identity := .Values.auth.lakehouse.identity -}}
 {{- $audience := required "auth.lakehouse.identity.audience: the audience the lakehouse verifies a pod's token for" $identity.audience -}}
@@ -32,7 +31,7 @@ no API server token, and nothing reaches it.
   "--catalog" $lake.uri
   "--namespace" $namespace
   "--token-file" (printf "%s/token" $identityDir) -}}
-{{- $pod := include "workbench.demoLoadPod" (dict "release" .Release.Name "selector" $selector "image" $image "pullPolicy" $m.image.pullPolicy "args" $args "resources" $l.resources "audience" $audience "expirationSeconds" $identity.expirationSeconds "identityDir" $identityDir) -}}
+{{- $pod := include "workbench.demoLoadPod" (dict "release" .Release.Name "selector" $selector "image" $image "pullPolicy" .Values.demo.image.pullPolicy "args" $args "resources" $l.resources "audience" $audience "expirationSeconds" $identity.expirationSeconds "identityDir" $identityDir) -}}
 {{- /* The digest is of the whole rendered pod template: any field a Job cannot change in place names a new Job. */ -}}
 {{- $digest := $pod | sha256sum | trunc 10 -}}
 ---

@@ -24,7 +24,6 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from viewer.api.security import AUTHENTICATED, READS_DATASET, CallerDep
-from viewer.services.build_slots import BuildSlots
 from viewer.services.derived_views import VECTOR_MAX_DIM
 from viewer.services.plain_rows import (
     MAX_OFFSET,
@@ -37,6 +36,7 @@ from viewer.services.plain_rows import (
     read_row,
 )
 from workbench.arrow_answers import arrow_body
+from workbench.build_slots import BuildSlots
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import AnswerKey, IfNoneMatch, TableRead, answer_bytes, dataset_of, declared_digest, request_digest
 from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy

@@ -6,7 +6,7 @@ the nodes and edges they link and ``tree`` the hierarchy they nest, each with wh
 ``graph/check`` and ``tree/check`` what the picked columns hold in the profile's sample alone, which the form shows
 before anything is drawn; and ``graph/rows`` and ``tree/rows`` the rows one node stands for, decided by the same code
 that counted them. ``/api/datasets/{id}/documents/{doc}/peaks`` is a stamped dataset's document's waveform, decoded
-from its media blob (`viewer.services.peaks`): kept and bounded the same way, a heavy build like a whole view.
+from its media blob by `derive` (`viewer.services.waveform`, ADR 0043) and kept the same way.
 
 Each is a read of the table as the caller, behind the same gate as the plain rows (`READS_DATASET`: a verified person
 who may read the source; a lakehouse decides on the person's own token), at the version named or the latest. The table
@@ -14,17 +14,16 @@ is opened as the caller first, so a kept answer is reached only behind the calle
 (table read, read, the columns picked) in the pod's answers (`workbench.lancekit.answers`), within the one budget every
 kept answer shares, built once however many ask for it cold, and tagged by that key: the same request after no commit is
 answered 304. A cold build of a whole view
-takes one of the viewer's derived build slots (`viewer.services.build_slots`; ``VIEWER_DERIVED_BUILDS``) or is refused
+takes one of the viewer's derived build slots (`workbench.build_slots`; ``VIEWER_DERIVED_BUILDS``) or is refused
 with 503 and Retry-After; a build every caller has left stops at its next check and keeps nothing.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
-from http import HTTPStatus
 from typing import Annotated
 
-import av
 import lance
 import numpy as np
 import pyarrow as pa
@@ -32,10 +31,11 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
-from viewer.api.security import READS_DATASET, CallerDep, SettingsDep
+from viewer.api.security import READS_DATASET, CallerDep, CurrentSubject, SettingsDep
 from viewer.api.v1.endpoints.datasets import TableParam, table_at
+from viewer.api.v1.endpoints.signed_media import media_links
 from viewer.core.config import ViewerSettings
-from viewer.services.build_slots import BuildSlots
+from viewer.services import signed_media
 from viewer.services.derived_views import (
     PROFILE_ROWS,
     Abandoned,
@@ -63,10 +63,13 @@ from viewer.services.derived_views import (
     tree_json,
     tree_members,
 )
-from viewer.services.peaks import peaks_of, peaks_table
 from viewer.services.plain_rows import ColumnView, columns_of, page_of_rowids
+from viewer.services.signed_media import SignedBlob
+from viewer.services.waveform import Derive, StoppedWaiting, UnreadableMedia, peaks_table
 from workbench.arrow_answers import arrow_answer, arrow_body
-from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError
+from workbench.build_slots import BuildSlots
+from workbench.derived_media import DERIVE_LINK_SECONDS
+from workbench.exceptions import NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import AnswerKey, TableRead, dataset_of, declared_digest, not_modified, request_digest, tagged
 from workbench.lancekit.blob_reads import open_blob
@@ -101,14 +104,6 @@ class _Opened(BaseModel):
     #: The dataset as a key names it (`workbench.lancekit.answers.dataset_of`).
     named: str
     declared: str
-
-
-class UnreadableMedia(DomainError):
-    """A document's media is not where a waveform can be decoded from, or is in no container FFmpeg reads."""
-
-    status_code = HTTPStatus.UNPROCESSABLE_ENTITY
-    title = "Unprocessable Content"
-    problem_type = "about:blank#unreadable-media"
 
 
 def _slots(state: AppState, settings: ViewerSettings) -> BuildSlots:
@@ -356,28 +351,32 @@ async def table_tree_rows(
 async def document_peaks(
     request: Request,
     caller: CallerDep,
+    subject: CurrentSubject,
     state: StateDep,
     settings: SettingsDep,
     dataset_id: str,
     doc_id: Annotated[str, Path(min_length=1, max_length=256)],
 ) -> Response:
     """The waveform of a document's sound (a recording, or a video's soundtrack): each bucket's peaks and RMS as levels on
-    a decibel scale, decoded once from the document's media blob as a stream and kept per (dataset, documents table,
-    version, document) under the levels' own key, so no answer of another format is ever served from the cache
-    (`viewer.services.peaks`). Read as the caller like every door here, the document id checked against the dataset's
-    identity before any read. Answers one Arrow row (`viewer.services.peaks.peaks_table`), the levels a binary column; 404 for a dataset with no documents table, a document it does not hold
-    or an empty media cell, and for a media file that is not where its row resolves to (it names where it looked), 403
-    for media outside every location the dataset's source declares, 422 for media in a plain binary column or in no container FFmpeg reads, 503 with Retry-After
-    while every build slot is taken."""
+    a decibel scale, decoded by `derive` from the document's media blob, which it reads through a link signed for that one
+    cell (`viewer.services.waveform`, ADR 0043), and kept per (dataset, documents table, version, document) under the
+    levels' own key, so no answer of another format is ever served from the cache. Read as the caller like every door
+    here, the document id checked against the dataset's identity, and the cell opened as the caller, before anything is
+    signed. Answers one Arrow row (`viewer.services.waveform.peaks_table`), the levels a binary column; 404 for a dataset
+    with no documents table, a document it does not hold or an empty media cell, and for a media file that is not where
+    its row resolves to (it names where it looked), 403 for media outside every location the dataset's source declares,
+    and with the media door's reason when the door refused the link `derive` read with, 422 for media in a plain binary column, in no container FFmpeg reads or past the memory a decode may hold (`derive`
+    says which), 503 while `derive` is busy (its Retry-After) or where this viewer names none."""
 
-    def located() -> tuple[str, str, str, str, RaskSource | NamespaceSource | TablesSource]:
+    def located() -> tuple[str, list[str], str, str, str, RaskSource | NamespaceSource | TablesSource]:
         handle = dataset_handle(state, dataset_id, caller)
         binding = handle.declared.document
         if binding is None:
             raise NotFoundError("the dataset declares no documents table")
-        return binding.table, binding.media_blob, handle.declared.identity.doc_key, validate_doc_key(handle.declared, doc_id), handle.source
+        doc = validate_doc_key(handle.declared, doc_id)
+        return binding.table, handle.table_id(binding.table), binding.media_blob, handle.declared.identity.doc_key, doc, handle.source
 
-    table, column, doc_key, doc, source = await run_in_threadpool(located)
+    table, table_id, column, doc_key, doc, source = await run_in_threadpool(located)
     opened = await _open(state, caller, dataset_id, table, None)
     if (unchanged := _unchanged(request, key := _key(opened, "levels-arrow", doc))) is not None:
         return unchanged
@@ -388,18 +387,24 @@ async def document_peaks(
         found = ds.to_table(columns=[], filter=eq(doc_key, doc), with_row_id=True, limit=1)
         if found.num_rows == 0:
             raise NotFoundError(f"no document {doc!r}")
-        blob = open_blob(ds, column, int(found.column("_rowid")[0].as_py()), source)
+        row = int(found.column("_rowid")[0].as_py())
+        # Opened as the caller before anything is signed: media its source does not admit (403), a file that is not
+        # there (404) or cannot be read (422) is refused here, by name, and `derive` is never asked.
+        blob = open_blob(ds, column, row, source)
         if blob is None:
             raise NotFoundError(f"document {doc!r} holds no {column!r} payload")
-
-        def still_wanted() -> None:
-            if within.cancelled.is_set():
-                raise Abandoned
-
+        blob.close()
+        if settings.derive_url is None:
+            raise ServiceUnavailableError("this viewer names no derive to decode a waveform: set VIEWER_DERIVE_URL")
+        derive, links = Derive(settings.derive_url, settings.derive_token_file), media_links(state)
+        expires = math.floor(signed_media.now()) + DERIVE_LINK_SECONDS
+        [link] = links.sign(
+            [SignedBlob(source=source.name, reader=subject, table=table_id, version=int(ds.version), row=row, column=column, mime=None, exp=expires)]
+        )
         try:
-            with blob:
-                return arrow_body(peaks_table(peaks_of(blob, check=still_wanted)))
-        except av.FFmpegError as exc:
-            raise UnreadableMedia(f"document {doc!r}'s media could not be decoded: {exc}") from exc
+            return arrow_body(peaks_table(derive.peaks(link, within.cancelled)))
+        except StoppedWaiting as exc:
+            raise Abandoned from exc
 
-    return tagged(await _answer(request, state, settings, opened, "levels-arrow", doc, build, heavy=True), key)
+    # Not a heavy build: the decode is `derive`'s, under its own slots and memory, and this pod holds only the answer.
+    return tagged(await _answer(request, state, settings, opened, "levels-arrow", doc, build, heavy=False), key)

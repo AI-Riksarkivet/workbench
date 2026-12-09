@@ -2,7 +2,7 @@
 
 The waveform a labeling canvas draws an hour of sound with cannot be the sound itself: an hour of 48 kHz stereo is 1.4 GB
 of samples, which the browser would have to fetch and decode whole (Web Audio's ``decodeAudioData`` takes the whole file
-and answers the whole decoded buffer). So the viewer decodes it here, once, and answers only its levels: for each bucket
+and answers the whole decoded buffer). So `derive` decodes it here, once, and answers only its levels: for each bucket
 of ``1 / rate`` seconds the magnitude of its most negative sample, of its most positive sample, and its loudest channel's RMS, each in
 decibels below full scale over :data:`FLOOR_DB` .. 0 and sent as one unsigned byte (0 at or below the floor, 255 at full
 scale). The browser builds its coarser zoom levels from these (`#lib/media/time/waveform/peaks.ts`).
@@ -15,8 +15,8 @@ where mu-law's curve has no floor a reader can name. The RMS beside the peaks is
 its peaks fill the lane, and the RMS inside them still rises and falls with the voice.
 
 WHAT IS LIBRARY AND WHAT IS NOT. Demuxing and decoding any container and codec is FFmpeg's, through PyAV (its wheels carry
-the libraries): the blob is handed to it as a file object, read through Lance's blob API in ranges, and decoded packet by
-packet, so a recording is never held whole. Converting each frame to planar float at the stream's own rate is FFmpeg's
+the libraries): the cell is handed to it as a file object read in ranges through the viewer's signed media door
+(`derive.remote`), and decoded packet by packet, so a recording is never held whole. Converting each frame to planar float at the stream's own rate is FFmpeg's
 resampler, which changes no rate: a bucket's extremes and power are taken over the decoded samples themselves, with no
 resampling filter between (measured on a 63-minute AAC soundtrack: 2.1 s of a 3.6 s decode went to resampling to
 8 kHz mono, and none of it is needed for an envelope). The reduction is numpy over a few seconds of frames at a time,
@@ -36,73 +36,27 @@ import io
 import math
 import time
 from collections.abc import Buffer, Callable
-from typing import Final, Literal
+from typing import Final
 
 import av
 import numpy as np
-import pyarrow as pa
 from av.audio.stream import AudioStream
 from av.container import InputContainer
 from pydantic import BaseModel
 
-from workbench.arrow_answers import dictionary_encoded
+from workbench.derived_media import FINE_RATE, FLOOR_DB, MAX_BUCKETS, Cut, Peaks
 
 
-#: Buckets per second for a recording short enough to have them all (`MAX_BUCKETS` / this = one hour).
-FINE_RATE: Final = 100
-#: The most buckets one answer carries: three bytes each, so at most 1.08 MB.
-MAX_BUCKETS: Final = 360_000
 #: The most seconds of sound decoded.
 MAX_SECONDS: Final = 4 * 3600
 #: The most bytes read from the blob: a long video's picture is demuxed past too, and every byte of it is read.
 MAX_READ_BYTES: Final = 2 * 1024**3
 #: The longest a decode may take.
 DEADLINE_SECONDS: Final = 120.0
-#: The bottom of the scale a level is sent on, in dBFS: a level of 0 is this or quieter, 255 is full scale.
-FLOOR_DB: Final = -60.0
 #: How many packets are decoded between two checks of the deadline and of whether anyone still waits.
 _CHECK_EVERY: Final = 64
 #: How many seconds of decoded frames are reduced at once: numpy over one frame at a time costs more than the decode.
 _REDUCE_SECONDS: Final = 4
-
-
-type Cut = Literal["bytes", "length", "time"]
-
-
-class Peaks(BaseModel):
-    """A recording's waveform levels.
-
-    ``levels`` is unsigned bytes, three per bucket: the bucket's most negative sample's magnitude, its most
-    positive sample, and its loudest channel's RMS, each ``255 * (dBFS - floor_db) / -floor_db`` clamped to 0..255,
-    ``rate`` buckets per second from time 0. ``decoded`` is how many seconds the buckets cover, which falls short of
-    ``duration`` only when ``cut`` says why. ``audio`` is false for a container with no sound: no buckets, and the
-    duration still answered so a time axis can be drawn.
-    """
-
-    duration: float
-    decoded: float
-    rate: float
-    audio: bool
-    floor_db: float = FLOOR_DB
-    levels: bytes
-    cut: Cut | None = None
-
-
-def peaks_table(peaks: Peaks) -> pa.Table:
-    """``peaks`` as its answer: one row, the levels a ``binary`` column the browser reads as bytes, ``cut`` a closed text
-    column (`docs/design/data-path.md` §5)."""
-    table = pa.table(
-        {
-            "duration": pa.array([peaks.duration], pa.float64()),
-            "decoded": pa.array([peaks.decoded], pa.float64()),
-            "rate": pa.array([peaks.rate], pa.float64()),
-            "audio": pa.array([peaks.audio], pa.bool_()),
-            "floor_db": pa.array([peaks.floor_db], pa.float64()),
-            "cut": pa.array([peaks.cut], pa.string()),
-            "levels": pa.array([peaks.levels], pa.binary()),
-        }
-    )
-    return dictionary_encoded(table, ["cut"])
 
 
 class _BoundedReader(io.RawIOBase):
@@ -305,4 +259,4 @@ def peaks_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], No
     )
 
 
-__all__ = ["DEADLINE_SECONDS", "FINE_RATE", "FLOOR_DB", "MAX_BUCKETS", "MAX_READ_BYTES", "MAX_SECONDS", "Peaks", "peaks_of"]
+__all__ = ["DEADLINE_SECONDS", "MAX_READ_BYTES", "MAX_SECONDS", "peaks_of"]

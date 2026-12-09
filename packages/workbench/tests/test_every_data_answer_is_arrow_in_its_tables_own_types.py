@@ -280,7 +280,6 @@ DOORS: dict[str, tuple[Ask, tuple[str, list[str], tuple[str, ...]], dict[str, st
         ("lake", ["demo", "corpus"], ("kg_entities", "kg_chunks")),
         {"start": "start_s", "end": "end_s"},
     ),
-    "peaks": (lambda c: c.get(f"/api/datasets/{RECORDINGS}/documents/c41f0e2a9b7d3e15/peaks"), ("lake", ["demo", "recordings"], ()), {}),
 }
 
 
@@ -313,5 +312,3 @@ def test_every_data_answer_is_arrow_in_its_tables_own_types(request: pytest.Fixt
         assert answers[0].schema.field("_dataset").type == CLOSED_TEXT
     if case == "fanned-out-mixed":
         assert sorted(answers[0].column("_dataset").to_pylist()) == ["lake~wh$corpus", "lake~wh$corpus", "lake~wh$other", "lake~wh$other"]
-    if case == "peaks":
-        assert (answers[0].schema.field("levels").type, answers[0].schema.field("cut").type) == (pa.binary(), CLOSED_TEXT)

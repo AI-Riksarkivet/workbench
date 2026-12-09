@@ -735,14 +735,14 @@ more than 8 bits or HDR are shown as the browser tone-maps them and are not call
 
 ### 5.1 Waveform
 
-The workbench's waveform is already the stronger design, and this section keeps it. The viewer decodes on the server
-with PyAV, streamed, never in the browser, and answers three levels a bucket on a decibel scale. Rerun's audio view
+The workbench's waveform is already the stronger design, and this section keeps it. `derive` decodes on the server
+with PyAV for the viewer (ADR 0043), streamed, never in the browser, and answers three levels a bucket on a decibel scale. Rerun's audio view
 decodes the whole file to PCM in memory (on the web, on the main thread), refuses past 512 MiB (about 23 minutes of
 48 kHz stereo), and draws one 4,096-bucket envelope of a mono downmix with an admitted blocky band of zoom levels
 past about 90 s. What changes here is where the levels live in the browser (a texture, not rectangles), how they
 travel (bytes, not base64 in JSON), and how a pixel picks its bucket (anchored, so the band does not crawl).
 
-- **Channels: as `services/viewer/src/viewer/services/peaks.py` does today, unchanged.** Each bucket's negative and
+- **Channels: as `services/derive/src/derive/peaks.py` does today, unchanged.** Each bucket's negative and
   positive peaks are taken **over every channel's samples**, and its RMS is **the loudest channel's**
   (`_reduce`: `power = square(buckets).mean(axis=2).max(axis=0)`). The code records why the RMS is not a mean over
   channels: "A mean over the channels would put speech in the centre channel of a 5.1 mix 7.8 dB below what it is".
@@ -789,8 +789,8 @@ travel (bytes, not base64 in JSON), and how a pixel picks its bucket (anchored, 
 spectrogram, so there is nothing there to check this against.
 
 Why not a GPU FFT as the base: it needs the PCM in the browser. Three hours at 16 kHz mono is 173 M samples (346 MB as
-int16), `decodeAudioData` cannot stream, and a WebCodecs audio path needs the same demuxer as §4.3. The viewer already
-decodes with PyAV under build slots and a byte budget for the peaks.
+int16), `decodeAudioData` cannot stream, and a WebCodecs audio path needs the same demuxer as §4.3. `derive` already
+decodes with PyAV for the viewer, a decode slot and an address-space limit each (ADR 0043).
 
 - **Tiles**: mel magnitudes in dB as bytes, 96 bins × 4,096 columns a tile (393 KB raw), levels halving in time and
   anchored at the recording's start, like the waveform's pyramid. The coarse levels are built in one streaming pass
@@ -1354,7 +1354,7 @@ R13 after R9.
 - **mediabunny** under the CSP, its seek accuracy, and its bundle size: only its npm metadata was read (1.66.5,
   MPL-2.0).
 - **Server costs** of spectrogram tiles and windowed peaks: estimated, nothing run.
-- **The viewer's peaks**: `_reduce` in `services/viewer/src/viewer/services/peaks.py` was read for the channel rule
+- **The viewer's peaks**: `_reduce` in `services/derive/src/derive/peaks.py` was read for the channel rule
   (peaks over every channel, the loudest channel's power). That PyAV exposes the stream's sample rate for every
   container the door accepts was not checked.
 - **Rerun**: read at `d9d5bd64` by a delegated agent, two source studies and the deeper media study

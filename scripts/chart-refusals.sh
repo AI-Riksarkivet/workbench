@@ -96,7 +96,8 @@ configures "silent sign-in, on by default" 'silentSignIn\":true' "${APIS[@]}" --
   --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' \
   --set 'sources[0].uri=https://lakehouse.example' --set auth.fga.apiUrl=https://fga.example \
   --set state.host=pg.example --set secretStore.address=https://bao.example --set state.ca.name=pg-ca \
-  --set 'route.parentRefs[0].name=gw'
+  --set 'route.parentRefs[0].name=gw' --set derive.callerIssuer.issuer=https://oidc.cluster.example \
+  --set 'derive.callerIssuer.peers[0].ipBlock.cidr=203.0.113.0/24'
 configures "silent sign-in, on for the dev Dex" 'silentSignIn\":true' "${APIS[@]}" "${BASE[@]}"
 
 # every <what> <present|absent> <line> <helm args beyond the base...>: each of the three services' Deployments (the viewer,
@@ -300,6 +301,43 @@ refuses "demo.lakehouse.enabled loads the demo datasets into the release's rask 
   "${APIS[@]}" "${BASE[@]}" --set 'sources[0].kind=namespace' --set 'sources[0].impl=dir' --set 'sources[0].properties.root=/data' \
   --set 'sources[0].readers.orgs[0]=acme' --set 'sources[0].uri=null'
 
+# derive (ADR 0043) verifies its callers against the cluster's issuer, and its policy names where that issuer's key set
+# is read.
+refuses "derive.callerIssuer.issuer: the cluster's ServiceAccount issuer whose tokens derive verifies" \
+  "${APIS[@]}" "${BASE[@]}" --set derive.callerIssuer.issuer=
+refuses "derive.callerIssuer.peers: where derive reads the issuer's key set, as NetworkPolicy egress peers" \
+  "${APIS[@]}" "${BASE[@]}" --set 'derive.callerIssuer.peers=null'
+refuses "derive.dns.to: the cluster DNS's pods, as NetworkPolicy egress peers" "${APIS[@]}" "${BASE[@]}" --set 'derive.dns.to=null'
+
+# confined <what> <expected spec as YAML> <helm args...>: derive's NetworkPolicy (`workbench-derive`) is rendered with
+# exactly that spec: ingress from the viewer's pods alone, egress to the viewer's port, the key set's peers on their
+# ports and the DNS peers on 53, and no rule more (an empty rule, `- {}`, admits everything).
+confined() {
+  local what="$1" expected="$2"
+  shift 2
+  checked=$((checked + 1))
+  if ! helm template workbench chart -n workbench "$@" --show-only templates/derive.yaml \
+    | EXPECTED="$expected" uv run --no-sync python -c '
+import os, sys, yaml
+policies = [d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "workbench-derive"]
+sys.exit(0 if [p["spec"] for p in policies] == [yaml.safe_load(os.environ["EXPECTED"])] else 1)'; then
+    echo "NOT CONFINED: derive's NetworkPolicy is not exactly as declared ($what)" >&2
+    echo "  rendered with: $*" >&2
+    failed=$((failed + 1))
+  fi
+}
+DERIVE_SELECTOR='{app.kubernetes.io/name: workbench, app.kubernetes.io/instance: workbench, app.kubernetes.io/component: derive}'
+VIEWER_PEER='[{podSelector: {matchLabels: {app.kubernetes.io/name: workbench, app.kubernetes.io/instance: workbench, app.kubernetes.io/component: viewer}}}]'
+DNS_RULE="{to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}], ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]}"
+confined "the dev overlay: the issuer mirror's pods on 8080" "{podSelector: {matchLabels: $DERIVE_SELECTOR}, policyTypes: [Ingress, Egress],
+  ingress: [{from: $VIEWER_PEER, ports: [{protocol: TCP, port: 8103}]}],
+  egress: [{to: $VIEWER_PEER, ports: [{protocol: TCP, port: 8101}]},
+    {to: [{podSelector: {matchLabels: {app.kubernetes.io/name: openfga-issuer-mirror, app.kubernetes.io/instance: workbench-openfga}}}], ports: [{protocol: TCP, port: 8080}]},
+    $DNS_RULE]}" "${APIS[@]}" "${BASE[@]}"
+confined "rendered with network policies off, sign-in off: no key set to reach" "{podSelector: {matchLabels: $DERIVE_SELECTOR}, policyTypes: [Ingress, Egress],
+  ingress: [{from: $VIEWER_PEER, ports: [{protocol: TCP, port: 8103}]}],
+  egress: [{to: $VIEWER_PEER, ports: [{protocol: TCP, port: 8101}]}, $DNS_RULE]}" \
+  "${APIS[@]}" "${BASE[@]}" --set networkPolicy.enabled=false --set auth.enabled=false --set demo.lakehouse.enabled=false
 if [ "$failed" -gt 0 ]; then
   echo "$failed of $checked checks did not hold as declared" >&2
   exit 1

@@ -101,6 +101,12 @@ sources: []
 # nothing, and the claim outlives an uninstall (`helm.sh/resource-policy: keep`): only deleting it re-seeds.
 demo:
   enabled: false
+  # The image both demo Jobs run (`.docker/demo.dockerfile`): the seeder and the loader, which encode the demo's films
+  # with PyAV, carried by no image that serves.
+  image:
+    repository: demo
+    tag: dev
+    pullPolicy: IfNotPresent
   storage: 1Gi
   # The claim's StorageClass; empty takes the cluster's default (k3s: local-path).
   storageClassName: ""
@@ -489,3 +495,56 @@ media:
     resources:
       requests: { cpu: 100m, memory: 1Gi }
       limits: { cpu: "2", memory: 3Gi }
+
+# derive (`services/derive`, the `derive` image, ADR 0043): the one workload that parses stored media, so the parser
+# (FFmpeg, through PyAV) never runs beside a grant. It holds none: its pod mounts no ServiceAccount token and is issued
+# no secret-store login, database login or lakehouse identity. The viewer authorizes a person's read, signs a link for
+# the one cell (180 s) and asks derive with its pod's projected token for `audience`; derive verifies that token against
+# the cluster issuer's published key set, admits the viewer's ServiceAccount alone, and reads the cell's bytes back
+# through the viewer's signed media door on the link. Its NetworkPolicy admits the viewer alone and lets it reach the
+# viewer's port, the key set (`callerIssuer.peers`) and DNS. Rendered beside the viewer.
+derive:
+  image:
+    repository: derive
+    tag: dev
+    pullPolicy: IfNotPresent
+  replicas: 1
+  port: 8103
+  # The audience the viewer's token for derive is issued for; no other service is issued one.
+  audience: workbench-derive
+  # How long the viewer's projected token for derive is valid; the kubelet rewrites it at 80% of that.
+  tokenExpirationSeconds: 600
+  # The cluster's ServiceAccount issuer, whose tokens derive verifies (required with `auth.enabled`).
+  callerIssuer:
+    # The `iss` the cluster's tokens carry (`kubectl get --raw /.well-known/openid-configuration`).
+    issuer: ""
+    # Where its discovery document and key set are read, when not at the issuer itself: a cluster whose issuer answers
+    # them only to a bearer (k3s) is read through a mirror that serves them unauthenticated
+    # (deploy/fixtures/openfga's issuer mirror in development). Empty reads them from `issuer`.
+    keysUrl: ""
+    # Read `keysUrl` over plain HTTP: the development mirror only.
+    allowHttp: false
+    # The key set's address as NetworkPolicy egress peers (a podSelector for an in-cluster mirror, an ipBlock for a
+    # platform's issuer), and its ports. Required with `auth.enabled`: derive's policy is always rendered.
+    peers: []
+    ports: [443]
+  # The cluster DNS's pods, as NetworkPolicy egress peers: derive may ask them on port 53 and nothing else on it. The
+  # default names CoreDNS as kubeadm, k3s and the managed clusters label it; a cluster whose DNS runs elsewhere (a
+  # node-local cache, say) names its own.
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels: { kubernetes.io/metadata.name: kube-system }
+        podSelector:
+          matchLabels: { k8s-app: kube-dns }
+  # Decodes at once; one past it is refused with 503 and Retry-After.
+  decodes: 2
+  # The address space one decode may map (`RLIMIT_AS` on its own process): a decode that needs more fails that one
+  # request with 422 naming this bound, and nothing else stops. Measured 2026-12-08 with the image's allocator settings:
+  # an hour of 48 kHz stereo Opus mapped 267 MiB at its peak; six channels at 384 kHz mapped 450 MiB.
+  decodeMemoryBytes: 536870912
+  # derive refuses to start unless its serving process (160 MiB reserved: 98 MiB resident measured 2026-12-08) and
+  # `decodes` x `decodeMemoryBytes` fit the memory limit: 160 + 2 x 512 = 1184 MiB of 1280Mi.
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1280Mi }

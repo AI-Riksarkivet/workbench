@@ -1,6 +1,6 @@
 """A recording's waveform is decoded within its bounds, and an answer cut short says which bound stopped it.
 
-`viewer.services.peaks.peaks_of` reads a blob as FFmpeg streams it; what it may read (bytes), decode (seconds) and spend
+`derive.peaks.peaks_of` reads a cell as FFmpeg streams it; what it may read (bytes), decode (seconds) and spend
 (time) is bounded, and the answer names the bound that cut it so the canvas can say the waveform is partial. Each case
 lowers one bound below a three-second WAV and reads what the waveform covers.
 """
@@ -16,7 +16,7 @@ import av
 import numpy as np
 import pytest
 
-from viewer.services import peaks
+from derive import peaks
 
 
 def _wav(seconds: float, rate: int = 16_000) -> io.BytesIO:

@@ -262,10 +262,10 @@ async def sign_media_urls(
     A source the workbench decides for is signed only for one of its readers (403 otherwise)."""
     named = [body.dataset or state.settings.default_dataset or "", *(item.table for item in body.items if isinstance(item, PageItem | CellItem))]
     await require_read(state.settings.sources, check, subject, [name for name in named if name])
-    return await run_in_threadpool(_sign_all, state, caller, subject, body, _media_links(state), settings.media_url_ttl_seconds)
+    return await run_in_threadpool(_sign_all, state, caller, subject, body, media_links(state), settings.media_url_ttl_seconds)
 
 
-def _media_links(state: AppState) -> MediaLinks:
+def media_links(state: AppState) -> MediaLinks:
     """The viewer's signer, built with its state (`viewer.main.create_viewer_state`), or 503 when it names no key."""
     links = state.media_links
     if links is None:
@@ -354,7 +354,7 @@ async def serve_signed_media(
 ) -> Response:
     """The one cell ``token`` names; its signature is its only credential. Refused (403) when the token is not this viewer's
     signature over what it names, or has expired."""
-    signed = await run_in_threadpool(_media_links(state).verify, token)
+    signed = await run_in_threadpool(media_links(state).verify, token)
     headers = {
         **_SANDBOXED,
         "ETag": signed.etag,

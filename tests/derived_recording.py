@@ -5,7 +5,7 @@ its author believed the viewer answers. For the set-ups a person draws on the de
 observations and the bare scans table, `scripts/seed_demo_corpus.py`), the mock serves instead the viewer's own answers,
 recorded here: the dataset's facts, its first page of rows, the profile, each set-up's drawn view and its check, and the
 rows of every node drawn. For the labeling canvas over a recording and a video, the demo's stamped recordings and films
-(`seed`): one recording's and one film's descriptor, parts (their manifest and each chunk it lists), waveform (`viewer.services.peaks`) and the film's own WebM
+(`seed`): one recording's and one film's descriptor, parts (their manifest and each chunk it lists), waveform (`viewer.services.waveform`) and the film's own WebM
 bytes, as the signed link serves them (`{"bytes": <base64>}`), so the canvas decodes and draws a real video. `scripts/record_derived_answers.py` writes them to :data:`RECORDING`, and the viewer's suite
 holds that file to what the viewer answers now, so the browser draws what the server sends.
 
@@ -23,12 +23,11 @@ from urllib.parse import quote, urlencode
 
 import lance_namespace
 import lancedb
-from fastapi.testclient import TestClient
 
 from scripts.seed_demo_corpus import ARCHIVE_NAMESPACE, OBSERVATIONS, SCANS, seed, seed_archive, seed_loose
 from tests.arrow_answer import streams
-from viewer.core.config import ViewerSettings, get_viewer_settings
-from viewer.main import create_viewer_app
+from tests.derive_service import viewer_and_derive
+from tests.identity import ServiceAccountIssuer
 
 
 #: Where the recording lives: beside the mock that serves it.
@@ -74,9 +73,10 @@ def _tree_keys(node: dict[str, object]) -> list[str]:
     return keys
 
 
-def record(root: Path, store: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) -> dict[str, dict[str, Any]]:
     """The demo's plain tables seeded under ``root``, and every answer the browser suite asks of them, from the viewer,
-    which signs its media link in the secret store ``store`` names (`tests.openbao.WorkbenchStore.viewer`).
+    which signs its media link in the secret store ``store`` names (`tests.openbao.WorkbenchStore.viewer`), beside the
+    `derive` its waveforms are decoded by, whose callers ``cluster`` issues tokens to (`tests.derive_service`).
 
     Raises:
         AssertionError: The viewer answered one of them with anything but 200.
@@ -85,20 +85,17 @@ def record(root: Path, store: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     scans = seed_loose(str(root / "loose"))
     lakehouse = {"root": str(root / "lake")}
     seed(lance_namespace.connect("dir", lakehouse), lancedb.connect_namespace("dir", lakehouse), "demo")
-    settings = ViewerSettings.model_validate(
-        {
-            **store,
-            "WORKBENCH_SOURCES": [
-                {"kind": "namespace", "name": "seeded", "impl": "dir", "properties": {"root": str(root / "archive")}},
-                {"kind": "tables", "name": "loose", "uri": scans},
-                {"kind": "rask", "name": "lake", "dir": lakehouse["root"], "identity": "none"},
-            ],
-        }
-    )
-    app = create_viewer_app(settings)
-    app.dependency_overrides[get_viewer_settings] = lambda: settings
+    settings = {
+        **store,
+        "WORKBENCH_SOURCES": [
+            {"kind": "namespace", "name": "seeded", "impl": "dir", "properties": {"root": str(root / "archive")}},
+            {"kind": "tables", "name": "loose", "uri": scans},
+            {"kind": "rask", "name": "lake", "dir": lakehouse["root"], "identity": "none"},
+        ],
+    }
     answers: dict[str, dict[str, Any]] = {}
-    with TestClient(app) as client:
+    with viewer_and_derive(settings, cluster, root) as pair:
+        client = pair.viewer
 
         def ask(path: str, params: dict[str, str]) -> Any:
             answer = client.get(path, params=params)

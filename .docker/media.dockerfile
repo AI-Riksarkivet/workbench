@@ -105,23 +105,18 @@ COPY --from=builder --link /opt/venv /opt/venv
 # Import every module this image serves, against the venv the runtime stage ships. A missing
 # DECLARED dependency is invisible to the workspace venv (a sibling member resolves it) and can
 # only be seen here, where the deployable's own closure is the only one present. See the script.
+# And refuse a media parser: the viewer and search hold the person's reads and the secret store's
+# login, so FFmpeg (PyAV, or a program) is never in their image; stored media is parsed by derive
+# (.docker/derive.dockerfile, ADR 0043).
 COPY .docker/import-gate.py /tmp/import-gate.py
-RUN --network=none /opt/venv/bin/python /tmp/import-gate.py viewer search workbench && rm /tmp/import-gate.py
+RUN --network=none /opt/venv/bin/python /tmp/import-gate.py viewer search workbench --absent av ffmpeg ffprobe && rm /tmp/import-gate.py
 
-# ── the demo seeder and the demo loader ──────────────────────────────────────
-# The chart's demo Job (chart/templates/demo.yaml, off by default) fills its demo source's volume with
-# scripts/seed_demo_corpus.py, which needs exactly this venv's closure: PyAV (the films), pylance,
-# lancedb (the FTS indexes), numpy, pillow and workbench. Run once here, offline, into a scratch
-# directory, so an image whose venv could not seed fails its build rather than its Job. The chart's
-# demo loader Job (chart/templates/demo-lakehouse.yaml, off by default) runs scripts/load_demo_lakehouse.py
-# as `python -m scripts.load_demo_lakehouse` from /opt/workbench, importing the seeder's definitions as
-# `scripts.seed_demo_corpus`, so both keep the repository's layout here; its `--help` imports all of it. The
-# development OpenFGA's issuer mirror (deploy/fixtures/openfga) runs scripts/issuer_mirror.py as
-# `python -m scripts.issuer_mirror` from the same place; importing it proves its closure is here.
-COPY --chmod=0444 scripts/seed_demo_corpus.py scripts/load_demo_lakehouse.py scripts/issuer_mirror.py /opt/workbench/scripts/
-RUN --network=none /opt/venv/bin/python /opt/workbench/scripts/seed_demo_corpus.py --once /tmp/seed-gate && rm -rf /tmp/seed-gate \
-    && cd /opt/workbench && /opt/venv/bin/python -m scripts.load_demo_lakehouse --help >/dev/null \
-    && /opt/venv/bin/python -c "import scripts.issuer_mirror"
+# ── the development issuer mirror ────────────────────────────────────────────
+# The development OpenFGA's issuer mirror (deploy/fixtures/openfga) runs scripts/issuer_mirror.py as
+# `python -m scripts.issuer_mirror` from /opt/workbench; importing it proves its closure is here. The demo seeder and
+# loader, which encode films with PyAV, are the demo image's (.docker/demo.dockerfile): this one parses no media.
+COPY --chmod=0444 scripts/issuer_mirror.py /opt/workbench/scripts/
+RUN --network=none cd /opt/workbench && /opt/venv/bin/python -c "import scripts.issuer_mirror"
 
 # Strip setuid/setgid bits from the whole shipped filesystem (base account tools passwd/chsh/... +
 # anything in the venv) — no use in a container, residual privesc surface. Own RUN so its `|| true`

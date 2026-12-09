@@ -30,8 +30,8 @@ from lance.dataset import ColumnOrdering
 from pydantic import BaseModel, Field
 
 from viewer.api.v1.endpoints.pages import sniff_media_type
-from viewer.services.build_slots import BuildSlots
 from workbench.arrow_answers import compute, take_matching, with_metadata
+from workbench.build_slots import BuildSlots
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.blob_reads import MediaFileMissing, MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field

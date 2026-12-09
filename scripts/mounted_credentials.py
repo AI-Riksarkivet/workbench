@@ -15,6 +15,10 @@ chart -n workbench <args>`; for every workload in it (a Deployment, StatefulSet,
 
 It fails when a mounted Secret is not in :data:`RENEWED`, and when any container takes a Secret through its environment
 (``secretKeyRef`` or ``secretRef``): every credential is a file read at use, or one issued in memory.
+
+It fails, too, when a workload of :data:`GRANTLESS` holds anything: a volume that is not scratch space, a credential
+issued in memory, a setting that names a secret store, a database, OpenFGA or a lakehouse, or a ServiceAccount token
+the kubelet would automount. `derive` parses stored media, and holds nothing a hostile file could use (ADR 0043).
 """
 
 from __future__ import annotations
@@ -53,6 +57,18 @@ ISSUED: Final[dict[str, str]] = {
     "VIEWER_MEDIA_LINK_TRANSIT": "no credential in the pod: the store's transit key signs, its public versions verify, rotated by "
     "the store on its declared schedule (`autoRotatePeriod`, 30 days in development); a retired version is refused within 30 s",
 }
+#: The components that hold no grant, by their `app.kubernetes.io/component` label; each must be rendered.
+GRANTLESS: Final = frozenset({"derive"})
+#: The prefixes of the settings that name what a grantless workload may not reach.
+_GRANTS: Final = (
+    "WORKBENCH_SECRET_STORE",
+    "WORKBENCH_LAKEHOUSE",
+    "WORKBENCH_FGA",
+    "WORKBENCH_DESCRIPTORS",
+    "ANNOTATOR_STATE",
+    "WORKBENCH_OIDC",
+    "WORKBENCH_OTEL_TOKEN",
+)
 #: The configMap a projected volume may carry beside a token: the cluster's CA bundle, public material.
 CLUSTER_CA: Final = "kube-root-ca.crt"
 
@@ -105,6 +121,21 @@ def _secrets_through_env(pod: dict[str, Any]) -> Iterator[str]:
                 yield f"{container['name']}: envFrom {source['secretRef'].get('name')}"
 
 
+def _grants(name: str, pod: dict[str, Any]) -> Iterator[str]:
+    """What the grantless workload ``name`` holds, each named."""
+    if pod.get("automountServiceAccountToken") is not False:
+        yield f"{name} would be given its ServiceAccount's token: automountServiceAccountToken is not false"
+    for volume in pod.get("volumes") or []:
+        if set(volume) - {"name"} != {"emptyDir"}:
+            yield f"{name} mounts {volume['name']}, which is not scratch space"
+    for container in [*(pod.get("initContainers") or []), *(pod.get("containers") or [])]:
+        for env in container.get("env") or []:
+            if env.get("name", "") in ISSUED or env.get("name", "").startswith(_GRANTS):
+                yield f"{name} is given {env['name']}"
+        if container.get("envFrom"):
+            yield f"{name} takes its environment from another object"
+
+
 def check(label: str, args: list[str]) -> int:
     """Print what the render ``label`` mounts; the number of failures."""
     rendered = subprocess.run(["helm", "template", "workbench", "chart", "-n", "workbench", *args], cwd=ROOT, capture_output=True, text=True, check=False)  # noqa: S603, S607 - helm on PATH and the caller's own arguments, as make runs it
@@ -113,11 +144,21 @@ def check(label: str, args: list[str]) -> int:
         return 1
     failures = 0
     print(f"== {label}")
+    grantless = set(GRANTLESS)
     for document in yaml.safe_load_all(rendered.stdout):
         if not document or document.get("kind") not in WORKLOADS:
             continue
         name = f"{document['kind']}/{document['metadata']['name']}"
         pod = _pod_spec(document)
+        component = (document["metadata"].get("labels") or {}).get("app.kubernetes.io/component")
+        if component in GRANTLESS:
+            grantless.discard(component)
+            held = list(_grants(name, pod))
+            if not held:
+                print(f"  {name}  holds no grant")
+            for grant in held:
+                print(f"{label}: {grant}", file=sys.stderr)
+            failures += len(held)
         for mounted in [*_mounted(name, pod), *_issued(name, pod)]:
             print(f"  {mounted.workload}  {mounted.volume}  {mounted.what}  ->  {mounted.renewal or 'NO RENEWAL'}")
             if mounted.renewal is None:
@@ -126,6 +167,9 @@ def check(label: str, args: list[str]) -> int:
         for leak in _secrets_through_env(pod):
             print(f"{label}: {name} takes a Secret through its environment ({leak}): mount it as a file", file=sys.stderr)
             failures += 1
+    for component in sorted(grantless):
+        print(f"{label}: no workload of {component} is rendered, so none is shown to hold no grant", file=sys.stderr)
+        failures += 1
     return failures
 
 
@@ -138,7 +182,9 @@ def main() -> None:
         label, _, args = render.partition("=")
         failures += check(label, shlex.split(args))
     if failures:
-        raise SystemExit(f"mounted_credentials: {failures} credential(s) mounted with no renewal, or taken through the environment")
+        raise SystemExit(
+            f"mounted_credentials: {failures} credential(s) mounted with no renewal, taken through the environment, or held by a workload that holds no grant"
+        )
 
 
 if __name__ == "__main__":

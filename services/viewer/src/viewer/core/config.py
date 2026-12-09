@@ -1,9 +1,10 @@
 """The viewer's settings: the media services' shared ones (``WORKBENCH_*``) and its own (``VIEWER_*``)."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Final, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, HttpUrl, model_validator
 
 from workbench.media.config import GovernedMediaSettings
 from workbench.media.memory import MiB
@@ -40,7 +41,7 @@ class ViewerSettings(GovernedMediaSettings):
     #: viewer reaches as itself (`WORKBENCH_SECRET_STORE_*`). Unset, the signing door answers 503.
     media_link_transit: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_./-]*$", alias="VIEWER_MEDIA_LINK_TRANSIT")
     media_link_key: str = Field(default="media-links", pattern=r"^[a-z0-9][a-z0-9_.-]*$", alias="VIEWER_MEDIA_LINK_KEY")
-    #: How many views set up on a table nobody stamped are built at once (`viewer.services.build_slots`): each is bounded
+    #: How many views set up on a table nobody stamped are built at once (`workbench.build_slots`): each is bounded
     #: (`viewer.services.derived_views`) and reserved :data:`DERIVED_BUILD_BYTES` of the pod's memory budget, and a build
     #: past this many is refused with 503 and Retry-After. The chart sets it from `media.viewer.derivedBuilds`.
     derived_builds: int = Field(default=1, ge=1, le=8, alias="VIEWER_DERIVED_BUILDS")
@@ -56,6 +57,12 @@ class ViewerSettings(GovernedMediaSettings):
     atlas_detail_points: int = Field(default=131_072, ge=1, le=4_194_304, alias="VIEWER_ATLAS_DETAIL_POINTS")
     #: How long a signed media URL serves its object.
     media_url_ttl_seconds: int = Field(default=300, ge=10, le=3600, alias="VIEWER_MEDIA_URL_TTL_SECONDS")
+    #: `derive`, which decodes a document's media for its waveform (`viewer.services.waveform`, ADR 0043): the
+    #: viewer parses no media. Unset, the waveform door answers 503.
+    derive_url: HttpUrl | None = Field(default=None, alias="VIEWER_DERIVE_URL")
+    #: The pod's projected ServiceAccount token for `derive`'s audience, read at every call: how `derive` knows the
+    #: viewer asked. Unset only beside a `derive` that admits every caller (a local stack).
+    derive_token_file: Path | None = Field(default=None, alias="VIEWER_DERIVE_TOKEN_FILE")
 
     def own_session_count(self) -> int:
         """The viewer's own reads of the tables its signed media URLs name (`viewer.services.signed_media.ServiceReads`)."""
@@ -64,6 +71,12 @@ class ViewerSettings(GovernedMediaSettings):
     def reserved_memory(self) -> dict[str, int]:
         """The media plane's parts, the derived builds that may run at once, and the one sort slot."""
         return {**super().reserved_memory(), "derived builds": self.derived_builds * DERIVED_BUILD_BYTES, "sort": SORT_SLOT_BYTES}
+
+    @model_validator(mode="after")
+    def _derive_reads_through_signed_links(self) -> Self:
+        if self.derive_url is not None and self.media_link_transit is None:
+            raise ValueError("VIEWER_DERIVE_URL: derive reads a cell through a signed media link, so set VIEWER_MEDIA_LINK_TRANSIT")
+        return self
 
     @model_validator(mode="after")
     def _links_are_signed_in_a_store(self) -> Self:

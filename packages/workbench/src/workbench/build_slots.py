@@ -1,6 +1,6 @@
-"""The viewer's one way of bounding an expensive build: a fixed number of slots, taken without waiting.
+"""The one way a service bounds an expensive build: a fixed number of slots, taken without waiting.
 
-A build that holds memory or a CPU for seconds (a clip's transcode, a derived view's read) takes a slot first. A slot is
+A build that holds memory or a CPU for seconds (a derived view's read, a decode of stored media) takes a slot first. A slot is
 taken with a non-blocking acquire, so a burst is REFUSED rather than queued: the caller gets 503 with ``Retry-After``
 and its thread returns at once. Queueing would hold a threadpool thread per waiter for as long as the queue ahead took,
 exhausting the pool while ``/livez`` stays green.

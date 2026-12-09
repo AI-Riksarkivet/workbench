@@ -2,7 +2,7 @@
 
 `scripts/seed_demo_corpus.py` is what a person runs before they open the app (`make local`), so what it writes is held
 to what the viewer serves: seeded into a directory catalog under ``tmp_path`` and read back through the viewer app over
-HTTP, the three datasets list, the page corpus signs and serves its frame, its cover and its thumbnail and answers its
+HTTP (beside the `derive` its waveforms are decoded by, `tests.derive_service`), the three datasets list, the page corpus signs and serves its frame, its cover and its thumbnail and answers its
 topic tree and its knowledge graph (an entity's clips and neighbours), an item's row by its key with the details only its
 document's table holds, the recordings serve their WAV, their timed
 segments with word alignments, their speaker turns and their waveform, and the films serve their WebM, their timed shots
@@ -18,20 +18,20 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
+import httpx
 import lance_namespace
 import lancedb
-from fastapi.testclient import TestClient
 
 from scripts.seed_demo_corpus import seed
 from tests.arrow_answer import chunk_rows, decoded, meta, read_by_chunks, read_parts, read_table
+from tests.derive_service import viewer_and_derive
 from tests.derived_recording import record, recorded
+from tests.identity import ServiceAccountIssuer
 from tests.media_catalog import lake, lakehouse_dir
 from tests.openbao import WorkbenchStore
-from viewer.core.config import ViewerSettings, get_viewer_settings
-from viewer.main import create_viewer_app
 
 
-def _signed(client: TestClient, dataset: str, item: dict[str, object]) -> tuple[int | None, str, bytes]:
+def _signed(client: httpx.Client, dataset: str, item: dict[str, object]) -> tuple[int | None, str, bytes]:
     """The one item's signed URL, fetched: its status, type and bytes; the viewer's reason in place of the type when it
     signed none."""
     [url] = client.post("/api/signed-media", json={"dataset": dataset, "items": [item]}).json()["urls"]
@@ -41,16 +41,15 @@ def _signed(client: TestClient, dataset: str, item: dict[str, object]) -> tuple[
     return served.status_code, served.headers["content-type"], served.content
 
 
-def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp_path: Path, secret_store: WorkbenchStore) -> None:
+def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
+    tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccountIssuer
+) -> None:
     properties = {"root": str(tmp_path / "catalog")}
     pages, recordings, films, letters = (
         lake(d) for d in seed(lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties), "demo")
     )
-    settings = ViewerSettings.model_validate({**lakehouse_dir(properties["root"]), **secret_store.viewer(tmp_path)})
-    app = create_viewer_app(settings)
-    app.dependency_overrides[get_viewer_settings] = lambda: settings
-
-    with TestClient(app) as client:
+    with viewer_and_derive({**lakehouse_dir(properties["root"]), **secret_store.viewer(tmp_path)}, cluster, tmp_path) as pair:
+        client = pair.viewer
         listed = sorted(d["id"] for source in client.get("/api/datasets").json()["sources"] for d in source["datasets"])
         described = {d: client.get(f"/api/datasets/{d}/descriptor") for d in (pages, recordings, films, letters)}
         frame = _signed(client, pages, {"role": "frame", "doc_id": "fe00cd746463ad2c", "keys": [1, 1], "frame_idx": 0})
@@ -121,8 +120,10 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(tmp
     ]
 
 
-def test_the_plain_tables_answer_the_set_ups_the_browser_suite_draws_as_its_recording_says(tmp_path: Path, secret_store: WorkbenchStore) -> None:
-    answers = {key: _read(answer) for key, answer in record(tmp_path, secret_store.viewer(tmp_path)).items() if _compared(key, answer)}
+def test_the_plain_tables_answer_the_set_ups_the_browser_suite_draws_as_its_recording_says(
+    tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccountIssuer
+) -> None:
+    answers = {key: _read(answer) for key, answer in record(tmp_path, secret_store.viewer(tmp_path), cluster).items() if _compared(key, answer)}
     pages = {(key.split("?")[0], parse_qs(key.split("?")[1])["key"][0]): page[0] for key, page in answers.items() if "/rows?" in key and "key=" in key}
     # Each drawn node lists rows: its count, its first row and the rows its key lists are the same rows, a node only
     # pointed at (a port no cargo leaves, a scan cited and not held) as much as any.

@@ -64,7 +64,8 @@ extend-select = ["TID251", "FAST001"]
 "services/viewer/**" = ["A002", "ANN401", "ANN201", "ANN202", "ANN002", "RUF001", "RUF002", "RUF003", "RUF005", "RUF012", "RUF043", "RUF100", "C901", "PERF401", "SIM108", "S110", "S112", "S310", "S324", "S608", "E501"]
 "services/search/**" = ["A002", "ANN401", "ANN201", "ANN202", "ANN002", "RUF001", "RUF002", "RUF003", "RUF005", "RUF012", "RUF043", "RUF100", "C901", "PERF401", "SIM108", "S110", "S112", "S310", "S324", "S608", "E501"]
 "services/annotator/**" = ["A002", "ANN401", "ANN201", "ANN202", "ANN002", "RUF001", "RUF002", "RUF003", "RUF005", "RUF012", "RUF043", "RUF100", "C901", "PERF401", "SIM108", "S110", "S112", "S310", "S324", "S608", "E501"]
-"services/viewer/src/viewer/services/clips.py" = ["S603"]
+# The decoder's one loop, moved whole from the viewer: its branches are the bounds it reports in `cut`.
+"services/derive/src/derive/peaks.py" = ["C901"]
 "packages/workbench/src/workbench/governed/**" = ["ANN401", "ANN202", "C901", "PERF401"]
 "packages/workbench/src/workbench/draining.py" = ["TID251"]  # signal: the drain seam
 "packages/workbench/src/workbench/arrow_ipc.py" = ["TID251"]  # arrow ipc: the validating decoder
@@ -109,6 +110,7 @@ lines-after-imports = 2
 # adds or deletes its member.
 known-first-party = [
     "annotator",
+    "derive",
     "scripts",
     "search",
     "tests",
@@ -118,7 +120,7 @@ known-first-party = [
 
 # The layer contracts, run by `make lint` and `dagger call lint` (`lint-imports`).
 [tool.importlinter]
-root_packages = ["annotator", "workbench"]
+root_packages = ["annotator", "derive", "search", "viewer", "workbench"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -126,6 +128,19 @@ name = "The annotator's project and task machines read no dataset: importing the
 type = "forbidden"
 source_modules = ["annotator.projects.machines", "annotator.projects.models", "annotator.projects.ontology"]
 forbidden_modules = ["workbench.lancekit"]
+
+[[tool.importlinter.contracts]]
+name = "Stored media is parsed only by derive (ADR 0043): the viewer and search load no FFmpeg"
+type = "forbidden"
+source_modules = ["viewer", "search", "workbench"]
+forbidden_modules = ["av"]
+
+[[tool.importlinter.contracts]]
+# lance_namespace is reached through the app factory and the verifier for its error types alone, so it is not named.
+name = "derive holds no grant (ADR 0043): it opens no table, asks no secret store, database or OpenFGA, and holds no lakehouse token"
+type = "forbidden"
+source_modules = ["derive"]
+forbidden_modules = ["workbench.lancekit", "workbench.media", "workbench.sources", "workbench.descriptors", "workbench.governed.secret_store", "workbench.governed.fga", "workbench.governed.token_exchange", "lance", "lancedb", "psycopg", "openfga_sdk"]
 
 [tool.ty.terminal]
 error-on-warning = true

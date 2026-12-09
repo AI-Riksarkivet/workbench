@@ -145,8 +145,8 @@ a new table version refetches only the chunks of the fragments it changed (§8).
    ServiceAccount at the signed version; 1 MiB chunks, Range → 206, a strong ETag, `private, immutable`, sandboxed.
 
 An image: signed URL → `<img>` → `createImageBitmap` → a texture. A video: a hidden `<video>` (Range requests to the
-viewer) → each presented frame copied to a texture. Audio's waveform: the viewer streams the blob through PyAV and
-reduces it to three bytes a bucket (`viewer/services/peaks.py`); the wire was JSON with the bytes base64-encoded in
+viewer) → each presented frame copied to a texture. Audio's waveform: `derive`, asked by the viewer for the one cell on a
+signed link, streams the blob through PyAV and reduces it to three bytes a bucket (`derive/peaks.py`, ADR 0043); the wire was JSON with the bytes base64-encoded in
 `levels`; the browser `atob`s them in a per-byte loop into a `Float32Array` (`app/media/time/waveform/peaks.ts`).
 
 ### 1.7 A label: Postgres → Arrow → the canvas → a save back

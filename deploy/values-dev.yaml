@@ -45,6 +45,8 @@ sources:
         - dex~a7d3182d-0d75-4ce6-930f-dcb5c0d9f8ad # dave
 demo:
   enabled: true
+  image:
+    repository: localhost:5000/workbench-demo
   # The same demo datasets loaded into the dev estate's lakehouse, in a namespace of the warehouse `acme` (owner,
   # 2026-11-30), as the loader's own pod (ServiceAccount `workbench-demo-load`), which rask's release grants `writer` on
   # `warehouse:acme` (`deploy/lakehouse-client.yaml`): `lake~acme$workbench_demo$corpus`, `$recordings`, `$films` and
@@ -82,6 +84,27 @@ image:
 media:
   image:
     repository: localhost:5000/workbench-media
+derive:
+  image:
+    repository: localhost:5000/workbench-derive
+  # k3s's ServiceAccount issuer answers its discovery document and key set only to a bearer, so derive reads them
+  # through the development OpenFGA's issuer mirror (deploy/fixtures/openfga), which serves them unauthenticated and
+  # admits derive's pods; the tokens' `iss` stays the cluster's.
+  callerIssuer:
+    issuer: https://kubernetes.default.svc.cluster.local
+    keysUrl: http://workbench-openfga-issuer-mirror:8080
+    allowHttp: true
+    peers:
+      - podSelector:
+          matchLabels: { app.kubernetes.io/name: openfga-issuer-mirror, app.kubernetes.io/instance: workbench-openfga }
+    ports: [8080]
+  # k3s's CoreDNS.
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels: { kubernetes.io/metadata.name: kube-system }
+        podSelector:
+          matchLabels: { k8s-app: kube-dns }
 auth:
   oidc:
     # The dev Dex's issuer as the browser reaches it, and where the pods fetch its discovery and keys in-cluster.

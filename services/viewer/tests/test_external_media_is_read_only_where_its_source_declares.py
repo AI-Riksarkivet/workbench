@@ -27,6 +27,7 @@ import wave
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
+import httpx
 import lance
 import pyarrow as pa
 import pytest
@@ -34,6 +35,8 @@ from fastapi.testclient import TestClient
 from lance import Blob, blob_array, blob_field
 
 from tests.arrow_answer import read_table
+from tests.derive_service import viewer_and_derive
+from tests.identity import ServiceAccountIssuer
 from tests.media_catalog import lakehouse_rest, write_table
 from tests.openbao import WorkbenchStore
 from tests.vending_catalog import VendingCatalog, keyed_store, vend
@@ -73,8 +76,8 @@ def _docs(rows: Mapping[str, str | Blob]) -> pa.Table:
 
 
 @pytest.fixture
-def client(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[TestClient]:
-    """The viewer over documents tables whose every media cell is an External blob, its source declaring that what the
+def client(tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccountIssuer) -> Iterator[httpx.Client]:
+    """The viewer, beside the `derive` its waveforms are decoded by (`tests.derive_service`), over documents tables whose every media cell is an External blob, its source declaring that what the
     tables name under ``/written/elsewhere`` now lies under ``<tmp>/moved``, and under ``/written/mounted`` at
     ``<tmp>/mounted``, a link to ``<tmp>/real-mount``."""
     for directory in ("moved", "outside", "real-mount"):
@@ -136,25 +139,22 @@ def client(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[TestClient]
         {"prefix": str(catalog / "input" / "sv"), "location": str(catalog / "input" / "sv")},
     ]
     other = {"kind": "tables", "name": "other", "uri": str(tmp_path / "other-source")}
-    settings = ViewerSettings.model_validate({"WORKBENCH_SOURCES": [{**source, "media": media}, other], **secret_store.viewer(tmp_path)})
-    app = create_viewer_app(settings)
-    app.dependency_overrides[get_viewer_settings] = lambda: settings
     try:
-        with TestClient(app) as test_client:
-            yield test_client
+        with viewer_and_derive({"WORKBENCH_SOURCES": [{**source, "media": media}, other], **secret_store.viewer(tmp_path)}, cluster, tmp_path) as pair:
+            yield pair.viewer
     finally:
         listening.close()
         (catalog / "xo").chmod(0o755)
 
 
-def _peaks(client: TestClient, doc: str, dataset: str = _DATASET) -> tuple[int, str, dict[str, object]]:
+def _peaks(client: httpx.Client | TestClient, doc: str, dataset: str = _DATASET) -> tuple[int, str, dict[str, object]]:
     """The waveform door's status, media type and body: its one row where it answered, its problem where it refused."""
     answer = client.get(f"/api/datasets/{dataset}/documents/{doc}/peaks")
     body = read_table(answer).to_pylist()[0] if answer.status_code == 200 else answer.json()
     return answer.status_code, answer.headers["content-type"], body
 
 
-def _signed(client: TestClient, doc: str, dataset: str = _DATASET) -> dict[str, object]:
+def _signed(client: httpx.Client, doc: str, dataset: str = _DATASET) -> dict[str, object]:
     answer = client.post("/api/signed-media", json={"dataset": dataset, "items": [{"role": "media", "doc_id": doc}]})
     assert answer.status_code == 200, answer.text
     return answer.json()["urls"][0]
@@ -173,7 +173,7 @@ def _signed(client: TestClient, doc: str, dataset: str = _DATASET) -> dict[str, 
         pytest.param("fifo", "{tmp}/moved/fifo.wav is not a regular file", id="fifo"),
     ],
 )
-def test_media_outside_every_declared_location_is_refused_by_name_and_never_read(client: TestClient, tmp_path: Path, doc: str, why: str) -> None:
+def test_media_outside_every_declared_location_is_refused_by_name_and_never_read(client: httpx.Client, tmp_path: Path, doc: str, why: str) -> None:
     refusal = f"source 'lake' does not admit this item's media: {why.format(tmp=tmp_path)}"
 
     status, kind, body = _peaks(client, doc)
@@ -201,7 +201,7 @@ def test_media_under_a_declared_prefix_is_read_where_the_source_says_it_now_live
     assert (ranged.status_code, ranged.content) == (206, clip[4:12])
 
 
-def test_a_platform_without_o_path_refuses_a_local_media_file_and_reads_none(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_platform_without_o_path_refuses_a_local_media_file_and_reads_none(client: httpx.Client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(walk, "_O_PATH", None)
 
     status, kind, body = _peaks(client, "moved")
@@ -214,7 +214,7 @@ def test_a_platform_without_o_path_refuses_a_local_media_file_and_reads_none(cli
     ("doc", "why"),
     [pytest.param("locked", "Permission denied", id="unreadable-file"), pytest.param("socket", "No such device or address", id="socket")],
 )
-def test_media_that_is_there_and_cannot_be_read_is_said_so(client: TestClient, tmp_path: Path, doc: str, why: str) -> None:
+def test_media_that_is_there_and_cannot_be_read_is_said_so(client: httpx.Client, tmp_path: Path, doc: str, why: str) -> None:
     refusal = f"this item's media file at {tmp_path}/moved/{doc}.wav cannot be read: {why}"
 
     status, kind, body = _peaks(client, doc)
@@ -224,7 +224,7 @@ def test_media_that_is_there_and_cannot_be_read_is_said_so(client: TestClient, t
     assert signed == {"url": None, "expires_at": None, "detail": refusal}
 
 
-def test_a_file_shorter_than_its_row_records_is_said_so(client: TestClient, tmp_path: Path) -> None:
+def test_a_file_shorter_than_its_row_records_is_said_so(client: httpx.Client, tmp_path: Path) -> None:
     held = (tmp_path / "moved" / "clip.wav").stat().st_size
 
     status, _kind, body = _peaks(client, "short")
@@ -236,7 +236,7 @@ def test_a_file_shorter_than_its_row_records_is_said_so(client: TestClient, tmp_
 
 
 @pytest.mark.parametrize("doc", [pytest.param("gone-moved", id="rewritten"), pytest.param("gone-as-written", id="as-written")])
-def test_a_media_file_that_is_not_there_is_said_absent_where_it_was_looked_for(client: TestClient, tmp_path: Path, doc: str) -> None:
+def test_a_media_file_that_is_not_there_is_said_absent_where_it_was_looked_for(client: httpx.Client, tmp_path: Path, doc: str) -> None:
     absent = f"this item's media file is not at {tmp_path}/moved/gone.wav"
 
     status, kind, body = _peaks(client, doc)
@@ -255,7 +255,7 @@ def test_a_media_file_that_is_not_there_is_said_absent_where_it_was_looked_for(c
         pytest.param("lake~wh$based-absent", id="not-there-yet"),
     ],
 )
-def test_a_table_storing_data_under_a_base_outside_its_source_is_refused_at_every_door(client: TestClient, dataset: str) -> None:
+def test_a_table_storing_data_under_a_base_outside_its_source_is_refused_at_every_door(client: httpx.Client, dataset: str) -> None:
     refusal = "source 'lake' does not admit table 'docs': it registers a storage base outside the locations it declares"
 
     rows = client.get(f"/api/datasets/{dataset}/tables/docs/rows")
@@ -269,7 +269,7 @@ def test_a_table_storing_data_under_a_base_outside_its_source_is_refused_at_ever
     assert (signed["url"], refusal in str(signed["detail"])) == (None, True), signed
 
 
-def test_a_table_storing_data_under_a_base_inside_its_source_is_read(client: TestClient) -> None:
+def test_a_table_storing_data_under_a_base_inside_its_source_is_read(client: httpx.Client) -> None:
     dataset = "lake~wh$based-inside"
 
     rows = client.get(f"/api/datasets/{dataset}/tables/docs/rows")

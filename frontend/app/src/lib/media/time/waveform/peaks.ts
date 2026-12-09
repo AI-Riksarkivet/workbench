@@ -1,5 +1,5 @@
 /**
- * A recording's waveform as the viewer answers it (`viewer.services.peaks`): per bucket three levels on a decibel scale,
+ * A recording's waveform as the viewer answers it (`viewer.services.waveform`, decoded by `derive`): per bucket three levels on a decibel scale,
  * the magnitude of its most negative sample, its most positive sample and its RMS, each a byte over `floor_db`..0 dBFS,
  * `rate` buckets a second. The answer is the finest level; the coarser levels a zoomed-out view draws are built here,
  * once, by joining pairs of buckets, so drawing any view reads at most a few buckets per pixel.

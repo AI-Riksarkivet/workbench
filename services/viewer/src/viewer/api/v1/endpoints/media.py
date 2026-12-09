@@ -12,34 +12,27 @@ read(length)``. ``ids`` are stable logical row ids that survive deletes and
 compaction; positional ``indices`` are not, so they are never used here.
 """
 
-import asyncio
 import logging
-import math
 import re
 from collections.abc import Iterator
 from enum import Enum
 from io import BytesIO
-from pathlib import Path
 from typing import Annotated
 
 import lance
 from fastapi import APIRouter, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
 
 from viewer.api.security import READS_DATASET, CallerDep
-from viewer.services.clips import MAX_CLIP_S, build_clip
 from workbench.exceptions import NotFoundError, ValidationError
-from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.blob_reads import MediaFile, open_blob
-from workbench.lancekit.descriptor import DocumentBinding
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
-from workbench.lancekit.registry import DatasetHandle, table_dataset
+from workbench.lancekit.registry import table_dataset
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.frames import frame_row
-from workbench.media.state import AppState, dataset_handle
+from workbench.media.state import dataset_handle
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
@@ -302,77 +295,6 @@ def chunk_frame(
     if blob is None:
         raise NotFoundError("no frame for chunk")
     return blob_response(blob, mime=frame.mime, empty_detail="frame body empty")
-
-
-def _clip_source(state: AppState, dataset: str | None, caller: LakehouseCaller, doc_id: str) -> tuple[DatasetHandle, str, DocumentBinding]:
-    """The dataset, the validated doc key and the document binding a clip is cut from; 404 when the doc is absent."""
-    handle = dataset_handle(state, dataset, caller)
-    declared = handle.declared
-    doc_id = validate_doc_key(declared, doc_id)
-    binding = declared.document
-    if binding is None:
-        raise NotFoundError("doc_id not found")
-    if rowid_for_doc(table_dataset(handle, binding.table), declared.identity.doc_key, doc_id) is None:
-        raise NotFoundError("doc_id not found")
-    return handle, doc_id, binding
-
-
-@router.get("/media-clip/{doc_id}", dependencies=[READS_DATASET])
-async def media_clip(
-    caller: CallerDep,
-    doc_id: str,
-    state: StateDep,
-    lo: Annotated[float, Query(ge=0)],
-    hi: Annotated[float, Query(gt=0)],
-    dataset: DatasetParam = None,
-) -> FileResponse:
-    """A windowed excerpt of the media with MP3 audio — built for MCP-app
-    iframes in hosts whose webview lacks the AAC codec (VS Code). The clip is
-    transcoded on first request and disk-cached; FileResponse serves it with Range support so
-    in-clip seeking works. Timestamps are clip-local: second 0 == ``lo``.
-
-    The source is read as the caller, through their own handle on the dataset, so the lakehouse decides the read as it
-    does for `/api/media`; it is written to a temporary file ffmpeg reads, and no token of the caller's leaves this
-    process.
-    """
-    if not (math.isfinite(lo) and math.isfinite(hi)) or hi <= lo:
-        raise ValidationError("need finite seconds with hi > lo")
-    if hi - lo > MAX_CLIP_S:
-        raise ValidationError(f"clip window capped at {MAX_CLIP_S:.0f}s")
-    # Off the loop: resolving the dataset and opening its document table are catalog calls and manifest reads.
-    handle, doc_id, binding = await run_in_threadpool(_clip_source, state, dataset, caller, doc_id)
-    # build_clip always emits an MP4 container (libx264 + mp3), so the response
-    # mime is video/mp4 regardless of the source doc's stored mime.
-    mime = "video/mp4"
-
-    def write_source(path: Path) -> None:
-        ds = table_dataset(handle, binding.table)
-        rowid = rowid_for_doc(ds, handle.declared.identity.doc_key, doc_id)
-        if rowid is None:
-            raise NotFoundError("doc_id not found")
-        total = payload_size(ds, binding.media_blob, rowid, handle.source)
-        with path.open("wb") as out:
-            for chunk in stream_blob_range(ds, binding.media_blob, rowid, handle.source, start=0, end=total - 1):
-                out.write(chunk)
-
-    # OFF THE LOOP, and refusing rather than queueing: `build_clip` takes a bounded slot and answers 503 with Retry-After
-    # (`viewer.services.build_slots.BuildsBusy`) instead of waiting, so a burst cannot exhaust the threadpool.
-    path = await asyncio.to_thread(build_clip, write_source, f"{handle.id}--{doc_id}", lo, hi)
-    # THE STAT WE ALREADY TOOK, handed to starlette so it does not take a second one.
-    #
-    # `build_clip` returns a path it has just confirmed exists; `FileResponse` stats it again when the
-    # response is sent. Between those two moments `evict_old_clips` can unlink it — the cache is bounded
-    # and every build evicts — and the caller gets a 500 for a request that was valid and a file that
-    # was there when it was checked. With the `stat_result` supplied there is no second stat, and on
-    # Linux the inode outlives the unlink for an open handle, so the bytes are still served.
-    #
-    # Best-effort: if the clip is ALREADY gone by the time we stat it, fall through to starlette's own
-    # handling rather than invent a response — that is a genuine 404, not the race.
-    try:
-        stat_result = await asyncio.to_thread(path.stat)
-    except OSError:
-        stat_result = None
-    return FileResponse(path, media_type=mime, headers={"Cache-Control": "no-store"}, stat_result=stat_result)
 
 
 @router.get("/media/{doc_id}", dependencies=[READS_DATASET])

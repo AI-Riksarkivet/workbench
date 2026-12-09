@@ -1,6 +1,7 @@
 {{- $np := .Values.networkPolicy -}}
 {{- $server := include "openfga.labels" . | fromYaml -}}
 {{- $mirror := dict "app.kubernetes.io/name" "openfga-issuer-mirror" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/part-of" "workbench" -}}
+{{- if not $np.mirrorClients.components }}{{ fail "networkPolicy.mirrorClients.components: the workbench components admitted to the issuer mirror" }}{{ end -}}
 {{- if not $np.clients.components }}{{ fail "networkPolicy.clients.components: the workbench components admitted to OpenFGA's HTTP API" }}{{ end -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -35,11 +36,17 @@ spec:
     matchLabels:
       {{- toYaml $mirror | nindent 6 }}
   policyTypes: [Ingress, Egress]
+  # This OpenFGA, and the workbench's derive, which verifies the viewer's token against the same key set (ADR 0043).
   ingress:
     - from:
         - podSelector:
             matchLabels:
               {{- toYaml $server | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- toYaml $np.clients.labels | nindent 14 }}
+            matchExpressions:
+              - { key: app.kubernetes.io/component, operator: In, values: {{ toJson $np.mirrorClients.components }} }
       ports:
         - { protocol: TCP, port: {{ .Values.mirror.port }} }
   egress:

@@ -4,8 +4,8 @@ Writes `frontend/app/e2e/seeded-answers.json` (`tests.derived_recording`), which
 a change to the viewer's derived doors or to the demo's plain tables; the viewer's suite fails until the recording is
 what the viewer answers.
 
-The viewer is built in this process with authentication off and never listens on a port: the recording is its answers
-to in-process requests (`fastapi.testclient`), as the viewer's own suite reads them. Its media link is signed by the
+The viewer and the `derive` its waveforms are decoded by are built in this process with the person's sign-in off and
+served on loopback ports, as the viewer's own suite reads them (`tests.derive_service`). Its media link is signed by the
 pinned OpenBao (`make openbao`), started here on the loopback as the suite starts it (`tests.openbao`).
 
 usage: uv run python -m scripts.record_derived_answers
@@ -31,7 +31,7 @@ def main() -> None:
         server, cluster = OpenBaoServer(openbao_binary(), Path(root)), ServiceAccountIssuer()
         store = WorkbenchStore(server, cluster)
         try:
-            answers = record(Path(root), store.viewer(Path(root)))
+            answers = record(Path(root), store.viewer(Path(root)), cluster)
         finally:
             store.close()
             cluster.close()

@@ -1,4 +1,6 @@
-"""A signed media URL serves the one cell it was signed for, with Range, and nothing once it is altered or expired.
+"""A signed media URL serves the one cell it was signed for, with Range. An altered or expired one is refused: that is
+`services/derive/tests/test_a_link_derive_is_given_reads_one_cell_until_it_expires.py`, through the same door as `derive`
+reads it.
 
 The person asks the signing door for a batch of URLs; a media element fetches each with no token, and the viewer reads
 the cell as its own identity, so a replica that never saw the person serves it. Driven through the real viewer app over
@@ -8,7 +10,6 @@ signed and verified by a real OpenBao's transit key (``tests.openbao``), which t
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 
 import pyarrow as pa
@@ -72,41 +73,6 @@ def test_a_signed_url_streams_its_blob_with_range(tmp_path: Path, secret_store: 
     assert whole.headers["etag"] == ranged.headers["etag"]
     assert whole.headers["cache-control"].startswith("private, max-age=")
     assert whole.headers["cache-control"].endswith(", immutable")
-
-
-def _another_objects_payload(urls: dict[str, str]) -> str:
-    payload_of_d2 = urls["d2"].rsplit("/", 1)[1].split(".")[0]
-    base, token_of_d1 = urls["d1"].rsplit("/", 1)
-    _payload, version, signature_of_d1 = token_of_d1.split(".")
-    return f"{base}/{payload_of_d2}.{version}.{signature_of_d1}"
-
-
-def _tampered_signature(urls: dict[str, str]) -> str:
-    url = urls["d1"]
-    return url[:-2] + ("AA" if not url.endswith("AA") else "BB")
-
-
-@pytest.mark.parametrize(
-    ("alter", "expires"),
-    [
-        pytest.param(_another_objects_payload, False, id="another-object"),
-        pytest.param(_tampered_signature, False, id="tampered-signature"),
-        pytest.param(lambda urls: urls["d1"], True, id="expired"),
-    ],
-)
-def test_an_altered_or_expired_url_is_refused(
-    tmp_path: Path, secret_store: WorkbenchStore, monkeypatch: pytest.MonkeyPatch, alter: Callable[[dict[str, str]], str], expires: bool
-) -> None:
-    write_table(tmp_path, ["wh", "corpus", "docs"], _docs(), descriptor=_DOCUMENTS)
-    with TestClient(_app(tmp_path, secret_store)) as client:
-        url = alter(_urls(client))
-        if expires:
-            later = signed_media.now() + 3600
-            monkeypatch.setattr(signed_media, "now", lambda: later)
-        refused = client.get(url)
-
-    assert refused.status_code == 403, refused.text
-    assert refused.headers["content-type"] == "application/problem+json"
 
 
 def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: Path, secret_store: WorkbenchStore, monkeypatch: pytest.MonkeyPatch) -> None:

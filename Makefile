@@ -186,12 +186,14 @@ image:
 # the Job that fills it and the source reading it at a path on its claim, `demo`, and the Job loading the same datasets
 # into its lakehouse, `demo.lakehouse`), a platform's (an https
 # IdP that binds tokens, a rask lakehouse by reference), a release with no lakehouse at all (a directory catalog on a
-# claim and a bare table on a store), and one with sign-in off reading one table on a claim.
+# claim and a bare table on a store), and one with sign-in off reading one table on a claim. A platform's derive reads
+# the cluster's public issuer (`CHART_ISSUER`).
 CHART_APIS = --api-versions generators.external-secrets.io/v1alpha1/Password
 CHART_STATE = --set state.host=pg.example --set secretStore.address=https://bao.example --set state.ca.name=pg-ca
+CHART_ISSUER = --set derive.callerIssuer.issuer=https://oidc.cluster.example --set 'derive.callerIssuer.peers[0].ipBlock.cidr=203.0.113.0/24'
 CHART_PLATFORM = --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
 	--set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \
-	--set auth.fga.apiUrl=https://fga.example --set 'route.parentRefs[0].name=gw'
+	--set auth.fga.apiUrl=https://fga.example --set 'route.parentRefs[0].name=gw' $(CHART_ISSUER)
 CHART_NO_LAKEHOUSE = --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
 	--set 'sources[0].name=archive' --set 'sources[0].kind=namespace' --set 'sources[0].impl=dir' --set 'sources[0].claim=archive' --set 'sources[0].annotatable=true' \
 	--set 'sources[0].readers.orgs[0]=acme' --set 'sources[0].readers.people[0]=corp~ada' \
@@ -199,7 +201,7 @@ CHART_NO_LAKEHOUSE = --set auth.oidc.issuer=https://id.example --set auth.oidc.i
 	--set 'sources[1].storage.region=eu-north-1' --set 'sources[1].storage.aws_role_arn=arn:aws:iam::1:role/scans' \
 	--set 'sources[1].storage.aws_web_identity_token_file=/var/run/secrets/workbench/store/token' --set storeIdentity.audience=sts.amazonaws.com \
 	--set auth.fga.apiUrl=https://fga.example \
-	--set 'route.parentRefs[0].name=gw'
+	--set 'route.parentRefs[0].name=gw' $(CHART_ISSUER)
 # The model protocol's OpenAPI document, written from the stand-in endpoint that speaks it (docs/model-protocol.md).
 model-protocol:
 	uv run python -m annotator.model_endpoint.stand_in --openapi > docs/model-protocol-openapi.json
@@ -214,11 +216,11 @@ chart-check:
 		--set 'sources[0].name=scans' --set 'sources[0].kind=tables' --set 'sources[0].claim=scans' --set 'sources[0].path=scans.lance' \
 		>/dev/null
 	@# A Job's pod template cannot change in place: a change to any field of the demo seed's must name a new Job.
-	@seed() { helm template workbench chart -n workbench $(CHART_APIS) -f deploy/values-dev.yaml --set media.image.pullPolicy=$$1 \
+	@seed() { helm template workbench chart -n workbench $(CHART_APIS) -f deploy/values-dev.yaml --set demo.image.pullPolicy=$$1 \
 		| grep -o 'workbench-demo-seed-[0-9a-f]\{10\}' | sort -u; }; \
 		test "$$(seed IfNotPresent)" != "$$(seed Always)" || { echo "the demo seed Job keeps its name when its pod template changes" >&2; exit 1; }
 	@# The same for the demo loader's Job.
-	@load() { helm template workbench chart -n workbench $(CHART_APIS) -f deploy/values-dev.yaml --set media.image.pullPolicy=$$1 \
+	@load() { helm template workbench chart -n workbench $(CHART_APIS) -f deploy/values-dev.yaml --set demo.image.pullPolicy=$$1 \
 		| grep -o 'workbench-demo-load-[0-9a-f]\{10\}' | sort -u; }; \
 		test -n "$$(load IfNotPresent)" && test "$$(load IfNotPresent)" != "$$(load Always)" || { echo "the demo loader Job keeps its name when its pod template changes" >&2; exit 1; }
 	bash scripts/chart-refusals.sh
@@ -261,10 +263,13 @@ deploy-dev: dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-i
 dev-clean-tree:
 	@test -z "$$(git status --porcelain)" || { echo "the working tree is not clean: images are tagged by the commit ($(DEV_TAG)); commit or stash first" >&2; exit 1; }
 
-# media (the viewer and search), the annotator and the app, published to the development registry the cluster pulls from
+# media (the viewer and search), derive (the viewer's media parser), demo (the demo's seeder and loader), the annotator and
+# the app, published to the development registry the cluster pulls from
 # as localhost:5000 (the bridge address here, since the engine is itself a container).
 dev-images: dev-clean-tree
 	$(DAGGER) call image --name=media publish --address=$(DEV_REGISTRY_PUSH)/workbench-media:$(DEV_TAG)
+	$(DAGGER) call image --name=derive publish --address=$(DEV_REGISTRY_PUSH)/workbench-derive:$(DEV_TAG)
+	$(DAGGER) call image --name=demo publish --address=$(DEV_REGISTRY_PUSH)/workbench-demo:$(DEV_TAG)
 	$(DAGGER) call image --name=annotator publish --address=$(DEV_REGISTRY_PUSH)/workbench-annotator:$(DEV_TAG)
 	$(DAGGER) call image --name=frontend publish --address=$(DEV_REGISTRY_PUSH)/workbench-app:$(DEV_TAG)
 
@@ -289,6 +294,7 @@ dev-model-stand-in:
 dev-release:
 	$(DEV_HELM) upgrade --install $(DEV_RELEASE) chart --create-namespace --reset-values -f deploy/values-dev.yaml \
 		--set-string image.tag=$(DEV_TAG) --set-string media.image.tag=$(DEV_TAG) --set-string app.image.tag=$(DEV_TAG) \
+		--set-string derive.image.tag=$(DEV_TAG) --set-string demo.image.tag=$(DEV_TAG) \
 		--wait --wait-for-jobs --timeout 15m
 
 # Every workload Ready, and the route answering the app's own /config.json through the Gateway under the workbench's host.
@@ -308,7 +314,7 @@ dev-live-suite:
 	uv run python scripts/dev_live_suite.py $(LIVE_SUITE_ARGS)
 
 undeploy-dev: dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
-	@echo "left: the images workbench-media, workbench-annotator and workbench-app in the development registry, and what the lakehouse's install carries for it (docs/DEPLOY.md)"
+	@echo "left: the images workbench-media, workbench-derive, workbench-demo, workbench-annotator and workbench-app in the development registry, and what the lakehouse's install carries for it (docs/DEPLOY.md)"
 
 dev-undeploy-release:
 	$(DEV_HELM) uninstall $(DEV_RELEASE) --ignore-not-found --wait

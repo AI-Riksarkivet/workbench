@@ -91,7 +91,7 @@ def test_a_record_written_outside_a_span_prints_no_trace_id(stdout_lines: io.Str
 
 def test_a_record_formats_when_otel_never_ran(stdout_lines: io.StringIO) -> None:
     """No `instrumented` fixture, so no `otelTraceID` on the record: the line is still written, with no logging error."""
-    logging.getLogger("viewer.services.peaks").info("otel is off")
+    logging.getLogger("viewer.services.waveform").info("otel is off")
 
     line = stdout_lines.getvalue()
     assert "otel is off" in line, f"the record was lost when otel was disabled: {line!r}"

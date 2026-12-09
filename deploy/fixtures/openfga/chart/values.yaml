@@ -49,10 +49,14 @@ mirror:
 # and for metrics (2112); only the HTTP API is admitted, and only from `clients`: the workbench release's annotator,
 # viewer and search, and its model writer Job, which carries the annotator's labels. The workbench's client speaks HTTP
 # alone (openfga-sdk over `auth.fga.apiUrl`), and every port still authenticates every call. The issuer mirror admits
-# only this OpenFGA, and reaches only DNS and the API server (`apiServerPorts`: the `kubernetes` Service's 443 and the
+# only this OpenFGA and `mirrorClients`, and reaches only DNS and the API server (`apiServerPorts`: the `kubernetes` Service's 443 and the
 # port behind it, k3s's 6443; a NetworkPolicy matches after the Service is translated, so both are named).
 networkPolicy:
   clients:
     labels: { app.kubernetes.io/name: workbench, app.kubernetes.io/instance: workbench }
     components: [annotator, viewer, search]
+  # The workbench components admitted to the issuer mirror beside this OpenFGA: derive, which verifies the viewer's
+  # token against the cluster issuer's key set and holds no token to read it from the API server with (ADR 0043).
+  mirrorClients:
+    components: [derive]
   apiServerPorts: [443, 6443]

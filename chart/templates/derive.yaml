@@ -1,0 +1,202 @@
+{{- /*
+derive (`derive` in values.yaml, ADR 0043): the one workload that parses stored media, holding no grant. Its pod mounts
+no ServiceAccount token (none automounted, none projected), and is given no secret-store, database, OpenFGA or lakehouse
+setting, so a parser compromised by hostile media holds nothing to read with but the one link it was handed. The viewer
+asks it with its pod's projected token for `derive.audience`, which derive verifies against the cluster issuer's key set;
+derive reads the cell back through the viewer's signed media door. Rendered beside the viewer, and only with it.
+*/ -}}
+{{- if .Values.media.viewer.enabled }}
+{{- $r := .Release.Name -}}
+{{- $d := .Values.derive -}}
+{{- $v := .Values.media.viewer -}}
+{{- $l := .Values.lifecycle -}}
+{{- $drain := sub $l.terminationGracePeriodSeconds (add $l.preStopSeconds $l.teardownSeconds) -}}
+{{- $name := printf "%s-derive" $r -}}
+{{- $selector := dict "app.kubernetes.io/name" "workbench" "app.kubernetes.io/instance" $r "app.kubernetes.io/component" "derive" -}}
+{{- $viewer := dict "app.kubernetes.io/name" "workbench" "app.kubernetes.io/instance" $r "app.kubernetes.io/component" "viewer" -}}
+{{- $issuer := $d.callerIssuer -}}
+{{- if and .Values.auth.enabled (not $issuer.issuer) }}{{ fail "derive.callerIssuer.issuer: the cluster's ServiceAccount issuer whose tokens derive verifies (the `iss` they carry)" }}{{ end -}}
+{{- if and .Values.auth.enabled (not $issuer.peers) }}{{ fail "derive.callerIssuer.peers: where derive reads the issuer's key set, as NetworkPolicy egress peers" }}{{ end -}}
+{{- if not $d.dns.to }}{{ fail "derive.dns.to: the cluster DNS's pods, as NetworkPolicy egress peers" }}{{ end }}
+---
+# No token is ever mounted from this account: derive presents no identity to anything.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ $d.port }}
+      targetPort: http
+  selector:
+    {{- toYaml $selector | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  replicas: {{ $d.replicas }}
+  selector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $selector | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: {{ $l.terminationGracePeriodSeconds }}
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: derive
+          image: "{{ $d.image.repository }}:{{ required "derive.image.tag must be set" $d.image.tag }}"
+          imagePullPolicy: {{ $d.image.pullPolicy }}
+          args:
+            - "uvicorn"
+            - "derive.main:app"
+            - "--host=0.0.0.0"
+            - "--port={{ $d.port }}"
+            - "--timeout-graceful-shutdown={{ $drain }}"
+            - "--no-access-log"
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep {{ $l.preStopSeconds }}"]
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          ports:
+            - name: http
+              containerPort: {{ $d.port }}
+          env:
+            # The viewer's signed media door, which derive reads a cell through on the link alone.
+            - { name: DERIVE_MEDIA_URL, value: {{ printf "http://%s-viewer.%s.svc:%v/api/signed-media" $r .Release.Namespace $v.port | quote }} }
+            - { name: DERIVE_DECODES, value: {{ $d.decodes | int | quote }} }
+            - { name: DERIVE_DECODE_MEMORY_BYTES, value: {{ $d.decodeMemoryBytes | int64 | quote }} }
+            # derive refuses to start unless its decodes fit the container's own memory limit.
+            - name: WORKBENCH_MEMORY_LIMIT_BYTES
+              valueFrom: { resourceFieldRef: { resource: limits.memory } }
+            {{- if .Values.auth.enabled }}
+            - { name: DERIVE_CALLER_ISSUER, value: {{ $issuer.issuer | quote }} }
+            {{- with $issuer.keysUrl }}
+            - { name: DERIVE_CALLER_KEYS_URL, value: {{ . | quote }} }
+            {{- end }}
+            - { name: DERIVE_CALLER_KEYS_ALLOW_HTTP, value: {{ $issuer.allowHttp | quote }} }
+            - { name: DERIVE_AUDIENCE, value: {{ $d.audience | quote }} }
+            # The viewer's ServiceAccount alone.
+            - { name: DERIVE_CALLERS, value: {{ printf "system:serviceaccount:%s:%s-viewer" .Release.Namespace $r | quote }} }
+            {{- else }}
+            # Authentication off, said the one loud way the services accept: a local stack only.
+            - { name: WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED, value: "true" }
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 10
+            failureThreshold: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml $d.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: "256Mi" } }
+---
+# derive is reached by the viewer alone, and reaches the viewer's port (its signed media door), the issuer's key set and
+# the cluster's DNS, and nothing else. Rendered whenever derive is, whatever `networkPolicy.enabled` says: the parser's
+# confinement is part of derive, not an option of the release.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $viewer | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: {{ $d.port }} }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $viewer | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: {{ $v.port }} }
+    {{- if .Values.auth.enabled }}
+    - to:
+        {{- toYaml $issuer.peers | nindent 8 }}
+      ports:
+        {{- range $issuer.ports }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+    {{- end }}
+    - to:
+        {{- toYaml $d.dns.to | nindent 8 }}
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+{{- if .Values.networkPolicy.enabled }}
+---
+# The viewer's port admits derive, which reads a cell back through the signed media door; each read still proves its link.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $r }}-viewer-derive
+  labels:
+    {{- toYaml $viewer | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $viewer | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $selector | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: {{ $v.port }} }
+{{- end }}
+{{- end }}

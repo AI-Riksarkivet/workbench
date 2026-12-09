@@ -121,6 +121,12 @@ spec:
             - { name: VIEWER_DERIVED_BUILDS, value: {{ $s.derivedBuilds | int | quote }} }
             - { name: VIEWER_ATLAS_WHOLE_POINTS, value: {{ $s.atlasWholePoints | int | quote }} }
             - { name: VIEWER_ATLAS_DETAIL_POINTS, value: {{ $s.atlasDetailPoints | int | quote }} }
+            # A document's waveform is decoded by derive, which holds no grant (`templates/derive.yaml`, ADR 0043), asked
+            # with this pod's projected token for derive's audience.
+            - { name: VIEWER_DERIVE_URL, value: {{ printf "http://%s-derive.%s.svc:%v" $r $.Release.Namespace $.Values.derive.port | quote }} }
+            {{- if $.Values.auth.enabled }}
+            - { name: VIEWER_DERIVE_TOKEN_FILE, value: /var/run/secrets/workbench/derive/token }
+            {{- end }}
             {{- end }}
             {{- include "workbench.otelEnv" (list $ $service) | nindent 12 }}
             {{- with $.Values.state.descriptorReader }}
@@ -188,8 +194,18 @@ spec:
             - { name: descriptors-ca, mountPath: /var/run/secrets/workbench/descriptors-ca, readOnly: true }
             {{- end }}
             {{- include "workbench.otelMount" $ | nindent 12 }}
+            {{- if and (eq $service "viewer") $.Values.auth.enabled }}
+            - { name: derive-identity, mountPath: /var/run/secrets/workbench/derive, readOnly: true }
+            {{- end }}
       volumes:
         - { name: tmp, emptyDir: { sizeLimit: "2Gi" } }
+        {{- if and (eq $service "viewer") $.Values.auth.enabled }}
+        # The pod's own identity at derive, for that audience alone.
+        - name: derive-identity
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, audience: {{ $.Values.derive.audience | quote }}, expirationSeconds: {{ $.Values.derive.tokenExpirationSeconds }} }
+        {{- end }}
         {{- include "workbench.sourcesVolume" $ | nindent 8 }}
         {{- if $secrets }}
         {{- include "workbench.secretStoreVolume" $ | nindent 8 }}

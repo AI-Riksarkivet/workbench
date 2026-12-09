@@ -1,7 +1,7 @@
 {{- /*
 DEVELOPMENT ONLY: the workbench's own demo data, a source of its own that needs no lakehouse. A PersistentVolumeClaim
 (`<release>-demo`) that a Job fills once with the demo corpus, recordings and films (`scripts/seed_demo_corpus.py`, which
-the media image carries), and that every service reading sources mounts READ-ONLY through the source naming it as its
+the demo image carries), and that every service reading sources mounts READ-ONLY through the source naming it as its
 `claim` (`workbench.sourcesMount`): only this Job mounts it writable.
 
 The Job is a plain object of the release, not a hook: a hook re-runs and blocks every upgrade, and Argo CD would map it
@@ -15,16 +15,15 @@ or the namespace, is the only way the data goes.
 */ -}}
 {{- if .Values.demo.enabled }}
 {{- $d := .Values.demo -}}
-{{- $m := .Values.media -}}
 {{- $claim := include "workbench.demoClaim" . -}}
 {{- $named := false -}}
 {{- range .Values.sources }}{{ if eq (toString .claim) $claim }}{{ $named = true }}{{ end }}{{ end -}}
 {{- if not $named }}{{ fail (printf "demo.enabled fills the claim %s, and no source names it as its `claim`: declare the demo source in `sources`" $claim) }}{{ end -}}
 {{- $selector := dict "app.kubernetes.io/name" "workbench" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "demo-seed" -}}
-{{- $image := printf "%s:%s" $m.image.repository (required "media.image.tag must be set" $m.image.tag) -}}
+{{- $image := printf "%s:%s" .Values.demo.image.repository (required "demo.image.tag must be set" .Values.demo.image.tag) -}}
 {{- $mount := "/var/lib/workbench/demo" -}}
 {{- $args := list "python" "/opt/workbench/scripts/seed_demo_corpus.py" "--once" $mount -}}
-{{- $pod := include "workbench.demoSeedPod" (dict "release" .Release.Name "selector" $selector "image" $image "pullPolicy" $m.image.pullPolicy "args" $args "resources" $d.resources "mount" $mount "claim" $claim) -}}
+{{- $pod := include "workbench.demoSeedPod" (dict "release" .Release.Name "selector" $selector "image" $image "pullPolicy" .Values.demo.image.pullPolicy "args" $args "resources" $d.resources "mount" $mount "claim" $claim) -}}
 {{- /* The digest is of the whole rendered pod template: any field a Job cannot change in place names a new Job. */ -}}
 {{- $digest := $pod | sha256sum | trunc 10 -}}
 apiVersion: v1

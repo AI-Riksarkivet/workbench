@@ -276,7 +276,7 @@ class Answers:
     ) -> T:
         """The answer under ``key``, built in the threadpool once however many callers ask for it cold, and kept.
 
-        ``start`` runs when a build starts (a build slot taken, `viewer.services.build_slots`), and what it returns when
+        ``start`` runs when a build starts (a build slot taken, `workbench.build_slots`), and what it returns when
         the build ends. A build is handed an event set once every caller waiting on it has left (``gone``, asked every
         :data:`POLL_SECONDS`), at which it may stop; a caller arriving after that starts a build of its own.
 

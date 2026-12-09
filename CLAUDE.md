@@ -82,7 +82,7 @@ its rows and its graph as Arrow and the rest as strict JSON (`docs/design/data-p
 keys a graph node by its type (`i:1` and `s:1` are two nodes), splits a path to at most 16 levels, keeps
 the heaviest edges and largest branches, is kept per (dataset, table, version, columns) within the pod's ONE answer budget
 (`media.viewer.answerBytes`, `docs/design/data-path.md` §6), takes one of `media.viewer.derivedBuilds` build slots when
-cold or is refused with 503 and Retry-After (`viewer.services.build_slots`, the clip transcode's mechanism), stops when
+cold or is refused with 503 and Retry-After (`workbench.build_slots`), stops when
 every caller has left, and writes nothing. A node picked in the graph or the tree lists in the Rows panel the rows its
 count counted, from `graph/rows` or `tree/rows` by the node's key (a tree node: the rows at or below it; its
 "(itself)" leaf: the rows at it alone). Set-ups apply only to a table with no descriptor: a stamped dataset's Atlas,
@@ -199,6 +199,9 @@ The settings, one `WORKBENCH_*` name each (`workbench.governed.settings`); every
 | `WORKBENCH_EMBED_URL`, `WORKBENCH_RERANK_URL` | the embedding and reranking model servers search queries and the viewer's health reports on |
 | `WORKBENCH_ANSWER_BYTES` | the one byte budget every answer a viewer or search pod keeps shares, keyed by its tables' versions (the chart's `media.<service>.answerBytes`; 0 keeps none; `docs/design/data-path.md` §6) |
 | `WORKBENCH_MEMORY_LIMIT_BYTES` | the pod's memory limit, rendered by the chart from the container's own `resources.limits.memory` (downward API): its one memory budget (`workbench.media.memory`) reserves the baseline, the answers, the viewer's derived builds and sort slot, each session a service reads in as itself (16 MiB) and 0.5 MiB for each (caller, source) pair it may keep (`PAIR_BYTES`), and divides the rest, as cache weight at 7/4 bytes resident a byte (`RESIDENT_PER_WEIGHT`, measured with the caches filled), evenly among the pairs whose Lance sessions it keeps now (`workbench.lancekit.sessions`: at most 64 callers on each source, none unread for 5 minutes; a lance session each, and where the service opens through lancedb, search and the annotator, a lancedb session at a quarter of the pair's share, retired and made again as the share moves and charged until the last read holding it lets go), resizing them as callers come and go, so a pair kept alone holds all of it and the ceilings never sum past it; settings that do not fit, or leave any session under 1 MiB when every pair is kept, refuse to start naming the bound (a floor checked at load: a draining lancedb session's ceiling is taken from the room until its last read lets go, so a share may dip below it then). The chart's viewer and annotator are 2048Mi (also the default where nothing renders one, the local stack), search 3Gi: with two sources a pair gets 3.8, 6.3 and 11.7 MiB, and they hold at most six, three and five sources |
+| `VIEWER_DERIVE_URL`, `VIEWER_DERIVE_TOKEN_FILE` | where the viewer asks `derive` for a document's waveform, and the pod's projected token for `derive`'s audience it asks with (`viewer.services.waveform`, ADR 0043); a `derive_url` needs `VIEWER_MEDIA_LINK_TRANSIT`, and with none set the waveform door answers 503 |
+| `DERIVE_MEDIA_URL`, `DERIVE_CALLER_ISSUER`, `DERIVE_CALLER_KEYS_URL`, `DERIVE_CALLER_KEYS_ALLOW_HTTP`, `DERIVE_AUDIENCE`, `DERIVE_CALLERS` | `derive`'s: the viewer's signed media door it reads a cell through, and who may ask it, a token of the cluster's issuer for its audience naming a subject of `DERIVE_CALLERS`, verified against the key set read from `DERIVE_CALLER_KEYS_URL` (the issuer itself when unset; the development issuer mirror over HTTP) (`derive.callers`) |
+| `DERIVE_DECODES`, `DERIVE_DECODE_MEMORY_BYTES` | `derive`'s decodes at once (2; one past it answers 503 with Retry-After), and the address space each decode's process may map (512 MiB); it refuses to start unless 160 MiB and those fit `WORKBENCH_MEMORY_LIMIT_BYTES` |
 | `VIEWER_DERIVED_BUILDS` | how many derived views the viewer builds at once, each reserving 352 MiB of the pod's memory budget |
 | `ANNOTATOR_STATE_HOST`, `_PORT`, `_DATABASE`, `_LOGINS`, `_ROLE`, `_USER`, `_SSLMODE`, `_CA_FILE` | the annotator's own PostgreSQL (its projects, tasks, drafts and claims, and the saved views people share): names only. Each new connection logs in on a login the secret store issues at `_LOGINS`, a role of its own the store drops when its lease ends, and acts as the base role `_ROLE`; or, on the loopback with no store (the local stack, the suite), as `_USER`. A login is used for new connections while it outlives a pooled connection's 10 minutes, then the next is read; one the database refuses is dropped at once. `verify-full` against the CA by default, `disable` refused off the loopback; unset, the project and task plane answers 503 |
 | `ANNOTATOR_MIGRATE_REQUEST_ROLE`, `_LOCK_TIMEOUT_SECONDS` | the migration Job's own (`annotator.core.config.MigrateSettings`, beside the `ANNOTATOR_STATE_*` names, whose `_LOGINS` and `_ROLE` there name the migrator's logins and base role): the request role the pods act as, which it takes ownership from and grants reads and writes of the rows, and how long each of its changes waits for a request's lock (10 s) before the run fails and the Job runs it again (the chart's `state.role`, `state.migrate`) |
@@ -365,7 +368,8 @@ Two language-pure planes, as in rask; never blur them.
   run by `make lint` and `dagger call lint` (`lint-imports`). Every dataset is a namespace of a declared source opened
   through lance-namespace, as the caller on a lakehouse (on the credentials the catalog vends) and with no token anywhere
   else: the workbench holds no store key.
-- `services/`: runnable Python. `viewer`, `search`, `annotator`, each with its own `tests/`.
+- `services/`: runnable Python. `viewer`, `search`, `annotator`, `derive` (the one parser of stored media, holding no
+  grant: ADR 0043), each with its own `tests/`.
   - The annotator keeps its projects, tasks, drafts and claims, and the saved views people share, in its own PostgreSQL (`annotator.state.store`, psycopg 3
     with its pool, plain SQL over `state/schema.sql`, applied once a release by the migration Job `python -m annotator.state.migrate` as the migrator role that owns it, a hook before the pods roll, while each pod only checks the schema's revision and refuses another, its request role owning nothing; ADR 0042): each row holds its Pydantic
     document as JSONB beside the columns a query locks or filters on. Those columns are stored generated columns, and a
@@ -405,12 +409,19 @@ Two language-pure planes, as in rask; never blur them.
     (`SendItemsRequest.proposal`) stamps each item's `chosen` (by sampling with its reason, or by the person), which a
     sender cannot state. The demo page corpus carries a score column by the stand-in's `stand-in-scorer` and an
     embedding per page (`scripts/seed_demo_corpus.py`, added in place to a volume seeded before).
-  - The viewer answers a document's waveform (`GET /api/datasets/{id}/documents/{doc}/peaks`, `viewer.services.peaks`):
-    its media blob streamed through PyAV (FFmpeg's demuxers and decoders as a library, no ffmpeg binary), decoded at its
-    own rate with no resampling and reduced to each bucket's negative peak, positive peak and RMS as levels on a decibel
+  - The viewer answers a document's waveform (`GET /api/datasets/{id}/documents/{doc}/peaks`,
+    `viewer.services.waveform`), and parses no media: it authorizes the person's read, signs a link for the one cell
+    (180 s) and asks `derive` (`services/derive`, ADR 0043) on its pod's projected token for `derive`'s audience
+    (`VIEWER_DERIVE_*`). `derive` holds no grant (no secret-store, database, OpenFGA or lakehouse identity, no mounted
+    token), verifies that token against the cluster issuer's key set, reads the cell back through the viewer's signed
+    media door, and decodes it in a process of its own under an address-space limit (`DERIVE_DECODE_MEMORY_BYTES`): a
+    decode past it fails that request with 422 naming the bound. The blob is streamed through PyAV (FFmpeg's demuxers
+    and decoders as a library, no ffmpeg binary; the viewer's image carries neither, and its build refuses either),
+    decoded at its own rate with no resampling and reduced to each bucket's negative peak, positive peak and RMS as levels on a decibel
     scale (`levels`, three bytes a bucket over `floor_db`, -60, to 0 dBFS), at most 360,000 buckets (100 a second up to
-    an hour), bounded in bytes read, seconds decoded and time (`cut` says which stopped it), kept and built once like a
-    derived view (the derived build slots and the shared cache budget). Measured 2026-12-01 on a 63-minute AAC
+    an hour), bounded in bytes read, seconds decoded and time (`cut` says which stopped it), kept in the shared answer
+    budget so a document version is decoded once, the decode bounded by `derive`'s own decode slots and memory limit
+    rather than the viewer's derived build slots. Measured 2026-12-01 on a 63-minute AAC
     soundtrack in a 209 MB MP4: 2.3 s, 50 MB of memory, a 1.4 MB answer; the video plays while it is built.
   - The viewer serves media to `<img>` and `<video>`, which send no token, through short signed URLs
     (`viewer.api.v1.endpoints.signed_media`): `POST /api/signed-media` (DPoP) resolves each cell by the person's own
@@ -515,7 +526,8 @@ Two language-pure planes, as in rask; never blur them.
     browser suite runs the app in Chromium with its software adapter (`chromium`, `webgpu`), and the page in Chromium
     without an adapter (`no-webgpu`) and in Firefox (`firefox`), `e2e/unsupported.spec.ts`.
   - `frontend/packages/*`: the app's libraries, `@workbench/*` (`config`, `explorer-api`, `labeling`).
-- `.docker/<stem>.dockerfile`: one per deployable (`media` = viewer + search, `annotator`, `frontend` = the app),
+- `.docker/<stem>.dockerfile`: one per deployable (`media` = viewer + search, `derive`, `annotator`, `frontend` = the
+  app, `demo` = the demo's seeder and loader Jobs),
   built from the repository root against the root `uv.lock`.
 - `.dagger/`: the Dagger module (`image`, `lint`, `test`, `frontend-check`, `app-end-to-end`, `fga-test`).
 - `chart/`: the workbench's release (the annotator, the viewer and search from the `media` image, the app and

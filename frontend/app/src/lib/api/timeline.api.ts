@@ -1,6 +1,6 @@
 /**
  * A document's time as the viewer answers it, for a canvas over its recording or video: its waveform
- * (`GET /api/datasets/{id}/documents/{doc}/peaks`, `viewer.services.peaks`), built into its zoom levels here, its parts
+ * (`GET /api/datasets/{id}/documents/{doc}/peaks`, `viewer.services.waveform`, decoded by `derive`), built into its zoom levels here, its parts
  * (`/api/doc-chunks`, found then fetched as chunks) and its speaker turns (`/api/diarization`). Each names its dataset itself rather than the
  * explorer's active one, so a canvas reads the task's own dataset whatever page was open before. Read as the person.
  */
@@ -19,9 +19,11 @@ import { serviceUrl } from './services.ts';
 
 const enc = encodeURIComponent;
 
-/** How long a waveform is waited for: the viewer decodes a cold one within its own deadline (`viewer.services.peaks`
- *  `DEADLINE_SECONDS`, 120 s; a five-hour film's took 18 s, measured 2026-11-29), past a plain read's 8 s. */
-const PEAKS_WAIT_MS = 125_000;
+/** How long a waveform is waited for: longer than the viewer waits for `derive` (`viewer.services.waveform`
+ *  `DERIVE_SECONDS`, 160 s: the decode's own deadline of 120 s and `derive`'s kill at 150 s, with room for the answer),
+ *  so the viewer's own answer, a waveform or its reason, always reaches the page; past a plain read's 8 s. A five-hour
+ *  film's waveform took 18 s, measured 2026-11-29. */
+const PEAKS_WAIT_MS = 170_000;
 
 /** The waveform of `docId`'s sound in `dataset`, or the viewer's reason there is none. */
 export const documentPeaks = stored(

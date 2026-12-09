@@ -68,3 +68,4 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0040](0040-a-projects-changes-are-told-over-a-stream-the-browser-reads-with-its-own-token.md) | A project's changes are told over a stream the browser reads with its own token | 2026-12-04 | accepted |
 | [0041](0041-flows-leaves-the-workbench.md) | Flows leaves the workbench | 2026-12-05 | accepted; supersedes 0011, amends 0021 |
 | [0042](0042-the-annotators-schema-is-applied-once-a-release-by-a-migration-job.md) | The annotator's schema is applied once a release by a migration Job | 2026-12-08 | accepted; amends 0036 |
+| [0043](0043-media-is-parsed-by-derive-which-holds-no-grant.md) | Stored media is parsed by derive, which holds no grant | 2026-12-08 | accepted |

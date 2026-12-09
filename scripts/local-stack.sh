@@ -23,6 +23,7 @@
 #   WORKBENCH_DEFAULT_DATASET  the dataset an item naming none is sent from (default: `lake~demo$corpus`)
 #   EDGE_PORT           the origin the browser uses (default 8700); serve.ts listens on EDGE_PORT + 1000
 #   VIEWER_PORT, SEARCH_PORT, ANNOTATOR_PORT   the services' own ports (8701, 8702, 8703)
+#   DERIVE_PORT         derive's, which decodes the viewer's waveforms (default 8708; ADR 0043)
 #   STATE_PORT          the pinned PostgreSQL `make postgres` exports (default 8705), holding the annotator's database
 #                       (`annotator`)
 #   MODEL_PORT          the stand-in model endpoint assist asks (default 8706; `annotator.model_endpoint.stand_in`)
@@ -60,10 +61,11 @@ SEARCH_PORT="${SEARCH_PORT:-8702}"
 ANNOTATOR_PORT="${ANNOTATOR_PORT:-8703}"
 MODEL_PORT="${MODEL_PORT:-8706}"
 STORE_PORT="${STORE_PORT:-8707}"
+DERIVE_PORT="${DERIVE_PORT:-8708}"
 APP_CONFIG="$ROOT/frontend/app/dev/config.json"
 PID_FILE="${PID_FILE:-${TMPDIR:-/tmp}/workbench-local-stack.pid}"
 PORTS=("edge:$EDGE_PORT" "app:$((EDGE_PORT + 1000))" "viewer:$VIEWER_PORT" "search:$SEARCH_PORT" \
-  "annotator:$ANNOTATOR_PORT" "state:$STATE_PORT" "model:$MODEL_PORT" "store:$STORE_PORT")
+  "annotator:$ANNOTATOR_PORT" "state:$STATE_PORT" "model:$MODEL_PORT" "store:$STORE_PORT" "derive:$DERIVE_PORT")
 
 # The ports something already listens on, each with its name.
 listening() {
@@ -263,9 +265,13 @@ if [ ! -s "$STORE_OUT/env" ]; then
   exit 1
 fi
 
-# The viewer alone logs in to the store: its settings are its process's, no other service's.
+# The viewer alone logs in to the store: its settings are its process's, no other service's. It asks derive for a
+# document's waveform, and derive reads the cell back through the viewer's signed media door, holding nothing else.
 run viewer sh -c '. "$1" && shift && exec "$@"' viewer "$STORE_OUT/env" \
+  env VIEWER_DERIVE_URL="http://$LOOPBACK:$DERIVE_PORT" \
   uv run --no-sync uvicorn viewer.main:app --host "$LOOPBACK" --port "$VIEWER_PORT" --no-access-log
+run derive env DERIVE_MEDIA_URL="http://$LOOPBACK:$VIEWER_PORT/api/signed-media" MALLOC_ARENA_MAX=2 OPENBLAS_NUM_THREADS=1 \
+  uv run --no-sync uvicorn derive.main:app --host "$LOOPBACK" --port "$DERIVE_PORT" --no-access-log
 run search uv run --no-sync uvicorn search.main:app --host "$LOOPBACK" --port "$SEARCH_PORT" --no-access-log
 run annotator uv run --no-sync uvicorn annotator.main:app --host "$LOOPBACK" --port "$ANNOTATOR_PORT" --no-access-log
 MODEL_STAND_IN_HOST="$LOOPBACK" MODEL_STAND_IN_PORT="$MODEL_PORT" run model uv run --no-sync python -m annotator.model_endpoint.stand_in
@@ -276,7 +282,7 @@ run edge env -C "$ROOT/frontend/app" PORT="$EDGE_PORT" HOST="$LOOPBACK" WORKBENC
 # Ready when each service answers its own liveness probe and the edge serves this stack's own /config.json, which
 # another program on the edge's port would not.
 ready() {
-  for port in "$VIEWER_PORT" "$SEARCH_PORT" "$ANNOTATOR_PORT"; do
+  for port in "$VIEWER_PORT" "$SEARCH_PORT" "$ANNOTATOR_PORT" "$DERIVE_PORT"; do
     curl -fsS -o /dev/null "http://$LOOPBACK:$port/livez" 2>/dev/null || return 1
   done
   [ "$(curl -fsS "http://$LOOPBACK:$EDGE_PORT/config.json" 2>/dev/null)" = "$(cat "$APP_CONFIG")" ]
