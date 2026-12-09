@@ -12,7 +12,8 @@ A project's publishes land in its organisation's namespace of the lakehouse ware
 One namespace per organisation, directly under the warehouse: it is the unit a reader is granted (below), and a level
 more (`annotations$acme$published`) would name nothing a grant needs. An organisation's id is a lakehouse name (lowercase
 letters, digits and hyphens, 3-63), or its projects cannot be published, and the publish says so. The workbench's
-service identity holds `writer` on the warehouse and on nothing else (`deploy/lakehouse-client.yaml`).
+service identity holds `writer` on the warehouse and on nothing else (the chart's `lakehouseTenant`, docs/DEPLOY.md
+§ The workbench's tenant).
 
 Each publish is a new table, `<warehouse>$<organisation>$<project slug>_<first 12 of the publish id>`. A project
 published again after it was reopened is a new table; the project records the newest (`project.published.table_id`).

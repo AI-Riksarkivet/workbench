@@ -3,55 +3,10 @@
 # main>/deploy/lakehouse-client.yaml`, beside `deploy/dex-client.yaml` for its Dex fixture (`K3S_DEX_EXTRA_VALUES`).
 # NOT FOR PRODUCTION: a platform's lakehouse install is handed the same entry from the platform's own values.
 #
-# `catalog.declared.projects`, `.warehouses` and `.grants` are maps keyed by id or by a name each file chooses (rask's
-# XC-221 and #883), so these entries merge with the lakehouse's own and with any other repository's. The catalog writes
-# what is declared itself and converges on it, so no administrator signs in to make it. Removing this file revokes the
-# grants and releases the project and warehouse: their records, bucket and published tables stay, and deleting them is
-# a door call by an admin, not a values change.
-catalog:
-  declared:
-    # The workbench's own project, beside the lakehouse's: it holds the warehouse labels are published to. No person is
-    # its admin here; on the development estate `auth.bootstrapAdmin` administers a project that names none.
-    projects:
-      workbench: {}
-    # The warehouse every publish writes into (the chart's `publish.warehouse`); the catalog creates its bucket
-    # (`annotations`, the id) when it establishes the warehouse.
-    warehouses:
-      annotations:
-        project: workbench
-    grants:
-      # Each grant names a pod's ServiceAccount, the principal the catalog names its projected token by
-      # (`kubernetes~system:serviceaccount:<namespace>:<account>`, rask's `catalog/api/security.py`), in the namespace
-      # and release `make deploy-dev` installs (`workbench`). People's reads are their own grants, which nothing here
-      # makes.
-      #
-      # The annotator writes every publish of a project's accepted labels as itself, after its own `can_publish` check
-      # and naming the person in the commit, into the publish warehouse, and holds no write grant anywhere else but the
-      # development demo's below.
-      workbench-annotator-publishes-annotations:
-        object: warehouse:annotations
-        relation: writer
-        principal: kubernetes~system:serviceaccount:workbench:workbench-annotator
-      #
-      # The viewer reads the one cell a signed media link names as itself, so it holds `reader` on each warehouse whose
-      # datasets it signs links for.
-      workbench-viewer-reads-acme:
-        object: warehouse:acme
-        relation: reader
-        principal: kubernetes~system:serviceaccount:workbench:workbench-viewer
-      # The annotator reads, as itself, the tables a publish names as its inputs, which the lakehouse takes only from a
-      # writer that may read them: `reader` on each warehouse a project's items come from.
-      workbench-annotator-reads-acme:
-        object: warehouse:acme
-        relation: reader
-        principal: kubernetes~system:serviceaccount:workbench:workbench-annotator
-      # The demo loader Job's pod loads the demo datasets into a namespace of `acme` (the dev overlay's
-      # `demo.lakehouse`): `writer` on the warehouse lets it create that namespace, and it then owns what it creates
-      # there. Development only.
-      workbench-demo-load-writes-acme:
-        object: warehouse:acme
-        relation: writer
-        principal: kubernetes~system:serviceaccount:workbench:workbench-demo-load
+# Only the object store's part is asked here. The workbench's project, warehouses and grants in the catalog are the rask
+# operator's resources in the workbench's own namespace, rendered by its chart (`lakehouseTenant` in
+# `deploy/values-dev.yaml`).
+
 # Where a project's accepted labels are exported besides the lakehouse, as a Lance table or a Hugging Face–layout
 # dataset (ADR 0039): the lakehouse's object store provisions the bucket and one canned policy for the annotator's
 # ServiceAccount, and its STS hands that account's projected token (audience `rask-object-store`) short-lived keys under

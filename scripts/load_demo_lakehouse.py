@@ -6,7 +6,7 @@
 The chart's development Job runs it (`chart/templates/demo-lakehouse.yaml`, `demo.lakehouse`), from the media image,
 which carries this file and the definitions it loads. It writes the demo datasets the local stack seeds (the page corpus,
 the recordings, the films and the letters: `scripts/seed_demo_corpus.py`'s `DATASETS`, one definition for both
-writers), each a namespace of its own under ``--namespace`` (``acme$workbench_demo$corpus``, ...), with the same tables,
+writers), each a namespace of its own under ``--namespace`` (``workbench-demo$demo$corpus``, ...), with the same tables,
 columns, rows and blobs, the page corpus's score column and embedding among them, and each dataset's full-text index on
 its row table's ``text``. Each write goes through one of the doors `docs/rask/WRITE-GOVERNANCE.md` names for a client: a
 namespace through `CreateNamespace`, a table through `CreateTable` (its rows as one Arrow IPC body, which the catalog
@@ -44,7 +44,11 @@ raises a ``RuntimeError`` saying the commit's result is unknown, the catalog's r
 loader then reads the table back: an index there landed, and one absent was not committed, which fails that table with
 that said, once, and the run goes on with the rest.
 
-The warehouse, the first segment of ``--namespace``, is the lakehouse's own and is never created here. The token is the
+The warehouse, the first segment of ``--namespace``, is declared beside the Job (the chart's ``lakehouseTenant``, which
+the rask operator makes in the catalog) with the loader's ``writer`` grant there, and is never created here. The Job runs
+as soon as the release is applied, so the loader first waits for both (:func:`await_own_namespace`, ``--wait-seconds``):
+until they are in place the catalog refuses the namespace's create 404 (the warehouse's names are absent) or 403 (no
+grant), and the loader asks again, saying what it waits for, and fails naming them once the wait is spent. The token is the
 loader's own: its pod's projected ServiceAccount token for the lakehouse's audience, which the lakehouse names
 `kubernetes~system:serviceaccount:<ns>:<sa>`, read from its file before every catalog call (`ServiceToken`,
 `connect_catalog`), so a token the kubelet rotated during a run is the next call's.
@@ -55,6 +59,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import time
 from enum import StrEnum
 from pathlib import Path
 from typing import Final
@@ -71,6 +76,7 @@ from lance_namespace import (
     NamespaceAlreadyExistsError,
     NamespaceExistsRequest,
     NamespaceNotFoundError,
+    PermissionDeniedError,
     TableAlreadyExistsError,
     TableNotFoundError,
 )
@@ -218,6 +224,41 @@ def _ipc(table: pa.Table) -> bytes:
     return sink.getvalue().to_pybytes()
 
 
+#: How often the loader asks again while its warehouse or its grant there is not in place.
+WAIT_POLL_SECONDS: Final = 2.0
+
+
+class NotInPlaceError(Exception):
+    """The loader's warehouse, or its ``writer`` grant there, was not in place within the wait."""
+
+
+def await_own_namespace(client: LanceNamespace, namespace: list[str], *, wait_seconds: float) -> None:
+    """Create the namespace every dataset is under, asking again every :data:`WAIT_POLL_SECONDS` while the catalog refuses
+    it for a warehouse that does not stand yet (404) or a grant not yet made (403), and saying so on stdout whenever the
+    refusal changes.
+
+    Raises:
+        NotInPlaceError: Still refused once ``wait_seconds`` have passed, naming the warehouse and the last refusal.
+    """
+    warehouse = namespace[0]
+    deadline = time.monotonic() + wait_seconds
+    said: str | None = None
+    while True:
+        try:
+            _ensure_namespace(client, namespace)
+            return
+        except (PermissionDeniedError, NamespaceNotFoundError) as exc:
+            refusal = f"{type(exc).__name__}: {exc}"
+            left = deadline - time.monotonic()
+            if left <= 0:
+                missing = f"the warehouse {warehouse!r}, or this pod's writer grant on it, was not in place within {wait_seconds:g} s"
+                raise NotInPlaceError(f"{missing}: {refusal}") from exc
+            if refusal != said:
+                print(f"waiting for the warehouse {warehouse!r} and this pod's writer grant on it: {refusal}", flush=True)
+                said = refusal
+            time.sleep(min(WAIT_POLL_SECONDS, left))
+
+
 def _ensure_namespace(client: LanceNamespace, namespace: list[str]) -> None:
     """Create each level of ``namespace`` below its warehouse that the catalog lacks."""
     for depth in range(2, len(namespace) + 1):
@@ -264,13 +305,20 @@ def main() -> None:
     parser.add_argument("--catalog", required=True, help="the catalog's REST door")
     parser.add_argument("--namespace", required=True, help="<warehouse>$<namespace>: the namespace the datasets are loaded under")
     parser.add_argument("--token-file", required=True, type=Path, help="the pod's projected ServiceAccount token for the lakehouse's audience")
+    parser.add_argument(
+        "--wait-seconds", type=float, default=0.0, help="how long to wait for the warehouse and this pod's writer grant there (default: ask once)"
+    )
     args = parser.parse_args()
     namespace = args.namespace.split(CATALOG_DELIMITER)
     if len(namespace) < 2 or not all(namespace):
         parser.error(f"--namespace {args.namespace!r} is not <warehouse>{CATALOG_DELIMITER}<namespace>")
     own = ServiceToken(path=args.token_file)
+    client = connect_catalog(args.catalog, token=own.read)
     try:
-        report = load(connect_catalog(args.catalog, token=own.read), namespace)
+        await_own_namespace(client, namespace, wait_seconds=args.wait_seconds)
+        report = load(client, namespace)
+    except NotInPlaceError as exc:
+        raise SystemExit(f"load_demo_lakehouse: {CATALOG_DELIMITER.join(namespace)}: {exc}") from exc
     except Exception as exc:  # the namespace every dataset is under could not be made: said in one line
         raise SystemExit(f"load_demo_lakehouse: {CATALOG_DELIMITER.join(namespace)}: {type(exc).__name__}: {exc}") from exc
     if report.left:

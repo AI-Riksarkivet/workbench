@@ -63,7 +63,7 @@ class AnnotatorSettings(GovernedMediaSettings):
     max_body_bytes: int = Field(default=16 * 1024 * 1024, ge=0, alias="WORKBENCH_MAX_BODY_BYTES")
 
     #: The lakehouse warehouse every publish lands in: one of its own, which the deployment's values declare with the
-    #: workbench's service identity as its writer (`deploy/lakehouse-client.yaml`), so the workbench holds a write grant
+    #: workbench's service identity as its writer (the chart's `lakehouseTenant`), so the workbench holds a write grant
     #: there and nowhere else. A project's publish lands in its organisation's namespace of it, `<warehouse>$<org>`
     #: (:meth:`publish_target`), which the publish creates when missing, so one organisation's readers are granted that
     #: namespace and read no other's labels.

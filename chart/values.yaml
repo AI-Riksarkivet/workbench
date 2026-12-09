@@ -150,7 +150,7 @@ demo:
   # what the lakehouse lacks, and a change to the Job's pod template (its image among it) runs it again. Independent of
   # `demo.enabled`. It presents its pod's projected ServiceAccount token (`<release>-demo-load`, for
   # `auth.lakehouse.identity.audience`), and the lakehouse grants that account what it may do (`writer` on the
-  # warehouse, declared in the lakehouse's own release; docs/DEPLOY.md).
+  # warehouse, a grant in `lakehouseTenant` or the platform's own declaration; docs/DEPLOY.md).
   lakehouse:
     enabled: false
     # `<warehouse>$<namespace>`: a warehouse the lakehouse holds, and the namespace of it the datasets are loaded under
@@ -159,6 +159,12 @@ demo:
     # A failed run is tried again this many times (the Job's own backoff, 10 s doubling), then the Job fails.
     backoffLimit: 3
     activeDeadlineSeconds: 600
+    # How long a run waits for its warehouse and its `writer` grant there (a namespace create the catalog refuses 403,
+    # or 404 for a warehouse that does not stand yet), asking again every 2 s and saying what it waits for, before it
+    # fails naming them. Declared beside the Job (`lakehouseTenant`), they are made by the rask operator after the
+    # release is applied, within its recheck (120 s) at the latest. Below `activeDeadlineSeconds`, which would stop the
+    # run without that message.
+    waitSeconds: 300
     # It builds one dataset at a time in memory (the films encoded there) and sends each table as one request: a full
     # run peaked at 295 MiB resident and took 2 s against a local catalog (measured 2026-11-30, aarch64, pylance 13.0.0),
     # so the request covers it and the limit leaves more than three times that.
@@ -386,8 +392,8 @@ live:
 
 # Where the annotator publishes a project's accepted labels: a new table per publish in the project organisation's
 # namespace of the lakehouse warehouse `warehouse` (`<warehouse>$<organisation>`), which the publish creates when
-# missing. The warehouse is the workbench's own: the lakehouse's values declare it, and the workbench's
-# (`deploy/lakehouse-client.yaml`) grant its service identity `writer` there and nowhere else. A publish is written in
+# missing. The warehouse is the workbench's own, declared with a `writer` grant to the annotator's ServiceAccount there
+# and nowhere else (`lakehouseTenant` below, or the platform's own declaration of them). A publish is written in
 # batches of at most `batchBytes` of Arrow body each (the catalog refuses a body over 256 MiB; each batch is held whole
 # in the annotator and the catalog while written), and `keyLifetimeSeconds` is how long the lakehouse keeps a write's
 # `Idempotency-Key` (its `LANCE_IDEMPOTENCY_LIFETIME_SECONDS`), past which a batch is judged by reading the table.
@@ -395,6 +401,33 @@ publish:
   warehouse: annotations
   batchBytes: 16777216
   keyLifetimeSeconds: 86400
+
+# The workbench's tenant in a rask lakehouse, declared as the rask operator's resources (rask.dev/v1alpha1, rask's ADR
+# 0235; `templates/lakehouse-tenant.yaml`): the projects and warehouses the workbench owns, and the grants its pods'
+# ServiceAccounts hold. The resources go in the release's namespace, and the operator converges each on the catalog and
+# reports it `Ready`; it must watch that namespace, and the resource definitions come from rask's `rask-operator-crds`
+# release, so this is off by default. Each map is keyed by the resource's name, each value the resource's `spec` exactly
+# as its definition states it, and a reference (`projectRef`, `warehouseRef`, `roleRef`) names only a resource these
+# maps declare. A grant to one of the release's pods names it by `account` (`annotator`, `viewer`, `demo-load`) in place
+# of `principal`, and the chart writes the principal the lakehouse names that pod's projected token by
+# (`kubernetes~system:serviceaccount:<release namespace>:<release>-<account>`). While enabled, `publish.warehouse` and
+# the warehouse of `demo.lakehouse.namespace` must be declared here with the writing pod's `writer` grant. A project
+# names its `admins`, the people who administer it and everything a pod creates in it (a pod owns nothing it creates),
+# or no person may grant or read there. A grant's spec is fixed once it exists: another grant is another entry.
+# Deleting an entry revokes its grant, and releases a project or warehouse with its data under its `deletionPolicy`
+# (`Retain` by default). Nothing here by default grants people anything; a deployment's values may, as the development
+# overlay does as a fixture.
+lakehouseTenant:
+  enabled: false
+  # `<name>: {id, admins, protected, adopt, deletionPolicy}` (LakehouseProject).
+  projects: {}
+  # `<name>: {projectRef: {name}, id, bucket, active, protected, deleteProfile, adopt, deletionPolicy}` (LakehouseWarehouse).
+  warehouses: {}
+  # `<name>: {projectRef: {name}, name, description, members, adopt, deletionPolicy}` (LakehouseRole).
+  roles: {}
+  # `<name>: {target: {projectRef | warehouseRef | namespace: {warehouseRef, path}}, relation, account | principal | roleRef}`
+  # (LakehouseGrant, `account` written as its principal).
+  grants: {}
 
 # The model endpoint assist asks, by the workbench's model protocol (docs/model-protocol.md, ADR 0023 and 0030). The
 # workbench deploys no model: it is given an address and calls it. No `url`: this release has no assist, and says so.

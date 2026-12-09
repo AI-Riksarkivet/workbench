@@ -259,9 +259,11 @@ DEV_TAG = $(shell git rev-parse --short=12 HEAD)
 DEV_GATEWAY_HOST ?= workbench.localhost
 DEV_HELM = helm --namespace $(DEV_NAMESPACE)
 
-# What the workbench asks of the lakehouse's estate is not installed from here: its sign-in clients at the development
-# Dex (`deploy/dex-client.yaml`) and its own reader grant (`deploy/lakehouse-client.yaml`) are values the lakehouse's
-# install is handed (docs/DEPLOY.md), so no target writes to Dex or to the catalog.
+# What the workbench asks of the lakehouse's platform fixtures is not installed from here: its sign-in clients at the
+# development Dex (`deploy/dex-client.yaml`) and its store's bucket and policy (`deploy/lakehouse-client.yaml`) are values
+# the lakehouse's install is handed (docs/DEPLOY.md). Its project, warehouses and grants in the catalog are the rask
+# operator's resources, which `dev-release` renders (`lakehouseTenant`) and the operator converges: no install target
+# calls the catalog (`dev-live-suite` does, making and removing a scratch tenant of its own).
 deploy-dev: dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback
 
 # Images are named by the commit they are built from, so the tree must be that commit.

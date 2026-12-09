@@ -178,6 +178,10 @@ class StandInLakehouse:
         #: The reason each door (``table/create``, ``table/insert``, ``version/create``) refuses every request with, 400
         #: code 13, applying nothing.
         self.refusals: dict[str, str] = {}
+        #: The refusals the next requests on each door (``namespace/create``, ...) are answered with, in order, each its
+        #: status and code, applying nothing: as rask answers a create under a warehouse that does not stand yet (404 code
+        #: 1, its names absent) or by a caller not yet granted there (403 code 15).
+        self.refused_next: dict[str, list[tuple[int, int]]] = {}
         #: rask's lease on an unanswered claim (300 s) and a key record's lifetime (`LANCE_IDEMPOTENCY_LIFETIME_SECONDS`,
         #: 86,400 s by default), each at `28ac5c505`.
         self.key_lease_s = 300.0
@@ -269,6 +273,9 @@ class StandInLakehouse:
         async def door(kind: str, object_id: str, door: str, request: Request) -> Response:
             body = await request.body()
             lakehouse.bearers.append(request.headers.get("authorization"))
+            if queued := lakehouse.refused_next.get(f"{kind}/{door}"):
+                status, code = queued.pop(0)
+                return JSONResponse({"error": f"{kind}/{door} of {object_id} refused: not in place yet", "code": code}, status_code=status)
             if request.method == "POST" and (kind, door) in KEYED_DOORS:
                 return await lakehouse._keyed(kind, object_id, door, request, body)
             return await lakehouse._forward(request, body)

@@ -2,10 +2,11 @@
 DEVELOPMENT ONLY (`demo.lakehouse.enabled`): the demo datasets loaded into the release's rask lakehouse, through its
 catalog's doors, as the loader's own pod (`scripts/load_demo_lakehouse.py`, which the demo image carries beside the
 definitions it loads, `scripts/seed_demo_corpus.py`). Each dataset is a namespace under `demo.lakehouse.namespace`
-(`<warehouse>$<namespace>`, in a warehouse the lakehouse already holds), written unstamped: a person who may write its
-tables describes it in the app. What the loader may do there is the lakehouse's to grant: a `writer` grant on the warehouse
-for the loader's ServiceAccount (`kubernetes~system:serviceaccount:<namespace>:<release>-demo-load`), declared in the
-lakehouse's own release (`deploy/lakehouse-client.yaml`).
+(`<warehouse>$<namespace>`, in a warehouse the lakehouse holds), written unstamped: a person who may write its tables
+describes it in the app. What the loader may do there is the lakehouse's to grant: a `writer` grant on the warehouse for
+the loader's ServiceAccount (`kubernetes~system:serviceaccount:<namespace>:<release>-demo-load`), which the development
+overlay declares with the warehouse as the rask operator's resources (`lakehouseTenant`, `lakehouse-tenant.yaml`). A run
+before the operator has made them waits for them, up to `demo.lakehouse.waitSeconds`, and then fails naming them.
 
 The Job is a plain object of the release, named by the digest of its whole rendered pod template, as the demo seed's
 (`demo.yaml`): a release that changes none of it leaves the completed Job as it is, and one that changes any of it (the
@@ -30,7 +31,9 @@ no API server token, and nothing reaches it.
 {{- $args := list "python" "-m" "scripts.load_demo_lakehouse"
   "--catalog" $lake.uri
   "--namespace" $namespace
-  "--token-file" (printf "%s/token" $identityDir) -}}
+  "--token-file" (printf "%s/token" $identityDir)
+  "--wait-seconds" (toString $l.waitSeconds) -}}
+{{- if ge (int $l.waitSeconds) (int $l.activeDeadlineSeconds) }}{{ fail (printf "demo.lakehouse.waitSeconds (%v) must end before demo.lakehouse.activeDeadlineSeconds (%v): the Job's deadline would stop the loader before it says what it waited for" $l.waitSeconds $l.activeDeadlineSeconds) }}{{ end -}}
 {{- $pod := include "workbench.demoLoadPod" (dict "release" .Release.Name "selector" $selector "image" $image "pullPolicy" .Values.demo.image.pullPolicy "args" $args "resources" $l.resources "audience" $audience "expirationSeconds" $identity.expirationSeconds "identityDir" $identityDir) -}}
 {{- /* The digest is of the whole rendered pod template: any field a Job cannot change in place names a new Job. */ -}}
 {{- $digest := $pod | sha256sum | trunc 10 -}}

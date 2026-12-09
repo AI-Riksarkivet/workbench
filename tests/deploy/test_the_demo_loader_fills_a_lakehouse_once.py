@@ -19,7 +19,15 @@ from urllib.parse import urlsplit
 import lance
 import pyarrow as pa
 import pytest
-from lance_namespace import CreateNamespaceRequest, DeclareTableRequest, DescribeTableRequest, DropTableRequest, LanceNamespace, ListTablesRequest
+from lance_namespace import (
+    CreateNamespaceRequest,
+    DeclareTableRequest,
+    DescribeTableRequest,
+    DropTableRequest,
+    LanceNamespace,
+    ListNamespacesRequest,
+    ListTablesRequest,
+)
 
 from scripts.load_demo_lakehouse import LOADED_BY, TableState, columns, table_state
 from scripts.seed_demo_corpus import DATASETS, DemoDataset
@@ -30,20 +38,20 @@ from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY
 
 
 ROOT = Path(__file__).resolve().parents[2]
-NAMESPACE = ["acme", "workbench_demo"]
+NAMESPACE = ["workbench-demo", "demo"]
 #: The keys only the lakehouse writes (rask's reserved `lineage.*` and `rask.*`) and the workbench's descriptor stamp.
 NEVER_WRITTEN = ("lineage.", "rask.", DESCRIPTOR_METADATA_KEY.decode())
 
 
-#: The loader Job's ServiceAccount (`<release>-demo-load`), which the lakehouse's writer grant on `acme` names.
+#: The loader Job's ServiceAccount (`<release>-demo-load`), which the workbench's writer grant on `workbench-demo` names (`lakehouseTenant`).
 LOADER_ACCOUNT = "workbench-demo-load"
 
 
 @pytest.fixture
 def lakehouse(tmp_path: Path, cluster: ServiceAccountIssuer) -> Iterator[StandInLakehouse]:
-    """The catalog's REST door over a directory catalog that holds the warehouse `acme`, as a lakehouse holds it."""
+    """The catalog's REST door over a directory catalog that holds the warehouse `workbench-demo`, as a lakehouse holds it."""
     with stand_in_lakehouse(tmp_path / "lakehouse", cluster) as running:
-        connect_catalog(running.inside, token=None).create_namespace(CreateNamespaceRequest(id=["acme"]))
+        connect_catalog(running.inside, token=None).create_namespace(CreateNamespaceRequest(id=["workbench-demo"]))
         yield running
 
 
@@ -119,7 +127,7 @@ def test_a_first_load_writes_the_four_datasets_unstamped_and_a_second_writes_not
     assert (chunks.column("model_score").null_count, chunks.num_rows) == (1, 10)
     assert chunks.schema.field("embedding").type == pa.list_(pa.float32(), 16)
     assert set(lakehouse.principals) == {f"kubernetes~system:serviceaccount:workbench:{LOADER_ACCOUNT}"}, "the loader wrote as its own pod"
-    assert (second.returncode, second.stdout.strip(), second.stderr) == (0, "acme$workbench_demo holds every demo dataset: nothing written", "")
+    assert (second.returncode, second.stdout.strip(), second.stderr) == (0, "workbench-demo$demo holds every demo dataset: nothing written", "")
     assert _versions(client, definitions) == loaded
 
 
@@ -138,7 +146,7 @@ def test_a_load_cut_short_is_finished_and_nothing_it_wrote_is_written_again(
     run = load()
 
     assert (run.returncode, run.stderr) == (0, "")
-    assert run.stdout.splitlines() == ["indexed acme$workbench_demo$recordings$segments on text", "created acme$workbench_demo$films$films (2 rows)"]
+    assert run.stdout.splitlines() == ["indexed workbench-demo$demo$recordings$segments on text", "created workbench-demo$demo$films$films (2 rows)"]
     assert {table: version for table, version in _versions(client, definitions).items() if table in kept} == kept
 
 
@@ -147,19 +155,19 @@ def _not_the_loaders(client: LanceNamespace, load: Callable[[], subprocess.Compl
     for depth in (2, 3):
         client.create_namespace(CreateNamespaceRequest(id=[*NAMESPACE, "letters"][:depth]))
     lance.write_dataset(pa.table({"note": ["a person's own"]}), namespace_client=client, table_id=[*NAMESPACE, "letters", "paragraphs"], mode="create")
-    return "left as it is: acme$workbench_demo$letters$paragraphs: the loader did not create it (no workbench.demo_loader mark)"
+    return "left as it is: workbench-demo$demo$letters$paragraphs: the loader did not create it (no workbench.demo_loader mark)"
 
 
 def _other_rows(client: LanceNamespace, load: Callable[[], subprocess.CompletedProcess[str]]) -> str:
     assert load().returncode == 0
     _table(client, "letters", "paragraphs").delete("chunk_id = 1")
-    return "left as it is: acme$workbench_demo$letters$paragraphs: it holds 2 rows, and its definition 3"
+    return "left as it is: workbench-demo$demo$letters$paragraphs: it holds 2 rows, and its definition 3"
 
 
 def _other_columns(client: LanceNamespace, load: Callable[[], subprocess.CompletedProcess[str]]) -> str:
     assert load().returncode == 0
     _table(client, "letters", "paragraphs").add_columns({"note": "'a person added it'"})
-    return "left as it is: acme$workbench_demo$letters$paragraphs: its columns are not its definition's"
+    return "left as it is: workbench-demo$demo$letters$paragraphs: its columns are not its definition's"
 
 
 @pytest.mark.parametrize(
@@ -205,7 +213,7 @@ def test_a_declared_table_holding_no_version_is_filled(load: Callable[[], subpro
     run = load()
 
     assert (run.returncode, run.stderr) == (0, "")
-    assert run.stdout.splitlines() == ["created acme$workbench_demo$films$films (2 rows) into its declaration, which held no version"]
+    assert run.stdout.splitlines() == ["created workbench-demo$demo$films$films (2 rows) into its declaration, which held no version"]
     films = _table(client, "films", "films")
     assert (films.count_rows(), (films.schema.metadata or {})[LOADED_BY.encode()]) == (2, b"films/films")
 
@@ -240,8 +248,8 @@ def test_a_table_that_fails_is_named_and_every_other_is_still_written(load: Call
     run = load()
 
     assert run.returncode == 1
-    assert [line.split(": ")[:2] for line in run.stderr.splitlines()] == [["failed", "acme$workbench_demo$corpus$topics"]], run.stderr
-    assert run.stdout.splitlines() == ["created acme$workbench_demo$letters$paragraphs (3 rows)", "indexed acme$workbench_demo$letters$paragraphs on text"]
+    assert [line.split(": ")[:2] for line in run.stderr.splitlines()] == [["failed", "workbench-demo$demo$corpus$topics"]], run.stderr
+    assert run.stdout.splitlines() == ["created workbench-demo$demo$letters$paragraphs (3 rows)", "indexed workbench-demo$demo$letters$paragraphs on text"]
 
 
 def test_an_index_the_catalog_refuses_to_commit_fails_its_table_once_saying_so(
@@ -254,7 +262,7 @@ def test_an_index_the_catalog_refuses_to_commit_fails_its_table_once_saying_so(
 
     run = load()
 
-    indexed = [f"acme$workbench_demo${name}${dataset.text_table}" for name, dataset in definitions.items()]
+    indexed = [f"workbench-demo$demo${name}${dataset.text_table}" for name, dataset in definitions.items()]
     failed = [line.split(": ", 2) for line in run.stderr.splitlines() if line.startswith("failed: ")]
     assert run.returncode == 1
     assert sorted(table for _, table, _ in failed) == sorted(indexed), run.stderr
@@ -276,6 +284,34 @@ def test_two_loads_at_once_write_each_table_once_and_both_succeed(command: list[
     assert [(run.returncode, err) for run, (_, err) in zip(runs, answers, strict=True)] == [(0, ""), (0, "")]
     created = sorted(line for out, _ in answers for line in out.splitlines() if line.startswith("created"))
     assert created == sorted(
-        f"created acme$workbench_demo${name}${table} ({data.num_rows} rows)" for name, dataset in definitions.items() for table, data in dataset.tables.items()
+        f"created workbench-demo$demo${name}${table} ({data.num_rows} rows)" for name, dataset in definitions.items() for table, data in dataset.tables.items()
     )
     assert [len(_table(client, name, dataset.text_table).describe_indices()) for name, dataset in definitions.items()] == [1] * len(definitions)
+
+
+def test_a_load_waits_for_its_warehouse_and_its_grant_and_then_writes(
+    command: list[str], lakehouse: StandInLakehouse, client: LanceNamespace, definitions: dict[str, DemoDataset]
+) -> None:
+    """The Job starts as soon as the release is applied, before the rask operator has made its warehouse and its `writer`
+    grant: the catalog answers the namespace's create 404 (no warehouse) and then 403 (no grant), and the loader asks again,
+    saying what it waits for, until both are in place."""
+    lakehouse.refused_next = {"namespace/create": [(404, 1), (403, 15)]}
+
+    run = subprocess.run([*command, "--wait-seconds", "60"], cwd=ROOT, capture_output=True, text=True, timeout=300, check=False)
+
+    assert (run.returncode, run.stderr) == (0, "")
+    waited = [line.split(": ", 1)[0] for line in run.stdout.splitlines() if line.startswith("waiting")]
+    assert waited == ["waiting for the warehouse 'workbench-demo' and this pod's writer grant on it"] * 2, run.stdout
+    assert sorted(f"{name}${table}" for name, dataset in definitions.items() for table in dataset.tables) == sorted(_versions(client, definitions))
+
+
+def test_a_load_whose_warehouse_never_comes_fails_naming_it_and_writes_nothing(command: list[str], lakehouse: StandInLakehouse, client: LanceNamespace) -> None:
+    lakehouse.refused_next = {"namespace/create": [(403, 15)] * 100}
+
+    run = subprocess.run([*command, "--wait-seconds", "3"], cwd=ROOT, capture_output=True, text=True, timeout=300, check=False)
+
+    assert run.returncode == 1
+    assert run.stderr.startswith(
+        "load_demo_lakehouse: workbench-demo$demo: the warehouse 'workbench-demo', or this pod's writer grant on it, was not in place within 3 s: PermissionDeniedError"
+    ), run.stderr
+    assert client.list_namespaces(ListNamespacesRequest(id=["workbench-demo"])).namespaces in (None, [])

@@ -29,16 +29,17 @@ make deploy-dev          # every step below, in order; each is safe to run again
 | `make dev-postgres` | release `workbench-postgres` (`deploy/fixtures/postgres`) in `workbench`, creating the namespace: one PostgreSQL 17 standing in for a platform's (it needs the External Secrets Operator), with OpenFGA's database and login (its password the secret store's, below), and the annotator's database, owned by its base role `annotator_migrator`, with the base roles `annotator` (which requests act as) and `descriptor_reader`, all three logging in as nobody, and the issuer `workbench_issuer` the secret store logs in as, created by its provisioning Job with the password the store keeps (`deploy/openbao-client.yaml`); and a certificate of its own so clients verify it (`<release>-ca`); only the namespace's pods and the store reach it, over TLS | `make dev-undeploy-postgres`, which removes the claim too: the passwords are made again at the next install, and the server takes them only on an empty data directory |
 | `make dev-openfga` | release `workbench-openfga` (`deploy/fixtures/openfga`) in `workbench`: OpenFGA v1.18.3 on the database `openfga` of that PostgreSQL as the user `openfga`, whose password the secret store rotates as a static role (`clients/workbench/database/static-creds/openfga`, every hour and on each start of the store) and the pod's sidecar writes to the password file OpenFGA reads at every new connection (`chart/files/pgpass.sh`), read one second past each rotation and every 30 s, with no restart; one replica (each pod migrates the schema at its start, and OpenFGA's migrate takes no lock), rolled with a surge of one so the old pod serves until the new one has read the password, admitting only a token the cluster's ServiceAccount issuer signed for `workbench-openfga` whose subject is on its allow-list (the release's annotator, viewer, search and model writer), and its issuer mirror (`workbench-openfga-issuer-mirror`, the media image at the commit running `scripts/issuer_mirror.py`), through which it reads the cluster's keys. Its config is one file (`chart/files/config.yaml`), which the suite also starts OpenFGA on; a changed one rolls the server. Its policies admit only the release's annotator, viewer and search pods (and the model writer) to the HTTP API (not gRPC 8081 or metrics 2112), and only the server and the workbench's `derive` to the mirror, whose egress is DNS and the API server | `make dev-undeploy-openfga`, whose pre-delete hook sets the `openfga` login's password to NULL (`chart/templates/retire-login.yaml`): the store's static role leaves the login and its last password when its entry is removed, so this runs first |
 | `make dev-model-stand-in` | release `workbench-model-stand-in` (`deploy/fixtures/model-stand-in`) in `workbench`: the annotator's image at the commit, run as the stand-in model endpoint (`python -m annotator.model_endpoint.stand_in`), which speaks the model protocol and holds no model; `deploy/values-dev.yaml` names it as `models.endpoint.url` | `make dev-undeploy-model-stand-in` |
-| `make dev-release` | release `workbench` from `chart/` with `deploy/values-dev.yaml` and the commit's image tags (`--reset-values`, nothing read back from a release): first its hooks, the model writer job and the annotator's migration Job (`workbench-annotator-migrate`, which applies the schema as `annotator_migrator` on a login the store issues it, and whose failure fails the release before any pod rolls), then the four workloads, the HTTPRoutes under `workbench.localhost`, the NetworkPolicies, and the demo source (below) | `make dev-undeploy-release` (the demo claim stays, until the namespace goes) |
+| `make dev-release` | release `workbench` from `chart/` with `deploy/values-dev.yaml` and the commit's image tags (`--reset-values`, nothing read back from a release): first its hooks, the model writer job and the annotator's migration Job (`workbench-annotator-migrate`, which applies the schema as `annotator_migrator` on a login the store issues it, and whose failure fails the release before any pod rolls), then the four workloads, the HTTPRoutes under `workbench.localhost`, the NetworkPolicies, the demo source (below), and the workbench's tenant in the lakehouse as the rask operator's resources (§ The workbench's tenant) | `make dev-undeploy-release` (the demo claim stays, until the namespace goes; the operator revokes the tenant's grants and releases its project and warehouses, data kept) |
 | `make dev-readback` | waits for every Deployment and the PostgreSQL fixture in `workbench` and asks the Gateway for the app's `/config.json` under `workbench.localhost` | none needed |
 
 `make undeploy-dev` uninstalls the releases and deletes the namespace, the claim the databases are kept on included. It leaves
 the images in the registry, what the lakehouse's install carries for the workbench (below), and any table a publish
 wrote in the lakehouse, which is its owner's to drop at the catalog's drop door.
 
-**What the workbench asks of the lakehouse's estate is declared here and carried by the lakehouse's install.** Nothing
-in this repository writes to Dex, to the catalog or to the secret store, and no administrator signs in to make a grant.
-Four values files, each for one of rask's releases:
+**What the workbench asks of the lakehouse's estate is declared here.** Nothing in this repository writes to Dex, to the
+catalog or to the secret store, and no administrator signs in to make a grant. The workbench's project, warehouses and
+grants in the catalog are resources of the workbench's own release, which the rask operator converges (§ The workbench's
+tenant); the rest is four values files, each for one of rask's releases:
 
 - `deploy/dex-client.yaml`, for rask's Dex fixture: the public client `workbench-app` (PKCE, redirect
   `http://workbench.localhost:8080/auth/callback`, and its CORS origin `http://workbench.localhost:8080`), the
@@ -47,17 +48,14 @@ Four values files, each for one of rask's releases:
   a literal in that file, because the fixture takes a confidential client's secret only as a literal: a development
   value, and a platform's IdP registers neither the test client nor the peer. No workbench service holds a client
   there: each presents its pod's projected ServiceAccount token (§ Credentials).
-- `deploy/lakehouse-client.yaml`, for rask's own release: three declared grants, which the catalog writes and keeps
-  itself, each to a ServiceAccount of the release, the principal rask names a pod's projected token by
-  (`kubernetes~system:serviceaccount:<namespace>:<account>`): `reader` on the warehouse `acme` for the viewer
-  (`…:workbench:workbench-viewer`), which reads a signed media link's cell as itself, and for the annotator
-  (`…:workbench:workbench-annotator`), which reads the tables a publish names as its inputs, and `writer` there for the
-  demo loader's Job (`…:workbench:workbench-demo-load`). The annotator's `writer` on the publish warehouse `annotations`
-  (`…:workbench:workbench-annotator`) returns once rask can declare that warehouse (rask #883).
+- `deploy/lakehouse-client.yaml`, for rask's own release: the export bucket `workbench-exports` its object store
+  provisions, and the canned policy the annotator's ServiceAccount is handed keys under there (the chart's `exports`,
+  ADR 0039).
 - `deploy/operator-client.yaml`, for rask's operator release (`make k3s-operator K3S_OPERATOR_EXTRA_VALUES=<this
-  file>`, rask #896): `watchNamespaces.workbench: true`, so the operator acts on the lakehouse resources
-  (`rask.dev/v1alpha1`) the workbench declares in its own namespace, through a Role there for those kinds alone. A map,
-  so it merges with rask's values and restates none of its namespaces.
+  file>`): `watchNamespaces.workbench: true`, so the operator acts on the lakehouse resources (`rask.dev/v1alpha1`)
+  the workbench declares in its own namespace, through a Role there for those kinds alone. A map, so it merges with
+  rask's values and restates none of its namespaces. The resource definitions come from rask's `rask-operator-crds`
+  release, which the same target installs.
 - `deploy/openbao-client.yaml`, for rask's `openbao` fixture (rask's docs/OPERATORS.md § 10): the workbench's objects in
   the secret store, all under `clients/workbench/` (§ Credentials): a login role per pod that asks the store for
   anything (the annotator, the annotator's migration Job, the viewer, search, and the PostgreSQL fixture's provisioning Job), a policy per need, the
@@ -111,20 +109,70 @@ make k3s-up K3S_DEX_EXTRA_VALUES=<workbench checkout>/deploy/dex-client.yaml \
 make k3s-operator K3S_OPERATOR_EXTRA_VALUES=<workbench checkout>/deploy/operator-client.yaml
 ```
 
-Both values are maps keyed by name (a client id, a grant's name), so these files merge with rask's own and with any
-other repository's. Every `make k3s-up` composes the estate from the files it is given: one run without a variable
-drops what that file declared (the clients go, where the run installs the Dex fixture, as it does by default; the
-catalog revokes the grant), until a run with it. The files are read from the checkout the variables name, so that
-checkout is kept on `main`.
+Each value is a map keyed by name (a client id, a bucket's client, a namespace), so these files merge with rask's own
+and with any other repository's. Every `make k3s-up` composes the estate from the files it is given: one run without a
+variable drops what that file declared (the clients go, where the run installs the Dex fixture, as it does by default;
+the store's policy goes at its next provisioning), until a run with it. The files are read from the checkout the
+variables name, so that checkout is kept on `main`.
 
-The catalog converges on the declaration about once a minute, and two things follow:
+### The workbench's tenant
 
-- It writes a grant only on a warehouse that exists. `acme` is made at rask's doors, not declared, so on an estate
-  that does not hold it yet the grant, and with it every signed media link, waits for the warehouse and lands within a
-  minute of it.
-- A grant that already stands when it is first declared stays the grant of whoever made it at a door: the catalog
-  neither records it as declared nor revokes it when the declaration drops it. For the declaration to own a grant,
-  revoke the one made at the door; the next converge writes it.
+The workbench's project, warehouses and grants in the lakehouse are the rask operator's resources (`rask.dev/v1alpha1`,
+rask's ADR 0235), rendered by the workbench's own chart into its own namespace (`lakehouseTenant`,
+`chart/templates/lakehouse-tenant.yaml`; off by default, on in `deploy/values-dev.yaml`). The operator watches that
+namespace (`deploy/operator-client.yaml`), makes each object through the catalog's doors as git's, and reports each
+resource `Ready`; a resource names only resources in its own namespace, so the workbench declares only what it owns and
+names no warehouse of the lakehouse's own. The development overlay declares:
+
+| Resource | What the catalog holds |
+| --- | --- |
+| LakehouseProject `workbench` | the project `workbench`, adopted (`adopt: true`) with its data, administered by the dev Dex's alice (`admins: [dex~08a8684b-…]`) |
+| LakehouseWarehouse `annotations` | the publish warehouse (`publish.warehouse`, bucket `annotations`), adopted |
+| LakehouseWarehouse `workbench-demo` | the demo's warehouse (bucket `workbench-demo`, which the catalog creates), where the demo loader writes (§ The demo in the lakehouse) |
+| LakehouseGrant `workbench-annotator-publishes-annotations` | `writer` on `annotations` for the annotator (`…:workbench:workbench-annotator`), which writes every publish as itself |
+| LakehouseGrant `workbench-annotator-reads-demo` | `reader` on `workbench-demo` for the annotator, which reads the tables a publish names as its inputs |
+| LakehouseGrant `workbench-viewer-reads-demo` | `reader` on `workbench-demo` for the viewer (`…:workbench:workbench-viewer`), which reads a signed media link's cell as itself |
+| LakehouseGrant `workbench-demo-load-writes-demo` | `writer` on `workbench-demo` for the demo loader's Job (`…:workbench:workbench-demo-load`) |
+| LakehouseGrant `workbench-demo-reader-<person>` | `reader` on `workbench-demo` for four of the dev Dex's five people (alice, bob, carol, dave, each `dex~<userID>` from rask's `deploy/fixtures/dex/chart/values.yaml`): a development fixture (owner, 2026-12-09). erin is left out, as the `demo` source leaves her out: she is the dev estate's one non-reader, so a refusal can be read back on both sources |
+
+A grant to a pod names it by `account` (`annotator`, `viewer`, `demo-load`), and the chart writes the principal rask
+names that pod's projected token by, for the release being installed
+(`kubernetes~system:serviceaccount:<release namespace>:<release>-<account>`, rask's `catalog/api/security.py`). The render
+refuses a warehouse the release writes to that the tenant does not declare with the writing pod's `writer` there
+(`publish.warehouse`, the warehouse of `demo.lakehouse.namespace`), and a reference to a resource it does not declare.
+
+**The project names its admin.** A pod owns nothing it creates (rask's `object_grants.py`: a machine's create seeds no
+owner), so the namespaces and tables the demo loader and a publish create are administered through the project alone:
+without a person in `admins`, nobody could read or grant on the demo or on `annotations$<organisation>`. The development
+overlay names alice; a platform names its own administrator, an `admins` entry in its own values.
+
+**Nothing the chart declares by default grants people anything.** A deployment's values may, as the development overlay
+does as a fixture, so each dev person but erin reads the lakehouse's demo as themselves; everywhere else a person's reads are
+made by their project's administrator at the catalog's doors.
+
+The demo warehouse is apart from the publish warehouse so the loader's `writer` reaches no published labels and the
+annotator's no demo data. The workbench's pods hold no grant on any other warehouse: a signed media link to a dataset
+elsewhere fails to load, and a publish whose items come from elsewhere is refused before it writes, saying which, until
+that warehouse's administrator grants the pod `reader` at the catalog's access door. Read the resources back with
+`kubectl -n workbench get lakehouseprojects,lakehousewarehouses,lakehousegrants`: each `READY` `True`, and a `Conflict`,
+`Waiting` or refusal is a condition on the resource, in the catalog's words. Deleting a grant's resource (an entry
+dropped, or `make dev-undeploy-release`) revokes its grant; deleting a project's or warehouse's releases it to its doors
+with its data (`deletionPolicy: Retain`).
+
+**Moving an estate whose rask release declares the workbench's tenant** (its `catalog.declared` entries, carried by an
+earlier `deploy/lakehouse-client.yaml`) runs in this order:
+
+1. `make deploy-dev` from this repository: the release applies the resources, the operator adopts the project and the
+   `annotations` warehouse, makes `workbench-demo` and its grants, and each resource reports `Ready`; the demo loader
+   waits for its warehouse and grant, then loads the demo there. The grants on `acme` are still rask's declaration's.
+2. rask's `make k3s-up` with this `deploy/lakehouse-client.yaml`, which declares no tenant: rask's catalog revokes the
+   grants its declaration made, the three on `acme` (gone only now, at rask's run) and the annotator's `writer` on
+   `annotations`. That one is also the operator's grant, so it lapses until the operator's next read of
+   LakehouseGrant `workbench-annotator-publishes-annotations` (its recheck, at most 120 s): the resource shows
+   `Drifted` `Found`, then `Corrected`, and the grant stands again. A publish in that window is refused, and published
+   again after it.
+
+After both, the workbench holds exactly the grants the table above lists, and none on `acme`.
 
 rask's own install brings what the lakehouse needs of a platform (its catalog's PostgreSQL database, the secret store's
 database secrets engine and the External Secrets Operator's generators that issue the catalog's credentials; § On a
@@ -223,8 +271,8 @@ published.
 
 The same four demo datasets (the page corpus, the recordings, the films and the letters: one definition,
 `scripts/seed_demo_corpus.py`'s `DATASETS`) are loaded into the dev estate's lakehouse too, so a lakehouse dataset can
-be described, sampled, assisted and judged end to end: `lake~acme$workbench_demo$corpus`, `$recordings`, `$films` and
-`$letters`, each a namespace of the warehouse `acme`. `demo.lakehouse.enabled` renders a Job
+be described, sampled, assisted and judged end to end: `lake~workbench-demo$demo$corpus`, `$recordings`, `$films` and
+`$letters`, each a namespace of the workbench's own warehouse `workbench-demo` (§ The workbench's tenant). `demo.lakehouse.enabled` renders a Job
 `workbench-demo-load-<digest>` (named as the seed's is, by its whole pod template) that runs
 `python -m scripts.load_demo_lakehouse` from the media image as its own pod: it presents its ServiceAccount's projected
 token for the lakehouse's audience (`workbench-demo-load`, `auth.lakehouse.identity`), read from its file at every
@@ -249,7 +297,12 @@ before the next `make dev-release`) loads it again. The Job runs one pod at a ti
 ended (`podReplacementPolicy: Failed`), and two runs at once (an upgrade's Job beside an old one still ending) still
 write each table once: the catalog refuses a create of a table that exists, and the refused run reads back the other's.
 
-The grant must be in rask's release before the Job runs (above). The loader's principal is
+The loader's `writer` on the warehouse is the tenant's grant (§ The workbench's tenant), applied by the same release as
+the Job, which the operator makes after the release is applied (within its 120 s recheck at the latest). Until then the
+catalog refuses the loader's first create 404 (no warehouse) or 403 (no grant), and the loader asks again every 2 s,
+logging `waiting for the warehouse 'workbench-demo' and this pod's writer grant on it: <the refusal>`, for up to
+`demo.lakehouse.waitSeconds` (300 s, below the Job's `activeDeadlineSeconds`, which the render enforces); past that it
+fails saying the warehouse or its grant was not in place within that time. The loader's principal is
 `kubernetes~system:serviceaccount:workbench:workbench-demo-load` by rask's rule for a pod's token (its
 `catalog/api/security.py`); the catalog's `GET /management/v1/me` with a token of that account reads it back.
 
@@ -257,17 +310,17 @@ The grant must be in rask's release before the Job runs (above). The loader's pr
 
 The workbench's services read datasets as the person: under Dex, the person's own token is passed on (it names the
 lakehouse's audience), so what a person may read is their own grants, made by their project's administrator at rask's
-doors. Nothing the workbench declares grants people anything. `deploy/lakehouse-client.yaml` declares for the
-workbench's own pods, each by its ServiceAccount, only what each uses as itself: the viewer reading the one cell a
-signed media link names, and the annotator writing a publish into the warehouse the workbench publishes to (`writer` on
-`warehouse:annotations`, the chart's `publish.warehouse`; ADR 0038; returning with rask #883), each organisation's into
+doors. Nothing the chart declares by default grants people anything (the development overlay's readers of the demo are
+a fixture, § The workbench's tenant): the tenant's grants are for the workbench's own pods, each by its ServiceAccount,
+only what each uses as itself: the viewer reading the one cell a
+signed media link names, the demo loader writing the demo, and the annotator writing a publish into the warehouse the
+workbench publishes to (`writer` on `warehouse:annotations`, the chart's `publish.warehouse`; ADR 0038), each organisation's into
 its own namespace, `annotations$<organisation>`, whose readers
 its administrator grants at the catalog's access door (`docs/PUBLISHED-LABELS.md` § Who reads it). It writes nothing
 in the lakehouse while people label. A publish names the tables its items were read from as its run's inputs, which the
 lakehouse takes only from a writer that may read them, so the annotator's ServiceAccount reads every warehouse a
 project's items come from (`reader` on each, beside its `writer` on the publish warehouse); a publish naming one it may
-not read is refused before it writes, saying which. The `annotations` warehouse itself is declared
-with the lakehouse's warehouses; what a published table holds and how a pipeline reads it is `docs/PUBLISHED-LABELS.md`.
+not read is refused before it writes, saying which. The `annotations` warehouse itself is the tenant's; what a published table holds and how a pipeline reads it is `docs/PUBLISHED-LABELS.md`.
 
 ## On a platform
 
@@ -298,9 +351,11 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   (`kubernetes~system:serviceaccount:<namespace>:<release>-<component>`). The viewer's reads the one cell a signed media
   link names, so it needs `reader` on each warehouse whose datasets the viewer signs links for; without it every picture
   and recording fails to load. The annotator's needs `writer` on the publish warehouse and `reader` on each warehouse a
-  project's items come from. The platform's lakehouse install declares them, as the development estate's does
-  (`deploy/lakehouse-client.yaml`: one `catalog.declared.grants` entry each), or an administrator makes them at the
-  catalog's access doors.
+  project's items come from. Where the platform runs the rask operator and watches the release's namespace, the chart
+  declares them as its resources (`lakehouseTenant`, as the development estate does: § The workbench's tenant), with
+  the publish warehouse and its project, whose `admins` the platform names: its own administrator, who administers
+  what the pods create there and grants its readers; otherwise the platform declares them, or an administrator makes
+  them at the catalog's access doors.
 - **Staying signed in across a reload:** `app.oidc.silentSignIn` (on by default) makes the app's first sign-in in a
   tab ask with `prompt=none`, so an issuer holding the person's login session signs them in again with no form. The
   provider must keep a login session of its own and answer `prompt=none` from it (OIDC Core § 3.1.2.1), returning
