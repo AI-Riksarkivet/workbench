@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any
 
 import lance
+import numpy as np
 import pyarrow as pa
+import pycocotools.mask as coco
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -79,15 +81,24 @@ def _proposed(task_id: str) -> IssuedProposal:
 FRAME = {"time_start": 269_999, "time_end": 269_999, "time_base": TimeBase(num=1, den=25)}
 
 
-def _kept(task_id: str) -> Callable[[Draft | None, datetime], tuple[list[Shape], list[Link]]]:
-    """The annotator keeps the model's box, on one frame of the film: its row names the model and its version."""
+#: A brush stroke painted on the film's frame, 6 rows by 8 columns.
+PAINTED = np.tri(6, 8, 2, dtype=np.uint8) - np.tri(6, 8, -2, dtype=np.uint8)
+
+
+def _kept(task_id: str, *, painted: bool = False) -> Callable[[Draft | None, datetime], tuple[list[Shape], list[Link]]]:
+    """The annotator keeps the model's box, on one frame of the film: its row names the model and its version; when
+    ``painted``, beside it a person paints a mask."""
     box = answered(_proposed(task_id)).model_copy(update={"source": "model:stand-in", "model_version": "v7", "confidence": 0.9, **FRAME})
-    return lambda _current, _now: ([box], [])
+    counts = coco.encode(np.asfortranarray(PAINTED))["counts"].decode()
+    ink = Shape.model_validate(
+        {"shape_type": "mask", "x": 1.0, "y": 1.0, "width": 8.0, "height": 6.0, "label": "ink", "mask": counts, "mask_height": 6, "mask_width": 8, **FRAME}
+    )
+    return lambda _current, _now: ([box, ink] if painted else [box], [])
 
 
-def _frozen(client: TestClient, store: AnnotatorStore, slug: str = "vasa", *, settled: bool = True) -> str:
+def _frozen(client: TestClient, store: AnnotatorStore, slug: str = "vasa", *, settled: bool = True, painted: bool = False) -> str:
     """A frozen project of three items: two accepted with a model's box each, one skipped; unless ``settled``, the
-    second is frozen while still claimed."""
+    second is frozen while still claimed; when ``painted``, the first also holds a painted mask."""
     portal = client.portal
     assert portal is not None
     project = AnnotationProject(tenant="acme", slug=slug, state=ProjectState.LABELING)
@@ -114,7 +125,7 @@ def _frozen(client: TestClient, store: AnnotatorStore, slug: str = "vasa", *, se
             portal.call(lambda t=task.task_id: store.fire_task(t, event="skip", actor="gina"))
             continue
         portal.call(store.issue_proposals, task.task_id, [_proposed(task.task_id)])
-        portal.call(lambda t=task.task_id: store.change_draft(t, author="gina", change=_kept(t), base_revision=0))
+        portal.call(lambda t=task.task_id, p=painted and i == 0: store.change_draft(t, author="gina", change=_kept(t, painted=p), base_revision=0))
         portal.call(lambda t=task.task_id: store.fire_task(t, event="submit", actor="gina"))
         portal.call(lambda t=task.task_id: store.fire_task(t, event="accept", actor="carol"))
     portal.call(lambda: store.fire_project(project.project_id, event="freeze", actor="meg"))
@@ -162,14 +173,14 @@ def test_a_lance_export_writes_the_rows_a_lakehouse_publish_writes_under_its_tar
 ) -> None:
     """A project's slug is free text; the table is named by a plain segment of it and the export's id, under the target."""
     client, store = exports
-    project_id = _frozen(client, store, slug)
+    project_id = _frozen(client, store, slug, painted=True)
     target_id = _target(client, project_id, "lance", GRANTED)
 
     answer = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
 
     assert answer.status_code == 201, answer.text
     export = answer.json()
-    assert (export["state"], export["rows"]) == (ExportState.WRITTEN, 3)
+    assert (export["state"], export["rows"]) == (ExportState.WRITTEN, 4)
     assert re.fullmatch(rf"{re.escape(GRANTED)}/[a-z0-9-]{{1,48}}_{export['export_id'][:12]}\.lance", export["uri"]), export["uri"]
     table = lance.dataset(export["uri"], storage_options=rustfs.root_storage_options()).to_table()
     assert _without_publish(table.to_pylist()) == _publish_rows(client, store, project_id)
@@ -178,7 +189,10 @@ def test_a_lance_export_writes_the_rows_a_lakehouse_publish_writes_under_its_tar
     assert table.schema.field("label").type == pa.dictionary(pa.int32(), pa.string()), "the export's class is not dictionary-encoded"
     assert table.select(["time_start", "time_end", "time_base_num", "time_base_den"]).to_pylist() == [
         {"time_start": 269_999, "time_end": 269_999, "time_base_num": 1, "time_base_den": 25}
-    ] * 2 + [{"time_start": None, "time_end": None, "time_base_num": None, "time_base_den": None}], "the export holds a label's frame as publish does"
+    ] * 3 + [{"time_start": None, "time_end": None, "time_base_num": None, "time_base_den": None}], "the export holds a label's frame as publish does"
+    # The painted mask is its run lengths beside the size they cover, as publish writes it, which pycocotools decodes.
+    [ink] = [row for row in table.to_pylist() if row["shape_type"] == "mask"]
+    assert (coco.decode({"size": [ink["mask_height"], ink["mask_width"]], "counts": ink["mask"]}) == PAINTED).all()
 
 
 def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(
@@ -292,9 +306,9 @@ def test_a_run_whose_lease_lapsed_mid_write_and_the_run_resuming_it_leave_no_exp
 
 def test_a_hugging_face_export_loads_with_datasets_as_its_card_says(exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer) -> None:
     """Loaded the way a training script loads it: the card's call, in an environment of its own with `datasets`, the
-    store's address and keys in its environment."""
+    store's address and keys in its environment; a painted mask loads as the run lengths the card decodes."""
     client, store = exports
-    project_id = _frozen(client, store)
+    project_id = _frozen(client, store, painted=True)
     target_id = _target(client, project_id, "huggingface", GRANTED)
 
     answer = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
@@ -310,8 +324,11 @@ def test_a_hugging_face_export_loads_with_datasets_as_its_card_says(exports: tup
     assert table.schema.metadata[FORMAT_VERSION_KEY.encode()] == str(LABEL_FORMAT_VERSION).encode(), "the export's table names no label format version"
     rows = sorted(training_script_load(call, rustfs.root_environment()), key=lambda row: (row["task_id"], row["annotation_id"] or ""))
     said = ["task_id", "item_dataset", "item_keys", "label", "shape_type", "accepted_kind", "accepted_by", "annotated_by", "model_id", "model_version"]
-    assert [{k: row[k] for k in said} for row in rows] == [{k: row[k] for k in said} for row in _publish_rows(client, store, project_id)]
-    assert [row["model_version"] for row in rows] == ["v7", "v7", None]
+    published = sorted(_publish_rows(client, store, project_id), key=lambda row: (row["task_id"], row["annotation_id"] or ""))
+    assert [{k: row[k] for k in said} for row in rows] == [{k: row[k] for k in said} for row in published]
+    assert sorted(str(row["model_version"]) for row in rows) == ["None", "None", "v7", "v7"]
+    [ink] = [row for row in rows if row["shape_type"] == "mask"]
+    assert (coco.decode({"size": [ink["mask_height"], ink["mask_width"]], "counts": ink["mask"]}) == PAINTED).all()
 
 
 def test_an_export_the_workbench_may_not_make_is_refused_in_plain_words(exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer) -> None:

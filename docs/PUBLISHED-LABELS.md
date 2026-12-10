@@ -64,7 +64,7 @@ The schema's metadata also carries `annotation.project_id`, `annotation.publish_
 
 ## The format's version
 
-The rows below are **label format version 3**, named in the schema's metadata as `annotation.format_version` (`"3"`, as
+The rows below are **label format version 4**, named in the schema's metadata as `annotation.format_version` (`"4"`, as
 schema metadata is a string map). The number moves with any change to what the rows say, and it is the same number the
 workbench's draft of each item and the wire table its canvas reads name (`annotator.projects.label_format`). A table's
 create fixes it: a later insert does not replace a Lance table's schema metadata and compaction keeps it (measured on
@@ -72,15 +72,16 @@ pylance 15.0.0), so every version of a published table names the format it was c
 same way, and a `huggingface` export's card says it too.
 
 ```python
-assert ds.schema.metadata[b"annotation.format_version"] == b"3"
+assert ds.schema.metadata[b"annotation.format_version"] == b"4"
 ```
 
 A table with no `annotation.format_version` key predates versioning and is test data: nothing is published before
 production, and no reader is kept for it. Inside the workbench, every draft names its version: the annotator's database
 holds each to one (the release's migration, schema revision 4, moves every draft to version 2: a time on an audio or a
 video item becomes whole microseconds in the time base 1/1000000, and a time on any other item is dropped; revision 5
-moves it to version 3, whose drafts hold what version 2's do, § Class), its store refuses a draft naming none or
-another, by name, and the app refuses a wire table or a draft that does.
+moves it to version 3, whose drafts hold what version 2's do, § Class; revision 6 moves it to version 4, turning each
+brush mask held as a PNG picture into its run lengths, § Masks), its store refuses a draft naming none or another, by
+name, and the app refuses a wire table or a draft that does.
 
 ## The rows
 
@@ -139,9 +140,8 @@ pixels, the origin its top-left corner:
 - `bbox`: `x`, `y` (top-left), `width`, `height`, and `rotation`, the oriented box's angle in radians (as the canvas draws it; 0 for none);
 - `polygon`, `polyline`, `keypoint`: `polygon` is the points flattened, `[x0, y0, x1, y1, ...]`, and `x`, `y`, `width`,
   `height` their bounding box;
-- `mask`: `mask` is a PNG data URL (`data:image/png;base64,...`) the size of the row's box (`width` by `height`), its
-  pixel (i, j) the item's pixel (`x` + i, `y` + j), painted where its alpha is non-zero. A semantic or instance mask is
-  one row per class or instance.
+- `mask`: `mask` is the mask's run lengths and `mask_height`, `mask_width` the rows and columns of the picture they
+  cover, laid over the row's box (§ Masks). A semantic or instance mask is one row per class or instance.
 
 **Recording segments** (audio, `shape_type` `segment`): `time_start` and `time_end`, samples from the recording's
 start (§ Time); `label` the segment's class (a speaker, a part).
@@ -150,6 +150,54 @@ start (§ Time); `label` the segment's class (a speaker, a part).
 frame `time_start` (`time_end` the same frame). Between two keyframes of one `group` the box is interpolated linearly; a
 keyframe of no area (`width` or `height` 0) ends the track until the next. A region in time with no box is a `segment`
 row, as for a recording.
+
+### Masks
+
+A brush mask is three columns, null on every row that is not a mask:
+
+| column | type | what it holds |
+| --- | --- | --- |
+| `mask` | string | the mask's run lengths, COCO's compressed counts as pycocotools writes them |
+| `mask_height`, `mask_width` | int32 | the rows and columns of the picture the counts cover, each 1 to 8192 |
+
+The convention is COCO's, so pycocotools reads a row as it is, with no conversion of the counts:
+
+```python
+from pycocotools import mask as coco
+
+pixels = coco.decode({"size": [row["mask_height"], row["mask_width"]], "counts": row["mask"]})  # uint8, 1 inside
+```
+
+Exactly: the picture's pixels are taken in column-major order (down its first column, then the next), and the counts
+are the lengths of the runs of equal pixels, the first run of pixels outside the mask (0 when the first pixel is in it),
+alternating from there and summing to `mask_height * mask_width`. The string writes each count past the third as its
+difference from the count two before it, each number in 5-bit groups, least significant first, each group the character
+`48 + group` with bit 5 set while more groups follow and bit 4 the sign of the last (pycocotools' `maskApi.c`,
+`rleToString`); every character is printable ASCII (`0` to `o`). A pixel is in the mask wherever the brush touched it (its
+painted alpha not zero), the rule version 3 published for its PNG masks, so the migration from version 3 drops no pixel.
+
+The picture is laid over the row's box: its pixel (row r, column c) covers the item's region from
+(`x` + c · `width` / `mask_width`, `y` + r · `height` / `mask_height`), one `width` / `mask_width` by
+`height` / `mask_height` wide. The brush paints a picture the size of its box, so the two agree, until a person moves or
+resizes the box, which moves or scales the mask and changes none of its pixels; the mask's own size is therefore its
+own columns and never read off the box.
+
+It is a string because COCO's own form of a mask's counts is one: COCO's JSON keeps them as text and
+`pycocotools.mask.decode` takes them as a `str`, so a cell goes to it as it is. A second reason, measured: as `binary` the
+column breaks the Hugging Face `datasets` Lance loader (5.2.0), which an export's card names; it reads the first row of
+every binary column and fails where that row is null, as it is here on every row but a mask's.
+
+What it costs against the PNG `data:` URL version 3 held (generated masks, as the demo corpus holds no painted one;
+measured 2026-12-09):
+
+| masks | PNG URL, bytes (mean / median / p95) | run lengths, bytes (mean / median / p95) | share |
+| --- | --- | --- | --- |
+| 500 strokes at the brush's default radius (20) on a 900 × 1200 page, boxes 495 × 620 on average | 11,327 / 11,222 / 21,662 | 1,486 / 1,298 / 3,293 | 13 % |
+| 300 strokes at radius 4, 8 and 12 | 9,898 / 9,364 / 19,854 | 1,307 / 1,116 / 3,173 | 13 % |
+| 748 blobs of 48 × 48 (`scripts/stress_items.py`, seed 51) | 354 / 354 / 402 | 93 / 92 / 125 | 26 % |
+
+A 4,096 × 4,096 page brushed with a large region and 400 blobs is about 79 KB (1.32 MB as a PNG URL); the worst case, a
+checkerboard, is a byte a pixel. A draft holds a mask to 4 MiB.
 
 ### Time
 

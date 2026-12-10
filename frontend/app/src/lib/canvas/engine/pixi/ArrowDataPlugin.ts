@@ -20,9 +20,9 @@ import {
 } from '#lib/gpu/labels/shape-index.ts';
 import type { ViewportBounds } from './types.js';
 import { isAxisAlignedRect } from '../interaction/geometry.js';
+import { MaskDecoder, type MaskJob } from './mask-decode.js';
 import {
 	bandOf,
-	maskBytes,
 	decodedBytes,
 	MASK_BYTES_BUDGET,
 	MOVING_FOR_MS,
@@ -82,9 +82,6 @@ function kindOf(engineName: string): number {
 
 /** A keypoint's marker's radius in CSS pixels: drawn at it, and picked within it. */
 const POINT_MARKER_PX = 4;
-
-/** `data:` in UTF-8: a mask cell that starts with it is a picture the mask pass decodes. */
-const DATA_URL = [0x64, 0x61, 0x74, 0x61, 0x3a];
 
 /** The columns a layer can be grouped by that are read with the rest, each with no text for a null row as the group
  *  wants (status is not among them: its null row reads as a proposal). */
@@ -206,6 +203,8 @@ export class ArrowDataPlugin {
 	private movedAt = Number.NEGATIVE_INFINITY;
 	/** Decoded masks waiting for their texture, given a few a frame (`takeArrived`). */
 	private maskArrived: { sprite: Sprite; bitmap: ImageBitmap }[] = [];
+	/** Decodes each mask's run lengths to its bitmap off this thread. */
+	private readonly decoder = new MaskDecoder();
 	/** The row each kept mask's sprite is at now: a reload that renumbers the rows moves it, so a picture still decoding
 	 *  finds its sprite's row when it arrives (`takeArrived`). */
 	private maskRowOf = new Map<Sprite, number>();
@@ -239,7 +238,7 @@ export class ArrowDataPlugin {
 	/** Each row's kind (`KIND_*`), and the engine's name of its shape type by code. */
 	private kinds: Uint8Array = new Uint8Array(0);
 	private shapeNames: string[] = [];
-	/** 1 where a mask row's cell is a `data:` URL the mask pass decodes. */
+	/** 1 where a mask row holds run lengths and the size of the picture they cover, which the mask pass decodes. */
 	private maskData: Uint8Array = new Uint8Array(0);
 	/** Each row's status, by code; `setFieldOverride` writes an edit's into it. */
 	private statusCodes: Codes = { codes: new Uint32Array(0), names: [] };
@@ -537,16 +536,12 @@ export class ArrowDataPlugin {
 			const shapeCodes = columns.shapeType.codes;
 			this.kinds = new Uint8Array(numRows);
 			this.maskData = new Uint8Array(numRows);
-			const { offsets, values, nulls } = columns.mask;
+			const { offsets, nulls } = columns.mask;
 			for (let i = 0; i < numRows; i++) {
 				const kind = kindByCode[shapeCodes[i]!]!;
 				this.kinds[i] = kind;
-				if (kind !== KIND_MASK || nulls[i] === 1) continue;
-				const at = offsets[i]!;
-				if (offsets[i + 1]! - at < DATA_URL.length) continue;
-				let prefixed = 1;
-				for (let k = 0; k < DATA_URL.length; k++) if (values[at + k] !== DATA_URL[k]) prefixed = 0;
-				this.maskData[i] = prefixed;
+				if (kind !== KIND_MASK || nulls[i] === 1 || offsets[i + 1] === offsets[i]) continue;
+				if (columns.maskHeight[i]! > 0 && columns.maskWidth[i]! > 0) this.maskData[i] = 1;
 			}
 			this.polygonCache = new Array(numRows);
 			this.opening?.mark('columns read');
@@ -864,8 +859,8 @@ export class ArrowDataPlugin {
 	/**
 	 * The mask pass (`mask-residency.ts`): decode the masks within the load reach of the view, release the least recently
 	 * within reach of those outside the keep band past the cap, and place every kept one at its row's box, tinted by its
-	 * row's colour. A mask is a texture decoded from the row's PNG, so one arrives a frame or more after it came within
-	 * reach.
+	 * row's colour. A mask is a texture made from the row's run lengths, decoded to its bitmap in a worker
+	 * (`mask-decode.ts`), so one arrives a frame or more after it came within reach.
 	 */
 	private syncMasks(): void {
 		if (this.kinds.length !== this.numRows) return;
@@ -895,8 +890,8 @@ export class ArrowDataPlugin {
 		this.countMasks();
 	}
 
-	/** Reserve the row's sprite at once (a second pass does not load it twice) and decode its picture; the bitmap waits
-	 *  for its texture in `maskArrived`. */
+	/** Reserve the row's sprite at once (a second pass does not load it twice) and decode its run lengths to a picture;
+	 *  the bitmap waits for its texture in `maskArrived`. */
 	private loadMask(i: number): void {
 		const sprite = new Sprite();
 		sprite.alpha = 0.45;
@@ -906,12 +901,12 @@ export class ArrowDataPlugin {
 		this.placeMask(i, sprite);
 		const began = perfWorkBegan();
 		if (began >= 0) this.decoding += 1;
-		const data = this.columns === null ? null : textAt(this.columns.mask, i);
-		void decodeMask(data ?? '').then((bitmap) => {
+		const job = maskJob(this.columns, i);
+		void (job === null ? Promise.resolve(null) : this.decoder.decode(job)).then((bitmap) => {
 			if (began >= 0) this.decoding -= 1;
 			perfWorked('imageDecodes', began);
 			if (bitmap === null) {
-				// Not a picture the browser decodes: the mask stays empty. An opening that waited for it alone settles
+				// Not run lengths of the size the row states: the mask stays empty. An opening that waited for it alone settles
 				// at the next render.
 				if (this.opening && !this.opening.has('settled')) this.requestRender();
 				return;
@@ -1001,7 +996,8 @@ export class ArrowDataPlugin {
 
 	/**
 	 * Masks are kept by shape, not by row: when a new table is read, a mask decoded (or being decoded) for the old one
-	 * stays when a row of the new table holds the same shape (its id) with the same picture, and moves to that row; every
+	 * stays when a row of the new table holds the same shape (its id) with the same run lengths and size, and moves to
+	 * that row; every
 	 * other is released. A drawn shape is appended, so every row is where it was and is found there first; a reload,
 	 * which may renumber the rows, finds each by its id.
 	 */
@@ -1026,7 +1022,9 @@ export class ArrowDataPlugin {
 				row >= 0 &&
 				!taken.has(row) &&
 				this.maskData[row] === 1 &&
-				sameText(previous.mask, old, next.mask, row)
+				sameText(previous.mask, old, next.mask, row) &&
+				previous.maskHeight[old] === next.maskHeight[row] &&
+				previous.maskWidth[old] === next.maskWidth[row]
 			) {
 				moved.set(old, row);
 				taken.add(row);
@@ -1048,7 +1046,7 @@ export class ArrowDataPlugin {
 		this.lastBand = [];
 	}
 
-	/** The rows of a table holding a mask picture, by their shape's id. */
+	/** The rows of a table holding a mask, by their shape's id. */
 	private maskRowsById(columns: LabelColumns): Map<string, number> {
 		const byId = new Map<string, number>();
 		for (let i = 0; i < columns.numRows; i++) {
@@ -1368,6 +1366,7 @@ export class ArrowDataPlugin {
 		if (this.renderFrame !== 0) cancelAnimationFrame(this.renderFrame);
 		this.renderFrame = 0;
 		this.app.renderer.runners.prerender.remove(this.uploadHook);
+		this.decoder.close();
 		for (const { bitmap } of this.maskArrived.splice(0)) bitmap.close();
 		this.releaseMasks();
 		for (const [, c] of this.groupContainers) {
@@ -1400,17 +1399,16 @@ export class ArrowDataPlugin {
 	}
 }
 
-/** A mask's picture, decoded to a bitmap pixi's WebGPU renderer uploads as it is (`copyExternalImageToTexture`; an
- *  `<img>` it would draw into a 2D canvas first, and warn that it did): from its bytes in one step, which the browser
- *  decodes off the main thread. Null when there are no bytes or the browser cannot decode them. */
-async function decodeMask(data: string): Promise<ImageBitmap | null> {
-	const bytes = maskBytes(data);
-	if (bytes === null) return null;
-	try {
-		return await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-	} catch {
-		return null;
-	}
+/** Row `i`'s mask to decode: its run lengths copied out of the column's bytes, so the job owns what it sends to the
+ *  worker, and the size the row states. Null past the columns. */
+function maskJob(columns: LabelColumns | null, i: number): MaskJob | null {
+	if (columns === null || i >= columns.numRows) return null;
+	const { offsets, values } = columns.mask;
+	return {
+		counts: values.slice(offsets[i]!, offsets[i + 1]!),
+		height: columns.maskHeight[i]!,
+		width: columns.maskWidth[i]!,
+	};
 }
 
 /** Whether row `i` of one text column and row `j` of another hold the same text (both null, or the same bytes). */

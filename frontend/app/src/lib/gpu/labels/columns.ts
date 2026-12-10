@@ -37,7 +37,11 @@ export interface LabelColumns {
 	height: Float32Array;
 	polygon: PolygonColumn;
 	id: TextColumn;
+	/** A brush mask's run lengths (COCO's compressed string, `#lib/canvas/engine/mask-rle.ts`) and the rows and columns
+	 *  of the picture they cover, 0 where a row states none. */
 	mask: TextColumn;
+	maskHeight: Int32Array;
+	maskWidth: Int32Array;
 	shapeType: Codes;
 	status: Codes;
 	label: Codes;
@@ -73,6 +77,8 @@ export function readLabelColumns(table: Table): LabelColumns {
 		polygon: readPolygons(table.getChild('polygon'), numRows),
 		id: readText(table.getChild('id'), numRows, 'id'),
 		mask: readText(table.getChild('mask'), numRows, 'mask'),
+		maskHeight: readInts(table.getChild('mask_height'), numRows),
+		maskWidth: readInts(table.getChild('mask_width'), numRows),
 		shapeType: coded('shapeType'),
 		status: coded('status'),
 		label: coded('label'),
@@ -101,6 +107,20 @@ function readFloats(vector: Vector | null, numRows: number): Float32Array {
 	for (const chunk of chunks) {
 		const values = chunk.values as ArrayLike<number>;
 		for (let i = 0; i < chunk.length; i += 1) out[at + i] = Number(values[i] ?? 0);
+		at += chunk.length;
+	}
+	return out;
+}
+
+/** A 32-bit integer column as one `Int32Array`, a null row 0: one copy, since its values under a null row are any. */
+function readInts(vector: Vector | null, numRows: number): Int32Array {
+	const out = new Int32Array(numRows);
+	if (vector === null) return out;
+	let at = 0;
+	for (const chunk of vector.data) {
+		const values = chunk.values as ArrayLike<number>;
+		for (let i = 0; i < chunk.length; i += 1)
+			out[at + i] = isNull(chunk, i) ? 0 : Number(values[i] ?? 0);
 		at += chunk.length;
 	}
 	return out;

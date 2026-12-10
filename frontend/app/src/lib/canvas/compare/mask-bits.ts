@@ -1,29 +1,24 @@
-import { maskBytes } from '../engine/pixi/mask-residency.ts';
+import { countsBytes, decodeCounts, maskCoverage } from '../engine/mask-rle.ts';
 import type { MaskBits } from './compare.ts';
 
+/** A compared mask's cells: its run lengths and the rows and columns of the picture they cover. */
+export interface MaskCell {
+	counts: string;
+	height: number;
+	width: number;
+}
+
+/** The key a mask's decoded pixels are kept under: two rows with the same run lengths and size cover the same pixels. */
+export function maskKey(cell: MaskCell): string {
+	return `${cell.height}x${cell.width}:${cell.counts}`;
+}
+
 /**
- * A mask's picture (the base64 `data:` URL its row holds, read by the canvas's own `maskBytes`) as the pixels it
- * covers: a pixel is covered where its alpha is not zero, as a published mask is read (`docs/PUBLISHED-LABELS.md`).
- * Decoded by the browser into a canvas no one sees. Null where the cell is not such a picture or cannot be read.
+ * A mask's run lengths (COCO's compressed counts, `../engine/mask-rle.ts`) as the pixels it covers, as a published
+ * mask is read (`docs/PUBLISHED-LABELS.md` § Masks). Null where the counts are not a mask of the size the row states.
  */
-export async function decodeMask(cell: string): Promise<MaskBits | null> {
-	const bytes = maskBytes(cell);
-	if (bytes === null) return null;
-	try {
-		const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-		const { width: cols, height: rows } = bitmap;
-		const surface = cols > 0 && rows > 0 ? new OffscreenCanvas(cols, rows).getContext('2d') : null;
-		if (surface === null) {
-			bitmap.close();
-			return null;
-		}
-		surface.drawImage(bitmap, 0, 0);
-		bitmap.close();
-		const rgba = surface.getImageData(0, 0, cols, rows).data;
-		const covered = new Uint8Array(cols * rows);
-		for (let i = 0; i < covered.length; i += 1) covered[i] = rgba[i * 4 + 3]! > 0 ? 1 : 0;
-		return { cols, rows, covered };
-	} catch {
-		return null;
-	}
+export function decodeMask(cell: MaskCell): MaskBits | null {
+	const counts = decodeCounts(countsBytes(cell.counts));
+	const covered = counts === null ? null : maskCoverage(counts, cell.height, cell.width);
+	return covered === null ? null : { cols: cell.width, rows: cell.height, covered };
 }

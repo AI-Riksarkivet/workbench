@@ -19,8 +19,10 @@ from pathlib import Path
 from typing import Any
 
 import lance
+import numpy as np
 import psycopg
 import pyarrow as pa
+import pycocotools.mask as coco
 import pytest
 import pytest_asyncio
 from lance_namespace import CreateNamespaceRequest
@@ -112,9 +114,22 @@ class _Publisher:
 CLASSES = ("seal", "ship")
 
 
-async def _publishing(store: AnnotatorStore, *tasks: tuple[str, TaskState, int, str | None, int | None], publish: bool = True) -> str:
+#: A brush stroke the canvas painted, 12 rows by 20 columns: a diagonal band.
+PAINTED = (np.abs(np.mgrid[0:12, 0:20][0] * 20 - np.mgrid[0:12, 0:20][1] * 12) < 60).astype(np.uint8)
+
+
+def _painted_mask() -> Shape:
+    """The stroke as the draft holds it: its run lengths in COCO's compressed string, over its box."""
+    counts = coco.encode(np.asfortranarray(PAINTED))["counts"].decode()
+    return Shape(shape_id="ink", shape_type="mask", x=3.0, y=4.0, width=20.0, height=12.0, label="ink", mask=counts, mask_height=12, mask_width=20)
+
+
+async def _publishing(
+    store: AnnotatorStore, *tasks: tuple[str, TaskState, int, str | None, int | None], publish: bool = True, masked: str | None = None
+) -> str:
     """A project whose tasks are `(id, terminal state, shapes drawn, captured table, captured version)`, frozen and
-    taken through the `publish` transition, as a person drives it, the shapes of each item of the next of `CLASSES`."""
+    taken through the `publish` transition, as a person drives it, the shapes of each item of the next of `CLASSES`; the
+    item ``masked`` names also holds a painted mask."""
     project = AnnotationProject(tenant="acme", slug="vasa", state=ProjectState.LABELING)
     await store.create_project(project)
     await store.send_tasks(
@@ -135,6 +150,8 @@ async def _publishing(store: AnnotatorStore, *tasks: tuple[str, TaskState, int, 
         await store.fire_task(task_id, event="claim", actor="gina")
         if shapes:
             drawn = [Shape(shape_type="bbox", x=1.0, y=1.0, width=1.0, height=1.0, label=CLASSES[n % len(CLASSES)]) for _ in range(shapes)]
+            if task_id == masked:
+                drawn.append(_painted_mask())
             await store.change_draft(task_id, author="gina", change=lambda _current, _now, drawn=drawn: (drawn, []), base_revision=0)
         if state is TaskState.SKIPPED:
             await store.fire_task(task_id, event="skip", actor="gina")
@@ -689,25 +706,31 @@ async def _publish_over_http(
 async def test_a_publish_of_several_batches_writes_each_once_and_the_lakehouse_holds_its_run_on_every_version(
     store: AnnotatorStore, lakehouse: StandInLakehouse
 ) -> None:
-    project_id = await _publishing(store, *FOUR_ITEMS)
+    project_id = await _publishing(store, *FOUR_ITEMS, masked="t1")
 
     out = await _publish_over_http(store, project_id, lakehouse)
 
     project = await _state(store, project_id)
     record = project.published
     table = lakehouse.table(out.table_id)
-    assert record is not None and (record.version, record.versions, out.batches_written) == (4, [1, 2, 3, 4], 4)
-    assert (table.version, table.count_rows(), table.schema.metadata[b"annotation.row_count"]) == (4, 4, b"4")
+    assert record is not None and (record.version, record.versions, out.batches_written) == (5, [1, 2, 3, 4, 5], 5)
+    assert (table.version, table.count_rows(), table.schema.metadata[b"annotation.row_count"]) == (5, 5, b"5")
     assert table.schema.metadata[FORMAT_VERSION_KEY.encode()] == str(LABEL_FORMAT_VERSION).encode(), "the published table names no label format version"
     # Each insert carried a dictionary of its own batch's class, and the table holds the class as a dictionary still.
     classes = table.to_table(columns=["task_id", "label"])
     assert classes.schema.field("label").type == pa.dictionary(pa.int32(), pa.string()), "the published table's class is not dictionary-encoded"
-    assert sorted(classes.to_pylist(), key=lambda row: row["task_id"]) == [{"task_id": f"t{i}", "label": CLASSES[i % 2]} for i in range(4)]
+    assert sorted(classes.to_pylist(), key=lambda row: (row["task_id"], row["label"])) == sorted(
+        [{"task_id": f"t{i}", "label": CLASSES[i % 2]} for i in range(4)] + [{"task_id": "t1", "label": "ink"}], key=lambda row: (row["task_id"], row["label"])
+    )
+    # The painted mask is published as its run lengths beside the size they cover, which pycocotools decodes to the stroke.
+    masks = table.to_table(columns=["annotation_id", "mask", "mask_height", "mask_width"], filter="annotation_id = 'ink'")
+    [ink] = masks.to_pylist()
+    assert (coco.decode({"size": [ink["mask_height"], ink["mask_width"]], "counts": ink["mask"]}) == PAINTED).all()
     published = [w for w in lakehouse.applied() if w.object_id != "annotations"]
-    assert [w.door for w in published] == ["namespace/create", "table/create", "table/insert", "table/insert", "table/insert"]
-    assert len({w.key for w in published}) == 5, "two writes shared a key"
+    assert [w.door for w in published] == ["namespace/create", "table/create", "table/insert", "table/insert", "table/insert", "table/insert"]
+    assert len({w.key for w in published}) == 6, "two writes shared a key"
     assert record.lineage is not None and (record.lineage.holds, record.lineage.inputs, record.lineage.problem) == (True, [PAGES], None)
-    assert {(p.version, p.run_id) for p in lakehouse.provenance.values()} == {(v, run_id_of(record.publish_id)) for v in (1, 2, 3, 4)}
+    assert {(p.version, p.run_id) for p in lakehouse.provenance.values()} == {(v, run_id_of(record.publish_id)) for v in (1, 2, 3, 4, 5)}
     assert set(lakehouse.principals) == {f"kubernetes~system:serviceaccount:workbench:{ANNOTATOR_ACCOUNT}"}, "the publish is written as the annotator's pod"
 
 

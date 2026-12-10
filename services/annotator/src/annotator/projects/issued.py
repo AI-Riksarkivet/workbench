@@ -64,6 +64,8 @@ def _content(shape: Shape) -> tuple[object, ...]:
         shape.label or "",
         shape.text or "",
         shape.mask or "",
+        shape.mask_height,
+        shape.mask_width,
         shape.group or "",
         shape.parent_id or "",
         -1 if shape.char_start is None else shape.char_start,

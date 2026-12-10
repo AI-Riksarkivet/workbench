@@ -13,8 +13,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import psycopg
 import pyarrow as pa
+import pycocotools.mask as coco
 import pytest
 from fastapi.testclient import TestClient
 
@@ -46,17 +48,30 @@ def _rows(client: TestClient, **query: Any) -> tuple[list[dict[str, Any]], str]:
     return pa.ipc.open_stream(response.content).read_all().to_pylist(), response.headers["X-Annotations-Version"]
 
 
+def _painted() -> np.ndarray:
+    """A brush stroke as the canvas paints one: a thick diagonal band with round ends over its box, 30 rows by 50."""
+    rows, cols = np.mgrid[0:30, 0:50]
+    band = np.abs(rows * 50 - cols * 30) < 400
+    ends = ((rows - 4) ** 2 + (cols - 6) ** 2 < 25) | ((rows - 26) ** 2 + (cols - 44) ** 2 < 25)
+    return (band | ends).astype(np.uint8)
+
+
 def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_from_it(work_client: TestClient, state_database: StateDatabase) -> None:
     """Drawn shapes (one relabelled before the save, which sends its insert and its edit together), an edit, a move and
     a relation drawn on its own each land in the draft the submit and the publish read, and the canvas's read serves the
-    same rows, each with the links leaving it, at the draft's revision. The draft as stored, the wire table and the app's
-    copy name the same label format version, and a stored draft naming another is refused by name."""
+    same rows, each with the links leaving it, at the draft's revision. A painted mask is its run lengths in COCO's
+    compressed string, its height and width beside them, in the draft, and the same bytes on the wire, which pycocotools
+    decodes to the painted pixels. The draft as stored, the wire table and the app's copy name the same label format
+    version, and a stored draft naming another is refused by name."""
+    painted = _painted()
+    counts = coco.encode(np.asfortranarray(painted))["counts"].decode()
     _save(
         work_client,
         0,
         inserts=[
             {"id": "q", "shape_type": "bbox", "x": 1, "y": 2, "width": 3, "height": 4, "label": "question"},
             {"id": "a", "shape_type": "bbox", "label": "", "metadata": '{"order":"1"}'},
+            {"id": "m", "shape_type": "mask", "x": 7, "y": 8, "width": 50, "height": 30, "label": "ink", "mask": counts, "mask_height": 30, "mask_width": 50},
         ],
         edits=[{"id": "a", "label": "answer"}],
     )
@@ -78,17 +93,25 @@ def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_
         str(LABEL_FORMAT_VERSION).encode(),
     )
     assert app == {"version": LABEL_FORMAT_VERSION, "key": FORMAT_VERSION_KEY}, f"{APP_LABEL_FORMAT} is not the annotator's label format"
+    # The mask is run lengths on the wire beside the size they cover, which pycocotools decodes to the painted pixels.
+    assert {"mask_height", "mask_width"} <= set(wire.schema.names), "the wire table's mask is not run lengths over a stated size"
     assert draft["revision"] == 3
     assert draft["links"] == [{"name": "answered_by", "from_shape": "q", "to_shape": "a"}]
     assert [(s["shape_id"], s["label"], s["x"], s["attributes"], s["reviewer"]) for s in draft["shapes"]] == [
         ("q", "question", 5.0, {}, "anon"),
         ("a", "answer", 0.0, {"order": "2"}, "anon"),
+        ("m", "ink", 7.0, {}, "anon"),
     ]
+    assert [(s["mask"], s["mask_height"], s["mask_width"]) for s in draft["shapes"]] == [(None, None, None), (None, None, None), (counts, 30, 50)]
     assert version == "3"
     assert [(r["doc_id"], r["chunk_id"], r["id"], r["task_id"], r["label"], r["links"], r["metadata"]) for r in rows] == [
         ("a" * 16, 19, "q", "t1", "question", '[{"name":"answered_by","to_shape":"a"}]', "{}"),
         ("a" * 16, 19, "a", "t1", "answer", "[]", '{"order":"2"}'),
+        ("a" * 16, 19, "m", "t1", "ink", "[]", "{}"),
     ]
+    # pycocotools decodes it to the painted pixels as they are.
+    assert [(r["mask"], r["mask_height"], r["mask_width"]) for r in rows[:2]] == [("", None, None)] * 2
+    assert (coco.decode({"size": [rows[2]["mask_height"], rows[2]["mask_width"]], "counts": rows[2]["mask"]}) == painted).all()
     # The class is a dictionary of the names on the wire, and the draft keeps the names themselves.
     assert wire.schema.field("label").type == pa.dictionary(pa.int32(), pa.string()), "the wire table's class is not dictionary-encoded"
 

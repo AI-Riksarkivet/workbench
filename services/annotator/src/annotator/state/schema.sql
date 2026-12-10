@@ -287,6 +287,30 @@ UPDATE tasks t SET document = jsonb_set(t.document, '{prediction}',
 -- holds each shape's class as its name, as in format 2, so a draft of format 2 is one of format 3 with its version named.
 UPDATE drafts SET document = jsonb_set(document, '{format_version}', '3') WHERE document ->> 'format_version' = '2';
 
+-- Label format 4 holds a brush mask as its run lengths and its height and width (`mask`, `mask_height`, `mask_width`;
+-- `annotator.projects.masks`) where format 3 held a PNG `data:` URL, and format 3 took any text as a mask. SQL cannot
+-- decode a PNG, nor sum a mask's counts, so the migration Job turns every picture into run lengths and holds every stored
+-- mask to what format 4's doors hold it to (`check_mask_fields`) before it applies this script, in the same transaction
+-- (`annotator.state.png_masks`), wherever one is kept: the drafts, the saves their history can undo to, and a task's
+-- pre-annotations. A pod reads a stored mask without checking it again, so this script refuses to name format 4 while a
+-- mask kept anywhere is not one in the parts SQL can read: counts of COCO's characters (`0` to `o`) beside a height and
+-- a width of 1 to 8192, or no mask and no size.
+DO $$do$$
+DECLARE
+    unheld text := '$$[*] ? (((@.mask.type() == "string" && @.mask != "") && !(@.mask like_regex "^[0-o]+$$" '
+        '&& @.mask_height.type() == "number" && @.mask_height >= 1 && @.mask_height <= 8192 '
+        '&& @.mask_width.type() == "number" && @.mask_width >= 1 && @.mask_width <= 8192)) '
+        '|| ((!exists(@.mask) || @.mask == null || @.mask == "") && (@.mask_height != null || @.mask_width != null)))';
+BEGIN
+    IF EXISTS (SELECT 1 FROM drafts WHERE jsonb_path_exists(document -> 'shapes', unheld::jsonpath))
+        OR EXISTS (SELECT 1 FROM draft_history WHERE jsonb_path_exists(undo -> 'restore', unheld::jsonpath))
+        OR EXISTS (SELECT 1 FROM tasks WHERE jsonb_path_exists(document -> 'prediction', unheld::jsonpath)) THEN
+        RAISE EXCEPTION 'a stored mask is not one label format 4 holds: the migration Job moves and checks each before this script (annotator.state.png_masks)';
+    END IF;
+END
+$$do$$;
+UPDATE drafts SET document = jsonb_set(document, '{format_version}', '4') WHERE document ->> 'format_version' = '3';
+
 -- A judge's verdict on one submission (`annotator.judgement`, ADR 0026): what a model the project names disagreed with
 -- among the labels submitted, and what the reviewer then decided. A row of its own, written beside the task and never to
 -- it: no item moves because of a judge. One per submission (the task and the instant it was submitted), so a resubmitted

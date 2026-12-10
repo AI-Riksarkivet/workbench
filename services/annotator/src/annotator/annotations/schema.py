@@ -13,7 +13,8 @@ import pyarrow as pa
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic import ValidationError as PydanticValidationError
 
-from annotator.projects.label_format import class_type, format_metadata
+from annotator.projects.label_format import class_type, format_metadata, mask_type
+from annotator.projects.masks import check_mask_fields
 from annotator.projects.models import MODEL_SOURCE, PROPOSED, Link, ShapeType
 from annotator.text import MAX_ID, MAX_MASK, MAX_METADATA, MAX_TEXT, Id, Name, Text
 from workbench.media_time import Term, TimeBase, Unit
@@ -129,7 +130,11 @@ class NewAnnotation(BaseModel):
     status: RowStatus = "accepted"
     source: Name = "human"
     group: Group = ""
+    #: A brush mask's run lengths in COCO's compressed string, over a picture of `mask_height` rows and `mask_width`
+    #: columns (`annotator.projects.masks`); empty, with neither side, on any other row.
     mask: Annotated[Text, Field(max_length=MAX_MASK)] = ""
+    mask_height: int | None = None
+    mask_width: int | None = None
     #: The TEXTUAL facet — a span INTO another row's ``text`` (token classification, the value half
     #: of KIE). Sentinels match the client's ``makeInsertRow``: empty/-1 on every non-span row, so a
     #: default never fakes a zero-length span at offset 0. These MUST be declared here even though
@@ -163,6 +168,11 @@ class NewAnnotation(BaseModel):
             raise ValueError("a model's row names the model's version and its score")
         if self.model_version is not None and not from_model:
             raise ValueError("only a model's row names a model version")
+        return self
+
+    @model_validator(mode="after")
+    def _a_mask_covers_its_picture(self) -> Self:
+        check_mask_fields(self.mask, self.mask_height, self.mask_width)
         return self
 
     @property
@@ -371,7 +381,11 @@ EMPTY_SCHEMA = pa.schema(
         # JSON, never an empty string (which is not JSON): `[]` for a row with no links, `{}` for one with no
         # attributes.
         ("links", pa.json_()),
-        ("mask", pa.string()),
+        # A brush mask: its run lengths (label format 4, `annotator.projects.masks`) and the height and width of the
+        # picture they cover; null on every other row.
+        ("mask", mask_type()),
+        ("mask_height", pa.int32()),
+        ("mask_width", pa.int32()),
         ("metadata", pa.json_()),
         # row lifecycle — stamped server-side: both at row birth, updated_at again on every edit.
         ("created_at", pa.timestamp("us", tz="UTC")),

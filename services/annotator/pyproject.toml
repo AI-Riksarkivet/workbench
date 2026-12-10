@@ -19,6 +19,11 @@ dependencies = [
     # An export's exchange at the object store's STS and its card's one PUT (`annotator.projects.export_store`); the table
     # itself is written by Lance.
     "botocore>=1.43",
+    # The migration to schema revision 6 decodes the brush masks label format 3 stored as PNG pictures, to store them as
+    # run lengths (`annotator.state.png_masks`): SQL cannot read a PNG.
+    "pillow>=13.0.0",
+    # The masks' runs, counted over each mask's pixels in one pass rather than pixel by pixel in Python.
+    "numpy>=2.0",
 ]
 
 [build-system]

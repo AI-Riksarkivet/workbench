@@ -17,6 +17,11 @@ Version 3 carries a label's class (`label`) in the wire table and the published 
 (:func:`class_type`), so a table holds each class name once and its rows a small integer each, which a reader takes as
 the class's code with no pass over the names (`docs/design/renderer.md` §2.5); every reader still reads names. The
 draft's JSON holds the name on each shape, as it did.
+
+Version 4 holds a brush mask as its run lengths (`annotator.projects.masks`: COCO's, column-major, in pycocotools'
+compressed string) with its own height and width beside them (`mask`, `mask_height`, `mask_width`), where version 3 held
+a base64 PNG `data:` URL: the draft's JSON, the wire table and the published table hold the same string
+(:func:`mask_type`), which `pycocotools.mask.decode` reads as it is (`docs/PUBLISHED-LABELS.md` § Masks).
 """
 
 from __future__ import annotations
@@ -29,10 +34,10 @@ if TYPE_CHECKING:
 
 
 #: The label format's version: the one a draft may name (`annotator.projects.models.Draft.format_version`).
-type LabelFormatVersion = Literal[3]
+type LabelFormatVersion = Literal[4]
 
 #: The label format's version.
-LABEL_FORMAT_VERSION: Final[LabelFormatVersion] = 3
+LABEL_FORMAT_VERSION: Final[LabelFormatVersion] = 4
 
 #: The schema metadata key the published table, each export's table and the wire table carry the version under. On a
 #: Lance table it is fixed by the table's create: an append's schema metadata does not replace it, and compaction keeps
@@ -62,3 +67,25 @@ def class_type() -> pa.DataType:
     import pyarrow as pa
 
     return pa.dictionary(pa.int32(), pa.string())
+
+
+def mask_type() -> pa.DataType:
+    """The Arrow type of a mask's counts in the wire table and the published table: ``string``, because COCO's own form
+    of a mask's counts is a string: COCO's JSON keeps the compressed counts (`annotator.projects.masks`) as text, and
+    `pycocotools.mask.decode` takes them as a ``str``, so a reader hands a published cell to it as it is. Lance stores a
+    string natively (rask's `lance_docs`, `lance/guide/data_types.md` § String and Binary Types).
+
+    A second reason, measured: as ``binary`` the column breaks the Hugging Face `datasets` Lance loader (5.2.0), which an
+    export's card names; it reads the first row of every binary column to guess a media type and fails when that row is
+    null, which a mask is on every row but a mask's (`test_a_hugging_face_export_loads_with_datasets_as_its_card_says`
+    went red with the column ``binary``, 2026-12-09). Not ``large_string``: one mask is held
+    to `annotator.text.MAX_MASK` bytes and a batch to the publish's byte budget, far inside 32-bit offsets. Not a Lance
+    blob, which serves large media read lazily: a mask is a few kilobytes read whole with its row.
+
+    Its height and width ride beside it as ``int32`` columns (`mask_height`, `mask_width`), not in the row's box: the box
+    places and scales the mask on its picture, and a person may move or resize it, which changes no pixel of the mask.
+
+    Imported here rather than at the top, so the draft's model, which names the version, imports no Arrow."""
+    import pyarrow as pa
+
+    return pa.string()

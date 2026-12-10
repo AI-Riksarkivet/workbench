@@ -1302,15 +1302,55 @@ test('the inspector offers each class its own attributes and transcription, and 
 	]);
 });
 
-test('the brush offers its size and output, and the image adjustments reset to neutral', async ({
+test('the brush paints a mask saved as run lengths and drawn again after a reload, offers its size and output, and the image adjustments reset to neutral', async ({
 	page,
 	context,
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
 	await expect(page.getByTestId('brush-controls')).toHaveCount(0);
+	const painted = { x: 25, y: 115, width: 40, height: 20 };
+	const before = await settledPixels(page, painted);
 	await page.keyboard.press('u');
 	await expect(page.getByTestId('brush-controls')).toContainText('20');
+	// A stroke across the region from near the picture's left edge, committed with Enter, given the first class: the
+	// brush's 20-pixel radius reaches past the edge, and the mask stops at it.
+	const from = await onScreen(page, { x: 5, y: 125 });
+	const to = await onScreen(page, { x: 65, y: 125 });
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 6 });
+	await page.mouse.up();
+	await page.keyboard.press('Enter');
+	await page.getByTestId('class-picker').getByRole('option').first().click();
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as {
+		inserts: {
+			shape_type: string;
+			x: number;
+			width: number;
+			height: number;
+			mask: string;
+			mask_height: number;
+			mask_width: number;
+		}[];
+	};
+	const [ink] = body.inserts;
+	expect([ink?.shape_type, ink?.x, ink?.mask_height, ink?.mask_width]).toEqual([
+		'mask',
+		0,
+		ink?.height,
+		ink?.width,
+	]);
+	// The mask is its run lengths over its box: COCO's compressed counts, every character `0` to `o`, which the canvas
+	// decodes again after the reload and draws over the stroke.
+	expect(ink?.mask).toMatch(/^[0-o]+$/);
+	await page.reload();
+	await ready(page);
+	expect(Buffer.compare(await settledPixels(page, painted), before)).not.toBe(0);
+
+	await page.keyboard.press('u');
 	const output = page.getByTestId('brush-output');
 	await expect(output).toHaveText(/mask/i);
 	await output.click();
@@ -1367,7 +1407,7 @@ test('a task’s work in a label format this page does not read is refused on th
 	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
 
 	await expect(page.getByTestId('annotate-status')).toContainText(
-		'load failed — the annotator answered a table that is label format 999, and this page reads label format 3: reload the page',
+		'load failed — the annotator answered a table that is label format 999, and this page reads label format 4: reload the page',
 	);
 	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
 });

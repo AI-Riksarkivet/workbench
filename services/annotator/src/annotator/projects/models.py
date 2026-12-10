@@ -194,7 +194,14 @@ class Shape(BaseModel):
     parent_id: str | None = None
     char_start: int | None = None
     char_end: int | None = None
+    #: A brush mask (label format 4, `annotator.projects.masks`): its run lengths, column-major, in COCO's compressed
+    #: string, over a picture of `mask_height` rows and `mask_width` columns, which the row's box places on the item.
+    #: Held to that at every door a mask enters by (the save's `NewAnnotation`, a send's `PredictionShape`, an import's
+    #: rows, the migration's move from format 3) rather than here: a stored draft is read on every wire read and save,
+    #: and a mask it holds was checked when it came in.
     mask: str | None = None
+    mask_height: int | None = None
+    mask_width: int | None = None
     label: str | None = None
     text: str | None = None
     attributes: dict[str, str] = Field(default_factory=dict)

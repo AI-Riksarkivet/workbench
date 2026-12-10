@@ -1,6 +1,7 @@
 import { Graphics } from 'pixi.js';
 import { type CommitShape, type InteractionContext, type Tool } from '../interaction/types.js';
 import { boundsFromPolygon, simplifyPath, traceMaskContour } from '../interaction/geometry.js';
+import { MAX_MASK_SIDE, encodeMask } from '../mask-rle.js';
 
 interface Stroke {
 	erase: boolean;
@@ -21,8 +22,12 @@ const ERASE_COLOR = 0xef4444;
  * independent (instance segmentation — masks may overlap across annotations).
  *
  * The mask raster is rendered with a 2D offscreen canvas (deterministic
- * source-over / destination-out compositing) and exported as a base64 PNG of
- * the bounding-box crop. Live preview uses a Pixi stroke.
+ * source-over / destination-out compositing) and committed as the run lengths
+ * of the bounding-box crop (`../mask-rle.ts`), a pixel in it wherever the brush
+ * touched it (alpha not zero). The crop is kept within the picture, and one wider
+ * or taller than a mask may be (`MAX_MASK_SIDE`) is refused with `onRefuse`'s
+ * words rather than committed, since the annotator would refuse every save that
+ * carried it. Live preview uses a Pixi stroke.
  */
 export class BrushTool implements Tool {
 	readonly name = 'brush';
@@ -43,6 +48,8 @@ export class BrushTool implements Tool {
 	private current: Stroke | null = null;
 
 	onCommit?: (shape: CommitShape) => void;
+	/** Told, in words for the reader, why a painted mask was not committed. */
+	onRefuse?: (text: string) => void;
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
@@ -112,18 +119,32 @@ export class BrushTool implements Tool {
 		}
 		if (!any) return null;
 		const r = this.radius;
-		return {
-			x: Math.floor(minX - r),
-			y: Math.floor(minY - r),
-			w: Math.ceil(maxX - minX + r * 2),
-			h: Math.ceil(maxY - minY + r * 2),
-		};
+		let x = Math.floor(minX - r);
+		let y = Math.floor(minY - r);
+		let right = Math.ceil(maxX + r);
+		let bottom = Math.ceil(maxY + r);
+		// Paint past the picture's edge covers nothing of it: the crop stops there.
+		const frame = this.ctx.getFrame();
+		if (frame) {
+			x = Math.max(x, 0);
+			y = Math.max(y, 0);
+			right = Math.min(right, Math.ceil(frame.width));
+			bottom = Math.min(bottom, Math.ceil(frame.height));
+		}
+		return { x, y, w: right - x, h: bottom - y };
 	}
 
 	private commitMask(): void {
 		const b = this.bounds();
 		if (!b || b.w < 1 || b.h < 1) {
 			this.cancel();
+			return;
+		}
+		if (b.w > MAX_MASK_SIDE || b.h > MAX_MASK_SIDE) {
+			this.cancel();
+			this.onRefuse?.(
+				`A mask is at most ${MAX_MASK_SIDE} pixels wide and tall; this one is ${b.w} × ${b.h}. Paint it as smaller masks.`,
+			);
 			return;
 		}
 
@@ -165,9 +186,10 @@ export class BrushTool implements Tool {
 			this.ctx.requestRender();
 		};
 
+		const img = octx.getImageData(0, 0, b.w, b.h);
 		// Output = polygon → vectorize the painted region (contour trace + simplify).
 		if (this.output === 'polygon') {
-			const img = octx.getImageData(0, 0, b.w, b.h);
+			// The outline runs through the middle of the brush's anti-aliased edge.
 			const local = traceMaskContour(img.data, b.w, b.h, 128);
 			if (local.length >= 6) {
 				const world = new Array<number>(local.length);
@@ -193,7 +215,7 @@ export class BrushTool implements Tool {
 			// Trace failed (e.g. eraser-only) → fall through to a raster mask.
 		}
 
-		const mask = canvas.toDataURL('image/png');
+		const mask = encodeMask(img.data, b.w, b.h);
 		reset();
 		this.onCommit?.({
 			type: 'mask',
@@ -203,6 +225,8 @@ export class BrushTool implements Tool {
 			height: b.h,
 			polygon: null,
 			mask,
+			maskHeight: b.h,
+			maskWidth: b.w,
 			maskMode: this.maskMode,
 		});
 	}

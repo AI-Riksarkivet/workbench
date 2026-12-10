@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodedBytes, maskBytes, planMasks, reachOf, touches, within } from './mask-residency.ts';
+import { decodedBytes, planMasks, reachOf, touches, within } from './mask-residency.ts';
 
 describe('the reach of a view', () => {
 	const view = { x: 100, y: 200, width: 400, height: 100 };
@@ -62,18 +62,5 @@ describe('which masks to decode and which to release', () => {
 describe('what a decoded mask holds', () => {
 	it('is its texture and its bitmap, four bytes a pixel each', () => {
 		expect(decodedBytes(48, 48)).toBe(18_432);
-	});
-});
-
-describe("a mask's bytes", () => {
-	it('are the base64 payload of its data URL', () => {
-		expect([...(maskBytes('data:image/png;base64,iVBORw==') ?? [])]).toEqual([
-			0x89, 0x50, 0x4e, 0x47,
-		]);
-	});
-
-	it('are none for a URL that is not base64 data', () => {
-		expect(maskBytes('data:image/svg+xml,%3Csvg%3E')).toBeNull();
-		expect(maskBytes('https://example.org/m.png')).toBeNull();
 	});
 });

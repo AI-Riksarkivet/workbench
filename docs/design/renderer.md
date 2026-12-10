@@ -7,8 +7,7 @@ Owner's decision this answers (2026-12-04): remove pixi, and build something ver
 labeling and viewing. Text labeling stays DOM and is out of scope.
 
 Decided (2026-12-04): rows R1 to R11 and R13 go ahead; the budgets of §6.2 are accepted; stroke width is in screen
-pixels; Chromium first. Not chosen: R12, R14, R15. Open: any change to the label format (integer time, class ids, a
-track as one row, masks as bytes). Every chosen row works on today's published format (§11).
+pixels; Chromium first. Not chosen: R12, R15. R14 was made by the owner's answer to #83 (2026-12-08, label format 4). Open: a track as one row. Every chosen row works on today's published format (§11).
 
 ## What this rests on
 
@@ -41,7 +40,8 @@ paused video paths (§4.4).
    5,000 rows against 10 µs for today's scan. The tools need every hit under the cursor ordered by area, a lasso, and
    an answer in the same event; a GPU ID pass gives the top hit one or more frames later (Rerun's own comments say so).
 6. **Masks: one R8 atlas, one draw call.** 748 masks are 1.64 Mpx: one 2048² page at 1 B/px, where pixi holds 8 B/px
-   in 748 textures. The mask column stays today's base64 PNG string; a binary column is an open owner decision.
+   in 748 textures. A mask is its run lengths with its height and width (label format 4), which the atlas decodes with
+   no image decoder.
 7. **Video: two paths with opposite trades.** Playing: the `<video>` element is the clock and each frame is drawn by
    `importExternalTexture`, with no copy. Paused: a WebCodecs decoder gives the exact frame, each decoded frame is
    copied once into a byte-bounded ring of textures and its `VideoFrame` closed at once, and the clock is a frame
@@ -84,7 +84,7 @@ Three things found while reading the app:
 | A track's display at a new playhead is `setTrackDisplay` → `dirty = true` → full `sync()` | `ArrowDataPlugin.ts` `setTrackDisplay` |
 | Polygons are read per vertex into `number[]`; five string columns into `string[]` | `ArrowDataPlugin.ts:503-518` and below |
 | Picking is a linear scan with two `Map.get` per row | `getAllAnnotationsAtPoint` |
-| Masks: a base64 PNG `data:` URL in a **string** column; `createImageBitmap` each; one texture each; 8 B/px counted | `mask-residency.ts` (`decodedBytes`), `takeArrived` (:914), `UPLOADS_AT_REST = Infinity` |
+| Masks: run lengths (COCO's compressed counts, label format 4) in a **string** column with `mask_height`, `mask_width` int32; painted to RGBA on the main thread, `createImageBitmap(ImageData)` each; one texture each; 8 B/px counted | `mask-residency.ts` (`decodedBytes`), `takeArrived` (:914), `UPLOADS_AT_REST = Infinity` |
 | The image is one texture from one `ImageBitmap`, no mipmaps; filters are a `ColorMatrixFilter` (an extra pass) | `ImagePlugin.ts` `showStill`, `setImageAdjustments` |
 | Video: a hidden `<video>`; each `requestVideoFrameCallback` copies the frame to a texture (`copyExternalImageToTexture` through pixi's `ImageSource`); seeking is `currentTime =`; the frame rate is the time base the item's dataset declares, which the annotator names with the rows, and a keyframe is on a frame when their numbers are equal | `ImagePlugin.attachVideo/showVideoFrame`, `TemporalCanvas.svelte`, `media/time/time-base.ts` |
 | Audio: the viewer answers ≤ 360,000 buckets of 3 bytes (100 a second up to an hour, so a 3-hour file gets 33 a second), base64 inside JSON; the app builds the pyramid in floats with `pow`/`log10`; every draw rebuilds every rectangle into a `number[]` | `waveform/peaks.ts`, `strip.ts` `stripRects`, CLAUDE.md § viewer peaks |
@@ -128,7 +128,8 @@ a table shaped like the stress item (5,000 rows, 1,525 polygons, 42,441 vertices
 | One view cull, linear | 0.07 | 0.51 |
 
 Also: a u8 min/max/RMS pyramid over 1,080,000 buckets (3 h at 100 a second) takes 2.5 ms for all levels; one level of
-today's float `halve()` with `pow`/`log10` takes 17 ms. Decoding 748 RLE masks into an atlas page takes 0.44 ms.
+today's float `halve()` with `pow`/`log10` takes 17 ms. Decoding 748 masks of 48 × 48 from COCO's compressed counts
+(`#lib/canvas/engine/mask-rle.ts`) into RGBA takes 2.6 to 5.4 ms (bun, five runs, 2026-12-10).
 
 What this settles: bulk Arrow reads are 15–35× cheaper but the per-vertex read was only a few ms, so **the 139 ms
 "prepare" at open is not mainly the Arrow read**; it is more likely pixi path building (unproven). earcut in bulk is
@@ -328,15 +329,13 @@ into a storage buffer); where this document says "instance" below it means one s
 | Draw calls | up to 748 sprites (pixi batches by texture) | 1 |
 | What 256 MiB holds | 33 Mpx | 256 Mpx |
 
-Upload, on today's format: the `mask` column is a base64 PNG `data:` string. The PNGs are decoded in a worker
-(`createImageBitmap` → `OffscreenCanvas` → alpha bytes), packed into the page's `Uint8Array`, and uploaded with **one
-`queue.writeTexture` per page**. No per-mask texture, no per-mask upload on the main thread. The cost of 748
-`createImageBitmap` calls remains, off the main thread. Not measured (bun has no `createImageBitmap`).
-
-A mask stored as bytes (run lengths in a `binary` column with its width and height) would need no image decoder:
-decoding 748 such masks into a page measured 0.44 ms. That changes the draft's JSON, the wire table and
-`docs/PUBLISHED-LABELS.md`, so it is a label-format change and an open owner decision (§11); R14, the row for it, is
-not chosen, and the atlas does not depend on it.
+Upload: the `mask` column is the mask's run lengths, COCO's compressed counts, beside `mask_height` and `mask_width`
+(label format 4, `docs/PUBLISHED-LABELS.md` § Masks). They are decoded straight into the page's `Uint8Array` with no
+image decoder (`#lib/canvas/engine/mask-rle.ts`; 748 masks of 48 × 48 into RGBA measured 2.6 to 5.4 ms) and uploaded
+with **one `queue.writeTexture` per page**. No per-mask texture, no per-mask upload on the main thread. Until the atlas
+lands, the pixi layer decodes each mask in a module worker (`#lib/canvas/engine/pixi/mask-decode.ts`), which paints its
+RGBA from its counts, makes its bitmap with `createImageBitmap(ImageData)` and moves it to the render thread: one
+8192 × 8192 mask is 145 to 185 ms of decoding (bun, 2026-12-10), past a frame's budget (§6.2).
 
 Masks are keyed by shape id, not row index, so appending a row releases nothing. The residency plan
 (`mask-residency.ts`) is kept, at page granularity, for items whose masks exceed the budget; the stress item never
@@ -1270,8 +1269,8 @@ Depends on: R9.
   threshold as a uniform, colour by confidence and by model, bulk accept and reject as one undo entry, lists
   virtualised over typed columns, dashed outlines if they pass R5's join test. Not chosen. R5 still draws 100,000
   boxes within its GPU budget, and the style table still carries the confidence byte; nothing else of §7.1 is built.
-- **R14. A brush mask is an RLE column, not a PNG string** (M13). Not chosen. It changes the label format, which is
-  an open owner decision (§11). R6 reads today's PNG strings.
+- **R14. A brush mask is run lengths, not a PNG string** (M13). Made: label format 4 (#97, the owner's answer to #83,
+  2026-12-08), a string column of COCO's compressed counts with the mask's height and width. R6 decodes them.
 - **R15. An agent can read and steer the canvas through declared operations** (M14, §7.2). Not chosen.
 
 Not rows, by intent: a windowed fine-peaks door (wait for R9 in use), a GPU FFT for a zoomed window (wait for
@@ -1290,7 +1289,7 @@ R13 after R9.
 
 **Decided by the owner (2026-12-04):**
 
-1. Rows R1 to R11 and R13 go ahead. R12, R14 and R15 are not chosen.
+1. Rows R1 to R11 and R13 go ahead. R12, R14 and R15 are not chosen (R14 was made later, label format 4).
 2. The budgets of §6.2 are accepted.
 3. Stroke width is in screen pixels (a visible change, stated in R5's commit).
 4. Chromium first: the rows are built and tested on current Chrome and Edge (ADR 0018). No other browser is checked.
@@ -1298,15 +1297,14 @@ R13 after R9.
 **Open, and no chosen row waits on them** unless it says so:
 
 1. **The label format** (the draft's JSON, the wire table and the published table, `docs/PUBLISHED-LABELS.md`). Of
-   the four changes the studies proposed, two are made: integer time (label format 2: a frame or sample number and the
-   media's time base on every row, § Time there) and the class as a dictionary-encoded name in the wire and published
-   tables (label format 3, § Class there; the renderer reads its codes, §2.5). Two remain, and every chosen row works
-   without them:
+   the four changes the studies proposed, three are made: integer time (label format 2: a frame or sample number and the
+   media's time base on every row, § Time there), the class as a dictionary-encoded name in the wire and published
+   tables (label format 3, § Class there; the renderer reads its codes, §2.5), and a mask as its run lengths (label
+   format 4, § Masks there). One remains, and every chosen row works without it:
 
    | Change | Today | What the renderer does meanwhile |
    |---|---|---|
    | A track as one row with keyframe lists | one row a keyframe, sharing `group` | groups and sorts the rows at load, as `tracks.ts` does (§4.2) |
-   | A mask as bytes (run lengths) | a base64 PNG `data:` string | decodes the PNGs in a worker into the atlas (§2.4) |
 
    Each of the three names the format's version (`annotation.format_version` in the two tables' schema metadata,
    `format_version` in the draft; `docs/PUBLISHED-LABELS.md` § The format's version), so any of these changes moves it

@@ -70,8 +70,11 @@ export interface CommitShape {
 	polygon: number[] | null;
 	/** Oriented-box angle in radians (only for type "rotation"). */
 	rotation?: number;
-	/** base64 PNG data URL of the painted region (only for type "mask"). */
+	/** The painted region's run lengths over its box, COCO's compressed counts (`../mask-rle.ts`; only for type "mask"),
+	 *  and the rows and columns of the picture they cover. */
 	mask?: string;
+	maskHeight?: number;
+	maskWidth?: number;
 	/** How a committed mask is merged: independent ("instance") vs one-class-per-pixel ("semantic"). */
 	maskMode?: 'instance' | 'semantic';
 }

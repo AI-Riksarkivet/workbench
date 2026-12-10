@@ -90,9 +90,12 @@ spec:
             - { name: tmp, mountPath: /tmp }
             {{- include "workbench.secretStoreMount" . | nindent 12 }}
             - { name: state-ca, mountPath: /var/run/secrets/annotator/state-ca, readOnly: true }
+          # A format-3 PNG mask is decoded whole by Pillow when revision 6 moves it to run lengths: an 8192² mask peaked
+          # the process at 442 MiB (measured 2026-12-10 on Pillow from uv.lock, imports included), so 1Gi keeps the
+          # Job from being killed on one legal mask. The Job runs once per release and holds nothing after it ends.
           resources:
             requests: { cpu: 50m, memory: 128Mi }
-            limits: { cpu: 500m, memory: 512Mi }
+            limits: { cpu: 500m, memory: 1Gi }
       volumes:
         - { name: tmp, emptyDir: { sizeLimit: "64Mi" } }
         {{- include "workbench.secretStoreVolume" . | nindent 8 }}

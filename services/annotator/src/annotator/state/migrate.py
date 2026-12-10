@@ -9,7 +9,8 @@ a login the secret store issues it for this run, and in ONE transaction behind a
 2. moves to the migrator every object the request role (the role the pods' sessions act as) owns, as a database an
    image before revisions left it (its tables were made by the request role);
 3. applies `schema.sql` when the database is at no revision or behind this image's, and writes the revision it now
-   holds; at this image's revision and digest it applies nothing;
+   holds; at this image's revision and digest it applies nothing. Before the script, the one step SQL cannot take: the
+   brush masks label format 3 stored as PNG pictures become run lengths (`annotator.state.png_masks`);
 4. grants the request role reads and writes of the rows (the DPoP proofs' excepted), the revision a read, the descriptor
    reader its one read, and each proof recorder its insert, delete and read of an expiry, taking from every other role
    what it held of the proofs;
@@ -54,7 +55,7 @@ logger = logging.getLogger(__name__)
 
 #: The revision of the annotator's schema this image applies and its pods require. Move it forward with every change
 #: to `schema.sql` or to what the script is rendered from (the state enums).
-REVISION: Final = 5
+REVISION: Final = 6
 
 #: The advisory lock a migration run takes first, so two runs at once apply the schema one after the other: any
 #: constant no other lock in this database uses.
@@ -257,8 +258,8 @@ def migrate(settings: MigrateSettings) -> HeldRevision:
     Raises:
         SchemaAhead: The database is at a revision past this image's; nothing was changed.
         SchemaForeign: The database is at this image's revision from another script; nothing was changed.
-        MigrationRefused: The descriptor reader or a proof recorder does not exist, or the request role would still hold
-            DDL; nothing was changed.
+        MigrationRefused: The descriptor reader or a proof recorder does not exist, a stored mask is not a picture the
+            move to label format 4 reads, or the request role would still hold DDL; nothing was changed.
         psycopg.Error: The database could not be reached, refused the login (the secret store issued none), or refused a
             statement; nothing was changed.
     """
@@ -278,6 +279,15 @@ def migrate(settings: MigrateSettings) -> HeldRevision:
             conn.execute(str(statement).encode())
         if held != image:
             conn.execute("SELECT set_config('annotator.default_dataset', %s, true)", (settings.default_dataset or "",))
+            # Label format 3's PNG masks become run lengths, and every stored mask is held to format 4, before the script
+            # names format 4 on every draft: SQL cannot decode a PNG (`annotator.state.png_masks`). Imported here, so only
+            # the Job loads Pillow: a serving pod imports this module for its revision check.
+            from annotator.state import png_masks  # noqa: PLC0415
+
+            try:
+                png_masks.convert(conn)
+            except png_masks.UnreadableMask as exc:
+                raise MigrationRefused(f"a stored mask cannot be moved to label format 4: {exc}") from exc
             conn.execute(script.encode())
             conn.execute(
                 "INSERT INTO schema_revision (revision, digest, applied_at) VALUES (%s, %s, now())"

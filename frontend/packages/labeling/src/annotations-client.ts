@@ -19,7 +19,11 @@ export interface InsertRow {
 	 *  the item's, whose time base its dataset declares; the annotator stamps it (`docs/PUBLISHED-LABELS.md` § Time). */
 	time_start: number | null;
 	time_end: number | null;
+	/** A brush mask's run lengths (COCO's compressed counts, label format 4) and the rows and columns of the picture
+	 *  they cover; empty, with no size, on any other row (`docs/PUBLISHED-LABELS.md` § Masks). */
 	mask: string;
+	mask_height: number | null;
+	mask_width: number | null;
 	label: string;
 	text: string;
 	group: string;
@@ -63,6 +67,8 @@ export function makeInsertRow(partial: Partial<InsertRow> & { shape_type: string
 		time_start: null,
 		time_end: null,
 		mask: '',
+		mask_height: null,
+		mask_width: null,
 		label: '',
 		text: '',
 		group: '',

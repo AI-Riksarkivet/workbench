@@ -39,10 +39,11 @@ MAX_NAME: Final = 512
 MAX_ID: Final = 4096
 #: The longest text one annotation carries: a line's transcription, or the whole text of a text item's row.
 MAX_TEXT: Final = 1024 * 1024
-#: The longest mask one annotation carries: a base64 PNG data URL of the mask over its box (`ArrowDataPlugin`).
-#: Measured: a 4096 x 4096 page mask with an anti-aliased region and 400 brushed blobs is 1.32 MB as a data URL, a
-#: 1024 x 1024 one 0.25 MB. A draft holds at most 8 MiB in all (`state.store.MAX_DRAFT_BYTES`), so a mask past half of
-#: it could not be kept beside the rest of an item's work.
+#: The longest mask one annotation carries: its run lengths in COCO's compressed string (`annotator.projects.masks`),
+#: a byte or two a run. Measured 2026-12-09 with pycocotools 2.0.11: a 4096 x 4096 page mask with one large region and
+#: 400 brushed blobs is 79,051 bytes, a checkerboard (every pixel a run, which no brush paints) a byte a pixel. A draft
+#: holds at most 8 MiB in all (`state.store.MAX_DRAFT_BYTES`), so a mask past half of it could not be kept beside the
+#: rest of an item's work.
 MAX_MASK: Final = 4 * 1024 * 1024
 #: The longest attributes object one annotation carries, as its JSON text: a request's `metadata` and an imported row's
 #: `attributes` cell alike (`embedded_json`).

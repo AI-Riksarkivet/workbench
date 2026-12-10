@@ -30,9 +30,10 @@ import pydantic
 from annotator.annotations.schema import time_base_of
 from annotator.arrow_body import decode_arrow_stream_or_file
 from annotator.item_time import held_to
+from annotator.projects.masks import check_mask_fields
 from annotator.projects.models import Link, Shape
 from annotator.projects.ontology import ShapeLike, membership_violation
-from annotator.text import MAX_ID, MAX_METADATA, MAX_NAME, embedded_json
+from annotator.text import MAX_ID, MAX_MASK, MAX_METADATA, MAX_NAME, embedded_json
 from workbench.arrow_ipc import ArrowBodyError
 from workbench.exceptions import ValidationError
 
@@ -65,9 +66,9 @@ CANONICAL_SHAPE: dict[str, str] = {
 #: canonical format, so that is the normal case — and everything outside this set is IGNORED rather
 #: than refused: `created_at`, `reviewer` and the identity key fields belong to the table the draft
 #: is eventually written into, and are stamped there by the server, never accepted from a caller.
-_TEXTUAL = ("label", "text", "mask", "group", "model_version", "parent_id")
+_TEXTUAL = ("label", "text", "group", "model_version", "parent_id")
 _NUMERIC = ("x", "y", "width", "height", "rotation", "confidence")
-_INTEGER = ("char_start", "char_end", "time_start", "time_end")
+_INTEGER = ("char_start", "char_end", "time_start", "time_end", "mask_height", "mask_width")
 
 #: Label format 1's time columns, float seconds. A table carrying them states its times in a format this import does not
 #: read, and taking its rows without them would land timed labels with no time.
@@ -236,11 +237,43 @@ def _shape(row: dict[str, Any], index: int, taken: set[str], time_base: TimeBase
     if difficult is not None:
         fields["difficult"] = bool(difficult)
     fields["attributes"] = _attributes(row, index)
+    if (mask := _mask(_cell(row, "mask"), index)) is not None:
+        fields["mask"] = mask
+    try:
+        check_mask_fields(fields.get("mask"), fields.get("mask_height"), fields.get("mask_width"))
+    except ValueError as exc:
+        raise ValidationError(f"import refused — row {index}'s mask is not one label format 4 holds ({exc})") from exc
 
     try:
         return Shape.model_validate(fields)
     except pydantic.ValidationError as exc:  # its message names the field
         raise ValidationError(f"import refused — row {index} is not a valid annotation ({exc})") from exc
+
+
+def _mask(value: object, index: int) -> str | None:
+    """A row's mask as the draft holds it, COCO's compressed counts as text: a string column's as it is, a binary
+    column's bytes read as the ASCII they are; none for an empty or null cell.
+
+    Raises:
+        ValidationError: The cell is past `MAX_MASK`, bytes that are not ASCII, or a PNG `data:` URL (label format 3's
+            mask), each named.
+    """
+    if value is None or value in {"", b""}:
+        return None
+    if isinstance(value, bytes):
+        try:
+            value = value.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise ValidationError(f"import refused — row {index}'s mask is bytes that are not COCO's compressed counts, which are ASCII") from exc
+    text = str(value)
+    if len(text) > MAX_MASK:
+        raise ValidationError(f"import refused — row {index}'s mask is longer than {MAX_MASK} characters")
+    if text.startswith("data:"):
+        raise ValidationError(
+            f"import refused — row {index}'s mask is a PNG picture, label format 3's mask: label format 4 holds a mask as COCO run lengths "
+            "(mask, mask_height, mask_width; docs/PUBLISHED-LABELS.md § Masks)"
+        )
+    return text
 
 
 def _attributes(row: dict[str, Any], index: int) -> dict[str, str]:

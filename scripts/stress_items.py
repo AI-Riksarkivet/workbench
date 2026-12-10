@@ -12,7 +12,7 @@ writing to a database and never on a cluster or a lakehouse:
   Settings tab, after which the next run makes a new one;
 - one picture item per size, pages of the demo corpus (`lake~demo$corpus`), each claimed and given that many annotations
   by the import door (`POST /tasks/{id}/import`, Arrow IPC in the canonical annotations schema): a mix of boxes,
-  polygons (one in twenty with hundreds of vertices) and brush masks (PNG data URLs over their box);
+  polygons (one in twenty with hundreds of vertices) and brush masks (run lengths over their box, label format 4);
 - one video item, a film of the demo (`lake~demo$films`), with tracks of keyframed boxes over its whole length.
 
 Every count stays under the draft's caps (10,000 shapes and 8 MiB per item, `annotator.state.store`): the script measures
@@ -27,7 +27,6 @@ the picture whatever the demo seeds.
 from __future__ import annotations
 
 import argparse
-import base64
 import io
 import json
 import math
@@ -39,7 +38,9 @@ from urllib.parse import quote, urlparse
 
 import av
 import httpx
+import numpy as np
 import pyarrow as pa
+import pycocotools.mask as coco
 from PIL import Image, ImageDraw
 from pydantic import BaseModel
 
@@ -65,6 +66,8 @@ SCHEMA = pa.schema(
         ("height", pa.float32()),
         ("polygon", pa.list_(pa.float32())),
         ("mask", pa.string()),
+        ("mask_height", pa.int32()),
+        ("mask_width", pa.int32()),
         ("group", pa.string()),
         ("time_start", pa.int64()),
         ("time_end", pa.int64()),
@@ -131,17 +134,17 @@ def picture_size(viewer: httpx.Client, doc_id: str, keys: list[int]) -> tuple[in
         return image.size
 
 
-def mask_png(rng: random.Random, size: int) -> str:
-    """A brushed blob: a few overlapping discs, white on transparent (the canvas tints it), as a PNG data URL."""
-    image = Image.new("LA", (size, size), (0, 0))
+def mask_counts(rng: random.Random, size: int) -> str:
+    """A brushed blob, a few overlapping discs over a `size` x `size` picture, as its run lengths: COCO's compressed
+    counts, as pycocotools writes them (`docs/PUBLISHED-LABELS.md` § Masks)."""
+    image = Image.new("L", (size, size), 0)
     draw = ImageDraw.Draw(image)
     for _ in range(rng.randint(3, 7)):
         r = rng.uniform(size * 0.12, size * 0.3)
         cx, cy = rng.uniform(r, size - r), rng.uniform(r, size - r)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255))
-    out = io.BytesIO()
-    image.save(out, format="PNG", optimize=True)
-    return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
+    covered = np.asfortranarray((np.asarray(image) > 0).astype(np.uint8))
+    return coco.encode(covered)["counts"].decode()
 
 
 def polygon(rng: random.Random, cx: float, cy: float, radius: float, vertices: int) -> list[float]:
@@ -177,7 +180,7 @@ def picture_rows(rng: random.Random, n: int, width: int, height: int) -> tuple[l
             made["polygon vertices"] += vertices
         else:
             row["shape_type"] = "mask"
-            row["mask"] = mask_png(rng, 48)
+            row["mask"], row["mask_height"], row["mask_width"] = mask_counts(rng, 48), 48, 48
             made["masks"] += 1
         rows.append(row)
     return rows, made

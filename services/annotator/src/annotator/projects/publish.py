@@ -37,7 +37,7 @@ import pyarrow as pa
 from pydantic import BaseModel, Field
 
 from annotator.item_time import in_item_base
-from annotator.projects.label_format import class_type, format_metadata
+from annotator.projects.label_format import class_type, format_metadata, mask_type
 from annotator.projects.models import MODEL_SOURCE, AnnotationProject, Draft, Link, Shape, Task, TaskState, labels_of
 from workbench.arrow_ipc import encode_arrow_stream
 from workbench.source_names import SOURCE_SEPARATOR
@@ -106,9 +106,12 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         ("time_end", pa.int64()),
         ("time_base_num", pa.int32()),
         ("time_base_den", pa.int32()),
-        # A raster mask: a PNG data URL (`data:image/png;base64,...`) the size of the row's box, its pixel (i, j) the
-        # item's pixel (x + i, y + j), painted where its alpha is non-zero (`docs/PUBLISHED-LABELS.md`).
-        ("mask", pa.string()),
+        # A brush mask: its run lengths, COCO's, column-major, in pycocotools' compressed string (label format 4,
+        # `annotator.projects.masks`), over a picture of `mask_height` rows and `mask_width` columns laid over the row's
+        # box; `pycocotools.mask.decode` reads it with those two as its size (`docs/PUBLISHED-LABELS.md` § Masks).
+        ("mask", mask_type()),
+        ("mask_height", pa.int32()),
+        ("mask_width", pa.int32()),
         # The class, a dictionary of its names (`annotator.projects.label_format.class_type`).
         ("label", class_type()),
         ("text", pa.string()),
@@ -283,6 +286,8 @@ def _row(
         "time_base_num": shape.time_base.num if shape and shape.time_base else None,
         "time_base_den": shape.time_base.den if shape and shape.time_base else None,
         "mask": shape.mask if shape else None,
+        "mask_height": shape.mask_height if shape else None,
+        "mask_width": shape.mask_width if shape else None,
         "label": shape.label if shape else None,
         "text": shape.text if shape else None,
         "parent_id": shape.parent_id if shape else None,

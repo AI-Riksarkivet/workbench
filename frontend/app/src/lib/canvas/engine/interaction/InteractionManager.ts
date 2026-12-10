@@ -49,6 +49,8 @@ export class InteractionManager {
 	private cycleIndex = 0;
 
 	onCommit?: (shape: CommitShape) => void;
+	/** Fires when a drawing tool declines to commit a gesture, with the reason in words for the reader. */
+	onRefuse?: (text: string) => void;
 	onSelect?: (index: number | null) => void;
 	onChange?: (index: number, updates: GeometryUpdate) => void;
 	onDirtyChange?: (hasDirtyEdits: boolean) => void;
@@ -106,6 +108,7 @@ export class InteractionManager {
 
 		this.brushTool = new BrushTool(ctx);
 		this.brushTool.onCommit = (shape) => this.onCommit?.(shape);
+		this.brushTool.onRefuse = (text) => this.onRefuse?.(text);
 		this.tools.set('brush', this.brushTool);
 
 		const lassoTool = new LassoTool(ctx, arrowPlugin);

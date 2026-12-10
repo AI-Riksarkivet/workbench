@@ -146,7 +146,8 @@ in label format version {LABEL_FORMAT_VERSION} (`{FORMAT_VERSION_KEY}` in the ta
 
 - **The item**: `item_dataset`, `item_table` and `item_table_version` (the table and version it was read from) and
   `item_keys` (its row there).
-- **The label**: `label`, `shape_type` and its geometry (`x`, `y`, `width`, `height`, `rotation`, `polygon`, `mask`), its
+- **The label**: `label`, `shape_type` and its geometry (`x`, `y`, `width`, `height`, `rotation`, `polygon`), a brush
+  mask as its run lengths (`mask`, COCO's compressed counts, with `mask_height` and `mask_width`), its
   time on a recording or a film (`time_start` and `time_end`, its first and last frame or sample counted from 0, in the
   item's time base of `time_base_num / time_base_den` seconds a unit), `text` and a span's `parent_id`, `char_start`
   and `char_end`, `attributes` and `links` (JSON).
@@ -165,7 +166,14 @@ from datasets import load_dataset
 train = load_dataset("lance", data_files={{"train": "{table}/**"}}, split="train", streaming=True)
 ```
 
-A copy of this folder on disk loads with `load_dataset("<folder>", split="train")`.
+A copy of this folder on disk loads with `load_dataset("<folder>", split="train")`. A mask decodes with pycocotools,
+its pixel (row, column) laid over the row's box:
+
+```python
+from pycocotools import mask as coco
+
+pixels = coco.decode({{"size": [row["mask_height"], row["mask_width"]], "counts": row["mask"]}})
+```
 """
 
 

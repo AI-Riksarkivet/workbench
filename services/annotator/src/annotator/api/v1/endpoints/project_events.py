@@ -57,6 +57,7 @@ from annotator.projects.machines import (
     caller_events,
     project_transition,
 )
+from annotator.projects.masks import check_mask_fields
 from annotator.projects.models import AnnotationProject, Chosen, ItemSource, MediaRef, SamplingStrategy, SentSource, Shape, ShapeType, Task, TaskState, new_id
 from annotator.projects.ontology import ShapeLike, membership_violation
 from annotator.sampling import SAMPLING_OFF, SCORED, NoSuchProposal, why_unavailable
@@ -144,7 +145,10 @@ class PredictionShape(BaseModel):
     parent_id: Id | None = None
     char_start: int | None = None
     char_end: int | None = None
+    #: A brush mask's run lengths and the height and width of the picture they cover (`annotator.projects.masks`).
     mask: Annotated[Text, Field(max_length=MAX_MASK)] | None = None
+    mask_height: int | None = None
+    mask_width: int | None = None
     text: Annotated[Text, Field(max_length=MAX_TEXT)] | None = None
     attributes: dict[Annotated[Text, Field(max_length=64)], Annotated[Text, Field(max_length=4096)]] = Field(default_factory=dict, max_length=64)
     group: Annotated[Text, Field(max_length=128)] | None = None
@@ -161,6 +165,7 @@ class PredictionShape(BaseModel):
             raise ValueError("a prediction with no time states no time base")
         if self.time_start is not None and self.time_end is not None and self.time_end < self.time_start:
             raise ValueError(f"time_end {self.time_end} is before time_start {self.time_start}")
+        check_mask_fields(self.mask, self.mask_height, self.mask_width)
         return self
 
 

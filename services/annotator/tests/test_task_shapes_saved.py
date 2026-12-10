@@ -18,7 +18,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import numpy as np
 import pyarrow as pa
+import pycocotools.mask as coco
 import pytest
 from fastapi.testclient import TestClient
 
@@ -136,23 +138,44 @@ def test_per_row_attributes_ride_metadata_through_an_insert_and_an_edit_stamped_
     assert (after["label"], after["reviewer"]) == ("paragraph", "anon")
 
 
+def _page_mask() -> tuple[str, int, int]:
+    """A 4096 x 4096 page brushed with one large region and 400 square blobs, added and erased, as run lengths: 78,877 bytes."""
+    rows, cols = np.ogrid[0:4096, 0:4096]
+    page = ((rows - 2050) / 1750) ** 2 + ((cols - 2000) / 1600) ** 2 < 1
+    rng = np.random.default_rng(4096)
+    for y, x, r, ink in zip(rng.uniform(0, 4096, 400), rng.uniform(0, 4096, 400), rng.uniform(10, 80, 400), rng.random(400) < 0.5, strict=True):
+        page[max(0, int(y - r)) : int(y + r), max(0, int(x - r)) : int(x + r)] = ink
+    return coco.encode(np.asfortranarray(page.astype(np.uint8)))["counts"].decode(), 4096, 4096
+
+
 @pytest.mark.parametrize(
-    ("mask_chars", "status"),
+    ("mask", "status", "refused"),
     [
-        pytest.param(1_324_798, 200, id="a-whole-page-brushed-mask"),
-        pytest.param(MAX_MASK + 1, 422, id="past-the-bound"),
+        pytest.param(_page_mask(), 200, None, id="a-whole-page-brushed-mask"),
+        pytest.param(("0" * (MAX_MASK + 1), 4096, 4096), 422, ("body.inserts.0.mask", "at most"), id="past-the-bound"),
+        pytest.param(("1", 2, 3), 422, ("body.inserts.0", "a 2 x 3 mask has 6"), id="counts-covering-other-pixels-than-its-size"),
+        pytest.param(("data:image/png;base64,iVBORw0KGgo=", 2, 3), 422, ("body.inserts.0", "not one of them"), id="a-png-picture"),
     ],
 )
-def test_a_mask_is_kept_up_to_its_bound_and_one_past_it_is_refused_naming_it(work_client: TestClient, mask_chars: int, status: int) -> None:
-    """A mask is a PNG data URL of the region over its box; a 4096 x 4096 page with a brushed region measures 1.32 MB.
-    One past `MAX_MASK` (half a draft's 8 MiB) is refused before its content is read, the field named."""
-    mask = "data:image/png;base64," + "A" * (mask_chars - 22)
+def test_a_mask_is_kept_up_to_its_bound_and_one_the_label_format_does_not_hold_is_refused_naming_it(
+    work_client: TestClient, mask: tuple[str, int, int], status: int, refused: tuple[str, str] | None
+) -> None:
+    """A mask is its run lengths in COCO's compressed string beside its height and width; a 4096 x 4096 page with a brushed
+    region measures 78,877 bytes. One past `MAX_MASK` (half a draft's 8 MiB) is refused before its content is read, and
+    counts that do not cover the size the row states, or a label format 3 PNG `data:` URL, are refused, the field named."""
+    counts, height, width = mask
 
-    r = work_client.post(UNIT, params=QUERY, json={"base_version": 0, "inserts": [{"id": "m1", "shape_type": "mask", "mask": mask}]})
+    r = work_client.post(
+        UNIT,
+        params=QUERY,
+        json={"base_version": 0, "inserts": [{"id": "m1", "shape_type": "mask", "mask": counts, "mask_height": height, "mask_width": width}]},
+    )
 
     assert r.status_code == status, r.text[:300]
-    if status == 422:
-        assert [e["field"] for e in r.json()["errors"]] == ["body.inserts.0.mask"]
+    if refused is not None:
+        errors = r.json()["errors"]
+        assert [e["field"] for e in errors] == [refused[0]]
+        assert refused[1] in errors[0]["message"], errors
 
 
 _BOX = {"shape_type": "bbox", "x": 1.0, "y": 1.0, "width": 2.0, "height": 2.0}

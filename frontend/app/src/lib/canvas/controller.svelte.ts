@@ -57,14 +57,13 @@ import {
 	type TrackRow,
 } from './temporal/tracks.ts';
 import { formatFrameClock } from '#lib/media/time/timeline.ts';
-import { untrack } from 'svelte';
 import {
 	type CompareShape,
 	type DiffEntry,
 	type MaskBits,
 	diffVersions,
 } from './compare/compare.ts';
-import { decodeMask } from './compare/mask-bits.ts';
+import { decodeMask, maskKey, type MaskCell } from './compare/mask-bits.ts';
 import {
 	type AssistModel,
 	type AssistPoint,
@@ -263,6 +262,16 @@ function linksOf(table: Table): AnnoLink[] {
 		}
 	}
 	return links;
+}
+
+/** Row `index`'s mask cells: its run lengths and the size of the picture they cover; null where it holds none. */
+function maskCellOf(table: Table, index: number): MaskCell | null {
+	const counts: unknown = table.getChild('mask')?.get(index);
+	const height: unknown = table.getChild('mask_height')?.get(index);
+	const width: unknown = table.getChild('mask_width')?.get(index);
+	if (typeof counts !== 'string' || counts === '') return null;
+	if (typeof height !== 'number' || typeof width !== 'number') return null;
+	return { counts, height, width };
 }
 
 /** #rrggbb ⇄ 0xRRGGBB — self-contained so the panel needs no engine color util. */
@@ -867,6 +876,7 @@ export class AnnotatorController implements Zoomable {
 		this.cvCapable = im.cvCapable; // still image loaded ⇒ the magnetic CV tool is available
 		this.cvReady.clear();
 		im.onCvToolReady = (tool) => this.cvReady.add(tool);
+		im.onRefuse = (text) => (this.notice = { tone: 'error', text });
 		this.magneticSnapped = false;
 		im.onMagneticSnap = (snapped) => (this.magneticSnapped = snapped);
 		im.onSelect = (index) => {
@@ -946,9 +956,9 @@ export class AnnotatorController implements Zoomable {
 
 	/** Undo `attach()` — every hook it installed, not just the viewport chain.
 	 *
-	 *  `attach` hands the engine SEVEN closures that capture `this`: six InteractionManager
+	 *  `attach` hands the engine EIGHT closures that capture `this`: seven InteractionManager
 	 *  callbacks and the chained `image.onViewportChange`. Clearing only the viewport left the
-	 *  other six live, so an engine event after teardown still wrote this controller's `$state`
+	 *  other seven live, so an engine event after teardown still wrote this controller's `$state`
 	 *  and re-evaluated its deriveds from a destroyed effect — which is precisely what Svelte
 	 *  reports as `derived_inert`. Release them all, and release them BEFORE `ctx` is nulled
 	 *  (they are reached through it). */
@@ -963,6 +973,7 @@ export class AnnotatorController implements Zoomable {
 			im.onDirtyChange = undefined;
 			im.onChange = undefined;
 			im.onCommit = undefined;
+			im.onRefuse = undefined;
 		}
 		this.ctx = null;
 		this.table = null;
@@ -1354,6 +1365,8 @@ export class AnnotatorController implements Zoomable {
 			rotation: shape.rotation ?? 0,
 			polygon: shape.polygon ?? [],
 			mask: shape.mask ?? '',
+			mask_height: shape.maskHeight ?? null,
+			mask_width: shape.maskWidth ?? null,
 		});
 	}
 	/** Whether the selection is a box a polygon can be made of: a tag, a span, a stretch of time or a point has no
@@ -3047,51 +3060,30 @@ export class AnnotatorController implements Zoomable {
 	// ── compare: another version of the item beside the reader's own ────────────────────────────────────────────────
 
 	/** The version shown beside the item's own rows, or null. */
-	compare = $state.raw<CompareVersion | null>(null);
+	get compare(): CompareVersion | null {
+		return this._compare;
+	}
+	set compare(version: CompareVersion | null) {
+		// With nothing compared, the decoded masks are let go.
+		if (version === null) this._maskBits.clear();
+		this._compare = version;
+	}
+	private _compare = $state.raw<CompareVersion | null>(null);
 
-	/** The compared masks' pixels by their cell (the row's `data:` URL), once its decode has ended: null for a cell the
-	 *  browser could not read, which stays compared by its box. */
-	private readonly _maskBits = new SvelteMap<string, MaskBits | null>();
-	/** The mask cells being decoded now. */
-	private readonly _maskDecoding = new Set<string>();
+	/** The compared masks' pixels by their run lengths and size (`maskKey`), decoded when the comparison first reads
+	 *  one and kept for as long as something compares: null for counts that are not a mask of the size the row states,
+	 *  which stays compared by its box. Not state: the same cells always decode to the same pixels. */
+	private readonly _maskBits = new Map<string, MaskBits | null>();
 	/** Each table's polygon outlines as arrays, one per row for as long as the table lives, so the comparison knows an
 	 *  outline it has measured (`compare.ts`). */
 	private readonly _outlines = new WeakMap<Table, Map<number, number[]>>();
 
-	/**
-	 * Decode the masks of both compared versions, so the comparison pairs them by their pixels; until a mask's picture
-	 * is decoded it is compared by its box. Called by the compare panel whenever the compared rows change. The masks
-	 * asked for together are handed over together, so the comparison is made again once; with nothing compared, the
-	 * decoded pixels are let go.
-	 */
-	decodeComparedMasks(): void {
-		const version = this.compare;
-		const table = this.table;
-		if (version === null || table === null) {
-			this._maskBits.clear();
-			return;
-		}
-		const cells = (from: Table, rows: readonly AnnoRow[]) =>
-			rows.flatMap((r) => {
-				const cell: unknown = r.shape === 'mask' ? from.getChild('mask')?.get(r.index) : null;
-				return typeof cell === 'string' && cell !== '' ? [cell] : [];
-			});
-		const asked = untrack(() =>
-			[
-				...new Set([
-					...cells(table, this.rows),
-					...cells(version.table ?? table, this.compareRows),
-				]),
-			].filter((cell) => !this._maskBits.has(cell) && !this._maskDecoding.has(cell)),
-		);
-		if (asked.length === 0) return;
-		for (const cell of asked) this._maskDecoding.add(cell);
-		void Promise.all(asked.map((cell) => decodeMask(cell))).then((decoded) => {
-			asked.forEach((cell, i) => {
-				this._maskDecoding.delete(cell);
-				if (this.compare !== null) this._maskBits.set(cell, decoded[i] ?? null);
-			});
-		});
+	/** A compared row's mask as the pixels it covers, decoded once (`_maskBits`). */
+	private _maskPixels(cell: MaskCell): MaskBits | null {
+		const key = maskKey(cell);
+		let bits = this._maskBits.get(key);
+		if (bits === undefined) this._maskBits.set(key, (bits = decodeMask(cell)));
+		return bits;
 	}
 
 	/** A row of a table as the comparison reads it. */
@@ -3121,7 +3113,7 @@ export class AnnotatorController implements Zoomable {
 			return outline;
 		};
 		const outline = row.shape === 'polygon' ? (own?.polygon ?? stored()) : null;
-		const picture = row.shape === 'mask' ? cell('mask') : null;
+		const picture = row.shape === 'mask' ? maskCellOf(table, row.index) : null;
 		return {
 			index: row.index,
 			id: row.id,
@@ -3129,7 +3121,7 @@ export class AnnotatorController implements Zoomable {
 			label: row.label,
 			box,
 			outline,
-			mask: typeof picture === 'string' ? (this._maskBits.get(picture) ?? null) : null,
+			mask: picture === null ? null : this._maskPixels(picture),
 			time: row.tStart !== null && row.tEnd !== null ? { start: row.tStart, end: row.tEnd } : null,
 			span:
 				row.shape === 'text' &&
@@ -3205,6 +3197,8 @@ export class AnnotatorController implements Zoomable {
 			typeof row[field] === 'string' ? (row[field] as string) : '';
 		const num = (field: string): number =>
 			typeof row[field] === 'number' ? (row[field] as number) : 0;
+		const maskSide = (field: string): number | null =>
+			typeof row[field] === 'number' ? (row[field] as number) : null;
 		const polygon =
 			row['polygon'] == null ? [] : Array.from(row['polygon'] as ArrayLike<number>, Number);
 		const time = timeOf(from, shape.index, this.clockBase);
@@ -3244,6 +3238,8 @@ export class AnnotatorController implements Zoomable {
 				label: shape.label,
 				group: str('group'),
 				mask: str('mask'),
+				mask_height: maskSide('mask_height'),
+				mask_width: maskSide('mask_width'),
 				parent_id: parent,
 				char_start: shape.span?.start ?? -1,
 				char_end: shape.span?.end ?? -1,

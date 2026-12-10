@@ -277,6 +277,37 @@ def test_an_imported_time_is_whole_units_of_its_items_base(row: dict[str, object
     assert (shapes[0].time_start, shapes[0].time_end, shapes[0].time_base) == (269_999, 270_000, _FILM)
 
 
+_MASKED = pa.schema([("shape_type", pa.string()), ("mask", pa.binary()), ("mask_height", pa.int32()), ("mask_width", pa.int32())])
+
+
+@pytest.mark.parametrize(
+    ("row", "schema", "refused"),
+    [
+        pytest.param(
+            {"shape_type": "mask", "mask": b"4113003MN0O031OO", "mask_height": 5, "mask_width": 7}, _MASKED, None, id="run-lengths-in-a-binary-column"
+        ),
+        pytest.param(
+            {"shape_type": "mask", "mask": "data:image/png;base64,iVBORw0KGgo=", "mask_height": 2, "mask_width": 3},
+            None,
+            "a PNG picture, label format 3's mask",
+            id="label-format-3-png",
+        ),
+    ],
+)
+def test_an_imported_mask_is_coco_run_lengths(row: dict[str, object], schema: pa.Schema | None, refused: str | None) -> None:
+    """A mask is COCO's compressed counts with its height and width (`docs/PUBLISHED-LABELS.md` § Masks): read from a
+    binary column as the ASCII it is, and label format 3's PNG picture refused by name rather than as unreadable text."""
+    payload = ipc([row], schema)
+    if refused is not None:
+        with pytest.raises(ValidationError, match=refused):
+            shapes_from_ipc(payload, max_bytes=_BODY_LIMIT)
+        return
+
+    shapes, _ = shapes_from_ipc(payload, max_bytes=_BODY_LIMIT)
+
+    assert (shapes[0].mask, shapes[0].mask_height, shapes[0].mask_width) == ("4113003MN0O031OO", 5, 7)
+
+
 def test_an_empty_body_is_refused() -> None:
     with pytest.raises(ValidationError):
         shapes_from_ipc(b"", max_bytes=_BODY_LIMIT)

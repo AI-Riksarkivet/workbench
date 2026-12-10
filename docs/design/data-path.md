@@ -157,7 +157,8 @@ signed link, streams the blob through PyAV and reduces it to three bytes a bucke
    task.
 3. JSONB → Arrow: `wire_table` (`annotator/annotations/work.py`; schema `annotator/annotations/schema.py`): float32
    geometry and time, `polygon list<float32>`, `char_start/char_end int32`, two bools, two JSON columns, two timestamps,
-   and twelve plain string columns including `shape_type, status, label, group, source` and `mask` (a base64 PNG URL).
+   and twelve plain string columns including `shape_type, status, label, group, source` and `mask` (a mask's run lengths, with `mask_height` and `mask_width` int32
+   beside it, label format 4).
 4. Wire: one Arrow IPC stream, `Cache-Control: no-store`, the draft's revision in `X-Annotations-Version`.
 5. Browser: `tableFromIPC` → kept as an Arrow `Table` on the controller (`app/canvas/controller.svelte.ts`).
 6. A save is a JSON delta under `base_version` into one transaction under the task's row lock; `pg_notify` in the same
@@ -174,7 +175,7 @@ The workbench consumes no lakehouse event (ADR 0025).
 | Store → service | Lance → `pa.Table`, in process, on every door | |
 | Service → wire | atlas points, derived atlas, annotations: Arrow IPC straight from a table | every other door: `to_pylist` → JSON. Search and lasso: Arrow → dicts → Arrow with float64 and JSON-string columns. Peaks: bytes as base64 in JSON |
 | Wire | | nothing is streamed; one buffered body per answer; no batch boundary a client could cache or evict by |
-| Browser decode | atlas: `toArray()` views; labels: the `Table` is kept | search hits and lasso: an object per row; labels: per-vertex polygon reads, string columns undictionaried, masks as base64 PNG strings |
+| Browser decode | atlas: `toArray()` views; labels: the `Table` is kept | search hits and lasso: an object per row; labels: per-vertex polygon reads, string columns undictionaried |
 | Browser store | versions are in cache keys (ETag, `version=` in derived reads) | no columnar store, no chunk identity, no budget, no eviction; each panel holds its own copy |
 | Store → GPU | atlas: one repack, raw `writeBuffer`; rects and graph: typed arrays | labels go through pixi `Graphics`; the time strip rebuilds all rectangles each draw |
 | Edits | the label table is immutable and appended to; the save is a delta under a revision | an append re-caches the whole table; a saved table is re-read whole |

@@ -1,9 +1,9 @@
 /**
- * Which brush masks the labeling canvas keeps decoded (#52). A mask is a picture of its own (a PNG in the row), decoded
- * into a texture before it is drawn; an item can hold hundreds.
+ * Which brush masks the labeling canvas keeps decoded (#52). A mask is a picture of its own (its run lengths in the row,
+ * `../mask-rle.ts`), decoded into a texture before it is drawn; an item can hold hundreds.
  *
  * - A mask is decoded once it is within the LOAD reach: the view and {@link LOAD_MARGIN} of its size beyond each edge.
- * - What is bounded is memory, not a count: a decoded mask costs {@link maskBytes} (its texture and the bitmap pixi
+ * - What is bounded is memory, not a count: a decoded mask costs {@link decodedBytes} (its texture and the bitmap pixi
  *   keeps to upload it again). Masks are kept until their total passes {@link MASK_BYTES_BUDGET}; only then are the least
  *   recently within reach of those outside the KEEP band (the view and {@link KEEP_MARGIN} of its size beyond each edge)
  *   released. An item whose masks fit the budget keeps every one it decoded, and none is decoded twice.
@@ -132,21 +132,4 @@ export function planMasks(
 		total -= bytes.get(row) ?? 0;
 	}
 	return { load, release };
-}
-
-/** A mask's PNG as bytes, from the row's base64 `data:` URL (what the brush writes, `canvas.toDataURL`): decoded here
- *  rather than fetched, since the app's CSP allows no `data:` in `connect-src`. Null for anything else. */
-export function maskBytes(data: string): Uint8Array<ArrayBuffer> | null {
-	const comma = data.indexOf(',');
-	if (!data.startsWith('data:') || comma < 0 || !data.slice(0, comma).endsWith(';base64'))
-		return null;
-	let text: string;
-	try {
-		text = atob(data.slice(comma + 1));
-	} catch {
-		return null;
-	}
-	const bytes = new Uint8Array(text.length);
-	for (let i = 0; i < text.length; i += 1) bytes[i] = text.charCodeAt(i);
-	return bytes;
 }

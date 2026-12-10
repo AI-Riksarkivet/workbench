@@ -19,16 +19,21 @@ would place the item in a range it was not sent in.
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import json
 from collections.abc import Callable
 from pathlib import Path
 from string import Template
 from typing import Any
 
+import numpy as np
 import psycopg
+import pycocotools.mask as coco
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 from psycopg import sql
 
 from annotator.api.security import current_subject, get_authorizer, get_checker
@@ -37,7 +42,7 @@ from annotator.api.v1.endpoints.project_events import router
 from annotator.core.config import AnnotatorSettings
 from annotator.projects.label_format import LABEL_FORMAT_VERSION
 from annotator.projects.models import AnnotationProject, ProjectState, Shape, Task, TaskState
-from annotator.state.migrate import MIGRATION_LOCK
+from annotator.state.migrate import MIGRATION_LOCK, MigrationRefused
 from annotator.state.store import AnnotatorStore
 from annotator.text import MAX_ID
 from tests.postgres import StateDatabase
@@ -80,6 +85,29 @@ def _task(task_id: str, state: str, **over: Any) -> dict[str, Any]:
     }
 
 
+#: A brush mask's alpha as the canvas painted it before label format 4, 4 rows by 6 columns: a stroke at full alpha, its
+#: anti-aliased edge fading to the faintest alpha, 1, which format 3 published as in the mask, beside pixels at 0.
+ALPHA = np.array(
+    [
+        [0, 1, 200, 255, 60, 0],
+        [0, 200, 255, 255, 200, 0],
+        [60, 255, 255, 200, 1, 0],
+        [0, 60, 0, 0, 0, 1],
+    ],
+    np.uint8,
+)
+
+
+def _png(alpha: np.ndarray) -> str:
+    """The mask as label format 3 held it, a base64 PNG `data:` URL of a white picture with ``alpha``, as the canvas's
+    `toDataURL` wrote it."""
+    picture = np.full((*alpha.shape, 4), 255, np.uint8)
+    picture[..., 3] = alpha
+    out = io.BytesIO()
+    Image.fromarray(picture, "RGBA").save(out, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+
+
 def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> None:
     schema = Template(previous.read_text()).substitute(
         project_states=", ".join(f"'{s}'" for s in ProjectState), task_states=", ".join(f"'{s}'" for s in TaskState)
@@ -112,7 +140,10 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
             holders=["dex~bo"],
             submitted_by="dex~bo",
             submitted_at="2026-11-10T09:45:00",
-            prediction=[{"shape_id": "p-picture", "shape_type": "bbox", "t_start": 0.0, "t_end": 0.0, "source": "bulk"}],
+            prediction=[
+                {"shape_id": "p-picture", "shape_type": "bbox", "t_start": 0.0, "t_end": 0.0, "source": "bulk"},
+                {"shape_id": "p-ink", "shape_type": "mask", "x": 1.0, "y": 1.0, "width": 6.0, "height": 4.0, "mask": _png(ALPHA), "source": "bulk"},
+            ],
         ),
     ]
     draft = {
@@ -130,6 +161,8 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
             # proposal.
             {"shape_id": "t-said", "shape_type": "tag", "label": "seal", "text": "a seal in red wax", "t_start": 0.0, "t_end": 0.0},
             {"shape_id": "t-proposed", "shape_type": "tag", "label": "seal", "status": "prediction"},
+            # A brush mask over its box, a PNG picture until label format 4.
+            {"shape_id": "m-ink", "shape_type": "mask", "label": "seal", "x": 2.0, "y": 3.0, "width": 6.0, "height": 4.0, "mask": _png(ALPHA)},
         ],
     }
     # The release made the database's objects as its request role, the database's owner then; the platform's
@@ -153,7 +186,12 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
             )
         conn.execute("INSERT INTO drafts (task_id, revision, document) VALUES ('b-submitted', 1, %s)", (json.dumps(draft),))
         # The save that wrote revision 1 moved the keyframe from frame 269,999 of the film (10,799.96 s), as float32 held it.
-        undo = {"restore": [{"shape_id": "s1", "shape_type": "bbox", "label": "seal", "t_start": 10799.9599609375, "t_end": 10799.9599609375}]}
+        undo = {
+            "restore": [
+                {"shape_id": "s1", "shape_type": "bbox", "label": "seal", "t_start": 10799.9599609375, "t_end": 10799.9599609375},
+                {"shape_id": "m-ink", "shape_type": "mask", "label": "seal", "x": 0.0, "y": 0.0, "width": 6.0, "height": 4.0, "mask": _png(ALPHA)},
+            ]
+        }
         conn.execute(
             "INSERT INTO draft_history (task_id, revision, saved_at, author, shapes, bytes, undo) VALUES ('b-submitted', 1, %s, 'dex~ann', 4, 0, %s)",
             (SUBMITTED, json.dumps(undo)),
@@ -221,6 +259,9 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
             # A tag is of the whole item: format 1's zero goes.
             ("draft", "t-proposed", None, None, None, False),
             ("draft", "t-said", None, None, None, False),
+            ("draft", "m-ink", None, None, None, False),
+            ("prediction", "p-ink", None, None, None, False),
+            ("undo", "m-ink", None, None, None, False),
             ("prediction", "p-box", 40_000, 80_000, micro, False),
             # A picture has no time.
             ("prediction", "p-picture", None, None, None, False),
@@ -228,6 +269,17 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
             ("undo", "s1", 10_799_959_961, 10_799_959_961, micro, False),
         ]
     ), "every shape kept in format 1 is moved: timed where it was placed in time, and with no time where format 1 wrote a zero"
+    # Every mask kept as a PNG picture is its run lengths, which pycocotools decodes to every pixel the picture painted
+    # (alpha not zero), wherever it was kept.
+    masks = {(where, shape["shape_id"]): shape for where, shape in times if shape["shape_type"] == "mask"}
+    assert {key: (m["mask_height"], m["mask_width"]) for key, m in masks.items()} == {
+        ("draft", "m-ink"): (4, 6),
+        ("prediction", "p-ink"): (4, 6),
+        ("undo", "m-ink"): (4, 6),
+    }
+    for key, m in masks.items():
+        decoded = coco.decode({"size": [m["mask_height"], m["mask_width"]], "counts": m["mask"]})
+        assert (decoded == (ALPHA > 0)).all(), f"the {key} mask does not decode to the pixels the PNG painted"
     assert (whole["total"], whole["matched"], {k: v for k, v in whole["counts"].items() if v}) == (3, 3, {"unassigned": 1, "in_review": 2})
     assert [d.get("sent_at") for d in whole["details"]] == [None, None, None], "an item the previous release sent records no send instant"
     assert (by_submitted, by_sent, seals, worked, sent_this_year, submitted_that_day) == (
@@ -258,6 +310,41 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
     assert [p["ontology"]["classes"][0]["colour"] for p in listed.json()["projects"]] == ["c" * 100]
     assert read.json()["project"]["ontology"]["classes"][0]["colour"] == "c" * 100
     assert [(link["from_shape"], link["to_shape"], len(link["name"])) for link in draft.json()["links"]] == [("s1", LONG_ID, 600)]
+
+
+@pytest.mark.parametrize("state_database", ["bare"], indirect=True)
+@pytest.mark.parametrize(
+    ("where", "named"),
+    [
+        pytest.param("draft", "drafts {'task_id': 'b-submitted'}, shape 'm-text'", id="in-a-draft"),
+        pytest.param("undo", "draft_history {'task_id': 'b-submitted', 'revision': 1}, shape 'm-text'", id="in-a-save-it-can-undo-to"),
+        pytest.param("prediction", "tasks {'task_id': 'c-no-offset'}, shape 'm-text'", id="in-a-pre-annotation"),
+    ],
+)
+def test_a_stored_mask_label_format_4_cannot_hold_stops_the_migration_naming_its_row_and_shape(where: str, named: str, state_database: StateDatabase) -> None:
+    """Format 3 took any text as a mask; a pod reads a stored mask without checking it again, so one format 4 cannot
+    hold stops the migration, named, and leaves the database at the revision it held."""
+    _fill_as_the_previous_release(state_database, FIXTURES / "schema_at_the_data_manager.sql")
+    text = {"shape_id": "m-text", "shape_type": "mask", "label": "seal", "x": 0.0, "y": 0.0, "width": 6.0, "height": 4.0, "mask": "hello"}
+    table, column, shapes, key = {
+        "draft": ("drafts", "document", "shapes", "task_id = 'b-submitted'"),
+        "undo": ("draft_history", "undo", "restore", "task_id = 'b-submitted'"),
+        "prediction": ("tasks", "document", "prediction", "task_id = 'c-no-offset'"),
+    }[where]
+    with _connect(state_database) as conn:
+        conn.execute(
+            sql.SQL("UPDATE {} SET {} = jsonb_set({}, %s, ({} -> %s) || %s::jsonb) WHERE " + key).format(  # noqa: S608 - a literal key
+                sql.Identifier(table), sql.Identifier(column), sql.Identifier(column), sql.Identifier(column)
+            ),
+            ([shapes], shapes, json.dumps([text])),
+        )
+
+    with pytest.raises(MigrationRefused) as refused:
+        state_database.migrate()
+
+    assert named in str(refused.value), str(refused.value)
+    with _connect(state_database) as conn:
+        assert conn.execute("SELECT count(*) FROM drafts WHERE document ? 'format_version'").fetchone() == (0,)
 
 
 @pytest.mark.parametrize("state_database", ["bare"], indirect=True)

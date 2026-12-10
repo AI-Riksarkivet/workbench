@@ -1,6 +1,7 @@
 import {
 	Field,
 	Float32,
+	Int32,
 	List,
 	Schema,
 	Table,
@@ -22,6 +23,8 @@ function labels(
 		status: string | null;
 		label: string | null;
 		mask?: string | null;
+		mask_height?: number;
+		mask_width?: number;
 	}[],
 ): Table {
 	const text = (pick: (row: (typeof rows)[number]) => string | null | undefined) =>
@@ -55,6 +58,14 @@ function labels(
 		status: text((row) => row.status),
 		label: text((row) => row.label),
 		mask: text((row) => row.mask),
+		mask_height: vectorFromArray(
+			rows.map((row) => row.mask_height ?? null),
+			new Int32(),
+		),
+		mask_width: vectorFromArray(
+			rows.map((row) => row.mask_width ?? null),
+			new Int32(),
+		),
 	});
 }
 
@@ -69,7 +80,9 @@ const FIRST = [
 		polygon: [0, 0, 4, 0, 4, 2],
 		status: null,
 		label: 'Bildtext å',
-		mask: 'data:image/png;base64,AA==',
+		mask: '4113003MN0O031OO',
+		mask_height: 5,
+		mask_width: 7,
 	},
 	{ id: 'c', shape_type: null, x: 3, polygon: null, status: 'prediction', label: 'figure' },
 ];
@@ -95,9 +108,10 @@ describe('a label table read as columns', () => {
 		expect(decode(columns.shapeType)).toEqual(['bbox', 'polygon', '']);
 		// A column the table lacks reads as every row null.
 		expect(decode(columns.group)).toEqual(['', '', '']);
-		expect([textAt(columns.mask, 0), textAt(columns.mask, 1)]).toEqual([
-			null,
-			'data:image/png;base64,AA==',
+		expect([textAt(columns.mask, 0), textAt(columns.mask, 1)]).toEqual([null, '4113003MN0O031OO']);
+		expect([[...columns.maskHeight], [...columns.maskWidth]]).toEqual([
+			[0, 5, 0],
+			[0, 7, 0],
 		]);
 	});
 

@@ -33,7 +33,10 @@ const COLUMNS: [string, DataType][] = [
 	['height', new Float32()],
 	['rotation', new Float32()],
 	['polygon', new List(new Field('item', new Float32(), true))],
+	// A brush mask's run lengths and the size of the picture they cover (label format 4).
 	['mask', new Utf8()],
+	['mask_height', new Int32()],
+	['mask_width', new Int32()],
 	['time_start', new Int64()],
 	['time_end', new Int64()],
 	['time_base_num', new Int32()],

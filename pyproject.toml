@@ -44,6 +44,7 @@ dev = [
     # The layer contracts below, run by `make lint` and `dagger call lint`.
     "import-linter>=2.5",
     "ray[serve]>=2.60",
+    "pycocotools>=2.0",
 ]
 
 [tool.ruff]
