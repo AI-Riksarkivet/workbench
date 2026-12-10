@@ -138,11 +138,13 @@ demo:
   # One writer (the Job) and every reader mount the one volume, so a multi-node cluster needs a class that serves
   # ReadWriteMany, or every reader lands on the node that holds a ReadWriteOnce volume; a single node serves either.
   accessModes: [ReadWriteOnce]
-  # The seed runs in about three seconds and writes about 2 MB (measured 2026-11-17 in the media image), peaking at about
-  # 310 MB resident (measured on the host the same day).
+  # A seed into an empty volume took 2.3 s and peaked at 594 MiB resident, and the large sheet's step alone, over a
+  # volume an earlier seeder filled, 1.2 s and 514 MiB (measured 2026-12-10 in the demo image, aarch64): the sheet's
+  # 20000 x 14000 palette canvas is 267 MiB of it. It writes about 2.5 MB. The request covers the peak, and the limit
+  # leaves 430 MiB above it.
   activeDeadlineSeconds: 600
   resources:
-    requests: { cpu: 100m, memory: 384Mi }
+    requests: { cpu: 100m, memory: 640Mi }
     limits: { cpu: "1", memory: 1Gi }
   # DEVELOPMENT ONLY: the same demo datasets loaded into the release's rask lakehouse (the `rask` source), through its
   # catalog's doors, by a Job (`templates/demo-lakehouse.yaml`, `scripts/load_demo_lakehouse.py`) that runs as its own

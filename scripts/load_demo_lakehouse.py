@@ -4,17 +4,19 @@
         --token-file <the pod's projected ServiceAccount token for the lakehouse's audience>
 
 The chart's development Job runs it (`chart/templates/demo-lakehouse.yaml`, `demo.lakehouse`), from the media image,
-which carries this file and the definitions it loads. It writes the demo datasets the local stack seeds (the page corpus,
-the recordings, the films and the letters: `scripts/seed_demo_corpus.py`'s `DATASETS`, one definition for both
-writers), each a namespace of its own under ``--namespace`` (``workbench-demo$demo$corpus``, ...), with the same tables,
-columns, rows and blobs, the page corpus's score column and embedding among them, and each dataset's full-text index on
-its row table's ``text``. Each write goes through one of the doors `docs/rask/WRITE-GOVERNANCE.md` names for a client: a
-namespace through `CreateNamespace`, a table through `CreateTable` (its rows as one Arrow IPC body, which the catalog
-writes and commits in that one request, at file format 2.2 with stable row ids), and an index through pylance's
-``create_scalar_index`` on the table opened through the namespace (built on this compute and committed through
-``version/create``: the catalog's own index doors answer 406). A table is created through `CreateTable`, the first door
-that page names, rather than pylance's ``write_dataset`` (``DeclareTable``, the vended credential, ``version/create``):
-one request carries the table's rows and its mark, and leaves the catalog to write and commit them.
+which carries this file and the definitions it loads. It writes the demo datasets `scripts/seed_demo_corpus.py`'s
+`DATASETS` defines (the page corpus, the recordings, the films and the letters), each a namespace of its own under
+``--namespace`` (``workbench-demo$demo$corpus``, ...), with those definitions' tables, columns, rows and blobs, the page
+corpus's score column and embedding among them, and each dataset's full-text index on its row table's ``text``. The
+local seed writes more than those definitions: its page corpus also holds the large sheet and the query vectors, added
+by steps of its own, which this loader does not write, since it writes each table once and never appends to it. Each
+write goes through one of the doors `docs/rask/WRITE-GOVERNANCE.md` names for a client: a namespace through
+`CreateNamespace`, a table through `CreateTable` (its rows as one Arrow IPC body, which the catalog writes and commits
+in that one request, at file format 2.2 with stable row ids), and an index through pylance's ``create_scalar_index`` on
+the table opened through the namespace (built on this compute and committed through ``version/create``: the catalog's
+own index doors answer 406). A table is created through `CreateTable`, the first door that page names, rather than
+pylance's ``write_dataset`` (``DeclareTable``, the vended credential, ``version/create``): one request carries the
+table's rows and its mark, and leaves the catalog to write and commit them.
 
 It stamps no descriptor: a person who may write a dataset's tables describes it in the app. No table carries a
 ``lineage.*`` or ``rask.*`` key, which the catalog refuses from a writer. Each table carries one key of its own in its

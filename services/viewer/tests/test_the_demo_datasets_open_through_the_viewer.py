@@ -55,6 +55,8 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
         frame = _signed(client, pages, {"role": "frame", "doc_id": "fe00cd746463ad2c", "keys": [1, 1], "frame_idx": 0})
         cover = _signed(client, pages, {"role": "media", "doc_id": "fe00cd746463ad2c"})
         thumb = _signed(client, pages, {"role": "thumbnail", "doc_id": "fe00cd746463ad2c"})
+        sheet = _signed(client, pages, {"role": "frame", "doc_id": "c5d17e0a3f9b2864", "keys": [0, 0], "frame_idx": 0})
+        sheet_cover = _signed(client, pages, {"role": "media", "doc_id": "c5d17e0a3f9b2864"})
         audio = _signed(client, recordings, {"role": "media", "doc_id": "c41f0e2a9b7d3e15"})
         chunks = chunk_rows(read_by_chunks(client, "/api/doc-chunks/c41f0e2a9b7d3e15", {"dataset": recordings})[1])
         turns = read_table(client.get("/api/diarization/c41f0e2a9b7d3e15", params={"dataset": recordings}))
@@ -82,8 +84,13 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
     kinds = {d: (r.status_code, (r.json().get("declared", {}).get("document") or {}).get("kind")) for d, r in described.items()}
     # The letters declare no document: an item of theirs is its text.
     assert kinds == {pages: (200, "image"), recordings: (200, "audio"), films: (200, "video"), letters: (200, None)}
-    for status, media_type, body in (frame, cover, thumb):
-        assert (status, media_type, body[:8]) == (200, "image/png", b"\x89PNG\r\n\x1a\n")
+    # Each picture is a PNG of its own size (its IHDR's width and height), the large sheet's past the GPU's 16384 a side.
+    sizes = [
+        (status, media_type, body[:8], int.from_bytes(body[16:20]), int.from_bytes(body[20:24]))
+        for status, media_type, body in (frame, cover, thumb, sheet, sheet_cover)
+    ]
+    png = (200, "image/png", b"\x89PNG\r\n\x1a\n")
+    assert sizes == [(*png, 900, 1200), (*png, 900, 1200), (*png, 180, 240), (*png, 20000, 14000), (*png, 20000, 14000)]
     assert (audio[0], audio[1], audio[2][:4], audio[2][8:12]) == (200, "audio/wav", b"RIFF", b"WAVE")
     assert [(c["chunk_id"], c["start"], c["end"], len(json.loads(c["alignments"]))) for c in chunks] == [(0, 0.0, 2.0, 1), (1, 2.0, 4.0, 1), (2, 4.0, 6.0, 1)]
     assert (meta(turns, "built"), sorted(set(turns.column("speaker_label").to_pylist()))) == (True, ["Speaker A", "Speaker B"])
@@ -94,9 +101,9 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
     assert [(c["chunk_id"], c["start"], c["end"]) for c in shots] == [(0, 0.0, 3.0), (1, 3.0, 6.0)]
     assert (round(soundtrack["duration"]), soundtrack["decoded"], soundtrack["audio"], soundtrack["cut"]) == (6, 6.0, True, None)
     assert (silent_page["audio"], silent_page["levels"]) == (False, b"")
-    assert (topics["built"], topics["layers"], topics["n_chunks"]) == (True, 2, 10)
+    assert (topics["built"], topics["layers"], topics["n_chunks"]) == (True, 2, 11)
     assert [t["name"] for t in topics["hierarchy"]["children"]] == ["Förvaltning", "Rättskipning", "Sjöfart"]
-    assert (graph["built"], graph["entities"], graph["relations"], graph["videos"]) == (True, 10, 9, 3)
+    assert (graph["built"], graph["entities"], graph["relations"], graph["videos"]) == (True, 10, 9, 4)
     assert [(c["doc_id"], c["title"]) for c in entity["clips"]] == [
         ("b2c8e5417d90a6f4", "Domboksregister 1688"),
         ("fe00cd746463ad2c", "Landskapshandlingar 1663"),

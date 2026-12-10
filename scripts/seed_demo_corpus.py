@@ -19,7 +19,11 @@ The three stamped datasets, in one warehouse:
 - ``<warehouse>$corpus``: page images. Three volumes of a few pages each, every page a drawn PNG with distinct prose and
   an FTS index, a thumbnail per volume, an atlas projection, a two-layer topic tree over the pages, a small knowledge
   graph of the people, places and works the pages name, and what sampling reads: a score column by the stand-in
-  endpoint's scorer (every fourth page of a volume unscored) and an embedding per page.
+  endpoint's scorer (every fourth page of a volume unscored) and an embedding per page. It also holds one large page
+  that the lakehouse's copy of the corpus does not: a 20000 x 14000 chart, wider than a GPU draws in one texture
+  (:data:`LARGE_SHEET`). A step of this seeder's own adds it (:func:`add_large_sheet`), because the lakehouse loader
+  writes each table once and never appends, so a page added to its definition could never reach a lakehouse already
+  loaded.
 - ``<warehouse>$recordings``: audio. Three short WAV recordings synthesized here, each a few seconds of two alternating
   voices, cut into timed segments with an FTS index, word alignments (the transcript window) and speaker turns (the
   speakers timeline).
@@ -41,9 +45,10 @@ Then run the media services with the declaration copied into ``<root>`` (`script
 image carries this file (`.docker/media.dockerfile`), and the chart's demo Job runs it there with ``--once`` into the
 volume its demo source reads (`chart/templates/demo.yaml`).
 
-Each stamped dataset is defined once (:data:`DATASETS`, each a :class:`DemoDataset`), and two writers write it: this seed,
-into its directory catalog with the descriptor stamped, and the lakehouse loader (`scripts/load_demo_lakehouse.py`),
-through a catalog's doors with none.
+Each stamped dataset's tables are defined once (:data:`DATASETS`, each a :class:`DemoDataset`), and two writers write
+them: this seed, into its directory catalog with the descriptor stamped, and the lakehouse loader
+(`scripts/load_demo_lakehouse.py`), through a catalog's doors with none. This seed then adds what only its own copy
+holds, each by a step with a marker of its own: the page corpus's query vectors and its large sheet.
 """
 
 from __future__ import annotations
@@ -60,7 +65,8 @@ import sys
 import wave
 from collections.abc import Callable, Generator, Mapping, Sequence
 from fractions import Fraction
-from functools import partial
+from functools import cache, partial
+from typing import Any
 
 import av
 import lance
@@ -78,10 +84,11 @@ from lance_namespace import (
     NamespaceAlreadyExistsError,
     TableNotFoundError,
 )
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, ConfigDict
 
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, Declared, TimeBaseColumns
+from workbench.lancekit.predicate import eq
 from workbench.naming import CATALOG_DELIMITER
 from workbench.stand_in_vectors import DIM as QUERY_VECTOR_DIM
 from workbench.stand_in_vectors import MODEL as QUERY_VECTOR_MODEL
@@ -259,6 +266,46 @@ def thumbnail(title: str) -> bytes:
     return _png(img)
 
 
+def sheet_image(title: str, width: int, height: int) -> bytes:
+    """Render a chart-like sheet: a border, a graticule, a sounding in every cell and a legend of ruled lines, every
+    measure scaled to ``width`` (the layout is drawn on a 2000-wide grid), so the same sheet drawn small is its thumbnail
+    and a zoom into the large one finds legible detail in every cell.
+
+    Drawn as a palette image (one byte a pixel, four colours) rather than RGB: at :data:`LARGE_SHEET_SIZE` an RGB canvas
+    alone is 840 MB, and drawing and encoding one peaked at 1,120 MB resident, past the demo Job's 1 GiB limit, while the
+    palette one peaks at about 300 MB (measured 2026-12-10, Pillow 13.0.0). A browser decodes an indexed PNG as it does
+    any other, to RGBA.
+    """
+    paper, ink, rule, label = 0, 1, 2, 3
+    img = Image.new("P", (width, height), paper)
+    img.putpalette([250, 248, 242, 70, 66, 62, 200, 195, 185, 60, 55, 50])
+    draw = ImageDraw.Draw(img)
+    unit = width / 2000
+    line = max(1, round(unit))
+    margin = round(40 * unit)
+    draw.rectangle([margin, margin, width - margin, height - margin], outline=rule, width=3 * line)
+    step = 100 * unit
+    columns, rows = int((width - 2 * margin) / step), int((height - 2 * margin) / step)
+    for i in range(1, columns + 1):
+        draw.line([margin + i * step, margin, margin + i * step, height - margin], fill=rule, width=line)
+    for j in range(1, rows + 1):
+        draw.line([margin, margin + j * step, width - margin, margin + j * step], fill=rule, width=line)
+    sounding = ImageFont.load_default(size=max(6, round(14 * unit)))
+    for i in range(1, columns):
+        for j in range(1, rows):
+            depth = hashlib.sha256(f"{i}:{j}".encode()).digest()[0] % 40 + 2
+            draw.text((margin + i * step + 4 * unit, margin + j * step + 4 * unit), str(depth), fill=label, font=sounding)
+    heading = ImageFont.load_default(size=max(6, round(36 * unit)))
+    draw.text((margin + 30 * unit, margin + 20 * unit), f"{title} ({width} x {height}, synthetic fixture)", fill=label, font=heading)
+    left, top = margin + 20 * unit, height - margin - 280 * unit
+    draw.rectangle([left, top, left + 600 * unit, height - margin - 20 * unit], fill=paper, outline=rule, width=line)
+    for row in range(5):
+        run = 560 if row % 4 != 3 else 320
+        y = top + (20 + row * 50) * unit
+        draw.rectangle([left + 20 * unit, y, left + (20 + run) * unit, y + 18 * unit], fill=ink)
+    return _png(img)
+
+
 def _png(img: Image.Image) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -368,85 +415,104 @@ def index_and_stamp(
     )
 
 
+#: The page corpus's ``chunks`` columns as a writer gives them, before its score and embedding (`_pages_table`).
+#: speech_id/chunk_id are INTEGERS: the viewer builds its frame filter with unquoted numeric literals. The page image is a
+#: blob v2 column (`lance.blob_field`, a real Arrow extension type), or the registry refuses the dataset. `image_mime` is
+#: the frames' type column: the viewer serves a frame by the first `*_mime` column beside its blob, else as image/jpeg.
+PAGE_COLUMNS = pa.schema(
+    [
+        pa.field("doc_id", pa.utf8()),
+        pa.field("speech_id", pa.int64()),
+        pa.field("chunk_id", pa.int64()),
+        # The frames capability selects a frame per chunk by `frame_idx` (0 = representative).
+        pa.field("frame_idx", pa.int64()),
+        lance.blob_field("image"),
+        pa.field("image_mime", pa.utf8()),
+        pa.field("caption", pa.utf8()),
+        pa.field("text", pa.utf8()),
+        pa.field("title", pa.utf8()),
+        # The atlas projection: `AtlasSpace` binds x/y/cluster to real columns.
+        pa.field("atlas_x", pa.float32()),
+        pa.field("atlas_y", pa.float32()),
+        pa.field("atlas_cluster", pa.int32()),
+        # The topic layers, broadest first: the search's `topic=` filter matches any of them.
+        pa.field("topic_l0", pa.utf8()),
+        pa.field("topic_l1", pa.utf8()),
+    ]
+)
+#: The doc-level table `document.table` points at: ONE row per document, since `/api/documents` pages it row for row.
+#: Its cover and thumbnail are page 0. `document.media_blob`, `mime`, `thumbnail` and `thumbnail_mime` each name a column
+#: of THIS table.
+DOCUMENT_COLUMNS = pa.schema(
+    [
+        pa.field("doc_id", pa.utf8()),
+        pa.field("title", pa.utf8()),
+        pa.field("n_chunks", pa.int32()),
+        lance.blob_field("image"),
+        pa.field("mime", pa.utf8()),
+        lance.blob_field("thumb"),
+        pa.field("thumb_mime", pa.utf8()),
+    ]
+)
+
+
+def _page_row(document: Mapping[str, Any], page_no: int, image: bytes, xy: tuple[float, float], cluster: int) -> dict[str, Any]:
+    """One page of ``document`` as a row of :data:`PAGE_COLUMNS`, its picture ``image`` and its atlas point ``xy`` in
+    ``cluster``."""
+    broad, fine = document["topics"][page_no]
+    return {
+        "doc_id": document["doc_id"],
+        "speech_id": page_no,
+        "chunk_id": page_no,
+        "frame_idx": 0,
+        "image": image,
+        "image_mime": "image/png",
+        "caption": f"{document['title']} · page {page_no + 1}",
+        "text": document["pages"][page_no],
+        "title": document["title"],
+        "atlas_x": xy[0],
+        "atlas_y": xy[1],
+        "atlas_cluster": cluster,
+        "topic_l0": broad,
+        "topic_l1": fine,
+    }
+
+
+def _pages_table(rows: Sequence[Mapping[str, Any]]) -> pa.Table:
+    """``rows`` of :data:`PAGE_COLUMNS` as a ``chunks`` table, with each page's score and embedding."""
+    columns = {name: [row[name] for row in rows] for name in PAGE_COLUMNS.names}
+    columns["image"] = lance.blob_array(columns["image"])
+    pages = pa.table(columns, schema=PAGE_COLUMNS)
+    sampling = _page_sampling_columns(pages)
+    return pages.append_column("model_score", sampling.column("model_score")).append_column("embedding", sampling.column("embedding"))
+
+
+def _documents_table(documents: Sequence[Mapping[str, Any]], covers: Sequence[bytes], thumbs: Sequence[bytes]) -> pa.Table:
+    """``documents`` as a ``documents`` table, each with its cover and thumbnail."""
+    columns = {
+        "doc_id": [d["doc_id"] for d in documents],
+        "title": [d["title"] for d in documents],
+        "n_chunks": [len(d["pages"]) for d in documents],
+        "image": lance.blob_array(list(covers)),
+        "mime": ["image/png"] * len(documents),
+        "thumb": lance.blob_array(list(thumbs)),
+        "thumb_mime": ["image/png"] * len(documents),
+    }
+    return pa.table(columns, schema=DOCUMENT_COLUMNS)
+
+
 def pages_dataset() -> DemoDataset:
     """The page-image dataset: ``chunks`` (one row per page, with its score and embedding), ``documents`` (one row per
-    volume), the topic tree, the knowledge graph and the descriptor."""
-    rows: list[dict] = []
-    for doc_index, document in enumerate(DOCUMENTS):
-        for page_no, prose in enumerate(document["pages"]):
-            x, y = _atlas_xy(doc_index, page_no)
-            rows.append(
-                {
-                    "doc_id": document["doc_id"],
-                    "speech_id": page_no,
-                    "chunk_id": page_no,
-                    "frame_idx": 0,
-                    "image": page_image(document["title"], page_no),
-                    "image_mime": "image/png",
-                    "caption": f"{document['title']} · page {page_no + 1}",
-                    "text": prose,
-                    "title": document["title"],
-                    "atlas_x": x,
-                    "atlas_y": y,
-                    "atlas_cluster": doc_index,
-                    "topic_l0": document["topics"][page_no][0],
-                    "topic_l1": document["topics"][page_no][1],
-                }
-            )
-    # speech_id/chunk_id are INTEGERS: the viewer builds its frame filter with unquoted numeric literals. The page image
-    # is a blob v2 column (`lance.blob_field`, a real Arrow extension type), or the registry refuses the dataset.
-    # `image_mime` is the frames' type column: the viewer serves a frame by the first `*_mime` column beside its blob,
-    # else as image/jpeg.
-    chunks = pa.schema(
+    volume), the topic tree, the knowledge graph and the descriptor. The large sheet is not in it: a step of the seeder's
+    own adds it (`add_large_sheet`)."""
+    pages = _pages_table(
         [
-            pa.field("doc_id", pa.utf8()),
-            pa.field("speech_id", pa.int64()),
-            pa.field("chunk_id", pa.int64()),
-            # The frames capability selects a frame per chunk by `frame_idx` (0 = representative).
-            pa.field("frame_idx", pa.int64()),
-            lance.blob_field("image"),
-            pa.field("image_mime", pa.utf8()),
-            pa.field("caption", pa.utf8()),
-            pa.field("text", pa.utf8()),
-            pa.field("title", pa.utf8()),
-            # The atlas projection: `AtlasSpace` binds x/y/cluster to real columns.
-            pa.field("atlas_x", pa.float32()),
-            pa.field("atlas_y", pa.float32()),
-            pa.field("atlas_cluster", pa.int32()),
-            # The topic layers, broadest first: the search's `topic=` filter matches any of them.
-            pa.field("topic_l0", pa.utf8()),
-            pa.field("topic_l1", pa.utf8()),
+            _page_row(document, page_no, page_image(document["title"], page_no), _atlas_xy(doc_index, page_no), doc_index)
+            for doc_index, document in enumerate(DOCUMENTS)
+            for page_no in range(len(document["pages"]))
         ]
     )
-    columns = {name: [row[name] for row in rows] for name in chunks.names}
-    columns["image"] = lance.blob_array(columns["image"])
-    pages = pa.table(columns, schema=chunks)
-    sampling = _page_sampling_columns(pages)
-    pages = pages.append_column("model_score", sampling.column("model_score")).append_column("embedding", sampling.column("embedding"))
-
-    # The doc-level table `document.table` points at: ONE row per document, since `/api/documents` pages it row for row.
-    # Its cover and thumbnail are page 0. `document.media_blob`, `mime`, `thumbnail` and `thumbnail_mime` each name a
-    # column of THIS table.
-    documents = pa.schema(
-        [
-            pa.field("doc_id", pa.utf8()),
-            pa.field("title", pa.utf8()),
-            pa.field("n_chunks", pa.int32()),
-            lance.blob_field("image"),
-            pa.field("mime", pa.utf8()),
-            lance.blob_field("thumb"),
-            pa.field("thumb_mime", pa.utf8()),
-        ]
-    )
-    doc_columns = {
-        "doc_id": [d["doc_id"] for d in DOCUMENTS],
-        "title": [d["title"] for d in DOCUMENTS],
-        "n_chunks": [len(d["pages"]) for d in DOCUMENTS],
-        "image": lance.blob_array([page_image(d["title"], 0) for d in DOCUMENTS]),
-        "mime": ["image/png"] * len(DOCUMENTS),
-        "thumb": lance.blob_array([thumbnail(d["title"]) for d in DOCUMENTS]),
-        "thumb_mime": ["image/png"] * len(DOCUMENTS),
-    }
+    documents = _documents_table(DOCUMENTS, [page_image(d["title"], 0) for d in DOCUMENTS], [thumbnail(d["title"]) for d in DOCUMENTS])
 
     # Built through the model the registry reads it with, so a malformed descriptor fails here, at seed time.
     declared = Declared.model_validate(
@@ -484,7 +550,7 @@ def pages_dataset() -> DemoDataset:
         }
     )
     return DemoDataset(
-        tables={"chunks": pages, "documents": pa.table(doc_columns, schema=documents), "topics": _topics(), **_graph()},
+        tables={"chunks": pages, "documents": documents, "topics": _topics(DOCUMENTS), **_graph()},
         text_table="chunks",
         declared=declared,
     )
@@ -573,11 +639,11 @@ def add_page_sampling(client: LanceNamespace, namespace: list[str]) -> bool:
     return True
 
 
-def _topics() -> pa.Table:
-    """The page corpus's topic tree: the one row the viewer's topics door reads (`layers`, `n_chunks`, and the hierarchy
-    as JSON), each leaf valued by its pages, so the treemap's areas sum to the corpus."""
+def _topics(documents: Sequence[Mapping[str, Any]]) -> pa.Table:
+    """The topic tree of a page corpus holding ``documents``: the one row the viewer's topics door reads (`layers`,
+    `n_chunks`, and the hierarchy as JSON), each leaf valued by its pages, so the treemap's areas sum to the corpus."""
     counts: dict[str, dict[str, int]] = {}
-    for document in DOCUMENTS:
+    for document in documents:
         for broad, fine in document["topics"]:
             counts.setdefault(broad, {}).setdefault(fine, 0)
             counts[broad][fine] += 1
@@ -585,7 +651,7 @@ def _topics() -> pa.Table:
         "name": TOPIC_ROOT,
         "children": [{"name": broad, "children": [{"name": fine, "value": n} for fine, n in fines.items()]} for broad, fines in counts.items()],
     }
-    pages = sum(len(document["pages"]) for document in DOCUMENTS)
+    pages = sum(len(document["pages"]) for document in documents)
     schema = pa.schema([pa.field("layers", pa.int32()), pa.field("n_chunks", pa.int64()), pa.field("hierarchy", pa.utf8())])
     row = {"layers": 2, "n_chunks": pages, "hierarchy": json.dumps(hierarchy, ensure_ascii=False)}
     return pa.Table.from_pylist([row], schema=schema)
@@ -600,14 +666,22 @@ def chunk_id(doc_index: int, page_no: int) -> str:
     return f"{DOCUMENTS[doc_index]['doc_id']}:{page_no}"
 
 
+def _kg_chunk(document: Mapping[str, Any], page_no: int) -> dict[str, Any]:
+    """A page of ``document`` as a row of the knowledge graph's chunks, a page having no time span."""
+    return {
+        "chunk_id": f"{document['doc_id']}:{page_no}",
+        "doc_id": document["doc_id"],
+        "start_s": 0.0,
+        "end_s": 0.0,
+        "text": document["pages"][page_no],
+        "title": document["title"],
+    }
+
+
 def _graph() -> dict[str, pa.Table]:
     """The page corpus's knowledge graph, as the viewer's graph doors read it: ``kg_entities``, ``kg_chunks`` (one per page,
     a page having no time span), ``kg_mentions`` (entity → chunk) and ``kg_relationships`` (entity → entity)."""
-    chunks = [
-        {"chunk_id": chunk_id(d, p), "doc_id": document["doc_id"], "start_s": 0.0, "end_s": 0.0, "text": prose, "title": document["title"]}
-        for d, document in enumerate(DOCUMENTS)
-        for p, prose in enumerate(document["pages"])
-    ]
+    chunks = [_kg_chunk(document, p) for document in DOCUMENTS for p in range(len(document["pages"]))]
     entities = [{"entity_id": _entity_id(name), "name": name, "entity_type": kind, "mention_count": len(pages)} for name, kind, pages in ENTITIES]
     mentions = [{"source_entity_id": _entity_id(name), "target_chunk_id": chunk_id(d, p)} for name, _, pages in ENTITIES for d, p in pages]
     relationships = [
@@ -925,6 +999,7 @@ def seed(client: LanceNamespace, connection: lancedb.DBConnection, warehouse: st
     for name, build in DATASETS.items():
         seed_dataset(client, connection, [warehouse, name], build())
     add_page_query_vectors(client, [warehouse, PAGES])
+    add_large_sheet(client, [warehouse, PAGES])
     return [CATALOG_DELIMITER.join([warehouse, name]) for name in DATASETS]
 
 
@@ -1177,6 +1252,8 @@ def main() -> None:
         PAGE_SAMPLING_MARKER: partial(_seed_page_sampling, client, [DEFAULT_WAREHOUSE, PAGES]),
         PAGE_VECTORS_MARKER: partial(_seed_page_query_vectors, client, [DEFAULT_WAREHOUSE, PAGES]),
         TIME_BASES_MARKER: partial(_seed_time_bases, client, DEFAULT_WAREHOUSE),
+        # After the corpus's columns, so the sheet's page carries every column the table holds.
+        LARGE_SHEET_MARKER: partial(_seed_large_sheet, client, [DEFAULT_WAREHOUSE, PAGES]),
     }
     if once:
         with seeding(root):
@@ -1187,6 +1264,7 @@ def main() -> None:
                 PAGE_SAMPLING_MARKER: partial(_page_sampling_present, client, [DEFAULT_WAREHOUSE, PAGES]),
                 PAGE_VECTORS_MARKER: partial(_page_query_vectors_present, client, [DEFAULT_WAREHOUSE, PAGES]),
                 TIME_BASES_MARKER: partial(_time_bases_present, client, DEFAULT_WAREHOUSE),
+                LARGE_SHEET_MARKER: partial(_large_sheet_present, client, [DEFAULT_WAREHOUSE, PAGES]),
             }
             _adopt_whole_volume_marker(root, present)
             _write(root, writers, once=True)
@@ -1210,6 +1288,91 @@ PAGE_VECTORS_MARKER = f"lakehouse-{PAGES}-vectors"
 def _seed_page_query_vectors(client: LanceNamespace, namespace: list[str]) -> str:
     wrote = add_page_query_vectors(client, namespace)
     return f"lakehouse {CATALOG_DELIMITER.join(namespace)} query vectors ({'added to its rows' if wrote else 'already there'})"
+
+
+#: The page corpus's large picture: a document of one sheet, a chart in the corpus's own shipping topic. 20000 x 14000 is
+#: wider than the GB10's `maxTextureDimension2D` (16384), and its texels with their mipmaps (20000 x 14000 x 4 x 4/3,
+#: about 1.49 GB) pass the image stage's 1 GiB (`frontend/app/src/lib/media/image/picture.ts`, `PICTURE_BYTES`), so the
+#: stage must decode it smaller, to 16384 x 11468, and say "Shown at 16384 x 11468 of 20000 x 14000 pixels": both of its
+#: checks refuse it at once. It is also the size #65's readings opened (`docs/PERFORMANCE.md`), so the live sheet and
+#: those readings are the same case. One sheet is enough: a picture under 16384 a side but past 1 GiB would exercise the
+#: byte check alone, which the browser suite already does with the bound lowered.
+LARGE_SHEET: dict[str, Any] = {
+    "doc_id": "c5d17e0a3f9b2864",
+    "title": "Karta af Hamnen och Farleden 1705",
+    "pages": ["Karta över hamnen och farleden med djuplodningar, skär och fyrar, ritad i stort format."],
+    "topics": [("Sjöfart", "Kartor")],
+}
+LARGE_SHEET_SIZE = (20_000, 14_000)
+#: Its gallery tile, the same sheet drawn small (never decoded from the large one).
+LARGE_SHEET_THUMB = (240, 168)
+#: Its point in the atlas, a cluster of its own at the centre, apart from the three volumes on the unit circle.
+LARGE_SHEET_XY = (0.0, 0.0)
+
+#: The marker of the page corpus's large sheet, a step of its own after the corpus's columns.
+LARGE_SHEET_MARKER = f"lakehouse-{PAGES}-large-sheet"
+
+
+def _large_sheet_missing(client: LanceNamespace, namespace: list[str]) -> list[str]:
+    """The tables of the page corpus under ``namespace`` that do not yet hold the large sheet as `add_large_sheet` writes
+    it: its page in ``chunks`` with every index covering it, its document in ``documents``, its page in ``kg_chunks``,
+    and its leaf in ``topics``."""
+    doc = eq("doc_id", LARGE_SHEET["doc_id"])
+    missing: list[str] = []
+    chunks = lance.dataset(namespace_client=client, table_id=[*namespace, "chunks"])
+    if chunks.count_rows(filter=doc) == 0 or any(chunks.stats.index_stats(index.name)["num_unindexed_rows"] for index in chunks.describe_indices()):
+        missing.append("chunks")
+    missing.extend(
+        table for table in ("documents", "kg_chunks") if lance.dataset(namespace_client=client, table_id=[*namespace, table]).count_rows(filter=doc) == 0
+    )
+    if lance.dataset(namespace_client=client, table_id=[*namespace, "topics"]).to_table().to_pylist() != _topics([*DOCUMENTS, LARGE_SHEET]).to_pylist():
+        missing.append("topics")
+    return missing
+
+
+def add_large_sheet(client: LanceNamespace, namespace: list[str]) -> list[str]:
+    """Give the page corpus under ``namespace`` its large sheet (:data:`LARGE_SHEET`) where a table lacks it: its page
+    appended to ``chunks`` (Lance's `insert`, with every column the table holds, its query vector among them) and the
+    table's indexes brought over it (`optimize_indices`: `lance_docs` guide/full_text_search.md, "dataset.insert(new_rows)"
+    then "dataset.optimize.optimize_indices"), its document and its graph chunk appended, and the topic tree's one row
+    replaced by one that counts it (`merge_insert` on ``layers``). The rows already there keep their keys, row ids and
+    data files, so the items sent from them stay valid. The tables it wrote to."""
+    missing = _large_sheet_missing(client, namespace)
+    if not missing:
+        return []
+    doc = eq("doc_id", LARGE_SHEET["doc_id"])
+    # Drawn at most once, and only for a table that lacks the sheet's picture (not for an index left behind).
+    picture = cache(partial(sheet_image, LARGE_SHEET["title"], *LARGE_SHEET_SIZE))
+    if "chunks" in missing:
+        chunks = lance.dataset(namespace_client=client, table_id=[*namespace, "chunks"])
+        if chunks.count_rows(filter=doc) == 0:
+            page = _pages_table([_page_row(LARGE_SHEET, 0, picture(), LARGE_SHEET_XY, len(DOCUMENTS))])
+            if QUERY_VECTOR_COLUMN in chunks.schema.names:
+                page = page.append_column(QUERY_VECTOR_COLUMN, _page_query_vectors(page).column(QUERY_VECTOR_COLUMN))
+            chunks.insert(page.select(chunks.schema.names))
+        lance.dataset(namespace_client=client, table_id=[*namespace, "chunks"]).optimize.optimize_indices()
+    if "documents" in missing:
+        thumb = sheet_image(LARGE_SHEET["title"], *LARGE_SHEET_THUMB)
+        lance.dataset(namespace_client=client, table_id=[*namespace, "documents"]).insert(_documents_table([LARGE_SHEET], [picture()], [thumb]))
+    if "kg_chunks" in missing:
+        kg_chunks = lance.dataset(namespace_client=client, table_id=[*namespace, "kg_chunks"])
+        kg_chunks.insert(pa.Table.from_pylist([_kg_chunk(LARGE_SHEET, 0)], schema=kg_chunks.schema))
+    if "topics" in missing:
+        topics = lance.dataset(namespace_client=client, table_id=[*namespace, "topics"])
+        topics.merge_insert("layers").when_matched_update_all().when_not_matched_insert_all().execute(_topics([*DOCUMENTS, LARGE_SHEET]))
+    return missing
+
+
+def _seed_large_sheet(client: LanceNamespace, namespace: list[str]) -> str:
+    wrote = add_large_sheet(client, namespace)
+    return f"lakehouse {CATALOG_DELIMITER.join(namespace)} large sheet ({'added to ' + ', '.join(wrote) if wrote else 'already there'})"
+
+
+def _large_sheet_present(client: LanceNamespace, namespace: list[str]) -> bool:
+    try:
+        return not _large_sheet_missing(client, namespace)
+    except (LanceNamespaceError, OSError, ValueError, KeyError):
+        return False
 
 
 class DemoTimeBase(BaseModel):

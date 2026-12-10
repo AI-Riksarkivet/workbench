@@ -96,6 +96,7 @@ def test_a_volume_an_earlier_seeder_filled_gets_the_datasets_it_lacks_and_keeps_
     assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
         "archive",
         "lakehouse-corpus",
+        "lakehouse-corpus-large-sheet",
         "lakehouse-corpus-sampling",
         "lakehouse-corpus-vectors",
         "lakehouse-films",
@@ -116,10 +117,11 @@ def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:
 
     assert [r.returncode for r in runs] == [0, 0], [r.stderr for r in runs]
     written = sorted(line for r in runs for line in r.stdout.splitlines() if line.startswith("seeded"))
-    assert len(written) == 9 and len(set(written)) == 9, written
+    assert len(written) == 10 and len(set(written)) == 10, written
     assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
         "archive",
         "lakehouse-corpus",
+        "lakehouse-corpus-large-sheet",
         "lakehouse-corpus-sampling",
         "lakehouse-corpus-vectors",
         "lakehouse-films",

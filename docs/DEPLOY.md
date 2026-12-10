@@ -257,7 +257,11 @@ of its whole rendered pod template (which a Job cannot change in place), so an u
 it as it is, and one that changes anything starts a new Job that writes only the demo datasets the volume lacks (each
 written dataset has its marker under `.seeded.d/` on the volume) and leaves every other as it is. The claim carries
 `helm.sh/resource-policy: keep`: an uninstall leaves the data, a reinstall from git adopts it, and only deleting the
-claim (or `make undeploy-dev`, which deletes the namespace) seeds again. Its readers are four of the dev Dex's demo
+claim (or `make undeploy-dev`, which deletes the namespace) seeds again. The corpus holds one large picture beside its
+volumes, the 20000 × 14000 chart "Karta af Hamnen och Farleden 1705", wider than the GPU draws in one texture, which the
+image stage shows smaller with its note "Shown at … of 20000 × 14000 pixels"; a step of the seeder's own adds it (its
+marker `lakehouse-corpus-large-sheet`), so a volume seeded before it gains it in place, and the lakehouse's demo
+namespace does not hold it. Its readers are four of the dev Dex's demo
 people (alice, bob, carol and dave, as `dex~<user id>`), granted `reader` on `source:demo` by the model writer; erin is
 left out on purpose, so a signed-in person who is not a reader is refused the demo's list entry, its rows, its signed
 links and its search, and that refusal can be read back on the cluster.
