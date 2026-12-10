@@ -1,6 +1,6 @@
-import { ColorMatrixFilter, ImageSource, Sprite, Texture, type Application } from 'pixi.js';
+import type { Application } from 'pixi.js';
 import type { FrameMeter } from '#lib/gpu/frame.ts';
-import { perfWorkBegan, perfWorked } from '#lib/gpu/perf.ts';
+import type { PictureStage } from './picture.ts';
 
 /** The part of the picture the view shows, in image pixels. */
 export interface ViewportBounds {
@@ -10,36 +10,35 @@ export interface ViewportBounds {
 	height: number;
 }
 
-/** Ask the server WHY an image failed, once, after `<img>` has already given up.
- *
- *  `<img>.onerror` exposes neither status nor body, so this re-requests the same URL purely to read
- *  them. It is diagnosis, not a retry: the result is only ever used to build the message. If even
- *  this fails, say the plain thing rather than inventing a cause.
- */
-async function explain(url: string): Promise<string> {
+/** The picture's bytes at `url`. A refusal is said in the server's own words (its status and `detail`), and a
+ *  request that never got an answer says so plainly rather than inventing a cause. */
+async function fetchPicture(url: string): Promise<Blob> {
+	let res: Response;
 	try {
-		const res = await fetch(url);
-		if (res.ok) {
-			// It answers fine on a second look, so the failure was the DECODE — the bytes are not an
-			// image the browser understands. Naming the content type is what makes that actionable
-			// (an HTML error page and a truncated TIFF both fail here, and they need different fixes).
-			return `image could not be decoded (server sent ${res.headers.get('content-type') ?? 'no content-type'}): ${url}`;
-		}
+		res = await fetch(url);
+	} catch {
+		throw new Error(`Failed to load image: ${url}`);
+	}
+	if (!res.ok) {
 		const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
 		const detail = typeof body?.detail === 'string' ? body.detail : res.statusText;
-		return `${res.status} ${detail} — ${url}`;
-	} catch {
-		return `Failed to load image: ${url}`;
+		throw new Error(`${res.status} ${detail} — ${url}`);
 	}
+	return res.blob();
 }
 
 /**
- * A still on a WebGPU Pixi stage: loaded, fitted to the view, zoomed and panned. It knows nothing of what is drawn
- * over it; a layer that draws in image space reads the view through `onViewportChange`.
+ * The image stage's view and its gestures: the picture (`picture.ts`, the workbench's own renderer on the app's device)
+ * loaded, fitted to the view, zoomed and panned; and the pixi stage of the
+ * labels above it (`app`), whose canvas takes the pointer and whose stage follows the same view. It knows nothing of
+ * what is drawn over the picture; a layer that draws in image space reads the view through `onViewportChange`.
+ *
+ * Every frame of the stage is drawn by the picture stage (`PictureStage.draw`): its pass, then the labels' pixi render
+ * as a layer of it, in the same task.
  */
 export class ImagePlugin {
 	private app: Application;
-	private sprite: Sprite | null = null;
+	readonly picture: PictureStage;
 	private dragging = false;
 	private lastX = 0;
 	private lastY = 0;
@@ -49,6 +48,8 @@ export class ImagePlugin {
 	private touches = new Map<number, { x: number; y: number }>();
 	/** The distance between the two touch points at the pinch's last step. */
 	private pinchDistance = 0;
+	/** Whether a picture or a video's frame is shown. */
+	private shown = false;
 
 	zoom = 1;
 	panX = 0;
@@ -58,8 +59,6 @@ export class ImagePlugin {
 	/** The loaded still image (null for video-frame backdrops) — the pixel source the
 	 *  magnetic tool reads for corner detection. */
 	private _imageElement: HTMLImageElement | null = null;
-	/** Reused across adjustments so we don't leak a filter per call */
-	private colorFilter: ColorMatrixFilter | null = null;
 
 	onViewportChange?: (bounds: ViewportBounds) => void;
 	/** The performance readout's meter (`#lib/gpu/frame.ts`): a redraw of the stage is timed from its top. Null while the
@@ -69,8 +68,9 @@ export class ImagePlugin {
 	onFit?: (width: number, height: number) => void;
 	canPan?: () => boolean;
 
-	constructor(app: Application) {
+	constructor(app: Application, picture: PictureStage) {
 		this.app = app;
+		this.picture = picture;
 		// GPU-accelerated transforms for the viewport container
 		app.stage.isRenderGroup = true;
 		this.setupEvents();
@@ -79,106 +79,56 @@ export class ImagePlugin {
 	/** Counts the loads begun: a load that a later one overtook while its picture was in flight is dropped. */
 	private loadSeq = 0;
 
+	/** Load the picture at `url` and show it, fitted: resolves once it is drawn. Its size is read from the loaded `<img>`
+	 *  before any texture is made (`PictureStage.showStill`). */
 	async load(url: string): Promise<void> {
 		const seq = ++this.loadSeq;
-		const img = new Image();
-		img.crossOrigin = 'anonymous';
-		await new Promise<void>((resolve, reject) => {
-			img.onload = () => resolve();
-			// `<img>` is kept for the HAPPY path — it streams and decodes natively, and nothing here
-			// beats it. But its `onerror` carries NO status and NO body by design, so a server that
-			// answered a perfectly clear `404 {"detail": "dataset 'demo' not found"}` would reach the
-			// person as "Failed to load image: <url>". So a FAILURE pays one extra request to find out
-			// why. The happy path pays nothing.
-			img.onerror = () => {
-				void explain(url).then((why) => reject(new Error(why)));
-			};
-			img.src = url;
-		});
+		// The bytes are fetched, not handed to an `<img>` by URL: the picture's texture is decoded from them by
+		// `createImageBitmap` off the main thread (`picture.ts`), and the `<img>` (its size, and the magnetic tool's
+		// pixel source) reads the same bytes, so the picture is downloaded once.
+		const bytes = await fetchPicture(url);
 		if (seq !== this.loadSeq) return;
-		const began = perfWorkBegan();
-		const bitmap = await createImageBitmap(img);
-		perfWorked('imageDecodes', began);
-		if (seq !== this.loadSeq) {
-			bitmap.close();
-			return;
+		const img = new Image();
+		const local = URL.createObjectURL(bytes);
+		try {
+			await new Promise<void>((resolve, reject) => {
+				img.onload = () => resolve();
+				// The server answered, so a failure here is the decode: the bytes are not a picture the browser reads.
+				// Naming the content type makes that actionable (an HTML error page and a truncated TIFF both fail
+				// here, and they need different fixes).
+				img.onerror = () =>
+					reject(
+						new Error(
+							`image could not be decoded (server sent ${bytes.type || 'no content-type'}): ${url}`,
+						),
+					);
+				img.src = local;
+			});
+		} finally {
+			// A loaded `<img>` keeps its pixels when its address is released.
+			URL.revokeObjectURL(local);
 		}
-		this.showStill(img, bitmap);
-	}
-
-	/** The `ImageBitmap` the still's texture holds, closed when the still is replaced or the stage destroyed. */
-	private bitmap: ImageBitmap | null = null;
-
-	/**
-	 * Show a decoded still as the picture. Its texture holds an `ImageBitmap` of it, which pixi's WebGPU renderer
-	 * hands to `copyExternalImageToTexture` as it is; an `<img>` it would first draw into a 2D canvas and replace,
-	 * warning that it did (pixi's `gpuUploadImageSource`). The `<img>` is kept as the magnetic tool's pixel source.
-	 */
-	private showStill(img: HTMLImageElement, bitmap: ImageBitmap): void {
-		this.dropPicture();
-		this.bitmap = bitmap;
-		this.sprite = new Sprite(Texture.from(bitmap));
+		if (seq !== this.loadSeq) return;
+		this.stopVideo();
+		await this.picture.showStill(img, bytes, () => seq === this.loadSeq);
+		if (seq !== this.loadSeq) return;
+		this.shown = true;
 		this.imageWidth = img.naturalWidth;
 		this.imageHeight = img.naturalHeight;
 		this._imageElement = img;
-
-		// Add as bottom layer on stage
-		this.app.stage.addChildAt(this.sprite, 0);
 		this.fitToViewport();
 	}
 
-	/**
-	 * Take the picture off the stage and free its texture, its source's GPU memory and the bitmap it held. The source is
-	 * unloaded, not destroyed: pixi keeps every batch's texture bind group in a module-wide cache it never prunes
-	 * (`getTextureBatchBindGroup`), and from 8.23 a source or sampler destroyed while such a group holds it is warned
-	 * about as a bug. Unloading frees its GPU texture all the same and re-keys the group; the source object itself is
-	 * left to the garbage collector with its resource let go.
-	 */
-	private dropPicture(): void {
+	/** Stop following a video's own events (`attachVideo`). */
+	private stopVideo(): void {
 		this.stopFrameEvents?.();
 		this.stopFrameEvents = null;
-		if (this.sprite) {
-			this.app.stage.removeChild(this.sprite);
-			const source = this.sprite.texture.source;
-			this.sprite.destroy({ texture: true, textureSource: false });
-			source.unload();
-			this.sprite = null;
-		}
-		this.bitmap?.close();
-		this.bitmap = null;
+		this.video = null;
 	}
 
 	/** The loaded still image, or null when the backdrop is a video frame. */
 	get imageElement(): HTMLImageElement | null {
 		return this._imageElement;
-	}
-
-	/**
-	 * Load image from Arrow Binary column data (zero-copy path).
-	 * The bytes go from Arrow buffer → Blob → ObjectURL → Image → GPU texture.
-	 * No extra HTTP request, no separate endpoint.
-	 */
-	async loadFromBytes(bytes: Uint8Array, mimeType = 'image/png'): Promise<void> {
-		// Ensure we have a proper ArrayBuffer-backed view for the Blob constructor
-		const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-		const blob = new Blob([buffer as ArrayBuffer], { type: mimeType });
-		const url = URL.createObjectURL(blob);
-
-		try {
-			const img = new Image();
-			await new Promise<void>((resolve, reject) => {
-				img.onload = () => resolve();
-				img.onerror = () => reject(new Error('Failed to load image from Arrow binary data'));
-				img.src = url;
-			});
-
-			const began = perfWorkBegan();
-			const bitmap = await createImageBitmap(img);
-			perfWorked('imageDecodes', began);
-			this.showStill(img, bitmap);
-		} finally {
-			URL.revokeObjectURL(url);
-		}
 	}
 
 	/** The video drawn as the picture, when the stage shows one. */
@@ -188,18 +138,15 @@ export class ImagePlugin {
 	private stopFrameEvents: (() => void) | null = null;
 
 	/**
-	 * Show a video as the picture: its decoded frame is the sprite's texture, through a pixi `ImageSource` over the element,
-	 * whose WebGPU upload copies the element's current frame into the texture (`copyExternalImageToTexture`, the same upload
-	 * pixi's `VideoSource` makes), so zoom, pan and every layer over the stage work on the frame as on a still. Not a
-	 * `VideoSource`: its `destroy` pauses the element, empties its `src` and reloads it, and the element is the holder's,
-	 * which outlives this stage (a new link to the same video, a stage mounted again). The stage renders on demand (its
-	 * ticker is stopped): the holder calls `showVideoFrame` for each frame it presents (`requestVideoFrameCallback`) and
-	 * after each seek. Resolves once the element's metadata is read.
+	 * Show a video as the picture: each frame it presents is copied into the picture's texture
+	 * (`PictureStage.copyVideoFrame`), so zoom, pan, the sliders and every layer over the stage work on the frame as on a
+	 * still. The element is the holder's and outlives this stage (a new link to the same video, a stage mounted again):
+	 * nothing here pauses or empties it. The stage draws on demand: the holder calls `showVideoFrame` for each frame it
+	 * presents (`requestVideoFrameCallback`) and after each seek. Resolves once the element's metadata is read.
 	 *
-	 * The sprite stays hidden until the element has a frame of its own size (`hasFrame`): pixi uploads a texture's source
-	 * the first time a render draws it, and an element with no current frame (metadata only, between sources, or no
-	 * video track) is a copy the GPU refuses and a texture sized to nothing. Its first frame shows the sprite, from the
-	 * holder's call or from the element's own `loadeddata` and `resize`.
+	 * Nothing is drawn until the element has a frame of its own size: an element with no current frame (metadata only,
+	 * between sources, or no video track) is a copy the GPU refuses. Its first frame is shown from the holder's call or
+	 * from the element's own `loadeddata` and `resize`.
 	 */
 	async attachVideo(video: HTMLVideoElement): Promise<void> {
 		const seq = ++this.loadSeq;
@@ -224,21 +171,13 @@ export class ImagePlugin {
 			});
 		}
 		if (seq !== this.loadSeq) return;
-		this.dropPicture();
-		const source = new ImageSource({
-			resource: video,
-			width: Math.max(1, video.videoWidth),
-			height: Math.max(1, video.videoHeight),
-			alphaMode: 'premultiply-alpha-on-upload',
-		});
-		this.sprite = new Sprite(new Texture({ source }));
-		this.sprite.visible = false;
+		this.stopVideo();
+		this.picture.attachVideo(video);
+		this.shown = false;
 		this.video = video;
 		this.imageWidth = video.videoWidth;
 		this.imageHeight = video.videoHeight;
 		this._imageElement = null; // a video frame: the corner tools' still-image source does not apply
-		this.app.stage.addChildAt(this.sprite, 0);
-		if (video.videoWidth > 0 && video.videoHeight > 0) this.fitToViewport();
 		const show = (): void => this.showVideoFrame();
 		video.addEventListener('loadeddata', show);
 		video.addEventListener('resize', show);
@@ -250,41 +189,35 @@ export class ImagePlugin {
 	}
 
 	/**
-	 * Upload the video's current frame to the picture's texture and draw it; nothing while the element has no frame,
-	 * and the frame shown last stays.
+	 * Copy the video's current frame into the picture's texture and draw the stage; nothing while the element has no
+	 * frame, and the frame shown last stays.
 	 *
 	 * `over` is what the holder draws over the frame at that frame's time (a labeling layer's shapes at the playhead).
-	 * It runs after the upload with the stage's renders held, and the frame and everything it changed are drawn in ONE
-	 * render: a layer renders whenever it changes, and each of those renders alone would draw the whole stage, the
-	 * picture included, once more per presented frame.
+	 * It runs after the copy with the labels' renders held, and the frame and everything it changed are drawn in ONE
+	 * frame of the stage: a layer renders whenever it changes, and each of those renders alone would draw the labels
+	 * once more per presented frame.
 	 */
 	showVideoFrame(over?: () => void): void {
-		const video = this.video;
-		const sprite = this.sprite;
-		if (!video || !sprite || !hasFrame(video)) {
+		const meter = this.meter;
+		meter?.begin();
+		const copied = this.video ? this.picture.copyVideoFrame() : null;
+		if (!copied) {
+			meter?.abandon();
 			over?.();
 			return;
 		}
-		const meter = this.meter;
-		const began = meter ? performance.now() : 0;
-		const source = sprite.texture.source;
-		const width = video.videoWidth;
-		const height = video.videoHeight;
-		if (source.width !== width || source.height !== height || !sprite.visible) {
-			source.resize(width, height);
-			this.imageWidth = width;
-			this.imageHeight = height;
-			sprite.visible = true;
-			if (!this.viewMoved) this.fitToViewport();
+		if (copied.width !== this.imageWidth || copied.height !== this.imageHeight || !this.shown) {
+			this.imageWidth = copied.width;
+			this.imageHeight = copied.height;
+			this.shown = true;
+			if (!this.viewMoved) this.fit();
 		}
-		source.update();
+		this.placeView();
 		if (over) this.withRendersHeld(over);
-		meter?.begin(began);
-		this.app.render();
-		meter?.abandon();
+		this.picture.draw();
 	}
 
-	/** Run `work` with the stage's `render` answering nothing: whoever called it renders once when `work` is done. The
+	/** Run `work` with the labels' `render` answering nothing: whoever called it renders once when `work` is done. The
 	 *  stand-in is the app's own property over its class's method, and is taken off again whatever `work` does. */
 	private withRendersHeld(work: () => void): void {
 		const app = this.app;
@@ -305,7 +238,13 @@ export class ImagePlugin {
 	fitBottom = 0;
 
 	fitToViewport(): void {
-		if (!this.sprite) return;
+		if (!this.shown) return;
+		this.fit();
+		this.applyTransform();
+	}
+
+	/** Fit the picture to the view, drawing nothing: the caller draws. */
+	private fit(): void {
 		this.viewMoved = false;
 
 		const vw = this.app.screen.width;
@@ -319,8 +258,6 @@ export class ImagePlugin {
 		this.zoom = scale;
 		this.panX = pad + (width - this.imageWidth * scale) / 2;
 		this.panY = pad + (height - this.imageHeight * scale) / 2;
-
-		this.applyTransform();
 		this.onFit?.(vw, vh);
 	}
 
@@ -337,17 +274,33 @@ export class ImagePlugin {
 
 	destroy(): void {
 		this.removeEvents();
-		this.dropPicture();
+		this.stopVideo();
 	}
 
+	/** Put the view on the labels' pixi stage and on the picture, and tell the layers. */
+	private placeView(): void {
+		const stage = this.app.stage;
+		stage.scale.set(this.zoom);
+		stage.position.set(this.panX, this.panY);
+		this.picture.setView(
+			[this.zoom, 0],
+			[0, this.zoom],
+			[this.panX, this.panY],
+			[Math.max(1, this.imageWidth), Math.max(1, this.imageHeight)],
+		);
+		this.onViewportChange?.(this.getViewportBounds());
+	}
+
+	/** Draw the stage at the view as it is now: one frame, the picture's pass and the labels above it. */
 	private applyTransform(): void {
 		this.meter?.begin();
-		this.app.stage.scale.set(this.zoom);
-		this.app.stage.position.set(this.panX, this.panY);
-		this.onViewportChange?.(this.getViewportBounds());
-		// Render on demand — no continuous ticker
-		this.app.render();
-		this.meter?.abandon();
+		this.placeView();
+		this.picture.draw();
+	}
+
+	/** Draw the stage again with no change to the view (its canvas resized, or the view set by hand). */
+	redraw(): void {
+		this.applyTransform();
 	}
 
 	private get canvas(): HTMLCanvasElement {
@@ -494,26 +447,12 @@ export class ImagePlugin {
 		// Double-click intentionally does nothing — use the zoom controls to reset view
 	};
 
-	/** Apply image adjustments via ColorMatrixFilter */
+	/** The sliders, each 1 for the picture as it is: one uniform written and the picture's pass drawn, the labels' canvas
+	 *  above it left as it is. */
 	setImageAdjustments(brightness: number, contrast: number, saturation: number): void {
-		if (!this.sprite) return;
-
-		// All at defaults (1.0) — remove filter for zero overhead
-		// (keep the cached instance around for reuse on the next non-default call)
-		if (brightness === 1 && contrast === 1 && saturation === 1) {
-			this.sprite.filters = [];
-			this.app.render();
-			return;
-		}
-
-		// Lazily create one filter and reconfigure it in place on every call
-		const filter = (this.colorFilter ??= new ColorMatrixFilter());
-		filter.reset();
-		filter.brightness(brightness, false);
-		filter.contrast(contrast - 1, true); // pixi contrast: 0 = normal, -1 = grey, +1 = high
-		filter.saturate(saturation - 1, true); // pixi saturate: 0 = normal, -1 = desaturated
-		this.sprite.filters = [filter];
-		this.app.render();
+		this.picture.setAdjust(brightness, contrast, saturation);
+		this.meter?.begin();
+		this.picture.draw(false);
 	}
 
 	/** Whether the picture is larger than the view, so there is somewhere to pan to. */
@@ -531,7 +470,7 @@ export class ImagePlugin {
 
 	/** Show the picture at its own size (one image pixel per CSS pixel), centred on the view's middle. */
 	actualSize(): void {
-		if (!this.sprite || this.zoom <= 0) return;
+		if (!this.shown || this.zoom <= 0) return;
 		const vw = this.app.screen.width;
 		const vh = this.app.screen.height;
 		this.zoomAt(vw / 2, vh / 2, 1 / this.zoom);
@@ -566,13 +505,4 @@ export class ImagePlugin {
 		this.panY += dy;
 		this.applyTransform();
 	}
-}
-
-/** Whether a video element has a current frame of a size: what an upload of it needs. */
-function hasFrame(video: HTMLVideoElement): boolean {
-	return (
-		video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-		video.videoWidth > 0 &&
-		video.videoHeight > 0
-	);
 }

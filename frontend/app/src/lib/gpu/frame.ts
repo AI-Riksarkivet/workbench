@@ -9,11 +9,12 @@
  *   work done for it before it began (`carry`: a time strip's rectangle layout, the labeling canvas's mask pass after a
  *   pan).
  * - `upload`: every write of a buffer or a texture the canvas made to its GPU device since the frame before
- *   (`tapUploads`), as milliseconds, calls and bytes. A pixi stage's device is its own, so every write to it is the
- *   stage's; on the device the hand-written canvases share, a write is the canvas's whose frame is open, or whose
- *   upload outside a frame runs through `uploading`.
+ *   (`tapUploads`), as milliseconds, calls and bytes. On the device the hand-written canvases share, a write is the
+ *   canvas's whose frame is open, or whose upload outside a frame runs through `uploading`; the image stage's labels are
+ *   drawn by pixi on a device of its own, and every write to that one is the stage's.
  * - `encode`: building the GPU commands up to their submission, from `encode` to `end`, less the uploads inside it. On
- *   a pixi stage it is pixi's own synchronous render, its `prerender` step to its `postrender` step.
+ *   the image stage it runs from the picture's pass to the end of pixi's synchronous render of the labels above it (its
+ *   `postrender` step).
  * - `gpu`: the render passes' own begin and end timestamps, where the adapter offers `timestamp-query`.
  * - `done`: from the submission to the GPU reporting the work finished (`GPUQueue.onSubmittedWorkDone`). It includes
  *   the delivery of that callback and waiting behind the frames submitted before it, so it is a latency bound.
@@ -72,7 +73,7 @@ export interface Stall extends FrameCost {
 /** One canvas's readings. */
 export interface CanvasReading {
 	name: string;
-	renderer: 'typegpu' | 'pixi' | null;
+	renderer: 'typegpu' | 'stage' | null;
 	canvas: { cssWidth: number; cssHeight: number; width: number; height: number } | null;
 	adapter: AdapterReading | null;
 	/** What its last frame drew, by name. */
@@ -149,10 +150,10 @@ const TYPEGPU_PREPARE =
 	'the app’s CPU work from the start of the draw to the command encoder, less the uploads inside it, plus the work done for the frame before it began (carriedMs: a time strip’s rectangle layout)';
 const TYPEGPU_ENCODE =
 	'from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it';
-const PIXI_PREPARE =
-	'the app’s own work before pixi renders, less the uploads inside it: the annotation layer’s culling, its Graphics rebuilt per group and colour and its mask pass, or the stage’s transform; with the work done for the frame before it began (carriedMs: the mask pass a pan leaves for the next frame) and the decoded masks handed their textures in pixi’s prerender step; zero for a render no rebuild led to';
-const PIXI_ENCODE =
-	'pixi’s own synchronous render, from its prerender step to its postrender step (scene walk, tessellation, batching, encoding and submit), less the uploads inside it and the app’s own prerender work';
+const STAGE_PREPARE =
+	'the app’s own work before the frame is encoded, less the uploads inside it: the stage’s view, a video frame’s copy into the picture’s texture, the annotation layer’s culling, its Graphics rebuilt per group and colour and its mask pass; with the work done for the frame before it began (carriedMs: the mask pass a pan leaves for the next frame) and the decoded masks handed their textures in pixi’s prerender step; zero for a render no rebuild led to';
+const STAGE_ENCODE =
+	'the picture’s render pass to its submit, then pixi’s own synchronous render of the labels’ canvas above it, to its postrender step (scene walk, tessellation, batching, encoding and submit), less the uploads inside both and the app’s own prerender work; a frame of the labels alone is pixi’s render alone, and a slider’s is the picture’s pass alone';
 
 /** How many stalls a canvas keeps for its reading. */
 const STALLS_KEPT = 16;
@@ -276,6 +277,8 @@ export class FrameMeter {
 	#atSubmit: ((at: number) => void)[] = [];
 	#atDone: ((at: number) => void)[] = [];
 	#renderer: CanvasReading['renderer'] = null;
+	/** Stops counting the uploads to the image stage's labels' own device (pixi's). */
+	#untapPixi: (() => void) | null = null;
 	#device: GPUDevice | null = null;
 	#canvas: HTMLCanvasElement | null = null;
 	/** Whether the device is the one the hand-written canvases share, whose uploads are told apart by `#uploader`. */
@@ -294,18 +297,11 @@ export class FrameMeter {
 		private readonly host: MeterHost,
 	) {}
 
-	#tap(device: GPUDevice): void {
-		this.#untap?.();
-		this.#device = device;
-		this.#shared = false;
-		this.#untap = tapUploads(device, (ms, bytes) => this.#uploaded(ms, bytes));
-	}
-
 	/** A surface on the device the hand-written canvases share (`core/surface.ts`), and whether its passes are stamped
 	 *  with the GPU's own times (`gpuTime` takes them). Called again on the device made after a loss. */
 	attachSurface(device: GPUDevice, canvas: HTMLCanvasElement, stamped: boolean): void {
 		this.#untap?.();
-		this.#renderer = 'typegpu';
+		this.#renderer = this.#detach !== null ? 'stage' : 'typegpu';
 		this.#canvas = canvas;
 		this.#device = device;
 		this.#shared = true;
@@ -380,15 +376,27 @@ export class FrameMeter {
 		else if (FrameMeter.#uploader === this) FrameMeter.#uploader = null;
 	}
 
-	/** A pixi stage: its renderer's own prerender and postrender steps are where its encoding begins and its frame is
-	 *  submitted, and its render passes are stamped where the device has `timestamp-query` (`pixiTimedGpu` made it so). */
+	/**
+	 * The image stage's labels, drawn by pixi on a canvas and a device of its own above the stage's picture (a surface,
+	 * `attachSurface`): pixi's prerender step is inside the frame's encoding (`encode` holds the first call) and its
+	 * postrender step, after it submitted, ends the frame; every write to pixi's device is the stage's, and its render
+	 * passes are stamped where that device has `timestamp-query` (`pixiTimedGpu` made it so), each frame of pixi's its
+	 * own GPU sample beside the picture pass's.
+	 */
 	attachPixi(app: Application): void {
 		this.#detach?.();
+		this.#untapPixi?.();
+		this.#untapPixi = null;
 		const renderer = app.renderer;
-		this.#renderer = 'pixi';
-		this.#canvas = app.canvas;
+		this.#renderer = 'stage';
+		this.#canvas ??= app.canvas;
 		const webgpu = renderer.name === 'webgpu' ? (renderer as WebGPURenderer) : null;
-		if (webgpu !== null) this.#tap(webgpu.gpu.device);
+		if (webgpu !== null) {
+			const device = webgpu.gpu.device;
+			this.#untapPixi = tapUploads(device, (ms, bytes) => this.#uploaded(ms, bytes));
+			// The done phase and the adapter are the picture's device's once its surface is set up.
+			this.#device ??= device;
+		}
 		this.#drawCallsNote = 'pixi 8 reports no draw-call count; what was drawn is counted by the app';
 		const stamps =
 			webgpu !== null && webgpu.gpu.device.features.has('timestamp-query')
@@ -396,7 +404,7 @@ export class FrameMeter {
 				: null;
 		this.#gpuNote =
 			stamps !== null
-				? 'timestamp queries: the begin and end of each render pass pixi’s encoder system begins in the frame, on the GPU, summed; a mipmap generation, a depth copy and a clear outside a frame are passes of their own and are not in it'
+				? 'timestamp queries: the picture’s render pass, and apart from it the begin and end of each render pass pixi’s encoder system begins in a frame of the labels, summed; a mipmap generation, a depth copy and a clear outside a frame are passes of their own and are not in it'
 				: webgpu === null
 					? 'not available: pixi is not drawing with WebGPU'
 					: 'not available: the adapter does not offer timestamp-query';
@@ -470,13 +478,20 @@ export class FrameMeter {
 		}
 	}
 
-	/** The frame's commands are built from here to its submission. */
+	/** The frame's commands are built from here to its submission; the first call of a frame holds (the image stage's
+	 *  picture pass, then pixi's prerender step for its labels). */
 	encode(): void {
+		if (this.#encodeAt >= 0) return;
 		const now = performance.now();
 		if (this.#beginAt < 0) this.begin(now);
 		this.#encodeAt = now;
 		this.#upInEncode = 0;
 		this.#shift = 0;
+	}
+
+	/** End the frame in progress, if one is still open: the image stage's, whose labels' render may have ended it. */
+	settle(): void {
+		if (this.#beginAt >= 0 || this.#encodeAt >= 0) this.end();
 	}
 
 	/** Run `then` when the frame in progress, or else the next, is submitted. */
@@ -621,7 +636,7 @@ export class FrameMeter {
 	/** The readings as they stand at `now`. */
 	reading(now: number = performance.now()): CanvasReading {
 		const canvas = this.#canvas;
-		const pixi = this.#renderer === 'pixi';
+		const stage = this.#renderer === 'stage';
 		const gpu = this.#gpu.toArray();
 		return {
 			name: this.name,
@@ -644,7 +659,7 @@ export class FrameMeter {
 			phases: {
 				wait: { about: WAIT, ms: distribution(this.#waits.toArray()) },
 				prepare: {
-					about: pixi ? PIXI_PREPARE : TYPEGPU_PREPARE,
+					about: stage ? STAGE_PREPARE : TYPEGPU_PREPARE,
 					ms: distribution(this.#prepares.toArray()),
 					carriedMs: distribution(this.#carried.toArray()),
 				},
@@ -657,7 +672,7 @@ export class FrameMeter {
 					totalBytes: this.#totalBytes,
 				},
 				encode: {
-					about: pixi ? PIXI_ENCODE : TYPEGPU_ENCODE,
+					about: stage ? STAGE_ENCODE : TYPEGPU_ENCODE,
 					ms: distribution(this.#encodes.toArray()),
 				},
 				gpu: { about: this.#gpuNote, ms: distribution(gpu), resolutionMs: smallestStep(gpu) },
@@ -678,6 +693,8 @@ export class FrameMeter {
 		this.#detach = null;
 		this.#untap?.();
 		this.#untap = null;
+		this.#untapPixi?.();
+		this.#untapPixi = null;
 		this.#owns(false);
 		this.#device = null;
 		this.#atSubmit = [];

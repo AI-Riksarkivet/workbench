@@ -481,71 +481,122 @@ worst workaround lives.
 
 ## 3. Image
 
+Built by R4 (#65): `frontend/app/src/lib/media/image/picture.ts` (the stage), `picture.pipeline.ts` and its four
+`picture*.wgsl` files, on the shared device (§2.3).
+
 - **The size check comes first.** The picture's width and height are read from the loaded `<img>` (`naturalWidth`,
   `naturalHeight`) before `createImageBitmap` and before any texture exists, and compared with two numbers: the
-  device's `maxTextureDimension2D`, and a memory bound for one picture with its mips (width × height × 4 × 4/3 bytes
-  against 1 GiB; the bound is this design's and unmeasured). The check picks one of three paths, and the stage names
-  the one it took:
+  device's `maxTextureDimension2D` (the host asks for the adapter's own, §2.3), and a memory bound for one picture with
+  its mips (width × height × 4 × 4/3 bytes against 1 GiB; the bound is this design's). The check picks one of two
+  paths:
   1. *one texture*, when both sides fit the limit and the bytes fit the bound;
-  2. *tiles*, when a side passes the limit and the bytes fit the bound;
-  3. *decoded smaller*, when the bytes pass the bound: `createImageBitmap` with `resizeWidth`, and the stage shows
-     the size drawn and the real size.
-  No path asks the device for a texture it would refuse. Today there is no check (`ImagePlugin.ts:81-125`), and what
-  happens past the limit is unknown. Rerun checks and prints a plain error ("Texture … was WxH, larger than the max
-  of N"); it has no tiles and no smaller decode.
-- **One texture**: a full mip chain, generated on the GPU by a chain of downsampling passes. Sampling is trilinear
-  with anisotropy when minified. This is a visible gain for page scans zoomed out: today there are no mipmaps (pixi's
-  default, and Rerun has none either), so small text shimmers.
-- **Where decoding sits relative to filtering, stated.** Rerun filters by hand, and never uses an sRGB texture
-  format, because its pictures can carry alpha and premultiplication must come before the sRGB decode. Here a still
-  is 8-bit and opaque, so the texture is **`rgba8unorm-srgb`**: the hardware decodes each texel to linear light before
-  it filters, the mip chain is generated through the same view, and so minification averages light, not code values
-  (dark text on paper does not thicken when zoomed out). The fragment shader then re-encodes to sRGB and runs
-  `adjust()` **on encoded values**, which is what today's sliders and CSS filters do, and writes to the canvas's
-  non-sRGB format. A video frame arrives as encoded sRGB on both of its paths (§4.5), so it skips the re-encode and
-  goes straight to `adjust()`.
+  2. *decoded smaller*, when a side passes the limit or the bytes pass the bound: `createImageBitmap` with
+     `resizeWidth`, `resizeHeight` and `resizeQuality: 'high'`, to the largest whole size, the picture's shape kept,
+     that fits both. The stage says both sizes ("Shown at W × H of W × H pixels") and carries them on `data-natural`
+     and `data-drawn`.
+  No path asks the device for a texture it would refuse. **Tiles are deferred** (owner, 2026-12-06) to a row of their
+  own, made when a real picture needs them; until then a picture past the limit is drawn smaller and says so. The
+  suite's software adapter (SwiftShader) offers 8192 a side and the owner's GB10 16384 (measured 2026-12-07, headless
+  Chromium 154): 8192² with its mips is 358 MB, so on SwiftShader the 1 GiB bound is never reached before the side
+  limit, and the browser suite lowers it (`globalThis.__workbenchPictureBytes`) to test that path.
+- **One texture**, `rgba8unorm-srgb`, with a full mip chain made by **TypeGPU's `generateMipmaps`** (owner,
+  2026-12-06: maintained upstream with TypeGPU, not a pass of ours). It blits each level from the one above through
+  views in the texture's own format with a linear sampler, so on an sRGB format it averages light. It compiles its own
+  shader outside the `.wgsl` registry and submits its own command encoder, so the "every shader compiles" test does not
+  cover it and the frame meter does not count it; both are accepted, and the checker test below covers it. Sampling is
+  trilinear with 16× anisotropy when minified. Before R4 there were no mipmaps (pixi's default), and a page scan
+  zoomed out shimmered on pan.
+- **Where decoding sits relative to filtering.** A still is 8-bit and opaque, so the texture is sRGB: the hardware
+  decodes each texel to linear light before it filters, the mip chain is made through the same view, and so
+  minification averages light, not code values (dark text on paper does not thicken when zoomed out). The fragment
+  shader then re-encodes to sRGB (`picture-encode.wgsl`) and runs `adjust()` **on encoded values**, which is what the
+  sliders did before, and writes premultiplied to the canvas's non-sRGB format. A 1-pixel black and white checker
+  drawn at half size reads 188/255, not 128 (the test of R4).
 - **Magnified or minified is decided per fragment from both axes.** The shader takes the picture coordinate in
-  texels and computes `footprint = max(fwidth(texel.x), fwidth(texel.y))`: how many texels one screen pixel spans
-  along its wider direction. Rerun tests the x derivative alone, which holds only for an unrotated picture, and the
-  stage rotates. `footprint < 0.5` (magnified past 2×) selects the magnification filter below; otherwise the hardware
-  sampler with mips.
+  texels and its `fwidth` on both axes: how many texels one screen pixel spans, from both screen directions. Rerun
+  tests the x derivative alone, which holds only for an unturned picture. A span under 0.5 on both axes (magnified
+  past 2×) selects the magnification filter below; otherwise the sampler with mips. No control turns the view; the
+  browser suite's hook (`#lib/media/image/test-hooks.ts`) turns the picture's drawing alone, and the checker test
+  reads it turned a quarter at 0.3, where a span taken per axis reads the footprint as nothing and samples unfiltered.
 - **When magnified past 2×: antialiased nearest** ("sharp bilinear": texel centres snapped, edges feathered over one
-  screen pixel), so a labeler sees real pixels with clean edges. The filter is this design's (Rerun offers nearest
-  with no edge antialiasing, bilinear and bicubic), so it has its own test.
+  screen pixel), so a labeler sees real pixels with clean edges; under the deterministic-coverage switch (§6.1) the
+  edge is hard.
 - **The texel grid is the labeling grid.** Texel (i, j) covers image units [i, i+1) × [j, j+1), and picking, the
-  magnetic tool and the brush use that same grid. A polygon vertex placed at 800 % therefore sits on the pixel the
-  annotator sees. This is a rule with a test (R4), not a property that falls out.
-- **Tiles**: 4096² cut from the decoded `ImageBitmap` with `copyExternalImageToTexture({ source, origin })`, each
-  with its own mip chain and a 2-texel gutter, the visible tiles drawn in one draw. Client only.
-- **Gigapixel** (a server tile pyramid, IIIF-like): needs a viewer door. **Parked**, owner's call. Until then path 3
-  above shows such a picture smaller and says so.
-- Memory: a 6000×9000 scan is 216 MB plus 72 MB of mips. pixi holds 216 MB plus the retained bitmap (another 216 MB);
-  we close the bitmap after upload and keep the `<img>` (the magnetic tool's pixel source, unchanged).
+  magnetic tool and the brush use that same grid: the stage's view (`ImagePlugin`) is one zoom and pan, written to the
+  picture's uniform and to the labels' pixi stage, and the tools' `screenToWorld` undoes both. A point placed at
+  800 % on a drawn texel's centre lands in that texel (a test).
+- **Gigapixel** (a server tile pyramid, IIIF-like): needs a viewer door. **Parked**, owner's call.
+- **Off the main thread.** The stage fetches the picture's bytes; a worker decodes a raster with `createImageBitmap`,
+  at the size drawn (`picture-decode.ts`), and the kept `<img>` reads the same bytes from an object URL, so the picture
+  is downloaded once. Decoded from the `<img>` on the main thread it held that thread 597 ms for a 10000 × 14000 PNG
+  and 3956 ms for a 20000 × 14000 one resized (GB10, headless Chromium 159, measured 2026-12-10). The worker decodes
+  one picture at a time, and a decode whose load was overtaken before its turn is dropped unstarted; one already
+  running cannot be stopped. The bitmap is copied into the texture in bands of 32 MiB of rows, a task each: one copy
+  of a whole 10000 × 14000 page held the main thread 144 ms, and a band takes at most 13.2 ms (16384 texels wide) and
+  6.1 ms (10000 wide). Opening a 10000 × 14000 and a 20000 × 14000 page in the app, the upload made no long task (the
+  two of the first, 80 and 61 ms, are the route's render and its view transition; the second made none), and the
+  longest animation frames, 166 to 185 ms, carry no script and no blocking time (measured 2026-12-10, GB10, headless
+  Chromium 159, `longtask` and `long-animation-frame` observers). A new texture is drawn once
+  `queue.onSubmittedWorkDone()` says the copy and the mipmaps are done; drawn before, the frame waited on the main
+  thread 416 to 606 ms for the GPU process, and until then the picture before it stays on screen. Only the holder's
+  latest load commits a texture: a page turned away from mid-decode or mid-upload never takes the stage, even when the
+  page turned to has not arrived (a test). Chromium decodes no SVG from a Blob, so an SVG picture is rasterized from
+  the `<img>`, on the main thread; a raster the worker cannot decode is the load's error, said to the person.
+- **Memory**, measured by the GPU process's own memory (`nvidia-smi`) with the page open, on the GB10: 881 MiB for a
+  10000 × 14000 page (its texture with mips is 712 MiB), and 1114 MiB for a 20000 × 14000 one drawn at 16384 × 11468
+  (956 MiB), against 150 to 195 MiB for a 900 × 1200 page. The `ImageBitmap` is closed after upload; the bytes and the
+  `<img>` are kept (the restore's source and the magnetic tool's pixel source). The kept bytes are the encoded file
+  (a 20000 × 14000 PNG of 30.1 MB), held as a `Blob` in the browser process; the loaded `<img>`, never drawn, holds a
+  second copy of the encoded bytes in the renderer and no decoded pixels (renderer memory +33 MB for that PNG,
+  measured 2026-12-10). On the CPU, a decode holds its encoded bytes, its full-size pixels and, when it
+  resizes, the smaller copy at once: for a 20000 × 14000 page about 1.1 GB, then 751 MB for the bitmap until it is
+  uploaded. Pages turned faster than they load (huge, big, huge, big, huge, 400 ms apart, on the GB10 with the stress
+  corpus, which holds one 20000 × 14000 page) raised the renderer's memory from 713 MiB to a peak of 3826 MiB, and it
+  settled at 800 MiB on the huge page; the GPU process's device memory peaked at 1254 MiB (measured 2026-12-10). The
+  worker decodes one page at a time and drops a decode overtaken before its turn, so the peak is one decode and at
+  most one bitmap waiting to be uploaded. Before R4 neither large page was drawn
+  at all: pixi's own device keeps the default 8192 texture side, and both raised validation errors and drew nothing.
+  Over six item changes the stage made seven picture textures and destroyed six: none is left behind.
 - **Reads match the screen.** Any tool that reads pixel values reads the picture before `adjust()`, never the
-  adjusted output: a slider must not change what the magnetic tool snaps to.
-- **Colour adjustments in the image's own fragment shader**, no extra pass (pixi's filter renders the sprite to a
-  texture and filters it):
+  adjusted output: a slider does not change what the magnetic tool snaps to.
+- **Colour adjustments in the picture's own fragment shader**, no extra pass (pixi's `ColorMatrixFilter` rendered the
+  sprite to a texture and filtered it, one more full-screen pass whenever a slider was off 1):
 
 ```wgsl
-// c is sRGB-encoded (see above): a still re-encoded after linear filtering, or a video frame as it arrives.
-fn adjust(c: vec3f, a: Adjust) -> vec3f {
-  var v = c * a.brightness;
-  v = (v - 0.5) * a.contrast + 0.5;
-  let luma = dot(v, vec3f(0.2126, 0.7152, 0.0722));
-  v = mix(vec3f(luma), v, a.saturation);
-  v = pow(max(v, vec3f(0.0)), vec3f(a.gamma));
-  return clamp(mix(v, 1.0 - v, a.invert), vec3f(0.0), vec3f(1.0));
+// c is sRGB-encoded: a still re-encoded after linear filtering, or a video frame's copy.
+fn adjust(c: vec3f) -> vec3f {
+  let luma = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  var v = mix(vec3f(luma), c, adj.saturation);
+  v = (v - vec3f(0.5)) * adj.contrast + vec3f(0.5);
+  v = v * adj.brightness;
+  return clamp(v, vec3f(0.0), vec3f(1.0));
 }
 ```
 
-  Brightness, contrast and saturation match today's three sliders; gamma, invert and a single-channel view cost one
-  uniform each. A slider tick is one uniform write and one draw.
-- Fit, zoom and pan maths in `ImagePlugin.ts` are already the app's own; they move to `surface.ts` unchanged.
+  The order is the colour matrix's it replaces (saturation, then contrast, then brightness), so brightness and
+  contrast draw as before. **Saturation uses Rec.709's weights** (owner, 2026-12-06), not pixi's equal thirds, so a
+  desaturated picture changes slightly. A slider step is one uniform write and the picture's one pass; the labels'
+  canvas above is not drawn again (a test counts both).
+- **The stage's layer contract** (`picture.ts` `StageLayer`). The stage is one pass on the shared device: the canvas
+  cleared, the picture (a still's texture or a video frame's), then each layer's `record(pass)` in the order added,
+  submitted once; then each layer's `present()`, for what a layer draws on a canvas of its own above. A layer's
+  `ready(gpu)` runs on each device it is given (the first, and the one after a loss) and `lost()` when one goes. A
+  layer is added with `picture.addLayer` and taken off by the function it returns. Until #66 the one layer is pixi's
+  labels: no pass of its own on this device, a transparent canvas stacked above, drawn in `present()` in the same task
+  as the picture's pass, its stage on the same view. #66 adds the first layer that records into the pass (boxes and
+  opaque outlines), then #84 (fills, translucent outlines, links) and #85 (hover, selection, compare's second layer,
+  chips): the split of R5 in three (owner, 2026-12-06).
+- **A video until #72.** Each frame the `<video>` presents is copied into the stage's own texture
+  (`copyExternalImageToTexture`, one mip level, made again only when the frame's size changes) and drawn as a still
+  is, with the sliders, and every layer above it. #72 replaces the `<video>` as that texture's source with **path A′**
+  (owner, 2026-12-07): mediabunny reads every frame, WebCodecs decodes it, and it is copied into the same texture,
+  playing and paused, with a hidden `<audio>` as the sound and the clock. The stage's texture and its layers do not
+  change.
+- **Device loss.** On a loss the stage drops its texture, uniforms and bind group and tells its layers; on the next
+  device it makes them again, decodes the still again from its kept bytes in the worker and uploads it (or copies the
+  video's current frame), and draws, with no reload (a test, on a paused video's frame).
 - A lesson kept for any later overlay that maps values to colours (a heat map, a class mask): filter after the
   mapping, never before. Rerun minifies a colour-mapped image with nearest for this reason.
-
-Not checked: the pixel sizes of real scans in the owner's corpus, what pixi does today with an image past the
-device limit, and the memory a tiled picture really takes.
 
 ## 4. Video
 
@@ -937,7 +988,7 @@ readings or the code. The last column names the row that must meet the line.
 | Accept or reject 10,000 proposals | none | ≤ 4 ms to submitted; ≤ 80 KB | R12, not chosen |
 | Confidence threshold slider, 100,000 proposals | none | 0 buffer uploads; CPU ≤ 0.5 ms a frame | R12, not chosen |
 | Open 100,000 box proposals | none | first frame ≤ 100 ms | R12, not chosen |
-| **Video 1080p, 20 tracks, 60 s, playing** | frame p99 18.3 ms, mostly waiting | CPU ≤ 1 ms p99 per presented frame; 0 texture copies; no long-animation-frame attributed to app script; dropped frames ≤ 0.5 % (`getVideoPlaybackQuality`) | R4, R10 |
+| **Video 1080p, 20 tracks, 60 s, playing** | frame p99 18.3 ms, mostly waiting | CPU ≤ 1 ms p99 per presented frame; one texture copy per presented frame until #72, 0 after it; no long-animation-frame attributed to app script; dropped frames ≤ 0.5 % (`getVideoPlaybackQuality`) | R4, R10 |
 | Frame step while paused | approximate | the exact frame; ≤ 50 ms p95 inside the ring, ≤ 250 ms p95 cold; one texture copy per decoded frame, none per redraw | R11 |
 | **3-hour audio, scroll and zoom** | 2,370–3,247 rects rebuilt a frame | CPU ≤ 0.5 ms p99; GPU ≤ 1 ms; 0 uploads a frame in steady state | R9 |
 | 3-hour audio, open | unmeasured | waveform ≤ 100 ms after bytes; ≤ 3 MB of waveform texture; spectrogram cache ≤ 64 MB | R9, R13 |
@@ -1044,11 +1095,11 @@ tests. For calibration, the three existing TypeGPU renderers are 2,250 lines for
 | M0 | The readout: phases, uploads, open and edit spans, stall attribution, scripts in git; a pixi baseline and one trace | ~700 | Low |
 | M1 | `gpu/core`: one device, surfaces, loss and restore. The atlas, graph and time strip move onto it | ~1,100 (with the shader validation test and the deterministic switch) | Medium: three working canvases change their bring-up; device lifetime changes |
 | M2 | `labels/columns`, `style`, `index`: the Arrow reads, codes and flatbush picking, **still drawing with pixi**. Fixes the per-insert mask release | ~750 | Low to medium: a pure data refactor under existing tests |
-| M3 | The image stage on `draw/image` (the size check, mipmaps, adjustments, tiles past the limit, `<video>` by external texture). pixi keeps drawing annotations on a transparent canvas stacked above, following the same view | ~1,000 | Medium: two canvases must draw in the same frame; external textures on the software adapter unverified |
+| M3 | The image stage, `media/image/picture.ts` (the size check, mipmaps by `generateMipmaps`, adjustments in its shader, the layer contract; a `<video>` frame copied into its texture until #72). pixi keeps drawing annotations on a transparent canvas stacked above, following the same view | ~1,000 | Medium: two canvases must draw in the same frame |
 | M4 | `draw/quads`, `strokes`, `fills` and `labels/scene`: the annotation layer leaves pixi | ~1,900 (about 450 of it WGSL) | **High**: the stroke join cut has no precedent (§2.4) and may fall back to opaque outlines; visual parity with a canvas people use daily |
 | M5 | `draw/masks`: the atlas, worker decode | ~500 | Medium |
 | M6 | `draw/draft`: tools and editors off `Graphics` (16 files touched) | ~400 new, ~400 changed | Low to medium: many small edits |
-| M7 | **pixi removed**: `media/image/pixi.ts` and with it the `pixi.js/unsafe-eval` import, the dependency, `perf.ts`'s pixi paths, the `pixi-canvas` test ids, CLAUDE.md's rule, `docs/PERFORMANCE.md` | about −5,000, +150 | Low once M3–M6 are in |
+| M7 | **pixi removed**: `media/image/pixi.ts` and with it the `pixi.js/unsafe-eval` import, the dependency, `perf.ts`'s pixi paths, the labels' canvas (`image-stage-labels`), CLAUDE.md's rule, `docs/PERFORMANCE.md` | about −5,000, +150 | Low once M3–M6 are in |
 | M8 | The timeline renderer on integer time, the waveform texture with its anchored ladder, binary peaks, merged blocks and the density strip | ~1,300 + ~100 Python | Medium: the ladder shader and the 64-bit subtraction are uncompiled |
 | M9 | Tracks on the GPU | ~350 | Low |
 | M10 | WebCodecs exact frames: the sample table, feeding, the texture ring, the hand-over to and from the element | ~1,400 | **High**: codecs, a new dependency, two decoders agreeing on a frame, an unverified look-ahead, a decoder that closes itself, edit lists |
@@ -1144,30 +1195,39 @@ Depends on: R1.
       and a shape containing the cursor still wins over a near miss (a test of each).
 - [ ] Drawing a new shape on the 748-mask item uploads 0 masks (reading).
 
-**R4. The picture is drawn by the workbench's own renderer** (M3). Fable.
-Depends on: R2.
-- [ ] First, before the renderer: `importExternalTexture` and `copyExternalImageToTexture`, each on a `<video>` and
-      on a `VideoFrame`, are run on Chromium with the owner's GPU and on the suite's software adapter, and the four
-      results are written in the row.
-- [ ] The size check runs before any texture is made: a picture within the limit is one texture, one wider than the
-      limit opens as tiles, one past the memory bound is decoded smaller and the stage shows both sizes (a test of
-      each; none ends in a validation error).
-- [ ] The still's texture is `rgba8unorm-srgb`, its mips are generated in linear light, and `adjust()` runs on
-      encoded values (a test: a 1-pixel black and white checker minified 2× reads as the linear-light grey, 188/255,
-      not 128).
-- [ ] A still is mipmapped: a zoomed-out page scan shows no shimmer on pan (a pixel test against a downsampled
-      reference).
-- [ ] Magnified-or-not is decided from both axes: a picture rotated 90° and magnified 8× draws the same sharp texels
-      as unrotated (a pixel test).
-- [ ] At 800 % a click on the centre of drawn texel (i, j) reports an image position inside [i, i+1) × [j, j+1).
-- [ ] Brightness, contrast and saturation match pixi's within 2/255 on a test image; a slider tick is one uniform
-      write and 0 extra passes (reading).
-- [ ] A playing video makes 0 texture copies a frame (upload bytes 0 in the reading); it still plays on the e2e
-      suite's software adapter, or the row says why not and what stands in.
-- [ ] Annotations (still pixi) stay registered to the picture during pan, zoom and resize (the existing e2e).
+**R4. The still picture is drawn by the workbench's own renderer** (M3, #65). Fable.
+Depends on: R2. Rewritten 2026-12-06 to the owner's decisions of that day: the still picture only, tiles deferred,
+mipmaps by TypeGPU's `generateMipmaps`, saturation by Rec.709; the playing video moved to #72 (path A′, 2026-12-07),
+and until then its `<video>` frame is copied into this stage's texture.
+- [x] First, before the renderer: `importExternalTexture` and `copyExternalImageToTexture`, each on a `<video>` and on
+      a `VideoFrame`, run on headless Chromium 154 with the owner's GPU (NVIDIA GB10) and on the suite's software
+      adapter (SwiftShader): all eight calls succeed, the copy into `rgba8unorm`, `rgba8unorm-srgb` and
+      `bgra8unorm-srgb` alike (measured 2026-12-07).
+- [ ] The size check runs before any texture is made: a picture within the limit is one texture; one wider than the
+      device limit is drawn smaller; one past the 1 GiB bound is drawn smaller; in both the stage shows both sizes.
+      None ends in a GPU validation error (`canvas.spec.ts`, one test of the three cases).
+- [ ] A still is mipmapped: a zoomed-out page shows no shimmer on pan, and shrinking averages light: a 1-pixel black
+      and white checker drawn at half size, at 0.3 at a sub-pixel pan, and at 0.3 turned a quarter (the filter chosen
+      from both screen directions), reads as grey 188/255, not 128 (`canvas.spec.ts`, one test of the three).
+- [ ] A picture magnified 8× draws sharp pixels, and at 800 % a click on the centre of drawn pixel (i, j) places a
+      point inside [i, i+1) × [j, j+1) (`canvas.spec.ts`).
+- [ ] A page turned away from while its picture is decoded or uploaded never takes the stage (`player.spec.ts`).
+- [ ] Brightness and contrast are today's formulas, saturation Rec.709's, all three within 2/255 of the CPU's; one
+      slider step is one uniform write and the picture's one pass (`canvas.spec.ts`).
+- [ ] The layer contract is written in the stage's module (§3), and today's pixi labels attach through it.
+- [ ] A playing video's frame is drawn by the stage, not by a pixi sprite, and the labels' layer drawn after the
+      picture shows above it (`temporal.spec.ts`, on a playing test film).
+- [ ] A forced device loss restores the picture with no reload (`webgpu.spec.ts`, #63's device-loss test, on a
+      paused video's frame).
+- [ ] The labels (still pixi) stay in register during pan, zoom and resize: the canvas, temporal and player e2e pass.
+- [ ] Deployed and read back live: a page scan and a large picture open in the explorer and in a labeling task, and
+      a video still plays.
 
 **R5. Boxes, outlines and fills are drawn from the columns** (M4). Fable.
-Depends on: R3, R4.
+Depends on: R3, R4. Split in three (owner, 2026-12-06, "Split in three"): #66 boxes and opaque outlines from the
+label columns, the style table and the edit batches; #84 fills, translucent outlines with the join cut, and links; #85
+hover, selection, compare's second layer and name chips. Each records into the image stage's pass as a layer of its
+contract (§3).
 - [ ] Open 5,000 + 748 meets the budget for outlines and fills (reading).
 - [ ] Pan and zoom at 5,000: 0 buffer uploads; at 100,000 boxes: GPU ≤ 3 ms p99 (reading).
 - [ ] A drag-end edit at 5,000 uploads ≤ 4 KB and takes ≤ 2 ms CPU p99; hover and select upload 8 B a row (reading).
@@ -1294,6 +1354,19 @@ R13 after R9.
 3. Stroke width is in screen pixels (a visible change, stated in R5's commit).
 4. Chromium first: the rows are built and tested on current Chrome and Edge (ADR 0018). No other browser is checked.
 
+**Decided by the owner (2026-12-06 and 2026-12-07):**
+
+5. Saturation uses Rec.709's weights, not pixi's equal thirds; the sliders are tested against the formula on the CPU,
+   not against pixi (§3).
+6. A still's mipmaps are made by TypeGPU's `generateMipmaps`, maintained upstream, not by a pass of ours (§3).
+7. Tiles are deferred to a row of their own, made when a real picture needs them; a picture past the device's limit is
+   drawn smaller and the stage says both sizes (§3).
+8. R5 is split in three: #66 (boxes and opaque outlines), #84 (fills, translucent outlines, links) and #85 (hover,
+   selection, compare's second layer, chips) (§10).
+9. The video is drawn on path A′ (#72, 2026-12-07): mediabunny reads every frame, WebCodecs decodes it, and it is
+   copied into the image stage's texture, playing and paused, with a hidden `<audio>` as the sound and the clock.
+   mediabunny's MPL-2.0 is accepted. Until #72 the `<video>` element's frame is copied into that texture (§3).
+
 **Open, and no chosen row waits on them** unless it says so:
 
 1. **The label format** (the draft's JSON, the wire table and the published table, `docs/PUBLISHED-LABELS.md`). Of
@@ -1313,7 +1386,7 @@ R13 after R9.
    Integer time is each media's own unit, a frame or a sample, with its time base (`int64` units, `int32`
    numerator and denominator, FFmpeg's `AVRational`): a frame number names the frame in every container, and a
    nanosecond duration would need the frame number beside it to do the same.
-2. mediabunny under MPL-2.0 for R11, or another demuxer. **R11 waits on this.**
+2. Answered: mediabunny under MPL-2.0 (decision 9 above).
 3. The reference laptop for the integrated-GPU readings.
 4. Draw order (§2.6): an edited shape is drawn above the others until the next idle fold. R5 builds this and states
    it in its commit unless the owner asks for strict order.
@@ -1331,7 +1404,7 @@ R13 after R9.
   reports two renders a frame, also unmeasured.
 - **TypeGPU's `write` cost with the JIT off**: taken from the comment in `gpu/webgpu.ts`, not measured.
 - **`importExternalTexture`**: whether it is zero-copy on the owner's platform, and whether the e2e suite's software
-  adapter supports it. Not run. R4's first box.
+  adapter supports it. Not run. R4 copies each frame (§3) and #72 decides it.
 - **The cost of `copyExternalImageToTexture` per decoded frame**, and whether WebCodecs frames arrive GPU-backed: no
   measurement in Rerun's source and none taken. It bounds the paused path's step time (§4.3).
 - **The ring's size** (256 MiB, a third behind the cursor) and the **`decodeQueueSize` bound** (4): this design's
@@ -1344,10 +1417,10 @@ R13 after R9.
   reports about edit lists was not read. Whether PyAV can write the two edit-list test files was not checked.
 - **`copyExternalImageToTexture` into `r8unorm`** and **`VERTEX | STORAGE` on one buffer**: from my knowledge of the
   WebGPU specification, not checked against it today.
-- **Default and typical `maxTextureDimension2D`** (8192 / 16384): from memory of the specification and common
-  adapters; the owner's adapter's limits were not read. The 1 GiB bound for one picture is this design's.
-- **What pixi 8.23 does on device loss, with oversize images, and its MSAA sample count**: its source was not read
-  for these.
+- **`maxTextureDimension2D`**: read on the adapters (2026-12-10): 16384 on the owner's GB10, 8192 on the e2e suite's
+  SwiftShader. The 1 GiB bound for one picture is this design's.
+- **What pixi 8.23 does on device loss and its MSAA sample count**: its source was not read for these. With an
+  oversize image it raised validation errors and drew nothing (measured on R4, 2026-12-10, §3 Memory).
 - **mediabunny** under the CSP, its seek accuracy, and its bundle size: only its npm metadata was read (1.66.5,
   MPL-2.0).
 - **Server costs** of spectrogram tiles and windowed peaks: estimated, nothing run.
@@ -1360,9 +1433,9 @@ R13 after R9.
   unknown). Its Firefox (#11009) and Safari (#12788) video issues were not opened, only the TODO lines that name
   them.
 - **The stroke join cut** has no working precedent anywhere I or the studies looked; nothing was prototyped.
-- **The sRGB handling of `importExternalTexture`** (that its default returns encoded sRGB), that a copied
-  `VideoFrame` matches it, and the grey value in R4's checker test: from my knowledge of the specification and of the
-  sRGB curve, not run. R11's colour-bar test is the check.
+- **The sRGB handling of `importExternalTexture`** (that its default returns encoded sRGB) and that a copied
+  `VideoFrame` matches it: from my knowledge of the specification, not run. R11's colour-bar test is the check. R4's
+  checker grey is run: 188/255 (`canvas.spec.ts`).
 - **The 4-pixel merge on a lane**: Rerun's rule read from its source; its cost in the browser at 50,000 spans is an
   estimate.
 - **Real image sizes in the owner's corpus**, real codecs, frame rates and GOP lengths in the owner's films, and

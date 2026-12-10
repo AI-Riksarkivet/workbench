@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import { textContrast } from './contrast';
 import { answerBytes, tableOf } from './arrow-answer';
+import { png } from './png';
 import { asRecording, serveFilm } from './recording';
 import { expect, test, person, signIn, watchCsp } from './session';
 
@@ -16,8 +17,9 @@ async function open(page: Page, title: RegExp): Promise<void> {
 	await documents(page).getByRole('button', { name: title }).click();
 }
 
-/** The colour at the middle of the image stage, read from a screenshot: a WebGPU canvas's frame is not the page's to
- *  read back. */
+/** The colour of the image stage at the middle of its width and a third of its height, read from a screenshot: a WebGPU
+ *  canvas's frame is not the page's to read back. A fitted page's ground is there, clear of the caption the fixture's
+ *  pictures carry across their middle, whose texels the stage draws sharp when magnified. */
 async function centreColour(page: Page, stage: Locator): Promise<[number, number, number]> {
 	const png = await stage.screenshot();
 	return page.evaluate(
@@ -28,7 +30,7 @@ async function centreColour(page: Page, stage: Locator): Promise<[number, number
 			const scratch = new OffscreenCanvas(1, 1);
 			const context = scratch.getContext('2d');
 			if (!context) return [0, 0, 0] as [number, number, number];
-			context.drawImage(bitmap, -Math.floor(bitmap.width / 2), -Math.floor(bitmap.height / 2));
+			context.drawImage(bitmap, -Math.floor(bitmap.width / 2), -Math.floor(bitmap.height / 3));
 			const [r = 0, g = 0, b = 0] = context.getImageData(0, 0, 1, 1).data;
 			return [r, g, b] as [number, number, number];
 		},
@@ -40,11 +42,31 @@ async function centreColour(page: Page, stage: Locator): Promise<[number, number
 const coloured = ([r, g, b]: [number, number, number]): boolean =>
 	Math.max(r, g, b) - Math.min(r, g, b) > 40;
 
-test('a document’s pages are turned with the buttons and the keys, and each page’s own picture is drawn', async ({
+test('a document’s pages are turned with the buttons and the keys, and each page’s own picture is drawn; a page turned away from while its picture is still on its way to the GPU never takes the stage', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Ada'));
+	// While `hold` is set, the page's GPU work is reported done only once it is let go: a picture's texture is then
+	// made and filled, and waits there to be shown.
+	await page.addInitScript(() => {
+		const gate = { hold: false, held: 0, go: () => {} };
+		let let_go = Promise.resolve();
+		(window as unknown as { __gate: typeof gate }).__gate = gate;
+		Object.defineProperty(gate, 'hold', {
+			set(on: boolean) {
+				let_go = on ? new Promise((resolve) => (gate.go = resolve)) : Promise.resolve();
+				if (!on) gate.go();
+			},
+		});
+		const done = GPUQueue.prototype.onSubmittedWorkDone;
+		GPUQueue.prototype.onSubmittedWorkDone = async function (this: GPUQueue) {
+			const waited = let_go;
+			gate.held += 1;
+			await done.call(this);
+			await waited;
+		};
+	});
 	const violations = await watchCsp(page);
 	// Opened from its address, as a shared link opens it: the row is built from its keys alone, and the player still
 	// names it by the document's title, as the list does, not by its id.
@@ -53,7 +75,7 @@ test('a document’s pages are turned with the buttons and the keys, and each pa
 	const viewer = player(page);
 	await expect(viewer.getByTestId('viewer-title')).toHaveText('A letter from the harbour');
 	await expect(viewer.getByTestId('viewer-position')).toHaveText('Page 1 of 2');
-	const stage = viewer.getByTestId('pixi-canvas');
+	const stage = viewer.getByTestId('image-stage');
 	await expect(stage).toHaveAttribute('data-renderer', 'webgpu');
 	await expect(
 		viewer.getByRole('img', { name: 'A letter from the harbour, page 1 of 2' }),
@@ -80,6 +102,53 @@ test('a document’s pages are turned with the buttons and the keys, and each pa
 	await expect(viewer.getByTestId('viewer-position')).toHaveText('Page 1 of 2');
 	await page.keyboard.press('PageDown');
 	await expect(viewer.getByTestId('viewer-position')).toHaveText('Page 2 of 2');
+
+	// Page 1 a square, page 2 a tall strip. Page 2's picture is held on its way to the GPU, the page turned back to page 1
+	// meanwhile, whose picture never comes: the stage keeps the square, and the strip, let go after, is not shown.
+	let serve: 'square' | 'strip' | 'never' = 'square';
+	const turnedBack = new Promise<Route>((asked) =>
+		page.route(/\/api\/signed-media\/[\w-]+$/, (route) => {
+			if (route.request().method() !== 'GET') return route.fallback();
+			if (serve === 'never') return asked(route);
+			const body =
+				serve === 'square' ? png(160, 160, () => [200, 60, 60]) : png(80, 320, () => [60, 60, 200]);
+			return route.fulfill({
+				body: Buffer.from(body),
+				headers: { 'content-type': 'image/png', 'cache-control': 'no-store' },
+			});
+		}),
+	);
+	await page.keyboard.press('ArrowLeft');
+	await expect(stage).toHaveAttribute('data-natural', '160x160');
+	serve = 'strip';
+	await page.evaluate(() => {
+		const gate = (window as unknown as { __gate: { hold: boolean; held: number } }).__gate;
+		gate.held = 0;
+		gate.hold = true;
+	});
+	await page.keyboard.press('PageDown');
+	await expect(viewer.getByTestId('viewer-position')).toHaveText('Page 2 of 2');
+	await expect
+		.poll(() =>
+			page.evaluate(() => (window as unknown as { __gate: { held: number } }).__gate.held),
+		)
+		.toBeGreaterThan(0);
+	serve = 'never';
+	await page.keyboard.press('ArrowLeft');
+	await expect(viewer.getByTestId('viewer-position')).toHaveText('Page 1 of 2');
+	const unanswered = await turnedBack;
+	await page.evaluate(() => {
+		(window as unknown as { __gate: { hold: boolean } }).__gate.hold = false;
+	});
+	// Whatever the strip's upload does once let go, it is done within these frames.
+	await page.evaluate(
+		() => new Promise<void>((done) => setTimeout(() => requestAnimationFrame(() => done()), 500)),
+	);
+	await expect(stage).toHaveAttribute('data-natural', '160x160');
+	await unanswered.fulfill({
+		body: Buffer.from(png(160, 160, () => [200, 60, 60])),
+		headers: { 'content-type': 'image/png', 'cache-control': 'no-store' },
+	});
 	expect(await violations()).toEqual([]);
 });
 
@@ -92,7 +161,7 @@ test('a page is zoomed with its controls, the wheel and the keyboard, and fitted
 	await open(page, /A map of the harbour/);
 
 	const viewer = player(page);
-	const stage = viewer.getByTestId('pixi-canvas');
+	const stage = viewer.getByTestId('image-stage');
 	await expect(stage).toHaveAttribute('aria-busy', 'false');
 	const level = viewer.getByTestId('zoom-level');
 	const percent = async () => Number((await level.textContent())?.replace('%', ''));
@@ -283,7 +352,7 @@ test('a diarized 85-minute video at the dock’s default size draws its picture 
 	await expect(viewer.getByTestId('clock')).toContainText('1:25:00');
 
 	// The picture, as the stage draws it (its on-screen size, `data-picture`), is a third of the panel's width or more.
-	const stage = viewer.getByTestId('viewer-media').getByTestId('pixi-canvas');
+	const stage = viewer.getByTestId('viewer-media').getByTestId('image-stage');
 	const pictureShare = async (): Promise<number> => {
 		const [w] = ((await stage.getAttribute('data-picture')) ?? '0x0').split('x').map(Number);
 		const panel = await viewer.getByTestId('viewer').boundingBox();

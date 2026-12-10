@@ -123,7 +123,7 @@ async function issuerSessionEnds(context: BrowserContext): Promise<void> {
 async function drawABox(page: Page): Promise<void> {
 	await expect(page.getByTestId('canvas-region')).toHaveAttribute('data-ready', 'true');
 	await page.keyboard.press('b');
-	const box = await page.getByTestId('pixi-canvas').boundingBox();
+	const box = await page.getByTestId('image-stage').boundingBox();
 	if (!box) throw new Error('the canvas has no box: the engine never rendered');
 	await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.2);
 	await page.mouse.down();

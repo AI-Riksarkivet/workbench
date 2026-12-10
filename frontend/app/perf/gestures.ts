@@ -37,6 +37,10 @@ const PICKS = Number(process.env.PERF_PICKS ?? 1000);
 /** The scale the pick benchmark's tolerance is taken at: CSS pixels to an image unit, about the item fitted to the
  *  readings' 1600 × 1000 window. */
 const PICK_SCALE = Number(process.env.PERF_PICK_SCALE ?? 0.75);
+/** The stress items the opening case opens, and those the pan case pans: by default the pictures `scripts/stress_items.py`
+ *  makes. Another item of the stress project (a large page scan sent to it) is named here by its task's suffix. */
+const OPENED = (process.env.PERF_OPEN ?? 'p500,p5000').split(',').filter(Boolean);
+const PANNED = (process.env.PERF_PAN ?? 'p5000').split(',').filter(Boolean);
 const ANNOTATOR = '/api/annotator';
 
 interface Stress {
@@ -93,7 +97,7 @@ async function opened(page: Page): Promise<void> {
 async function picture(
 	page: Page,
 ): Promise<{ x: number; y: number; width: number; height: number }> {
-	const box = await page.getByTestId('pixi-canvas').first().boundingBox();
+	const box = await page.getByTestId('image-stage').first().boundingBox();
 	if (!box) throw new Error('the canvas has no box');
 	return box;
 }
@@ -120,7 +124,7 @@ async function held(
 	}
 }
 
-for (const item of ['p500', 'p5000']) {
+for (const item of OPENED) {
 	test(`open ${item}`, async ({ page, request, browser }) => {
 		const at = await stress(request);
 		const runs: PageReadings[] = [];
@@ -277,32 +281,30 @@ test('pick benchmark p5000', async ({ page, request }) => {
 	);
 });
 
-test('pan p5000', async ({ page, request }) => {
-	const at = await stress(request);
-	await page.goto(address(at, 'p5000'));
-	await opened(page);
-	await page.waitForTimeout(1000);
-	await page.getByRole('button', { name: 'Pan', exact: true }).click();
-	const box = await picture(page);
-	const from = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.5 };
-	await page.mouse.move(from.x, from.y);
-	await page.mouse.down();
-	// Steps a tenth of a second apart, out and back: each is one frame, asked for by its own pointer event.
-	for (let step = 1; step <= PANS; step += 1) {
-		const along = step <= PANS / 2 ? step : PANS - step;
-		await page.mouse.move(from.x - along * 12, from.y - along * 8);
-		await page.waitForTimeout(100);
-	}
-	await page.mouse.up();
-	await page.waitForTimeout(1000);
-	write(
-		'pan-p5000',
-		`${PANS} pan steps 100 ms apart on the item of 5,000 shapes, 748 of them masks`,
-		{
+for (const item of PANNED) {
+	test(`pan ${item}`, async ({ page, request }) => {
+		const at = await stress(request);
+		await page.goto(address(at, item));
+		await opened(page);
+		await page.waitForTimeout(1000);
+		await page.getByRole('button', { name: 'Pan', exact: true }).click();
+		const box = await picture(page);
+		const from = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.5 };
+		await page.mouse.move(from.x, from.y);
+		await page.mouse.down();
+		// Steps a tenth of a second apart, out and back: each is one frame, asked for by its own pointer event.
+		for (let step = 1; step <= PANS; step += 1) {
+			const along = step <= PANS / 2 ? step : PANS - step;
+			await page.mouse.move(from.x - along * 12, from.y - along * 8);
+			await page.waitForTimeout(100);
+		}
+		await page.mouse.up();
+		await page.waitForTimeout(1000);
+		write(`pan-${item}`, `${PANS} pan steps 100 ms apart on the stress item ${item}`, {
 			reading: await copyReadings(page),
-		},
-	);
-});
+		});
+	});
+}
 
 test('video playing', async ({ page, request }) => {
 	const at = await stress(request);

@@ -152,7 +152,7 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	await signIn(context, person('Annotator'));
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	const frame = page.getByTestId('video-frame');
-	await expect(frame.getByTestId('pixi-canvas')).toHaveAttribute('data-renderer', 'webgpu');
+	await expect(frame.getByTestId('image-stage')).toHaveAttribute('data-renderer', 'webgpu');
 	await expect(page.getByTestId('annotate-status')).toBeHidden();
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
@@ -352,7 +352,7 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 		});
 	});
 	await page.goto('/projects/films/tasks/films-t1?project=films');
-	const stage = page.getByTestId('video-frame').getByTestId('pixi-canvas');
+	const stage = page.getByTestId('video-frame').getByTestId('image-stage');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('annotation-list').getByTestId('track-number')).toHaveCount(20);
 
@@ -673,6 +673,97 @@ test('the readout counts a strip’s layout and a pan’s mask pass inside a fra
 	expect(stall.scripts?.some((script) => script.sourceURL !== '')).toBe(true);
 });
 
+test('a playing video’s frame is drawn by the image stage’s own renderer, and the labels’ layer drawn after it shows above it', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	// One box over the film's middle, on its first frame.
+	const row = {
+		id: 'b0',
+		shape_type: 'bbox',
+		x: 40,
+		y: 30,
+		width: 120,
+		height: 80,
+		rotation: 0,
+		polygon: [],
+		time_start: 0,
+		time_end: 0,
+		time_base_num: 1,
+		time_base_den: 25,
+		text: '',
+		parent_id: '',
+		char_start: null,
+		char_end: null,
+		label: 'cart',
+		status: 'accepted',
+		source: 'human',
+		reviewer: '',
+		confidence: null,
+		uncertainty: null,
+		model_version: '',
+		group: 'trk-0',
+		metadata: '',
+		links: '',
+	};
+	await page.route('**/api/annotations/**', async (route) => {
+		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
+			return route.fallback();
+		await route.fulfill({
+			body: Buffer.from(ipc([row], [], { time_base: '1/25' })),
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '0',
+			},
+		});
+	});
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	const stage = page.getByTestId('video-frame').getByTestId('image-stage');
+	const labels = stage.getByTestId('image-stage-labels');
+	const showLabels = (shown: boolean) =>
+		labels.evaluate((el, on) => ((el as HTMLElement).style.visibility = on ? '' : 'hidden'), shown);
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.mouse.move(0, 0);
+
+	// On the box's frame: the labels' canvas draws the box over the picture, and hidden, leaves the frame as it was.
+	await expect.poll(() => drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
+	const withBox = await stage.screenshot();
+	await showLabels(false);
+	const without = await stage.screenshot();
+	const differ = await page.evaluate(
+		async ([a, b]) => {
+			const read = async (bytes: readonly number[]) => {
+				const bitmap = await createImageBitmap(
+					new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+				);
+				const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+				context.drawImage(bitmap, 0, 0);
+				return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+			};
+			const [x, y] = [await read(a), await read(b)];
+			let n = 0;
+			for (let i = 0; i < x.length; i += 4)
+				if (Math.abs((x[i] ?? 0) - (y[i] ?? 0)) + Math.abs((x[i + 1] ?? 0) - (y[i + 1] ?? 0)) > 60)
+					n += 1;
+			return n;
+		},
+		[[...withBox], [...without]] as const,
+	);
+	expect(differ).toBeGreaterThan(100);
+
+	// Playing, with the labels' canvas hidden: every frame is the stage's picture, drawn and changing.
+	const presented = await watchPresented(page);
+	await page.keyboard.press(' ');
+	await expect.poll(async () => (await presented()).frames).toBeGreaterThan(5);
+	const first = await stage.screenshot();
+	await expect.poll(() => drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
+	await expect.poll(async () => Buffer.compare(await stage.screenshot(), first) !== 0).toBe(true);
+	await page.keyboard.press(' ');
+	await showLabels(true);
+});
+
 test('a press that starts a box while a video plays pauses it on the frame shown, and the box is saved on that frame', async ({
 	page,
 	context,
@@ -876,7 +967,7 @@ test('a video’s item holding a track, left while it opens, as it is drawn and 
 	// at the playhead. The suite fails the test on any error the page throws while it puts the canvas away.
 	const stages: (() => Promise<void>)[] = [
 		() => expect(frame).toBeVisible(),
-		() => expect(frame.getByTestId('pixi-canvas')).toHaveAttribute('data-renderer', 'webgpu'),
+		() => expect(frame.getByTestId('image-stage')).toHaveAttribute('data-renderer', 'webgpu'),
 		() => expect(page.getByTestId('annotation-list').getByTestId('track-number')).toHaveCount(1),
 	];
 	for (const reached of stages) {

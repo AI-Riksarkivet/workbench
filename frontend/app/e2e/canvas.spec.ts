@@ -8,6 +8,8 @@ import { asRecording } from './recording';
 import { ipc } from './mock-annotations';
 import type { MockIdentity } from './mock-oidc';
 import type { Row } from './mock-projects';
+import { pixelAt, pixelsIn } from './canvas-pixels';
+import { png, type Rgb } from './png';
 
 // The labeling canvas on the built app, drawn by pixi's WebGPU renderer on Chromium's software adapter (the `webgpu`
 // project in `playwright.config.ts`) under the app's real CSP. The item is `pages-t1` of the seeded `pages` project
@@ -59,7 +61,7 @@ async function fault(page: Page, who: MockIdentity, path: string, kind: string):
 async function fitted(page: Page): Promise<void> {
 	await expect
 		.poll(() =>
-			page.getByTestId('pixi-canvas').evaluate((el) => {
+			page.getByTestId('image-stage').evaluate((el) => {
 				const [w, h] = (el.getAttribute('data-fitted') ?? '').split('x').map(Number);
 				const box = el.getBoundingClientRect();
 				return Math.abs((w ?? NaN) - box.width) < 1 && Math.abs((h ?? NaN) - box.height) < 1;
@@ -168,7 +170,7 @@ test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP,
 
 	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t1\?project=pages$/);
 	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
-	await expect(page.getByTestId('pixi-canvas')).toHaveAttribute('data-renderer', 'webgpu');
+	await expect(page.getByTestId('image-stage')).toHaveAttribute('data-renderer', 'webgpu');
 	const list = page.getByTestId('annotation-list');
 	await expect(list).toContainText('figure');
 	await expect(list).toContainText('caption');
@@ -911,7 +913,8 @@ test('Alt+click goes through the shapes under the pointer smallest first, the la
 	await page.keyboard.press('Escape');
 
 	// The pointer over a shape is a hand, and over the bare picture an arrow.
-	const canvas = page.locator('canvas').first();
+	// The labels' canvas, above the picture's, takes the pointer and shows its cursor.
+	const canvas = page.getByTestId('image-stage-labels');
 	const cursor = () => canvas.evaluate((el) => getComputedStyle(el).cursor);
 	const caption = await onScreen(page, CAPTION);
 	await page.mouse.move(caption.x, caption.y);
@@ -1161,7 +1164,8 @@ test('the pointer over a box and a click on it reach 5 pixels past what is drawn
 	await page.mouse.move(0, 0);
 	const drawn = await drawnEdges(page, clip, bare);
 	const middle = { x: (drawn.left + drawn.right) / 2, y: (drawn.top + drawn.bottom) / 2 };
-	const canvas = page.locator('canvas').first();
+	// The labels' canvas, above the picture's, takes the pointer and shows its cursor.
+	const canvas = page.getByTestId('image-stage-labels');
 	// What the pointer shows at a point and whether a click there selects the box; Escape lets it go again.
 	const probe = async (x: number, y: number): Promise<[string, boolean]> => {
 		await page.mouse.move(x, y);
@@ -2588,7 +2592,7 @@ test('with perf=1 each of the five canvases reports the same six phases, and the
 	// The player's page picture: a wheel over it is a frame someone asked for.
 	await page.goto('/datasets/lake~acme%24letters?row=letter-001&row=0');
 	await drawing('image stage');
-	const stage = await page.getByTestId('pixi-canvas').first().boundingBox();
+	const stage = await page.getByTestId('image-stage').first().boundingBox();
 	if (!stage) throw new Error('the image stage has no box');
 	await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
 	const before = Number(await readout('image stage').getAttribute('data-frames'));
@@ -2713,4 +2717,312 @@ test('with perf=1 each frame of a pan waits from its own pointer event, not from
 	const wait = (await canvasReading(page, 'labeling canvas')).phases.wait.ms!;
 	expect(wait.count - before).toBeGreaterThanOrEqual(20);
 	expect(wait.median).toBeLessThan(50);
+});
+
+/** Serve `picture` (a PNG) as every picture the viewer signs, from now on: the item's page and its filmstrip. */
+async function servePicture(page: Page, picture: Uint8Array): Promise<void> {
+	await page.unroute(/\/signed-media\/[\w-]+$/);
+	await page.route(/\/signed-media\/[\w-]+$/, (route) =>
+		route.request().method() === 'GET'
+			? route.fulfill({
+					body: Buffer.from(picture),
+					headers: { 'content-type': 'image/png', 'cache-control': 'no-store' },
+				})
+			: route.fallback(),
+	);
+}
+
+/** Set the image stage's view (`#lib/media/image/test-hooks.ts`): image pixels per CSS pixel, where the picture's
+ *  origin is on the stage's canvas in CSS pixels, and a turn in radians of the picture's drawing alone; with the pointer
+ *  off the canvas, so no hover is drawn. Answers where the stage's canvas is on the page. */
+async function stageView(
+	page: Page,
+	view: { zoom: number; panX: number; panY: number; turn?: number },
+): Promise<{ x: number; y: number }> {
+	await page.mouse.move(0, 0);
+	const set = await page.evaluate(
+		(v) =>
+			(
+				globalThis as unknown as { __workbenchStageView: (v: unknown) => number }
+			).__workbenchStageView(v),
+		view,
+	);
+	expect(set).toBe(1);
+	const box = await page.getByTestId('image-stage-picture').boundingBox();
+	if (!box) throw new Error('the picture has no box');
+	return { x: box.x, y: box.y };
+}
+
+/** Each channel of `a` within `by` of `b`'s. */
+const near = (a: Rgb, b: Rgb, by: number): boolean =>
+	a.every((c, i) => Math.abs(c - (b[i] ?? 0)) <= by);
+
+test('a picture is sized before any texture is made: within the GPU’s limits it is one texture of its own size; one wider than the largest texture, or past the stage’s memory bound, is one texture drawn smaller, and the stage says both sizes; no GPU error is raised', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// Every texture the page makes, by its size and format: the picture's is the one in `rgba8unorm-srgb`.
+	await page.addInitScript(() => {
+		const made: [number, number][] = [];
+		(window as unknown as { __pictures: typeof made }).__pictures = made;
+		const create = GPUDevice.prototype.createTexture;
+		GPUDevice.prototype.createTexture = function (
+			this: GPUDevice,
+			descriptor: GPUTextureDescriptor,
+		) {
+			const size = descriptor.size;
+			const [w = 1, h = 1] =
+				Symbol.iterator in Object(size)
+					? [...(size as Iterable<number>)]
+					: [(size as GPUExtent3DDict).width, (size as GPUExtent3DDict).height];
+			if (descriptor.format === 'rgba8unorm-srgb') made.push([w, h]);
+			return create.call(this, descriptor);
+		};
+	});
+	const stage = page.getByTestId('image-stage');
+	const smaller = page.getByTestId('image-stage-smaller');
+	const pictures = () =>
+		page.evaluate(() => (window as unknown as { __pictures: [number, number][] }).__pictures);
+
+	await openItem(page);
+	await expect(stage).toHaveAttribute('data-drawn', '160x160');
+	await expect(stage).toHaveAttribute('data-natural', '160x160');
+	await expect(smaller).toHaveCount(0);
+	expect(await pictures()).toEqual([[160, 160]]);
+
+	// The size the stage computes, on this adapter's own largest texture and the bound in force.
+	const limit = await page.evaluate(
+		async () => (await navigator.gpu.requestAdapter())!.limits.maxTextureDimension2D,
+	);
+	const drawnAt = (w: number, h: number, bytes: number): [number, number] => {
+		const scale = Math.min(1, limit / Math.max(w, h), Math.sqrt(bytes / ((w * h * 16) / 3)));
+		return [Math.min(limit, Math.floor(w * scale)), Math.min(limit, Math.floor(h * scale))];
+	};
+
+	// Wider than the largest texture the device can make.
+	const wide: [number, number] = [limit + 64, 24];
+	await servePicture(
+		page,
+		png(...wide, (x) => [x % 256, 90, 160]),
+	);
+	await page.reload();
+	await ready(page);
+	const [ww, wh] = drawnAt(...wide, 2 ** 30);
+	await expect(stage).toHaveAttribute('data-natural', `${wide[0]}x${wide[1]}`);
+	await expect(stage).toHaveAttribute('data-drawn', `${ww}x${wh}`);
+	expect(ww).toBe(limit);
+	await expect(smaller).toHaveText(`Shown at ${ww} × ${wh} of ${wide[0]} × ${wide[1]} pixels`);
+	expect(await pictures()).toEqual([[ww, wh]]);
+
+	// Past the stage's memory bound, lowered for the test: the software adapter's largest texture, 8192 a side, holds
+	// 358 MB with its mipmaps, short of the 1 GiB the stage allows a picture.
+	const bound = 2 ** 18;
+	await page.addInitScript((b) => Object.assign(globalThis, { __workbenchPictureBytes: b }), bound);
+	await servePicture(
+		page,
+		png(400, 400, (x, y) => [x % 256, y % 256, 120]),
+	);
+	await page.reload();
+	await ready(page);
+	const [bw, bh] = drawnAt(400, 400, bound);
+	await expect(stage).toHaveAttribute('data-natural', '400x400');
+	await expect(stage).toHaveAttribute('data-drawn', `${bw}x${bh}`);
+	expect(bw).toBeLessThan(400);
+	await expect(smaller).toHaveText(`Shown at ${bw} × ${bh} of 400 × 400 pixels`);
+	expect(await pictures()).toEqual([[bw, bh]]);
+});
+
+test('a 1-pixel black and white checker drawn smaller reads as the grey of its light’s average, 188 and not 128, at half size, and smaller still it stays that grey, turned a quarter as flat', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const SIDE = 512;
+	await servePicture(
+		page,
+		png(SIDE, SIDE, (x, y) => ((x + y) % 2 === 0 ? [0, 0, 0] : [255, 255, 255])),
+	);
+	await openItem(page);
+	await fitted(page);
+	// Image points 170 to 500 a side: clear of the item's labels (within 150) and of the picture's own edge. Each view
+	// fails on its own defect: at half size, a texture that averages code values rather than light (128); at 0.3, a
+	// picture with no mipmaps, whose texels alias; turned a quarter at 0.3, a filter chosen from each screen axis's own
+	// texture axis, which reads a turned picture's footprint as nothing and samples it unfiltered.
+	const [from, to] = [170, 500];
+	for (const view of [
+		{ zoom: 0.5, panX: 10, panY: 10 },
+		{ zoom: 0.3, panX: 21.7, panY: 18.2 },
+		{ zoom: 0.3, panX: 181.7, panY: 18.2, turn: Math.PI / 2 },
+	]) {
+		const at = await stageView(page, view);
+		// Turned a quarter clockwise about the picture's origin, image (x, y) is drawn at origin + zoom · (−y, x).
+		const left = view.turn ? view.panX - to * view.zoom : view.panX + from * view.zoom;
+		const clip = {
+			x: Math.ceil(at.x + left),
+			y: Math.ceil(at.y + view.panY + from * view.zoom),
+			width: Math.floor((to - from) * view.zoom),
+			height: Math.floor((to - from) * view.zoom),
+		};
+		const read = await pixelsIn(page, clip);
+		const off = read.filter((rgb) => !near(rgb, [188, 188, 188], 2));
+		expect(
+			off.length,
+			`at ${JSON.stringify(view)}, pixels not 188: ${JSON.stringify(off.slice(0, 5))}`,
+		).toBe(0);
+	}
+});
+
+test('a picture magnified 8 times is drawn as sharp pixels, and a click on a drawn pixel’s centre places a point in that pixel', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// 8 × 8 pixels, each its own colour: within the item's first label's corner (10, 10).
+	const SIDE = 8;
+	const colour = (x: number, y: number): Rgb => [
+		20 + x * 30,
+		20 + y * 30,
+		230 - ((x * 5 + y * 3) % 8) * 25,
+	];
+	await servePicture(page, png(SIDE, SIDE, colour));
+	await openItem(page);
+	await fitted(page);
+	const ZOOM = 8;
+	/** The colour drawn in the middle 6 × 6 of the screen square of each picture pixel, or null where that square is not
+	 *  of one colour. `square(i, j)` is that square's top left on the page. */
+	const drawn = async (square: (i: number, j: number) => { x: number; y: number }) => {
+		const out: (Rgb | null)[][] = [];
+		for (let j = 0; j < SIDE; j++) {
+			const row: (Rgb | null)[] = [];
+			for (let i = 0; i < SIDE; i++) {
+				const { x, y } = square(i, j);
+				const read = await pixelsIn(page, {
+					x: x + 1,
+					y: y + 1,
+					width: ZOOM - 2,
+					height: ZOOM - 2,
+				});
+				const first = read[0]!;
+				row.push(read.every((rgb) => near(rgb, first, 1)) ? first : null);
+			}
+			out.push(row);
+		}
+		return out;
+	};
+	const expected = Array.from({ length: SIDE }, (_, j) =>
+		Array.from({ length: SIDE }, (_, i) => colour(i, j)),
+	);
+	const sameAs = (read: (Rgb | null)[][]) =>
+		read.every((row, j) => row.every((rgb, i) => rgb !== null && near(rgb, expected[j]![i]!, 2)));
+
+	const flat = await stageView(page, { zoom: ZOOM, panX: 40, panY: 40 });
+	const flatSquare = (i: number, j: number) => ({
+		x: flat.x + 40 + i * ZOOM,
+		y: flat.y + 40 + j * ZOOM,
+	});
+	expect(sameAs(await drawn(flatSquare))).toBe(true);
+
+	// A point on the centre of pixel (5, 2), and one on pixel (3, 6).
+	const status = page.getByTestId('annotate-status');
+	const place = async (at: { x: number; y: number }, count: number) => {
+		await page.keyboard.press('d');
+		await page.mouse.click(at.x + ZOOM / 2, at.y + ZOOM / 2);
+		// The class picker opens on the point, its filter focused: Enter picks the first class.
+		await expect(page.getByTestId('class-picker')).toBeVisible();
+		await page.keyboard.press('Enter');
+		await expect(status).toContainText(`${count} annotations`);
+		// Nothing selected, so the next click places rather than lets go of this point.
+		await page.keyboard.press('Escape');
+	};
+	await place(flatSquare(5, 2), 3);
+	await place(flatSquare(3, 6), 4);
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as { inserts: { x: number; y: number }[] };
+	expect(body.inserts.map((p) => [Math.floor(p.x), Math.floor(p.y)])).toEqual([
+		[5, 2],
+		[3, 6],
+	]);
+});
+
+test('the brightness, contrast and saturation sliders draw the picture as their formulas give it, saturation by Rec. 709’s weights, and one step of a slider is one uniform written and the picture’s one pass drawn', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// Every buffer and texture write and every render pass begun, on any device of the page.
+	await page.addInitScript(() => {
+		const count = { writes: 0, passes: 0 };
+		(window as unknown as { __gpuCalls: typeof count }).__gpuCalls = count;
+		const wrap = <T extends object>(proto: T, name: keyof T, key: keyof typeof count) => {
+			const original = proto[name] as (...args: unknown[]) => unknown;
+			Object.assign(proto, {
+				[name](this: unknown, ...args: unknown[]) {
+					count[key] += 1;
+					return original.apply(this, args);
+				},
+			});
+		};
+		wrap(GPUQueue.prototype, 'writeBuffer', 'writes');
+		wrap(GPUQueue.prototype, 'writeTexture', 'writes');
+		wrap(GPUQueue.prototype, 'copyExternalImageToTexture', 'writes');
+		wrap(GPUCommandEncoder.prototype, 'beginRenderPass', 'passes');
+	});
+	const COLOUR: Rgb = [200, 120, 60];
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => COLOUR),
+	);
+	await openItem(page);
+	// Left of the item's labels, which begin at x = 10.
+	const at = await onScreen(page, { x: 4, y: 80 });
+	await page.mouse.move(0, 0);
+	await expect.poll(() => pixelAt(page, at.x, at.y)).toEqual(COLOUR);
+
+	await page.getByRole('button', { name: 'Image adjustments' }).click();
+	const panel = page.getByTestId('image-adjust');
+	const [brightness, contrast, saturation] = await panel.getByRole('slider').all();
+	const calls = () =>
+		page.evaluate(() => ({
+			...(window as unknown as { __gpuCalls: { writes: number; passes: number } }).__gpuCalls,
+		}));
+
+	// One step, after the page settled.
+	await brightness!.focus();
+	let before = await calls();
+	await expect
+		.poll(async () => {
+			const now = await calls();
+			const same = now.writes === before.writes && now.passes === before.passes;
+			before = now;
+			return same;
+		})
+		.toBe(true);
+	await page.keyboard.press('ArrowRight');
+	await expect(panel.getByText('1.05')).toHaveCount(1);
+	await expect.poll(() => pixelAt(page, at.x, at.y)).not.toEqual(COLOUR);
+	const after = await calls();
+	expect({ writes: after.writes - before.writes, passes: after.passes - before.passes }).toEqual({
+		writes: 1,
+		passes: 1,
+	});
+
+	// Brightness 1.2, contrast 1.4, saturation 0.5.
+	for (let k = 0; k < 3; k++) await page.keyboard.press('ArrowRight');
+	await contrast!.focus();
+	for (let k = 0; k < 8; k++) await page.keyboard.press('ArrowRight');
+	await saturation!.focus();
+	for (let k = 0; k < 10; k++) await page.keyboard.press('ArrowLeft');
+	await expect(panel.getByText('1.20')).toHaveCount(1);
+	await expect(panel.getByText('1.40')).toHaveCount(1);
+	await expect(panel.getByText('0.50')).toHaveCount(1);
+	// Saturation, then contrast about the middle grey, then brightness, on the picture's encoded values.
+	const [r, g, b] = COLOUR.map((c) => c / 255) as Rgb;
+	const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	const want = [r, g, b].map((c) => {
+		const v = ((luma + (c - luma) * 0.5 - 0.5) * 1.4 + 0.5) * 1.2;
+		return Math.round(Math.min(1, Math.max(0, v)) * 255);
+	}) as Rgb;
+	await expect.poll(async () => near(await pixelAt(page, at.x, at.y), want, 2)).toBe(true);
 });

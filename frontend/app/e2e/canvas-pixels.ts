@@ -133,3 +133,28 @@ export async function pixelAt(page: Page, x: number, y: number): Promise<[number
 		[...png],
 	);
 }
+
+/** The RGB of every pixel in a box of the page, row by row from its top left, as the page is composited (a WebGPU
+ *  canvas's frame is read from a screenshot). */
+export async function pixelsIn(
+	page: Page,
+	clip: { x: number; y: number; width: number; height: number },
+): Promise<[number, number, number][]> {
+	const png = await page.screenshot({ clip });
+	return page.evaluate(
+		async (bytes) => {
+			const bitmap = await createImageBitmap(
+				new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+			);
+			const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+			if (!context) return [];
+			context.drawImage(bitmap, 0, 0);
+			const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+			const out: [number, number, number][] = [];
+			for (let i = 0; i < data.length; i += 4)
+				out.push([data[i] ?? 0, data[i + 1] ?? 0, data[i + 2] ?? 0]);
+			return out;
+		},
+		[...png],
+	);
+}

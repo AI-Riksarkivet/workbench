@@ -1,7 +1,7 @@
 /**
  * The app's one GPU device (#63, `docs/design/renderer.md` §2.3). Every hand-written canvas (the atlas, the knowledge
- * graph, a recording's time strip) is a surface configured on it (`surface.ts`), so a shader compiles on one device and
- * opening a panel pays for no device of its own.
+ * graph, a recording's time strip, the image stage's picture) is a surface configured on it (`surface.ts`), so a shader
+ * compiles on one device and opening a panel pays for no device of its own.
  *
  * - The adapter and the device are requested as the app starts (`hooks.client.ts`, where a GPU adapter answered the
  *   probe), not when the first surface opens, and the device is kept for the life of the tab: no surface destroys it,
@@ -23,7 +23,7 @@
  *   asks the browser again, and a device made on any ask sets up every surface still waiting for one, so one Try again
  *   brings every canvas back on the one device.
  *
- * The image stage and the labeling canvas draw with pixi on pixi's own device and are not surfaces here.
+ * The labels over the image stage's picture are still drawn by pixi, on a canvas and a device of pixi's own, until #69.
  */
 import { setGlobalJITPreference, tgpu, type TgpuRoot } from 'typegpu';
 import { perfEnabled } from '../perf.ts';

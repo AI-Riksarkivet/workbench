@@ -205,8 +205,9 @@ export class Surface {
 	}
 
 	/** One frame: the canvas cleared to `clear`, `record` draws into the pass, and the commands are submitted. Timed by
-	 *  the meter from its `encode` to its `end`; the caller began the frame (`meter.begin`) where its own work did. */
-	render(clear: GPUColor, record: (pass: TgpuRenderPass) => void): boolean {
+	 *  the meter from its `encode` to its `end`; the caller began the frame (`meter.begin`) where its own work did, and
+	 *  ends it itself when `ends` is false (the image stage, whose labels' canvas is drawn after the pass). */
+	render(clear: GPUColor, record: (pass: TgpuRenderPass) => void, ends = true): boolean {
 		const gpu = this.#gpu;
 		if (!gpu) return false;
 		const meter = this.#options.meter;
@@ -223,7 +224,7 @@ export class Surface {
 		record(pass);
 		pass.end();
 		encoder.submit();
-		meter?.end();
+		if (ends) meter?.end();
 		if (meter && stamps && timestampWrites) stamps.read((ms) => meter.gpuTime(ms));
 		return true;
 	}

@@ -65,10 +65,10 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   - **prepare**: the app's CPU work for the frame, less the uploads made inside it. On the atlas, the graph and the
     time strip it runs from the start of the draw to the command encoder, and on the time strip it includes the
     rectangle layout, which runs when the strip's inputs change, before the frame's callback (`carriedMs` gives that
-    part). On the image stage and the labeling canvas it is the app's own rebuild before pixi renders: the annotation
-    layer's sync (culling, a Graphics rebuilt per group and colour with every shape drawn into it, the mask pass) or the
-    stage's transform, with the mask pass a pan leaves for the frame after it (`carriedMs` again) and the hand-over of
-    decoded masks to their textures in pixi's prerender step. The mask pass of a pan's last step waits for whichever
+    part). On the image stage and the labeling canvas it is the app's own work before the frame is encoded: the stage's
+    view, a video frame's copy into the picture's texture, and the annotation layer's sync (culling, a Graphics rebuilt
+    per group and colour with every shape drawn into it, the mask pass), with the mask pass a pan leaves for the frame
+    after it (`carriedMs` again) and the hand-over of decoded masks to their textures in pixi's prerender step. The mask pass of a pan's last step waits for whichever
     frame comes next, which may be much later and for another reason: its time is in that frame's prepare, and the
     time the canvas sat idle between the two is in nothing. A render no rebuild led to, such as a pan that only moves
     the stage, has a prepare of zero.
@@ -77,23 +77,30 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
     (pixi fills a new buffer that way), from its creation to its unmap. Given as milliseconds on the main thread, calls
     and bytes, a frame and in all. An external image (a mask's bitmap, a video frame) is counted at 4 bytes a texel.
     The GPU's own time covers render passes only, so this is the only account of what an upload costs.
-    The image stage and the labeling canvas each draw on a device of pixi's own, so every write to it is theirs. The
-    atlas, the graph and the time strip share the app's one device (`#lib/gpu/core`), so a write to it is counted for
-    the canvas whose frame was open when it was made, or whose upload outside a frame it was (data arriving, a picture
-    placed); one made by neither is counted for no canvas.
+    The atlas, the graph, the time strip and the image stage's picture share the app's one device (`#lib/gpu/core`), so
+    a write to it is counted for the canvas whose frame was open when it was made, or whose upload outside a frame it was
+    (data arriving, a picture placed: a still's bands of rows, each its own task); one made by neither is counted for no
+    canvas. Writes made between two of a canvas's frames are all counted on the later one, so a still's bands, made while
+    its stage draws nothing, read as one frame's upload (157.9 ms for a 10000 × 14000 page, measured 2026-12-10) though
+    no task held the main thread past 13.2 ms (`docs/design/renderer.md` §3). The labels over the image stage and the labeling canvas are drawn by pixi on a device of its own, and every
+    write to that one is theirs. A still's mipmaps are made by TypeGPU's helper, whose passes and writes are in no frame.
   - **encode**: building the GPU commands up to their submission, less the uploads inside it. On the atlas, the graph
-    and the time strip, from the command encoder to the submit. On the image stage and the labeling canvas it is pixi's
-    own synchronous render, from its `prerender` step to its `postrender` step: the scene walk, the tessellation of
-    changed Graphics, batching, encoding and the submit.
+    and the time strip, from the command encoder to the submit. On the image stage and the labeling canvas it runs from
+    the picture's render pass to the end of pixi's synchronous render of the labels above it (its `postrender` step:
+    the scene walk, the tessellation of changed Graphics, batching, encoding and the submit), so a frame that draws both
+    carries both; a frame of the labels alone is pixi's render alone, and a slider's is the picture's pass alone. Before
+    the stage drew its picture itself (#65), this phase was pixi's render alone, with the picture a sprite in it: a
+    reading from before and one from after are not the same span.
   - **GPU**: the render passes' own begin and end timestamps, where the adapter offers `timestamp-query`. The atlas,
-    the graph and the time strip draw one pass a frame, which carries them. The image stage and the labeling canvas
-    draw through pixi, which asks for no such feature and names no timestamp writes: while the readout is on, the stage
-    hands pixi a device made with the feature (pixi's own request plus `timestamp-query`), and each render pass pixi's
-    encoder system begins in a frame carries a begin and an end stamp, added to the descriptor it is about to pass on;
-    the frame's GPU time is the sum of those passes (a frame with more than 8 is not sampled). Read in pixi 8.23.0,
-    three kinds of pass are begun elsewhere and are in no sample: a texture's mipmaps, a depth copy, and a clear made
-    outside a frame. With the readout
-    off, pixi makes its own device and nothing is added. It is sampled on the frames whose passes carried the writes:
+    the graph, the time strip and the image stage's picture draw one pass a frame, which carries them. The labels over
+    the image stage and the labeling canvas are drawn through pixi, which asks for no such feature and names no
+    timestamp writes: while the readout is on, the stage hands pixi a device made with the feature (pixi's own request
+    plus `timestamp-query`), and each render pass pixi's encoder system begins in a frame carries a begin and an end
+    stamp, added to the descriptor it is about to pass on; pixi's passes in a frame are summed into a sample of their
+    own beside the picture pass's (a frame with more than 8 is not sampled). Read in pixi 8.23.0, three kinds of pass
+    are begun elsewhere and are in no sample: a texture's mipmaps, a depth copy, and a clear made outside a frame; the
+    picture's own mipmaps, made by TypeGPU's helper, are in none either. With the readout off, pixi makes its own device
+    and nothing is added. It is sampled on the frames whose passes carried the writes:
     while one read is in flight, the frames after it carry none. `resolutionMs` is the smallest step between two of the
     samples held, which is what the timestamps are rounded to at most: measured 2026-12-05 in Chromium started with
     `--enable-unsafe-webgpu` (as the browser suite and the reading scripts start it), 0.000032 ms, so nothing there
@@ -120,10 +127,10 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   16.7 ms and over 33.3 ms. Calls and bytes a frame are given as a count, a total, the median, the 95th percentile and
   the maximum.
 - **Drawn and draw calls**: counted by each canvas. The atlas gives points, pictures and its one or two draw calls. The
-  graph gives nodes, edges and draw calls. The time strip gives rectangles in one draw call. pixi 8 reports no
-  draw-call count, so the image stage and the labeling canvas give what the app counts instead: the shapes past the
-  culling by kind, their polygon vertices, the Graphics objects they are batched into, and the scene graph's sprites,
-  graphics and containers.
+  graph gives nodes, edges and draw calls. The time strip gives rectangles in one draw call. The image stage's picture
+  is one draw call a frame. pixi 8 reports no draw-call count, so the labels over the image stage and the labeling
+  canvas give what the app counts instead: the shapes past the culling by kind, their polygon vertices, the Graphics
+  objects they are batched into, and the scene graph's sprites, graphics and containers.
 - **Masks**: the labeling canvas decodes a brush mask's picture once it is within reach of the view (the view and a
   quarter of its size beyond each edge), and bounds the memory decoded masks hold, not their number. A decoded mask
   holds its texture (`bgra8unorm`, 4 bytes a pixel, no mipmaps) and the decoded bitmap pixi uploads it from again, so

@@ -1,12 +1,17 @@
 <script lang="ts" module>
-	import { Container, Graphics, Sprite } from 'pixi.js';
+	import { Container, Graphics, Sprite, getMaxFragmentPrecision } from 'pixi.js';
 	import type { FrameMeter } from '#lib/gpu/frame.ts';
 	import type { Application } from './pixi.ts';
 	import type { ImagePlugin, ViewportBounds } from './ImagePlugin.ts';
+	import type { PictureStage } from './picture.ts';
 
-	/** The stage a layer draws over: the Pixi application and the picture's plugin, the picture loaded and fitted, and
-	 *  the performance readout's meter, which a layer counts what it draws into (null while the readout is off). */
+	/** The stage a layer draws over, the picture loaded and fitted: the picture's renderer, whose layers draw over the
+	 *  picture by its contract (`picture.ts` `StageLayer`, `picture.addLayer`); the view and its gestures (`image`); the
+	 *  pixi application of the labels, a layer of the stage until #69 on a transparent canvas of its own above the
+	 *  picture; and the performance readout's meter, which a layer counts what it draws into (null while the readout is
+	 *  off). */
 	export interface ImageStageContext {
+		picture: PictureStage;
 		app: Application;
 		image: ImagePlugin;
 		meter: FrameMeter | null;
@@ -35,26 +40,30 @@
 </script>
 
 <script lang="ts">
-	// The shared still viewer: one WebGPU Pixi stage that shows a picture, fits it to the box it is laid out in, and
-	// zooms (wheel, trackpad pinch, two-finger touch, the controls, the keyboard) and pans (drag, the keyboard). It is
-	// read-only and draws nothing over the picture; a layer that does (the labeling canvas) is handed the stage in
-	// `onready` and reads the view through `onviewport`.
+	// The shared still viewer: the picture drawn by the workbench's own renderer on the app's GPU device
+	// (`picture.ts`), fitted to the box it is laid out in, zoomed (wheel, trackpad pinch, two-finger touch, the controls,
+	// the keyboard) and panned (drag, the keyboard). It is read-only; a layer that draws over the picture (the labeling
+	// canvas) is handed the stage in `onready` and reads the view through `onviewport`.
 	//
-	// WebGPU ONLY: `preference: ['webgpu']`. pixi 8 appends its other renderers to a STRING preference
-	// (`autoDetectRenderer`), so `'webgpu'` would fall back to WebGL; an array admits only what it lists, and a browser
-	// without WebGPU is a failed init, said through `onerror` in the words the atlas uses (`#lib/gpu`). The renderer
-	// pixi made is named on `data-renderer`.
+	// Two canvases, one view: the picture's below, and above it pixi's, transparent, holding the labels only, which
+	// takes the pointer and is drawn as a layer of the stage in the same task as the picture's pass. pixi is WebGPU
+	// ONLY: `preference: ['webgpu']` (pixi 8 appends its other renderers to a STRING preference, so `'webgpu'` would
+	// fall back to WebGL); a browser without WebGPU is a failed init or a refused device, said through `onerror` in the
+	// words the atlas uses (`#lib/gpu`). The renderer pixi made is named on `data-renderer`.
 	//
 	// `data-fitted` is the size, in CSS pixels, the picture was last fitted to. While it differs from the box the
 	// stage is laid out in, a resize is still on its way to the view, and a point read off the box is not yet the
 	// picture's. `data-picture` is the picture's own size on screen now, in CSS pixels, as zoom and fit leave it.
-	// `aria-busy` is on while a picture is loading.
+	// `data-natural` and `data-drawn` are the picture's own size and the size its texture holds; when the second is
+	// smaller (a picture past the GPU's limit or the stage's memory bound) the stage says both. `aria-busy` is on while
+	// a picture is loading.
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { perfMeter, pixiTimedGpu } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import { Application as PixiApplication } from './pixi.ts';
 	import { ImagePlugin as Plugin } from './ImagePlugin.ts';
+	import { PictureStage as Picture, type PictureSize } from './picture.ts';
 	import ZoomControls from './ZoomControls.svelte';
 	import type { Zoomable } from './zoom.ts';
 
@@ -105,9 +114,14 @@
 
 	let containerEl: HTMLDivElement;
 	let hostEl: HTMLDivElement;
+	let pictureEl: HTMLCanvasElement;
+	let sized = $state<PictureSize | null>(null);
+	const smaller = $derived(
+		sized !== null && (sized.drawnWidth !== sized.width || sized.drawnHeight !== sized.height),
+	);
 	let renderer = $state<string | null>(null);
 	let fitted = $state<string | null>(null);
-	let picture = $state<string | null>(null);
+	let onScreen = $state<string | null>(null);
 	let plugin = $state.raw<Plugin | null>(null);
 	let scale = $state(1);
 	let loading = $state(true);
@@ -145,11 +159,25 @@
 
 	onMount(() => {
 		const app = new PixiApplication();
+		let destroyed = false;
+		let reported = false;
+		/** One failure to start is said once, whichever of the two canvases met it first. */
+		const failed = (failure: ImageStageFailure): void => {
+			if (destroyed || reported) return;
+			reported = true;
+			onerror?.(failure);
+		};
+		const picture = new Picture(pictureEl, {
+			meter,
+			refused: (reason) => failed({ kind: 'gpu', message: reason }),
+		});
+		picture.onSized = (size) => (sized = size);
+		picture.onFailed = (message) => failed({ kind: 'load', message });
 		let image: Plugin | undefined;
+		let untrack: (() => void) | undefined;
 		let layerCleanup: (() => void) | void = undefined;
 		let resizeObs: ResizeObserver | null = null;
 		let initialized = false;
-		let destroyed = false;
 		/** The device made for the readout (`pixiTimedGpu`), destroyed with the stage; null, pixi made its own. */
 		let timed: { adapter: GPUAdapter; device: GPUDevice } | null = null;
 
@@ -182,14 +210,22 @@
 				timed?.device.destroy();
 				return;
 			}
+			// pixi asks a throwaway WebGL context for the fragment precision once a page, the first time it builds a shader
+			// program, and keeps the answer. Asked here, before any picture, it took 6.4 to 7.7 ms; left to the labels' first
+			// render after a 10000 × 14000 picture was uploaded, that render took 45 to 54 ms, of which the probe was 45.8
+			// (measured 2026-12-10 on the GB10, headless Chromium 159), and with it asked here, 2.6 to 2.8 ms.
+			getMaxFragmentPrecision();
 			const canvas = app.canvas as HTMLCanvasElement;
+			canvas.style.position = 'absolute';
+			canvas.style.inset = '0';
 			canvas.style.display = 'block';
 			canvas.style.maxWidth = '100%';
 			canvas.style.maxHeight = '100%';
 			canvas.style.cursor = 'grab';
 			// The picture's name is its host's, and the keys are the stage's.
 			canvas.setAttribute('aria-hidden', 'true');
-			// eslint-disable-next-line svelte/no-dom-manipulating -- Pixi owns this canvas; the host renders no Svelte children
+			canvas.dataset.testid = 'image-stage-labels';
+			// eslint-disable-next-line svelte/no-dom-manipulating -- Pixi owns this canvas, appended after the picture's so it lies above
 			hostEl.appendChild(canvas);
 			initialized = true;
 			renderer = app.renderer.name;
@@ -198,8 +234,10 @@
 				meter.census = () => census(app.stage);
 			}
 
-			// Render on demand only.
+			// Render on demand only, as the stage's layer drawn after the picture's pass.
 			app.ticker.stop();
+			picture.resize(width, height, window.devicePixelRatio || 1);
+			picture.addLayer({ name: 'labels (pixi)', present: () => app.render() });
 
 			// A resize refits the picture while the person has not yet moved the view themselves: the panels around the
 			// stage settle after the first fit, and a picture fitted to the first size would sit off centre. Once they
@@ -211,13 +249,23 @@
 				const { width: w, height: h } = entry.contentRect;
 				if (w > 0 && h > 0) {
 					app.renderer.resize(w, h);
+					picture.resize(w, h, window.devicePixelRatio || 1);
 					if (image && !image.viewMoved) image.resetView();
-					app.render();
+					else if (image) image.redraw();
+					else app.render();
 				}
 			});
 			resizeObs.observe(containerEl);
 
-			image = new Plugin(app);
+			image = new Plugin(app, picture);
+			// The browser suite's hooks reach the stage (`test-hooks.ts`); a production build leaves this out.
+			if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
+				const tracked = image;
+				void import('./test-hooks.ts').then(({ track }) => {
+					if (destroyed) return;
+					untrack = track(tracked);
+				});
+			}
 			image.meter = meter;
 			image.fitPadding = fitPadding;
 			// The zoom controls float over the bottom of the stage: a fitted picture is kept clear of them.
@@ -227,7 +275,7 @@
 			const loaded = image;
 			image.onViewportChange = (bounds) => {
 				scale = loaded.scale;
-				picture = `${Math.round(loaded.imageWidth * scale)}x${Math.round(loaded.imageHeight * scale)}`;
+				onScreen = `${Math.round(loaded.imageWidth * scale)}x${Math.round(loaded.imageHeight * scale)}`;
 				onviewport?.(bounds);
 			};
 			plugin = image;
@@ -235,21 +283,20 @@
 				try {
 					await image.attachVideo(video);
 				} catch (err) {
-					if (!destroyed)
-						onerror?.({ kind: 'load', message: err instanceof Error ? err.message : String(err) });
+					failed({ kind: 'load', message: err instanceof Error ? err.message : String(err) });
 					return;
 				}
 				loading = false;
 				if (destroyed) return;
 			} else if (!(await show(image, url)) || destroyed) return;
-			layerCleanup = onready?.({ app, image, meter });
+			layerCleanup = onready?.({ picture, app, image, meter });
 		}
 
 		start().catch(async (err: unknown) => {
 			if (!initialized) timed?.device.destroy();
 			if (destroyed) return;
 			const reason = await gpuUnsupportedReason();
-			onerror?.(
+			failed(
 				reason !== null
 					? { kind: 'gpu', message: reason }
 					: { kind: 'gpu', message: `the viewer could not start: ${String(err)}` },
@@ -260,7 +307,9 @@
 			destroyed = true;
 			resizeObs?.disconnect();
 			layerCleanup?.();
+			untrack?.();
 			image?.destroy();
+			picture.close();
 			plugin = null;
 			meter?.dispose();
 			if (initialized) {
@@ -323,10 +372,12 @@
 	aria-roledescription={keyboard ? 'image viewer' : undefined}
 	aria-busy={loading}
 	tabindex={keyboard ? 0 : undefined}
-	data-testid="pixi-canvas"
+	data-testid="image-stage"
 	data-renderer={renderer}
 	data-fitted={fitted}
-	data-picture={picture}
+	data-picture={onScreen}
+	data-natural={sized ? `${sized.width}x${sized.height}` : null}
+	data-drawn={sized ? `${sized.drawnWidth}x${sized.drawnHeight}` : null}
 	{onkeydown}
 >
 	<div
@@ -334,10 +385,28 @@
 		class="absolute inset-0"
 		role={label ? 'img' : undefined}
 		aria-label={label}
-	></div>
+	>
+		<!-- The picture, below pixi's canvas of the labels, which the stage appends here. -->
+		<canvas
+			bind:this={pictureEl}
+			class="absolute inset-0 block h-full w-full"
+			aria-hidden="true"
+			data-testid="image-stage-picture"
+		></canvas>
+	</div>
 	{@render children?.()}
 	{#if controls && plugin !== null}
 		<ZoomControls target={zoom} keys={keyboard} class={controlsClass} />
+	{/if}
+	{#if smaller && sized}
+		<!-- Top left: what is drawn is smaller than the picture, and by how much. -->
+		<p
+			class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 rounded px-2 py-1 text-xs tabular-nums"
+			role="status"
+			data-testid="image-stage-smaller"
+		>
+			Shown at {sized.drawnWidth} × {sized.drawnHeight} of {sized.width} × {sized.height} pixels
+		</p>
 	{/if}
 	{#if meter && plugin !== null}
 		<!-- Top right: the zoom controls float along the bottom. -->

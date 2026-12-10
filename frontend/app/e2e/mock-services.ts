@@ -39,7 +39,6 @@
 // how many it told to come back.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { deflateSync } from 'node:zlib';
 import {
 	Dictionary,
 	Field,
@@ -66,6 +65,7 @@ import { lakehouseCallsOf, readAsPerson } from './mock-lakehouse';
 import { SHAPES, shapeOf } from './providers';
 import { annotationsDoor, assistDoor } from './mock-annotations';
 import { viewsDoor } from './mock-views';
+import { png } from './png';
 import {
 	FILMS_ID,
 	FILMS_TABLES,
@@ -1034,50 +1034,9 @@ const REEL_BROKEN_FRAME = 5;
 /** The reels' signed frames: the link names one chunk's frame. */
 const signedReels = new Map<string, { chunk: number; exp: number }>();
 
-/** A `size`-square PNG of one colour: a picture the browser decodes off the main thread (`createImageBitmap`
- *  decodes no SVG), by the PNG specification's chunks, crc32 and zlib stream. */
-function solidPng(size: number, [r, g, b]: [number, number, number]): Uint8Array {
-	const crcTable = Array.from({ length: 256 }, (_, n) => {
-		let c = n;
-		for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-		return c >>> 0;
-	});
-	const crc = (bytes: Uint8Array): number => {
-		let c = 0xffffffff;
-		for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
-		return (c ^ 0xffffffff) >>> 0;
-	};
-	const chunk = (type: string, data: Uint8Array): Uint8Array => {
-		const out = new Uint8Array(12 + data.length);
-		const view = new DataView(out.buffer);
-		view.setUint32(0, data.length);
-		out.set(new TextEncoder().encode(type), 4);
-		out.set(data, 8);
-		view.setUint32(8 + data.length, crc(out.subarray(4, 8 + data.length)));
-		return out;
-	};
-	const header = new Uint8Array(13);
-	const hv = new DataView(header.buffer);
-	hv.setUint32(0, size);
-	hv.setUint32(4, size);
-	header.set([8, 2, 0, 0, 0], 8); // 8 bits per channel, RGB, no interlace
-	const raw = new Uint8Array(size * (1 + size * 3));
-	for (let y = 0; y < size; y++) {
-		for (let x = 0; x < size; x++) raw.set([r, g, b], y * (1 + size * 3) + 1 + x * 3);
-	}
-	const parts = [
-		new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-		chunk('IHDR', header),
-		chunk('IDAT', new Uint8Array(deflateSync(raw))),
-		chunk('IEND', new Uint8Array()),
-	];
-	const png = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
-	let at = 0;
-	for (const part of parts) {
-		png.set(part, at);
-		at += part.length;
-	}
-	return png;
+/** A `size`-square PNG of one colour (`png.ts`). */
+function solidPng(size: number, rgb: [number, number, number]): Uint8Array {
+	return png(size, size, () => rgb);
 }
 
 const POINTS: Point[] = Array.from({ length: 60 }, (_, i) => {
