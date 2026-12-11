@@ -191,55 +191,6 @@ grant where the declaration wrote it (the catalog's `access/declared` door says 
 project's or warehouse's releases it to its doors with its data (`deletionPolicy: Retain`, the definitions' default).
 Both are the estate administrator's acts; `make undeploy-dev` touches none of them.
 
-#### The dev estate's cutover from a tenant the release declared
-
-Until this file, the workbench's own release rendered the same eleven resources into namespace `workbench`. They stand
-there still, each `Ready` and each holding the operator's finalizer (`rask.dev/project`, `rask.dev/warehouse`,
-`rask.dev/grant`), and the operator no longer watches that namespace, so nothing acts on them: its cache holds only the
-namespaces it is configured for (rask's `operator/internal/app/app.go`), and a delete of one waits on its finalizer for
-ever. The order, agreed with the rask side from the operator's code at `c5f79a5e5` and not yet run:
-
-1. **The estate's administrator**, in rask's checkout: `make k3s-tenants` with `deploy/lakehouse-tenant.yaml` (above),
-   which applies the eleven resources in `default` and waits until each is `Ready`. The catalog already holds the
-   project, both warehouses and every grant as git's, made by the same operator, so each resource finds what it
-   declares and nothing in the store changes (a grant's resource sends one `GrantAccess` request, answered unchanged);
-   the resources in `workbench` are not seen and do not contend for the ids.
-2. **The workbench's deploy**, only once step 1 reads `Ready`: `make deploy-dev` at a commit whose chart renders no
-   tenant. Helm deletes the eleven resources of the earlier revision in `workbench`; each stays, `Terminating`, on its
-   finalizer. No catalog door is called, so no grant is revoked and nothing is released.
-3. **By hand, once, with the owner's yes**: the finalizers of those eleven are cleared
-   (`kubectl -n workbench patch <kind> <name> --type=merge -p '{"metadata":{"finalizers":null}}'` for each), and they
-   go. Clearing a finalizer calls no catalog door either.
-
-Read back after it: `kubectl -n workbench get lakehouseprojects,lakehousewarehouses,lakehouseroles,lakehousegrants`
-returns none; the eleven in `default` are `Ready`; alice opens a `lake~workbench-demo$demo` dataset, erin is refused,
-and a project publishes into `annotations`.
-
-Two things must not happen between steps 1 and 3:
-
-- **The operator is not given namespace `workbench` to watch.** After step 1 alone, the older resources in `workbench`
-  would hold the ids against those in `default` (rask's `operator/internal/controller/declaration.go`, `holderOf`),
-  which would report `Conflict` or `Waiting`. After step 2 it would act on the pending deletes: a grant's resource
-  revokes its grant unless another resource of its own namespace declares it, and a project's or warehouse's releases
-  it (`finish`, `inItsNamespace`).
-- **`make undeploy-dev` is not run.** After step 2 its `helm uninstall --wait` and its delete of the namespace wait on
-  the `Terminating` resources, which nothing lets go: the uninstall times out and the namespace hangs on the
-  finalizers.
-
-Measured, or read from the source named:
-
-- the resource definitions accept the file: `kubectl apply --dry-run=server -f deploy/lakehouse-tenant.yaml` reported
-  all eleven created and kept nothing (measured, operator image `c5f79a5e5`);
-- Helm 3.22.0 does not wait on an upgrade for the resources it drops, so `make dev-release` completes while they are
-  `Terminating` (read from its source, `pkg/kube/client.go:448-466` and `pkg/action/upgrade.go:446-457`; not run);
-- nothing else reacts to these kinds in `workbench`: the live operator logs `"watching":["default"]`, holds no Role
-  there, and no admission webhook names them.
-
-Not measured on the cluster, read from the operator's code alone: that a resource in `default` declaring an id the
-catalog already holds as git's reports `Ready` with no refusal and no change in the store (project and warehouse:
-`converge` reads the record and finds no difference; grant: its door answers a held grant unchanged), and that
-`adopt: true` on a project or warehouse that is already git's is accepted.
-
 rask's own install brings what the lakehouse needs of a platform (its catalog's PostgreSQL database, the secret store's
 database secrets engine and the External Secrets Operator's generators that issue the catalog's credentials; § On a
 platform) from rask's fixtures; nothing of it is the workbench's.
