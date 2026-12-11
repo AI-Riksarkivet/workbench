@@ -56,9 +56,10 @@ demo:
     enabled: true
     namespace: workbench-demo$demo
 # The workbench's tenant in the dev estate's lakehouse, as the rask operator's resources in this namespace (rask's
-# operator watches it: `deploy/operator-client.yaml`). The workbench declares only the project, warehouses and grants it
-# owns, and names no warehouse of anyone else's, which a resource here could not name. A pod's grant names it by its
-# `account`, and the chart writes its ServiceAccount's principal for this release.
+# operator watches it: `deploy/operator-client.yaml`, which admits this namespace to exactly the project and warehouse
+# ids declared here, so one added here is added there in the same change). The workbench declares only the project,
+# warehouses and grants it owns, and names no warehouse of anyone else's, which a resource here could not name. A pod's
+# grant names it by its `account`, and the chart writes its ServiceAccount's principal for this release.
 lakehouseTenant:
   enabled: true
   projects:

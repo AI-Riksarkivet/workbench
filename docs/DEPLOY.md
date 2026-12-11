@@ -52,10 +52,13 @@ tenant); the rest is four values files, each for one of rask's releases:
   provisions, and the canned policy the annotator's ServiceAccount is handed keys under there (the chart's `exports`,
   ADR 0039).
 - `deploy/operator-client.yaml`, for rask's operator release (`make k3s-operator K3S_OPERATOR_EXTRA_VALUES=<this
-  file>`): `watchNamespaces.workbench: true`, so the operator acts on the lakehouse resources (`rask.dev/v1alpha1`)
-  the workbench declares in its own namespace, through a Role there for those kinds alone. A map, so it merges with
-  rask's values and restates none of its namespaces. The resource definitions come from rask's `rask-operator-crds`
-  release, which the same target installs.
+  file>`): `watchNamespaces.workbench` lists the project and warehouse ids the namespace may declare (`workbench`;
+  `annotations`, `workbench-demo`), so the operator acts on the lakehouse resources (`rask.dev/v1alpha1`) the workbench
+  declares in its own namespace, through a Role there for those kinds and their events alone, and on no id outside
+  those lists (such a resource reports `Ready=False` with reason `Conflict`, its `Conflict` condition's reason
+  `NotAllowed`, and a grant on it waits): a project or warehouse added to `lakehouseTenant` is added to the file in the
+  same change. A map, so it merges with rask's values and restates none of its namespaces. The resource definitions
+  come from rask's `rask-operator-crds` release, which the same target installs.
 - `deploy/openbao-client.yaml`, for rask's `openbao` fixture (rask's docs/OPERATORS.md § 10): the workbench's objects in
   the secret store, all under `clients/workbench/` (§ Credentials): a login role per pod that asks the store for
   anything (the annotator, the annotator's migration Job, the viewer, search, and the PostgreSQL fixture's provisioning Job), a policy per need, the
@@ -168,7 +171,7 @@ earlier `deploy/lakehouse-client.yaml`) runs in this order:
 2. rask's `make k3s-up` with this `deploy/lakehouse-client.yaml`, which declares no tenant: rask's catalog revokes the
    grants its declaration made, the three on `acme` (gone only now, at rask's run) and the annotator's `writer` on
    `annotations`. That one is also the operator's grant, so it lapses until the operator's next read of
-   LakehouseGrant `workbench-annotator-publishes-annotations` (its recheck, at most 120 s): the resource shows
+   LakehouseGrant `workbench-annotator-publishes-annotations` (its recheck, at most 360 s): the resource shows
    `Drifted` `Found`, then `Corrected`, and the grant stands again. A publish in that window is refused, and published
    again after it.
 
@@ -302,7 +305,7 @@ ended (`podReplacementPolicy: Failed`), and two runs at once (an upgrade's Job b
 write each table once: the catalog refuses a create of a table that exists, and the refused run reads back the other's.
 
 The loader's `writer` on the warehouse is the tenant's grant (§ The workbench's tenant), applied by the same release as
-the Job, which the operator makes after the release is applied (within its 120 s recheck at the latest). Until then the
+the Job, which the operator makes after the release is applied (within its 360 s recheck at the latest). Until then the
 catalog refuses the loader's first create 404 (no warehouse) or 403 (no grant), and the loader asks again every 2 s,
 logging `waiting for the warehouse 'workbench-demo' and this pod's writer grant on it: <the refusal>`, for up to
 `demo.lakehouse.waitSeconds` (300 s, below the Job's `activeDeadlineSeconds`, which the render enforces); past that it
