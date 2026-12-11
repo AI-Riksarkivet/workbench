@@ -104,7 +104,9 @@ def test_a_header_misstating_the_length_neither_passes_the_bucket_bound_nor_shor
     answer = peaks.peaks_of(_matroska_claiming(30, 10.0))
 
     buckets = len(answer.levels) // 3
-    assert (answer.duration, answer.decoded, answer.cut, buckets <= 100, buckets * (1 / answer.rate) >= 30.0) == (30.0, 30.0, None, True, True)
+    # The folded buckets are whole samples each, and together still cover the thirty seconds decoded.
+    covered = buckets * answer.samples_per_bucket / answer.sample_rate
+    assert (answer.duration, answer.decoded, answer.cut, buckets <= 100, answer.sample_rate, covered >= 30.0) == (30.0, 30.0, None, True, 8000, True)
 
 
 def test_the_deadline_is_asked_between_a_films_pictures_too(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -118,3 +120,28 @@ def test_the_deadline_is_asked_between_a_films_pictures_too(monkeypatch: pytest.
     answer = peaks.peaks_of(source)
 
     assert (answer.cut, source.read_bytes < size / 4) == ("time", True)
+
+
+def test_the_silence_before_sound_stamped_hours_in_is_held_within_the_deadline_and_while_someone_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A recording whose first frame is stamped ten hours in is silence up to it, four hours of which a decode covers.
+    The file is nine packets, so the checks between packets come once: the deadline that passes after that, here at
+    the tenth time the decode asks whether anyone still waits, stops it only when the silence itself asks."""
+    out = io.BytesIO()
+    with av.open(out, mode="w", format="matroska") as container:
+        stream = container.add_stream("pcm_s16le", rate=8000, layout="mono")
+        frame = av.AudioFrame.from_ndarray(np.full((1, 8000), 1000, dtype=np.int16), format="s16", layout="mono")
+        frame.rate, frame.pts = 8000, 10 * 3600 * 8000
+        for packet in stream.encode(frame):
+            container.mux(packet)
+    asked = 0
+
+    def check() -> None:
+        nonlocal asked
+        asked += 1
+        if asked == 10:
+            monkeypatch.setattr(peaks, "DEADLINE_SECONDS", -1.0)
+
+    answer = peaks.peaks_of(io.BytesIO(out.getvalue()), check=check)
+
+    # The first ask is the one between packets; each of the next eight was followed by four seconds of silence.
+    assert (answer.cut, answer.decoded, asked) == ("time", 32.0, 10)

@@ -1,8 +1,8 @@
 <script lang="ts">
 	// The transport of a recording or a video: play and pause, one scrubber, the clock, the playback speed and the
-	// volume. Controlled: every value is the media element's own, bound by the holder (`bind:currentTime`,
-	// `bind:paused`, ...) and passed in here bound again, so a press here is a change on the element and nothing is kept
-	// twice. What the recording holds over time (its waveform, segments, regions) is the time strip's above it
+	// volume. Controlled: every value is the media element's own, bound by the holder (`bind:paused`, ...) and passed in
+	// here bound again, so a press here is a change on the element and nothing is kept twice; the playhead is only read,
+	// and a seek is the holder's to make (`onseek`). What the recording holds over time (its waveform, segments, regions) is the time strip's above it
 	// (`TimeStrip.svelte`).
 	import type { Snippet } from 'svelte';
 	import { Pause, Play, Volume1, Volume2, VolumeX } from '@lucide/svelte';
@@ -18,7 +18,7 @@
 	} from './timeline.ts';
 
 	let {
-		currentTime = $bindable(0),
+		currentTime = 0,
 		duration,
 		paused = $bindable(true),
 		volume = $bindable(1),
@@ -28,6 +28,7 @@
 		fps = null,
 		clip = null,
 		compact = false,
+		onseek,
 		actions,
 		class: className,
 	}: {
@@ -46,6 +47,9 @@
 		clip?: { start: number; end: number } | null;
 		/** One row: the scrubber between the play button and the clock and the volume, for a panel with little height. */
 		compact?: boolean;
+		/** A seek the scrubber asks for, within the length: the holder's to make on its element, past what the element
+		 *  states (`seek.ts` `seekThrough`), never by `currentTime`, which the element would cut at that. */
+		onseek: (t: number) => void;
 		/** Controls at the end of the bar (fullscreen, a track's keyframe steps). */
 		actions?: Snippet;
 		class?: string;
@@ -75,7 +79,7 @@
 
 	function seek(t: number): void {
 		if (!known) return;
-		currentTime = Math.min(length, Math.max(0, t));
+		onseek(Math.min(length, Math.max(0, t)));
 	}
 
 	/** The scrubber's keys step in seconds, as players do, never in its positions: an arrow five, a page a minute. Home

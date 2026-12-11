@@ -9,6 +9,19 @@ export interface Span {
 	end: number;
 }
 
+const lengthOf = (seconds: number | undefined): number =>
+	seconds !== undefined && Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+
+/**
+ * How long a recording is, the one length its playhead, its strip, its scrubber and every edit of its times are bounded
+ * by: the longer of its element's `duration` and its waveform answer's (`derive`'s). An element can state less than it
+ * plays: measured in Chromium 159, an MP4 whose sound starts 2 s in and lasts 3 s says 3.03 s until it ends at 4.99 s,
+ * where the answer says 5.008 s. The answer's is the header's length even when its decode was cut, so it never
+ * understates. Either alone while the other is unknown (the element's not read yet, no waveform); 0 while neither is.
+ */
+export const mediaLength = (element: number, waveform: { duration: number } | null): number =>
+	Math.max(lengthOf(element), lengthOf(waveform?.duration));
+
 /** Seconds as a clock reads: `m:ss`, or `h:mm:ss` from an hour on. */
 export function formatClock(seconds: number): string {
 	const total = Math.max(0, Math.round(Number.isFinite(seconds) ? seconds : 0));
@@ -17,6 +30,44 @@ export function formatClock(seconds: number): string {
 	const sec = total % 60;
 	const pad = (n: number) => String(n).padStart(2, '0');
 	return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+
+/** The most decimals of a second a clock is read to: the microsecond. */
+const MOST_DECIMALS = 6;
+
+/**
+ * The decimals of a second a clock needs for the moments of a stretch `length` seconds long to read apart: none from
+ * ten seconds on, one under ten, two under one, and so on, and never more than tell `unit` seconds apart (a sample of
+ * 48 kHz: five), so a time is not written finer than it is kept.
+ */
+export function clockDecimals(length: number, unit = 0): number {
+	const most =
+		unit > 0
+			? Math.min(MOST_DECIMALS, Math.max(0, Math.ceil(-Math.log10(unit) - 1e-9)))
+			: MOST_DECIMALS;
+	if (!(length > 0)) return most;
+	return Math.min(most, Math.max(0, Math.ceil(-Math.log10(length) - 1e-9) + 1));
+}
+
+/** Seconds as a clock reads them to `decimals` of a second: `m:ss.ddd`, `h:mm:ss.ddd` from an hour on. The one
+ *  place a time finer than a second is written: the strip's ruler and view, a region's times, the list's. */
+export function formatClockTo(seconds: number, decimals: number): string {
+	const places = Math.min(MOST_DECIMALS, Math.max(0, Math.floor(decimals)));
+	if (places === 0) return formatClock(seconds);
+	const scale = 10 ** places;
+	const total = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * scale));
+	const whole = Math.floor(total / scale);
+	// The whole seconds are exact here, so the clock's own rounding moves nothing.
+	return `${formatClock(whole)}.${String(total - whole * scale).padStart(places, '0')}`;
+}
+
+/** A stretch as two clock times, to the decimals its own length needs (`clockDecimals`), `least` at the least. */
+export function formatClockRange(start: number, end: number, unit = 0, least = 0): string {
+	const decimals = Math.max(
+		Math.min(least, clockDecimals(0, unit)),
+		clockDecimals(end - start, unit),
+	);
+	return `${formatClockTo(start, decimals)}–${formatClockTo(end, decimals)}`;
 }
 
 /**

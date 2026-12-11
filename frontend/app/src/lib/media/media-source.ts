@@ -7,19 +7,15 @@
  * (`sourceRenewal`). The dataset's player and the labeling canvas both hold their element this way.
  */
 import { MIN_LIFETIME_S, type MediaLink } from '#lib/api/media-links.svelte.ts';
+import { seekThrough, type SeekableMedia } from './time/seek.ts';
 
-/** What of a media element the swap reads and restores. */
-export interface MediaElementLike {
+/** What of a media element the swap reads and restores: put back by a seek past what the fresh source states, as the
+ *  time line's seeks are (`seekThrough`). */
+export interface MediaElementLike extends SeekableMedia {
 	/** The element's error, whose code says whether its link may have stopped serving. */
 	readonly error?: { readonly code: number } | null;
-	currentTime: number;
 	readonly paused: boolean;
 	play(): Promise<void>;
-	addEventListener(
-		type: 'loadedmetadata',
-		listener: () => void,
-		options?: { once?: boolean },
-	): void;
 }
 
 /** `MediaError.MEDIA_ERR_NETWORK` and `MEDIA_ERR_SRC_NOT_SUPPORTED`: how a refused Range request (an
@@ -79,7 +75,7 @@ export function sourceRenewal(
 			el.addEventListener(
 				'loadedmetadata',
 				() => {
-					el.currentTime = at;
+					seekThrough(el, at);
 					if (resume) void el.play().catch(() => {});
 				},
 				{ once: true },

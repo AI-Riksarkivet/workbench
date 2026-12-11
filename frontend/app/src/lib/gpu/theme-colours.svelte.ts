@@ -5,8 +5,7 @@
  * or an `$effect` makes it depend on `appearance.resolved`, so what it drew is drawn again in the new colours.
  */
 import { appearance } from '@riksarkivet/ui/appearance';
-import { themeColour } from './css-color.ts';
-import { rgba } from './rects.ts';
+import { rgba, themeColour } from './css-color.ts';
 
 type Rgba = [number, number, number, number];
 

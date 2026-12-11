@@ -1,6 +1,7 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { answerBytes, likeTable, rowsOf, tablesOf } from './arrow-answer';
+import { Binary, Bool, Float64, Int32, Int64, Utf8 } from 'apache-arrow';
+import { answerBytes, likeTable, rowsOf, tableOf, tablesOf } from './arrow-answer';
 
 const ARROW = 'application/vnd.apache.arrow.stream';
 
@@ -26,27 +27,97 @@ function silentWav(seconds: number, rate: number): Buffer {
 	return wav;
 }
 
+/** A route that answers `body` in the byte ranges the element asks for, as a media server does, so it can seek. */
+function inRanges(body: Buffer, contentType: string): (route: Route) => Promise<void> {
+	return (route) => {
+		const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
+		if (!range) return route.fulfill({ body, contentType, headers: { 'accept-ranges': 'bytes' } });
+		const from = Number(range[1]);
+		const to = range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
+		return route.fulfill({
+			status: 206,
+			body: body.subarray(from, to + 1),
+			contentType,
+			headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${body.length}` },
+		});
+	};
+}
+
 /** Every signed link on the page serves a silent WAV, thirty seconds long unless `seconds` says otherwise, in the byte
  *  ranges the element asks for, as a media server does, so it can seek. A long one is sampled at 3 kHz, the least a
  *  browser plays, so an hour is 22 MB. */
 export async function serveRecording(page: Page, seconds = 30): Promise<void> {
 	const wav = silentWav(seconds, seconds > 60 ? 3000 : 8000);
-	await page.route('**/api/viewer/api/signed-media/*', (route) => {
-		const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
-		if (!range)
-			return route.fulfill({
-				body: wav,
-				contentType: 'audio/wav',
-				headers: { 'accept-ranges': 'bytes' },
-			});
-		const from = Number(range[1]);
-		const to = range[2] ? Math.min(Number(range[2]), wav.length - 1) : wav.length - 1;
-		return route.fulfill({
-			status: 206,
-			body: wav.subarray(from, to + 1),
-			contentType: 'audio/wav',
-			headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${wav.length}` },
-		});
+	await page.route('**/api/viewer/api/signed-media/*', inRanges(wav, 'audio/wav'));
+}
+
+/** A recording that states less than it plays: an AAC MP4 whose one stream starts 2 s in and holds 3 s of sound, a
+ *  1 kHz tone for its first half second (written by PyAV: `pts` from 2 s at 48 kHz, mono). Measured in Chromium 159,
+ *  its element states 3.03 s, more only as it plays or seeks further, and plays to 4.99 s; `derive` answers 5.008 s. */
+export const LATE_SOUND = {
+	length: 5.008,
+	sampleRate: 8000,
+	samplesPerBucket: 80,
+} as const;
+
+/** The late recording's waveform as the viewer answers it: buckets of 10 ms over its 5.008 s, the tone from 2 s to
+ *  2.5 s, quiet before and after. */
+function latePeaks(): Uint8Array {
+	const { length, sampleRate, samplesPerBucket } = LATE_SOUND;
+	const buckets = Math.ceil((length * sampleRate) / samplesPerBucket);
+	const levels = new Uint8Array(buckets * 3);
+	for (let i = 0; i < buckets; i += 1) {
+		const loud = i >= 200 && i < 250;
+		levels.set(loud ? [230, 230, 200] : [10, 10, 6], i * 3);
+	}
+	return answerBytes(
+		tableOf(
+			[
+				{
+					duration: length,
+					decoded: length,
+					sample_rate: sampleRate,
+					samples_per_bucket: BigInt(samplesPerBucket),
+					audio: true,
+					floor_db: -60,
+					cut: null,
+					levels,
+				},
+			],
+			{
+				types: {
+					duration: new Float64(),
+					decoded: new Float64(),
+					sample_rate: new Int32(),
+					samples_per_bucket: new Int64(),
+					audio: new Bool(),
+					floor_db: new Float64(),
+					cut: new Utf8(),
+					levels: new Binary(),
+				},
+			},
+		),
+	);
+}
+
+/** Every signed link on the page serves the late recording, in the byte ranges the element asks for, and every
+ *  waveform is its own, answered once `answered` settles (at once without it). */
+export async function serveLateSound(page: Page, answered?: Promise<void>): Promise<void> {
+	const sound = readFileSync(new URL('./late-sound.mp4', import.meta.url));
+	await page.route('**/api/viewer/api/signed-media/*', inRanges(sound, 'audio/mp4'));
+	const peaks = Buffer.from(latePeaks());
+	await page.route('**/api/viewer/api/datasets/*/documents/*/peaks', async (route) => {
+		await answered;
+		await route.fulfill({ body: peaks, contentType: ARROW });
+	});
+}
+
+/** The page's media elements refuse to play, as a browser refuses media that may not play on its own: a `play()` is
+ *  rejected with `NotAllowedError` and the element stays paused, so it reads its stream only as far as a seek asks. */
+export async function refusePlay(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		HTMLMediaElement.prototype.play = () =>
+			Promise.reject(new DOMException('play() is refused here', 'NotAllowedError'));
 	});
 }
 

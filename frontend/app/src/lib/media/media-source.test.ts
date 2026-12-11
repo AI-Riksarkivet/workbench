@@ -7,8 +7,27 @@ import { sourceRenewal, type MediaElementLike } from './media-source.ts';
 
 class Element extends EventTarget implements MediaElementLike {
 	error: { code: number } | null = null;
-	currentTime = 0;
+	duration = Number.NaN;
 	paused = true;
+	#time = 0;
+	/** The lengths the source states after each seek, as Chromium reads on through a stream that starts late. */
+	reads: number[] = [];
+	get currentTime(): number {
+		return this.#time;
+	}
+	/** A seek: cut at the length the source states (Chromium's), then landed, the source stating more as it read on and
+	 *  saying so. */
+	set currentTime(t: number) {
+		this.#time = Number.isFinite(this.duration) ? Math.min(t, this.duration) : t;
+		const next = this.reads.shift();
+		queueMicrotask(() => {
+			if (next !== undefined) {
+				this.duration = next;
+				this.dispatchEvent(new Event('durationchange'));
+			}
+			this.dispatchEvent(new Event('seeked'));
+		});
+	}
 	plays = 0;
 	async play(): Promise<void> {
 		this.plays += 1;
@@ -20,9 +39,10 @@ class Element extends EventTarget implements MediaElementLike {
 		this.paused = false;
 		queueMicrotask(() => (this.paused = true));
 	}
-	/** The fresh source's metadata loads, from its start. */
-	loads(): void {
-		this.currentTime = 0;
+	/** The fresh source's metadata loads, from its start, stating `stated` (none unless given). */
+	loads(stated = Number.NaN): void {
+		this.duration = stated;
+		this.#time = 0;
 		this.dispatchEvent(new Event('loadedmetadata'));
 	}
 }
@@ -108,5 +128,21 @@ describe('renewing a media element’s source when its link stops serving', () =
 		expect(await renewed).toBe(true);
 		el.loads();
 		expect([el.currentTime, el.plays]).toEqual([12, 0]);
+	});
+
+	it('puts the element back past what its fresh source states, seeking on as that source reads further', async () => {
+		const { sign, swap } = signer(300);
+		const renew = sourceRenewal(sign, swap, () => 0);
+		const el = new Element();
+		el.currentTime = 4.5;
+		await Promise.resolve();
+
+		el.error = { code: 2 };
+		expect(await renew(el)).toBe(true);
+		// The fresh source states 3.03 s, as the late-starting MP4 does in Chromium 159, and more with each seek.
+		el.reads = [4.07, 4.88];
+		el.loads(3.03);
+		for (let i = 0; i < 6; i += 1) await Promise.resolve();
+		expect(el.currentTime).toBe(4.5);
 	});
 });

@@ -48,18 +48,28 @@ class UnreadableMedia(DomainError):
     problem_type = "about:blank#unreadable-media"
 
 
+class NotAWaveform(DomainError):
+    """`derive` answered 200 with something :class:`workbench.derived_media.Peaks` does not admit: nothing of it is
+    kept or served, and the person is told which rule it broke."""
+
+    status_code = HTTPStatus.BAD_GATEWAY
+    title = "Bad Gateway"
+    problem_type = "about:blank#not-a-waveform"
+
+
 class StoppedWaiting(Exception):
     """Every caller left while `derive` decoded; the call was cancelled."""
 
 
 def peaks_table(peaks: Peaks) -> pa.Table:
-    """``peaks`` as its answer: one row, the levels a ``binary`` column the browser reads as bytes, ``cut`` a closed text
-    column (`docs/design/data-path.md` §5)."""
+    """``peaks`` as its answer: one row, the levels a ``binary`` column the browser reads as bytes, the stream's sample
+    rate and the samples one bucket spans as whole numbers, ``cut`` a closed text column (`docs/design/data-path.md` §5)."""
     table = pa.table(
         {
             "duration": pa.array([peaks.duration], pa.float64()),
             "decoded": pa.array([peaks.decoded], pa.float64()),
-            "rate": pa.array([peaks.rate], pa.float64()),
+            "sample_rate": pa.array([peaks.sample_rate], pa.int32()),
+            "samples_per_bucket": pa.array([peaks.samples_per_bucket], pa.int64()),
             "audio": pa.array([peaks.audio], pa.bool_()),
             "floor_db": pa.array([peaks.floor_db], pa.float64()),
             "cut": pa.array([peaks.cut], pa.string()),
@@ -75,6 +85,13 @@ def _detail(body: bytes) -> str:
     except ValueError:
         return ""
     return str(problem.get("detail", ""))[:500] if isinstance(problem, dict) else ""
+
+
+def _broken(exc: ValidationError) -> str:
+    """The first rule the answer broke: the field and the model's own words, never a value `derive` sent."""
+    [first, *_] = exc.errors(include_url=False, include_input=False, include_context=False)
+    field = ".".join(str(part) for part in first["loc"])
+    return f"{field}: {first['msg']}"[:300] if field else str(first["msg"])[:300]
 
 
 class Derive:
@@ -93,8 +110,8 @@ class Derive:
             NotFoundError: the cell holds nothing.
             ForbiddenError: the media door refused the link `derive` read with (its reader no longer reads the cell,
                 or the link expired while `derive` waited for a decode slot), with the door's reason.
-            ServiceUnavailableError: `derive` is busy (its Retry-After passed on), unreachable, refused this pod, or
-                answered something that is not a waveform.
+            NotAWaveform: `derive` answered something that is not a waveform, with the rule it broke (502).
+            ServiceUnavailableError: `derive` is busy (its Retry-After passed on), unreachable or refused this pod.
         """
         return anyio.from_thread.run(self._peaks, link, stop)
 
@@ -131,7 +148,7 @@ def _answer(status: int, body: bytes, retry_after: str | None) -> Peaks:
         try:
             return Peaks.model_validate_json(body)
         except ValidationError as exc:
-            raise ServiceUnavailableError("derive answered something that is not a waveform") from exc
+            raise NotAWaveform(f"derive answered something that is not a waveform: {_broken(exc)}") from exc
     detail = _detail(body)
     if status == HTTPStatus.UNPROCESSABLE_ENTITY:
         raise UnreadableMedia(detail)
@@ -145,4 +162,4 @@ def _answer(status: int, body: bytes, retry_after: str | None) -> Peaks:
     raise ServiceUnavailableError(f"derive answered {status}: {detail}", headers=headers)
 
 
-__all__ = ["DERIVE_SECONDS", "Derive", "StoppedWaiting", "UnreadableMedia", "peaks_table"]
+__all__ = ["DERIVE_SECONDS", "Derive", "NotAWaveform", "StoppedWaiting", "UnreadableMedia", "peaks_table"]

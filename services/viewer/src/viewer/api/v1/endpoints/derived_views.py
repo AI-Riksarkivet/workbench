@@ -366,7 +366,8 @@ async def document_peaks(
     with no documents table, a document it does not hold or an empty media cell, and for a media file that is not where
     its row resolves to (it names where it looked), 403 for media outside every location the dataset's source declares,
     and with the media door's reason when the door refused the link `derive` read with, 422 for media in a plain binary column, in no container FFmpeg reads or past the memory a decode may hold (`derive`
-    says which), 503 while `derive` is busy (its Retry-After) or where this viewer names none."""
+    says which), 502 naming the rule when `derive` answers something that is not a waveform (nothing of it kept), 503
+    while `derive` is busy (its Retry-After) or where this viewer names none."""
 
     def located() -> tuple[str, list[str], str, str, str, RaskSource | NamespaceSource | TablesSource]:
         handle = dataset_handle(state, dataset_id, caller)
@@ -378,7 +379,7 @@ async def document_peaks(
 
     table, table_id, column, doc_key, doc, source = await run_in_threadpool(located)
     opened = await _open(state, caller, dataset_id, table, None)
-    if (unchanged := _unchanged(request, key := _key(opened, "levels-arrow", doc))) is not None:
+    if (unchanged := _unchanged(request, key := _key(opened, "levels-samples", doc))) is not None:
         return unchanged
 
     def build(ds: lance.LanceDataset, _columns: list[ColumnView], within: Budget) -> bytes:
@@ -407,4 +408,4 @@ async def document_peaks(
             raise Abandoned from exc
 
     # Not a heavy build: the decode is `derive`'s, under its own slots and memory, and this pod holds only the answer.
-    return tagged(await _answer(request, state, settings, opened, "levels-arrow", doc, build, heavy=False), key)
+    return tagged(await _answer(request, state, settings, opened, "levels-samples", doc, build, heavy=False), key)

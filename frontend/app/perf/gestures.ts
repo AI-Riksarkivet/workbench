@@ -3,6 +3,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type APIRequestContext, type Page } from '@playwright/test';
 import type { PageReadings } from '../src/lib/gpu/perf.ts';
+import {
+	crowdedTurns,
+	LONG_RECORDING,
+	serveLongRecording,
+	serveTurns,
+} from '../e2e/long-recording';
 import { copyReadings } from '../e2e/readings';
 
 // The gestures behind the canvases' performance readings (#62): one case each, on the stress items of a running local
@@ -330,6 +336,102 @@ test('video playing', async ({ page, request }) => {
 		{
 			playbackQuality: quality,
 			reading: await copyReadings(page),
+		},
+	);
+});
+
+/** The demo's recordings (`make local` seeds them), one of which the long recording is routed over. */
+const RECORDINGS = process.env.PERF_RECORDINGS ?? 'lake~demo%24recordings';
+
+test('recording 3h', async ({ page }) => {
+	// Three hours of sound over the first demo recording (`e2e/long-recording.ts`): its waveform, the viewer's most
+	// buckets, generated; its media a WAV of that length. Every main-thread task over 50 ms is kept (`longtask`), and
+	// three moments: when the waveform's bytes had arrived (the response's end), when the strip first called itself
+	// ready, and when the first frame that drew the waveform was submitted (the strip's own mark, `workbench.waveform
+	// drawn`). The last less the first is what the page spends from the bytes to the picture: parsing the answer,
+	// building the levels, their upload and one frame.
+	await serveLongRecording(page);
+	// Its speakers lane holds fifty thousand turns (`crowdedTurns`), so a view's blocks are part of what is timed.
+	await serveTurns(page, crowdedTurns());
+	await page.addInitScript(() => {
+		const kept = { longTasks: [] as { start: number; ms: number }[], peaksAt: 0, readyAt: 0 };
+		Object.assign(window, { __recording: kept });
+		new PerformanceObserver((list) => {
+			for (const entry of list.getEntries())
+				kept.longTasks.push({ start: entry.startTime, ms: entry.duration });
+		}).observe({ type: 'longtask', buffered: true });
+		new PerformanceObserver((list) => {
+			for (const entry of list.getEntries())
+				if (entry.name.endsWith('/peaks'))
+					kept.peaksAt = (entry as PerformanceResourceTiming).responseEnd;
+		}).observe({ type: 'resource', buffered: true });
+		new MutationObserver(() => {
+			if (
+				kept.readyAt === 0 &&
+				document.querySelector('[data-testid="time-strip"][data-ready="true"]')
+			)
+				kept.readyAt = performance.now();
+		}).observe(document, { subtree: true, attributes: true, childList: true });
+	});
+	await page.goto(`/datasets/${RECORDINGS}?perf=1`);
+	await page.getByRole('list', { name: 'Documents' }).getByRole('button').first().click();
+	const strip = page.getByTestId('time-strip');
+	await strip.and(page.locator('[data-ready="true"]')).waitFor({ timeout: 60_000 });
+	const pause = page.getByRole('button', { name: 'Pause' });
+	if (await pause.isVisible().catch(() => false)) await pause.click();
+	await page.waitForTimeout(1000);
+	const opened = await copyReadings(page);
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the time strip has no box');
+	const at = { x: box.x + box.width * 0.5, y: box.y + 40 };
+	await page.mouse.move(at.x, at.y);
+	const wheel = async (dx: number, dy: number, modifier: 'Shift' | 'Control'): Promise<void> => {
+		await page.keyboard.down(modifier);
+		await page.mouse.wheel(dx, dy);
+		await page.keyboard.up(modifier);
+		await page.waitForTimeout(100);
+	};
+	// Zoomed in from the whole recording and out again, then scrolled out and back, each step one frame.
+	for (let step = 1; step <= ZOOMS; step += 1)
+		await wheel(0, step <= ZOOMS / 2 ? -60 : 60, 'Control');
+	for (let step = 0; step < ZOOMS / 2; step += 1) await wheel(0, -60, 'Control');
+	for (let step = 1; step <= PANS; step += 1) await wheel(0, step <= PANS / 2 ? 37 : -37, 'Shift');
+	await page.waitForTimeout(500);
+	const moved = await copyReadings(page);
+	// Played for five seconds with the view still: the whole recording shown, so the playhead never leaves it.
+	await strip.focus();
+	await page.keyboard.press('0');
+	await page.waitForTimeout(500);
+	const still = await copyReadings(page);
+	await page.getByRole('button', { name: 'Play', exact: true }).click();
+	await page.waitForTimeout(5000);
+	await page.getByRole('button', { name: 'Pause' }).click();
+	await page.waitForTimeout(500);
+	const played = await copyReadings(page);
+	const kept = await page.evaluate(() => ({
+		...(
+			window as unknown as {
+				__recording: { longTasks: unknown[]; peaksAt: number; readyAt: number };
+			}
+		).__recording,
+		drawnAt: performance.getEntriesByName('workbench.waveform drawn')[0]?.startTime ?? null,
+	}));
+	write(
+		'recording-3h',
+		`a recording of ${LONG_RECORDING.seconds} s (${LONG_RECORDING.buckets} waveform buckets, 50,001 speaker turns) in the dataset's player: opened, zoomed ${ZOOMS} steps in and out and ${ZOOMS / 2} in, scrolled ${PANS} steps of 37 pixels, then played 5 s with the whole recording shown`,
+		{
+			waveform: {
+				bytesArrivedAt: kept.peaksAt,
+				stripReadyAt: kept.readyAt,
+				readyAfterBytesMs: kept.readyAt - kept.peaksAt,
+				firstFrameDrawnAt: kept.drawnAt,
+				drawnAfterBytesMs: kept.drawnAt === null ? null : kept.drawnAt - kept.peaksAt,
+			},
+			longTasks: kept.longTasks,
+			opened,
+			moved,
+			still,
+			played,
 		},
 	);
 });

@@ -2,8 +2,18 @@ import { readFileSync } from 'node:fs';
 import type { Locator, Page, Route } from '@playwright/test';
 import { textContrast } from './contrast';
 import { answerBytes, tableOf } from './arrow-answer';
+import { pixelAt, pixelsIn } from './canvas-pixels';
+import {
+	crowdedTurns,
+	LONG_RECORDING,
+	serveLongRecording,
+	type ShortWaveform,
+	serveTurns,
+	type Turn,
+} from './long-recording';
 import { png } from './png';
-import { asRecording, serveFilm } from './recording';
+import { canvasReading } from './readings';
+import { asRecording, LATE_SOUND, refusePlay, serveFilm, serveLateSound } from './recording';
 import { expect, test, person, signIn, watchCsp } from './session';
 
 // The dataset page's viewer, on the built app under its real CSP: a document's pages on the shared WebGPU image stage
@@ -410,10 +420,39 @@ test('a diarized 85-minute video at the dock’s default size draws its picture 
 	expect(from <= 3.25 && 3.25 <= to).toBe(true);
 	// The speakers' row lies under the ruler (18 px) and the waveform (28 px): Speaker B speaks from 2.5 s to 4 s.
 	await page.mouse.move(box.x + (box.width * (3.25 - from)) / (to - from), box.y + 18 + 28 + 8);
-	await expect(strip.getByTestId('strip-named')).toHaveText('Speaker B · 0:03–0:04');
+	await expect(strip.getByTestId('strip-named')).toHaveText('Speaker B · 0:02.5–0:04.0');
 	await page.mouse.move(box.x + box.width / 2, box.y - 40);
 	await strip.focus();
 	await expect(strip.getByTestId('strip-speaking')).toHaveText('Speakers: Speaker B');
+	// Two turns that meet stay two: a pixel of the panel is left between Speaker B's, which ends at 4 s, and Speaker
+	// A's, which begins there. Read across the meeting at the turns' mid-height, against the lane's own ground under
+	// them.
+	const [shownFrom = 0, shownTo = 1] = ((await strip.getAttribute('data-view')) ?? '')
+		.split('-')
+		.map(Number);
+	// The meeting at 4 s is in the view, with room to read either side of it.
+	expect(shownTo).toBeGreaterThan(4.1);
+	const meeting = Math.round(box.x + (box.width * (4 - shownFrom)) / (shownTo - shownFrom));
+	// The speakers' lane begins under the ruler (18 px) and the film's waveform (28 px) and is 16 px tall; a turn is
+	// drawn from 2 px under its top to 3 px over its bottom, so 8 px down is inside a turn and 14 px down is the lane's
+	// ground under it. In CSS pixels, which the suite's one device pixel each makes the pixels read.
+	const lane = Math.round(box.y) + 18 + 28;
+	const apart = (a: number[], b: number[]): number =>
+		Math.abs((a[0] ?? 0) - (b[0] ?? 0)) +
+		Math.abs((a[1] ?? 0) - (b[1] ?? 0)) +
+		Math.abs((a[2] ?? 0) - (b[2] ?? 0));
+	await expect
+		.poll(async () => {
+			const across = await pixelsIn(page, { x: meeting - 4, y: lane + 8, width: 8, height: 1 });
+			const [ground = [0, 0, 0]] = await pixelsIn(page, {
+				x: meeting - 4,
+				y: lane + 14,
+				width: 1,
+				height: 1,
+			});
+			return across.filter((pixel) => apart(pixel, ground) < 12).length;
+		})
+		.toBe(1);
 
 	// Each speaker's fill stands at 3:1 or more on the panel it is drawn on, in both modes (WCAG 2.2 § 1.4.11), and every
 	// two speakers' fills, the other speakers' grey among them, stay apart: at least 0.15 in OKLab, and 0.10 as a
@@ -641,4 +680,591 @@ test('the transcript follows the playhead and a line seeks', async ({ page, cont
 	await page.emulateMedia({ colorScheme: 'dark' });
 	await expect(page.locator('html')).toHaveClass(/dark/);
 	expect(await textContrast(word)).toBeGreaterThanOrEqual(4.5);
+});
+
+/** The three-hour recording (`long-recording.ts`) opened in the player and paused, with `turns` on its speakers lane:
+ *  the strip, ready, and its box on the page. */
+test('a recording that states less than it plays is spanned by its strip and its scrubber on its waveform’s length, and a press on the strip seeks past what its element states', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	// The row would play as it opens: refused, so the element reads its stream only as far as the seek to the row's
+	// start needs, and what it states is the same on every run.
+	await refusePlay(page);
+	await asRecording(page, 'audio');
+	await serveLateSound(page);
+	await page.goto('/datasets/lake~acme%24letters');
+	await open(page, /A letter from the harbour/);
+
+	const viewer = player(page);
+	const element = viewer.locator('audio');
+	const transport = viewer.getByRole('group', { name: 'Playback' });
+	const strip = viewer.getByTestId('time-strip');
+	await expect(strip).toHaveAttribute('data-ready', 'true');
+	await expect(transport.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	// Where the press seeks to: short of the 4.99 s the sound plays to, past what the element states (its 3.03 s, and
+	// what it read for the seek to the row's start, 2 s in).
+	const target = 4.95;
+	await expect
+		.poll(() => element.evaluate((el: HTMLMediaElement) => el.duration))
+		.toBeGreaterThan(3);
+	expect(await element.evaluate((el: HTMLMediaElement) => el.duration)).toBeLessThan(4.5);
+	await expect(transport.getByRole('slider', { name: 'Seek in the recording' })).toHaveAttribute(
+		'aria-valuetext',
+		/of 0:05$/,
+	);
+
+	// Shown whole: the waveform's length, to the pixel columns the view is held to.
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the time strip has no box');
+	const pixelSeconds = async (): Promise<number> =>
+		Number(await strip.getAttribute('data-pixel-seconds'));
+	await expect
+		.poll(
+			async () =>
+				Math.abs((await pixelSeconds()) * box.width - LATE_SOUND.length) <=
+				2 * (await pixelSeconds()),
+		)
+		.toBe(true);
+
+	// A press on the ruler there takes the element there, past what it stated.
+	const from = Number(await strip.getAttribute('data-from'));
+	const step = await pixelSeconds();
+	await page.mouse.click(box.x + (target - from) / step, box.y + 9);
+	await expect
+		.poll(() => element.evaluate((el: HTMLMediaElement) => el.currentTime))
+		.toBeGreaterThan(target - 2 * step);
+	expect(
+		Math.abs((await element.evaluate((el: HTMLMediaElement) => el.currentTime)) - target),
+	).toBeLessThan(2 * step);
+});
+
+async function openLongRecording(
+	page: Page,
+	turns: readonly Turn[],
+	query = '',
+	short: ShortWaveform | 'silent' | null = null,
+): Promise<{ strip: Locator; element: Locator }> {
+	await asRecording(page, 'audio', {}, LONG_RECORDING.seconds, { diarization: 'turns' });
+	await serveLongRecording(page, short);
+	await serveTurns(page, turns);
+	await page.goto(`/datasets/lake~acme%24letters${query}`);
+	await open(page, /A letter from the harbour/);
+	const viewer = player(page);
+	const strip = viewer.getByTestId('time-strip');
+	await expect(strip).toHaveAttribute('data-ready', 'true');
+	await viewer
+		.getByRole('group', { name: 'Playback' })
+		.getByRole('button', { name: 'Pause' })
+		.click();
+	await expect(strip.locator('[data-row="speakers"]')).toHaveAttribute(
+		'data-spans',
+		String(turns.length),
+	);
+	return { strip, element: viewer.locator('audio') };
+}
+
+/** The stretch the strip draws, in seconds, as it says it (`data-view`). */
+async function shownView(strip: Locator): Promise<[number, number]> {
+	const [from = 0, to = 0] = ((await strip.getAttribute('data-view')) ?? '').split('-').map(Number);
+	return [from, to];
+}
+
+test('a three-hour recording’s strip at 2 h 59 min is the same picture after a scroll of 37 pixels, shifted by 37 pixels, and the same again scrolled back, at five zooms down to the closest, a sample 24 pixels wide; past two pixels a bucket the waveform is steps, each as wide as its bucket and ending where it does', async ({
+	page,
+	context,
+}) => {
+	// Five zooms, each read as pictures several times over.
+	test.slow();
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	// Twenty turns of half a second up to the playhead at 2 h 59 min, so the speakers lane has edges there: drawn each
+	// from its own instance at the closer zooms, and as one block before them, which carries its bare count once it is
+	// wide enough for it. None is at the playhead itself, which would be named over the lane while the strip has the
+	// focus.
+	const turns = Array.from({ length: 20 }, (_, i) => ({
+		speaker_label: i % 2 === 0 ? 'Speaker A' : 'Speaker B',
+		start: 10_729.5 + i * 0.5,
+		end: 10_730 + i * 0.5,
+	}));
+	const { strip, element } = await openLongRecording(page, turns);
+	await element.evaluate((el: HTMLMediaElement) => (el.currentTime = 10_740));
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	// Everything under the ruler: the waveform, the speakers and the segments, with the playhead across them.
+	const lanes = {
+		x: Math.round(box.x),
+		y: Math.round(box.y) + 18,
+		width: Math.floor(box.width),
+		height: Math.floor(box.height) - 18,
+	};
+	/** How many pixels of `b` differ from `a` moved `shift` pixels to the right, over the columns both hold; with how
+	 *  many of the columns compared carry any drawing at all, so an empty strip is not a pass. */
+	const differing = (
+		a: [number, number, number][],
+		b: [number, number, number][],
+		shift: number,
+	): { differing: number; drawnColumns: number } => {
+		let count = 0;
+		const drawn = new Set<number>();
+		const ground = a[0] ?? [0, 0, 0];
+		for (let y = 0; y < lanes.height; y += 1)
+			for (let x = 0; x + shift < lanes.width; x += 1) {
+				const from = a[y * lanes.width + x] ?? [0, 0, 0];
+				const to = b[y * lanes.width + x + shift] ?? [0, 0, 0];
+				if (from[0] !== to[0] || from[1] !== to[1] || from[2] !== to[2]) count += 1;
+				if (y < 72 && (from[0] !== ground[0] || from[1] !== ground[1] || from[2] !== ground[2]))
+					drawn.add(x);
+			}
+		return { differing: count, drawnColumns: drawn.size };
+	};
+	const scroll = async (pixels: number): Promise<void> => {
+		// Where the view begins, to the bit: at the closest zoom 37 pixels are half a millisecond.
+		const before = await strip.getAttribute('data-from');
+		await page.mouse.move(box.x + box.width / 2, box.y + 6);
+		await page.mouse.wheel(pixels, 0);
+		await expect(strip).not.toHaveAttribute('data-from', before ?? '');
+	};
+
+	/** With the waveform drawn as steps: how many neighbouring pixel columns of its lane differ, and how many of those
+	 *  pairs lie inside a bucket, no bucket ending within a column of them, which a step as wide as its bucket and
+	 *  ending where it does leaves at none. (Within a column: the strip's box starts on a fraction of a pixel here, so
+	 *  the page's pixel columns are not the canvas's own.) The playhead's own columns are left out. */
+	const stepEdges = async (
+		picture: [number, number, number][],
+	): Promise<{ edges: number; insideABucket: number; buckets: number }> => {
+		const from = Number(await strip.getAttribute('data-from'));
+		const pixelSeconds = Number(await strip.getAttribute('data-pixel-seconds'));
+		const bucketSeconds = LONG_RECORDING.samplesPerBucket / LONG_RECORDING.sampleRate;
+		const at = (x: number): number =>
+			(from + (lanes.x - box.x + x + 0.5) * pixelSeconds) / bucketSeconds;
+		const playhead = Math.round((10_740 - from) / pixelSeconds - (lanes.x - box.x));
+		const column = (x: number): string =>
+			Array.from({ length: 72 }, (_, y) => (picture[y * lanes.width + x] ?? []).join(',')).join(
+				' ',
+			);
+		let edges = 0;
+		let insideABucket = 0;
+		const seen = new Set<number>();
+		for (let x = 1; x < lanes.width; x += 1) {
+			if (Math.abs(x - playhead) <= 3) continue;
+			seen.add(Math.floor(at(x)));
+			if (column(x - 1) === column(x)) continue;
+			edges += 1;
+			if (Math.floor(at(x - 2)) === Math.floor(at(x + 1))) insideABucket += 1;
+		}
+		return { edges, insideABucket, buckets: seen.size };
+	};
+
+	await strip.focus();
+	// Zoomed about the playhead: six steps (a drawn bucket is some tens of buckets), four more (a few), six more (a
+	// bucket near two pixels wide, where the waveform becomes steps), three more (steps some pixels wide), then as far
+	// as the strip goes (a sample 24 pixels wide, a bucket of 90 samples wider than the strip).
+	const zooms = [6, 4, 6, 3, 40];
+	for (const [level, steps] of zooms.entries()) {
+		for (let i = 0; i < steps; i += 1) await page.keyboard.press('+');
+		await page.mouse.move(box.x + box.width / 2, box.y + 6);
+		const [from, to] = await shownView(strip);
+		expect(from < 10_740 && 10_740 <= to).toBe(true);
+		let first: [number, number, number][] = [];
+		// The view stands still once two reads of it are the same picture.
+		await expect
+			.poll(async () => {
+				const before = first;
+				first = await pixelsIn(page, lanes);
+				return before.length > 0 && differing(before, first, 0).differing === 0;
+			})
+			.toBe(true);
+		expect(differing(first, first, 0).drawnColumns).toBeGreaterThan(lanes.width / 4);
+		// The twenty turns' block, some tens of pixels wide, says how many it stands for by the number alone.
+		if (level === 1) await expect(strip.getByTestId('strip-block')).toHaveText(['20']);
+		if (level >= 3) {
+			// A bucket is several pixels wide: steps. The picture changes between two columns only where a bucket ends,
+			// and at many of those ends (neighbouring buckets of this recording differ wherever somebody speaks).
+			const { edges, insideABucket, buckets } = await stepEdges(first);
+			expect(insideABucket).toBe(0);
+			if (level === 3) {
+				expect(buckets).toBeGreaterThan(20);
+				expect(edges).toBeGreaterThan(buckets / 4);
+			}
+		}
+		// Scrolled 37 pixels earlier, what was drawn stands 37 pixels to the right, pixel for pixel.
+		await scroll(-37);
+		await expect
+			.poll(async () => differing(first, await pixelsIn(page, lanes), 37).differing)
+			.toBe(0);
+		// Scrolled back, the same view is the same picture: no edge moved between two draws of it.
+		await scroll(37);
+		await expect
+			.poll(async () => differing(first, await pixelsIn(page, lanes), 0).differing)
+			.toBe(0);
+	}
+	// The zoom stopped where a sample (a 3,000th of a second) is 24 pixels wide, however often it was asked, and says
+	// it is the closest.
+	await expect(strip).toHaveAttribute('data-closest', 'true');
+	const sample =
+		1 / LONG_RECORDING.sampleRate / Number(await strip.getAttribute('data-pixel-seconds'));
+	expect(Math.abs(sample - 24)).toBeLessThan(0.5);
+});
+
+test('fifty thousand turns over three hours are drawn as blocks that name their count, a 20 ms turn alone is drawn and named under the pointer, a playing frame writes the playhead alone, and a press on a block zooms to it', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	// Fifty thousand turns are slow to draw on the suite's software adapter, a few frames a second.
+	test.slow();
+	// Each frame a canvas draws takes its texture once: counted on the canvas, for the frames a playing strip draws.
+	await page.addInitScript(() => {
+		const take = GPUCanvasContext.prototype.getCurrentTexture;
+		GPUCanvasContext.prototype.getCurrentTexture = function (this: GPUCanvasContext) {
+			if (this.canvas instanceof HTMLCanvasElement)
+				this.canvas.dataset.frames = String(Number(this.canvas.dataset.frames ?? 0) + 1);
+			return take.call(this);
+		};
+	});
+	// Five runs of 10,000 turns with five minutes of nobody between two, then one turn of 20 ms, alone.
+	const turns = crowdedTurns();
+	const { strip } = await openLongRecording(page, turns, '?perf=1');
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	const [from, to] = await shownView(strip);
+	expect([from, Math.round(to)]).toEqual([0, LONG_RECORDING.seconds]);
+	const xOf = (seconds: number): number => box.x + ((seconds - from) / (to - from)) * box.width;
+	// The speakers' row lies under the ruler (18 px) and the waveform (72 px), 16 px tall.
+	const row = box.y + 18 + 72 + 8;
+
+	// Each run is one block, which says how many turns it stands for.
+	const blocks = strip.getByTestId('strip-block');
+	await expect(blocks).toHaveText(Array(5).fill('10,000 turns'));
+
+	// The lone turn is 0.003 of a pixel long, and is drawn: its pixel is not the empty lane's beside it.
+	const lone = Math.floor(xOf(10_500.01));
+	await expect
+		.poll(async () => {
+			const [at, beside] = [await pixelAt(page, lone, row), await pixelAt(page, lone - 12, row)];
+			return (
+				Math.abs(at[0] - beside[0]) + Math.abs(at[1] - beside[1]) + Math.abs(at[2] - beside[2])
+			);
+		})
+		.toBeGreaterThan(60);
+	// And it is the pointer's to take: named under it.
+	await page.mouse.move(Math.round(xOf(10_500.01)), row);
+	await expect(strip.getByTestId('strip-named')).toHaveText('Speaker C · 2:55:00.000–2:55:00.020');
+	// A block is named under the pointer too, with its stretch.
+	await page.mouse.move(xOf(2100 + 900), row);
+	await expect(strip.getByTestId('strip-named')).toHaveText('10,000 turns · 35:00–1:05:00');
+	await page.mouse.move(box.x + box.width / 2, box.y - 40);
+
+	// A still view uploads nothing: two animation frames on, not one write.
+	const idle = await canvasReading(page, 'time strip');
+	await page.evaluate(
+		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+	);
+	const idleStill = await canvasReading(page, 'time strip');
+	expect(idleStill.phases.upload.totalCalls - idle.phases.upload.totalCalls).toBe(0);
+
+	// Played with the view still: each frame writes the playhead's uniform and nothing else, whatever the lane holds:
+	// one write a frame, of fewer bytes than one instance of the rows (36). Read between two moments of the playing, from 2 h 51 min, where nobody speaks and no segment begins
+	// or ends (a segment the playhead enters is drawn selected, which is a write of its own).
+	const transport = player(page).getByRole('group', { name: 'Playback' });
+	await player(page)
+		.locator('audio')
+		.evaluate((el: HTMLMediaElement) => (el.currentTime = 10_300));
+	const paused = (await canvasReading(page, 'time strip')).frames;
+	await transport.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect
+		.poll(async () => (await canvasReading(page, 'time strip')).frames - paused)
+		.toBeGreaterThan(3);
+	const still = await canvasReading(page, 'time strip');
+	await expect
+		.poll(async () => (await canvasReading(page, 'time strip')).frames - still.frames)
+		.toBeGreaterThan(10);
+	const played = await canvasReading(page, 'time strip');
+	// The strip draws on every frame the display shows while it plays: counted over twenty of the page's animation
+	// frames, beside the textures the strip's canvas took meanwhile. (A frame asked for from an animation-frame
+	// callback of the strip's own lands a frame late, and the strip drew every other one.)
+	const [shownFrames, stripFrames] = await strip.locator('canvas').evaluate(
+		(canvas: HTMLCanvasElement) =>
+			new Promise<[number, number]>((done) => {
+				const taken = (): number => Number(canvas.dataset.frames ?? 0);
+				let n = 0;
+				let from = 0;
+				const each = (): void => {
+					if (n === 0) from = taken();
+					n += 1;
+					if (n <= 20) requestAnimationFrame(each);
+					else done([n - 1, taken() - from]);
+				};
+				requestAnimationFrame(each);
+			}),
+	);
+	expect(stripFrames).toBeGreaterThanOrEqual(shownFrames - 2);
+	await transport.getByRole('button', { name: 'Pause' }).click();
+	const frames = played.frames - still.frames;
+	expect({
+		calls: played.phases.upload.totalCalls - still.phases.upload.totalCalls,
+		rebuilds: (played.rebuilds ?? 0) - (still.rebuilds ?? 0),
+	}).toEqual({ calls: frames, rebuilds: 0 });
+	expect((played.phases.upload.totalBytes - still.phases.upload.totalBytes) / frames).toBeLessThan(
+		36,
+	);
+
+	// A press on the third block shows its own stretch, a twentieth of it clear on each side.
+	await page.mouse.click(xOf(2 * 2100 + 900), row);
+	await expect
+		.poll(async () => (await shownView(strip)).map((t) => Math.round(t / 10) * 10))
+		.toEqual([4110, 6090]);
+	// Scrolled until the view's edge cuts it, the block is the same turns and says so.
+	await page.mouse.move(box.x + box.width / 2, box.y + 6);
+	const unscrolled = await canvasReading(page, 'time strip');
+	await page.mouse.wheel(Math.round(box.width / 2), 0);
+	await expect.poll(async () => (await shownView(strip))[0]).toBeGreaterThan(4500);
+	await expect(blocks.first()).toHaveText('10,000 turns');
+	// The scroll packed no row again and wrote far less than the rows the GPU holds (36 bytes a turn): the axis and
+	// the few instances that stand for what this view shows too narrow to draw.
+	const scrolled = await canvasReading(page, 'time strip');
+	expect((scrolled.rebuilds ?? 0) - (unscrolled.rebuilds ?? 0)).toBe(0);
+	expect(scrolled.phases.upload.totalBytes - unscrolled.phases.upload.totalBytes).toBeLessThan(
+		(turns.length * 36) / 100,
+	);
+});
+
+test('a waveform whose decode stopped after an hour and a half is shaded from there on, and the player says how much it covers', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	// The three-hour recording, its waveform cut at the viewer's time bound after 5,400 s; one turn, in its first minute.
+	const { strip } = await openLongRecording(
+		page,
+		[{ speaker_label: 'Speaker A', start: 0, end: 60 }],
+		'',
+		{ after: 5400, cut: 'time' },
+	);
+	await expect(player(page).getByTestId('wave-cut')).toHaveText(
+		"The waveform covers 1:30:00 of 3:00:00: its read stopped at the viewer's time bound.",
+	);
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	const [from, to] = await shownView(strip);
+	const xOf = (seconds: number): number =>
+		Math.round(box.x + ((seconds - from) / (to - from)) * box.width);
+	const apart = (a: number[], b: number[]): number =>
+		Math.abs((a[0] ?? 0) - (b[0] ?? 0)) +
+		Math.abs((a[1] ?? 0) - (b[1] ?? 0)) +
+		Math.abs((a[2] ?? 0) - (b[2] ?? 0));
+	// The waveform's lane lies under the ruler (18 px), 72 px tall; the speakers' row under it holds nobody at two
+	// hours, so it is the panel's own ground there. Four pixels into the lane is clear of its zero line.
+	const lane = Math.round(box.y) + 18 + 4;
+	const ground = Math.round(box.y) + 18 + 72 + 8;
+	await expect
+		.poll(async () =>
+			apart(await pixelAt(page, xOf(7200), lane), await pixelAt(page, xOf(7200), ground)),
+		)
+		.toBeGreaterThan(12);
+	// One shade from the cut to the recording's end, where a waveform would rise and fall.
+	const shade = await pixelsIn(page, {
+		x: xOf(5500),
+		y: lane,
+		width: xOf(10_700) - xOf(5500),
+		height: 1,
+	});
+	expect(new Set(shade.map((pixel) => pixel.join(','))).size).toBe(1);
+
+	// The zero line is one row of pixels, the same row in every column: over the shade, every column of the lane holds
+	// the shade and that one row.
+	const across = {
+		x: xOf(5500),
+		y: Math.round(box.y) + 18,
+		width: xOf(10_700) - xOf(5500),
+		height: 72,
+	};
+	const lanePixels = await pixelsIn(page, across);
+	const shaded = (shade[0] ?? []).join(',');
+	const rows = new Map<number, number>();
+	for (let y = 0; y < across.height; y += 1)
+		for (let x = 0; x < across.width; x += 1)
+			if ((lanePixels[y * across.width + x] ?? []).join(',') !== shaded)
+				rows.set(y, (rows.get(y) ?? 0) + 1);
+	expect([...rows]).toEqual([[36, across.width]]);
+});
+
+test('sound that ends an hour and a half into a three-hour recording, its decode whole, is drawn as silence from there on: no shade of a cut read and no note', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	// The answer of a film whose picture outlasts its sound: 5,400 s decoded of 10,800, and no `cut`.
+	const { strip } = await openLongRecording(
+		page,
+		[{ speaker_label: 'Speaker A', start: 0, end: 60 }],
+		'',
+		{ after: 5400, cut: null },
+	);
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	const [from, to] = await shownView(strip);
+	const xOf = (seconds: number): number =>
+		Math.round(box.x + ((seconds - from) / (to - from)) * box.width);
+	// Four pixels into the waveform's lane, clear of its zero line: sound before the end, and after it the panel's own
+	// ground, as under the speakers' row where nobody speaks.
+	const lane = Math.round(box.y) + 18 + 4;
+	const ground = await pixelAt(page, xOf(7200), Math.round(box.y) + 18 + 72 + 8);
+	const apart = (a: number[], b: number[]): number =>
+		Math.abs((a[0] ?? 0) - (b[0] ?? 0)) +
+		Math.abs((a[1] ?? 0) - (b[1] ?? 0)) +
+		Math.abs((a[2] ?? 0) - (b[2] ?? 0));
+	// The waveform is drawn: near its zero line, half an hour in, it is not the ground.
+	await expect
+		.poll(async () => apart(await pixelAt(page, xOf(1800), lane + 28), ground))
+		.toBeGreaterThan(12);
+	const after = await pixelsIn(page, {
+		x: xOf(5500),
+		y: lane,
+		width: xOf(10_700) - xOf(5500),
+		height: 1,
+	});
+	expect([...new Set(after.map((pixel) => pixel.join(',')))]).toEqual([ground.join(',')]);
+	await expect(player(page).getByTestId('wave-cut')).toHaveCount(0);
+});
+
+test('at the closest zoom of a three-hour recording with no sound, whose strip counts microseconds, turns on either side of 2³² of them (71 min 35 s) are drawn where their times are, and move with a scroll by exactly its pixels', async ({
+	page,
+	context,
+}) => {
+	test.slow();
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	// Media that holds no sound gives the strip no sample to count in, so it counts the player's microseconds, and
+	// hands the GPU each time as two 32-bit words and the view's start with them. 2³² microseconds are 4,294.967296 s:
+	// the first turn ends 0.3 ms under it, the second begins 0.7 ms over it, and a view that begins under it places
+	// the second by a subtraction that borrows from the high word. The third, hours on, has a high word of 2 under a
+	// view that begins there too. At this zoom (2³¹ pixel columns over the three hours) a microsecond is a fifth of a
+	// pixel, and a 32-bit float near 2³² is exact to 512: a time made a float before the view's start is taken from
+	// it lands up to a hundred pixels off.
+	const turns = [
+		{ speaker_label: 'Speaker A', start: 4294.96, end: 4294.967 },
+		{ speaker_label: 'Speaker B', start: 4294.968, end: 4294.969 },
+		{ speaker_label: 'Speaker A', start: 10_500, end: 10_500.001 },
+	];
+	const { strip, element } = await openLongRecording(page, turns, '', 'silent');
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	// A row of pixels through the speakers' lane, under the ruler (18 px) and the waveform's lane (72).
+	const row = {
+		x: Math.ceil(box.x),
+		y: Math.round(box.y) + 18 + 72 + 8,
+		width: Math.floor(box.width) - 1,
+		height: 1,
+	};
+	// The lane's ground, read with the whole recording shown, where nobody speaks.
+	const ground = (await pixelAt(page, Math.round(box.x + box.width * 0.6), row.y)).join(',');
+	/** The stretches of the lane's row that are not its ground, as page pixel columns `[first, past the last]`, the
+	 *  playhead's own columns left out; read once two reads agree. */
+	const drawnRuns = async (playheadAt: number): Promise<[number, number][]> => {
+		const read = async (): Promise<string> => {
+			const from = Number(await strip.getAttribute('data-from'));
+			const pixelSeconds = Number(await strip.getAttribute('data-pixel-seconds'));
+			const playhead = box.x + (playheadAt - from) / pixelSeconds;
+			const pixels = await pixelsIn(page, row);
+			const runs: [number, number][] = [];
+			for (let x = 0; x < row.width; x += 1) {
+				const page_x = row.x + x;
+				if (Math.abs(page_x - playhead) <= 3 || (pixels[x] ?? []).join(',') === ground) continue;
+				const last = runs.at(-1);
+				if (last && last[1] === page_x) last[1] = page_x + 1;
+				else runs.push([page_x, page_x + 1]);
+			}
+			return JSON.stringify(runs);
+		};
+		let runs = await read();
+		await expect
+			.poll(async () => {
+				const before = runs;
+				runs = await read();
+				return runs === before;
+			})
+			.toBe(true);
+		return JSON.parse(runs) as [number, number][];
+	};
+	/** Where the stretch `[start, end]` of seconds lies on the page, from what the strip says it draws. */
+	const placed = async (start: number, end: number): Promise<[number, number]> => {
+		const from = Number(await strip.getAttribute('data-from'));
+		const pixelSeconds = Number(await strip.getAttribute('data-pixel-seconds'));
+		return [box.x + (start - from) / pixelSeconds, box.x + (end - from) / pixelSeconds];
+	};
+	// Within two pixels: the strip says where its view begins, and draws from the pixel column nearest it; and the
+	// page's pixels straddle the canvas's, whose box begins on a fraction of one.
+	const near = (drawn: number | undefined, at: number): boolean =>
+		drawn !== undefined && Math.abs(drawn - at) <= 2;
+	const scroll = async (pixels: number): Promise<void> => {
+		const before = await strip.getAttribute('data-from');
+		await page.mouse.move(box.x + box.width / 2, box.y + 6);
+		await page.mouse.wheel(pixels, 0);
+		await expect(strip).not.toHaveAttribute('data-from', before ?? '');
+	};
+	const zoomTo = async (seconds: number): Promise<void> => {
+		await strip.focus();
+		await page.keyboard.press('0');
+		// Sought, and the page given two frames to hear of it: the strip zooms about the playhead it was told.
+		await element.evaluate(
+			(el: HTMLMediaElement, t) =>
+				new Promise<void>((done) => {
+					el.addEventListener(
+						'seeked',
+						() => requestAnimationFrame(() => requestAnimationFrame(() => done())),
+						{ once: true },
+					);
+					el.currentTime = t;
+				}),
+			seconds,
+		);
+		for (let i = 0; i < 45; i += 1) await page.keyboard.press('+');
+		await expect(strip).toHaveAttribute('data-closest', 'true');
+		await page.mouse.move(box.x + box.width / 2, box.y + 6);
+	};
+
+	await zoomTo(4294.9676);
+	const from = Number(await strip.getAttribute('data-from'));
+	expect(4294.96 < from && from * 1e6 < 2 ** 32).toBe(true);
+	// The first turn from the strip's left edge to its end, and the whole of the second.
+	const both = await drawnRuns(4294.9676);
+	expect(both).toHaveLength(2);
+	const [, firstEnds] = await placed(4294.96, 4294.967);
+	const [secondBegins, secondEnds] = await placed(4294.968, 4294.969);
+	expect([
+		both[0]?.[0],
+		near(both[0]?.[1], firstEnds),
+		near(both[1]?.[0], secondBegins),
+		near(both[1]?.[1], secondEnds),
+	]).toEqual([row.x, true, true, true]);
+	// Scrolled 37 pixels later, the second stands exactly 37 pixels to the left, and the first's end with it.
+	await scroll(37);
+	const moved = await drawnRuns(4294.9676);
+	expect([moved[0]?.[1], moved[1]]).toEqual([
+		(both[0]?.[1] ?? 0) - 37,
+		(both[1] ?? []).map((x) => x - 37),
+	]);
+	// Scrolled until the view begins past 2³² units: the second turn alone, every word's high part 1, still in place.
+	const pixelSeconds = Number(await strip.getAttribute('data-pixel-seconds'));
+	await scroll(Math.ceil((4294.9674 - from) / pixelSeconds) - 37);
+	expect(Number(await strip.getAttribute('data-from')) * 1e6).toBeGreaterThan(2 ** 32);
+	const second = await drawnRuns(4294.9676);
+	expect(second).toHaveLength(1);
+	const [begins, ends] = await placed(4294.968, 4294.969);
+	expect([near(second[0]?.[0], begins), near(second[0]?.[1], ends)]).toEqual([true, true]);
+
+	// Hours on, where every time's high word is 2.
+	await zoomTo(10_500.0015);
+	const third = await drawnRuns(10_500.0015);
+	expect(third).toHaveLength(1);
+	const [thirdBegins, thirdEnds] = await placed(10_500, 10_500.001);
+	expect([near(third[0]?.[0], thirdBegins), near(third[0]?.[1], thirdEnds)]).toEqual([true, true]);
+	await scroll(-37);
+	expect(await drawnRuns(10_500.0015)).toEqual(third.map(([a, b]) => [a + 37, b + 37]));
 });

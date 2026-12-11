@@ -87,9 +87,9 @@ Three things found while reading the app:
 | Masks: run lengths (COCO's compressed counts, label format 4) in a **string** column with `mask_height`, `mask_width` int32; painted to RGBA on the main thread, `createImageBitmap(ImageData)` each; one texture each; 8 B/px counted | `mask-residency.ts` (`decodedBytes`), `takeArrived` (:914), `UPLOADS_AT_REST = Infinity` |
 | The image is one texture from one `ImageBitmap`, no mipmaps; filters are a `ColorMatrixFilter` (an extra pass) | `ImagePlugin.ts` `showStill`, `setImageAdjustments` |
 | Video: a hidden `<video>`; each `requestVideoFrameCallback` copies the frame to a texture (`copyExternalImageToTexture` through pixi's `ImageSource`); seeking is `currentTime =`; the frame rate is the time base the item's dataset declares, which the annotator names with the rows, and a keyframe is on a frame when their numbers are equal | `ImagePlugin.attachVideo/showVideoFrame`, `TemporalCanvas.svelte`, `media/time/time-base.ts` |
-| Audio: the viewer answers ≤ 360,000 buckets of 3 bytes (100 a second up to an hour, so a 3-hour file gets 33 a second), base64 inside JSON; the app builds the pyramid in floats with `pow`/`log10`; every draw rebuilds every rectangle into a `number[]` | `waveform/peaks.ts`, `strip.ts` `stripRects`, CLAUDE.md § viewer peaks |
+| Audio: the viewer answers ≤ 360,000 buckets of 3 bytes (100 a second up to an hour, so a 3-hour file gets 33 a second), base64 inside JSON; the app builds the pyramid in floats with `pow`/`log10`; every draw rebuilds every rectangle into a `number[]`. (Replaced by WB-151, #70: §5.1 and §5.3 as built) | `waveform/peaks.ts`, `strip.ts` `stripRects`, CLAUDE.md § viewer peaks, all at `ea01e1fc` |
 | There is no spectrogram anywhere today | grep of `frontend/app/src`, `docs`, CLAUDE.md |
-| Each TypeGPU canvas makes and destroys its own device | `gpu/webgpu.ts` `acquireGpuCanvas`, `rects.ts` `destroy` |
+| Each TypeGPU canvas makes and destroys its own device. (No longer: every canvas is a surface on the app's one device, `gpu/core`) | `gpu/webgpu.ts` `acquireGpuCanvas`, `rects.ts` `destroy`, at `ea01e1fc` |
 | TypeGPU is already bypassed on the hot path: `writeVertices` writes through `device.queue` because TypeGPU's `write` keeps a host-side shadow copy; `root.unwrap` at `gpu-scatter.svelte:655`; JIT disabled for the CSP; a 29-line patch to `fnCore.js` | `gpu/webgpu.ts`, `frontend/patches/typegpu@0.12.11.patch` |
 | CSP: `default-src 'self'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; script-src 'self' 'sha256-…'`. No `unsafe-eval`, no `wasm-unsafe-eval`. The "shim" is the import `pixi.js/unsafe-eval` in `media/image/pixi.ts`, which replaces pixi's `new Function` | `frontend/app/vite.config.ts:152-162`, built `index.html` |
 | Label wire schema: `x,y,width,height,rotation,confidence,uncertainty` float32; `time_start,time_end` int64 and `time_base_num,time_base_den` int32 (label format 2); `polygon` list<float32>; `label` a dictionary of strings (label format 3); `shape_type,status,group,source,mask,…` plain strings | `services/annotator/src/annotator/annotations/schema.py:293-328`, `work.py:188` |
@@ -822,15 +822,39 @@ travel (bytes, not base64 in JSON), and how a pixel picks its bucket (anchored, 
 - **Integers before floats.** `position` is computed as an integer base bucket plus a float fraction: the view's
   origin is split on the CPU into (integer bucket, fraction), and the shader adds the pixel's offset to the fraction
   and carries into the integer. A float32 cannot hold bucket 1,000,000 and a sub-bucket fraction at once.
-- **Wire**: the peaks door answers Arrow IPC, one `fixed_size_list<uint8>[3]` column, with the scalars in the
-  schema's metadata, so the bytes go to `writeTexture` with no string step. The answer also names the stream's
-  **sample rate** and the **samples per bucket**, both integers, so a bucket's edges are exact sample numbers and
-  the audio's time base (§5.3) needs no second request. A small viewer change; the door and its one consumer move in
-  the same commit.
-- **A zoom floor.** A drawn bucket is never wider than 2 pixels: the strip does not invent detail between buckets.
-  A 3-hour file has 33 buckets a second, so the floor is reached at about 15 ms a pixel. Past it, a windowed peaks
-  door (`?from=&to=&rate=`) would fill a second "detail" texture for the visible span, down to Rerun's floor of 64
-  samples across the lane, where the samples are drawn as a stroke. That door is not a row yet (§10).
+- **Wire**: the peaks door answers Arrow IPC, one row whose `levels` is a `binary` cell of three bytes a bucket
+  beside its scalars (`docs/design/data-path.md` §5), so the bytes reach the texture with no string step: they are
+  copied once into four-byte texels with every coarser level after them, and that array goes to `writeTexture`. The
+  answer also names the stream's **sample rate** (`sample_rate`, `int32`) and the **samples per bucket**
+  (`samples_per_bucket`, `int64`), so a bucket's edges are exact sample numbers and the audio's time base (§5.3)
+  needs no second request. The door and its one consumer move in the same commit.
+- **Past 2 pixels a bucket, buckets are drawn as steps** (owner, 2026-12-11). The strip invents no detail between
+  buckets and interpolates nothing: from 2 CSS pixels a bucket on, a pixel column shows the one bucket its middle is
+  in, so each bucket is a flat step exactly as wide as it is, its edges where the bucket's are, counted from the
+  recording's start like every drawn bucket above. A scroll moves the steps without changing them.
+- **How fine the buckets are.** `derive` gives each recording the fewest whole samples a bucket that keep it, and a
+  second more than its header says, within 360,000 buckets, never under a millisecond's (owner, 2026-12-11): an hour
+  has just under 100 buckets a second, ten minutes 599, and anything under six minutes 1,000 (980 at 44.1 kHz). A
+  3-hour file has 33 a second. The second is room for a header that understates: made buckets fold only in pairs, so
+  without it one frame past an exact header would halve what is seen.
+- **Where bucket 0 is.** At 0 on the media's own clock, the time `currentTime` counts. Measured in the browser suite's
+  Chromium (159): sound whose every stream starts 2 s in plays from `currentTime` 2 in MP4, WebM, Matroska and Ogg
+  (nothing is rebased), and a film's soundtrack that starts 2 s in is heard from 2, so `derive` answers silence up to
+  the sound's first frame; sound stamped after a hole is heard straight after what preceded it, alone or under a
+  picture, so no later stamp moves a bucket.
+- **The closest zoom is in the media's own units**: one unit of the strip's time base (a recording's sample, a film's
+  frame) is 24 CSS pixels wide, the unit being the sound's sample where the base is finer than it (a player counting
+  in microseconds, a 90 kHz timescale). 24 pixels is wide enough to hold with a pointer and to tell two neighbouring
+  keyframes' diamonds apart, and 51 units cross a 1,228-pixel strip; nothing closer would show or place anything
+  more, since a label's time is a whole unit. It stops sooner on a recording of hours: a pixel column's number,
+  counted from the recording's start, is a `u32` in the shader, and the strip asks for at most 2³¹ columns over the
+  whole recording (half the range, because a column is a whole number of 65,536ths of a bucket and may be drawn up to
+  1.75 times finer than asked), which is 12 device pixels a sample for an hour of 48 kHz and 4 for three hours. At
+  that zoom a time in view is placed by the GPU within a thousandth of a pixel (the whole-number difference from the
+  origin is under 2²⁴; `axis.test.ts` computes it in 32-bit floats). Every zoom control takes the one path
+  (`TimeStrip`'s `zoomBy`), and the canvas's zoom-in says "this is the closest zoom" there. A windowed peaks door
+  (`?from=&to=&rate=`) that fills a second "detail" texture with the samples themselves, drawn as a stroke, is not a
+  row yet (§10); until it is, the samples of a bucket are not shown, only the bucket.
 
 ### 5.2 Spectrogram
 
@@ -891,14 +915,19 @@ screen has columns. A lane of regions is spans, not events, so the rule is the o
 its density graph:
 
 - *Spans under 4 px merge.* A run of two or more neighbouring spans that are each narrower than 4 CSS pixels on
-  screen is drawn as one block labelled with its count ("12 regions"). The block is a hit target: a click zooms to
-  it. An annotator keeps something to click and open, where a density band would be only a picture.
+  screen is drawn as one block labelled with its count ("12 regions"; the bare number, "12" or "1.2k", on a block
+  narrower than 72 pixels, and none where even that does not fit). The block is a hit target: a click zooms to it,
+  the block in the middle of the view; where that changes nothing (spans of no length at one moment, which no zoom
+  parts) the press takes the span nearest the pointer. An annotator keeps something to click and open, where a
+  density band would be only a picture.
 - *A lone short span keeps a minimum size*: it is never drawn narrower than 1.5 CSS pixels (widened about its
   centre), so one short region between long ones is still seen and still picked.
 - How it is drawn: spans of 4 px or more come from the static instances; narrower ones collapse in the vertex shader,
   and the blocks and lone short spans come from a small second buffer. That buffer is rebuilt on the CPU **when the
   view changes**, by one walk over the spans in view (found by binary search), and uploaded once then, never per
-  frame. A still view under a moving playhead does no CPU work and uploads nothing.
+  frame. A still view under a moving playhead does no CPU work and uploads nothing. Of the static instances a frame
+  draws only the stretches its view can show (two binary searches a row, `strip.ts` `rangesIn`), so the GPU's
+  vertex work follows the view and not the lane's length.
 - *Point marks use a density strip.* Keyframe diamonds on a long track are marks, not spans. Past **10,000 marks in
   view on one lane** the lane draws a count per pixel column instead, computed by two binary searches a column and
   uploaded as one row of a small texture on a view change. The 10,000 is Rerun's per-row cap, which its source

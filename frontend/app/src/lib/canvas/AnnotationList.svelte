@@ -11,24 +11,21 @@
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import TrackControls from './temporal/TrackControls.svelte';
 	import { secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';
+	import { formatClockRange } from '#lib/media/time/timeline.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
 	let filter = $state('');
 
-	// m:ss.s for a segment's time range (audio/video rows), its units read in their time base; null when it has no time
-	// span.
+	// A segment's time range (audio/video rows), its units read in their time base, to the tenth of a second or as
+	// fine as its own length needs; null when it has no time span.
 	function timeRange(
 		tStart: number | null,
 		tEnd: number | null,
 		base: TimeBase | null,
 	): string | null {
 		if (tStart == null || tEnd == null || base == null || tEnd <= tStart) return null;
-		const at = (unit: number) => {
-			const s = secondsOf(unit, base);
-			return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
-		};
-		return `${at(tStart)}–${at(tEnd)}`;
+		return formatClockRange(secondsOf(tStart, base), secondsOf(tEnd, base), base.num / base.den, 1);
 	}
 
 	// The review order lives on the controller (shared with accept-and-advance); the

@@ -32,6 +32,44 @@ export function laneOf(regions: readonly Region[]): Map<number, number> {
 	return out;
 }
 
+/** Regions in order of start, with the furthest end among those up to each: what a view's regions are found in
+ *  without walking every region. */
+export interface OrderedRegions {
+	regions: Region[];
+	/** `reach[i]` is the furthest end among regions 0..i. */
+	reach: Float64Array;
+}
+
+export function inOrder(regions: readonly Region[]): OrderedRegions {
+	const sorted = [...regions].sort((a, b) => a.start - b.start || a.index - b.index);
+	const reach = new Float64Array(sorted.length);
+	let furthest = Number.NEGATIVE_INFINITY;
+	sorted.forEach((r, i) => {
+		furthest = Math.max(furthest, r.end);
+		reach[i] = furthest;
+	});
+	return { regions: sorted, reach };
+}
+
+/** The regions of `ordered` that overlap `[from, to)`, in order of start: a binary search for the last that starts
+ *  before `to`, then back while any region that far back still reaches past `from`. */
+export function regionsIn(ordered: OrderedRegions, from: number, to: number): Region[] {
+	const { regions, reach } = ordered;
+	let lo = 0;
+	let hi = regions.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if ((regions[mid]?.start ?? 0) < to) lo = mid + 1;
+		else hi = mid;
+	}
+	const out: Region[] = [];
+	for (let i = lo - 1; i >= 0 && (reach[i] ?? 0) > from; i -= 1) {
+		const r = regions[i];
+		if (r && r.end > from) out.push(r);
+	}
+	return out.reverse();
+}
+
 /** `t` moved onto the nearest of `targets` within `tolerance` seconds, or `t` unchanged. */
 export function snapTo(t: number, targets: readonly number[], tolerance: number): number {
 	let best = t;

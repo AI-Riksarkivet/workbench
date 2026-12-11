@@ -9,6 +9,7 @@
  */
 import type { DiarTurns } from '@workbench/explorer-api';
 import type { Rgba, StripSpan } from './strip.ts';
+import { nearestUnit, type TimeBase } from './time-base.ts';
 
 /** How many speakers have a colour of their own. */
 const SPEAKER_HUES = 7;
@@ -31,14 +32,18 @@ export const speakerToken = (rank: number): string =>
 	rank >= 0 && rank < SPEAKER_HUES ? `--speaker-${rank + 1}` : '--speaker-other';
 
 /** The turns as spans of one strip row, each named for its speaker and coloured by `colourOf` its speaker's token. */
-export function speakerSpans(turns: DiarTurns, colourOf: (token: string) => Rgba): StripSpan[] {
+export function speakerSpans(
+	turns: DiarTurns,
+	colourOf: (token: string) => Rgba,
+	base: TimeBase,
+): StripSpan[] {
 	const ranks = speakerRanks(turns);
 	return Array.from({ length: turns.length }, (_, i) => {
 		const speaker = turns.speaker[i] ?? '';
 		return {
 			key: `turn:${i}`,
-			start: turns.start[i] ?? 0,
-			end: turns.end[i] ?? 0,
+			start: nearestUnit(turns.start[i] ?? 0, base),
+			end: nearestUnit(turns.end[i] ?? 0, base),
 			colour: colourOf(speakerToken(ranks.get(speaker) ?? -1)),
 			label: speaker,
 		};

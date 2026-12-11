@@ -42,6 +42,7 @@ tracked), each holding what "Copy readings" copies:
 | `picks-p5000` | moves the pointer to `PERF_PICKS` points (1,000) across the item of 5,000 shapes with the select tool, each move one pick, twice; `sweeps` gives each sweep's picks and their time |
 | `pick-benchmark-p5000` | the canvas's column reader and index (`frontend/app/perf/pick-bench.entry.ts`, bundled from git by the case) over that item's label table in a page of their own: `PERF_PICKS` picks back to back, five times, the tolerance taken at `PERF_PICK_SCALE` (0.75) CSS pixels to an image unit; the first round is the page's first |
 | `video-playing` | plays the video with 20 tracks from its start to its end, and adds the element's own dropped-frame count and length |
+| `recording-3h` | on the demo recordings (`PERF_RECORDINGS`), three hours of sound routed over the first one (its waveform the viewer's most buckets, 50,001 speaker turns): opened, zoomed in and out and scrolled on the time strip, then played five seconds with the whole recording shown. `waveform.drawnAfterBytesMs` is the time from the waveform answer's last byte to the submit of the first frame that drew it (the strip's `workbench.waveform drawn` mark): parsing, the levels, their upload and one frame. `readyAfterBytesMs` is to the strip calling itself ready; `played.animationFrames` against the strip's `frames` over the five seconds says whether it drew on every frame the display showed |
 | `atlas-pan-zoom`, `graph-pan-zoom` | on the demo corpus `make local` seeds (`PERF_CORPUS`), the panel maximized: `PERF_PANS` drag steps out and back, then `PERF_ZOOMS` wheel steps (20) in and out, each 100 ms apart |
 
 `PERF_BASE` names the stack's edge (`http://127.0.0.1:8700`). `PERF_TRACE=1` also keeps a DevTools trace of the first
@@ -64,8 +65,8 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
     frame nobody announced (a hover's highlight, rendered at once) has no wait sample.
   - **prepare**: the app's CPU work for the frame, less the uploads made inside it. On the atlas, the graph and the
     time strip it runs from the start of the draw to the command encoder, and on the time strip it includes the
-    rectangle layout, which runs when the strip's inputs change, before the frame's callback (`carriedMs` gives that
-    part). On the image stage and the labeling canvas it is the app's own work before the frame is encoded: the stage's
+    packing of its rows into instances (when a row or a colour changes) and the search for what a view shows too narrow
+    to draw (when the view changes), which run before the frame's callback (`carriedMs` gives that part). On the image stage and the labeling canvas it is the app's own work before the frame is encoded: the stage's
     view, a video frame's copy into the picture's texture, and the annotation layer's sync (culling, a Graphics rebuilt
     per group and colour with every shape drawn into it, the mask pass), with the mask pass a pan leaves for the frame
     after it (`carriedMs` again) and the hand-over of decoded masks to their textures in pixi's prerender step. The mask pass of a pan's last step waits for whichever
@@ -117,17 +118,18 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   carries its phases and `scripts: null`. A stall runs from the first work counted in its frame: an upload or a
   carried pass before the frame began starts it, when the frame followed within a refresh (16.7 ms); otherwise it
   starts where the frame's own work began.
-- **Rebuilt**: how many of the frames the canvas built its geometry again for: every rectangle of a time strip, every
+- **Rebuilt**: how many of the frames the canvas built its geometry again for: a time strip's rows packed again as instances (the few
+  instances that stand for what a view shows too narrow to draw are that view's upload, not a rebuild), every
   shape of the annotation layer. Shown only on a canvas that counts them (the time strip, the labeling canvas). A frame that only moves what the canvas holds is not one: a playing video draws a
   frame of the picture and a frame of the strip for each frame it presents, and rebuilds the strip for none of them
-  (its playhead is one rectangle drawn over the rest); the annotation layer is rebuilt on a frame only while a track's
+  (its playhead is one uniform, 16 bytes a frame); the annotation layer is rebuilt on a frame only while a track's
   box moves with the playhead.
 - **Distribution**: the median, the 95th and 99th percentile and the maximum over the last 240 frames (about four
   seconds at 60 a second), nearest-rank, so each is a frame that really took that long, with how many of them were over
   16.7 ms and over 33.3 ms. Calls and bytes a frame are given as a count, a total, the median, the 95th percentile and
   the maximum.
 - **Drawn and draw calls**: counted by each canvas. The atlas gives points, pictures and its one or two draw calls. The
-  graph gives nodes, edges and draw calls. The time strip gives rectangles in one draw call. The image stage's picture
+  graph gives nodes, edges and draw calls. The time strip gives the instances it drew (of the rows, only the stretches its view can show) and its draw calls (the waveform's quad, a call for each such stretch, the view's own). The image stage's picture
   is one draw call a frame. pixi 8 reports no draw-call count, so the labels over the image stage and the labeling
   canvas give what the app counts instead: the shapes past the culling by kind, their polygon vertices, the Graphics
   objects they are batched into, and the scene graph's sprites, graphics and containers.

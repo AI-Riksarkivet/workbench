@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+	clockDecimals,
 	formatClock,
+	formatClockRange,
+	formatClockTo,
 	formatFrameClock,
+	mediaLength,
 	scrubPosition,
 	scrubTime,
 	SCRUB_STEPS,
@@ -37,6 +41,39 @@ describe('formatClock', () => {
 	});
 	it('reads 0:00 for a length not yet known', () => {
 		expect(formatClock(Number.NaN)).toBe('0:00');
+	});
+});
+
+describe('a clock finer than a second', () => {
+	it('needs one more decimal for each tenth a stretch is shorter than ten seconds, up to the unit', () => {
+		expect([3 * 3600, 10, 9.99, 3, 1, 0.5, 0.02, 0.001].map((l) => clockDecimals(l))).toEqual([
+			0, 0, 1, 1, 1, 2, 3, 4,
+		]);
+		// Two samples of 16 kHz: to the sample (62.5 µs is told apart by five decimals), and no finer.
+		expect(clockDecimals(2 / 16_000, 1 / 16_000)).toBe(5);
+		expect(clockDecimals(1e-9, 1 / 16_000)).toBe(5);
+		// A film's frames of a 25th are told apart by two.
+		expect(clockDecimals(0.04, 1 / 25)).toBe(2);
+		expect(clockDecimals(0.5, 1)).toBe(0);
+	});
+
+	it('reads to the decimals asked, carrying a rounding into the seconds and the minutes', () => {
+		expect(formatClockTo(10_799.98765, 3)).toBe('2:59:59.988');
+		expect(formatClockTo(59.9996, 3)).toBe('1:00.000');
+		expect(formatClockTo(3.5, 0)).toBe('0:04');
+		expect(formatClockTo(Number.NaN, 2)).toBe('0:00.00');
+	});
+
+	it('reads a stretch to what its own length needs, and to a least where one is asked', () => {
+		expect(formatClockRange(1.5, 4.5)).toBe('0:01.5–0:04.5');
+		expect(formatClockRange(60, 10_800)).toBe('1:00–3:00:00');
+		// A region two samples long, three hours along, reads as two different times.
+		expect(formatClockRange(10_740, 10_740 + 2 / 48_000, 1 / 48_000)).toBe(
+			'2:59:00.00000–2:59:00.00004',
+		);
+		// A list's regions are read to the tenth however long they are; a frame-counted film's never past its frames.
+		expect(formatClockRange(5, 25, 1 / 16_000, 1)).toBe('0:05.0–0:25.0');
+		expect(formatClockRange(5, 25, 1, 1)).toBe('0:05–0:25');
 	});
 });
 
@@ -80,5 +117,28 @@ describe('formatFrameClock', () => {
 		expect(formatFrameClock(59.996, 25)).toEqual({ clock: '0:59.96', frame: 1499 });
 		expect(formatFrameClock(5.996, 0)).toEqual({ clock: '0:06.00', frame: 0 });
 		expect(formatFrameClock(3725.5, 25)).toEqual({ clock: '1:02:05.48', frame: 93137 });
+	});
+});
+
+describe('a recording’s length', () => {
+	it('is the longer of the element’s and the waveform’s, so a stream that starts late is not cut short', () => {
+		// Measured in Chromium 159: an MP4 whose sound starts 2 s in, 3 s of it, says 3.03 s and plays to 4.99 s; its
+		// waveform answer says 5.008 s.
+		expect(mediaLength(3.03, { duration: 5.008 })).toBe(5.008);
+		expect(mediaLength(6, { duration: 5.008 })).toBe(6);
+	});
+
+	it('is the one it has while the other is unknown, and 0 while neither is known', () => {
+		expect(mediaLength(Number.NaN, { duration: 5 })).toBe(5);
+		expect(mediaLength(0, { duration: 5 })).toBe(5);
+		expect(mediaLength(4, null)).toBe(4);
+		expect(mediaLength(Number.NaN, null)).toBe(0);
+	});
+
+	it('takes no length that is not one: an endless stream’s, a negative one or none', () => {
+		expect(mediaLength(Number.POSITIVE_INFINITY, { duration: 5 })).toBe(5);
+		expect(mediaLength(Number.POSITIVE_INFINITY, null)).toBe(0);
+		expect(mediaLength(-1, { duration: -2 })).toBe(0);
+		expect(mediaLength(3, { duration: Number.NaN })).toBe(3);
 	});
 });

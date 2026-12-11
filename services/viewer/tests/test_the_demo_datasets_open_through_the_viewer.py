@@ -94,13 +94,21 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
     assert (audio[0], audio[1], audio[2][:4], audio[2][8:12]) == (200, "audio/wav", b"RIFF", b"WAVE")
     assert [(c["chunk_id"], c["start"], c["end"], len(json.loads(c["alignments"]))) for c in chunks] == [(0, 0.0, 2.0, 1), (1, 2.0, 4.0, 1), (2, 4.0, 6.0, 1)]
     assert (meta(turns, "built"), sorted(set(turns.column("speaker_label").to_pylist()))) == (True, ["Speaker A", "Speaker B"])
-    # Six seconds at a hundred buckets a second, each its three levels.
+    # Six seconds at a thousand buckets a second, each its three levels: 16 of the recording's 16,000 samples a second.
     heard = sound["levels"]
-    assert (sound["duration"], sound["decoded"], sound["rate"], sound["audio"], sound["cut"], len(heard)) == (6.0, 6.0, 100.0, True, None, 1800)
+    assert (sound["duration"], sound["decoded"], sound["sample_rate"], sound["samples_per_bucket"], sound["audio"], sound["cut"], len(heard)) == (
+        6.0,
+        6.0,
+        16_000,
+        16,
+        True,
+        None,
+        18_000,
+    )
     assert (video[0], video[1], video[2][:4]) == (200, "video/webm", b"\x1aE\xdf\xa3")
     assert [(c["chunk_id"], c["start"], c["end"]) for c in shots] == [(0, 0.0, 3.0), (1, 3.0, 6.0)]
     assert (round(soundtrack["duration"]), soundtrack["decoded"], soundtrack["audio"], soundtrack["cut"]) == (6, 6.0, True, None)
-    assert (silent_page["audio"], silent_page["levels"]) == (False, b"")
+    assert (silent_page["audio"], silent_page["sample_rate"], silent_page["samples_per_bucket"], silent_page["levels"]) == (False, 0, 0, b"")
     assert (topics["built"], topics["layers"], topics["n_chunks"]) == (True, 2, 11)
     assert [t["name"] for t in topics["hierarchy"]["children"]] == ["Förvaltning", "Rättskipning", "Sjöfart"]
     assert (graph["built"], graph["entities"], graph["relations"], graph["videos"]) == (True, 10, 9, 4)

@@ -147,8 +147,10 @@ a new table version refetches only the chunks of the fragments it changed (§8).
 
 An image: signed URL → `<img>` → `createImageBitmap` → a texture. A video: a hidden `<video>` (Range requests to the
 viewer) → each presented frame copied to a texture. Audio's waveform: `derive`, asked by the viewer for the one cell on a
-signed link, streams the blob through PyAV and reduces it to three bytes a bucket (`derive/peaks.py`, ADR 0043); the wire was JSON with the bytes base64-encoded in
-`levels`; the browser `atob`s them in a per-byte loop into a `Float32Array` (`app/media/time/waveform/peaks.ts`).
+signed link, streams the blob through PyAV and reduces it to three bytes a bucket (`derive/peaks.py`, ADR 0043), answered to the viewer as JSON with the bytes
+base64-encoded in `levels`; the viewer answers the browser one Arrow row whose `levels` is a `binary` cell (§5), which
+the app copies once into the texels of the strip's one texture, every coarser level after them
+(`app/media/time/waveform/peaks.ts`).
 
 ### 1.7 A label: Postgres → Arrow → the canvas → a save back
 
@@ -173,7 +175,7 @@ The workbench consumes no lakehouse event (ADR 0025).
 | Hop | Matches | Breaks |
 |---|---|---|
 | Store → service | Lance → `pa.Table`, in process, on every door | |
-| Service → wire | atlas points, derived atlas, annotations: Arrow IPC straight from a table | every other door: `to_pylist` → JSON. Search and lasso: Arrow → dicts → Arrow with float64 and JSON-string columns. Peaks: bytes as base64 in JSON |
+| Service → wire | atlas points, derived atlas, annotations: Arrow IPC straight from a table | every other door: `to_pylist` → JSON. Search and lasso: Arrow → dicts → Arrow with float64 and JSON-string columns |
 | Wire | | nothing is streamed; one buffered body per answer; no batch boundary a client could cache or evict by |
 | Browser decode | atlas: `toArray()` views; labels: the `Table` is kept | search hits and lasso: an object per row; labels: per-vertex polygon reads, string columns undictionaried |
 | Browser store | versions are in cache keys (ETag, `version=` in derived reads) | no columnar store, no chunk identity, no budget, no eviction; each panel holds its own copy |
@@ -357,7 +359,7 @@ Common rules:
 | `GET /api/datasets/{id}/tables/{t}/rows`, `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and `_score` or `_distance` for a search or a ranking; a plain binary column, and in a page a vector (its dimension is its column's), is not read and answered as nulls of its own type; `page` (JSON: `table`, `qualified`, `version`, `columns`, `total`, `offset`, `limit`, `max_offset`, `unread`, the columns not read, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
 | `GET /api/pages` | one stream: `id`, `source_uri`, `stage` with the table's types, `size` (`int64`), `has_payload` (`bool`, null where unknowable); `dataset` in the metadata |
 | `GET /api/diarization/{doc}` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
-| `GET /api/datasets/{id}/documents/{doc}/peaks` | one row: `duration`, `decoded`, `rate`, `floor_db` (`float64`), `audio` (`bool`), `cut` (dictionary, null when whole), `levels` (`binary`, three bytes a bucket) |
+| `GET /api/datasets/{id}/documents/{doc}/peaks` | one row: `duration`, `decoded`, `floor_db` (`float64`), `sample_rate` (`int32`) and `samples_per_bucket` (`int64`), the stream's samples a second and the samples one bucket spans, counted from 0 on the media's own clock (both 0 with no sound; the bucket is the fewest whole samples that keep the recording, and a second more than its header says, within 360,000 buckets, never under a millisecond's, so an hour has just under 100 buckets a second and anything under six minutes 1,000), `audio` (`bool`), `cut` (dictionary, null when whole), `levels` (`binary`, three bytes a bucket) |
 | `GET /api/graph/subgraph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `videos`) and `edges` (`source`, `target`, `description`), the entity and relationship tables' types; `built` in the metadata |
 | `GET /api/graph/search` | one stream of matches (`entity_id`, `name`, `entity_type`, `mention_count`, `videos`); `built` |
 | `GET /api/graph/entity/{id}` | four parts: `entity` (the entities table's row; none for an unknown id), `clips` (`chunk_id`, `doc_id`, `title`, `start`, `end`, `text`), `neighbors` (`entity_id`, `name`, `entity_type`, `description`, `direction`) and `cooccur` (`entity_id`, `name`, `shared`), each as the Cypher engine answered over the tables; `built` |

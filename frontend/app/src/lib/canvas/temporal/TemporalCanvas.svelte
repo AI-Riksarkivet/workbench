@@ -72,9 +72,17 @@
 		type StripSpan,
 		type Rgba,
 	} from '#lib/media/time/strip.ts';
-	import { formatClock } from '#lib/media/time/timeline.ts';
-	import { wholeView, xOf, zoomAt, type TimeView } from '#lib/media/time/view.ts';
-	import { rgba } from '#lib/gpu/rects.ts';
+	import {
+		clockDecimals,
+		formatClock,
+		formatClockRange,
+		formatClockTo,
+		mediaLength,
+	} from '#lib/media/time/timeline.ts';
+	import { cutNote } from '#lib/media/time/waveform/peaks.ts';
+	import { seekThrough } from '#lib/media/time/seek.ts';
+	import { wholeView, xOf, type TimeView } from '#lib/media/time/view.ts';
+	import { rgba } from '#lib/gpu/css-color.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
 	import { presentedFrames } from '#lib/media/time/ticker.ts';
@@ -82,7 +90,15 @@
 	import { ArrowDataPlugin, InteractionManager, type PixiContext } from '../engine/index.ts';
 	import ClassPicker from '../ClassPicker.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
-	import { laneOf, neighbour, snapTargets, snapTo, type Region } from './regions.ts';
+	import {
+		inOrder,
+		laneOf,
+		neighbour,
+		regionsIn,
+		snapTargets,
+		snapTo,
+		type Region,
+	} from './regions.ts';
 	import { boxAt, keyframeBeside, presence } from './tracks.ts';
 	import {
 		nearestUnit,
@@ -131,7 +147,8 @@
 	// ── the element's own state, bound ──
 	let media = $state<HTMLMediaElement | null>(null);
 	let currentTime = $state(0);
-	let duration = $state(0);
+	/** The element's own word on its length; `duration`, below, is the recording's. */
+	let elementDuration = $state(0);
 	let paused = $state(true);
 	let volume = $state(1);
 	let muted = $state(false);
@@ -154,6 +171,12 @@
 	}
 
 	let view = $state<TimeView>(wholeView(0));
+	/** Whether the strip shows no closer than it does now: its own word, which the zoom-in control says. */
+	let closest = $state(false);
+	/** The smallest step of this item's times, in seconds. */
+	const unitSeconds = $derived(controller.clockBase.num / controller.clockBase.den);
+	/** The strip, whose own zoom every zoom control here takes: it stops where the strip shows no closer. */
+	let strip = $state<ReturnType<typeof TimeStrip> | null>(null);
 	let snapping = $state(true);
 	let looping = $state(false);
 
@@ -161,6 +184,9 @@
 	const peaksRead = $derived(documentPeaks({ dataset, docId }));
 	const peaks = $derived(peaksRead.current);
 	const waveform = $derived(peaks?.ok ? peaks.data : null);
+	/** How long the recording is (`mediaLength`): what the strip spans, the view opens on and every edit is clamped to. */
+	const duration = $derived(mediaLength(elementDuration, waveform));
+	const cut = $derived(waveform ? cutNote(waveform, formatClock) : null);
 	const waveNote = $derived(
 		peaks === undefined
 			? 'Reading the waveform…'
@@ -231,19 +257,27 @@
 		}
 	}
 
-	// The view opens on the task's own part, with a little of what is around it, at the playhead the tab left it on, else
-	// at the part's start.
+	// The playhead opens where the tab left it, else at the part's start, once the element has read its media.
 	let opened = $state(false);
 	$effect(() => {
-		if (untrack(() => opened) || !(duration > 0)) return;
+		if (untrack(() => opened) || !(elementDuration > 0)) return;
 		opened = true;
-		const c = untrack(() => clip);
 		const f = untrack(() => focus);
-		if (c) view = c;
 		const at = untrack(storedPlayhead) ?? f?.start ?? null;
-		if (media && at !== null) media.currentTime = at;
+		if (media && at !== null) seekThrough(media, at);
 	});
-	// Kept as it moves, once the view has opened (before that it is the element's 0, not the reader's).
+	// The view opens on the task's own part, with a little of what is around it, once the recording's length is the one
+	// it keeps: the element has read its media and the waveform's read has answered, so a waveform that says the
+	// recording is longer than its element does, arriving after the element's metadata, still gives the part's whole
+	// stretch.
+	let viewOpened = false;
+	$effect(() => {
+		if (viewOpened || !(elementDuration > 0) || peaks === undefined) return;
+		viewOpened = true;
+		const c = untrack(() => clip);
+		if (c) view = c;
+	});
+	// Kept as it moves, once the playhead has opened (before that it is the element's 0, not the reader's).
 	$effect(() => {
 		const t = currentTime;
 		if (!opened) return;
@@ -426,8 +460,44 @@
 	});
 	const lanes = $derived(laneOf(shown));
 	const laneCount = $derived(Math.max(1, ...[...lanes.values()].map((l) => l + 1)));
-	const labelOf = (index: number): string =>
-		controller.rows.find((r) => r.index === index)?.label ?? '';
+	const labels = $derived(new Map(controller.rows.map((r) => [r.index, r.label])));
+	const labelOf = (index: number): string => labels.get(index) ?? '';
+
+	/** The least width a region's class is written on it: narrower, the strip's own block or the region alone says
+	 *  it is there, and the list at the side names it. */
+	const LABEL_PX = 12;
+	/** The regions as they are saved, in order of start: found again when a region changes, never for a view. */
+	const ordered = $derived(inOrder(regions));
+	/** The regions in `v` wide enough to carry their class, each where it is on a strip `width` pixels wide: found by a
+	 *  binary search over `ordered`, with the one being dragged where the drag has it. */
+	function labelled(
+		v: TimeView,
+		width: number,
+	): { index: number; label: string; left: number; width: number }[] {
+		const out: { index: number; label: string; left: number; width: number }[] = [];
+		const d = drag && drag.mode !== 'keyframe' && drag.mode !== 'create' ? drag : null;
+		const inView = regionsIn(ordered, v.start, v.end).filter((r) => r.index !== d?.index);
+		if (d) inView.push({ index: d.index, start: d.start, end: d.end });
+		for (const r of inView) {
+			if (r.end <= v.start || r.start >= v.end) continue;
+			const left = Math.max(0, xOf(v, r.start, width));
+			const wide = xOf(v, Math.min(r.end, v.end), width) - left;
+			if (wide < LABEL_PX) continue;
+			const label = labelOf(r.index);
+			if (label) out.push({ index: r.index, label, left, width: wide });
+		}
+		return out;
+	}
+
+	/** Picks the strip draws selected whatever row is selected (`StripSpan.pick`): the selected track's lifespan, and
+	 *  the document's parts the task is on. Past any row's index. */
+	const PICK_PRESENCE = 0xffff_fffe;
+	const PICK_OWN = 0xffff_fffd;
+	const stripSelected = $derived(
+		controller.selectedIndex !== null && controller.selectedIndex >= 0
+			? [controller.selectedIndex, PICK_PRESENCE, PICK_OWN]
+			: [PICK_PRESENCE, PICK_OWN],
+	);
 
 	/** The objects lane: the selected track's lifespan and keyframes, or with none selected every track's keyframes as
 	 *  ticks. One lane at any count of tracks, so the time line does not grow as objects are added. */
@@ -442,16 +512,16 @@
 				edges: true,
 				spans: presence(track, toUnit(duration)).map((p, i) => ({
 					key: `${track.group}:${i}`,
-					start: toSeconds(p.start),
-					end: toSeconds(p.end),
+					start: p.start,
+					end: p.end,
 					colour: c,
-					selected: true,
+					pick: PICK_PRESENCE,
 				})),
 				markers: track.keyframes.map((k) => ({
 					key: k.id,
-					t: drag?.mode === 'keyframe' && drag.index === k.index ? drag.at : toSeconds(k.t),
+					t: drag?.mode === 'keyframe' && drag.index === k.index ? atUnit(drag.at) : k.t,
 					colour: k.outside ? colour('#64748b') : c,
-					selected: k.index === controller.selectedIndex,
+					pick: k.index,
 				})),
 			};
 		}
@@ -464,7 +534,7 @@
 				const c = colour(controller.classColour.get(t.label) ?? '#64748b');
 				return t.keyframes.map((k) => ({
 					key: k.id,
-					t: toSeconds(k.t),
+					t: k.t,
 					colour: k.outside ? colour('#64748b') : c,
 					tick: true,
 				}));
@@ -481,18 +551,20 @@
 				label: 'Speakers',
 				height: 16,
 				turns: true,
-				spans: speakerSpans(turns, (token) => themeRgba(token, '#888888')),
+				noun: ['turn', 'turns'],
+				spans: speakerSpans(turns, (token) => themeRgba(token, '#888888'), controller.clockBase),
 			});
 		if (parts.length > 0)
 			out.push({
 				id: 'parts',
 				label: partsLabel(parts),
 				height: 22,
+				noun: ['segment', 'segments'],
 				spans: parts.map((p, i) => ({
 					key: `part:${i}`,
-					start: p.start,
-					end: p.end,
-					selected: p.own,
+					start: atUnit(p.start),
+					end: atUnit(p.end),
+					pick: p.own ? PICK_OWN : undefined,
 				})),
 			});
 		if (kind === 'video') out.push(objectsLane());
@@ -502,17 +574,18 @@
 				label: lane === 0 ? 'Regions' : '',
 				height: 24,
 				edges: true,
+				noun: ['region', 'regions'],
 				spans: shown
 					.filter((r) => lanes.get(r.index) === lane)
 					.map((r): StripSpan => {
 						const label = r.index >= 0 ? labelOf(r.index) : '';
 						return {
 							key: `region:${r.index}`,
-							start: r.start,
-							end: r.end,
+							start: atUnit(r.start),
+							end: atUnit(r.end),
 							colour: colour(controller.classColour.get(label) ?? '#64748b'),
 							label,
-							selected: r.index === controller.selectedIndex,
+							pick: r.index >= 0 ? r.index : undefined,
 							hollow: !label,
 						};
 					}),
@@ -536,12 +609,13 @@
 					label: lane === 0 ? (controller.compare?.name ?? 'Compared') : '',
 					height: 20,
 					edges: true,
+					noun: ['region', 'regions'],
 					spans: compared
 						.filter((e) => comparedLanes.get(e.theirs?.index ?? 0) === lane)
 						.map((e) => ({
 							key: `compared:${e.theirs?.index}`,
-							start: e.theirs?.time?.start ?? 0,
-							end: e.theirs?.time?.end ?? 0,
+							start: atUnit(e.theirs?.time?.start ?? 0),
+							end: atUnit(e.theirs?.time?.end ?? 0),
 							colour: colour(e.kind === 'theirs' ? '#f59e0b' : '#db2777'),
 							label: e.theirs?.label ?? '',
 							hollow: true,
@@ -577,9 +651,9 @@
 					// A tick picks its track; a keyframe of the selected track is taken to drag it in time.
 					const ticked = hit.marker.tick === true;
 					controller.select(index);
-					seekUnit(atUnit(hit.marker.t));
+					seekUnit(hit.marker.t);
 					if (!ticked && controller.canEditTime)
-						drag = { mode: 'keyframe', index, at: hit.marker.t };
+						drag = { mode: 'keyframe', index, at: toSeconds(hit.marker.t) };
 				}
 				return true;
 			}
@@ -623,8 +697,9 @@
 				const at = snap(t, null);
 				drag = { ...d, start: Math.min(d.from, at), end: Math.max(d.from, at) };
 			} else if (d.mode === 'start')
-				drag = { ...d, start: Math.min(snap(t, d.index), d.end - 0.01) };
-			else if (d.mode === 'end') drag = { ...d, end: Math.max(snap(t, d.index), d.start + 0.01) };
+				drag = { ...d, start: Math.min(snap(t, d.index), d.end - unitSeconds) };
+			else if (d.mode === 'end')
+				drag = { ...d, end: Math.max(snap(t, d.index), d.start + unitSeconds) };
 			else if (d.mode === 'move') {
 				const length = d.end - d.start;
 				let start = clampT(t - d.offset);
@@ -659,7 +734,7 @@
 
 	function seek(t: number): void {
 		if (!media) return;
-		media.currentTime = clampT(t);
+		seekThrough(media, clampT(t));
 	}
 
 	/** Go to unit `unit` of the playhead's base: a frame's middle on a video, so the element shows that frame whatever
@@ -676,7 +751,7 @@
 	function playRegion(): void {
 		const r = selectedRegion;
 		if (!r || !media) return;
-		media.currentTime = r.start;
+		seekThrough(media, r.start);
 		play(media);
 	}
 
@@ -688,7 +763,7 @@
 		let frame = 0;
 		const watch = () => {
 			if (el.currentTime >= r.end) {
-				if (looping) el.currentTime = r.start;
+				if (looping) seekThrough(el, r.start);
 				else if (el.currentTime - r.end < 0.25) el.pause();
 			}
 			frame = requestAnimationFrame(watch);
@@ -786,8 +861,8 @@
 				if (next) {
 					controller.select(next.index);
 					seek(next.start);
-					if (next.start < view.start || next.end > view.end)
-						view = zoomAt(view, next.start, 1, duration);
+					// Brought into view where it is not: the view moves, at the zoom it has.
+					strip?.reveal(next.start);
 				}
 				return true;
 			}
@@ -813,15 +888,15 @@
 			case '+':
 			case '=':
 				handled();
-				view = zoomAt(view, t, 1.5, duration);
+				strip?.zoomBy(1.5, t);
 				return true;
 			case '-':
 				handled();
-				view = zoomAt(view, t, 1 / 1.5, duration);
+				strip?.zoomBy(1 / 1.5, t);
 				return true;
 			case '0':
 				handled();
-				view = wholeView(duration);
+				strip?.showWhole();
 				return true;
 		}
 		return false;
@@ -986,10 +1061,9 @@
 	{onkeydown}
 >
 	<p id="temporal-keys" class="sr-only">
-		Space plays, Shift+Space plays the selected region. Arrows move the playhead{kind === 'video'
-			? ' a frame'
-			: ' 100 ms'}, Shift a second. Drag on the waveform to make a region; [ and ] set its start and
-		end at the playhead; N and P go to the next and previous region; L loops; S snaps.{kind === 'video'
+		Space plays, Shift+Space plays the selected region. Arrows move the playhead{kind === 'video' ? ' a frame' : ' 100 ms'}, Shift a second. {segmentsAllowed
+			? 'Drag on the waveform to make a region; [ and ] set its start and end at the playhead; '
+			: ''}N and P go to the next and previous region; L loops; S snaps.{kind === 'video'
 			? ' T copies the selected track to the next frame; O marks it outside the picture.'
 			: ''}
 	</p>
@@ -999,7 +1073,7 @@
 			<video
 				bind:this={media}
 				bind:currentTime
-				bind:duration
+				bind:duration={elementDuration}
 				bind:paused
 				bind:volume
 				bind:muted
@@ -1036,7 +1110,7 @@
 		<audio
 			bind:this={media}
 			bind:currentTime
-			bind:duration
+			bind:duration={elementDuration}
 			bind:paused
 			bind:volume
 			bind:muted
@@ -1060,16 +1134,21 @@
 	>
 		<div class="flex shrink-0 items-center gap-1 px-2 py-1 text-xs">
 			<span class="text-muted-foreground min-w-0 flex-1 truncate" data-testid="temporal-status">
-				{#if markedStart !== null}Region from {formatClock(
+				{#if markedStart !== null}Region from {formatClockTo(
 					toSeconds(markedStart),
+					clockDecimals(0, unitSeconds),
 				)}: press ] at its end.
-				{:else if selectedRegion}Region {formatClock(selectedRegion.start)}–{formatClock(selectedRegion.end)}{selectedRow?.label
-						? ` · ${selectedRow.label}`
-						: ''}
+				{:else if selectedRegion}Region {formatClockRange(
+						selectedRegion.start,
+						selectedRegion.end,
+						unitSeconds,
+						1,
+					)}{selectedRow?.label ? ` · ${selectedRow.label}` : ''}
 				{:else if controller.canEditTime && kind === 'video'}{segmentsAllowed
 						? 'Draw a box on the frame, or drag on the waveform to mark a region.'
 						: 'Draw a box on the frame: it follows its object through the keyframes you set.'}
-				{:else if controller.canEditTime}Drag on the waveform to mark a region.
+				{:else if controller.canEditTime && segmentsAllowed}Drag on the waveform to mark a region.
+				{:else if controller.canEditTime}None of this project's classes marks a region of time.
 				{:else}{countLine}{/if}
 				{#if controller.saveStatus}<span data-testid="temporal-save"> · {controller.saveStatus}</span>{/if}
 			</span>
@@ -1100,33 +1179,40 @@
 			<Button
 				variant="ghost"
 				size="icon-xs"
-				aria-label="Zoom in on the time line"
-				title="Zoom in (+, or Ctrl with the wheel)"
-				onclick={() => (view = zoomAt(view, currentTime, 1.5, duration))}
-				><ZoomIn class="size-3.5" /></Button
+				aria-label={closest
+					? 'Zoom in on the time line: this is the closest zoom'
+					: 'Zoom in on the time line'}
+				title={closest ? 'This is the closest zoom' : 'Zoom in (+, or Ctrl with the wheel)'}
+				aria-disabled={closest}
+				class={closest ? 'opacity-50' : ''}
+				data-testid="temporal-zoom-in"
+				onclick={() => strip?.zoomBy(1.5, currentTime)}><ZoomIn class="size-3.5" /></Button
 			>
 			<Button
 				variant="ghost"
 				size="icon-xs"
 				aria-label="Zoom out on the time line"
 				title="Zoom out (−)"
-				onclick={() => (view = zoomAt(view, currentTime, 1 / 1.5, duration))}
-				><ZoomOut class="size-3.5" /></Button
+				onclick={() => strip?.zoomBy(1 / 1.5, currentTime)}><ZoomOut class="size-3.5" /></Button
 			>
 			<Button
 				variant="ghost"
 				size="icon-xs"
 				aria-label="Show the whole time line"
 				title="The whole recording (0)"
-				onclick={() => (view = wholeView(duration))}><Expand class="size-3.5" /></Button
+				onclick={() => strip?.showWhole()}><Expand class="size-3.5" /></Button
 			>
 		</div>
 		<!-- The lanes scroll inside the time line's share of the canvas, so the picture keeps its place. -->
 		<div class="min-h-0 shrink overflow-y-auto px-2">
 			<TimeStrip
+				bind:this={strip}
 				{duration}
 				{currentTime}
 				bind:view
+				bind:closest
+				base={controller.clockBase}
+				selected={stripSelected}
 				{waveform}
 				{waveNote}
 				rows={stripRows}
@@ -1141,30 +1227,20 @@
 				label={`Time line of the ${noun}`}
 			>
 				{#snippet overlay({ view: v, width, top })}
-					{#each shown as r (r.index)}
-						{@const label = r.index >= 0 ? labelOf(r.index) : ''}
-						{#if label && r.end > v.start && r.start < v.end}
-							<span
-								class="text-foreground pointer-events-none absolute truncate px-1 text-xs leading-5"
-								style:left={`${Math.max(0, xOf(v, r.start, width))}px`}
-								style:width={`${Math.max(0, xOf(v, Math.min(r.end, v.end), width) - Math.max(0, xOf(v, r.start, width)))}px`}
-								style:top={`${top(`regions:${lanes.get(r.index) ?? 0}`) + 2}px`}
-								data-testid="region-label">{label}</span
-							>
-						{/if}
+					{#each labelled(v, width) as r (r.index)}
+						<span
+							class="text-foreground pointer-events-none absolute truncate px-1 text-xs leading-5"
+							style:left={`${r.left}px`}
+							style:width={`${r.width}px`}
+							style:top={`${top(`regions:${lanes.get(r.index) ?? 0}`) + 2}px`}
+							data-testid="region-label">{r.label}</span
+						>
 					{/each}
 				{/snippet}
 			</TimeStrip>
 		</div>
-		{#if waveform?.cut}
-			<p class="text-muted-foreground px-3 text-xs" data-testid="wave-cut">
-				The waveform covers {formatClock(waveform.covered)} of {formatClock(waveform.duration)}: its
-				read stopped at the viewer's {waveform.cut === 'time'
-					? 'time'
-					: waveform.cut === 'bytes'
-						? 'byte'
-						: 'length'} bound.
-			</p>
+		{#if cut}
+			<p class="text-muted-foreground px-3 text-xs" data-testid="wave-cut">{cut}</p>
 		{/if}
 		{#if selectedRow && controller.offersTranscription(selectedRow.label) && controller.classDefs.length > 0}
 			<label class="flex items-center gap-2 px-3 py-1 text-xs" data-testid="region-transcription">
@@ -1187,7 +1263,7 @@
 			<p class="text-destructive px-3 text-xs" role="alert">{mediaError}</p>
 		{/if}
 		<MediaTransport
-			bind:currentTime
+			{currentTime}
 			bind:paused
 			bind:volume
 			bind:muted
@@ -1195,6 +1271,7 @@
 			{duration}
 			{noun}
 			{clip}
+			onseek={seek}
 			fps={kind === 'video' && controller.timeBase !== null
 				? controller.timeBase.den / controller.timeBase.num
 				: null}

@@ -46,10 +46,13 @@
 	import { partsLabel, type StripRow } from '#lib/media/time/strip.ts';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
+	import { MICROSECONDS, nearestUnit, type TimeBase } from '#lib/media/time/time-base.ts';
 	import { wholeView } from '#lib/media/time/view.ts';
 	import { documentPeaks } from '#lib/api/timeline.api.ts';
 	import TranscriptView, { type TranscriptLine } from '#lib/media/time/TranscriptView.svelte';
-	import { spanAt, type Span } from '#lib/media/time/timeline.ts';
+	import { formatClock, mediaLength, spanAt, type Span } from '#lib/media/time/timeline.ts';
+	import { seekThrough } from '#lib/media/time/seek.ts';
+	import { cutNote } from '#lib/media/time/waveform/peaks.ts';
 	import { on } from 'svelte/events';
 
 	type Props = {
@@ -199,7 +202,8 @@
 	let mediaEl = $state<HTMLVideoElement | HTMLAudioElement | null>(null);
 	let mediaError = $state<string | null>(null);
 	let currentTime = $state(0);
-	let duration = $state(0);
+	/** The element's own word on its length; `duration`, below, is the recording's. */
+	let elementDuration = $state(0);
 	let paused = $state(true);
 	let volume = $state(1);
 	let muted = $state(false);
@@ -230,6 +234,8 @@
 		hit && plays ? documentPeaks({ dataset: view.id, docId: view.docId(hit) }) : null,
 	);
 	const wave = $derived(peaksRead?.current?.ok ? peaksRead.current.data : null);
+	/** How long the recording is (`mediaLength`): what the strip, the transport and the skips are bounded by. */
+	const duration = $derived(mediaLength(elementDuration, wave));
 	const waveNote = $derived(
 		!peaksRead || peaksRead.current === undefined
 			? 'Reading the waveform…'
@@ -239,7 +245,14 @@
 					? `This ${noun} has no sound.`
 					: null,
 	);
+	/** Said under the strip when the waveform's decode stopped short of the recording. */
+	const waveCut = $derived(wave ? cutNote(wave, formatClock) : null);
 	let stripView = $state(wholeView(0));
+	/** What the strip's rows are counted in: the recording's own samples once its waveform names their rate, and the
+	 *  microsecond until then. */
+	const stripBase = $derived<TimeBase>(
+		wave && wave.audio ? { num: 1, den: wave.sampleRate } : MICROSECONDS,
+	);
 	/** The rows under the waveform: the speaker turns on one row, where the dataset declares them; then the parts,
 	 *  named for what they hold (the transcript's lines, or stretches), in the strip's own part tones, the playing one
 	 *  outlined. */
@@ -251,18 +264,20 @@
 				label: 'Speakers',
 				height: 16,
 				turns: true,
-				spans: speakerSpans(diarTurns, (token) => themeRgba(token, '#888888')),
+				noun: ['turn', 'turns'],
+				spans: speakerSpans(diarTurns, (token) => themeRgba(token, '#888888'), stripBase),
 			});
 		if (timed.length > 0)
 			out.push({
 				id: 'parts',
 				label: partsLabel(lines),
 				height: 22,
+				noun: ['segment', 'segments'],
 				spans: timed.map((s, i) => ({
 					key: `part:${s.part}`,
-					start: s.start,
-					end: s.end,
-					selected: i === currentSegment,
+					start: nearestUnit(s.start, stripBase),
+					end: nearestUnit(s.end, stripBase),
+					pick: i,
 				})),
 			});
 		return out;
@@ -338,10 +353,15 @@
 		}
 	}
 
+	/** Go there, past what the element states where the recording is longer (`seekThrough`). */
+	const seek = (t: number) => {
+		if (mediaEl) seekThrough(mediaEl, t);
+	};
+
 	/** Jump there and play: a transcript line, a speaker's turn. */
 	const seekTo = (t: number) => {
 		if (!mediaEl) return;
-		currentTime = t;
+		seek(t);
 		paused = false;
 	};
 
@@ -400,7 +420,7 @@
 		} else if (plays) {
 			if ((key === ' ' || key === 'k') && control === null) paused = !paused;
 			else if (key === 'ArrowRight' && control === null)
-				currentTime = Math.min(duration || 0, currentTime + 5);
+				seek(Math.min(duration || 0, currentTime + 5));
 			else if (key === 'ArrowLeft' && control === null) currentTime = Math.max(0, currentTime - 5);
 			else if (key === 'm' || key === 'M') muted = !muted;
 			else return;
@@ -440,10 +460,10 @@
 		const el = mediaEl;
 		const start = view.time(hit)?.start ?? 0;
 		let cancelled = false;
-		const seek = () => {
+		const toStart = () => {
 			if (cancelled) return;
 			try {
-				el.currentTime = start;
+				seekThrough(el, start);
 			} catch {
 				// A browser may refuse a seek before the metadata is ready; the bound currentTime corrects it.
 			}
@@ -465,10 +485,10 @@
 
 		const offs: (() => void)[] = [];
 		if (el.readyState >= 1 /* HAVE_METADATA */) {
-			seek();
+			toStart();
 		} else {
-			offs.push(on(el, 'loadedmetadata', seek, { once: true }));
-			offs.push(on(el, 'canplay', seek, { once: true }));
+			offs.push(on(el, 'loadedmetadata', toStart, { once: true }));
+			offs.push(on(el, 'canplay', toStart, { once: true }));
 		}
 		offs.push(on(el, 'error', onError));
 
@@ -644,7 +664,7 @@
 						<video
 							bind:this={mediaEl}
 							bind:currentTime
-							bind:duration
+							bind:duration={elementDuration}
 							bind:volume
 							bind:muted
 							bind:playbackRate
@@ -693,7 +713,7 @@
 					<audio
 						bind:this={mediaEl}
 						bind:currentTime
-						bind:duration
+						bind:duration={elementDuration}
 						bind:volume
 						bind:muted
 						bind:playbackRate
@@ -726,6 +746,8 @@
 						{duration}
 						{currentTime}
 						bind:view={stripView}
+						base={stripBase}
+						selected={currentSegment >= 0 ? [currentSegment] : []}
 						waveform={wave}
 						{waveNote}
 						waveHeight={mediaKind === 'audio' ? 72 : 28}
@@ -733,19 +755,23 @@
 						playing={!paused}
 						clock={() => mediaEl?.currentTime ?? 0}
 						ticker={mediaEl instanceof HTMLVideoElement ? presentedFrames(mediaEl) : undefined}
-						onseek={(t) => (currentTime = t)}
+						onseek={seek}
 						label={`Time line of the ${noun}`}
 					/>
+					{#if waveCut}
+						<p class="text-muted-foreground px-1 pb-1 text-xs" data-testid="wave-cut">{waveCut}</p>
+					{/if}
 				</div>
 				<div class="transport-row shrink-0">
 					<MediaTransport
-						bind:currentTime
+						{currentTime}
 						bind:paused
 						bind:volume
 						bind:muted
 						bind:playbackRate
 						{duration}
 						{noun}
+						onseek={seek}
 						compact={mediaKind === 'video'}
 					/>
 				</div>

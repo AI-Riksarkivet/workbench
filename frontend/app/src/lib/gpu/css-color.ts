@@ -33,3 +33,16 @@ export function themeColour(token: string, fallback: string): string {
 export function themeBackground(): string {
 	return cssColorHex(themeColour('--background', '#000000'));
 }
+
+/** A CSS colour as straight RGBA floats, through the browser's own parser (an OKLCH token converts as the page paints
+ *  it); `alpha` multiplies the colour's own. */
+export function rgba(css: string, alpha = 1): [number, number, number, number] {
+	const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+	if (!context) return [0, 0, 0, alpha];
+	context.clearRect(0, 0, 1, 1);
+	context.fillStyle = '#000000';
+	context.fillStyle = css;
+	context.fillRect(0, 0, 1, 1);
+	const [r = 0, g = 0, b = 0, a = 255] = context.getImageData(0, 0, 1, 1).data;
+	return [r / 255, g / 255, b / 255, (a / 255) * alpha];
+}

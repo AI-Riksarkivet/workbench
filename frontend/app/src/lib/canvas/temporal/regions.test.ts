@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { laneOf, neighbour, snapTargets, snapTo, type Region } from './regions.ts';
+import {
+	inOrder,
+	laneOf,
+	neighbour,
+	regionsIn,
+	snapTargets,
+	snapTo,
+	type Region,
+} from './regions.ts';
 
 const R = (index: number, start: number, end: number): Region => ({ index, start, end });
 
@@ -15,6 +23,15 @@ describe('regions on the time line', () => {
 			[3, 1],
 			[4, 0],
 		]);
+	});
+
+	it('are found for a view by those that overlap it, a long one that began far before it included', () => {
+		// Region 0 runs under everything; 1 to 20 are short and end before the view; 21 begins inside it; 22 after it.
+		const short = Array.from({ length: 20 }, (_, i) => R(i + 1, 10 + i, 10.5 + i));
+		const ordered = inOrder([R(22, 60, 61), ...short, R(21, 45, 46), R(0, 0, 100)]);
+		expect(regionsIn(ordered, 40, 50).map((r) => r.index)).toEqual([0, 21]);
+		// A region that ends where the view begins, or begins where it ends, is not in it.
+		expect(regionsIn(inOrder([R(0, 0, 40), R(1, 50, 60)]), 40, 50)).toEqual([]);
 	});
 
 	it('snap an edge to the nearest target within the tolerance, and leave it where it is past it', () => {

@@ -6,7 +6,7 @@
  * - `wait`: from the request (`request`: a pointer event, a video frame presented, data arriving, a draw scheduled) to
  *   the frame's work beginning. A frame nobody announced has no wait sample.
  * - `prepare`: the app's CPU work for the frame, from `begin` to `encode`, less the uploads made inside it, plus the
- *   work done for it before it began (`carry`: a time strip's rectangle layout, the labeling canvas's mask pass after a
+ *   work done for it before it began (`carry`: a time strip's packing of its rows, the labeling canvas's mask pass after a
  *   pan).
  * - `upload`: every write of a buffer or a texture the canvas made to its GPU device since the frame before
  *   (`tapUploads`), as milliseconds, calls and bytes. On the device the hand-written canvases share, a write is the
@@ -147,7 +147,7 @@ const UPLOAD =
 const DONE =
 	'a latency bound, not a cost: from the submission to the GPU reporting the work finished (queue.onSubmittedWorkDone), which includes that callback’s delivery (a floor of a few milliseconds) and waiting behind the frames submitted before (backlogMax); the time to the screen is not in it';
 const TYPEGPU_PREPARE =
-	'the app’s CPU work from the start of the draw to the command encoder, less the uploads inside it, plus the work done for the frame before it began (carriedMs: a time strip’s rectangle layout)';
+	'the app’s CPU work from the start of the draw to the command encoder, less the uploads inside it, plus the work done for the frame before it began (carriedMs: a time strip’s packing of its rows and of what its view shows too narrow to draw)';
 const TYPEGPU_ENCODE =
 	'from the command encoder to the submit: the render pass and its draw calls, less the uploads inside it';
 const STAGE_PREPARE =
@@ -584,7 +584,7 @@ export class FrameMeter {
 		} else for (const then of finished) then(now);
 	}
 
-	/** The canvas built its geometry again (every rectangle of a strip, every shape of a layer) for the frame it is
+	/** The canvas built its geometry again (a strip's instances, every shape of a layer) for the frame it is
 	 *  about to draw; `forView` when a moved view asked for it, not a change to what is drawn. */
 	rebuilt(forView = false): void {
 		this.#rebuilds = (this.#rebuilds ?? 0) + 1;
@@ -623,7 +623,7 @@ export class FrameMeter {
 		return this.#stallWindows;
 	}
 
-	/** What the frame drew: `value` of `name` (points, pictures, rectangles, shapes). */
+	/** What the frame drew: `value` of `name` (points, pictures, instances, shapes). */
 	count(name: string, value: number): void {
 		this.#drawn[name] = value;
 	}
