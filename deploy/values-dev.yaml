@@ -47,71 +47,14 @@ demo:
   enabled: true
   image:
     repository: localhost:5000/workbench-demo
-  # The same demo datasets loaded into the dev estate's lakehouse, in a namespace of the workbench's own warehouse
-  # `workbench-demo` (`lakehouseTenant` below), as the loader's own pod (ServiceAccount `workbench-demo-load`), which
-  # holds `writer` there: `lake~workbench-demo$demo$corpus`, `$recordings`, `$films` and `$letters`, unstamped, each
-  # described in the app by someone who may write it. Until the operator has made the warehouse and the grant, the
-  # loader waits for them (`demo.lakehouse.waitSeconds`).
+  # The same demo datasets loaded into the dev estate's lakehouse, in a namespace of the demo's warehouse
+  # `workbench-demo`, as the loader's own pod (ServiceAccount `workbench-demo-load`), which holds `writer` there:
+  # `lake~workbench-demo$demo$corpus`, `$recordings`, `$films` and `$letters`, unstamped, each described in the app by
+  # someone who may write it. The warehouse and the grant are asked of the estate in `deploy/lakehouse-tenant.yaml`,
+  # which its administrator applies; until they stand, the loader waits for them (`demo.lakehouse.waitSeconds`).
   lakehouse:
     enabled: true
     namespace: workbench-demo$demo
-# The workbench's tenant in the dev estate's lakehouse, as the rask operator's resources in this namespace (rask's
-# operator watches it: `deploy/operator-client.yaml`, which admits this namespace to exactly the project and warehouse
-# ids declared here, so one added here is added there in the same change). The workbench declares only the project,
-# warehouses and grants it owns, and names no warehouse of anyone else's, which a resource here could not name. A pod's
-# grant names it by its `account`, and the chart writes its ServiceAccount's principal for this release.
-lakehouseTenant:
-  enabled: true
-  projects:
-    # The workbench's project, which stands in the catalog with its data: adopted, with the dev Dex's alice
-    # (`dex~<userID>`, as rask's catalog names a dev Dex person) as its admin. A project's admin is the person who
-    # administers what it holds: the namespaces and tables a pod creates in it are owned by no one else, since a pod
-    # owns nothing it creates, and who reads `annotations$<organisation>` is granted by this admin.
-    workbench: { id: workbench, admins: [dex~08a8684b-db88-4b73-90a9-3cd1661f5466], adopt: true }
-  warehouses:
-    # The publish warehouse (`publish.warehouse`), which stands with the published labels: adopted, as it stands (its
-    # bucket its id, a drop under it taking the estate's grace period).
-    annotations: { projectRef: { name: workbench }, id: annotations, bucket: annotations, adopt: true }
-    # The demo's warehouse (`demo.lakehouse`), apart from the publish warehouse so the loader's `writer` reaches no
-    # published labels and the annotator's `writer` no demo data. The catalog creates its bucket when it makes it.
-    workbench-demo: { projectRef: { name: workbench }, id: workbench-demo, bucket: workbench-demo }
-  grants:
-    # The annotator writes every publish as itself, after its own `can_publish` check and naming the person in the
-    # commit, into the publish warehouse, and nowhere else.
-    workbench-annotator-publishes-annotations:
-      target: { warehouseRef: { name: annotations } }
-      relation: writer
-      account: annotator
-    # The annotator reads, as itself, the tables a publish names as its inputs, which the lakehouse takes only from a
-    # writer that may read them: `reader` on each warehouse a project's items come from.
-    workbench-annotator-reads-demo:
-      target: { warehouseRef: { name: workbench-demo } }
-      relation: reader
-      account: annotator
-    # The demo loader Job's pod creates the demo's namespaces and tables. It owns none of them (a pod owns nothing it
-    # creates): the project's admin does, through the project.
-    workbench-demo-load-writes-demo:
-      target: { warehouseRef: { name: workbench-demo } }
-      relation: writer
-      account: demo-load
-    # The viewer reads the one cell a signed media link names as itself: `reader` on each warehouse whose datasets it
-    # signs links for.
-    workbench-viewer-reads-demo:
-      target: { warehouseRef: { name: workbench-demo } }
-      relation: reader
-      account: viewer
-    # DEVELOPMENT FIXTURE: four of the dev Dex's five people read the demo (owner, 2026-12-09), so each sees the
-    # lakehouse's demo datasets as themselves. The fifth, erin (`dex~bbca9aad-6c7c-4bcd-a88e-f74abbae1185`), is left out,
-    # as the `demo` source leaves her out: she is the dev estate's one non-reader, so a refusal can be read back on both
-    # sources. The chart's default and a platform's values grant people nothing.
-    workbench-demo-reader-alice:
-      { target: { warehouseRef: { name: workbench-demo } }, relation: reader, principal: dex~08a8684b-db88-4b73-90a9-3cd1661f5466 }
-    workbench-demo-reader-bob:
-      { target: { warehouseRef: { name: workbench-demo } }, relation: reader, principal: dex~1b6e2f5a-7c4d-4e9b-9f1a-2d3c4b5a6e7f }
-    workbench-demo-reader-carol:
-      { target: { warehouseRef: { name: workbench-demo } }, relation: reader, principal: dex~718ae9f8-ab91-403e-a07c-cd1caf667cce }
-    workbench-demo-reader-dave:
-      { target: { warehouseRef: { name: workbench-demo } }, relation: reader, principal: dex~a7d3182d-0d75-4ce6-930f-dcb5c0d9f8ad }
 # The development stand-in model endpoint (deploy/fixtures/model-stand-in, `make dev-model-stand-in`): it speaks the
 # model protocol and holds no model, so assist is walked here against every way an endpoint behaves.
 models:

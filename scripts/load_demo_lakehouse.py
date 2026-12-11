@@ -46,9 +46,9 @@ raises a ``RuntimeError`` saying the commit's result is unknown, the catalog's r
 loader then reads the table back: an index there landed, and one absent was not committed, which fails that table with
 that said, once, and the run goes on with the rest.
 
-The warehouse, the first segment of ``--namespace``, is declared beside the Job (the chart's ``lakehouseTenant``, which
-the rask operator makes in the catalog) with the loader's ``writer`` grant there, and is never created here. The Job runs
-as soon as the release is applied, so the loader first waits for both (:func:`await_own_namespace`, ``--wait-seconds``):
+The warehouse, the first segment of ``--namespace``, and the loader's ``writer`` grant there are the lakehouse's
+administrator's to declare (docs/DEPLOY.md § What the workbench needs from a lakehouse), and neither is created here. The
+Job runs as soon as the release is applied, whether or not they stand yet, so the loader first waits for both (:func:`await_own_namespace`, ``--wait-seconds``):
 until they are in place the catalog refuses the namespace's create 404 (the warehouse's names are absent) or 403 (no
 grant), and the loader asks again, saying what it waits for, and fails naming them once the wait is spent. The token is the
 loader's own: its pod's projected ServiceAccount token for the lakehouse's audience, which the lakehouse names

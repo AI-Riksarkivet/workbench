@@ -3,7 +3,7 @@
 The annotator is a client of the lakehouse like Label Studio would be: it keeps its projects, tasks and roles in its own
 state, reads a governed media table through the catalog as the person, keeps the work people do in its own database,
 and publishes as its own pod, on its ServiceAccount's projected token, into the warehouse the deployment publishes to, on
-which the workbench's values declare that ServiceAccount writer (the chart's `lakehouseTenant`). Which principal that
+which the lakehouse declares that ServiceAccount writer (`deploy/lakehouse-tenant.yaml` on the development estate). Which principal that
 is, the catalog says (`GET /management/v1/me` on that token). One drive, against a deployed lakehouse:
 
 * a scratch tenant's admin seeds a governed media dataset (a chunks table stamped with its descriptor), grants the

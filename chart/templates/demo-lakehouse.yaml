@@ -4,9 +4,9 @@ catalog's doors, as the loader's own pod (`scripts/load_demo_lakehouse.py`, whic
 definitions it loads, `scripts/seed_demo_corpus.py`). Each dataset is a namespace under `demo.lakehouse.namespace`
 (`<warehouse>$<namespace>`, in a warehouse the lakehouse holds), written unstamped: a person who may write its tables
 describes it in the app. What the loader may do there is the lakehouse's to grant: a `writer` grant on the warehouse for
-the loader's ServiceAccount (`kubernetes~system:serviceaccount:<namespace>:<release>-demo-load`), which the development
-overlay declares with the warehouse as the rask operator's resources (`lakehouseTenant`, `lakehouse-tenant.yaml`). A run
-before the operator has made them waits for them, up to `demo.lakehouse.waitSeconds`, and then fails naming them.
+the loader's ServiceAccount (`kubernetes~system:serviceaccount:<namespace>:<release>-demo-load`), which the lakehouse's
+administrator declares with the warehouse (on the development estate from `deploy/lakehouse-tenant.yaml`), never this
+release. A run before they stand waits for them, up to `demo.lakehouse.waitSeconds`, and then fails naming them.
 
 The Job is a plain object of the release, named by the digest of its whole rendered pod template, as the demo seed's
 (`demo.yaml`): a release that changes none of it leaves the completed Job as it is, and one that changes any of it (the

@@ -356,62 +356,25 @@ confined "rendered with network policies off, sign-in off: no key set to reach" 
   egress: [{to: $VIEWER_PEER, ports: [{protocol: TCP, port: 8101}]}, $DNS_RULE]}" \
   "${APIS[@]}" "${BASE[@]}" --set networkPolicy.enabled=false --set auth.enabled=false --set demo.lakehouse.enabled=false
 
-# tenant <what> <expected> <helm args...>: the lakehouse resources (rask.dev/v1alpha1) the render declares, each its kind,
-# name and spec, are exactly the YAML list <expected>, in any order.
-tenant() {
-  local what="$1" expected="$2"
-  shift 2
+# declares_nothing <what> <helm args...>: the render holds no resource of the lakehouse's (rask.dev): the workbench is a
+# client of a lakehouse, and its release never declares its own project, warehouses or grants there.
+declares_nothing() {
+  local what="$1"
+  shift
   checked=$((checked + 1))
-  if ! helm template workbench chart -n workbench "$@" | EXPECTED="$expected" uv run --no-sync python -c '
-import os, sys, yaml
-declared = sorted([{"kind": d["kind"], "name": d["metadata"]["name"], "spec": d["spec"]} for d in yaml.safe_load_all(sys.stdin) if d and d["apiVersion"] == "rask.dev/v1alpha1"], key=lambda r: (r["kind"], r["name"]))
-if declared != sorted(yaml.safe_load(os.environ["EXPECTED"]), key=lambda r: (r["kind"], r["name"])):
-    print("  rendered:", yaml.safe_dump(declared, sort_keys=False), file=sys.stderr)
+  if ! helm template workbench chart -n workbench "$@" | uv run --no-sync python -c '
+import sys, yaml
+declared = [d["kind"] + " " + d["metadata"]["name"] for d in yaml.safe_load_all(sys.stdin) if d and d["apiVersion"].startswith("rask.dev/")]
+if declared:
+    print("  rendered:", ", ".join(declared), file=sys.stderr)
     sys.exit(1)'; then
-    echo "NOT DECLARED AS EXPECTED: the lakehouse resources ($what)" >&2
+    echo "DECLARES IN THE LAKEHOUSE: the release renders the lakehouse's resources ($what)" >&2
     echo "  rendered with: $*" >&2
     failed=$((failed + 1))
   fi
 }
-# one_resource <what> <kind> <name> <expected spec> <helm args...>: the render (of release $RELEASE in namespace $NS,
-# `workbench` in `workbench` unless set) declares that one lakehouse resource with exactly that spec.
-one_resource() {
-  local what="$1" kind="$2" name="$3" expected="$4"
-  shift 4
-  checked=$((checked + 1))
-  if ! helm template "${RELEASE:-workbench}" chart -n "${NS:-workbench}" "$@" | KIND="$kind" NAME="$name" EXPECTED="$expected" uv run --no-sync python -c '
-import os, sys, yaml
-specs = [d["spec"] for d in yaml.safe_load_all(sys.stdin) if d and d["apiVersion"] == "rask.dev/v1alpha1" and d["kind"] == os.environ["KIND"] and d["metadata"]["name"] == os.environ["NAME"]]
-if specs != [yaml.safe_load(os.environ["EXPECTED"])]:
-    print("  rendered:", specs, file=sys.stderr)
-    sys.exit(1)'; then
-    echo "NOT DECLARED AS EXPECTED: $kind $name ($what)" >&2
-    echo "  rendered with: $*" >&2
-    failed=$((failed + 1))
-  fi
-}
-SA='kubernetes~system:serviceaccount:workbench'
-# The dev Dex's people, as rask's catalog names them (`dex~<userID>`, rask's deploy/fixtures/dex/chart/values.yaml).
-ALICE='dex~08a8684b-db88-4b73-90a9-3cd1661f5466'
-tenant "the dev overlay: the workbench's project and its admin, its two warehouses, its pods' grants and four dev people's reads (erin left out)" "
-- {kind: LakehouseProject, name: workbench, spec: {id: workbench, admins: ['$ALICE'], adopt: true}}
-- {kind: LakehouseWarehouse, name: annotations, spec: {projectRef: {name: workbench}, id: annotations, bucket: annotations, adopt: true}}
-- {kind: LakehouseWarehouse, name: workbench-demo, spec: {projectRef: {name: workbench}, id: workbench-demo, bucket: workbench-demo}}
-- {kind: LakehouseGrant, name: workbench-annotator-publishes-annotations, spec: {target: {warehouseRef: {name: annotations}}, relation: writer, principal: '$SA:workbench-annotator'}}
-- {kind: LakehouseGrant, name: workbench-annotator-reads-demo, spec: {target: {warehouseRef: {name: workbench-demo}}, relation: reader, principal: '$SA:workbench-annotator'}}
-- {kind: LakehouseGrant, name: workbench-demo-load-writes-demo, spec: {target: {warehouseRef: {name: workbench-demo}}, relation: writer, principal: '$SA:workbench-demo-load'}}
-- {kind: LakehouseGrant, name: workbench-viewer-reads-demo, spec: {target: {warehouseRef: {name: workbench-demo}}, relation: reader, principal: '$SA:workbench-viewer'}}
-- {kind: LakehouseGrant, name: workbench-demo-reader-alice, spec: {target: {warehouseRef: {name: workbench-demo}}, relation: reader, principal: '$ALICE'}}
-- {kind: LakehouseGrant, name: workbench-demo-reader-bob, spec: {target: {warehouseRef: {name: workbench-demo}}, relation: reader, principal: 'dex~1b6e2f5a-7c4d-4e9b-9f1a-2d3c4b5a6e7f'}}
-- {kind: LakehouseGrant, name: workbench-demo-reader-carol, spec: {target: {warehouseRef: {name: workbench-demo}}, relation: reader, principal: 'dex~718ae9f8-ab91-403e-a07c-cd1caf667cce'}}
-- {kind: LakehouseGrant, name: workbench-demo-reader-dave, spec: {target: {warehouseRef: {name: workbench-demo}}, relation: reader, principal: 'dex~a7d3182d-0d75-4ce6-930f-dcb5c0d9f8ad'}}
-" "${APIS[@]}" "${BASE[@]}"
-# A pod's grant names its ServiceAccount by the release that makes it: another release, in another namespace, names its
-# own (the demo's claim off: the overlay's demo source names the claim of a release called `workbench`).
-RELEASE=wb NS=team-a one_resource "the annotator's grant, released as wb in team-a" LakehouseGrant workbench-annotator-publishes-annotations \
-  "{target: {warehouseRef: {name: annotations}}, relation: writer, principal: 'kubernetes~system:serviceaccount:team-a:wb-annotator'}" \
-  "${APIS[@]}" "${BASE[@]}" --set demo.enabled=false
-tenant "the chart's defaults, with a platform's required values: none" "[]" "${APIS[@]}" --set state.host=pg.example \
+declares_nothing "the dev overlay" "${APIS[@]}" "${BASE[@]}"
+declares_nothing "a platform's values" "${APIS[@]}" --set state.host=pg.example \
   --set secretStore.address=https://bao.example --set state.ca.name=pg-ca \
   --set media.models.embedUrl=http://embed.invalid:8001 --set media.models.rerankUrl=http://rerank.invalid:8002 \
   --set state.proofRecorders.annotator=proofs_annotator --set state.proofRecorders.viewer=proofs_viewer --set state.proofRecorders.search=proofs_search \
@@ -420,43 +383,114 @@ tenant "the chart's defaults, with a platform's required values: none" "[]" "${A
   --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \
   --set auth.fga.apiUrl=https://fga.example --set 'route.parentRefs[0].name=gw' --set derive.callerIssuer.issuer=https://oidc.cluster.example \
   --set 'derive.callerIssuer.peers[0].ipBlock.cidr=203.0.113.0/24'
-tenant "the dev overlay with the tenant off: none" "[]" "${APIS[@]}" "${BASE[@]}" --set lakehouseTenant.enabled=false
-# A grant on a namespace of a declared warehouse, to the members of a declared role.
-one_resource "a grant on a namespace, to a role's members" LakehouseGrant demo-annotators-read \
-  "{target: {namespace: {warehouseRef: {name: workbench-demo}, path: [demo]}}, relation: reader, roleRef: {name: annotators}}" \
-  "${APIS[@]}" "${BASE[@]}" --set lakehouseTenant.roles.annotators.projectRef.name=workbench --set lakehouseTenant.roles.annotators.name=annotators \
-  --set 'lakehouseTenant.grants.demo-annotators-read.target.namespace.warehouseRef.name=workbench-demo' \
-  --set 'lakehouseTenant.grants.demo-annotators-read.target.namespace.path[0]=demo' \
-  --set lakehouseTenant.grants.demo-annotators-read.relation=reader --set lakehouseTenant.grants.demo-annotators-read.roleRef.name=annotators
-# A resource names only resources in its own Kubernetes namespace (rask's ADR 0235 §5), which are this chart's: a
-# reference to one it does not declare would wait for ever.
-refuses "lakehouseTenant.grants.workbench-viewer-reads-demo names LakehouseWarehouse \"undeclared\", which lakehouseTenant.warehouses does not declare" \
-  "${APIS[@]}" "${BASE[@]}" --set 'lakehouseTenant.grants.workbench-viewer-reads-demo.target.warehouseRef.name=undeclared'
-refuses "lakehouseTenant.warehouses.workbench-demo names LakehouseProject \"undeclared\", which lakehouseTenant.projects does not declare" \
-  "${APIS[@]}" "${BASE[@]}" --set 'lakehouseTenant.warehouses.workbench-demo.projectRef.name=undeclared'
-refuses "lakehouseTenant.grants.on-project names LakehouseProject \"undeclared\", which lakehouseTenant.projects does not declare" \
-  "${APIS[@]}" "${BASE[@]}" --set lakehouseTenant.grants.on-project.target.projectRef.name=undeclared --set lakehouseTenant.grants.on-project.relation=reader \
-  --set lakehouseTenant.grants.on-project.account=viewer
-refuses "lakehouseTenant.grants.on-namespace names LakehouseWarehouse \"undeclared\", which lakehouseTenant.warehouses does not declare" \
-  "${APIS[@]}" "${BASE[@]}" --set lakehouseTenant.grants.on-namespace.target.namespace.warehouseRef.name=undeclared \
-  --set 'lakehouseTenant.grants.on-namespace.target.namespace.path[0]=demo' --set lakehouseTenant.grants.on-namespace.relation=reader \
-  --set lakehouseTenant.grants.on-namespace.account=viewer
-refuses "lakehouseTenant.grants.to-role names LakehouseRole \"undeclared\", which lakehouseTenant.roles does not declare" \
-  "${APIS[@]}" "${BASE[@]}" --set lakehouseTenant.grants.to-role.target.warehouseRef.name=workbench-demo --set lakehouseTenant.grants.to-role.relation=reader \
-  --set lakehouseTenant.grants.to-role.roleRef.name=undeclared
-refuses "lakehouseTenant.grants.on-namespace: target.namespace names no warehouseRef, the warehouse the namespace is in" \
-  "${APIS[@]}" "${BASE[@]}" --set 'lakehouseTenant.grants.on-namespace.target.namespace.path[0]=demo' \
-  --set lakehouseTenant.grants.on-namespace.relation=reader --set lakehouseTenant.grants.on-namespace.account=viewer
-refuses "lakehouseTenant.grants.workbench-viewer-reads-demo names both account and principal: one grant is to one principal" \
-  "${APIS[@]}" "${BASE[@]}" --set lakehouseTenant.grants.workbench-viewer-reads-demo.principal=dex~someone
-# The warehouses the release writes to are the tenant's, with the writing pod's grant there.
-refuses "publish.warehouse \"labels\" is no warehouse lakehouseTenant.warehouses declares" "${APIS[@]}" "${BASE[@]}" --set publish.warehouse=labels
-refuses "publish.warehouse \"annotations\": no grant in lakehouseTenant.grants gives the annotator (account annotator) writer on it" \
-  "${APIS[@]}" "${BASE[@]}" --set lakehouseTenant.grants.workbench-annotator-publishes-annotations.relation=reader
-refuses "demo.lakehouse.namespace \"elsewhere\$demo\": \"elsewhere\" is no warehouse lakehouseTenant.warehouses declares" \
+
+# What the dev release needs of the lakehouse is asked in a file the estate's administrator applies
+# (`deploy/lakehouse-tenant.yaml`), which `scripts/lakehouse_tenant.py` holds to the render: the file asks for the
+# release's own pods, each exactly what it writes and reads, and for nothing more.
+TENANT=deploy/lakehouse-tenant.yaml
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$SCRATCH"' EXIT
+helm template workbench chart -n workbench "${APIS[@]}" "${BASE[@]}" >"$SCRATCH/dev.yaml"
+checked=$((checked + 1))
+if ! uv run --no-sync python scripts/lakehouse_tenant.py "$TENANT" --namespace workbench <"$SCRATCH/dev.yaml"; then
+  echo "NOT ASKED AS THE RELEASE NEEDS: $TENANT against the dev overlay" >&2
+  failed=$((failed + 1))
+fi
+# tenant_refused <the message's text> <what> <render file> <tenant file> <release namespace>: the check refuses that
+# file for that render, and says so in its own words.
+tenant_refused() {
+  local message="$1" what="$2" render="$3" tenant="$4" namespace="$5"
+  local out
+  checked=$((checked + 1))
+  if out="$(uv run --no-sync python scripts/lakehouse_tenant.py "$tenant" --namespace "$namespace" <"$render" 2>&1)"; then
+    echo "TENANT NOT REFUSED: $message ($what)" >&2
+    failed=$((failed + 1))
+  elif ! grep -qF -- "$message" <<<"$out"; then
+    echo "TENANT REFUSED WITH ANOTHER MESSAGE: expected \"$message\" ($what)" >&2
+    echo "$out" >&2
+    failed=$((failed + 1))
+  fi
+}
+# for_render <the message's text> <helm args...>: the file as it stands is refused for another render (of release
+# $RELEASE in namespace $NS, `workbench` in `workbench` unless set).
+for_render() {
+  local message="$1"
+  shift
+  helm template "${RELEASE:-workbench}" chart -n "${NS:-workbench}" "$@" >"$SCRATCH/render.yaml"
+  tenant_refused "$message" "rendered with: $*" "$SCRATCH/render.yaml" "$TENANT" "${NS:-workbench}"
+}
+# rewritten <the message's text> <python statements> [target]: the dev overlay's render refuses the file once those
+# statements have changed it, or, with `render` as the target, the file refuses the render they changed. The statements
+# see `docs`, the manifests in order, and `named`, each by its (kind, name).
+rewritten() {
+  local message="$1" change="$2" target="${3:-tenant}"
+  local source="$TENANT" tenant="$SCRATCH/tenant.yaml" render="$SCRATCH/dev.yaml"
+  if [ "$target" = render ]; then
+    source="$SCRATCH/dev.yaml" tenant="$TENANT" render="$SCRATCH/render.yaml"
+  fi
+  CHANGE="$change" uv run --no-sync python -c '
+import copy, os, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+named = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+exec(os.environ["CHANGE"])
+yaml.safe_dump_all(docs, open(sys.argv[2], "w"))' "$source" "$SCRATCH/$target.yaml"
+  tenant_refused "$message" "the $target after: $change" "$render" "$tenant" workbench
+}
+POD='kubernetes~system:serviceaccount:workbench'
+# The release writes where the file does not grant it, or no longer writes where the file does.
+for_render "the annotator's publish writes to warehouse 'labels' as $POD:workbench-annotator, which no grant of the file gives writer there" \
+  "${APIS[@]}" "${BASE[@]}" --set publish.warehouse=labels
+for_render "the demo loader writes to warehouse 'elsewhere' as $POD:workbench-demo-load, which no grant of the file gives writer there" \
   "${APIS[@]}" "${BASE[@]}" --set 'demo.lakehouse.namespace=elsewhere$demo'
-refuses "demo.lakehouse.namespace \"workbench-demo\$demo\": no grant in lakehouseTenant.grants gives the demo loader (account demo-load) writer on \"workbench-demo\"" \
-  "${APIS[@]}" "${BASE[@]}" --set lakehouseTenant.grants.workbench-demo-load-writes-demo.account=viewer
+for_render "the file gives $POD:workbench-demo-load writer on warehouse 'workbench-demo', which the release does not write to as that pod" \
+  "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.enabled=false
+rewritten "the file gives $POD:workbench-annotator writer on warehouse 'workbench-demo', which the release does not write to as that pod" \
+  'named["LakehouseGrant", "workbench-annotator-reads-demo"]["spec"]["relation"] = "writer"'
+rewritten "LakehouseGrant workbench-demo-load-writes-demo gives a pod writer on something other than a whole warehouse the file declares" \
+  'named["LakehouseGrant", "workbench-demo-load-writes-demo"]["spec"]["target"] = {"namespace": {"warehouseRef": {"name": "workbench-demo"}, "path": ["demo"]}}'
+# A render that does not say what it writes is refused, never taken to write nothing.
+for_render "the render carries no annotator Deployment naming ANNOTATOR_PUBLISH_WAREHOUSE" "${APIS[@]}" "${BASE[@]}" --show-only templates/app.yaml
+rewritten "the render's demo loader Job names no --namespace" \
+  '[c["args"].remove("--namespace") for d in docs if d["kind"] == "Job" for c in d["spec"]["template"]["spec"]["containers"] if "--namespace" in c.get("args", [])]' render
+# The file names the release's own pods, and only those: another release, in another namespace, is not asked for by it
+# (the demo's claim off: the overlay's demo source names the claim of a release called `workbench`).
+RELEASE=wb NS=team-a for_render "names $POD:workbench-annotator, a ServiceAccount outside the release's namespace team-a" \
+  "${APIS[@]}" "${BASE[@]}" --set demo.enabled=false
+rewritten "names kubernetes~system:serviceaccount:default:workbench-viewer, a ServiceAccount outside the release's namespace workbench" \
+  'named["LakehouseGrant", "workbench-viewer-reads-demo"]["spec"]["principal"] = "kubernetes~system:serviceaccount:default:workbench-viewer"'
+rewritten "names $POD:workbench-annotatr, and the release renders no such ServiceAccount" \
+  'named["LakehouseGrant", "workbench-annotator-reads-demo"]["spec"]["principal"] = "'"$POD"':workbench-annotatr"'
+# A release never holds its own tenant: the file stands in a namespace the release does not write.
+NS=default for_render "the resources stand in default, the release's own namespace" "${APIS[@]}" "${BASE[@]}"
+rewritten "the resources stand in workbench, the release's own namespace" 'for d in docs: d["metadata"]["namespace"] = "workbench"'
+rewritten "the resources must all name one namespace, and name ['default', 'elsewhere']" 'docs[0]["metadata"]["namespace"] = "elsewhere"'
+# A pod reads or writes, and administers nothing.
+rewritten "LakehouseProject workbench makes the pod $POD:workbench-annotator an admin" \
+  'named["LakehouseProject", "workbench"]["spec"]["admins"].append("'"$POD"':workbench-annotator")'
+rewritten "LakehouseGrant workbench-viewer-reads-demo makes the pod $POD:workbench-viewer owner" \
+  'named["LakehouseGrant", "workbench-viewer-reads-demo"]["spec"]["relation"] = "owner"'
+# What the loader fills is read by the viewer and the annotator.
+rewritten "the viewer ($POD:workbench-viewer) holds no reader on warehouse 'workbench-demo'" \
+  'docs.remove(named["LakehouseGrant", "workbench-viewer-reads-demo"])'
+rewritten "the annotator ($POD:workbench-annotator) holds no reader on warehouse 'workbench-demo'" \
+  'docs.remove(named["LakehouseGrant", "workbench-annotator-reads-demo"])'
+# One resource per name and per id, every reference to a resource of the file, every field the check reads present.
+rewritten "LakehouseGrant workbench-demo-reader-bob is declared 2 times" 'docs.append(copy.deepcopy(named["LakehouseGrant", "workbench-demo-reader-bob"]))'
+rewritten "the warehouse id 'annotations' is declared by 2 resources" 'named["LakehouseWarehouse", "workbench-demo"]["spec"]["id"] = "annotations"'
+rewritten "the project id 'workbench' is declared by 2 resources" \
+  'docs.append(copy.deepcopy(named["LakehouseProject", "workbench"])); docs[-1]["metadata"]["name"] = "again"'
+rewritten "LakehouseGrant workbench-viewer-reads-demo names LakehouseWarehouse 'nowhere', which the file does not declare" \
+  'named["LakehouseGrant", "workbench-viewer-reads-demo"]["spec"]["target"]["warehouseRef"]["name"] = "nowhere"'
+rewritten "LakehouseWarehouse annotations names LakehouseProject 'nowhere', which the file does not declare" \
+  'named["LakehouseWarehouse", "annotations"]["spec"]["projectRef"]["name"] = "nowhere"'
+rewritten "LakehouseGrant workbench-viewer-reads-demo names LakehouseRole 'nobody', which the file does not declare" \
+  'spec = named["LakehouseGrant", "workbench-viewer-reads-demo"]["spec"]; del spec["principal"]; spec["roleRef"] = {"name": "nobody"}'
+rewritten "LakehouseGrant workbench-viewer-reads-demo: spec.relation is missing" 'del named["LakehouseGrant", "workbench-viewer-reads-demo"]["spec"]["relation"]'
+rewritten "resource 2 of the file: spec: Field required" 'del docs[1]["spec"]'
+rewritten "resource 1 of the file: apiVersion: Field required" 'del docs[0]["apiVersion"]'
+rewritten "LakehouseProject workbench is rask.dev/v1, not rask.dev/v1alpha1" 'docs[0]["apiVersion"] = "rask.dev/v1"'
+rewritten "ConfigMap stray is no kind of the lakehouse's this check reads" \
+  'docs.append({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "stray", "namespace": "default"}, "spec": {}})'
 # The loader waits for its warehouse and its grant there, and says so, before the Job's own deadline stops it.
 refuses "demo.lakehouse.waitSeconds (600) must end before demo.lakehouse.activeDeadlineSeconds (600)" \
   "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.waitSeconds=600

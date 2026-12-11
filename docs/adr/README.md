@@ -63,9 +63,10 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0034](0034-a-sampling-number-is-read-or-asked-in-a-persons-request.md) | A sampling number is read or asked in a person's request, and kept beside the task | 2026-11-22 | accepted; refines 0027 |
 | [0035](0035-a-send-proposal-is-the-servers-and-each-item-records-who-chose-it.md) | A send's proposal is the server's, and each item records who chose it | 2026-11-22 | accepted; refines 0027 |
 | [0036](0036-the-workbench-is-given-its-postgres-by-address.md) | The workbench is given its PostgreSQL by address and runs no database operator | 2026-11-23 | accepted |
-| [0038](0038-a-publish-writes-to-the-workbenchs-own-warehouse-in-keyed-batches.md) | A publish writes to the workbench's own warehouse, a new table each time, in keyed batches | 2026-11-30 | accepted |
+| [0038](0038-a-publish-writes-to-the-workbenchs-own-warehouse-in-keyed-batches.md) | A publish writes to the workbench's own warehouse, a new table each time, in keyed batches | 2026-11-30 | accepted; amended by 0044 |
 | [0039](0039-an-export-writes-the-published-rows-to-a-granted-s3-location.md) | An export writes the published rows to an S3 location the workbench was granted | 2026-12-03 | accepted |
 | [0040](0040-a-projects-changes-are-told-over-a-stream-the-browser-reads-with-its-own-token.md) | A project's changes are told over a stream the browser reads with its own token | 2026-12-04 | accepted |
 | [0041](0041-flows-leaves-the-workbench.md) | Flows leaves the workbench | 2026-12-05 | accepted; supersedes 0011, amends 0021 |
 | [0042](0042-the-annotators-schema-is-applied-once-a-release-by-a-migration-job.md) | The annotator's schema is applied once a release by a migration Job | 2026-12-08 | accepted; amends 0036 |
 | [0043](0043-media-is-parsed-by-derive-which-holds-no-grant.md) | Stored media is parsed by derive, which holds no grant | 2026-12-08 | accepted |
+| [0044](0044-the-lakehouse-declares-the-workbenchs-access-and-the-workbench-only-asks.md) | The lakehouse declares the workbench's access; the workbench's release declares nothing there and only asks | 2026-12-11 | accepted; amends 0038 |

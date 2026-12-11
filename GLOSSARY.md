@@ -100,6 +100,14 @@ The group above projects. Its admins administer it and its members may create an
 _Lives in_: `org:<name>` in the workbench's OpenFGA; declared in the chart's `auth.fga.orgs`.
 _Avoid_: tenant (the annotator's field name), org (in prose), workspace
 
+**Lakehouse tenant**:
+What a client holds in a rask lakehouse: a project, its warehouses, and the grants on them. rask's term (its
+`make k3s-tenants`), and nothing to do with an organisation. The workbench's is declared by the lakehouse's
+administrator, never by the workbench's release.
+_Lives in_: `deploy/lakehouse-tenant.yaml` (the development estate's); `docs/DEPLOY.md` § What the workbench needs from
+a lakehouse; ADR 0044.
+_Avoid_: tenant alone, the workbench's tenant (for an organisation)
+
 **Project**:
 A piece of labeling work: the items sent to it, its ontology, its rules (review, consensus, lease), its people and
 their roles. It is published as a whole.

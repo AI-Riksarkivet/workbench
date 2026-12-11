@@ -43,7 +43,7 @@ NAMESPACE = ["workbench-demo", "demo"]
 NEVER_WRITTEN = ("lineage.", "rask.", DESCRIPTOR_METADATA_KEY.decode())
 
 
-#: The loader Job's ServiceAccount (`<release>-demo-load`), which the workbench's writer grant on `workbench-demo` names (`lakehouseTenant`).
+#: The loader Job's ServiceAccount (`<release>-demo-load`), which the lakehouse's writer grant on `workbench-demo` names (`deploy/lakehouse-tenant.yaml`).
 LOADER_ACCOUNT = "workbench-demo-load"
 
 
@@ -292,7 +292,7 @@ def test_two_loads_at_once_write_each_table_once_and_both_succeed(command: list[
 def test_a_load_waits_for_its_warehouse_and_its_grant_and_then_writes(
     command: list[str], lakehouse: StandInLakehouse, client: LanceNamespace, definitions: dict[str, DemoDataset]
 ) -> None:
-    """The Job starts as soon as the release is applied, before the rask operator has made its warehouse and its `writer`
+    """The Job starts as soon as the release is applied, before the lakehouse's administrator has declared its warehouse and its `writer`
     grant: the catalog answers the namespace's create 404 (no warehouse) and then 403 (no grant), and the loader asks again,
     saying what it waits for, until both are in place."""
     lakehouse.refused_next = {"namespace/create": [(404, 1), (403, 15)]}

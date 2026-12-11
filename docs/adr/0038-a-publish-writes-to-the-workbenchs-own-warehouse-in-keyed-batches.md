@@ -1,8 +1,8 @@
 # 0038. A publish writes to the workbench's own warehouse, a new table each time, in keyed batches (2026-11-30)
 
-**Status:** accepted. Source: the owner, 2026-11-30, through the question tool, on #28 (WB-116): "Own 'annotations'
-warehouse", "New table per publish", "Batch it now"; one namespace per organisation, the coordinator's review of the
-row, 2026-11-30.
+**Status:** accepted; amended by ADR 0044 (who declares the warehouse and the grant). Source: the owner, 2026-11-30,
+through the question tool, on #28 (WB-116): "Own 'annotations' warehouse", "New table per publish", "Batch it now"; one
+namespace per organisation, the coordinator's review of the row, 2026-11-30.
 
 ## Context
 

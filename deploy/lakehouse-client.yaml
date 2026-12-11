@@ -3,9 +3,8 @@
 # main>/deploy/lakehouse-client.yaml`, beside `deploy/dex-client.yaml` for its Dex fixture (`K3S_DEX_EXTRA_VALUES`).
 # NOT FOR PRODUCTION: a platform's lakehouse install is handed the same entry from the platform's own values.
 #
-# Only the object store's part is asked here. The workbench's project, warehouses and grants in the catalog are the rask
-# operator's resources in the workbench's own namespace, rendered by its chart (`lakehouseTenant` in
-# `deploy/values-dev.yaml`).
+# Only the object store's part is asked here. The workbench's project, warehouses and grants in the catalog are asked in
+# `deploy/lakehouse-tenant.yaml`, which the estate's administrator applies.
 
 # Where a project's accepted labels are exported besides the lakehouse, as a Lance table or a Hugging Face–layout
 # dataset (ADR 0039): the lakehouse's object store provisions the bucket and one canned policy for the annotator's
