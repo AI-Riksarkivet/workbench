@@ -361,12 +361,20 @@
 		return mediaLinks.resolve(dataset, item, true);
 	}
 
+	/** The media's link that serves now, signed anew by the loader shortly before the held one lapses. */
+	function currentMedia(): Promise<MediaLink | null> {
+		const item = mediaItem;
+		if (!dataset || item === null) return Promise.resolve(null);
+		return mediaLinks.resolve(dataset, item);
+	}
+
 	function mediaOf(url: string): CanvasMedia {
 		if (!temporal || !rowKey || !dataset) return { kind: 'image', url };
 		return {
 			kind: kind === 'video' ? 'video' : 'audio',
 			url,
 			renew: renewMedia,
+			current: currentMedia,
 			dataset,
 			docId: rowKey.doc_id,
 			parts: timeParts,

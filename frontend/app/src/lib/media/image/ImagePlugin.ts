@@ -189,6 +189,33 @@ export class ImagePlugin {
 	}
 
 	/**
+	 * Show a film's decoded frames as the picture, each `width` × `height` (`PictureStage.attachFrames`): the holder
+	 * draws each one through `showFrame` once it has chosen its slot (`picture.showFrameSlot`).
+	 */
+	attachFrames(width: number, height: number): void {
+		++this.loadSeq;
+		this.stopVideo();
+		this.picture.attachFrames(width, height);
+		this.shown = true;
+		this.imageWidth = width;
+		this.imageHeight = height;
+		this._imageElement = null;
+		if (!this.viewMoved) this.fit();
+		this.placeView();
+	}
+
+	/**
+	 * Draw the stage with the film's frame its holder chose, and `over` (the shapes at that frame's time) run with the
+	 * labels' renders held, so the frame and everything it changed are ONE frame of the stage (as `showVideoFrame`).
+	 */
+	showFrame(over?: () => void): void {
+		this.meter?.begin();
+		this.placeView();
+		if (over) this.withRendersHeld(over);
+		this.picture.draw();
+	}
+
+	/**
 	 * Copy the video's current frame into the picture's texture and draw the stage; nothing while the element has no
 	 * frame, and the frame shown last stays.
 	 *

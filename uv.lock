@@ -3984,6 +3984,11 @@ dev = [
     { name = "ruff" },
     { name = "ty" },
 ]
+films = [
+    { name = "av" },
+    { name = "numpy" },
+    { name = "pydantic" },
+]
 
 [package.metadata]
 
@@ -4003,6 +4008,11 @@ dev = [
     { name = "respx", specifier = ">=0.21" },
     { name = "ruff" },
     { name = "ty" },
+]
+films = [
+    { name = "av", specifier = ">=19.0.2" },
+    { name = "numpy" },
+    { name = "pydantic", specifier = ">=2.7" },
 ]
 
 [[package]]

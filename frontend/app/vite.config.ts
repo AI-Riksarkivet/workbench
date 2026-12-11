@@ -167,6 +167,9 @@ export default defineConfig({
 			},
 		}),
 	],
+	// A library's licence and copyright header (`/*!`, `@license`) stays in the chunk that carries its code: mediabunny's
+	// MPL-2.0 asks that its headers are kept (`NOTICE`).
+	build: { rolldownOptions: { output: { comments: { legal: true } } } },
 	server: { port: 5173, strictPort: true, proxy },
 	preview: { port: 4173, strictPort: true, proxy },
 });

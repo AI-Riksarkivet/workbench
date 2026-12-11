@@ -21,3 +21,4 @@ perf-readings/
 .claude/settings.local.json
 .claude/worktrees/
 local.mk
+frontend/app/e2e/films/

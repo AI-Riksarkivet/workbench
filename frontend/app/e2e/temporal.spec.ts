@@ -386,16 +386,54 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 	expect(await drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
 });
 
-/** The video the labeling canvas draws its frames from. */
-const film = (page: Page) => page.getByTestId('video-frame').locator('video');
+/** The element that is a video's sound and clock: the hidden `<audio>` beside the app's own decoder (path A′). */
+const film = (page: Page) => page.getByTestId('film-clock');
 
-/** Watch the frames the film presents, from the page's own `requestVideoFrameCallback` loop beside the app's: how many
- *  so far, and the time of the one shown when a pointer was last pressed (read in the capture phase, so before the
- *  app's own handler of that press). */
+/** The `<video>` element of a video the app's decoder does not draw (`frames-approximate`). */
+const elementFilm = (page: Page) => page.getByTestId('video-frame').locator('video');
+
+/** The demo’s film made to keep the element’s path: the browser said to have no decoder for it (`#lib/media/video/film.ts`). */
+async function onTheElementsPath(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		VideoDecoder.isConfigSupported = async (config) => ({ supported: false, config });
+	});
+}
+
+/** Watch the frames the app draws of a film on path A′, from its suite hooks: how many so far, and the time of the one
+ *  shown when a pointer was last pressed (read in the capture phase, so before the app's own handler of that press). */
+async function watchDrawn(
+	page: Page,
+): Promise<() => Promise<{ frames: number; atPress: number | null }>> {
+	await page.evaluate(() => {
+		const films = (
+			globalThis as unknown as {
+				__workbenchFilms: () => { drawn: number[]; shown: { seconds: number } | null }[];
+			}
+		).__workbenchFilms;
+		const seen = { from: films()[0]?.drawn.length ?? 0, atPress: null as number | null };
+		Object.assign(window, { drawnSeen: seen });
+		document.addEventListener(
+			'pointerdown',
+			() => (seen.atPress = films()[0]?.shown?.seconds ?? null),
+			true,
+		);
+	});
+	return () =>
+		page.evaluate(() => {
+			const films = (globalThis as unknown as { __workbenchFilms: () => { drawn: number[] }[] })
+				.__workbenchFilms;
+			const seen = (window as unknown as { drawnSeen: { from: number; atPress: number | null } })
+				.drawnSeen;
+			return { frames: (films()[0]?.drawn.length ?? 0) - seen.from, atPress: seen.atPress };
+		});
+}
+
+/** Watch the frames the `<video>` element presents, from the page's own `requestVideoFrameCallback` loop beside the
+ *  app's: how many so far, and the time of the one shown when a pointer was last pressed. */
 async function watchPresented(
 	page: Page,
 ): Promise<() => Promise<{ frames: number; atPress: number | null }>> {
-	await film(page).evaluate((video: HTMLVideoElement) => {
+	await elementFilm(page).evaluate((video: HTMLVideoElement) => {
 		const seen = { frames: 0, shown: null as number | null, atPress: null as number | null };
 		Object.assign(window, { presented: seen });
 		const each = (_now: number, meta: VideoFrameCallbackMetadata): void => {
@@ -445,9 +483,9 @@ test('a video playing in the labeling canvas when its link stops serving plays o
 		'the test makes the video’s link stop serving',
 	);
 	await signIn(context, person('Annotator'));
-	// The demo's film as the viewer served it. The element's first link serves the film's first 80 kB (which end before
-	// its sixth second) and holds the rest back until the test says its life is over, then refuses it; every later link
-	// serves the film whole.
+	// The demo's film as the viewer served it. The clock element's first link serves the film's first 80 kB (which end
+	// before its sixth second) and holds the rest back until the test says its life is over, then refuses it; every
+	// later link serves the film whole.
 	const recorded = JSON.parse(
 		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
 	) as Record<string, { bytes?: string }>;
@@ -459,7 +497,8 @@ test('a video playing in the labeling canvas when its link stops serving plays o
 	await page.route('**/api/viewer/api/signed-media/*', async (route) => {
 		const url = route.request().url();
 		const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
-		if (!range) return route.fallback();
+		// The element's reads alone: the app's decoder reads the film whole (its own renewal is `film.spec.ts`'s).
+		if (!range || route.request().resourceType() !== 'media') return route.fallback();
 		first ??= url;
 		links.add(url);
 		const from = Number(range[1]);
@@ -478,18 +517,18 @@ test('a video playing in the labeling canvas when its link stops serving plays o
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	const canvas = page.getByTestId('temporal-canvas');
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
-	const time = () => film(page).evaluate((el: HTMLVideoElement) => el.currentTime);
+	const time = () => film(page).evaluate((el: HTMLMediaElement) => el.currentTime);
 
 	// It is asked to play, and waits on the rest of the film; then its link's life is over.
 	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 	await page.keyboard.press(' ');
-	await expect.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.paused)).toBe(false);
+	await expect.poll(() => film(page).evaluate((el: HTMLMediaElement) => el.paused)).toBe(false);
 	expire();
 
 	// A fresh link is signed, with nothing said, and the film plays on from it past what the first link served.
 	await expect
 		.poll(() =>
-			film(page).evaluate((el: HTMLVideoElement, old) => (el.src !== old ? el.src : ''), first),
+			film(page).evaluate((el: HTMLMediaElement, old) => (el.src !== old ? el.src : ''), first),
 		)
 		.toMatch(/\/api\/signed-media\//);
 	await expect.poll(time, { timeout: 15_000 }).toBeGreaterThan(5.8);
@@ -502,7 +541,7 @@ test('a video playing in the labeling canvas when its link stops serving plays o
 	await page.keyboard.press('Shift+ArrowLeft');
 	await expect.poll(time).toBeLessThan(5);
 	await expect
-		.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.readyState))
+		.poll(() => film(page).evaluate((el: HTMLMediaElement) => el.readyState))
 		.toBeGreaterThanOrEqual(2);
 	await expect(canvas.getByRole('alert')).toHaveCount(0);
 });
@@ -534,7 +573,8 @@ test('a video whose link stops serving while no fresh link can be signed says it
 	let signingFails = false;
 	await page.route('**/api/viewer/api/signed-media/*', async (route) => {
 		const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
-		if (!range) return route.fallback();
+		// The clock element's reads alone: the app's decoder has read the film whole by then.
+		if (!range || route.request().resourceType() !== 'media') return route.fallback();
 		const from = Number(range[1]);
 		if (from > 0) {
 			await cutOff;
@@ -560,6 +600,9 @@ test('a video whose link stops serving while no fresh link can be signed says it
 
 	signingFails = true;
 	cut();
+	// Played, the clock element asks for the rest of the film, which its link no longer serves.
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press(' ');
 	await expect(canvas.getByRole('alert')).toHaveText('The video could not be played.');
 	expect(await film(page).getAttribute('src')).toBe(held);
 });
@@ -579,7 +622,7 @@ test('each frame a playing video presents is one render of the picture and no re
 	// The whole film on the strip, so playing never moves the view (a moved view is a rebuild of its own).
 	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 	await page.keyboard.press('0');
-	const presented = await watchPresented(page);
+	const presented = await watchDrawn(page);
 	const before = {
 		renders: await settledCount(picture, 'data-frames'),
 		shapes: await settledCount(picture, 'data-rebuilds'),
@@ -591,14 +634,14 @@ test('each frame a playing video presents is one render of the picture and no re
 	await page.keyboard.press(' ');
 	await expect.poll(async () => (await presented()).frames - before.frames).toBeGreaterThan(20);
 	await page.keyboard.press(' ');
-	await expect.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.paused)).toBe(true);
+	await expect.poll(() => film(page).evaluate((el: HTMLMediaElement) => el.paused)).toBe(true);
 
 	const renders = (await settledCount(picture, 'data-frames')) - before.renders;
 	const draws = (await settledCount(line, 'data-frames')) - before.draws;
 	const rebuilds = (await settledCount(line, 'data-rebuilds')) - before.rebuilds;
 	const frames = (await presented()).frames - before.frames;
-	// The picture: one render a presented frame (two more allowed for the frame in flight when the count began and
-	// the one the pause lands on).
+	// The picture: one render a frame drawn (two more allowed for the frame in flight when the count began and the one
+	// the pause lands on).
 	expect(renders).toBeGreaterThan(20);
 	expect(renders).toBeLessThanOrEqual(frames + 2);
 	// The item has no track for the playhead to move, so its layer of shapes is not built again either.
@@ -758,7 +801,7 @@ test('a playing video’s frame is drawn by the image stage’s own renderer, an
 	expect(differ).toBeGreaterThan(100);
 
 	// Playing, with the labels' canvas hidden: every frame is the stage's picture, drawn and changing.
-	const presented = await watchPresented(page);
+	const presented = await watchDrawn(page);
 	await page.keyboard.press(' ');
 	await expect.poll(async () => (await presented()).frames).toBeGreaterThan(5);
 	const first = await stage.screenshot();
@@ -776,7 +819,7 @@ test('a press that starts a box while a video plays pauses it on the frame shown
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	const frame = page.getByTestId('video-frame');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
-	const presented = await watchPresented(page);
+	const presented = await watchDrawn(page);
 	const box = await frame.boundingBox();
 	if (!box) throw new Error('the frame has no box');
 	await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
@@ -784,13 +827,13 @@ test('a press that starts a box while a video plays pauses it on the frame shown
 
 	await page.keyboard.press(' ');
 	await expect
-		.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.currentTime))
+		.poll(() => film(page).evaluate((el: HTMLMediaElement) => el.currentTime))
 		.toBeGreaterThan(0.5);
 	await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.35);
 	await page.mouse.down();
 	// At once: the film is six seconds long and would stop by itself at its end.
 	await expect
-		.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.paused), { timeout: 1500 })
+		.poll(() => film(page).evaluate((el: HTMLMediaElement) => el.paused), { timeout: 1500 })
 		.toBe(true);
 	const { atPress } = await presented();
 	if (atPress === null) throw new Error('no frame was presented before the press');
@@ -801,9 +844,17 @@ test('a press that starts a box while a video plays pauses it on the frame shown
 	await page.keyboard.press('2');
 	await expect(strip(page).locator('[data-row="objects"]')).toHaveAttribute('data-markers', '1');
 
-	// The playhead is on the frame the press was made on, to the frame.
-	const held = await film(page).evaluate((el: HTMLVideoElement) => el.currentTime);
-	expect(Math.abs(held - atPress)).toBeLessThan(0.01);
+	// The frame drawn is the one the press was made on, and the element's clock is inside it.
+	const shown = await page.evaluate(
+		() =>
+			(
+				globalThis as unknown as { __workbenchFilms: () => { shown: { seconds: number } | null }[] }
+			).__workbenchFilms()[0]?.shown?.seconds,
+	);
+	expect(shown).toBe(atPress);
+	const held = await film(page).evaluate((el: HTMLMediaElement) => el.currentTime);
+	expect(held - atPress).toBeGreaterThanOrEqual(0);
+	expect(held - atPress).toBeLessThan(0.04);
 	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
 	await page.keyboard.press('Control+s');
 	const body = (await save).postDataJSON() as {
@@ -814,11 +865,13 @@ test('a press that starts a box while a video plays pauses it on the frame shown
 	expect(body.inserts.map((r) => r.time_start)).toEqual([Math.round(atPress * 25)]);
 });
 
-test('a frame the video presents after the press, before the seek that holds its frame has landed, does not move the box off the frame pressed on', async ({
+test('on the element’s path, a frame the video presents after the press, before the seek that holds its frame has landed, does not move the box off the frame pressed on', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
+	// On the element's path, the one where the playhead follows the frames a `<video>` presents.
+	await onTheElementsPath(page);
 	// The race a quick press and release can lose, made to happen: a frame callback the browser had already queued
 	// arrives after the press paused the film, and the seek back into the frame pressed on lands late. The page's
 	// frame callbacks are wrapped so the test can deliver one more frame to whoever waits for the next, and a seek the
@@ -888,7 +941,7 @@ test('a frame the video presents after the press, before the seek that holds its
 
 	await page.keyboard.press(' ');
 	await expect
-		.poll(() => film(page).evaluate((el: HTMLVideoElement) => el.currentTime))
+		.poll(() => elementFilm(page).evaluate((el: HTMLVideoElement) => el.currentTime))
 		.toBeGreaterThan(0.5);
 	await page.evaluate(() => ((window as unknown as { race: { slow: boolean } }).race.slow = true));
 	// Pressed and let go at once, inside the picture.
@@ -909,7 +962,7 @@ test('a frame the video presents after the press, before the seek that holds its
 	// And once the seek has landed the film stands on that frame, where the box is drawn.
 	await expect
 		.poll(() =>
-			film(page).evaluate(
+			elementFilm(page).evaluate(
 				(el: HTMLVideoElement, at) => Math.abs(el.currentTime - at) < 0.01,
 				atPress,
 			),

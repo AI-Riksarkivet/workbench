@@ -543,6 +543,7 @@
 					kind={media.kind}
 					mediaUrl={media.url}
 					renewMedia={media.renew}
+					currentMedia={media.current}
 					{annotationsUrl}
 					dataset={media.dataset}
 					docId={media.docId}

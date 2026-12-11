@@ -26,6 +26,8 @@ const SOFTWARE_ADAPTER = [
 
 export default defineConfig({
 	testDir: './e2e',
+	// The test films are written first where they are missing or out of date (`e2e/global-setup.ts`).
+	globalSetup: './e2e/global-setup.ts',
 	timeout: 30_000,
 	fullyParallel: true,
 	workers: process.env.CI ? 2 : 4,
@@ -46,12 +48,12 @@ export default defineConfig({
 	projects: [
 		{
 			name: 'chromium',
-			testIgnore: /(webgpu|canvas|player|auth|setup|temporal|shell|unsupported)\.spec\.ts$/,
+			testIgnore: /(webgpu|canvas|player|auth|setup|temporal|film|shell|unsupported)\.spec\.ts$/,
 			use: { launchOptions: { args: SOFTWARE_ADAPTER } },
 		},
 		{
 			name: 'webgpu',
-			testMatch: /(webgpu|canvas|player|auth|setup|temporal|shell)\.spec\.ts$/,
+			testMatch: /(webgpu|canvas|player|auth|setup|temporal|film|shell)\.spec\.ts$/,
 			// Every frame here is drawn on the CPU, page transitions included: measured 2026-11-16 at 8 workers on a
 			// loaded host, a 0.25 s view transition took 2.4 s to finish and the labeling canvas was ready 5-6 s
 			// after the page load, past the 5 s default. An assertion in this project waits up to 10 s.

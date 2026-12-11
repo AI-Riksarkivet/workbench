@@ -1,0 +1,70 @@
+/**
+ * What the decoder does to show a wanted frame (`docs/design/renderer.md` §4.3, "Feeding"). Pure: the decoder's state
+ * in, one decision out.
+ *
+ * - A frame already in the ring is shown from it: nothing is decoded.
+ * - A frame the decoder has been fed, or will reach by going on in the group it is in or the next one, is reached by
+ *   **going on**: the feed runs on past it until it comes out, however many more frames the decoder holds back, and
+ *   crosses into the next group when the one it is in runs out. The decoder is never emptied (`flush`) to get it.
+ * - Anything else (a frame behind what came out, a frame further on than the next group, a decoder that is closed or
+ *   was emptied at the file's end) is a **restart** at the wanted frame's keyframe.
+ * - **Playing**, a frame in the next group is a restart at its keyframe too: the clock does not wait while the rest of
+ *   the group being fed is decoded, so a decoder slower than the film skips to the clock's group instead of falling
+ *   further behind it.
+ */
+import { before, type Frame } from './frames.ts';
+
+/** The decoder as the decision reads it. */
+export interface DecoderState {
+	/** Whether it is configured and was not emptied since: false for a new, closed, failed or flushed decoder. */
+	readonly ready: boolean;
+	/** The `seq` it was last restarted at, and the last `seq` fed since; null when nothing has been fed. */
+	readonly from: number | null;
+	readonly fed: number | null;
+	/** The last frame that came out, in presentation order; null when none has since the restart. */
+	readonly out: Frame | null;
+	/** The keyframe `seq` of the group after the one holding the last frame fed; null at the file's last group or when
+	 *  that is not known. */
+	readonly nextKey: number | null;
+	/** The keyframe `seq` the last restart was asked for, where it started earlier (the browser cannot start at an open
+	 *  group's keyframe, nor a leading frame's): the feed is on its way there. Null when it started where asked. */
+	readonly toward: number | null;
+}
+
+export type FeedPlan =
+	| { readonly kind: 'ring' }
+	| { readonly kind: 'go-on' }
+	| { readonly kind: 'restart'; readonly at: number };
+
+/**
+ * How to show `wanted`, whose group's keyframe is `key`, on a decoder in `state`; `inRing` says whether the ring holds it,
+ * and `playing` whether a clock is moving on meanwhile.
+ */
+export function plan(
+	wanted: Frame,
+	key: number,
+	state: DecoderState,
+	inRing: boolean,
+	playing = false,
+): FeedPlan {
+	if (inRing) return { kind: 'ring' };
+	const restart = { kind: 'restart', at: key } as const;
+	if (!state.ready || state.from === null || state.fed === null) return restart;
+	// Fed before this restart's start: the decoder never saw it.
+	if (key < state.from) return restart;
+	// Already out (and since let go of, or it would be in the ring): it will not come out again.
+	if (state.out !== null && !before(state.out, wanted)) return restart;
+	// On the way to where the last restart was asked to reach: going on gets there.
+	if (state.toward !== null && key <= state.toward) return { kind: 'go-on' };
+	// Fed, or in the group being fed: it comes out as the feed goes on.
+	if (wanted.seq <= state.fed || key <= state.fed) return { kind: 'go-on' };
+	// In the group right after the one being fed: going on reaches it with no restart.
+	if (!playing && state.nextKey !== null && key === state.nextKey) return { kind: 'go-on' };
+	return restart;
+}
+
+/** The most chunks waiting in the decoder before the feed waits for it (`decodeQueueSize`): this design's bound. */
+const QUEUE_BOUND = 4;
+
+/** Whether the feed may hand the decoder another chunk now. */
+export const mayFeed = (queued: number): boolean => queued <= QUEUE_BOUND - 1;

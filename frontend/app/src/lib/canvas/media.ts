@@ -24,6 +24,9 @@ export type CanvasMedia =
 			/** A fresh link to the same media, for when `url` stops serving (a link lives minutes, a labeling session
 			 *  longer), or why none could be signed. */
 			renew: () => Promise<MediaLink | null>;
+			/** The link that serves now: the one held, or one signed anew shortly before it lapses, so a read after a long
+			 *  pause is not refused. */
+			current: () => Promise<MediaLink | null>;
 			dataset: string;
 			docId: string;
 			parts: readonly Part[];

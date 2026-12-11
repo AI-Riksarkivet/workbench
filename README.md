@@ -61,4 +61,5 @@ The work is tracked as GitHub issues, in the order of the pinned "Workbench map"
 `docs/adr/`. Development: `make install`, then `make local` to run it on demo data, `make check` and `make test`. Images
 are built with Dagger: `dagger call image --name=<stem>`.
 
-Licensed under the Apache License 2.0 (`LICENSE`). Third-party code keeps its own licence and notice.
+Licensed under the Apache License 2.0 (`LICENSE`). Third-party code keeps its own licence and notice; `NOTICE` names
+what the app ships under another licence (mediabunny, MPL-2.0).

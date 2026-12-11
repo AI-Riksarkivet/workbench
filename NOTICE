@@ -1,0 +1,11 @@
+workbench
+Copyright the workbench's contributors. Licensed under the Apache License 2.0 (LICENSE).
+
+Third-party code shipped in the app (frontend/app), each under its own licence:
+
+mediabunny 1.66.7 (https://github.com/Vanilagy/mediabunny)
+  Copyright (c) 2026-present, Vanilagy and contributors.
+  Licensed under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/), unmodified.
+  It reads a video's sample table for the labeling canvas (#lib/media/video, ADR 0045). Its source is the npm
+  package mediabunny@1.66.7, pinned exactly in frontend/app/package.json and frontend/bun.lock, and the
+  repository above at the tag v1.66.7. Its files keep their licence and copyright headers in the app's build.

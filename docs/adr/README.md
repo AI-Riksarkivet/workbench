@@ -70,3 +70,4 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0042](0042-the-annotators-schema-is-applied-once-a-release-by-a-migration-job.md) | The annotator's schema is applied once a release by a migration Job | 2026-12-08 | accepted; amends 0036 |
 | [0043](0043-media-is-parsed-by-derive-which-holds-no-grant.md) | Stored media is parsed by derive, which holds no grant | 2026-12-08 | accepted |
 | [0044](0044-the-lakehouse-declares-the-workbenchs-access-and-the-workbench-only-asks.md) | The lakehouse declares the workbench's access; the workbench's release declares nothing there and only asks | 2026-12-11 | accepted; amends 0038 |
+| [0045](0045-a-video-is-decoded-by-the-app-and-its-sound-is-the-clock.md) | A video is decoded by the app, drawn from a ring of textures, and its sound is the clock | 2026-12-11 | accepted |

@@ -39,6 +39,7 @@
 		"gsap": "^3.15.0",
 		"horizon-layout": "2.0.2",
 		"layerchart": "^2.0.2",
+		"mediabunny": "1.66.7",
 		"oidc-client-ts": "3.5.0",
 		"pixi.js": "^8.23.0",
 		"tailwindcss": "^4.3.3",

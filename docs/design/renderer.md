@@ -18,8 +18,8 @@ takes from each is restated here with its source file and line. Where the text n
 `workbench-flow.md`, `gpu-readings/` or `renderer-rows/`, it names those notes; the row bodies are the issues.
 
 Three things in this design have no precedent in any source read and are marked where they appear: the stroke join
-cut (§2.4), the antialiased-nearest magnification filter (§3), and the hand-over rule between the playing and the
-paused video paths (§4.4).
+cut (§2.4), the antialiased-nearest magnification filter (§3), and the check of a video's two zeros, the sound's clock
+against the frames' table (§4.3).
 
 ## 0. Summary
 
@@ -42,10 +42,10 @@ paused video paths (§4.4).
 6. **Masks: one R8 atlas, one draw call.** 748 masks are 1.64 Mpx: one 2048² page at 1 B/px, where pixi holds 8 B/px
    in 748 textures. A mask is its run lengths with its height and width (label format 4), which the atlas decodes with
    no image decoder.
-7. **Video: two paths with opposite trades.** Playing: the `<video>` element is the clock and each frame is drawn by
-   `importExternalTexture`, with no copy. Paused: a WebCodecs decoder gives the exact frame, each decoded frame is
-   copied once into a byte-bounded ring of textures and its `VideoFrame` closed at once, and the clock is a frame
-   number. Frames behind the cursor are kept, because annotators step back. Tracks are interpolated in the vertex
+7. **Video: one path, the app's own (A′, ADR 0045).** mediabunny reads the sample table, a WebCodecs decoder gives
+   the exact frame, each decoded frame is copied once into a byte-bounded ring of textures and its `VideoFrame` closed
+   at once, playing and paused. A hidden `<audio>` element is the sound and the clock while playing; paused, the
+   playhead is a frame of the file's table. Frames behind the cursor are kept, because annotators step back. Tracks are interpolated in the vertex
    shader from static keyframe-segment instances (playback is one uniform write a frame).
 8. **Audio: the waveform is a data texture with its pyramid, drawn by a fragment shader (zero CPU per frame), with
    buckets anchored on the timeline so it does not crawl when panned. The spectrogram is precomputed by the viewer
@@ -159,9 +159,9 @@ the files myself. The crates have moved: `crates/ui_tools/re_renderer`,
 | GPU picking: a small rect (8–128 px) around the cursor into `Rgba32Uint`, read back with `map_async`; "some frames we don't get a picking result and the frame after we get several"; skipped while dragging; box interiors are not pickable; image hits are CPU ray–plane | `draw_phases/picking_layer.rs`, `re_view_spatial/src/picking.rs:265-275`, `picking_ui.rs:42-62` | **Leave**: this is the evidence for a CPU index (§2.7). |
 | Outlines: jump flooding, a full-resolution `Rg8Uint` mask, log2(radius)+1 full-screen passes | `draw_phases/outlines.rs` | **Leave**: a selection outline is a stroke flag here. |
 | Video on the web: WebCodecs `VideoDecoder`, `optimizeForLatency`, outputs matched to samples through a map keyed by timestamp because browsers emit out of order; each frame copied once with **`copyExternalImageToTexture` into one persistent `Rgba8Unorm` texture**; seek decodes from the keyframe before; any backward move resets the decoder ("super inefficient"); a frame is shown only within 3 frames of the request, else the stale frame stays and a spinner shows after 400 ms. It never calls `isConfigSupported` and never reads `decodeQueueSize` | `re_video/src/decode/webcodecs.rs`, `re_renderer/src/video/chunk_decoder.rs:144-175`, `re_video/src/player/mod.rs` | **Take** the keyed map, decode-from-keyframe, the 3-frame rule, the late spinner, and the copy into a persistent texture **for the paused path**. **Ours**: no copy while playing, frames kept behind the cursor, the `isConfigSupported` gate, back-pressure on `decodeQueueSize` (§4). |
-| Feeding the decoder: the per-codec minimum ahead (16 for H.264 on the web, 0 otherwise) is treated as "an unverified claim" until the decoder has produced a frame; the feed continues up to 25 samples past the minimum and crosses into the next GOP; `flush` only at the end of the video, after which the next chunk must be a keyframe | `re_video/src/player/mod.rs:763-862`, `player/sample_decoder.rs:222-228` | **Take** all of it (§4.3). |
-| Video times are integers in the track's own timescale; a frame is identified by its sample, not by a time. Its MP4 reader shifts timestamps so the smallest is zero and does not apply edit lists | `re_video/src/time.rs`, `demux/mod.rs`, `re_mp4` 0.6.0 `reader.rs:487-495, 630-636` | **Take** integer time in the media's own timescale and frame identity (§5.3). The edit-list gap is why the hand-over to the element needs a stated rule and a test (§4.4). |
-| The timeline is the clock; media follows it and can only stall it. Audio free-runs and is pulled back past 0.1 s of drift; no frame pacing, no latency compensation | `re_viewer_context/src/time_control/mod.rs:533`, `re_audio/src/mixer.rs:20-22` | **Leave**: the media element is the clock while playing (§4.4). |
+| Feeding the decoder: the per-codec minimum ahead (16 for H.264 on the web, 0 otherwise) is treated as "an unverified claim" until the decoder has produced a frame; the feed continues up to 25 samples past the minimum and crosses into the next GOP; `flush` only at the end of the video, after which the next chunk must be a keyframe | `re_video/src/player/mod.rs:763-862`, `player/sample_decoder.rs:222-228` | **Take** the rules, not the numbers (§4.2): the feed goes on until the wanted frame is out rather than to a minimum. |
+| Video times are integers in the track's own timescale; a frame is identified by its sample, not by a time. Its MP4 reader shifts timestamps so the smallest is zero and does not apply edit lists | `re_video/src/time.rs`, `demux/mod.rs`, `re_mp4` 0.6.0 `reader.rs:487-495, 630-636` | **Take** integer time in the media's own timescale and frame identity (§5.3). mediabunny applies the edit list, and the sound's clock is checked against it once per file (§4.1, §4.3). |
+| The timeline is the clock; media follows it and can only stall it. Audio free-runs and is pulled back past 0.1 s of drift; no frame pacing, no latency compensation | `re_viewer_context/src/time_control/mod.rs:533`, `re_audio/src/mixer.rs:20-22` | **Leave**: the `<audio>` element is the clock while playing, smoothed (§4.3). |
 | No interactive shape editing; no device-loss handling found in the crates searched (eframe and egui-wgpu are outside the repository, so recovery there is unknown) | `ui_2d.rs`, `picking_ui.rs`; search for `device_lost` | Editing, incremental updates and restore are ours. |
 | An audio view exists (since 0.39.0): the whole file decoded to PCM in memory, one min/max band a pixel column built on the CPU every repaint, from raw samples or from **one 4,096-bucket envelope** of a mono downmix; no pyramid, no spectrogram, no FFT. It admits a blocky zoom band past about 90 s, and that out-of-phase channels cancel | `re_view_audio/src/waveform.rs:9-24, 246-297`, `re_audio/src/waveform_envelope.rs:21-24` | **Leave** the mono downmix: the viewer's peaks already take the maximum over channels and the loudest channel's RMS (§5.1). **Do better**: the pyramid in a texture fixes exactly the blocky band. **Take** the zoom floor. |
 | Time series: a point's bucket is `time.div_euclid(bucket_width)`, so it "always lands in the same bucket regardless of which part of the timeline is visible"; the bucket width is rounded up to the ladder 1, 2, 3, 4, 6, 8, 12, 16, 24…, which keeps each bucket at least a pixel wide and the coarsening below 1.5× | `re_view_time_series/src/aggregation.rs:6-9, 225-242`, `util.rs:235-256` | **Take** both for the waveform (§5.1): this is what stops the band crawling when panned. |
@@ -216,8 +216,12 @@ hand-written `GPUVertexBufferLayout`s, which I estimate at about 300 more lines 
                     waveform.ts  data texture + anchored pyramid + ladder shader
                     spectrogram.ts  tile cache + colour map
                     tracks.ts    keyframe-segment instances, interpolated in the vertex shader
-#lib/media/video/   frames.ts    playing: <video> + external texture
-                    paused.ts    sample table, decoder feeding, the texture ring, the hand-over (§4.3, §4.4)
+#lib/media/video/   film.ts      opening a file with mediabunny, the gate, the link renewed (§4.1)
+                    frames.ts    the sample table read one group at a time; a frame is (pts, seq)
+                    feed.ts      decoder.ts   the feeding rules and the decoder that runs them (§4.2)
+                    ring.ts      the byte-bounded ring of textures (§4.2)
+                    clock.ts     sound.ts     the smoothed clock, the sound's latency, the two zeros (§4.3)
+                    player.svelte.ts          playing and stepping on the stage
 ```
 
 ### 2.3 One device
@@ -600,43 +604,209 @@ fn adjust(c: vec3f) -> vec3f {
 
 ## 4. Video
 
-Two paths draw a video, and they make opposite trades on purpose:
+One path draws a video (path A′, ADR 0045, `#lib/media/video`): the app's own. mediabunny reads the file's sample
+table, a WebCodecs `VideoDecoder` decodes it, each decoded frame is copied once into a ring of textures on the image
+stage (#65's `PictureStage`) and its `VideoFrame` closed in the same callback, and the stage draws from the ring,
+playing and paused. A hidden `<audio>` element playing the same file is the sound and the clock. There is no external
+texture, no second path for playing, and no hand-over between two clocks.
 
 | | Playing | Paused, stepping, scrubbing |
 |---|---|---|
-| Who decodes | the `<video>` element | a WebCodecs `VideoDecoder` fed from the container's sample table |
-| How a frame reaches the GPU | `importExternalTexture`, no copy | one `copyExternalImageToTexture` into a ring of textures; the `VideoFrame` is closed at once |
-| What is kept | nothing: the texture expires when the task ends | the ring: frames around the cursor, bounded in bytes |
-| Who is the clock | the element | a frame number (§4.4) |
+| Who decodes | the app's `VideoDecoder`, fed from the sample table | the same decoder |
+| How a frame reaches the GPU | one `copyExternalImageToTexture` into a ring slot; the `VideoFrame` closed at once | the same |
+| What is kept | the ring: frames around the playhead, bounded in bytes | the same |
+| Who is the clock | the `<audio>` element, smoothed (§4.3) | a frame of the file's table (§4.3) |
 
-Why the split: while playing, 30 to 60 new frames a second pass through and none is looked at twice, so a copy of
-each is pure cost. A paused frame is the opposite: an annotator works on it for minutes, the canvas redraws it on
-every pan, zoom and edit, and a pixel-reading tool may need its values. An external texture cannot be read back and
-must be imported again on every redraw; a copied texture is uploaded once, redrawn for free and can be read. So the
-paused path pays one copy per decoded frame and the playing path pays none. Rerun copies on both paths because it
-has one path.
+Why one path: the owner's measurements (#72) found the element's frame for a time is the browser's choice, so exactness
+paused needed the app's decoder anyway, and with it a second path while playing bought one copy a frame at the price
+of a hand-over between two clocks counting from two zeros. WebAudio was not taken as the clock: it shifts the pitch at
+0.5× and 2×, where the element keeps it (1005-1014 Hz for a 1 kHz tone, against 1000 Hz).
 
-### 4.1 Playing: an external texture, no copy
+### 4.1 Reading the file
 
-In each `requestVideoFrameCallback`, `device.importExternalTexture({ source: video })` and draw in the same callback
-(an external texture expires when the task ends). The image pipeline has a variant whose binding is
-`texture_external`, sampled with `textureSampleBaseClampToEdge`; the browser does the YUV conversion. The colour
-adjustments apply unchanged. One presented frame is one draw: the picture, the shapes and the tracks are in the same
-pass (§4.2), so nothing renders twice.
+**The demuxer** is mediabunny (`mediabunny`, pinned exactly, MPL-2.0 unmodified, `NOTICE`), reading the signed link by
+byte ranges (`UrlSource`, its cache 64 MiB). On the demux path it starts no worker and uses no `eval` or WebAssembly
+(read in its source); the suite runs it under the app's CSP with no violation and a clean console (`film.spec.ts`).
+Its log goes to the app, never the console (`Logging.level`): a warning while a file is opened is a reason the file is
+not drawn exactly.
 
-Today each presented 1080p frame is copied into an 8.3 MB texture. Whether the import is truly zero-copy depends on
-the platform and decoder (a software-decoded frame is still uploaded by the browser); **not confirmed** on the
-owner's machine, and not confirmed on the e2e suite's software adapter. The signed media URL is same-origin
-(`media-src 'self'`), so the frame is origin-clean.
+**The table** is read one group of pictures at a time, by metadata-only packets (`EncodedPacketSink.packets(...,
+{ metadataOnly: true })`), the group the playhead is in and the next one when the feed crosses into it; the groups far
+from the playhead are let go (24 kept). A frame is `(pts, seq)`: its presentation time as an integer in the track's
+resolution and its place in decode order (mediabunny's `sequenceNumber`), unique even where two frames share a time.
+Nothing assumes a rate. A frame that ends at or before zero (an edit list's trimmed start) is decoded as a reference and
+never presented.
 
-**Chromium first** (owner, 2026-12-04; ADR 0018 names current Chrome and Edge as the supported target). R4's first
-box runs `importExternalTexture` and `copyExternalImageToTexture`, each on a `<video>` and on a `VideoFrame`, on
-Chromium with the owner's GPU and on the suite's software adapter, and writes the four results in the row. Both
-pipeline variants exist anyway (the copy variant is the paused path), so a result of "import fails on the software
-adapter" changes which variant the suite exercises, not the design. Other browsers are not tested by these rows:
-Rerun records WebGPU video as broken on Firefox and names a Safari bug, and nothing here answers either.
+**Edit lists** (measured on the test films in the suite's Chromium 159; `scripts/test_films.py` writes them, and FFmpeg's
+reading of each is its `<film>.json`): mediabunny applies the first non-empty edit and a leading empty edit to every
+timestamp. An H.264 file with B-frames starts at 0 (FFmpeg's edit list for the B-frame delay); a file whose edit list
+trims three frames presents frame 3 first, at 0; a leading empty edit of 0.5 s starts frame 0 at 0.5 s; each as FFmpeg
+presents it. An edit list of several edits makes mediabunny warn "Unsupported edit list: multiple edits are not
+currently supported. Only using first edit.", and the file keeps the element's path (§4.5).
 
-### 4.2 Tracks: interpolated on the GPU
+**The gate.** mediabunny is given the formats MP4, MOV, WebM and Matroska alone. Before anything is decoded,
+`VideoDecoder.isConfigSupported(config)` is asked, the track's rotation read (`getRotation`; a turned picture keeps the
+element's path, since the ring's textures are the coded size), and the frame's size held to the device's
+`maxTextureDimension2D`. Any of them refused keeps the element's path (§4.5). An opening is bounded to 30 s, and one
+file is opened at a time, so a log line of mediabunny's is the file's own.
+
+### 4.2 The decoder and the ring
+
+**Feeding** (`feed.ts` holds the rules as a pure function, `decoder.ts` runs them):
+
+- *Go on past the wanted frame until it comes out.* A decoder may hold frames back until it is fed further, and how far
+  is not known in advance; the feed does not stop at the wanted frame's sample.
+- *Cross into the next group.* The feed never stops at a group's end: the last frames of a group would stay inside the
+  decoder until a flush.
+- *No `flush()` on a step.* It is called once, when the file's last sample is fed, and the decoder is reset before
+  anything is fed after it.
+- *Back-pressure.* No chunk while `decodeQueueSize` holds 4; feeding resumes on the decoder's `dequeue` event.
+- *Restart* at the wanted frame's keyframe when the frame is behind where the decoder started, already out, or past the
+  group after the one being fed; and, while playing, when it is in the group after the one being fed: the clock does not
+  wait while the rest of a group is decoded, so a decoder slower than the film (a 4K file on a slow decoder) skips to the
+  clock's group and draws on from there instead of falling further behind. The keyframe is one the browser can start from: mediabunny's
+  `getKeyPacket(..., { verifyKeyPackets: true })` reads the packet's bitstream, and Chromium's decoder starts on an IDR
+  picture alone (measured on `open-gop.mp4`: started at an open group's I-frame, it made eight decoders and gave no
+  frame). A wanted frame that leads its keyframe in presentation order (an open group's leading B-frames) is decoded
+  from the group before. Going on across groups needs no such keyframe, and an open group's frames come out of it.
+- *At most 2 restarts for one frame* (`RESTARTS_PER_FRAME`, counted by the frame, reset when it comes out). A frame the
+  decoder still does not give fails the file, which keeps the element's path from the frame shown (§4.5); without the
+  bound a frame that never comes out made a decoder at every animation frame.
+- *A decoder closed on its own* by the browser reclaiming it (`QuotaExceededError`) is made again and fed from the
+  keyframe. Any other error of the decoder fails the file: Chromium reports a corrupt sample as "Decoding error.", and
+  every decoder made again stopped on the same sample (`lost-frame.mp4`, `broken.mp4`).
+
+**Matching outputs to frames.** Each chunk's timestamp is the frame's `pts` in the track's own units (and its duration
+too), which `VideoFrame` hands back unchanged, so a map from that integer to the frames fed under it (oldest first, for
+frames sharing a time) names each output with no rounding.
+
+**The ring** (`ring.ts`) holds slots made on the stage's device (`PictureStage.frameSlot`), each output copied into one
+(`writeFrameSlot`) and closed once its copy ends, so no decoder surface is held past its copy. **How a frame is copied**
+(`planes.ts`, `player.svelte.ts` `#copyOf`):
+
+- *As its planes*, the default: an I420 frame's Y, U and V, or an NV12 frame's Y and interleaved UV, read as they are
+  (`VideoFrame.copyTo` into a buffer the stage reuses) and written to `r8unorm` (and `rg8unorm`) textures; the picture's
+  shader (`picture-planes.fragment.wgsl`) converts them to RGB as it draws, by the matrix and range the frame's
+  `colorSpace` names (`yuvToRgb`: BT.601, BT.709 or BT.2020, limited or full range), a frame naming neither taken as
+  BT.601 limited range as Chromium's own copy takes it (the suite's films, whose frames name neither, draw within one
+  level of the browser's copy). Chroma is read on its own grid, each sample sited at the centre of the two luma pixels
+  a side it covers, as Chromium's copy draws it (an odd-sized VP9 film of two-pixel colour stripes, `odd.webm`, agrees
+  within a level to its last pixel). A copy that ends later holds its slot as coming, not held, until it ends; the
+  buffers planes are read into are kept, two a size at most.
+- *The browser's way* (`copyExternalImageToTexture` into an `rgba8unorm` slot) for every other frame: one with alpha
+  (I420A, NV12A), 10 or 12 bits, 4:2:2, 4:4:4 or RGB, one on the GPU (no format), one shown at another size than it is
+  coded (no square texels for the picture's grid) or at another size than the film's, one whose primaries are not
+  Rec. 709's or BT.601's or whose transfer is not their SDR curve (BT.2020, P3, PQ, HLG: the browser converts those
+  colours, the shader does not), or whose matrix is RGB; the rest of a film once a frame after its first needs another
+  copy than the first did (the ring is made again once, and the frame shown reached again into it); every frame once one frame's
+  planes could not be read (`copyTo` rejected: the ring is made again for it and the frame wanted decoded again, the
+  reason kept for the readout); and every frame of a film the browser decodes in hardware.
+- *Hardware decoding.* A film is asked for once with `hardwareAcceleration: 'prefer-hardware'`
+  (`VideoDecoder.isConfigSupported`); when it is supported, the decoder is configured so and its frames are copied the
+  browser's way, otherwise it is configured `prefer-software` and copied as planes. A hardware decoder's frames are on
+  the GPU, where `copyTo` reads them back to memory: the cost the planes save on a software frame. That cost was not
+  measured: the host measured has no hardware decoder for H.264 in Chromium (`isConfigSupported` answers no), so the
+  copy for it stays the browser's, a decision held until a host with one is measured.
+
+It is bounded in bytes: 256 MiB by default, a frame's bytes 1.5 a pixel as planes and 4 as RGBA (`slotBytes`): 86
+frames at 1080p and 21 at 4K as planes, 32 and 8 as RGBA, never fewer than 3; a ring is sized for the copy in force and
+made again when a frame needs another. A third of the slots are kept
+behind the playhead, because an annotator steps back: a step back inside the ring is a lookup, and with 300 slots 100
+of them decode nothing and the 101st decodes (`film.spec.ts`). An output outside the window is closed without a copy,
+and so is one an edit list trims. A slot whose write fails goes back to the spare ones, and the file keeps the
+element's path. The table's groups are let go far from every frame the ring holds and the one shown, never the group of
+one of them, so a burst of one-frame groups (a keyframe on every frame of a stretch) does not lose the long group
+beside it. On a device loss the ring is let go
+and made again on the new device, and the frame shown is decoded again (`onFramesLost`, `onFramesReady`).
+
+**A long jump shows no frames in between**: a frame that comes out on the way is drawn only within 3 frames of the
+target, counted in the table; otherwise the old frame stays, and the stage says it is decoding after 400 ms. A step
+shows its own frame and no other: a step back that is decoded again from its keyframe would otherwise draw the
+group's earlier frames on the way, and the next step would go on from a frame never shown.
+
+**Measured in the suite's Chromium 159** (software decoding, SwiftShader; `film.spec.ts`'s readings; every frame copied the browser's way, before the planes), 100 steps on and
+100 back:
+
+| Film | Ring | Steps decoded | p95 decoded | p95 from the ring |
+| --- | --- | --- | --- | --- |
+| 320×180 H.264, B-frames | 1,165 slots | 1–3 of 220 | 24–52 ms | 0.9–1.7 ms |
+| 320×180 VP9, uneven times | 1,165 slots | 1–3 of 220 | 10–52 ms | 0.8–1.2 ms |
+| 1080p H.264, B-frames, a keyframe every 60 | 32 slots | 21 of 200 | 262 ms | 0.7 ms |
+| 4K H.264, the same | 8 slots | 60 of 200 | 4.6 s | 126 ms |
+
+The queue never held more than 4 chunks in any of them. On a 2-hour 1080p film (25 fps, `scripts/test_films.py
+--long`), the first frame was drawn 4.1 s (MP4) and 1.6 s (WebM) after the page was asked for, the page itself
+included, and an exact frame 10 s before the end 0.4 s and 0.2 s after it was sought, with a JS heap of 17 to 21 MiB.
+**Measured on a real GPU** (an NVIDIA GPU on Linux arm64, Chromium 159, 2026-12-11; `VideoDecoder.isConfigSupported`
+answers no hardware decoder for H.264 there, so decoding is software and its frames are I420 in memory), 5 s at each
+rate and 100 steps on and 100 back, first with every frame copied the browser's way, then as its planes:
+
+| Film | Copy | Ring | 0.5× drawn / skipped / missed | 1× | 2× | Steps decoded | p95 decoded | p95 from the ring |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1080p H.264 | browser's | 32 slots | 74 / 0 / 0 | 146 / 1 / 10 | 268 / 25 / 25 | 33 of 200 | 201 ms | 0.5 ms |
+| 1080p H.264 | planes | 86 slots | 74 / 0 / 0 | 147 / 0 / 0 | 279 / 15 / 14 | 34 of 200 | 118 ms | 0.4 ms |
+| 4K H.264 | browser's | 8 slots | 75 / 0 / 14 | 147 / 0 / 29 | 103 / 192 / 49 | 81 of 200 | 354 ms | 0.5 ms |
+| 4K H.264 | planes | 21 slots | 74 / 0 / 14 | 146 / 1 / 27 | 235 / 60 / 57 | 61 of 200 | 206 ms | 0.5 ms |
+
+(`missed` counts animation frames, two to a film frame at 1× on a 60 Hz display.) **The browser's copy was the bound at
+4K**: over the 5 s at 2× the page's main thread was idle (a CPU profile: 5.9 s idle, 0.28 s in
+`copyExternalImageToTexture`), the decoder kept up (355 frames out), and with the copy stubbed out the page drew at
+60 Hz (301 animation frames, against 112 with it). One `copyExternalImageToTexture` of a 3840 × 2160 I420 frame in
+memory into `rgba8unorm` cost about 17 ms of the GPU process (60 copies, waited on); `VideoFrame.copyTo` into a buffer
+and three `writeTexture` of its planes into `r8unorm` about 2.6 ms. Copied as planes, the page draws at 60 Hz at 2× (300
+animation frames), and the skips left at 2× are the decoder's: it gives about 59 frames a second at 4K (295 in 5 s), just
+under the 60 the film needs. No more than one frame was open at once (`maxOpen`). A cold step at 4K decodes from its
+group's keyframe at that rate, a p95 of 206 ms, within 250 ms. A cold jump 7 s on, on a page that read nothing before, is
+2 requests (2.6 MiB) at 1080p and 1 (10.9 MiB) at 4K: mediabunny's reads are open-ended ranges, so there is no round
+trip left for its `parallelism` or prefetch to save, and neither is changed. The ring stays at 256 MiB, which holds 21
+frames at 4K as planes.
+
+### 4.3 The clock
+
+**Playing, the `<audio>` element is the clock**, its pitch kept at every rate (`preservesPitch`). Its `currentTime`
+moves in steps and is read late by as much as an animation frame, so the clock (`clock.ts`) runs at the wall clock
+times the rate and is pulled toward the element's word, a share of the difference that grows with the time since its
+last answer (`1 − e^(−t/0.25 s)`) when behind it and soon when ahead of it (`1 − e^(−t/0.05 s)`), never back; a
+difference past 0.25 s (a seek, a stall) is taken at once. After a press it stands at where playing began until the
+element's time first moves: the element's sound is slow to start (measured in the suite's Chromium at 1×: its time moved
+7 ms at the press, stood still, moved 12 ms, stood still for 50 ms, then went on in even steps), and a clock running from
+the press showed frames up to 90 ms of the film before their sound at 2×. It takes the output's latency off as film
+time, the latency times the rate (`AudioContext.outputLatency`, read once a press has let the page make a sound graph; 0
+before that), and never answers before where playing began. Clocks anchored on each change of the element's word instead
+jumped as the word did: in the suite's Chromium they skipped 7 of a 30 fps film's 90 frames in 3 s at 1×, each of them
+decoded in time. Each animation frame the frame of the table that holds the clock's moment is drawn when the ring holds
+it; the decoder is kept 8 frames ahead, paused as playing, or as many as the ring keeps after the playhead (5 in a ring of 8),
+since a want for more than it keeps is never met. With 3 ahead while paused, the suite's Chromium under load named
+frames before they were decoded at 1× (2 of some 90 in 3 s); with 8, none at 0.5×, 1× or 2× (`missed`). A frame
+whose whole time falls between two animation frames is passed, as on any display.
+
+**What the suite holds and what it reads.** How many frames are skipped or missed, the share of animation frames on the
+element's frame, and the clock's median error against the element depend on the animation-frame rate and the host's
+load, so the browser suite logs them as readings and holds none: a gate that moves with the load is a flaky gate. It
+holds what holds at any rate, judged against the animation frames that happened: a frame the clock named and the ring
+held when an animation frame ran is the one drawn at it, and the moment it drew is the clock's own answer
+(`film.spec.ts`); the clock's agreement with the element is held by `clock.test.ts` on a clock of its own.
+
+**Paused, the playhead is a frame, not a time.** A step goes to the frame beside the shown one in presentation order; a
+seek to the frame the time falls in; the element's clock is put a quarter of the way into the frame shown, so playing
+again starts on it. A label's time is the unit of the item's declared base (#95) whose start is nearest the frame's
+start.
+
+**The two zeros.** The element counts time on Chromium's demuxer's timeline, the frames on mediabunny's, each with
+the edit list applied by its own reader. They are not compared at run time: the element's earliest buffered moment
+is not the zero of its timeline (a sound's encoder priming is buffered from before zero, -21.3 ms on the B-frame film,
+and a file opened far from its start buffers only there), so a check on it refused good files. The suite holds both
+readers to FFmpeg's times on every test film (`film.spec.ts`: at every animation frame while playing, the frame drawn
+is the one whose time holds the element's less the latency), and a file either reader doubts keeps the element's path.
+
+**A pause stops the clock**, and the element is put inside the frame shown; playing again starts the clock where the
+element is, at once. **Playing, the ring follows the clock's frame**, not the frame drawn: a decoder that falls behind
+(a slow store, a 4K file on a slow decoder) draws the latest frame it holds before the clock's and is wanted at the
+clock's frame, so it catches up instead of filling the ring behind a still picture.
+
+A film with no sound is played by the same element, which plays the video file's (silent) timeline.
+
+### 4.4 Tracks: interpolated on the GPU
 
 Every pair of consecutive keyframes of every track is one static instance (64 B):
 
@@ -658,127 +828,28 @@ fragment shader is the quad SDF.
 - `tracks.ts` stays the single definition of the rules; a unit test compares the instances' evaluation with `boxAt`.
 - **On the label format.** A keyframe is a row whose `time_start` is its frame's number at the film's frame rate, its
   time base one over that rate (`docs/PUBLISHED-LABELS.md` § Time). A keyframe is on the playhead's frame exactly when
-  the two numbers are equal, so no tolerance decides it (`tracks.ts`). With a sample table (R11) frame `n` is drawn
-  at `pts[n]`. A track as one row with keyframe lists is a further label-format change and an open owner decision
+  the two numbers are equal, so no tolerance decides it (`tracks.ts`). On a decoded file the playhead is a frame of the
+  file's table, and a keyframe is the unit of that base whose start is nearest the frame's start (§4.3). A track as one row with keyframe lists is a further label-format change and an open owner decision
   (§11).
 
 At 20 tracks this saves well under a millisecond a frame (prepare p99 is 0.7 ms today). Its value is the shape: it
 removes the full `sync()` per presented frame and holds for thousands of tracks.
 
-### 4.3 Paused: the exact frame, from WebCodecs into a ring of textures
+### 4.5 Files the app does not draw exactly
 
-Today a frame step is `currentTime = middle of the next frame` at an assumed 25 fps until the rate is measured, and
-keyframes match within half a frame. That is approximately right, not exact, and for a variable-rate file it is
-arithmetic until a frame happens to be presented (`TemporalCanvas.svelte:283-289`, `timeline.ts:58-67`).
+A file of another format, with no video track, of a codec the browser's decoder refuses, with a timeline of several
+edits, a picture its file turns, or frames larger than the GPU's textures, keeps the `<video>` element's path; so does
+one whose decoding fails later (the decoder's error, a read that cannot be signed again, a frame that does not come
+out), from the frame shown. Its frames are copied into the stage as the element presents them, a step is a seek to the
+middle of the next frame at the declared rate, and the stage says "Frames are approximate for this video: <reason>",
+the library's own words its tooltip. Where the element decodes no picture either (`videoWidth` 0: HEVC in a Chromium
+without a platform decoder), the stage says "This video's picture cannot be shown in this browser: <reason>. Its sound
+plays." Only there do the assumed rate, the middle-of-frame seek and the half-frame tolerance remain.
+The explorer's player draws every video this way for now: it labels nothing.
 
-**The demuxer** reads the container's sample table from the same signed URL by Range requests. For each sample it
-gives: its place in decode order, its frame number `n` (its place in presentation order, from 0), its presentation
-time `pts[n]` and its duration as integers in the track's own timescale, and whether it is a keyframe. A frame is
-identified by its number; its time is read from the table, never the reverse. Nothing assumes a constant rate.
-
-**The gate is ours, not Rerun's.** Before the decoder is configured, `VideoDecoder.isConfigSupported(config)` is
-asked. An unsupported codec keeps the element path, and the stage says frames are approximate for this file. Rerun
-never asks: it configures and waits for the error callback. Asking first gives a clean fallback.
-
-**Feeding.** A decoder may hold frames back until it has been fed further, and how far is not known in advance.
-
-- *The needed look-ahead is unverified until the first output.* The codec's minimum (16 samples for H.264, 0 for
-  the others, Rerun's numbers) is a claim, not a fact, until the decoder has produced a frame since its last reset.
-  So after a seek or a reset the feed runs from the keyframe at or before the target, through the target, and **keeps
-  going past the minimum** until the target frame has come out, up to 25 samples beyond the minimum. An
-  underestimate then costs some decode work, not a frame that never arrives.
-- *Feeding crosses GOP boundaries.* When the samples of the target's GOP run out, the feed continues into the next
-  GOP. It never stops at a GOP's end: the last frames of a GOP would then stay inside the decoder until a flush.
-- *No `flush()` on a step.* A flush does release held frames, but the next chunk must then be a keyframe, which
-  would turn every step into a restart. `flush()` is called once, when the file's last sample has been fed, and the
-  decoder is reset before anything is fed after it.
-- *Back-pressure.* Nothing is fed while `decoder.decodeQueueSize` is above 4 (this design's number; Rerun has no
-  such bound and relies on its window alone); feeding resumes on the decoder's `dequeue` event. A long scrub cannot
-  queue hundreds of chunks.
-- *Steady state.* Once the target is out, the feed stops when the minimum is met. A forward step feeds one more
-  sample and usually finds its frame already in the ring.
-
-**The decoder can close on its own.** It is configured just in time, its state is checked before each feed, and it
-is rebuilt and fed from the last keyframe when found closed or unconfigured (Rerun: "We observed the decoder
-sometimes to enter into a closed or unconfigured state on its own"). It lives while the task is open: an annotator
-pauses for minutes, so it is not dropped after an idle frame.
-
-**Matching outputs to samples.** WebCodecs takes a timestamp in integer microseconds. Each chunk gets
-`round((pts − offset) × 10⁶ / timescale)`, and a map from that integer to the sample (a list, oldest first, for
-samples that share a time). Each output is looked up in the map, never taken in arrival order. The microsecond value
-is a key only; the frame's time is `pts[n]`.
-
-**The ring.** Each output frame is copied at once into a slot of a ring of `rgba8unorm` textures
-(`copyExternalImageToTexture`, sRGB, not premultiplied) and its `VideoFrame` is closed in the same callback.
-
-- No decoder surface is ever held, so the browser's unpublished limit on outstanding frames does not apply.
-- The ring is bounded **in bytes**: 256 MiB by default (this design's number, unmeasured; R11 measures and sets
-  it). Slots are `floor(budget / (width × height × 4))`: 30 at 1080p (8.3 MB a frame), 7 at 4K.
-- **Frames behind the cursor are kept**, a third of the slots, because an annotator steps back constantly. A step
-  back inside the ring is a lookup. Rerun drops every frame older than the cursor and resets the decoder on any
-  backward move ("super inefficient", its own words); that suits a viewer that plays forward.
-- An output that falls outside the ring's window (too far ahead when the ring is small) is closed without a copy.
-  Stepping onto such a frame later decodes again from its keyframe. The row reports how often that happens at 1080p
-  and at 4K.
-- A step back past the ring resets the decoder and decodes from the keyframe; the frames that pass on the way to the
-  target fill the "behind" slots, so the next steps back are lookups.
-- The ring is released when the task closes or the video starts playing.
-
-**Scrubbing shows a frame only if it is near the target**: a decoded frame is shown only when it is within
-**3 frames** of the target, counted in frames, not time; otherwise the stale frame stays, and a spinner appears
-after 400 ms. Without the 3-frame rule a long seek plays a film of the frames in between. A keyframe-only preview
-while the pointer moves is the one exception, shown dimmed and replaced by the exact frame when the pointer rests.
-
-Open points:
-- The demuxer. mediabunny 1.66.5 is pure TypeScript and MPL-2.0 (file-level copyleft; the repo is Apache-2.0, so the
-  owner accepts the licence or names another). Its behaviour under this CSP, and what it reports about edit lists,
-  are **not verified**; the row starts by checking both.
-- The signed media URL lives 300 s by default. The demuxer's Range requests take a fresh link from
-  `#lib/api/media-links.svelte.ts` when one expires (the canvas's own link renewal is WB-133, issue #61).
-- Worst-case exact seek is one GOP of decoding. No number until measured on the owner's films.
-
-### 4.4 The clock, and the hand-over between the two paths
-
-**While playing, the media element is the clock.** The cursor is each presented frame's `mediaTime` (video) or the
-element's `currentTime` (audio). Sound and picture stay in step because the browser keeps them so, and nothing is
-kept twice. Rerun's timeline clock is not adopted: it exists to keep many unrelated streams on one number, and it
-costs frame pacing, pitch-preserving rates and latency compensation, which a transcriber or a tracker notices.
-
-**When paused, the clock is a number, not a time.** On video it is the frame number `n`; the time is `pts[n]`. On
-audio it is a sample number. Two annotators on two machines then get the same answer to "which frame is this
-keyframe on".
-
-**The two paths count time from different zeros.** The element applies the container's edit list and reports time
-on its own presentation timeline. The sample table holds raw presentation times in the track's timescale, which
-often start above zero (B-frames delay the first frame) and may be trimmed or delayed by an edit list. So the
-hand-over has a stated rule:
-
-1. `offset` is the track time the element shows at its time zero: from the edit list where the file has one (the
-   media time of its first non-empty edit, less any leading empty edit converted to track units), otherwise the
-   smallest PTS in the track.
-2. The element's time for frame `n` is `e[n] = (pts[n] − offset) / timescale` seconds.
-3. **Pause to frame**: `n` is the frame whose `e[n]` is nearest the last presented `mediaTime`. If the distance is
-   more than a quarter of that frame's duration, the mapping is wrong for this file: the paused path is not used,
-   the element path stays, and the stage says frames are approximate. It fails closed, never one frame off in
-   silence.
-4. **Frame to play**: playing from frame `n` seeks the element to a time inside frame `n` (its start plus a quarter
-   of its duration) and starts it.
-
-**The test** (R11) runs on four files, every frame carrying its own number as a block code in its pixels: an H.264
-MP4 with B-frames (first PTS above zero and the usual edit list), an MP4 whose edit list trims its first frames, an
-MP4 with a leading empty edit, and a variable-rate VP9 WebM. For 20 seeded positions in each: play, pause, and read
-the number from the element's frame and from the paused path's ring; they are equal. Step one forward and one back;
-the numbers are `n + 1` and `n − 1`. Play again; the first presented frame is `n`. How the two edit-list files are
-produced by the fixture is the row's first task (not verified that PyAV's muxer can write them).
-
-### 4.5 Colour: the three paths agree
-
-A playing frame (an external texture from the element), a paused frame (copied from a `VideoFrame`) and a still
-must show the same values for the same pixel, or the picture shifts when the annotator pauses. The browser converts
-on both video paths; this design writes no YUV shader. Both video paths hand the shader encoded sRGB and both
-minify with plain bilinear on encoded values, so they match each other by construction; that is still a claim until
-run, so R11 tests it on a clip of known colour bars (playing against paused, within 2/255 a channel). Sources with
-more than 8 bits or HDR are shown as the browser tone-maps them and are not called supported.
+**Colour.** The browser converts YUV to RGB on the copy (`copyExternalImageToTexture`, sRGB, not premultiplied), as it
+does for a still, so a paused frame and a playing one are the same pixels: they are the same texture. Sources with more
+than 8 bits or HDR are shown as the browser tone-maps them and are not called supported.
 
 ## 5. Audio
 
@@ -862,7 +933,7 @@ travel (bytes, not base64 in JSON), and how a pixel picks its bucket (anchored, 
 spectrogram, so there is nothing there to check this against.
 
 Why not a GPU FFT as the base: it needs the PCM in the browser. Three hours at 16 kHz mono is 173 M samples (346 MB as
-int16), `decodeAudioData` cannot stream, and a WebCodecs audio path needs the same demuxer as §4.3. `derive` already
+int16), `decodeAudioData` cannot stream, and a WebCodecs audio path needs the same demuxer as §4.1. `derive` already
 decodes with PyAV for the viewer, a decode slot and an address-space limit each (ADR 0043).
 
 - **Tiles**: mel magnitudes in dB as bytes, 96 bins × 4,096 columns a tile (393 KB raw), levels halving in time and
@@ -887,7 +958,8 @@ every item. One fixed tick cannot be exact for all media: at 1/48,000 s a 30000/
 44.1 kHz sample is 1.088 ticks, so times stored in it would still need a tolerance. Rerun keeps each video's times as
 integers in that track's timescale, and so does this design:
 
-- An item has one **time base**: `timescale` (integer units a second) and, for video, the `offset` of §4.4.
+- An item has one **time base**: `timescale` (integer units a second); a video's frames are read on mediabunny's
+  timeline, the edit list applied (§4.1).
   - *Audio item*: the timescale is the stream's sample rate (from the peaks answer). A time is a **sample number**.
   - *Video item*: the timescale is the video track's own (from the sample table, R11). A time is `pts[n]`, and the
     frame is its **frame number** `n`. The film's waveform lane converts from its own sample rate in the shader,
@@ -1024,7 +1096,7 @@ readings or the code. The last column names the row that must meet the line.
 
 The pan and zoom budget is not better than today; pixi already meets it. The budgets that change are open, edit, scale
 and the per-frame work of video and audio. Two numbers the paused video path introduces are not budgets yet: the
-ring's 256 MiB and the decode queue's bound of 4 (§4.3) are this design's starting values, and R11 measures and sets
+ring's 256 MiB and the decode queue's bound of 4 (§4.2) are this design's starting values, and R11 measures and sets
 them.
 
 ## 7. Agent-first
@@ -1131,7 +1203,7 @@ tests. For calibration, the three existing TypeGPU renderers are 2,250 lines for
 | M7 | **pixi removed**: `media/image/pixi.ts` and with it the `pixi.js/unsafe-eval` import, the dependency, `perf.ts`'s pixi paths, the labels' canvas (`image-stage-labels`), CLAUDE.md's rule, `docs/PERFORMANCE.md` | about −5,000, +150 | Low once M3–M6 are in |
 | M8 | The timeline renderer on integer time, the waveform texture with its anchored ladder, binary peaks, merged blocks and the density strip | ~1,300 + ~100 Python | Medium: the ladder shader and the 64-bit subtraction are uncompiled |
 | M9 | Tracks on the GPU | ~350 | Low |
-| M10 | WebCodecs exact frames: the sample table, feeding, the texture ring, the hand-over to and from the element | ~1,400 | **High**: codecs, a new dependency, two decoders agreeing on a frame, an unverified look-ahead, a decoder that closes itself, edit lists |
+| M10 | WebCodecs exact frames: the sample table, feeding, the texture ring, the sound's clock (path A′, ADR 0045) | ~1,400 | **High**: codecs, a new dependency, two decoders agreeing on a frame, an unverified look-ahead, a decoder that closes itself, edit lists |
 | M11 | Spectrogram tiles | ~500 Python + ~500 | Medium: server cost unmeasured |
 | M12, not chosen | Agent-first review: threshold, bulk verdicts, typed overlays, virtualised lists, dashes if they hold | ~1,000 | Medium: reaches into the controller |
 | M13, not chosen | Masks as an RLE column | ~400 across Python and TS | Medium: changes the published schema |
@@ -1325,9 +1397,9 @@ Depends on: R5, R9.
 Depends on: R4, R9. Owner first: accept mediabunny's MPL-2.0, or name another demuxer.
 - [ ] The demuxer runs under the app's CSP with a clean console, and what it reports about edit lists is written
       down (checked before anything else is built).
-- [ ] The hand-over test of §4.4 passes on its four files: at 20 positions each, the paused frame's number equals
-      the element's; one step forward and back gives `n + 1` and `n − 1`; play resumes on frame `n`. A file whose
-      mapping is off by more than a quarter frame keeps the element path and says so.
+- [ ] On its four files, at 20 positions each, played at 0.5, 1 and 2×: the frame drawn is the one the clock names
+      (§4.3), it stays on pause, one step forward and back gives `n + 1` and `n − 1`, and playing again starts on `n`.
+      A file whose clock is off the frames' by more than a quarter frame keeps the element path and says so.
 - [ ] Feeding: a test steps 300 frames forward one at a time on H.264 with B-frames, across at least 3 GOP
       boundaries, and counts 0 restarts from a keyframe and 0 `flush()` calls before the last sample; the last
       frame of the file is reached, by the one flush at the end.
@@ -1406,7 +1478,7 @@ R13 after R9.
 
    | Change | Today | What the renderer does meanwhile |
    |---|---|---|
-   | A track as one row with keyframe lists | one row a keyframe, sharing `group` | groups and sorts the rows at load, as `tracks.ts` does (§4.2) |
+   | A track as one row with keyframe lists | one row a keyframe, sharing `group` | groups and sorts the rows at load, as `tracks.ts` does (§4.4) |
 
    Each of the three names the format's version (`annotation.format_version` in the two tables' schema metadata,
    `format_version` in the draft; `docs/PUBLISHED-LABELS.md` § The format's version), so any of these changes moves it
@@ -1432,18 +1504,18 @@ R13 after R9.
   `setTrackDisplay` and its doc comment, not the controller lines between. The media study read the chain and
   reports two renders a frame, also unmeasured.
 - **TypeGPU's `write` cost with the JIT off**: taken from the comment in `gpu/webgpu.ts`, not measured.
-- **`importExternalTexture`**: whether it is zero-copy on the owner's platform, and whether the e2e suite's software
-  adapter supports it. Not run. R4 copies each frame (§3) and #72 decides it.
+- **`importExternalTexture`**: not used (ADR 0045 draws every frame from the ring); whether it is zero-copy was not
+  measured.
 - **The cost of `copyExternalImageToTexture` per decoded frame**, and whether WebCodecs frames arrive GPU-backed: no
-  measurement in Rerun's source and none taken. It bounds the paused path's step time (§4.3).
+  measurement in Rerun's source and none taken. It is inside the step times #72 records (§4.2).
 - **The ring's size** (256 MiB, a third behind the cursor) and the **`decodeQueueSize` bound** (4): this design's
   numbers, not measured and not from any source.
 - **How far a decoder must be fed before it emits** on Chromium for the owner's files: Rerun's 16 for H.264 is its
-  own workaround for "Safari and Chrome on mac"; §4.3 treats it as unverified by design.
-- **The hand-over rule of §4.4.** That Chromium's `mediaTime` equals `(pts − offset) / timescale` for every file is
-  the rule's premise and was not run; Chromium's handling of edit lists was not read. Whether a frame callback fires
-  after a paused seek on Chromium was not run (the code's own comment says not on every browser). What mediabunny
-  reports about edit lists was not read. Whether PyAV can write the two edit-list test files was not checked.
+  own workaround for "Safari and Chrome on mac"; §4.2 feeds until the frame is out, so no number is assumed.
+- **The two zeros of §4.3.** Chromium's demuxer was not read; its timeline is compared with mediabunny's on the test
+  films only, by their earliest buffered moment, and on the owner's films not at all. What mediabunny does with edit
+  lists is read in its source and measured on the test films (§4.1); the films' edit lists are written by
+  `scripts/test_films.py` into the MP4 boxes, since PyAV's muxer writes only FFmpeg's own.
 - **`copyExternalImageToTexture` into `r8unorm`** and **`VERTEX | STORAGE` on one buffer**: from my knowledge of the
   WebGPU specification, not checked against it today.
 - **`maxTextureDimension2D`**: read on the adapters (2026-12-10): 16384 on the owner's GB10, 8192 on the e2e suite's
@@ -1462,8 +1534,8 @@ R13 after R9.
   unknown). Its Firefox (#11009) and Safari (#12788) video issues were not opened, only the TODO lines that name
   them.
 - **The stroke join cut** has no working precedent anywhere I or the studies looked; nothing was prototyped.
-- **The sRGB handling of `importExternalTexture`** (that its default returns encoded sRGB) and that a copied
-  `VideoFrame` matches it: from my knowledge of the specification, not run. R11's colour-bar test is the check. R4's
+- **That a copied `VideoFrame` matches a still's colour**: from my knowledge of the specification, not run (with one
+  path for a video, playing and paused frames are the same texture, so the two video paths cannot disagree). R4's
   checker grey is run: 188/255 (`canvas.spec.ts`).
 - **The 4-pixel merge on a lane**: Rerun's rule read from its source; its cost in the browser at 50,000 spans is an
   estimate.
@@ -1483,11 +1555,11 @@ R13 after R9.
 | 6 | Device loss: confirmed absent, same gap (eframe/egui-wgpu) | **Adopted.** §1.4 row and §12 say so. |
 | 7 | The commit is 0.44.0, not 0.45.0 | **Adopted.** §1.4 names 0.44.0, the newest changelog heading at that commit. |
 | 8 | Quads: non-instanced `vertex_index / 6`, or measure both | **Adopted, both halves.** §2.4: non-instanced is the default and the one mechanism; R5 measures the instanced form once and keeps the faster. Measured in R5, not R1: R1 is the pixi baseline and there is no quad code to measure until R5. |
-| 9 | Feed ahead (16 samples for H.264) or flush and restart: name which | **Adopted, on the deeper reading of what Rerun feeds.** §4.3: the minimum ahead is unverified until the first output, so the feed continues past it and across GOP boundaries; no `flush()` on a step, one at the end. R11's box counts restarts and flushes. |
-| 10 | The decoder can close on its own; integer-µs timestamps; asynchronous output on Firefox | **Adopted.** §4.3: just-in-time configure and rebuild; outputs matched through a map keyed by integer microseconds; frame times kept in the track's own timescale. R11's boxes. |
-| 11 | Firefox WebGPU video is broken in Rerun: test first | **Answered by the owner's "Chromium first".** §4.1: R4's first box runs both calls on both sources on Chromium (the owner's GPU and the software adapter). Firefox and Safari are not tested by these rows. |
-| 12 | Bound the cache of live `VideoFrame`s and say what happens at the bound | **Adopted by removing the cache of live frames.** §4.3: each `VideoFrame` is copied into a texture ring and closed in its output callback, so none is held and the browser's limit does not apply. The ring is bounded in bytes. |
-| 13 | The 3-frame tolerance beside the 400 ms rule | **Adopted.** §4.3 and R11. The keyframe-only preview while the pointer moves is kept as a marked exception. |
+| 9 | Feed ahead (16 samples for H.264) or flush and restart: name which | **Adopted, on the deeper reading of what Rerun feeds.** §4.2: the minimum ahead is unverified until the first output, so the feed continues past it and across GOP boundaries; no `flush()` on a step, one at the end. R11's box counts restarts and flushes. |
+| 10 | The decoder can close on its own; integer-µs timestamps; asynchronous output on Firefox | **Adopted.** §4.2: just-in-time configure and rebuild; outputs matched through a map keyed by integer microseconds; frame times kept in the track's own timescale. R11's boxes. |
+| 11 | Firefox WebGPU video is broken in Rerun: test first | **Answered by the owner's "Chromium first".** R4's first box ran both calls on both sources on Chromium (the owner's GPU and the software adapter); ADR 0045 then took the copy alone. Firefox and Safari are not tested by these rows. |
+| 12 | Bound the cache of live `VideoFrame`s and say what happens at the bound | **Adopted by removing the cache of live frames.** §4.2: each `VideoFrame` is copied into a texture ring and closed in its output callback, so none is held and the browser's limit does not apply. The ring is bounded in bytes. |
+| 13 | The 3-frame tolerance beside the 400 ms rule | **Adopted.** §4.2 and #72. The keyframe-only preview while the pointer moves is not built. |
 | 14 | A pixel tolerance with nearest-hit snapping | **Adopted.** §2.7: 5 CSS pixels; containing shapes first by area, then near misses by distance. R3's box. |
 | 15 | The delta batch changes draw order | **Adopted as an accepted cost, in writing.** §2.6: the base is ordered large-under-small; a dirty row sits above it until the idle fold. Not adopted: a strict order key for the delta, which costs draw calls per dirty row; open with the owner (§11, open item 4). |
 | 16 | Fill edges: no Rerun evidence; MSAA is where Rerun's worst workaround lives | **Adopted.** §2.10 says both; R5's pixel tests are the evidence. |

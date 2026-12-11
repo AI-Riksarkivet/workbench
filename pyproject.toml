@@ -28,6 +28,9 @@ extra-build-variables = { lance-graph = { RUSTUP_TOOLCHAIN = "1.90.0" } }
 members = ["packages/*", "services/*"]
 
 [dependency-groups]
+# What `scripts/test_films.py` writes the browser suite's test films with, alone: the gate writes them in a container
+# synced with this group only (`.dagger/main.go`'s `films`).
+films = ["av>=19.0.2", "numpy", "pydantic>=2.7"]
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.25",

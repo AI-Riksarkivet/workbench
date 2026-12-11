@@ -31,17 +31,25 @@ export const bindGroupLayout = tgpu.bindGroupLayout;
 
 /**
  * The entries of `layout` as a shader body's externals, each by its key, with `also` beside them:
- * `$uses(bound(layout, { toClip }))`. An entry is named only while TypeGPU resolves the body (in any other moment its
+ * `$uses(bound(layout, { toClip }))`; several layouts, each a bind group of its own, as an array. An entry is named only while TypeGPU resolves the body (in any other moment its
  * value is the GPU's, and asking for it throws), so each is a getter it reads then.
  */
 export function bound<E extends Record<string, TgpuLayoutEntry | null>>(
-	layout: TgpuBindGroupLayout<E>,
+	layout: TgpuBindGroupLayout<E> | readonly TgpuBindGroupLayout[],
 	also: Record<string, unknown> = {},
 ): Record<string, unknown> {
 	const externals: Record<string, unknown> = { ...also };
-	const entries = layout.$ as Record<string, unknown>;
-	for (const key of Object.keys(layout.entries))
-		Object.defineProperty(externals, key, { enumerable: true, get: () => entries[key] });
+	const layouts: readonly TgpuBindGroupLayout[] = Array.isArray(layout)
+		? layout
+		: [layout as TgpuBindGroupLayout];
+	for (const each of layouts) {
+		const entries = each.$ as Record<string, unknown>;
+		for (const key of Object.keys(each.entries)) {
+			// A shader names each external once: a second under the same key would stand in for the first unseen.
+			if (Object.hasOwn(externals, key)) throw new Error(`the external '${key}' is named twice`);
+			Object.defineProperty(externals, key, { enumerable: true, get: () => entries[key] });
+		}
+	}
 	return externals;
 }
 

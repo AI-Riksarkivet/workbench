@@ -176,10 +176,11 @@ func (m *Workbench) FrontendCheck(
 }
 
 // AppEndToEnd runs the app's Playwright suite (frontend/app/e2e) on the BUILT app, behind `edge.ts` with its mock issuer
-// and services, in Microsoft's Playwright image with the workspace's bun beside it.
+// and services, in Microsoft's Playwright image with the workspace's bun beside it. The suite's test films are written
+// for it by `films`, beside the stamp the suite's global set-up checks (`frontend/app/e2e/global-setup.ts`).
 func (m *Workbench) AppEndToEnd(
 	ctx context.Context,
-	// +ignore=["**/node_modules", "**/.svelte-kit", "**/build", "**/test-results", ".git", "**/.venv"]
+	// +ignore=["**/node_modules", "**/.svelte-kit", "**/build", "**/test-results", ".git", "**/.venv", "frontend/app/e2e/films"]
 	// +defaultPath="/"
 	src *dagger.Directory,
 ) (string, error) {
@@ -187,11 +188,30 @@ func (m *Workbench) AppEndToEnd(
 		WithFile("/usr/local/bin/bun", dag.Container().From(BunImage).File("/usr/local/bin/bun")).
 		WithMountedCache("/root/.bun/install/cache", dag.CacheVolume("workbench-bun")).
 		WithDirectory("/src", src).
+		WithDirectory("/src/frontend/app/e2e/films", m.films(src)).
 		WithWorkdir("/src/frontend").
 		WithExec([]string{"bun", "install", "--frozen-lockfile"}).
 		WithEnvVariable("CI", "1").
 		WithExec([]string{"bun", "--cwd=app", "run", "test:e2e"}).
 		Stdout(ctx)
+}
+
+// films are the browser suite's test films (`scripts/test_films.py`), written by PyAV in a container synced with the
+// lock's `films` group alone. Its inputs are the script and the workspace's manifests and lock, so the step is answered
+// from Dagger's cache until one of them changes, and the films are never kept in git.
+func (m *Workbench) films(src *dagger.Directory) *dagger.Directory {
+	inputs := dag.Directory().WithDirectory("/", src, dagger.DirectoryWithDirectoryOpts{
+		Include: []string{"pyproject.toml", "uv.lock", "scripts/test_films.py", "packages/*/pyproject.toml", "services/*/pyproject.toml"},
+	})
+	return dag.Container().From(UvImage).
+		WithMountedCache("/root/.cache/uv", dag.CacheVolume("workbench-uv")).
+		WithEnvVariable("UV_LINK_MODE", "copy").
+		WithEnvVariable("UV_PROJECT_ENVIRONMENT", "/opt/films").
+		WithDirectory("/src", inputs).
+		WithWorkdir("/src").
+		WithExec([]string{"uv", "sync", "--frozen", "--only-group", "films"}).
+		WithExec([]string{"uv", "run", "--frozen", "--no-sync", "python", "scripts/test_films.py", "/out"}).
+		Directory("/out")
 }
 
 // FgaTest validates the authorization model, runs its own tests (model.fga.yaml), and refuses a model.json that is not
