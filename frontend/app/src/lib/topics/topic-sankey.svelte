@@ -115,15 +115,18 @@
 			<Chart data={graph}>
 				<Svg>
 					<Sankey nodeWidth={10} nodePadding={6} nodeAlign="justify">
-						{#snippet children({ nodes, links }: { nodes: FlowNode[]; links: FlowLink[] })}
+						{#snippet children(laidOut)}
+							<!-- layerchart's Sankey is not generic: it hands back the graph's own nodes and
+                   links with the layout's positions, typed as plain records. -->
+							{@const { nodes, links } = laidOut as { nodes: FlowNode[]; links: FlowLink[] }}
 							{#each links as link (`${link.source.key}→${link.target.key}`)}
 								<Link
 									sankey
 									data={link}
 									fill="none"
 									stroke={nodeFill(link.target)}
-									stroke-opacity={hovered === link.target.key ? 0.65 : 0.3}
-									stroke-width={Math.max(1, link.width ?? 0)}
+									strokeOpacity={hovered === link.target.key ? 0.65 : 0.3}
+									strokeWidth={Math.max(1, link.width ?? 0)}
 								/>
 							{/each}
 							{#each nodes as node (node.key)}

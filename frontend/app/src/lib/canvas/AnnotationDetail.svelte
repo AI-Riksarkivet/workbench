@@ -1,7 +1,15 @@
 <script lang="ts">
 	// Single-annotation inspector/editor. Controlled: edits route through the controller
 	// (canvas and overlay updated together).
-	import { Check, X, RotateCcw, ChevronUp, ChevronDown, Link2, Link2Off } from '@lucide/svelte';
+	import {
+		Check,
+		X,
+		RotateCcw,
+		ChevronUp,
+		ChevronDown,
+		LinkHorizontal,
+		LinkHorizontalOff,
+	} from '@lucide/svelte';
 	import { Badge } from '@riksarkivet/ui/badge';
 	import { Button } from '@riksarkivet/ui/button';
 	import { Input } from '@riksarkivet/ui/input';
@@ -298,7 +306,7 @@
 							title="Link this annotation to another — then click the target"
 							onclick={() => controller.toggleLinkMode(name)}
 						>
-							<Link2 class="size-3.5" />
+							<LinkHorizontal class="size-3.5" />
 							{name}
 						</Button>
 					{/each}
@@ -327,7 +335,7 @@
 							data-testid="unlink"
 							onclick={() => controller.removeLink(link)}
 						>
-							<Link2Off class="size-3.5" />
+							<LinkHorizontalOff class="size-3.5" />
 						</Button>
 					</div>
 				{/each}

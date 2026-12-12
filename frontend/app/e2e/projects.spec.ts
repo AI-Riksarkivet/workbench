@@ -141,13 +141,13 @@ test('a project is created from a template, its whole ontology in one document',
 
 	// The next project starts from a blank task: the YAML view's task is not carried into it.
 	await page.getByRole('button', { name: 'New project' }).click();
-	await page.getByRole('button', { name: 'Task template' }).click();
+	await page.getByRole('combobox', { name: 'Task template' }).click();
 	await page.getByRole('option', { name: 'custom (define in YAML)' }).click();
 	await page.getByLabel('Slug').fill('scratch');
 	await page.getByRole('button', { name: 'Create project' }).click();
 	await expect(page.getByRole('link', { name: /scratch/ })).toBeVisible();
 	await page.getByRole('button', { name: 'New project' }).click();
-	await expect(page.getByRole('button', { name: 'Task template' })).toContainText(
+	await expect(page.getByRole('combobox', { name: 'Task template' })).toContainText(
 		'custom (type your own classes)',
 	);
 	await page.getByLabel('Slug').fill('seals');
@@ -800,7 +800,7 @@ test('task YAML that does not parse names each error once and blocks the create'
 	await page.goto('/projects');
 	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByLabel('Slug').fill('broken');
-	await page.getByRole('button', { name: 'Task template' }).click();
+	await page.getByRole('combobox', { name: 'Task template' }).click();
 	await page.getByRole('option', { name: 'custom (define in YAML)' }).click();
 
 	await page

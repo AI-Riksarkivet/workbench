@@ -891,7 +891,10 @@ test('on the element’s path, a frame the video presents after the press, befor
 		Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
 			...time,
 			set(this: HTMLMediaElement, value: number) {
-				if (!race.slow) return time?.set?.call(this, value);
+				if (!race.slow) {
+					time?.set?.call(this, value);
+					return;
+				}
 				setTimeout(() => {
 					race.slow = false;
 					race.held = false;

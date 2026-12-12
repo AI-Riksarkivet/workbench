@@ -18,7 +18,6 @@
 	import { onMount, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Button } from '@riksarkivet/ui/button';
 	import { Badge } from '@riksarkivet/ui/badge';
 	import { Dialog } from '@riksarkivet/ui/dialog';
 	import { ResizableSplit } from '@riksarkivet/ui/resizable-split';

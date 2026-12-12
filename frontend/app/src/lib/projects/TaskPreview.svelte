@@ -6,7 +6,7 @@
 	// CONTROL surfaces, not the canvas — pixels come from the item, and the contract is what a
 	// template decides.
 	import { Badge } from '@riksarkivet/ui/badge';
-	import { Link2, Square, SquareDashed, Timer, Waypoints } from '@lucide/svelte';
+	import { LinkHorizontal, Square, SquareDashed, Timer, Waypoints } from '@lucide/svelte';
 	import { previewModel } from './task-preview.ts';
 	import type { TaskDraft } from './task-yaml.ts';
 
@@ -106,7 +106,7 @@
 					<span
 						class="border-border bg-background inline-flex items-center gap-1 rounded border px-1.5 py-0.5"
 					>
-						<Link2 class="size-3" />
+						<LinkHorizontal class="size-3" />
 						{rel.name}
 						<span class="text-muted-foreground">{rel.from.join('/')} → {rel.to.join('/')}</span>
 					</span>

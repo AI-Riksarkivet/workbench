@@ -6,7 +6,7 @@
 	// each one action on the canvas's undo stack; while one is left the item is not offered for submitting. An item in
 	// review that the project's judge has read shows what it flagged, each flagged label a button that selects it, and
 	// sending a flagged item back asks whether the flag was right (ADR 0026).
-	import { Check, CheckCheck, CornerUpLeft, Hand, Send, Trash2, Undo } from '@lucide/svelte';
+	import { Check, CheckCheck, CornerUpLeft, Hand, Send, Trash, Undo } from '@lucide/svelte';
 	import { Button } from '@riksarkivet/ui/button';
 	import { cn } from '@riksarkivet/ui/utils';
 	import { askJudgeAfterSubmit } from '#lib/projects/judge.ts';
@@ -279,7 +279,7 @@
 				data-testid="remove-all-proposals"
 				onclick={() => controller.removeAllProposals()}
 			>
-				<Trash2 class="size-3.5" /> Remove all ({blockers.proposals})
+				<Trash class="size-3.5" /> Remove all ({blockers.proposals})
 			</Button>
 		</div>
 	{/if}

@@ -32,11 +32,11 @@
 	},
 	"dependencies": {
 		"apache-arrow": "^21.2.0",
-		"valibot": "^1.4.2"
+		"valibot": "^1.6.0"
 	},
 	"devDependencies": {
 		"@workbench/config": "workspace:*",
 		"typescript": "^6.0.3",
-		"vitest": "^4.1.10"
+		"vitest": "^5.1.2"
 	}
 }

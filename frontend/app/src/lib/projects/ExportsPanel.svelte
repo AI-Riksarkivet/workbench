@@ -11,7 +11,7 @@
 	import { Card } from '@riksarkivet/ui/card';
 	import { Input } from '@riksarkivet/ui/input';
 	import { Select } from '@riksarkivet/ui/select';
-	import { Plus, RotateCcw, Trash2, Upload } from '@lucide/svelte';
+	import { Plus, RotateCcw, Trash, Upload } from '@lucide/svelte';
 
 	import {
 		addExportTarget,
@@ -154,7 +154,7 @@
 										}),
 									)}
 							>
-								<Trash2 class="size-3.5" />
+								<Trash class="size-3.5" />
 							</Button>
 						{/if}
 					</span>

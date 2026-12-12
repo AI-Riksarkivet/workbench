@@ -90,7 +90,7 @@ Three things found while reading the app:
 | Audio: the viewer answers ≤ 360,000 buckets of 3 bytes (100 a second up to an hour, so a 3-hour file gets 33 a second), base64 inside JSON; the app builds the pyramid in floats with `pow`/`log10`; every draw rebuilds every rectangle into a `number[]`. (Replaced by WB-151, #70: §5.1 and §5.3 as built) | `waveform/peaks.ts`, `strip.ts` `stripRects`, CLAUDE.md § viewer peaks, all at `ea01e1fc` |
 | There is no spectrogram anywhere today | grep of `frontend/app/src`, `docs`, CLAUDE.md |
 | Each TypeGPU canvas makes and destroys its own device. (No longer: every canvas is a surface on the app's one device, `gpu/core`) | `gpu/webgpu.ts` `acquireGpuCanvas`, `rects.ts` `destroy`, at `ea01e1fc` |
-| TypeGPU is already bypassed on the hot path: `writeVertices` writes through `device.queue` because TypeGPU's `write` keeps a host-side shadow copy; `root.unwrap` at `gpu-scatter.svelte:655`; JIT disabled for the CSP; a 29-line patch to `fnCore.js` | `gpu/webgpu.ts`, `frontend/patches/typegpu@0.12.11.patch` |
+| TypeGPU is already bypassed on the hot path: `writeVertices` writes through `device.queue` because TypeGPU's `write` keeps a host-side shadow copy; `root.unwrap` at `gpu-scatter.svelte:655`; JIT disabled for the CSP; a 29-line patch to `fnCore.js` | `gpu/webgpu.ts`, `frontend/patches/typegpu@0.12.12.patch` |
 | CSP: `default-src 'self'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; script-src 'self' 'sha256-…'`. No `unsafe-eval`, no `wasm-unsafe-eval`. The "shim" is the import `pixi.js/unsafe-eval` in `media/image/pixi.ts`, which replaces pixi's `new Function` | `frontend/app/vite.config.ts:152-162`, built `index.html` |
 | Label wire schema: `x,y,width,height,rotation,confidence,uncertainty` float32; `time_start,time_end` int64 and `time_base_num,time_base_den` int32 (label format 2); `polygon` list<float32>; `label` a dictionary of strings (label format 3); `shape_type,status,group,source,mask,…` plain strings | `services/annotator/src/annotator/annotations/schema.py:293-328`, `work.py:188` |
 
@@ -179,7 +179,7 @@ the files myself. The crates have moved: `crates/ui_tools/re_renderer`,
 Evidence for keeping it:
 - It is already the house rule (CLAUDE.md § Every canvas draws with WebGPU only) and about 2,250 lines use it (atlas
   1,138, graph 689, thumbs 279, rects 141).
-- 0.12.11 has what this design needs: `initFromDevice`, an `externalTexture` layout entry, stencil and multisample
+- 0.12.12 has what this design needs: `initFromDevice`, an `externalTexture` layout entry, stencil and multisample
   state, compute pipelines, indirect draws (checked in the installed `.d.ts`).
 - A typed struct schema is the one thing that prevents a class of silent bugs (a shader reading a field at the wrong
   byte offset), and this design has about a dozen structs.

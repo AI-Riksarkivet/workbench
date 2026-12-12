@@ -29,8 +29,8 @@ const (
 	// The bun the frontend workspace's lock was written by.
 	BunImage = "oven/bun:1.4.2"
 	// The browsers the app's Playwright suite runs in: Microsoft's image for the @playwright/test the lock resolves
-	// (1.65.1), so the browser revision is the one the runner expects. Pinned by digest.
-	PlaywrightImage = "mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579"
+	// (1.66.0), so the browser revision is the one the runner expects. Pinned by digest.
+	PlaywrightImage = "mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"
 	// The OpenFGA server the offline suite asserts authorization outcomes against (tests/openfga.py), and its CLI for the
 	// model's own tests. `make openfga` exports the server binary from the same image for a developer box.
 	OpenfgaImage = "openfga/openfga:v1.18.3"

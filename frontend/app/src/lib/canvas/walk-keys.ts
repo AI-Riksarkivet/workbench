@@ -16,6 +16,20 @@ const OWN_KEYS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 /** What owns its keys, wherever it is: a menu, a listbox, a combobox, a dialog. */
 const KEY_OWNERS =
 	'[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"], dialog';
+/** What, on the page, holds every key while it is open. A combobox counts only while its list is out: a closed one is
+ *  a select's trigger (bits-ui gives every `Select.Trigger` the role), which a page may carry at all times. A layer
+ *  bits-ui is closing (`data-state="closed"`, kept in the page for its exit animation) holds none: a key pressed just
+ *  after a popover closed is the page's. */
+const OPEN_OWNERS = [
+	'[role="dialog"]',
+	'[role="alertdialog"]',
+	'[role="menu"]',
+	'[role="listbox"]',
+	'[role="combobox"][aria-expanded="true"]',
+	'dialog',
+]
+	.map((owner) => `${owner}:not([data-state="closed"])`)
+	.join(', ');
 
 /** True when the key belongs to ``target`` or to an open dialog or menu (``open``: one is on the page). */
 export function keyBelongsElsewhere(target: FocusTarget | null, open: boolean): boolean {
@@ -31,5 +45,5 @@ export function keyBelongsElsewhere(target: FocusTarget | null, open: boolean): 
 /** The same question for a key event in the page. */
 export function keyIsNotTheCanvas(e: KeyboardEvent): boolean {
 	const target = e.target instanceof Element ? (e.target as Element & FocusTarget) : null;
-	return keyBelongsElsewhere(target, document.querySelector(KEY_OWNERS) !== null);
+	return keyBelongsElsewhere(target, document.querySelector(OPEN_OWNERS) !== null);
 }

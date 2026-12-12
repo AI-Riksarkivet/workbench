@@ -7,7 +7,7 @@
 		Keyboard,
 		Eye,
 		Pencil,
-		Trash2,
+		Trash,
 		Spline,
 		Eraser,
 		Undo2,
@@ -317,7 +317,7 @@
 			disabled={controller.selectedIndex == null}
 			onclick={() => controller.deleteSelected()}
 		>
-			<Trash2 class="size-4" />
+			<Trash class="size-4" />
 		</Button>
 	{/if}
 
