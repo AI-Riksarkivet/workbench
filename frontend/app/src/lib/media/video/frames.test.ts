@@ -92,38 +92,4 @@ describe('FrameIndex', () => {
 		expect(index.beside(index.bySeq(2) as Frame, -1)).toBeNull();
 		expect(index.at(-5000)?.seq).toBe(2);
 	});
-
-	it('keeps only the groups nearest the playhead when pruned', () => {
-		const index = new FrameIndex(15360, 0);
-		index.add(first);
-		index.add(second);
-		index.prune([index.bySeq(5) as Frame], 1);
-		expect(index.group(0)).toBeUndefined();
-		expect(index.group(4)).toBeDefined();
-		expect(index.size).toBe(4);
-	});
-
-	it('never forgets the group a frame it is pruned about is in, past a burst of one-frame groups beside it', () => {
-		// A group of 60 frames (no B-frames), then 30 groups of one frame each.
-		const index = new FrameIndex(30, 0);
-		const long: [number, number][] = Array.from({ length: 60 }, (_, i) => [i, i]);
-		index.add(group(0, 60, long, 1));
-		for (let k = 60; k < 90; k += 1) index.add(group(k, k + 1 < 90 ? k + 1 : null, [[k, k]], 1));
-		const late = index.bySeq(58) as Frame;
-		index.prune([late], 24);
-		expect(index.group(0)).toBeDefined();
-		expect(index.groupOf(late)?.key).toBe(0);
-		// The rest kept are the one-frame groups nearest its frames: 60 to 82.
-		expect(index.group(82)).toBeDefined();
-		expect(index.group(83)).toBeUndefined();
-	});
-
-	it('keeps the groups of every frame it is pruned about, the shown one and the one wanted', () => {
-		const index = new FrameIndex(15360, 0);
-		index.add(first);
-		index.add(second);
-		index.prune([index.bySeq(1) as Frame, index.bySeq(6) as Frame], 1);
-		expect(index.group(0)).toBeDefined();
-		expect(index.group(4)).toBeDefined();
-	});
 });

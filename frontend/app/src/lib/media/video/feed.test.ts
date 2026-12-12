@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { mayFeed, plan, type DecoderState } from './feed.ts';
+import {
+	FEED_BYTES_PER_FRAME,
+	frameCost,
+	mayFeed,
+	paced,
+	plan,
+	type DecoderState,
+} from './feed.ts';
 import type { Frame } from './frames.ts';
 
 const frame = (seq: number, pts = seq * 512): Frame => ({ seq, pts, duration: 512, key: false });
@@ -47,6 +54,24 @@ describe('plan', () => {
 		expect(plan(frame(245), 240, started, false)).toEqual({ kind: 'restart', at: 240 });
 	});
 
+	it('goes on, never restarting again, on a decoder restarted for the frame and not fed yet: the feed may wait (its queue, the frames an animation frame may be fed) between a restart and its first chunk', () => {
+		const restarted: DecoderState = {
+			ready: true,
+			from: 60,
+			fed: null,
+			out: null,
+			nextKey: null,
+			toward: null,
+		};
+		expect(plan(frame(90), 60, restarted, false)).toEqual({ kind: 'go-on' });
+		expect(plan(frame(90), 60, restarted, false, true)).toEqual({ kind: 'go-on' });
+		// Started earlier than asked (an open group's keyframe): on its way to the group asked for.
+		expect(plan(frame(185), 180, { ...restarted, toward: 180 }, false)).toEqual({ kind: 'go-on' });
+		// A frame of another group than the one it was restarted for is a restart there.
+		expect(plan(frame(125), 120, restarted, false)).toEqual({ kind: 'restart', at: 120 });
+		expect(plan(frame(10), 0, restarted, false)).toEqual({ kind: 'restart', at: 0 });
+	});
+
 	it('restarts a decoder that is closed, emptied at the end, or never fed', () => {
 		expect(plan(frame(68), 60, { ...warm, ready: false }, false)).toEqual({
 			kind: 'restart',
@@ -62,5 +87,25 @@ describe('plan', () => {
 describe('mayFeed', () => {
 	it('hands the decoder a chunk only while its queue holds fewer than four', () => {
 		expect([0, 3, 4, 5].map(mayFeed)).toEqual([true, true, false, false]);
+	});
+});
+
+describe('paced', () => {
+	const cap = FEED_BYTES_PER_FRAME;
+
+	it('feeds one frame in an animation frame whatever its size, and no second one past the bound', () => {
+		const huge = cap + 1;
+		expect(paced(0, huge)).toBe(true);
+		expect(paced(huge, huge)).toBe(false);
+		expect(paced(huge, 1)).toBe(false);
+	});
+
+	it('feeds on while the frames fed and the next stay within the bound, up to it and not past it', () => {
+		const hd = frameCost(1920 * 1080 * 4);
+		expect(paced(0, hd)).toBe(true);
+		expect(paced(hd, hd)).toBe(true);
+		expect(paced(2 * hd, hd)).toBe(false);
+		expect(paced(cap - hd, hd)).toBe(true);
+		expect(paced(cap - hd + 1, hd)).toBe(false);
 	});
 });

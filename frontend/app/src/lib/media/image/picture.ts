@@ -25,7 +25,7 @@
  *   decoder copies each frame into once (`frameSlot`, `writeFrameSlot`): showing a frame is choosing its slot
  *   (`showFrameSlot`), one bind group a slot made the first time it is shown, so a step back inside the ring uploads
  *   nothing. The slots are the ring's, made on the stage's device; on a loss they are gone with it, and the holder is
- *   told (`onFramesLost`, then `onFramesReady` on the new device) to make its ring again and decode the frame shown.
+ *   told (`attachFrames`'s `lost`, then `ready` on the new device) to make its ring again and decode the frame shown.
  * - **A `<video>` element's frame** (the explorer's player, and the labeling canvas for a file its decoder cannot read)
  *   is copied into the stage's own texture (`copyVideoFrame`, one `copyExternalImageToTexture` per presented frame) and
  *   drawn as a still is, with the sliders, but with no mipmaps.
@@ -48,12 +48,6 @@ import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/s
 import { Surface, type RenderPass, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
 import { perfWorkBegan, perfWorked } from '#lib/gpu/perf.ts';
 import { DecodeDropped, PictureDecoder } from './picture-decode.ts';
-import { chromaSize, yuvToRgb, type PlaneLayout } from '../video/planes.ts';
-import {
-	PlanesConversion,
-	planesLayout,
-	program as planesProgram,
-} from './picture-planes.pipeline.ts';
 import { Adjust, PICTURE_FORMAT, PictureView, pictureLayout, program } from './picture.pipeline.ts';
 
 /** What a layer is set up with on each device: the surface's own, and where the picture is on the canvas. */
@@ -171,45 +165,18 @@ interface OnDevice {
 	slots: WeakMap<FrameSlot, RenderPipeline>;
 }
 
-function planeTexture(root: Root, width: number, height: number, format: 'r8unorm' | 'rg8unorm') {
-	return root.createTexture({ size: [width, height], format }).$usage('sampled');
-}
-type PlaneTexture = ReturnType<typeof planeTexture>;
-const sampledView = (texture: PlaneTexture) => texture.createView(d.texture2d(d.f32));
-type PlaneView = ReturnType<typeof sampledView>;
-
 /** A slot of a film's ring on the stage's device (`frameSlot`), opaque to the ring: one frame as an RGBA texture the
- *  browser copies it into, or as its planes, copied as they are and converted as they are drawn. */
-export type FrameSlot =
-	| {
-			readonly kind: 'rgba';
-			readonly texture: PictureTexture;
-			readonly width: number;
-			readonly height: number;
-	  }
-	| {
-			readonly kind: 'planes';
-			readonly layout: PlaneLayout;
-			readonly luma: PlaneTexture;
-			/** U, or U and V interleaved (NV12). */
-			readonly cb: PlaneTexture;
-			/** V, or null when interleaved. */
-			readonly cr: PlaneTexture | null;
-			readonly conv: Uniform<typeof PlanesConversion>;
-			/** The device it was made on: a copy that ends after that device was lost writes nothing. */
-			readonly device: GPUDevice;
-			readonly width: number;
-			readonly height: number;
-	  };
+ *  browser copies it into. */
+export interface FrameSlot {
+	readonly texture: PictureTexture;
+}
 
-/** The read buffers kept for one size of frame: the copies one decoder has in flight at once (`maxOpen` measured 1 on
- *  an NVIDIA GPU at 4K), with one to spare. */
-const PLANE_BUFFERS = 2;
-
-/** Where one plane is in that buffer. */
-interface PlaneLayoutEntry {
-	offset: number;
-	stride: number;
+/** What a film's holder is told of the stage's device while it shows the film's frames (`attachFrames`). */
+export interface FrameEvents {
+	/** The slots were lost with the device: the ring holds nothing drawable now. */
+	lost: () => void;
+	/** The stage is on a device (the first, or one made after a loss): slots can be made. */
+	ready: () => void;
 }
 
 type Source =
@@ -223,7 +190,7 @@ type Source =
 			failed: (e: unknown) => void;
 	  }
 	| { kind: 'video'; video: HTMLVideoElement }
-	| { kind: 'frames'; width: number; height: number; shown: FrameSlot | null };
+	| { kind: 'frames'; width: number; height: number; shown: FrameSlot | null; events: FrameEvents };
 
 const CLEAR: GPUColor = { r: 0, g: 0, b: 0, a: 0 };
 
@@ -238,9 +205,6 @@ export class PictureStage {
 	/** Decodes a still's bytes off the main thread. */
 	readonly #decoder = new PictureDecoder();
 	#view = { axisX: [1, 0], axisY: [0, 1], origin: [0, 0], size: [1, 1] };
-	/** What a film's frames' planes are read into before they are written to their slots, by size, reused: a write
-	 *  copies its bytes out before it returns (`GPUQueue.writeTexture`), so a film keeps at most `PLANE_BUFFERS` a size. */
-	readonly #planeBuffers = new Map<number, ArrayBuffer[]>();
 	#adjust = { brightness: 1, contrast: 1, saturation: 1 };
 	#size = { width: 1, height: 1, dpr: 1 };
 	#sized: PictureSize | null = null;
@@ -248,11 +212,6 @@ export class PictureStage {
 	onSized?: (size: PictureSize) => void;
 	/** A picture or a frame that cannot be drawn: the stage's own words. */
 	onFailed?: (message: string) => void;
-	/** A film's frame slots were lost with the device: its ring holds nothing drawable now. */
-	onFramesLost?: () => void;
-	/** The stage is on a device again (the first, or one made after a loss) while it shows a film's frames: its slots can
-	 *  be made. */
-	onFramesReady?: () => void;
 
 	/**
 	 * The stage on `canvas`, set up on the app's device as soon as there is one and again after a loss, or the reason it
@@ -308,7 +267,7 @@ export class PictureStage {
 		const source = this.#source;
 		if (source?.kind === 'still') void this.#upload(source, this.#seq);
 		else if (source?.kind === 'video') this.copyVideoFrame();
-		else if (source?.kind === 'frames') this.onFramesReady?.();
+		else if (source?.kind === 'frames') source.events.ready();
 	}
 
 	#lost(): void {
@@ -317,7 +276,7 @@ export class PictureStage {
 		const source = this.#source;
 		if (source?.kind === 'frames') {
 			source.shown = null;
-			this.onFramesLost?.();
+			source.events.lost();
 		}
 	}
 
@@ -505,18 +464,24 @@ export class PictureStage {
 	}
 
 	/** Show a film's decoded frames as the picture, each `width` × `height`: drawn from the slots its holder makes
-	 *  (`frameSlot`) and shows (`showFrameSlot`). Nothing is drawn until a slot is shown. */
-	attachFrames(width: number, height: number): void {
-		this.#planeBuffers.clear();
-		this.#replace({ kind: 'frames', width, height, shown: null });
+	 *  (`frameSlot`) and shows (`showFrameSlot`), the holder told of the device by `events`. Nothing is drawn until a
+	 *  slot is shown. The function returned lets the film go: no frame of it is drawn after. */
+	attachFrames(width: number, height: number, events: FrameEvents): () => void {
+		const source: Source = { kind: 'frames', width, height, shown: null, events };
+		this.#replace(source);
 		const size = { width, height, drawnWidth: width, drawnHeight: height };
 		if (this.#on) {
 			this.#holdTexture(this.#on, null, size);
-			this.onFramesReady?.();
+			events.ready();
 		} else {
 			this.#sized = size;
 			this.onSized?.(size);
 		}
+		return () => {
+			if (this.#source !== source) return;
+			source.shown = null;
+			if (this.#on) this.#on.drawing = null;
+		};
 	}
 
 	/** The longest side a frame's texture may have on the stage's device, or null while there is none: a film whose
@@ -525,115 +490,29 @@ export class PictureStage {
 		return this.#on?.gpu.device.limits.maxTextureDimension2D ?? null;
 	}
 
-	/** A new slot for one of the film's frames on the stage's device, or null while there is none, or the frames are
-	 *  larger than its textures (`frameLimit`). */
-	frameSlot(layout: PlaneLayout | 'rgba'): FrameSlot | null {
+	/** A new slot for one of the film's frames on the stage's device, or null while there is none. Its holder has
+	 *  checked the frames' size against `frameLimit`. */
+	frameSlot(): FrameSlot | null {
 		const on = this.#on;
 		const source = this.#source;
 		if (!on || source?.kind !== 'frames') return null;
-		const { width, height } = source;
-		const limit = on.gpu.device.limits.maxTextureDimension2D;
-		if (width > limit || height > limit) return null;
-		const { root } = on.gpu;
-		if (layout === 'rgba')
-			return { kind: 'rgba', texture: pictureTexture(root, width, height, 1), width, height };
-		const [cw, ch] = chromaSize(width, height);
-		const nv12 = layout === 'nv12';
-		return {
-			kind: 'planes',
-			layout,
-			luma: planeTexture(root, width, height, 'r8unorm'),
-			cb: planeTexture(root, cw, ch, nv12 ? 'rg8unorm' : 'r8unorm'),
-			cr: nv12 ? null : planeTexture(root, cw, ch, 'r8unorm'),
-			conv: root.createUniform(PlanesConversion),
-			device: on.gpu.device,
-			width,
-			height,
-		};
+		return { texture: pictureTexture(on.gpu.root, source.width, source.height, 1) };
 	}
 
-	/** Let `slot` go: its textures and its conversion's buffer. */
+	/** Let `slot` go: its texture. */
 	freeFrameSlot(slot: FrameSlot): void {
-		if (slot.kind === 'rgba') {
-			slot.texture.destroy();
-			return;
-		}
-		slot.luma.destroy();
-		slot.cb.destroy();
-		slot.cr?.destroy();
-		slot.conv.buffer.destroy();
+		slot.texture.destroy();
 	}
 
-	/**
-	 * Copy a decoded frame into `slot`, the one copy each frame is given; the caller closes the frame once it returns, or
-	 * once what it returns settles. Into an RGBA slot the browser converts it (`copyExternalImageToTexture`); into a
-	 * planes slot its planes are read as they are (`VideoFrame.copyTo`, which resolves once they are read) and written
-	 * to the slot's textures, with the conversion its colour space names. A frame whose planes cannot be read rejects,
-	 * and its holder copies its frames the browser's way from then on.
-	 */
-	writeFrameSlot(slot: FrameSlot, frame: VideoFrame): void | Promise<void> {
-		if (slot.kind === 'rgba') {
-			// A `VideoFrame` copies as its display size, the size the file declares; TypeGPU's write takes a frame's size
-			// from its coded size, which a decoder may pad (measured: Chromium 159's VP9 decoder codes a 320 × 180 WebM at
-			// 384 × 180, visible and displayed at 320 × 180). The copy names the display size.
-			this.#surface.uploading(() =>
-				slot.texture.write(frame, { sourceSize: [frame.displayWidth, frame.displayHeight] }),
-			);
-			return;
-		}
-		return this.#writePlanes(slot, frame);
-	}
-
-	async #writePlanes(
-		slot: Extract<FrameSlot, { kind: 'planes' }>,
-		frame: VideoFrame,
-	): Promise<void> {
-		const { width, height } = slot;
-		const [cw, ch] = chromaSize(width, height);
-		const nv12 = slot.layout === 'nv12';
-		const lumaBytes = width * height;
-		const chromaRow = nv12 ? cw * 2 : cw;
-		const size = lumaBytes + (nv12 ? chromaRow * ch : 2 * cw * ch);
-		// The planes packed one after the other, each row as wide as the plane: the layout the writes below name.
-		const layout: PlaneLayoutEntry[] = [
-			{ offset: 0, stride: width },
-			{ offset: lumaBytes, stride: chromaRow },
-		];
-		if (!nv12) layout.push({ offset: lumaBytes + cw * ch, stride: cw });
-		const buffer = this.#planeBuffers.get(size)?.pop() ?? new ArrayBuffer(size);
-		try {
-			await frame.copyTo(buffer, { layout });
-			// The planes are read; the device the slot was made on may have been lost meanwhile, its textures with it, and
-			// another made: the slot is then its ring's to let go, and nothing is written.
-			const on = this.#on;
-			if (!on || on.gpu.device !== slot.device) return;
-			const { root, device } = on.gpu;
-			const space = frame.colorSpace;
-			const [r, g, b] = yuvToRgb(space.matrix, space.fullRange).rows;
-			this.#surface.uploading(() => {
-				const write = (texture: PlaneTexture, at: PlaneLayoutEntry, w: number, h: number) =>
-					device.queue.writeTexture(
-						{ texture: root.unwrap(texture) },
-						buffer,
-						{ offset: at.offset, bytesPerRow: at.stride },
-						[w, h],
-					);
-				write(slot.luma, layout[0]!, width, height);
-				write(slot.cb, layout[1]!, cw, ch);
-				if (slot.cr) write(slot.cr, layout[2]!, cw, ch);
-				slot.conv.write({
-					r: d.vec4f(...(r ?? [1, 0, 0, 0])),
-					g: d.vec4f(...(g ?? [1, 0, 0, 0])),
-					b: d.vec4f(...(b ?? [1, 0, 0, 0])),
-					interleaved: nv12 ? 1 : 0,
-				});
-			});
-		} finally {
-			// At most `PLANE_BUFFERS` kept a size; a burst of copies past it lets the rest go.
-			const kept = this.#planeBuffers.get(size) ?? [];
-			if (kept.length < PLANE_BUFFERS) kept.push(buffer);
-			this.#planeBuffers.set(size, kept);
-		}
+	/** Copy a decoded frame into `slot`, the one copy each frame is given (`copyExternalImageToTexture`, which converts
+	 *  it to RGBA); the caller closes the frame once it returns. */
+	writeFrameSlot(slot: FrameSlot, frame: VideoFrame): void {
+		// A `VideoFrame` copies as its display size, the size the file declares; TypeGPU's write takes a frame's size
+		// from its coded size, which a decoder may pad (measured: Chromium 159's VP9 decoder codes a 320 × 180 WebM at
+		// 384 × 180, visible and displayed at 320 × 180). The copy names the display size.
+		this.#surface.uploading(() =>
+			slot.texture.write(frame, { sourceSize: [frame.displayWidth, frame.displayHeight] }),
+		);
 	}
 
 	/** Draw `slot` as the picture from the next frame on: a bind group the first time a slot is shown, a lookup after.
@@ -644,39 +523,19 @@ export class PictureStage {
 		if (!on || source?.kind !== 'frames') return;
 		let drawing = on.slots.get(slot);
 		if (!drawing) {
-			const { root } = on.gpu;
-			const picture = (tex: PlaneView) =>
-				root.createBindGroup(pictureLayout, {
+			drawing = pipelinesOf(on.gpu, program).with(
+				on.gpu.root.createBindGroup(pictureLayout, {
 					view: on.gpu.view,
 					pv: on.gpu.picture,
 					adj: on.adjust,
-					tex,
+					tex: slot.texture.createView(d.texture2d(d.f32)),
 					smp: on.sampler,
-				});
-			drawing =
-				slot.kind === 'rgba'
-					? pipelinesOf(on.gpu, program).with(picture(slot.texture.createView(d.texture2d(d.f32))))
-					: pipelinesOf(on.gpu, planesProgram)
-							.with(picture(sampledView(slot.luma)))
-							.with(
-								root.createBindGroup(planesLayout, {
-									cb: slot.cb.createView(d.texture2d(d.f32)),
-									cr: (slot.cr ?? slot.cb).createView(d.texture2d(d.f32)),
-									conv: slot.conv,
-								}),
-							);
+				}),
+			);
 			on.slots.set(slot, drawing);
 		}
 		source.shown = slot;
 		on.drawing = drawing;
-	}
-
-	/** Draw no frame of the film until a slot is shown again (`showFrameSlot`): its holder is letting the slots go. */
-	hideFrame(): void {
-		const source = this.#source;
-		if (source?.kind !== 'frames') return;
-		source.shown = null;
-		if (this.#on) this.#on.drawing = null;
 	}
 
 	/** Take the picture away: nothing is drawn under the layers until another is shown. */
@@ -763,7 +622,6 @@ export class PictureStage {
 
 	/** Give the canvas back, with the picture's texture and uniforms; the device stays the app's. */
 	close(): void {
-		this.#planeBuffers.clear();
 		this.#replace(null);
 		const on = this.#on;
 		this.#on = null;

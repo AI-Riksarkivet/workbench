@@ -6,6 +6,8 @@
  * - It is fed until the wanted frame comes out, however many frames the decoder holds back, and on into the next group;
  *   never emptied (`flush`) for a step, only once at the file's end, after which it is reset before it is fed again.
  * - Nothing more is fed while its queue holds `QUEUE_BOUND` chunks: the feed waits for its `dequeue`.
+ * - Nothing more is fed once `FEED_BYTES_PER_FRAME` of frames were fed in this animation frame (`feed.ts`'s `paced`):
+ *   the feed waits for the next.
  * - A decoder closed from outside is made again and fed from the wanted frame's keyframe. One that fails (its `error`),
  *   a frame that does not come out of two restarts for it, or a read of the file that fails, is the film's failure
  *   (`onFail`): its holder says so and shows the film another way.
@@ -21,31 +23,28 @@
  *   second.
  */
 import type { EncodedPacket } from 'mediabunny';
-import type { Film } from './film.ts';
-import { mayFeed, plan, type DecoderState } from './feed.ts';
+import { errorText, type Film } from './film.ts';
+import { frameCost, mayFeed, paced, plan, type DecoderState } from './feed.ts';
 import { before, FrameIndex, presented, unitsOf, type Frame, type Group } from './frames.ts';
+import { slotBytes } from './ring.ts';
 
-/** What the decoder has done, for the readout and the browser suite. */
-export interface DecoderStats {
-	/** Times it was (re)started at a keyframe: the first start included. */
-	restarts: number;
-	/** Times it was emptied (`flush`): at the file's end only. */
-	flushes: number;
-	/** The most chunks its queue held after a feed. */
-	maxQueue: number;
-	/** Chunks fed, and frames that came out. */
-	fed: number;
-	outputs: number;
-	/** Frames handed on and not closed yet: those whose copy is under way (`FrameRing.offer`), 0 once it settles. */
-	open: number;
-	/** The most frames open at once: what of the decoder's own frames the ring's copies hold. */
-	maxOpen: number;
-	/** Decoders made, the first included. */
-	made: number;
+/** What a decoder tells whoever watches it, for the browser suite and the perf readings (`test-hooks.ts`): none in
+ *  production. */
+export interface DecoderProbe {
+	/** A decoder was made (the first included). */
+	made(): void;
+	/** It was (re)started at a keyframe. */
+	restarted(): void;
+	/** It was emptied (`flush`): at the file's end only. */
+	flushed(): void;
+	/** A chunk was fed; `queued` is the decoder's queue after it. */
+	fed(queued: number): void;
+	/** A frame came out, before it is handed on. */
+	output(image: VideoFrame): void;
+	/** An animation frame began after one in which `bytes` of frames were fed (`FEED_BYTES_PER_FRAME` at the most, or one
+	 *  frame where a frame is larger). */
+	paced(bytes: number): void;
 }
-
-/** How many groups of the table are kept about the playhead (`FrameIndex.prune`). */
-const KEPT_GROUPS = 24;
 
 const frameOf = (packet: EncodedPacket, resolution: number): Frame => ({
 	seq: packet.sequenceNumber,
@@ -67,21 +66,15 @@ interface Want {
 	playing: boolean;
 }
 
+/** How a frame is wanted (`want`). */
+type Wanting = Omit<Want, 'frame' | 'key'>;
+
 export class FilmDecoder {
 	readonly index: FrameIndex;
-	readonly stats: DecoderStats = {
-		restarts: 0,
-		flushes: 0,
-		maxQueue: 0,
-		fed: 0,
-		outputs: 0,
-		open: 0,
-		maxOpen: 0,
-		made: 0,
-	};
 	readonly #film: Film;
 	/** Hands a decoded frame on; it must close the frame before it returns. */
 	readonly #onFrame: (frame: Frame, image: VideoFrame) => void;
+	readonly #probe: DecoderProbe | null;
 	/** Whether a frame is held where it can be drawn (the ring). */
 	readonly #held: (frame: Frame) => boolean;
 	/** How many frames after `frame` are held. */
@@ -109,12 +102,16 @@ export class FilmDecoder {
 	#restarted: { seq: number; times: number } | null = null;
 	#running = false;
 	#closed = false;
-	/** Wakes the feed when the decoder gives a frame or takes a chunk. */
+	/** What one frame counts against `FEED_BYTES_PER_FRAME` (`frameCost`). */
+	readonly #frameBytes: number;
+	/** The bytes of frames fed since this animation frame began, and the next animation frame asked for, which starts the
+	 *  count again. */
+	#fedBytes = 0;
+	#nextFrame: number | null = null;
+	/** Wakes the feed when the decoder gives a frame or takes a chunk, or the next animation frame begins. */
 	#wake: (() => void) | null = null;
 	/** The failure, once there is one: the decoder is put away with it. */
 	error: string | null = null;
-	/** The first decoded frame's sizes and pixel format, as the decoder gave them (the browser suite reads it). */
-	shape: string | null = null;
 
 	constructor(
 		film: Film,
@@ -123,17 +120,21 @@ export class FilmDecoder {
 			held,
 			heldAfter,
 			onFail,
+			probe = null,
 		}: {
 			onFrame: (frame: Frame, image: VideoFrame) => void;
 			held: (frame: Frame) => boolean;
 			heldAfter: (frame: Frame) => number;
 			onFail: (reason: string) => void;
+			probe?: DecoderProbe | null;
 		},
 	) {
 		this.#film = film;
 		this.#onFrame = onFrame;
 		this.#held = held;
 		this.#heldAfter = heldAfter;
+		this.#frameBytes = frameCost(slotBytes(film.width, film.height));
+		this.#probe = probe;
 		this.#onFail = onFail;
 		this.index = new FrameIndex(film.resolution, film.first.sequenceNumber);
 		this.#keys.set(film.first.sequenceNumber, film.first);
@@ -232,11 +233,6 @@ export class FilmDecoder {
 		return group.key;
 	}
 
-	/** Forget the table's groups far from `frames` (a film played for hours), never theirs. */
-	prune(...frames: Frame[]): void {
-		this.index.prune(frames, KEPT_GROUPS);
-	}
-
 	// ── feeding ──
 
 	#state(): DecoderState {
@@ -256,7 +252,7 @@ export class FilmDecoder {
 	 * Decode until `frame` is held, and `ahead` frames after it, going on or restarting as `feed.ts` decides. A later
 	 * call replaces what is wanted; the feed turns to it at its next chunk.
 	 */
-	want(frame: Frame, ahead: number, room = ahead, playing = false): void {
+	want(frame: Frame, { ahead, room, playing }: Wanting): void {
 		if (this.error !== null) return;
 		this.#want = { frame, key: this.keyOf(frame), ahead, room, playing };
 		void this.#run();
@@ -270,7 +266,7 @@ export class FilmDecoder {
 	#ensure(): VideoDecoder {
 		const current = this.#decoder;
 		if (current && current.state !== 'closed') return current;
-		this.stats.made += 1;
+		this.#probe?.made();
 		const decoder = new VideoDecoder({
 			output: (image) => this.#output(image),
 			error: (error) => {
@@ -292,28 +288,15 @@ export class FilmDecoder {
 		const list = this.#pending.get(image.timestamp);
 		const frame = list?.shift();
 		if (list && list.length === 0) this.#pending.delete(image.timestamp);
-		this.stats.outputs += 1;
 		// A frame an edit list trims is decoded as a reference and never shown: it is not offered.
 		if (!frame || !presented(frame) || this.#closed) {
 			image.close();
 			this.#wake?.();
 			return;
 		}
-		this.shape ??= `coded ${image.codedWidth}×${image.codedHeight}, visible ${image.visibleRect?.width}×${image.visibleRect?.height}, display ${image.displayWidth}×${image.displayHeight}, ${image.format}`;
 		if (this.#out === null || before(this.#out, frame)) this.#out = frame;
 		if (this.#restarted?.seq === frame.seq) this.#restarted = null;
-		// Its close is counted, not read off the frame: a frame on the GPU has no pixel format from the start, so a
-		// closed frame and an open one look alike. Its holder closes it, once its copy ends.
-		let closed = false;
-		const close = image.close.bind(image);
-		image.close = () => {
-			if (closed) return;
-			closed = true;
-			this.stats.open -= 1;
-			close();
-		};
-		this.stats.open += 1;
-		this.stats.maxOpen = Math.max(this.stats.maxOpen, this.stats.open);
+		this.#probe?.output(image);
 		try {
 			this.#onFrame(frame, image);
 		} finally {
@@ -346,7 +329,7 @@ export class FilmDecoder {
 		this.#pending.clear();
 		this.#fed = null;
 		this.#out = null;
-		this.stats.restarts += 1;
+		this.#probe?.restarted();
 		await this.#packets?.return();
 		const from = this.#leading(wanted)
 			? ((await this.#previousKey(key))?.sequenceNumber ?? key)
@@ -372,7 +355,7 @@ export class FilmDecoder {
 		if (next.done) {
 			this.#ended = true;
 			this.#ready = false;
-			this.stats.flushes += 1;
+			this.#probe?.flushed();
 			await decoder.flush().catch(() => {});
 			return false;
 		}
@@ -395,17 +378,18 @@ export class FilmDecoder {
 			}),
 		);
 		this.#fed = frame;
-		this.stats.fed += 1;
-		this.stats.maxQueue = Math.max(this.stats.maxQueue, decoder.decodeQueueSize);
+		this.#took();
+		this.#probe?.fed(decoder.decodeQueueSize);
 		return true;
 	}
 
-	/** Wait for the decoder to give a frame or take a chunk, at most `ms`. */
-	#tick(ms: number): Promise<void> {
+	/** Wait for the decoder to give a frame or take a chunk, or the next animation frame to begin; at most `ms`, where
+	 *  given. */
+	#tick(ms?: number): Promise<void> {
 		return new Promise((resolve) => {
-			const timer = setTimeout(done, ms);
+			const timer = ms === undefined ? null : setTimeout(done, ms);
 			function done(): void {
-				clearTimeout(timer);
+				if (timer !== null) clearTimeout(timer);
 				resolve();
 			}
 			this.#wake = done;
@@ -469,22 +453,40 @@ export class FilmDecoder {
 					await this.#tick(100);
 					continue;
 				}
+				// Paced out: the next animation frame wakes the feed (`#took`).
+				if (!paced(this.#fedBytes, this.#frameBytes)) {
+					await this.#tick();
+					continue;
+				}
 				// At the file's end every frame the decoder held came out at the flush: what is still not held was let
 				// go of by the ring, and a later want restarts for it.
 				if (!(await this.#feedOne()) && this.#want === want) this.#want = null;
 			}
 		} catch (error) {
-			this.#fail(
-				`the file could not be read (${error instanceof Error ? error.message : String(error)})`,
-			);
+			this.#fail(`the file could not be read (${errorText(error)})`);
 		} finally {
 			this.#running = false;
 		}
 	}
 
+	/** A chunk was fed: counted against this animation frame, the count starting again, and the feed woken, when the next
+	 *  one begins. */
+	#took(): void {
+		this.#fedBytes += this.#frameBytes;
+		if (this.#nextFrame !== null) return;
+		this.#nextFrame = requestAnimationFrame(() => {
+			this.#nextFrame = null;
+			this.#probe?.paced(this.#fedBytes);
+			this.#fedBytes = 0;
+			this.#wake?.();
+		});
+	}
+
 	close(): void {
 		this.#closed = true;
 		this.#want = null;
+		if (this.#nextFrame !== null) cancelAnimationFrame(this.#nextFrame);
+		this.#nextFrame = null;
 		void this.#packets?.return();
 		if (this.#decoder && this.#decoder.state !== 'closed') this.#decoder.close();
 		this.#decoder = null;

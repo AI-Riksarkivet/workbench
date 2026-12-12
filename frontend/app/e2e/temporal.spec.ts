@@ -147,7 +147,7 @@ test('a region is marked from the keys, its end nudged 10 ms and the nudge undon
 	).toEqual([[80, 3]]);
 });
 
-test('a video’s box becomes a track, listed once by its class and number with its own controls; keyframed, stepped and put outside from visible buttons; the clock reads to the frame; and the playhead outlives a reload', async ({
+test('a video’s box becomes a track, listed once by its class and number with its own controls; keyframed, stepped and put outside from visible buttons; and the clock reads to the frame', async ({
 	page,
 	context,
 }) => {
@@ -291,16 +291,6 @@ test('a video’s box becomes a track, listed once by its class and number with 
 		page.getByRole('button', { name: 'Back in the picture here', exact: true }),
 	).toHaveAttribute('aria-pressed', 'true');
 	await expect(keyframes.last()).toContainText('outside');
-
-	// Saved, then reloaded: the playhead comes back to the frame it was on (the tab's session storage, per item).
-	const kept = saved(page, 'f1a07c3e9d2b4e68/0/0');
-	await page.keyboard.press('Control+s');
-	await kept;
-	await expect(page.getByTestId('temporal-save')).toContainText('saved');
-	const before = await page.getByTestId('clock-frame').textContent();
-	await page.reload();
-	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
-	await expect(page.getByTestId('clock-frame')).toHaveText(before ?? '');
 });
 
 test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps the picture’s size while a box is drawn, and keeps one objects lane', async ({

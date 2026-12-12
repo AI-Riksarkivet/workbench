@@ -150,8 +150,12 @@ app-e2e:
 # stress items (`scripts/stress_items.py`) of a stack that is already running, one JSON per case under
 # `perf-readings/<commit>/`. A recording on this machine's GPU, never a gate. PERF_BASE names the stack's edge (the
 # local stack's by default), PERF_HEADED=1 runs it in a window, PERF_TRACE=1 keeps a DevTools trace of each opening.
+# Then the readings of a video on the app's own decoder (`frontend/app/perf/films.ts`), on the browser suite's mock
+# services and films; PERF_FILMS names a folder of films kept out of git (`scripts/test_films.py --long`), PERF_FILM a
+# film of the owner's corpus.
 perf-readings:
 	bun --cwd=frontend/app run perf:readings
+	bun --cwd=frontend/app run perf:films
 
 # The data path at scale (docs/PERFORMANCE.md § The data path at scale): writes the synthetic datasets the store lacks
 # (`scripts/seed_scale_corpus.py`: 1M rows, 1M in 500 fragments, 10M), then for each starts the local stack on ports of

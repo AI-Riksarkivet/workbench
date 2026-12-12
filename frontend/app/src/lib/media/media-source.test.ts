@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import type { MediaLink } from '#lib/api/media-links.svelte.ts';
-import { sourceRenewal, type MediaElementLike } from './media-source.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RETRY_AFTER_S, type MediaLink } from '#lib/api/media-links.svelte.ts';
+import { keepServing, sourceRenewal, type MediaElementLike } from './media-source.ts';
 
 // The swap a long item needs when its signed link stops serving, on a stand-in element and a stand-in signer whose
 // links serve `ttl` seconds.
@@ -9,15 +9,28 @@ class Element extends EventTarget implements MediaElementLike {
 	error: { code: number } | null = null;
 	duration = Number.NaN;
 	paused = true;
+	playbackRate = 1;
+	defaultPlaybackRate = 1;
+	preservesPitch = true;
 	#time = 0;
+	/** The seeks made on a source that has read its metadata. */
+	seeks = 0;
+	/** Set while a fresh source has not read its metadata: a time set then is where it starts (the default playback
+	 *  start position), and reads back as that time, as Chromium's element does. */
+	#startAt: number | null = null;
 	/** The lengths the source states after each seek, as Chromium reads on through a stream that starts late. */
 	reads: number[] = [];
 	get currentTime(): number {
-		return this.#time;
+		return this.#startAt ?? this.#time;
 	}
 	/** A seek: cut at the length the source states (Chromium's), then landed, the source stating more as it read on and
-	 *  saying so. */
+	 *  saying so. Before a fresh source's metadata, where it starts. */
 	set currentTime(t: number) {
+		if (this.#startAt !== null) {
+			this.#startAt = t;
+			return;
+		}
+		this.seeks += 1;
 		this.#time = Number.isFinite(this.duration) ? Math.min(t, this.duration) : t;
 		const next = this.reads.shift();
 		queueMicrotask(() => {
@@ -39,10 +52,23 @@ class Element extends EventTarget implements MediaElementLike {
 		this.paused = false;
 		queueMicrotask(() => (this.paused = true));
 	}
-	/** The fresh source's metadata loads, from its start, stating `stated` (none unless given). */
-	loads(stated = Number.NaN): void {
-		this.duration = stated;
+	/** A source is set: the element starts loading it, from 0 until told otherwise, its speed the default one (the media
+	 *  load algorithm). */
+	emptied(): void {
 		this.#time = 0;
+		this.#startAt = 0;
+		this.playbackRate = this.defaultPlaybackRate;
+		this.duration = Number.NaN;
+	}
+	/** The fresh source's metadata loads, stating `stated` (none unless given): it seeks to where it was told to start,
+	 *  cut at what it states, before `loadedmetadata` is heard. A source set by the holder's own render (one this
+	 *  stand-in did not see set) loads from 0 at the default speed. */
+	loads(stated = Number.NaN): void {
+		if (this.#startAt === null) this.emptied();
+		const start = this.#startAt ?? 0;
+		this.#startAt = null;
+		this.duration = stated;
+		this.#time = Number.isFinite(stated) ? Math.min(start, stated) : start;
 		this.dispatchEvent(new Event('loadedmetadata'));
 	}
 }
@@ -91,6 +117,17 @@ describe('renewing a media element’s source when its link stops serving', () =
 		state.down = true;
 		expect(await renew(el)).toBe(false);
 		expect(state.swapped).toHaveLength(3);
+	});
+
+	it('keeps the speed the person chose across the swap: the fresh source’s load sets the element’s speed to its default', async () => {
+		const { sign, swap } = signer(300);
+		const renew = sourceRenewal(sign, swap, () => 0);
+		const el = new Element();
+		el.playbackRate = 2;
+		el.failsPlaying();
+		expect(await renew(el)).toBe(true);
+		el.loads();
+		expect(el.playbackRate).toBe(2);
 	});
 
 	it('reports a fresh link that fails before half its own life, and renews one that expired at the viewer’s shortest', async () => {
@@ -144,5 +181,168 @@ describe('renewing a media element’s source when its link stops serving', () =
 		el.loads(3.03);
 		for (let i = 0; i < 6; i += 1) await Promise.resolve();
 		expect(el.currentTime).toBe(4.5);
+	});
+});
+
+describe('keeping a paused element on a link that serves', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	/** A loader holding one link at a time: `url` serves `due` seconds more, a sign past that names the next. */
+	function loader(el: Element, due: number) {
+		const state = { url: 'link-1', signed: 1, swapped: [] as string[], due };
+		return {
+			state,
+			held: () => state.swapped.at(-1) ?? 'link-1',
+			dueIn: (url: string) => (url === state.url ? state.due : 0),
+			sign: async (): Promise<MediaLink> => {
+				if (state.due <= 0) {
+					state.url = `link-${(state.signed += 1)}`;
+					state.due = 120;
+				}
+				return { url: state.url, lifetime: 300 };
+			},
+			swap: (url: string) => {
+				state.swapped.push(url);
+				el.emptied();
+			},
+		};
+	}
+
+	it('swaps a fresh link in when the held one falls due while paused, where the element stood, before anything asks it to fetch', async () => {
+		const el = new Element();
+		el.currentTime = 7.5;
+		const page = new EventTarget();
+		const l = loader(el, 6);
+		const stop = keepServing(el, l, page);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(l.state.swapped).toEqual([]);
+		l.state.due = 0;
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(l.state.swapped).toEqual(['link-2']);
+		expect(el.currentTime).toBe(7.5);
+		expect(el.plays).toBe(0);
+		// The next falls due on the fresh link's own schedule.
+		l.state.due = 0;
+		l.state.due = 0;
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(l.state.swapped).toEqual(['link-2', 'link-3']);
+		stop();
+		l.state.due = 0;
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(l.state.swapped).toEqual(['link-2', 'link-3']);
+	});
+
+	it('keeps the speed the person chose across the swap', async () => {
+		const el = new Element();
+		el.playbackRate = 0.5;
+		const l = loader(el, 0);
+		keepServing(el, l, new EventTarget());
+		await vi.advanceTimersByTimeAsync(0);
+		expect(l.state.swapped).toEqual(['link-2']);
+		el.loads(60);
+		expect(el.playbackRate).toBe(0.5);
+	});
+
+	it('leaves the element where a step put it while the fresh source loaded', async () => {
+		const el = new Element();
+		el.currentTime = 7.5;
+		const l = loader(el, 0);
+		keepServing(el, l, new EventTarget());
+		await vi.advanceTimersByTimeAsync(0);
+		expect(l.state.swapped).toEqual(['link-2']);
+		// A step three frames on, before the fresh source has read its metadata.
+		el.currentTime = 7.6;
+		el.loads(60);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(el.currentTime).toBe(7.6);
+	});
+
+	it('puts the element back past what its fresh source states, once, however many swaps preceded its metadata, and not once stopped', async () => {
+		const el = new Element();
+		el.currentTime = 7.5;
+		await vi.advanceTimersByTimeAsync(0);
+		const l = loader(el, 0);
+		const stop = keepServing(el, l, new EventTarget());
+		await vi.advanceTimersByTimeAsync(0);
+		// Due again before the first fresh source read its metadata: a second swap.
+		l.state.due = 0;
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(l.state.swapped).toEqual(['link-2', 'link-3']);
+		// It states 3.03 s, and 8 s once sought: one seek cut short, one landed.
+		el.seeks = 0;
+		el.reads = [8];
+		el.loads(3.03);
+		await vi.advanceTimersByTimeAsync(0);
+		expect([el.currentTime, el.seeks]).toEqual([7.5, 2]);
+
+		// Stopped with a swap under way: nothing seeks once its metadata loads.
+		l.state.due = 0;
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(l.state.swapped).toEqual(['link-2', 'link-3', 'link-4']);
+		stop();
+		el.reads = [8];
+		el.loads(3.03);
+		await vi.advanceTimersByTimeAsync(0);
+		expect([el.currentTime, el.seeks]).toEqual([3.03, 2]);
+	});
+
+	it('asks a signer that cannot sign again no sooner than a failed batch is asked again, and one that names the same link likewise', async () => {
+		const el = new Element();
+		const l = loader(el, 0);
+		let asked = 0;
+		keepServing(
+			el,
+			{
+				...l,
+				sign: async () => {
+					asked += 1;
+					return null;
+				},
+			},
+			new EventTarget(),
+		);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(asked).toBeLessThanOrEqual(1 + 60 / RETRY_AFTER_S);
+		expect(asked).toBeGreaterThan(1);
+
+		const same = new Element();
+		let named = 0;
+		keepServing(
+			same,
+			{
+				held: () => 'link-1',
+				dueIn: () => 0,
+				sign: async () => {
+					named += 1;
+					return { url: 'link-1', lifetime: 300 };
+				},
+				swap: () => {
+					throw new Error('the same link is not swapped in');
+				},
+			},
+			new EventTarget(),
+		);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(named).toBeLessThanOrEqual(1 + 60 / RETRY_AFTER_S);
+	});
+
+	it('leaves a playing element its link, and swaps when it pauses or the page is shown again with the link due', async () => {
+		const el = new Element();
+		el.paused = false;
+		const page = new EventTarget();
+		const l = loader(el, 0);
+		keepServing(el, l, page);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(l.state.swapped).toEqual([]);
+		el.paused = true;
+		el.dispatchEvent(new Event('pause'));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(l.state.swapped).toEqual(['link-2']);
+		// A timer a hidden page held back: shown again, the due link is swapped at once.
+		l.state.due = 0;
+		page.dispatchEvent(new Event('visibilitychange'));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(l.state.swapped).toEqual(['link-2', 'link-3']);
 	});
 });

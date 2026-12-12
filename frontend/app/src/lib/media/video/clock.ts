@@ -49,8 +49,8 @@ export class SmoothedClock {
 	/** The wall time (ms) playing started at. */
 	#startedAt = 0;
 	#playing = false;
-	/** The last moment `at` answered while playing, the latency taken off: what the picture was told to show. */
-	last: number | null = null;
+	/** The last moment `advance` answered while playing, the latency taken off: what the picture was told to show. */
+	#moment: number | null = null;
 	/** The element's readings at their changes since playing started, the last `SPEED_SECONDS`: [wall ms, seconds]. */
 	#changes: [number, number][] = [];
 	/** Whether the element's reading has moved since playing started. */
@@ -85,14 +85,20 @@ export class SmoothedClock {
 		}
 	}
 
-	/** Playing stopped: the next reading while playing starts the clock again from that reading, wherever the element was
-	 *  put meanwhile (a step back while paused included), never from where it stood before. */
-	stop(): void {
-		this.#playing = false;
+	/** The moment the frame drawn last is at (`advance`), for every other reader in the frame (the strip's playhead): a
+	 *  read, which moves nothing. Null while stopped and before a play's first frame. */
+	get moment(): number | null {
+		return this.#moment;
 	}
 
-	/** The moment on the media's timeline at wall time `now` (ms), the sound's output latency `latency` (s) taken off
-	 *  while playing. Never less than the last answer while playing, short of a seek. */
+	/** Playing stopped: the next reading while playing starts the clock again from that reading, wherever the element was
+	 *  put meanwhile (a step back while paused included), never from where it stood before; and no moment is named until
+	 *  the next play's first frame. */
+	stop(): void {
+		this.#playing = false;
+		this.#moment = null;
+	}
+
 	/** The speed the element's time moves at, film seconds a wall second (`SPEED_SECONDS`). */
 	#speed(): number {
 		const first = this.#changes[0];
@@ -102,12 +108,15 @@ export class SmoothedClock {
 		return Math.abs(measured / this.#rate - 1) <= SPEED_SPAN ? measured : this.#rate;
 	}
 
-	at(now: number, latency = 0): number {
+	/** The moment on the media's timeline at animation frame `now` (ms), the sound's output latency `latency` (s) taken
+	 *  off while playing: the clock moved on to it, once a frame, by the one who draws that frame. Never less than the
+	 *  last answer while playing, short of a seek. Paused, the element's reading, and nothing moves. */
+	advance(now: number, latency = 0): number {
 		const speed = this.#speed();
 		const word = this.#reading + (this.#playing ? ((now - this.#seenAt) / 1000) * speed : 0);
 		if (!this.#playing) return word;
 		if (!this.#moving) {
-			this.last = this.#start;
+			this.#moment = this.#start;
 			return this.#start;
 		}
 		const elapsed = Math.max(0, now - this.#answeredAt) / 1000;
@@ -124,7 +133,7 @@ export class SmoothedClock {
 		this.#answered = t;
 		this.#answeredAt = now;
 		// The latency is wall time; the film moves through `rate` seconds of it each second.
-		this.last = Math.max(this.#start, t - latency * this.#rate);
-		return this.last;
+		this.#moment = Math.max(this.#start, t - latency * this.#rate);
+		return this.#moment;
 	}
 }

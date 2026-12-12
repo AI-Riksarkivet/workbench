@@ -40,10 +40,11 @@
 	// press was made on (`holdFrame`): the shape is saved on the frame it was drawn over, not on one playback reached
 	// before the pointer was let go.
 	//
-	// THE LINK the element plays from lives minutes and a labeling session longer: when it stops serving, a fresh one is
-	// signed and takes its place where the playhead was (`#lib/media/media-source.ts`, as the dataset's player does).
-	import { onDestroy, onMount, untrack } from 'svelte';
-	import { on } from 'svelte/events';
+	// THE LINK the element plays from lives minutes and a labeling session longer: paused, it is swapped for a fresh one
+	// when it falls due, before a play or a seek asks the element to fetch again (`keepServing`); playing past it, its
+	// refused read is renewed where the playhead was (`sourceRenewal`, as the dataset's player does). Both are
+	// `#lib/media/media-source.ts`.
+	import { flushSync, onDestroy, onMount, untrack } from 'svelte';
 	import type { DiarTurns } from '@workbench/explorer-api';
 	import {
 		CopyPlus,
@@ -69,7 +70,7 @@
 	import { perfOpen } from '#lib/gpu/perf.ts';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
 	import type { MediaLink } from '#lib/api/media-links.svelte.ts';
-	import { sourceRenewal } from '#lib/media/media-source.ts';
+	import { keepServing, sourceRenewal } from '#lib/media/media-source.ts';
 	import MediaTransport from '#lib/media/time/MediaTransport.svelte';
 	import TimeStrip from '#lib/media/time/TimeStrip.svelte';
 	import TranscriptView from '#lib/media/time/TranscriptView.svelte';
@@ -97,9 +98,12 @@
 	import { presentedFrames } from '#lib/media/time/ticker.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { openFilm } from '#lib/media/video/film.ts';
-	import { FilmPlayer } from '#lib/media/video/player.svelte.ts';
-	import { outputLatency } from '#lib/media/video/sound.ts';
-	import type { Frame } from '#lib/media/video/frames.ts';
+	import {
+		DecodedTransport,
+		ElementTransport,
+		type TransportHost,
+		type VideoTransport,
+	} from '#lib/media/video/transport.svelte.ts';
 	import { ArrowDataPlugin, InteractionManager, type PixiContext } from '../engine/index.ts';
 	import ClassPicker from '../ClassPicker.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
@@ -113,13 +117,7 @@
 		type Region,
 	} from './regions.ts';
 	import { boxAt, keyframeBeside, presence } from './tracks.ts';
-	import {
-		nearestUnit,
-		secondsOf,
-		unitAt,
-		unitMiddle,
-		unitsIn,
-	} from '#lib/media/time/time-base.ts';
+	import { nearestUnit, secondsOf, unitAt, unitsIn } from '#lib/media/time/time-base.ts';
 	import type { Part } from '../media.ts';
 
 	let {
@@ -128,6 +126,7 @@
 		mediaUrl,
 		renewMedia,
 		currentMedia,
+		mediaDueIn,
 		annotationsUrl,
 		dataset,
 		docId,
@@ -146,6 +145,8 @@
 		renewMedia: () => Promise<MediaLink | null>;
 		/** The link that serves now: the one held, or one signed anew shortly before it lapses. */
 		currentMedia: () => Promise<MediaLink | null>;
+		/** Seconds until the link `url` is due to be signed again, null when it holds. */
+		mediaDueIn: (url: string) => number | null;
 		annotationsUrl: string;
 		dataset: string;
 		docId: string;
@@ -163,17 +164,38 @@
 	// ── the element's own state, bound ──
 	let media = $state<HTMLMediaElement | null>(null);
 	let currentTime = $state(0);
-	/** The element's own word on its length; `duration`, below, is the recording's. */
+	/** The element's own word on its length; `duration`, below, is the recording's. A source swapped for a fresh link
+	 *  states none until it has read its metadata (`durationchange` to NaN): the last length stated stands meanwhile, so
+	 *  the strip does not lose its span. */
 	let elementDuration = $state(0);
+	function stated(e: Event & { currentTarget: HTMLMediaElement }): void {
+		const d = e.currentTarget.duration;
+		if (d > 0) elementDuration = d;
+	}
 	let paused = $state(true);
 	let volume = $state(1);
 	let muted = $state(false);
 	let playbackRate = $state(1);
 	let mediaError = $state<string | null>(null);
 
-	// The element keeps the link it was given until that link stops serving; then a fresh one takes its place where the
-	// playhead was. A link the holder hands down anew replaces either.
+	// The element keeps the link it was given while it serves: paused, a fresh one takes its place when it falls due;
+	// playing past it, once it stops serving, where the playhead was. A link the holder hands down anew replaces either.
 	let source = $derived(mediaUrl);
+	// One keeper for the element's life: what it reads of the link (the url held, the loader's word on it) it reads in its
+	// timers and events alone, so a link signed elsewhere on the page, or its own swap, does not make it again.
+	$effect(() => {
+		const el = media;
+		if (!el) return;
+		return untrack(() =>
+			keepServing(el, {
+				held: () => source,
+				dueIn: (url) => mediaDueIn(url),
+				sign: () => currentMedia(),
+				// Set on the element now, so the time put back after it is the fresh source's start.
+				swap: (url) => flushSync(() => (source = url)),
+			}),
+		);
+	});
 	const renewSource = sourceRenewal(
 		() => renewMedia(),
 		(url) => (source = url),
@@ -186,51 +208,89 @@
 		});
 	}
 
-	// ── a video's own decoder (path A′), or the element's path for a file it does not take ──
-	/** Which path draws a video's frames: being decided, the app's own decoder, or the `<video>` element's. */
-	let videoPath = $state<'opening' | 'decoded' | 'element'>(
-		untrack(() => kind) === 'video' ? 'opening' : 'element',
+	// ── how it plays: a video's own decoder (path A′), or the element's path for a file it does not take, and a
+	// recording's element ──
+	/** What the transport asks of this canvas. */
+	const host: TransportHost = {
+		element: () => media,
+		base: () => controller.clockBase,
+		cursor: () => controller.timeCursor,
+		setCursor: (unit) => controller.setTimeCursor(unit),
+		clamp: (seconds) => clampT(seconds),
+		declared: () => controller.timeBase !== null,
+		stayPaused: () => renewSource.stayPaused(),
+	};
+	/** Why a video's frames are approximate: the reason its own decoder does not draw them, in an annotator's words, the
+	 *  library's or the browser's own words for it (the note's tooltip), and whether the browser has no decoder for its
+	 *  picture at all (`openFilm`'s `undecodable`). */
+	interface Approximate {
+		reason: string;
+		detail: string | null;
+		undecodable: boolean;
+	}
+	/** Which path plays it: a video's being decided, the app's own decoder, or the element's (a recording's always). */
+	type Playback =
+		| { path: 'opening' }
+		| { path: 'decoded'; transport: DecodedTransport }
+		| { path: 'element'; transport: ElementTransport; approximate?: Approximate };
+	let playback = $state.raw<Playback>(
+		untrack(() => kind) === 'video'
+			? { path: 'opening' }
+			: { path: 'element', transport: new ElementTransport(host, 'audio') },
 	);
-	let player = $state.raw<FilmPlayer | null>(null);
-	/** Why this video's frames are approximate: the reason its own decoder does not draw them, in an annotator's words,
-	 *  and the library's or the browser's own words for it (the note's tooltip). */
-	let approximate = $state<string | null>(null);
-	let approximateDetail = $state<string | null>(null);
-	/** Whether the browser has no decoder for this video's picture (`openFilm`'s `undecodable`). */
-	let undecodable = $state(false);
-	/** The element's path read the file and found no picture it can show (its `videoWidth` is 0): only its sound plays. */
-	let noPicture = $state(false);
-	/** Where the element's path opens, after the app's decoder gave the video up: the frame it was on. */
-	let resumeAt: number | null = null;
+	const transport: VideoTransport | null = $derived(
+		playback.path === 'opening' ? null : playback.transport,
+	);
+	const elementPath = $derived(playback.path === 'element' ? playback : null);
+	/** The `<video>` element the stage copies its frames from, on the element's path, once it is bound. */
+	const stageVideo = $derived(elementPath && media instanceof HTMLVideoElement ? media : null);
+
+	/** The app's decoder gave the video up after it opened (its decoder failed, a read of the file failed, its frames are
+	 *  larger than this GPU's textures): the element's path takes it from the frame it was on, and says why. */
+	function decoderFailed(reason: string, resumeAt: number | null): void {
+		if (!alive) return;
+		playback = {
+			path: 'element',
+			transport: new ElementTransport(host, 'video', { resumeAt }),
+			approximate: { reason, detail: null, undecodable: false },
+		};
+	}
+
 	onMount(() => {
 		if (kind !== 'video') return;
 		let gone = false;
-		let made: FilmPlayer | null = null;
+		let made: DecodedTransport | null = null;
 		void openFilm({
 			serving: async () => (await currentMedia())?.url ?? null,
 			renew: async () => (await renewMedia())?.url ?? null,
-		}).then((result) => {
+		}).then(async (result) => {
 			if (gone) {
 				if (result.ok) result.film.dispose();
 				return;
 			}
-			if (result.ok) {
-				const p = new FilmPlayer(result.film);
-				made = p;
-				player = p;
-				videoPath = 'decoded';
-				// The first frame is the app's to draw, without waiting on the clock element: the one the playhead opens
-				// on as far as is known now, else the film's first. Once the element has read its media the playhead is
-				// opened again where the tab left it (`opened`), unless the person has moved it.
-				void p.seek(untrack(storedPlayhead) ?? untrack(() => focus)?.start ?? 0).then((frame) => {
-					if (frame && player === p && !moved) placeClock(frame);
-				});
-			} else {
-				approximate = result.reason;
-				approximateDetail = result.detail;
-				undecodable = result.undecodable;
-				videoPath = 'element';
+			if (!result.ok) {
+				playback = {
+					path: 'element',
+					transport: new ElementTransport(host, 'video'),
+					approximate: {
+						reason: result.reason,
+						detail: result.detail,
+						undecodable: result.undecodable,
+					},
+				};
+				return;
 			}
+			const t = await DecodedTransport.open(result.film, host, decoderFailed);
+			if (gone) {
+				t.close();
+				return;
+			}
+			made = t;
+			playback = { path: 'decoded', transport: t };
+			// The first frame is the app's to draw, without waiting on the clock element: the one the playhead opens on as
+			// far as is known now, else the film's first. Once the element has read its media the playhead is opened again
+			// where the tab left it (`opened`), unless the person has moved it.
+			t.open(untrack(storedPlayhead) ?? untrack(() => focus)?.start ?? 0);
 		});
 		return () => {
 			gone = true;
@@ -238,112 +298,14 @@
 		};
 	});
 
-	// The app's decoder gave the video up after it opened (its decoder failed, a read of the file failed, its frames are
-	// larger than this GPU's textures): the element's path takes it from the frame it was on, and says why.
+	// The element was paused or played: on path A′, playing, each animation frame the smoothed clock names the frame
+	// drawn; paused, the frame being heard is shown.
 	$effect(() => {
-		const p = player;
-		const failure = p?.failure;
-		if (!p || failure == null) return;
-		untrack(() => {
-			const at = p.current;
-			resumeAt = at ? p.inside(at) : (media?.currentTime ?? null);
-			p.close();
-			player = null;
-			approximate = failure;
-			videoPath = 'element';
-		});
-	});
-	// The element's path opened after the app's decoder gave up: its `<video>` opens on the frame that decoder was on.
-	$effect(() => {
+		const t = transport;
 		const el = media;
-		if (!(el instanceof HTMLVideoElement) || resumeAt === null) return;
-		const at = resumeAt;
-		resumeAt = null;
-		if (el.readyState >= 1) seekThrough(el, at);
-		else {
-			const off = on(el, 'loadedmetadata', () => {
-				off();
-				seekThrough(el, at);
-			});
-		}
-	});
-
-	/** On the element's path, a video whose picture the browser cannot decode plays only its sound (`videoWidth` 0). */
-	function onvideometadata(): void {
-		if (media instanceof HTMLVideoElement) noPicture = media.videoWidth === 0;
-	}
-
-	/** Where `[` and `]` mark at the element's time `t`: on path A′ the unit of the frame being reached or shown, else the
-	 *  unit `t` is in. */
-	const markUnit = (t: number): number => {
-		const at = player?.current;
-		return at ? unitOfFrame(at) : toUnit(t);
-	};
-
-	/** The unit of the item's base a frame of the film is on: the one whose start is nearest the frame's start. */
-	const unitOfFrame = (frame: Frame): number =>
-		player ? player.unitOf(frame, controller.clockBase) : controller.timeCursor;
-
-	/** Put the element's clock inside `frame`, so its sound is there and playing again starts on it. */
-	function placeClock(frame: Frame): void {
-		const p = player;
-		if (!p || !media) return;
-		const t = p.inside(frame);
-		// Already there (or seeking there): another seek to the same moment is no news, and Chromium 159 left an element
-		// asked to seek again and again while it read its media seeking for good, measured in the suite.
-		if (media.currentTime === t) return;
-		seekThrough(media, t);
-	}
-
-	/** Whether it has played since it was last paused: a pause then lands on the frame being heard. */
-	let playedSince = false;
-	/** A press that holds the frame shown paused it (`holdFrame`): the pause stays on that frame. */
-	let pauseOnShown = false;
-
-	// Playing on path A′: each animation frame the smoothed clock (the element's, less the sound's output latency) names
-	// the frame drawn. Paused, the frame being heard is shown (decoded if it is not held), never one before the frame
-	// shown, and the element's clock is put inside it: the sound never goes back to a frame the person did not see.
-	$effect(() => {
-		const p = player;
-		const el = media;
-		if (!p || !el) return;
-		// Slowed or hurried speech keeps its pitch: how a transcriber listens (the browser's default, stated here).
-		el.preservesPitch = true;
-		if (paused) {
-			untrack(() => {
-				const shown = p.shown;
-				// The latency is wall time: the film moves through `playbackRate` seconds of it each second.
-				const heard = el.currentTime - p.latency * el.playbackRate;
-				const onShown = pauseOnShown || !playedSince || !shown;
-				p.setPlaying(false);
-				playedSince = false;
-				pauseOnShown = false;
-				if (onShown) {
-					if (shown) placeClock(shown);
-					return;
-				}
-				void p.seek(Math.max(heard, p.secondsOf(shown))).then((frame) => {
-					if (frame && player === p) placeClock(frame);
-				});
-			});
-			return;
-		}
-		p.setPlaying(true);
-		playedSince = true;
-		const latency = outputLatency();
-		p.latency = latency;
-		// The clock starts where the element was put (inside the frame shown), now, not at the first animation frame,
-		// which may come a frame's time later.
-		p.clock.observe(el.currentTime, performance.now(), el.playbackRate, true);
-		let frame = requestAnimationFrame(function each(now: number) {
-			// The element paused before this effect heard of it: the frame shown stays, no frame after it is drawn.
-			if (!el.paused) {
-				p.clock.observe(el.currentTime, now, el.playbackRate, true);
-				p.tick(p.clock.at(now, latency));
-			}
-			frame = requestAnimationFrame(each);
-		});
-		return () => cancelAnimationFrame(frame);
+		const now = paused;
+		if (!t || !el) return;
+		return untrack(() => t.paused(now));
 	});
 
 	let view = $state<TimeView>(wholeView(0));
@@ -433,28 +395,14 @@
 		}
 	}
 
-	// The playhead opens where the tab left it, else at the part's start, once the element has read its media.
+	// The playhead opens where the tab left it, else at the part's start, once the element has read its media. On path
+	// A′ the frame is the app's: one the person stepped or sought to already stays (the item's key is whole only now).
 	let opened = $state(false);
-	/** Whether the person has stepped or sought on path A′: the playhead is theirs, not the tab's stored one. */
-	let moved = false;
 	$effect(() => {
 		if (untrack(() => opened) || !(elementDuration > 0)) return;
 		opened = true;
 		const f = untrack(() => focus);
-		const at = untrack(storedPlayhead) ?? f?.start ?? null;
-		const p = untrack(() => player);
-		if (!p) {
-			if (media && at !== null) seekThrough(media, at);
-			return;
-		}
-		// On path A′ the frame is the app's: one the person stepped or sought to already stays, and the element's clock
-		// is put inside it; else the playhead opens where the tab left it (the item's key is whole only now).
-		const reached = p.current;
-		if (moved && reached) placeClock(reached);
-		else
-			void p.seek(at ?? 0).then((frame) => {
-				if (frame && player === p && !moved) placeClock(frame);
-			});
+		untrack(() => transport)?.open(untrack(storedPlayhead) ?? f?.start ?? null);
 	});
 	// The view opens on the task's own part, with a little of what is around it, once the recording's length is the one
 	// it keeps: the element has read its media and the waveform's read has answered, so a waveform that says the
@@ -482,12 +430,12 @@
 	});
 
 	// ── a video's frame, through the image stage, and its layer of shapes ──
-	let stage: ImageStageContext | null = null;
 	let interaction: InteractionManager | undefined;
 	let arrow: ArrowDataPlugin | undefined;
 
 	function onstage(ready: ImageStageContext): () => void {
-		stage = ready;
+		/** What plays the frames this stage draws: the stage is made again when that changes (`playback`). */
+		const playing = transport;
 		const { app, image, meter } = ready;
 		const shapes = new ArrowDataPlugin(app);
 		shapes.meter = meter;
@@ -501,7 +449,7 @@
 		im.setImageSource(null);
 		// A box is kept within the picture it is drawn on.
 		im.frameOf = () => ({ width: image.imageWidth, height: image.imageHeight });
-		im.onGestureStart = holdFrame;
+		im.onGestureStart = () => playing?.holdFrame();
 		/** The stage was put away: its shapes are destroyed, and a load that lands after it attaches nothing. */
 		let gone = false;
 		void (async () => {
@@ -524,27 +472,13 @@
 			shapes.sync();
 			controller.attach(ctx, loaded.data, annotationsUrl);
 			controller.setTrackMode(true);
-			const shown = player?.shown;
-			if (shown) controller.setTimeCursor(unitOfFrame(shown));
-			else controller.setTimeCursor(toUnit(media?.currentTime ?? 0));
-			if (player) image.showFrame();
-			else image.showVideoFrame();
+			playing?.shapesLoaded(ready);
 			onload?.();
 		})();
-		// On path A′ each frame drawn is the playhead the shapes are drawn at, in one render of the stage.
-		const decoded = player;
-		const detach = decoded?.attach(ready.picture);
-		if (decoded)
-			decoded.onShow = (frame) => {
-				if (!alive || !stage) return;
-				stage.image.showFrame(() => controller.setTimeCursor(unitOfFrame(frame)));
-			};
-		else watchFrames();
+		const detach = playing?.attach(ready);
 		return () => {
 			gone = true;
-			if (decoded) decoded.onShow = null;
 			detach?.();
-			stage = null;
 			// The controller lets go of these shapes before they are destroyed: the stage is put away before this canvas's
 			// own teardown runs, and a track drawn at the playhead must not be synced onto a destroyed layer. A canvas
 			// mounted again in its place has attached its own, which is left alone.
@@ -557,76 +491,6 @@
 			interaction = undefined;
 			arrow = undefined;
 		};
-	}
-
-	/** Each presented frame is drawn on the stage and becomes the playhead the shapes are drawn at, the frame and its
-	 *  shapes in one render (`showVideoFrame`): the frame its own time (`mediaTime`) falls in. */
-	function watchFrames(): void {
-		const video = media as HTMLVideoElement | null;
-		if (!video || !('requestVideoFrameCallback' in video)) return;
-		const onframe = (now: number, meta: VideoFrameCallbackMetadata) => {
-			if (!alive || !stage) return;
-			// While a frame is held for a gesture, a frame the element presents is not shown: the picture and the
-			// playhead stay on the frame pressed on until the seek back into it lands (`holdFrame`).
-			if (heldFrame === null) {
-				stage.meter?.request(Math.min(now, meta.presentationTime));
-				stage.image.showVideoFrame(() => controller.setTimeCursor(atUnit(meta.mediaTime)));
-			}
-			video.requestVideoFrameCallback(onframe);
-		};
-		video.requestVideoFrameCallback(onframe);
-	}
-
-	/** How far inside a frame a seek that holds it lands: a seek to the frame's own time can round to the frame before
-	 *  it, and the shortest frame the step is measured from is 4 ms. */
-	const INTO_FRAME = 0.001;
-	/** The time of the frame playback was stopped on for a gesture, until the seek that holds it has landed. */
-	let heldFrame: number | null = null;
-	/** Whether the element is at, or on its way to, the seek that holds `held`. */
-	const holds = (held: number): boolean =>
-		Math.abs((media?.currentTime ?? 0) - held - INTO_FRAME) < INTO_FRAME / 2;
-
-	/** A press on the frame that begins a shape, or an edit of one, while the video plays: playback stops on the frame
-	 *  the press was made on, which is the frame the shape is saved on. The element's own time has run on past the frame
-	 *  it presented last, so it is put back inside that frame, and the playhead stays that frame's own time. A frame
-	 *  the element presents meanwhile (one it had queued when it was paused) moves neither the picture nor the
-	 *  playhead, so a shape let go before the seek has landed is still saved on the frame pressed on. */
-	function holdFrame(): void {
-		// A source being renewed is paused by the browser: it must not play on under the gesture once it is back.
-		renewSource.stayPaused();
-		const video = media;
-		if (!video || video.paused || video.ended) return;
-		// On path A′ the frame drawn is the playhead already: pausing keeps it, and the clock is put inside it.
-		if (player) {
-			pauseOnShown = true;
-			video.pause();
-			return;
-		}
-		video.pause();
-		heldFrame = toSeconds(controller.timeCursor);
-		video.currentTime = heldFrame + INTO_FRAME;
-	}
-
-	/** A seek begins. One that goes elsewhere than the held frame (a step, a press on the strip) ends the hold: the
-	 *  playhead follows the element again. */
-	function onseeking(): void {
-		if (player) return;
-		if (heldFrame !== null && !holds(heldFrame)) heldFrame = null;
-	}
-
-	/** A seek lands: the frame it shows is drawn, and the playhead the shapes are drawn at is the element's (a frame
-	 *  presented after it refines it to that frame's own time), or, for the seek that holds a frame, that frame's own
-	 *  time. A paused seek presents no frame to watch on every browser, so this does not wait for one. */
-	function onseeked(): void {
-		// On path A′ the frame drawn names the playhead, not the element's clock.
-		if (player) return;
-		const at = media?.currentTime ?? 0;
-		const held = heldFrame;
-		heldFrame = null;
-		// The held frame is a unit's start; the element's clock is anywhere in the frame it shows.
-		const unit = held !== null && holds(held) ? atUnit(held) : toUnit(at);
-		if (stage) stage.image.showVideoFrame(() => controller.setTimeCursor(unit));
-		else controller.setTimeCursor(unit);
 	}
 
 	// On a recording the playhead the regions snap to is the element's.
@@ -945,35 +809,16 @@
 	}
 
 	function seek(t: number): void {
-		if (!media) return;
-		const at = clampT(t);
-		const p = player;
-		// Paused on path A′ the frame the time falls in is reached, and the element's clock put inside it; playing, the
-		// element's clock is moved and names the frame.
-		if (p && media.paused) {
-			moved = true;
-			void p.seek(at).then((frame) => {
-				if (frame && player === p) placeClock(frame);
-			});
-			return;
-		}
-		if (p) moved = true;
-		seekThrough(media, at);
+		transport?.seek(clampT(t));
 	}
 
-	/** Go to unit `unit` of the playhead's base: a frame's middle on a video, so the element shows that frame whatever
-	 *  it rounds the time to; a sample's own moment on a recording. */
+	/** Where `[` and `]` mark at the element's time `t`: on path A′ the unit of the frame being reached or shown, else the
+	 *  unit `t` is in. */
+	const markUnit = (t: number): number => transport?.markUnit(t) ?? toUnit(t);
+
+	/** Go to unit `unit` of the playhead's base. */
 	function seekUnit(unit: number): void {
-		const base = controller.clockBase;
-		const p = player;
-		// On path A′ the frame whose own unit it is (the inverse of `unitOfFrame`); on the element's path a frame's middle,
-		// so the element shows that frame whatever it rounds the time to.
-		if (p && media?.paused) {
-			moved = true;
-			void p.seekUnit(unit, base).then((frame) => {
-				if (frame && player === p) placeClock(frame);
-			});
-		} else seek(kind === 'video' ? unitMiddle(unit, base) : secondsOf(unit, base));
+		transport?.seekUnit(unit);
 	}
 
 	const selectedRegion = $derived(
@@ -1004,25 +849,9 @@
 		return () => cancelAnimationFrame(frame);
 	});
 
-	/** Step `n` frames from the one the playhead is on, to the middle of the frame landed on. A video whose dataset
-	 *  declares no frame rate has no frame to step to. */
+	/** Step `n` frames from the one the playhead is on. */
 	function stepFrames(n: number): void {
-		if (!media) return;
-		const p = player;
-		if (p) {
-			moved = true;
-			// On path A′ a step is to the frame beside the one shown in the file's own table, whatever its time.
-			renewSource.stayPaused();
-			media.pause();
-			void p.step(n).then((frame) => {
-				if (frame && player === p) placeClock(frame);
-			});
-			return;
-		}
-		if (controller.timeBase === null) return;
-		renewSource.stayPaused();
-		media.pause();
-		seekUnit(Math.max(0, controller.timeCursor + n));
+		transport?.step(n);
 	}
 
 	/** Move the selected region's `edge` by `delta` units, keeping it at least one unit long and on the media. */
@@ -1302,7 +1131,7 @@
 	data-kind={kind}
 	data-ready={controller.table !== null && opened && !viewTransitions.running ? 'true' : 'false'}
 	aria-busy={controller.table === null || !opened || viewTransitions.running}
-	data-path={kind === 'video' ? videoPath : null}
+	data-path={kind === 'video' ? playback.path : null}
 	{onkeydown}
 >
 	<p id="temporal-keys" class="sr-only">
@@ -1318,14 +1147,13 @@
 		<div
 			class="bg-muted/40 relative min-h-40 flex-1"
 			data-testid="video-frame"
-			data-path={videoPath}
-			data-frame-seq={player?.shown?.seq ?? null}
+			data-path={playback.path}
 		>
-			{#if videoPath === 'decoded' && player}
+			{#if playback.path === 'decoded'}
 				<audio
 					bind:this={media}
 					bind:currentTime
-					bind:duration={elementDuration}
+					ondurationchange={stated}
 					bind:paused
 					bind:volume
 					bind:muted
@@ -1336,34 +1164,11 @@
 					data-testid="film-clock"
 					onerror={onmediaerror}
 				></audio>
-				<ImageStage
-					frames={{ width: player.film.width, height: player.film.height }}
-					label={itemName}
-					controls
-					fitPadding={8}
-					perfName="labeling canvas (video)"
-					canPan={() => interaction?.currentTool === 'pan'}
-					onready={onstage}
-					onerror={(failure) => onerror?.(failure.message)}
-					onviewport={(bounds) => {
-						arrow?.setViewport(bounds);
-						interaction?.updateHandles();
-					}}
-				/>
-				{#if player.waiting}
-					<p
-						class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 flex items-center gap-1 rounded px-2 py-1 text-xs"
-						role="status"
-						data-testid="frame-waiting"
-					>
-						<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" /> Decoding the frame…
-					</p>
-				{/if}
-			{:else if videoPath === 'element'}
+			{:else if elementPath}
 				<video
 					bind:this={media}
 					bind:currentTime
-					bind:duration={elementDuration}
+					ondurationchange={stated}
 					bind:paused
 					bind:volume
 					bind:muted
@@ -1373,16 +1178,20 @@
 					playsinline
 					preload="auto"
 					class="hidden"
-					{onseeking}
-					{onseeked}
-					onloadedmetadata={onvideometadata}
+					onseeking={() => elementPath?.transport.seeking()}
+					onseeked={() => elementPath?.transport.seeked()}
+					onloadedmetadata={(e) => elementPath?.transport.metadata(e.currentTarget)}
 					onerror={onmediaerror}
 				>
 					<track kind="captions" />
 				</video>
-				{#if media instanceof HTMLVideoElement}
+			{/if}
+			{#if playback.path === 'decoded' || stageVideo}
+				<!-- Made again when what plays its frames changes: the decoder's, then the element's once it gave up. -->
+				{#key transport}
 					<ImageStage
-						video={media}
+						video={stageVideo}
+						frames={playback.path === 'decoded'}
 						label={itemName}
 						controls
 						fitPadding={8}
@@ -1395,35 +1204,43 @@
 							interaction?.updateHandles();
 						}}
 					/>
-				{/if}
-				{#if noPicture}
-					<p
-						class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded px-2 py-1 text-xs"
-						role="status"
-						data-testid="no-picture"
-						title={approximateDetail}
-					>
-						This {noun}’s picture cannot be shown in this browser{undecodable && approximate
-							? `: ${approximate}`
-							: ''}. Its sound plays.
-					</p>
-				{:else if approximate}
-					<p
-						class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded px-2 py-1 text-xs"
-						role="status"
-						data-testid="frames-approximate"
-						title={approximateDetail}
-					>
-						Frames are approximate for this {noun}: {approximate}.
-					</p>
-				{/if}
+				{/key}
+			{/if}
+			{#if playback.path === 'decoded' && playback.transport.waiting}
+				<p
+					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 flex items-center gap-1 rounded px-2 py-1 text-xs"
+					role="status"
+					data-testid="frame-waiting"
+				>
+					<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" /> Decoding the frame…
+				</p>
+			{:else if elementPath?.transport.noPicture}
+				<p
+					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded px-2 py-1 text-xs"
+					role="status"
+					data-testid="no-picture"
+					title={elementPath.approximate?.detail}
+				>
+					This {noun}’s picture cannot be shown in this browser{elementPath.approximate?.undecodable
+						? `: ${elementPath.approximate.reason}`
+						: ''}. Its sound plays.
+				</p>
+			{:else if elementPath?.approximate}
+				<p
+					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded px-2 py-1 text-xs"
+					role="status"
+					data-testid="frames-approximate"
+					title={elementPath.approximate.detail}
+				>
+					Frames are approximate for this {noun}: {elementPath.approximate.reason}.
+				</p>
 			{/if}
 		</div>
 	{:else}
 		<audio
 			bind:this={media}
 			bind:currentTime
-			bind:duration={elementDuration}
+			ondurationchange={stated}
 			bind:paused
 			bind:volume
 			bind:muted
@@ -1431,8 +1248,8 @@
 			src={source}
 			preload="auto"
 			class="hidden"
-			{onseeking}
-			{onseeked}
+			onseeking={() => elementPath?.transport.seeking()}
+			onseeked={() => elementPath?.transport.seeked()}
 			onerror={onmediaerror}
 		></audio>
 	{/if}
@@ -1531,8 +1348,7 @@
 				rows={stripRows}
 				{waveHeight}
 				playing={!paused}
-				clock={() =>
-					player && media ? player.clock.at(performance.now()) : (media?.currentTime ?? 0)}
+				clock={() => transport?.moment() ?? 0}
 				ticker={kind === 'video' && media instanceof HTMLVideoElement
 					? presentedFrames(media)
 					: undefined}

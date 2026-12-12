@@ -53,6 +53,10 @@ let listening = false;
 /** The opening in hand: the next waits for it. */
 let opening: Promise<unknown> = Promise.resolve();
 
+/** An error, or anything thrown, in the words it carries: what a failure of the film says after its own. */
+export const errorText = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
+
 /** mediabunny's words go to the film that is being opened, not to the console: a warning here is a reason not to trust
  *  the file's timeline (`openFilm`), which the canvas says in its own words. Said while no file opens, they are
  *  dropped: a read's failure reaches its caller as an error. */
@@ -61,7 +65,7 @@ function listen(): void {
 	listening = true;
 	Logging.level = LogLevel.Silent;
 	const note = (args: unknown[]): void => {
-		said?.push(args.map((a) => (a instanceof Error ? a.message : String(a))).join(' '));
+		said?.push(args.map(errorText).join(' '));
 	};
 	Logging.on('warn', note);
 	Logging.on('error', note);
@@ -106,12 +110,6 @@ export interface Film {
 	readonly track: InputVideoTrack;
 	readonly sink: EncodedPacketSink;
 	readonly config: VideoDecoderConfig;
-	/**
-	 * Whether the browser decodes it in hardware: its frames are then on the GPU, and copied the browser's way
-	 * (`copyExternalImageToTexture`), never read back as planes. Asked once (`isConfigSupported` with
-	 * `prefer-hardware`) and named in `config`, so the decoder is the one asked about.
-	 */
-	readonly hardware: boolean;
 	/** Units of the track's time a second: every packet's time and length is a whole number of them. */
 	readonly resolution: number;
 	/** The size its frames are shown at. */
@@ -195,16 +193,19 @@ async function read(
 		const track = await input.getPrimaryVideoTrack();
 		if (!track) return refuse('the file holds no video track the demuxer reads');
 		const codec = await track.getCodec();
-		const config = await track.getDecoderConfig();
-		if (codec === null || config === null)
+		const read = await track.getDecoderConfig();
+		if (codec === null || read === null)
 			return refuse('the demuxer does not know how this video is encoded');
+		// Each frame given out as soon as it can be: the feed's room (`decoder.ts`'s `#satisfied`) counts the frames on
+		// their way out, and only the flush at the file's end brings out every frame the decoder holds at once, which the
+		// ring must then take. Without it Chromium 159's software H.264 decoder held 8 frames back (its threads' frames
+		// besides the reordering), more than a ring of 8 keeps after its playhead (5): the file's last frame came out at
+		// the flush with no room, and was decoded again from its keyframe.
+		const config: VideoDecoderConfig = { ...read, optimizeForLatency: true };
 		if (typeof VideoDecoder === 'undefined') return refuse('this browser has no video decoder');
 		const support = await VideoDecoder.isConfigSupported(config);
 		if (support.supported !== true)
 			return refuse(`this browser cannot decode ${config.codec}`, null, true);
-		const hardware =
-			(await VideoDecoder.isConfigSupported({ ...config, hardwareAcceleration: 'prefer-hardware' }))
-				.supported === true;
 		const rotation = await track.getRotation();
 		if (rotation !== 0)
 			return refuse(
@@ -225,11 +226,7 @@ async function read(
 				input,
 				track,
 				sink,
-				config: {
-					...config,
-					hardwareAcceleration: hardware ? 'prefer-hardware' : 'prefer-software',
-				},
-				hardware,
+				config,
 				resolution,
 				width,
 				height,
@@ -241,9 +238,6 @@ async function read(
 			},
 		};
 	} catch (error) {
-		return refuse(
-			'the file could not be read',
-			error instanceof Error ? error.message : String(error),
-		);
+		return refuse('the file could not be read', errorText(error));
 	}
 }

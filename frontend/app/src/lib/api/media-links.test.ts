@@ -219,3 +219,29 @@ describe('a link’s lifetime is read on the viewer’s own clock', () => {
 		expect(lifetimeOf(null, null)).toBeNull();
 	});
 });
+
+describe('how long a link a media element holds serves before it is due', () => {
+	it('counts down to the link’s renewal, is due at once for a link the loader no longer holds, and never for one that holds', async () => {
+		const clock = { now: 1000 };
+		const door = viewer(300);
+		const links = new MediaLinks(door.sign, () => clock.now);
+		const doc = { role: 'media', doc_id: 'film' } as const;
+
+		const first = await links.resolve('acme$films', doc);
+		if (first.url === null) throw new Error('signed');
+		expect(links.dueIn(first.url)).toBe(300 - RENEW_BEFORE_S);
+		clock.now += 100;
+		expect(links.dueIn(first.url)).toBe(200 - RENEW_BEFORE_S);
+
+		const second = await links.resolve('acme$films', doc, true);
+		expect(second.url).not.toBe(first.url);
+		expect(links.dueIn(first.url)).toBe(0);
+
+		const forever = new MediaLinks(
+			async (_, items) => items.map(() => ({ url: '/signed/held', lifetime: null })),
+			() => clock.now,
+		);
+		await forever.resolve('acme$films', doc);
+		expect(forever.dueIn('/signed/held')).toBeNull();
+	});
+});

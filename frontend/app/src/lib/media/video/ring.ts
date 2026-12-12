@@ -8,23 +8,24 @@
  * Generic over where a slot's pixels live (`SlotStore`): the stage's GPU textures in the app, plain objects in a test.
  */
 import { before, type Frame } from './frames.ts';
-import { slotBytes } from './planes.ts';
 
-/** The ring's bound: 256 MiB, 86 frames at 1080p and 21 at 4K as planes, 32 and 8 as RGBA. */
+/** The ring's bound: 256 MiB, 32 frames at 1080p and 8 at 4K, each copied as RGBA, four bytes a pixel. */
 export const RING_BYTES = 256 * 2 ** 20;
+
+/** The bytes one frame's slot takes on the GPU. */
+export const slotBytes = (width: number, height: number): number => width * height * 4;
 
 /** The least number of slots, whatever the budget: the frame shown, one behind and one ahead. */
 const LEAST_SLOTS = 3;
 
-/** How many slots a ring of `bytes` holds for frames of `width` × `height`, copied as `planes` (`slotBytes`). */
-export const slotsFor = (bytes: number, width: number, height: number, planes: boolean): number =>
-	Math.max(LEAST_SLOTS, Math.floor(bytes / Math.max(1, slotBytes(width, height, planes))));
+/** How many slots a ring of `bytes` holds for frames of `width` × `height` (`slotBytes`). */
+export const slotsFor = (bytes: number, width: number, height: number): number =>
+	Math.max(LEAST_SLOTS, Math.floor(bytes / Math.max(1, slotBytes(width, height))));
 
-/** Where a slot's pixels are kept: made when the ring needs a slot, written with a decoded frame (at once, or by the
- *  time what `write` returns settles), freed. */
+/** Where a slot's pixels are kept: made when the ring needs a slot, written with a decoded frame, freed. */
 export interface SlotStore<T> {
 	make(): T | null;
-	write(slot: T, frame: VideoFrame): void | Promise<void>;
+	write(slot: T, frame: VideoFrame): void;
 	free(slot: T): void;
 }
 
@@ -63,31 +64,22 @@ export function admit(
 	return { keep: true, evict: other ?? null };
 }
 
-/** A frame the ring holds, or whose copy into its slot is under way (`ready` false). */
-interface Held<T> {
-	frame: Frame;
-	slot: T;
-	ready: boolean;
-}
-
 /** The ring: frames by their decode place (`seq`), each in a slot of the store. */
 export class FrameRing<T> {
 	readonly slots: number;
 	readonly #store: SlotStore<T>;
-	readonly #held = new Map<number, Held<T>>();
+	readonly #held = new Map<number, { frame: Frame; slot: T }>();
 	/** Slots let go of, kept to be written again rather than made anew. */
 	readonly #spare: T[] = [];
-	/** Slots made and not freed: held, spare, or being written for a frame let go of meanwhile. */
+	/** Slots made and not freed: held or spare. */
 	#count = 0;
-	/** Let go of (`free`): a copy that ends now frees its slot. */
-	#freed = false;
 
 	constructor(slots: number, store: SlotStore<T>) {
 		this.slots = slots;
 		this.#store = store;
 	}
 
-	/** How many frames it holds or is copying. */
+	/** How many frames it holds. */
 	get size(): number {
 		return this.#held.size;
 	}
@@ -97,66 +89,42 @@ export class FrameRing<T> {
 		return this.#count;
 	}
 
-	/** Whether `frame` is held, its copy ended: drawable. */
+	/** Whether `frame` is held: drawable. */
 	has(frame: Frame): boolean {
-		return this.#held.get(frame.seq)?.ready === true;
+		return this.#held.has(frame.seq);
 	}
 
-	/** Whether `frame`'s copy into its slot is under way. */
-	coming(frame: Frame): boolean {
-		return this.#held.get(frame.seq)?.ready === false;
-	}
-
-	/** The slot holding `frame`, its copy ended, or null. */
+	/** The slot holding `frame`, or null. */
 	slotOf(frame: Frame): T | null {
-		const held = this.#held.get(frame.seq);
-		return held?.ready ? held.slot : null;
+		return this.#held.get(frame.seq)?.slot ?? null;
 	}
 
-	/** The frames held or being copied, in no order: what the decoder need not give again. */
-	window(): Frame[] {
+	/** The frames held, in no order: what the decoder need not give again. */
+	frames(): Frame[] {
 		return [...this.#held.values()].map((h) => h.frame);
 	}
 
-	/** The frames held, their copies ended, in no order. */
-	frames(): Frame[] {
-		return [...this.#held.values()].filter((h) => h.ready).map((h) => h.frame);
-	}
-
-	/**
-	 * Offer the decoded `image` of `frame`, the playhead on `cursor`: copied into a slot when the window about the
-	 * playhead takes it. Answers whether it was kept, or, for a copy that ends later, a promise of whether it is held when
-	 * it ends, rejected with a copy's failure; the frame is closed once its copy ends, and one not kept at once. A copy
-	 * that fails at once throws.
-	 */
-	offer(frame: Frame, image: VideoFrame, cursor: Frame): boolean | Promise<boolean> {
-		let copying: Promise<void> | null = null;
+	/** Offer the decoded `image` of `frame`, the playhead on `cursor`: copied into a slot when the window about the
+	 *  playhead takes it. Answers whether it was kept; the frame is closed either way, and a copy that fails throws. */
+	offer(frame: Frame, image: VideoFrame, cursor: Frame): boolean {
 		try {
 			if (this.#held.has(frame.seq)) return true;
-			const { keep, evict } = admit(this.window(), frame, cursor, this.slots);
+			const { keep, evict } = admit(this.frames(), frame, cursor, this.slots);
 			if (!keep) return false;
-			// A slot for it: a spare one, a new one, or the evicted frame's when its copy has ended. Every slot being
-			// copied into, the frame is turned away and the evicted one kept.
-			const freesOne = evict !== null && this.has(evict);
-			if (this.#spare.length === 0 && this.#count >= this.slots && !freesOne) return false;
 			if (evict) this.#release(evict.seq);
 			const slot = this.#slot();
 			if (slot === null) return false;
-			let wrote: void | Promise<void>;
 			try {
-				wrote = this.#store.write(slot, image);
+				this.#store.write(slot, image);
 			} catch (error) {
 				// Not written: the slot is the ring's still, to be written with the next frame; the failure is the caller's.
 				this.#spare.push(slot);
 				throw error;
 			}
-			const held: Held<T> = { frame, slot, ready: !(wrote instanceof Promise) };
-			this.#held.set(frame.seq, held);
-			if (!(wrote instanceof Promise)) return true;
-			copying = wrote;
-			return this.#settle(held, wrote, image);
+			this.#held.set(frame.seq, { frame, slot });
+			return true;
 		} finally {
-			if (copying === null) image.close();
+			image.close();
 		}
 	}
 
@@ -170,38 +138,11 @@ export class FrameRing<T> {
 		return made;
 	}
 
-	async #settle(held: Held<T>, copying: Promise<void>, image: VideoFrame): Promise<boolean> {
-		try {
-			await copying;
-		} catch (error) {
-			if (this.#held.get(held.frame.seq) === held) this.#held.delete(held.frame.seq);
-			this.#giveBack(held.slot);
-			throw error;
-		} finally {
-			image.close();
-		}
-		if (!this.#freed && this.#held.get(held.frame.seq) === held) {
-			held.ready = true;
-			return true;
-		}
-		this.#giveBack(held.slot);
-		return false;
-	}
-
-	/** A slot no frame holds: spare, or freed once the ring is let go of. */
-	#giveBack(slot: T): void {
-		if (this.#freed) {
-			this.#count -= 1;
-			this.#store.free(slot);
-		} else this.#spare.push(slot);
-	}
-
 	#release(seq: number): void {
 		const held = this.#held.get(seq);
 		if (!held) return;
 		this.#held.delete(seq);
-		// A slot being written goes back when its copy ends (`#settle`).
-		if (held.ready) this.#spare.push(held.slot);
+		this.#spare.push(held.slot);
 	}
 
 	/** Forget every frame, keeping the slots to be written again. */
@@ -210,19 +151,11 @@ export class FrameRing<T> {
 		for (const seq of this.#held.keys()) this.#release(seq);
 	}
 
-	/** Let every slot go: the device they were made on is gone, or the ring is put away. A slot being written is freed
-	 *  when its copy ends. */
+	/** Let every slot go: the device they were made on is gone, or the ring is put away. */
 	free(): void {
-		this.#freed = true;
-		for (const held of this.#held.values()) {
-			if (!held.ready) continue;
-			this.#count -= 1;
-			this.#store.free(held.slot);
-		}
-		for (const slot of this.#spare) {
-			this.#count -= 1;
-			this.#store.free(slot);
-		}
+		for (const { slot } of this.#held.values()) this.#store.free(slot);
+		for (const slot of this.#spare) this.#store.free(slot);
+		this.#count = 0;
 		this.#held.clear();
 		this.#spare.length = 0;
 	}

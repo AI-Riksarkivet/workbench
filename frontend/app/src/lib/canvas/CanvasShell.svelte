@@ -544,6 +544,7 @@
 					mediaUrl={media.url}
 					renewMedia={media.renew}
 					currentMedia={media.current}
+					mediaDueIn={media.dueIn}
 					{annotationsUrl}
 					dataset={media.dataset}
 					docId={media.docId}

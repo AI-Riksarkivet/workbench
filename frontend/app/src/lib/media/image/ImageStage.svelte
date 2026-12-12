@@ -70,7 +70,7 @@
 	let {
 		url = '',
 		video = null,
-		frames = null,
+		frames = false,
 		label,
 		canPan,
 		keyboard = false,
@@ -89,9 +89,10 @@
 		/** A video to show instead of a picture: its frames are the picture (`ImagePlugin.attachVideo`), and its holder
 		 *  draws each one it presents through the stage `onready` hands over (`image.showVideoFrame`). */
 		video?: HTMLVideoElement | null;
-		/** A film whose frames its holder decodes itself, each `width` × `height` (`#lib/media/video`): they are drawn from
-		 *  the slots the holder fills through the stage `onready` hands over (`picture.frameSlot`, `image.showFrame`). */
-		frames?: { width: number; height: number } | null;
+		/** A film whose frames its holder decodes itself (`#lib/media/video`): the holder attaches them to the stage
+		 *  `onready` hands over (`image.attachFrames`) and draws them from the slots it fills (`picture.frameSlot`,
+		 *  `image.showFrame`). */
+		frames?: boolean;
 		/** The picture's accessible name; without one the stage is decoration of a region that names itself. */
 		label?: string;
 		/** Whether a drag pans now; always, unless a layer over the stage takes the pointer for its own gestures. */
@@ -293,7 +294,6 @@
 				loading = false;
 				if (destroyed) return;
 			} else if (frames) {
-				image.attachFrames(frames.width, frames.height);
 				loading = false;
 			} else if (!(await show(image, url)) || destroyed) return;
 			layerCleanup = onready?.({ picture, app, image, meter });

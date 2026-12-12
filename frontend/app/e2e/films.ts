@@ -1,6 +1,6 @@
 import { openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { ipc } from './mock-annotations';
 
 /**
@@ -73,6 +73,12 @@ export async function serveTestFilm(
 		expire: () => {
 			for (const link of links) expired.add(link);
 		},
+		/** Whether `link` (a signed URL's path) would be served now: one never asked for yet serves. */
+		serves: (link: string): boolean =>
+			!expired.has(link) &&
+			!(
+				lifetime !== undefined && Date.now() - (firstSeen.get(link) ?? Date.now()) > lifetime * 1000
+			),
 		releaseClock: () => releaseClock(),
 	};
 	await page.route('**/api/viewer/api/signed-media/*', async (route) => {
@@ -133,52 +139,12 @@ export async function serveTestFilm(
  *  stage's overlays at its top left. */
 const AT = { x: 64, y: 72 };
 
-/** The bytes a 320 × 180 test film's frame holds in the ring, copied as its planes (`slotBytes`): what a test sizes a
- *  ring of so many frames by. */
-export const FRAME_BYTES = 320 * 180 + 2 * 160 * 90;
+/** The bytes a 320 × 180 test film's frame holds in the ring, copied as RGBA (`slotBytes`): what a test sizes a ring of
+ *  so many frames by. */
+export const FRAME_BYTES = 320 * 180 * 4;
 
 /** The frame number drawn on the stage now, read from its pixels; null when the cells read as no number (a frame not
  *  drawn, or the stage cleared). */
-/** The colours the stage draws at `points` of the picture (its own pixels, from its top left), the picture at 1:1
- *  where `drawnNumber` reads it: each `[r, g, b]` as the canvas shows it. */
-export async function pictureColours(
-	page: Page,
-	points: readonly (readonly [number, number])[],
-): Promise<number[][]> {
-	await page.evaluate(
-		(at) =>
-			(
-				globalThis as unknown as { __workbenchStageView: (v: unknown) => number }
-			).__workbenchStageView({ zoom: 1, panX: at.x, panY: at.y }),
-		AT,
-	);
-	const canvas = page.getByTestId('video-frame').getByTestId('image-stage-picture');
-	const png = await canvas.screenshot();
-	const cssWidth = (await canvas.boundingBox())?.width ?? 0;
-	return page.evaluate(
-		async ([bytes, at, points, cssWidth]) => {
-			const bitmap = await createImageBitmap(
-				new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
-			);
-			const scratch = new OffscreenCanvas(bitmap.width, bitmap.height);
-			const context = scratch.getContext('2d', { willReadFrequently: true });
-			if (!context) return [];
-			context.drawImage(bitmap, 0, 0);
-			const scale = bitmap.width / (cssWidth || bitmap.width);
-			return points.map(([x, y]) => {
-				const px = context.getImageData(
-					Math.round((at.x + x + 0.5) * scale),
-					Math.round((at.y + y + 0.5) * scale),
-					1,
-					1,
-				).data;
-				return [px[0] ?? 0, px[1] ?? 0, px[2] ?? 0];
-			});
-		},
-		[[...png], AT, points, cssWidth] as const,
-	);
-}
-
 export async function drawnNumber(page: Page): Promise<number | null> {
 	await page.evaluate(
 		(at) =>
@@ -242,12 +208,13 @@ export interface FilmState {
 		maxQueue: number;
 		fed: number;
 		outputs: number;
-		open: number;
-		maxOpen: number;
 		made: number;
 	};
+	/** How many frames the decoder gave out again after giving them once since the film opened. */
+	decodedAgain: number;
 	queued: number;
 	error: string | null;
+	/** The first frame's sizes and format, as the decoder gave it. */
 	shape: string | null;
 	ring: {
 		slots: number;
@@ -255,12 +222,14 @@ export interface FilmState {
 		held: number;
 		bytes: number;
 		budget: number;
-		copy: 'i420' | 'nv12' | 'rgba';
 	};
-	/** Why a frame's planes could not be read, when one could not. */
-	planesRefusal: string | null;
-	/** Rings made again for another copy. */
-	ringsMade: number;
+	/** The bytes of frames the decoder may be fed in one animation frame (`FEED_BYTES_PER_FRAME`). */
+	feedBound: number;
+	/** The most bytes of frames fed in one animation frame, and for each of the last animation frames the decoder was fed
+	 *  in, the bytes fed and the frames it gave out. */
+	maxFedBytesPerFrame: number;
+	fedBytesPerFrame: number[];
+	outputsPerFrame: number[];
 	/** The pts of the frame being reached, else of the one shown. */
 	current: number | null;
 	steps: { ms: number; inRing: boolean }[];
@@ -269,7 +238,7 @@ export interface FilmState {
 	drawnPlaying: number;
 	drawn: number[];
 	named: { seconds: number; seq: number; pts: number; drawn: boolean } | null;
-	/** The clock's last answer while playing (`SmoothedClock.last`). */
+	/** The moment the frame drawn last while playing is at (`FilmPlayer.moment`). */
 	clockSaid: number | null;
 	/** How many times playing has started. */
 	plays: number;
@@ -287,5 +256,194 @@ export async function filmState(page: Page): Promise<FilmState> {
 	return one;
 }
 
+/** The decode place (`seq`) of the frame the app's decoder draws now, or null while it draws none (or no film is open). */
+export async function shownSeq(page: Page): Promise<number | null> {
+	return page.evaluate(() => {
+		const films = (
+			globalThis as unknown as { __workbenchFilms?: () => { shown: { seq: number } | null }[] }
+		).__workbenchFilms;
+		return films?.()[0]?.shown?.seq ?? null;
+	});
+}
+
+/** Wait until the app's decoder has drawn a frame. */
+export async function frameDrawn(page: Page, timeout?: number): Promise<void> {
+	await expect.poll(() => shownSeq(page), { timeout }).not.toBeNull();
+}
+
 /** The task the films' tests open: the demo's video, whose film is served from `e2e/films/` instead. */
 export const FILM_TASK = '/projects/films/tasks/films-t1?project=films';
+
+/** The stage the films task draws its film on. */
+export const filmFrame = (page: Page) => page.getByTestId('video-frame');
+
+/** Open the films task on `name`, under `base`, and wait for its first frame drawn by the app's own decoder. */
+export async function openFilm(page: Page, name: string, base: string, chunk?: number) {
+	const served = await serveTestFilm(page, name, base, { chunk });
+	await page.goto(FILM_TASK);
+	await expect(filmFrame(page)).toHaveAttribute('data-path', 'decoded');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await frameDrawn(page).catch(async (error: unknown) => {
+		throw new Error(`no frame drawn: ${JSON.stringify(await filmState(page))}`, { cause: error });
+	});
+	return served;
+}
+
+/** Leave the task with its kept playhead forgotten, so the next film opens on its first frame. */
+export async function leaveFilm(page: Page): Promise<void> {
+	await page.evaluate(() => sessionStorage.clear());
+	await page.goto('about:blank');
+}
+
+/** The decoder's state once it has stopped: nothing queued and no frame out for 300 ms. A step's look-ahead goes on
+ *  after its frame is drawn; what a later step decodes is counted from here. */
+export async function settled(page: Page): Promise<FilmState> {
+	let last = await filmState(page);
+	for (;;) {
+		await page.waitForTimeout(300);
+		const now = await filmState(page);
+		if (
+			now.queued === 0 &&
+			now.stats.outputs === last.stats.outputs &&
+			now.stats.fed === last.stats.fed
+		)
+			return now;
+		last = now;
+	}
+}
+
+/** Step `n` frames with the arrow keys, each landing before the next is pressed. */
+export async function step(page: Page, n: number, timeout?: number): Promise<void> {
+	const key = n < 0 ? 'ArrowLeft' : 'ArrowRight';
+	for (let i = 0; i < Math.abs(n); i += 1) {
+		const before = await shownSeq(page);
+		await page.keyboard.press(key);
+		try {
+			await expect.poll(() => shownSeq(page), { timeout }).not.toBe(before);
+		} catch (error) {
+			const { ring, stats, error: failure, queued, shape, current, shown } = await filmState(page);
+			throw new Error(
+				`step ${i + 1} of ${n} did not move from seq ${before}: ${JSON.stringify({ ring, stats, failure, queued, shape, current, shown })}`,
+				{ cause: error },
+			);
+		}
+	}
+}
+
+/** The transport's speed set to `rate` from its button, which steps through the speeds it offers. */
+export async function setSpeed(page: Page, rate: number): Promise<void> {
+	const button = page.getByRole('button', { name: /^Playback speed / });
+	for (let i = 0; i < 6; i += 1) {
+		if ((await button.getAttribute('aria-label'))?.startsWith(`Playback speed ${rate}×`)) return;
+		await button.click();
+	}
+	throw new Error(`the transport offers no speed ${rate}×`);
+}
+
+/** What the page saw on every animation frame for `ms` of playing: the frame the clock named, the frame drawn and its
+ *  start and length in seconds, the element's own time and the sound's latency. */
+export async function watchPlaying(page: Page, ms: number) {
+	return page.evaluate(async (ms) => {
+		const films = (globalThis as unknown as { __workbenchFilms: () => Record<string, unknown>[] })
+			.__workbenchFilms;
+		const audio = document.querySelector<HTMLAudioElement>('[data-testid="film-clock"]');
+		if (!audio) throw new Error('no film clock');
+		const seen: {
+			named: number | null;
+			decoded: boolean;
+			wall: number;
+			told: number | null;
+			said: number | null;
+			plays: number;
+			shown: number | null;
+			start: number | null;
+			length: number | null;
+			element: number;
+			from: number;
+			rate: number;
+			latency: number;
+			lead: number | null;
+			clock: number | null;
+		}[] = [];
+		// Where playing began: the element's time when the watch starts, a moment after the press.
+		const from = audio.currentTime;
+		const begun = performance.now();
+		const until = begun + ms;
+		await new Promise<void>((done) => {
+			const each = () => {
+				const film = films()[0] as {
+					latency: number;
+					resolution: number;
+					named: { seq: number; seconds: number; drawn: boolean } | null;
+					clockSaid: number | null;
+					plays: number;
+					shown: { seq: number; seconds: number; duration: number } | null;
+				};
+				seen.push({
+					named: film.named?.seq ?? null,
+					decoded: film.named?.drawn ?? false,
+					told: film.named?.seconds ?? null,
+					said: film.clockSaid,
+					plays: film.plays,
+					wall: performance.now() - begun,
+					shown: film.shown?.seq ?? null,
+					start: film.shown?.seconds ?? null,
+					length: film.shown ? film.shown.duration / film.resolution : null,
+					element: audio.currentTime,
+					from,
+					rate: audio.playbackRate,
+					latency: film.latency,
+					lead: film.shown ? film.shown.seconds - (audio.currentTime - film.latency) : null,
+					clock: film.named
+						? film.named.seconds - (audio.currentTime - film.latency * audio.playbackRate)
+						: null,
+				});
+				if (performance.now() < until) requestAnimationFrame(each);
+				else done();
+			};
+			requestAnimationFrame(each);
+		});
+		return seen;
+	}, ms);
+}
+
+export type Seen = Awaited<ReturnType<typeof watchPlaying>>;
+
+/** The animation frames from half a second after the press on: the clock has met the element by then. */
+export const steady = (seen: Seen): Seen => seen.filter((s) => s.wall >= 500);
+
+/** The animation frames the page's own tick of this play has answered: before it (an animation frame can come between
+ *  the press and the page's effect that starts playing, and its first tick), what the page says is the last play's. */
+function ticked(seen: Seen): Seen {
+	const play = Math.max(...seen.map((s) => s.plays));
+	return seen.filter((s) => s.plays === play && s.told !== null);
+}
+
+/** The animation frames at which the frame the clock named was decoded by then and the frame drawn is not it, or starts
+ *  after the moment the clock said (by more than a millisecond, the rounding of a moment to the track's units): none
+ *  may be, however often the page draws. A frame's end is not judged: the WebM test film's frames are each given one
+ *  unit. */
+export const drawnOffTheClock = (seen: Seen): Seen =>
+	ticked(seen).filter(
+		(s) =>
+			s.named !== null &&
+			s.decoded &&
+			(s.named !== s.shown || s.start === null || (s.told ?? Number.NaN) < s.start - 0.001),
+	);
+
+/** The animation frames at which the moment named is not the one the clock said: none, nothing added to it. */
+export const toldOtherThanSaid = (seen: Seen): Seen =>
+	ticked(seen).filter((s) => s.told !== null && s.told !== s.said);
+
+/** The number FFmpeg presents at `seconds` of `truth`: the last frame starting at or before it. */
+export function numberAt(
+	truth: { number: number; time: number }[],
+	seconds: number,
+): number | null {
+	let found: number | null = null;
+	for (const f of truth) {
+		if (f.time <= seconds + 1e-6) found = f.number;
+		else break;
+	}
+	return found;
+}

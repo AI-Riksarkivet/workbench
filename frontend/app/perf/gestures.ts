@@ -316,25 +316,52 @@ test('video playing', async ({ page, request }) => {
 	const at = await stress(request);
 	await page.goto(address(at, 'video'));
 	await opened(page);
+	// The app's own decoder draws the film (path A′, ADR 0045) and a hidden `<audio>` playing its file is the sound and
+	// the clock; a film it does not take keeps the `<video>` element's path. The reading names which.
+	const frame = page.locator('[data-testid="video-frame"]:not([data-path="opening"])');
+	await frame.waitFor();
+	const path = await frame.getAttribute('data-path');
 	await page.getByRole('button', { name: 'Play', exact: true }).click();
 	// The film is short: it is played from its start to its end, and the reading says how long that was.
-	const film = page.locator('video').first();
-	await film.evaluate(
-		(video: HTMLVideoElement) =>
-			new Promise<void>((done) => {
-				if (video.ended) done();
-				else video.addEventListener('ended', () => done(), { once: true });
+	const clock = page.locator(
+		path === 'decoded' ? '[data-testid="film-clock"]' : '[data-testid="video-frame"] video',
+	);
+	const played = await clock.evaluate(
+		(el: HTMLMediaElement) =>
+			new Promise<{ at: number; seconds: number }>((done) => {
+				// Where the clock stands once it ended (on the decoder's path, inside the last frame drawn), and the
+				// film's length.
+				const answer = () => done({ at: el.currentTime, seconds: el.duration });
+				if (el.ended) answer();
+				else el.addEventListener('ended', answer, { once: true });
 			}),
 	);
-	const quality = await film.evaluate((video: HTMLVideoElement) => {
+	// On the decoder's path, what its probe saw (`#lib/media/video/test-hooks.ts`), where the build carries it (one for
+	// the suite or for development): the frames drawn while playing, those the clock passed undrawn, and those it named
+	// before they were decoded. The element's own count on its path.
+	const frames = await page.evaluate(() => {
+		const films = (globalThis as { __workbenchFilms?: () => Record<string, unknown>[] })
+			.__workbenchFilms;
+		const film = films?.()[0];
+		if (film)
+			return {
+				drawnPlaying: film.drawnPlaying,
+				skipped: film.skipped,
+				missed: film.missed,
+				plays: film.plays,
+			};
+		const video = document.querySelector('[data-testid="video-frame"] video');
+		if (!(video instanceof HTMLVideoElement)) return null;
 		const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
-		return { totalVideoFrames, droppedVideoFrames, ended: video.ended, seconds: video.duration };
+		return { totalVideoFrames, droppedVideoFrames };
 	});
 	write(
 		'video-playing',
 		'the stress video (20 tracks of 30 keyframes) played from its start to its end',
 		{
-			playbackQuality: quality,
+			path,
+			played,
+			frames,
 			reading: await copyReadings(page),
 		},
 	);

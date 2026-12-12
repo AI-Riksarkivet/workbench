@@ -27,6 +27,8 @@ export type CanvasMedia =
 			/** The link that serves now: the one held, or one signed anew shortly before it lapses, so a read after a long
 			 *  pause is not refused. */
 			current: () => Promise<MediaLink | null>;
+			/** Seconds until the link `url` is due to be signed again, null when it holds (`MediaLinks.dueIn`). */
+			dueIn: (url: string) => number | null;
 			dataset: string;
 			docId: string;
 			parts: readonly Part[];

@@ -222,6 +222,7 @@ hand-written `GPUVertexBufferLayout`s, which I estimate at about 300 more lines 
                     ring.ts      the byte-bounded ring of textures (§4.2)
                     clock.ts     sound.ts     the smoothed clock, the sound's latency, the two zeros (§4.3)
                     player.svelte.ts          playing and stepping on the stage
+                    transport.svelte.ts       a canvas's one transport over the decoded and the element's paths (§4.3, §4.5)
 ```
 
 ### 2.3 One device
@@ -661,6 +662,9 @@ file is opened at a time, so a log line of mediabunny's is the file's own.
 - *No `flush()` on a step.* It is called once, when the file's last sample is fed, and the decoder is reset before
   anything is fed after it.
 - *Back-pressure.* No chunk while `decodeQueueSize` holds 4; feeding resumes on the decoder's `dequeue` event.
+- *Frames out as soon as they can be* (`optimizeForLatency`, `film.ts`). Chromium 159's software H.264 decoder otherwise
+  held 8 frames back, more than a ring of 8 keeps after its playhead: the flush at the file's end brought them all out
+  at once, the last frame found no room, and it was decoded again from its keyframe.
 - *Restart* at the wanted frame's keyframe when the frame is behind where the decoder started, already out, or past the
   group after the one being fed; and, while playing, when it is in the group after the one being fed: the clock does not
   wait while the rest of a group is decoded, so a decoder slower than the film (a 4K file on a slow decoder) skips to the
@@ -668,7 +672,10 @@ file is opened at a time, so a log line of mediabunny's is the file's own.
   `getKeyPacket(..., { verifyKeyPackets: true })` reads the packet's bitstream, and Chromium's decoder starts on an IDR
   picture alone (measured on `open-gop.mp4`: started at an open group's I-frame, it made eight decoders and gave no
   frame). A wanted frame that leads its keyframe in presentation order (an open group's leading B-frames) is decoded
-  from the group before. Going on across groups needs no such keyframe, and an open group's frames come out of it.
+  from the group before. Going on across groups needs no such keyframe, and an open group's frames come out of it. A
+  decoder restarted and not fed yet goes on from its keyframe: the feed may wait between a restart and its first chunk
+  (its queue, the frames an animation frame may be fed), and the frame asked for again then is not another restart (counted
+  so, a refill paced at its first chunk spent both restarts at once and failed the file: a 2-hour 1080p film, 3 of 3).
 - *At most 2 restarts for one frame* (`RESTARTS_PER_FRAME`, counted by the frame, reset when it comes out). A frame the
   decoder still does not give fails the file, which keeps the element's path from the frame shown (§4.5); without the
   bound a frame that never comes out made a decoder at every animation frame.
@@ -680,44 +687,46 @@ file is opened at a time, so a log line of mediabunny's is the file's own.
 too), which `VideoFrame` hands back unchanged, so a map from that integer to the frames fed under it (oldest first, for
 frames sharing a time) names each output with no rounding.
 
-**The ring** (`ring.ts`) holds slots made on the stage's device (`PictureStage.frameSlot`), each output copied into one
-(`writeFrameSlot`) and closed once its copy ends, so no decoder surface is held past its copy. **How a frame is copied**
-(`planes.ts`, `player.svelte.ts` `#copyOf`):
+**The ring** (`ring.ts`) holds slots made on the stage's device (`PictureStage.frameSlot`), each an `rgba8unorm`
+texture an output is copied into the browser's way (`writeFrameSlot`, `copyExternalImageToTexture`, which converts the
+frame's colours whatever its format, bit depth, chroma, colour space or place in memory) and closed in the same
+callback, so no decoder surface is held past its copy: by construction, the ring's `offer` closing it in a `finally`.
 
-- *As its planes*, the default: an I420 frame's Y, U and V, or an NV12 frame's Y and interleaved UV, read as they are
-  (`VideoFrame.copyTo` into a buffer the stage reuses) and written to `r8unorm` (and `rg8unorm`) textures; the picture's
-  shader (`picture-planes.fragment.wgsl`) converts them to RGB as it draws, by the matrix and range the frame's
-  `colorSpace` names (`yuvToRgb`: BT.601, BT.709 or BT.2020, limited or full range), a frame naming neither taken as
-  BT.601 limited range as Chromium's own copy takes it (the suite's films, whose frames name neither, draw within one
-  level of the browser's copy). Chroma is read on its own grid, each sample sited at the centre of the two luma pixels
-  a side it covers, as Chromium's copy draws it (an odd-sized VP9 film of two-pixel colour stripes, `odd.webm`, agrees
-  within a level to its last pixel). A copy that ends later holds its slot as coming, not held, until it ends; the
-  buffers planes are read into are kept, two a size at most.
-- *The browser's way* (`copyExternalImageToTexture` into an `rgba8unorm` slot) for every other frame: one with alpha
-  (I420A, NV12A), 10 or 12 bits, 4:2:2, 4:4:4 or RGB, one on the GPU (no format), one shown at another size than it is
-  coded (no square texels for the picture's grid) or at another size than the film's, one whose primaries are not
-  Rec. 709's or BT.601's or whose transfer is not their SDR curve (BT.2020, P3, PQ, HLG: the browser converts those
-  colours, the shader does not), or whose matrix is RGB; the rest of a film once a frame after its first needs another
-  copy than the first did (the ring is made again once, and the frame shown reached again into it); every frame once one frame's
-  planes could not be read (`copyTo` rejected: the ring is made again for it and the frame wanted decoded again, the
-  reason kept for the readout); and every frame of a film the browser decodes in hardware.
-- *Hardware decoding.* A film is asked for once with `hardwareAcceleration: 'prefer-hardware'`
-  (`VideoDecoder.isConfigSupported`); when it is supported, the decoder is configured so and its frames are copied the
-  browser's way, otherwise it is configured `prefer-software` and copied as planes. A hardware decoder's frames are on
-  the GPU, where `copyTo` reads them back to memory: the cost the planes save on a software frame. That cost was not
-  measured: the host measured has no hardware decoder for H.264 in Chromium (`isConfigSupported` answers no), so the
-  copy for it stays the browser's, a decision held until a host with one is measured.
+**A refill is spread over animation frames.** After a film opens and after a long jump the decoder runs ahead of the
+page, and every frame it gives between two animation frames was a copy in one of them: on the owner's 720 × 576 H.264
+4:2:2 film, one animation frame held 84 copies and 138 to 148 MiB, its CPU time up to 22 ms and its frame up to 87 ms,
+read off Chromium's trace. The `perf=1` readout cannot say it: it charges every copy made between two of the stage's
+on-demand draws to the next frame it draws.
+What bounds it is what the decoder is fed: every frame that comes out costs the GPU process's main thread, kept or not
+(Chromium uploads its planes to a shared image made for it as it hands it out, then its copy into the ring converts it),
+about 0.6 ms a frame and 2.35 ms a megapixel (traced in Chromium 159 on the NVIDIA host: 5.5 ms a 1080p frame, 1.6 ms a
+720 × 576 one). The feed waits for the next animation frame once it has fed `FEED_BYTES_PER_FRAME` (20 MiB, `decoder.ts`),
+each frame counting its bytes in the ring and 1 MiB, one frame at the least: about 12 ms of the GPU process an animation
+frame, two 1080p frames, seven of the 720 × 576 film's, one 4K frame. Bounding the frames copied instead (4) asked about
+50 ms of it at 1080p: every animation frame stretched to about 76 ms and the canvas's frames waited behind it for up to a
+second (a 2-hour 1080p film's jumps, `perf/films.ts`'s `refill`); fed the bytes, its slowest canvas frame is about 20 to
+40 ms, and its jumps take about twice as long.
 
-It is bounded in bytes: 256 MiB by default, a frame's bytes 1.5 a pixel as planes and 4 as RGBA (`slotBytes`): 86
-frames at 1080p and 21 at 4K as planes, 32 and 8 as RGBA, never fewer than 3; a ring is sized for the copy in force and
-made again when a frame needs another. A third of the slots are kept
-behind the playhead, because an annotator steps back: a step back inside the ring is a lookup, and with 300 slots 100
-of them decode nothing and the 101st decodes (`film.spec.ts`). An output outside the window is closed without a copy,
+**Not chosen: copying a frame's planes.** A 4K frame copied the browser's way costs the GPU process about 17 ms
+(`copyExternalImageToTexture` of a 3840 × 2160 I420 frame in memory, 60 copies waited on, on the NVIDIA host below),
+against about 2.6 ms for `VideoFrame.copyTo` of its planes into a buffer and three `writeTexture` into `r8unorm`
+textures converted to RGB by the picture's shader, which let the page draw at 60 Hz at 2× on a 4K film where the
+browser's copy held it to 112 animation frames in 5 s (the table below). The planes path was built and measured
+(2026-12-11) and taken out (owner, 2026-12-12): the owner's corpus is H.264 4:2:2, which it never takes (it read I420
+and NV12 at 8 bits alone), so every one of their films made its ring twice on open, for the planes and then for the
+browser's copy. It is the measured option for when 4K matters. One more, not measured: importing each frame as an external
+texture (`importExternalTexture`, the GPU's own YUV sampling) and drawing it once into the slot, which keeps the
+browser's colour conversion and may cost less than its copy.
+
+It is bounded in bytes: 256 MiB by default, a frame's bytes 4 a pixel (`slotBytes`): 32 frames at 1080p and 8 at 4K,
+never fewer than 3. A third of the slots are kept
+behind the playhead, because an annotator steps back: a step back inside the ring is a lookup, and with 300 slots the
+100 behind the playhead decode nothing (`film.spec.ts`). An output outside the window is closed without a copy,
 and so is one an edit list trims. A slot whose write fails goes back to the spare ones, and the file keeps the
-element's path. The table's groups are let go far from every frame the ring holds and the one shown, never the group of
-one of them, so a burst of one-frame groups (a keyframe on every frame of a stretch) does not lose the long group
-beside it. On a device loss the ring is let go
-and made again on the new device, and the frame shown is decoded again (`onFramesLost`, `onFramesReady`).
+element's path. The table is read a group at a time and kept whole, nothing read let go: a 3-hour film at 25 fps is
+about 270,000 entries, 31 MiB once every group is read (measured on `FrameIndex` in Bun's JavaScriptCore, 121 bytes an
+entry, in groups of 50; V8's figure not measured). On a device loss the ring is let go
+and made again on the new device, and the frame shown is decoded again (`attachFrames`'s `lost` and `ready`).
 
 **A long jump shows no frames in between**: a frame that comes out on the way is drawn only within 3 frames of the
 target, counted in the table; otherwise the old frame stays, and the stage says it is decoding after 400 ms. A step
@@ -739,7 +748,8 @@ The queue never held more than 4 chunks in any of them. On a 2-hour 1080p film (
 included, and an exact frame 10 s before the end 0.4 s and 0.2 s after it was sought, with a JS heap of 17 to 21 MiB.
 **Measured on a real GPU** (an NVIDIA GPU on Linux arm64, Chromium 159, 2026-12-11; `VideoDecoder.isConfigSupported`
 answers no hardware decoder for H.264 there, so decoding is software and its frames are I420 in memory), 5 s at each
-rate and 100 steps on and 100 back, first with every frame copied the browser's way, then as its planes:
+rate and 100 steps on and 100 back, first with every frame copied the browser's way, then as its planes (the option
+not kept, above):
 
 | Film | Copy | Ring | 0.5× drawn / skipped / missed | 1× | 2× | Steps decoded | p95 decoded | p95 from the ring |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -755,11 +765,11 @@ rate and 100 steps on and 100 back, first with every frame copied the browser's 
 memory into `rgba8unorm` cost about 17 ms of the GPU process (60 copies, waited on); `VideoFrame.copyTo` into a buffer
 and three `writeTexture` of its planes into `r8unorm` about 2.6 ms. Copied as planes, the page draws at 60 Hz at 2× (300
 animation frames), and the skips left at 2× are the decoder's: it gives about 59 frames a second at 4K (295 in 5 s), just
-under the 60 the film needs. No more than one frame was open at once (`maxOpen`). A cold step at 4K decodes from its
-group's keyframe at that rate, a p95 of 206 ms, within 250 ms. A cold jump 7 s on, on a page that read nothing before, is
+under the 60 the film needs. A cold step at 4K as planes decodes from its group's keyframe at that rate, a p95 of
+206 ms, within 250 ms. A cold jump 7 s on, on a page that read nothing before, is
 2 requests (2.6 MiB) at 1080p and 1 (10.9 MiB) at 4K: mediabunny's reads are open-ended ranges, so there is no round
-trip left for its `parallelism` or prefetch to save, and neither is changed. The ring stays at 256 MiB, which holds 21
-frames at 4K as planes.
+trip left for its `parallelism` or prefetch to save, and neither is changed. The ring stays at 256 MiB, 8 frames at 4K:
+a step back of more than 2 frames at 4K decodes.
 
 ### 4.3 The clock
 
@@ -1405,7 +1415,7 @@ Depends on: R4, R9. Owner first: accept mediabunny's MPL-2.0, or name another de
       frame of the file is reached, by the one flush at the end.
 - [ ] `decodeQueueSize` never passes 4 during a 10-second scrub (recorded by the test).
 - [ ] A decoder closed from outside (a test hook) is rebuilt and the next step still shows the right frame.
-- [ ] No `VideoFrame` is alive after its output callback returns (counted in the test); the ring holds at most its
+- [ ] No `VideoFrame` is alive after its output callback returns (by construction: the ring closes it in a `finally`); the ring holds at most its
       byte budget (256 MiB unless the row's measurement sets another), and 100 steps back inside it decode nothing.
 - [ ] A file with out-of-order output (B-frames) and one with a duplicate timestamp both step correctly.
 - [ ] A long seek shows no intermediate frame: only a frame within 3 frames of the target, else the stale frame,

@@ -27,7 +27,6 @@ import argparse
 import hashlib
 import io
 import struct
-from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 
@@ -91,17 +90,6 @@ def picture(number: int, width: int = WIDTH, height: int = HEIGHT) -> np.ndarray
         on = (number >> (BITS - 1 - bit)) & 1
         left = LEFT + bit * (CELL + GAP)
         image[TOP : TOP + CELL, left : left + CELL] = 255 if on else 0
-    return image
-
-
-def stripes(number: int, width: int, height: int) -> np.ndarray:
-    """Frame ``number`` with red and blue stripes two pixels wide below its band: a colour that changes at every chroma
-    sample, so a chroma plane read one sample off draws another colour."""
-    image = picture(number, width, height)
-    x = np.arange(width)[None, :]
-    red = (x // 2) % 2 == 0
-    below = image[TOP * 2 + CELL :]
-    below[...] = np.where(red[..., None], np.array([230, 30, 40], np.uint8), np.array([30, 60, 220], np.uint8))
     return image
 
 
@@ -192,24 +180,18 @@ def h264(
     return buffer.getvalue()
 
 
-def vp9_uneven(
-    durations_ms: list[int],
-    sound: bool,
-    size: tuple[int, int] = (WIDTH, HEIGHT),
-    paint: Callable[[int, int, int], np.ndarray] = picture,
-) -> bytes:
-    """A VP9 WebM whose frame ``i`` lasts ``durations_ms[i]`` milliseconds (frame times that need not be evenly spaced),
-    ``size`` wide and high (VP9 takes an odd size, which H.264's 4:2:0 does not), each frame ``paint(i, *size)``."""
+def vp9_uneven(durations_ms: list[int], sound: bool) -> bytes:
+    """A VP9 WebM whose frame ``i`` lasts ``durations_ms[i]`` milliseconds: frame times that need not be evenly spaced."""
     buffer = io.BytesIO()
     with av.open(buffer, mode="w", format="webm") as out:
         video = out.add_stream("libvpx-vp9", rate=1000)
-        video.width, video.height, video.pix_fmt = size[0], size[1], "yuv420p"
+        video.width, video.height, video.pix_fmt = WIDTH, HEIGHT, "yuv420p"
         video.codec_context.time_base = Fraction(1, 1000)
         video.options = {"deadline": "realtime", "cpu-used": "8", "crf": "20", "b": "0", "g": "60"}
         audio = sound_stream(out, "libopus") if sound else None
         at = 0
         for i, duration in enumerate(durations_ms):
-            frame = av.VideoFrame.from_ndarray(paint(i, *size), format="rgb24")
+            frame = av.VideoFrame.from_ndarray(picture(i, WIDTH, HEIGHT), format="rgb24")
             frame.pts, frame.time_base = at, Fraction(1, 1000)
             for packet in video.encode(frame):
                 out.mux(packet)
@@ -467,10 +449,6 @@ def films(target: Path) -> None:
     durations = [100 if i % 20 == 19 else (33, 50, 17)[i % 3] for i in range(240)]
     write(target, "uneven.webm", vp9_uneven(durations, sound=True), "webm", "VP9 with frame times not evenly spaced, Opus")
 
-    # An odd size: the last chroma sample of each row and column covers one pixel, not two.
-    odd = vp9_uneven([33] * 30, sound=False, size=(321, 181), paint=stripes)
-    write(target, "odd.webm", odd, "webm", "VP9 321 x 181, red and blue stripes two pixels wide under the band")
-
     # Two frames at one time: no B-frames, so decode order is presentation order, and one sample's decode duration 0.
     still = h264(120, fps, bframes=0, gop=30, sound=True)
     deltas = stts(still, video_trak(still))
@@ -489,6 +467,9 @@ def films(target: Path) -> None:
     # Large for its length: a jump far into it needs bytes the demuxer has not read yet.
     jump = h264(1200, fps, bframes=2, gop=60, sound=True, grain=True)
     write(target, "jump.mp4", jump, "mp4", "40 s of noise under the band, a keyframe every 60")
+
+    # 1080p: a frame's bytes, not their count, are what an animation frame's feed is bounded by.
+    write(target, "hd.mp4", h264(150, fps, bframes=2, gop=60, sound=True, size=(1920, 1080)), "mp4", "1920 x 1080, a keyframe every 60")
 
     # Open groups: x264's keyframes after the first are I-frames with a recovery point, not IDR, and the two B-frames
     # decoded after each are shown before it, predicted from the group before.

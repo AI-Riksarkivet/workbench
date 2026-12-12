@@ -23,16 +23,17 @@ own decoder took 80 ms at 1080p and 230-300 ms at 4K, a warm decoder 6-7 ms a fr
 - **One path draws a video: the app's own.** mediabunny (`mediabunny`, pinned exactly; MPL-2.0, unmodified, named in
   `NOTICE`) reads the file's sample table from the signed link by byte ranges, one group of pictures at a time. A
   WebCodecs `VideoDecoder` decodes it. Each frame decoded is copied once into a ring of textures on the image stage
-  (`PictureStage.frameSlot`, `writeFrameSlot`, `showFrameSlot`) and its `VideoFrame` closed once the copy ends. The
+  (`PictureStage.frameSlot`, `writeFrameSlot`, `showFrameSlot`) and its `VideoFrame` closed in the same callback. The
   stage draws from the ring playing and paused. There is no external texture and no hand-over.
-- **A frame is copied as its planes** (I420, NV12: `VideoFrame.copyTo`, then `r8unorm`/`rg8unorm` textures the
-  picture's shader converts by the frame's own `colorSpace`), and the browser's way (`copyExternalImageToTexture`) for
-  any other format, a frame whose planes cannot be read, and every frame of a film decoded in hardware. Measured on an
-  NVIDIA GPU in Chromium 159 on a software decoder's 4K frame, the browser's copy took about 17 ms and the planes about
-  2.6 ms. **A film the browser can decode in hardware keeps the browser's copy**: it is asked for by name
-  (`prefer-hardware`, else `prefer-software`), and its frames are on the GPU, where reading planes back is the cost
-  the planes save elsewhere. No host measured has a hardware decoder for these codecs in Chromium, so the decision
-  is held until one is measured.
+- **A frame is copied the browser's way** (`copyExternalImageToTexture` into an `rgba8unorm` slot), whatever its format,
+  colour space or place in memory, and the decoder is fed no more than 20 MiB of frames an animation frame, each frame
+  counting its bytes in the ring and 1 MiB: a refill after an open or a long jump is spread over several (measured on the
+  owner's 720 × 576 H.264 4:2:2 film before any bound, in Chromium's trace: 84 copies, 138 MiB, in one animation frame, which took up to 87
+  ms; `docs/design/renderer.md` §4.2 holds why bytes and not frames). Copying an I420 or NV12 frame's planes (`VideoFrame.copyTo`
+  and `r8unorm` textures the picture's shader converts) was built, measured and taken out (owner, 2026-12-12): on a
+  software decoder's 4K frame on an NVIDIA GPU in Chromium 159 the browser's copy took about 17 ms and the planes about
+  2.6 ms, but the owner's corpus is H.264 4:2:2, which the planes never take. It is the measured option for when 4K
+  matters; importing the frame as an external texture and drawing it once into the slot is the other, not measured.
 - **A hidden `<audio>` playing the same file is the sound and the clock**, its pitch kept at every rate
   (`preservesPitch`). While playing, the frame drawn is the one the clock names: a clock that runs at the wall clock
   times the rate and is pulled toward the element's reading (taking a jump past 0.25 s at once, never stepping back),
@@ -53,7 +54,7 @@ own decoder took 80 ms at 1080p and 230-300 ms at 4K, a warm decoder 6-7 ms a fr
   frame, after which the file keeps the element's path. A decoder found closed is made again. A chunk's timestamp is
   its frame's time in the track's own units, so outputs are matched to frames exactly, oldest first among frames
   sharing one.
-- **The ring is bounded in bytes**, 256 MiB by default (as planes 86 frames at 1080p and 21 at 4K; as RGBA 32 and 8), a third of it behind the playhead,
+- **The ring is bounded in bytes**, 256 MiB by default (32 frames at 1080p and 8 at 4K), a third of it behind the playhead,
   so stepping back is a lookup. A frame outside the window is closed without a copy, and so is a frame an edit list
   trims. A frame larger than the GPU's texture side is refused when the file is opened. Paused, a long jump shows only
   a frame within 3 frames of its target, else the old frame stays, with a spinner after 400 ms, gone once playing.
@@ -80,9 +81,9 @@ own decoder took 80 ms at 1080p and 230-300 ms at 4K, a warm decoder 6-7 ms a fr
   sample table and the groups it decodes, cached by mediabunny up to 64 MiB.
 - Every video's frames cost one copy each, playing too. The owner's measurements put that well inside a frame at 1080p.
   At 4K on a software decoder the browser's copy was the bound (measured on an NVIDIA GPU, Chromium 159, 2026-12-11):
-  about 17 ms a frame, so at 2× the page drew 112 animation frames in 5 s; copied as planes it draws 300, and a cold
-  step's p95 went from 354 ms to 206 ms (`docs/design/renderer.md` §4.2 holds the readings). The ring stays at
-  256 MiB: 21 frames at 4K as planes.
+  about 17 ms a frame, so at 2× the page drew 112 animation frames in 5 s and a cold step's p95 was 354 ms; copied as
+  planes it drew 300 and 206 ms (`docs/design/renderer.md` §4.2 holds the readings). 4K is not the corpus's, and those
+  are its numbers until it is. The ring stays at 256 MiB: 8 frames at 4K.
 - Smoothness while playing (frames skipped and missed, the share drawn on the element's frame, the clock's error) is
   read on a real GPU, never held by the suite: it moves with the animation-frame rate and the host's load. The suite
   holds that a frame the clock named and the ring held is the one drawn, at the clock's own moment.

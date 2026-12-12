@@ -1,6 +1,6 @@
 import type { Application } from 'pixi.js';
 import type { FrameMeter } from '#lib/gpu/frame.ts';
-import type { PictureStage } from './picture.ts';
+import type { FrameEvents, PictureStage } from './picture.ts';
 
 /** The part of the picture the view shows, in image pixels. */
 export interface ViewportBounds {
@@ -189,19 +189,21 @@ export class ImagePlugin {
 	}
 
 	/**
-	 * Show a film's decoded frames as the picture, each `width` × `height` (`PictureStage.attachFrames`): the holder
-	 * draws each one through `showFrame` once it has chosen its slot (`picture.showFrameSlot`).
+	 * Show a film's decoded frames as the picture, each `width` × `height` (`PictureStage.attachFrames`), the holder told
+	 * of the device by `events`: it draws each one through `showFrame` once it has chosen its slot
+	 * (`picture.showFrameSlot`). The function returned lets the film go.
 	 */
-	attachFrames(width: number, height: number): void {
+	attachFrames(width: number, height: number, events: FrameEvents): () => void {
 		++this.loadSeq;
 		this.stopVideo();
-		this.picture.attachFrames(width, height);
+		const detach = this.picture.attachFrames(width, height, events);
 		this.shown = true;
 		this.imageWidth = width;
 		this.imageHeight = height;
 		this._imageElement = null;
 		if (!this.viewMoved) this.fit();
 		this.placeView();
+		return detach;
 	}
 
 	/**

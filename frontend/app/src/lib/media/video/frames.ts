@@ -63,7 +63,7 @@ export class FrameIndex {
 	readonly firstKey: number;
 	readonly #groups = new Map<number, Group>();
 	/** Every frame read, in presentation order. */
-	#frames: Frame[] = [];
+	readonly #frames: Frame[] = [];
 	readonly #groupOf = new Map<number, number>();
 
 	constructor(resolution: number, firstKey: number) {
@@ -91,52 +91,29 @@ export class FrameIndex {
 			throw new RangeError(`group ${group.key} does not begin with its keyframe`);
 		this.#groups.set(group.key, group);
 		for (const frame of group.frames) this.#groupOf.set(frame.seq, group.key);
-		// Merged, not sorted again: a group is a few hundred frames and the index a few dozen groups (`prune`).
+		// Merged into the frames from where its first one goes on, not sorted again: a group read on from the last is
+		// merged with the few frames past its start (an open group's leading frames), and the table of a three-hour film
+		// (270,000 frames, about 31 MiB, `docs/design/renderer.md` §4.2) is never sorted whole. Every group read is kept:
+		// one asked about again is a lookup.
 		// A frame that ends before the timeline's start (one an edit list trims) is decoded, never presented.
 		const added = group.frames.filter(presented).sort(presentation);
-		const merged: Frame[] = [];
+		const first = added[0];
+		if (first === undefined) return;
+		const from = this.#place(first);
+		const tail = this.#frames.splice(from);
 		let i = 0;
 		let j = 0;
-		while (i < this.#frames.length || j < added.length) {
-			const a = this.#frames[i];
+		while (i < tail.length || j < added.length) {
+			const a = tail[i];
 			const b = added[j];
 			if (b === undefined || (a !== undefined && before(a, b))) {
-				if (a) merged.push(a);
+				if (a) this.#frames.push(a);
 				i += 1;
 			} else {
-				merged.push(b);
+				this.#frames.push(b);
 				j += 1;
 			}
 		}
-		this.#frames = merged;
-	}
-
-	/** Forget every group but the `keep` nearest `around` in decode order: a film played for hours is read group by
-	 *  group, and only the groups about the playhead are asked about again (one forgotten is read again when it is). The
-	 *  groups holding `around` are never forgotten, and a group's distance is from its own frames, not its keyframe, so
-	 *  a burst of one-frame groups beside a long one does not push the long one out from under its own frames. */
-	prune(around: readonly Frame[], keep: number): void {
-		if (this.#groups.size <= keep) return;
-		const held = new Set(
-			around.map((f) => this.#groupOf.get(f.seq)).filter((k) => k !== undefined),
-		);
-		const distance = (group: Group): number => {
-			const last = group.frames.at(-1)?.seq ?? group.key;
-			return Math.min(
-				...around.map((f) => (f.seq < group.key ? group.key - f.seq : Math.max(0, f.seq - last))),
-			);
-		};
-		const ranked = [...this.#groups.values()]
-			.filter((g) => !held.has(g.key))
-			.sort((a, b) => distance(a) - distance(b))
-			.slice(0, Math.max(0, keep - held.size));
-		const kept = new Set([...held, ...ranked.map((g) => g.key)]);
-		for (const [key, group] of this.#groups) {
-			if (kept.has(key)) continue;
-			this.#groups.delete(key);
-			for (const frame of group.frames) this.#groupOf.delete(frame.seq);
-		}
-		this.#frames = this.#frames.filter((f) => this.#groupOf.has(f.seq));
 	}
 
 	/** How many frames have been read. */

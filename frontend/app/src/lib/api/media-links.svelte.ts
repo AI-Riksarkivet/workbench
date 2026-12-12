@@ -121,6 +121,17 @@ export class MediaLinks {
 		return new Promise((answer) => this.#ask(key, dataset, item, { answer, fresh }));
 	}
 
+	/** Seconds until the held link `url` is due to be signed again: 0 once it is, or when the loader holds it no more (a
+	 *  renewal replaced it), null for a link that holds for the page's life. What a media element holding `url` times
+	 *  its own renewal by (`keepServing`). */
+	dueIn(url: string): number | null {
+		for (const held of this.#held.values()) {
+			if (held.link.url !== url) continue;
+			return held.renewAt === null ? null : Math.max(0, held.renewAt - this.#now());
+		}
+		return 0;
+	}
+
 	/** Every batch sent so far has been answered. */
 	async settled(): Promise<void> {
 		while (this.#scheduled || this.#batches.size > 0) {

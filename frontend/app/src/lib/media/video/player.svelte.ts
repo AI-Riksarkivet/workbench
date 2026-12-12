@@ -7,15 +7,15 @@
  * - **Paused, the frame is a frame**, not a time: `shown` is the sample-table entry drawn, a step goes to the entry
  *   beside it (`step`), a seek to the entry the time falls in (`seek`). The holder puts the element's clock inside the
  *   frame shown, so playing again starts on it.
- * - **Playing**, each animation frame draws the frame the smoothed clock names (`tick`), and the decoder keeps the
+ * - **Playing**, each animation frame draws the frame the smoothed clock names (`frame`), and the decoder keeps the
  *   frames after it ready. The clock's frame is the ring's playhead then, not the frame drawn last: a ring whose window
  *   followed the frame drawn would refuse every frame once decoding fell a window behind the clock, and never draw again.
  *   Fallen behind, the latest frame decoded before the clock's is drawn, and the decoder is sent on to the clock's
  *   frame (from its keyframe when that is further than the next group), so the picture catches up instead of stopping.
- * - **Paused where it was heard**: a pause shows the frame the clock names then (decoded if it is not held, with the
- *   spinner's rule), and the sound is put inside that frame, never back to a frame drawn earlier.
+ *   The clock is moved on once an animation frame, by `frame`; every other reader in that frame (the strip's playhead)
+ *   reads the moment it drew (`moment`).
  * - **Steps and seeks are queued**, each from where the one before it landed: two quick presses are two steps.
- * - **A failure is said, once** (`failure`): the decoder's, a read of the file's, a frame larger than this GPU's
+ * - **A failure is said, once** (`onFail`): the decoder's, a read of the file's, a frame larger than this GPU's
  *   textures. Its holder shows the film another way and says why.
  * - **A long jump shows no frames in between**: while a frame sought is being reached, a frame that comes out is drawn
  *   only when it is within `NEAR` frames of it; otherwise the old frame stays, and `waiting` turns on after
@@ -23,14 +23,14 @@
  * - **Lost with the device**: the ring's slots are gone; on the new device a ring is made and the frame shown is decoded
  *   again.
  */
+import type { ImagePlugin } from '#lib/media/image/ImagePlugin.ts';
 import type { FrameSlot, PictureStage } from '#lib/media/image/picture.ts';
 import { rebase, type TimeBase } from '#lib/media/time/time-base.ts';
 import { SmoothedClock } from './clock.ts';
-import { FilmDecoder } from './decoder.ts';
-import type { Film } from './film.ts';
+import { FilmDecoder, type DecoderProbe } from './decoder.ts';
+import { errorText, type Film } from './film.ts';
 import { before, secondsOfUnits, type Frame } from './frames.ts';
-import { planeLayout, shapeOf, slotBytes, type PlaneLayout } from './planes.ts';
-import { FrameRing, framesAhead, RING_BYTES, slotsFor } from './ring.ts';
+import { FrameRing, framesAhead, RING_BYTES, slotBytes, slotsFor } from './ring.ts';
 
 /** How near, in frames, a frame that comes out on the way to a wanted one must be to be drawn. */
 const NEAR = 3;
@@ -39,83 +39,71 @@ const SPINNER_MS = 400;
 /** Frames kept ready after the one shown, paused as playing (or as many as the ring keeps after it): a step on is a
  *  lookup, and playing starts with a quarter of a second of a 30 fps film already decoded. */
 const AHEAD = 8;
-/** Whether this build keeps the browser suite's readings (the steps' times, the frames drawn): a production build
- *  keeps none. */
-const READINGS = import.meta.env.DEV || import.meta.env.MODE === 'e2e';
-/** How many of the frames drawn last are kept for the suite. */
-const DRAWN_KEPT = 2000;
 
-/** The ring's budget in force: `RING_BYTES`, unless the browser suite set another (`test-hooks.ts`, which only a build
- *  for the suite or for development imports). */
-let ringBytes = RING_BYTES;
-export function setRingBytes(bytes: number): void {
-	if (bytes > 0) ringBytes = bytes;
+/** What a player tells whoever watches it: the browser suite's readings (`test-hooks.ts`), which only a build for the
+ *  suite or for development installs. None in production. */
+export interface FilmProbe extends DecoderProbe {
+	/** The player is open: what it is now is read from it. */
+	opened(player: FilmPlayer): void;
+	/** It was closed. */
+	closed(): void;
+	/** Playing started. */
+	played(): void;
+	/** At an animation frame while playing: the clock's moment `seconds` named `frame`, which the ring held (`held`), or
+	 *  which was the frame shown already (`onShown`). */
+	named(seconds: number, frame: Frame, held: boolean, onShown: boolean): void;
+	/** `frame` was drawn, `previous` having been shown before it, while playing or paused. */
+	drawn(frame: Frame, previous: Frame | null, playing: boolean): void;
+	/** A step landed `ms` after it was asked, its frame held in the ring when asked (`inRing`) or decoded. */
+	stepped(ms: number, inRing: boolean): void;
 }
 
-/** How a step's time is measured: from the ask to the frame drawn, for the browser suite's readings. */
-export interface StepReading {
-	ms: number;
-	/** Whether the frame was in the ring when asked for. */
-	inRing: boolean;
+/** How a player is made: what its failure tells its holder, with the frame it was on or reaching (null before any);
+ *  the ring's byte budget (`RING_BYTES`); and who watches it. */
+export interface PlayerOptions {
+	onFail: (reason: string, at: Frame | null) => void;
+	ringBytes?: number;
+	probe?: FilmProbe | null;
 }
 
-const message = (error: unknown): string =>
-	error instanceof Error ? error.message : String(error);
+/** What the player is doing. Paused, the frame being reached (`target`: a seek's when `jumping`, else a step's, timed
+ *  from `stepAsked`); playing, the frame the clock named last (`playhead`, the ring's); failed, with the frame it was on
+ *  or reaching; closed. */
+type Mode =
+	| {
+			kind: 'paused';
+			target: Frame | null;
+			jumping: boolean;
+			stepAsked: { at: number; inRing: boolean } | null;
+	  }
+	| { kind: 'playing'; playhead: Frame | null }
+	| { kind: 'failed'; reason: string; at: Frame | null }
+	| { kind: 'closed' };
+
+const RESTING: Mode = { kind: 'paused', target: null, jumping: false, stepAsked: null };
 
 export class FilmPlayer {
 	readonly film: Film;
 	readonly decoder: FilmDecoder;
-	readonly clock = new SmoothedClock();
+	/** The ring's budget in bytes. */
+	readonly ringBytes: number;
 	/** The frame drawn now. */
 	shown = $state.raw<Frame | null>(null);
 	/** A frame is being reached and has been for `SPINNER_MS`. */
 	waiting = $state(false);
-	/** Why this film cannot be shown by its own decoder, once that is so. */
-	failure = $state<string | null>(null);
-	/** Why a frame's planes could not be read, when one could not: the readout's and the suite's. */
-	planesRefusal: string | null = null;
-	/** What a frame drawn tells the holder: draw the stage, and move the playhead to it. */
-	onShow: ((frame: Frame, slot: FrameSlot) => void) | null = null;
-	/** Every step's time, newest last (the browser suite reads them; empty in production). */
-	readonly steps: StepReading[] = [];
-	/** How many times playing has started: what the suite tells one play's readings from the last one's by. */
-	plays = 0;
-	/** The frames skipped while playing: a frame the clock passed that was never drawn. */
-	skipped = 0;
-	/** The sound's output latency the clock takes off while playing, in seconds (the holder reads it). */
+	/** The sound's output latency the clock takes off while playing, in seconds (`play`). */
 	latency = 0;
-	/** The frames the clock named at an animation frame before they were decoded: due, and not drawn when due. */
-	missed = 0;
-	#missedSeq = -1;
-	/** The frames drawn while playing. */
-	drawnPlaying = 0;
-	/** The last frames drawn, by their time in the track's units, oldest first (the browser suite reads them; empty in
-	 *  production). */
-	readonly drawn: number[] = [];
-	/** At the last animation frame while playing: the clock's moment, and the frame it named (the one drawn when the
-	 *  ring held it). */
-	named: { seconds: number; seq: number; pts: number; drawn: boolean } | null = null;
-	#untrack: (() => void) | null = null;
+	readonly #clock = new SmoothedClock();
+	readonly #probe: FilmProbe | null;
+	readonly #onFail: (reason: string, at: Frame | null) => void;
+	#mode: Mode = RESTING;
 	#stage: PictureStage | null = null;
+	/** What a frame drawn tells the holder: draw the stage, and move the playhead to it (`attach`). */
+	#show: ((frame: Frame) => void) | null = null;
+	/** Lets the stage's frames go (`attach`). */
+	#detach: (() => void) | null = null;
 	#ring: FrameRing<FrameSlot> | null = null;
-	/** How frames are copied into the ring: as the first frame's planes are, until a frame says otherwise. */
-	#copy: PlaneLayout | 'rgba';
-	/** A frame's planes could not be read: the film's frames are copied the browser's way from then on. */
-	#planesRefused = false;
-	/** Whether a frame has chosen the copy yet (`#arrived`). */
-	#copyChosen = false;
-	/** Rings made again for another copy (`#remakeRing`): the suite's. */
-	ringsMade = 0;
-	/** The frame being reached, paused. */
-	#target: Frame | null = null;
-	/** The frame the clock named last, playing: the ring's playhead. */
-	#playhead: Frame | null = null;
-	/** Whether the target was jumped to (a seek), when a frame near it may be shown first; a step shows only its own. */
-	#jumping = false;
-	#stepAsked: { at: number; inRing: boolean } | null = null;
 	#spinner: ReturnType<typeof setTimeout> | null = null;
-	#playing = false;
-	#closed = false;
 	/** The clock named a moment whose frames are not read yet, and they are being read. */
 	#finding = false;
 	/** The steps and seeks asked, each run after the one before it has landed. */
@@ -123,75 +111,92 @@ export class FilmPlayer {
 	/** The seek asked last: a seek still queued behind a later one is not made. */
 	#seekSeq = 0;
 
-	constructor(film: Film) {
+	constructor(film: Film, { onFail, ringBytes = RING_BYTES, probe = null }: PlayerOptions) {
 		this.film = film;
-		this.#copy = film.hardware ? 'rgba' : 'i420';
+		this.ringBytes = ringBytes;
+		this.#probe = probe;
+		this.#onFail = onFail;
 		this.decoder = new FilmDecoder(film, {
 			onFrame: (frame, image) => this.#arrived(frame, image),
-			held: (frame) => (this.#ring?.has(frame) || this.#ring?.coming(frame)) ?? false,
-			heldAfter: (frame) => this.#ring?.window().filter((f) => before(frame, f)).length ?? 0,
+			held: (frame) => this.#ring?.has(frame) ?? false,
+			heldAfter: (frame) => this.#ring?.frames().filter((f) => before(frame, f)).length ?? 0,
 			onFail: (reason) => this.#fail(reason),
+			probe,
 		});
-		// The browser suite's hooks reach the film (`test-hooks.ts`); a production build leaves this out.
-		if (READINGS)
-			void import('./test-hooks.ts').then(({ track }) => {
-				if (!this.#closed) this.#untrack = track(this);
-			});
+		probe?.opened(this);
 	}
 
-	/** The ring's slots and their bytes now, for the readout and the suite. */
+	/** The ring's slots and their bytes now, for the browser suite. */
 	get ringUse(): {
 		slots: number;
 		made: number;
 		held: number;
 		bytes: number;
 		budget: number;
-		copy: PlaneLayout | 'rgba';
 	} {
 		const ring = this.#ring;
-		const copy = this.#copy;
-		const frameBytes = slotBytes(this.film.width, this.film.height, copy !== 'rgba');
+		const made = ring?.made ?? 0;
 		return {
-			copy,
 			slots: ring?.slots ?? 0,
-			made: ring?.made ?? 0,
+			made,
 			held: ring?.size ?? 0,
-			bytes: (ring?.made ?? 0) * frameBytes,
-			budget: ringBytes,
+			bytes: made * slotBytes(this.film.width, this.film.height),
+			budget: this.ringBytes,
 		};
 	}
 
-	/** Draw on `stage`, which shows this film's frames (`attachFrames`): a ring is made on its device now and after each
-	 *  loss, and the frame shown is decoded again into it. */
-	attach(stage: PictureStage): () => void {
-		this.#stage = stage;
-		stage.onFramesLost = () => {
-			this.#ring?.free();
-			this.#ring = null;
-		};
-		stage.onFramesReady = () => {
-			this.#makeRing();
-			const again = this.#target ?? this.shown;
-			if (again) this.#reach(again, this.#jumping);
-		};
-		this.#makeRing();
-		// A frame asked for before the stage was there waits for the ring (`#reach`): it is reached now.
-		const waiting = this.#target ?? this.shown;
-		if (waiting) this.#reach(waiting, this.#jumping);
-		return () => {
-			stage.onFramesLost = undefined;
-			stage.onFramesReady = undefined;
-			// The stage draws no slot about to be destroyed: one bound to a destroyed texture fails the whole submit.
-			stage.hideFrame();
-			this.#ring?.free();
-			this.#ring = null;
-			this.#stage = null;
-		};
+	/** Why this film cannot be shown by its own decoder, once that is so. */
+	get failure(): string | null {
+		return this.#mode.kind === 'failed' ? this.#mode.reason : null;
+	}
+
+	/** The frame being reached, else the one shown; failed, the one it was on or reaching. */
+	get current(): Frame | null {
+		const mode = this.#mode;
+		if (mode.kind === 'paused') return mode.target ?? this.shown;
+		if (mode.kind === 'failed') return mode.at;
+		return this.shown;
+	}
+
+	/** The moment the frame drawn last while playing is at, the sound's latency off (`frame`): what every other reader
+	 *  in the animation frame shows. Null while paused and before a play's first frame. */
+	get moment(): number | null {
+		return this.#clock.moment;
+	}
+
+	/** Draw on `image`'s stage, which shows this film's frames from now (`attachFrames`): a ring is made on its device
+	 *  now and after each loss, and the frame shown is decoded again into it. Each frame drawn is handed to `show`, which
+	 *  draws the stage. What is returned lets the stage go. */
+	attach(image: ImagePlugin, show: (frame: Frame) => void): () => void {
+		this.#stage = image.picture;
+		this.#show = show;
+		this.#detach = image.attachFrames(this.film.width, this.film.height, {
+			lost: () => {
+				this.#ring?.free();
+				this.#ring = null;
+			},
+			ready: () => {
+				this.#makeRing();
+				this.#again();
+			},
+		});
+		return () => this.#release();
+	}
+
+	/** Let the stage go: no frame is drawn from a slot about to be destroyed (one bound to a destroyed texture fails the
+	 *  whole submit), then the slots go. */
+	#release(): void {
+		this.#show = null;
+		this.#detach?.();
+		this.#detach = null;
+		this.#ring?.free();
+		this.#ring = null;
+		this.#stage = null;
 	}
 
 	#makeRing(): void {
 		const stage = this.#stage;
-		if (!stage || this.#ring || this.failure) return;
+		if (!stage || this.#ring || !this.#open) return;
 		// A frame larger than this GPU's textures can never be copied: said before anything is decoded.
 		const limit = stage.frameLimit();
 		if (limit === null) return;
@@ -200,22 +205,27 @@ export class FilmPlayer {
 			this.#fail(`its frames are ${width} × ${height}, larger than this GPU’s ${limit} a side`);
 			return;
 		}
-		const copy = this.#copy;
-		this.#ring = new FrameRing<FrameSlot>(slotsFor(ringBytes, width, height, copy !== 'rgba'), {
-			make: () => stage.frameSlot(copy),
+		this.#ring = new FrameRing<FrameSlot>(slotsFor(this.ringBytes, width, height), {
+			make: () => stage.frameSlot(),
 			write: (slot, image) => stage.writeFrameSlot(slot, image),
 			free: (slot) => stage.freeFrameSlot(slot),
 		});
 	}
 
-	/**
-	 * How `image` is copied: as its planes, unless the film is decoded in hardware (its frames on the GPU, where reading
-	 * them back is the cost the planes save), a frame's planes could not be read once, or its format or size is not one
-	 * the planes take (`planeLayout`). A ring made for another copy is made again for this one; its frames are let go.
-	 */
-	#copyOf(image: VideoFrame): PlaneLayout | 'rgba' {
-		if (this.film.hardware || this.#planesRefused) return 'rgba';
-		return planeLayout(shapeOf(image), this.film) ?? 'rgba';
+	/** A ring was made: what was wanted before it is wanted again (a frame asked for before the stage was there, or the
+	 *  frame shown when the device was lost). */
+	#again(): void {
+		const mode = this.#mode;
+		if (mode.kind === 'paused') {
+			const frame = mode.target ?? this.shown;
+			if (frame) this.#reach(frame, { jumping: mode.jumping, stepAsked: mode.stepAsked });
+		} else if (mode.kind === 'playing' && mode.playhead)
+			this.#want(mode.playhead, { playing: true });
+	}
+
+	/** Whether it is paused or playing: neither failed nor closed. */
+	get #open(): boolean {
+		return this.#mode.kind === 'paused' || this.#mode.kind === 'playing';
 	}
 
 	/** The time a frame begins, in seconds on the element's timeline. */
@@ -238,30 +248,27 @@ export class FilmPlayer {
 	/** Ask the decoder for `frame` and `AHEAD` frames after it, or as many as the ring keeps after the playhead where it
 	 *  keeps fewer (8 slots at 4K): a want for more than it keeps is never met, and would feed the decoder on to the file's
 	 *  end for frames it lets go of. */
-	#want(frame: Frame, playing = false): void {
+	#want(frame: Frame, { playing = false }: { playing?: boolean } = {}): void {
 		const room = this.#ring ? framesAhead(this.#ring.slots) : AHEAD;
-		this.decoder.want(frame, Math.min(AHEAD, room), room, playing);
-	}
-
-	/** The frame being reached, else the one shown. */
-	get current(): Frame | null {
-		return this.#target ?? this.shown;
+		this.decoder.want(frame, { ahead: Math.min(AHEAD, room), room, playing });
 	}
 
 	// ── failing ──
 
 	#fail(reason: string): void {
-		if (this.failure !== null || this.#closed) return;
-		this.failure = reason;
+		if (!this.#open) return;
 		// The frame being reached stays named (`current`): the element's path opens on it.
+		const at = this.current;
+		this.#mode = { kind: 'failed', reason, at };
 		this.#stopSpinner();
 		this.decoder.close();
+		this.#onFail(reason, at);
 	}
 
 	/** Run `job` after every step and seek asked before it; a failure in it is the film's, said once. */
 	#enqueue<T>(job: () => Promise<T | null>): Promise<T | null> {
 		const run = this.#queue.then(job).catch((error: unknown) => {
-			this.#fail(`the file could not be read (${message(error)})`);
+			this.#fail(`the file could not be read (${errorText(error)})`);
 			return null;
 		});
 		this.#queue = run;
@@ -272,76 +279,33 @@ export class FilmPlayer {
 
 	#arrived(frame: Frame, image: VideoFrame): void {
 		const ring = this.#ring;
-		if (!ring || this.failure !== null) {
+		const mode = this.#mode;
+		if (!ring || !this.#open) {
 			image.close();
 			return;
 		}
-		// The first frame chooses the copy; a later frame that needs another sends the film to the browser's copy for the
-		// rest of it, so a film whose frames change size or format makes its ring again once, not at every change.
-		const wanted = this.#copyOf(image);
-		const copy = !this.#copyChosen || wanted === this.#copy ? wanted : 'rgba';
-		this.#copyChosen = true;
-		let into = ring;
-		if (copy !== this.#copy) {
-			this.#copy = copy;
-			this.#remakeRing(ring);
-			if (!this.#ring) {
-				image.close();
-				return;
-			}
-			into = this.#ring;
-		}
-		const cursor = this.#playing
-			? (this.#playhead ?? this.shown ?? frame)
-			: (this.#target ?? this.shown ?? frame);
-		let kept: boolean | Promise<boolean>;
+		const cursor =
+			(mode.kind === 'playing' ? mode.playhead : mode.kind === 'paused' ? mode.target : null) ??
+			this.shown ??
+			frame;
+		let kept: boolean;
 		try {
-			kept = into.offer(frame, image, cursor);
+			kept = ring.offer(frame, image, cursor);
 		} catch (error) {
-			this.#fail(`a decoded frame could not be copied to the GPU (${message(error)})`);
+			this.#fail(`a decoded frame could not be copied to the GPU (${errorText(error)})`);
 			return;
 		}
-		if (kept === true) this.#ready(frame);
-		else if (kept !== false)
-			kept.then(
-				(held) => {
-					if (held && this.#ring === into) this.#ready(frame);
-				},
-				(error: unknown) => this.#refusePlanes(into, error),
-			);
-	}
-
-	/** A frame's planes could not be read: the film's frames are copied the browser's way from then on, into a ring made
-	 *  for it, and the frame wanted is decoded again into it. Said in the readout, never to the annotator: nothing they
-	 *  see changes. */
-	#refusePlanes(ring: FrameRing<FrameSlot>, error: unknown): void {
-		if (this.#closed || this.#ring !== ring || this.#planesRefused) return;
-		this.#planesRefused = true;
-		this.planesRefusal = message(error);
-		this.#copy = 'rgba';
-		this.#remakeRing(ring);
-	}
-
-	/** Let `ring` go for one made for the copy in force; the frame shown leaves the stage with it and is reached again,
-	 *  drawn once it is in the new ring. */
-	#remakeRing(ring: FrameRing<FrameSlot>): void {
-		this.#stage?.hideFrame();
-		ring.free();
-		this.#ring = null;
-		this.#makeRing();
-		if (READINGS) this.ringsMade += 1;
-		const again = this.#target ?? this.shown;
-		if (again) this.#reach(again, this.#jumping);
+		if (!kept) return;
+		this.#ready(frame);
 	}
 
 	/** `frame` is in the ring: paused, drawn when it is the frame wanted or, on a jump, near it. Playing, the next
 	 *  animation frame draws what the clock names. */
 	#ready(frame: Frame): void {
-		if (this.#playing || this.failure !== null) return;
-		const target = this.#target;
-		if (target === null) return;
-		if (frame.seq === target.seq) this.#draw(frame);
-		else if (this.#jumping && this.#near(frame, target)) this.#draw(frame, false);
+		const mode = this.#mode;
+		if (mode.kind !== 'paused' || mode.target === null) return;
+		if (frame.seq === mode.target.seq) this.#draw(frame);
+		else if (mode.jumping && this.#near(frame, mode.target)) this.#draw(frame, { done: false });
 	}
 
 	/** Whether `frame` is within `NEAR` frames of `target`, counted in frames of the table. */
@@ -357,26 +321,21 @@ export class FilmPlayer {
 	}
 
 	/** Draw `frame` from its slot; `done` when it is the frame wanted, which ends the reach. */
-	#draw(frame: Frame, done = true): void {
+	#draw(frame: Frame, { done = true }: { done?: boolean } = {}): void {
 		const slot = this.#ring?.slotOf(frame);
 		if (!slot || !this.#stage) return;
 		this.#stage.showFrameSlot(slot);
+		const previous = this.shown;
 		this.shown = frame;
-		if (READINGS) {
-			this.drawn.push(frame.pts);
-			if (this.drawn.length > DRAWN_KEPT) this.drawn.splice(0, this.drawn.length - DRAWN_KEPT);
-		}
-		this.onShow?.(frame, slot);
-		if (!done) return;
-		if (this.#target?.seq === frame.seq) {
-			this.#target = null;
-			this.#stopSpinner();
-		}
-		const asked = this.#stepAsked;
-		if (asked) {
-			if (READINGS) this.steps.push({ ms: performance.now() - asked.at, inRing: asked.inRing });
-			this.#stepAsked = null;
-		}
+		const mode = this.#mode;
+		this.#probe?.drawn(frame, previous, mode.kind === 'playing');
+		this.#show?.(frame);
+		if (!done || mode.kind !== 'paused') return;
+		if (mode.stepAsked)
+			this.#probe?.stepped(performance.now() - mode.stepAsked.at, mode.stepAsked.inRing);
+		const landed = mode.target?.seq === frame.seq;
+		this.#mode = { ...mode, target: landed ? null : mode.target, stepAsked: null };
+		if (landed) this.#stopSpinner();
 	}
 
 	#stopSpinner(): void {
@@ -387,22 +346,28 @@ export class FilmPlayer {
 
 	/** Reach `frame`: drawn at once from the ring, else decoded, the old frame staying until it is, or, on a jump, one
 	 *  near it. */
-	#reach(frame: Frame, jumping: boolean): void {
-		if (this.#closed || this.failure !== null) return;
-		this.#target = frame;
-		this.#jumping = jumping;
-		// No ring yet (the stage is not drawn): `attach` reaches the target once it has made one, and nothing decoded
-		// before then could be kept.
-		if (!this.#ring) return;
-		this.decoder.prune(frame, ...(this.shown ? [this.shown] : []));
-		if (this.#ring.has(frame)) {
+	#reach(
+		frame: Frame,
+		{
+			jumping,
+			stepAsked = null,
+		}: { jumping: boolean; stepAsked?: { at: number; inRing: boolean } | null },
+	): void {
+		if (!this.#open) return;
+		this.#mode = { kind: 'paused', target: frame, jumping, stepAsked };
+		// No ring yet (the stage is not drawn): it is reached once one is made (`#again`), and nothing decoded before
+		// then could be kept.
+		const ring = this.#ring;
+		if (!ring) return;
+		if (ring.has(frame)) {
 			this.#draw(frame);
 			this.#want(frame);
 			return;
 		}
 		this.#stopSpinner();
 		this.#spinner = setTimeout(() => {
-			if (this.#target !== null) this.waiting = true;
+			const now = this.#mode;
+			if (now.kind === 'paused' && now.target !== null) this.waiting = true;
 		}, SPINNER_MS);
 		this.#want(frame);
 	}
@@ -412,10 +377,10 @@ export class FilmPlayer {
 	seek(seconds: number): Promise<Frame | null> {
 		const seq = ++this.#seekSeq;
 		return this.#enqueue(async () => {
-			if (seq !== this.#seekSeq || this.#closed) return null;
+			if (seq !== this.#seekSeq || !this.#open) return null;
 			const frame = await this.decoder.frameAt(seconds);
-			if (frame === null || this.#closed) return frame;
-			this.#reach(frame, true);
+			if (frame === null || !this.#open) return frame;
+			this.#reach(frame, { jumping: true });
 			return frame;
 		});
 	}
@@ -425,15 +390,15 @@ export class FilmPlayer {
 	seekUnit(unit: number, base: TimeBase): Promise<Frame | null> {
 		const seq = ++this.#seekSeq;
 		return this.#enqueue(async () => {
-			if (seq !== this.#seekSeq || this.#closed) return null;
+			if (seq !== this.#seekSeq || !this.#open) return null;
 			const units = rebase(unit, base, { num: 1, den: this.film.resolution });
 			let frame = await this.decoder.frameAt(units / this.film.resolution);
-			if (frame === null || this.#closed) return frame;
+			if (frame === null || !this.#open) return frame;
 			if (this.unitOf(frame, base) < unit) {
 				const next = await this.decoder.beside(frame, 1);
 				if (next && this.unitOf(next, base) === unit) frame = next;
 			}
-			this.#reach(frame, true);
+			this.#reach(frame, { jumping: true });
 			return frame;
 		});
 	}
@@ -443,41 +408,53 @@ export class FilmPlayer {
 	step(n: number): Promise<Frame | null> {
 		const asked = performance.now();
 		return this.#enqueue(async () => {
-			let at = this.#target ?? this.shown;
-			if (at === null || this.#closed) return null;
+			let at = this.current;
+			if (at === null || !this.#open) return null;
 			const sign: 1 | -1 = n < 0 ? -1 : 1;
 			for (let i = 0; i < Math.abs(n); i += 1) {
 				const next: Frame | null = await this.decoder.beside(at, sign);
 				if (next === null) break;
 				at = next;
 			}
-			if (this.#closed) return at;
-			this.#stepAsked = { at: asked, inRing: this.#ring?.has(at) ?? false };
-			this.#reach(at, false);
+			if (!this.#open) return at;
+			this.#reach(at, {
+				jumping: false,
+				stepAsked: { at: asked, inRing: this.#ring?.has(at) ?? false },
+			});
 			return at;
 		});
 	}
 
 	// ── playing ──
 
-	/** Playing starts or stops. Started, the reach in hand (a step, a seek) gives way to the clock. */
-	setPlaying(playing: boolean): void {
-		if (playing && !this.#playing) {
-			this.plays += 1;
-			this.named = null;
-			this.#target = null;
-			this.#stepAsked = null;
-			this.#stopSpinner();
-			this.#playhead = this.shown;
-		}
-		this.#playing = playing;
-		if (!playing) this.clock.stop();
+	/** Playing starts, the element reading `seconds` at wall time `now` (ms) at `rate`, its sound heard `latency` seconds
+	 *  after it is handed on: the reach in hand (a step, a seek) gives way to the clock, which starts where the element
+	 *  was put (inside the frame shown) now, not at the first animation frame, which may come a frame's time later. */
+	play(seconds: number, now: number, rate: number, latency: number): void {
+		if (this.#mode.kind !== 'paused') return;
+		this.#probe?.played();
+		this.#stopSpinner();
+		this.#mode = { kind: 'playing', playhead: this.shown };
+		this.latency = latency;
+		this.#clock.observe(seconds, now, rate, true);
 	}
 
-	/** Each animation frame while playing: the frame the clock names at `seconds` (latency already taken off) drawn
-	 *  when the ring holds it, else the latest decoded before it, the decoder sent on to it. */
-	tick(seconds: number): void {
-		if (!this.#playing || this.#closed || this.failure !== null) return;
+	/** Playing stopped: the frame shown stays, and the next play starts the clock again from the element's reading. */
+	pause(): void {
+		if (this.#mode.kind === 'playing') this.#mode = RESTING;
+		this.#clock.stop();
+	}
+
+	/** Each animation frame while playing, at `now` (ms), the element reading `seconds` at `rate`: the clock moved on
+	 *  once (`moment`), and the frame it names drawn when the ring holds it, else the latest decoded before it, the
+	 *  decoder sent on to it. */
+	frame(now: number, seconds: number, rate: number): void {
+		if (this.#mode.kind !== 'playing') return;
+		this.#clock.observe(seconds, now, rate, true);
+		this.#tick(this.#clock.advance(now, this.latency));
+	}
+
+	#tick(seconds: number): void {
 		const frame = this.decoder.index.at(Math.round(seconds * this.film.resolution));
 		if (frame === undefined) {
 			// Its stretch of the table is not read yet: read once, and wanted when found.
@@ -486,34 +463,24 @@ export class FilmPlayer {
 			this.decoder
 				.frameAt(seconds)
 				.then((found) => {
-					if (found && this.#playing && this.failure === null) {
-						this.#playhead = found;
-						this.#want(found, true);
+					if (found && this.#mode.kind === 'playing') {
+						this.#mode = { kind: 'playing', playhead: found };
+						this.#want(found, { playing: true });
 					}
 				})
-				.catch((error: unknown) => this.#fail(`the file could not be read (${message(error)})`))
+				.catch((error: unknown) => this.#fail(`the file could not be read (${errorText(error)})`))
 				.finally(() => (this.#finding = false));
 			return;
 		}
-		this.#playhead = frame;
+		this.#mode = { kind: 'playing', playhead: frame };
 		const shown = this.shown;
 		const held = this.#ring?.has(frame) ?? false;
-		this.named = {
-			seconds,
-			seq: frame.seq,
-			pts: frame.pts,
-			drawn: held || shown?.seq === frame.seq,
-		};
-		if (shown && shown.seq === frame.seq) return;
-		// Named at an animation frame and not decoded yet: the one way a frame due when the page draws is not drawn.
-		if (!held && this.#missedSeq !== frame.seq) {
-			this.missed += 1;
-			this.#missedSeq = frame.seq;
-		}
+		const onShown = shown?.seq === frame.seq;
+		this.#probe?.named(seconds, frame, held, onShown);
+		if (onShown) return;
 		const drawn = held ? frame : this.#latestBefore(frame);
-		if (drawn) this.#drawPlaying(drawn);
-		this.decoder.prune(frame, ...(this.shown ? [this.shown] : []));
-		this.#want(frame, true);
+		if (drawn) this.#draw(drawn);
+		this.#want(frame, { playing: true });
 	}
 
 	/** The latest frame held before `frame` and after the one shown: what is drawn while decoding is behind the clock. */
@@ -527,29 +494,13 @@ export class FilmPlayer {
 		return latest;
 	}
 
-	/** Draw `frame` while playing; every frame the clock passed since the one drawn, and never drawn, is a skip. */
-	#drawPlaying(frame: Frame): void {
-		const shown = this.shown;
-		if (shown && before(shown, frame)) {
-			let between = this.decoder.index.beside(shown, 1);
-			while (between && between.seq !== frame.seq && before(between, frame)) {
-				this.skipped += 1;
-				between = this.decoder.index.beside(between, 1);
-			}
-		}
-		this.drawnPlaying += 1;
-		this.#draw(frame);
-	}
-
 	close(): void {
-		if (this.#closed) return;
-		this.#closed = true;
-		this.#untrack?.();
+		if (this.#mode.kind === 'closed') return;
+		this.#mode = { kind: 'closed' };
+		this.#probe?.closed();
 		this.#stopSpinner();
 		this.decoder.close();
-		this.#stage?.hideFrame();
-		this.#ring?.free();
-		this.#ring = null;
+		this.#release();
 		this.film.dispose();
 	}
 }

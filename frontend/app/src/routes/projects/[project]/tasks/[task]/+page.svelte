@@ -375,6 +375,7 @@
 			url,
 			renew: renewMedia,
 			current: currentMedia,
+			dueIn: (url: string) => mediaLinks.dueIn(url),
 			dataset,
 			docId: rowKey.doc_id,
 			parts: timeParts,
