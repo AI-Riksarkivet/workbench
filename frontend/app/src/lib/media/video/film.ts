@@ -1,13 +1,9 @@
 /**
  * A video file opened for the app's own decoder (`docs/design/renderer.md` §4, ADR 0045): read by mediabunny, a pure
  * TypeScript demuxer that runs as the page's own script under its content security policy (no WebAssembly, no worker
- * on this path, no code made at run time), by Range requests on the signed media link the viewer serves.
+ * on this path, no code made at run time), from the bytes `byte-source.ts` reads by Range requests on the signed media
+ * link the viewer serves, renewed before it lapses.
  *
- * - **The link is renewed before it lapses.** A signed link serves for minutes and a labeling session lasts longer:
- *   every request asks the page's media links for the one that serves now (`serving`), which signs a new one shortly
- *   before the held one lapses (`#lib/api/media-links.svelte.ts`), so a read after a long pause is not refused. A
- *   request refused all the same (401, 403, 410) is made again once on a fresh link (`renew`); the requests made
- *   meanwhile wait for the same one.
  * - **The gate** (`openFilm`): the file is decoded here only when the browser says it can decode it
  *   (`VideoDecoder.isConfigSupported` on the track's own configuration), its picture is not turned by its container
  *   (the frames are drawn as decoded), and the demuxer read its timeline without a word of doubt (mediabunny reports an
@@ -29,23 +25,14 @@ import {
 	MATROSKA,
 	MP4,
 	QTFF,
-	UrlSource,
 	WEBM,
 	type EncodedPacket,
 	type InputVideoTrack,
 } from 'mediabunny';
+import { linkSource, type LinkHolder } from './byte-source.ts';
 
 /** How long a file may take to open (its header read, its first keyframe found) before it is refused. */
 const OPEN_MS = 30_000;
-
-/** A signed link to the file, and how to get one that serves. */
-export interface LinkHolder {
-	/** The link that serves now: the one held, or one signed anew when the held one is about to lapse; null when none
-	 *  can be signed. */
-	serving(): Promise<string | null>;
-	/** A link signed now, for one the server refused; null when none can be signed. */
-	renew(): Promise<string | null>;
-}
 
 /** What mediabunny says while a file opens: its warnings and errors, in its own words. */
 let said: string[] | null = null;
@@ -76,32 +63,6 @@ function doubt(notes: readonly string[]): string {
 	if (notes.some((note) => /edit list/i.test(note)))
 		return 'its timeline has more than one edit, which the frame reader does not follow';
 	return 'the frame reader could not read its timeline with certainty';
-}
-
-/** A response that says the link no longer serves. */
-const refused = (status: number): boolean => status === 401 || status === 403 || status === 410;
-
-/** `fetch` for the demuxer: every request goes to the link that serves now, and a refused one once more to a fresh
- *  one. */
-function renewingFetch(link: LinkHolder): typeof fetch {
-	let renewing: Promise<string | null> | null = null;
-	let last: string | null = null;
-	const fresh = (): Promise<string | null> => {
-		renewing ??= link.renew().finally(() => (renewing = null));
-		return renewing;
-	};
-	return async (_input, init) => {
-		const url = (await link.serving()) ?? last;
-		if (url === null) throw new Error('no link to the file could be signed');
-		last = url;
-		const answer = await fetch(url, init);
-		if (!refused(answer.status)) return answer;
-		const next = await fresh();
-		if (next === null || next === url) return answer;
-		last = next;
-		void answer.body?.cancel().catch(() => {});
-		return fetch(next, init);
-	};
 }
 
 /** A film the app decodes itself. */
@@ -155,15 +116,7 @@ async function open(link: LinkHolder): Promise<Opened> {
 	}
 	const input = new Input({
 		formats: [MP4, QTFF, WEBM, MATROSKA],
-		source: new UrlSource(first, {
-			fetchFn: renewingFetch(link),
-			// A failed request is not tried again on its own: a refusal is renewed above, and anything else is the
-			// file's failure, said once.
-			getRetryDelay: () => null,
-			// A read ahead that fails while nothing waits on it is not a failure of the film: the read that needs those
-			// bytes asks again, and its failure reaches its caller.
-			handleUnhandledError: () => {},
-		}),
+		source: linkSource(link),
 	});
 	const refuse = (reason: string, detail: string | null = null, undecodable = false): Opened => {
 		input.dispose();

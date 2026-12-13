@@ -78,7 +78,9 @@ own decoder took 80 ms at 1080p and 230-300 ms at 4K, a warm decoder 6-7 ms a fr
 - With a sample table, nothing assumes a rate: the 25 fps fallback, the middle-of-frame seek and the half-frame
   tolerance are not used on a decoded file. They remain only on the element's path.
 - The app reads the same file twice, once for the sound and once for the frames; the second is byte ranges of the
-  sample table and the groups it decodes, cached by mediabunny up to 64 MiB.
+  sample table and the groups it decodes, by the app's own byte source (`#lib/media/video/byte-source.ts`): a read
+  nothing held or on its way covers starts its own closed-range request at once, a read-ahead follows a film read on
+  from one place, and 24 MiB of recent ranges are held (`docs/design/renderer.md` §4.1).
 - Every video's frames cost one copy each, playing too. The owner's measurements put that well inside a frame at 1080p.
   At 4K on a software decoder the browser's copy was the bound (measured on an NVIDIA GPU, Chromium 159, 2026-12-11):
   about 17 ms a frame, so at 2× the page drew 112 animation frames in 5 s and a cold step's p95 was 354 ms; copied as

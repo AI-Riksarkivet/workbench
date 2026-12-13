@@ -626,7 +626,19 @@ of a hand-over between two clocks counting from two zeros. WebAudio was not take
 ### 4.1 Reading the file
 
 **The demuxer** is mediabunny (`mediabunny`, pinned exactly, MPL-2.0 unmodified, `NOTICE`), reading the signed link by
-byte ranges (`UrlSource`, its cache 64 MiB). On the demux path it starts no worker and uses no `eval` or WebAssembly
+byte ranges through the app's own source (`#lib/media/video/byte-source.ts`, a mediabunny `CustomSource`, mediabunny's
+own prefetch off and its cache empty). A read that none of the bytes held or on their way covers starts its own
+closed-range GET at its first byte at once, whatever else is in flight, and is answered as its bytes arrive; a read
+inside a range on its way waits for that range's bytes. A request at a place no recent request reached asks 1 MiB, one
+going on where a recent request ended twice that request, from 256 KiB up to 8 MiB, each cut short where bytes held or
+on their way begin; a read past a request's middle starts the next request where it ends, so a film read on from one
+place waits on no request's round trip once the first is under way. A read that starts a request cancels every request
+nobody waits on, so the place a jump left is not read on. 24 MiB of recent ranges are held, the least recently read let
+go first, a cancelled request's bytes as a copy of what it brought. Each request pays the media door's fixed cost before
+its first byte (§4.2), which is why a jump's first request is not the least a read needs. mediabunny's own `UrlSource`
+was not kept: its network prefetch could hand a jump's far read to the worker reading on from the film's start, so the
+jump waited for every byte between (17-24 s in `film.spec.ts`'s long jump, one second a read). On
+the demux path it starts no worker and uses no `eval` or WebAssembly
 (read in its source); the suite runs it under the app's CSP with no violation and a clean console (`film.spec.ts`).
 Its log goes to the app, never the console (`Logging.level`): a warning while a file is opened is a reason the file is
 not drawn exactly.
@@ -766,10 +778,26 @@ memory into `rgba8unorm` cost about 17 ms of the GPU process (60 copies, waited 
 and three `writeTexture` of its planes into `r8unorm` about 2.6 ms. Copied as planes, the page draws at 60 Hz at 2× (300
 animation frames), and the skips left at 2× are the decoder's: it gives about 59 frames a second at 4K (295 in 5 s), just
 under the 60 the film needs. A cold step at 4K as planes decodes from its group's keyframe at that rate, a p95 of
-206 ms, within 250 ms. A cold jump 7 s on, on a page that read nothing before, is
-2 requests (2.6 MiB) at 1080p and 1 (10.9 MiB) at 4K: mediabunny's reads are open-ended ranges, so there is no round
-trip left for its `parallelism` or prefetch to save, and neither is changed. The ring stays at 256 MiB, 8 frames at 4K:
-a step back of more than 2 frames at 4K decodes.
+206 ms, within 250 ms.
+
+**A jump's reads** are measured by `perf/films.ts`' far jumps (2026-12-13): each film opened, then jumped five times by
+one press each, every request answered as late as the media door's fixed cost makes it, which on the viewer over the
+pinned RustFS is 5, 69 and 160 ms a request at 0, 20 and 50 ms of store latency (three store requests before a Range's
+first byte, #105). Per jump, at 0 and 160 ms a request, with the sizes of §4.1, and in brackets with the first sizes the
+app's source had (256 KiB at a new place, at most 2 MiB, no read-ahead):
+
+| Film | Requests | MiB | Time to the frame, 0 / 160 ms |
+| --- | --- | --- | --- |
+| tv2, 720 × 576, 0.8 Mbit/s, 80 min (the owner's) | 1.4 (2.0) | 1.8 (0.85) | 438 / 556 ms (430 / 655) |
+| 1080p, 4.5 Mbit/s, 10 s, a cold jump 5.9 s on | 1 (4) | 2.4 (3.2) | 491 / 485 ms (523 / 732) |
+| 4K, 16 Mbit/s, 10 s, a cold jump 5.9 s on | 4 (6) | 11.4 (8.2) | 1135 / 1238 ms (1125 / 1349) |
+| 1080p, 0.2 Mbit/s, 2 h | 1 (1) | 1.0 (0.25) | 1360 / 1509 ms (1374 / 1513) |
+
+A jump's time is its decode's once its first bytes are in; what the sizes save is the round trips the door's fixed cost
+adds, which grows with the store's latency. Asking 8 MiB at a new place made every jump one request but read 8 MiB a
+jump, and was no faster (tv2: 465 / 620 ms).
+
+The ring stays at 256 MiB, 8 frames at 4K: a step back of more than 2 frames at 4K decodes.
 
 ### 4.3 The clock
 

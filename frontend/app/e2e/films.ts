@@ -26,15 +26,14 @@ export const truthOf = (name: string): Truth =>
 /**
  * The films task's film is `name`, its labels none, under the time base `base` (the annotator names the item's base
  * with its rows): every signed link the page asks for in byte ranges serves the film, as the viewer serves a cell. What
- * is returned counts the byte-range requests answered and their status, makes every link seen so far stop serving
- * (`expire`, as a link past its lifetime is refused 403), and delays each answer by `delay` ms from then on. With
- * `chunk`, an answer carries at most that many bytes of the range asked, as a server may answer a shorter range than
- * asked: the demuxer asks for the rest of the file each time and reads what it needs, so this is what makes a jump far
- * into a small film need a new request. With `holdClock`, the clock element's reads (the page's media requests) wait
- * until `releaseClock`, as an element that has not read its media yet. `readDelay` delays the app's own reads alone
- * (the demuxer's, not the clock element's), as a slow store does. With `lifetime`, a link serves for that many seconds
- * from its first request and is refused after (403), and the viewer's signing door says so (`expires_at`), as the
- * viewer's links lapse.
+ * is returned lists the byte-range requests answered, each with its status, its first byte (`from`) and the bytes it
+ * served, makes every link seen so far stop serving (`expire`, as a link past its lifetime is refused 403), and
+ * delays each answer by `delay` ms from then on. With `chunk`, an answer carries at most that many bytes of the range
+ * asked, as a server may answer a shorter range than asked, and the app reads on with another request where the answer
+ * ended. With `holdClock`, the clock element's reads (the page's media requests) wait until `releaseClock`, as an
+ * element that has not read its media yet. `readDelay` delays the app's own reads alone (the demuxer's, not the clock
+ * element's), as a slow store does. With `lifetime`, a link serves for that many seconds from its first request and is
+ * refused after (403), and the viewer's signing door says so (`expires_at`), as the viewer's links lapse.
  */
 export async function serveTestFilm(
 	page: Page,
@@ -65,7 +64,7 @@ export async function serveTestFilm(
 	/** When each link was first asked for (ms). */
 	const firstSeen = new Map<string, number>();
 	const served = {
-		requests: [] as { status: number; link: string; bytes: number; media: boolean }[],
+		requests: [] as { status: number; link: string; bytes: number; media: boolean; from: number }[],
 		delay: 0,
 		readDelay: 0,
 		/** The most bytes an answer to the app's own reads carries, changed by a test as it goes (`chunk` at first). */
@@ -94,15 +93,15 @@ export async function serveTestFilm(
 		if (!firstSeen.has(link)) firstSeen.set(link, Date.now());
 		const lapsed =
 			lifetime !== undefined && Date.now() - (firstSeen.get(link) ?? 0) > lifetime * 1000;
+		const from = Number(range[1]);
 		if (expired.has(link) || lapsed) {
-			served.requests.push({ status: 403, link, bytes: 0, media });
+			served.requests.push({ status: 403, link, bytes: 0, media, from });
 			return route.fulfill({ status: 403, json: { detail: 'the media URL expired' } });
 		}
-		const from = Number(range[1]);
 		const asked = range[2] ? Math.min(Number(range[2]), length - 1) : length - 1;
 		const most = media ? chunk : served.chunk;
 		const to = most === undefined ? asked : Math.min(asked, from + most - 1);
-		served.requests.push({ status: 206, link, bytes: to + 1 - from, media });
+		served.requests.push({ status: 206, link, bytes: to + 1 - from, media, from });
 		return route.fulfill({
 			status: 206,
 			body: bytes(from, to),

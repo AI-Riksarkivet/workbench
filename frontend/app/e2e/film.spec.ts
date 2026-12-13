@@ -26,6 +26,9 @@ import { expect, test, person, signIn, watchCsp } from './session';
 // to what FFmpeg presents of the file (`<film>.json`). What a film costs (how near the clock the picture is, a step's
 // time, the long and the large films, a refill) is read by `perf/films.ts`, never gated on.
 
+/** Where frame 900's keyframe begins in `jump.mp4`: its first byte, 4.6 MiB in (read with PyAV). */
+const KEYFRAME_900 = 4_825_771;
+
 /** The ring's byte budget, set before the app starts, to `frames` frames of a 320 × 180 test film. */
 async function ringOf(page: Page, frames: number): Promise<void> {
 	await page.addInitScript((bytes) => {
@@ -459,11 +462,26 @@ test('a long jump to a frame late in its group draws no frame on the way but one
 	// Each read the jump needs now takes a second: more than the 400 ms the spinner waits, and few enough reads (the
 	// keyframe, its group) to land well inside the test's time on a loaded host.
 	served.readDelay = 1000;
-	for (let i = 0; i < 30; i += 1) await page.keyboard.press('Shift+ArrowRight');
+	// One press: the element's clock put inside frame 925, then a second on by the key, so the app seeks frame 955 alone
+	// and nothing on the way.
+	await page.getByTestId('film-clock').evaluate((el: HTMLMediaElement) => {
+		el.currentTime = 925.5 / 30;
+	});
+	const asked = served.requests.length;
+	await page.keyboard.press('Shift+ArrowRight');
 	expect(await drawnNumber(page)).toBe(55);
 	await expect(page.getByTestId('frame-waiting')).toBeVisible();
 	expect(await drawnNumber(page)).toBe(55);
 	await expect.poll(() => drawnNumber(page), { timeout: 60_000 }).toBe(955);
+	// The jump's bytes are read where it lands, never read on to from where reading had got to: every request since the
+	// press starts at or after frame 900's keyframe (its first byte, read with PyAV), while the frames before the jump end
+	// within the file's first 0.5 MiB.
+	const starts = served.requests
+		.slice(asked)
+		.filter((r) => !r.media)
+		.map((r) => r.from);
+	expect(starts.length).toBeGreaterThan(0);
+	expect(starts.filter((from) => from < KEYFRAME_900)).toEqual([]);
 	await expect(page.getByTestId('frame-waiting')).toBeHidden();
 	const drawn = await drawnSince(page, before);
 	expect(drawn.length).toBeGreaterThan(0);

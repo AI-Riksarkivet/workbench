@@ -30,8 +30,9 @@ import { person, signIn } from '../e2e/session';
 //
 // - `PERF_FILMS`: a folder of the long and the large films `scripts/test_films.py --long <seconds> <dir>` writes
 //   (`long.mp4`, `long.webm`, `1080p.mp4`, `2160p.mp4`); their cases are skipped without it.
-// - `PERF_FILM`: a film's path outside git, and `PERF_FILM_BASE` its time base (1/25 by default), for the refill case;
-//   skipped without it.
+// - `PERF_FILM`: a film's path outside git, and `PERF_FILM_BASE` its time base (1/25 by default), for the refill and the
+//   far-jump cases; skipped without it. `PERF_LATENCIES` (`0,20,50` by default) are the delays in ms the far-jump case
+//   gives each of the app's reads in turn, as a store across a network takes to its first byte.
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const git = (...args: string[]): string =>
@@ -46,6 +47,7 @@ const OUT = join(
 const FILMS = process.env.PERF_FILMS;
 const FILM = process.env.PERF_FILM;
 const FILM_BASE = process.env.PERF_FILM_BASE ?? '1/25';
+const LATENCIES = (process.env.PERF_LATENCIES ?? '0,20,50').split(',').map(Number);
 /** The canvas the films task draws its film on, by the name its readout carries. */
 const VIDEO_CANVAS = 'labeling canvas (video)';
 
@@ -405,5 +407,71 @@ test('refill', async ({ page }) => {
 			opened,
 			jumps,
 		},
+	);
+});
+
+test('far jumps', async ({ page }) => {
+	test.skip(FILM === undefined, 'PERF_FILM names no film');
+	const film = FILM ?? '';
+	const [num = 1, den = 25] = FILM_BASE.split('/').map(Number);
+	const fps = den / num;
+	const latencies: Record<string, unknown> = {};
+	for (const latency of LATENCIES) {
+		const served = await serveTestFilm(page, film, FILM_BASE, { chunk: 8 * 2 ** 20 });
+		served.readDelay = latency;
+		const asked = Date.now();
+		await page.goto(FILM_TASK);
+		await expect(filmFrame(page)).toHaveAttribute('data-path', 'decoded', { timeout: 120_000 });
+		await frameDrawn(page, 120_000);
+		const opened = {
+			ms: Date.now() - asked,
+			requests: served.requests.filter((r) => !r.media).length,
+			bytes: served.requests.filter((r) => !r.media).reduce((sum, r) => sum + r.bytes, 0),
+		};
+		await settled(page);
+		await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+		const length = await page
+			.getByTestId('film-clock')
+			.evaluate((el: HTMLMediaElement) => el.duration);
+		// Five jumps far apart, each one press: the element's clock put a second before the frame, then a second on by the
+		// key, so the app seeks that frame alone and reads nothing on the way. Each lands 5.9 s past a whole ten seconds,
+		// late in its group in a film keyed every 10 s (the long test film keys on the tens, the owner's 6.12 s past them).
+		const jumps: Record<string, unknown>[] = [];
+		for (const share of [0.55, 0.15, 0.85, 0.35, 0.7]) {
+			const target = Math.round((Math.floor((length * share) / 10) * 10 + 5.9) * fps) / fps;
+			await page.getByTestId('film-clock').evaluate((el: HTMLMediaElement, at) => {
+				el.currentTime = at;
+			}, target - 1);
+			const from = served.requests.length;
+			const began = Date.now();
+			await page.keyboard.press('Shift+ArrowRight');
+			await expect
+				.poll(async () => (await filmState(page)).shown?.seconds ?? -1, {
+					timeout: 120_000,
+					intervals: [10],
+				})
+				.toBeCloseTo(target, 2);
+			const ms = Date.now() - began;
+			const shown = served.requests.slice(from).filter((r) => !r.media);
+			await settled(page);
+			const all = served.requests.slice(from).filter((r) => !r.media);
+			jumps.push({
+				toS: target,
+				ms,
+				requests: shown.length,
+				bytes: shown.reduce((sum, r) => sum + r.bytes, 0),
+				settledRequests: all.length,
+				settledBytes: all.reduce((sum, r) => sum + r.bytes, 0),
+				asked: all.map((r) => [r.from, r.bytes]),
+			});
+		}
+		latencies[`${latency}ms`] = { opened, jumps };
+		await leaveFilm(page);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	}
+	write(
+		`far-jumps-${(film.split('/').pop() ?? 'film').replace('.', '-')}`,
+		'a film outside git (PERF_FILM) opened, then jumped far five times by one press each, every read of the app delayed by each of PERF_LATENCIES in turn: per jump, the time to its frame and the requests and bytes the app asked for by then and once the decoder settled ([first byte, bytes] each)',
+		{ film, base: FILM_BASE, latencies },
 	);
 });
