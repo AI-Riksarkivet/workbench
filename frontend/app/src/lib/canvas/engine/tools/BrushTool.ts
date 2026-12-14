@@ -79,6 +79,14 @@ export class BrushTool implements Tool {
 		this.current = null;
 	}
 
+	/** The stroke under the pointer is given up; the strokes painted before it stay. */
+	onPointerCancel(): void {
+		if (!this.current) return;
+		this.strokes = this.strokes.filter((s) => s !== this.current);
+		this.current = null;
+		this.renderPreview();
+	}
+
 	onDoubleClick(_x: number, _y: number): void {
 		this.commitMask();
 	}

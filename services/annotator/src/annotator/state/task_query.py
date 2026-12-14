@@ -428,7 +428,8 @@ class Contributor(BaseModel):
     submitted: int = 0
     #: Of those, how many are accepted.
     accepted: int = 0
-    #: Of those, how many a review sent back.
+    #: Of those, how many a review sent back: the review of that submission, not one made before it (a send-back of an
+    #: earlier submission, by them or by another) nor a manager's reopening of accepted work.
     changes_requested: int = 0
     #: Items they hold now and have not submitted.
     open: int = 0
@@ -550,14 +551,16 @@ async def contributors_of(conn: Connection, project_id: str) -> list[Contributor
     """Each person's part in the project over all its items, busiest first, ties by principal."""
     items = _ITEMS.format(project=sql.Literal(project_id))
     rows = await (
-        await conn.execute(sql.SQL("WITH items AS ({}) SELECT state, assignee, submitted_by, reviewed_by, review_action FROM items").format(items))
+        await conn.execute(
+            sql.SQL("WITH items AS ({}) SELECT state, assignee, submitted_by, submitted_at, reviewed_by, reviewed_at, review_action FROM items").format(items)
+        )
     ).fetchall()
     people: dict[str, Contributor] = {}
 
     def of(principal: str) -> Contributor:
         return people.setdefault(principal, Contributor(principal=principal))
 
-    for state_text, assignee, submitted_by, reviewed_by, review_action in rows:
+    for state_text, assignee, submitted_by, submitted_at, reviewed_by, reviewed_at, review_action in rows:
         state = TaskState(state_text)
         # Whoever submitted an item owns the submission, not whoever holds it now.
         if submitted_by:
@@ -565,7 +568,9 @@ async def contributors_of(conn: Connection, project_id: str) -> list[Contributor
             row.submitted += 1
             if state is TaskState.ACCEPTED:
                 row.accepted += 1
-            elif review_action == "request_changes" or state is TaskState.CHANGES_REQUESTED:
+            # The review on the task is kept through a resubmission and a reopening, so it judged this submission only
+            # when it came after it.
+            elif review_action == "request_changes" and reviewed_at is not None and submitted_at is not None and reviewed_at >= submitted_at:
                 row.changes_requested += 1
         if assignee and not submitted_by and state in _OPEN_STATES:
             of(assignee).open += 1

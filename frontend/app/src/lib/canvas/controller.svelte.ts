@@ -901,6 +901,8 @@ export class AnnotatorController implements Zoomable {
 		this.mode = 'view';
 		this.ctx?.interaction.setEditMode(false);
 		this.setTool('select');
+		// A relation armed before is no longer one this reader may draw.
+		this._disarmLink();
 	}
 
 	// ── engine lifecycle ──
@@ -932,12 +934,13 @@ export class AnnotatorController implements Zoomable {
 		im.onRefuse = (text) => (this.notice = { tone: 'error', text });
 		this.magneticSnapped = false;
 		im.onMagneticSnap = (snapped) => (this.magneticSnapped = snapped);
+		// The CANVAS path, and the one that matters for relations: an annotator picks the target by clicking the shape,
+		// not a sidebar row (selecting a row swaps the list out for the detail pane, so there is no list left to click).
+		// An armed relation takes the click as its endpoint before the engine selects anything, as `select()` does, so the
+		// panel, the handles and the keys stay on the one shape selected.
+		im.takesPick = (index) => this._linkPick(index);
 		im.onSelect = (index) => {
-			// The CANVAS path, and the one that matters for relations: an annotator picks the target
-			// by clicking the shape, not a sidebar row (selecting a row swaps the list out for the
-			// detail pane, so there is no list left to click). It goes through the link interception
-			// `select()` makes, so an armed relation takes the click as its endpoint.
-			if (index !== null && this._linkPick(index)) return;
+			if (index === null) this._disarmLink();
 			this.selectedIndex = index;
 			this._mirrorSelection(im.getSelectedSet());
 		};
@@ -1015,6 +1018,7 @@ export class AnnotatorController implements Zoomable {
 			im.onCvToolReady = undefined;
 			im.onMagneticSnap = undefined;
 			im.onSelect = undefined;
+			im.takesPick = null;
 			im.onChange = undefined;
 			im.onCommit = undefined;
 			im.onRefuse = undefined;
@@ -1063,6 +1067,8 @@ export class AnnotatorController implements Zoomable {
 		// While a relation is armed, a click on a shape is an ENDPOINT, not a selection. Letting it
 		// also change the selection would move the sidebar out from under the annotator mid-link.
 		if (index !== null && this._linkPick(index)) return;
+		// Letting go of the selection (Escape, a press on no shape) lets go of the relation drawn from it.
+		if (index === null) this._disarmLink();
 		this._selectRow(index);
 	}
 
@@ -1239,6 +1245,7 @@ export class AnnotatorController implements Zoomable {
 	 *
 	 *  A canvas armed with nothing selected still works: the first click becomes the source. */
 	toggleLinkMode(name: string): void {
+		if (this.readOnly !== null) return;
 		const arming = this.linkMode !== name;
 		this.linkMode = arming ? name : null;
 		this.pendingLinkFrom = arming ? (this.selected?.id ?? null) : null;
@@ -1247,7 +1254,7 @@ export class AnnotatorController implements Zoomable {
 	/** Feed a picked row into the pending link. Returns true when the click was CONSUMED, so the
 	 *  caller does not also treat it as an ordinary selection. */
 	private _linkPick(index: number): boolean {
-		if (!this.linkMode) return false;
+		if (!this.linkMode || this.readOnly !== null) return false;
 		const id = this.rows.find((r) => r.index === index)?.id;
 		if (!id) return false;
 		if (this.pendingLinkFrom === null) {
@@ -1255,14 +1262,21 @@ export class AnnotatorController implements Zoomable {
 			return true;
 		}
 		if (this.pendingLinkFrom === id) {
-			// Clicking the source again CANCELS. A self-link is meaningless for every relation this
+			// Clicking the source again CANCELS the relation. A self-link is meaningless for every relation this
 			// model can express, and silently ignoring the click would read as a broken canvas.
-			this.pendingLinkFrom = null;
+			this._disarmLink();
 			return true;
 		}
+		// The source stays the source: the next click links it to another target, until the relation is disarmed or the
+		// selection let go.
 		this.addLink({ name: this.linkMode, from_shape: this.pendingLinkFrom, to_shape: id });
-		this.pendingLinkFrom = null;
 		return true;
+	}
+
+	/** Disarm the relation being drawn, and forget its source. */
+	private _disarmLink(): void {
+		this.linkMode = null;
+		this.pendingLinkFrom = null;
 	}
 
 	/** Add a link, undoably. A duplicate is a no-op rather than a second identical edge. */

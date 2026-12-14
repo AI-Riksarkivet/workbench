@@ -4,13 +4,10 @@
 	import { Badge } from '@riksarkivet/ui/badge';
 
 	import PersonName from './PersonName.svelte';
+	import { acceptRate } from './accept-rate.ts';
 	import type { Contributor, People } from '#lib/api/projects.types.ts';
 
 	let { rows, people = {} }: { rows: readonly Contributor[]; people?: People } = $props();
-
-	/** Nothing submitted is no rate, not a rate of zero, which would read as "everything they did was rejected". */
-	const rate = (row: Contributor): string =>
-		row.submitted === 0 ? '—' : `${Math.round((row.accepted / row.submitted) * 100)}%`;
 </script>
 
 {#if rows.length > 0}
@@ -25,7 +22,11 @@
 						<th class="py-1 text-right">Submitted</th>
 						<th class="py-1 text-right">Accepted</th>
 						<th class="py-1 text-right" title="Sent back for changes">Changes</th>
-						<th class="py-1 text-right">Accept rate</th>
+						<th
+							class="py-1 text-right"
+							title="Of the items they submitted that are accepted or were sent back, the share accepted"
+							>Accept rate</th
+						>
 						<th class="py-1 text-right">Reviewed</th>
 					</tr>
 				</thead>
@@ -43,7 +44,9 @@
 							<td class="py-1 text-right tabular-nums">{row.submitted}</td>
 							<td class="py-1 text-right tabular-nums">{row.accepted}</td>
 							<td class="py-1 text-right tabular-nums">{row.changes_requested}</td>
-							<td class="py-1 text-right tabular-nums" data-testid="accept-rate">{rate(row)}</td>
+							<td class="py-1 text-right tabular-nums" data-testid="accept-rate"
+								>{acceptRate(row)}</td
+							>
 							<td class="py-1 text-right tabular-nums">{row.reviewed}</td>
 						</tr>
 					{/each}

@@ -543,6 +543,29 @@ test('a corpus of texts is browsed by its rows a page at a time, in the table to
 
 const panel = (page: Page) => page.goto('/projects/panel');
 
+test('a person’s accept rate is of their submissions a review decided, and none while none is decided', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	await panel(page);
+	// alpha: one accepted, one in review; beta: one accepted; the reader: one in review; and one who holds an item.
+	const rates = page.getByTestId('annotator-metrics').getByTestId('accept-rate');
+	await expect(rates).toHaveCount(4);
+	expect((await rates.allTextContents()).map((t) => t.trim()).sort()).toEqual([
+		'100%',
+		'100%',
+		'—',
+		'—',
+	]);
+	await expect(
+		page.getByTestId('annotator-metrics').getByRole('columnheader', { name: 'Accept rate' }),
+	).toHaveAttribute(
+		'title',
+		'Of the items they submitted that are accepted or were sent back, the share accepted',
+	);
+});
+
 test('consensus: each replica wears its chip, and the create form sends how many annotators each item gets', async ({
 	page,
 	context,

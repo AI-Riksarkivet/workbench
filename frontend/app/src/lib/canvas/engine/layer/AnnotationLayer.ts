@@ -9,7 +9,12 @@ import {
 } from '#lib/gpu/draw/shape-layer.ts';
 import { nextTask } from '#lib/next-task.ts';
 import { whenIdle } from '#lib/gpu/labels/idle-fold.ts';
-import { packLinks, type LinkEdge } from '#lib/gpu/labels/link-path.ts';
+import {
+	movedLinks,
+	packLinks,
+	type LinkEdge,
+	type PackedLinks,
+} from '#lib/gpu/labels/link-path.ts';
 import { LabelMasks, type MaskBox } from '#lib/gpu/labels/masks.ts';
 import { rowsRead } from '#lib/rows-read.ts';
 import {
@@ -236,8 +241,10 @@ export class AnnotationLayer {
 	private links: LinkEdge[] = [];
 	/** The rows at either end of a link: a change to one packs the links again. */
 	private linkEnds = new Set<number>();
-	private linkRecords: Packed = packLinks([], () => null);
+	private linkRecords: PackedLinks = packLinks([], () => null);
 	private linksStale = false;
+	/** The links of the dragged row moved with it since the last frame: only their records are drawn anew. */
+	private linksMoved = false;
 
 	// ── Brush masks ──
 	private readonly masks: LabelMasks;
@@ -247,6 +254,10 @@ export class AnnotationLayer {
 	private selected = new Set<number>();
 	/** The row whose shape an editor is dragging, drawn dimmed where it was. */
 	private dragged: number | null = null;
+	/** Where the editor has the dragged row now, which its links are drawn to until the release writes it there. */
+	private draggedAt: { x: number; y: number; w: number; h: number } | null = null;
+	/** The links at either end of which the dragged row is, by their place in `links`. */
+	private draggedLinks: number[] = [];
 
 	// ── Name chips ──
 	/** The page that draws the chips: told the chips chosen, when the app is idle after the view, the table or a row
@@ -941,10 +952,15 @@ export class AnnotationLayer {
 			this.restyle.clear();
 			built = true;
 		}
+		if (this.linksMoved && !this.linksStale) {
+			const moved = movedLinks(this.linkRecords, this.links, this.draggedLinks, this.linkEnd);
+			if (moved === null) this.linksStale = true;
+			else this.linkRecords = moved;
+			built = true;
+		}
+		this.linksMoved = false;
 		if (this.linksStale) {
-			this.linkRecords = packLinks(this.links, (i) =>
-				i < this.numRows && !this.isHidden(i) ? this.getGeometry(i) : null,
-			);
+			this.linkRecords = packLinks(this.links, this.linkEnd);
 			this.linksStale = false;
 			built = true;
 		}
@@ -1259,6 +1275,7 @@ export class AnnotationLayer {
 	setLinks(links: LinkEdge[]): void {
 		this.links = links;
 		this.linkEnds = new Set(links.flatMap(({ from, to }) => [from, to]));
+		this.draggedLinks = this.linksOf(this.dragged);
 		this.linksStale = true;
 		this.stage.requestDraw();
 	}
@@ -1329,11 +1346,50 @@ export class AnnotationLayer {
 	 *  editor draws it under the pointer (`#lib/gpu/draw/draft.ts`); its 8 bytes of style and those of the row before. */
 	setDragged(index: number | null): void {
 		if (index === this.dragged) return;
-		if (this.dragged !== null) this.restyle.add(this.dragged);
+		if (this.dragged !== null) {
+			this.restyle.add(this.dragged);
+			// Its links go back to the row's own place: where the release wrote it, or where it was on a cancel.
+			if (this.draggedAt !== null && this.linkEnds.has(this.dragged)) this.linksStale = true;
+		}
 		if (index !== null) this.restyle.add(index);
 		this.dragged = index;
+		this.draggedAt = null;
+		this.draggedLinks = this.linksOf(index);
 		this.stage.requestDraw();
 	}
+
+	/** Whether the dragged row is at an end of a link, so its place under the pointer is drawn (`dragTo`). */
+	dragCarriesLinks(): boolean {
+		return this.draggedLinks.length > 0;
+	}
+
+	/** Where the editor has the dragged row now (`setDragged`): its links are drawn to it there in the frame the editor's
+	 *  draft is, as the design has a dragged endpoint carry its links (`docs/design/renderer.md` §2.4), and only their
+	 *  records are packed again. */
+	dragTo(at: { x: number; y: number; w: number; h: number }): void {
+		if (this.draggedLinks.length === 0) return;
+		this.draggedAt = { x: at.x, y: at.y, w: at.w, h: at.h };
+		this.linksMoved = true;
+		this.stage.requestDraw();
+	}
+
+	/** The links with `row` at an end, by their place in `links`. */
+	private linksOf(row: number | null): number[] {
+		if (row === null || !this.linkEnds.has(row)) return [];
+		const found: number[] = [];
+		this.links.forEach(({ from, to }, k) => {
+			if (from === row || to === row) found.push(k);
+		});
+		return found;
+	}
+
+	/** Where a link's end is drawn now: the dragged row where the editor has it, any other where it is drawn, or null
+	 *  where it is not drawn. */
+	private readonly linkEnd = (i: number): { x: number; y: number; w: number; h: number } | null => {
+		if (i >= this.numRows) return null;
+		if (i === this.dragged && this.draggedAt !== null) return this.draggedAt;
+		return this.isHidden(i) ? null : this.getGeometry(i);
+	};
 
 	/** The one row selected, or none (`highlightSet`). */
 	highlight(index: number | null): void {

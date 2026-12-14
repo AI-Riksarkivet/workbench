@@ -204,6 +204,6 @@
 		interactive={controller.activeTool === 'select'}
 		selected={(row) => controller.selectedIndex === row || controller.selectedSet.has(row)}
 		{wheelTarget}
-		onpick={(row) => interaction?.select(row)}
+		onpick={(row) => interaction?.pick(row)}
 	/>
 </ImageStage>

@@ -126,6 +126,9 @@ export interface Tool {
 	onPointerDown(x: number, y: number): boolean;
 	onPointerMove(x: number, y: number): void;
 	onPointerUp(x: number, y: number): void;
+	/** The browser took the pointer mid-press (a native drag, a touch turned into a scroll): no release follows. The
+	 *  gesture the press began is given up; what earlier presses made is kept. */
+	onPointerCancel(): void;
 	onDoubleClick(x: number, y: number): void;
 	onKeyDown(key: string): void;
 	cancel(): void;

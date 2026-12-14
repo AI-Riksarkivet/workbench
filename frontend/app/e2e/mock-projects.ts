@@ -972,7 +972,9 @@ function seed(sub: string): World {
 			assignee: sub,
 			holders: [sub],
 			submitted_by: sub,
+			submitted_at: '2026-11-20T08:00:00Z',
 			reviewed_by: 'user:alpha',
+			reviewed_at: '2026-11-20T09:00:00Z',
 			review_action: 'request_changes',
 			review_notes: [
 				{
@@ -1338,6 +1340,8 @@ export function moveElsewhere(sub: string, taskId: string, to: Elsewhere): boole
 		step(sub, 'submit', 'in_review');
 		step('user:alpha', 'request_changes', 'changes_requested');
 		t.submitted_by = sub;
+		t.submitted_at = new Date(Date.now() - 1000).toISOString();
+		t.reviewed_at = new Date().toISOString();
 		t.review_action = 'request_changes';
 	} else step(sub, 'release', 'unassigned');
 	t.assignee = null;
@@ -2110,7 +2114,13 @@ export async function projectsDoor(
 					const row = of(t.submitted_by);
 					row.submitted += 1;
 					if (t.state === 'accepted') row.accepted += 1;
-					else if (t.review_action === 'request_changes' || t.state === 'changes_requested')
+					// As the annotator counts it: the review on the item judged this submission only when it came after it.
+					else if (
+						t.review_action === 'request_changes' &&
+						!!t.reviewed_at &&
+						!!t.submitted_at &&
+						t.reviewed_at >= t.submitted_at
+					)
 						row.changes_requested += 1;
 				}
 				if (

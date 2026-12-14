@@ -287,3 +287,35 @@ def test_each_persons_part_is_counted_over_the_whole_project(worked: _Project) -
         {"principal": "rev", "submitted": 0, "accepted": 0, "changes_requested": 0, "open": 0, "reviewed": 2},
     ]
     assert "details" not in body
+
+
+def _part(project: _Project, principal: str) -> dict[str, Any]:
+    body = project.client.get("/projects/p1/tasks", params={"include": "contributors"}).json()
+    return next(c for c in body["contributors"] if c["principal"] == principal)
+
+
+def test_a_send_back_counts_against_the_submission_it_judged_and_not_against_the_one_after_it(project: _Project) -> None:
+    """ann's item sent back, then bob's submission of it waiting for its review, and ann's own resubmission of another."""
+    project.call(project.store.send_tasks, "p1", [_task("taken-over"), _task("resubmitted")])
+    for task_id in ("taken-over", "resubmitted"):
+        project.fire(task_id, ("claim", "ann"))
+        project.call(project.store.change_draft, task_id, author="ann", change=_box("letter"), base_revision=0)
+        project.fire(task_id, ("submit", "ann"))
+        project.call(project.store.fire_task, task_id, event="request_changes", actor="rev", message="redo")
+    project.fire("taken-over", ("claim", "bob"), ("submit", "bob"))
+    project.fire("resubmitted", ("claim", "ann"), ("submit", "ann"))
+
+    assert [_part(project, "bob"), _part(project, "ann")] == [
+        {"principal": "bob", "submitted": 1, "accepted": 0, "changes_requested": 0, "open": 0, "reviewed": 0},
+        {"principal": "ann", "submitted": 1, "accepted": 0, "changes_requested": 0, "open": 0, "reviewed": 0},
+    ]
+
+
+def test_an_accepted_item_a_manager_reopens_is_not_counted_as_sent_back(project: _Project) -> None:
+    project.call(project.store.send_tasks, "p1", [_task("reopened")])
+    project.fire("reopened", ("claim", "ann"))
+    project.call(project.store.change_draft, "reopened", author="ann", change=_box("letter"), base_revision=0)
+    project.fire("reopened", ("submit", "ann"), ("accept", "rev"))
+    project.call(project.store.fire_task, "reopened", event="reopen", actor="gina", subject_can_manage=True)
+
+    assert _part(project, "ann") == {"principal": "ann", "submitted": 1, "accepted": 0, "changes_requested": 0, "open": 0, "reviewed": 0}

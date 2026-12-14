@@ -149,6 +149,9 @@ export class MagneticTool implements Tool {
 		// Magnetic tool uses click (pointerdown), not drag
 	}
 
+	/** A press places its vertex as it lands, so a press taken away leaves every vertex placed. */
+	onPointerCancel(): void {}
+
 	onDoubleClick(_x: number, _y: number): void {
 		if (this.points.length >= 6) {
 			this.commitPolygon();
@@ -173,7 +176,10 @@ export class MagneticTool implements Tool {
 		this.ctx.requestRender();
 		this.points = [];
 		this.isClosable = false;
-		this.isSnapped = false;
+		if (this.isSnapped) {
+			this.isSnapped = false;
+			this.onSnapChange?.(false);
+		}
 	}
 
 	destroy(): void {

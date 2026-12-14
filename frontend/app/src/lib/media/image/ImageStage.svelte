@@ -330,10 +330,12 @@
 			aria-hidden="true"
 			data-testid="image-stage-picture"
 		></canvas>
-		<!-- What takes the pointer over the picture: the view's gestures and a layer's tools (`ImageView`). -->
+		<!-- What takes the pointer over the picture: the view's gestures and a layer's tools (`ImageView`). It is never
+		     selected text: a double-click on it selects none, and a press on it starts no drag of text selected over the
+		     stage, a drag the browser would take the pointer for (a pointercancel and no release). -->
 		<div
 			bind:this={pointerEl}
-			class="absolute inset-0 cursor-grab"
+			class="absolute inset-0 cursor-grab select-none"
 			aria-hidden="true"
 			data-testid="image-stage-pointer"
 		></div>

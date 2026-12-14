@@ -1049,6 +1049,174 @@ async function figureLinks(page: Page): Promise<Locator> {
 
 const RELATION = { name: 'caption_of', from_shape: 'fig-1', to_shape: 'cap-1' };
 
+test('a link’s target picked on the picture leaves the source selected, its panel, its handles and its keys alike', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const detail = page.getByTestId('annotation-detail');
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	await page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' }).click();
+	await clickImage(page, CAPTION);
+	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(1);
+	await expect(detail).toContainText('figure');
+	// The figure's handles: a drag by its middle moves it, and the caption stays where it is.
+	const from = await onScreen(page, FIGURE);
+	const to = await onScreen(page, { x: FIGURE.x + 20, y: FIGURE.y + 20 });
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await page.mouse.up();
+	await expect(detail).toContainText('figure');
+	// A digit relabels it too: the second class, caption.
+	await page.keyboard.press('2');
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as SaveBody;
+	expect([body.geometry.map((g) => g.id), body.edits.map((e) => [e.id, e.label])]).toEqual([
+		['fig-1'],
+		[['fig-1', 'caption']],
+	]);
+});
+
+test('a relation armed when the item stops taking edits is disarmed, and a click on a shape links nothing', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		'ERR_FAILED',
+		/\/api\/annotator\/api\/annotations\//,
+		'the test loses the read after the save',
+	);
+	await as(context, 'Annotator');
+	await openItem(page);
+	await loseTheReadsAfterTheSave(page);
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	await page.keyboard.press('2');
+	const relation = page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' });
+	await relation.click();
+	await expect(page.getByTestId('link-hint')).toBeVisible();
+	// The save lands and the rows are not read again after it: the canvas takes no edit until they are.
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('canvas-notice')).toHaveText(UNREAD_SAID);
+	await expect(page.getByTestId('link-hint')).toHaveCount(0);
+	await clickImage(page, CAPTION);
+	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(0);
+});
+
+test('a link’s target is picked by its name chip as by its shape, the source staying selected', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	await page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' }).click();
+	await page.getByTestId('name-chip').filter({ hasText: 'caption' }).click();
+	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(1);
+	await expect(page.getByTestId('annotation-detail')).toContainText('figure');
+});
+
+test('a link’s target drawn inside its source is picked there, before the source’s body takes the press', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openHolding(page, () => [
+		shape({
+			id: 'fig',
+			shape_type: 'bbox',
+			x: 10,
+			y: 10,
+			width: 120,
+			height: 120,
+			label: 'figure',
+		}),
+		shape({ id: 'cap', shape_type: 'bbox', x: 50, y: 50, width: 30, height: 20, label: 'caption' }),
+	]);
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	await page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' }).click();
+	await clickImage(page, { x: 65, y: 60 });
+	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(1);
+	await expect(page.getByTestId('annotation-detail')).toContainText('figure');
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as SaveBody & { links: unknown[] };
+	expect([body.links, body.geometry]).toEqual([
+		[{ name: 'caption_of', from_shape: 'fig', to_shape: 'cap' }],
+		[],
+	]);
+});
+
+test('an armed relation links its source to one target after another, and Escape disarms it', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openHolding(page, () => [
+		shape({ id: 'fig', shape_type: 'bbox', x: 10, y: 10, width: 50, height: 40, label: 'figure' }),
+		shape({
+			id: 'cap',
+			shape_type: 'bbox',
+			x: 90,
+			y: 100,
+			width: 60,
+			height: 40,
+			label: 'caption',
+		}),
+		shape({
+			id: 'cap2',
+			shape_type: 'bbox',
+			x: 90,
+			y: 20,
+			width: 40,
+			height: 30,
+			label: 'caption',
+		}),
+	]);
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	const relation = page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' });
+	await relation.click();
+	await clickImage(page, { x: 120, y: 120 });
+	await clickImage(page, { x: 110, y: 35 });
+	const links = page.getByRole('button', { name: 'Remove this link' });
+	await expect(links).toHaveCount(2);
+	await expect(page.getByTestId('link-hint')).toContainText('target');
+	// Escape lets go of the figure and of the relation: the next click on a caption chooses it, and links nothing.
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('annotation-detail')).toHaveCount(0);
+	await clickImage(page, { x: 120, y: 120 });
+	await expect(page.getByTestId('annotation-detail')).toContainText('caption');
+	await expect(page.getByTestId('link-hint')).toHaveCount(0);
+	await expect(
+		page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' }),
+	).toHaveAttribute('aria-pressed', 'false');
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as SaveBody & { links: unknown[] };
+	expect(body.links).toEqual([
+		{ name: 'caption_of', from_shape: 'fig', to_shape: 'cap' },
+		{ name: 'caption_of', from_shape: 'fig', to_shape: 'cap2' },
+	]);
+});
+
 test('attributes set with å, ä and ö beside another, and autosaved, are undone and redone, though the annotator keeps them sorted, escaped and as text', async ({
 	page,
 	context,
@@ -1520,7 +1688,11 @@ test('coming back to a window whose rows a save could not read reads them once, 
 		/\/api\/annotator\/api\/annotations\//,
 		'the test loses the read after the save',
 	);
+	consoleGuard.allowRefusal('ERR_FAILED', /\/live/, 'the test keeps the live updates away');
 	await as(context, 'Annotator');
+	// No live update tells the canvas of its own save: a read it starts on one would race the test's answering, and
+	// coming back to the window would join that read instead of starting the one counted here.
+	await page.route('**/api/annotator/projects/pages/live*', (route) => route.abort('failed'));
 	await openItem(page);
 	const answer = await loseTheReadsAfterTheSave(page);
 	await clickImage(page, CAPTION);
@@ -2863,6 +3035,130 @@ test('the brush paints a mask drawn on the stage, gone at an undo and back at a 
 	await expect(reset).toBeEnabled();
 	await reset.click();
 	await expect(panel.getByText('1.00')).toHaveCount(3);
+});
+
+/** The edges of the masks a save inserts, in image units, each within a unit and a half of the edges given: a pointer's
+ *  page pixel is a fraction of an image unit off the point it was aimed at, and the crop rounds outwards. */
+function masksNear(
+	body: SaveBody,
+	edges: { left: number; top: number; right: number; bottom: number }[],
+): void {
+	const masks = body.inserts
+		.filter((r) => r.shape_type === 'mask')
+		.map((r) => {
+			const [x, y, w, h] = [r.x, r.y, r.width, r.height].map(Number) as [
+				number,
+				number,
+				number,
+				number,
+			];
+			return [x, y, x + w, y + h];
+		});
+	const near = (got: number[], want: (typeof edges)[number]) =>
+		[want.left, want.top, want.right, want.bottom].every((v, i) => Math.abs(got[i]! - v) <= 1.5);
+	expect(masks.length, JSON.stringify(masks)).toBe(edges.length);
+	for (const want of edges)
+		expect(
+			masks.some((got) => near(got, want)),
+			JSON.stringify(masks),
+		).toBe(true);
+}
+
+test('a double-click on the stage selects no text, so the brush stroke after it is painted where the pointer went', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openHolding(page, () => []);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0, panY: 0 };
+	const at = await stageView(page, view);
+	const point = (x: number, y: number) => ({ x: at.x + x * view.zoom, y: at.y + y * view.zoom });
+	// A double-click on the bare picture. A selectable stage selects text there ('Range', anchored in its pointer
+	// surface): a press inside it starts the browser's drag of it, which takes the pointer from the stroke.
+	const b = point(50, 140);
+	await page.mouse.dblclick(b.x, b.y);
+	expect(await page.evaluate(() => getSelection()?.type)).toBe('None');
+	await page.keyboard.press('u');
+	await expect(page.getByTestId('brush-controls')).toContainText('20');
+	// A zig-zag at once, committed with Enter: the mask is the zig-zag's reach and the brush's radius.
+	const zig = [point(80, 30), point(95, 60), point(110, 30), point(125, 60)];
+	await page.mouse.move(zig[0]!.x, zig[0]!.y);
+	await page.mouse.down();
+	for (const p of zig.slice(1)) await page.mouse.move(p.x, p.y, { steps: 4 });
+	await page.mouse.up();
+	await page.keyboard.press('Enter');
+	await page.getByTestId('class-picker').getByRole('option').first().click();
+	await expect(page.getByTestId('annotate-status')).toContainText('1 annotation');
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	masksNear((await save).postDataJSON() as SaveBody, [
+		{ left: 60, top: 10, right: 145, bottom: 80 },
+	]);
+});
+
+test('a press the browser cancels gives up the brush stroke it began and keeps the strokes before it, and another pointer’s cancel gives up nothing', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openHolding(page, () => []);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0, panY: 0 };
+	const at = await stageView(page, view);
+	const point = (x: number, y: number) => ({ x: at.x + x * view.zoom, y: at.y + y * view.zoom });
+	const surface = page.getByTestId('image-stage-pointer');
+	// Each press's pointer, read before the canvas takes the press.
+	await page.evaluate(() =>
+		addEventListener(
+			'pointerdown',
+			(e) => Object.assign(globalThis, { __pressed: (e as PointerEvent).pointerId }),
+			true,
+		),
+	);
+	/** The browser takes a pointer from the page (a native drag, a touch turned into a scroll): the press's own, or
+	 *  another's. */
+	const cancel = (whose: 'press' | 'another') =>
+		surface.evaluate((el, whose) => {
+			const pressed = (globalThis as unknown as { __pressed: number }).__pressed;
+			el.dispatchEvent(
+				new PointerEvent('pointercancel', {
+					bubbles: true,
+					pointerId: whose === 'press' ? pressed : pressed + 7,
+					pointerType: 'mouse',
+				}),
+			);
+		}, whose);
+	const stroke = async (
+		from: { x: number; y: number },
+		to: { x: number; y: number },
+		midway?: () => Promise<void>,
+	) => {
+		const [a, b] = [point(from.x, from.y), point(to.x, to.y)];
+		await page.mouse.move(a.x, a.y);
+		await page.mouse.down();
+		await page.mouse.move((a.x + b.x) / 2, a.y, { steps: 2 });
+		await midway?.();
+		await page.mouse.move(b.x, b.y, { steps: 2 });
+		await page.mouse.up();
+	};
+	await page.keyboard.press('u');
+	await expect(page.getByTestId('brush-controls')).toContainText('20');
+	// A stroke painted, and a second through which another pointer is cancelled: both are kept.
+	await stroke({ x: 20, y: 40 }, { x: 60, y: 40 });
+	await stroke({ x: 20, y: 100 }, { x: 60, y: 100 }, () => cancel('another'));
+	// A third, its own press cancelled halfway: the rest of it, its release and the pointer crossing the picture after it
+	// add nothing.
+	await stroke({ x: 100, y: 40 }, { x: 140, y: 140 }, () => cancel('press'));
+	const across = point(140, 10);
+	await page.mouse.move(across.x, across.y, { steps: 4 });
+	await page.keyboard.press('Enter');
+	await page.getByTestId('class-picker').getByRole('option').first().click();
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	masksNear((await save).postDataJSON() as SaveBody, [
+		{ left: 0, top: 20, right: 80, bottom: 120 },
+	]);
 });
 
 test('masks past the memory budget release a whole page for the ones that come within reach, and every mask in view is drawn', async ({
@@ -4923,13 +5219,113 @@ test('a link is drawn as a line with an arrowhead at the value’s end, and foll
 	await page.mouse.move(from.x, from.y);
 	await page.mouse.down();
 	await page.mouse.move(to.x, to.y, { steps: 4 });
+	// At image x 80, halfway, the line is at y 65, while the key is held where the pointer has it as after its release.
+	const halfway = pixel(80, 65);
+	const before = pixel(80, 80);
+	await expect.poll(async () => amber(await pixelAt(page, halfway.x, halfway.y))).toBe(true);
+	expect(amber(await pixelAt(page, before.x, before.y))).toBe(false);
 	await page.mouse.up();
 	await page.mouse.move(0, 0);
-	// At image x 80, halfway, the line is at y 65.
-	const halfway = pixel(80, 65);
 	await expect.poll(async () => amber(await pixelAt(page, halfway.x, halfway.y))).toBe(true);
-	const before = pixel(80, 80);
 	expect(amber(await pixelAt(page, before.x, before.y))).toBe(false);
+});
+
+test('a drag of a shape the browser cancels leaves it, its handles and its links where it was, and nothing to save', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	await openHolding(
+		page,
+		() => [
+			shape({ id: 'k', shape_type: 'bbox', x: 20, y: 70, width: 20, height: 20, label: 'figure' }),
+			shape({
+				id: 'v',
+				shape_type: 'bbox',
+				x: 120,
+				y: 70,
+				width: 20,
+				height: 20,
+				label: 'caption',
+			}),
+		],
+		[{ name: 'caption_of', from_shape: 'k', to_shape: 'v' }],
+	);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0.3, panY: 0.2 };
+	const at = await stageView(page, view);
+	await stageAlone(page);
+	const pixel = (x: number, y: number) => ({
+		x: Math.round(at.x) + Math.floor(view.panX + x * view.zoom),
+		y: Math.round(at.y) + Math.floor(view.panY + y * view.zoom),
+	});
+	const amber = ([r, g, b]: Rgb) => r > 200 && g > 120 && g < 200 && b < 90;
+	const surface = page.getByTestId('image-stage-pointer');
+	// Each press's pointer, read before the canvas takes the press.
+	await page.evaluate(() =>
+		addEventListener(
+			'pointerdown',
+			(e) => Object.assign(globalThis, { __pressed: (e as PointerEvent).pointerId }),
+			true,
+		),
+	);
+	// The key chosen, then dragged 30 units up by its middle, and the browser takes the pointer before the release.
+	const from = pixel(30, 80);
+	const to = pixel(30, 50);
+	await page.mouse.click(from.x, from.y);
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await surface.evaluate((el) => {
+		const pressed = (globalThis as unknown as { __pressed: number }).__pressed;
+		el.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: pressed }));
+	});
+	await page.mouse.up();
+	await page.mouse.move(0, 0);
+	// The line runs where it ran, at y 80, and not where the drag had it.
+	const stored = pixel(80, 80);
+	const dragged = pixel(80, 65);
+	await expect.poll(async () => amber(await pixelAt(page, stored.x, stored.y))).toBe(true);
+	expect(amber(await pixelAt(page, dragged.x, dragged.y))).toBe(false);
+	await expect(page.getByTestId('annotate-status')).not.toContainText('unsaved');
+	// The handles are on the box where it is: a drag by its middle there moves it 10 down, the one move saved.
+	const lower = pixel(30, 90);
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(lower.x, lower.y, { steps: 4 });
+	await page.mouse.up();
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as SaveBody;
+	expect(body.geometry.map((g) => [g.id, Math.round(g.y)])).toEqual([['k', 80]]);
+});
+
+test('the corner-snapping tool given up lets go of the corner it was snapped to', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// A dark square on white: its four corners are the picture's corners to snap to.
+	const inside = (v: number) => v >= 40 && v < 120;
+	await servePicture(
+		page,
+		png(SIZE, SIZE, (x, y) => (inside(x) && inside(y) ? [20, 20, 20] : [255, 255, 255])),
+	);
+	await openHolding(page, () => []);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0, panY: 0 };
+	const at = await stageView(page, view);
+	const magnetic = page.getByRole('button', { name: 'Magnetic (corner-snap)' });
+	await page.keyboard.press('m');
+	await expect(magnetic).toHaveAttribute('data-cvready', 'true');
+	await page.mouse.move(at.x + 41 * view.zoom, at.y + 41 * view.zoom, { steps: 3 });
+	await expect(magnetic).toHaveAttribute('data-snapped', 'true');
+	await page.keyboard.press('Escape');
+	await expect(magnetic).toHaveAttribute('data-snapped', 'false');
 });
 
 /** How far a pixel is from the white picture. */

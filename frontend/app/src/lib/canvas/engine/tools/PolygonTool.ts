@@ -72,6 +72,9 @@ export class PolygonTool implements Tool {
 		// Polygon uses click (pointerdown), not drag
 	}
 
+	/** A press places its vertex as it lands, so a press taken away leaves every vertex placed. */
+	onPointerCancel(): void {}
+
 	onDoubleClick(_x: number, _y: number): void {
 		if (this.points.length >= MIN_VERTICES * 2) {
 			this.commitPolygon();

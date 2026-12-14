@@ -67,6 +67,11 @@ export class LineTool implements Tool {
 		if (key === 'Escape') this.cancel();
 	}
 
+	/** The gesture the press began is the whole shape, so it is given up as Escape gives it up. */
+	onPointerCancel(): void {
+		this.cancel();
+	}
+
 	cancel(): void {
 		this.preview.clear();
 		this.drawing = false;

@@ -51,6 +51,9 @@ export class InteractionManager {
 
 	// Pointer capture ID — tracked so we can release on pointerup/pointerleave
 	private capturedPointerId: number | null = null;
+	/** The pointer whose press a tool, a handle or a selection took, until its release or its cancel: only that
+	 *  pointer's release ends the gesture, and only its cancel gives it up. */
+	private pressPointerId: number | null = null;
 
 	// Alt+Click cycling state
 	private lastCycleX = -Infinity;
@@ -267,6 +270,17 @@ export class InteractionManager {
 		this.onSelect?.(index);
 	}
 
+	/** Whether a press on the shape at `index` is taken for something other than choosing it (an armed relation's
+	 *  endpoint): then the selection, its handles and what the page shows of it stay as they are. Set by the
+	 *  controller. */
+	takesPick: ((index: number) => boolean) | null = null;
+
+	/** A person picked the shape at `index` (on the picture, or by its name chip): an armed relation takes it as an
+	 *  endpoint (`takesPick`), else it is selected, added to the selection with `add`. */
+	pick(index: number, add = false): void {
+		if (!this.takesPick?.(index)) this.select(index, add);
+	}
+
 	/** Whether a selected shape takes edits; one that does not (a locked track) is selected without handles. Set by the
 	 *  controller. */
 	canEdit: ((index: number) => boolean) | null = null;
@@ -438,6 +452,7 @@ export class InteractionManager {
 		this.canvas.addEventListener('pointerdown', this.onPointerDown, true);
 		this.canvas.addEventListener('pointermove', this.onPointerMove, true);
 		this.canvas.addEventListener('pointerup', this.onPointerUp, true);
+		this.canvas.addEventListener('pointercancel', this.onPointerCancel, true);
 		this.canvas.addEventListener('pointerleave', this.onPointerLeave, true);
 		this.canvas.addEventListener('dblclick', this.onDoubleClick, true);
 	}
@@ -446,6 +461,7 @@ export class InteractionManager {
 		this.canvas.removeEventListener('pointerdown', this.onPointerDown, true);
 		this.canvas.removeEventListener('pointermove', this.onPointerMove, true);
 		this.canvas.removeEventListener('pointerup', this.onPointerUp, true);
+		this.canvas.removeEventListener('pointercancel', this.onPointerCancel, true);
 		this.canvas.removeEventListener('pointerleave', this.onPointerLeave, true);
 		this.canvas.removeEventListener('dblclick', this.onDoubleClick, true);
 	}
@@ -460,6 +476,7 @@ export class InteractionManager {
 		const { x, y } = this.worldCoords(e);
 		const claimed = this.pressAt(x, y);
 		if (claimed === null) return;
+		this.pressPointerId = e.pointerId;
 		// Capture phase: stopImmediatePropagation keeps ImageView's bubble-phase pan off this press.
 		e.stopImmediatePropagation();
 		if (claimed === 'handle') {
@@ -490,6 +507,9 @@ export class InteractionManager {
 	};
 
 	private onPointerUp = (e: PointerEvent): void => {
+		// A release of no press taken here (a pan's), or of one the browser cancelled, ends nothing here.
+		if (e.pointerId !== this.pressPointerId) return;
+		this.pressPointerId = null;
 		// With the performance readout on, an edit is timed from here to the frame that rebuilds for what this
 		// release changed.
 		const meter = this.shapes.meter;
@@ -510,6 +530,31 @@ export class InteractionManager {
 		} finally {
 			meter?.released();
 		}
+	};
+
+	/**
+	 * The browser took the pointer of a press taken here from the page (a native drag, a touch turned into a scroll): no
+	 * release follows, so the gesture the press began is given up (the tool's `onPointerCancel`), and a handle's drag
+	 * leaves the shape where it was, so no stroke stays open for the next move to extend and no half-made edit is
+	 * written. The stage's own pan ends on the same event (`ImageView`).
+	 */
+	private onPointerCancel = (e: PointerEvent): void => {
+		if (e.pointerId !== this.pressPointerId) return;
+		this.pressPointerId = null;
+		if (this.capturedPointerId !== null) {
+			try {
+				this.canvas.releasePointerCapture(this.capturedPointerId);
+			} catch {
+				/* pointer already released */
+			}
+			this.capturedPointerId = null;
+		}
+		if (this.activeEditor?.isDragging()) {
+			this.activeEditor.endDrag();
+			this.shapes.setDragged(null);
+			this.refreshEditor();
+		}
+		this.activeTool?.onPointerCancel();
 	};
 
 	/**
@@ -536,6 +581,12 @@ export class InteractionManager {
 		// 1. Editor handle drag
 		if (this.activeEditor?.isAttached()) {
 			const handle = this.activeEditor.hitTestHandle(x, y);
+			// While a relation is armed, another shape drawn over the selected one (a caption inside a figure) is a target
+			// for it before it is the selected shape's body to move; a resize or vertex handle keeps its press.
+			if (this.takesPick !== null && (handle === null || handle.type === 'body')) {
+				const hit = this.shapes.getAnnotationAtPoint(x, y);
+				if (hit !== null && hit !== this.selectedIndex && this.takesPick(hit)) return 'select';
+			}
 			if (handle) {
 				// Alt+click a polygon vertex → delete it (needs >3 vertices).
 				if (
@@ -580,14 +631,14 @@ export class InteractionManager {
 					}
 					this.lastCycleX = x;
 					this.lastCycleY = y;
-					this.select(this.cycleHits[this.cycleIndex]!);
+					this.pick(this.cycleHits[this.cycleIndex]!);
 					return 'select';
 				}
 			}
 
 			const hit = this.shapes.getAnnotationAtPoint(x, y);
 			if (hit !== null) {
-				this.select(hit, this.modifiers.ctrl);
+				this.pick(hit, this.modifiers.ctrl);
 				return 'select';
 			}
 			this.select(null);
@@ -599,6 +650,10 @@ export class InteractionManager {
 	private moveAt(x: number, y: number): boolean {
 		if (this.activeEditor?.isDragging()) {
 			this.activeEditor.drag(x, y);
+			if (this.shapes.dragCarriesLinks()) {
+				const at = this.activeEditor.getGeometry();
+				if (at) this.shapes.dragTo(at);
+			}
 			return true;
 		}
 		if (this.activeTool) {
