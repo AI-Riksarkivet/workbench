@@ -372,11 +372,3 @@ async def import_annotations(
 
     audit(AnnotatorAuditAction.TASK_IMPORT, AuditOutcome.SUCCESS, subject=subject, resource=task_id)
     return DraftImport(imported=len(shapes), links=len(links), draft=draft)
-
-
-@router.get("/{task_id}/draft")
-async def get_draft(task_id: TaskId, checker: CheckerDep, subject: CurrentSubject, store: StoreDep) -> Draft | None:
-    """The task's draft, or null when none is written yet: an answer, not a failure, so a client tells "start the first
-    draft" from a read that failed without a refusal on the wire."""
-    await require_work_readable(await viewed_task(store, task_id, checker, subject), checker, subject)
-    return await store.get_draft(task_id)

@@ -234,6 +234,8 @@ describe('LinkBytes', () => {
 		const source = await opened();
 		await source.read(JUMP_READ / 2 - 100, JUMP_READ / 2 - 50);
 		expect(ranges(door.taken)).toEqual([[0, JUMP_READ]]);
+		// The first request's bytes all in, so the read past the middle is answered from them at once.
+		await until(() => source.inFlight === 0);
 		// Past the middle: the next request goes out with no read waiting on it.
 		expect(source.read(JUMP_READ / 2, JUMP_READ / 2 + 50)).toEqual(
 			expected(JUMP_READ / 2, JUMP_READ / 2 + 50),

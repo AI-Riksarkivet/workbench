@@ -165,9 +165,14 @@
 			variant="ghost"
 			size="sm"
 			class="shrink-0 px-2 text-xs tracking-wide uppercase"
-			title={controller.brushOptions.output === 'mask'
-				? 'Commits a raster mask (click to commit a traced polygon instead)'
-				: 'Commits a traced polygon (click to commit a raster mask instead)'}
+			disabled={controller.brushOutputs.length < 2}
+			title={controller.brushOutputs.length < 2
+				? controller.brushOptions.output === 'mask'
+					? 'Commits a raster mask: no class of this task takes a polygon'
+					: 'Commits a traced polygon: no class of this task takes a mask'
+				: controller.brushOptions.output === 'mask'
+					? 'Commits a raster mask (click to commit a traced polygon instead)'
+					: 'Commits a traced polygon (click to commit a raster mask instead)'}
 			data-testid="brush-output"
 			onclick={() =>
 				controller.setBrushOptions({

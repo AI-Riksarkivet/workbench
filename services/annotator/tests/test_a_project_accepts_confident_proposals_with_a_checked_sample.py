@@ -21,6 +21,7 @@ from annotator.model_endpoint import stand_in
 from annotator.projects.models import Shape
 from annotator.projects.publish import build_plan
 from annotator.state.store import AnnotatorStore
+from tests.annotator_state import stored_work
 from tests.model_item import UNIT, WORK, Build, issue
 
 
@@ -117,7 +118,7 @@ def test_an_item_whose_proposals_all_meet_the_threshold_is_accepted_by_its_model
         [{"model": stand_in.DETECTOR, "version": stand_in.VERSION}],
         ["s0", "s1"],
     )
-    shapes = client.get("/tasks/t1/draft", params={"project": "p1"}).json()["shapes"]
+    shapes = stored_work(client, "t1")["shapes"]
     assert [(s["status"], s["auto_accepted"], s["model_version"], s["confidence"]) for s in shapes] == [
         ("accepted", True, stand_in.VERSION, 0.99),
         ("accepted", True, stand_in.VERSION, 0.9),
@@ -218,7 +219,7 @@ def test_proposals_a_person_removed_and_brings_back_are_theirs_to_settle_and_nev
     assert (saved.status_code, saved.json()["automatic"]) == (200, None), saved.text
     task = _task(client)
     assert (task["state"], task["assignee"], task["auto_acceptance"]) == ("claimed", "anon", None)
-    shapes = client.get("/tasks/t1/draft", params={"project": "p1"}).json()["shapes"]
+    shapes = stored_work(client, "t1")["shapes"]
     assert [(s["shape_id"], s["status"], s["auto_accepted"]) for s in shapes] == [("s0", "prediction", False), ("s1", "prediction", False)]
     assert _outcome(client)["accepted_automatically"] == 0
 
@@ -288,7 +289,7 @@ def test_a_persons_check_upholds_or_overturns_the_model_and_the_project_counts_i
 
     check = _task(client)["auto_acceptance"]["check"]
     assert (check["by"], check["overturned"]) == ("rita", overturned)
-    shapes = client.get("/tasks/t1/draft", params={"project": "p1"}).json()["shapes"]
+    shapes = stored_work(client, "t1")["shapes"]
     assert [(s["status"], s["auto_accepted"]) for s in shapes] == left
     outcome = _outcome(client)
     assert (outcome["checked"], outcome["overturned"], outcome["overturn_rate"]) == (1, int(overturned), float(overturned))

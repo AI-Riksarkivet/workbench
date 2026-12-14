@@ -308,6 +308,42 @@ test('every tool is chosen from the keyboard, by its hotkey and by its focused b
 	await expect(help).toContainText('Ctrl+Z');
 });
 
+test('the keyboard’s cursor is drawn while the keyboard drives the canvas, and not on a canvas only a pointer used', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const cursor = page.getByTestId('canvas-cursor');
+	const region = page.getByRole('application', { name: CANVAS });
+	// A pointer's click on the picture, a tool chosen by its key and Escape: the canvas holds the focus, and no cursor.
+	await clickImage(page, { x: 80, y: 70 });
+	await expect(region).toBeFocused();
+	await page.keyboard.press('b');
+	await page.keyboard.press('Escape');
+	await expect(region).toBeFocused();
+	await expect(cursor).toHaveCount(0);
+	// An arrow moves it, and it is drawn; a press of the pointer on the canvas takes it away again.
+	await page.keyboard.press('ArrowRight');
+	await expect(cursor).toBeVisible();
+	await clickImage(page, { x: 80, y: 70 });
+	await expect(cursor).toHaveCount(0);
+	// A box drawn with the pointer, its class given by a digit in the picker: the picker hands the focus back to the
+	// canvas, still the pointer's, and no cursor is drawn.
+	await page.keyboard.press('b');
+	const a = await onScreen(page, { x: 20, y: 20 });
+	const b = await onScreen(page, { x: 60, y: 50 });
+	await page.mouse.move(a.x, a.y);
+	await page.mouse.down();
+	await page.mouse.move(b.x, b.y, { steps: 4 });
+	await page.mouse.up();
+	await expect(page.getByTestId('class-picker')).toBeVisible();
+	await page.keyboard.press('1');
+	await expect(page.getByTestId('class-picker')).toBeHidden();
+	await expect(region).toBeFocused();
+	await expect(cursor).toHaveCount(0);
+});
+
 test('a box, a point, a polygon and a line are drawn from the keyboard alone, counted at once, saved, and read back', async ({
 	page,
 	context,
@@ -1064,6 +1100,10 @@ test('a link’s target picked on the picture leaves the source selected, its pa
 	await clickImage(page, CAPTION);
 	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(1);
 	await expect(detail).toContainText('figure');
+	// The target is named as the list names it, by its class and number, its id the tooltip.
+	const end = page.getByTestId('link-end');
+	await expect(end).toHaveText('→ caption #1');
+	await expect(end).toHaveAttribute('title', 'cap-1');
 	// The figure's handles: a drag by its middle moves it, and the caption stays where it is.
 	const from = await onScreen(page, FIGURE);
 	const to = await onScreen(page, { x: FIGURE.x + 20, y: FIGURE.y + 20 });
@@ -1215,6 +1255,109 @@ test('an armed relation links its source to one target after another, and Escape
 		{ name: 'caption_of', from_shape: 'fig', to_shape: 'cap' },
 		{ name: 'caption_of', from_shape: 'fig', to_shape: 'cap2' },
 	]);
+});
+
+test('a click on an armed relation’s source on the picture disarms it, as its name chip does, and a drag of it still moves it', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	const relation = page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' });
+	await relation.click();
+	await expect(page.getByTestId('link-hint')).toBeVisible();
+	await clickImage(page, FIGURE);
+	await expect(page.getByTestId('link-hint')).toHaveCount(0);
+	await expect(relation).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByTestId('annotation-detail')).toContainText('figure');
+	const status = page.getByTestId('annotate-status');
+	await expect(status).not.toContainText('unsaved');
+	// A press that wanders 2 pixels before its release is a click too: it disarms, and moves nothing.
+	await relation.click();
+	const at = await onScreen(page, FIGURE);
+	const figureChip = page.getByTestId('name-chip').filter({ hasText: 'figure' });
+	const chipBefore = await figureChip.boundingBox();
+	await page.mouse.move(at.x, at.y);
+	await page.mouse.down();
+	await page.mouse.move(at.x + 2, at.y, { steps: 2 });
+	// Within a click's slop nothing moves: the shape, and the chip it carries, stay until the press is a drag.
+	expect(await figureChip.boundingBox()).toEqual(chipBefore);
+	await page.mouse.up();
+	await expect(page.getByTestId('link-hint')).toHaveCount(0);
+	await expect(status).not.toContainText('unsaved');
+	// Disarmed: a click on the caption now chooses it, and links nothing.
+	await clickImage(page, CAPTION);
+	await expect(page.getByTestId('annotation-detail')).toContainText('caption');
+	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(0);
+	// Armed again from the figure, a drag by its middle moves it and leaves the relation armed.
+	await page.keyboard.press('Escape');
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	await relation.click();
+	const from = await onScreen(page, FIGURE);
+	const to = await onScreen(page, { x: FIGURE.x + 20, y: FIGURE.y + 20 });
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await page.mouse.up();
+	await expect(page.getByTestId('link-hint')).toBeVisible();
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	// The drag moved the figure, and no link was made by it: the save carries no links.
+	const body = (await save).postDataJSON() as SaveBody & { links?: unknown[] };
+	expect([body.geometry.map((g) => g.id), body.links]).toEqual([['fig-1'], undefined]);
+});
+
+test('a pen’s press on an armed relation’s source that wanders less than a pen’s slop is a click that disarms it, and the keyboard’s Space on it is one too', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	const relation = page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' });
+	const hint = page.getByTestId('link-hint');
+	const status = page.getByTestId('annotate-status');
+	await relation.click();
+	// A pen, through the browser's own input: pressed on the figure, moved 6 pixels, lifted.
+	const at = await onScreen(page, FIGURE);
+	const cdp = await page.context().newCDPSession(page);
+	const pen = (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', x: number, buttons: number) =>
+		cdp.send('Input.dispatchMouseEvent', {
+			type,
+			x,
+			y: at.y,
+			button: 'left',
+			buttons,
+			clickCount: 1,
+			pointerType: 'pen',
+		});
+	await pen('mouseMoved', at.x, 0);
+	await pen('mousePressed', at.x, 1);
+	await pen('mouseMoved', at.x + 3, 1);
+	await pen('mouseMoved', at.x + 6, 1);
+	await pen('mouseReleased', at.x + 6, 0);
+	await expect(hint).toHaveCount(0);
+	await expect(status).not.toContainText('unsaved');
+	// The keyboard's cursor: armed again, the cursor moved onto the figure and Space pressed there.
+	await relation.click();
+	await page.getByRole('application', { name: CANVAS }).focus();
+	for (const key of ['Shift+ArrowLeft', 'Shift+ArrowLeft', 'Shift+ArrowUp', 'Shift+ArrowUp'])
+		await page.keyboard.press(key);
+	await expect(hint).toBeVisible();
+	await page.keyboard.press('Space');
+	await expect(hint).toHaveCount(0);
+	await expect(status).not.toContainText('unsaved');
+	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(0);
 });
 
 test('attributes set with å, ä and ö beside another, and autosaved, are undone and redone, though the annotator keeps them sorted, escaped and as text', async ({
@@ -2952,6 +3095,44 @@ test('the inspector offers each class its own attributes and transcription, and 
 	]);
 });
 
+test('on a task whose classes are all polygons the brush commits a traced polygon, and offers no mask, which no class could take', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.route(/\/api\/annotator\/tasks\/pages-t1$/, async (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		const json = (await (await route.fetch()).json()) as {
+			ontology: { classes: { tools: string[] }[] };
+		};
+		const classes = [
+			{ name: 'seal', tools: ['polygon'], required: false, transcribe: false, attributes: [] },
+			{ name: 'stamp', tools: ['polygon'], required: false, transcribe: false, attributes: [] },
+		];
+		await route.fulfill({ json: { ...json, ontology: { ...json.ontology, classes } } });
+	});
+	await openItem(page);
+	await page.keyboard.press('u');
+	const output = page.getByTestId('brush-output');
+	await expect(output).toHaveText(/poly/i);
+	await expect(output).toBeDisabled();
+	await expect(output).toHaveAttribute('title', /no class of this task takes a mask/);
+	const from = await onScreen(page, { x: 20, y: 70 });
+	const to = await onScreen(page, { x: 70, y: 70 });
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 6 });
+	await page.mouse.up();
+	await page.keyboard.press('Enter');
+	// The polygon takes a class: the picker offers the task's polygon classes.
+	await expect(page.getByTestId('class-picker').getByRole('option')).toHaveText([/seal/, /stamp/]);
+	await page.getByTestId('class-picker').getByRole('option').first().click();
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as SaveBody;
+	expect(body.inserts.map((r) => [r.shape_type, r.label])).toEqual([['polygon', 'seal']]);
+});
+
 test('the brush paints a mask drawn on the stage, gone at an undo and back at a redo, saved as run lengths and drawn again after a reload, offers its size and output, and the image adjustments reset to neutral', async ({
 	page,
 	context,
@@ -3911,11 +4092,16 @@ test('a reviewer compares a consensus item with its other replica’s draft on t
 	const extra = { x: 96, y: 6, width: 48, height: 38 };
 	const before = await settledPixels(page, extra);
 
-	// The other replica's work is read from its own task's draft, never from rows two replicas could share.
-	const draft = page.waitForRequest(
-		(req) =>
-			req.method() === 'GET' && new URL(req.url()).pathname.endsWith('/tasks/pagesg-r2/draft'),
-	);
+	// The other replica's work is its own task's, read through the annotations door as the item's own is: never rows two
+	// replicas could share.
+	const draft = page.waitForRequest((req) => {
+		const url = new URL(req.url());
+		return (
+			req.method() === 'GET' &&
+			url.pathname.endsWith('/api/annotations/letter-002/0') &&
+			url.searchParams.get('task') === 'pagesg-r2'
+		);
+	});
 	await page.getByTestId('compare-version').selectOption('pagesg-r2');
 	await draft;
 	const summary = page.getByTestId('compare-summary');
@@ -3964,6 +4150,15 @@ test('a reviewer compares a consensus item with its other replica’s draft on t
 	]);
 	expect(body.deletes).toEqual([]);
 
+	// The other replica is named by its annotator's name, and the comparison names them as a person is named, their
+	// principal its tooltip.
+	await expect(page.getByTestId('compare-version').locator('option[value="pagesg-r2"]')).toHaveText(
+		'r2 · Bert Beta',
+	);
+	const comparedWith = page.getByTestId('compare-with').getByTestId('person');
+	await expect(comparedWith).toHaveText('Bert Beta');
+	await expect(comparedWith).toHaveAttribute('title', 'user:beta');
+
 	// The holder of a replica of another consensus item, who may not review it, is offered no other replica to compare
 	// (nor could read one: the annotator's door refuses it).
 	const other = await browser.newContext();
@@ -3974,6 +4169,65 @@ test('a reviewer compares a consensus item with its other replica’s draft on t
 	await expect(holder.getByTestId('task-panel')).toBeVisible();
 	await expect(holder.getByTestId('compare-panel')).toHaveCount(0);
 	await other.close();
+});
+
+test('another replica’s work that cannot be read is said in the compare panel, and nothing is compared', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Reviewer');
+	await page.route('**/api/annotator/api/annotations/letter-002/0?*', async (route) => {
+		const url = new URL(route.request().url());
+		if (url.searchParams.get('task') !== 'pagesg-r2') return route.fallback();
+		await route.fulfill({
+			body: 'not an Arrow stream',
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '1',
+			},
+		});
+	});
+	await page.goto('/projects/pages/tasks/pagesg-r1?project=pages');
+	await ready(page);
+	await page.getByTestId('compare-version').selectOption('pagesg-r2');
+	await expect(page.getByTestId('compare-panel').getByRole('alert')).toContainText(
+		'The version could not be read:',
+	);
+	await expect(page.getByTestId('compare-summary')).toHaveCount(0);
+});
+
+test('a consensus replica whose work the reader may not read until they claim it is read again once they claim it, and takes their edits', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		403,
+		/\/api\/annotator\/api\/annotations\/letter-001\/0\?.*task=pairs-g2-r2/,
+		'the replica’s work is not the reader’s to read before the claim',
+	);
+	await as(context, 'Annotator');
+	await page.goto('/projects/pairs/tasks/pairs-g2-r2?project=pairs');
+	await expect(page.getByTestId('annotate-status')).toContainText(
+		"you may not read this replica's work",
+	);
+	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
+	await page.getByTestId('task-panel').getByTestId('task-claim').click();
+	// Claimed, the replica is the reader's: its work is read, and the canvas takes edits.
+	await ready(page);
+	await expect(page.getByTestId('canvas-readonly')).toHaveCount(0);
+	await expect(page.getByTestId('annotate-status')).toContainText('1 annotation');
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	await page.keyboard.press('2');
+	const save = saved(page);
+	await page.keyboard.press('Control+s');
+	const request = await save;
+	expect(new URL(request.url()).searchParams.get('task')).toBe('pairs-g2-r2');
+	const body = request.postDataJSON() as SaveBody;
+	expect(body.edits.map((e) => [e.id, e.label])).toEqual([['g2-fig', 'caption']]);
 });
 
 /** Every assist call the page sends, as the browser sent it. */
@@ -5302,6 +5556,79 @@ test('a drag of a shape the browser cancels leaves it, its handles and its links
 	await page.keyboard.press('Control+s');
 	const body = (await save).postDataJSON() as SaveBody;
 	expect(body.geometry.map((g) => [g.id, Math.round(g.y)])).toEqual([['k', 80]]);
+});
+
+test('a dragged shape’s name chip follows it while it is dragged, and goes back with it when the browser cancels the drag', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openHolding(page, () => [
+		shape({ id: 'k', shape_type: 'bbox', x: 40, y: 80, width: 90, height: 50, label: 'figure' }),
+	]);
+	const chip = page.getByTestId('name-chip').filter({ hasText: 'figure' });
+	const chipAt = async () => {
+		const box = await chip.boundingBox();
+		if (!box) throw new Error('the figure has no name chip');
+		return { x: box.x, y: box.y };
+	};
+	const from = await onScreen(page, { x: 85, y: 105 });
+	const to = await onScreen(page, { x: 105, y: 135 });
+	await page.mouse.click(from.x, from.y);
+	await expect(chip).toHaveCount(1);
+	const before = await chipAt();
+	// The press's pointer, read before the canvas takes the press.
+	await page.evaluate(() =>
+		addEventListener(
+			'pointerdown',
+			(e) => Object.assign(globalThis, { __pressed: (e as PointerEvent).pointerId }),
+			true,
+		),
+	);
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	// Held: the chip is over the box where the pointer has it.
+	await expect
+		.poll(async () => {
+			const now = await chipAt();
+			return [
+				Math.round(now.x - before.x - (to.x - from.x)),
+				Math.round(now.y - before.y - (to.y - from.y)),
+			];
+		})
+		.toEqual([0, 0]);
+	// The view zoomed while it is held: the chips are chosen again for the new view, and the dragged box's is over it
+	// where the pointer has it, not where it was. A chip sits a fixed number of CSS pixels from its box's corner.
+	const corner = await onScreen(page, { x: 40, y: 80 });
+	const offset = { x: before.x - corner.x, y: before.y - corner.y };
+	const view = { zoom: 3, panX: -30, panY: -120 };
+	await page.evaluate(
+		(v) =>
+			(
+				globalThis as unknown as { __workbenchStageView: (v: unknown) => number }
+			).__workbenchStageView(v),
+		view,
+	);
+	const picture = await page.getByTestId('image-stage-picture').boundingBox();
+	if (!picture) throw new Error('the picture has no box');
+	const chipOver = (x: number, y: number) => [
+		Math.round(picture.x + view.panX + x * view.zoom + offset.x),
+		Math.round(picture.y + view.panY + y * view.zoom + offset.y),
+	];
+	const roundedChip = async () => {
+		await runIdle(page);
+		const now = await chipAt();
+		return [Math.round(now.x), Math.round(now.y)];
+	};
+	await expect.poll(roundedChip).toEqual(chipOver(60, 110));
+	// The browser takes the pointer: the box, and its chip, are where they were.
+	await page.getByTestId('image-stage-pointer').evaluate((el) => {
+		const pressed = (globalThis as unknown as { __pressed: number }).__pressed;
+		el.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: pressed }));
+	});
+	await page.mouse.up();
+	await expect.poll(roundedChip).toEqual(chipOver(40, 80));
 });
 
 test('the corner-snapping tool given up lets go of the corner it was snapped to', async ({

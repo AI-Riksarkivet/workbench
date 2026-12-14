@@ -1,16 +1,20 @@
 <script lang="ts">
 	// Compare: another version of the item beside the reader's own, on the same viewer. A version is another
-	// annotator's replica of a consensus item (the shapes of that task's own draft, the annotator's record of each
-	// task's work, so replicas never mix) or the model's proposals among the item's rows. The other version's shapes are drawn with the item's (a picture's outlined in
+	// annotator's replica of a consensus item (that task's own work, read through the annotations door as the canvas reads
+	// its own, so replicas never mix and its rows are the canvas's own columns) or the model's proposals among the item's
+	// rows. The other version's shapes are drawn with the item's (a picture's outlined in
 	// their difference's colour, a recording's on lanes of their own, a text's dashed under the line) and listed here by
 	// how they stand: only theirs, placed or classed otherwise, only the reader's, alike. "Take" puts their shape into
 	// the item, in place of the reader's where the two are one shape differing; one undo takes it back.
 	import { GitCompareArrows, X } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { cn } from '@ui-kit/core/utils';
-	import { fetchDraft } from '#lib/api/projects.api.ts';
-	import { buildBatchTable } from '../engine/index.ts';
+	import { onDestroy } from 'svelte';
+	import { store, type Entry } from '@workbench/explorer-api/store';
+	import { annotationsUrl, readLayer } from '#lib/api/annotations.api.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
+	import PersonName from '#lib/projects/PersonName.svelte';
+	import { personName } from '#lib/projects/people.ts';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import type { DiffEntry, DiffKind } from './compare.ts';
 	import { pointSlice } from '../text/codepoints.ts';
@@ -34,18 +38,41 @@
 		...(proposals > 0 || chosen === 'proposals'
 			? [{ id: 'proposals', name: 'Model proposals' }]
 			: []),
-		...replicas.map((r) => ({
-			id: r.task_id,
-			name: `${/-r(\d+)$/.exec(r.task_id)?.[0].slice(1) ?? r.task_id} · ${r.submitted_by ?? r.assignee ?? 'unclaimed'}`,
-		})),
+		...replicas.map((r) => {
+			const by = r.submitted_by ?? r.assignee ?? null;
+			return {
+				id: r.task_id,
+				name: `${/-r(\d+)$/.exec(r.task_id)?.[0].slice(1) ?? r.task_id} · ${by === null ? 'unclaimed' : personName(by, r.people)}`,
+				// The person by their principal, shown beside the comparison as a name elsewhere is (`PersonName.svelte`).
+				by: by === null ? null : { principal: by, people: r.people },
+			};
+		}),
 	]);
 
 	let reading = $state(false);
 	let failure = $state<string | null>(null);
+	/** The person whose work is compared now, for the line that says so. */
+	const comparedBy = $derived.by(() => {
+		const version = versions.find((v) => v.id === chosen);
+		return version !== undefined && 'by' in version ? version.by : null;
+	});
+
+	/** The store's layer of the compared work, held while it is drawn so the store keeps it (`docs/design/data-path.md`
+	 *  §7), and let go when the comparison changes or the panel goes. */
+	let releaseCompared: (() => void) | null = null;
+	function holdCompared(entry: Entry | null): void {
+		const before = releaseCompared;
+		releaseCompared = entry === null ? null : store.hold(entry);
+		before?.();
+	}
+	onDestroy(() => holdCompared(null));
 
 	async function show(id: string | null): Promise<void> {
 		chosen = id;
 		failure = null;
+		holdCompared(null);
+		// A read still under way is for a version no longer chosen: what it answers is dropped.
+		reading = false;
 		if (id === null) {
 			controller.compare = null;
 			return;
@@ -56,25 +83,28 @@
 			controller.compare = { name: version.name, table: null };
 			return;
 		}
-		const own = controller.table;
-		if (own === null) return;
+		const unit = controller.unit;
+		if (unit === null) return;
 		reading = true;
-		const read = await fetchDraft(id);
-		reading = false;
-		if (chosen !== id) return;
-		if (!read.ok) {
-			failure = read.detail;
+		try {
+			// The replica's work as the door answers the canvas its own: the same unit, that task's draft, as Arrow.
+			const read = await readLayer(annotationsUrl({ ...unit, task: id }));
+			if (chosen !== id) return;
+			if (!read.ok) {
+				failure = read.detail;
+				controller.compare = null;
+				return;
+			}
+			holdCompared(read.data.entry);
+			controller.compare = { name: version.name, table: read.data.table };
+		} catch (e) {
+			// Whatever went wrong is the reader's to read here, never only the console's.
+			if (chosen !== id) return;
+			failure = e instanceof Error ? e.message : String(e);
 			controller.compare = null;
-			return;
+		} finally {
+			if (chosen === id) reading = false;
 		}
-		// The draft's shapes as rows of the canvas's own columns, so the comparison, the drawing and a take read them as
-		// any row; a replica with no draft yet has saved no work.
-		const rows = (read.data?.shapes ?? []).map((shape) => ({
-			...shape,
-			id: String(shape['shape_id'] ?? ''),
-			status: 'accepted',
-		}));
-		controller.compare = { name: version.name, table: buildBatchTable(own.schema, rows) };
 	}
 
 	const WORDS: Record<DiffKind, string> = {
@@ -145,6 +175,11 @@
 				The version could not be read: {failure}
 			</p>
 		{:else if controller.compare}
+			{#if comparedBy !== null}
+				<p class="text-muted-foreground mt-1 text-xs" data-testid="compare-with">
+					Their work: <PersonName {...comparedBy} />
+				</p>
+			{/if}
 			<p class="text-muted-foreground mt-1 text-xs" role="status" data-testid="compare-summary">
 				{differences.length} difference{differences.length === 1 ? '' : 's'} · {alike} alike
 			</p>

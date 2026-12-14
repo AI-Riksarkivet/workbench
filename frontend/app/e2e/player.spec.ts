@@ -644,6 +644,70 @@ test('a video whose link stops serving plays on from a renewed link, which the c
 	);
 });
 
+for (const kind of ['audio', 'video'] as const)
+	test(`maximizing the player and restoring it keeps where it is in the ${kind === 'audio' ? 'recording' : 'film'}, paused or playing, also when it is restored before the media is read`, async ({
+		page,
+		context,
+	}) => {
+		await signIn(context, person('Ada'));
+		await asRecording(page, kind, {
+			1: 'The harbour master counted twelve ships and wrote every name into the harbour ledger before nightfall.',
+		});
+		await page.goto('/datasets/lake~acme%24letters');
+		await open(page, /A letter from the harbour/);
+		const viewer = player(page);
+		const playback = viewer.getByRole('group', { name: 'Playback' });
+		const element = () => viewer.locator(kind);
+		const state = () =>
+			element().evaluate((el: HTMLMediaElement) => ({ at: el.currentTime, paused: el.paused }));
+		// Paused at the second line, past the item's start.
+		await playback.getByRole('button', { name: 'Pause' }).click();
+		await viewer
+			.getByRole('region', { name: 'Transcript' })
+			.getByRole('listitem')
+			.nth(1)
+			.getByRole('button')
+			.click();
+		await playback.getByRole('button', { name: 'Pause' }).click();
+		const { at } = await state();
+		expect(at).toBeGreaterThanOrEqual(3);
+		await page.getByRole('button', { name: 'Maximize Player' }).click();
+		await expect
+			.poll(async () => {
+				const now = await state();
+				return [Math.abs(now.at - at) < 0.25, now.paused];
+			})
+			.toEqual([true, true]);
+		// Restored before the maximized player had the media's metadata: the player after it still goes on from there.
+		let release = (): void => {};
+		const held = new Promise<void>((done) => (release = done));
+		await page.route(/\/api\/signed-media\/[^/?]+/, async (route) => {
+			await held;
+			await route.fallback();
+		});
+		await page.getByRole('button', { name: 'Restore' }).click();
+		await page.getByRole('button', { name: 'Maximize Player' }).click();
+		await page.getByRole('button', { name: 'Restore' }).click();
+		release();
+		await expect
+			.poll(async () => {
+				const now = await state();
+				return [Math.abs(now.at - at) < 0.25, now.paused];
+			})
+			.toEqual([true, true]);
+		// Playing, it plays on from there, maximized and restored.
+		await playback.getByRole('button', { name: 'Play', exact: true }).click();
+		await expect.poll(async () => (await state()).at).toBeGreaterThan(at);
+		await page.getByRole('button', { name: 'Maximize Player' }).click();
+		await page.getByRole('button', { name: 'Restore' }).click();
+		await expect
+			.poll(async () => {
+				const now = await state();
+				return [now.at >= at, now.paused];
+			})
+			.toEqual([true, false]);
+	});
+
 test('the transcript follows the playhead and a line seeks', async ({ page, context }) => {
 	await signIn(context, person('Ada'));
 	await asRecording(page, 'audio', {

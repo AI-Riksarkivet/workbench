@@ -21,6 +21,7 @@ from annotator.model_endpoint import stand_in
 from annotator.projects.models import Shape
 from annotator.sampling import NO_SAMPLING_ENDPOINT, NO_SAMPLING_MODEL, NOTHING_MEASURED, SAMPLING_OFF
 from annotator.state.store import AnnotatorStore
+from tests.annotator_state import stored_draft
 from tests.model_item import DATASET, DOC, EMBEDDER, Build
 
 
@@ -212,12 +213,12 @@ def test_a_project_that_cannot_sample_says_so_and_its_list_reads_in_item_order(
 
 def test_a_score_moves_no_item_and_leaves_its_draft(client_for: Build, endpoint: str) -> None:
     client = _sampled(client_for, endpoint, LEAST_SURE)
-    task, draft = client.get("/tasks/t1").json(), client.get("/tasks/t1/draft").json()
+    task, draft = client.get("/tasks/t1").json(), stored_draft(client, "t1")
 
     scored = _sample(client, "t1")
 
     assert scored.status_code == 200, scored.text
-    assert (client.get("/tasks/t1").json(), client.get("/tasks/t1/draft").json()) == (task, draft)
+    assert (client.get("/tasks/t1").json(), stored_draft(client, "t1")) == (task, draft)
     assert (task["state"], task["assignee"]) == ("claimed", "anon")
 
 

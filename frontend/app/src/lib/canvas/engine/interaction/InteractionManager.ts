@@ -23,6 +23,13 @@ import {
 	type ToolView,
 } from './types.js';
 
+/** How far, in the canvas's pixels, a press may travel and still be a click rather than a drag: a mouse's hand is
+ *  steadier than a pen's or a finger's. The keyboard's cursor moves by whole steps, so any move of it is a drag. */
+const CLICK_SLOP_PX = { mouse: 3, pen: 8, touch: 8, keyboard: 0 } as const;
+
+/** What pressed: a pointer of a kind (`PointerEvent.pointerType`), or the keyboard's cursor. */
+type PressedBy = keyof typeof CLICK_SLOP_PX;
+
 /**
  * The labeling canvas's pointer: the drawing tools, the editors of the selected shape, selection, hover and the lasso.
  * Each tool and editor draws its live preview into a draft of its own (`#lib/gpu/draw/draft.ts`), all of them one
@@ -54,6 +61,9 @@ export class InteractionManager {
 	/** The pointer whose press a tool, a handle or a selection took, until its release or its cancel: only that
 	 *  pointer's release ends the gesture, and only its cancel gives it up. */
 	private pressPointerId: number | null = null;
+	/** A press on the body of the selected shape while a relation is armed: a drag moves the shape, a click (a release
+	 *  within `CLICK_SLOP_PX` of the press) is a pick of it, offered to the relation as a click on its name chip is. */
+	private pickOnClick: { index: number; x: number; y: number; slopPx: number } | null = null;
 
 	// Alt+Click cycling state
 	private lastCycleX = -Infinity;
@@ -376,6 +386,14 @@ export class InteractionManager {
 		this.activeTool?.onKeyDown(key);
 	}
 
+	/** The keyboard's press given up (Escape): one that was still a click on the selected shape picks nothing and leaves
+	 *  the shape where it is. */
+	giveUpClick(): void {
+		if (this.pickOnClick === null) return;
+		this.pickOnClick = null;
+		if (this.activeEditor?.isDragging()) this.abandonDrag();
+	}
+
 	destroy(): void {
 		this.removeEvents();
 		for (const tool of this.tools.values()) tool.destroy();
@@ -474,7 +492,8 @@ export class InteractionManager {
 		this.modifiers.ctrl = e.ctrlKey || e.metaKey;
 		this.modifiers.alt = e.altKey;
 		const { x, y } = this.worldCoords(e);
-		const claimed = this.pressAt(x, y);
+		const by = e.pointerType === 'pen' || e.pointerType === 'touch' ? e.pointerType : 'mouse';
+		const claimed = this.pressAt(x, y, by);
 		if (claimed === null) return;
 		this.pressPointerId = e.pointerId;
 		// Capture phase: stopImmediatePropagation keeps ImageView's bubble-phase pan off this press.
@@ -549,11 +568,8 @@ export class InteractionManager {
 			}
 			this.capturedPointerId = null;
 		}
-		if (this.activeEditor?.isDragging()) {
-			this.activeEditor.endDrag();
-			this.shapes.setDragged(null);
-			this.refreshEditor();
-		}
+		this.pickOnClick = null;
+		if (this.activeEditor?.isDragging()) this.abandonDrag();
 		this.activeTool?.onPointerCancel();
 	};
 
@@ -564,7 +580,7 @@ export class InteractionManager {
 	 */
 	pointerAt(phase: 'down' | 'move' | 'up', x: number, y: number): void {
 		this.modifiers = { shift: false, ctrl: false, alt: false };
-		if (phase === 'down') this.pressAt(x, y);
+		if (phase === 'down') this.pressAt(x, y, 'keyboard');
 		else if (phase === 'move') this.moveAt(x, y);
 		else this.releaseAt(x, y);
 	}
@@ -577,15 +593,20 @@ export class InteractionManager {
 
 	/** A press at a world point. Answers what took it: an editor's handle (a drag the pointer is captured for), the
 	 *  drawing tool, a selection, or nothing (the press is the pan's). */
-	private pressAt(x: number, y: number): 'handle' | 'tool' | 'select' | null {
+	private pressAt(x: number, y: number, by: PressedBy): 'handle' | 'tool' | 'select' | null {
+		// A press is a new gesture: no click of one before it is still pending.
+		this.pickOnClick = null;
 		// 1. Editor handle drag
 		if (this.activeEditor?.isAttached()) {
 			const handle = this.activeEditor.hitTestHandle(x, y);
 			// While a relation is armed, another shape drawn over the selected one (a caption inside a figure) is a target
 			// for it before it is the selected shape's body to move; a resize or vertex handle keeps its press.
+			// The selected shape's own body is still its to drag: only a press released where it began picks it.
 			if (this.takesPick !== null && (handle === null || handle.type === 'body')) {
 				const hit = this.shapes.getAnnotationAtPoint(x, y);
 				if (hit !== null && hit !== this.selectedIndex && this.takesPick(hit)) return 'select';
+				if (hit !== null && hit === this.selectedIndex && handle !== null)
+					this.pickOnClick = { index: hit, x, y, slopPx: CLICK_SLOP_PX[by] };
 			}
 			if (handle) {
 				// Alt+click a polygon vertex → delete it (needs >3 vertices).
@@ -649,8 +670,13 @@ export class InteractionManager {
 	/** A move at a world point; true when a drag or the drawing tool took it. */
 	private moveAt(x: number, y: number): boolean {
 		if (this.activeEditor?.isDragging()) {
+			if (this.pickOnClick !== null) {
+				// Within the slop the press may still be a click: the shape does not move until it is a drag.
+				if (!this.beyondClick(this.pickOnClick, x, y)) return true;
+				this.pickOnClick = null;
+			}
 			this.activeEditor.drag(x, y);
-			if (this.shapes.dragCarriesLinks()) {
+			if (this.shapes.dragCarries()) {
 				const at = this.activeEditor.getGeometry();
 				if (at) this.shapes.dragTo(at);
 			}
@@ -670,6 +696,14 @@ export class InteractionManager {
 
 	/** A release at a world point; true when it ended a drag or the drawing tool's gesture. */
 	private releaseAt(x: number, y: number): boolean {
+		const click = this.pickOnClick;
+		this.pickOnClick = null;
+		if (click !== null && this.activeEditor?.isDragging() && !this.beyondClick(click, x, y)) {
+			// A click, not a drag: the shape stays where it was and the press is the relation's pick.
+			this.abandonDrag();
+			this.takesPick?.(click.index);
+			return true;
+		}
 		if (this.activeEditor?.isDragging()) {
 			this.activeEditor.drag(x, y);
 			this.activeEditor.endDrag();
@@ -685,11 +719,29 @@ export class InteractionManager {
 		return false;
 	}
 
+	/** Whether a pointer at (x, y) has left the press at `from` by more than a click's slop, in the canvas's pixels. */
+	private beyondClick(
+		from: { x: number; y: number; slopPx: number },
+		x: number,
+		y: number,
+	): boolean {
+		const slop = from.slopPx / this.view.zoom;
+		return Math.abs(x - from.x) > slop || Math.abs(y - from.y) > slop;
+	}
+
+	/** End the editor's drag with the shape left as stored: nothing written, its handles back where they were. */
+	private abandonDrag(): void {
+		this.activeEditor?.endDrag();
+		this.shapes.setDragged(null);
+		this.refreshEditor();
+	}
+
 	/** End drag if pointer leaves canvas (safety net for non-captured events) */
 	private onPointerLeave = (_e: PointerEvent): void => {
 		// If we have pointer capture, events keep flowing — no action needed.
 		// Only handle the case where drag is active WITHOUT capture (shouldn't happen, but safety).
 		if (this.capturedPointerId !== null) return;
+		this.pickOnClick = null;
 		if (this.activeEditor?.isDragging()) {
 			this.activeEditor.endDrag();
 			this.shapes.setDragged(null);

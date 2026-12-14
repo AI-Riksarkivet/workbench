@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from tests.annotator_state import stored_work
 from tests.model_item import DATASET, Build
 
 
@@ -38,7 +39,7 @@ def test_a_claim_leaves_the_revision_so_a_text_saved_on_it_lands_and_a_change_si
     assert (opened, saved.status_code, saved.json()) == (0, 200, {"saved": 1, "version": 1, "automatic": None, "automatic_refused": None})
     assert (moved.status_code, stale.status_code) == (200, 409)
     assert stale.json()["current_version"] == moved.json()["version"], "the refusal does not say where the work stands"
-    assert [s["text"] for s in client.get("/tasks/t2/draft").json()["shapes"]] == ["Soundings."]
+    assert [s["text"] for s in stored_work(client, "t2")["shapes"]] == ["Soundings."]
     # What the grid's listing says the item's text now reads: the work's, not the dataset row's.
     listed = client.get("/projects/p1/tasks", params={"open_to": "anon", "include": ["details", "work"]}).json()["details"]
     assert {d["task_id"]: d["work"]["text"] for d in listed} == {"t1": None, "t2": "Soundings."}

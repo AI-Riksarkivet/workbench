@@ -13,7 +13,6 @@
  * NOT CONFIRMED (`writeJSON`), and the page re-reads the project before anything is sent again.
  */
 import * as v from 'valibot';
-import { labelFormatRefusal } from '@workbench/labeling/label-format';
 import { query, command, stored } from '#lib/reads.svelte.ts';
 import {
 	answerEntry,
@@ -32,7 +31,6 @@ export interface CorpusRows {
 }
 import {
 	DraftImportSchema,
-	DraftSchema,
 	CandidatesSchema,
 	MemberListSchema,
 	ModelOutcomesSchema,
@@ -44,7 +42,6 @@ import {
 	TaskDetailSchema,
 	TaskListingSchema,
 	type Candidates,
-	type Draft,
 	type ExportKind,
 	type DraftImport,
 	type MemberList,
@@ -285,23 +282,6 @@ export const fetchTask = query(
 	({ taskId }: { taskId: string }): Promise<ApiResult<TaskDetail>> =>
 		readJSON(at(`/tasks/${enc(taskId)}`), TaskDetailSchema, UPSTREAM),
 );
-
-/** The task's draft, its work in progress as the submit, the review and the publish read it, or null when nothing is
- *  saved yet. The canvas changes it through the annotations door (`annotations.api.ts`); the compare reads another
- *  replica's here. */
-export async function fetchDraft(taskId: string): Promise<ApiResult<Draft | null>> {
-	const read = await readJSON(at(`/tasks/${enc(taskId)}/draft`), v.nullable(DraftSchema), UPSTREAM);
-	return read.ok && read.data !== null ? (refusedDraft(read.data) ?? read) : read;
-}
-
-/** The annotator's draft refused for naming a label format this page does not read, in the words a table of one is
- *  refused in (`annotations.api.ts`), or null when it names this page's. */
-function refusedDraft(draft: Draft): ApiResult<never> | null {
-	const refusal = labelFormatRefusal(draft.format_version);
-	return refusal === null
-		? null
-		: { ok: false, status: 502, detail: `${UPSTREAM} answered a draft that ${refusal}` };
-}
 
 // ── writes ───────────────────────────────────────────────────────────────────────────────────
 

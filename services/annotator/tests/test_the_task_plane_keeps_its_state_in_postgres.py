@@ -24,6 +24,7 @@ from annotator.core.config import AnnotatorSettings
 from annotator.projects.machines import IllegalTransition
 from annotator.projects.models import Task
 from annotator.state.store import AnnotatorStore
+from tests.annotator_state import stored_work
 from tests.postgres import StateDatabase
 
 
@@ -93,7 +94,7 @@ def test_a_task_is_labelled_from_claim_to_review_and_the_state_survives_a_restar
     client.__exit__(None, None, None)
     restarted = service()
     read = restarted.get(f"/tasks/{task}").json()
-    draft = restarted.get(f"/tasks/{task}/draft").json()
+    draft = stored_work(restarted, task)
     listing = restarted.get(f"/projects/{project}/tasks").json()
 
     assert (read["state"], read["submitted_by"], read["reviewed_by"], read["review_action"]) == ("accepted", "alice", "bob", "accepted")

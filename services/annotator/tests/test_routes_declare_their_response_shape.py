@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
-from functools import partial
 from typing import Any, cast
 
 import psycopg
@@ -76,18 +75,6 @@ def _portal(client: TestClient) -> BlockingPortal:
     """The running app's loop, through which the store is reached."""
     assert client.portal is not None, "the client is not running the app"
     return client.portal
-
-
-def test_a_draft_read_publishes_the_draft_model_or_null_before_the_first(client: TestClient) -> None:
-    before = client.get("/tasks/g1-r1/draft")
-    app: Any = client.app
-    shape = Shape(shape_id="s1", shape_type=cast(Any, "bbox"), label="letter", source="human")
-    saved = _portal(client).call(partial(app.state.store.change_draft, "g1-r1", author="dana", change=lambda _current, _now: ([shape], []), base_revision=0))
-
-    after = client.get("/tasks/g1-r1/draft")
-
-    assert (before.status_code, before.json()) == (200, None)
-    assert (after.status_code, after.json()) == (200, saved.model_dump(mode="json"))
 
 
 def test_a_stored_document_that_has_drifted_does_not_reach_the_client(client: TestClient, state_database: StateDatabase) -> None:

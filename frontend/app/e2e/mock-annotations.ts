@@ -11,6 +11,7 @@
 import { LABEL_FORMAT } from '@workbench/labeling/label-format';
 import { mayReadWork, type Draft, type Fault, type Row, type Task } from './mock-projects';
 import {
+	Bool,
 	DataType,
 	Dictionary,
 	Field,
@@ -21,11 +22,15 @@ import {
 	Table,
 	Utf8,
 	tableToIPC,
+	TimestampMicrosecond,
 	vectorFromArray,
 } from 'apache-arrow';
 
+/** The columns of a task's work as the annotator answers them (`annotator.annotations.schema.EMPTY_SCHEMA`), after the
+ *  unit's identity, which the canvas does not read. */
 const COLUMNS: [string, DataType][] = [
 	['id', new Utf8()],
+	['task_id', new Utf8()],
 	['shape_type', new Utf8()],
 	['x', new Float32()],
 	['y', new Float32()],
@@ -53,9 +58,14 @@ const COLUMNS: [string, DataType][] = [
 	['confidence', new Float32()],
 	['uncertainty', new Float32()],
 	['model_version', new Utf8()],
+	['auto_accepted', new Bool()],
 	['group', new Utf8()],
+	['difficult', new Bool()],
 	['metadata', new Utf8()],
 	['links', new Utf8()],
+	// Stamped by the annotator at a row's birth and at each edit of it.
+	['created_at', new TimestampMicrosecond('UTC')],
+	['updated_at', new TimestampMicrosecond('UTC')],
 ];
 
 /** The schema metadata of a label format no page reads (the `other-format` fault). */
@@ -87,11 +97,14 @@ export function ipc(
 		JSON.stringify(
 			links.filter((l) => l.from_shape === id).map((l) => ({ name: l.name, to_shape: l.to_shape })),
 		);
-	// An int64 column holds bigints in apache-arrow; a time is a safe integer on the wire, so it is widened here.
+	// An int64 column holds bigints in apache-arrow; a time is a safe integer on the wire, so it is widened here. A
+	// timestamp column's builder takes milliseconds since the epoch, which a row's ISO time is read as.
 	const cell = (type: DataType, value: unknown): unknown =>
 		DataType.isInt(type) && type.bitWidth === 64 && typeof value === 'number'
 			? BigInt(value)
-			: value;
+			: DataType.isTimestamp(type) && typeof value === 'string'
+				? Date.parse(value)
+				: value;
 	const columns = Object.fromEntries(
 		COLUMNS.map(([name, type]) => [
 			name,
@@ -241,7 +254,7 @@ function undosFrom(draft: Draft, revision: number): Undo[] | null {
 
 /** Answer one call to `/api/annotations/…`, or null when the path is not that door. `perms` is what the caller holds
  *  on a project; `record` writes the call's status into the ledger; `fault` is the spec's switch for this path; `work`
- *  reads and writes a task's draft, the one store of its work in progress, which the task door serves too. Nothing here
+ *  reads and writes a task's draft, the one store of its work in progress. Nothing here
  *  reaches the lakehouse: a save is the annotator's own until a publish. */
 export async function annotationsDoor(
 	req: Request,

@@ -394,11 +394,14 @@
 				})
 			: null,
 	);
-	const replicas = $derived(
-		(groupRead?.current?.ok ? (groupRead.current.data.details ?? []) : []).filter(
-			(t) => t.task_id !== task?.task_id,
-		),
-	);
+	// Each named by the people the listing names, which its details share.
+	const replicas = $derived.by(() => {
+		const read = groupRead?.current;
+		if (!read?.ok) return [];
+		return (read.data.details ?? [])
+			.filter((t) => t.task_id !== task?.task_id)
+			.map((t) => ({ ...t, people: { ...read.data.people, ...t.people } }));
+	});
 
 	// What the project's judge said of the item's submission, read while the item is in review: the listing's page of
 	// this one item (ADR 0026).

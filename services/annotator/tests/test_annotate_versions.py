@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from annotator.annotations.schema import MAX_SAVE_ROWS
 from annotator.projects.label_format import FORMAT_VERSION_KEY, LABEL_FORMAT_VERSION
 from annotator.state.store import MAX_DRAFT_BYTES, MAX_DRAFT_HISTORY, MAX_DRAFT_LINKS, MAX_DRAFT_SHAPES, MAX_HISTORY_BYTES
+from tests.annotator_state import stored_work
 from tests.model_item import issue
 from tests.postgres import StateDatabase
 
@@ -78,7 +79,7 @@ def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_
     _save(work_client, 1, edits=[{"id": "a", "metadata": '{"order":"2"}'}], geometry=[{"id": "q", "x": 5, "y": 6, "width": 7, "height": 8}])
     _save(work_client, 2, links=[{"name": "answered_by", "from_shape": "q", "to_shape": "a"}])
 
-    draft = work_client.get("/tasks/t1/draft").json()
+    draft = stored_work(work_client, "t1")
     rows, version = _rows(work_client)
     wire = pa.ipc.open_stream(work_client.get(UNIT, params=QUERY).content).read_all()
     with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
@@ -117,7 +118,7 @@ def test_a_save_changes_the_tasks_draft_and_the_canvas_reads_its_rows_and_links_
 
     with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
         conn.execute("UPDATE drafts SET document = jsonb_set(document, '{format_version}', %s) WHERE task_id = 't1'", (str(LABEL_FORMAT_VERSION + 1),))
-    refused = work_client.get("/tasks/t1/draft")
+    refused = work_client.get(UNIT, params=QUERY)
     assert (refused.status_code, refused.json()["detail"]) == (
         409,
         f"the draft of task t1 is label format {LABEL_FORMAT_VERSION + 1}, and this annotator reads label format {LABEL_FORMAT_VERSION}",
@@ -131,7 +132,7 @@ def test_deleting_a_shape_takes_its_links_and_a_link_to_a_shape_the_work_lacks_i
     _save(work_client, 2, deletes=["a"])
     dangling = work_client.post(UNIT, params=QUERY, json={"base_version": 3, "links": [{"name": "answered_by", "from_shape": "q", "to_shape": "a"}]})
 
-    assert work_client.get("/tasks/t1/draft").json()["links"] == []
+    assert stored_work(work_client, "t1")["links"] == []
     assert (dangling.status_code, dangling.json()["detail"]) == (400, "link(s) name shape(s) ['a'] this task's work does not hold")
 
 
@@ -145,7 +146,7 @@ def test_a_deleted_shape_brought_back_by_a_later_save_is_taken_and_keeps_when_it
         writer.write_table(rows)
     imported = work_client.post("/tasks/t1/import", content=sink.getvalue(), headers={"content-type": "application/vnd.apache.arrow.stream"})
     assert imported.status_code == 200, imported.text
-    first = {s["shape_id"]: s for s in work_client.get("/tasks/t1/draft").json()["shapes"]}
+    first = {s["shape_id"]: s for s in stored_work(work_client, "t1")["shapes"]}
     _save(work_client, 2, deletes=["x", "d"])
 
     _save(
@@ -157,7 +158,7 @@ def test_a_deleted_shape_brought_back_by_a_later_save_is_taken_and_keeps_when_it
         ],
     )
 
-    back = {s["shape_id"]: s for s in work_client.get("/tasks/t1/draft").json()["shapes"]}
+    back = {s["shape_id"]: s for s in stored_work(work_client, "t1")["shapes"]}
     assert sorted(back) == ["d", "x"]
     assert (back["x"]["created_at"], back["x"]["reviewer"]) == (first["x"]["created_at"], "anon")
     assert back["x"]["updated_at"] != first["x"]["updated_at"]
@@ -276,7 +277,7 @@ def test_work_that_would_pass_its_bound_is_refused_and_nothing_is_written(work_c
 
     assert refused.status_code == status, refused.text
     assert limit in json.dumps(refused.json())
-    assert work_client.get("/tasks/t1/draft").json()["revision"] == at
+    assert stored_work(work_client, "t1")["revision"] == at
 
 
 def test_a_save_into_a_project_frozen_with_a_publish_is_refused_and_writes_nothing(work_client: TestClient, state_database: StateDatabase) -> None:
@@ -289,7 +290,7 @@ def test_a_save_into_a_project_frozen_with_a_publish_is_refused_and_writes_nothi
 
     assert refused.status_code == 409, refused.text
     assert "frozen with the published artifact" in refused.json()["detail"]
-    assert [s["shape_id"] for s in work_client.get("/tasks/t1/draft").json()["shapes"]] == ["kept"]
+    assert [s["shape_id"] for s in stored_work(work_client, "t1")["shapes"]] == ["kept"]
 
 
 def test_a_task_with_no_work_yet_reads_as_no_rows_at_version_zero_and_no_history(work_client: TestClient) -> None:
@@ -300,7 +301,7 @@ def test_a_task_with_no_work_yet_reads_as_no_rows_at_version_zero_and_no_history
 
 
 def _work(client: TestClient) -> tuple[Any, Any, int]:
-    draft = client.get("/tasks/t1/draft").json()
+    draft = stored_work(client, "t1")
     return draft["shapes"], draft["links"], draft["revision"]
 
 

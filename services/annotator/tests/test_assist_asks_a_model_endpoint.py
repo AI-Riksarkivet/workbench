@@ -30,6 +30,7 @@ from annotator.model_endpoint import protocol, stand_in
 from annotator.model_endpoint.client import MAX_ANSWER_BYTES
 from annotator.projects.models import Shape
 from tests import ray_model
+from tests.annotator_state import stored_work
 from tests.identity import Provider
 from tests.model_item import DATASET, DOC, PICTURE, QUERY, UNIT, WORK, Build, issue
 
@@ -393,7 +394,7 @@ def test_every_proposal_of_an_item_is_kept_or_removed_in_one_action(client_for: 
 
     settled = client.post(f"/api/annotations/{UNIT}/proposals", params=WORK, json={"action": action, "base_version": revision})
 
-    shapes = client.get("/tasks/t1/draft", params={"project": "p1"}).json()["shapes"]
+    shapes = stored_work(client, "t1")["shapes"]
     assert (settled.status_code, settled.json()) == (200, {"settled": 1, "version": revision + 1}), settled.text
     assert [(s["status"], s["source"], s["model_version"], s["confidence"], s["reviewer"]) for s in shapes] == left
 

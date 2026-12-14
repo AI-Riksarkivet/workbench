@@ -139,6 +139,17 @@ export interface NameChip {
 	text: string;
 }
 
+/** Where a chip over a box whose top left is (`minX`, `minY`) sits, in image units: above that corner, kept in the
+ *  view `view` at `scale` CSS pixels a unit. */
+function chipPlace(
+	minX: number,
+	minY: number,
+	view: ViewportBounds,
+	scale: number,
+): { x: number; y: number } {
+	return { x: Math.max(minX, view.x), y: Math.max(minY, view.y + CHIP_PX / scale) };
+}
+
 /** The most chips on screen, and the width on screen, in CSS pixels, a shape or a group's box needs for one. */
 const MAX_CHIPS = 256;
 const CHIP_MIN_PX = 48;
@@ -271,8 +282,11 @@ export class AnnotationLayer {
 	private cancelChips: (() => void) | null = null;
 	/** The view, in image units. */
 	private view: ViewportBounds | null = null;
-	/** Every row a chip stands for now (each member of a chipped group). */
-	private chipped = new Set<number>();
+	/** Every row a chip stands for now (each member of a chipped group), to the chip's row and its members. */
+	private chipped = new Map<
+		number,
+		{ readonly row: number; readonly members: readonly number[] }
+	>();
 
 	// ── The table's columns ──
 	// Read once per table (`readLabelColumns`), and for rows appended to it only those (`appendLabelColumns`): the floats
@@ -806,7 +820,7 @@ export class AnnotationLayer {
 		const reach: ScreenRect[] = [];
 		for (const i of this.selected) {
 			if (i >= this.numRows || this.isHidden(i)) continue;
-			this.boxOf(i, box);
+			this.chipBoxOf(i, box);
 			reach.push({
 				left: box.x * scale - CHIP_CLEAR_PX,
 				top: box.y * scale - CHIP_CLEAR_PX,
@@ -834,10 +848,13 @@ export class AnnotationLayer {
 		const view = this.view;
 		const columns = this.columns;
 		const measure = this.chips?.width;
-		this.chipped = new Set();
-		if (view === null || columns === null || measure === undefined) return [];
 		const scale = this.stageView.zoom || 1;
+		this.chipped = new Map();
+		if (view === null || columns === null || measure === undefined) return [];
 		const near = this.pickSource.near(view.x, view.y, view.x + view.width, view.y + view.height);
+		// The dragged row is where the editor has it, which may be near the view when its own place is not.
+		if (this.dragged !== null && this.draggedAt !== null && !near.includes(this.dragged))
+			near.push(this.dragged);
 		rowsRead(near.length);
 		const { codes: groupCodes, names: groupNames } = columns.group;
 		type Gathered = {
@@ -852,7 +869,7 @@ export class AnnotationLayer {
 		const box = this.chipBox;
 		for (const i of near) {
 			if (i >= this.numRows || this.hiddenMask[i]) continue;
-			this.boxOf(i, box);
+			this.chipBoxOf(i, box);
 			if (!overlaps(box, view)) continue;
 			const code = groupCodes[i]!;
 			const key = groupNames[code] ? code : -1 - i;
@@ -886,12 +903,12 @@ export class AnnotationLayer {
 		for (const g of candidates) {
 			if (chips.length === MAX_CHIPS) break;
 			const text = labelNames[labelCodes[g.row]!] || 'no class';
-			const x = Math.max(g.minX, view.x);
-			const y = Math.max(g.minY, view.y + CHIP_PX / scale);
+			const { x, y } = chipPlace(g.minX, g.minY, view, scale);
 			const rect = this.chipRect(x, y, measure(text), scale);
 			if (taken.some((other) => intersects(rect, other))) continue;
 			taken.push(rect);
-			for (const i of g.members) this.chipped.add(i);
+			const held = { row: g.row, members: g.members };
+			for (const i of g.members) this.chipped.set(i, held);
 			chips.push({ row: g.row, x, y, text });
 		}
 		return chips;
@@ -1348,29 +1365,96 @@ export class AnnotationLayer {
 		if (index === this.dragged) return;
 		if (this.dragged !== null) {
 			this.restyle.add(this.dragged);
-			// Its links go back to the row's own place: where the release wrote it, or where it was on a cancel.
+			// Its links and its chip go back to the row's own place: where the release wrote it, or where it was on a cancel.
 			if (this.draggedAt !== null && this.linkEnds.has(this.dragged)) this.linksStale = true;
 		}
+		const moved = this.dragged !== null && this.draggedAt !== null ? this.dragged : null;
 		if (index !== null) this.restyle.add(index);
 		this.dragged = index;
 		this.draggedAt = null;
+		// The chip goes back over the row's own place, and any chip now over the selection's handles is taken away at once
+		// (a group's, placed while a member was dragged); the chips are chosen again when the app is idle.
+		if (moved !== null) {
+			this.placeChipOf(moved);
+			this.dropChipsOverSelection();
+			this.askChips();
+		}
 		this.draggedLinks = this.linksOf(index);
 		this.stage.requestDraw();
 	}
 
-	/** Whether the dragged row is at an end of a link, so its place under the pointer is drawn (`dragTo`). */
-	dragCarriesLinks(): boolean {
-		return this.draggedLinks.length > 0;
+	/** Whether the dragged row carries something drawn at its place under the pointer (`dragTo`): a link at either end
+	 *  of it, or the chip it is under. */
+	dragCarries(): boolean {
+		return (
+			this.dragged !== null && (this.draggedLinks.length > 0 || this.chipped.has(this.dragged))
+		);
 	}
 
 	/** Where the editor has the dragged row now (`setDragged`): its links are drawn to it there in the frame the editor's
-	 *  draft is, as the design has a dragged endpoint carry its links (`docs/design/renderer.md` §2.4), and only their
-	 *  records are packed again. */
+	 *  draft is, as the design has a dragged endpoint carry its links (`docs/design/renderer.md` §2.4), only their
+	 *  records packed again, and its chip is placed over it there. */
 	dragTo(at: { x: number; y: number; w: number; h: number }): void {
-		if (this.draggedLinks.length === 0) return;
+		if (this.dragged === null || !this.dragCarries()) return;
 		this.draggedAt = { x: at.x, y: at.y, w: at.w, h: at.h };
-		this.linksMoved = true;
-		this.stage.requestDraw();
+		if (this.draggedLinks.length > 0) {
+			this.linksMoved = true;
+			this.stage.requestDraw();
+		}
+		this.placeChipOf(this.dragged);
+	}
+
+	/** Row `i`'s box where a chip and the handles' reach are placed from: the dragged row's where the editor has it now
+	 *  (`dragTo`), any other's own. */
+	private chipBoxOf(i: number, out: MaskBox): void {
+		if (i === this.dragged && this.draggedAt !== null) {
+			out.x = this.draggedAt.x;
+			out.y = this.draggedAt.y;
+			out.w = this.draggedAt.w;
+			out.h = this.draggedAt.h;
+		} else this.boxOf(i, out);
+	}
+
+	/** Place the chip `row` is under over its members' boxes as they are now (`chipBoxOf`), and tell the page; the other
+	 *  chips are left as they were until they are chosen again. */
+	private placeChipOf(row: number): void {
+		const held = this.chipped.get(row);
+		const view = this.view;
+		if (held === undefined || view === null || this.chips === null) return;
+		const k = this.shownChips.findIndex((chip) => chip.row === held.row);
+		if (k < 0) return;
+		const box = this.chipBox;
+		let minX = Infinity;
+		let minY = Infinity;
+		for (const i of held.members) {
+			this.chipBoxOf(i, box);
+			minX = Math.min(minX, box.x);
+			minY = Math.min(minY, box.y);
+		}
+		const { x, y } = chipPlace(minX, minY, view, this.stageView.zoom || 1);
+		const chip = this.shownChips[k]!;
+		if (chip.x === x && chip.y === y) return;
+		const next = this.shownChips.slice();
+		next[k] = { ...chip, x, y };
+		this.shownChips = next;
+		this.chips.tell(next);
+	}
+
+	/** Take away at once every chip over the selected shapes or the reach of their handles, telling the page. */
+	private dropChipsOverSelection(): void {
+		const chips = this.chips;
+		if (chips === null) return;
+		const scale = this.stageView.zoom || 1;
+		const reach = this.selectionReach(scale);
+		const kept = this.shownChips.filter(
+			(chip) =>
+				!reach.some((r) =>
+					intersects(this.chipRect(chip.x, chip.y, chips.width(chip.text), scale), r),
+				),
+		);
+		if (kept.length === this.shownChips.length) return;
+		this.shownChips = kept;
+		chips.tell(kept);
 	}
 
 	/** The links with `row` at an end, by their place in `links`. */
@@ -1423,21 +1507,7 @@ export class AnnotationLayer {
 		this.selected = new Set(indices);
 		// No chip covers the selected shapes or their handles: those over them now are taken away at once, so a press on
 		// a handle is never a chip's, and the chips are chosen again around them when the app is idle.
-		const scale = this.stageView.zoom || 1;
-		const reach = this.selectionReach(scale);
-		const chips = this.chips;
-		const kept = chips
-			? this.shownChips.filter(
-					(chip) =>
-						!reach.some((r) =>
-							intersects(this.chipRect(chip.x, chip.y, chips.width(chip.text), scale), r),
-						),
-				)
-			: this.shownChips;
-		if (chips && kept.length !== this.shownChips.length) {
-			this.shownChips = kept;
-			chips.tell(kept);
-		}
+		this.dropChipsOverSelection();
 		this.askChips();
 		this.stage.requestDraw();
 	}

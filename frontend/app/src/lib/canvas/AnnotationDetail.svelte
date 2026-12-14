@@ -23,9 +23,13 @@
 	const row = $derived(controller.selected);
 	/** The links touching THIS shape — the only place a relation is visible per-annotation. */
 	const links = $derived(row ? controller.linksFor(row.id) : []);
-	/** Which end this shape sits at, so "answers → v1" reads the right way round. */
+	/** The link's other end from this shape, by its id. */
+	const otherEnd = (l: { from_shape: string; to_shape: string }, id: string) =>
+		l.from_shape === id ? l.to_shape : l.from_shape;
+	/** Which end this shape sits at, so "answers → caption #2" reads the right way round, the other end named as the
+	 *  list names a shape. */
 	const endLabel = (l: { from_shape: string; to_shape: string }, id: string) =>
-		l.from_shape === id ? `→ ${l.to_shape}` : `← ${l.from_shape}`;
+		`${l.from_shape === id ? '→' : '←'} ${controller.shapeName(otherEnd(l, id))}`;
 
 	// ATTRIBUTES. The ontology's typed per-class fields (reading order, script, damaged, …), edited
 	// HERE because an attribute belongs to one annotation the way its label does. Values are strings
@@ -324,7 +328,11 @@
 					<div class="flex items-center justify-between gap-2 text-xs">
 						<span class="truncate">
 							<Badge variant="outline">{link.name}</Badge>
-							<span class="text-muted-foreground font-mono">{endLabel(link, row.id)}</span>
+							<span
+								class="text-muted-foreground"
+								title={otherEnd(link, row.id)}
+								data-testid="link-end">{endLabel(link, row.id)}</span
+							>
 						</span>
 						<Button
 							variant="ghost"

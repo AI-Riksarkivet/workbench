@@ -1,3 +1,10 @@
+<script lang="ts" module>
+	/** Where the player was in the item it played, and whether it played: the dock remounts a panel it maximizes,
+	 *  restores or pops out (`Dock.svelte`'s panel rule), and the player mounted again for the same item goes on from
+	 *  there rather than from the item's start. Read once, by the next player mounted. */
+	let playhead: { item: string; time: number; playing: boolean } | null = null;
+</script>
+
 <script lang="ts">
 	/**
 	 * The viewer of the item the reader opened, one layout for every kind: a header that says what is open and where
@@ -9,7 +16,7 @@
 	 * transport and the transcript on the recording's time axis. This pane is what the explorer adds: which rows are
 	 * a document's pages and segments, the signed links, the speakers, the failures and how to ask again.
 	 */
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import {
 		type Hit,
 		activeView,
@@ -87,6 +94,18 @@
 	/** Which opened row the pager's memory is for: the pane mounts again when the dock moves or maximizes it, and
 	 *  the reader stays on the page they turned to. */
 	const opened = $derived(hit ? `${view.id}\u0000${hitKey(hit)}` : '');
+	/** Where a player before this one left the same item, taken when this one mounts (`playhead`). */
+	let resume = untrack(() => {
+		const kept = playhead;
+		playhead = null;
+		return kept !== null && kept.item === opened ? kept : null;
+	});
+	/** Where this player was asked to go on from and has not yet put the item: kept for the next player when this one
+	 *  goes before the media's metadata came (a quick maximize and restore). */
+	let carried: { item: string; time: number; playing: boolean } | null = null;
+	onDestroy(() => {
+		if (!placed && carried !== null) playhead = carried;
+	});
 	/** The page shown, an index into the document's parts; -1 shows the opened row itself (its document lists no
 	 *  parts, or not this one). A newly opened row starts on its own page. */
 	const page = $derived(
@@ -204,6 +223,8 @@
 	/** The element's own word on its length; `duration`, below, is the recording's. */
 	let elementDuration = $state(0);
 	let paused = $state(true);
+	/** Whether the item opened is where this player put it, so where it is now is worth keeping (`playhead`). */
+	let placed = $state(false);
 	let volume = $state(1);
 	let muted = $state(false);
 	let playbackRate = $state(1);
@@ -454,10 +475,17 @@
 	 */
 	$effect(() => {
 		mediaError = null;
+		placed = false;
 		if (!hit || !mediaEl) return;
 
 		const el = mediaEl;
-		const start = view.time(hit)?.start ?? 0;
+		// The first item this player opens goes on where a player before it left it; any other from its start.
+		const item = untrack(() => opened);
+		const taken = untrack(() => resume);
+		resume = null;
+		const from = taken !== null && taken.item === item ? taken : null;
+		carried = from;
+		const start = from?.time ?? view.time(hit)?.start ?? 0;
 		let cancelled = false;
 		// Once, at whichever of `loadedmetadata` and `canplay` comes first: a `canplay` after it would take the playhead
 		// back from wherever the person has moved it since (measured in the browser suite under load, a press on the
@@ -472,7 +500,9 @@
 				// A browser may refuse a seek before the metadata is ready; the bound currentTime corrects it.
 			}
 			// Asked of `paused`, the element's one owner (below), never of the element itself.
-			paused = false;
+			paused = from !== null && !from.playing;
+			placed = true;
+			carried = null;
 		};
 		const codes: Record<number, string> = {
 			1: 'MEDIA_ERR_ABORTED',
@@ -502,6 +532,15 @@
 			cancelled = true;
 			for (const off of offs) off();
 		};
+	});
+
+	// Where the player is in the item, kept for a player mounted after this one (`playhead`).
+	$effect(() => {
+		const item = opened;
+		const time = currentTime;
+		const playing = !paused;
+		if (item === '' || !placed) return;
+		playhead = { item, time, playing };
 	});
 
 	/**

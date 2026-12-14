@@ -127,48 +127,6 @@ export interface Draft {
 	}[];
 }
 
-/** A draft's rows as the service's `Shape`s, as `GET /tasks/{id}/draft` answers them. */
-function shapeOf(row: Row): Record<string, unknown> {
-	let attributes: Record<string, string> = {};
-	try {
-		const parsed: unknown = JSON.parse(String(row.metadata ?? '{}'));
-		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-			attributes = Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k, String(v)]));
-	} catch {
-		attributes = {};
-	}
-	const offset = (v: unknown): number | null => (typeof v === 'number' && v >= 0 ? v : null);
-	return {
-		shape_id: row.id,
-		shape_type: row.shape_type,
-		x: row.x ?? null,
-		y: row.y ?? null,
-		width: row.width ?? null,
-		height: row.height ?? null,
-		polygon: row.polygon ?? [],
-		mask: row.mask ?? null,
-		mask_height: row.mask_height ?? null,
-		mask_width: row.mask_width ?? null,
-		time_start: row.time_start ?? null,
-		time_end: row.time_end ?? null,
-		time_base:
-			row.time_base_num == null || row.time_base_den == null
-				? null
-				: { num: row.time_base_num, den: row.time_base_den },
-		parent_id: row.parent_id || null,
-		char_start: offset(row.char_start),
-		char_end: offset(row.char_end),
-		label: row.label ?? null,
-		text: row.text ?? null,
-		group: row.group || null,
-		source: row.source ?? null,
-		status: row.status ?? 'accepted',
-		confidence: row.confidence ?? null,
-		model_version: row.model_version ?? null,
-		attributes,
-	};
-}
-
 /** Two boxes on the first page of the canvas's item: a figure top left and a caption bottom right (the picture is
  *  160 × 160), the work of every task of `pages` on that page that has no work of its own below. */
 const PAGE_ROWS: Row[] = [
@@ -206,6 +164,9 @@ const PAGE_ROWS: Row[] = [
 	},
 ];
 
+/** When the annotator stamped the rows of the work the fixtures hold, at their birth and their last edit. */
+const STAMPED = '2026-12-01T09:30:00.250000Z';
+
 /** A box row of a consensus replica's work. */
 const box = (
 	id: string,
@@ -225,6 +186,8 @@ const box = (
 	label,
 	status: 'accepted',
 	source: 'human',
+	created_at: STAMPED,
+	updated_at: STAMPED,
 });
 
 /** A polygon row of a consensus replica's work, with the box that holds it. */
@@ -279,6 +242,8 @@ function vettedRows(id: string): Row[] {
  *  figure, a box the first has not, a stamp filling the other half of the seal's box, the seal a pixel aside, ink high in
  *  the same box, and the mark a pixel aside. */
 const REPLICA_ROWS: Record<string, Row[]> = {
+	// The `pairs` item nobody has claimed yet: a figure its annotator has not drawn, as a send's pre-annotation leaves it.
+	'pairs-g2-r2': [box('g2-fig', 10, 10, 50, 40, 'figure')],
 	'pagesg-r1': [
 		box('r1-fig', 10, 10, 50, 40, 'figure'),
 		box('r1-cap', 90, 100, 60, 40, 'caption'),
@@ -847,6 +812,20 @@ function seed(sub: string): World {
 				replica_of: 'pairs-g1',
 				assignee: holder,
 				lease_expires_at: later(),
+				ontology: pagesOntology,
+			}),
+		);
+	// A second item whose one replica another annotator holds and whose other nobody has claimed yet: its work is
+	// the reader's to read only once they claim it.
+	for (const [id, holder] of [
+		['pairs-g2-r1', 'user:other-annotator'],
+		['pairs-g2-r2', null],
+	] as const)
+		tasks.set(
+			id,
+			task('pairs', id, holder ? 'claimed' : 'unassigned', 'letter-001/0', {
+				replica_of: 'pairs-g2',
+				...(holder ? { assignee: holder, lease_expires_at: later() } : {}),
 				ontology: pagesOntology,
 			}),
 		);
@@ -2779,9 +2758,9 @@ export async function projectsDoor(
 		}
 	}
 
-	const taskRead = /^\/tasks\/([\w-]+)(\/draft)?$/.exec(path);
+	const taskRead = /^\/tasks\/([\w-]+)$/.exec(path);
 	if (taskRead && req.method === 'GET') {
-		const [, id = '', draft] = taskRead;
+		const [, id = ''] = taskRead;
 		const t = world.tasks.get(id);
 		const perms = t ? held(world, sub, t.project_id) : [];
 		if (!t || !perms.includes('can_view'))
@@ -2789,37 +2768,11 @@ export async function projectsDoor(
 		const frozen = ['publishing', 'published', 'archived'].includes(
 			world.projects.get(t.project_id)?.state ?? '',
 		);
-		if (!draft)
-			return answer({
-				...t,
-				legal_events: callerEvents(t, sub, perms, frozen),
-				people: namesOf(principalsOf(t)),
-			});
-		// A consensus replica's work is its annotator's and its reviewers' (`tasks.require_work_readable`).
-		if (!mayReadWork(t, sub, perms))
-			return answer(
-				{
-					detail:
-						"you may not read this replica's work: only its annotator, or someone who may review it",
-				},
-				403,
-			);
-		const current = world.drafts.get(id);
-		// No draft yet is an answer, null, as the service gives it.
-		return answer(
-			current
-				? {
-						task_id: id,
-						project_id: t.project_id,
-						author: current.history.at(-1)?.author ?? sub,
-						shapes: current.rows.map(shapeOf),
-						links: current.links,
-						revision: current.revision,
-						origin: 'human',
-						format_version: LABEL_FORMAT_VERSION,
-					}
-				: null,
-		);
+		return answer({
+			...t,
+			legal_events: callerEvents(t, sub, perms, frozen),
+			people: namesOf(principalsOf(t)),
+		});
 	}
 
 	const taskPath = /^\/tasks\/([\w-]+)\/(events|import)$/.exec(path);

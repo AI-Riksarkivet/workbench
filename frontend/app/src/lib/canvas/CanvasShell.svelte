@@ -251,6 +251,7 @@
 
 	function onLoaded(): void {
 		loaded = true;
+		readUnder = standing;
 		putBackKept();
 	}
 
@@ -318,6 +319,25 @@
 	const ready = $derived(status === 'loaded' && !viewTransitions.running);
 	let failure = $state('');
 	let refusal = $state<string | null>(null);
+
+	// A read refused under one standing of the item may be granted under the next: a claim of a replica makes the reader
+	// its annotator, who may read its work (the door's `require_work_readable`). The item's state and holder are what a
+	// transition changes, so a failed read is made again, with the viewer anew, once either differs from what it was
+	// read under; a read that failed under the same standing stays failed. Only an item never loaded here is read anew:
+	// one that loaded and failed later (its picture read again) holds the person's work, which a remount would drop.
+	const standing = $derived(`${task.state}\u0000${task.assignee ?? ''}`);
+	let readUnder = untrack(() => standing);
+	/** The viewer's mount: a new one reads the item's media and annotations again. */
+	let reading = $state(0);
+	$effect(() => {
+		if (status !== 'failed' || standing === readUnder) return;
+		if (loaded || controller.dirty) return;
+		readUnder = standing;
+		status = 'loading';
+		failure = '';
+		refusal = null;
+		untrack(() => (reading += 1));
+	});
 	const count = $derived(controller.rows.length);
 	const statusText = $derived(
 		status === 'loading'
@@ -333,6 +353,10 @@
 	let cursor = $state<{ x: number; y: number } | null>(null);
 	let pressed = $state(false);
 	let focused = $state(false);
+	/** Whether the keyboard drives the canvas now, so its cursor is drawn: from a focus the keyboard brought (Tab), an
+	 *  arrow or a Space, until a pointer presses on the canvas or the focus leaves it. A canvas focused by a click, or
+	 *  given the focus back after a tool was chosen, shows no cursor nobody is using. */
+	let keyboarding = $state(false);
 
 	const cursorOnScreen = $derived.by(() => {
 		void controller.viewport;
@@ -341,14 +365,26 @@
 		return ctx.interaction.worldToScreen(cursor.x, cursor.y);
 	});
 
-	function onCanvasFocus(): void {
+	/** Whether the keyboard drove the canvas when it last lost the focus: `refocus` hands the focus back as it was, which
+	 *  `:focus-visible` cannot tell (after a key in the picker it is on for any focus a script gives). */
+	let keyboardedBefore = false;
+	/** Set by `refocus` for the focus it gives: whether that focus is the keyboard's. */
+	let returning: boolean | null = null;
+
+	function onCanvasFocus(e: FocusEvent): void {
 		focused = true;
+		if (returning !== null) keyboarding = returning;
+		else if (e.currentTarget instanceof HTMLElement && e.currentTarget.matches(':focus-visible'))
+			keyboarding = true;
+		returning = null;
 		const image = controller.ctx?.image;
 		if (cursor === null && image) cursor = { x: image.imageWidth / 2, y: image.imageHeight / 2 };
 	}
 
 	function onCanvasBlur(): void {
 		focused = false;
+		keyboardedBefore = keyboarding;
+		keyboarding = false;
 		// A press does not outlive the focus that made it.
 		if (pressed && cursor) controller.ctx?.interaction.pointerAt('up', cursor.x, cursor.y);
 		pressed = false;
@@ -382,6 +418,7 @@
 				y: Math.min(Math.max(at.y + arrow[1] * step * times, 0), image.imageHeight),
 			};
 			cursor = next;
+			keyboarding = true;
 			if (pressed) interaction.pointerAt('move', next.x, next.y);
 			return;
 		}
@@ -389,6 +426,7 @@
 			e.preventDefault();
 			e.stopPropagation();
 			if (!cursor || gesture === 'view') return;
+			keyboarding = true;
 			if (gesture === 'click') {
 				interaction.pointerAt('down', cursor.x, cursor.y);
 				interaction.pointerAt('up', cursor.x, cursor.y);
@@ -402,7 +440,9 @@
 			return;
 		}
 		if (e.key === 'Escape' && pressed) {
-			// Cancel the held gesture: the tool's own Escape drops it, and the press is let go.
+			// Cancel the held gesture: the tool's own Escape drops it, a press still a click picks nothing, and the press is
+			// let go.
+			controller.ctx?.interaction.giveUpClick();
 			pressed = false;
 			return;
 		}
@@ -425,6 +465,7 @@
 	let regionEl = $state<HTMLDivElement | null>(null);
 	/** Back to the canvas once the picker closes, so the next key draws or moves rather than going nowhere. */
 	function refocus(): void {
+		returning = keyboardedBefore;
 		// The image canvas's region, or on a recording or a video the temporal canvas, whose keys play and step.
 		(
 			regionEl ??
@@ -432,6 +473,8 @@
 				'[data-testid="temporal-canvas"], [data-testid="text-canvas"]',
 			)
 		)?.focus();
+		// The focus event ran inside `focus()`; a canvas that was focused already, or another, took none.
+		returning = null;
 	}
 	let viewerEl = $state<HTMLDivElement | null>(null);
 
@@ -602,74 +645,13 @@
 	<div class="flex h-full w-full flex-col" bind:this={viewerEl}>
 		<ClassificationBar {controller} />
 		<div class="relative min-h-0 w-full flex-1">
-			{#if media.kind === 'text'}
-				<TextCanvas
-					{controller}
-					{annotationsUrl}
-					documentText={media.text}
-					{itemName}
-					onload={() => {
-						status = 'loaded';
-						onLoaded();
-					}}
-					onerror={(message, code) => {
-						status = 'failed';
-						failure = message;
-						if (code === 422) refusal = message;
-					}}
-				/>
-			{:else if media.kind !== 'image'}
-				<TemporalCanvas
-					{controller}
-					kind={media.kind}
-					mediaUrl={media.url}
-					renewMedia={media.renew}
-					currentMedia={media.current}
-					mediaDueIn={media.dueIn}
-					{annotationsUrl}
-					dataset={media.dataset}
-					docId={media.docId}
-					parts={media.parts}
-					turns={media.turns}
-					focus={media.focus}
-					{itemName}
-					onload={() => {
-						status = 'loaded';
-						onLoaded();
-					}}
-					onerror={(message, code) => {
-						status = 'failed';
-						failure = message;
-						if (code === 422) refusal = message;
-					}}
-				/>
-			{:else}
-				<!-- The canvas region: focusable, named, and described by what its keys do. The shapes on it are also reached
-			     as rows of the review list beside it. `application` is the WAI-ARIA role of a widget that takes its own
-			     keys, which Svelte's a11y check counts as non-interactive. -->
-				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-				<!-- The focus ring is drawn on a layer over the picture: a ring on the region itself is painted under its
-				     canvas, and showed only where the picture left the canvas clear. -->
-				<div
-					class="after:ring-ring absolute inset-0 outline-none after:pointer-events-none after:absolute after:inset-0 after:z-10 after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-inset"
-					bind:this={regionEl}
-					role="application"
-					aria-label={`Labeling canvas: ${itemName}`}
-					aria-describedby="canvas-keys"
-					aria-roledescription="drawing canvas"
-					tabindex="0"
-					data-testid="canvas-region"
-					aria-busy={!ready}
-					data-ready={ready ? 'true' : 'false'}
-					data-pressed={pressed ? 'true' : 'false'}
-					onfocus={onCanvasFocus}
-					onblur={onCanvasBlur}
-					onkeydown={onCanvasKeydown}
-				>
-					<ImageViewer
-						imageUrl={media.url}
-						{annotationsUrl}
+			{#key reading}
+				{#if media.kind === 'text'}
+					<TextCanvas
 						{controller}
+						{annotationsUrl}
+						documentText={media.text}
+						{itemName}
 						onload={() => {
 							status = 'loaded';
 							onLoaded();
@@ -680,20 +662,84 @@
 							if (code === 422) refusal = message;
 						}}
 					/>
-					{#if focused && cursorOnScreen}
-						<span
-							class={cn(
-								'pointer-events-none absolute z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2',
-								pressed ? 'border-primary bg-primary/30' : 'border-primary',
-							)}
-							style:left={`${cursorOnScreen.x}px`}
-							style:top={`${cursorOnScreen.y}px`}
-							data-testid="canvas-cursor"
-						></span>
-					{/if}
-				</div>
-				<p id="canvas-keys" class="sr-only">{keyHelp}</p>
-			{/if}
+				{:else if media.kind !== 'image'}
+					<TemporalCanvas
+						{controller}
+						kind={media.kind}
+						mediaUrl={media.url}
+						renewMedia={media.renew}
+						currentMedia={media.current}
+						mediaDueIn={media.dueIn}
+						{annotationsUrl}
+						dataset={media.dataset}
+						docId={media.docId}
+						parts={media.parts}
+						turns={media.turns}
+						focus={media.focus}
+						{itemName}
+						onload={() => {
+							status = 'loaded';
+							onLoaded();
+						}}
+						onerror={(message, code) => {
+							status = 'failed';
+							failure = message;
+							if (code === 422) refusal = message;
+						}}
+					/>
+				{:else}
+					<!-- The canvas region: focusable, named, and described by what its keys do. The shapes on it are also reached
+			     as rows of the review list beside it. `application` is the WAI-ARIA role of a widget that takes its own
+			     keys, which Svelte's a11y check counts as non-interactive. -->
+					<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+					<!-- The focus ring is drawn on a layer over the picture: a ring on the region itself is painted under its
+				     canvas, and showed only where the picture left the canvas clear. -->
+					<div
+						class="after:ring-ring absolute inset-0 outline-none after:pointer-events-none after:absolute after:inset-0 after:z-10 after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-inset"
+						bind:this={regionEl}
+						role="application"
+						aria-label={`Labeling canvas: ${itemName}`}
+						aria-describedby="canvas-keys"
+						aria-roledescription="drawing canvas"
+						tabindex="0"
+						data-testid="canvas-region"
+						aria-busy={!ready}
+						data-ready={ready ? 'true' : 'false'}
+						data-pressed={pressed ? 'true' : 'false'}
+						onfocus={onCanvasFocus}
+						onblur={onCanvasBlur}
+						onpointerdowncapture={() => (keyboarding = false)}
+						onkeydown={onCanvasKeydown}
+					>
+						<ImageViewer
+							imageUrl={media.url}
+							{annotationsUrl}
+							{controller}
+							onload={() => {
+								status = 'loaded';
+								onLoaded();
+							}}
+							onerror={(message, code) => {
+								status = 'failed';
+								failure = message;
+								if (code === 422) refusal = message;
+							}}
+						/>
+						{#if focused && keyboarding && cursorOnScreen}
+							<span
+								class={cn(
+									'pointer-events-none absolute z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2',
+									pressed ? 'border-primary bg-primary/30' : 'border-primary',
+								)}
+								style:left={`${cursorOnScreen.x}px`}
+								style:top={`${cursorOnScreen.y}px`}
+								data-testid="canvas-cursor"
+							></span>
+						{/if}
+					</div>
+					<p id="canvas-keys" class="sr-only">{keyHelp}</p>
+				{/if}
+			{/key}
 			{#if refusal}
 				<div
 					class="bg-background/95 absolute inset-0 z-20 flex flex-col items-center justify-center gap-1 p-6 text-center text-sm"

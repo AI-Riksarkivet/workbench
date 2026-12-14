@@ -18,6 +18,7 @@ import {
 	truthOf,
 	watchPlaying,
 } from './films';
+import { EDGE } from './ports';
 import { expect, test, person, signIn, watchCsp } from './session';
 
 // A video on path A′ (ADR 0045, `#lib/media/video`): its frames read from the file by mediabunny, decoded by WebCodecs
@@ -320,6 +321,57 @@ test('a file the browser says it has no decoder for keeps the element’s path, 
 	);
 	await expect(frame(page).getByTestId('no-picture')).toHaveCount(0);
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+});
+
+test('a read of the work that fails once the item loaded, taken by someone else meanwhile, opens nothing anew and keeps the unsaved box', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotations\//,
+		'the test fails the work’s read the stage makes again',
+	);
+	const who = person('Annotator');
+	await signIn(context, who);
+	await open(page, 'broken.mp4', '1/30');
+	const box = await frame(page).boundingBox();
+	if (!box) throw new Error('the frame has no box');
+	await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+	await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.35);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.55, { steps: 4 });
+	await page.mouse.up();
+	await page.keyboard.press('2');
+	const objects = page.getByTestId('time-strip').locator('[data-row="objects"]');
+	await expect(objects).toHaveAttribute('data-markers', '1');
+
+	// Someone else takes the item: the page reads it again, and the canvas keeps the unsaved box.
+	const taken = await page.request.post(
+		`${EDGE}/api/viewer/__taken?${new URLSearchParams({ sub: who.sub, task: 'films-t1' })}`,
+	);
+	expect(taken.ok()).toBe(true);
+	await expect(page.getByText('the ones you had not saved cannot be saved')).toBeVisible();
+	await expect(objects).toHaveAttribute('data-markers', '1');
+
+	// The decoder gives up two seconds on: the stage is made again for the element's path, and its read of the work
+	// fails.
+	let reads = 0;
+	await page.route('**/api/annotations/**', (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		reads += 1;
+		return route.fulfill({ status: 503, json: { detail: 'the annotator is restarting' } });
+	});
+	await page.keyboard.press('Shift+ArrowRight');
+	await page.keyboard.press('Shift+ArrowRight');
+	await expect(frame(page)).toHaveAttribute('data-path', 'element');
+	await expect(page.getByTestId('annotate-status')).toContainText('the annotator is restarting');
+	// Read once, by the stage made again: the item, which loaded, is not opened anew (a read more) under the box the
+	// person has not saved, which the canvas still holds. The half second is the time a remount would take to read.
+	await page.waitForTimeout(500);
+	expect(reads).toBe(1);
+	await expect(page.getByText('the ones you had not saved cannot be saved')).toBeVisible();
 });
 
 test('a lost GPU device draws the frame shown again on a new one, with no reload', async ({

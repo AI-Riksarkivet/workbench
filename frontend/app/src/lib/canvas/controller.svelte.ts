@@ -125,11 +125,14 @@ export interface CanvasNotice {
 	text: string;
 }
 
+/** What a brush stroke commits: a raster mask, or the polygon traced around it. */
+const BRUSH_OUTPUTS = ['mask', 'polygon'] as const;
+
 export interface BrushOptions {
 	radius: number;
 	erasing: boolean;
 	maskMode: 'instance' | 'semantic';
-	output: 'mask' | 'polygon';
+	output: (typeof BRUSH_OUTPUTS)[number];
 }
 
 /** Display-only image adjustments (1 = neutral on every axis) — see `imageAdjust`. */
@@ -524,6 +527,18 @@ export class AnnotatorController implements Zoomable {
 		return { at: idx < 0 ? 0 : idx + 1, of };
 	});
 
+	/** What the annotation `id` is called where the inspector names another than the one it shows (a link's other end):
+	 *  a track by its class and number, as the list names it, any other by its class, or its kind without one, and its
+	 *  number in the review list, as the inspector's heading numbers it. */
+	shapeName(id: string): string {
+		const at = this.reviewQueue.findIndex((r) => r.id === id);
+		const row = this.reviewQueue[at];
+		if (row === undefined) return 'a removed annotation';
+		if (row.group !== '' && this.tracks.some((t) => t.group === row.group))
+			return this.trackName(row.group);
+		return `${row.label || row.shape || 'annotation'} #${at + 1}`;
+	}
+
 	/** The label-class palette — distinct non-empty labels present in the data, so
 	 *  "quick label" needs no hardcoded class list (data-derived, like the groups). */
 	// The quick-label palette — drawn-shape classes only. Chunk TAG rows (shape_type=
@@ -764,6 +779,16 @@ export class AnnotatorController implements Zoomable {
 
 	/** Engine tool names the rail may show, or null for "no restriction". */
 	readonly allowedTools = $derived(engineToolsFor(this.allowedShapeTypes));
+
+	/** What the brush may commit on the open task, by the rule its submit is held to (`validate_against_ontology`, the
+	 *  picker's `classesFor`): a mask only where a class takes masks, a traced polygon only where one takes polygons;
+	 *  either on an unconstrained task. A brush offered on a polygon-only task commits polygons, so no mask is drawn that
+	 *  no class could ever take. */
+	readonly brushOutputs = $derived(
+		BRUSH_OUTPUTS.filter(
+			(output) => this.allowedTools === null || this.allowedShapeTypes.includes(output),
+		),
+	);
 
 	/** Whether this task wants TEXT SPANS at all.
 	 *
@@ -1040,7 +1065,10 @@ export class AnnotatorController implements Zoomable {
 		if (this.mode === 'view') this.setTool('select');
 	}
 	setBrushOptions(patch: Partial<BrushOptions>): void {
-		this.brushOptions = { ...this.brushOptions, ...patch };
+		// An output the task's classes cannot take is not chosen; the rest of the change is.
+		const { output, ...rest } = patch;
+		const allowed = output !== undefined && this.brushOutputs.includes(output);
+		this.brushOptions = { ...this.brushOptions, ...rest, ...(allowed ? { output } : {}) };
 		this.ctx?.interaction.setBrushOptions(this.brushOptions);
 	}
 
@@ -3093,6 +3121,9 @@ export class AnnotatorController implements Zoomable {
 	configure(ontology: TaskOntology | undefined): void {
 		const classes = ontology?.classes ?? [];
 		this.allowedShapeTypes = ontologyTools(ontology);
+		const [output] = this.brushOutputs;
+		if (output !== undefined && !this.brushOutputs.includes(this.brushOptions.output))
+			this.setBrushOptions({ output });
 		this.relationNames = (ontology?.relations ?? []).map((r) => r.name);
 		this.textSpanClasses = classes.filter((c) => c.tools.includes('text')).map((c) => c.name);
 		this.tagClasses = classes.filter((c) => c.tools.includes('tag')).map((c) => c.name);

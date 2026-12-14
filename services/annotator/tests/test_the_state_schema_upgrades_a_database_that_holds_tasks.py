@@ -45,6 +45,7 @@ from annotator.projects.models import AnnotationProject, ProjectState, Shape, Ta
 from annotator.state.migrate import MIGRATION_LOCK, MigrationRefused
 from annotator.state.store import AnnotatorStore
 from annotator.text import MAX_ID
+from tests.annotator_state import stored_work
 from tests.postgres import StateDatabase
 
 
@@ -242,7 +243,7 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
         submitted_that_day = ids(date="submitted", since="2026-11-10T00:00:00Z", until="2026-11-11T00:00:00Z")
         listed = client.get("/projects", params={"tenant": "acme"})
         read = client.get("/projects/p1")
-        draft = client.get("/tasks/b-submitted/draft")
+        draft = stored_work(client, "b-submitted")
 
     assert stamped == [("b-submitted", LABEL_FORMAT_VERSION), ("c-no-offset", LABEL_FORMAT_VERSION)], (
         "a draft the earlier release wrote is in this release's label format after the migration"
@@ -306,10 +307,10 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
     }, "each draft the earlier release wrote answers its work from the column the upgrade added"
     untouched = next(d for d in whole["details"] if d["task_id"] == "a-untouched")
     assert (len(untouched["source"]["keys"]), len(untouched["source"]["where"])) == (70, 600)
-    assert (listed.status_code, read.status_code, draft.status_code) == (200, 200, 200), (listed.text[:200], read.text[:200], draft.text[:200])
+    assert (listed.status_code, read.status_code) == (200, 200), (listed.text[:200], read.text[:200])
     assert [p["ontology"]["classes"][0]["colour"] for p in listed.json()["projects"]] == ["c" * 100]
     assert read.json()["project"]["ontology"]["classes"][0]["colour"] == "c" * 100
-    assert [(link["from_shape"], link["to_shape"], len(link["name"])) for link in draft.json()["links"]] == [("s1", LONG_ID, 600)]
+    assert [(link["from_shape"], link["to_shape"], len(link["name"])) for link in draft["links"]] == [("s1", LONG_ID, 600)]
 
 
 @pytest.mark.parametrize("state_database", ["bare"], indirect=True)

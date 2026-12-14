@@ -378,7 +378,7 @@ def test_a_tag_batch_tags_only_the_units_of_the_task_it_names(door: _Door, openf
 def test_two_replicas_of_one_item_each_keep_their_own_work_and_only_a_reviewer_reads_both(door: _Door, openfga_store: OpenFgaStore) -> None:
     """A consensus item is two tasks over one unit, each an annotator's own: fay's and rita's saves land in their own
     task's draft, and each task's read, save and delete reach only its own rows. Fay may view rita's task, as everyone on
-    the project may, and is still refused rita's rows and draft; rex, a reviewer, reads both versions apart."""
+    the project may, and is still refused rita's rows; rex, a reviewer, reads both versions apart."""
     project = _create(door, "alice").json()["project_id"]
     openfga_store.write(
         ("user:keycloak~fay", "annotator", f"project:{project}"),
@@ -395,14 +395,11 @@ def test_two_replicas_of_one_item_each_keep_their_own_work_and_only_a_reviewer_r
     across = _save(door, "rita", project, task="g1-r2", deletes=["fay-box"], base_version=second.json()["version"])
 
     peeked_rows = _read(door, "fay", project, task="g1-r2")
-    peeked_draft = door.as_("fay").get("/tasks/g1-r2/draft")
 
     assert _rows(door, project, task="g1-r1", person="rex") == ["fay-box"]
     assert _rows(door, project, task="g1-r2", person="rex") == ["rita-box"]
-    assert [s["shape_id"] for s in door.as_("rex").get("/tasks/g1-r2/draft").json()["shapes"]] == ["rita-box"]
     refusal = "you may not read this replica's work: only its annotator, or someone who may review it"
     assert (peeked_rows.status_code, peeked_rows.json()["detail"]) == (403, refusal)
-    assert (peeked_draft.status_code, peeked_draft.json()["detail"]) == (403, refusal)
     assert across.status_code == 404, across.text
     assert across.json()["detail"] == "annotation(s) ['fay-box'] are not this task's rows of its unit"
 

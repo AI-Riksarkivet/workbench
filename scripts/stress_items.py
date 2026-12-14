@@ -336,7 +336,7 @@ def main() -> None:
     print(f"project {project['title']} ({project_id}) in organisation {ORG}, {'made now' if made else 'found from an earlier run'}:")
     for item in stress:
         task_id = task_ids[item.name]
-        done = fill(annotator, task_id, item)
+        done = fill(annotator, project_id, task_id, item)
         sent = "sent now" if task_id in receipt["task_ids"] else "already in the project"
         print(f"  {item.what}: {sent}, {done}\n    {args.base}/projects/{quote(project_id)}/tasks/{quote(task_id)}?perf=1")
 
@@ -366,10 +366,15 @@ def stress_project(annotator: httpx.Client) -> tuple[dict, bool]:
     return project, True
 
 
-def fill(annotator: httpx.Client, task_id: str, item: StressItem) -> str:
-    """Give the item its annotations unless its work holds them already; what was done, in words."""
-    draft = check(annotator.get(f"/tasks/{task_id}/draft"), f"reading {task_id}'s work")
-    held = len(draft["shapes"]) if draft else 0
+def fill(annotator: httpx.Client, project_id: str, task_id: str, item: StressItem) -> str:
+    """Give the item its annotations unless its work holds them already; what was done, in words. The work is read as
+    the canvas reads it, the item's rows at the annotations door."""
+    held = len(
+        rows_of(
+            annotator.get(f"/api/annotations/{item.key}", params={"project": project_id, "task": task_id, "dataset": item.dataset}),
+            f"reading {task_id}'s work",
+        )
+    )
     if held == len(item.rows):
         return f"its {held:,} annotations already there"
     if held != 0:

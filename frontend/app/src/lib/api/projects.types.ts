@@ -704,7 +704,7 @@ export const SendReceiptSchema = v.object({
 });
 export type SendReceipt = v.InferOutput<typeof SendReceiptSchema>;
 
-export const DraftSchema = v.object({
+const DraftSchema = v.object({
 	task_id: v.string(),
 	project_id: v.string(),
 	author: v.string(),
@@ -723,8 +723,6 @@ export const DraftSchema = v.object({
 	/** The label format the draft is written in, which a reader checks (`@workbench/labeling/label-format`). */
 	format_version: v.number(),
 });
-
-export type Draft = v.InferOutput<typeof DraftSchema>;
 
 /** What an import did: shapes and links appended to the task's draft. */
 export const DraftImportSchema = v.object({

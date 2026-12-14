@@ -2,12 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Table, Utf8, tableToIPC, vectorFromArray } from 'apache-arrow';
 import { LABEL_FORMAT } from '@workbench/labeling/label-format';
 import { moveLayer, readLayer } from './annotations.api.ts';
-import { fetchDraft } from './projects.api.ts';
 import { setServices } from './services.ts';
 
-// The app's readers of the label format: the canvas's read of a task's work moved by the rows changed since a revision
-// (`?since=`), read at the label format it names and never merged into a layer of another, and a task's draft (the
-// compare panel's read), refused in the same words when it names another.
+// The app's reader of the label format: the canvas's read of a task's work moved by the rows changed since a revision
+// (`?since=`), read at the label format it names and never merged into a layer of another.
 
 setServices({ annotator: '/api/annotator', viewer: '/api/viewer', search: '/api/search' });
 
@@ -58,32 +56,6 @@ describe('moveLayer', () => {
 			ok: false,
 			status: 502,
 			detail: `the annotator answered a table that is label format 999, and this page reads label format ${VERSION}: reload the page`,
-		});
-	});
-});
-
-describe('fetchDraft', () => {
-	it('refuses a draft naming another label format than the page reads, in the words a table is refused in', async () => {
-		vi.stubGlobal(
-			'fetch',
-			vi.fn(async () =>
-				Response.json({
-					task_id: 't1',
-					project_id: 'p1',
-					author: 'ada',
-					shapes: [],
-					links: [],
-					revision: 1,
-					origin: 'human',
-					format_version: 999,
-				}),
-			),
-		);
-
-		expect(await fetchDraft('t1')).toEqual({
-			ok: false,
-			status: 502,
-			detail: `the annotator answered a draft that is label format 999, and this page reads label format ${VERSION}: reload the page`,
 		});
 	});
 });
