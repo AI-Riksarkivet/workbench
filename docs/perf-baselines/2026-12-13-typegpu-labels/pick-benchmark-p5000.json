@@ -1,0 +1,26 @@
+{
+	"case": "pick-benchmark-p5000",
+	"what": "1000 picks back to back, five times, over the label table of the item of 5,000 shapes, at a scale of 0.75 CSS pixels to an image unit",
+	"commit": "f0c5f259",
+	"uncommittedChanges": true,
+	"base": "http://127.0.0.1:8910",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"benchmark": {
+		"numRows": 5000,
+		"columnsMs": 3.299999713897705,
+		"indexMs": 4.100000381469727,
+		"tolerance": 6.666666666666667,
+		"rounds": [
+			3.5999999046325684,
+			2.9000000953674316,
+			1.799999713897705,
+			1.4000000953674316,
+			1.3000001907348633
+		],
+		"found": 15515
+	}
+}

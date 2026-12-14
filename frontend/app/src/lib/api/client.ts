@@ -85,8 +85,57 @@ export function htuOf(url: string, here: string | null = origin()): string | nul
 	return parsed.href;
 }
 
+/** How long credentials signed ahead are used: well inside the window a service takes a proof's `iat` in (60 s by
+ *  default, `WORKBENCH_DPOP_WINDOW_SECONDS`). */
+const PREPARED_MS = 30_000;
+
+/** Credentials signed ahead for one request, used once (a proof is taken once) by a `keepalive` request to the same
+ *  `htu` and method while fresh (`prepareCredentials`). */
+let prepared: { htu: string; method: string; credentials: Credentials | null; at: number } | null =
+	null;
+
+/**
+ * Sign, now, the credentials of one request a closing page will send to `url`: a page's last request is sent from its
+ * `pagehide`, after which the browser runs no more of its work, so the request must leave in that same task, and a DPoP
+ * proof is signed by WebCrypto, which answers later. A `keepalive` request to `url` takes them (once) instead of signing,
+ * and so leaves at once. Signed again when the ones held are older than half their use.
+ */
+export async function prepareCredentials(url: string, method = 'POST'): Promise<void> {
+	const htu = htuOf(url);
+	if (htu === null) return;
+	if (
+		prepared?.htu === htu &&
+		prepared.method === method &&
+		Date.now() - prepared.at < PREPARED_MS / 2
+	)
+		return;
+	const credentials = await signer(htu, method);
+	if (credentials === ENDED) return;
+	prepared = { htu, method, credentials, at: Date.now() };
+}
+
+/** Whether fresh credentials signed ahead for a request to `url` with `method` are held. */
+export function preparedFor(url: string, method = 'POST'): boolean {
+	const htu = htuOf(url);
+	return (
+		htu !== null &&
+		prepared?.htu === htu &&
+		prepared.method === method &&
+		Date.now() - prepared.at < PREPARED_MS
+	);
+}
+
+/** The credentials signed ahead for `htu` and `method`, taken, or undefined when none fresh are held. */
+function takePrepared(htu: string, method: string): Credentials | null | undefined {
+	const held = prepared;
+	if (held === null || held.htu !== htu || held.method !== method) return undefined;
+	prepared = null;
+	return Date.now() - held.at < PREPARED_MS ? held.credentials : undefined;
+}
+
 /** `fetch` with this tab's credentials, a DPoP proof signed for this one request where the token is bound, and only
- *  to this origin. */
+ *  to this origin. A `keepalive` request with credentials signed ahead (`prepareCredentials`) calls `fetch` before this
+ *  function first waits, so it leaves in the task that sent it. */
 export async function authorizedFetch(input: string, init: RequestInit = {}): Promise<Response> {
 	const headers = new Headers(init.headers);
 	const method = (init.method ?? 'GET').toUpperCase();
@@ -94,7 +143,8 @@ export async function authorizedFetch(input: string, init: RequestInit = {}): Pr
 	let signed = false;
 	let ended = false;
 	if (htu !== null && !headers.has('authorization')) {
-		const credentials = await signer(htu, method);
+		const ready = init.keepalive === true ? takePrepared(htu, method) : undefined;
+		const credentials = ready !== undefined ? ready : await signer(htu, method);
 		if (credentials === ENDED) ended = true;
 		else if (credentials?.proof) {
 			headers.set('authorization', `DPoP ${credentials.token}`);
@@ -336,7 +386,13 @@ interface WriteOptions {
 	method?: string;
 	key?: WriteKey;
 	signal?: AbortSignal;
+	/** Let the request outlive the page that sent it (a save as the page closes), where its body is within what the
+	 *  browser carries so (64 KiB in all); a larger one is sent as any other. */
+	keepalive?: boolean;
 }
+
+/** The most body a browser carries in a request that outlives its page (the Fetch standard's keepalive quota). */
+const KEEPALIVE_BYTES = 64 * 1024;
 
 /** A write of JSON, waited for up to {@link WRITE_TIMEOUT_MS}. `key` makes a resend converge: the write
  *  goes with `Idempotency-Key`, the same one while an unsettled write of the same body is retried
@@ -354,6 +410,7 @@ export async function writeJSON<T>(
 		method: options.method ?? 'POST',
 		idempotencyKey: options.key?.take(text),
 		signal: options.signal,
+		keepalive: options.keepalive === true && new Blob([text]).size < KEEPALIVE_BYTES,
 	});
 	options.key?.settle(result);
 	return result;
@@ -393,7 +450,13 @@ async function sendWrite<T>(
 		method,
 		idempotencyKey,
 		signal,
-	}: { method: string; idempotencyKey: string | undefined; signal: AbortSignal | undefined },
+		keepalive,
+	}: {
+		method: string;
+		idempotencyKey: string | undefined;
+		signal: AbortSignal | undefined;
+		keepalive: boolean;
+	},
 ): Promise<ApiResult<T>> {
 	let res: Response;
 	try {
@@ -404,6 +467,7 @@ async function sendWrite<T>(
 				...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
 			},
 			body: text,
+			keepalive,
 			signal: signal
 				? AbortSignal.any([timeoutSignal(WRITE_TIMEOUT_MS), signal])
 				: timeoutSignal(WRITE_TIMEOUT_MS),

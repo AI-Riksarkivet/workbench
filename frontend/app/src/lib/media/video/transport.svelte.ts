@@ -15,7 +15,7 @@
  * before the pointer was let go.
  */
 import type { FrameMeter } from '#lib/gpu/frame.ts';
-import type { ImagePlugin } from '#lib/media/image/ImagePlugin.ts';
+import type { ImageView } from '#lib/media/image/ImageView.ts';
 import { seekThrough } from '#lib/media/time/seek.ts';
 import {
 	nearestUnit,
@@ -53,7 +53,7 @@ export interface TransportHost {
 
 /** The stage a video's frames are drawn on, with the readout's meter. */
 interface TransportStage {
-	image: ImagePlugin;
+	image: ImageView;
 	meter: FrameMeter | null;
 }
 

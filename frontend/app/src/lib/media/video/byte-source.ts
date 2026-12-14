@@ -200,14 +200,18 @@ export class LinkBytes {
 				if (r.start <= at && at < r.end && !r.controller.signal.aborted) request = r;
 			request ??= this.#start(at, end, true);
 			const until = Math.min(end, request.end);
-			const arrived = this.#wait(request, until);
+			const arrived = this.#wait(request, at, until);
 			this.#ahead(end);
 			await arrived;
 			if (this.#disposed) throw closed();
 			const reached = request.start + request.got;
+			// An answer shorter than the range asked, ending at or before where this read is (it joined the request before the
+			// server said how much it answers), reads on with a request of its own as soon as the answer says so, whatever
+			// becomes of that answer after: its bytes and its failure are another read's.
+			if (request.span.answered && request.end <= at) continue;
 			if (!request.done || reached >= until) continue;
-			// Ended short of what this read wants. With no bytes for it at all, its failure is the read's, and so is an
-			// answer that brought none; a failure after bringing some is asked once more from where it stopped.
+			// Ended short of what this read wants. With no bytes for it at all, its failure is the read's, and so is an answer
+			// that covered it and brought none; a failure after bringing some is asked once more from where it stopped.
 			if (request.error !== null) {
 				if (reached <= at || retried) throw request.error;
 				retried = true;
@@ -237,12 +241,17 @@ export class LinkBytes {
 		return at;
 	}
 
-	/** Wait until `request` has brought its bytes up to `until`, or ended. */
-	#wait(request: Request, until: number): Promise<void> {
-		if (request.done || request.start + request.got >= until) return Promise.resolve();
+	/** Wait until `request` has brought its bytes up to `until` (or up to its end, where its answer said it ends sooner),
+	 *  or ended, or said it ends at or before `from`, where the read waiting is. */
+	#wait(request: Request, from: number, until: number): Promise<void> {
+		const ready = (): boolean =>
+			request.done ||
+			request.end <= from ||
+			request.start + request.got >= Math.min(until, request.end);
+		if (ready()) return Promise.resolve();
 		return new Promise((resolve) => {
 			const check = (): void => {
-				if (!request.done && request.start + request.got < until) return;
+				if (!ready()) return;
 				request.waiters.delete(check);
 				resolve();
 			};
@@ -344,6 +353,8 @@ export class LinkBytes {
 			request.end = Math.min(request.end, Number(range[2]) + 1);
 			request.span.end = request.end;
 			request.span.answered = true;
+			// A read that joined the request past where the answer now says it ends asks for its own bytes at once.
+			for (const wake of request.waiters) wake();
 			request.bytes = new Uint8Array(request.end - request.start);
 			const reader = answer.body?.getReader();
 			while (reader) {

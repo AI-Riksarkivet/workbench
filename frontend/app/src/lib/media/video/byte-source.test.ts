@@ -375,6 +375,55 @@ describe('LinkBytes', () => {
 		]);
 	});
 
+	it('reads on where the server answers less of a range than asked, for a read that waited on it past where its answer ends', async () => {
+		const source = await opened();
+		door.most = 64 * 1024;
+		door.hold = true;
+		const far = 20 * MiB;
+		const first = source.read(far, far + 100);
+		await until(() => door.open.length === 1);
+		// Inside the range asked, past the part the server will answer: it waits on the same request.
+		const past = source.read(far + 200_000, far + 200_100);
+		door.hold = false;
+		door.release();
+		expect(await first).toEqual(expected(far, far + 100));
+		expect(await past).toEqual(expected(far + 200_000, far + 200_100));
+	});
+
+	it('reads its own bytes, not the failure, for a read that waited on an answer shorter than asked which then failed', async () => {
+		const source = await opened();
+		door.most = 64 * 1024;
+		door.cut = 4096;
+		door.cuts = 1;
+		door.hold = true;
+		const far = 20 * MiB;
+		const first = source.read(far, far + 100);
+		await until(() => door.open.length === 1);
+		// It joins the request, past where the answer will end; the answer then breaks off after its first 4096 bytes.
+		const past = source.read(far + 200_000, far + 200_100);
+		door.hold = false;
+		door.release();
+		expect(await first).toEqual(expected(far, far + 100));
+		expect(await past).toEqual(expected(far + 200_000, far + 200_100));
+	});
+
+	it('asks for its own bytes as soon as the answer it waited on says it ends before them, not once that answer is in', async () => {
+		const source = await opened();
+		door.most = 64 * 1024;
+		door.hold = true;
+		const far = 20 * MiB;
+		const first = source.read(far, far + 100);
+		await until(() => door.open.length === 1);
+		const past = source.read(far + 200_000, far + 200_100);
+		// Each answer brings its first 1000 bytes and no more: the answer the second read waited on never ends.
+		door.stall = 1000;
+		door.hold = false;
+		door.release();
+		expect(await first).toEqual(expected(far, far + 100));
+		await until(() => door.taken.some((t) => t.start === far + 200_000));
+		expect(await past).toEqual(expected(far + 200_000, far + 200_100));
+	});
+
 	it('refuses a read past the file’s end, as it learns the size and at once once it knows it', async () => {
 		const source = new LinkBytes(holder(door, '/film').link);
 		bytes = source;

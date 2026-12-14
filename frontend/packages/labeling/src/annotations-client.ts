@@ -106,6 +106,44 @@ export interface AssistShape {
 	uncertainty?: number | null;
 }
 
+/** A value as Python's `json.dumps` spells it by default: JSON with every character past ASCII escaped as `\uXXXX`. */
+const asciiJson = (value: unknown): string =>
+	JSON.stringify(value).replace(
+		/[\u0080-￿]/g,
+		(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+	);
+
+/**
+ * A row's `metadata` as the annotator keeps it (`annotator.annotations.work.attributes_of`, served by `_metadata`): an
+ * object of attributes whose every value is a string (a number or a boolean as its JSON, a nested value as its JSON text
+ * in Python's spelling, null as ''), keys sorted. The annotator stores and serves that, not what was sent, so a value is
+ * judged against what a row holds in this one form: `{"order":3}` sent is `{"order":"3"}` read, and "Västerås" read is
+ * the same text however its JSON escaped it. Text that is not a JSON object is its own form.
+ */
+export function canonicalMetadata(raw: string): string {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw === '' ? '{}' : raw);
+	} catch {
+		return raw;
+	}
+	if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return raw;
+	const entries = Object.entries(parsed as Record<string, unknown>).map(
+		([key, value]): [string, string] => [
+			key,
+			typeof value === 'string' ? value : value === null ? '' : asciiJson(value),
+		],
+	);
+	entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+	return JSON.stringify(Object.fromEntries(entries));
+}
+
+/** Whether two values of a row's `field` are one as the annotator keeps it: `metadata` in its kept form
+ *  (`canonicalMetadata`), every other field as its text. */
+export function sameFieldValue(field: string, a: string, b: string): boolean {
+	return field === 'metadata' ? canonicalMetadata(a) === canonicalMetadata(b) : a === b;
+}
+
 /** A row's new time: its first and last unit of the item (backend `TemporalEdit`). */
 export interface TemporalEdit {
 	time_start: number;
@@ -136,8 +174,17 @@ export interface SavePayload {
 	base_version: number | null;
 }
 
-/** Assemble the Save payload from the controller's overlays — pure. `resolveId` maps a
- *  row index to its stable annotation id (falls back to the index as a string). */
+/**
+ * Assemble the Save payload from the controller's overlays — pure. The payload names only what changed since the last
+ * save, and only on rows the server can take it on:
+ * - a row drawn since the last save (one of `inserts`) travels as ONE insert carrying everything pending on it (its
+ *   fields, geometry, time and span), and no edit names it;
+ * - a row drawn since the last save and then deleted or undone sends nothing at all: the server never held it, and an
+ *   edit naming it is refused as not the task's row;
+ * - a saved row deleted sends its delete alone, and a field edited back to the row's own value sends nothing.
+ * `resolveId` maps a row index to its annotation id, `saved` says whether the row at an index was read from the server
+ * (not drawn since), and `own` is a saved row's own value of a field.
+ */
 export function buildSavePayload(args: {
 	overrides: ReadonlyMap<string, string>;
 	geoEdits: ReadonlyMap<
@@ -150,37 +197,73 @@ export function buildSavePayload(args: {
 	deletes: string[];
 	version: number | null;
 	resolveId: (index: number) => string | null;
+	saved: (index: number) => boolean;
+	own: (index: number, field: string) => string | null;
 	/** The whole set of links, when they changed since the last save; null when they did not. */
 	links?: ReadonlyArray<{ name: string; from_shape: string; to_shape: string }> | null;
 }): SavePayload {
-	const id = (index: number) => args.resolveId(index) ?? String(index);
+	const deleted = new Set(args.deletes);
+	const inserts = new Map<string, InsertRow>();
+	for (const row of args.inserts) if (!deleted.has(row.id)) inserts.set(row.id, { ...row });
+	const drawn = new Set(args.inserts.map((row) => row.id));
 
-	const byIndex = new Map<number, Record<string, string>>();
+	/** Where an edit of the row at `index` goes: into its insert, onto a saved row by id, or nowhere. */
+	const target = (index: number): { insert: InsertRow } | { id: string } | null => {
+		const id = args.resolveId(index);
+		if (id === null) return null;
+		const insert = inserts.get(id);
+		if (insert) return { insert };
+		if (drawn.has(id) || deleted.has(id) || !args.saved(index)) return null;
+		return { id };
+	};
+
+	const edits = new Map<string, { id: string } & Record<string, string>>();
 	for (const [key, value] of args.overrides) {
 		const sep = key.indexOf(':');
 		const index = Number(key.slice(0, sep));
-		const row = byIndex.get(index) ?? {};
-		row[key.slice(sep + 1)] = value;
-		byIndex.set(index, row);
+		const field = key.slice(sep + 1);
+		const to = target(index);
+		if (to === null) continue;
+		if ('insert' in to) {
+			Object.assign(to.insert, { [field]: value });
+			continue;
+		}
+		if (sameFieldValue(field, value, args.own(index, field) ?? '')) continue;
+		const edit = edits.get(to.id) ?? { id: to.id };
+		edit[field] = value;
+		edits.set(to.id, edit);
+	}
+	const geometry: SavePayload['geometry'] = [];
+	for (const [index, g] of args.geoEdits) {
+		const to = target(index);
+		const at = { x: g.x, y: g.y, width: g.w, height: g.h, polygon: g.polygon ?? [] };
+		if (to === null) continue;
+		if ('insert' in to) Object.assign(to.insert, at);
+		else geometry.push({ id: to.id, ...at });
+	}
+	const temporal: SavePayload['temporal'] = [];
+	for (const [index, time] of args.temporalEdits) {
+		const to = target(index);
+		const at = { time_start: time.time_start, time_end: time.time_end };
+		if (to === null) continue;
+		if ('insert' in to) Object.assign(to.insert, at);
+		else temporal.push({ id: to.id, ...at });
+	}
+	const spans: SavePayload['spans'] = [];
+	for (const [index, span] of args.spanEdits ?? []) {
+		const to = target(index);
+		const at = { char_start: span.char_start, char_end: span.char_end };
+		if (to === null) continue;
+		if ('insert' in to) Object.assign(to.insert, at);
+		else spans.push({ id: to.id, ...at });
 	}
 	return {
-		edits: [...byIndex].map(([index, fields]) => ({ id: id(index), ...fields })),
-		inserts: args.inserts,
-		geometry: [...args.geoEdits].map(([index, g]) => ({
-			id: id(index),
-			x: g.x,
-			y: g.y,
-			width: g.w,
-			height: g.h,
-			polygon: g.polygon ?? [],
-		})),
-		temporal: [...args.temporalEdits].map(([index, s]) => ({ id: id(index), ...s })),
-		spans: [...(args.spanEdits ?? [])].map(([index, s]) => ({
-			id: id(index),
-			char_start: s.char_start,
-			char_end: s.char_end,
-		})),
-		deletes: args.deletes,
+		edits: [...edits.values()],
+		inserts: [...inserts.values()],
+		geometry,
+		temporal,
+		spans,
+		deletes: args.deletes.filter((id) => !drawn.has(id)),
 		...(args.links ? { links: args.links.map((l) => ({ ...l })) } : {}),
 		base_version: args.version,
 	};

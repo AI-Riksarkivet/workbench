@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { vertexBufferFor, writeVertices, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+	import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 	import { d, type RenderPipeline } from '#lib/gpu/core/shaders.ts';
 	import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
 	import { pipelinesCompiled } from '#lib/gpu/core/pipelines.ts';
@@ -247,7 +247,7 @@
 				interleaved[(i - from) * 2 + 1] = yBits[i]!;
 			}
 			// Two float16 a point: four bytes.
-			writeVertices(root, posBuffer, interleaved, from * 4);
+			writeBytes(root, posBuffer, interleaved, from * 4);
 		}
 	}
 
@@ -264,7 +264,7 @@
 		posBuffer = vertexBufferFor(positionLayout, posBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (n > 0) writeVertices(root, posBuffer, interleaved);
+		if (n > 0) writeBytes(root, posBuffer, interleaved);
 	}
 
 	/** Upload the per-point base RGB (the category hue). Always unorm8x4 on the
@@ -289,7 +289,7 @@
 		colorBuffer = vertexBufferFor(colourLayout, colorBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (n > 0) writeVertices(root, colorBuffer, rgba4);
+		if (n > 0) writeBytes(root, colorBuffer, rgba4);
 	}
 
 	/** Upload the per-point state enum. The source is one byte per point; the
@@ -304,7 +304,7 @@
 		stateBuffer = vertexBufferFor(stateLayout, stateBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (n > 0) writeVertices(root, stateBuffer, padded);
+		if (n > 0) writeBytes(root, stateBuffer, padded);
 	}
 
 	/** Fit the camera so the whole point cloud is visible & centred. The data

@@ -1761,6 +1761,7 @@ class AnnotatorStore:
         origin: DraftOrigin = "human",
         reviewing: bool = False,
         lease_seconds: int | None = None,
+        brought_back: Collection[str] = (),
     ) -> Draft:
         """Apply ``change`` to the task's draft in one transaction, bumping its revision and recording it in the history.
 
@@ -1771,10 +1772,21 @@ class AnnotatorStore:
         overwrite each other. ``change`` runs on the draft this transaction read and may refuse (it raises, and nothing
         is written). A save into a claim renews its lease, unless the project's automatic acceptance takes the model's
         proposals it brought, and the item leaves the claim accepted or for a person's check (ADR 0031).
+
+        ``brought_back`` names the ids ``change`` may add again, as the canvas's undo of a deleted shape does: a shape it
+        adds under one of them that the draft does not hold and its kept history last held (`ReverseChange` keeps a
+        removed shape whole) takes that shape's ``created_at`` and ``difficult``. It was first drawn then, and
+        ``difficult`` is the item's import flag, which no person sets on the canvas.
         """
 
-        async def changed(_conn: Connection, current: Draft | None, now: datetime) -> tuple[list[Shape], list[Link]]:
-            return change(current, now)
+        async def changed(conn: Connection, current: Draft | None, now: datetime) -> tuple[list[Shape], list[Link]]:
+            shapes, links = change(current, now)
+            held = {s.shape_id for s in (current.shapes if current else [])}
+            if not (added := [s.shape_id for s in shapes if s.shape_id in brought_back and s.shape_id not in held]):
+                return shapes, links
+            last = await _last_held(conn, task_id, added)
+            kept = {sid: {"created_at": s.created_at, "difficult": s.difficult} for sid, s in last.items()}
+            return [s.model_copy(update=kept[s.shape_id]) if s.shape_id in kept else s for s in shapes], links
 
         async with self._transaction() as conn:
             return await self._write_draft(
@@ -1867,10 +1879,10 @@ class AnnotatorStore:
         if shapes == (current.shapes if current else []) and links == (current.links if current else []):
             # A change that changes nothing writes nothing: no revision, no history slot, no renewed lease.
             return current or Draft(task_id=task_id, project_id=task.project_id, author=author, revision=0, format_version=LABEL_FORMAT_VERSION)
-        shapes, answered = await _admit_proposals(conn, task, current, shapes, now)
+        shapes, answered, returning = await _admit_proposals(conn, task, current, shapes, now)
         acceptance = None
         task.auto_refused = None
-        if arrivals and task.state is TaskState.CLAIMED and auto_accept.accepts(project.auto_accept, current, shapes, answered):
+        if arrivals and task.state is TaskState.CLAIMED and auto_accept.accepts(project.auto_accept, current, shapes, answered, returning):
             # Judged as a submit is: a proposal the item's ontology refuses keeps the item with its holder, who reads why.
             proposed = [ShapeLike.model_validate(s.model_dump()) for s in shapes]
             joined = [LinkLike.model_validate(link.model_dump()) for link in links]
@@ -1933,6 +1945,19 @@ class AnnotatorStore:
         )
 
 
+async def _last_held(conn: Connection, task_id: str, shape_ids: list[str]) -> dict[str, Shape]:
+    """Each of ``shape_ids`` the task's kept history holds removed, as the newest save that removed it found it. An id
+    the draft does not hold changed last in the save that removed it, so its newest kept undo is that one."""
+    rows = await (
+        await conn.execute(
+            "SELECT DISTINCT ON (r ->> 'shape_id') r FROM draft_history h, jsonb_array_elements(h.undo -> 'restore') r "
+            "WHERE h.task_id = %s AND r ->> 'shape_id' = ANY(%s) ORDER BY r ->> 'shape_id', h.revision DESC",
+            (task_id, shape_ids),
+        )
+    ).fetchall()
+    return {shape.shape_id: shape for shape in (Shape.model_validate(row[0]) for row in rows)}
+
+
 def _as_left_by(later: list[ReverseChange], current: Draft) -> bool:
     """Whether ``current`` is the work as an earlier save left it, given the undo of every save since, newest first:
     whether taking them all back leaves the work as it is now. Shapes are compared by id, since an undo puts a removed
@@ -1985,7 +2010,7 @@ async def _issued(conn: Connection, task_id: str, where: Literal["proposal_id", 
 
 async def _admit_proposals(
     conn: Connection, task: Task, before: Draft | None, shapes: list[Shape], now: datetime
-) -> tuple[list[Shape], list[issued.IssuedProposal]]:
+) -> tuple[list[Shape], list[issued.IssuedProposal], set[str]]:
     """``shapes`` with every row a change brings that names a model admitted against what the workbench issued on the
     item (`annotator.projects.issued`): one it never issued is refused, and one a person changed in any field is marked
     so. Every proposal of each answer a change brings a row of is kept as the model's (`model_proposals`), from the issued
@@ -1994,12 +2019,13 @@ async def _admit_proposals(
     again. A proposal the change replaced with the same model's new ones, as asking a model again does, is forgotten
     with the rest of its answer nobody holds, since no person decided it.
 
-    Answered beside the shapes: every proposal of each answer the work holds a row of, what automatic acceptance judges
-    the item by (`annotator.projects.auto_accept.accepts`)."""
+    Answered beside the shapes: every proposal of each answer the work holds a row of, and the proposals the change
+    brings back rather than brings (those `model_proposals` already kept: they were on the item, and a person removed
+    them since), what automatic acceptance judges the item by (`annotator.projects.auto_accept.accepts`)."""
     prior = {s.shape_id: s for s in (before.shapes if before else [])}
     named = [s.shape_id for s in [*shapes, *prior.values()] if issued.claims_a_model(s)]
     if not named:
-        return shapes, []
+        return shapes, [], set()
     records = await _issued(conn, task.task_id, "proposal_id", named)
     claimed = [s for s in shapes if s.shape_id not in prior and issued.claims_a_model(s)]
     admitted = {s.shape_id: s for s in issued.admit(claimed, records, now=now)}
@@ -2007,7 +2033,10 @@ async def _admit_proposals(
     kept = {s.shape_id for s in shapes}
     held = {records[s.shape_id].answer_id for s in shapes if s.shape_id in records}
     answers = await _issued(conn, task.task_id, "answer_id", sorted(held)) if held else {}
+    returning: set[str] = set()
     if admitted:
+        known = await conn.execute("SELECT shape_id FROM model_proposals WHERE task_id = %s AND shape_id = ANY(%s)", (task.task_id, list(admitted)))
+        returning = {str(row[0]) for row in await known.fetchall()}
         asked = {f"{MODEL_SOURCE}{records[sid].model}" for sid in admitted}
         gone = {sid for sid, s in prior.items() if sid not in kept and s.status == PROPOSED and s.source in asked and sid in records}
         if gone:
@@ -2021,7 +2050,7 @@ async def _admit_proposals(
                 "ON CONFLICT (task_id, shape_id) DO NOTHING",
                 [(task.task_id, r.proposal_id, task.project_id, r.model, r.version, r.score, now) for r in answers.values() if r.answer_id in new_answers],
             )
-    return shapes, list(answers.values())
+    return shapes, list(answers.values()), returning
 
 
 async def _update_unstarted(conn: Connection, project_id: str, fields: dict[str, Any]) -> None:

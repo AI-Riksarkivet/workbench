@@ -6,9 +6,18 @@
 	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { perfOpen } from '#lib/gpu/perf.ts';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
+	import type { ImageView } from '#lib/media/image/ImageView.ts';
 	import { tableFromArrays } from 'apache-arrow';
-	import { ArrowDataPlugin, InteractionManager, type PixiContext } from './engine/index.ts';
+	import {
+		AnnotationLayer,
+		InteractionManager,
+		type NameChip,
+		type EngineContext,
+	} from './engine/index.ts';
+	import NameChips from './NameChips.svelte';
+	import { chipWidth } from './chip-width.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
+	import { nextTask } from '#lib/next-task.ts';
 
 	let {
 		imageUrl,
@@ -36,16 +45,21 @@
 	let alive = true;
 	/** The engine this viewer attached the controller to: a viewer mounted again (the page's layout changing) attaches
 	 *  its own, and this one, destroyed after, must not take that away. */
-	let attached: PixiContext | null = null;
+	let attached: EngineContext | null = null;
 	onDestroy(() => {
 		alive = false;
 		if (attached !== null && controller.ctx === attached) controller.detach();
 	});
 
 	let interaction: InteractionManager | undefined;
-	let arrow: ArrowDataPlugin | undefined;
+	let labelLayer: AnnotationLayer | undefined;
 	/** Another replica's shapes while one is compared, under the item's own: drawn only, never hit or edited. */
-	let ghost = $state<ArrowDataPlugin | undefined>(undefined);
+	let ghost = $state<AnnotationLayer | undefined>(undefined);
+	/** The item's own shapes' name chips, and the view they are placed by. */
+	let chips = $state.raw<NameChip[]>([]);
+	let view = $state({ zoom: 1, panX: 0, panY: 0 });
+	let wheelTarget = $state<HTMLElement | null>(null);
+	let stageImage: ImageView | undefined;
 
 	/** A compared shape's colour, by how it stands against the item's own. */
 	const GHOST: Record<string, number> = {
@@ -82,24 +96,32 @@
 	});
 
 	/** Over the picture: the shapes, then the tools; a drag pans only while the pan tool is chosen. */
-	function onready({ app, image, meter }: ImageStageContext): () => void {
-		const compared = new ArrowDataPlugin(app, (kind) => GHOST[kind] ?? 0x94a3b8, {
-			fillAlpha: 0,
-			strokeWidth: 2.5,
-			strokeAlpha: 0.95,
+	function onready({ image, meter, picture }: ImageStageContext): () => void {
+		const compared = new AnnotationLayer(image, picture, {
+			colorFn: (kind) => GHOST[kind] ?? 0x94a3b8,
+			style: { fillAlpha: 0, strokeWidth: 2.5, strokeAlpha: 0.95 },
+			paintAhead: false,
 		});
 		compared.meter = meter;
 		compared.meterName = 'compared';
 		compared.setViewport(image.getViewportBounds());
 		ghost = compared;
-		const shapes = new ArrowDataPlugin(app);
+		const shapes = new AnnotationLayer(image, picture);
 		shapes.meter = meter;
 		shapes.opening = meter ? perfOpen(meter.name) : null;
-		const im = new InteractionManager(app, shapes);
-		arrow = shapes;
+		const im = new InteractionManager(image, picture, shapes);
+		shapes.showChips((next) => (chips = next), chipWidth);
+		// A chip measured before the page's font loaded was measured in the fallback's: chosen again in the font drawn.
+		void document.fonts.ready.then(() => {
+			if (labelLayer === shapes) shapes.measureChipsAgain();
+		});
+		wheelTarget = image.pointerTarget;
+		stageImage = image;
+		view = { zoom: image.scale, panX: image.panX, panY: image.panY };
+		labelLayer = shapes;
 		interaction = im;
 		shapes.setViewport(image.getViewportBounds());
-		const ctx: PixiContext = { app, plugins: { image, arrow: shapes, interaction: im } };
+		const ctx: EngineContext = { image, shapes, interaction: im };
 		// The still, for the magnetic tool's corner maps.
 		im.setImageSource(image.imageElement);
 		// A box is kept within the picture it is drawn on.
@@ -110,16 +132,19 @@
 			shapes.destroy();
 			compared.destroy();
 			interaction = undefined;
-			arrow = undefined;
+			labelLayer = undefined;
 			ghost = undefined;
+			chips = [];
+			wheelTarget = null;
+			stageImage = undefined;
 		};
 	}
 
-	async function loadLayer(ctx: PixiContext): Promise<void> {
+	async function loadLayer(ctx: EngineContext): Promise<void> {
 		try {
 			// With the readout on, the item's opening is timed from the table's bytes arriving, and its first frame waits
 			// from then.
-			const { meter, opening } = ctx.plugins.arrow;
+			const { meter, opening } = ctx.shapes;
 			const loaded = await readLayer(
 				annotationsUrl,
 				undefined,
@@ -130,15 +155,20 @@
 						}
 					: undefined,
 			);
-			if (!alive) return;
+			if (!alive || labelLayer !== ctx.shapes) return;
 			if (!loaded.ok) {
 				// Left unattached: saving over annotations that could not be read would clobber them.
 				onerror?.(loaded.detail, loaded.status);
 				return;
 			}
 			const { table } = loaded.data;
-			ctx.plugins.arrow.load(table);
-			ctx.plugins.arrow.sync();
+			ctx.shapes.load(table);
+			ctx.shapes.sync();
+			// The panels take the rows in a task after the one that drew the shapes' first frame, so neither waits for the
+			// other on an item of thousands.
+			await nextTask();
+			// A stage torn down meanwhile (and set up again) hands over another context, which reads its own rows.
+			if (!alive || labelLayer !== ctx.shapes) return;
 			controller.attach(ctx, loaded.data, annotationsUrl);
 			attached = ctx;
 			onload?.(table.numRows);
@@ -152,12 +182,28 @@
 	url={imageUrl}
 	controls={false}
 	perfName="labeling canvas"
+	perfRebuilds
 	canPan={() => interaction?.currentTool === 'pan'}
 	{onready}
-	onerror={(failure) => onerror?.(failure.message)}
+	onerror={(failure) => {
+		// No device is the stage's own to say, beside its Try again: the item did not fail to load.
+		if (failure.kind === 'load') onerror?.(failure.message);
+	}}
 	onviewport={(bounds) => {
-		arrow?.setViewport(bounds);
+		if (stageImage) view = { zoom: stageImage.scale, panX: stageImage.panX, panY: stageImage.panY };
+		labelLayer?.setViewport(bounds);
 		ghost?.setViewport(bounds);
 		interaction?.updateHandles();
 	}}
-/>
+>
+	<NameChips
+		{chips}
+		zoom={view.zoom}
+		panX={view.panX}
+		panY={view.panY}
+		interactive={controller.activeTool === 'select'}
+		selected={(row) => controller.selectedIndex === row || controller.selectedSet.has(row)}
+		{wheelTarget}
+		onpick={(row) => interaction?.select(row)}
+	/>
+</ImageStage>

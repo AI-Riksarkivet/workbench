@@ -4,11 +4,24 @@
 	// readings with the panel left shut, so taking a reading draws nothing over the canvas. It exists only while `perf=1` is on: a
 	// canvas renders it only when it holds a meter. The meter is read four times a second while it is shown. A press on
 	// it stays its own: the canvas under it (a time strip seeks on a press) never sees it.
+	import { Button } from '@riksarkivet/ui/button';
+	import { ChipButton } from '@riksarkivet/ui/chip';
 	import * as Popover from '@riksarkivet/ui/popover';
+	import { Textarea } from '@riksarkivet/ui/textarea';
 	import { pageReadings, type CanvasReading, type FrameMeter } from './perf.ts';
 	import type { Distribution } from './perf-stats.ts';
 
-	let { meter, class: className }: { meter: FrameMeter; class?: string } = $props();
+	let {
+		meter,
+		class: className,
+		within = null,
+	}: {
+		meter: FrameMeter;
+		class?: string;
+		/** The box the panel stays inside, its own canvas's, so it covers no readout of a canvas beside it (the time
+		 *  strip's, under the picture's); the window when none is given. */
+		within?: Element | null;
+	} = $props();
 
 	let reading = $state.raw<CanvasReading | null>(null);
 	let told = $state<string | null>(null);
@@ -71,11 +84,8 @@
 </script>
 
 <Popover.Root>
+	<!-- The chip is the package's ChipButton; the trigger gives it the popover's props, its own handlers merged in. -->
 	<Popover.Trigger
-		class={[
-			'border-border bg-card/90 text-foreground focus-visible:ring-ring rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-4 tabular-nums shadow-sm backdrop-blur outline-none focus-visible:ring-2',
-			className,
-		]}
 		title={`${ABOUT} Alt and a click copies the readings without opening this.`}
 		onclick={copyFromChip}
 		onpointerdown={(e: PointerEvent) => e.stopPropagation()}
@@ -84,9 +94,23 @@
 		data-frames={reading?.frames ?? 0}
 		data-rebuilds={reading?.rebuilds ?? undefined}
 	>
-		{chip}
+		{#snippet child({ props })}
+			<ChipButton
+				{...props}
+				label={chip}
+				class={['font-mono text-[10px] leading-4 tabular-nums', className]}
+			/>
+		{/snippet}
 	</Popover.Trigger>
-	<Popover.Content class="flex w-80 flex-col gap-2 p-3 text-xs" data-testid="perf-panel">
+	<!-- Beside its chip, inside its own canvas's box where it is given one, and never taller than the room it has there,
+	     scrolling within it. -->
+	<Popover.Content
+		side="left"
+		align="start"
+		collisionBoundary={within ?? undefined}
+		class="flex max-h-(--bits-floating-available-height) w-80 max-w-(--bits-floating-available-width) flex-col gap-2 overflow-y-auto p-3 text-xs"
+		data-testid="perf-panel"
+	>
 		<h3 class="text-sm font-medium">Performance: {meter.name}</h3>
 		<p class="text-muted-foreground">{ABOUT}</p>
 		{#if reading}
@@ -171,7 +195,7 @@
 					{/each}
 				</dd>
 				<dt class="text-muted-foreground">Draw calls</dt>
-				<dd>{reading.drawCalls ?? reading.drawCallsNote ?? '–'}</dd>
+				<dd>{reading.drawCalls ?? '–'}</dd>
 				{#if reading.canvas}
 					<dt class="text-muted-foreground">Canvas</dt>
 					<dd>
@@ -199,22 +223,17 @@
 				</p>
 			{/if}
 		{/if}
-		<button
-			type="button"
-			class="border-border hover:bg-accent focus-visible:ring-ring self-start rounded-md border px-2 py-1 outline-none focus-visible:ring-2"
-			onclick={copy}
-		>
-			Copy readings
-		</button>
+		<Button variant="outline" size="xs" class="self-start" onclick={copy}>Copy readings</Button>
 		{#if told}
 			<p role="status" class="text-muted-foreground">{told}</p>
 		{/if}
 		{#if byHand}
-			<textarea
+			<Textarea
 				readonly
-				class="border-border bg-background h-32 w-full rounded-md border p-1 font-mono text-[10px]"
+				class="h-32 font-mono text-[10px] md:text-[10px]"
 				aria-label="The readings, as JSON"
-				value={byHand}></textarea>
+				value={byHand}
+			/>
 		{/if}
 	</Popover.Content>
 </Popover.Root>

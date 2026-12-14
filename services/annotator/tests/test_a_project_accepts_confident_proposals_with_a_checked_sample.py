@@ -204,6 +204,25 @@ def test_a_proposal_a_person_changed_is_no_longer_the_models_to_accept(client_fo
     assert _task(client)["state"] == "claimed"
 
 
+def test_proposals_a_person_removed_and_brings_back_are_theirs_to_settle_and_never_accepted_by_the_model(client_for: Build) -> None:
+    """The canvas's undo of "Remove all proposals" saves them again by their own ids: they arrived before, so they are
+    not a new arrival (owner, 2026-12-13), and the item stays with its holder to keep or reject them."""
+    client = client_for(None)
+    proposals = _asked(client, _proposal("s0"), _proposal("s1"))
+    version = _save(client, 0, inserts=proposals).json()["version"]
+    version = _save(client, version, deletes=["s0", "s1"]).json()["version"]
+    _auto(client, sample_rate=0.0)
+
+    saved = _save(client, version, inserts=proposals)
+
+    assert (saved.status_code, saved.json()["automatic"]) == (200, None), saved.text
+    task = _task(client)
+    assert (task["state"], task["assignee"], task["auto_acceptance"]) == ("claimed", "anon", None)
+    shapes = client.get("/tasks/t1/draft", params={"project": "p1"}).json()["shapes"]
+    assert [(s["shape_id"], s["status"], s["auto_accepted"]) for s in shapes] == [("s0", "prediction", False), ("s1", "prediction", False)]
+    assert _outcome(client)["accepted_automatically"] == 0
+
+
 def test_an_answer_saved_in_part_is_a_persons_choice_and_what_was_left_out_counts_removed(client_for: Build) -> None:
     client = client_for(None)
     _auto(client, sample_rate=0.0)

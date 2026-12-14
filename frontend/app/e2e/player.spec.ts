@@ -12,7 +12,7 @@ import {
 	type Turn,
 } from './long-recording';
 import { png } from './png';
-import { canvasReading } from './readings';
+import { canvasReading, rebuildsOf } from './readings';
 import { asRecording, LATE_SOUND, refusePlay, serveFilm, serveLateSound } from './recording';
 import { expect, test, person, signIn, watchCsp } from './session';
 
@@ -86,7 +86,7 @@ test('a document’s pages are turned with the buttons and the keys, and each pa
 	await expect(viewer.getByTestId('viewer-title')).toHaveText('A letter from the harbour');
 	await expect(viewer.getByTestId('viewer-position')).toHaveText('Page 1 of 2');
 	const stage = viewer.getByTestId('image-stage');
-	await expect(stage).toHaveAttribute('data-renderer', 'webgpu');
+	await expect(stage).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/);
 	await expect(
 		viewer.getByRole('img', { name: 'A letter from the harbour, page 1 of 2' }),
 	).toBeVisible();
@@ -740,6 +740,62 @@ test('a recording that states less than it plays is spanned by its strip and its
 	).toBeLessThan(2 * step);
 });
 
+test('a press on the strip between the element’s metadata and its saying it can play stays where it was pressed', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await refusePlay(page);
+	// The element states its length and that it can play in one burst of queued events; on a loaded machine a press is
+	// handled between them (measured in the browser suite). Here the element's first `canplay` is held from the page
+	// (stopped on its way down, before the element's own listeners hear it) until the test lets it go, after a press.
+	await page.addInitScript(() => {
+		const held: HTMLMediaElement[] = [];
+		document.addEventListener(
+			'canplay',
+			(event) => {
+				const el = event.target as HTMLMediaElement;
+				if (el.dataset['canplayHeld']) return;
+				el.dataset['canplayHeld'] = 'yes';
+				event.stopImmediatePropagation();
+				held.push(el);
+			},
+			true,
+		);
+		(window as unknown as { releaseCanplay: () => void }).releaseCanplay = () => {
+			for (const el of held.splice(0)) el.dispatchEvent(new Event('canplay'));
+		};
+	});
+	await asRecording(page, 'audio');
+	await page.goto('/datasets/lake~acme%24letters');
+	await open(page, /A letter from the harbour/);
+
+	const viewer = player(page);
+	const element = viewer.locator('audio');
+	const strip = viewer.getByTestId('time-strip');
+	await expect(strip).toHaveAttribute('data-ready', 'true');
+	await expect(element).toHaveAttribute('data-canplay-held', 'yes');
+
+	// A press on the ruler at 20 s takes the playhead there.
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the time strip has no box');
+	const from = Number(await strip.getAttribute('data-from'));
+	const step = Number(await strip.getAttribute('data-pixel-seconds'));
+	const target = 20;
+	await page.mouse.click(box.x + (target - from) / step, box.y + 9);
+	await expect
+		.poll(() => element.evaluate((el: HTMLMediaElement) => el.currentTime))
+		.toBeGreaterThan(target - 2 * step);
+
+	// The element says it can play: the playhead is still where it was pressed. A seek its handler made would be set by
+	// the time the event is handled, so it is read at once.
+	const after = await page.evaluate(() => {
+		(window as unknown as { releaseCanplay: () => void }).releaseCanplay();
+		return document.querySelector<HTMLMediaElement>('audio')?.currentTime ?? Number.NaN;
+	});
+	expect(Math.abs(after - target)).toBeLessThan(2 * step);
+});
+
 async function openLongRecording(
 	page: Page,
 	turns: readonly Turn[],
@@ -1006,7 +1062,7 @@ test('fifty thousand turns over three hours are drawn as blocks that name their 
 	const frames = played.frames - still.frames;
 	expect({
 		calls: played.phases.upload.totalCalls - still.phases.upload.totalCalls,
-		rebuilds: (played.rebuilds ?? 0) - (still.rebuilds ?? 0),
+		rebuilds: rebuildsOf(played) - rebuildsOf(still),
 	}).toEqual({ calls: frames, rebuilds: 0 });
 	expect((played.phases.upload.totalBytes - still.phases.upload.totalBytes) / frames).toBeLessThan(
 		36,
@@ -1026,7 +1082,7 @@ test('fifty thousand turns over three hours are drawn as blocks that name their 
 	// The scroll packed no row again and wrote far less than the rows the GPU holds (36 bytes a turn): the axis and
 	// the few instances that stand for what this view shows too narrow to draw.
 	const scrolled = await canvasReading(page, 'time strip');
-	expect((scrolled.rebuilds ?? 0) - (unscrolled.rebuilds ?? 0)).toBe(0);
+	expect(rebuildsOf(scrolled) - rebuildsOf(unscrolled)).toBe(0);
 	expect(scrolled.phases.upload.totalBytes - unscrolled.phases.upload.totalBytes).toBeLessThan(
 		(turns.length * 36) / 100,
 	);

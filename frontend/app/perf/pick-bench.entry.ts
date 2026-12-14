@@ -32,12 +32,12 @@ function pickBenchmark(bytes: Uint8Array, picks: number, rounds: number, scale: 
 	const index = new ShapeIndex(c.x, c.y, c.width, c.height, c.numRows);
 	const indexMs = performance.now() - began;
 	const names = c.shapeType.names;
-	// Each row as the canvas tests it (`ArrowDataPlugin.pickShape`), with no overlay: every shape's drawing reaching half
-	// its 1.5-unit stroke past it, a keypoint's its 4-pixel marker too; a line by its path, a polygon by its outline,
-	// anything else by its box.
+	// Each row as the canvas tests it (`AnnotationLayer.pickShape`), with no overlay: every shape's drawing reaching half
+	// its 1.5-pixel stroke past it on screen (0.75 / scale image units), a keypoint's its 4-pixel marker too; a line by
+	// its path, a polygon by its outline, anything else by its box.
 	const STROKE_HALF = 0.75;
 	const source: PickSource = {
-		reach: STROKE_HALF + 4 / scale,
+		reach: (STROKE_HALF + 4) / scale,
 		near: (minX, minY, maxX, maxY) => index.search(minX, minY, maxX, maxY),
 		shape: (i: number, out: PickShape) => {
 			out.x = c.x[i]!;
@@ -49,7 +49,7 @@ function pickBenchmark(bytes: Uint8Array, picks: number, rounds: number, scale: 
 			out.end = c.polygon.offsets[i + 1]!;
 			const name = names[c.shapeType.codes[i]!];
 			const length = out.end - out.start;
-			out.reach = STROKE_HALF;
+			out.reach = STROKE_HALF / scale;
 			if (name === 'keypoint' || name === 'point') {
 				out.kind = 'point';
 				out.reach += 4 / scale;

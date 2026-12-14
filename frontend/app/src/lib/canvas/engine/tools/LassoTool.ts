@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import { pointInPolygon } from '../interaction/geometry.js';
 import {
 	type CommitShape,
@@ -7,27 +7,25 @@ import {
 	STROKE_COLOR,
 	type Tool,
 } from '../interaction/types.js';
-import type { ArrowDataPlugin } from '../pixi/ArrowDataPlugin.js';
+import type { AnnotationLayer } from '../layer/AnnotationLayer.js';
 
 const MIN_DIST_SQ = 9; // 3px² — minimum squared distance between sampled points
 
 export class LassoTool implements Tool {
 	readonly name = 'lasso';
-	readonly preview: Graphics;
+	private readonly preview: Draft;
 	private ctx: InteractionContext;
-	private arrowPlugin: ArrowDataPlugin;
+	private shapes: AnnotationLayer;
 	private points: number[] = [];
 	private drawing = false;
 
 	onCommit?: (shape: CommitShape) => void;
 	onLassoComplete?: (indices: number[]) => void;
 
-	constructor(ctx: InteractionContext, arrowPlugin: ArrowDataPlugin) {
+	constructor(ctx: InteractionContext, shapes: AnnotationLayer) {
 		this.ctx = ctx;
-		this.arrowPlugin = arrowPlugin;
-		this.preview = new Graphics();
-		this.preview.label = 'lasso-preview';
-		ctx.app.stage.addChild(this.preview);
+		this.shapes = shapes;
+		this.preview = ctx.draft();
 	}
 
 	onPointerDown(x: number, y: number): boolean {
@@ -79,16 +77,16 @@ export class LassoTool implements Tool {
 	}
 
 	destroy(): void {
-		this.preview.destroy();
+		this.preview.clear();
 	}
 
 	private findAnnotationsInside(): number[] {
 		const lasso = this.points;
 		const results: number[] = [];
-		const n = this.arrowPlugin.getNumRows();
+		const n = this.shapes.getNumRows();
 		for (let i = 0; i < n; i++) {
-			if (!this.arrowPlugin.isVisible(i)) continue;
-			const geo = this.arrowPlugin.getGeometry(i);
+			if (!this.shapes.isVisible(i)) continue;
+			const geo = this.shapes.getGeometry(i);
 			const cx = geo.x + geo.w / 2;
 			const cy = geo.y + geo.h / 2;
 			if (pointInPolygon(cx, cy, lasso)) {
@@ -101,17 +99,14 @@ export class LassoTool implements Tool {
 	private renderPreview(): void {
 		this.preview.clear();
 		if (this.points.length < 4) return;
-		const scale = this.ctx.getViewportScale();
-		// Stroke the path
-		this.preview.poly(this.points, false);
-		this.preview.stroke({
-			color: STROKE_COLOR,
-			width: 1.5 / scale,
-			alpha: 0.8,
+		// The path so far, open, over a light fill of the area it goes round.
+		this.preview.polyline(this.points, false, {
+			stroke: STROKE_COLOR,
+			strokeAlpha: 0.8,
+			width: 1.5,
+			fill: STROKE_COLOR,
+			fillAlpha: 0.04,
 		});
-		// Light fill to show lasso area
-		this.preview.poly(this.points, true);
-		this.preview.fill({ color: STROKE_COLOR, alpha: 0.04 });
 		this.ctx.requestRender();
 	}
 }

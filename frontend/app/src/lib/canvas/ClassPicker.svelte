@@ -21,6 +21,8 @@
 
 	const open = $derived(controller.picker);
 	const offered = $derived(open ? controller.classesForRow(open.index) : []);
+	/** Each class's digit, by name: its place in the whole list, whatever the query leaves shown, as the digits pick. */
+	const keys = $derived(new Map(offered.map((c, i) => [c.name, i + 1])));
 	const shown = $derived(controller.pickerShown);
 	const highlight = $derived(controller.pickerHighlight);
 	let input = $state<HTMLInputElement | null>(null);
@@ -106,7 +108,7 @@
 		</div>
 		<ul id="class-picker-list" class="max-h-64 overflow-y-auto p-1" role="listbox">
 			{#each shown as c, i (c.name)}
-				{@const key = offered.indexOf(c) + 1}
+				{@const key = keys.get(c.name) ?? 0}
 				<li
 					id={`class-option-${i}`}
 					role="option"
@@ -127,7 +129,8 @@
 					></span>
 					<span class="min-w-0 flex-1 truncate">{c.name}</span>
 					{#if c.name === current}<span class="text-muted-foreground text-xs">current</span>{/if}
-					{#if key <= 9}<kbd class="text-muted-foreground font-mono text-xs">{key}</kbd>{/if}
+					{#if key >= 1 && key <= 9}<kbd class="text-muted-foreground font-mono text-xs">{key}</kbd
+						>{/if}
 				</li>
 			{:else}
 				<li class="text-muted-foreground px-2 py-1.5 text-sm">

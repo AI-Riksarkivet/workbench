@@ -11,7 +11,7 @@ import {
 } from 'apache-arrow';
 import { ArrowStore } from '@workbench/explorer-api/store';
 import { describe, expect, it } from 'vitest';
-import { readLabelColumns, textAt, type Codes } from './columns.ts';
+import { appendLabelColumns, readLabelColumns, textAt, type Codes } from './columns.ts';
 
 /** A label table built here, with the columns the annotator's wire table carries that the canvas reads. */
 function labels(
@@ -145,5 +145,35 @@ describe('a label table read as columns', () => {
 			}),
 		);
 		expect([...readLabelColumns(drawn).polygon.values]).toEqual([1, 2, 3, 4, 5, 6]);
+	});
+
+	it('reads only the rows appended to a table it read, into the same columns a whole read gives', () => {
+		const first = labels(FIRST);
+		const held = readLabelColumns(first);
+		const grown = first.concat(labels(SECOND));
+		const appended = appendLabelColumns(held, grown, first.batches.length);
+		const whole = readLabelColumns(grown);
+
+		// The rows it held keep their codes; the appended text is coded after them.
+		expect([...appended.label.codes.subarray(0, 3)]).toEqual([...held.label.codes]);
+		expect([...appended.x]).toEqual([...whole.x]);
+		expect([...appended.polygon.offsets]).toEqual([...whole.polygon.offsets]);
+		expect([...appended.polygon.values]).toEqual([...whole.polygon.values]);
+		for (const column of ['label', 'status', 'shapeType', 'group', 'source'] as const)
+			expect(decode(appended[column])).toEqual(decode(whole[column]));
+		expect(['a', 'b', 'c', 'd'].map((_, i) => textAt(appended.id, i))).toEqual([
+			'a',
+			'b',
+			'c',
+			'd',
+		]);
+		expect([textAt(appended.mask, 1), textAt(appended.mask, 3)]).toEqual([
+			'4113003MN0O031OO',
+			null,
+		]);
+		expect([...appended.maskHeight]).toEqual([...whole.maskHeight]);
+		// The table it held is untouched.
+		expect(held.numRows).toBe(3);
+		expect(decode(held.label)).toEqual(['figure', 'Bildtext å', 'figure']);
 	});
 });

@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import { boundsFromPolygon, snapToPoint } from '../interaction/geometry.js';
 import {
 	type CommitShape,
@@ -13,7 +13,7 @@ const MIN_VERTICES = 3;
 
 export class PolygonTool implements Tool {
 	readonly name = 'polygon';
-	readonly preview: Graphics;
+	private readonly preview: Draft;
 	private ctx: InteractionContext;
 	private points: number[] = [];
 	private cursorX = 0;
@@ -24,9 +24,7 @@ export class PolygonTool implements Tool {
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
-		this.preview = new Graphics();
-		this.preview.label = 'polygon-tool-preview';
-		ctx.app.stage.addChild(this.preview);
+		this.preview = ctx.draft();
 	}
 
 	get isDrawing(): boolean {
@@ -104,7 +102,7 @@ export class PolygonTool implements Tool {
 	}
 
 	destroy(): void {
-		this.preview.destroy();
+		this.preview.clear();
 	}
 
 	private commitPolygon(): void {
@@ -128,35 +126,36 @@ export class PolygonTool implements Tool {
 
 	private renderPreview(): void {
 		this.preview.clear();
-		const scale = this.ctx.getViewportScale();
-		const vertexR = 4 / scale;
 
 		// Solid edges between committed vertices
-		if (this.points.length >= 4) {
-			this.preview.poly(this.points, false);
-			this.preview.stroke({ color: STROKE_COLOR, width: 2 / scale });
-		}
+		this.preview.polyline(this.points, false, { stroke: STROKE_COLOR, width: 2 });
 
-		// Dashed line from last vertex to cursor
-		const lastX = this.points[this.points.length - 2];
-		const lastY = this.points[this.points.length - 1];
-		this.preview.moveTo(lastX!, lastY!);
-		this.preview.lineTo(this.cursorX, this.cursorY);
-		this.preview.stroke({ color: STROKE_COLOR, width: 1 / scale, alpha: 0.5 });
+		// A fainter line from the last vertex to the cursor
+		const lastX = this.points[this.points.length - 2]!;
+		const lastY = this.points[this.points.length - 1]!;
+		this.preview.polyline([lastX, lastY, this.cursorX, this.cursorY], false, {
+			stroke: STROKE_COLOR,
+			strokeAlpha: 0.5,
+			width: 1,
+		});
 
 		// Vertex dots
 		for (let i = 0; i < this.points.length; i += 2) {
-			this.preview.circle(this.points[i]!, this.points[i + 1]!, vertexR);
-			this.preview.fill({ color: HANDLE_FILL });
-			this.preview.stroke({ color: STROKE_COLOR, width: 1.5 / scale });
+			this.preview.circle(this.points[i]!, this.points[i + 1]!, 4, {
+				fill: HANDLE_FILL,
+				stroke: STROKE_COLOR,
+				width: 1.5,
+			});
 		}
 
 		// Snap-to-close highlight on first vertex
 		if (this.isClosable) {
-			const closeR = 8 / scale;
-			this.preview.circle(this.points[0]!, this.points[1]!, closeR);
-			this.preview.fill({ color: STROKE_COLOR, alpha: 0.2 });
-			this.preview.stroke({ color: STROKE_COLOR, width: 2 / scale });
+			this.preview.circle(this.points[0]!, this.points[1]!, 8, {
+				fill: STROKE_COLOR,
+				fillAlpha: 0.2,
+				stroke: STROKE_COLOR,
+				width: 2,
+			});
 		}
 
 		this.ctx.requestRender();

@@ -82,6 +82,7 @@ import {
 	projectRolesOf,
 	permissionsOn,
 	changeWorkElsewhere,
+	isWorkElsewhere,
 	judgeDoor,
 	samplingDoor,
 	moveElsewhere,
@@ -1378,7 +1379,7 @@ Bun.serve({
 			const change = url.searchParams.get('change');
 			const sub = url.searchParams.get('sub') ?? '';
 			const make = async (): Promise<boolean> =>
-				(change === 'tag-letter' || change === 'remove-proposals') &&
+				isWorkElsewhere(change) &&
 				changeWorkElsewhere(sub, url.searchParams.get('task') ?? '', change);
 			// `told=1` is another person's save, which the live streams of the world are told of; without it the change
 			// is one nobody was told of.

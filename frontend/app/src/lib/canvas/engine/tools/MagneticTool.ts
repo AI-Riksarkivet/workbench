@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import Flatbush from 'flatbush';
 import { boundsFromPolygon, snapToPoint } from '../interaction/geometry.js';
 import { detectCorners } from './corners.js';
@@ -24,7 +24,7 @@ import {
  */
 export class MagneticTool implements Tool {
 	readonly name = 'magnetic';
-	readonly preview: Graphics;
+	private readonly preview: Draft;
 	private ctx: InteractionContext;
 
 	// Keypoint index
@@ -45,9 +45,7 @@ export class MagneticTool implements Tool {
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
-		this.preview = new Graphics();
-		this.preview.label = 'magnetic-tool-preview';
-		ctx.app.stage.addChild(this.preview);
+		this.preview = ctx.draft();
 	}
 
 	/** Initialize with image element — detect the corners the cursor will snap to.
@@ -179,7 +177,7 @@ export class MagneticTool implements Tool {
 	}
 
 	destroy(): void {
-		this.preview.destroy();
+		this.preview.clear();
 	}
 
 	private commitPolygon(): void {
@@ -204,42 +202,43 @@ export class MagneticTool implements Tool {
 
 	private renderPreview(): void {
 		this.preview.clear();
-		const scale = this.ctx.getViewportScale();
-		const vertexR = 3 / scale;
 
 		// Polygon edges + preview line to cursor
 		const allPts = this.isClosable ? this.points : [...this.points, this.cursorX, this.cursorY];
-
-		if (allPts.length >= 4) {
-			this.preview.poly(allPts, this.isClosable);
-			this.preview.fill({ color: STROKE_COLOR, alpha: 0.06 });
-			this.preview.stroke({ color: STROKE_COLOR, width: 2 / scale });
-		}
+		this.preview.polyline(allPts, this.isClosable, {
+			stroke: STROKE_COLOR,
+			width: 2,
+			fill: STROKE_COLOR,
+			fillAlpha: 0.06,
+		});
 
 		// Vertex dots
 		for (let i = 0; i < this.points.length; i += 2) {
-			this.preview.circle(this.points[i]!, this.points[i + 1]!, vertexR);
-			this.preview.fill({ color: HANDLE_FILL });
-			this.preview.stroke({ color: STROKE_COLOR, width: 1 / scale });
+			this.preview.circle(this.points[i]!, this.points[i + 1]!, 3, {
+				fill: HANDLE_FILL,
+				stroke: STROKE_COLOR,
+				width: 1,
+			});
 		}
 
 		// Cursor dot (larger when snapped)
 		if (!this.isClosable) {
-			const r = this.isSnapped ? 5 / scale : 3 / scale;
-			this.preview.circle(this.cursorX, this.cursorY, r);
-			this.preview.fill({
-				color: this.isSnapped ? 0x22c55e : STROKE_COLOR,
-				alpha: 0.8,
+			this.preview.circle(this.cursorX, this.cursorY, this.isSnapped ? 5 : 3, {
+				fill: this.isSnapped ? 0x22c55e : STROKE_COLOR,
+				fillAlpha: 0.8,
+				stroke: HANDLE_FILL,
+				width: 1,
 			});
-			this.preview.stroke({ color: HANDLE_FILL, width: 1 / scale });
 		}
 
 		// Close indicator
 		if (this.isClosable) {
-			const r = 6 / scale;
-			this.preview.circle(this.points[0]!, this.points[1]!, r);
-			this.preview.fill({ color: STROKE_COLOR, alpha: 0.2 });
-			this.preview.stroke({ color: STROKE_COLOR, width: 2 / scale });
+			this.preview.circle(this.points[0]!, this.points[1]!, 6, {
+				fill: STROKE_COLOR,
+				fillAlpha: 0.2,
+				stroke: STROKE_COLOR,
+				width: 2,
+			});
 		}
 
 		this.ctx.requestRender();

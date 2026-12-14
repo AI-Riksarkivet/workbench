@@ -104,7 +104,7 @@
 		type TransportHost,
 		type VideoTransport,
 	} from '#lib/media/video/transport.svelte.ts';
-	import { ArrowDataPlugin, InteractionManager, type PixiContext } from '../engine/index.ts';
+	import { AnnotationLayer, InteractionManager, type EngineContext } from '../engine/index.ts';
 	import ClassPicker from '../ClassPicker.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import {
@@ -431,21 +431,21 @@
 
 	// ── a video's frame, through the image stage, and its layer of shapes ──
 	let interaction: InteractionManager | undefined;
-	let arrow: ArrowDataPlugin | undefined;
+	let labelLayer: AnnotationLayer | undefined;
 
 	function onstage(ready: ImageStageContext): () => void {
 		/** What plays the frames this stage draws: the stage is made again when that changes (`playback`). */
 		const playing = transport;
-		const { app, image, meter } = ready;
-		const shapes = new ArrowDataPlugin(app);
+		const { image, meter, picture } = ready;
+		const shapes = new AnnotationLayer(image, picture);
 		shapes.meter = meter;
 		const opening = meter ? perfOpen(meter.name) : null;
 		shapes.opening = opening;
-		const im = new InteractionManager(app, shapes);
-		arrow = shapes;
+		const im = new InteractionManager(image, picture, shapes);
+		labelLayer = shapes;
 		interaction = im;
 		shapes.setViewport(image.getViewportBounds());
-		const ctx: PixiContext = { app, plugins: { image, arrow: shapes, interaction: im } };
+		const ctx: EngineContext = { image, shapes, interaction: im };
 		im.setImageSource(null);
 		// A box is kept within the picture it is drawn on.
 		im.frameOf = () => ({ width: image.imageWidth, height: image.imageHeight });
@@ -489,7 +489,7 @@
 			im.destroy();
 			shapes.destroy();
 			interaction = undefined;
-			arrow = undefined;
+			labelLayer = undefined;
 		};
 	}
 
@@ -1196,11 +1196,15 @@
 						controls
 						fitPadding={8}
 						perfName="labeling canvas (video)"
+						perfRebuilds
 						canPan={() => interaction?.currentTool === 'pan'}
 						onready={onstage}
-						onerror={(failure) => onerror?.(failure.message)}
+						onerror={(failure) => {
+							// No device is the stage's own to say, beside its Try again: the item did not fail to load.
+							if (failure.kind === 'load') onerror?.(failure.message);
+						}}
 						onviewport={(bounds) => {
-							arrow?.setViewport(bounds);
+							labelLayer?.setViewport(bounds);
 							interaction?.updateHandles();
 						}}
 					/>

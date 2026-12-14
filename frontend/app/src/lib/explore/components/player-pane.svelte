@@ -33,6 +33,7 @@
 		PanelRightOpen,
 	} from '@lucide/svelte';
 	import { Button } from '@riksarkivet/ui';
+	import * as Collapsible from '@riksarkivet/ui/collapsible';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -151,16 +152,14 @@
 	const shownLink = $derived(mediaKind === 'image' ? frame : media);
 	const linkFailure = $derived(shownLink?.url === null ? shownLink.detail : null);
 
-	// What the image stage could not do. No WebGPU is the browser's and outlives the picture; a picture that did not
-	// load is that picture's, so a new one clears it.
-	let gpuFailure = $state<string | null>(null);
+	// A picture that did not load is that picture's, so a new one clears it. No WebGPU is said by the stage itself,
+	// which stays in the page beside its Try again, so a device that comes draws it.
 	let pictureFailure = $derived.by((): string | null => {
 		void frame?.url;
 		return null;
 	});
 	function onStageError(failure: ImageStageFailure): void {
-		if (failure.kind === 'gpu') gpuFailure = failure.message;
-		else pictureFailure = failure.message;
+		if (failure.kind === 'load') pictureFailure = failure.message;
 	}
 
 	/** Read again everything the pane shows for the hit: its media link, its parts and its speaker turns. */
@@ -460,8 +459,13 @@
 		const el = mediaEl;
 		const start = view.time(hit)?.start ?? 0;
 		let cancelled = false;
+		// Once, at whichever of `loadedmetadata` and `canplay` comes first: a `canplay` after it would take the playhead
+		// back from wherever the person has moved it since (measured in the browser suite under load, a press on the
+		// strip undone by the `canplay` its own seek brought).
+		let started = false;
 		const toStart = () => {
-			if (cancelled) return;
+			if (cancelled || started) return;
+			started = true;
 			try {
 				seekThrough(el, start);
 			} catch {
@@ -623,14 +627,7 @@
 				</div>
 			{:else if mediaKind === 'image'}
 				<div class="media bg-muted/40 relative min-h-48 flex-1" data-testid="viewer-media">
-					{#if gpuFailure !== null}
-						<div
-							class="text-muted-foreground flex h-full flex-col items-center justify-center gap-1 px-6 text-center text-sm"
-						>
-							<span class="text-destructive">{gpuFailure}</span>
-							<span>Pages are drawn with WebGPU. The metadata and the search work without it.</span>
-						</div>
-					{:else if pictureFailure !== null}
+					{#if pictureFailure !== null}
 						{@render failure("This item's media could not be loaded.", pictureFailure)}
 					{:else if frame?.url}
 						<ImageStage
@@ -638,6 +635,7 @@
 							label={pictureLabel}
 							keyboard
 							fitPadding={12}
+							refusalNote="Pages are drawn with WebGPU. The metadata and the search work without it."
 							onerror={onStageError}
 						/>
 					{:else}
@@ -679,7 +677,7 @@
 						>
 							<track kind="captions" />
 						</video>
-						{#if mediaEl instanceof HTMLVideoElement && gpuFailure === null}
+						{#if mediaEl instanceof HTMLVideoElement}
 							<!-- Remounted per source: another video's frame size is another sprite. -->
 							{#key mediaSrc}
 								<ImageStage
@@ -688,17 +686,11 @@
 									keyboard
 									fitPadding={4}
 									reserveControls={false}
+									refusalNote="The video's frames are drawn with WebGPU. Its sound and transcript work without it."
 									onready={onVideoStage}
 									onerror={onStageError}
 								/>
 							{/key}
-						{:else if gpuFailure !== null}
-							<div
-								class="text-muted-foreground flex h-full items-center justify-center px-6 text-center text-sm"
-							>
-								{gpuFailure}: the video's frames are drawn with WebGPU. Its sound and transcript
-								work without it.
-							</div>
 						{/if}
 						{#if isFullscreen && shown === 'transcript'}
 							<div
@@ -879,11 +871,8 @@
 		</div>
 
 		{#if metaRows.length && !isFullscreen}
-			<div class="meta border-border shrink-0 border-t text-xs">
-				<button
-					type="button"
-					onclick={() => (showMeta = !showMeta)}
-					aria-expanded={showMeta}
+			<Collapsible.Root bind:open={showMeta} class="meta border-border shrink-0 border-t text-xs">
+				<Collapsible.Trigger
 					class="text-muted-foreground hover:bg-muted/60 focus-visible:ring-ring/50 flex w-full items-center gap-1.5 px-3 py-1.5 transition-colors outline-none focus-visible:ring-3 focus-visible:ring-inset"
 				>
 					<ChevronRight
@@ -892,8 +881,8 @@
 					/>
 					<span class="font-medium">Metadata</span>
 					<span class="ml-auto text-[0.7rem]">{metaRows.length} fields</span>
-				</button>
-				{#if showMeta}
+				</Collapsible.Trigger>
+				<Collapsible.Content>
 					<dl
 						class="border-border grid max-h-40 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 overflow-y-auto border-t px-3 py-2"
 					>
@@ -902,8 +891,8 @@
 							<dd class="text-foreground truncate font-medium" title={value}>{value}</dd>
 						{/each}
 					</dl>
-				{/if}
-			</div>
+				</Collapsible.Content>
+			</Collapsible.Root>
 		{/if}
 	</div>
 {/if}

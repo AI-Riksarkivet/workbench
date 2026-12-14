@@ -33,7 +33,7 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0004](0004-work-in-progress-lives-in-the-annotators-postgres-until-publish.md) | Work in progress lives in the annotator's Postgres until publish | 2026-11-17 | accepted |
 | [0005](0005-data-outside-rask-is-labelable-only-when-marked-in-git.md) | Data outside rask is labelable only when its source is marked annotatable in git | 2026-11-17 | accepted |
 | [0006](0006-classes-changed-after-sending-reach-unstarted-items-only.md) | Classes changed after sending reach only items nobody has started | 2026-11-17 | accepted |
-| [0007](0007-every-canvas-renders-with-webgpu-only.md) | Every canvas renders with WebGPU only | 2026-11-14 | accepted |
+| [0007](0007-every-canvas-renders-with-webgpu-only.md) | Every canvas renders with WebGPU only | 2026-11-14 | accepted; amended by 0046 |
 | [0008](0008-the-dock-is-horizon-layout.md) | The dock is horizon-layout, in the app's own code | 2026-11-14 | accepted |
 | [0009](0009-the-workbench-runs-no-dapr.md) | The workbench runs no Dapr | 2026-11-16 | accepted |
 | [0010](0010-a-signed-media-link-is-the-permission.md) | A signed media link is the permission | 2026-11-14 | accepted |
@@ -71,3 +71,5 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0043](0043-media-is-parsed-by-derive-which-holds-no-grant.md) | Stored media is parsed by derive, which holds no grant | 2026-12-08 | accepted |
 | [0044](0044-the-lakehouse-declares-the-workbenchs-access-and-the-workbench-only-asks.md) | The lakehouse declares the workbench's access; the workbench's release declares nothing there and only asks | 2026-12-11 | accepted; amends 0038 |
 | [0045](0045-a-video-is-decoded-by-the-app-and-its-sound-is-the-clock.md) | A video is decoded by the app, drawn from a ring of textures, and its sound is the clock | 2026-12-11 | accepted |
+| [0046](0046-the-labeling-canvas-draws-on-the-workbenchs-own-renderer-and-pixi-is-gone.md) | The labeling canvas draws on the workbench's own renderer, and pixi is gone | 2026-12-12 | accepted; amends 0007 |
+| [0047](0047-undo-reaches-saved-edits-and-the-canvas-saves-itself.md) | Undo reaches saved edits, and the canvas saves itself after quiet and on leaving | 2026-12-13 | accepted; amends 0031 |

@@ -1,8 +1,8 @@
 /**
  * The canvas's controller — the reactive facade the toolbar, sidebar, layers and zoom bind to.
  *
- * The engine (`InteractionManager`, `ArrowDataPlugin`, `ImagePlugin`) is framework-agnostic: the picture's
- * plugin is the shared image stage's (`#lib/media/image`), the shapes and tools are the layer `ImageViewer`
+ * The engine (`InteractionManager`, `AnnotationLayer`, `ImageView`) is framework-agnostic: the picture's
+ * view is the shared image stage's (`#lib/media/image`), the shapes and tools are the layer `ImageViewer`
  * adds over it, and all three are reachable only from the context `ImageViewer` builds. This class is the
  * Svelte 5 runes layer over it, one per open unit:
  *   1. it captures the engine handle (`attach`),
@@ -16,8 +16,8 @@
  */
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Table } from 'apache-arrow';
-import type { CommitShape, GeometryUpdate, PixiContext, Tool } from './engine/index.ts';
-import { LayerStore, buildBatchTable } from './engine/index.ts';
+import type { CommitShape, GeometryUpdate, EngineContext, Tool } from './engine/index.ts';
+import { DEFAULT_LAYER_COLOUR, LayerStore, buildBatchTable } from './engine/index.ts';
 import type { LabelDelta, LabelOp, LabelOutcome, Selection } from '@workbench/labeling/types';
 import { canonicalShapeType, engineToolsFor } from '@workbench/labeling/shape-types';
 import { PRODUCERS } from '@workbench/labeling/producers';
@@ -28,16 +28,43 @@ import { proposalFields } from './proposal-rows.ts';
 import { pointLength, pointSlice } from './text/codepoints.ts';
 import {
 	type InsertRow,
+	type SavePayload,
 	type TemporalEdit as TimeEdit,
 	buildSavePayload,
 	makeInsertRow,
 	payloadIsEmpty,
+	sameFieldValue,
 } from '@workbench/labeling/annotations-client';
 import { moveLayer, readLayer, saveAnnotations, type Layer } from '#lib/api/annotations.api.ts';
 import { store, type Entry } from '@workbench/explorer-api/store';
+import { readText, textAt, type TextColumn } from '#lib/gpu/labels/columns.ts';
+import { rowsListed } from '#lib/rows-read.ts';
 import { type AnnoRow, effectiveField, projectRows, rawField, timeOf } from './annotation-rows.ts';
 import { declaredBase, MICROSECONDS, secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';
-import { type PendingEdits, rebased, type Standing } from './pending.ts';
+import {
+	isEmpty,
+	type LinkChanges,
+	type PendingEdits,
+	rebased,
+	savePayloadOf,
+	type Standing,
+} from './pending.ts';
+import { preparedFor, prepareCredentials } from '#lib/api/client.ts';
+import {
+	type AnnoLink,
+	type EditableField,
+	type Expectation,
+	type SpanRange,
+	type PresenceEdit,
+	type UndoOp,
+	expectations,
+	leaves,
+	sameRow,
+	sameGeometry,
+} from './undo-ops.ts';
+
+export type { AnnoLink, EditableField } from './undo-ops.ts';
+import { ProjectedRows } from './projected-rows.svelte.ts';
 import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
 import {
 	type ClassDef,
@@ -51,6 +78,7 @@ import {
 import {
 	boxAt,
 	keyframeBeside,
+	keyframeShown,
 	newTrackId,
 	tracksFrom,
 	type Track,
@@ -113,9 +141,6 @@ export interface ImageAdjust {
 
 const NEUTRAL_ADJUST: ImageAdjust = { brightness: 1, contrast: 1, saturation: 1 };
 
-/** Fields the sidebar can edit inline. */
-export type EditableField = 'label' | 'status' | 'group' | 'text' | 'metadata';
-
 /** A drawn rect below this (5×5 px) is an accidental click, not an annotation. Judged here rather than
  *  in the tool, because what a click means is the canvas's to say. */
 const MANUAL_MIN_AREA = 25;
@@ -127,86 +152,6 @@ export interface AttrSpec {
 	choices: string[];
 	required: boolean;
 }
-
-/** One reversible field edit (relabel / status / text / group).
- *  `before`/`after` are the effective (overlay-aware) string values. */
-interface FieldEdit {
-	kind: 'field';
-	index: number;
-	field: EditableField;
-	before: string;
-	after: string;
-}
-
-/** A drawn shape, reversible by hiding the appended row and dropping it from the save payload. */
-interface InsertEdit {
-	kind: 'insert';
-	/** Row index of the appended row — an insert APPENDS, so this never shifts. */
-	index: number;
-	/** Position in `_inserts`, so redo can put the same row back where it was. */
-	at: number;
-	row: InsertRow;
-}
-
-/** A delete, reversible by un-hiding the row and dropping its id from the save payload. */
-interface DeleteEdit {
-	kind: 'delete';
-	index: number;
-	id: string;
-}
-
-/** A geometry move/resize/vertex-drag. `before` is null when the row had no pending edit yet. */
-interface GeometryEdit {
-	kind: 'geometry';
-	index: number;
-	before: GeometryUpdate | null;
-	after: GeometryUpdate;
-}
-
-/** The unit of undo/redo: a field edit, a draw, a delete, a geometry drag or a link, on ONE stack, so Ctrl+Z means
- *  the same thing whatever the last action was and no edit is undoable only by reloading the session. */
-/** A link drawn or removed. Reversible on the SAME stack as everything else — a relation is work,
- *  and work that only Ctrl+Z sometimes reaches is work an annotator stops trusting. */
-interface LinkEdit {
-	kind: 'link';
-	link: AnnoLink;
-	/** true = the link was CREATED (so undo removes it); false = it was deleted. */
-	created: boolean;
-}
-
-/** A region's or a keyframe's times moved or resized. `before` is null when the row had no pending time edit yet. */
-interface TemporalEdit {
-	kind: 'temporal';
-	index: number;
-	before: TimeEdit | null;
-	after: TimeEdit;
-}
-
-/** A text span's edges moved (a drag of an edge, its keys, or the re-anchoring a text edit makes). `before` is null when
- *  the row had no pending offset edit yet. */
-interface SpanRangeEdit {
-	kind: 'span';
-	index: number;
-	before: { char_start: number; char_end: number } | null;
-	after: { char_start: number; char_end: number };
-}
-
-/** Several edits made as one action (a span labelled into text no row held yet, a text edit and the spans it
- *  re-anchors, a version's shape taken in place of one's own): one undo reverses them all, last first. */
-interface GroupEdit {
-	kind: 'group';
-	ops: UndoOp[];
-}
-
-type UndoOp =
-	| FieldEdit
-	| InsertEdit
-	| DeleteEdit
-	| GeometryEdit
-	| LinkEdit
-	| TemporalEdit
-	| SpanRangeEdit
-	| GroupEdit;
 
 /** A version of the item beside the reader's own, for comparing: another replica's rows, or the model's proposals. */
 export interface CompareVersion {
@@ -223,30 +168,32 @@ export interface ClassPicker {
 	reason: 'drawn' | 'relabel';
 }
 
-/** One typed edge between two shapes, addressed by shape ID.
- *
- *  IDs, never row indices: the draft is replaced whole on every save and rows shift when one is
- *  deleted, so an index would silently re-point at a different shape. Mirrors the service's `Link`.
- */
-export interface AnnoLink {
-	name: string;
-	from_shape: string;
-	to_shape: string;
-}
-
 const STRING_FIELD_CANDIDATES = ['label', 'status', 'source', 'group', 'reviewer'];
+
+/** Names in the reader's order, as `localeCompare` orders them. Made when the module loads: the first comparison of a
+ *  page loads the locale's collation, about 5 ms, which would otherwise fall in the task that hands an item's rows to
+ *  the panels. */
+const byName = new Intl.Collator().compare;
 
 /** The links the rows of a unit's work carry: each row's `links` is a JSON array of the relations leaving it,
  *  `[{"name", "to_shape"}]`. A cell that is not that array names no link. */
+/** `n` of a noun, plural past one: "1 annotation", "3 annotations". */
+const countOf = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
 function linksOf(table: Table): AnnoLink[] {
-	const ids = table.getChild('id');
 	const cells = table.getChild('links');
-	if (!ids || !cells) return [];
+	if (!cells) return [];
+	const numRows = table.numRows;
+	// Read in bulk, and a row's text decoded only where its cell may hold a link (longer than `[]`).
+	const text = readText(cells, numRows, 'links');
+	let ids: TextColumn | null = null;
 	const links: AnnoLink[] = [];
-	for (let i = 0; i < table.numRows; i += 1) {
-		const from = ids.get(i);
-		const cell = cells.get(i);
-		if (typeof from !== 'string' || typeof cell !== 'string' || cell === '') continue;
+	for (let i = 0; i < numRows; i += 1) {
+		if (text.nulls[i] === 1 || text.offsets[i + 1]! - text.offsets[i]! <= 2) continue;
+		ids ??= readText(table.getChild('id'), numRows, 'id');
+		const from = textAt(ids, i);
+		const cell = textAt(text, i);
+		if (from === null || cell === null) continue;
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(cell);
@@ -288,6 +235,24 @@ const CONFLICT_HELD =
 /** Said when a save was refused as stale: the changed item is shown, with this canvas's edits on it and still unsaved. */
 const CONFLICT_REBASED =
 	'This item was changed elsewhere: it was read again and your edits were put back on it, unsaved. Check them, then press Save.';
+/** Said, and shown as the canvas's status, when a save landed and the rows could not be read again after it. */
+const UNREAD =
+	'Saved, but the item could not be read again: it takes no edits until it is. Come back to this window to read it again.';
+/** Said when an undo would overwrite a change another save made to its shape since. */
+const UNDO_CHANGED =
+	'This item was changed elsewhere since this step: undoing it would overwrite that change, so it was left as it is.';
+/** Said when a redo would. */
+const REDO_CHANGED =
+	'This item was changed elsewhere since this step was undone: redoing it would overwrite that change, so it was left as it is.';
+/** The annotator's bounds on one save and on an item's work (`annotator.annotations.schema.MAX_SAVE_ROWS`,
+ *  `annotator.state.store.MAX_DRAFT_SHAPES`, and the annotator's request body, `WORKBENCH_MAX_BODY_BYTES` as the chart
+ *  sets it). */
+const MAX_SAVE_ROWS = 5000;
+const MAX_DRAFT_SHAPES = 10_000;
+const MAX_SAVE_BYTES = 16 * 2 ** 20;
+/** Said when an undo or a redo would take its time away from a shape whose time is saved. */
+const TIME_KEPT =
+	'This step gave a saved shape its time, and a saved shape keeps a time once it has one, so it was left as it is.';
 /** Said when the item stops taking edits while this canvas holds unsaved ones; the reason follows. */
 export const UNSAVABLE =
 	'This item no longer takes your edits, so the ones you had not saved cannot be saved. They are still shown here.';
@@ -296,6 +261,11 @@ const CONFLICT_LANDED = 'This item was read again: your edits were already saved
 /** Said when a save was refused as stale and the changed item could not be read. */
 const CONFLICT_UNREAD =
 	'This item was changed elsewhere and could not be read again just now. Your edits are still here, unsaved: press Save to try again.';
+
+const sameTime = (a: TimeEdit | null, b: TimeEdit | null): boolean =>
+	a === null || b === null ? a === b : a.time_start === b.time_start && a.time_end === b.time_end;
+const sameSpan = (a: SpanRange, b: SpanRange): boolean =>
+	a.char_start === b.char_start && a.char_end === b.char_end;
 
 const linkKey = (link: AnnoLink): string =>
 	JSON.stringify([link.name, link.from_shape, link.to_shape]);
@@ -322,7 +292,7 @@ export class AnnotatorController implements Zoomable {
 	// ── engine handle + data ──
 	/** Raw: the viewer that attached it compares it by identity to detach only its own (`ImageViewer`), and a deep
 	 *  proxy of it is never the object it was given. Its engine objects are not reactive state. */
-	ctx = $state.raw<PixiContext | null>(null);
+	ctx = $state.raw<EngineContext | null>(null);
 	table = $state<Table | null>(null);
 
 	// ── mirrored engine state ──
@@ -370,27 +340,27 @@ export class AnnotatorController implements Zoomable {
 	readonly groupColors = new SvelteMap<string, number>();
 
 	// Local field overlay for sidebar/list display, keyed `${index}:${field}` (the
-	// canvas is updated separately via arrow.setFieldOverride). SvelteMap ⇒ edits
+	// canvas is updated separately via the layer's setFieldOverride). SvelteMap ⇒ edits
 	// re-derive `rows` with no manual version counter.
 	private readonly _overrides = new SvelteMap<string, string>();
 
-	// Undo/redo of field edits (the review operations: relabel / accept / reject /
-	// text). Geometry dirtiness is tracked separately (the engine owns geometry).
+	// Undo and redo of every edit, by annotation id (`./undo-ops.ts`): they outlive a save, whose reload renumbers the
+	// rows, so a saved step is undone like an unsaved one and its other side is the next save's.
 	private _undo = $state<UndoOp[]>([]);
 	private _redo = $state<UndoOp[]>([]);
-	private _geoDirty = $state(false);
+	/** How many rows the table held when it was read from the server: a row at an index past them was drawn since the
+	 *  last save (`buildSavePayload`'s `saved`). */
+	private _readRows = $state(0);
 
-	// Structural edits queued for the next Save: shapes drawn (onCommit) and ids
-	// deleted. Flushed by save() then reconciled by _reload() — no client-side Arrow
-	// surgery (which would corrupt the index-keyed overlay). The sidebar reflects
-	// deletes immediately (filtered from `rows`); new shapes render after save+reload.
-	private _inserts = $state<InsertRow[]>([]);
-	private _deletes = $state<string[]>([]);
-	// Row ids of UNDONE inserts — the sidebar's twin of the canvas hide an insert-undo performs.
-	// Not `_deletes`: these rows were never saved, so nothing about them may reach the wire.
-	private readonly _suppressed = new SvelteSet<string>();
+	// Structural edits queued for the next Save: shapes drawn (onCommit), by id in the order drawn, and ids removed. A
+	// shape drawn since the last save and removed (or its drawing undone) is in both, and a save sends nothing of it
+	// (`buildSavePayload`). Flushed by save() then reconciled by _reload(). The sidebar reflects removals at once
+	// (filtered from `rows`). Keyed by id, so an action over thousands of shapes looks each one up rather than searching
+	// or copying the whole queue per shape.
+	private readonly _inserts = new SvelteMap<string, InsertRow>();
+	private readonly _deletes = new SvelteSet<string>();
 	// Geometry moves of EXISTING shapes, keyed by row index (the canvas already renders
-	// them via the plugin's dirty overlay; this queues them for Save).
+	// them through the shape layer's geometry overlay; this queues them for Save).
 	private readonly _geoEdits = new SvelteMap<number, GeometryUpdate>();
 	// Re-anchored SPAN offsets, keyed by row index — written only by the transcription-edit remap
 	// (offsets are deliberately not editable fields; a free-form edit of one is a corruption
@@ -404,7 +374,7 @@ export class AnnotatorController implements Zoomable {
 	// POST target for Save (same URL the annotations are GET from). Null ⇒ read-only.
 	private _saveUrl = $state<string | null>(null);
 	// The Lance version we loaded — echoed on Save for optimistic concurrency (409).
-	private _version: number | null = null;
+	private _version = $state<number | null>(null);
 	/** The store's layer of the rows `table` is drawn over (`docs/design/data-path.md` §7), held while attached. */
 	private _layer: Entry | null = null;
 	private _releaseLayer: (() => void) | null = null;
@@ -437,27 +407,30 @@ export class AnnotatorController implements Zoomable {
 		return STRING_FIELD_CANDIDATES.filter((c) => names.has(c));
 	});
 
-	/** Flat rows for the sidebar list, overlay-aware (pure projection in annotation-rows). */
+	/** The rows `rows` is projected from, kept across tables that only grew. */
+	private readonly _projected = new ProjectedRows();
+
+	/** Flat rows for the sidebar list, overlay-aware: each row projected once and again only when an edit changed it
+	 *  (`RowProjection`), so an edit or a shape drawn on a table of thousands projects its own rows. */
 	readonly rows = $derived.by<AnnoRow[]>(() => {
 		const t = this.table;
 		if (!t) return [];
-		const projected = projectRows(
-			t,
-			this._overrides,
-			[...this._deletes, ...this._suppressed],
-			this.clockBase,
-		);
-		// The span-offset overlay (the transcription-edit remap) wins over the table, exactly as
-		// the field overlay does inside projectRows — a remapped span must RENDER remapped, or the
-		// highlight sits on the wrong characters until the save round-trips.
-		if (this._spanEdits.size === 0 && this._temporalEdits.size === 0) return projected;
-		return projected.map((r) => {
-			const edit = this._spanEdits.get(r.index);
-			const time = this._temporalEdits.get(r.index);
-			let out = edit ? { ...r, charStart: edit.char_start, charEnd: edit.char_end } : r;
-			if (time) out = { ...out, ...this._inMediaTime(time) };
-			return out;
-		});
+		const projected = this._projected.project(t, this.clockBase, this._overrides);
+		rowsListed();
+		const gone = this._deletes.size === 0 ? null : this._deletes;
+		// The span-offset overlay (the transcription-edit remap) wins over the table, exactly as the field overlay does in
+		// the projection: a remapped span must RENDER remapped, or the highlight sits on the wrong characters until the
+		// save round-trips.
+		for (const [index, edit] of this._spanEdits)
+			if (projected[index])
+				projected[index] = {
+					...projected[index],
+					charStart: edit.char_start,
+					charEnd: edit.char_end,
+				};
+		for (const [index, time] of this._temporalEdits)
+			if (projected[index]) projected[index] = { ...projected[index], ...this._inMediaTime(time) };
+		return gone === null ? projected : projected.filter((r) => !gone.has(r.id));
 	});
 
 	/** Distinct groups for the current group-by column, with counts: a track counts once, not once per keyframe. */
@@ -470,7 +443,7 @@ export class AnnotatorController implements Zoomable {
 		}
 		return [...counts.entries()]
 			.map(([name, count]) => ({ name, count }))
-			.sort((a, b) => a.name.localeCompare(b.name));
+			.sort((a, b) => byName(a.name, b.name));
 	});
 
 	/** The currently selected row (single selection), overlay-aware. */
@@ -504,10 +477,9 @@ export class AnnotatorController implements Zoomable {
 		return this.rows.filter((r) => !keyframe.has(r.index) || first.has(r.index));
 	});
 
-	/** The sidebar's list: the review queue with each track folded into one entry, whose row is its keyframe at the
-	 *  playhead (so selecting it selects the box drawn there) or else its first, and which says how many keyframes it
-	 *  has over what stretch. */
-	readonly listEntries = $derived.by<ListEntry[]>(() => {
+	/** The sidebar's list without the playhead: the review queue with each track folded into one entry, standing at
+	 *  its first keyframe; read again when the rows change, not as the playhead moves. */
+	private readonly _listFolded = $derived.by<ListEntry[]>(() => {
 		const byIndex = new Map<number, Track>();
 		for (const tr of this.tracks) for (const k of tr.keyframes) byIndex.set(k.index, tr);
 		const seen = new Set<string>();
@@ -520,11 +492,28 @@ export class AnnotatorController implements Zoomable {
 			}
 			if (seen.has(track.group)) continue;
 			seen.add(track.group);
-			const at = track.keyframes.find((k) => k.t === this.timeCursor);
-			const index = (at ?? track.keyframes[0])?.index;
-			out.push({ row: this.rows.find((x) => x.index === index) ?? r, track });
+			out.push({ row: r, track });
 		}
 		return out;
+	});
+
+	/** Each row by its index, for the list's tracks to find the keyframe at the playhead without a scan of the rows. */
+	private readonly _rowByIndex = $derived(new Map(this.rows.map((r) => [r.index, r])));
+
+	/** The sidebar's list: the review queue with each track folded into one entry, whose row is its keyframe at the
+	 *  playhead (so selecting it selects the box drawn there) or else its first, and which says how many keyframes it
+	 *  has over what stretch. As the playhead moves only the tracks' entries are read again. */
+	readonly listEntries = $derived.by<ListEntry[]>(() => {
+		const folded = this._listFolded;
+		if (this.tracks.length === 0) return folded;
+		const at = this.timeCursor;
+		const rows = this._rowByIndex;
+		return folded.map((entry) => {
+			const track = entry.track;
+			if (!track) return entry;
+			const kf = track.keyframes.find((k) => k.t === at) ?? track.keyframes[0];
+			return { row: (kf && rows.get(kf.index)) || entry.row, track };
+		});
 	});
 
 	/** 1-based position of the selection in the review queue (0 if none) + the total. */
@@ -552,7 +541,7 @@ export class AnnotatorController implements Zoomable {
 							.map((r) => r.label)
 							.filter(Boolean),
 					),
-				].sort((a, b) => a.localeCompare(b)),
+				].sort(byName),
 	);
 
 	/** The task's classes as its captured ontology declares them; empty on an unconstrained canvas. */
@@ -566,8 +555,20 @@ export class AnnotatorController implements Zoomable {
 	readonly allowsUnlabelled = $derived(this.classDefs.length === 0);
 	/** The class the picker starts on: the one last chosen, while it is still one the region may take. */
 	lastClass = $state<string | null>(null);
-	/** The class picker, open over a row, or null. */
-	picker = $state<ClassPicker | null>(null);
+	/** The open class picker, held by its row's annotation id: a save's reload renumbers the rows under it. */
+	private _picker = $state<{ id: string; reason: ClassPicker['reason'] } | null>(null);
+	/** The class picker, open over a row (at its index in the rows as they are now), or null; closed once its row is
+	 *  gone. */
+	get picker(): ClassPicker | null {
+		const open = this._picker;
+		if (open === null) return null;
+		const index = this._indexOf(open.id);
+		return index === undefined || !this._present(open.id) ? null : { index, reason: open.reason };
+	}
+	set picker(next: ClassPicker | null) {
+		const id = next === null ? null : this._idAt(next.index);
+		this._picker = next === null || id === null ? null : { id, reason: next.reason };
+	}
 	/** What keeps the item from being submitted, read from the rows as they are now. */
 	readonly blockers = $derived(
 		submitBlockers(
@@ -681,8 +682,8 @@ export class AnnotatorController implements Zoomable {
 			this.applyLabel(name);
 			return;
 		}
-		this.updateField(target, 'label', name);
-		this.notice = { tone: 'success', text: `Labeled “${name}”` };
+		if (this.updateField(target, 'label', name))
+			this.notice = { tone: 'success', text: `Labeled “${name}”` };
 	}
 
 	/** Close the picker without a class. A region just drawn on a task whose classes are closed is not kept unlabelled:
@@ -694,7 +695,12 @@ export class AnnotatorController implements Zoomable {
 		// The drawing is the last action: an insert, or a group ending in one (a span and the row of text it was the first in).
 		const last = this._undo.at(-1);
 		const drawn = last?.kind === 'group' ? last.ops.at(-1) : last;
-		if (drawn?.kind === 'insert' && drawn.index === open.index) {
+		if (
+			drawn?.kind === 'presence' &&
+			drawn.present &&
+			this.table !== null &&
+			drawn.id === rawField(this.table, 'id', open.index)
+		) {
 			const span = drawn.row.shape_type === 'text';
 			this.undo();
 			this._redo = this._redo.slice(0, -1);
@@ -796,33 +802,74 @@ export class AnnotatorController implements Zoomable {
 	 *  read-only-ness must fire only for the second case, or it cries wolf every time someone
 	 *  toggles to read. */
 	readonly attached = $derived(this.ctx !== null);
-	/** Rows queued to be INSERTED on the next save — read-only, so a test can assert that an undo
-	 *  actually removed a drawn shape from the payload rather than merely hiding it. */
-	readonly pendingInserts = $derived(this._inserts.length);
 	/** Rows carrying a pending geometry edit. */
 	readonly pendingGeometryEdits = $derived(this._geoEdits.size);
 
-	readonly canUndo = $derived(this._undo.length > 0);
-	readonly canRedo = $derived(this._redo.length > 0);
 	/** Each change of the links (a draw, a removal, an undo or redo of one): the save sends the whole set when it moved
 	 *  past what the last save, or the last read, holds. */
 	private _linkRevision = $state(0);
 	private _savedLinkRevision = $state(0);
 
-	/** Unsaved-edits flag: pending field edits, a canvas geometry edit, a link edit, or queued
-	 *  structural inserts/deletes. */
+	/** What a save would send now, built from the overlays (`buildSavePayload`): the one answer to what is unsaved. An
+	 *  overlay that reads what its row already holds (an edit undone back to it) sends nothing. */
+	private readonly _payload = $derived.by((): SavePayload | null => {
+		const t = this.table;
+		if (!t) return null;
+		const changed = <V>(
+			edits: ReadonlyMap<number, V>,
+			held: (index: number, value: V) => boolean,
+		) => new Map([...edits].filter(([index, value]) => !held(index, value)));
+		return buildSavePayload({
+			overrides: this._overrides,
+			geoEdits: changed(this._geoEdits, (i, geo) => sameGeometry(geo, this._tableGeometry(i))),
+			temporalEdits: changed(this._temporalEdits, (i, time) => sameTime(time, this._tableTime(i))),
+			spanEdits: changed(this._spanEdits, (i, span) => sameSpan(span, this._tableSpan(i))),
+			inserts: [...this._inserts.values()],
+			deletes: [...this._deletes],
+			version: this._version,
+			resolveId: (index) => rawField(t, 'id', index),
+			saved: (index) => index < this._readRows,
+			own: (index, field) => rawField(t, field, index),
+			links: this._linksToSend(t),
+		});
+	});
+
+	/** The links a save sends: the whole set when it differs from what the rows were read with, each naming two shapes
+	 *  the item will hold (the annotator refuses a link to a shape the work does not hold); null when they are as read.
+	 *  `links` itself keeps a link whose shape is removed for now, so an undo of the removal brings the link back. */
+	private _linksToSend(t: Table): AnnoLink[] | null {
+		if (this._linkRevision === this._savedLinkRevision) return null;
+		const sent = this.links.filter(
+			(link) => this._present(link.from_shape) && this._present(link.to_shape),
+		);
+		const read = new Set(linksOf(t).map(linkKey));
+		const same = sent.length === read.size && sent.every((link) => read.has(linkKey(link)));
+		return same ? null : sent;
+	}
+
+	/** Rows queued to be INSERTED on the next save — read-only, so a test can assert that an undo
+	 *  actually removed a drawn shape from the payload rather than merely hiding it. */
+	readonly pendingInserts = $derived(this._payload?.inserts.length ?? 0);
+	/** Set when a save landed and the rows could not be read again after it: what of the edits it did not carry, which
+	 *  the read put back on the rows. The canvas still shows what it saved, over the rows as read before it, and takes no
+	 *  edit until the read succeeds (`_reread`), since an edit of the rows it shows would be built on a revision the
+	 *  save has moved past. */
+	private _unreadLater = $state<PendingEdits | null>(null);
+	/** Unsaved-edits flag: a save would send something (a field, a geometry, a time or a span edit, a row drawn or
+	 *  deleted, the links). */
 	readonly dirty = $derived(
-		this._linkRevision !== this._savedLinkRevision ||
-			this._undo.length > 0 ||
-			this._geoDirty ||
-			this._inserts.length > 0 ||
-			this._deletes.length > 0 ||
-			this._spanEdits.size > 0 ||
-			this._temporalEdits.size > 0,
+		this._payload !== null &&
+			!payloadIsEmpty(this._payload) &&
+			(this._unreadLater === null || !isEmpty(this._unreadLater)),
 	);
-	/** Why this reader may not edit this item (their role, the task's state, another's claim), or null when they may.
-	 *  While set the canvas shows the item and takes no edit: no drawing, no field, tag, link or delete, no save. */
-	readOnly = $state<string | null>(null);
+	/** Why the page says this reader may not edit this item (their role, the task's state, another's claim). */
+	private _heldReason = $state<string | null>(null);
+	/** Why this reader may not edit this item now, or null when they may. While set the canvas shows the item and takes
+	 *  no edit: no drawing, no field, tag, link or delete, no save. */
+	readonly readOnly = $derived(this._heldReason ?? (this._unreadLater !== null ? UNREAD : null));
+
+	readonly canUndo = $derived(this.readOnly === null && this._undo.length > 0);
+	readonly canRedo = $derived(this.readOnly === null && this._redo.length > 0);
 
 	readonly canSave = $derived(
 		this.readOnly === null && this.dirty && !this.saving && this._saveUrl !== null,
@@ -830,20 +877,9 @@ export class AnnotatorController implements Zoomable {
 
 	setReadOnly(reason: string | null): void {
 		const was = this.readOnly;
-		this.readOnly = reason;
-		if (reason === null) {
-			// The item became editable (claimed, or taken up for review): drawing comes back with it.
-			if (was !== null) {
-				this.mode = 'edit';
-				this.ctx?.plugins.interaction.setEditMode(true);
-			}
-			return;
-		}
-		this.picker = null;
-		this.mode = 'view';
-		this.ctx?.plugins.interaction.setEditMode(false);
-		this.setTool('select');
-		if (was === null && this.dirty) {
+		this._heldReason = reason;
+		this._editability(was);
+		if (reason !== null && was === null && this.dirty) {
 			// The item stopped taking edits under unsaved ones (someone else holds it now): they stay on screen, and
 			// the person is told at once that no save can take them.
 			this._clearAutosaveTimer();
@@ -851,27 +887,44 @@ export class AnnotatorController implements Zoomable {
 		}
 	}
 
+	/** Make drawing follow `readOnly`, which was `was`. */
+	private _editability(was: string | null): void {
+		if (this.readOnly === null) {
+			// The item became editable (claimed, taken up for review, read again): drawing comes back with it.
+			if (was !== null) {
+				this.mode = 'edit';
+				this.ctx?.interaction.setEditMode(true);
+			}
+			return;
+		}
+		this.picker = null;
+		this.mode = 'view';
+		this.ctx?.interaction.setEditMode(false);
+		this.setTool('select');
+	}
+
 	// ── engine lifecycle ──
 
 	/** Called by a spatial viewer once its engine + data are ready. `saveUrl` (the
 	 *  annotations endpoint) enables the local-first Save; omit it for read-only. */
-	attach(ctx: PixiContext, layer: Layer, saveUrl?: string): void {
+	attach(ctx: EngineContext, layer: Layer, saveUrl?: string): void {
 		const { table } = layer;
 		this.ctx = ctx;
 		this.table = table;
+		this._readRows = table.numRows;
 		this.count = table.numRows;
 		this._saveUrl = saveUrl ?? null;
 		this._version = saveUrl === undefined ? null : layer.version;
 		this._holdLayer(layer);
 		this._adoptLinks(table);
 
-		const im = ctx.plugins.interaction;
+		const im = ctx.interaction;
 		im.setEditMode(this.mode === 'edit');
 		im.setTool(this.activeTool);
 		im.setBrushOptions(this.brushOptions);
 		// Adjustments survive a unit change / video frame swap: a contrast lift chosen for a faded
 		// volume applies to the next page too, until reset. Guarded so a neutral state never touches
-		// the plugin (unit-test harnesses attach engine doubles without an image plugin).
+		// the image view (an engine double with no image view attaches in a harness).
 		if (this.imageAdjusted) this._applyImageAdjust();
 		this.cvCapable = im.cvCapable; // still image loaded ⇒ the magnetic CV tool is available
 		this.cvReady.clear();
@@ -890,23 +943,15 @@ export class AnnotatorController implements Zoomable {
 		};
 		// A locked track's box is selected without handles: it takes no edit until it is unlocked.
 		im.canEdit = (index) => !this._lockedRow(index);
-		im.onDirtyChange = (hasDirty) => {
-			if (hasDirty) this._geoDirty = true;
-		};
 		im.onChange = (index, geo) => {
 			// On a video, a box moved off its keyframe's moment is a new keyframe of its track at the playhead.
 			if (this.trackMode && this._keyframeAt(index, geo)) return;
 			// drag-end geometry of an existing shape → queue for Save (canvas already updated)
 			// `before` is what a redo/undo must restore: the PENDING edit if one exists, else null
 			// meaning "the row's own geometry from the table".
-			this._pushUndo({
-				kind: 'geometry',
-				index,
-				before: this._geoEdits.get(index) ?? null,
-				after: geo,
-			});
-			this._geoEdits.set(index, geo);
-			this._geoDirty = true;
+			this._moveShape(index, geo);
+			// A keyframe moved on its own frame: its track's two stretches either side of it are drawn anew.
+			if (this.trackMode) this._syncTracks();
 		};
 		im.onCommit = (shape) => {
 			// An armed assist model takes the gesture as its prompt: a click is a segmenter's point, a drawn box the region
@@ -939,7 +984,7 @@ export class AnnotatorController implements Zoomable {
 
 		// chain (never overwrite) the image viewport hook the image stage installed, so
 		// scale tracks wheel-zoom + pan + the zoom buttons alike.
-		const img = ctx.plugins.image;
+		const img = ctx.image;
 		const prev = img.onViewportChange;
 		img.onViewportChange = (bounds) => {
 			prev?.(bounds);
@@ -965,12 +1010,11 @@ export class AnnotatorController implements Zoomable {
 	detach(): void {
 		this._detachViewport?.();
 		this._detachViewport = null;
-		const im = this.ctx?.plugins.interaction;
+		const im = this.ctx?.interaction;
 		if (im) {
 			im.onCvToolReady = undefined;
 			im.onMagneticSnap = undefined;
 			im.onSelect = undefined;
-			im.onDirtyChange = undefined;
 			im.onChange = undefined;
 			im.onCommit = undefined;
 			im.onRefuse = undefined;
@@ -983,17 +1027,17 @@ export class AnnotatorController implements Zoomable {
 	// ── toolbar / mode ──
 	setTool(tool: Tool): void {
 		this.activeTool = tool;
-		this.ctx?.plugins.interaction.setTool(tool);
+		this.ctx?.interaction.setTool(tool);
 	}
 	toggleMode(): void {
 		if (this.readOnly !== null) return;
 		this.mode = this.mode === 'edit' ? 'view' : 'edit';
-		this.ctx?.plugins.interaction.setEditMode(this.mode === 'edit');
+		this.ctx?.interaction.setEditMode(this.mode === 'edit');
 		if (this.mode === 'view') this.setTool('select');
 	}
 	setBrushOptions(patch: Partial<BrushOptions>): void {
 		this.brushOptions = { ...this.brushOptions, ...patch };
-		this.ctx?.plugins.interaction.setBrushOptions(this.brushOptions);
+		this.ctx?.interaction.setBrushOptions(this.brushOptions);
 	}
 
 	// ── image adjustments (display-only; never saved) ──
@@ -1011,7 +1055,7 @@ export class AnnotatorController implements Zoomable {
 	}
 	private _applyImageAdjust(): void {
 		const { brightness, contrast, saturation } = this.imageAdjust;
-		this.ctx?.plugins.image.setImageAdjustments(brightness, contrast, saturation);
+		this.ctx?.image.setImageAdjustments(brightness, contrast, saturation);
 	}
 
 	// ── selection ──
@@ -1029,7 +1073,7 @@ export class AnnotatorController implements Zoomable {
 		if (index !== null) this.textSelection = null;
 		this.multiSelect = false;
 		this.selectedIndex = index;
-		const im = this.ctx?.plugins.interaction;
+		const im = this.ctx?.interaction;
 		im?.select(index);
 		this._mirrorSelection(im?.getSelectedSet() ?? new Set());
 	}
@@ -1037,7 +1081,7 @@ export class AnnotatorController implements Zoomable {
 	 *  target for bulk ops ("apply to selection", Label Studio). */
 	toggleSelect(index: number): void {
 		this.multiSelect = true;
-		const im = this.ctx?.plugins.interaction;
+		const im = this.ctx?.interaction;
 		im?.select(index, true);
 		this._mirrorSelection(im?.getSelectedSet() ?? new Set());
 		this.selectedIndex = im?.getSelectedIndex() ?? index;
@@ -1178,8 +1222,8 @@ export class AnnotatorController implements Zoomable {
 		);
 	}
 
-	/** Take the links the read rows carry (each row's `links`, the relations leaving it), unless this canvas holds link
-	 *  edits no save has carried yet: those are newer than the rows. */
+	/** Take the links the rows a viewer attaches carry (each row's `links`, the relations leaving it), unless this canvas
+	 *  holds link edits no save has carried yet: those are newer than the rows. */
 	private _adoptLinks(table: Table): void {
 		if (this._linkRevision !== this._savedLinkRevision) return;
 		this.links = linksOf(table);
@@ -1251,8 +1295,21 @@ export class AnnotatorController implements Zoomable {
 
 	/** The links touching a shape id — what the panel renders beside a selected annotation. */
 	linksFor(id: string): AnnoLink[] {
-		return this.links.filter((l) => l.from_shape === id || l.to_shape === id);
+		return [...(this._linksByShape.get(id) ?? [])];
 	}
+
+	/** The links by each shape they touch, built once per change of the links: an action over thousands of shapes asks
+	 *  each its links without searching them all per shape. */
+	private readonly _linksByShape = $derived.by(() => {
+		const by = new Map<string, AnnoLink[]>();
+		for (const link of this.links)
+			for (const end of new Set([link.from_shape, link.to_shape])) {
+				const touching = by.get(end);
+				if (touching === undefined) by.set(end, [link]);
+				else touching.push(link);
+			}
+		return by;
+	});
 
 	/** Push the links to the CANVAS as row indices.
 	 *
@@ -1267,17 +1324,23 @@ export class AnnotatorController implements Zoomable {
 	 *  annotator could not tell from a real edge.
 	 */
 	private _pushLinksToCanvas(): void {
-		const arrow = this.ctx?.plugins.arrow;
-		if (!arrow) return;
-		const byId = new Map(this.rows.map((r) => [r.id, r.index]));
+		const labels = this.ctx?.shapes;
+		if (!labels) return;
+		// No link, no edge: the rows are not projected to find none.
+		if (this.links.length === 0) {
+			labels.setLinks([]);
+			return;
+		}
+		// Each end looked up by id, not through `rows`: a link pushed in the middle of an action builds no list.
+		const at = (id: string) => (this._present(id) ? this._indexOf(id) : undefined);
 		const edges: { from: number; to: number }[] = [];
 		for (const link of this.links) {
-			const from = byId.get(link.from_shape);
-			const to = byId.get(link.to_shape);
+			const from = at(link.from_shape);
+			const to = at(link.to_shape);
 			if (from === undefined || to === undefined) continue;
 			edges.push({ from, to });
 		}
-		arrow.setLinks(edges);
+		labels.setLinks(edges);
 	}
 
 	deleteSelected(): void {
@@ -1288,59 +1351,248 @@ export class AnnotatorController implements Zoomable {
 	/** Delete ANY row by index — the undoable delete the canvas and the span surface share. Split
 	 *  from deleteSelected so a child row (a text-span tag's ✕) can be removed without first
 	 *  stealing the selection from the parent being annotated. */
-	deleteRow(i: number): void {
-		if (this._refusesEdit(i)) return;
-		const t = this.table;
-		const id = t ? rawField(t, 'id', i) : null;
-		if (id) {
-			this._deletes = [...this._deletes, id];
-			this._pushUndo({ kind: 'delete', index: i, id: String(id) });
-		}
-		// The CANVAS half: the delete overlay hides the row from the renderer and from hit-testing at once, so the
-		// canvas and the sidebar give one answer before any save reloads the table.
-		this.ctx?.plugins.arrow.setDeleted(i);
-		this.ctx?.plugins.arrow.sync();
-		this._geoDirty = true;
+	deleteRow(i: number): boolean {
+		const id = this._idAt(i);
+		if (id === null || !this._present(id) || this._refusesEdit(i)) return false;
+		// The shape as it stands, so an undo after the removal was saved draws it again, its relations with it.
+		this._pushUndo({
+			kind: 'presence',
+			id,
+			row: this._rowNow(i),
+			links: this.linksFor(id),
+			present: false,
+		});
+		this._remove(id);
 		if (this.selectedIndex === i) this.select(null);
+		return true;
+	}
+
+	/** Take a shape off the item: the save removes a saved one, and sends nothing of one drawn since the last save. The
+	 *  delete overlay hides it from the renderer and from hit-testing at once, so the canvas and the sidebar give one
+	 *  answer before any save reloads the table. */
+	private _remove(id: string): void {
+		const index = this._indexOf(id);
+		if (index === undefined || this._deletes.has(id)) return;
+		this._deletes.add(id);
+		this.ctx?.shapes.setDeleted(index);
+		this._shapesChanged();
+		// A keyframe deleted: its track is drawn from the keyframes left.
+		if (this.trackMode) this._tracksChanged();
+	}
+
+	/** Put a shape back: one removed since the last save is shown again, and one the item no longer holds is drawn again
+	 *  under its own id (the annotator takes a new shape of an id its work does not hold), its relations with it. */
+	private _restore(id: string, row: InsertRow, links: readonly AnnoLink[]): void {
+		if (this._deletes.delete(id)) {
+			const index = this._indexOf(id);
+			if (index !== undefined) this.ctx?.shapes.unsetDeleted(index);
+			this._shapesChanged();
+			if (this.trackMode) this._tracksChanged();
+			return;
+		}
+		if (this._indexOf(id) !== undefined) return;
+		this._append({ ...row });
+		this._restoreLinks(id, links);
+	}
+
+	/** Whether applying `op` draws its shape again as a row the table does not hold (`_redraw`). */
+	private _redraws(op: PresenceEdit, direction: 'undo' | 'redo'): boolean {
+		return (
+			op.present === (direction === 'redo') &&
+			!this._deletes.has(op.id) &&
+			this._indexOf(op.id) === undefined
+		);
+	}
+
+	/** Draw shapes the item no longer holds again, as `_restore` does each, appended to the table as one: grown a row at a
+	 *  time, the table would cost each row all of it (Arrow builds every batch anew on a concat). */
+	private _redraw(ops: readonly PresenceEdit[]): void {
+		this._appendRows(ops.map((op) => ({ ...op.row })));
+		for (const op of ops) this._restoreLinks(op.id, op.links);
+	}
+
+	/** Put back the relations of shape `id`, drawn again, that name shapes the item shows. */
+	private _restoreLinks(id: string, links: readonly AnnoLink[]): void {
+		if (links.length === 0) return;
+		const held = new Set(this.links.map(linkKey));
+		const back = links.filter(
+			(link) =>
+				!held.has(linkKey(link)) &&
+				[link.from_shape, link.to_shape].every((end) => end === id || this._present(end)),
+		);
+		if (back.length > 0) {
+			this.links = [...this.links, ...back];
+			this._linkRevision += 1;
+			this._linksChanged();
+		}
+	}
+
+	/** Whether the item shows a shape of this id now. */
+	private _present(id: string): boolean {
+		return this._indexOf(id) !== undefined && !this._deletes.has(id);
+	}
+
+	/** The annotation id of the row at `index`. */
+	private _idAt(index: number): string | null {
+		return this.table ? rawField(this.table, 'id', index) : null;
+	}
+
+	private _ids: { table: Table; at: Map<string, number> } | null = null;
+
+	/** The row index of annotation `id` in the table now, read once per table. */
+	private _indexOf(id: string): number | undefined {
+		const t = this.table;
+		if (t === null) return undefined;
+		if (this._ids?.table !== t) {
+			const at = new Map<string, number>();
+			const ids = readText(t.getChild('id'), t.numRows, 'id');
+			for (let i = 0; i < t.numRows; i += 1) {
+				const each = textAt(ids, i);
+				if (each !== null) at.set(each, i);
+			}
+			this._ids = { table: t, at };
+		}
+		return this._ids.at.get(id);
+	}
+
+	/** A row's own geometry from the table, before any pending edit. */
+	private _tableGeometry(index: number): GeometryUpdate {
+		const t = this.table;
+		const at = (field: string): number => {
+			const v: unknown = t?.getChild(field)?.get(index);
+			return typeof v === 'number' ? v : 0;
+		};
+		const outline: unknown = t?.getChild('polygon')?.get(index);
+		return {
+			x: at('x'),
+			y: at('y'),
+			w: at('width'),
+			h: at('height'),
+			polygon:
+				outline != null && typeof outline === 'object' && Symbol.iterator in outline
+					? Array.from(outline as Iterable<number>, Number)
+					: null,
+		};
+	}
+
+	/** The row at `index` as it stands now, its pending edits on it, in the shape a save draws it with. */
+	private _rowNow(index: number): InsertRow {
+		const t = this.table;
+		const id = this._idAt(index);
+		const drawn = id === null ? undefined : this._inserts.get(id);
+		const geo = this._geoEdits.get(index) ?? this._tableGeometry(index);
+		const placed = {
+			x: geo.x,
+			y: geo.y,
+			width: geo.w,
+			height: geo.h,
+			polygon: geo.polygon ?? [],
+		};
+		if (drawn) return { ...drawn, ...placed };
+		const cell = (field: string): unknown => t?.getChild(field)?.get(index);
+		const text = (field: string): string => {
+			const v = cell(field);
+			return typeof v === 'string' ? v : '';
+		};
+		const count = (field: string): number | null => {
+			const v = cell(field);
+			return typeof v === 'number' ? v : null;
+		};
+		const own = (field: EditableField): string =>
+			(t ? effectiveField(t, this._overrides, field, index) : null) ?? '';
+		const time = this._temporalEdits.get(index) ?? this._tableTime(index);
+		const span = this._spanEdits.get(index) ?? this._tableSpan(index);
+		const confidence = count('confidence');
+		const version = text('model_version');
+		return makeInsertRow({
+			id: id ?? undefined,
+			shape_type: text('shape_type') || 'bbox',
+			...placed,
+			rotation: count('rotation') ?? 0,
+			// A time only where the item's dataset declares its base: the annotator refuses one on any other item.
+			...(time === null || this.timeBase === null ? {} : time),
+			mask: text('mask'),
+			mask_height: count('mask_height'),
+			mask_width: count('mask_width'),
+			label: own('label'),
+			text: own('text'),
+			group: own('group'),
+			status: own('status') || 'accepted',
+			source: text('source') || 'human',
+			parent_id: text('parent_id'),
+			...span,
+			confidence,
+			uncertainty: count('uncertainty'),
+			model_version: version === '' ? null : version,
+			metadata: own('metadata') || '{}',
+		});
+	}
+
+	/** Move a shape to `geo`, on the undo stack. */
+	private _moveShape(index: number, geo: GeometryUpdate): void {
+		const id = this._idAt(index);
+		if (id === null) return;
+		const before = this._geoEdits.get(index) ?? this._tableGeometry(index);
+		this._pushUndo({ kind: 'geometry', id, before, after: geo });
+		this._geoEdits.set(index, geo);
 	}
 
 	/** Forward a key to the engine's active tool — polygon/brush Enter-commit,
 	 *  Escape-cancel, Backspace vertex-undo (the shell routes these while drawing). */
 	forwardToolKey(key: string): void {
-		this.ctx?.plugins.interaction.handleKeyDown(key);
+		this.ctx?.interaction.handleKeyDown(key);
 	}
 
 	/** Queue a new row for Save AND render it optimistically — append AT THE END
 	 *  (index = numRows, so the index-keyed overlay/selection stay valid), re-render the
 	 *  WebGPU canvas, re-apply pending field patches (sync re-materializes caches). */
 	private _appendInsert(row: InsertRow): number {
-		if (this.readOnly !== null) return -1;
-		// Recorded BEFORE the append, so `index` is the row index the appended row will occupy.
-		const index = this.table?.numRows ?? this._inserts.length;
-		this._pushUndo({ kind: 'insert', index, at: this._inserts.length, row });
-		this._inserts = [...this._inserts, row];
+		return this._appendInserts([row])[0] ?? -1;
+	}
+
+	/** Queue drawn rows for Save, each on the undo stack, appended to the table as one batch: their indices. */
+	private _appendInserts(rows: readonly InsertRow[]): number[] {
+		if (this.readOnly !== null) return rows.map(() => -1);
+		for (const row of rows)
+			this._pushUndo({ kind: 'presence', id: row.id, row, links: [], present: true });
+		return this._appendRows(rows);
+	}
+
+	/** Append a drawn row, off the undo stack: the one append an edit, an undo and a pending edit put back share. */
+	private _append(row: InsertRow): number {
+		return this._appendRows([row])[0] ?? -1;
+	}
+
+	/** Append drawn rows, off the undo stack, as one batch of the table: their indices, or -1 for each while there is no
+	 *  table, where a row has no index until one is loaded (and the rows kept are drawn on it). */
+	private _appendRows(rows: readonly InsertRow[]): number[] {
+		if (rows.length === 0) return [];
+		for (const row of rows) this._inserts.set(row.id, row);
 		const t = this.table;
-		if (t) {
-			// Grow the row table so the review sidebar (and temporal lane) see the new row at
-			// once; when a Pixi canvas is attached, feed it the grown table too (re-render +
-			// re-apply pending field patches — sync re-materializes caches).
-			const next = t.concat(buildBatchTable(t.schema, [row as unknown as Record<string, unknown>]));
-			const arrow = this.ctx?.plugins.arrow;
-			if (arrow) {
-				// An insert APPENDS, so existing row indices are unchanged and the delete overlay stays
-				// valid across this swap — unlike _reload(), which renumbers and must clear it.
-				arrow.load(next);
-				arrow.sync();
-			}
-			this.table = next;
-			this.count = next.numRows;
-			this._reapplyOverrides();
-		} else {
-			this.count = this._inserts.length;
+		if (t === null) {
+			this.count = this._inserts.size;
+			this._tracksChanged();
+			return rows.map(() => -1);
 		}
-		this._geoDirty = true;
-		this._syncTracks();
-		return index;
+		const from = t.numRows;
+		// Grow the row table so the review sidebar (and temporal lane) see the new rows at
+		// once; when a canvas is attached, feed it the grown table too (re-render +
+		// re-apply pending field patches — sync re-materializes caches).
+		const next = t.concat(buildBatchTable(t.schema, rows as unknown as Record<string, unknown>[]));
+		// The ids read of the table it grew from hold for it, the new rows' beside them: not read again per row drawn.
+		if (this._ids?.table === t) {
+			const at = this._ids.at;
+			rows.forEach((row, k) => at.set(row.id, from + k));
+			this._ids = { table: next, at };
+		}
+		// An insert APPENDS, so existing row indices are unchanged and the delete overlay stays
+		// valid across this swap — unlike _reload(), which renumbers and must clear it.
+		this.ctx?.shapes.load(next);
+		this.table = next;
+		this.count = next.numRows;
+		this._tableGrew();
+		this._tracksChanged();
+		return rows.map((_, k) => from + k);
 	}
 
 	/** Map a committed engine shape → the queued insert row (backend NewAnnotation). */
@@ -1376,61 +1628,78 @@ export class AnnotatorController implements Zoomable {
 	}
 	convertToPolygon(): void {
 		if (!this.convertible) return;
-		if (this.ctx?.plugins.interaction.convertToPolygon()) this._geoDirty = true;
+		this.ctx?.interaction.convertToPolygon();
 	}
 
 	// ── inline field edits (canvas + overlay) + undo/redo ──
-	updateField(index: number, field: EditableField, value: string): void {
-		if (this._refusesEdit(index)) return;
+	/** Set a field of row `index`, on the undo stack; whether it changed anything (a refused edit and a value the row
+	 *  already holds change nothing), so an action over many rows counts what it did. */
+	updateField(index: number, field: EditableField, value: string): boolean {
+		if (this._refusesEdit(index)) return false;
 		const t = this.table;
-		if (!t) return;
+		if (!t) return false;
 		const before = effectiveField(t, this._overrides, field, index) ?? '';
-		if (before === value) return;
+		if (before === value) return false;
 		// A TEXT edit shifts the text under every span anchored to this row: they are re-anchored in the same action, so
 		// an undo puts the text and the spans back together.
+		const id = this._idAt(index);
+		if (id === null) return false;
 		this._group(() => {
-			this._pushUndo({ kind: 'field', index, field, before, after: value });
+			this._pushUndo({ kind: 'field', id, field, before, after: value });
 			this._setField(index, field, value);
-			if (field === 'text') this._remapChildSpans(index, before, value);
+			if (field === 'text') this._remapChildSpans(id, before, value);
 		});
+		return true;
 	}
 
 	/** Re-anchor `parentIndex`'s child spans for an `oldText → newText` edit: shifted/stretched
 	 *  spans land on the span-edit overlay (display + Save channel in one); spans whose anchored
 	 *  text was edited away are DELETED rather than guessed at. Insert rows additionally update
 	 *  their own pending payload — their ids are unknown to the server's patch path. */
-	private _remapChildSpans(parentIndex: number, oldText: string, newText: string): void {
-		const parentId = this.rows.find((r) => r.index === parentIndex)?.id;
-		if (!parentId) return;
+	private _remapChildSpans(parentId: string, oldText: string, newText: string): void {
 		const spans = this.rows
 			.filter((r) => r.parentId === parentId && r.charStart != null && r.charStart >= 0)
-			.map((r) => ({ index: r.index, start: r.charStart ?? 0, end: r.charEnd ?? 0 }));
+			.map((r) => ({ id: r.id, index: r.index, start: r.charStart ?? 0, end: r.charEnd ?? 0 }));
 		if (spans.length === 0) return;
+		// Each span is one of `spans`, read from the rows above and keyed by its index: none is looked up in the rows
+		// again, which a removal among them would build anew.
+		const byIndex = new Map(spans.map((sp) => [sp.index, sp]));
 		for (const s of remapSpans(oldText, newText, spans)) {
-			const row = this.rows.find((r) => r.index === s.index);
-			if (!row) continue;
+			const original = byIndex.get(s.index);
+			if (!original) continue;
 			if (s.start === null || s.end === null) {
-				this.deleteRow(s.index);
+				// The span follows its line's edit, which was already allowed: removed outright, as the edit's own part, and
+				// not through `deleteRow`, which would ask the edit again of the span and could refuse one half of it.
+				if (!this._present(original.id)) continue;
+				this._pushUndo({
+					kind: 'presence',
+					id: original.id,
+					row: this._rowNow(s.index),
+					links: this.linksFor(original.id),
+					present: false,
+				});
+				this._remove(original.id);
+				if (this.selectedIndex === s.index) this.select(null);
 				continue;
 			}
-			const original = spans.find((sp) => sp.index === s.index);
-			if (original && original.start === s.start && original.end === s.end) continue;
+			if (original.start === s.start && original.end === s.end) continue;
 			this._setSpan(s.index, { char_start: s.start, char_end: s.end });
 		}
 	}
 
 	/** Move a span's edges, on the undo stack: the offset overlay (display and the save's `spans` channel), and the
 	 *  pending insert's own offsets for a span drawn since the last save. */
-	private _setSpan(index: number, range: { char_start: number; char_end: number }): void {
+	private _setSpan(index: number, range: SpanRange): void {
+		const id = this._idAt(index);
+		if (id === null) return;
 		this._pushUndo({
 			kind: 'span',
-			index,
-			before: this._spanEdits.get(index) ?? null,
+			id,
+			before: this._spanEdits.get(index) ?? this._tableSpan(index),
 			after: range,
 		});
 		this._spanEdits.set(index, range);
 		this._patchInsertRow(index, range);
-		this._geoDirty = true;
 	}
 
 	/** A row's own offsets from the table, before any pending edit. */
@@ -1445,16 +1714,36 @@ export class AnnotatorController implements Zoomable {
 	/** Keep a pending insert's own fields in step with an overlay: an insert's row is what its save sends. */
 	private _patchInsertRow(index: number, fields: Partial<InsertRow>): void {
 		const id = this.table ? rawField(this.table, 'id', index) : null;
-		if (id !== null && this._inserts.some((r) => r.id === id))
-			this._inserts = this._inserts.map((r) => (r.id === id ? { ...r, ...fields } : r));
+		const drawn = id === null ? undefined : this._inserts.get(id);
+		if (id !== null && drawn !== undefined) this._inserts.set(id, { ...drawn, ...fields });
 	}
 
 	// ── text spans ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-	/** Text the person has selected in a line, which a class key labels as a new span; null when none is. */
-	textSelection = $state<{ line: number | { text: string }; start: number; end: number } | null>(
-		null,
-	);
+	private _textSelection = $state<{
+		line: { id: string } | { text: string };
+		start: number;
+		end: number;
+	} | null>(null);
+	/** Text the person has selected in a line, which a class key labels as a new span; null when none is. A line that is
+	 *  a row is held by its annotation id, since a save's reload renumbers the rows: the selection is gone with its row. */
+	get textSelection(): { line: number | { text: string }; start: number; end: number } | null {
+		const chosen = this._textSelection;
+		if (chosen === null) return null;
+		if (!('id' in chosen.line)) return { ...chosen, line: chosen.line };
+		const index = this._indexOf(chosen.line.id);
+		return index === undefined || !this._present(chosen.line.id)
+			? null
+			: { ...chosen, line: index };
+	}
+	set textSelection(next: { line: number | { text: string }; start: number; end: number } | null) {
+		if (next === null || typeof next.line !== 'number') {
+			this._textSelection = next === null ? null : { ...next, line: next.line as { text: string } };
+			return;
+		}
+		const id = this._idAt(next.line);
+		this._textSelection = id === null ? null : { ...next, line: { id } };
+	}
 
 	/** The row holding the item's own text, writing one when no row holds it yet (an item whose text is its dataset
 	 *  row's, before anything was labelled in it). Its index. */
@@ -1532,28 +1821,32 @@ export class AnnotatorController implements Zoomable {
 		const parent = row ? this.rows.find((r) => r.id === row.parentId) : undefined;
 		if (!row || !parent || start < 0 || end <= start || end > pointLength(parent.text)) return;
 		if (row.charStart === start && row.charEnd === end) return;
+		// Asked before anything moves: a refused edit leaves the span's edges as they were, not moved under its old text.
+		if (this._refusesEdit(index)) return;
 		this._group(() => {
 			this._setSpan(index, { char_start: start, char_end: end });
 			this.updateField(index, 'text', pointSlice(parent.text, start, end));
 		});
 	}
-	setStatus(index: number, status: string): void {
+	/** Set row `index`'s status; whether it changed (a refused edit, or the status it already had, changes nothing). */
+	setStatus(index: number, status: string): boolean {
 		// A proposal is a model's: a row no model made never becomes one (the annotator refuses the edit).
 		if (
 			status === 'prediction' &&
 			!this.rows.find((r) => r.index === index)?.source.startsWith('model:')
 		)
-			return;
+			return false;
 		// Manual mode = ONE instance of the LabelOp abstraction (human · verdict ·
 		// interactive · one). Routing through apply() proves the annotator isn't
 		// coupled to the review flow — a model/batch producer slots into the same seam.
-		this.apply({
+		const outcome = this.apply({
 			target: { level: 'one', index },
 			producer: 'human',
 			op: 'verdict',
 			execution: 'interactive',
 			payload: { fields: { status } },
 		});
+		return outcome.status === 'applied' && outcome.deltas.length > 0;
 	}
 
 	/** Set a label on the selection — one annotation, or the whole picked multi-select
@@ -1566,20 +1859,63 @@ export class AnnotatorController implements Zoomable {
 				: this.selectedIndex != null
 					? { level: 'one', index: this.selectedIndex }
 					: { level: 'picked', indices: [] };
-		this.apply({
+		const asked = this._resolveInteractive(target);
+		const locked = this._lockedNames(asked);
+		const outcome = this.apply({
 			target,
 			producer: 'human',
 			op: 'set',
 			execution: 'interactive',
 			payload: { fields: { label } },
 		});
-		// The rows relabel in place; the live region confirms how many.
-		const n = picked.length > 1 ? picked.length : this.selectedIndex != null ? 1 : 0;
-		if (n > 0)
-			this.notice = {
-				tone: 'success',
-				text: `Labeled ${n} annotation${n === 1 ? '' : 's'} “${label}”`,
-			};
+		if (outcome.status !== 'applied' || asked.length === 0) return;
+		// The rows relabel in place; the live region says how many changed, and why the others did not.
+		const changed = new Set(outcome.deltas.map((d) => d.index)).size;
+		this._bulkNotice(
+			`Labeled ${countOf(changed, 'annotation')} “${label}”`,
+			(k) => `Labeled ${k} of ${asked.length} “${label}”`,
+			asked.length - changed,
+			asked.length,
+			locked,
+		);
+	}
+
+	/** The locked tracks among rows `indices`, by the names they have before an action changes any: an edit of each of
+	 *  their rows is refused (`_refusesEdit`), and a relabel of the others can renumber them. */
+	private _lockedNames(indices: readonly number[]): string[] {
+		const names = new Set<string>();
+		for (const i of indices) {
+			const group = this._lockedGroup(i);
+			if (group !== null) names.add(this.trackName(group));
+		}
+		return [...names];
+	}
+
+	/** Say what an action over `total` rows did: `all` when every row changed, else `some` of how many did, with why
+	 *  the rest did not (each locked track by `locked`, its name before the action, or how many were left as they
+	 *  were). The refusals the action's own rows said are summed up here, never covered by a success that did not
+	 *  happen. */
+	private _bulkNotice(
+		all: string,
+		some: (changed: number) => string,
+		untouched: number,
+		total: number,
+		locked: readonly string[],
+	): void {
+		if (untouched === 0) {
+			this.notice = { tone: 'success', text: all };
+			return;
+		}
+		const named =
+			locked.length === 1 ? locked[0] : `${locked.slice(0, -1).join(', ')} and ${locked.at(-1)}`;
+		const why =
+			locked.length === 0
+				? `${untouched} unchanged`
+				: `${named} ${locked.length === 1 ? 'is' : 'are'} locked`;
+		this.notice = {
+			tone: locked.length > 0 ? 'error' : 'success',
+			text: `${some(total - untouched)}: ${why}`,
+		};
 	}
 
 	// ── review-queue navigation (accept-and-advance — the throughput loop) ──
@@ -1605,14 +1941,10 @@ export class AnnotatorController implements Zoomable {
 		if (i == null) return;
 		const q = this.reviewQueue; // capture pre-change order (the row re-sorts after)
 		const pos = q.findIndex((r) => r.index === i);
-		const was = q[pos]?.status;
-		this.setStatus(i, status);
-		// What the verdict did, said in place of whatever the live region said before (an assist's answer, a save).
-		if (
-			this.readOnly === null &&
-			was !== status &&
-			(status === 'accepted' || status === 'rejected')
-		)
+		const changed = this.setStatus(i, status);
+		// What the verdict did, said in place of whatever the live region said before (an assist's answer, a save); a
+		// verdict refused keeps the refusal said.
+		if (changed && (status === 'accepted' || status === 'rejected'))
 			this.notice = {
 				tone: 'success',
 				text: status === 'rejected' ? 'Rejected: it is not published' : 'Kept',
@@ -1637,12 +1969,17 @@ export class AnnotatorController implements Zoomable {
 		if (spec.kind === 'human' && (op.op === 'set' || op.op === 'verdict')) {
 			const fields = op.payload.fields ?? {};
 			const deltas: LabelDelta[] = [];
-			for (const index of this._resolveInteractive(op.target)) {
-				for (const [field, value] of Object.entries(fields)) {
-					this.updateField(index, field as EditableField, value);
+			// One action, one undo, however many rows it is applied to.
+			this._group(() => {
+				for (const index of this._resolveInteractive(op.target)) {
+					let changed = false;
+					for (const [field, value] of Object.entries(fields)) {
+						if (this.updateField(index, field as EditableField, value)) changed = true;
+					}
+					// A delta is what the op did: a row it was refused on, or that already held the value, has none.
+					if (changed) deltas.push({ index, fields });
 				}
-				deltas.push({ index, fields });
-			}
+			});
 			return { status: 'applied', deltas };
 		}
 
@@ -1690,7 +2027,7 @@ export class AnnotatorController implements Zoomable {
 		const ops: UndoOp[] = [];
 		this._collecting = ops;
 		try {
-			return make();
+			return this._batch(make);
 		} finally {
 			this._collecting = null;
 			if (ops.length === 1 && ops[0]) this._pushUndo(ops[0]);
@@ -1698,151 +2035,309 @@ export class AnnotatorController implements Zoomable {
 		}
 	}
 
-	/** Revert the last action — field edit, draw, delete or geometry drag alike. */
+	/** The canvas work the edits of an action under way ask for (`_batch`), done once when it ends: the layer read
+	 *  again, the tracks and the links handed over. Null outside an action. */
+	private _deferred: { shapes: boolean; grown: boolean; tracks: boolean; links: boolean } | null =
+		null;
+
+	/** Run `make` as one action on the canvas: what its edits ask of the layer, the tracks and the links is done once
+	 *  when it ends, so an action over thousands of shapes reads its own rows once rather than the table once per shape.
+	 *  Nested, the inner edits join the outer action. */
+	private _batch<T>(make: () => T): T {
+		if (this._deferred !== null) return make();
+		const deferred = { shapes: false, grown: false, tracks: false, links: false };
+		this._deferred = deferred;
+		try {
+			return make();
+		} finally {
+			this._deferred = null;
+			if (deferred.shapes || deferred.grown) this.ctx?.shapes.sync();
+			if (deferred.tracks) this._syncTracks();
+			if (deferred.links) this._pushLinksToCanvas();
+		}
+	}
+
+	/** The layer is to read what the overlays changed: now, or when the action under way ends. */
+	private _shapesChanged(): void {
+		if (this._deferred !== null) this._deferred.shapes = true;
+		else this.ctx?.shapes.sync();
+	}
+
+	/** The table grew under the layer: it reads the rows appended now, or when the action under way ends. */
+	private _tableGrew(): void {
+		if (this._deferred !== null) this._deferred.grown = true;
+		else this.ctx?.shapes.sync();
+	}
+
+	/** Have the layer read the rows the action under way appended, if it has not yet. */
+	private _syncGrowth(): void {
+		if (this._deferred?.grown !== true) return;
+		this._deferred.grown = false;
+		this.ctx?.shapes.sync();
+	}
+
+	/** The tracks are to be handed to the canvas again: now, or when the action under way ends. */
+	private _tracksChanged(): void {
+		if (this._deferred !== null) this._deferred.tracks = true;
+		else this._syncTracks();
+	}
+
+	/** The links are to be pushed to the canvas again: now, or when the action under way ends. */
+	private _linksChanged(): void {
+		if (this._deferred !== null) this._deferred.links = true;
+		else this._pushLinksToCanvas();
+	}
+
+	/**
+	 * Revert the last action — field edit, draw, delete or geometry drag alike, saved or not: a step whose change a save
+	 * already carried is undone on the canvas, and the next save sends its other side.
+	 *
+	 * Refused when the item no longer reads what the step left (another person's save changed or removed its shape
+	 * since): undoing it would overwrite their change. The step is then dropped, said, and the next undo goes on to the
+	 * one before it.
+	 */
 	undo(): void {
 		const op = this._undo.at(-1);
-		if (!op) return;
+		if (!op || this.readOnly !== null) return;
 		this._undo = this._undo.slice(0, -1);
+		const refusal = this._refusal(op, 'undo');
+		if (refusal !== null) {
+			this.notice = { tone: 'error', text: refusal };
+			return;
+		}
+		const was = this._load();
+		const surely = this._insertsPast(op, 'undo');
+		if (surely !== null) {
+			this.notice = { tone: 'error', text: `Not undone: ${surely}` };
+			return;
+		}
+		this._apply(op, 'undo');
+		const over = this._overCaps(was);
+		if (over !== null) {
+			this._apply(op, 'redo');
+			this.notice = { tone: 'error', text: `Not undone: ${over}` };
+			return;
+		}
 		this._redo = [...this._redo, op];
 		this.edits += 1;
-		this._apply(op, 'undo');
 	}
 
-	/** Re-apply the last undone action. */
+	/** Re-apply the last undone action, refused as an undo is when the item changed under it since. */
 	redo(): void {
 		const op = this._redo.at(-1);
-		if (!op) return;
+		if (!op || this.readOnly !== null) return;
 		this._redo = this._redo.slice(0, -1);
+		const refusal = this._refusal(op, 'redo');
+		if (refusal !== null) {
+			this.notice = { tone: 'error', text: refusal };
+			return;
+		}
+		const was = this._load();
+		const surely = this._insertsPast(op, 'redo');
+		if (surely !== null) {
+			this.notice = { tone: 'error', text: `Not redone: ${surely}` };
+			return;
+		}
+		this._apply(op, 'redo');
+		const over = this._overCaps(was);
+		if (over !== null) {
+			this._apply(op, 'undo');
+			this.notice = { tone: 'error', text: `Not redone: ${over}` };
+			return;
+		}
 		this._undo = [...this._undo, op];
 		this.edits += 1;
-		this._apply(op, 'redo');
 	}
 
-	/** The ONE reversal path, so undo and redo can never disagree about what an op means. */
+	/** Why `op` would put more new shapes in one save than a save takes, judged before it is applied (drawing thousands
+	 *  of shapes to take them away again costs seconds); null when it may fit, which `_overCaps` then judges. */
+	private _insertsPast(op: UndoOp, direction: 'undo' | 'redo'): string | null {
+		let drawn = this._payload?.inserts.length ?? 0;
+		for (const step of leaves(op, direction)) {
+			if (step.kind !== 'presence') continue;
+			const shown = step.present === (direction === 'redo');
+			if (shown && this._indexOf(step.id) === undefined) drawn += 1;
+			else if (!shown && this._inserts.has(step.id)) drawn -= 1;
+		}
+		return drawn > MAX_SAVE_ROWS
+			? `it would put ${drawn.toLocaleString('en')} shapes in one save, and a save takes at most ${MAX_SAVE_ROWS.toLocaleString('en')}. It was left as it is.`
+			: null;
+	}
+
+	/** How many rows a save would name now, and how many shapes the item shows. */
+	private _load(): { rows: number; shapes: number } {
+		const p = this._payload;
+		const rows =
+			p === null
+				? 0
+				: p.edits.length +
+					p.inserts.length +
+					p.geometry.length +
+					p.temporal.length +
+					p.spans.length +
+					p.deletes.length;
+		return { rows, shapes: this.rows.length };
+	}
+
+	/** What of the annotator's bounds the unsaved edits pass (`annotator.annotations.schema.MAX_SAVE_ROWS`, the draft's
+	 *  `MAX_DRAFT_SHAPES`, the service's 16 MiB body), in words, or null when one save can carry them. An undo or a
+	 *  redo that would pass one is taken back at once and dropped: a save of it would be refused every time. The draft's
+	 *  8 MiB is the annotator's alone to judge, and a save past it is refused naming the bound, with the edits kept. */
+	private _overCaps(was: { rows: number; shapes: number }): string | null {
+		const payload = this._payload;
+		if (payload === null) return null;
+		const { rows, shapes } = this._load();
+		const count = (n: number) => n.toLocaleString('en');
+		// A step that adds nothing to what already passes a bound is let through: undoing the action that passed it is
+		// how the person comes back under it.
+		if (rows > MAX_SAVE_ROWS && rows > was.rows)
+			return `it would put ${count(rows)} shapes in one save, and a save takes at most ${count(MAX_SAVE_ROWS)}. It was left as it is.`;
+		if (shapes > MAX_DRAFT_SHAPES && shapes > was.shapes)
+			return `the item would hold ${count(shapes)} shapes, and it holds at most ${count(MAX_DRAFT_SHAPES)}. It was left as it is.`;
+		// The body is measured only where it may come near the bound: a few thousand rows of a few hundred bytes each.
+		if (rows > 1000 && rows > was.rows && new Blob([JSON.stringify(payload)]).size > MAX_SAVE_BYTES)
+			return `its save would be larger than the ${MAX_SAVE_BYTES / 2 ** 20} MiB one save may be. It was left as it is.`;
+		return null;
+	}
+
+	/** Why `op` cannot be undone (or redone) now, or null when it can: the item changed under it since (`_reads`), or it
+	 *  would take a saved shape's time away, which no save can (the annotator moves a time, never removes one). */
+	private _refusal(op: UndoOp, direction: 'undo' | 'redo'): string | null {
+		if (!this._reads(op, direction)) return direction === 'undo' ? UNDO_CHANGED : REDO_CHANGED;
+		const side = direction === 'undo' ? 'before' : 'after';
+		const timeless = leaves(op, direction).some((step) => {
+			if (step.kind !== 'temporal' || step[side] !== null) return false;
+			const index = this._indexOf(step.id);
+			return index !== undefined && index < this._readRows && this._tableTime(index) !== null;
+		});
+		return timeless ? TIME_KEPT : null;
+	}
+
+	/** Whether the item reads now what `op` must find to be undone or redone (`expectations`). */
+	private _reads(op: UndoOp, direction: 'undo' | 'redo'): boolean {
+		return expectations(op, direction).every((e) => this._holds(e));
+	}
+
+	private _holds(e: Expectation): boolean {
+		if (e.kind === 'link')
+			return this.links.some((l) => linkKey(l) === linkKey(e.link)) === e.present;
+		if (e.kind === 'present') return this._present(e.id) === e.present;
+		const index = this._indexOf(e.id);
+		if (index === undefined || !this._present(e.id)) return false;
+		switch (e.kind) {
+			case 'row':
+				return sameRow(this._rowNow(index), e.row);
+			case 'field':
+				return sameFieldValue(
+					e.field,
+					effectiveField(this.table!, this._overrides, e.field, index) ?? '',
+					e.value,
+				);
+			case 'geometry':
+				return sameGeometry(this._geoEdits.get(index) ?? this._tableGeometry(index), e.value);
+			case 'time':
+				return sameTime(this._temporalEdits.get(index) ?? this._tableTime(index), e.value);
+			case 'span':
+				return sameSpan(this._spanEdits.get(index) ?? this._tableSpan(index), e.value);
+		}
+	}
+
+	/** The ONE reversal path, so undo and redo can never disagree about what an op means: one action, its canvas work
+	 *  done once (`_batch`), then the row its last step touched selected. */
 	private _apply(op: UndoOp, direction: 'undo' | 'redo'): void {
-		const arrow = this.ctx?.plugins.arrow;
-		switch (op.kind) {
-			case 'group': {
-				const ops = direction === 'undo' ? op.ops.toReversed() : op.ops;
-				for (const each of ops) this._apply(each, direction);
-				return;
+		const touched = this._batch(() => this._applyStep(op, direction));
+		if (touched !== undefined) this._selectRow(touched);
+	}
+
+	/** Apply one op, answering the row it leaves to select (null: none), or undefined when it selects nothing. */
+	private _applyStep(op: UndoOp, direction: 'undo' | 'redo'): number | null | undefined {
+		const labels = this.ctx?.shapes;
+		if (op.kind === 'group') {
+			const steps = leaves(op, direction);
+			let touched: number | null | undefined;
+			for (let k = 0; k < steps.length;) {
+				// A run of shapes drawn again (the undo of a removal of many) is appended as one.
+				const run: PresenceEdit[] = [];
+				const ids = new Set<string>();
+				for (let step = steps[k]; step !== undefined; step = steps[k]) {
+					if (step.kind !== 'presence' || !this._redraws(step, direction) || ids.has(step.id))
+						break;
+					ids.add(step.id);
+					run.push(step);
+					k += 1;
+				}
+				if (run.length > 0) {
+					this._redraw(run);
+					touched = this._indexOf(run.at(-1)!.id) ?? touched;
+					continue;
+				}
+				touched = this._applyStep(steps[k]!, direction) ?? touched;
+				k += 1;
 			}
+			return touched;
+		}
+		if (op.kind === 'link') {
+			// `created XOR undo` — undoing a creation removes, undoing a deletion restores, and
+			// redo is the mirror. One expression rather than four branches that can disagree.
+			const present = op.created !== (direction === 'undo');
+			const gone = this.links.filter((l) => linkKey(l) !== linkKey(op.link));
+			this.links = present ? [...gone, op.link] : gone;
+			this._linkRevision += 1;
+			this._linksChanged();
+			return undefined;
+		}
+		if (op.kind === 'presence') {
+			if (op.present === (direction === 'redo')) this._restore(op.id, op.row, op.links);
+			else this._remove(op.id);
+			const index = this._indexOf(op.id);
+			return index !== undefined && this._present(op.id) ? index : null;
+		}
+		const index = this._indexOf(op.id);
+		if (index === undefined) return undefined;
+		switch (op.kind) {
 			case 'span': {
 				const range = direction === 'undo' ? op.before : op.after;
-				if (range === null) this._spanEdits.delete(op.index);
-				else this._spanEdits.set(op.index, range);
-				this._patchInsertRow(op.index, range ?? this._tableSpan(op.index));
+				this._spanEdits.set(index, range);
+				this._patchInsertRow(index, range);
 				break;
 			}
 			case 'field':
-				this._setField(op.index, op.field, direction === 'undo' ? op.before : op.after);
+				this._setField(index, op.field, direction === 'undo' ? op.before : op.after);
 				break;
-			case 'link': {
-				// `created XOR undo` — undoing a creation removes, undoing a deletion restores, and
-				// redo is the mirror. One expression rather than four branches that can disagree.
-				const present = op.created !== (direction === 'undo');
-				const gone = this.links.filter(
-					(l) =>
-						!(
-							l.name === op.link.name &&
-							l.from_shape === op.link.from_shape &&
-							l.to_shape === op.link.to_shape
-						),
-				);
-				this.links = present ? [...gone, op.link] : gone;
-				this._linkRevision += 1;
-				this._pushLinksToCanvas();
-				break;
-			}
-			case 'insert': {
-				// A drawn row cannot be removed from an immutable Arrow table, so undo HIDES it (the
-				// same overlay a delete uses) and drops it from the save payload — the row never
-				// reaches the server either way, which is what "undone" has to mean. `_suppressed`
-				// is the SIDEBAR half of that hiding: `rows` cannot read the canvas overlay, and
-				// without it an undone draw kept a ghost row (and a ghost tag chip) in the queue.
-				if (direction === 'undo') {
-					this._inserts = this._inserts.filter((_, i) => i !== op.at);
-					this._suppressed.add(op.row.id);
-					arrow?.setDeleted(op.index);
-				} else {
-					this._inserts = [...this._inserts.slice(0, op.at), op.row, ...this._inserts.slice(op.at)];
-					this._suppressed.delete(op.row.id);
-					arrow?.unsetDeleted(op.index);
-				}
-				arrow?.sync();
-				this._geoDirty = true;
-				break;
-			}
-			case 'delete': {
-				if (direction === 'undo') {
-					this._deletes = this._deletes.filter((id) => id !== op.id);
-					arrow?.unsetDeleted(op.index);
-				} else {
-					this._deletes = [...this._deletes, op.id];
-					arrow?.setDeleted(op.index);
-				}
-				arrow?.sync();
-				this._geoDirty = true;
-				break;
-			}
 			case 'temporal': {
 				const time = direction === 'undo' ? op.before : op.after;
-				if (time === null) this._temporalEdits.delete(op.index);
-				else this._temporalEdits.set(op.index, time);
-				this._patchInsert(op.index, time ?? this._tableTime(op.index));
-				this._geoDirty = true;
-				this._syncTracks();
+				if (time === null) this._temporalEdits.delete(index);
+				else this._temporalEdits.set(index, time);
+				this._patchInsert(index, time ?? this._tableTime(index));
+				this._tracksChanged();
 				break;
 			}
 			case 'geometry': {
 				const geo = direction === 'undo' ? op.before : op.after;
-				if (geo === null) {
-					// No pending edit before this drag: drop the override entirely so the row falls back
-					// to its own geometry from the table, rather than being pinned to a fabricated one.
-					this._geoEdits.delete(op.index);
-				} else {
-					this._geoEdits.set(op.index, geo);
-					arrow?.setOverride(op.index, {
-						x: geo.x,
-						y: geo.y,
-						w: geo.w,
-						h: geo.h,
-						polygon: geo.polygon ?? [],
-					});
-				}
-				arrow?.sync();
-				this._geoDirty = true;
+				this._geoEdits.set(index, geo);
+				labels?.setOverride(index, { ...geo, polygon: geo.polygon ?? [] });
+				this._shapesChanged();
+				if (this.trackMode) this._tracksChanged();
 				break;
 			}
 		}
-		// A link op touches no ROW, so there is nothing to reselect for it.
-		if (op.kind !== 'link') this._selectRow(op.index);
+		return index;
 	}
 
-	/** Apply a field value to BOTH the WebGPU canvas (arrow.setFieldOverride →
+	/** Apply a field value to BOTH the WebGPU canvas (the layer's setFieldOverride →
 	 *  re-render) and the sidebar overlay. The single write path for edit/undo/redo. */
 	private _setField(index: number, field: EditableField, value: string): void {
 		this._overrides.set(`${index}:${field}`, value);
+		this._projected.changed(index);
 		// A row drawn since the last save travels as an insert, whose own fields are what the save sends: an edit's
 		// field overlay names an id the server's patch has no row for yet.
 		const id = this.table ? rawField(this.table, 'id', index) : null;
-		if (id !== null && this._inserts.some((r) => r.id === id))
-			this._inserts = this._inserts.map((r) => (r.id === id ? { ...r, [field]: value } : r));
-		this.ctx?.plugins.arrow.setFieldOverride(index, field, value);
-		this.ctx?.plugins.arrow.sync();
-	}
-
-	/** Re-apply pending field edits to the canvas — a full re-materialize (after an
-	 *  optimistic append) rebuilds column caches from this.table and wipes the in-place
-	 *  setFieldOverride patches, so replay them once. */
-	private _reapplyOverrides(): void {
-		const arrow = this.ctx?.plugins.arrow;
-		if (!arrow || this._overrides.size === 0) return;
-		for (const [key, value] of this._overrides) {
-			const sep = key.indexOf(':');
-			arrow.setFieldOverride(Number(key.slice(0, sep)), key.slice(sep + 1), value);
-		}
-		arrow.sync();
+		const drawn = id === null ? undefined : this._inserts.get(id);
+		if (id !== null && drawn !== undefined) this._inserts.set(id, { ...drawn, [field]: value });
+		// The layer writes a field over the codes of the rows it has read: a row appended in this action is read first.
+		this._syncGrowth();
+		this.ctx?.shapes.setFieldOverride(index, field, value);
+		this._shapesChanged();
 	}
 
 	// ── persistence: local-first Save → Lance merge_insert (NOT sync-per-edit) ──
@@ -1859,7 +2354,7 @@ export class AnnotatorController implements Zoomable {
 
 	/** Milliseconds of quiet after the last edit before an autosave fires (`/config.json`'s
 	 *  `canvas.autosaveIdleSeconds`, set by the page). */
-	autosaveIdleMs = 4000;
+	autosaveIdleMs = 30_000;
 
 	/** Off until a caller starts it — the ad-hoc canvas and the tests must not get a background
 	 *  writer they never asked for. */
@@ -1900,19 +2395,94 @@ export class AnnotatorController implements Zoomable {
 	 *  purpose: saving on every keystroke would put a write behind each character of a label, and the
 	 *  transport is a whole-payload write guarded by a version — a burst of those is a conflict generator. */
 	scheduleAutosave(): void {
+		// An edit that leaves nothing unsaved (an undo back to the rows as read) on a canvas behind the work reads it.
+		if (this._behind && !this.dirty) void this.catchUp();
+		// Unsaved edits: the save a closing page would send is signed ahead.
+		if (this.dirty) this.prepareLeaving();
 		this._clearAutosaveTimer();
 		if (!this.autosaveOn || this.autosaveHalted !== null) return;
 		if (!this.canSave) return;
-		this._autosaveTimer = setTimeout(() => {
-			this._autosaveTimer = null;
-			// A save reloads the rows; one landing while a shape or a region is held would drop the gesture, so it waits
-			// for the release (measured on a video: a keyframe dragged across an autosave's reload was lost).
-			if (this.gesturing()) {
-				this.scheduleAutosave();
-				return;
-			}
-			void this.save({ auto: true });
-		}, this.autosaveIdleMs);
+		this._autosaveTimer = setTimeout(() => this._autosaveDue(), this.autosaveIdleMs);
+	}
+
+	/** The quiet wait is over. */
+	private _autosaveDue(): void {
+		this._autosaveTimer = null;
+		// A save reloads the rows; one landing while a shape or a region is held would drop the gesture, so it waits
+		// for the release (measured on a video: a keyframe dragged across an autosave's reload was lost).
+		if (this.gesturing()) {
+			this.scheduleAutosave();
+			return;
+		}
+		void this.save({ auto: true });
+	}
+
+	/** End the quiet wait now, as if it had passed; true when one was running. The browser suite's hook
+	 *  (`./test-hooks.ts`): a test drives the wait rather than sleeping through it. */
+	autosaveNow(): boolean {
+		if (this._autosaveTimer === null) return false;
+		clearTimeout(this._autosaveTimer);
+		this._autosaveDue();
+		return true;
+	}
+
+	/**
+	 * The person is leaving the work (the tab hidden or closed): what is unsaved is saved now, as an autosave is, rather
+	 * than after the quiet wait. Nothing when the canvas takes no edits or autosave stopped itself: a halted autosave
+	 * stays halted, its edits on screen for the person to resolve. `keepalive` lets the save outlive a closing page, as far
+	 * as the browser carries a request after it (best effort).
+	 */
+	saveOnLeaving(opts: { keepalive?: boolean } = {}): Promise<void> {
+		if (!this.autosaveOn || this.autosaveHalted !== null || this.readOnly !== null)
+			return Promise.resolve();
+		if (this._sending !== null) {
+			// A save is in flight: what it does not carry goes now, built on the revision it will write, since the page may
+			// not live to see its answer. Refused as stale when that save does not land as built, which is as it should be.
+			if (opts.keepalive) this._saveAfterInFlight();
+			return Promise.resolve();
+		}
+		if (!this.canSave) return Promise.resolve();
+		this._clearAutosaveTimer();
+		// Called from the page's `pagehide`, this reaches `fetch` before its first wait, so the request leaves with the
+		// page, signed ahead (`prepareLeaving`). A body past the 64 KiB a `keepalive` request may carry goes without it and
+		// may not outlive the page: the browser's own prompt before leaving (the shell's `beforeNavigate`) guards that.
+		return this.save({ auto: true, keepalive: opts.keepalive });
+	}
+
+	/** Sign ahead the credentials of the save a closing page sends (`prepareCredentials`): called when the canvas holds
+	 *  unsaved edits and when the tab is hidden, so a `pagehide` that follows finds them. */
+	prepareLeaving(): void {
+		if (this._saveUrl !== null && this.readOnly === null) void prepareCredentials(this._saveUrl);
+	}
+
+	/** Whether the credentials of the save a closing page sends are signed and held (`prepareLeaving`). */
+	leavingSigned(): boolean {
+		return this._saveUrl !== null && preparedFor(this._saveUrl);
+	}
+
+	/** The save in flight: what it carries, the revision of the links it read, and the revision it was built on. */
+	private _sending: { sent: PendingEdits; linksSent: number; version: number | null } | null = null;
+
+	/** Send, with `keepalive`, what the save in flight does not carry, on the revision it writes if it lands. */
+	private _saveAfterInFlight(): void {
+		const sending = this._sending;
+		const url = this._saveUrl;
+		if (sending === null || url === null || sending.version === null) return;
+		const later = this.pendingEdits(sending.sent);
+		const links =
+			this._linkRevision === sending.linksSent
+				? null
+				: this.links.filter((l) => this._present(l.from_shape) && this._present(l.to_shape));
+		if (isEmpty(later) && links === null) return;
+		void saveAnnotations(url, savePayloadOf(later, links, sending.version + 1), {
+			keepalive: true,
+		}).catch(() => {});
+	}
+
+	/** The person came back to the window: rows a landed save could not read again are read now (`_reread`). */
+	returned(): void {
+		if (this._unreadLater !== null) void this.reread();
+		else void this.catchUp();
 	}
 
 	/** Whether the temporal canvas holds a region of time under the pointer: it answers while it is open. */
@@ -1920,7 +2490,7 @@ export class AnnotatorController implements Zoomable {
 
 	/** Whether a person holds a shape or a region under the pointer now. */
 	gesturing(): boolean {
-		return this.timeGesture?.() === true || this.ctx?.plugins.interaction.gesturing === true;
+		return this.timeGesture?.() === true || this.ctx?.interaction.gesturing === true;
 	}
 
 	/** Called after a save lands. */
@@ -1928,32 +2498,40 @@ export class AnnotatorController implements Zoomable {
 	/** Called when a save's proposals were accepted by the project's automatic acceptance: the item is no longer held. */
 	onLeftHands: (() => void) | null = null;
 
-	async save(opts: { auto?: boolean } = {}): Promise<void> {
-		const t = this.table;
-		const url = this._saveUrl;
-		if (!t || !url || this.saving) return;
+	/** The save in flight, which another waits for rather than doubling it. */
+	private _inFlight: Promise<void> | null = null;
 
-		const payload = buildSavePayload({
-			overrides: this._overrides,
-			geoEdits: this._geoEdits,
-			temporalEdits: this._temporalEdits,
-			spanEdits: this._spanEdits,
-			inserts: this._inserts,
-			deletes: this._deletes,
-			version: this._version,
-			resolveId: (index) => rawField(t, 'id', index),
-			links: this._linkRevision !== this._savedLinkRevision ? this.links : null,
-		});
+	/** Save what is unsaved. While a save is in flight an autosave is not doubled, and any other save waits for it,
+	 *  then saves what is still unsaved. */
+	async save(opts: { auto?: boolean; keepalive?: boolean } = {}): Promise<void> {
+		while (this._inFlight !== null) {
+			if (opts.auto) return;
+			await this._inFlight;
+		}
+		const run = this._save(opts);
+		this._inFlight = run;
+		try {
+			await run;
+		} finally {
+			if (this._inFlight === run) this._inFlight = null;
+		}
+	}
+
+	private async _save(opts: { auto?: boolean; keepalive?: boolean }): Promise<void> {
+		const url = this._saveUrl;
+		const payload = this._payload;
+		if (!url || payload === null) return;
 		if (payloadIsEmpty(payload)) return;
 		// The links this save carries, by the revision of them it read: a link edited while it is in flight is newer.
 		const linksSent = this._linkRevision;
 		// What this save carries, by id: an edit made while it is in flight is not in it, and survives it.
-		const sent = this.pendingEdits();
+		const sent = this._carried(payload);
+		this._sending = { sent, linksSent, version: payload.base_version };
 
 		this.saving = true;
 		this.saveError = null;
 		try {
-			const status = await saveAnnotations(url, payload);
+			const status = await saveAnnotations(url, payload, { keepalive: opts.keepalive });
 			if (status === 'signed-out') {
 				// The shell's one prompt offers to sign in again, and the canvas keeps these edits through it.
 				this.saveError = 'Your session ended, so nothing was saved. Your edits are still here.';
@@ -1977,13 +2555,9 @@ export class AnnotatorController implements Zoomable {
 				// counted and said. The person sees it all and saves again; autosave stays paused until then.
 				this._clearAutosaveTimer();
 				let mine = this.pendingEdits();
-				let relations = this._linkEdits();
 				const read = await this._reload(
 					() => {
 						mine = this.pendingEdits();
-						relations = this._linkEdits();
-						// The links read are taken whole (`_adoptLinks`); this canvas's changes are made on them below.
-						this._savedLinkRevision = this._linkRevision;
 					},
 					{ keepSelection: true },
 				);
@@ -1995,9 +2569,7 @@ export class AnnotatorController implements Zoomable {
 				}
 				const { edits, gone } = rebased(mine, this._standing());
 				this._resetOverlays();
-				this.applyPending(edits);
-				const lostLinks = this._applyLinkEdits(relations);
-				const lost = notKept(gone, lostLinks);
+				const lost = notKept(gone, this.applyPending(edits));
 				if (this.dirty) {
 					this.autosaveHalted = 'changed elsewhere — autosave paused, save manually to resolve';
 					this.saveError = lost ? `${CONFLICT_REBASED} ${lost}` : CONFLICT_REBASED;
@@ -2011,6 +2583,12 @@ export class AnnotatorController implements Zoomable {
 						: { tone: 'success', text: CONFLICT_LANDED };
 				}
 				return;
+			}
+			if (typeof status === 'object' && 'unconfirmed' in status) {
+				// No answer came, so whether it landed is not known: the edits stay here, unsaved, and the work may have moved
+				// past what this canvas read, so it is read again as soon as nothing here is unsaved (`catchUp`).
+				this._behind = true;
+				throw new Error(status.unconfirmed);
 			}
 			if (typeof status === 'object') {
 				// Confident enough, but refused by the item's ontology as a submit would be: the item stays here.
@@ -2037,11 +2615,31 @@ export class AnnotatorController implements Zoomable {
 			// What was edited since this save was sent, read again once the rows are fetched and just before they replace
 			// the table: an edit made while the reload was in flight is kept too.
 			let later = this.pendingEdits(sent);
-			await this._reload(() => {
-				later = this.pendingEdits(sent);
-			});
+			// The selected shape stays selected, at its row in the rows read again: the next handle drag or digit is its. A
+			// read that gets no answer is a read refused: the save landed all the same.
+			const read = await this._reload(
+				() => {
+					later = this.pendingEdits(sent);
+				},
+				{ keepSelection: true },
+			).catch(() => false);
+			this.lastSavedAt = Date.now();
+			if (!read) {
+				// The save landed and the rows were refused: what it saved stays on screen, over the rows read before it,
+				// and nothing is put on those rows until they are read again (`_reread`).
+				const was = this.readOnly;
+				this._unreadLater = later;
+				this._editability(was);
+				this._clearAutosaveTimer();
+				this.autosaveHalted = 'saved, but not read again — no edits until it is';
+				this.notice = { tone: 'error', text: UNREAD };
+				this.onSaved?.();
+				if (status === 'accepted' || status === 'check') this.onLeftHands?.();
+				return;
+			}
 			this._resetOverlays();
-			this.applyPending(later);
+			const lost = notKept(this._gone(later), this.applyPending(later));
+			if (lost) this.notice = { tone: 'error', text: `This item was saved. ${lost}` };
 			this.lastSavedAt = Date.now();
 			this.onSaved?.();
 			if (status === 'accepted' || status === 'check') this.onLeftHands?.();
@@ -2055,6 +2653,7 @@ export class AnnotatorController implements Zoomable {
 			if (opts.auto) this.autosaveHalted = `autosave paused — ${this.saveError}`;
 			this.notice = { tone: 'error', text: `Save failed: ${this.saveError}` };
 		} finally {
+			this._sending = null;
 			this.saving = false;
 			if (this._remoteWaiting !== undefined) {
 				// A change told of while this save was in flight is judged now, against the version the save left.
@@ -2082,6 +2681,13 @@ export class AnnotatorController implements Zoomable {
 	async remoteChange(revision: number | null): Promise<void> {
 		const url = this._saveUrl;
 		if (!url || this._version === null) return;
+		if (this._reading !== null) {
+			// One read at a time: a second answer landing after an edit made between them would put the rows of before it
+			// back. A change told of while one is in flight is judged once it is in.
+			await this._reading;
+			return revision === null ? undefined : this.remoteChange(revision);
+		}
+		if (this._unreadLater !== null && !this.saving) return this._readOnce(() => this._reread());
 		if (revision !== null && revision <= this._version) return;
 		if (this.saving) {
 			this._remoteWaiting = revision;
@@ -2093,12 +2699,19 @@ export class AnnotatorController implements Zoomable {
 				if (!now.ok || this._version === null || now.data.version <= this._version) return;
 			}
 			if (!this.dirty && !this.gesturing()) return this.remoteChange(revision);
+			// Behind the work, which is read again as soon as nothing here is unsaved (`catchUp`).
+			this._behind = true;
 			this._clearAutosaveTimer();
 			this.autosaveHalted = 'changed elsewhere — autosave paused, save manually to resolve';
 			this.saveError = CONFLICT_HELD;
 			this.notice = { tone: 'error', text: this.saveError };
 			return;
 		}
+		return this._readOnce(() => this._refresh());
+	}
+
+	/** Read the rows again where the work moved past this canvas's revision, and put on them what is unsaved here. */
+	private async _refresh(): Promise<void> {
 		const held = this._version;
 		try {
 			// An edit made while the rows are fetched is kept, as a save's reload keeps one. Rows that did not move are
@@ -2117,59 +2730,206 @@ export class AnnotatorController implements Zoomable {
 			// Unreachable: the rows stay as they were, and the next change or the reader's return reads again.
 			return;
 		}
-		if (this._version !== null && this._version > held)
+		if (!this.dirty) {
+			// Nothing is left unsaved on the rows read, so nothing keeps autosave paused.
+			this.autosaveHalted = null;
+			this.saveError = null;
+		}
+		if (this._version !== null && held !== null && this._version > held)
 			this.notice = {
 				tone: 'success',
 				text: 'This item was changed elsewhere: its work was read again.',
 			};
 	}
 
-	/** The unsaved edits by annotation id, the shape that survives a reload; with `except`, only those not in it (an
-	 *  edit to the same field, geometry or span that changed since counts as unsaved). */
+	/** The read of the rows in flight (`_reread`, `_refresh`), which another waits for rather than doubling it. */
+	private _reading: Promise<void> | null = null;
+
+	private _readOnce(read: () => Promise<void>): Promise<void> {
+		if (this._reading !== null) return this._reading;
+		const run = read().finally(() => {
+			if (this._reading === run) this._reading = null;
+		});
+		this._reading = run;
+		return run;
+	}
+
+	/** Set when the item's work may be past the revision this canvas read while it held unsaved edits (another person's
+	 *  save told of, or a save of its own whose answer never came): read again once nothing is unsaved (`catchUp`). */
+	private _behind = $state(false);
+	get behind(): boolean {
+		return this._behind;
+	}
+
+	/** Read the rows again if this canvas may be behind the work and holds nothing unsaved now (the person undid back to
+	 *  what the rows hold): an edit made now is then built on the work as it is. */
+	async catchUp(): Promise<void> {
+		if (!this._behind || this.dirty || this.saving || this.gesturing()) return;
+		await this.remoteChange(null);
+	}
+
+	/** Whether a save landed and the rows could not be read again after it (`UNREAD`). */
+	get unread(): boolean {
+		return this._unreadLater !== null;
+	}
+
+	/** Read the rows again after a save that landed while they could not be; true when they were read. */
+	async reread(): Promise<boolean> {
+		if (this._unreadLater !== null && !this.saving) await this._readOnce(() => this._reread());
+		return this._unreadLater === null;
+	}
+
+	/**
+	 * The unsaved edits by annotation id, the shape that survives a reload. With `except` (what a save in flight carries),
+	 * only those it does not land: an edit whose value differs from the one it sent, a removal it did not send, a shape
+	 * removed while it was in flight that it drew, and a shape it removed whose removal was undone while it was in flight,
+	 * drawn again. Without, an overlay that reads what its row holds (an edit undone back to it) is no edit, and a shape
+	 * drawn since the last save and removed is none either.
+	 */
 	pendingEdits(except?: PendingEdits): PendingEdits {
 		const t = this.table;
-		const idOf = (index: number): string | null => (t ? rawField(t, 'id', index) : null);
+		const drawn = this._inserts;
+		const removed = this._deletes;
+		// A row read from the server, or one drawn since and still drawn: a row drawn and undone has no edit to keep.
+		const idOf = (index: number): string | null => {
+			const id = this._idAt(index);
+			return id !== null && (index < this._readRows || drawn.has(id)) ? id : null;
+		};
 		const sentInserts = new Set(except?.inserts.map((r) => String(r.id)));
 		const sentDeletes = new Set(except?.deletes);
 		const sentFields = new Map(except?.fields.map((f) => [`${f.id}:${f.field}`, f.value]));
-		const sentGeometry = new Map(except?.geometry.map((g) => [g.id, JSON.stringify(g.geo)]));
-		const sentSpans = new Map(except?.spans.map((s) => [s.id, `${s.char_start}:${s.char_end}`]));
-		const timeKey = (s: TimeEdit): string => `${s.time_start}:${s.time_end}`;
-		const sentTimes = new Map(except?.times.map((s) => [s.id, timeKey(s)]));
+		const sentGeometry = new Map(except?.geometry.map((g) => [g.id, g.geo]));
+		const sentSpans = new Map(except?.spans.map((s) => [s.id, s]));
+		const sentTimes = new Map(except?.times.map((s) => [s.id, s]));
+		/** Whether an overlay of `value` is still to be saved: unlike what the save in flight sent for it, else unlike
+		 *  what its row holds. */
+		const unsaved = <V>(
+			sent: V | undefined,
+			value: V,
+			own: () => V,
+			same: (a: V, b: V) => boolean,
+		) => (sent !== undefined ? !same(sent, value) : !same(own(), value));
 		const fields: PendingEdits['fields'] = [];
 		for (const [key, value] of this._overrides) {
 			const sep = key.indexOf(':');
-			const id = idOf(Number(key.slice(0, sep)));
+			const index = Number(key.slice(0, sep));
+			const id = idOf(index);
 			const field = key.slice(sep + 1);
-			if (id !== null && sentFields.get(`${id}:${field}`) !== value)
+			if (
+				id !== null &&
+				t !== null &&
+				unsaved(
+					sentFields.get(`${id}:${field}`),
+					value,
+					() => rawField(t, field, index) ?? '',
+					(a, b) => sameFieldValue(field, a, b),
+				)
+			)
 				fields.push({ id, field, value });
 		}
 		const geometry: PendingEdits['geometry'] = [];
 		for (const [index, geo] of this._geoEdits) {
 			const id = idOf(index);
 			const at = { x: geo.x, y: geo.y, w: geo.w, h: geo.h, polygon: geo.polygon ?? null };
-			if (id !== null && sentGeometry.get(id) !== JSON.stringify(at))
+			if (
+				id !== null &&
+				unsaved(sentGeometry.get(id), at, () => this._tableGeometry(index), sameGeometry)
+			)
 				geometry.push({ id, geo: at });
 		}
 		const spans: PendingEdits['spans'] = [];
 		for (const [index, span] of this._spanEdits) {
 			const id = idOf(index);
-			if (id !== null && sentSpans.get(id) !== `${span.char_start}:${span.char_end}`)
+			if (id !== null && unsaved(sentSpans.get(id), span, () => this._tableSpan(index), sameSpan))
 				spans.push({ id, ...span });
 		}
 		const times: PendingEdits['times'] = [];
 		for (const [index, time] of this._temporalEdits) {
 			const id = idOf(index);
-			if (id !== null && sentTimes.get(id) !== timeKey(time)) times.push({ id, ...time });
+			if (
+				id !== null &&
+				unsaved<TimeEdit | null>(sentTimes.get(id), time, () => this._tableTime(index), sameTime)
+			)
+				times.push({ id, ...time });
+		}
+		const inserts = [...this._inserts.values()]
+			.filter((r) => !sentInserts.has(r.id) && !removed.has(r.id))
+			.map((r) => ({ ...r }));
+		// A removal the save in flight sent, undone since: the save takes the shape off, and its relations with it, and it
+		// is drawn again after, its relations with it.
+		const links = this._linkEdits();
+		for (const id of sentDeletes) {
+			const index = this._indexOf(id);
+			if (removed.has(id) || index === undefined) continue;
+			inserts.push({ ...this._rowNow(index) });
+			links.added.push(...this.linksFor(id));
 		}
 		return {
-			inserts: this._inserts.filter((r) => !sentInserts.has(r.id)).map((r) => ({ ...r })),
-			deletes: this._deletes.filter((id) => !sentDeletes.has(id)),
+			inserts,
+			deletes: [...this._deletes].filter(
+				(id) => !sentDeletes.has(id) && (!drawn.has(id) || sentInserts.has(id)),
+			),
 			fields,
 			geometry,
 			spans,
 			times,
+			links,
 		};
+	}
+
+	/** The unsaved edits `payload` carries, by annotation id: what its save lands. An edit of a row drawn and removed
+	 *  since the last save is not in it and is still unsaved after it, so an undo of that removal while the save is in
+	 *  flight finds it there; an edit of a saved row it removes goes with the row. */
+	private _carried(payload: SavePayload): PendingEdits {
+		const now = this.pendingEdits();
+		const inserted = new Set(payload.inserts.map((row) => row.id));
+		const deleted = new Set(payload.deletes);
+		const fields = new Map(payload.edits.map((edit) => [edit.id, edit]));
+		const ids = (list: readonly { id: string }[]) => new Set(list.map((edit) => edit.id));
+		const moved = ids(payload.geometry);
+		const spans = ids(payload.spans);
+		const times = ids(payload.temporal);
+		return {
+			inserts: now.inserts.filter((row) => inserted.has(String(row.id))),
+			deletes: now.deletes.filter((id) => deleted.has(id)),
+			fields: now.fields.filter(
+				(edit) => inserted.has(edit.id) || fields.get(edit.id)?.[edit.field] === edit.value,
+			),
+			geometry: now.geometry.filter((edit) => inserted.has(edit.id) || moved.has(edit.id)),
+			spans: now.spans.filter((edit) => inserted.has(edit.id) || spans.has(edit.id)),
+			times: now.times.filter((edit) => inserted.has(edit.id) || times.has(edit.id)),
+			links: payload.links === undefined ? { added: [], removed: [] } : now.links,
+		};
+	}
+
+	/** How many shapes `edits` edit that the rows as they stand do not hold, nor `edits` draw. */
+	private _gone(edits: PendingEdits): number {
+		const drawn = new Set(edits.inserts.map((row) => String(row['id'])));
+		const ids = [...edits.fields, ...edits.geometry, ...edits.spans, ...edits.times].map(
+			(e) => e.id,
+		);
+		return new Set(ids.filter((id) => !drawn.has(id) && this._indexOf(id) === undefined)).size;
+	}
+
+	/** Read the rows again after a save that landed while they could not be (`_unreadLater`), and put on them what the
+	 *  save did not carry; the canvas takes edits again once it has. */
+	private async _reread(): Promise<void> {
+		const later = this._unreadLater;
+		if (later === null) return;
+		let read: boolean;
+		try {
+			read = await this._reload(undefined, { keepSelection: true });
+		} catch {
+			return;
+		}
+		if (!read) return;
+		const was = this.readOnly;
+		this._unreadLater = null;
+		this._resetOverlays();
+		this.applyPending(later);
+		this._editability(was);
+		this.autosaveHalted = null;
+		this.notice = { tone: 'success', text: 'This item was read again.' };
 	}
 
 	/** The rows as they stand, by annotation id (`rebased`). */
@@ -2221,7 +2981,7 @@ export class AnnotatorController implements Zoomable {
 	}
 
 	/** The relations this canvas drew and removed since the rows were read, none when no link edit is unsaved. */
-	private _linkEdits(): { added: AnnoLink[]; removed: AnnoLink[] } {
+	private _linkEdits(): LinkChanges {
 		if (this._linkRevision === this._savedLinkRevision || !this.table)
 			return { added: [], removed: [] };
 		const read = linksOf(this.table);
@@ -2236,7 +2996,7 @@ export class AnnotatorController implements Zoomable {
 	/** Make this canvas's relation changes on the links as read: a removal takes its link out, and a drawn relation is
 	 *  added where both its shapes are among the rows (one the links already hold has landed). Returns how many drawn
 	 *  relations had a shape that is gone. What it changed is unsaved. */
-	private _applyLinkEdits(edits: { added: AnnoLink[]; removed: AnnoLink[] }): number {
+	private _applyLinkEdits(edits: LinkChanges): number {
 		const standing = this._standing();
 		const removed = new Set(edits.removed.map(linkKey));
 		const links = this.links.filter((link) => !removed.has(linkKey(link)));
@@ -2256,47 +3016,63 @@ export class AnnotatorController implements Zoomable {
 		if (changed) {
 			this.links = links;
 			this._linkRevision += 1;
-			this._pushLinksToCanvas();
+			this._linksChanged();
 		}
 		return lost;
 	}
 
-	/** Apply unsaved edits by id to the rows as they are now: a row an edit names that is gone takes none. */
-	applyPending(edits: PendingEdits): void {
-		for (const row of edits.inserts)
-			this._appendInsert(makeInsertRow(row as Partial<InsertRow> & { shape_type: string }));
+	/** Put edits kept across a reload on the rows as read (`rebased`): those the rows already hold have landed and are
+	 *  not put back. Answers whether any is left unsaved, and what of them the rows could not take, in words (empty when
+	 *  they took all). */
+	restorePending(kept: PendingEdits): { restored: boolean; lost: string } {
+		const { edits, gone } = rebased(kept, this._standing());
+		const lostLinks = this.applyPending(edits);
+		return { restored: !isEmpty(edits), lost: notKept(gone, lostLinks) };
+	}
+
+	/** Apply unsaved edits by id to the rows as they are now: a row an edit names that is gone takes none, nor a relation
+	 *  naming one. They go on no undo stack: they are edits already made (and on it, when this session made them), put
+	 *  back on rows read again. Returns how many drawn relations named a shape that is gone. */
+	applyPending(edits: PendingEdits): number {
+		return this._batch(() => this._applyPending(edits));
+	}
+
+	private _applyPending(edits: PendingEdits): number {
+		this._appendRows(
+			edits.inserts.map((row) => makeInsertRow(row as Partial<InsertRow> & { shape_type: string })),
+		);
 		const t = this.table;
-		if (!t) return;
-		const indexOf = new Map<string, number>();
-		for (let i = 0; i < t.numRows; i += 1) {
-			const id = rawField(t, 'id', i);
-			if (id !== null) indexOf.set(id, i);
-		}
+		if (!t) return 0;
 		for (const { id, field, value } of edits.fields) {
-			const index = indexOf.get(id);
-			if (index !== undefined) this.updateField(index, field as EditableField, value);
+			const index = this._indexOf(id);
+			if (index !== undefined) this._setField(index, field as EditableField, value);
 		}
 		for (const { id, geo } of edits.geometry) {
-			const index = indexOf.get(id);
+			const index = this._indexOf(id);
 			if (index === undefined) continue;
 			this._geoEdits.set(index, geo);
-			this.ctx?.plugins.arrow.setOverride(index, { ...geo, polygon: geo.polygon ?? [] });
-			this._geoDirty = true;
+			this.ctx?.shapes.setOverride(index, { ...geo, polygon: geo.polygon ?? [] });
 		}
 		for (const { id, char_start, char_end } of edits.spans) {
-			const index = indexOf.get(id);
-			if (index !== undefined) this._spanEdits.set(index, { char_start, char_end });
+			const index = this._indexOf(id);
+			if (index !== undefined) {
+				this._spanEdits.set(index, { char_start, char_end });
+				this._patchInsertRow(index, { char_start, char_end });
+			}
 		}
 		for (const { id, ...time } of edits.times) {
-			const index = indexOf.get(id);
-			if (index !== undefined) this._temporalEdits.set(index, time);
+			const index = this._indexOf(id);
+			if (index !== undefined) {
+				this._temporalEdits.set(index, time);
+				this._patchInsert(index, time);
+			}
 		}
-		for (const id of edits.deletes) {
-			const index = indexOf.get(id);
-			if (index !== undefined) this.deleteRow(index);
-		}
-		this.ctx?.plugins.arrow.sync();
+		for (const id of edits.deletes) this._remove(id);
+		const lost = this._applyLinkEdits(edits.links);
+		this._shapesChanged();
+		this._tracksChanged();
 		this.edits += 1;
+		return lost;
 	}
 
 	/** Take the open task's rules from its captured ontology. */
@@ -2331,17 +3107,16 @@ export class AnnotatorController implements Zoomable {
 		for (const [name, hex] of this.classColour) this.layers.setColor(name, hexToNum(hex));
 	}
 
-	/** Drop every pending local edit (after a flush or a conflict reload). */
+	/** Drop every pending local edit (after a flush or a conflict reload), the field edits and the rows projected under
+	 *  them too: what is still unsaved is put back by `applyPending`. */
 	private _resetOverlays(): void {
-		this._undo = [];
-		this._redo = [];
-		this._inserts = [];
-		this._deletes = [];
-		this._suppressed.clear();
+		this._overrides.clear();
+		this._projected.invalidate();
+		this._inserts.clear();
+		this._deletes.clear();
 		this._geoEdits.clear();
 		this._spanEdits.clear();
 		this._temporalEdits.clear();
-		this._geoDirty = false;
 	}
 
 	/** Re-fetch the persisted annotations into the canvas + controller, clearing the
@@ -2366,27 +3141,34 @@ export class AnnotatorController implements Zoomable {
 			return false;
 		}
 		const { table, version } = loaded.data;
+		this._behind = false;
 		if (onlyNewer && this._version !== null && version <= this._version) return false;
 		beforeSwap?.();
 		const selectedId = keepSelection ? (this.selected?.id ?? null) : null;
 		this._version = version;
 		this._holdLayer(loaded.data);
 		this._overrides.clear();
+		// Rows projected under the edits just dropped are projected again, even from a table that only grew.
+		this._projected.invalidate();
 		const ctx = this.ctx;
 		if (ctx) {
-			ctx.plugins.arrow.clearOverrides(); // drop stale geometry overrides — table is authoritative
+			ctx.shapes.clearOverrides(); // drop stale geometry overrides — table is authoritative
 			// The delete overlay is positional, so a reload renumbering rows would leave it hiding an
 			// unrelated shape. The reloaded table has the deletions applied already.
-			ctx.plugins.arrow.clearDeleted();
-			ctx.plugins.arrow.load(table);
-			ctx.plugins.arrow.sync();
+			ctx.shapes.clearDeleted();
+			ctx.shapes.load(table);
+			ctx.shapes.sync();
 		}
 		this.table = table;
+		this._readRows = table.numRows;
 		this.count = table.numRows;
 		// AFTER `this.table` is swapped: the id→index map is built from `rows`, which reads the new
 		// table. Re-pushing here is what stops a reload — which renumbers every row — from leaving
 		// each edge pointing at whatever now happens to sit at its old index.
-		this._adoptLinks(table);
+		// The links read are taken whole: what this canvas changed of them is made on them again by whoever reloaded, from
+		// the unsaved edits it kept (`applyPending`), as every other unsaved edit is.
+		this.links = linksOf(table);
+		this._savedLinkRevision = this._linkRevision;
 		this._pushLinksToCanvas();
 		this._syncTracks();
 		let still: number | null = null;
@@ -2403,6 +3185,7 @@ export class AnnotatorController implements Zoomable {
 	attachTable(layer: Layer, saveUrl: string): void {
 		const { table } = layer;
 		this.table = table;
+		this._readRows = table.numRows;
 		this.count = table.numRows;
 		this._saveUrl = saveUrl;
 		this._version = layer.version;
@@ -2463,8 +3246,8 @@ export class AnnotatorController implements Zoomable {
 	private _patchInsert(index: number, time: TimeEdit | null): void {
 		if (time === null) return;
 		const id = this.table ? rawField(this.table, 'id', index) : null;
-		if (id !== null && this._inserts.some((r) => r.id === id))
-			this._inserts = this._inserts.map((r) => (r.id === id ? { ...r, ...time } : r));
+		const drawn = id === null ? undefined : this._inserts.get(id);
+		if (id !== null && drawn !== undefined) this._inserts.set(id, { ...drawn, ...time });
 	}
 
 	/** Add a region of the recording from unit `start` to unit `end` of its time base, and open the class picker on it.
@@ -2482,14 +3265,15 @@ export class AnnotatorController implements Zoomable {
 	 *  other, saved on the `temporal` channel. */
 	updateSegmentTime(index: number, start: number, end: number): void {
 		if (!this.canEditTime || !(end >= start)) return;
-		const before = this._temporalEdits.get(index) ?? null;
-		const current = before ?? this._tableTime(index);
+		if (this._refusesEdit(index)) return;
+		const id = this._idAt(index);
+		if (id === null) return;
+		const before = this._temporalEdits.get(index) ?? this._tableTime(index);
 		const after = this._timeEdit(start, end);
-		if (current !== null && current.time_start === start && current.time_end === end) return;
-		this._pushUndo({ kind: 'temporal', index, before, after });
+		if (before !== null && before.time_start === start && before.time_end === end) return;
+		this._pushUndo({ kind: 'temporal', id, before, after });
 		this._temporalEdits.set(index, after);
 		this._patchInsert(index, after);
-		this._geoDirty = true;
 		this._syncTracks();
 	}
 
@@ -2508,7 +3292,7 @@ export class AnnotatorController implements Zoomable {
 	setTimeCursor(unit: number): void {
 		if (unit === this.timeCursor) return;
 		this.timeCursor = unit;
-		this._syncTracks();
+		this._followPlayhead();
 	}
 
 	/** The rows as tracks: every group with a time, its keyframes in time order. */
@@ -2570,7 +3354,7 @@ export class AnnotatorController implements Zoomable {
 	toggleTrackLocked(group: string): void {
 		if (this.lockedTracks.has(group)) this.lockedTracks.delete(group);
 		else this.lockedTracks.add(group);
-		this.ctx?.plugins.interaction.refreshEditor();
+		this.ctx?.interaction.refreshEditor();
 	}
 
 	/** Whether an edit of row `index` is refused: the canvas takes none, or the row is a keyframe of a locked track, said
@@ -2578,8 +3362,8 @@ export class AnnotatorController implements Zoomable {
 	 *  a lock holds whichever control or key the edit came from. */
 	private _refusesEdit(index: number): boolean {
 		if (this.readOnly !== null) return true;
-		if (!this._lockedRow(index)) return false;
-		const group = this.rows.find((r) => r.index === index)?.group ?? '';
+		const group = this._lockedGroup(index);
+		if (group === null) return false;
 		this.notice = {
 			tone: 'error',
 			text: `${this.trackName(group)} is locked: unlock it to change it.`,
@@ -2589,8 +3373,16 @@ export class AnnotatorController implements Zoomable {
 
 	/** Whether the row is a keyframe of a locked track. */
 	private _lockedRow(index: number): boolean {
-		const group = this.rows.find((r) => r.index === index)?.group;
-		return !!group && this.lockedTracks.has(group);
+		return this._lockedGroup(index) !== null;
+	}
+
+	/** The locked track row `index` is a keyframe of, or null: read from the row's own cell, its pending edit winning, not
+	 *  through `rows`, so an action over thousands of rows asks it of each without building the list again. */
+	private _lockedGroup(index: number): string | null {
+		const t = this.table;
+		if (this.lockedTracks.size === 0 || t === null) return null;
+		const group = effectiveField(t, this._overrides, 'group', index);
+		return group !== null && group !== '' && this.lockedTracks.has(group) ? group : null;
 	}
 
 	/** The track a keyframe action is for: the one named, else the selection's. Null, with the reason said, when there is
@@ -2690,20 +3482,9 @@ export class AnnotatorController implements Zoomable {
 		if (!row || !row.group) return false;
 		const at = this.timeCursor;
 		const near = this._keyframeNear(row.group, at);
-		const arrow = this.ctx?.plugins.arrow;
 		if (near !== null && near.index === index) return false;
-		// The drag moved the track's representative row on the canvas; the moved box belongs to the new keyframe, so the
-		// representative keeps its own geometry.
-		arrow?.setOverride(index, { ...this._geometryOf(index), polygon: [] });
 		if (near !== null) {
-			this._pushUndo({
-				kind: 'geometry',
-				index: near.index,
-				before: this._geoEdits.get(near.index) ?? null,
-				after: geo,
-			});
-			this._geoEdits.set(near.index, geo);
-			this._geoDirty = true;
+			this._moveShape(near.index, geo);
 			this._syncTracks();
 			return true;
 		}
@@ -2736,53 +3517,41 @@ export class AnnotatorController implements Zoomable {
 		return { x: at('x'), y: at('y'), w: at('width'), h: at('height') };
 	}
 
-	/** Draw every track at the playhead: each live track's box on one of its rows, every other keyframe hidden, and a
-	 *  track outside its lifespan not drawn at all (`boxAt`). */
+	/** Hand the tracks to the canvas, which draws each one's box at the playhead on the GPU (`AnnotationLayer.setTracks`),
+	 *  with the tracks hidden, and every shape pinned to one frame (a polygon, a point) with that frame, drawn on it
+	 *  alone; then the playhead. Called when the rows, the tracks or what is hidden changed, never per frame. */
 	private _syncTracks(): void {
-		const arrow = this.ctx?.plugins.arrow;
-		if (!arrow) return;
-		if (!this.trackMode) {
-			arrow.setTrackDisplay(new Map(), new Set());
-			arrow.sync();
-			return;
+		const labels = this.ctx?.shapes;
+		if (!labels) return;
+		const pinned = new Map<number, number>();
+		if (this.trackMode) {
+			const tracked = new Set(this.tracks.flatMap((tr) => tr.keyframes.map((k) => k.index)));
+			for (const r of this.rows)
+				if (
+					!tracked.has(r.index) &&
+					r.tStart !== null &&
+					r.shape !== 'segment' &&
+					r.shape !== 'tag'
+				)
+					pinned.set(r.index, r.tStart);
 		}
-		const overrides = new Map<number, { x: number; y: number; w: number; h: number }>();
-		const hidden = new Set<number>();
+		labels.setTracks(this.tracks, this.hiddenTracks, pinned);
+		this._followPlayhead();
+	}
+
+	/** The playhead moved, or the tracks did: the canvas draws them at it (one word of time a frame), and a selected
+	 *  track's selection follows to the keyframe that stands for it there, its handles where its box is now. */
+	private _followPlayhead(): void {
+		const labels = this.ctx?.shapes;
+		if (!labels) return;
+		labels.setTime(this.timeCursor);
+		labels.sync();
+		const im = this.ctx?.interaction;
 		const selected = this.selectedIndex;
-		let follow: number | null = null;
-		for (const track of this.tracks) {
-			// A hidden track is drawn nowhere.
-			const box = this.hiddenTracks.has(track.group) ? null : boxAt(track, this.timeCursor);
-			// The row that stands for the track: its keyframe at the playhead when there is one, so a drag there edits it.
-			const near = track.keyframes.find((k) => k.t === this.timeCursor);
-			// Else the keyframe whose stretch holds the playhead (the last at or before it), so the inspector, Delete and a
-			// key act on the keyframe the reader is between, not on the track's first.
-			const before = track.keyframes.findLast((k) => k.t <= this.timeCursor);
-			const shown = near ?? before ?? track.keyframes[0];
-			// A selected track stays selected as the playhead moves: the selection follows to the row that stands for it.
-			if (
-				selected !== null &&
-				shown &&
-				shown.index !== selected &&
-				track.keyframes.some((k) => k.index === selected)
-			)
-				follow = shown.index;
-			for (const kf of track.keyframes) if (kf !== shown || box === null) hidden.add(kf.index);
-			if (shown && box)
-				overrides.set(shown.index, { x: box.x, y: box.y, w: box.width, h: box.height });
-		}
-		// A shape pinned to one frame (a polygon, a point) is drawn on that frame alone.
-		const tracked = new Set(this.tracks.flatMap((tr) => tr.keyframes.map((k) => k.index)));
-		for (const r of this.rows) {
-			if (tracked.has(r.index) || r.tStart === null || r.shape === 'segment' || r.shape === 'tag')
-				continue;
-			if (r.tStart !== this.timeCursor) hidden.add(r.index);
-		}
-		arrow.setTrackDisplay(overrides, hidden);
-		arrow.sync();
-		// The selection's handles where its box is now, and none where it is outside the picture.
-		const im = this.ctx?.plugins.interaction;
-		if (follow !== null && !this.multiSelect) this._selectRow(follow);
+		if (selected === null) return;
+		const track = this.selectedTrack;
+		const shown = track ? keyframeShown(track, this.timeCursor) : undefined;
+		if (shown && shown.index !== selected && !this.multiSelect) this._selectRow(shown.index);
 		else im?.refreshEditor();
 	}
 
@@ -2796,14 +3565,7 @@ export class AnnotatorController implements Zoomable {
 		const near = this._keyframeNear(track.group, at);
 		const geo = { x: box.x, y: box.y, w: box.width, h: box.height, polygon: null };
 		if (near !== null) {
-			this._pushUndo({
-				kind: 'geometry',
-				index: near.index,
-				before: this._geoEdits.get(near.index) ?? null,
-				after: geo,
-			});
-			this._geoEdits.set(near.index, geo);
-			this._geoDirty = true;
+			this._moveShape(near.index, geo);
 		} else {
 			this._appendInsert(
 				makeInsertRow({
@@ -2833,8 +3595,8 @@ export class AnnotatorController implements Zoomable {
 		const track = this.tracks.find((tr) => tr.keyframes.some((k) => k.index === index));
 		const box = track ? boxAt(track, this.timeCursor) : null;
 		const g = box ? { x: box.x, y: box.y, w: box.width, h: box.height } : this._geometryOf(index);
-		const a = ctx.plugins.interaction.worldToScreen(g.x, g.y);
-		const b = ctx.plugins.interaction.worldToScreen(g.x + g.w, g.y + g.h);
+		const a = ctx.interaction.worldToScreen(g.x, g.y);
+		const b = ctx.interaction.worldToScreen(g.x + g.w, g.y + g.h);
 		return {
 			x: Math.min(a.x, b.x),
 			y: Math.min(a.y, b.y),
@@ -2858,14 +3620,7 @@ export class AnnotatorController implements Zoomable {
 			const geo = back
 				? { x: back.x, y: back.y, w: back.width, h: back.height, polygon: null }
 				: { x: kf?.x ?? 0, y: kf?.y ?? 0, w: 0, h: 0, polygon: null };
-			this._pushUndo({
-				kind: 'geometry',
-				index: near.index,
-				before: this._geoEdits.get(near.index) ?? null,
-				after: geo,
-			});
-			this._geoEdits.set(near.index, geo);
-			this._geoDirty = true;
+			this._moveShape(near.index, geo);
 		} else {
 			const box = boxAt(track, at);
 			this._appendInsert(
@@ -2894,7 +3649,6 @@ export class AnnotatorController implements Zoomable {
 
 	/** Move a keyframe to another moment (its lane's drag), on the undo stack. */
 	retimeKeyframe(index: number, at: number): void {
-		if (this._refusesEdit(index)) return;
 		this.updateSegmentTime(index, at, at);
 	}
 
@@ -2984,7 +3738,7 @@ export class AnnotatorController implements Zoomable {
 			const refining = (opts.points?.length ?? 0) > 0;
 			const added = this._group(() => {
 				if (refining) this._retractSessionRows();
-				return kept.map((p) => {
+				const rows = kept.map((p) => {
 					const fields = proposalFields(answer.data, p);
 					const temporal = !this.trackMode
 						? {}
@@ -2992,9 +3746,10 @@ export class AnnotatorController implements Zoomable {
 								...this._moment(this.timeCursor, this.timeCursor),
 								...(fields.shape_type === 'bbox' ? { group: newTrackId() } : {}),
 							};
-					const row = makeInsertRow({ ...temporal, ...fields });
-					return { id: row.id, index: this._appendInsert(row) };
+					return makeInsertRow({ ...temporal, ...fields });
 				});
+				const indices = this._appendInserts(rows);
+				return rows.map((row, k) => ({ id: row.id, index: indices[k] ?? -1 }));
 			});
 			if (refining) this._assistSessionRows = added;
 			const below = proposals.length - kept.length;
@@ -3020,40 +3775,47 @@ export class AnnotatorController implements Zoomable {
 	keepAllProposals(): void {
 		const rows = this.proposals;
 		if (this.readOnly !== null || rows.length === 0) return;
+		const locked = this._lockedNames(rows.map((r) => r.index));
+		let untouched = 0;
 		this._group(() => {
-			for (const r of rows) this.updateField(r.index, 'status', 'accepted');
+			for (const r of rows) if (!this.updateField(r.index, 'status', 'accepted')) untouched += 1;
 		});
-		this.notice = {
-			tone: 'success',
-			text: `Kept ${rows.length} proposal${rows.length === 1 ? '' : 's'}`,
-		};
+		this._bulkNotice(
+			`Kept ${countOf(rows.length, 'proposal')}`,
+			(k) => `Kept ${k} of ${rows.length} proposals`,
+			untouched,
+			rows.length,
+			locked,
+		);
 	}
 
 	/** Remove every proposal of the item: one action, one undo. */
 	removeAllProposals(): void {
 		const rows = this.proposals;
 		if (this.readOnly !== null || rows.length === 0) return;
+		const locked = this._lockedNames(rows.map((r) => r.index));
+		let untouched = 0;
 		this._group(() => {
-			for (const r of rows) this.deleteRow(r.index);
+			for (const r of rows) if (!this.deleteRow(r.index)) untouched += 1;
 		});
-		this.notice = {
-			tone: 'success',
-			text: `Removed ${rows.length} proposal${rows.length === 1 ? '' : 's'}`,
-		};
+		this._bulkNotice(
+			`Removed ${countOf(rows.length, 'proposal')}`,
+			(k) => `Removed ${k} of ${rows.length} proposals`,
+			untouched,
+			rows.length,
+			locked,
+		);
 	}
 
-	/** Take back the rows the session's last answer added, as an undone draw is: never saved, so nothing reaches the
-	 *  wire. */
+	/** Take back the rows the session's last answer added, in the action that refines them, so one undo gives them
+	 *  back; one still unsaved reaches the wire neither way. */
 	private _retractSessionRows(): void {
-		const arrow = this.ctx?.plugins.arrow;
-		const ids = new Set(this._assistSessionRows.map((r) => r.id));
-		if (ids.size === 0) return;
-		this._inserts = this._inserts.filter((r) => !ids.has(r.id));
-		for (const row of this._assistSessionRows) {
-			this._suppressed.add(row.id);
-			arrow?.setDeleted(row.index);
+		for (const { id } of this._assistSessionRows) {
+			const index = this._indexOf(id);
+			if (index === undefined || !this._present(id)) continue;
+			this._pushUndo({ kind: 'presence', id, row: this._rowNow(index), links: [], present: false });
+			this._remove(id);
 		}
-		arrow?.sync();
 		this._assistSessionRows = [];
 	}
 
@@ -3161,7 +3923,7 @@ export class AnnotatorController implements Zoomable {
 				textsOf(version.table === null ? this.rows : this.compareRows),
 			),
 		);
-		return diffVersions(mine, theirs, this.ctx?.plugins.interaction.frameOf?.() ?? null);
+		return diffVersions(mine, theirs, this.ctx?.interaction.frameOf?.() ?? null);
 	});
 
 	/**
@@ -3254,16 +4016,16 @@ export class AnnotatorController implements Zoomable {
 
 	// ── zoom ──
 	zoomIn(): void {
-		this.ctx?.plugins.image.zoomIn();
+		this.ctx?.image.zoomIn();
 	}
 	zoomOut(): void {
-		this.ctx?.plugins.image.zoomOut();
+		this.ctx?.image.zoomOut();
 	}
 	resetView(): void {
-		this.ctx?.plugins.image.resetView();
+		this.ctx?.image.resetView();
 	}
 	actualSize(): void {
-		this.ctx?.plugins.image.actualSize();
+		this.ctx?.image.actualSize();
 	}
 
 	// ── layers ──
@@ -3273,7 +4035,7 @@ export class AnnotatorController implements Zoomable {
 	}
 	toggleGroupVisible(group: string): void {
 		this.layers.toggleVisibility(group);
-		this.ctx?.plugins.arrow.setGroupVisible(group, !this.layers.isHidden(group));
+		this.ctx?.shapes.setGroupVisible(group, !this.layers.isHidden(group));
 	}
 	setGroupColor(group: string, hex: string): void {
 		this.layers.setColor(group, hexToNum(hex));
@@ -3283,7 +4045,7 @@ export class AnnotatorController implements Zoomable {
 	}
 	groupColorHex(group: string): string {
 		const n = this.groupColors.get(group);
-		return n == null ? '#3b82f6' : numToHex(n);
+		return numToHex(n ?? DEFAULT_LAYER_COLOUR);
 	}
 
 	// ── internals ──
@@ -3300,13 +4062,13 @@ export class AnnotatorController implements Zoomable {
 		this._syncLayerConfig();
 	}
 	private _syncLayerConfig(): void {
-		const arrow = this.ctx?.plugins.arrow;
-		if (!arrow) return;
-		arrow.setLayerConfig({
+		const labels = this.ctx?.shapes;
+		if (!labels) return;
+		labels.setLayerConfig({
 			hiddenGroups: this.layers.hiddenGroups,
 			groupByColumn: this.layers.groupByColumn,
 			groupColors: this.layers.groupColors,
 		});
-		arrow.sync();
+		labels.sync();
 	}
 }

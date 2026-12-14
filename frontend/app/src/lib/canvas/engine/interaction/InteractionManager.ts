@@ -1,6 +1,6 @@
-import { Application } from 'pixi.js';
-import type { ArrowDataPlugin } from '../pixi/ArrowDataPlugin.js';
-import type { Tool as ToolType } from '../pixi/types.js';
+import { DraftLayer } from '#lib/gpu/draw/draft-layer.ts';
+import type { AnnotationLayer, ShapeStage } from '../layer/AnnotationLayer.js';
+import type { Tool as ToolType } from '../types.js';
 import { RectEditor } from '../editors/RectEditor.js';
 import { PolygonEditor } from '../editors/PolygonEditor.js';
 import { MagneticTool } from '../tools/MagneticTool.js';
@@ -20,11 +20,21 @@ import {
 	type InteractionContext,
 	type Modifiers,
 	type Tool,
+	type ToolView,
 } from './types.js';
 
+/**
+ * The labeling canvas's pointer: the drawing tools, the editors of the selected shape, selection, hover and the lasso.
+ * Each tool and editor draws its live preview into a draft of its own (`#lib/gpu/draw/draft.ts`), all of them one
+ * layer of the image stage drawn over the shapes (`DraftLayer`), so a preview is drawn in the same pass as the picture
+ * and the labels, at the animation frame after the pointer moved.
+ */
 export class InteractionManager {
-	private app: Application;
-	private arrowPlugin: ArrowDataPlugin;
+	private readonly view: ToolView;
+	private readonly stage: ShapeStage;
+	private readonly drafts = new DraftLayer();
+	private readonly removeDrafts: () => void;
+	private shapes: AnnotationLayer;
 	private tools = new Map<string, Tool>();
 	private activeTool: Tool | null = null;
 	private _toolName: ToolType = 'select';
@@ -53,7 +63,6 @@ export class InteractionManager {
 	onRefuse?: (text: string) => void;
 	onSelect?: (index: number | null) => void;
 	onChange?: (index: number, updates: GeometryUpdate) => void;
-	onDirtyChange?: (hasDirtyEdits: boolean) => void;
 	/** Fires as a press is taken by a drawing tool or by a handle of the selected shape, before either acts on it: the
 	 *  press begins a shape or an edit of one. A canvas whose picture moves in time stops it there. */
 	onGestureStart?: () => void;
@@ -72,9 +81,12 @@ export class InteractionManager {
 	 *  that owns the picture, whose size a video learns only with its first frame. */
 	frameOf: (() => Frame | null) | null = null;
 
-	constructor(app: Application, arrowPlugin: ArrowDataPlugin) {
-		this.app = app;
-		this.arrowPlugin = arrowPlugin;
+	constructor(view: ToolView, stage: ShapeStage, shapes: AnnotationLayer) {
+		this.view = view;
+		this.stage = stage;
+		this.shapes = shapes;
+		// Added after the labels' layers, so every preview is drawn over every shape.
+		this.removeDrafts = stage.addLayer(this.drafts);
 
 		const ctx = this.createContext();
 
@@ -111,13 +123,13 @@ export class InteractionManager {
 		this.brushTool.onRefuse = (text) => this.onRefuse?.(text);
 		this.tools.set('brush', this.brushTool);
 
-		const lassoTool = new LassoTool(ctx, arrowPlugin);
+		const lassoTool = new LassoTool(ctx, shapes);
 		lassoTool.onLassoComplete = (indices) => {
 			this.selectedSet.clear();
 			for (const idx of indices) this.selectedSet.add(idx);
 			const primary = indices.length > 0 ? indices[indices.length - 1]! : null;
 			this.selectedIndex = primary;
-			this.arrowPlugin.highlightSet(this.selectedSet);
+			this.shapes.highlightSet(this.selectedSet);
 			this.onSelect?.(primary);
 			// Keep lasso active — user can draw again without re-selecting the tool
 		};
@@ -206,6 +218,7 @@ export class InteractionManager {
 		if (!enabled) {
 			this.activeEditor?.detach();
 			this.activeEditor = null;
+			this.shapes.setDragged(null);
 		}
 	}
 
@@ -222,17 +235,11 @@ export class InteractionManager {
 		if (opts.output !== undefined) this.brushTool.output = opts.output;
 	}
 
-	/** Update modifier key state — called by the page component's keyboard handler */
-	setModifiers(shift: boolean, ctrl: boolean, alt: boolean): void {
-		this.modifiers.shift = shift;
-		this.modifiers.ctrl = ctrl;
-		this.modifiers.alt = alt;
-	}
-
 	select(index: number | null, addToSelection = false): void {
 		this.activeEditor?.detach();
 		this.activeEditor = null;
-		this.arrowPlugin.hover(null);
+		this.shapes.hover(null);
+		this.shapes.setDragged(null);
 
 		if (addToSelection && index !== null) {
 			// Ctrl+click: toggle in selection set
@@ -256,7 +263,7 @@ export class InteractionManager {
 		// Attach editor only in edit mode
 		if (index !== null && this._editMode) this.attachEditor(index);
 
-		this.arrowPlugin.highlightSet(this.selectedSet);
+		this.shapes.highlightSet(this.selectedSet);
 		this.onSelect?.(index);
 	}
 
@@ -265,11 +272,17 @@ export class InteractionManager {
 	canEdit: ((index: number) => boolean) | null = null;
 
 	/** The editor for the shape at `index`, at its geometry now: none for a point, for a shape not drawn here (a track
-	 *  outside the picture at the playhead), or for one that takes no edits. */
+	 *  outside the picture at the playhead), for a row with no place on the picture (a time region, a whole-item tag), or
+	 *  for one that takes no edits. */
 	private attachEditor(index: number): void {
-		if (this.arrowPlugin.isHidden(index) || this.canEdit?.(index) === false) return;
-		const { x, y, w, h, polygon } = this.arrowPlugin.getGeometry(index);
-		const st = this.arrowPlugin.getShapeType(index);
+		if (
+			this.shapes.isHidden(index) ||
+			!this.shapes.hasPlace(index) ||
+			this.canEdit?.(index) === false
+		)
+			return;
+		const { x, y, w, h, polygon } = this.shapes.getGeometry(index);
+		const st = this.shapes.getShapeType(index);
 
 		if (st === 'point') {
 			// Points have no resizable geometry — no editor box.
@@ -302,7 +315,7 @@ export class InteractionManager {
 		this.activeEditor?.detach();
 		this.activeEditor = null;
 		if (this.selectedIndex !== null && this._editMode) this.attachEditor(this.selectedIndex);
-		this.arrowPlugin.highlightSet(this.selectedSet);
+		this.shapes.highlightSet(this.selectedSet);
 	}
 
 	getSelectedIndex(): number | null {
@@ -318,7 +331,8 @@ export class InteractionManager {
 		this.activeEditor?.detach();
 		this.activeEditor = null;
 		this.selectedIndex = null;
-		this.arrowPlugin.highlight(null);
+		this.shapes.setDragged(null);
+		this.shapes.highlight(null);
 	}
 
 	updateHandles(): void {
@@ -330,7 +344,7 @@ export class InteractionManager {
 		if (this.selectedIndex === null) return false;
 		if (this.activeEditor !== this.rectEditor) return false;
 
-		const { x, y, w, h } = this.arrowPlugin.getGeometry(this.selectedIndex);
+		const { x, y, w, h } = this.shapes.getGeometry(this.selectedIndex);
 		const polygon = [x, y, x + w, y, x + w, y + h, x, y + h];
 
 		// Switch to polygon editor
@@ -353,6 +367,8 @@ export class InteractionManager {
 		for (const tool of this.tools.values()) tool.destroy();
 		this.rectEditor.destroy();
 		this.polygonEditor.destroy();
+		this.removeDrafts();
+		this.drafts.close();
 	}
 
 	// --- Private ---
@@ -362,7 +378,7 @@ export class InteractionManager {
 		if (this.selectedIndex === null || !this.activeEditor) return;
 		const geo = this.activeEditor.getGeometry();
 		if (!geo) return;
-		this.arrowPlugin.setOverride(this.selectedIndex, {
+		this.shapes.setOverride(this.selectedIndex, {
 			x: geo.x,
 			y: geo.y,
 			w: geo.w,
@@ -370,10 +386,9 @@ export class InteractionManager {
 			polygon: geo.polygon ?? [],
 		});
 		// Re-sync the batch renderer to show the updated geometry
-		this.arrowPlugin.sync();
-		// Restore highlight with updated geometry (sync clears it)
-		this.arrowPlugin.highlight(this.selectedIndex);
-		this.onDirtyChange?.(true);
+		this.shapes.sync();
+		// Drawn again as the selection, at its new place.
+		this.shapes.setDragged(null);
 		// Propagate the FINAL geometry (drag-end, not per-frame) so a binding layer can
 		// persist it — the per-frame editor onChange stays no-op'd.
 		this.onChange?.(this.selectedIndex, geo);
@@ -381,38 +396,25 @@ export class InteractionManager {
 
 	private createContext(): InteractionContext {
 		return {
-			app: this.app,
-			screenToWorld: (sx, sy) => this.screenToWorld(sx, sy),
-			worldToScreen: (wx, wy) => {
-				const stage = this.app.stage;
-				return {
-					x: wx * stage.scale.x + stage.position.x,
-					y: wy * stage.scale.y + stage.position.y,
-				};
-			},
-			getViewportScale: () => this.app.stage.scale.x,
+			draft: () => this.drafts.draft(),
+			getViewportScale: () => this.view.zoom,
 			getFrame: () => this.frameOf?.() ?? null,
 			getModifiers: () => this.modifiers,
 			setCursor: (cursor: string) => {
 				this.canvas.style.cursor = cursor;
 			},
-			requestRender: () => {
-				this.app.render();
-			},
+			requestRender: () => this.stage.requestDraw(),
 		};
 	}
 
 	/** Single source of truth for coordinate transform */
 	private screenToWorld(sx: number, sy: number): { x: number; y: number } {
-		const stage = this.app.stage;
-		return {
-			x: (sx - stage.position.x) / stage.scale.x,
-			y: (sy - stage.position.y) / stage.scale.y,
-		};
+		const { zoom, panX, panY } = this.view;
+		return { x: (sx - panX) / zoom, y: (sy - panY) / zoom };
 	}
 
-	private get canvas(): HTMLCanvasElement {
-		return this.app.canvas as HTMLCanvasElement;
+	private get canvas(): HTMLElement {
+		return this.view.pointerTarget;
 	}
 
 	/**
@@ -430,7 +432,7 @@ export class InteractionManager {
 	}
 
 	private setupEvents(): void {
-		// Capture phase — fires BEFORE ImagePlugin's bubble-phase handlers
+		// Capture phase — fires BEFORE ImageView's bubble-phase handlers
 		// Must use stopImmediatePropagation (not stopPropagation) to block
 		// bubble-phase listeners on the SAME element.
 		this.canvas.addEventListener('pointerdown', this.onPointerDown, true);
@@ -458,7 +460,7 @@ export class InteractionManager {
 		const { x, y } = this.worldCoords(e);
 		const claimed = this.pressAt(x, y);
 		if (claimed === null) return;
-		// Capture phase: stopImmediatePropagation keeps ImagePlugin's bubble-phase pan off this press.
+		// Capture phase: stopImmediatePropagation keeps ImageView's bubble-phase pan off this press.
 		e.stopImmediatePropagation();
 		if (claimed === 'handle') {
 			this.canvas.setPointerCapture(e.pointerId);
@@ -475,22 +477,22 @@ export class InteractionManager {
 		) {
 			if (this._toolName === 'select') {
 				const { x, y } = this.worldCoords(e);
-				const hit = this.arrowPlugin.getAnnotationAtPoint(x, y);
+				const hit = this.shapes.getAnnotationAtPoint(x, y);
 				this.canvas.style.cursor = hit !== null ? 'pointer' : 'default';
 				// Hover highlight — show light fill before clicking
-				this.arrowPlugin.hover(hit !== this.selectedIndex ? hit : null);
+				this.shapes.hover(hit !== this.selectedIndex ? hit : null);
 			}
 			return;
 		}
 		const { x, y } = this.worldCoords(e);
-		// Block ImagePlugin's pan on the same element while a drag or a tool owns the pointer.
+		// Block ImageView's pan on the same element while a drag or a tool owns the pointer.
 		if (this.moveAt(x, y)) e.stopImmediatePropagation();
 	};
 
 	private onPointerUp = (e: PointerEvent): void => {
 		// With the performance readout on, an edit is timed from here to the frame that rebuilds for what this
 		// release changed.
-		const meter = this.arrowPlugin.meter;
+		const meter = this.shapes.meter;
 		meter?.pointerUp(e.timeStamp);
 		try {
 			// Release pointer capture if we own it
@@ -503,7 +505,7 @@ export class InteractionManager {
 				this.capturedPointerId = null;
 			}
 			const { x, y } = this.worldCoords(e);
-			// Block ImagePlugin from resetting the cursor after a drag or a tool's gesture.
+			// Block ImageView from resetting the cursor after a drag or a tool's gesture.
 			if (this.releaseAt(x, y)) e.stopImmediatePropagation();
 		} finally {
 			meter?.released();
@@ -524,8 +526,8 @@ export class InteractionManager {
 
 	/** Image space to the canvas's own pixels: where the keyboard's cursor is drawn. */
 	worldToScreen(x: number, y: number): { x: number; y: number } {
-		const stage = this.app.stage;
-		return { x: x * stage.scale.x + stage.position.x, y: y * stage.scale.y + stage.position.y };
+		const { zoom, panX, panY } = this.view;
+		return { x: x * zoom + panX, y: y * zoom + panY };
 	}
 
 	/** A press at a world point. Answers what took it: an editor's handle (a drag the pointer is captured for), the
@@ -547,7 +549,8 @@ export class InteractionManager {
 					return 'select';
 				}
 				this.onGestureStart?.();
-				this.arrowPlugin.highlight(null); // clear stale highlight during drag
+				// The shape where it was is drawn dimmed while its editor draws it under the pointer.
+				this.shapes.setDragged(this.selectedIndex);
 				this.activeEditor.startDrag(handle, x, y);
 				return 'handle';
 			}
@@ -564,7 +567,7 @@ export class InteractionManager {
 		if (this._toolName === 'select') {
 			// Alt+Click: cycle through overlapping annotations at this point
 			if (this.modifiers.alt) {
-				const hits = this.arrowPlugin.getAllAnnotationsAtPoint(x, y);
+				const hits = this.shapes.getAllAnnotationsAtPoint(x, y);
 				if (hits.length > 0) {
 					// Reset cycle if click position moved
 					const dx = x - this.lastCycleX;
@@ -582,7 +585,7 @@ export class InteractionManager {
 				}
 			}
 
-			const hit = this.arrowPlugin.getAnnotationAtPoint(x, y);
+			const hit = this.shapes.getAnnotationAtPoint(x, y);
 			if (hit !== null) {
 				this.select(hit, this.modifiers.ctrl);
 				return 'select';
@@ -604,7 +607,7 @@ export class InteractionManager {
 		}
 		// Editor attached but not dragging — show handle cursors on hover
 		if (this.activeEditor?.isAttached() && !this.activeEditor.hitTestHandle(x, y)) {
-			const hit = this.arrowPlugin.getAnnotationAtPoint(x, y);
+			const hit = this.shapes.getAnnotationAtPoint(x, y);
 			this.canvas.style.cursor = hit !== null ? 'pointer' : 'default';
 		}
 		return false;
@@ -634,6 +637,7 @@ export class InteractionManager {
 		if (this.capturedPointerId !== null) return;
 		if (this.activeEditor?.isDragging()) {
 			this.activeEditor.endDrag();
+			this.shapes.setDragged(null);
 		}
 	};
 

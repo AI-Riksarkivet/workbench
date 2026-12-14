@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import {
 	type CommitShape,
 	type InteractionContext,
@@ -9,16 +9,14 @@ import {
 /** Point — click to drop a single keypoint (x,y). Stored as a 1-vertex polygon. */
 export class PointTool implements Tool {
 	readonly name = 'point';
-	readonly preview: Graphics;
+	private readonly preview: Draft;
 	private ctx: InteractionContext;
 
 	onCommit?: (shape: CommitShape) => void;
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
-		this.preview = new Graphics();
-		this.preview.label = 'point-tool-preview';
-		ctx.app.stage.addChild(this.preview);
+		this.preview = ctx.draft();
 	}
 
 	onPointerDown(_x: number, _y: number): boolean {
@@ -28,9 +26,7 @@ export class PointTool implements Tool {
 	onPointerMove(x: number, y: number): void {
 		// Crosshair preview at cursor
 		this.preview.clear();
-		const r = 5 / this.ctx.getViewportScale();
-		this.preview.circle(x, y, r);
-		this.preview.stroke({ color: STROKE_COLOR, width: 1.5 / this.ctx.getViewportScale() });
+		this.preview.circle(x, y, 5, { stroke: STROKE_COLOR, width: 1.5 });
 		this.ctx.requestRender();
 	}
 
@@ -59,6 +55,6 @@ export class PointTool implements Tool {
 	}
 
 	destroy(): void {
-		this.preview.destroy();
+		this.preview.clear();
 	}
 }

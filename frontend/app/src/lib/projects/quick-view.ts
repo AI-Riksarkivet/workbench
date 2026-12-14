@@ -10,7 +10,7 @@
  * page, and what prev/next mean at the ends.
  *
  * Scoped to a REVIEW pass on purpose. It shows the item and its verdict actions; it is not the
- * PixiJS drawing surface, and it does not pretend to be — an item that needs shapes drawn still
+ * labeling canvas's drawing surface, and it does not pretend to be — an item that needs shapes drawn still
  * belongs on the canvas.
  */
 

@@ -196,12 +196,6 @@ export function unitMoment(seconds: number, base: TimeBase): UnitMoment {
 export const unitsPerPixel = (axis: Axis, base: TimeBase): number =>
 	(axis.columnSeconds * axis.dpr * base.den) / base.num;
 
-/** A whole number below 2⁶⁴ as its low and high 32-bit words. */
-export function words(unit: number): [number, number] {
-	const whole = Math.max(0, Math.floor(unit));
-	return [whole % 4_294_967_296, Math.floor(whole / 4_294_967_296)];
-}
-
 /** Where unit `unit` of `base` is drawn on `axis`, in CSS pixels from its left edge. */
 export function pixelOf(axis: Axis, unit: number, base: TimeBase): number {
 	const origin = unitMoment(axis.start, base);

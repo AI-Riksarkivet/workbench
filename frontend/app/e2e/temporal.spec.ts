@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import type { Locator, Page, Request, Route } from '@playwright/test';
-import { drawnPixels, pixelAt } from './canvas-pixels';
+import { drawnPixels, pixelAt, pixelsIn } from './canvas-pixels';
 import { ipc } from './mock-annotations';
-import { canvasReading } from './readings';
+import type { Row } from './mock-projects';
+import { canvasReading, rebuildsOf } from './readings';
 import { LATE_SOUND, serveFilm, serveLateSound } from './recording';
 import { expect, test, person, signIn, watchCsp } from './session';
 
@@ -154,7 +155,7 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	await signIn(context, person('Annotator'));
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	const frame = page.getByTestId('video-frame');
-	await expect(frame.getByTestId('image-stage')).toHaveAttribute('data-renderer', 'webgpu');
+	await expect(frame.getByTestId('image-stage')).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/);
 	await expect(page.getByTestId('annotate-status')).toBeHidden();
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
@@ -293,6 +294,184 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	await expect(keyframes.last()).toContainText('outside');
 });
 
+/** A track's keyframe on the film, as the annotator answers it: a `cart` box on frame `frame`, in the film's time base. */
+function keyframeRow(id: string, group: string, x: number, frame = 0): Row {
+	return {
+		id,
+		shape_type: 'bbox',
+		x,
+		y: 20,
+		width: 40,
+		height: 30,
+		rotation: 0,
+		polygon: [],
+		time_start: frame,
+		time_end: frame,
+		time_base_num: 1,
+		time_base_den: 25,
+		text: '',
+		parent_id: '',
+		char_start: null,
+		char_end: null,
+		label: 'cart',
+		status: 'accepted',
+		source: 'human',
+		reviewer: '',
+		confidence: null,
+		uncertainty: null,
+		model_version: '',
+		group,
+		metadata: '',
+		links: '',
+	};
+}
+
+/** The film's task opened holding `rows`. */
+async function openFilmHolding(page: Page, rows: Row[]): Promise<void> {
+	await page.route('**/api/annotations/**', async (route) => {
+		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
+			return route.fallback();
+		await route.fulfill({
+			body: Buffer.from(ipc(rows, [], { time_base: '1/25' })),
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '0',
+			},
+		});
+	});
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+}
+
+test('a locked track takes no verdict and its region no retime from the keys, each refusal said, and a relabel of a selection holding the track labels the others and says it was locked, not that all were labeled', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await openFilmHolding(page, [
+		keyframeRow('k1', 'trk-1', 10),
+		keyframeRow('k2', 'trk-2', 80),
+		keyframeRow('k3', 'trk-3', 150),
+		// A stretch of time the second track's object is in, a region of its own: one of that track's rows.
+		{
+			...keyframeRow('s2', 'trk-2', 0, 25),
+			shape_type: 'segment',
+			time_end: 50,
+			width: 0,
+			height: 0,
+		},
+	]);
+	const list = page.getByTestId('annotation-list');
+	const entry = (name: string) => list.getByRole('button', { name: new RegExp(`^${name} track`) });
+	await expect(entry('cart #3')).toBeVisible();
+	await list.getByRole('button', { name: 'Lock cart #2', exact: true }).click();
+
+	// Its keyframe turned down from the keys: refused, and the refusal is what is said, not that it was rejected.
+	await entry('cart #2').click();
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press('r');
+	await expect(page.getByTestId('canvas-notice')).toHaveText(
+		'cart #2 is locked: unlock it to change it.',
+	);
+	await page.getByRole('button', { name: 'Back to list', exact: true }).click();
+
+	// The region's end nudged a frame later from the keys: refused, said, and nothing to save.
+	await list.getByRole('button', { name: /^cart 0:01/ }).click();
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press('>');
+	await expect(page.getByText('cart #2 is locked: unlock it to change it.')).toBeVisible();
+
+	// All three chosen and labeled boat: the two unlocked are, and the notice says so, naming the locked one.
+	await page.getByRole('button', { name: 'Back to list', exact: true }).click();
+	await entry('cart #1').click({ modifiers: ['ControlOrMeta'] });
+	await entry('cart #2').click({ modifiers: ['ControlOrMeta'] });
+	await entry('cart #3').click({ modifiers: ['ControlOrMeta'] });
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press('1');
+	await expect(page.getByText('Labeled 2 of 3 “boat”: cart #2 is locked')).toBeVisible();
+
+	// What is saved is the two relabels, and no retime.
+	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as {
+		edits: { id: string; label?: string }[];
+		temporal?: unknown[];
+	};
+	expect(body.edits.map((e) => [e.id, e.label]).sort()).toEqual([
+		['k1', 'boat'],
+		['k3', 'boat'],
+	]);
+	expect(body.temporal ?? []).toEqual([]);
+});
+
+test('a text span of a locked track keeps its edges when they are moved from the keys, and goes with the words it marked when its line is corrected', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	// The film's task, with a class that marks text, so its lines are shown under the picture.
+	await page.route('**/api/annotator/tasks/films-t1', async (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		const answer = await route.fetch();
+		const task = (await answer.json()) as { ontology: { classes: Record<string, unknown>[] } };
+		task.ontology.classes.push({
+			name: 'vehicle',
+			tools: ['text'],
+			required: false,
+			transcribe: false,
+			attributes: [],
+		});
+		await route.fulfill({ response: answer, json: task });
+	});
+	const line = 'The cart rolls past the gate.';
+	await openFilmHolding(page, [
+		keyframeRow('k1', 'trk-1', 10),
+		keyframeRow('k2', 'trk-2', 80),
+		{ ...keyframeRow('l1', '', 0, 0), shape_type: 'segment', time_end: 25, label: '', text: line },
+		// "cart" in the line, a span of the second track's object.
+		{
+			...keyframeRow('s2', 'trk-2', 0, 0),
+			shape_type: 'text',
+			width: 0,
+			height: 0,
+			label: 'vehicle',
+			text: 'cart',
+			parent_id: 'l1',
+			char_start: 4,
+			char_end: 8,
+		},
+	]);
+	const lane = page.getByTestId('text-lane');
+	await expect(lane.getByTestId('span-stretch')).toHaveText(['cart']);
+	const list = page.getByTestId('annotation-list');
+	await list.getByRole('button', { name: 'Lock cart #2', exact: true }).click();
+
+	// The span chosen and its start moved a character from the keys: refused, said, and the span is where it was.
+	await list.getByRole('button', { name: /^vehicle/ }).click();
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press('Alt+Shift+ArrowRight');
+	await expect(page.getByText('cart #2 is locked: unlock it to change it.')).toBeVisible();
+	await expect(lane.getByTestId('span-stretch')).toHaveText(['cart']);
+
+	// The line corrected so its word is gone: the span goes with it, as part of the correction.
+	await page.getByRole('button', { name: 'Correct the text of line 1' }).click();
+	const editor = page.getByRole('textbox', { name: 'Correct line 1' });
+	await editor.fill('It rolls past the gate.');
+	await editor.press('Enter');
+	await expect(lane).toContainText('It rolls past the gate.');
+	await expect(lane.getByTestId('span-tag')).toHaveCount(0);
+	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as {
+		edits: { id: string; text?: string }[];
+		deletes: string[];
+		spans?: unknown[];
+	};
+	expect(body.edits).toEqual([{ id: 'l1', text: 'It rolls past the gate.' }]);
+	expect(body.deletes).toEqual(['s2']);
+	expect(body.spans ?? []).toEqual([]);
+});
+
 test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps the picture’s size while a box is drawn, and keeps one objects lane', async ({
 	page,
 	context,
@@ -348,10 +527,12 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	const stage = page.getByTestId('video-frame').getByTestId('image-stage');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
-	await expect(page.getByTestId('annotation-list').getByTestId('track-number')).toHaveCount(20);
+	// The list holds the 20 tracks, one entry each: it draws those in its view, and each says how many there are.
+	const tracks = page.getByTestId('annotation-list').getByRole('listitem');
+	await expect(tracks.first()).toHaveAttribute('aria-setsize', '20');
+	await expect(tracks.first().getByTestId('track-number')).toBeVisible();
 
-	// The picture is drawn with its boxes: the stage's coloured pixels, read off a screenshot. pixi below 8.23 lost the
-	// whole frame once a box's graphics went unbatched (about 13 boxes), and this read none.
+	// The picture is drawn with its boxes: the stage's coloured pixels, read off a screenshot.
 	await expect.poll(() => drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
 
 	// One objects lane, whatever the count: with none selected, every keyframe a tick on it.
@@ -641,7 +822,463 @@ test('each frame a playing video presents is one render of the picture and no re
 	expect(rebuilds).toBe(0);
 });
 
-test('the readout counts a strip’s layout and a pan’s mask pass inside a frame’s prepare, pixi’s render apart from its uploads and from the wait for the GPU, and a slow frame as a stall with the scripts behind it', async ({
+/** A film's box row: a track's keyframe on frame `frame` of the film's 25 a second where it names a `group`, else a box
+ *  pinned to that frame. */
+function filmBox(
+	id: string,
+	frame: number,
+	box: { x: number; y: number; width: number; height: number },
+	group: string,
+) {
+	return {
+		id,
+		shape_type: 'bbox',
+		...box,
+		rotation: 0,
+		polygon: [],
+		time_start: frame,
+		time_end: frame,
+		time_base_num: 1,
+		time_base_den: 25,
+		text: '',
+		parent_id: '',
+		char_start: null,
+		char_end: null,
+		label: 'cart',
+		status: 'accepted',
+		source: 'human',
+		reviewer: '',
+		confidence: null,
+		uncertainty: null,
+		model_version: '',
+		group,
+		metadata: '',
+		links: '',
+	};
+}
+
+/** Answer the film's annotations with `rows`, under the time base its dataset declares. */
+async function serveFilmRows(
+	page: Page,
+	rows: ReturnType<typeof filmBox>[],
+	links: Parameters<typeof ipc>[1] = [],
+): Promise<void> {
+	await page.route('**/api/annotations/**', async (route) => {
+		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
+			return route.fallback();
+		await route.fulfill({
+			body: Buffer.from(ipc(rows, links, { time_base: '1/25' })),
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '0',
+			},
+		});
+	});
+}
+
+/** Every write the page makes into a GPU buffer, from before the app starts: the bytes written into storage buffers
+ *  (records and style tables) and into uniforms, and those into the tracks' stretches alone. */
+interface Writes {
+	storage: number;
+	storageCalls: number;
+	uniformCalls: number;
+	stretches: number;
+}
+
+async function watchWrites(page: Page): Promise<() => Promise<Writes>> {
+	await page.addInitScript(() => {
+		const seen = { storage: 0, storageCalls: 0, uniformCalls: 0, stretches: 0 };
+		Object.assign(window, { __writes: seen });
+		const write = GPUQueue.prototype.writeBuffer;
+		GPUQueue.prototype.writeBuffer = function (
+			this: GPUQueue,
+			buffer: GPUBuffer,
+			offset: number,
+			data: BufferSource,
+			dataOffset?: number,
+			size?: number,
+		) {
+			const bytes = size ?? data.byteLength - (dataOffset ?? 0);
+			if (buffer.label === 'track stretches') seen.stretches += bytes;
+			if (buffer.usage & GPUBufferUsage.STORAGE) {
+				seen.storage += bytes;
+				seen.storageCalls += 1;
+			} else if (buffer.usage & GPUBufferUsage.UNIFORM) seen.uniformCalls += 1;
+			return write.call(this, buffer, offset, data as never, dataOffset, size);
+		} as typeof write;
+	});
+	return () =>
+		page.evaluate(() => ({
+			...(window as unknown as { __writes: Writes }).__writes,
+		}));
+}
+
+test('a track’s box is drawn by the GPU where the track’s rules put it, within a pixel, on six frames: before its first keyframe, on one, between two, held toward an outside one, absent after it, and held after its last', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	const keys = [
+		filmBox('k3', 3, { x: 20, y: 30, width: 40, height: 30 }, 'trk-a'),
+		filmBox('k7', 7, { x: 60, y: 50, width: 80, height: 40 }, 'trk-a'),
+		filmBox('k9', 9, { x: 60, y: 50, width: 80, height: 40 }, 'trk-a'),
+		filmBox('k11', 11, { x: 0, y: 0, width: 0, height: 0 }, 'trk-a'),
+		filmBox('k12', 12, { x: 30, y: 20, width: 50, height: 60 }, 'trk-a'),
+	];
+	await serveFilmRows(page, keys);
+	// Where the track's rules (`#lib/canvas/temporal/tracks.ts`) put its box on each frame read: none before its first
+	// keyframe; on one; half way between two; held still toward an outside keyframe; none after it; held after its last.
+	const expected: [number, { x: number; y: number; width: number; height: number } | null][] = [
+		[1, null],
+		[3, { x: 20, y: 30, width: 40, height: 30 }],
+		[5, { x: 40, y: 40, width: 60, height: 35 }],
+		[10, { x: 60, y: 50, width: 80, height: 40 }],
+		[11, null],
+		[14, { x: 30, y: 20, width: 50, height: 60 }],
+	];
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(page.getByTestId('clock-frame')).toHaveText('frame 0');
+	const picture = page.getByTestId('video-frame').getByTestId('image-stage-picture');
+	// One image pixel a CSS pixel, the picture's origin at the canvas's top left, the pointer off the canvas.
+	await page.mouse.move(0, 0);
+	expect(
+		await page.evaluate(() =>
+			(
+				globalThis as unknown as { __workbenchStageView: (v: unknown) => number }
+			).__workbenchStageView({ zoom: 1, panX: 0, panY: 0 }),
+		),
+	).toBe(1);
+	const next = page.getByRole('button', { name: 'Next frame', exact: true });
+	const hide = page.getByRole('button', { name: 'Hide layer cart' });
+	const show = page.getByRole('button', { name: 'Show layer cart' });
+
+	let frame = 0;
+	for (const [at, want] of expected) {
+		while (frame < at) {
+			await next.click();
+			frame += 1;
+			await expect(page.getByTestId('clock-frame')).toHaveText(`frame ${frame}`);
+		}
+		await page.mouse.move(0, 0);
+		const withBox = await picture.screenshot();
+		await hide.click();
+		await page.mouse.move(0, 0);
+		await expect(show).toBeVisible();
+		const without = await picture.screenshot();
+		await show.click();
+		// The middle of each edge of the outline: on the row and the column through the box's middle, the centres of the
+		// first and the last run of pixels the layer changed.
+		const drawn = await page.evaluate(
+			async ([a, b, mid]) => {
+				const read = async (bytes: readonly number[]) => {
+					const bitmap = await createImageBitmap(
+						new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+					);
+					const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+					ctx.drawImage(bitmap, 0, 0);
+					return {
+						data: ctx.getImageData(0, 0, bitmap.width, bitmap.height).data,
+						width: bitmap.width,
+						height: bitmap.height,
+					};
+				};
+				const [x, y] = [await read(a), await read(b)];
+				const changed = (px: number, py: number) => {
+					const i = (py * x.width + px) * 4;
+					return (
+						Math.max(
+							...[0, 1, 2].map((c) => Math.abs((x.data[i + c] ?? 0) - (y.data[i + c] ?? 0))),
+						) > 48
+					);
+				};
+				let any = false;
+				for (let py = 0; py < x.height && !any; py += 1)
+					for (let px = 0; px < x.width && !any; px += 1) any = changed(px, py);
+				if (!any || mid === null) return any ? 'drawn' : null;
+				const edges = (n: number, at: (k: number) => boolean): [number, number] => {
+					const on = Array.from({ length: n }, (_, k) => at(k));
+					const first = on.indexOf(true);
+					let firstEnd = first;
+					while (on[firstEnd + 1]) firstEnd += 1;
+					const last = on.lastIndexOf(true);
+					let lastStart = last;
+					while (on[lastStart - 1]) lastStart -= 1;
+					return [(first + firstEnd + 1) / 2, (lastStart + last + 1) / 2];
+				};
+				const [left, right] = edges(x.width, (px) => changed(px, Math.floor(mid.y)));
+				const [top, bottom] = edges(x.height, (py) => changed(Math.floor(mid.x), py));
+				return { left, right, top, bottom };
+			},
+			[
+				[...withBox],
+				[...without],
+				want && { x: want.x + want.width / 2, y: want.y + want.height / 2 },
+			] as const,
+		);
+		if (want === null) {
+			expect(drawn, `frame ${at}`).toBeNull();
+			continue;
+		}
+		if (drawn === null || drawn === 'drawn') throw new Error(`frame ${at}: no outline read`);
+		expect(Math.abs(drawn.left - want.x), `frame ${at} left`).toBeLessThanOrEqual(1);
+		expect(Math.abs(drawn.right - (want.x + want.width)), `frame ${at} right`).toBeLessThanOrEqual(
+			1,
+		);
+		expect(Math.abs(drawn.top - want.y), `frame ${at} top`).toBeLessThanOrEqual(1);
+		expect(
+			Math.abs(drawn.bottom - (want.y + want.height)),
+			`frame ${at} bottom`,
+		).toBeLessThanOrEqual(1);
+	}
+});
+
+test('a link from a track’s keyframe is drawn while its track is in the picture, and not once the track has gone out', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	// Track A from frame 3 until it goes out at frame 11; track B the whole film. The link runs from A's first keyframe
+	// to B's, along image row 45.
+	await serveFilmRows(
+		page,
+		[
+			filmBox('a3', 3, { x: 20, y: 30, width: 40, height: 30 }, 'trk-a'),
+			filmBox('a11', 11, { x: 0, y: 0, width: 0, height: 0 }, 'trk-a'),
+			filmBox('b0', 0, { x: 120, y: 30, width: 40, height: 30 }, 'trk-b'),
+			filmBox('b20', 20, { x: 120, y: 30, width: 40, height: 30 }, 'trk-b'),
+		],
+		[{ name: 'follows', from_shape: 'a3', to_shape: 'b0' }],
+	);
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(page.getByTestId('clock-frame')).toHaveText('frame 0');
+	expect(
+		await page.evaluate(() =>
+			(
+				globalThis as unknown as { __workbenchStageView: (v: unknown) => number }
+			).__workbenchStageView({ zoom: 1, panX: 0, panY: 0 }),
+		),
+	).toBe(1);
+	const picture = page.getByTestId('video-frame').getByTestId('image-stage-picture');
+	const at = (await picture.boundingBox())!;
+	/** A link's amber pixels in the column through image x 90, halfway between the tracks' boxes. */
+	const amber = async () => {
+		const column = await pixelsIn(page, {
+			x: Math.round(at.x) + 90,
+			y: Math.round(at.y) + 38,
+			width: 1,
+			height: 14,
+		});
+		return column.filter(([r, g, b]) => r > 200 && g > 120 && g < 200 && b < 90).length;
+	};
+	const next = page.getByRole('button', { name: 'Next frame', exact: true });
+	const step = async (to: number) => {
+		for (;;) {
+			const now = Number((await page.getByTestId('clock-frame').textContent())!.split(' ')[1]);
+			if (now === to) return;
+			await next.click();
+			await expect(page.getByTestId('clock-frame')).toHaveText(`frame ${now + 1}`);
+		}
+	};
+	await page.mouse.move(0, 0);
+	await step(5);
+	await expect.poll(amber).toBeGreaterThanOrEqual(2);
+	await step(12);
+	await page.mouse.move(0, 0);
+	await expect.poll(amber).toBe(0);
+});
+
+test('a time region chosen on a video draws no editor and no highlight on the picture, where it has no shape', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await serveFilmRows(page, [
+		{
+			...filmBox('seg', 0, { x: 0, y: 0, width: 0, height: 0 }, ''),
+			shape_type: 'segment',
+			time_end: 20,
+		},
+	]);
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(page.getByTestId('clock-frame')).toHaveText('frame 0');
+	const box = (await page
+		.getByTestId('video-frame')
+		.getByTestId('image-stage-picture')
+		.boundingBox())!;
+	// The picture inside the stage's own edge, which a focus ring may outline.
+	const clip = { x: box.x + 4, y: box.y + 4, width: box.width - 8, height: box.height - 8 };
+	await page.mouse.move(0, 0);
+	const before = await page.screenshot({ clip });
+	await page.getByTestId('annotation-list').getByRole('button', { name: /cart/ }).first().click();
+	await expect(page.getByTestId('annotation-detail')).toBeVisible();
+	await page.mouse.move(0, 0);
+	// Two frames on, whatever a selection draws on the stage is drawn.
+	await page.evaluate(
+		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+	);
+	expect(Buffer.compare(await page.screenshot({ clip }), before)).toBe(0);
+});
+
+test('a video with 20 tracks of 30 keyframes plays with no buffer written but the playhead’s uniforms and one render a frame; a keyframe moved rewrites its two stretches, 128 bytes; and a save that touched no track names none of its rows', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	const rows = Array.from({ length: 20 }, (_, track) =>
+		Array.from({ length: 30 }, (_, k) =>
+			filmBox(
+				`t${track}k${k}`,
+				k * 4,
+				{
+					x: 4 + (track % 5) * 60 + (k % 2) * 6,
+					y: 4 + Math.floor(track / 5) * 40,
+					width: 40,
+					height: 30,
+				},
+				`trk-${track}`,
+			),
+		),
+	).flat();
+	// One box pinned to the first frame, in no track: the save below deletes it.
+	rows.push(filmBox('pinned', 0, { x: 250, y: 160, width: 30, height: 20 }, ''));
+	await serveFilmRows(page, rows);
+	const writes = await watchWrites(page);
+	await page.goto('/projects/films/tasks/films-t1?project=films&perf=1');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
+	const readout = page.locator(
+		'[data-testid="perf-readout"][data-canvas="labeling canvas (video)"]',
+	);
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press('0');
+	// The canvas is ready, and draws its picture, before the driver has compiled the shapes' pipelines off the frame
+	// (`shape-layer.ts`, `pipelinesCompiled`): on a loaded machine seconds later, when the first frame that has them
+	// uploads the tracks and the rows. The count begins after that upload, so what it counts is the playing alone.
+	await expect.poll(async () => (await writes()).stretches).toBeGreaterThan(0);
+	const presented = await watchDrawn(page);
+	const before = {
+		renders: await settledCount(readout, 'data-frames'),
+		rebuilds: await settledCount(readout, 'data-rebuilds'),
+		frames: (await presented()).frames,
+		writes: await writes(),
+	};
+	await page.keyboard.press(' ');
+	await expect.poll(async () => (await presented()).frames - before.frames).toBeGreaterThan(20);
+	await page.keyboard.press(' ');
+	await expect.poll(() => film(page).evaluate((el: HTMLMediaElement) => el.paused)).toBe(true);
+	const renders = (await settledCount(readout, 'data-frames')) - before.renders;
+	const frames = (await presented()).frames - before.frames;
+	const after = await writes();
+	// Each frame drawn is one render of the stage, the boxes moved by the playhead's uniform alone: no record and no
+	// row of style written, the shapes built again for none of them. The pinned box leaves the picture after the first
+	// frame, its 8 bytes of style written once: the one rebuild.
+	expect(renders).toBeGreaterThan(20);
+	expect(renders).toBeLessThanOrEqual(frames + 2);
+	expect(after.storage - before.writes.storage).toBeLessThanOrEqual(8);
+	expect(after.uniformCalls - before.writes.uniformCalls).toBeGreaterThanOrEqual(frames);
+	expect((await settledCount(readout, 'data-rebuilds')) - before.rebuilds).toBeLessThanOrEqual(1);
+
+	// One image pixel a CSS pixel, the picture's origin at the canvas's top left: a box is where its row says.
+	await page.mouse.move(0, 0);
+	await page.evaluate(() =>
+		(
+			globalThis as unknown as { __workbenchStageView: (v: unknown) => number }
+		).__workbenchStageView({ zoom: 1, panX: 0, panY: 0 }),
+	);
+	const stage = await page
+		.getByTestId('video-frame')
+		.getByTestId('image-stage-picture')
+		.boundingBox();
+	if (!stage) throw new Error('the stage has no box');
+	const list = page.getByTestId('annotation-list');
+	const keyframes = page.getByTestId('detail-keyframes').getByRole('button');
+
+	// Back on the first frame, the pinned box deleted and saved: the save names that row alone, none of a track's.
+	await list.getByRole('button', { name: /^cart #1 .*keyframes/ }).click();
+	await keyframes.first().click();
+	await expect(page.getByTestId('clock-frame')).toHaveText('frame 0');
+	await page.mouse.click(stage.x + 265, stage.y + 170);
+	await expect(page.getByTestId('detail-name')).not.toContainText('track');
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press('Delete');
+	// The rows are this test's own, so the save is answered here: taken, as the annotator takes it.
+	await page.route('**/api/annotations/f1a07c3e9d2b4e68/0/0?*', (route) =>
+		route.request().method() === 'POST'
+			? route.fulfill({ json: { saved: 1, version: 1 } })
+			: route.fallback(),
+	);
+	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as Record<string, unknown[]>;
+	expect(body.deletes).toEqual(['pinned']);
+	for (const key of ['edits', 'inserts', 'geometry', 'spans', 'temporal'])
+		expect(body[key], key).toEqual([]);
+	await expect(page.getByTestId('temporal-save')).toContainText('saved');
+
+	// On a keyframe's own frame (track 1's sixth, frame 20, its box at 10, 4), the box dragged: the two stretches it
+	// ends and starts are written again, and nothing else of the tracks.
+	await list.getByRole('button', { name: /^cart #1 .*keyframes/ }).click();
+	await keyframes.nth(5).click();
+	await expect(page.getByTestId('clock-frame')).toHaveText('frame 20');
+	const moving = await writes();
+	await page.mouse.move(stage.x + 30, stage.y + 20);
+	await page.mouse.down();
+	await page.mouse.move(stage.x + 42, stage.y + 26, { steps: 4 });
+	await page.mouse.up();
+	await expect.poll(async () => (await writes()).stretches - moving.stretches).toBeGreaterThan(0);
+	// Every frame the drag set off drawn: the canvas's frame count has stopped moving.
+	await settledCount(readout, 'data-frames');
+	expect((await writes()).stretches - moving.stretches).toBeLessThanOrEqual(128);
+});
+
+test('the picture’s performance panel opens beside its chip inside the picture, leaving the time strip’s chip in view and pressable, and the strip’s inside the page’s content, zoomed or not', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await page.goto('/projects/films/tasks/films-t1?project=films&perf=1');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
+	const chipOf = (canvas: string) =>
+		page.locator(`[data-testid="perf-readout"][data-canvas="${canvas}"]`);
+	const pictureChip = chipOf('labeling canvas (video)');
+	const stripChip = chipOf('time strip');
+	/** Whether the strip's chip is what a press at its middle reaches. */
+	const reachable = () =>
+		stripChip.evaluate((el) => {
+			const box = el.getBoundingClientRect();
+			const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+			return top !== null && el.contains(top);
+		});
+	for (const zoomed of [false, true]) {
+		if (zoomed)
+			await page.getByRole('button', { name: 'Zoom in on the time line', exact: true }).click();
+		await pictureChip.click();
+		const panel = page.getByTestId('perf-panel');
+		await expect(panel).toBeVisible();
+		const within = (await page.getByTestId('video-frame').boundingBox())!;
+		const box = (await panel.boundingBox())!;
+		expect(box.y + box.height).toBeLessThanOrEqual(within.y + within.height + 1);
+		expect(await reachable()).toBe(true);
+		await page.keyboard.press('Escape');
+		await expect(panel).toHaveCount(0);
+		// The strip's own panel stays inside the page's content, never past it nor under the sidebar.
+		await stripChip.click();
+		await expect(panel).toBeVisible();
+		const content = (await page.locator('#main-content').boundingBox())!;
+		const stripBox = (await panel.boundingBox())!;
+		expect(stripBox.x).toBeGreaterThanOrEqual(content.x - 1);
+		expect(stripBox.x + stripBox.width).toBeLessThanOrEqual(content.x + content.width + 1);
+		expect(stripBox.y).toBeGreaterThanOrEqual(content.y - 1);
+		await page.keyboard.press('Escape');
+		await expect(panel).toHaveCount(0);
+	}
+});
+
+test('the readout counts a strip’s layout and a pan’s mask pass inside a frame’s prepare, the stage’s pass apart from its uploads and from the wait for the GPU, and a slow frame as a stall with the scripts behind it', async ({
 	page,
 	context,
 }) => {
@@ -668,8 +1305,8 @@ test('the readout counts a strip’s layout and a pan’s mask pass inside a fra
 		.poll(async () => (await canvasReading(page, 'time strip')).phases?.done.ms?.count ?? 0)
 		.toBeGreaterThan(0);
 	const line = await canvasReading(page, 'time strip');
-	expect(line.rebuilds).toBeGreaterThan(0);
-	expect(line.phases.prepare.carriedMs?.count).toBeGreaterThanOrEqual(line.rebuilds ?? 0);
+	expect(rebuildsOf(line)).toBeGreaterThan(0);
+	expect(line.phases.prepare.carriedMs?.count).toBeGreaterThanOrEqual(rebuildsOf(line));
 
 	// A zoom of the picture, step by step: each step's mask pass runs after the render the step made, and is counted
 	// in the prepare of the next.
@@ -684,8 +1321,8 @@ test('the readout counts a strip’s layout and a pan’s mask pass inside a fra
 		.poll(async () => (await canvasReading(page, PICTURE)).phases?.prepare.carriedMs?.count ?? 0)
 		.toBeGreaterThan(0);
 	const picture = await canvasReading(page, PICTURE);
-	// pixi's render is its own phase beside the uploads, each of which is counted with its bytes; the wait for the GPU
-	// is `done`, and no figure is named "render".
+	// The stage's pass is its own phase beside the uploads, each of which is counted with its bytes; the wait for the
+	// GPU is `done`, and no figure is named "render".
 	expect(picture.phases.upload.totalCalls).toBeGreaterThan(0);
 	expect(picture.phases.upload.totalBytes).toBeGreaterThan(0);
 	expect(picture.phases.upload.calls?.max).toBeGreaterThan(0);
@@ -693,9 +1330,9 @@ test('the readout counts a strip’s layout and a pan’s mask pass inside a fra
 	expect(picture.phases.done.ms?.count).toBeGreaterThan(0);
 	expect(Object.keys(picture).filter((key) => /^(render(?!er$)|frameMs)/.test(key))).toEqual([]);
 
-	// One upload made to take 80 ms inside pixi's render (a zoom step moves the stage, and pixi writes its uniforms as
-	// it renders): the frame is a stall whose time is its upload's, not its encoding's or its prepare's, with what the
-	// browser says ran in it.
+	// One upload made to take 80 ms inside a frame (a zoom step moves the stage, whose frame writes its view's uniform):
+	// the frame is a stall whose time is its upload's, not its encoding's or its prepare's, with what the browser says
+	// ran in it.
 	await page.evaluate(() => ((window as unknown as { __slowWrites: number }).__slowWrites = 80));
 	await page.mouse.wheel(0, -120);
 	const slowed = async () =>
@@ -710,7 +1347,7 @@ test('the readout counts a strip’s layout and a pan’s mask pass inside a fra
 	expect(stall.scripts?.some((script) => script.sourceURL !== '')).toBe(true);
 });
 
-test('a playing video’s frame is drawn by the image stage’s own renderer, and the labels’ layer drawn after it shows above it', async ({
+test('a playing video’s frame is drawn by the image stage’s own renderer, and the shapes drawn after it show above it', async ({
 	page,
 	context,
 }) => {
@@ -758,16 +1395,17 @@ test('a playing video’s frame is drawn by the image stage’s own renderer, an
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	const stage = page.getByTestId('video-frame').getByTestId('image-stage');
-	const labels = stage.getByTestId('image-stage-labels');
-	const showLabels = (shown: boolean) =>
-		labels.evaluate((el, on) => ((el as HTMLElement).style.visibility = on ? '' : 'hidden'), shown);
 	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 	await page.mouse.move(0, 0);
 
-	// On the box's frame: the labels' canvas draws the box over the picture, and hidden, leaves the frame as it was.
+	// On the box's frame: the stage draws the box over the picture, and with its layer hidden, leaves the frame as it
+	// was.
 	await expect.poll(() => drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
 	const withBox = await stage.screenshot();
-	await showLabels(false);
+	await page.getByRole('button', { name: 'Hide layer cart' }).click();
+	await expect(page.getByRole('button', { name: 'Show layer cart' })).toBeVisible();
+	await page.mouse.move(0, 0);
+	await expect.poll(async () => Buffer.compare(await stage.screenshot(), withBox) !== 0).toBe(true);
 	const without = await stage.screenshot();
 	const differ = await page.evaluate(
 		async ([a, b]) => {
@@ -789,8 +1427,10 @@ test('a playing video’s frame is drawn by the image stage’s own renderer, an
 		[[...withBox], [...without]] as const,
 	);
 	expect(differ).toBeGreaterThan(100);
+	await page.getByRole('button', { name: 'Show layer cart' }).click();
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
-	// Playing, with the labels' canvas hidden: every frame is the stage's picture, drawn and changing.
+	// Playing: every frame is the stage's picture, drawn and changing.
 	const presented = await watchDrawn(page);
 	await page.keyboard.press(' ');
 	await expect.poll(async () => (await presented()).frames).toBeGreaterThan(5);
@@ -798,7 +1438,6 @@ test('a playing video’s frame is drawn by the image stage’s own renderer, an
 	await expect.poll(() => drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
 	await expect.poll(async () => Buffer.compare(await stage.screenshot(), first) !== 0).toBe(true);
 	await page.keyboard.press(' ');
-	await showLabels(true);
 });
 
 test('a press that starts a box while a video plays pauses it on the frame shown, and the box is saved on that frame', async ({
@@ -1017,7 +1656,8 @@ test('a video’s item holding a track, left while it opens, as it is drawn and 
 	// at the playhead. The suite fails the test on any error the page throws while it puts the canvas away.
 	const stages: (() => Promise<void>)[] = [
 		() => expect(frame).toBeVisible(),
-		() => expect(frame.getByTestId('image-stage')).toHaveAttribute('data-renderer', 'webgpu'),
+		() =>
+			expect(frame.getByTestId('image-stage')).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/),
 		() => expect(page.getByTestId('annotation-list').getByTestId('track-number')).toHaveCount(1),
 	];
 	for (const reached of stages) {
@@ -1141,7 +1781,7 @@ test('a region chosen in the list is drawn selected on the strip from one write 
 	// written again (theirs would be a second write).
 	expect({
 		calls: after.phases.upload.totalCalls - before.phases.upload.totalCalls,
-		rebuilds: (after.rebuilds ?? 0) - (before.rebuilds ?? 0),
+		rebuilds: rebuildsOf(after) - rebuildsOf(before),
 	}).toEqual({ calls: 1, rebuilds: 0 });
 });
 

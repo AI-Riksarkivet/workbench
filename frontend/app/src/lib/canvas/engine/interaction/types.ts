@@ -1,4 +1,4 @@
-import type { Application, Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import type { Frame, HandlePosition } from './geometry.js';
 
 // --- Shared constants ---
@@ -70,7 +70,7 @@ export interface CommitShape {
 	polygon: number[] | null;
 	/** Oriented-box angle in radians (only for type "rotation"). */
 	rotation?: number;
-	/** The painted region's run lengths over its box, COCO's compressed counts (`../mask-rle.ts`; only for type "mask"),
+	/** The painted region's run lengths over its box, COCO's compressed counts (`#lib/gpu/labels/mask-rle.ts`; only for type "mask"),
 	 *  and the rows and columns of the picture they cover. */
 	mask?: string;
 	maskHeight?: number;
@@ -89,15 +89,26 @@ export interface GeometryUpdate {
 
 // --- Context ---
 
+/** What the tools work on: the element that takes the pointer, and the stage's view, an image point at
+ *  `zoom × point + pan` CSS pixels from that element's top left (`#lib/media/image/ImageView.ts`). */
+export interface ToolView {
+	readonly pointerTarget: HTMLElement;
+	readonly zoom: number;
+	readonly panX: number;
+	readonly panY: number;
+}
+
 export interface InteractionContext {
-	app: Application;
-	screenToWorld: (sx: number, sy: number) => { x: number; y: number };
-	worldToScreen: (wx: number, wy: number) => { x: number; y: number };
+	/** A draft of the stage's own: the live preview a tool or an editor draws, over every shape and every draft made
+	 *  before it (`#lib/gpu/draw/draft.ts`). */
+	draft: () => Draft;
+	/** CSS pixels per image unit: what a distance on screen is on the picture. */
 	getViewportScale: () => number;
 	/** The picture's size in image pixels, which a box is kept within; null where nothing bounds it. */
 	getFrame: () => Frame | null;
 	getModifiers: () => Modifiers;
 	setCursor: (cursor: string) => void;
+	/** Ask for a frame of the stage: drawn at the next animation frame, with every draft as it is then. */
 	requestRender: () => void;
 }
 
@@ -111,7 +122,6 @@ export interface Modifiers {
 
 export interface Tool {
 	readonly name: string;
-	readonly preview: Graphics;
 
 	onPointerDown(x: number, y: number): boolean;
 	onPointerMove(x: number, y: number): void;

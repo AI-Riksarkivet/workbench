@@ -62,6 +62,8 @@ async def save_annotations(
         base_revision=body.base_version,
         # A verified input like the subject: the caller holds `can_review` on this task in review (`EditableUnit`).
         reviewing=task.state is TaskState.IN_REVIEW,
+        # A new shape under an id the work once held is one a person brings back (the canvas's undo of a delete).
+        brought_back={row.id for row in body.inserts},
     )
     # The acceptance this save made, if any: it is stamped with the save's own instant.
     held = await store.get_task(task.task_id)

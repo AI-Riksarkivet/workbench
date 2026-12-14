@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { boxAt, keyframeBeside, presence, tracksFrom, type TrackRow } from './tracks.ts';
+import { packSegments, PRIM_HELD, PRIM_WORDS } from '#lib/gpu/labels/scene.ts';
+import {
+	boxAt,
+	keyframeBeside,
+	keyframeShown,
+	presence,
+	segmentsOf,
+	tracksFrom,
+	type Box,
+	type Track,
+	type TrackRow,
+} from './tracks.ts';
 
 const kf = (id: string, t: number, x: number, over: Partial<TrackRow> = {}): TrackRow => ({
 	id,
@@ -75,5 +86,69 @@ describe('the keyframe beside the playhead', () => {
 		if (!track) throw new Error('no track');
 		expect(keyframeBeside(track, 0, -1)).toBeNull();
 		expect(keyframeBeside(track, 4, 1)).toBeNull();
+	});
+});
+
+/**
+ * A track's box at frame `t` by the arithmetic the vertex shader does on the records `packSegments` packs
+ * (`#lib/gpu/draw/shapes.vertex.wgsl`): each stretch's times as low and high words, subtracted in whole numbers, the
+ * fraction and the mix in float32. The row it is drawn as, with it. This is a copy of the shader's arithmetic, so it
+ * holds the packing to the rules and not the shader to this copy: only the browser suite's pixel test of a track's box
+ * (`e2e/temporal.spec.ts`) catches the shader drifting from it.
+ */
+function drawnAt(track: Track, t: number): { row: number; box: Box } | null {
+	const { words, floats, count } = packSegments(segmentsOf(track));
+	const f32 = Math.fround;
+	const unit = (at: number) => words[at + 4]! + words[at + 7]! * 2 ** 32;
+	let drawn: { row: number; box: Box } | null = null;
+	for (let r = 0; r < count; r += 2) {
+		const at = r * PRIM_WORDS;
+		const end = at + PRIM_WORDS;
+		const held = ((words[at + 6]! >> 8) & PRIM_HELD) !== 0;
+		const since = f32(t - unit(at));
+		if (since < 0 || (!held && t - unit(end) >= 0)) continue;
+		const f = held ? 0 : Math.min(1, Math.max(0, f32(since / f32(unit(end) - unit(at)))));
+		const mix = (k: number) =>
+			f32(floats[at + k]! + f32(f32(floats[end + k]! - floats[at + k]!) * f));
+		// At most one stretch of a track holds a frame.
+		expect(drawn).toBeNull();
+		drawn = { row: words[at + 5]!, box: { x: mix(0), y: mix(1), width: mix(2), height: mix(3) } };
+	}
+	return drawn;
+}
+
+describe('a track drawn on the GPU', () => {
+	it('is drawn by its stretches where boxAt puts it, as the keyframe standing for it, on every frame: before its first keyframe, between two, held toward an outside one, absent after it, and held after its last', () => {
+		const [track] = tracksFrom([
+			kf('k3', 3, 10, { y: 5 }),
+			kf('k7', 7, 50, { y: 25, width: 30 }),
+			kf('k9', 9, 50, { y: 25, width: 30 }),
+			kf('k12', 12, 0, { width: 0, height: 0 }),
+			kf('k15', 15, 80, { y: 1.5 }),
+			kf('k16', 16, 90.25),
+			// Two keyframes on one frame: the later of them is the one there.
+			kf('k20', 20, 0),
+			kf('k21', 20, 33),
+		]);
+		if (!track) throw new Error('no track');
+		for (let t = 0; t <= 30; t += 1) {
+			const want = boxAt(track, t);
+			const got = drawnAt(track, t);
+			if (want === null) {
+				expect(got, `frame ${t}`).toBeNull();
+				continue;
+			}
+			expect(got?.row, `frame ${t}`).toBe(keyframeShown(track, t)?.index);
+			for (const key of ['x', 'y', 'width', 'height'] as const)
+				expect(got?.box[key], `frame ${t} ${key}`).toBeCloseTo(want[key], 4);
+		}
+	});
+
+	it('is drawn from the frame of its first keyframe past 2³² units, where a float32 time would miss it, and not on the frame before', () => {
+		const [late] = tracksFrom([kf('k0', 2 ** 32 + 269_999, 0), kf('k1', 2 ** 32 + 270_000, 80)]);
+		if (!late) throw new Error('no track');
+		expect(drawnAt(late, 2 ** 32 + 269_998)).toBeNull();
+		expect(drawnAt(late, 2 ** 32 + 269_999)?.box.x).toBe(0);
+		expect(drawnAt(late, 2 ** 32 + 270_000)?.box.x).toBe(80);
 	});
 });

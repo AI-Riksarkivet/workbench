@@ -146,7 +146,37 @@
 			: [],
 	);
 
-	onMount(() => () => controller.stopAutosave());
+	onMount(() => {
+		let untrack: (() => void) | undefined;
+		let gone = false;
+		if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
+			void import('#lib/autosave-hooks.ts').then(({ track }) => {
+				if (!gone) untrack = track(controller);
+			});
+		}
+		return () => {
+			gone = true;
+			untrack?.();
+			controller.stopAutosave();
+		};
+	});
+
+	/** The page closing saves what is unsaved, as far as the browser carries it; not when it leaves to sign in again,
+	 *  which keeps the edits for its return instead. */
+	function pageHidden(): void {
+		if (!leaving) void controller.saveOnLeaving({ keepalive: true });
+	}
+
+	/** The tab hidden saves what is unsaved at once (the person may not come back to it, and a tab being closed is
+	 *  hidden before its `pagehide`), as a `keepalive` request so it outlives a closing page, and signs ahead the
+	 *  credentials a `pagehide` that follows sends with. Coming back to it reads again rows a landed save could not. */
+	function visibility(): void {
+		if (document.visibilityState === 'hidden') {
+			if (leaving) return;
+			void controller.saveOnLeaving({ keepalive: true });
+			controller.prepareLeaving();
+		} else controller.returned();
+	}
 
 	// Autosave, run from here because a component has a lifecycle and the controller does not: the timer dies with
 	// the canvas. A reader who may not edit gets none, and gets it once the item becomes theirs to edit.
@@ -155,7 +185,9 @@
 		else controller.stopAutosave();
 	});
 
-	// Every edit restarts the debounce (`edits`), so the autosave waits from the last one.
+	// Every edit restarts the debounce (`edits`), so the autosave waits from the last one. It runs again too when whether
+	// the canvas can save changes (`canSave`, read by `scheduleAutosave`): a save that settles, failed or landed, with
+	// edits still unsaved arms the next autosave.
 	$effect(() => {
 		void controller.edits;
 		controller.scheduleAutosave();
@@ -171,16 +203,61 @@
 		});
 	};
 
-	function onLoaded(): void {
-		const kept = controller.readOnly === null ? keptPendingEdits(person, keptUnder) : null;
-		if (kept && !isEmpty(kept)) {
-			controller.applyPending(kept);
+	/** Whether edits kept across a sign-in wait for the item to take edits again. */
+	let keptWaiting = $state(false);
+	let loaded = false;
+
+	/** Put back the edits kept across a sign-in, once the canvas is loaded and takes edits; said, whatever became of them.
+	 *  Put back, they are no longer kept: what is still unsaved is on screen, and kept again by the next sign-in. */
+	function putBackKept(): void {
+		const kept = keptPendingEdits(person, keptUnder);
+		if (kept === null) return;
+		if (kept === 'lost') {
+			dropPendingEdits(person, keptUnder);
+			controller.notice = {
+				tone: 'error',
+				text: 'Your unsaved edits could not be kept while you signed in again: this tab had no room to keep them.',
+			};
+			return;
+		}
+		if (controller.readOnly !== null) {
+			if (!keptWaiting)
+				controller.notice = {
+					tone: 'error',
+					text: `Your unsaved edits from before you signed in again are kept, and put back once this item takes your edits. ${controller.readOnly}`,
+				};
+			keptWaiting = true;
+			return;
+		}
+		keptWaiting = false;
+		dropPendingEdits(person, keptUnder);
+		if (isEmpty(kept)) return;
+		// Put on the rows as read now: a save that landed meanwhile (the page's own as it closed, `saveOnLeaving`) has
+		// made some of them already.
+		const { restored, lost } = controller.restorePending(kept);
+		if (lost)
+			controller.notice = {
+				tone: 'error',
+				text: restored
+					? `Your unsaved edits are back. Save to keep them. ${lost}`
+					: `Your unsaved edits from before you signed in again were not put back. ${lost}`,
+			};
+		else if (restored)
 			controller.notice = {
 				tone: 'success',
 				text: 'Your unsaved edits are back. Save to keep them.',
 			};
-		}
 	}
+
+	function onLoaded(): void {
+		loaded = true;
+		putBackKept();
+	}
+
+	// Kept edits that waited for the item to take edits (claimed, or taken up for review) are put back once it does.
+	$effect(() => {
+		if (keptWaiting && loaded && controller.readOnly === null) untrack(putBackKept);
+	});
 
 	// Signing in again (the shell's one prompt, `#lib/reauth.svelte.ts`) keeps the unsaved edits for after the round
 	// trip, so leaving for the issuer asks nothing.
@@ -261,19 +338,19 @@
 		void controller.viewport;
 		const ctx = controller.ctx;
 		if (!cursor || !ctx) return null;
-		return ctx.plugins.interaction.worldToScreen(cursor.x, cursor.y);
+		return ctx.interaction.worldToScreen(cursor.x, cursor.y);
 	});
 
 	function onCanvasFocus(): void {
 		focused = true;
-		const image = controller.ctx?.plugins.image;
+		const image = controller.ctx?.image;
 		if (cursor === null && image) cursor = { x: image.imageWidth / 2, y: image.imageHeight / 2 };
 	}
 
 	function onCanvasBlur(): void {
 		focused = false;
 		// A press does not outlive the focus that made it.
-		if (pressed && cursor) controller.ctx?.plugins.interaction.pointerAt('up', cursor.x, cursor.y);
+		if (pressed && cursor) controller.ctx?.interaction.pointerAt('up', cursor.x, cursor.y);
 		pressed = false;
 	}
 
@@ -287,7 +364,7 @@
 	function onCanvasKeydown(e: KeyboardEvent): void {
 		const ctx = controller.ctx;
 		if (!ctx || e.ctrlKey || e.metaKey || e.altKey) return;
-		const { image, interaction } = ctx.plugins;
+		const { image, interaction } = ctx;
 		const arrow = ARROWS[e.key];
 		const gesture = gestureOf(controller.activeTool);
 		if (arrow) {
@@ -514,7 +591,12 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window
+	onkeydown={onKeydown}
+	onfocus={() => controller.returned()}
+	onpagehide={pageHidden}
+/>
+<svelte:document onvisibilitychange={visibility} />
 
 {#snippet viewer()}
 	<div class="flex h-full w-full flex-col" bind:this={viewerEl}>

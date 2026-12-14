@@ -1,5 +1,5 @@
 /**
- * Pure geometry functions — no PixiJS, no DOM, testable with Vitest.
+ * Pure geometry functions — no GPU, no DOM, testable with Vitest.
  */
 
 export type HandlePosition = 'nw' | 'n' | 'ne' | 'w' | 'e' | 'sw' | 's' | 'se' | 'body';

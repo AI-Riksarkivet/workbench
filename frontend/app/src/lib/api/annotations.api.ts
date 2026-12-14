@@ -162,8 +162,11 @@ export interface NotAccepted {
 export async function saveAnnotations(
 	url: string,
 	payload: SavePayload,
-): Promise<'ok' | 'accepted' | 'check' | 'conflict' | 'signed-out' | NotAccepted> {
-	const result = await writeJSON(url, payload, SaveResultSchema, UPSTREAM);
+	{ keepalive = false }: { keepalive?: boolean } = {},
+): Promise<
+	'ok' | 'accepted' | 'check' | 'conflict' | 'signed-out' | NotAccepted | { unconfirmed: string }
+> {
+	const result = await writeJSON(url, payload, SaveResultSchema, UPSTREAM, { keepalive });
 	// A save that brought a model's proposals the project's automatic acceptance took (ADR 0031): the item was accepted
 	// with no person, or drawn for a person's check; either way it left its holder.
 	if (result.ok)
@@ -175,6 +178,8 @@ export async function saveAnnotations(
 	if (result.status === 409 && typeof result.extensions?.['current_version'] === 'number')
 		return 'conflict';
 	if (result.status === 401) return 'signed-out';
+	// No answer came: the save may have landed, and the work may be past the revision the canvas holds.
+	if (result.status === 0) return { unconfirmed: result.detail };
 	throw new Error(result.detail);
 }
 

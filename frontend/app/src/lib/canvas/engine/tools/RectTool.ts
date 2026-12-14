@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import { computeRect, keepInFrame, type Rect } from '../interaction/geometry.js';
 import {
 	type CommitShape,
@@ -9,7 +9,7 @@ import {
 
 export class RectTool implements Tool {
 	readonly name = 'rect';
-	readonly preview: Graphics;
+	private readonly preview: Draft;
 	private ctx: InteractionContext;
 	private drawing = false;
 	private originX = 0;
@@ -19,9 +19,7 @@ export class RectTool implements Tool {
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
-		this.preview = new Graphics();
-		this.preview.label = 'rect-tool-preview';
-		ctx.app.stage.addChild(this.preview);
+		this.preview = ctx.draft();
 	}
 
 	onPointerDown(x: number, y: number): boolean {
@@ -37,9 +35,12 @@ export class RectTool implements Tool {
 		const r = this.rectTo(x, y);
 
 		this.preview.clear();
-		this.preview.rect(r.x, r.y, r.w, r.h);
-		this.preview.fill({ color: STROKE_COLOR, alpha: 0.1 });
-		this.preview.stroke({ color: STROKE_COLOR, width: 2 });
+		this.preview.rect(r.x, r.y, r.w, r.h, {
+			stroke: STROKE_COLOR,
+			width: 2,
+			fill: STROKE_COLOR,
+			fillAlpha: 0.1,
+		});
 		this.ctx.requestRender();
 	}
 
@@ -90,6 +91,6 @@ export class RectTool implements Tool {
 	}
 
 	destroy(): void {
-		this.preview.destroy();
+		this.preview.clear();
 	}
 }

@@ -1167,16 +1167,14 @@ test('the atlas, the graph and a recording’s time strip draw on one device, wh
 	expect(await work()).toEqual(first);
 });
 
-test('a lost GPU device brings the atlas, the graph, a recording’s time strip and its picture back on a new one, with no reload, and when none comes, the player says its frames need WebGPU and Try again asks for one for the other three', async ({
+test('a lost GPU device brings the atlas, the graph, a recording’s time strip and its picture back on a new one, with no reload, and when none comes, each says so beside a Try again, one of which sets all four up on the device that comes', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Ada'));
 	// The browser loses a device on its own (a driver reset, the GPU reclaimed); the test loses the app's with
-	// `destroy()`. Every canvas configured on the app's newest device and drawn on it is noted. The app's device is the
-	// one asked for the adapter's own storage binding limit (`#lib/gpu/core/host.ts`); the labels over the picture ask
-	// pixi's own, which is not lost. While `refuse` is set, an ask for an adapter finds none, as when the GPU does not
-	// come back.
+	// `destroy()`. Every canvas configured on the app's newest device and drawn on it is noted. While `refuse` is set, an
+	// ask for an adapter finds none, as when the GPU does not come back.
 	await page.addInitScript(() => {
 		const devices: GPUDevice[] = [];
 		const drew = new Set<HTMLCanvasElement | OffscreenCanvas>();
@@ -1189,11 +1187,8 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 		const requestDevice = GPUAdapter.prototype.requestDevice;
 		GPUAdapter.prototype.requestDevice = async function (this: GPUAdapter, descriptor) {
 			const device = await requestDevice.call(this, descriptor);
-			const limits = descriptor?.requiredLimits as Record<string, unknown> | undefined;
-			if (limits && 'maxStorageBufferBindingSize' in limits) {
-				devices.push(device);
-				drew.clear();
-			}
+			devices.push(device);
+			drew.clear();
 			return device;
 		};
 		const on = new WeakMap<GPUCanvasContext, GPUDevice>();
@@ -1247,9 +1242,6 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 	const player = page.getByRole('region', { name: 'Player' });
 	await expect(player.getByTestId('image-stage')).toHaveAttribute('data-natural', '160x160');
 	const still = player.getByTestId('image-stage-picture');
-	await player.getByTestId('image-stage-labels').evaluate((el) => {
-		(el as HTMLElement).style.visibility = 'hidden';
-	});
 	await expect.poll(async () => (await gpu()).drew).toContain('image-stage-picture');
 	await expect.poll(() => drawnPixels(page, still)).toBeGreaterThan(2000);
 	await page.evaluate(() => Object.assign(window, { __samePage: true }));
@@ -1264,10 +1256,6 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 	// Then a recording's video: its frame is the picture, beside the atlas, the graph and the time strip.
 	const { strip, atlas, graph } = await threeCanvases(page, 'video');
 	const picture = page.getByTestId('image-stage-picture');
-	// The labels' canvas over the picture is not this test's: hidden, a read of the picture is the picture's alone.
-	await page.getByTestId('image-stage-labels').evaluate((el) => {
-		(el as HTMLElement).style.visibility = 'hidden';
-	});
 	const all = ['atlas-canvas', 'graph-canvas', 'image-stage-picture', 'time-strip'];
 	await expect.poll(async () => (await gpu()).drew.sort()).toEqual(all);
 	await expect.poll(() => drawnPixels(page, picture)).toBeGreaterThan(2000);
@@ -1288,28 +1276,33 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 		await page.evaluate(() => (window as unknown as { __samePage?: boolean }).__samePage),
 	).toBe(true);
 
-	// Lost again with no GPU to be had, each canvas says so, the player's picture without a retry of its own (a browser
-	// with no WebGPU outlives the picture, `player-pane.svelte`); one Try again, once the GPU is back, sets the other
-	// three up on the one new device.
+	// Lost again with no GPU to be had, each canvas says so beside a Try again, the player's picture what works without
+	// it; one Try again (the atlas's), once the GPU is back, sets all four up on the one new device, and the player's
+	// picture no longer says it has none.
 	await page.evaluate(() => {
 		const hook = (window as unknown as { __gpu: { lose: () => void; refuse: boolean } }).__gpu;
 		hook.refuse = true;
 		hook.lose();
 	});
 	const retries = page.getByRole('button', { name: 'Try again' });
-	await expect(retries).toHaveCount(3);
+	await expect(retries).toHaveCount(4);
 	await expect(page.getByRole('region', { name: 'Player' })).toContainText(
-		"the video's frames are drawn with WebGPU",
+		"The video's frames are drawn with WebGPU. Its sound and transcript work without it.",
 	);
 	await page.evaluate(() => {
 		(window as unknown as { __gpu: { refuse: boolean } }).__gpu.refuse = false;
 	});
-	await retries.first().click();
+	const refusedPicture = page.getByTestId('image-stage-refused');
+	await expect(refusedPicture.getByRole('button', { name: 'Try again' })).toHaveCount(1);
+	await page
+		.getByTestId('atlas-canvas')
+		.locator('..')
+		.getByRole('button', { name: 'Try again' })
+		.click();
 	await expect.poll(async () => (await gpu()).devices).toBe(3);
-	await expect
-		.poll(async () => (await gpu()).drew.sort())
-		.toEqual(['atlas-canvas', 'graph-canvas', 'time-strip']);
+	await expect.poll(async () => (await gpu()).drew.sort()).toEqual(all);
 	await expect(retries).toHaveCount(0);
+	await expect(refusedPicture).toHaveCount(0);
 	await expect(strip).toHaveAttribute('data-ready', 'true');
 });
 

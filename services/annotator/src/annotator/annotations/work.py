@@ -58,6 +58,9 @@ type SettleAction = Literal["keep", "remove"]
 
 
 def _new_shape(row: NewAnnotation, time_base: TimeBase | None, *, author: str, now: datetime) -> Shape:
+    """The shape a save adds, the person saving it its reviewer and no label a model accepted: so also one a person
+    brings back (the canvas's undo of a delete), who stands behind it now. Its first ``created_at`` and its ``difficult``
+    are the store's to restore from the work's history (`AnnotatorStore.change_draft`'s ``brought_back``)."""
     return Shape(
         shape_id=row.id,
         shape_type=row.shape_type,

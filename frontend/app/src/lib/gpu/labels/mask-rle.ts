@@ -107,15 +107,26 @@ function sized(height: number, width: number): boolean {
 	);
 }
 
+/** Where {@link paintMask} writes: pixel (row, col) of a mask sets `pixels[at + floor(row / scale) * stride +
+ *  floor(col / scale)]` to `value`, so a mask is painted into a larger picture at any place, and at a whole-number
+ *  scale down any covered pixel marks the texel it falls in. */
+export interface MaskTarget {
+	pixels: Uint8Array;
+	stride: number;
+	at: number;
+	scale: number;
+	value: number;
+}
+
 /**
- * Call `paint(index)` for each pixel in the mask, `index` row-major (`row * width + col`). False, having painted
- * nothing, when the size is not a mask's or the counts do not cover exactly `height * width` pixels.
+ * Paint the pixels a mask covers into `target`, a column's run at a time. False, having painted nothing, when the size
+ * is not a mask's or the counts do not cover exactly `height * width` pixels.
  */
-function eachCovered(
+export function paintMask(
 	counts: readonly number[],
 	height: number,
 	width: number,
-	paint: (index: number) => void,
+	{ pixels, stride, at, scale, value }: MaskTarget,
 ): boolean {
 	if (!sized(height, width)) return false;
 	let total = 0;
@@ -124,21 +135,25 @@ function eachCovered(
 	let row = 0;
 	let col = 0;
 	for (let r = 0; r < counts.length; r += 1) {
-		const n = counts[r]!;
-		if (r % 2 === 1) {
-			for (let k = 0; k < n; k += 1) {
-				paint(row * width + col);
-				row += 1;
-				if (row === height) {
-					row = 0;
-					col += 1;
-				}
-			}
-		} else {
+		let n = counts[r]!;
+		if (r % 2 === 0) {
 			// A run outside the mask moves down its columns without a pixel to paint.
-			const at = row + n;
-			col += Math.floor(at / height);
-			row = at % height;
+			const to = row + n;
+			col += Math.floor(to / height);
+			row = to % height;
+			continue;
+		}
+		while (n > 0) {
+			const run = Math.min(n, height - row);
+			const column = at + Math.floor(col / scale);
+			for (let k = row; k < row + run; k += 1)
+				pixels[column + Math.floor(k / scale) * stride] = value;
+			n -= run;
+			row += run;
+			if (row === height) {
+				row = 0;
+				col += 1;
+			}
 		}
 	}
 	return true;
@@ -151,19 +166,7 @@ export function maskCoverage(
 	width: number,
 ): Uint8Array | null {
 	if (!sized(height, width)) return null;
-	const covered = new Uint8Array(height * width);
-	return eachCovered(counts, height, width, (i) => (covered[i] = 1)) ? covered : null;
-}
-
-/** A mask as the picture the canvas draws: RGBA, row-major, white and opaque where covered and clear elsewhere, so its
- *  sprite's tint is its colour. Null when the counts are not a mask of this size. */
-export function maskPicture(
-	counts: readonly number[],
-	height: number,
-	width: number,
-): Uint8ClampedArray<ArrayBuffer> | null {
-	if (!sized(height, width)) return null;
-	const rgba = new Uint8ClampedArray(height * width * 4);
-	const fill = new Uint32Array(rgba.buffer);
-	return eachCovered(counts, height, width, (i) => (fill[i] = 0xffffffff)) ? rgba : null;
+	const pixels = new Uint8Array(height * width);
+	const target = { pixels, stride: width, at: 0, scale: 1, value: 1 };
+	return paintMask(counts, height, width, target) ? pixels : null;
 }

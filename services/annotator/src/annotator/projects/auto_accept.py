@@ -19,7 +19,7 @@ and a person who asks a model cannot tell beforehand which of their items will b
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from datetime import datetime
 
 from annotator.projects.issued import IssuedProposal
@@ -41,15 +41,20 @@ def _is_proposal(shape: Shape) -> bool:
     return shape.status == PROPOSED and (shape.source or "").startswith(MODEL_SOURCE) and not shape.edited
 
 
-def accepts(setting: AutoAccept, before: Draft | None, shapes: Sequence[Shape], answered: Sequence[IssuedProposal]) -> bool:
+def accepts(setting: AutoAccept, before: Draft | None, shapes: Sequence[Shape], answered: Sequence[IssuedProposal], returning: Set[str]) -> bool:
     """Whether the save that leaves the item's work at ``shapes`` (from ``before``) accepts it with no person: the project
-    has it on, the save brought a proposal the work did not hold, and the work is the model's proposals alone, untouched
-    by any person, each scored at or above the threshold, with every proposal of each answer they came in (``answered``). The proposals reach here admitted against what the workbench
-    issued (`annotator.projects.issued`), so a row a client only claims a model made never does."""
+    has it on, the save brought a proposal that arrives (one the work did not hold, and not ``returning``), and the work
+    is the model's proposals alone, untouched by any person, each scored at or above the threshold, with every proposal
+    of each answer they came in (``answered``). The proposals reach here admitted against what the workbench issued
+    (`annotator.projects.issued`), so a row a client only claims a model made never does.
+
+    ``returning`` are the proposals the item held before and a person removed since (`model_proposals` records each
+    from its first arrival): one a person brings back, as the canvas's undo of a removal does, is theirs to keep or
+    reject again, and never takes the item past them."""
     if not setting.enabled or not shapes:
         return False
     held = {s.shape_id for s in (before.shapes if before else [])}
-    if not any(_is_proposal(s) and s.shape_id not in held for s in shapes):
+    if not any(_is_proposal(s) and s.shape_id not in held and s.shape_id not in returning for s in shapes):
         return False
     if not all(_is_proposal(s) and s.confidence is not None and s.confidence >= setting.threshold for s in shapes):
         return False

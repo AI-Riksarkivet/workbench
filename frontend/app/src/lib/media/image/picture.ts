@@ -30,43 +30,25 @@
  *   is copied into the stage's own texture (`copyVideoFrame`, one `copyExternalImageToTexture` per presented frame) and
  *   drawn as a still is, with the sliders, but with no mipmaps.
  * - **The sliders** are one uniform the picture's own fragment reads (`picture-adjust.wgsl`): a tick is one write and
- *   one draw of the picture's pass, and the labels' canvas above is not drawn again.
+ *   one draw of the stage's pass, whose layers record what they hold without packing anything again.
  * - **Lost and restored with the device.** Everything on the GPU is made from what the stage holds on the CPU (the
  *   picture's bytes, the video element, the view and the sliders), or by its holder (a film's ring), so a restore on the
  *   device made after a loss is the open.
  *
  * **The layer contract.** A layer is drawn over the picture, in the order layers were added, every one of them after
- * the picture, whether the picture is a still or a video's frame (`StageLayer`). A layer drawn by the GPU records its
- * draws into the stage's one render pass (`record`), reading where the picture is from `StageGpu.picture`; a layer
- * drawn on a canvas of its own above the stage (the labels, on pixi, until #69) draws in `present`, in the same task
- * right after the pass is submitted, so both canvases show the same view in the same frame. A layer that changes alone
- * asks for a frame (`requestDraw`); a canvas of its own may redraw itself instead, as the labels do.
+ * the picture, whether the picture is a still or a video's frame (`StageLayer`, `#lib/gpu/core/stage.ts`): each records its draws into the stage's
+ * one render pass (`record`), reading where the picture is from `StageGpu.picture`. A layer that changes alone asks for
+ * a frame (`requestDraw`).
  */
 import type { FrameMeter } from '#lib/gpu/frame.ts';
 import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
 import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
-import { Surface, type RenderPass, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
+import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
 import { perfWorkBegan, perfWorked } from '#lib/gpu/perf.ts';
+import { PictureView, type StageGpu, type StageLayer } from '#lib/gpu/core/stage.ts';
 import { DecodeDropped, PictureDecoder } from './picture-decode.ts';
-import { Adjust, PICTURE_FORMAT, PictureView, pictureLayout, program } from './picture.pipeline.ts';
-
-/** What a layer is set up with on each device: the surface's own, and where the picture is on the canvas. */
-export interface StageGpu extends SurfaceGpu {
-	readonly picture: Uniform<typeof PictureView>;
-}
-
-/** A layer of the image stage: what is drawn over the picture (see the module's note). */
-export interface StageLayer {
-	readonly name: string;
-	/** Set up on a device: at open, and again on the device made after a loss. */
-	ready?(gpu: StageGpu): void;
-	/** The device is gone, with everything made on it. */
-	lost?(): void;
-	/** Record this layer's draws into the stage's one pass, after the picture and every layer added before it. */
-	record?(pass: RenderPass): void;
-	/** Draw a canvas of its own above the stage, in the same task as the pass it belongs to. */
-	present?(): void;
-}
+import { Adjust, PICTURE_FORMAT, pictureLayout, program } from './picture.pipeline.ts';
+import { nextTask } from '#lib/next-task.ts';
 
 /** The picture's own size and the size its texture holds, in pixels: the same unless it was decoded smaller. */
 export interface PictureSize {
@@ -124,18 +106,6 @@ type PictureTexture = ReturnType<typeof pictureTexture>;
 
 /** The rows of a still uploaded in one task: about 13 ms of the main thread at most (`PictureStage.#upload`). */
 const BAND_BYTES = 32 * 2 ** 20;
-
-/** A task of its own after this one: what lets a frame, an input or another task run between two bands. */
-function nextTask(): Promise<void> {
-	return new Promise((resolve) => {
-		const { port1, port2 } = new MessageChannel();
-		port1.onmessage = () => {
-			port1.close();
-			resolve();
-		};
-		port2.postMessage(null);
-	});
-}
 
 /** Resolve a still's waiting load without drawing it: what an overtaken load comes to. */
 function settle(source: Extract<Source, { kind: 'still' }>): void {
@@ -214,19 +184,28 @@ export class PictureStage {
 	onFailed?: (message: string) => void;
 
 	/**
-	 * The stage on `canvas`, set up on the app's device as soon as there is one and again after a loss, or the reason it
-	 * cannot draw (`refused`). `meter` times its frames while the performance readout is on; a frame's caller begins it
+	 * The stage on `canvas`, set up on the app's device as soon as there is one and again after a loss (`ready`, told
+	 * once it is), or the reason it cannot draw (`refused`): a device that comes later, whichever canvas asked for it, is
+	 * told by `ready`. `meter` times its frames while the performance readout is on; a frame's caller begins it
 	 * (`meter.begin`), and `draw` ends it.
 	 */
 	constructor(
 		canvas: HTMLCanvasElement,
-		{ meter, refused }: { meter: FrameMeter | null; refused: (reason: string) => void },
+		{
+			meter,
+			refused,
+			ready,
+		}: { meter: FrameMeter | null; refused: (reason: string) => void; ready?: () => void },
 	) {
 		this.#meter = meter;
+		meter?.markStage();
 		this.#surface = Surface.open(canvas, {
 			meter,
 			refused,
-			ready: (gpu) => this.#ready(gpu),
+			ready: (gpu) => {
+				this.#ready(gpu);
+				ready?.();
+			},
 			lost: () => this.#lost(),
 			draw: () => {
 				meter?.begin();
@@ -580,6 +559,16 @@ export class PictureStage {
 		this.#size = { width, height, dpr };
 	}
 
+	/** Ask for the app's device again after a refusal (`Surface.retry`): the stage is set up on the one that comes. */
+	retry(): void {
+		this.#surface.retry();
+	}
+
+	/** The canvas's size in CSS pixels, as `resize` last set it. */
+	get viewSize(): { readonly width: number; readonly height: number } {
+		return this.#size;
+	}
+
 	/** Add `layer` over the picture and every layer added before it; the function returned takes it off. */
 	addLayer(layer: StageLayer): () => void {
 		this.#layers.push(layer);
@@ -592,31 +581,41 @@ export class PictureStage {
 
 	/** Draw at the next animation frame (a layer that changed alone). */
 	requestDraw(): void {
+		if (this.#drawingAfter) return;
 		this.#surface.requestFrame();
 	}
 
-	/**
-	 * One frame: the canvas cleared, the picture and every layer's `record` in one pass, submitted; then, unless only
-	 * the pass changed (`present` false: a slider), every layer's `present`. The frame the caller began is ended here.
-	 */
-	draw(present = true): void {
+	/** Whether `drawAfter`'s work is running: a frame it asks for is the one drawn when it returns. */
+	#drawingAfter = false;
+
+	/** Run `work` (a layer brought to a video frame's time), then draw: ONE frame holds the picture and everything `work`
+	 *  changed, a frame `work` asked for being this one rather than another at the next animation frame. */
+	drawAfter(work: () => void): void {
+		this.#drawingAfter = true;
+		try {
+			work();
+		} finally {
+			this.#drawingAfter = false;
+		}
+		this.draw();
+	}
+
+	/** One frame: the canvas cleared, the picture and every layer's `record` in one pass, submitted. The frame the caller
+	 *  began is ended here. */
+	draw(): void {
 		const on = this.#on;
 		const meter = this.#meter;
 		if (on) {
 			const { width, height, dpr } = this.#size;
 			this.#surface.resize(width, height, dpr);
 			const drawing = on.drawing;
-			this.#surface.render(
-				CLEAR,
-				(pass) => {
-					if (drawing) drawing.with(pass).draw(6);
-					for (const layer of this.#layers) layer.record?.(pass);
-				},
-				false,
-			);
 			meter?.count('picture', drawing ? 1 : 0);
+			this.#surface.render(CLEAR, (pass) => {
+				if (drawing) drawing.with(pass).draw(6);
+				for (const layer of this.#layers) layer.record?.(pass);
+			});
 		}
-		if (present) for (const layer of this.#layers) layer.present?.();
+		// The frame its caller began ends here when there was nothing to draw it on.
 		meter?.settle();
 	}
 

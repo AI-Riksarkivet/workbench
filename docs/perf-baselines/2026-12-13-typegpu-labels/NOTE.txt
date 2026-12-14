@@ -1,0 +1,30 @@
+The labeling canvas with the labels on the workbench's own TypeGPU renderer and pixi gone (#66, #84, #67, #85, #68, #71,
+#69; ADR 0046), beside #62's baseline on pixi (../2026-12-05-pixi/). docs/PERFORMANCE.md § The labels on TypeGPU,
+beside the pixi baseline (#69) gives the figures as a table.
+
+LAYOUT
+
+  *.json      `make perf-readings`' canvas cases (frontend/app/perf/gestures.ts), as the script wrote them, nothing
+              edited: open-p500, open-p5000 (five openings each), edit-drag-end-p5000, drag-moves-p5000,
+              new-shape-p5000, picks-p5000, pick-benchmark-p5000, pan-p5000, video-playing, atlas-pan-zoom,
+              graph-pan-zoom.
+  films/      the same target's video cases on the browser suite's mock services and films (frontend/app/perf/films.ts):
+              playing, steps and tracks (hd.mp4 played once with 20 tracks of 30 keyframes, then 1,000 tracks of 100
+              keyframes, 100,000 rows built in the case).
+
+PROVENANCE
+
+  Taken 2026-12-13 on the working tree over f0c5f259 with the landing's files uncommitted (each JSON says
+  `uncommittedChanges: true`; the landing is one commit, so its sha did not exist yet), the production build on the
+  local stack (ports 8910 to 8919) for the canvas cases and the `vite build --mode e2e` build for films/.
+  Headless Chromium 160.0.8195.19 over ANGLE and Vulkan on the machine's NVIDIA GB10 (each canvas JSON names its adapter,
+  vendor `nvidia`, not a fallback; films/*.json and pick-benchmark-p5000.json name none: the films ran on the same
+  GPU in the e2e build's headless Chromium, and the pick benchmark draws nothing), 1600 x 1000, device pixel ratio 1. The machine was shared: the one-minute load was
+  5.2 when the canvas cases began and 8.1 when they ended, and 5.7 when films/ began.
+
+NOT MEASURED
+
+  1. recording-3h: the case timed out at its Play button, which read Pause (the demo recording was already playing
+     when the case pressed it); no reading. The recording's strip is #70's, and its readings stand in
+     docs/PERFORMANCE.md where #70 recorded them.
+  2. One run of each case: the spread between runs is the openings' own (five each), nothing more.

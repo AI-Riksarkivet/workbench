@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { vertexBufferFor, writeVertices, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+	import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 	import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
 	import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
 	import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
@@ -164,7 +164,7 @@
 		posBuffer = vertexBufferFor(positionLayout, posBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (n > 0) writeVertices(root, posBuffer, inter);
+		if (n > 0) writeBytes(root, posBuffer, inter);
 	}
 
 	function uploadSize(): void {
@@ -175,7 +175,7 @@
 		sizeBuffer = vertexBufferFor(sizeLayout, sizeBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (n > 0) writeVertices(root, sizeBuffer, arr);
+		if (n > 0) writeBytes(root, sizeBuffer, arr);
 	}
 
 	function uploadColor(): void {
@@ -191,7 +191,7 @@
 		colorBuffer = vertexBufferFor(colourLayout, colorBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (n > 0) writeVertices(root, colorBuffer, rgba);
+		if (n > 0) writeBytes(root, colorBuffer, rgba);
 	}
 
 	function uploadState(): void {
@@ -203,7 +203,7 @@
 		stateBuffer = vertexBufferFor(stateLayout, stateBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (n > 0) writeVertices(root, stateBuffer, padded);
+		if (n > 0) writeBytes(root, stateBuffer, padded);
 	}
 
 	function uploadEdges(): void {
@@ -223,7 +223,7 @@
 		edgeBuffer = vertexBufferFor(edgeLayout, edgeBuffer, m, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (m > 0) writeVertices(root, edgeBuffer, seg);
+		if (m > 0) writeBytes(root, edgeBuffer, seg);
 	}
 
 	function fit(): void {

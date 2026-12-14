@@ -82,15 +82,26 @@
 		if (busy) return false;
 		busy = event;
 		refused = null;
-		if (event === 'submit' || event === 'fix_and_accept') {
-			// What is submitted (or accepted with a reviewer's fixes) is what is saved: the item's unsaved edits go first,
-			// and a save that fails stops the transition.
+		const not = event === 'submit' ? 'submitted' : event === 'fix_and_accept' ? 'accepted' : 'done';
+		if (controller.dirty && controller.unread && !(await controller.reread())) {
+			// A save landed and its rows could not be read again: the edits made after it cannot be saved until they are,
+			// and a transition now would leave them behind.
+			busy = null;
+			refuse(
+				`Not ${not}: the item could not be read again after its last save, so the edits made since cannot be saved yet. Try again in a moment.`,
+			);
+			return false;
+		}
+		// A canvas behind the work with nothing unsaved reads it first, so what is judged is the work as it stands.
+		if (!controller.dirty && controller.behind) await controller.catchUp();
+		if (controller.dirty && controller.readOnly === null) {
+			// The item's unsaved edits are saved before any transition: what is submitted (or accepted with a reviewer's
+			// fixes) is what is saved, and an item let go or sent on leaves nothing of the person's behind. A save that fails
+			// stops the transition.
 			await controller.save();
 			if (controller.dirty) {
 				busy = null;
-				refuse(
-					`Not ${event === 'submit' ? 'submitted' : 'accepted'}: ${controller.saveError ?? 'the edits were not saved'}.`,
-				);
+				refuse(`Not ${not}: ${controller.saveError ?? 'the edits were not saved'}.`);
 				return false;
 			}
 		}

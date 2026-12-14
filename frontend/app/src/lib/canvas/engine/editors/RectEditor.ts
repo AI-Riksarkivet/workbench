@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import {
 	handleCursor,
 	type HandlePosition,
@@ -23,7 +23,7 @@ const HOVER_COLOR = 0x2563eb; // blue-600
 
 export class RectEditor implements Editor {
 	private ctx: InteractionContext;
-	private handles: Graphics;
+	private readonly handles: Draft;
 	private _attached = false;
 	private _dragging = false;
 	private index = -1;
@@ -48,9 +48,7 @@ export class RectEditor implements Editor {
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
-		this.handles = new Graphics();
-		this.handles.label = 'rect-editor-handles';
-		ctx.app.stage.addChild(this.handles);
+		this.handles = ctx.draft();
 	}
 
 	attach(
@@ -76,6 +74,7 @@ export class RectEditor implements Editor {
 		this._dragging = false;
 		this._hoveredHandle = null;
 		this.handles.clear();
+		this.ctx.requestRender();
 	}
 
 	isAttached(): boolean {
@@ -191,29 +190,30 @@ export class RectEditor implements Editor {
 		if (!this._attached) return;
 
 		this.handles.clear();
-		const scale = this.ctx.getViewportScale();
-		const s = HANDLE_SIZE_PX / scale;
-		const strokeW = 1.5 / scale;
 
 		// Rectangle outline
-		this.handles.rect(this.cx, this.cy, this.cw, this.ch);
-		this.handles.stroke({ color: STROKE_COLOR, width: 2 / scale });
+		this.handles.rect(this.cx, this.cy, this.cw, this.ch, { stroke: STROKE_COLOR, width: 2 });
 
-		// Handle squares — hovered handle is larger and colored
+		// Handle squares, the same size on screen at every zoom — hovered handle is larger and colored
 		const hList = rectHandles(this.cx, this.cy, this.cw, this.ch);
 		for (const h of hList) {
 			const isHovered = this._hoveredHandle === h.pos;
-			const hs = isHovered ? s * HOVER_HANDLE_SCALE : s;
-			const fill = isHovered ? HOVER_COLOR : HANDLE_FILL;
-			this.handles.rect(h.x - hs / 2, h.y - hs / 2, hs, hs);
-			this.handles.fill({ color: fill });
-			this.handles.stroke({ color: STROKE_COLOR, width: strokeW });
+			this.handles.handle(
+				h.x,
+				h.y,
+				isHovered ? HANDLE_SIZE_PX * HOVER_HANDLE_SCALE : HANDLE_SIZE_PX,
+				{
+					fill: isHovered ? HOVER_COLOR : HANDLE_FILL,
+					stroke: STROKE_COLOR,
+					width: 1.5,
+				},
+			);
 		}
 
 		this.ctx.requestRender();
 	}
 
 	destroy(): void {
-		this.handles.destroy();
+		this.handles.clear();
 	}
 }

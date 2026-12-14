@@ -8,9 +8,9 @@ import {
 	shortestSpan,
 	steps,
 	unitMoment,
-	words,
 	BUCKET_PARTS,
 } from './axis.ts';
+import { words } from '#lib/gpu/core/words.ts';
 
 /** Three hours at 3 kHz in the viewer's most buckets: 90 samples, 0.03 s, a bucket. */
 const GRID = { sampleRate: 3000, samplesPerBucket: 90 };

@@ -1,7 +1,8 @@
 # Design: the workbench's own drawing layer on WebGPU, in place of pixi
 
-Status: design, decided in part by the owner (2026-12-04). No code implements it yet; the rows that do are the issues
-titled WB-143 to WB-154, each citing the section it builds. An ADR records the decision when the first row lands.
+Status: decided in part by the owner (2026-12-04), and built by the issues titled WB-143 to WB-154, each citing the
+section it builds; pixi left the app with #69, and ADR 0046 records the decision. The sections describe the design as
+it was decided; where a row built it otherwise, an *As built* note beside the section says so.
 
 Owner's decision this answers (2026-12-04): remove pixi, and build something very performant for image, video and audio
 labeling and viewing. Text labeling stays DOM and is out of scope.
@@ -129,7 +130,8 @@ a table shaped like the stress item (5,000 rows, 1,525 polygons, 42,441 vertices
 
 Also: a u8 min/max/RMS pyramid over 1,080,000 buckets (3 h at 100 a second) takes 2.5 ms for all levels; one level of
 today's float `halve()` with `pow`/`log10` takes 17 ms. Decoding 748 masks of 48 × 48 from COCO's compressed counts
-(`#lib/canvas/engine/mask-rle.ts`) into RGBA takes 2.6 to 5.4 ms (bun, five runs, 2026-12-10).
+(`#lib/gpu/labels/mask-rle.ts`) into RGBA takes 2.6 to 5.4 ms (bun, five runs, 2026-12-10); the atlas as built paints
+them into R8 texels (`mask-paint.ts`), a quarter of those bytes, so this bounds its decode from above.
 
 What this settles: bulk Arrow reads are 15–35× cheaper but the per-vertex read was only a few ms, so **the 139 ms
 "prepare" at open is not mainly the Arrow read**; it is more likely pixi path building (unproven). earcut in bulk is
@@ -249,13 +251,16 @@ this and nothing else.
 
 ```
 word 0: rgba8   the row's colour (group colour or status colour), straight alpha
-word 1: flags u8 | confidence u8 | class u16
+word 1: flags
 flags: hidden, selected, hovered, proposal (thin and light), dimmed, superseded (redrawn in the delta batch), outside
 ```
 
 Every renderer's vertex shader fetches `style[row]`. A hidden or superseded row collapses to a degenerate triangle. In
 `colourMode = confidence` the colour comes from a 256×1 palette texture indexed by the confidence byte, and rows with
 `confidence < threshold` collapse: **the confidence slider is one uniform write, at any row count**.
+
+*As built (#85).* Word 1 is the flags alone: nothing draws by confidence or class yet, so the bytes for them are not
+written; the confidence colouring brings them back with the shader that reads them.
 
 **Quads** (`quads.ts`), 32 B a quad in a read-only storage buffer, one draw call per layer:
 
@@ -301,6 +306,17 @@ than the stroke width, where the bisector of one joint can cut into the body of 
 - **fallback, in writing**: if the cut cannot be made right, outlines are drawn opaque (alpha 1, where double coverage
   is invisible apart from the feather) and only fills stay translucent. That is a visible change the row would report.
 
+*As built (#84).* The cut is the bisector's generalisation, which holds for the two hard cases: a pixel of a path's
+outline is drawn by **the segment nearest to it**, ties going to the lower record (`shapes-own.wgsl`). Each segment's
+fragment measures its distance and its neighbours' along the path, up to eight either way and no further than two half
+strokes and a feather of path between them (as far apart as two segments covering one pixel can be), every distance by
+one call so two fragments of a pixel compare the same numbers, and draws only where it is the nearest. Near a joint the
+boundary is the bisector; with segments shorter than the stroke it is the nearest-segment partition the bisectors
+cannot give. A path that comes back over itself further along than that is drawn over itself, as two shapes are. Each
+segment record names its path (its count of segments and its first record, words a box spends on its turn and its pad,
+`scene.ts`), so the neighbours are found in the records buffer and no points buffer is needed. The join test passes at
+zoom 0.2, 1 and 8 (`canvas.spec.ts`), and outlines are drawn at alpha 0.8.
+
 *Dashes also have no precedent* (Rerun carries only a TODO for stippling). The design, distance along the strip
 accumulated on the CPU per point when the buffer is packed (a fifth word, 20 B a point), is plain but unproven, and at
 a joint it interacts with the cut above. **Dashes are not built**: a proposal is marked by a thinner stroke at lower
@@ -308,7 +324,14 @@ alpha (a flag in the style table, no geometry). Dashes belong to R12, which is n
 
 **Fills** (`fills.ts`): an indexed draw over the same points buffer bound as a vertex buffer (stride 16), with a u32
 index buffer from earcut. Fill costs only the indices: 39,391 triangles are 473 KB. The colour and fill alpha come from
-the style table.
+the style table. *As built (#84)*: the indices are into the batch's segment records (segment `k` of a polygon starts at
+its point `k`), read as a storage buffer by `vertex_index` like every other draw (`scene.ts` `fillIndices`). The delta's
+are cut whenever it is packed; the base's in a task of their own after a table's first frame (`Scene.cutFills`, asked by
+the layer with the pick index), so the first frame draws the outlines without waiting for them: on the stress item they
+are about 9 ms of earcut (9.1 ms in the 2026-12-13 trace, `docs/PERFORMANCE.md`), and the opening's task stays under 25 ms (#67, measured 2026-12-12: first frame 10 to 18 ms,
+fills ready 35 to 63 ms; before the annotation list drew only its view, the fills waited 273 to 350 ms that way behind
+it). A fold, run when the app is idle, cuts them with its packing. Hiding, a delete and a change of status reach a fill
+through the style table alone.
 
 - *Why earcut and not stencil-then-cover*: fills are translucent (alpha 0.08) and overlap. A stencil pass over a whole
   batch merges overlapping polygons into one coverage, so two overlapping proposals would read as one region; doing it
@@ -335,22 +358,32 @@ into a storage buffer); where this document says "instance" below it means one s
 | What 256 MiB holds | 33 Mpx | 256 Mpx |
 
 Upload: the `mask` column is the mask's run lengths, COCO's compressed counts, beside `mask_height` and `mask_width`
-(label format 4, `docs/PUBLISHED-LABELS.md` § Masks). They are decoded straight into the page's `Uint8Array` with no
-image decoder (`#lib/canvas/engine/mask-rle.ts`; 748 masks of 48 × 48 into RGBA measured 2.6 to 5.4 ms) and uploaded
-with **one `queue.writeTexture` per page**. No per-mask texture, no per-mask upload on the main thread. Until the atlas
-lands, the pixi layer decodes each mask in a module worker (`#lib/canvas/engine/pixi/mask-decode.ts`), which paints its
-RGBA from its counts, makes its bitmap with `createImageBitmap(ImageData)` and moves it to the render thread: one
-8192 × 8192 mask is 145 to 185 ms of decoding (bun, 2026-12-10), past a frame's budget (§6.2).
+(label format 4, `docs/PUBLISHED-LABELS.md` § Masks), read as it is.
 
-Masks are keyed by shape id, not row index, so appending a row releases nothing. The residency plan
-(`mask-residency.ts`) is kept, at page granularity, for items whose masks exceed the budget; the stress item never
-reaches it. Semantic masks (one class per pixel) become a class-id page with a palette texture, as Rerun does.
+*As built (#67).* `#lib/gpu/labels/masks.ts` holds which masks are on which page; `mask-pages.ts` packs them, next-fit
+shelves with no gutter (the fragment reads no nearer a slot's edge than a texel's centre, so linear filtering never
+reaches a neighbour); a mask larger than a page is drawn at the least whole-number scale that fits it, any covered pixel
+marking its texel. The masks within reach of the view that are not on a page are placed at once and their run lengths
+sent, in one message, to a module worker (`mask-paint.ts`) that paints them straight into the R8 texels of at most two
+rectangles a page (the rest of the shelf open before, and the shelves the batch opened, so a batch never writes over a
+mask uploaded before it); the next frame uploads each rectangle with one `writeTexture` and draws every mask from its
+32-byte record (its box, row, page and slot) in one draw, tinted from the style table at alpha 0.45, before the
+batches' fills and outlines. The 748 masks of the stress item are one page and one upload. The texels are not kept on
+the CPU: a lost device has every mask painted again. A pan walks only the masks waiting to be painted, so with every
+mask on a page it does nothing for them. Masks are keyed by shape id, not row index: a table read again keeps each mask
+a row holds with the same counts and size, and appending a row keeps every one. Past the budget (256 MiB, 64 pages) a
+new page is made by releasing a whole page holding no mask within the keep band and none being painted, least recently
+within the band first; a page whose masks are all gone is given back at once. Semantic masks (one class per pixel)
+would become a class-id page with a palette texture, as Rerun does; none is built.
 
 **Keypoints** are quads of kind `circle` sized in pixels; a skeleton's edges are strokes.
 
 **Links** between two shapes (today `linkPath` drawn into a pixi `Graphics`) are strokes whose last point carries an
 arrowhead: a quad of kind `arrow`, sized in pixels and turned along the last segment. `linkPath` stays the one
-definition of the path. A link is in the delta batch while either endpoint is being dragged.
+definition of the path. A link is in the delta batch while either endpoint is being dragged. *As built (#84)*: a link
+is one record of its own kind (`#lib/gpu/labels/link-path.ts`), its line and its head drawn by one fragment as the
+larger of their coverages, so the two never blend twice; the links are a small batch of their own, packed again when
+they change or a row at either end of one does, so a dragged endpoint carries its links.
 
 **Text and labels: DOM, pooled.** At most 256 label chips, for shapes wider than about 48 screen pixels plus the
 hovered and selected ones, chosen through the spatial index and positioned with `transform`. A chip on each of 5,000
@@ -359,6 +392,28 @@ Rerun's labels: a group (a track, a multi-part object) gets **one chip at its ce
 a **hit target** for its row (it is a DOM element, so its own pointer events select the row before the canvas's pick
 runs). Rerun's own default is 30 labels an entity, viewport-culled. An MSDF text renderer is
 **deferred**, to be built only if a label on every shape is asked for; it needs a font atlas generated at build time.
+
+*As built (#85).* Hover and selection are two flags of the style table (`selected` 2, `hovered` 4): hovering a shape,
+selecting it or leaving it writes that row's 8 bytes and nothing else, and every pipeline draws such a row in the
+highlight colour (`shapes-row.wgsl`), a selected outline opaque and 1.5 times as wide. A selected row is drawn in its
+place in the base's order, not above every other shape as pixi's highlight was: the wider opaque outline is what sets it
+apart. Compare's second layer is a second layer of shapes on the stage, under the item's own, each of its rows coloured
+from its style table by how it pairs (only theirs amber, differing pink, alike grey); its mask painter starts with the
+first mask it is sent, so an item compared with nothing runs one worker. The chips (`NameChips.svelte`,
+`AnnotationLayer.nameChips`) are the class of a shape or of a group of the `group` column, placed **above the top left
+of the box** (a group's: the box of its members drawn here) rather than at its centre, so a chip covers no shape's
+inside, and 10 pixels above it, past the 8 a pick and a handle reach beyond an outline, so a chip takes no press meant
+for an edge or a handle. They are chosen, the widest box first, when the app is next idle (or 250 ms on when it is not
+idle by then, `idle-fold.ts`, counted from the view's last change, so a busy page does not choose them in the middle of a
+pan or a zoom) after the view, the table, the selection, or a row that has or would have a chip changed, from the rows
+the pick index finds in view, each chip measured in the font it is drawn in by the page that draws them, and chosen
+again once that font has loaded; a chip that
+would cover a chip kept before it, or a selected shape's box grown by its handles' reach, is left out, so no two chips
+overlap and every handle takes its press. A pan or a zoom in between moves them by three custom properties of the box
+that holds them. A chip takes the pointer only while the select tool is chosen and no press on the stage is held (a
+drag or a resize passes over chips), never takes the focus, and is hidden from the accessibility tree (the sidebar's
+list is the keyboard's way to a row); a wheel over it zooms the stage. A hovered or selected shape narrower than 48 pixels gets no chip of its own: its highlight and the
+inspector name it, and a chip chosen at every selection would read the rows in view for each click.
 
 ### 2.5 Arrow columns to GPU buffers
 
@@ -408,7 +463,8 @@ Three batches, drawn in order base → delta → preview:
 | A saved table comes back | full rebuild | base rebuilt while the old one keeps drawing, then swapped |
 
 The delta is folded into a new base during idle time when it passes 2,000 rows or a fifth of the base, and also
-whenever the app is idle with a dirty row no longer selected.
+whenever the app is idle with a dirty row no longer selected; a page with no idle moment folds 250 ms after asking, in
+tasks of its own (`idle-fold.ts`).
 
 **Draw order.** Nothing here uses a depth buffer; order is buffer order. The base is packed **largest area first**, so
 a small shape is drawn over a large one, the same rule picking uses ("smallest first"). Today's order is by group and
@@ -476,6 +532,19 @@ It writes into the preview batch's quad and point arrays. The calls the tools ma
 few lines and its logic, already pixi-free, is untouched. A polygon preview is triangulated on each move (one polygon:
 microseconds).
 
+*As built (#68).* `#lib/gpu/draw/draft.ts` is the builder: a draft is 40-byte records (a segment of a path, a box, a
+circle) and earcut's fill indices into their ends, with widths and a handle's size in CSS pixels (so a handle is one
+size on screen at every zoom) unless a record says image units (the brush's strokes). `draft-layer.ts` is one layer of
+the image stage after the shapes, every tool's and editor's draft in one storage buffer each, written from the first
+to the last word that changed (a box editor's drag: the records that moved, a few hundred bytes a move; a polygon of 14
+points, 1.7 KB); paths reuse the shapes' nearest-segment ownership (`shapes-own.wgsl`), so a translucent preview
+covers each pixel once where its segments meet. `handle(x, y, sidePx, style)` takes a size where the sketch above took
+a kind: the editors know their sizes. A shape being dragged is drawn dimmed in its place (the style flag 16, its
+outline, fill and mask at 0.35 of their alpha) while the editor's draft draws it where the pointer has it; the release
+writes the row at its new place and the flag off. From #68 pixi presented no frame: its canvas stayed only as the element
+that took the pointer, until #69 removed it. Read on the NVIDIA host (`docs/PERFORMANCE.md` § The labels on TypeGPU):
+a drag at 5,000 shapes costs a frame 0.3 ms of CPU at the 99th percentile and one 324-byte write.
+
 ### 2.10 Antialiasing without MSAA
 
 Quads and strokes compute coverage analytically. Fill triangles have aliased edges, but every fill's edge lies under
@@ -527,8 +596,8 @@ Built by R4 (#65): `frontend/app/src/lib/media/image/picture.ts` (the stage), `p
   screen pixel), so a labeler sees real pixels with clean edges; under the deterministic-coverage switch (§6.1) the
   edge is hard.
 - **The texel grid is the labeling grid.** Texel (i, j) covers image units [i, i+1) × [j, j+1), and picking, the
-  magnetic tool and the brush use that same grid: the stage's view (`ImagePlugin`) is one zoom and pan, written to the
-  picture's uniform and to the labels' pixi stage, and the tools' `screenToWorld` undoes both. A point placed at
+  magnetic tool and the brush use that same grid: the stage's view (`ImageView`) is one zoom and pan, written to the
+  picture's uniform, which the layers of labels drawn over it read too, and the tools' `screenToWorld` undoes both. A point placed at
   800 % on a drawn texel's centre lands in that texel (a test).
 - **Gigapixel** (a server tile pyramid, IIIF-like): needs a viewer door. **Parked**, owner's call.
 - **Off the main thread.** The stage fetches the picture's bytes; a worker decodes a raster with `createImageBitmap`,
@@ -582,13 +651,12 @@ fn adjust(c: vec3f) -> vec3f {
   contrast draw as before. **Saturation uses Rec.709's weights** (owner, 2026-12-06), not pixi's equal thirds, so a
   desaturated picture changes slightly. A slider step is one uniform write and the picture's one pass; the labels'
   canvas above is not drawn again (a test counts both).
-- **The stage's layer contract** (`picture.ts` `StageLayer`). The stage is one pass on the shared device: the canvas
-  cleared, the picture (a still's texture or a video frame's), then each layer's `record(pass)` in the order added,
-  submitted once; then each layer's `present()`, for what a layer draws on a canvas of its own above. A layer's
-  `ready(gpu)` runs on each device it is given (the first, and the one after a loss) and `lost()` when one goes. A
-  layer is added with `picture.addLayer` and taken off by the function it returns. Until #66 the one layer is pixi's
-  labels: no pass of its own on this device, a transparent canvas stacked above, drawn in `present()` in the same task
-  as the picture's pass, its stage on the same view. #66 adds the first layer that records into the pass (boxes and
+- **The stage's layer contract** (`#lib/gpu/core/stage.ts` `StageLayer`). The stage is one pass on the shared device:
+  the canvas cleared, the picture (a still's texture or a video frame's), then each layer's `record(pass)` in the order
+  added, submitted once. A layer's `ready(gpu)` runs on each device it is given (the first, and the one after a loss)
+  and `lost()` when one goes; there is no `present()`, since no layer draws on a canvas of its own. A layer is added
+  with `picture.addLayer` and taken off by the function it returns. Until #66 the one layer was pixi's labels, on a
+  transparent canvas stacked above. #66 adds the first layer that records into the pass (boxes and
   opaque outlines), then #84 (fills, translucent outlines, links) and #85 (hover, selection, compare's second layer,
   chips): the split of R5 in three (owner, 2026-12-06).
 - **A video until #72.** Each frame the `<video>` presents is copied into the stage's own texture
@@ -870,8 +938,24 @@ fragment shader is the quad SDF.
   file's table, and a keyframe is the unit of that base whose start is nearest the frame's start (§4.3). A track as one row with keyframe lists is a further label-format change and an open owner decision
   (§11).
 
+*As built (#71).* A stretch is two records of the shape renderer's own (32 bytes each, kind 4: `scene.ts`
+`packSegments`), its start's box and unit and its end's, in a batch of their own drawn by the shapes pipeline after the
+delta, so it takes the style table, the highlight, the dim and the fragment every other box has; the second record of
+each pair draws nothing. A held stretch carries a flag rather than a largest end. The playhead is a `vec2u` uniform of
+the layer's bind group, subtracted from a stretch's units with the borrow by the one function the strip shares (`#lib/gpu/core/time-offset.wgsl`). The
+stretches come from `tracks.ts` `segmentsOf`, and a unit test evaluates the packed words by the shader's arithmetic in
+float32 against `boxAt` on every frame of a track holding every rule. A keyframe row is drawn by its stretch alone
+(style flag 64, `STYLE_TRACKED`), whatever batch holds its own box; hiding a track is its rows' hidden flag. The CPU
+works a track's box out with `boxAt` only when it is asked for, a pick, the editor's handles or a link's end, once per
+playhead. A frame the video presents runs the playhead's move inside the stage's draw (`PictureStage.drawAfter`), so a
+frame asked for meanwhile is that frame and not one more. Name chips are not drawn on a video: the canvas sets none
+there, as before.
+
 At 20 tracks this saves well under a millisecond a frame (prepare p99 is 0.7 ms today). Its value is the shape: it
-removes the full `sync()` per presented frame and holds for thousands of tracks.
+removes the full `sync()` per presented frame and holds for thousands of tracks. Read on the NVIDIA host
+(`docs/PERFORMANCE.md` § The labels on TypeGPU, the `tracks` case of `frontend/app/perf/films.ts`): a played frame's CPU
+0.9 ms at the 99th percentile with 20 tracks of 30 keyframes and 0.7 ms with 1,000 tracks of 100, no storage buffer
+written in either.
 
 ### 4.5 Files the app does not draw exactly
 
@@ -1140,8 +1224,8 @@ them.
 ## 7. Agent-first
 
 **Neither part of this section is chosen** (owner, 2026-12-04): §7.1 is R12 and §7.2 is R15. Both are kept as the
-record of a design. What the chosen rows keep of it is small and stated in R5: the style table's confidence byte and
-proposal flag, and 100,000 boxes drawn within the GPU budget.
+record of a design. What the chosen rows keep of it is small and stated in R5: the style table's proposal flag, and 100,000
+boxes drawn within the GPU budget (the confidence byte is not written as built, #85).
 
 ### 7.1 Load
 
@@ -1252,6 +1336,12 @@ not chosen it would be about 12,700.
 
 The CSP itself does not change in M7: it never allowed `unsafe-eval`. What is dropped is the shim that let pixi run
 under it, and an 88 MB dependency.
+
+*As built (#69).* The labels' canvas is gone: the pointer is taken by a plain element over the stage
+(`image-stage-pointer`), and the stage's layers draw in its one pass. A device that fails to start is the host's one
+refused state, said on the stage as the device's own failure beside a Try again (`ImageStage.svelte`; a browser with no WebGPU is still told it is required), where pixi's own init had said "No available
+renderer" with no way back. The annotation layer is `#lib/canvas/engine/layer/AnnotationLayer.ts`. The built index's
+policy is byte-identical before and after.
 
 What pixi gave, and what replaces it:
 
@@ -1467,7 +1557,7 @@ Depends on: R9.
 - **R12. Thousands of proposals are reviewed in bulk** (M12): 100,000 proposals opened in ≤ 100 ms, a confidence
   threshold as a uniform, colour by confidence and by model, bulk accept and reject as one undo entry, lists
   virtualised over typed columns, dashed outlines if they pass R5's join test. Not chosen. R5 still draws 100,000
-  boxes within its GPU budget, and the style table still carries the confidence byte; nothing else of §7.1 is built.
+  boxes within its GPU budget; nothing else of §7.1 is built (the style table's confidence byte is not written, #85).
 - **R14. A brush mask is run lengths, not a PNG string** (M13). Made: label format 4 (#97, the owner's answer to #83,
   2026-12-08), a string column of COCO's compressed counts with the mask's height and width. R6 decodes them.
 - **R15. An agent can read and steer the canvas through declared operations** (M14, §7.2). Not chosen.

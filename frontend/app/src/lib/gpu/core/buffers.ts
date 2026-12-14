@@ -4,12 +4,13 @@
  */
 import { d, type TgpuBuffer, type TgpuRoot, type TgpuVertexLayout, type VertexFlag } from 'typegpu';
 
-/** Upload `data` into a vertex buffer from byte `at` (its start by default), byte for byte, straight through the device's
- *  queue. TypeGPU's own `write` first copies into a host-side shadow the buffer then keeps for its lifetime, a second
- *  full-size copy of every per-point array and an extra copy on every upload. */
-export function writeVertices(
+/** Upload `data` into a buffer (a vertex buffer, or a storage buffer a renderer holds) from byte `at` (its start by
+ *  default), byte for byte, straight through the device's queue. TypeGPU's own `write` first copies into a host-side
+ *  shadow the buffer then keeps for its lifetime, a second full-size copy of every per-point array and an extra copy on
+ *  every upload. */
+export function writeBytes(
 	root: TgpuRoot,
-	buffer: TgpuBuffer<d.WgslArray | d.Disarray> & VertexFlag,
+	buffer: { readonly buffer: GPUBuffer },
 	data: ArrayBufferView,
 	at = 0,
 ): void {

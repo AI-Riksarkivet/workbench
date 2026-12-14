@@ -2,7 +2,7 @@ import type { BrowserContext, Locator, Page, Request } from '@playwright/test';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { openScreen } from './rail';
-import { canvasReading, copyReadings, storeReading } from './readings';
+import { canvasReading, copyReadings, rebuildsOf, storeReading } from './readings';
 import { EDGE } from './ports';
 import { asRecording } from './recording';
 import { ipc } from './mock-annotations';
@@ -10,9 +10,17 @@ import type { MockIdentity } from './mock-oidc';
 import type { Row } from './mock-projects';
 import { pixelAt, pixelsIn } from './canvas-pixels';
 import { png, type Rgb } from './png';
+import {
+	INSIDE,
+	referenceStrokes,
+	strokeLayers,
+	strokeMismatch,
+	type ReferenceOutline,
+} from '../src/lib/gpu/draw/outline-reference.ts';
+import { encodeMask } from '../src/lib/gpu/labels/mask-rle.ts';
 
-// The labeling canvas on the built app, drawn by pixi's WebGPU renderer on Chromium's software adapter (the `webgpu`
-// project in `playwright.config.ts`) under the app's real CSP. The item is `pages-t1` of the seeded `pages` project
+// The labeling canvas on the built app, drawn by the workbench's WebGPU renderer on Chromium's software adapter (the
+// `webgpu` project in `playwright.config.ts`) under the app's real CSP. The item is `pages-t1` of the seeded `pages` project
 // (`e2e/mock-projects.ts`), claimed by the reader: a 160 × 160 picture signed by the viewer, with a figure box top left
 // and a caption box bottom right (`e2e/mock-annotations.ts`). The suite's config sets the autosave an hour off
 // (`e2e/app-config.json`), so a test's own save is the only one.
@@ -157,6 +165,39 @@ const saved = (page: Page) =>
 		(req) => req.method() === 'POST' && req.url().includes(`/api/annotations/${UNIT}?`),
 	);
 
+/** End the canvas's autosave wait now, as if it had passed (`#lib/autosave-hooks.ts`): how many canvases were waiting.
+ *  The suite's own wait is an hour (`e2e/app-config.json`), so no save lands unless a test asks for one. */
+const autosaveNow = (page: Page): Promise<number> =>
+	page.evaluate(() =>
+		(globalThis as unknown as { __workbenchAutosaveNow: () => number }).__workbenchAutosaveNow(),
+	);
+
+/** The autosave the last edit started, run now: the canvas waits for one once its edit is drawn. */
+async function autosave(page: Page): Promise<void> {
+	await expect.poll(() => autosaveNow(page)).toBe(1);
+}
+
+/** Drag the caption by (`dx`, `dy`) image pixels with the select tool. */
+async function moveCaption(page: Page, dx: number, dy: number): Promise<void> {
+	await page.keyboard.press('v');
+	await clickImage(page, CAPTION);
+	await expect(page.getByTestId('annotation-detail')).toContainText('caption');
+	const from = await onScreen(page, CAPTION);
+	const to = await onScreen(page, { x: CAPTION.x + dx, y: CAPTION.y + dy });
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await page.mouse.up();
+	await page.keyboard.press('Escape');
+}
+
+interface SaveBody {
+	edits: ({ id: string } & Record<string, string>)[];
+	inserts: ({ id: string; label: string; x: number } & Record<string, unknown>)[];
+	geometry: { id: string; x: number; y: number }[];
+	deletes: string[];
+}
+
 test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP, every annotations call naming its project and task', async ({
 	page,
 	context,
@@ -170,7 +211,7 @@ test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP,
 
 	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t1\?project=pages$/);
 	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
-	await expect(page.getByTestId('image-stage')).toHaveAttribute('data-renderer', 'webgpu');
+	await expect(page.getByTestId('image-stage')).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/);
 	const list = page.getByTestId('annotation-list');
 	await expect(list).toContainText('figure');
 	await expect(list).toContainText('caption');
@@ -422,6 +463,69 @@ test('the item’s labels are one layer of the page’s store: an unsaved box is
 	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
 });
 
+test('a box drawn, classed and undone twice before the autosave sends nothing and leaves the canvas saved, and redone it is the next autosave’s', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const posts = () =>
+		seen
+			.filter((req) => req.method() === 'POST')
+			.map((req) => req.postDataJSON() as { edits: unknown[]; inserts: { label: string }[] });
+	const seen = calls(page, `/api/annotations/${UNIT}?`);
+	const refusals: number[] = [];
+	page.on('response', (res) => {
+		if (res.url().includes('/api/annotations/') && res.status() >= 400) refusals.push(res.status());
+	});
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	const list = page.getByTestId('annotation-list').getByRole('button');
+	const draw = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+		await page.keyboard.press('b');
+		const a = await onScreen(page, from);
+		const b = await onScreen(page, to);
+		await page.mouse.move(a.x, a.y);
+		await page.mouse.down();
+		await page.mouse.move(b.x, b.y, { steps: 4 });
+		await page.mouse.up();
+		await expect(page.getByTestId('class-picker')).toBeVisible();
+		await page.keyboard.press('1');
+		await expect(page.getByTestId('class-picker')).toHaveCount(0);
+	};
+
+	// A first box, classed and autosaved: the canvas has a save to report.
+	await draw({ x: 70, y: 60 }, { x: 85, y: 80 });
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+	await expect(list).toHaveCount(3);
+	expect(posts()).toHaveLength(1);
+
+	// A second, classed with a digit, then both undone: its class, then its draw.
+	await draw({ x: 100, y: 60 }, { x: 115, y: 80 });
+	await page.keyboard.press('Control+z');
+	await page.keyboard.press('Control+z');
+	await expect(list).toHaveCount(3);
+	// The canvas holds nothing unsaved at once, so no autosave waits: nothing was sent and nothing refused.
+	await expect(status).toContainText(/· saved$/);
+	expect(await autosaveNow(page)).toBe(0);
+	expect(posts()).toHaveLength(1);
+	expect(refusals).toEqual([]);
+
+	// Redone, the box and its class are the next autosave's: one insert carrying the class, and no edit.
+	await page.keyboard.press('Control+y');
+	await page.keyboard.press('Control+y');
+	await expect(status).toContainText('4 annotations');
+	await autosave(page);
+	await expect.poll(() => posts().length).toBe(2);
+	const [, second] = posts();
+	expect(second?.edits).toEqual([]);
+	expect(second?.inserts.map((row) => row.label)).toEqual([expect.stringMatching(/\S/)]);
+	await expect(status).toContainText(/· saved$/);
+	expect(refusals).toEqual([]);
+	await page.reload();
+	await expect(status).toContainText('4 annotations');
+});
+
 test('an edit made while a save is in flight, or while its reload is, survives it, and is the next save’s', async ({
 	page,
 	context,
@@ -468,6 +572,1332 @@ test('an edit made while a save is in flight, or while its reload is, survives i
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	const body = (await second).postDataJSON() as { inserts: { x: number }[] };
 	expect(body.inserts.map((i) => Math.round(i.x))).toEqual([100, 130]);
+});
+
+test('a box drawn and deleted before a save, whose delete is undone while the save is in flight, is still unsaved after it, and is the next save’s', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() === 'POST') await held;
+		await route.continue();
+	});
+	const list = page.getByTestId('annotation-list').getByRole('button');
+	await drawBox(page, { x: 100, y: 60 }, { x: 115, y: 80 });
+	await drawBox(page, { x: 70, y: 60 }, { x: 85, y: 80 });
+	await expect(list).toHaveCount(4);
+	// The second box deleted: drawn and deleted since the last save, the save leaves it out.
+	await page.keyboard.press('v');
+	await clickImage(page, { x: 77, y: 70 });
+	await expect(page.getByTestId('annotation-detail')).toBeVisible();
+	await page.keyboard.press('Delete');
+	await expect(list).toHaveCount(3);
+	const first = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const body = (await first).postDataJSON() as { inserts: { x: number }[] };
+	expect(body.inserts.map((i) => Math.round(i.x))).toEqual([100]);
+	// While the save is held at the door, the delete undone: the box is back, and no save has carried it.
+	const status = page.getByTestId('annotate-status');
+	await page.keyboard.press('Control+z');
+	await expect(status).toContainText('4 annotations');
+	const reloaded = page.waitForResponse(
+		(res) => res.request().method() === 'GET' && res.url().includes(`/api/annotations/${UNIT}?`),
+	);
+	release();
+	await reloaded;
+	await expect(status).toContainText('4 annotations');
+	await expect(status).toContainText('unsaved');
+
+	await page.unroute(`**/api/annotations/${UNIT}?*`);
+	const second = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const next = (await second).postDataJSON() as { inserts: { x: number }[] };
+	expect(next.inserts.map((i) => Math.round(i.x))).toEqual([70]);
+});
+
+test('a drag of a saved box undone draws it where the item holds it, with nothing unsaved', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	// The baseline is taken after the same select and deselect the undo leaves, so only the drag could differ.
+	await clickImage(page, CAPTION);
+	await expect(page.getByTestId('annotation-detail')).toContainText('caption');
+	await page.keyboard.press('Escape');
+	await stageAlone(page);
+	const before = await settledPixels(page);
+
+	await clickImage(page, CAPTION);
+	const from = await onScreen(page, CAPTION);
+	const to = await onScreen(page, { x: CAPTION.x - 12, y: CAPTION.y - 10 });
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await page.mouse.up();
+	await expect(status).toContainText('unsaved');
+	await expect.poll(async () => Buffer.compare(await pixels(page), before)).not.toBe(0);
+
+	await page.keyboard.press('Control+z');
+	await page.keyboard.press('Escape');
+	await expect(status).not.toContainText('unsaved');
+	await expect.poll(async () => Buffer.compare(await pixels(page), before)).toBe(0);
+});
+
+test('a save that lands while the read of its rows after it is refused shows what it saved and takes no edits until the rows are read again, then saves an edit of a box drawn before it by its id', async ({
+	page,
+	context,
+	consoleGuard,
+}) => {
+	await as(context, 'Annotator');
+	consoleGuard.allowRefusal(
+		403,
+		/\/api\/annotator\/api\/annotations\//,
+		'the spec refuses the read of the rows after a save',
+	);
+	await openItem(page);
+	let refuse = false;
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		const req = route.request();
+		if (req.method() === 'POST') refuse = true;
+		else if (refuse && !req.url().includes('/versions'))
+			return route.fulfill({ status: 403, json: { detail: 'not now' } });
+		await route.continue();
+	});
+	const status = page.getByTestId('annotate-status');
+	const detail = page.getByTestId('annotation-detail');
+	const save = page.getByRole('button', { name: 'Save', exact: true });
+	// A box drawn and a field edit: the caption relabelled with the class key 1.
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await page.keyboard.press('v');
+	await clickImage(page, CAPTION);
+	await expect(detail).toContainText('caption');
+	await page.keyboard.press('1');
+	await expect(status).toContainText('unsaved');
+	const first = saved(page);
+	await save.click();
+	const drawn = ((await first).postDataJSON() as SaveBody).inserts[0]!.id;
+	// The caption still reads what was saved; the canvas says it takes no edits, and none is taken.
+	await expect(page.getByTestId('canvas-notice')).toHaveText(
+		'Saved, but the item could not be read again: it takes no edits until it is. Come back to this window to read it again.',
+	);
+	await expect(status).toContainText('saved, but not read again — no edits until it is');
+	await expect(save).toBeHidden();
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('annotation-list')).toContainText('figure');
+	await expect(page.getByTestId('annotation-list')).not.toContainText('caption');
+
+	// Back at the window, the rows are read: the canvas takes edits again, with nothing unsaved.
+	refuse = false;
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect(page.getByTestId('canvas-notice')).toHaveText('This item was read again.');
+	await expect(status).toContainText(/· saved$/);
+	await expect(save).toBeDisabled();
+	// The box drawn before the save is a saved row now: its relabel is an edit of it by its id.
+	await clickImage(page, { x: 120, y: 40 });
+	await expect(detail).toContainText('figure');
+	await page.keyboard.press('2');
+	await expect(status).toContainText('unsaved');
+	const second = saved(page);
+	await save.click();
+	const body = (await second).postDataJSON() as SaveBody;
+	expect(body.inserts).toEqual([]);
+	expect(body.edits).toEqual([{ id: drawn, label: 'caption' }]);
+});
+
+test('at 1280 by 720 the list of annotations keeps room for five entries with proposals to settle and with more than one picked', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await as(context, 'Annotator');
+	const rows: Row[] = Array.from({ length: 20 }, (_, k) =>
+		shape({
+			id: `r${k}`,
+			shape_type: 'bbox',
+			x: 10 + (k % 5) * 30,
+			y: 10 + Math.floor(k / 5) * 30,
+			width: 20,
+			height: 20,
+			label: k % 2 ? 'figure' : 'caption',
+			...(k < 5
+				? {
+						status: 'prediction',
+						source: 'model:stand-in-detector',
+						model_version: '1',
+						confidence: 0.5,
+					}
+				: {}),
+		}),
+	);
+	await openHolding(page, () => rows);
+	const scroller = page.getByRole('region', { name: "The item's annotations" });
+	const entries = page.getByTestId('annotation-list').getByRole('listitem');
+	await expect(entries.first()).toBeVisible();
+	const entry = (await entries.first().boundingBox())!.height;
+	const room = async () => scroller.evaluate((el) => el.clientHeight);
+	expect(await room()).toBeGreaterThanOrEqual(5 * entry);
+	for (const k of [6, 7])
+		await entries
+			.nth(k)
+			.getByRole('button')
+			.click({ modifiers: ['Control'] });
+	await expect(page.getByTestId('bulk-actions')).toContainText('2 selected');
+	expect(await room()).toBeGreaterThanOrEqual(5 * entry);
+});
+
+test('a shape selected before an autosave stays selected after it lands, and a digit then relabels it in the next save', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	const detail = page.getByTestId('annotation-detail');
+	await clickImage(page, CAPTION);
+	await expect(detail).toContainText('caption');
+	await page.keyboard.press('1');
+	await expect(detail).toContainText('figure');
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+	// Still selected after the save's reload: its inspector open, and the next digit is its.
+	await expect(detail).toContainText('figure');
+	const second = saved(page);
+	await page.keyboard.press('2');
+	await expect(detail).toContainText('caption');
+	await autosave(page);
+	const body = (await second).postDataJSON() as SaveBody;
+	expect(body.edits).toEqual([{ id: 'cap-1', label: 'caption' }]);
+});
+
+test('a draw, a move and a class change the autosave saved are undone, the undo is the next save’s, and the item read again holds them undone', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	const detail = page.getByTestId('annotation-detail');
+	const first = saved(page);
+	// A box drawn and classed, the caption moved, the figure relabelled: four steps, saved by one autosave.
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await moveCaption(page, -12, -10);
+	await clickImage(page, FIGURE);
+	await expect(detail).toContainText('figure');
+	await page.keyboard.press('2');
+	await expect(detail).toContainText('caption');
+	await page.keyboard.press('Escape');
+	await autosave(page);
+	const drawn = ((await first).postDataJSON() as SaveBody).inserts[0]!.id;
+	await expect(status).toContainText(/· saved$/);
+	await expect(status).toContainText('3 annotations');
+
+	// All four undone after the save: the figure's class, the caption's place, the box's class and its drawing.
+	const undone = saved(page);
+	for (let k = 0; k < 4; k += 1) await page.keyboard.press('Control+z');
+	await expect(status).toContainText('2 annotations');
+	await expect(status).toContainText('unsaved');
+	await autosave(page);
+	const body = (await undone).postDataJSON() as SaveBody;
+	expect(body.edits).toEqual([{ id: 'fig-1', label: 'figure' }]);
+	expect(body.geometry.map((g) => [g.id, Math.round(g.x), Math.round(g.y)])).toEqual([
+		['cap-1', 90, 100],
+	]);
+	expect(body.deletes).toEqual([drawn]);
+	expect(body.inserts).toEqual([]);
+	await expect(status).toContainText(/· saved$/);
+
+	await page.reload();
+	await expect(status).toContainText('2 annotations');
+	await clickImage(page, FIGURE);
+	await expect(detail).toContainText('figure');
+});
+
+test('steps undone after their save are redone, the redo the next save’s, the box drawn again under its own id', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	const detail = page.getByTestId('annotation-detail');
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await page.keyboard.press('v');
+	await clickImage(page, FIGURE);
+	await page.keyboard.press('2');
+	await expect(detail).toContainText('caption');
+	await page.keyboard.press('Escape');
+	const first = saved(page);
+	await autosave(page);
+	const drawn = ((await first).postDataJSON() as SaveBody).inserts[0]!;
+	await expect(status).toContainText(/· saved$/);
+	for (let k = 0; k < 3; k += 1) await page.keyboard.press('Control+z');
+	await expect(status).toContainText('2 annotations');
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+
+	const redone = saved(page);
+	for (let k = 0; k < 3; k += 1) await page.keyboard.press('Control+y');
+	await expect(status).toContainText('3 annotations');
+	await autosave(page);
+	const body = (await redone).postDataJSON() as SaveBody;
+	expect(body.inserts.map((row) => [row.id, row.label])).toEqual([[drawn.id, drawn.label]]);
+	expect(body.edits).toEqual([{ id: 'fig-1', label: 'caption' }]);
+	await expect(status).toContainText(/· saved$/);
+
+	await page.reload();
+	await expect(status).toContainText('3 annotations');
+	await clickImage(page, FIGURE);
+	await expect(detail).toContainText('caption');
+});
+
+test('a shape whose removal was saved is undone back under its own id, its attributes with it', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	await clickImage(page, FIGURE);
+	await expect(page.getByTestId('annotation-detail')).toContainText('figure');
+	await page.keyboard.press('Delete');
+	await expect(status).toContainText('1 annotation ');
+	const removed = saved(page);
+	await autosave(page);
+	expect(((await removed).postDataJSON() as SaveBody).deletes).toEqual(['fig-1']);
+	await expect(status).toContainText(/· saved$/);
+
+	const back = saved(page);
+	await page.keyboard.press('Control+z');
+	await expect(status).toContainText('2 annotations');
+	await autosave(page);
+	const body = (await back).postDataJSON() as SaveBody;
+	expect(body.inserts.map((row) => [row.id, row.label, row['metadata']])).toEqual([
+		['fig-1', 'figure', '{"damaged":"false","provenance":{"source":"ocr","page":3}}'],
+	]);
+	await expect(status).toContainText(/· saved$/);
+	await page.reload();
+	await expect(status).toContainText('2 annotations');
+});
+
+test('an undo of a saved step whose shape another person’s save changed since is refused, and leaves their change', async ({
+	page,
+	context,
+}) => {
+	const who = await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	const detail = page.getByTestId('annotation-detail');
+	const notice = page.getByTestId('canvas-notice');
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	await expect(detail).toContainText('figure');
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+
+	// Another person's save relabels every shape; the canvas, holding nothing unsaved, reads it.
+	const elsewhere = await page.request.post(
+		`${EDGE}/api/viewer/__work?${new URLSearchParams({ sub: who.sub, task: 'pages-t1', change: 'relabel-seal', told: '1' })}`,
+	);
+	expect(elsewhere.ok()).toBe(true);
+	await expect(notice).toHaveText('This item was changed elsewhere: its work was read again.');
+	await page.keyboard.press('Escape');
+	const list = page.getByTestId('annotation-list');
+	await expect(list).not.toContainText('figure');
+
+	await page.keyboard.press('Control+z');
+	await expect(notice).toHaveText(
+		'This item was changed elsewhere since this step: undoing it would overwrite that change, so it was left as it is.',
+	);
+	await expect(list).not.toContainText('figure');
+	await expect(list).toContainText('seal');
+	await expect(status).toContainText(/· saved$/);
+	expect(await autosaveNow(page)).toBe(0);
+});
+
+test('a move and a draw undone while their save is in flight are undone after it lands, and the next save sends the undo', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() === 'POST') await held;
+		await route.continue();
+	});
+	const status = page.getByTestId('annotate-status');
+	await moveCaption(page, -12, -10);
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	const first = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const drawn = ((await first).postDataJSON() as SaveBody).inserts[0]!.id;
+	// While the save is held at the door: the box's class, its drawing and the move undone.
+	for (let k = 0; k < 3; k += 1) await page.keyboard.press('Control+z');
+	await expect(status).toContainText('2 annotations');
+	const reloaded = page.waitForResponse(
+		(res) => res.request().method() === 'GET' && res.url().includes(`/api/annotations/${UNIT}?`),
+	);
+	release();
+	await reloaded;
+	await expect(status).toContainText('2 annotations');
+	await expect(status).toContainText('unsaved');
+
+	await page.unroute(`**/api/annotations/${UNIT}?*`);
+	const second = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const body = (await second).postDataJSON() as SaveBody;
+	expect(body.deletes).toEqual([drawn]);
+	expect(body.geometry.map((g) => [g.id, Math.round(g.x), Math.round(g.y)])).toEqual([
+		['cap-1', 90, 100],
+	]);
+	await page.reload();
+	await expect(status).toContainText('2 annotations');
+});
+
+test('the tab hidden saves what is unsaved at once, and letting the item go saves it first', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	await expect(status).toContainText('unsaved');
+	const hidden = saved(page);
+	await page.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+	expect(((await hidden).postDataJSON() as SaveBody).edits).toEqual([
+		{ id: 'cap-1', label: 'figure' },
+	]);
+	await expect(status).toContainText(/· saved$/);
+	await page.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+
+	// An edit, then the item let go from the side panel: the save goes first, then the release.
+	const order: string[] = [];
+	page.on('request', (req) => {
+		if (req.method() !== 'POST') return;
+		if (req.url().includes(`/api/annotations/${UNIT}?`)) order.push('save');
+		else if (req.url().includes('/tasks/pages-t1/')) order.push('release');
+	});
+	await page.keyboard.press('2');
+	await expect(status).toContainText('unsaved');
+	await page.getByTestId('task-release').click();
+	await expect.poll(() => order).toEqual(['save', 'release']);
+});
+
+/** What the canvas says when an undo would overwrite another person's change. */
+const UNDO_CHANGED =
+	'This item was changed elsewhere since this step: undoing it would overwrite that change, so it was left as it is.';
+
+/** The canvas focused, so a key reaches its shortcuts rather than a field. */
+const focusCanvas = (page: Page) => page.getByRole('application', { name: CANVAS }).focus();
+
+/** Another person's save of the item's work, told to the open canvas (`told`) or not (`mock-projects.ts`). */
+async function elsewhere(
+	page: Page,
+	who: MockIdentity,
+	change: string,
+	told = true,
+): Promise<void> {
+	const query = new URLSearchParams({
+		sub: who.sub,
+		task: 'pages-t1',
+		change,
+		...(told ? { told: '1' } : {}),
+	});
+	expect((await page.request.post(`${EDGE}/api/viewer/__work?${query}`)).ok()).toBe(true);
+}
+
+/** Draw a relation `caption_of` from the figure to the caption, by its two picks. */
+async function relateFigureToCaption(page: Page): Promise<void> {
+	await page.keyboard.press('Escape');
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	const relation = page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' });
+	await relation.click();
+	await clickImage(page, CAPTION);
+	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(1);
+	// Disarmed, so the next click selects rather than starting another relation.
+	await relation.click();
+	await page.keyboard.press('Escape');
+}
+
+/** The figure's relations, as its inspector lists them (left open). */
+async function figureLinks(page: Page): Promise<Locator> {
+	await page.keyboard.press('Escape');
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	return page.getByRole('button', { name: 'Remove this link' });
+}
+
+const RELATION = { name: 'caption_of', from_shape: 'fig-1', to_shape: 'cap-1' };
+
+test('attributes set with å, ä and ö beside another, and autosaved, are undone and redone, though the annotator keeps them sorted, escaped and as text', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const detail = page.getByTestId('annotation-detail');
+	const notice = page.getByTestId('canvas-notice');
+	const status = page.getByTestId('annotate-status');
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	await detail.getByTestId('attr-damaged').check();
+	await detail.getByTestId('attr-place').fill('Västerås');
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+
+	const undone = saved(page);
+	await focusCanvas(page);
+	await page.keyboard.press('Control+z');
+	await expect(detail.getByTestId('attr-place')).toHaveValue('');
+	await page.keyboard.press('Control+z');
+	await expect(detail.getByTestId('attr-damaged')).not.toBeChecked();
+	await expect(notice).not.toHaveText(UNDO_CHANGED);
+	await autosave(page);
+	const body = (await undone).postDataJSON() as SaveBody;
+	expect(body.edits.map((e) => [e.id, JSON.parse(e['metadata'] ?? '{}')])).toEqual([
+		['fig-1', { damaged: 'false', provenance: { source: 'ocr', page: 3 } }],
+	]);
+	await expect(status).toContainText(/· saved$/);
+
+	await page.keyboard.press('Control+y');
+	await page.keyboard.press('Control+y');
+	await expect(detail.getByTestId('attr-place')).toHaveValue('Västerås');
+	await expect(detail.getByTestId('attr-damaged')).toBeChecked();
+	await expect(notice).not.toHaveText(/changed elsewhere/);
+});
+
+test('a saved shape with a relation, removed and saved, then undone and redone, leaves nothing to save, and undone again brings its relation back in a save that lands', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	const notice = page.getByTestId('canvas-notice');
+	await relateFigureToCaption(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(notice).toHaveText('Annotations saved');
+
+	await clickImage(page, FIGURE);
+	await page.keyboard.press('Delete');
+	await expect(status).toContainText('1 annotation ');
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+
+	await page.keyboard.press('Control+z');
+	await expect(status).toContainText('2 annotations');
+	await page.keyboard.press('Control+Shift+z');
+	await expect(status).toContainText('1 annotation ');
+	// The shape and its relation are gone again, as the item holds them: nothing to save, and no save refused.
+	await expect(status).not.toContainText('unsaved');
+	expect(await autosaveNow(page)).toBe(0);
+
+	const back = saved(page);
+	await page.keyboard.press('Control+z');
+	await expect(status).toContainText('2 annotations');
+	await autosave(page);
+	const body = (await back).postDataJSON() as SaveBody & { links?: unknown[] };
+	expect([body.inserts.map((r) => r.id), body.links]).toEqual([['fig-1'], [RELATION]]);
+	await expect(status).toContainText(/· saved$/);
+	await expect(notice).not.toHaveText(/failed/);
+	await page.reload();
+	await expect(await figureLinks(page)).toHaveCount(1);
+});
+
+test('a relation drawn and one of its shapes removed before the save saves the removal, and the relation goes with the shape', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	await relateFigureToCaption(page);
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('Delete');
+	const save = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const body = (await save).postDataJSON() as SaveBody & { links?: unknown[] };
+	expect([body.deletes, body.links ?? []]).toEqual([['cap-1'], []]);
+	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	// The removal undone brings the caption back, and the relation drawn with it.
+	await page.keyboard.press('Control+z');
+	await expect(await figureLinks(page)).toHaveCount(1);
+});
+
+test('a removal of a shape with a relation undone while its save is in flight brings the shape back with its relation, which the next save sends', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	await relateFigureToCaption(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() === 'POST') await held;
+		await route.continue();
+	});
+	await clickImage(page, FIGURE);
+	await page.keyboard.press('Delete');
+	const removal = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	expect(((await removal).postDataJSON() as SaveBody).deletes).toEqual(['fig-1']);
+	await page.keyboard.press('Control+z');
+	const reloaded = page.waitForResponse(
+		(res) => res.request().method() === 'GET' && res.url().includes(`/api/annotations/${UNIT}?`),
+	);
+	release();
+	await reloaded;
+	await expect(status).toContainText('2 annotations');
+	await expect(status).toContainText('unsaved');
+	await expect(await figureLinks(page)).toHaveCount(1);
+
+	await page.unroute(`**/api/annotations/${UNIT}?*`);
+	const again = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const body = (await again).postDataJSON() as SaveBody & { links?: unknown[] };
+	expect([body.inserts.map((r) => r.id), body.links]).toEqual([['fig-1'], [RELATION]]);
+	await page.reload();
+	await expect(await figureLinks(page)).toHaveCount(1);
+});
+
+/** End the session before a save, so the save is refused and the shell offers to sign in again, then sign in again. */
+async function signInAgainAfterARefusedSave(
+	page: Page,
+	who: MockIdentity,
+	between?: () => Promise<void>,
+): Promise<void> {
+	await fault(page, who, `/api/annotations/${UNIT}`, 'unauthorized-write');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('canvas-notice')).toContainText(
+		'Your session ended, so nothing was saved',
+	);
+	await fault(page, who, `/api/annotations/${UNIT}`, 'clear');
+	await between?.();
+	await page.getByTestId('session-prompt').getByRole('button', { name: 'Sign in again' }).click();
+	await expect(page).toHaveURL(/\/tasks\/pages-t1\?project=pages$/);
+	await ready(page);
+}
+
+test('a relation drawn and not saved comes back after signing in again, and the edits put back are no longer kept, so a later reload does not bring them back', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		401,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test ends the session before the save',
+	);
+	const who = await as(context, 'Annotator');
+	await openItem(page);
+	const notice = page.getByTestId('canvas-notice');
+	await relateFigureToCaption(page);
+	await signInAgainAfterARefusedSave(page, who);
+	await expect(notice).toHaveText('Your unsaved edits are back. Save to keep them.');
+	const links = await figureLinks(page);
+	await expect(links).toHaveCount(1);
+
+	// The relation removed again: nothing is unsaved, and nothing is kept to come back.
+	await links.click();
+	await expect(links).toHaveCount(0);
+	await expect(page.getByTestId('annotate-status')).not.toContainText('unsaved');
+	await page.reload();
+	await ready(page);
+	await expect(await figureLinks(page)).toHaveCount(0);
+	await expect(notice).not.toHaveText(/are back/);
+});
+
+test('edits kept through signing in again on a shape another person removed meanwhile are said not to be kept', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		401,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test ends the session before the save',
+	);
+	const who = await as(context, 'Annotator');
+	await openItem(page);
+	await clickImage(page, FIGURE);
+	await page.keyboard.press('2');
+	await autosave(page);
+	await expect(page.getByTestId('annotate-status')).toContainText(/· saved$/);
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	await signInAgainAfterARefusedSave(page, who, () =>
+		elsewhere(page, who, 'remove-caption', false),
+	);
+	await expect(page.getByTestId('canvas-notice')).toContainText(
+		'Your edits to 1 shape the other save removed were not kept.',
+	);
+	await expect(page.getByTestId('annotate-status')).toContainText('1 annotation ');
+});
+
+test('a page closed with unsaved edits sends them from its pagehide at once, as a keepalive request with a proof signed ahead, which the annotator takes', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// Every request the page sends through `fetch`, with whether it was to outlive the page.
+	await page.addInitScript(() => {
+		const sent: { url: string; method: string; keepalive: boolean }[] = [];
+		(window as unknown as { __sent: typeof sent }).__sent = sent;
+		const send = window.fetch.bind(window);
+		window.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+			sent.push({
+				url: String(input instanceof Request ? input.url : input),
+				method: init?.method ?? 'GET',
+				keepalive: init?.keepalive === true,
+			});
+			return send(input, init);
+		}, window.fetch);
+	});
+	await openItem(page);
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	await expect(page.getByTestId('annotate-status')).toContainText('unsaved');
+	// The proof is signed ahead by WebCrypto once the canvas holds unsaved edits (`#lib/autosave-hooks.ts`).
+	await expect
+		.poll(() =>
+			page.evaluate(() =>
+				(
+					globalThis as unknown as { __workbenchLeavingSigned: () => number }
+				).__workbenchLeavingSigned(),
+			),
+		)
+		.toBe(1);
+	const landed = page.waitForResponse(
+		(res) => res.request().method() === 'POST' && res.url().includes(`/api/annotations/${UNIT}?`),
+	);
+	// What the page sends while its `pagehide` runs: after it the browser runs nothing more of the page.
+	const sentAtOnce = await page.evaluate(() => {
+		const sent = (
+			window as unknown as { __sent: { url: string; method: string; keepalive: boolean }[] }
+		).__sent;
+		const before = sent.length;
+		window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+		return sent.slice(before).map(({ url, method, keepalive }) => ({
+			annotations: url.includes(`/api/annotations/`),
+			method,
+			keepalive,
+		}));
+	});
+	expect(sentAtOnce).toEqual([{ annotations: true, method: 'POST', keepalive: true }]);
+	expect((await landed).status()).toBe(200);
+	await page.reload();
+	await expect(
+		page.getByTestId('annotation-list').getByRole('button', { name: /^figure/ }),
+	).toHaveCount(2);
+});
+
+test('the class picker open on a box drawn after a removal classes that box once an autosave has read the rows again', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const list = page.getByTestId('annotation-list');
+	await clickImage(page, FIGURE);
+	await page.keyboard.press('Delete');
+	await page.keyboard.press('b');
+	const a = await onScreen(page, { x: 100, y: 20 });
+	const b = await onScreen(page, { x: 140, y: 60 });
+	await page.mouse.move(a.x, a.y);
+	await page.mouse.down();
+	await page.mouse.move(b.x, b.y, { steps: 4 });
+	await page.mouse.up();
+	await expect(page.getByTestId('class-picker')).toBeVisible();
+	const first = saved(page);
+	await autosave(page);
+	await first;
+	await expect(page.getByTestId('annotate-status')).toContainText(/· saved$/);
+	await page.keyboard.press('1');
+	await expect(list.getByRole('button', { name: /^figure/ })).toHaveCount(1);
+	await expect(list.getByRole('button', { name: /^caption/ })).toHaveCount(1);
+});
+
+test('a canvas told of another person’s save while it held an edit reads the work again once the edit is undone, and autosaves again', async ({
+	page,
+	context,
+}) => {
+	const who = await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	const list = page.getByTestId('annotation-list');
+	await clickImage(page, FIGURE);
+	await page.keyboard.press('2');
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	await elsewhere(page, who, 'relabel-seal');
+	await expect(status).toContainText('paused');
+
+	await page.keyboard.press('Escape');
+	await focusCanvas(page);
+	await page.keyboard.press('Control+z');
+	await page.keyboard.press('Escape');
+	await expect(list).toContainText('seal');
+	await expect(status).not.toContainText('paused');
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+});
+
+test('a save whose answer is lost though it landed, then undone, reads the work again and autosaves again', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		'ERR_FAILED',
+		/\/api\/annotator\/api\/annotations\//,
+		'the test loses the save’s answer',
+	);
+	consoleGuard.allowRefusal('ERR_FAILED', /\/live/, 'the test keeps the live updates away');
+	await as(context, 'Annotator');
+	// No live update tells the canvas of its own save landing: it knows only that it got no answer.
+	await page.route('**/api/annotator/projects/pages/live*', (route) => route.abort('failed'));
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	const list = page.getByTestId('annotation-list');
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() !== 'POST') return route.continue();
+		await route.fetch();
+		await route.abort('failed');
+	});
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	await autosave(page);
+	await expect(status).toContainText('paused');
+	await page.unroute(`**/api/annotations/${UNIT}?*`);
+
+	await page.keyboard.press('Escape');
+	await focusCanvas(page);
+	await page.keyboard.press('Control+z');
+	await page.keyboard.press('Escape');
+	// The save landed: the work read again holds it.
+	await expect(list.getByRole('button', { name: /^figure/ })).toHaveCount(2);
+	await expect(status).not.toContainText('paused');
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('2');
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+});
+
+/** The canvas's words while a save landed and the rows could not be read again after it. */
+const UNREAD_SAID =
+	'Saved, but the item could not be read again: it takes no edits until it is. Come back to this window to read it again.';
+
+/** Answer every read of the item's rows after a save with no answer at all, until what is answered is called: the
+ *  reads after it go through to the annotator. */
+async function loseTheReadsAfterTheSave(page: Page): Promise<() => void> {
+	let posted = false;
+	let losing = true;
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() === 'POST') posted = true;
+		else if (posted && losing) return route.abort('failed');
+		await route.continue();
+	});
+	return () => {
+		losing = false;
+	};
+}
+
+test('a save that lands while the read after it gets no answer is said to be saved, not to have failed', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		'ERR_FAILED',
+		/\/api\/annotator\/api\/annotations\//,
+		'the test loses the read after the save',
+	);
+	await as(context, 'Annotator');
+	await openItem(page);
+	await loseTheReadsAfterTheSave(page);
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('canvas-notice')).toHaveText(UNREAD_SAID);
+	await page.unroute(`**/api/annotations/${UNIT}?*`);
+	await page.reload();
+	await expect(
+		page.getByTestId('annotation-list').getByRole('button', { name: /^figure/ }),
+	).toHaveCount(2);
+});
+
+test('letting the item go while the rows after a save are unread reads them, saves the edit made while that save was in flight, then lets it go', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		'ERR_FAILED',
+		/\/api\/annotator\/api\/annotations\//,
+		'the test loses the read after the save',
+	);
+	await as(context, 'Annotator');
+	await openItem(page);
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	let posted = false;
+	let losing = true;
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() === 'POST' && !posted) {
+			posted = true;
+			await held;
+		} else if (route.request().method() === 'GET' && posted && losing) {
+			return route.abort('failed');
+		}
+		await route.continue();
+	});
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	const first = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await first;
+	// While the save is held at the door, the figure is relabelled: an edit the save does not carry.
+	await clickImage(page, FIGURE);
+	await page.keyboard.press('2');
+	release();
+	await expect(page.getByTestId('canvas-notice')).toHaveText(UNREAD_SAID);
+
+	const order: string[] = [];
+	page.on('request', (req) => {
+		if (req.url().includes(`/api/annotations/${UNIT}?`)) order.push(`${req.method()} annotations`);
+		else if (req.method() === 'POST' && req.url().includes('/tasks/pages-t1/'))
+			order.push('transition');
+	});
+	losing = false;
+	const second = saved(page);
+	await page.getByTestId('task-release').click();
+	expect(((await second).postDataJSON() as SaveBody).edits).toEqual([
+		{ id: 'fig-1', label: 'caption' },
+	]);
+	await expect.poll(() => order.includes('transition')).toBe(true);
+	// The rows read first, then the edit saved on them, then the release.
+	expect(order.slice(0, 2)).toEqual(['GET annotations', 'POST annotations']);
+	expect(order.indexOf('POST annotations')).toBeLessThan(order.indexOf('transition'));
+});
+
+test('coming back to a window whose rows a save could not read reads them once, however many ways it is told', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		'ERR_FAILED',
+		/\/api\/annotator\/api\/annotations\//,
+		'the test loses the read after the save',
+	);
+	await as(context, 'Annotator');
+	await openItem(page);
+	const answer = await loseTheReadsAfterTheSave(page);
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('canvas-notice')).toHaveText(UNREAD_SAID);
+
+	answer();
+	const reads = calls(page, `/api/annotations/${UNIT}?`);
+	await page.evaluate(() => {
+		window.dispatchEvent(new FocusEvent('focus'));
+		Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+		window.dispatchEvent(new FocusEvent('focus'));
+	});
+	await expect(page.getByTestId('canvas-notice')).toHaveText('This item was read again.');
+	expect(reads.filter((req) => req.method() === 'GET')).toHaveLength(1);
+});
+
+test('a relation another person drew while this canvas saved is kept by its next save, beside the one drawn here', async ({
+	page,
+	context,
+}) => {
+	const who = await as(context, 'Annotator');
+	await openItem(page);
+	await moveCaption(page, -6, -6);
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	let posted = false;
+	let told = false;
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() === 'POST' && !posted) {
+			posted = true;
+			await held;
+		} else if (route.request().method() === 'GET' && posted && !told) {
+			// Another person's save lands after this one and before its rows are read: it draws a relation.
+			told = true;
+			await elsewhere(page, who, 'link-caption', false);
+		}
+		await route.continue();
+	});
+	const first = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await first;
+	await relateFigureToCaption(page);
+	release();
+	await expect(page.getByTestId('annotate-status')).toContainText('unsaved');
+	await page.unroute(`**/api/annotations/${UNIT}?*`);
+	const second = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const body = (await second).postDataJSON() as { links?: { from_shape: string }[] };
+	expect(body.links?.map((l) => l.from_shape).toSorted()).toEqual(['cap-1', 'fig-1']);
+});
+
+test('an undo of a box drawn and saved, which another person has since relabelled, is refused and leaves their box', async ({
+	page,
+	context,
+}) => {
+	const who = await as(context, 'Annotator');
+	await openItem(page);
+	const status = page.getByTestId('annotate-status');
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await autosave(page);
+	await expect(status).toContainText(/· saved$/);
+	await elsewhere(page, who, 'relabel-seal');
+	await expect(page.getByTestId('canvas-notice')).toHaveText(
+		'This item was changed elsewhere: its work was read again.',
+	);
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Control+z');
+	await page.keyboard.press('Control+z');
+	await expect(page.getByTestId('canvas-notice')).toHaveText(UNDO_CHANGED);
+	await expect(status).toContainText('3 annotations');
+	expect(await autosaveNow(page)).toBe(0);
+});
+
+test('a shape with times on an item that declares no time base, removed, saved and brought back, is sent without them and taken', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const rows: Row[] = [
+		shape({
+			id: 'timed',
+			shape_type: 'bbox',
+			x: 20,
+			y: 20,
+			width: 40,
+			height: 40,
+			label: 'figure',
+			time_start: 3,
+			time_end: 9,
+		}),
+	];
+	await openHolding(page, () => rows);
+	const status = page.getByTestId('annotate-status');
+	await clickImage(page, { x: 40, y: 40 });
+	await page.keyboard.press('Delete');
+	await expect(status).toContainText('0 annotations');
+	// The removal saved, and the rows read after it, as what changed since the revision held, or whole: none.
+	let removed = false;
+	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, async (route) => {
+		const req = route.request();
+		if (req.method() === 'GET') {
+			if (!removed || req.url().includes('/versions')) return route.fallback();
+			const since = new URL(req.url()).searchParams.has('since');
+			return route.fulfill({
+				body: Buffer.from(ipc([], [], since ? { deleted: JSON.stringify(['timed']) } : {})),
+				headers: {
+					'content-type': 'application/vnd.apache.arrow.stream',
+					'x-annotations-version': '2',
+				},
+			});
+		}
+		const body = req.postDataJSON() as { inserts: Record<string, unknown>[] };
+		// The annotator's own refusal of a time on an item whose dataset declares none (`annotator.item_time`).
+		if (body.inserts.some((row) => row['time_start'] != null))
+			return route.fulfill({
+				status: 422,
+				json: { type: 'about:blank#undeclared-time-base', detail: 'undeclared' },
+			});
+		removed = true;
+		return route.fulfill({ json: { saved: 1, version: body.inserts.length > 0 ? 3 : 2 } });
+	});
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	const back = saved(page);
+	await page.keyboard.press('Control+z');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const body = (await back).postDataJSON() as { inserts: Record<string, unknown>[] };
+	expect(body.inserts.map((row) => [row['id'], row['time_start'], row['time_end']])).toEqual([
+		['timed', null, null],
+	]);
+	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+});
+
+test('an undo that would put more shapes in one save than a save takes is refused and said, and the canvas keeps working', async ({
+	page,
+	context,
+}) => {
+	test.slow();
+	await as(context, 'Annotator');
+	const proposals: Row[] = Array.from({ length: 5001 }, (_, i) =>
+		shape({
+			id: `p${i}`,
+			shape_type: 'bbox',
+			x: (i % 70) * 2,
+			y: Math.floor(i / 70) * 2,
+			width: 2,
+			height: 2,
+			label: 'figure',
+			status: 'prediction',
+			source: 'model:stand-in-detector',
+			model_version: '1',
+			confidence: 0.5,
+		}),
+	);
+	await openHolding(page, () => proposals);
+	const status = page.getByTestId('annotate-status');
+	await expect(status).toContainText('5001 annotations');
+	// Their removal saved, as the proposals' own door would (the annotator takes it in one revision), and the rows read
+	// after it, as what changed since the revision held, or whole: none.
+	let removed = false;
+	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, async (route) => {
+		const req = route.request();
+		if (req.method() === 'POST') {
+			removed = true;
+			return route.fulfill({ json: { saved: proposals.length, version: 2 } });
+		}
+		if (!removed || req.url().includes('/versions')) return route.fallback();
+		const since = new URL(req.url()).searchParams.has('since');
+		const body = ipc([], [], since ? { deleted: JSON.stringify(proposals.map((r) => r.id)) } : {});
+		await route.fulfill({
+			body: Buffer.from(body),
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '2',
+			},
+		});
+	});
+	await page.getByTestId('remove-all-proposals').click();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	// The save settled, its rows read again: an undo now is of a removal the item holds.
+	await expect(status).toContainText(/^0 annotations · saved$/);
+
+	await page.keyboard.press('Control+z');
+	await expect(page.getByTestId('canvas-notice')).toHaveText(
+		'Not undone: it would put 5,001 shapes in one save, and a save takes at most 5,000. It was left as it is.',
+	);
+	await expect(status).toContainText('0 annotations');
+	await expect(status).not.toContainText('unsaved');
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await expect(status).toContainText('1 annotation ');
+});
+
+test('removing or keeping every proposal, and undoing and redoing either, builds the list of rows a few times, not once a proposal', async ({
+	page,
+	context,
+}) => {
+	test.slow();
+	await as(context, 'Annotator');
+	const proposals: Row[] = Array.from({ length: 3000 }, (_, i) =>
+		shape({
+			id: `p${i}`,
+			shape_type: 'bbox',
+			x: (i % 70) * 2,
+			y: Math.floor(i / 70) * 2,
+			width: 2,
+			height: 2,
+			label: 'figure',
+			status: 'prediction',
+			source: 'model:stand-in-detector',
+			model_version: '1',
+			confidence: 0.5,
+		}),
+	);
+	await openHolding(page, () => proposals);
+	const status = page.getByTestId('annotate-status');
+	await expect(status).toContainText('3000 annotations');
+	const keepAll = page.getByTestId('keep-all-proposals');
+	// How many times the canvas built its panels' list of rows (`#lib/rows-read.ts`).
+	const listed = () =>
+		page.evaluate(() =>
+			(globalThis as unknown as { __workbenchRowsListed: () => number }).__workbenchRowsListed(),
+		);
+	/** How many times the list is built from before `act` until what it did is shown. */
+	const builds = async (act: () => Promise<void>, shown: () => Promise<void>) => {
+		const before = await listed();
+		await act();
+		await shown();
+		return (await listed()) - before;
+	};
+	// The panels that read the list each read it once per change: a few builds an action, however many shapes it is over.
+	const BUILDS = 3;
+	const removed = () => expect(status).toContainText(/^0 annotations/);
+	const back = () => expect(status).toContainText(/^3000 annotations/);
+	const press = (key: string) => () => page.keyboard.press(key);
+
+	expect(
+		await builds(() => page.getByTestId('remove-all-proposals').click(), removed),
+	).toBeLessThanOrEqual(BUILDS);
+	expect(await builds(press('Control+z'), back)).toBeLessThanOrEqual(BUILDS);
+	expect(await builds(press('Control+y'), removed)).toBeLessThanOrEqual(BUILDS);
+	expect(await builds(press('Control+z'), back)).toBeLessThanOrEqual(BUILDS);
+	expect(
+		await builds(
+			() => keepAll.click(),
+			() => expect(keepAll).toHaveCount(0),
+		),
+	).toBeLessThanOrEqual(BUILDS);
+	expect(await builds(press('Control+z'), () => expect(keepAll).toBeVisible())).toBeLessThanOrEqual(
+		BUILDS,
+	);
+	expect(
+		await builds(press('Control+y'), () => expect(keepAll).toHaveCount(0)),
+	).toBeLessThanOrEqual(BUILDS);
+});
+
+test('a manual save that fails, with an edit made while it was in flight, is tried again by the autosave', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(503, /\/api\/annotator\/api\/annotations\//, 'the test fails the save');
+	await as(context, 'Annotator');
+	await openItem(page);
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() !== 'POST') return route.continue();
+		await held;
+		await route.fulfill({
+			status: 503,
+			json: { detail: 'the annotator could not write the task’s work' },
+		});
+	});
+	await clickImage(page, CAPTION);
+	await page.keyboard.press('1');
+	const first = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await first;
+	// An edit while the save is in flight, which arms no autosave while it is.
+	await clickImage(page, FIGURE);
+	await page.keyboard.press('2');
+	release();
+	await expect(page.getByTestId('canvas-notice')).toContainText('Save failed');
+	await page.unroute(`**/api/annotations/${UNIT}?*`);
+	const again = saved(page);
+	await autosave(page);
+	expect(
+		((await again).postDataJSON() as SaveBody).edits.toSorted((a, b) => a.id.localeCompare(b.id)),
+	).toEqual([
+		{ id: 'cap-1', label: 'figure' },
+		{ id: 'fig-1', label: 'caption' },
+	]);
+	await expect(page.getByTestId('annotate-status')).toContainText(/· saved$/);
+});
+
+test('the class picker shows each class’s own key beside it, and keeps it with a query typed, on a task whose ontology names classes and on one whose classes are the labels on its item', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	await pickerKeys(page, 'caption');
+	// The same task read with an ontology naming no class: the picker offers the item's own labels.
+	let read = 0;
+	await page.route(/\/api\/annotator\/tasks\/pages-t1$/, async (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		const json = (await (await route.fetch()).json()) as { ontology: { classes: unknown[] } };
+		read += 1;
+		await route.fulfill({ json: { ...json, ontology: { ...json.ontology, classes: [] } } });
+	});
+	await page.reload();
+	await ready(page);
+	expect(read).toBeGreaterThan(0);
+	await pickerKeys(page, 'figure');
+});
+
+/** Draw a box and read the open picker's keys: each class's place, 1 to 9; then, with `typed` typed, the one class
+ *  shown keeps its place in the whole list. */
+async function pickerKeys(page: Page, typed: string): Promise<void> {
+	await page.keyboard.press('b');
+	const a = await onScreen(page, { x: 20, y: 20 });
+	const b = await onScreen(page, { x: 50, y: 50 });
+	await page.mouse.move(a.x, a.y);
+	await page.mouse.down();
+	await page.mouse.move(b.x, b.y, { steps: 4 });
+	await page.mouse.up();
+	const picker = page.getByTestId('class-picker');
+	await expect(picker).toBeVisible();
+	const options = picker.getByRole('option');
+	const keys = options.locator('kbd');
+	const names = await options.evaluateAll((all) =>
+		all.map((li) => li.querySelector('.truncate')?.textContent?.trim() ?? ''),
+	);
+	expect(names.length).toBeGreaterThan(1);
+	await expect(keys).toHaveText(names.slice(0, 9).map((_, i) => String(i + 1)));
+	await page.keyboard.type(typed);
+	await expect(options).toHaveCount(1);
+	await expect(keys).toHaveText([String(names.indexOf(typed) + 1)]);
+	await page.keyboard.press('Escape');
+}
+
+test('a layer with no colour of its own shows a swatch of the colour its shapes are drawn in', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	// A class the task's ontology does not name, so its layer has no colour of its own.
+	await openHolding(page, () => [
+		shape({ id: 'b', shape_type: 'bbox', x: 40, y: 40, width: 60, height: 60, label: 'stamp' }),
+	]);
+	await fitted(page);
+	await stageAlone(page);
+	// At 8 CSS pixels a unit the outline is 1.5 pixels wide: its middle column is its own colour, at its alpha.
+	const view = { zoom: 8, panX: -200, panY: -200 };
+	const at = await stageView(page, view);
+	const swatch = await page.getByLabel('Colour of layer stamp').inputValue();
+	const want = [1, 3, 5].map((k) => parseInt(swatch.slice(k, k + 2), 16));
+	const x = Math.round(at.x) + Math.floor(view.panX + 40 * view.zoom);
+	const y = Math.round(at.y) + Math.floor(view.panY + 70 * view.zoom);
+	await page.mouse.move(0, 0);
+	// The outline's colour over white at its alpha (`AnnotationLayer`'s 0.8).
+	const drawnAt = async () => {
+		const row = await pixelsIn(page, { x: x - 3, y, width: 7, height: 1 });
+		return row.reduce((a, b) => (Math.min(...b) < Math.min(...a) ? b : a));
+	};
+	await expect.poll(async () => 255 - Math.min(...(await drawnAt()))).toBeGreaterThan(60);
+	const drawn = await drawnAt();
+	const seen = drawn.map((c) => (c - 0.2 * 255) / 0.8);
+	expect(seen.map((c, i) => Math.abs(c - want[i]!) <= 12)).toEqual([true, true, true]);
 });
 
 test('a save by the item’s annotator appears on a reviewer’s open canvas, and a save that lands on unsaved edits keeps them and says so, until Save puts them on the changed item', async ({
@@ -913,8 +2343,8 @@ test('Alt+click goes through the shapes under the pointer smallest first, the la
 	await page.keyboard.press('Escape');
 
 	// The pointer over a shape is a hand, and over the bare picture an arrow.
-	// The labels' canvas, above the picture's, takes the pointer and shows its cursor.
-	const canvas = page.getByTestId('image-stage-labels');
+	// The element over the picture takes the pointer and shows its cursor.
+	const canvas = page.getByTestId('image-stage-pointer');
 	const cursor = () => canvas.evaluate((el) => getComputedStyle(el).cursor);
 	const caption = await onScreen(page, CAPTION);
 	await page.mouse.move(caption.x, caption.y);
@@ -1129,11 +2559,15 @@ async function drawnEdges(
 }
 
 /** Open the item with the rows `holding()` answers at each load, and wait until its picture is still. */
-async function openHolding(page: Page, holding: () => Row[]): Promise<void> {
+async function openHolding(
+	page: Page,
+	holding: () => Row[],
+	links: Parameters<typeof ipc>[1] = [],
+): Promise<void> {
 	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, async (route) => {
 		if (route.request().method() !== 'GET') return route.fallback();
 		await route.fulfill({
-			body: Buffer.from(ipc(holding(), [])),
+			body: Buffer.from(ipc(holding(), links)),
 			headers: {
 				'content-type': 'application/vnd.apache.arrow.stream',
 				'x-annotations-version': '1',
@@ -1142,6 +2576,44 @@ async function openHolding(page: Page, holding: () => Row[]): Promise<void> {
 	});
 	await openItem(page);
 }
+
+test('a list row says its status once, in words a screen reader reads, carries no empty secondary line, and a press on the one row chosen lets it go', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openHolding(page, () => [
+		shape({ id: 'a', shape_type: 'bbox', x: 10, y: 10, width: 40, height: 40, label: 'caption' }),
+		shape({
+			id: 'b',
+			shape_type: 'bbox',
+			x: 80,
+			y: 10,
+			width: 40,
+			height: 40,
+			label: 'figure',
+			status: 'rejected',
+		}),
+	]);
+	const list = page.getByTestId('annotation-list');
+	const kept = list.getByRole('button', { name: /^caption/ });
+	const rejected = list.getByRole('button', { name: /^figure/ });
+	// The status is a word in the row's name: "kept" from the mark's hidden word, and "rejected" once, from the chip
+	// that says it is not published, the mark beside it saying nothing.
+	await expect(kept).toHaveAccessibleName(/\bkept\b/);
+	await expect(rejected).toHaveAccessibleName(/rejected · not published/);
+	await expect(rejected).not.toHaveAccessibleName(/rejected[\s\S]*rejected/);
+	await expect(rejected.getByTestId('not-published')).toHaveText('rejected · not published');
+	// A row with nothing more to say than its name has no secondary line.
+	await expect(kept.locator('[data-slot="list-row-description"]')).toHaveCount(0);
+
+	// Chosen with Ctrl, it is pressed; pressed again with no key, as the one row chosen, it is let go.
+	await kept.click({ modifiers: ['ControlOrMeta'] });
+	await expect(kept).toHaveAttribute('aria-pressed', 'true');
+	await kept.click();
+	await expect(kept).toHaveAttribute('aria-pressed', 'false');
+	await expect(rejected).toHaveAttribute('aria-pressed', 'false');
+});
 
 test('the pointer over a box and a click on it reach 5 pixels past what is drawn of it on every side, and no further', async ({
 	page,
@@ -1162,10 +2634,12 @@ test('the pointer over a box and a click on it reach 5 pixels past what is drawn
 	await ready(page);
 	await fitted(page);
 	await page.mouse.move(0, 0);
+	// The box's chip, above it, is not its outline.
+	await page.getByTestId('name-chips').evaluate((el) => ((el as HTMLElement).style.opacity = '0'));
 	const drawn = await drawnEdges(page, clip, bare);
 	const middle = { x: (drawn.left + drawn.right) / 2, y: (drawn.top + drawn.bottom) / 2 };
-	// The labels' canvas, above the picture's, takes the pointer and shows its cursor.
-	const canvas = page.getByTestId('image-stage-labels');
+	// The element over the picture takes the pointer and shows its cursor.
+	const canvas = page.getByTestId('image-stage-pointer');
 	// What the pointer shows at a point and whether a click there selects the box; Escape lets it go again.
 	const probe = async (x: number, y: number): Promise<[string, boolean]> => {
 		await page.mouse.move(x, y);
@@ -1229,7 +2703,7 @@ test('a relation is drawn by two picks, undone and redone, and saved on its own 
 
 	await page.keyboard.press('Control+z');
 	await expect(links).toHaveCount(0);
-	await page.keyboard.press('Control+Shift+z');
+	await page.keyboard.press('Control+y');
 	await expect(links).toHaveCount(1);
 
 	// The link alone is an edit: the save carries the item's links, and nothing else changed.
@@ -1306,7 +2780,7 @@ test('the inspector offers each class its own attributes and transcription, and 
 	]);
 });
 
-test('the brush paints a mask saved as run lengths and drawn again after a reload, offers its size and output, and the image adjustments reset to neutral', async ({
+test('the brush paints a mask drawn on the stage, gone at an undo and back at a redo, saved as run lengths and drawn again after a reload, offers its size and output, and the image adjustments reset to neutral', async ({
 	page,
 	context,
 }) => {
@@ -1314,6 +2788,8 @@ test('the brush paints a mask saved as run lengths and drawn again after a reloa
 	await openItem(page);
 	await expect(page.getByTestId('brush-controls')).toHaveCount(0);
 	const painted = { x: 25, y: 115, width: 40, height: 20 };
+	// The stage's own frame, without the name chips.
+	await stageAlone(page);
 	const before = await settledPixels(page, painted);
 	await page.keyboard.press('u');
 	await expect(page.getByTestId('brush-controls')).toContainText('20');
@@ -1327,6 +2803,21 @@ test('the brush paints a mask saved as run lengths and drawn again after a reloa
 	await page.mouse.up();
 	await page.keyboard.press('Enter');
 	await page.getByTestId('class-picker').getByRole('option').first().click();
+	// Read unselected, with the select tool's Escape: a selected mask is drawn in the highlight colour.
+	await page.keyboard.press('v');
+	await page.keyboard.press('Escape');
+	const inked = await settledPixels(page, painted);
+	expect(Buffer.compare(inked, before)).not.toBe(0);
+	// Its class is an edit of its own: two undos take the stroke back off, and two redos put it back with its class.
+	await page.keyboard.press('Control+z');
+	await page.keyboard.press('Control+z');
+	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
+	expect(Buffer.compare(await settledPixels(page, painted), before)).toBe(0);
+	await page.keyboard.press('Control+y');
+	await page.keyboard.press('Control+y');
+	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
+	await page.keyboard.press('Escape');
+	expect(Buffer.compare(await settledPixels(page, painted), inked)).toBe(0);
 	const save = saved(page);
 	await page.keyboard.press('Control+s');
 	const body = (await save).postDataJSON() as {
@@ -1352,6 +2843,7 @@ test('the brush paints a mask saved as run lengths and drawn again after a reloa
 	expect(ink?.mask).toMatch(/^[0-o]+$/);
 	await page.reload();
 	await ready(page);
+	await stageAlone(page);
 	expect(Buffer.compare(await settledPixels(page, painted), before)).not.toBe(0);
 
 	await page.keyboard.press('u');
@@ -1371,6 +2863,91 @@ test('the brush paints a mask saved as run lengths and drawn again after a reloa
 	await expect(reset).toBeEnabled();
 	await reset.click();
 	await expect(panel.getByText('1.00')).toHaveCount(3);
+});
+
+test('masks past the memory budget release a whole page for the ones that come within reach, and every mask in view is drawn', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// One page of the atlas, 2048 × 2048 texels, and masks of 1024 × 1024 pixels: four fill a page. Four lie on the
+	// picture and four far to its right, past the reach of the view the item opens at.
+	await page.addInitScript(() => {
+		const held = globalThis as unknown as { __workbenchMaskBytes: number; __layers: number[] };
+		held.__workbenchMaskBytes = 2048 * 2048;
+		held.__layers = [];
+		const create = GPUDevice.prototype.createTexture;
+		GPUDevice.prototype.createTexture = function (
+			this: GPUDevice,
+			descriptor: GPUTextureDescriptor,
+		) {
+			const texture = create.call(this, descriptor);
+			if (texture.format === 'r8unorm') held.__layers.push(texture.depthOrArrayLayers);
+			return texture;
+		};
+	});
+	const SIDE = 1024;
+	const counts = encodeMask(new Uint8Array(SIDE * SIDE * 4).fill(255), SIDE, SIDE);
+	const FAR = 2000;
+	const boxes = [0, FAR].flatMap((from) =>
+		[0, 1, 2, 3].map((k) => ({ x: from + 20 + k * 40, y: 60, width: 20, height: 20 })),
+	);
+	const rows = boxes.map((box, i) =>
+		shape({
+			id: `m${i}`,
+			shape_type: 'mask',
+			...box,
+			label: 'caption',
+			mask: counts,
+			mask_height: SIDE,
+			mask_width: SIDE,
+		}),
+	);
+	await openHolding(page, () => rows);
+	await fitted(page);
+	await stageAlone(page);
+	/** Each mask's middle and the middle of the gap before it, on the page, with the view at `zoom` on image x `from`. */
+	const lookAt = async (from: number, zoom: number, shown: number) => {
+		const at = await stageView(page, { zoom, panX: 20 - from * zoom, panY: 0 });
+		const spots = boxes
+			.filter((box) => box.x >= from && box.x < from + shown)
+			.map((box) => ({
+				mask: { x: at.x + 20 + (box.x + 10 - from) * zoom, y: at.y + 70 * zoom },
+				gap: { x: at.x + 20 + (box.x - 10 - from) * zoom, y: at.y + 70 * zoom },
+			}));
+		return spots;
+	};
+	/** Every mask in view drawn: its middle tinted, the gap beside it not. */
+	const allDrawn = async (spots: Awaited<ReturnType<typeof lookAt>>) => {
+		for (const { mask, gap } of spots) {
+			const [inside, beside] = [
+				await pixelAt(page, mask.x, mask.y),
+				await pixelAt(page, gap.x, gap.y),
+			];
+			if (near(inside, beside, 8)) return false;
+		}
+		return true;
+	};
+	const layers = () =>
+		page.evaluate(() => (globalThis as unknown as { __layers: number[] }).__layers);
+
+	const onPicture = await lookAt(0, 4, 200);
+	expect(onPicture).toHaveLength(4);
+	await expect.poll(() => allDrawn(onPicture)).toBe(true);
+	expect(await layers()).toEqual([1]);
+	// The view moves to the far four: they need a page, and the one on the picture is out of the view's band, so it is
+	// released whole and they are painted onto it. The atlas stays one page.
+	const far = await lookAt(FAR, 4, 200);
+	expect(far).toHaveLength(4);
+	await expect.poll(() => allDrawn(far)).toBe(true);
+	// And back: the far page released, the four on the picture painted again.
+	await expect.poll(async () => allDrawn(await lookAt(0, 4, 200))).toBe(true);
+	expect(await layers()).toEqual([1]);
+	// All eight in view: no page may go, so the atlas grows past the budget rather than leave a mask in view undrawn.
+	const both = await lookAt(0, 0.3, FAR + 200);
+	expect(both).toHaveLength(8);
+	await expect.poll(() => allDrawn(both)).toBe(true);
+	expect(await layers()).toEqual([1, 2]);
 });
 
 test('annotations that cannot be read leave the canvas read-only, and say why', async ({
@@ -2247,7 +3824,9 @@ test('a model asked from the canvas proposes shapes, each naming its model, vers
 	expect(body.inserts.every((i) => issued.has(i.id))).toBe(true);
 	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
 
-	// R turns a proposal down: it is no label, and both the list and its detail say it is not published.
+	// R turns a proposal down: it is no label, and both the list and its detail say it is not published. The save kept
+	// what was selected; back to the list.
+	await page.getByRole('button', { name: 'Back to list' }).click();
 	await list.getByRole('button', { name: /stand-in-segmenter/ }).click();
 	await page.keyboard.press('r');
 	await page.getByRole('button', { name: 'Back to list' }).click();
@@ -2679,7 +4258,7 @@ test('“Copy readings” carries an item’s opening, mark by mark, and a dragg
 
 	// A release on the canvas that changes nothing (of a press begun beside it), and at once a rebuild from another
 	// cause (the box, still chosen, deleted from the keyboard): the shapes are built again, and that is no edit.
-	const rebuilds = async () => (await canvasReading(page, 'labeling canvas')).rebuilds ?? 0;
+	const rebuilds = async () => rebuildsOf(await canvasReading(page, 'labeling canvas'));
 	const built = await rebuilds();
 	const nowhere = await onScreen(page, { x: 140, y: 60 });
 	const heading = await page.getByRole('heading', { name: NAME }).first().boundingBox();
@@ -2693,6 +4272,56 @@ test('“Copy readings” carries an item’s opening, mark by mark, and a dragg
 	expect((await copyReadings(page)).spans.edit).toHaveLength(1);
 });
 
+test('with perf=1 a canvas that counts its rebuilds reads them from its first frame, and one that counts none reads none', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// Every state the labeling canvas's readout is in from the page's start: its frames and its rebuilds.
+	await page.addInitScript(() => {
+		const states: [string | null, string | null][] = [];
+		Object.assign(globalThis, { __readoutStates: states });
+		new MutationObserver(() => {
+			const shown = document.querySelector(
+				'[data-testid="perf-readout"][data-canvas="labeling canvas"]',
+			);
+			if (shown)
+				states.push([shown.getAttribute('data-frames'), shown.getAttribute('data-rebuilds')]);
+		}).observe(document, { subtree: true, childList: true, attributes: true });
+	});
+	const readout = (name: string) =>
+		page.locator(`[data-testid="perf-readout"][data-canvas="${name}"]`);
+	const drawing = async (name: string): Promise<void> => {
+		await expect
+			.poll(async () => Number(await readout(name).getAttribute('data-frames')))
+			.toBeGreaterThan(0);
+	};
+	// The item's rows held: the picture is drawn, and its shapes are not built, until they are read.
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, async (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		await held;
+		await route.fallback();
+	});
+	await page.goto('/projects/pages/tasks/pages-t1?project=pages&perf=1');
+	await drawing('labeling canvas');
+	release();
+	await ready(page);
+	const states = await page.evaluate(
+		() =>
+			(globalThis as unknown as { __readoutStates: [string | null, string | null][] })
+				.__readoutStates,
+	);
+	const drawn = states.filter(([frames]) => Number(frames) > 0);
+	expect(drawn.length).toBeGreaterThan(0);
+	expect(drawn.filter(([, rebuilds]) => rebuilds === null)).toEqual([]);
+
+	await page.goto('/datasets/lake~acme%24letters?max=atlas&perf=1');
+	await drawing('atlas');
+	await expect(readout('atlas')).not.toHaveAttribute('data-rebuilds');
+});
+
 test('with perf=1 each frame of a pan waits from its own pointer event, not from the one before', async ({
 	page,
 	context,
@@ -2704,19 +4333,28 @@ test('with perf=1 each frame of a pan waits from its own pointer event, not from
 	await page.getByRole('button', { name: 'Pan', exact: true }).click();
 	const box = await page.locator('canvas').first().boundingBox();
 	if (!box) throw new Error('the canvas has no box');
-	const before = (await canvasReading(page, 'labeling canvas')).phases.wait.ms?.count ?? 0;
-	// Twenty steps a tenth of a second apart: a frame's wait is the time from its own step to its work beginning.
+	const waits = async () =>
+		(await canvasReading(page, 'labeling canvas')).phases.wait.ms?.count ?? 0;
+	const before = await waits();
+	// Twenty steps, each once the one before has drawn its frame: a frame's wait is the time from its own step to its
+	// work beginning, so it is a small part of the time between two steps, which a wait counted from the step before
+	// would span.
 	const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 	await page.mouse.move(from.x, from.y);
 	await page.mouse.down();
+	const stepped: number[] = [];
 	for (let step = 1; step <= 20; step += 1) {
+		const drawn = await waits();
+		stepped.push(performance.now());
 		await page.mouse.move(from.x + step * 3, from.y + step * 2);
-		await page.waitForTimeout(100);
+		await expect.poll(waits).toBeGreaterThan(drawn);
 	}
 	await page.mouse.up();
 	const wait = (await canvasReading(page, 'labeling canvas')).phases.wait.ms!;
 	expect(wait.count - before).toBeGreaterThanOrEqual(20);
-	expect(wait.median).toBeLessThan(50);
+	const gaps = stepped.slice(1).map((t, i) => t - stepped[i]!);
+	gaps.sort((a, b) => a - b);
+	expect(wait.median).toBeLessThan(gaps[gaps.length >> 1]! / 2);
 });
 
 /** Serve `picture` (a PNG) as every picture the viewer signs, from now on: the item's page and its filmstrip. */
@@ -2751,6 +4389,14 @@ async function stageView(
 	const box = await page.getByTestId('image-stage-picture').boundingBox();
 	if (!box) throw new Error('the picture has no box');
 	return { x: box.x, y: box.y };
+}
+
+/** Run the work the label layers leave to an idle moment (the chips' choice, an edit's fold) now, rather than wait for
+ *  an idle moment the suite cannot see (`#lib/media/image/test-hooks.ts`); answers how much ran. */
+async function runIdle(page: Page): Promise<number> {
+	return page.evaluate(() =>
+		(globalThis as unknown as { __workbenchRunIdle: () => number }).__workbenchRunIdle(),
+	);
 }
 
 /** Each channel of `a` within `by` of `b`'s. */
@@ -3025,4 +4671,1520 @@ test('the brightness, contrast and saturation sliders draw the picture as their 
 		return Math.round(Math.min(1, Math.max(0, v)) * 255);
 	}) as Rgb;
 	await expect.poll(async () => near(await pixelAt(page, at.x, at.y), want, 2)).toBe(true);
+});
+
+// ── The shapes, drawn by the workbench's own renderer on the image stage (#66, #84) ──
+
+/** Hide the name chips, so a read is of the stage's own frame: the picture, the shapes, their fills, masks and links,
+ *  and the tools' previews. */
+async function stageAlone(page: Page): Promise<void> {
+	await page.getByTestId('name-chips').evaluate((el) => ((el as HTMLElement).style.opacity = '0'));
+}
+
+/** An outline's alpha and width in CSS pixels, the app's defaults (`AnnotationLayer`'s `DEFAULT_STYLE`). */
+const STROKE_ALPHA = 0.8;
+const STROKE_PX = 1.5;
+
+test('a translucent outline covers each pixel within half its stroke once and none past it, at zoom 0.2, 1 and 8, as the CPU draws it: zigzags joined at 15°, 45°, 90° and 170°, strips of segments half, one and two strokes long, a closed ring, a box’s square corners and a line’s round caps', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(1000, 1000, () => [255, 255, 255]),
+	);
+	// Every outline in screen pixels from the picture's origin, within 200 of it, so at zoom 0.2 all of it is on the
+	// picture.
+	const paths: { points: number[]; closed: boolean }[] = [];
+	// Zigzags of three 30-pixel segments, each join the angle named.
+	[15, 45, 90, 170].forEach((angle, k) => {
+		const turn = (((180 - angle) / 2) * Math.PI) / 180;
+		const [dx, dy] = [30 * Math.cos(turn), 30 * Math.sin(turn)];
+		const points: number[] = [];
+		for (let j = 0; j < 4; j += 1) points.push(10 + j * dx, 10 + k * 45 + (j % 2 ? 30 - dy : 30));
+		paths.push({ points, closed: false });
+	});
+	// Strips of twelve segments turning 60° each way, each segment half, one and two strokes long.
+	[0.5, 1, 2].forEach((strokes, k) => {
+		const length = strokes * STROKE_PX;
+		const points = [120, 20 + k * 30];
+		for (let j = 0; j < 12; j += 1) {
+			const turn = ((j % 2 ? -30 : 30) * Math.PI) / 180;
+			points.push(
+				points.at(-2)! + length * Math.cos(turn),
+				points.at(-1)! + length * Math.sin(turn),
+			);
+		}
+		paths.push({ points, closed: false });
+	});
+	// A ring of sixteen points.
+	const ring: number[] = [];
+	for (let j = 0; j < 16; j += 1) {
+		const t = (j / 16) * 2 * Math.PI;
+		ring.push(150 + 22 * Math.cos(t), 125 + 22 * Math.sin(t));
+	}
+	paths.push({ points: ring, closed: true });
+	const box = { x: 115, y: 158, width: 70, height: 30 };
+
+	const ORIGIN = { x: 40.3, y: 40.2 };
+	const clip = { left: 45, top: 45, width: 190, height: 190 };
+	const bounds = (points: number[]) => {
+		const xs = points.filter((_, i) => i % 2 === 0);
+		const ys = points.filter((_, i) => i % 2 === 1);
+		const [x, y] = [Math.min(...xs), Math.min(...ys)];
+		return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+	};
+	let rows: Row[] = [];
+	await openHolding(page, () => rows);
+	expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
+	for (const zoom of [0.2, 1, 8]) {
+		const image = (v: number) => v / zoom;
+		rows = [
+			...paths.map(({ points, closed }, k) => {
+				const polygon = points.map(image);
+				return shape({
+					id: `p${k}`,
+					shape_type: closed ? 'polygon' : 'polyline',
+					...bounds(polygon),
+					polygon,
+					label: 'figure',
+				});
+			}),
+			shape({
+				id: 'b',
+				shape_type: 'bbox',
+				x: image(box.x),
+				y: image(box.y),
+				width: image(box.width),
+				height: image(box.height),
+				label: 'figure',
+			}),
+		];
+		await page.reload();
+		await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length} annotations`);
+		await ready(page);
+		await fitted(page);
+		const at = await stageView(page, { zoom, panX: ORIGIN.x, panY: ORIGIN.y });
+		await stageAlone(page);
+		const outlines: ReferenceOutline[] = [
+			...paths.map(({ points, closed }) => ({
+				kind: 'path' as const,
+				points: points.map((v, i) => v + (i % 2 ? ORIGIN.y : ORIGIN.x)),
+				closed,
+			})),
+			{
+				kind: 'box',
+				cx: ORIGIN.x + box.x + box.width / 2,
+				cy: ORIGIN.y + box.y + box.height / 2,
+				hw: box.width / 2,
+				hh: box.height / 2,
+			},
+		];
+		const pageClip = {
+			x: Math.round(at.x) + clip.left,
+			y: Math.round(at.y) + clip.top,
+			width: clip.width,
+			height: clip.height,
+		};
+		const region = { ...clip, left: pageClip.x - at.x, top: pageClip.y - at.y };
+		const reference = referenceStrokes(outlines, STROKE_PX / 2, region);
+		await expect
+			.poll(
+				async () => {
+					const read = await pixelsIn(page, pageClip);
+					// One layer's colour: the middle of what the pixels the reference puts in a stroke read, channel by channel.
+					const inside = read.filter((_, i) => reference[i] === INSIDE);
+					const single = [0, 1, 2].map((c) => {
+						const values = inside.map((rgb) => rgb[c]!).sort((x, y) => x - y);
+						return values[values.length >> 1] ?? 255;
+					}) as unknown as Rgb;
+					const layers = strokeLayers(read, [255, 255, 255], single, STROKE_ALPHA);
+					const { missing, extra, twice } = strokeMismatch(reference, layers, clip.width);
+					return {
+						missing: missing.slice(0, 5),
+						extra: extra.slice(0, 5),
+						twice: twice.slice(0, 5),
+					};
+				},
+				{ message: `at zoom ${zoom}` },
+			)
+			.toEqual({ missing: [], extra: [], twice: [] });
+	}
+});
+
+test('a polygon’s inside is filled under its outline and a concave one’s notch is not; hiding its layer hides its fill', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	// A U, its notch between x 60 and 100 above y 100.
+	const U = [20, 20, 140, 20, 140, 140, 100, 140, 100, 100, 60, 100, 60, 140, 20, 140];
+	await openHolding(page, () => [
+		shape({
+			id: 'u',
+			shape_type: 'polygon',
+			x: 20,
+			y: 20,
+			width: 120,
+			height: 120,
+			polygon: U,
+			label: 'figure',
+		}),
+	]);
+	await fitted(page);
+	const view = { zoom: 1, panX: 0.3, panY: 0.2 };
+	const at = await stageView(page, view);
+	await stageAlone(page);
+	const colourAt = (x: number, y: number) =>
+		pixelAt(page, Math.round(at.x) + x, Math.round(at.y) + y);
+	/** How far a pixel is from the white picture. */
+	const tint = (rgb: Rgb) => 255 - Math.min(...rgb);
+	const places = { arm: [40, 120], body: [80, 60], notch: [80, 120], outside: [150, 150] } as const;
+	const read = async () =>
+		Object.fromEntries(
+			await Promise.all(
+				Object.entries(places).map(async ([name, [x, y]]) => [name, tint(await colourAt(x, y))]),
+			),
+		) as Record<keyof typeof places, number>;
+	// The fill: a few percent of the class's colour, far lighter than its outline.
+	await expect.poll(async () => (await read()).arm).toBeGreaterThan(4);
+	const filled = await read();
+	expect(filled.body).toBe(filled.arm);
+	expect(filled.arm).toBeLessThan(60);
+	expect({ notch: filled.notch, outside: filled.outside }).toEqual({ notch: 0, outside: 0 });
+
+	await page.getByRole('button', { name: 'Hide layer figure' }).click();
+	await expect.poll(async () => (await read()).arm).toBe(0);
+	expect(await read()).toEqual({ arm: 0, body: 0, notch: 0, outside: 0 });
+});
+
+test('a link is drawn as a line with an arrowhead at the value’s end, and follows the key when it is dragged', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	await openHolding(
+		page,
+		() => [
+			shape({ id: 'k', shape_type: 'bbox', x: 20, y: 70, width: 20, height: 20, label: 'figure' }),
+			shape({
+				id: 'v',
+				shape_type: 'bbox',
+				x: 120,
+				y: 70,
+				width: 20,
+				height: 20,
+				label: 'caption',
+			}),
+		],
+		[{ name: 'caption_of', from_shape: 'k', to_shape: 'v' }],
+	);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0.3, panY: 0.2 };
+	const at = await stageView(page, view);
+	await stageAlone(page);
+	/** The page pixel an image point is drawn in. */
+	const pixel = (x: number, y: number) => ({
+		x: Math.round(at.x) + Math.floor(view.panX + x * view.zoom),
+		y: Math.round(at.y) + Math.floor(view.panY + y * view.zoom),
+	});
+	/** A link's amber, at 90 % over the white picture. */
+	const amber = ([r, g, b]: Rgb) => r > 200 && g > 120 && g < 200 && b < 90;
+	/** How many pixels of the column through image x, between the boxes' top and bottom edges, are the link's. */
+	const across = async (x: number) => {
+		const top = pixel(x, 72);
+		const column = await pixelsIn(page, { x: top.x, y: top.y, width: 1, height: 32 });
+		return column.filter(amber).length;
+	};
+	// The line from centre to centre, 2 pixels wide; the head at the value's end, 12 pixels across at its base.
+	await expect.poll(() => across(80)).toBeGreaterThanOrEqual(2);
+	const widths = {
+		nearKey: await across(45),
+		middle: await across(80),
+		nearValue: await across(125),
+	};
+	expect(widths.nearKey).toBe(widths.middle);
+	expect(widths.middle).toBeLessThanOrEqual(3);
+	expect(widths.nearValue).toBeGreaterThanOrEqual(7);
+
+	// The key dragged 30 units up by its middle: the line runs from there, and no longer where it ran.
+	const from = pixel(30, 80);
+	const to = pixel(30, 50);
+	await page.mouse.click(from.x, from.y);
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await page.mouse.up();
+	await page.mouse.move(0, 0);
+	// At image x 80, halfway, the line is at y 65.
+	const halfway = pixel(80, 65);
+	await expect.poll(async () => amber(await pixelAt(page, halfway.x, halfway.y))).toBe(true);
+	const before = pixel(80, 80);
+	expect(amber(await pixelAt(page, before.x, before.y))).toBe(false);
+});
+
+/** How far a pixel is from the white picture. */
+const tint = (rgb: Rgb): number => 255 - Math.min(...rgb);
+
+test('each tool draws its preview on the stage while its gesture runs and leaves none when it is given up, and each editor draws its handles and the shape it drags, the place it left dimmed', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	// A box and a turned square, on the right; the tools draw on the bare left.
+	const DIAMOND = [130, 20, 150, 40, 130, 60, 110, 40];
+	await openHolding(page, () => [
+		shape({
+			id: 'box',
+			shape_type: 'bbox',
+			x: 110,
+			y: 100,
+			width: 40,
+			height: 40,
+			label: 'figure',
+		}),
+		shape({
+			id: 'diamond',
+			shape_type: 'polygon',
+			x: 110,
+			y: 20,
+			width: 40,
+			height: 40,
+			polygon: DIAMOND,
+			label: 'figure',
+		}),
+	]);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0.3, panY: 0.2 };
+	const at = await stageView(page, view);
+	// The name chips and the keyboard's cursor, drawn over the stage by the page, are not the stage's.
+	await page.getByTestId('name-chips').evaluate((el) => ((el as HTMLElement).style.opacity = '0'));
+	await page.addStyleTag({ content: '[data-testid="canvas-cursor"] { visibility: hidden; }' });
+	/** The page point an image point is drawn at. */
+	const point = (x: number, y: number) => ({
+		x: Math.round(at.x) + Math.floor(view.panX + x * view.zoom),
+		y: Math.round(at.y) + Math.floor(view.panY + y * view.zoom),
+	});
+	const colourAt = async (x: number, y: number) => {
+		const p = point(x, y);
+		return pixelAt(page, p.x, p.y);
+	};
+	/** How many pixels of the bare left of the picture (image x 5 to 95) carry a tool's colour. */
+	const drawnLeft = async () => {
+		const from = point(5, 5);
+		const to = point(95, 155);
+		const all = await pixelsIn(page, {
+			x: from.x,
+			y: from.y,
+			width: to.x - from.x,
+			height: to.y - from.y,
+		});
+		return all.filter((rgb) => tint(rgb) > 20).length;
+	};
+	const move = async (x: number, y: number) => {
+		const p = point(x, y);
+		await page.mouse.move(p.x, p.y, { steps: 3 });
+	};
+	expect(await drawnLeft()).toBe(0);
+
+	// The tools that draw while the button is held: a press, a stroke, the preview read, Escape and the release.
+	const held: [string, string, [number, number][]][] = [
+		[
+			'rectangle',
+			'b',
+			[
+				[20, 20],
+				[60, 60],
+			],
+		],
+		[
+			'line',
+			'n',
+			[
+				[20, 20],
+				[60, 60],
+			],
+		],
+		[
+			'pencil',
+			'f',
+			[
+				[20, 20],
+				[60, 20],
+				[60, 60],
+				[20, 60],
+			],
+		],
+		[
+			'lasso',
+			'l',
+			[
+				[20, 20],
+				[60, 20],
+				[60, 60],
+				[20, 60],
+			],
+		],
+		[
+			'brush',
+			'u',
+			[
+				[20, 20],
+				[60, 60],
+			],
+		],
+	];
+	for (const [name, key, [start, ...path]] of held) {
+		await page.keyboard.press(key);
+		await move(...start!);
+		await page.mouse.down();
+		for (const [x, y] of path) await move(x, y);
+		await expect.poll(drawnLeft, { message: name }).toBeGreaterThan(40);
+		await page.keyboard.press('Escape');
+		await page.mouse.up();
+		await expect.poll(drawnLeft, { message: `${name} given up` }).toBe(0);
+	}
+	// The point tool's preview follows the pointer.
+	await page.keyboard.press('d');
+	await move(40, 40);
+	await expect.poll(drawnLeft, { message: 'point' }).toBeGreaterThan(10);
+	await page.keyboard.press('Escape');
+	await expect.poll(drawnLeft, { message: 'point given up' }).toBe(0);
+	// The polygon and the corner-snapping tool: clicks place vertices, the pointer draws on to the cursor.
+	for (const [name, key] of [
+		['polygon', 'g'],
+		['magnetic', 'm'],
+	]) {
+		await page.keyboard.press(key!);
+		for (const [x, y] of [
+			[20, 20],
+			[60, 20],
+		]) {
+			await move(x!, y!);
+			await page.mouse.down();
+			await page.mouse.up();
+		}
+		await move(60, 60);
+		await expect.poll(drawnLeft, { message: name }).toBeGreaterThan(40);
+		await page.keyboard.press('Escape');
+		await expect.poll(drawnLeft, { message: `${name} given up` }).toBe(0);
+	}
+
+	// The box's editor: a handle under the pointer is filled in its hover colour.
+	const HOVER: Rgb = [0x25, 0x63, 0xeb];
+	await page.keyboard.press('v');
+	/** The box's right edge between its handles, drawn as it is before it is chosen. */
+	const plain = await colourAt(150, 110);
+	const middle = point(130, 120);
+	await page.mouse.click(middle.x, middle.y);
+	await move(110, 100);
+	await expect.poll(async () => near(await colourAt(110, 100), HOVER, 12)).toBe(true);
+	// Dragged by its middle 40 units left: the editor's outline where the pointer has it, and the place it left dimmed,
+	// at under half the tint of the shape drawn as it is. Read between the handles, which are white inside.
+	await move(130, 120);
+	await page.mouse.down();
+	await move(90, 120);
+	await expect.poll(async () => tint(await colourAt(70, 110))).toBeGreaterThan(150);
+	const left = await colourAt(150, 110);
+	expect(tint(left)).toBeGreaterThan(0);
+	expect(tint(left)).toBeLessThan(tint(plain) / 2);
+	await page.mouse.up();
+	await page.mouse.move(0, 0);
+	// Released: the box at its new place, and nothing where it was.
+	await expect.poll(async () => tint(await colourAt(150, 110))).toBe(0);
+	expect(tint(await colourAt(70, 110))).toBeGreaterThan(150);
+
+	// The turned square's editor: a vertex under the pointer is a larger circle in the hover colour.
+	await page.keyboard.press('Escape');
+	const square = point(130, 40);
+	await page.mouse.click(square.x, square.y);
+	await move(150, 40);
+	await expect.poll(async () => near(await colourAt(150, 40), HOVER, 12)).toBe(true);
+	await move(110, 40);
+	await expect.poll(async () => near(await colourAt(110, 40), HOVER, 12)).toBe(true);
+	expect(near(await colourAt(150, 40), HOVER, 12)).toBe(false);
+});
+
+test('a handle is the same size on screen at zoom 0.2, 1 and 8', async ({ page, context }) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	await openHolding(page, () => [
+		shape({
+			id: 'box',
+			shape_type: 'bbox',
+			x: 20,
+			y: 20,
+			width: 120,
+			height: 120,
+			label: 'figure',
+		}),
+	]);
+	await fitted(page);
+	await page.getByTestId('name-chips').evaluate((el) => ((el as HTMLElement).style.opacity = '0'));
+	await page.addStyleTag({ content: '[data-testid="canvas-cursor"] { visibility: hidden; }' });
+	const HOVER: Rgb = [0x25, 0x63, 0xeb];
+	const sizes: number[] = [];
+	for (const zoom of [0.2, 1, 8]) {
+		// The box's top left corner at the same place on screen, 60 CSS pixels into the picture's canvas.
+		const view = { zoom, panX: 60 - 20 * zoom, panY: 60 - 20 * zoom };
+		const at = await stageView(page, view);
+		const corner = { x: Math.round(at.x) + 60, y: Math.round(at.y) + 60 };
+		await page.mouse.click(Math.round(at.x) + 60 + 4, Math.round(at.y) + 60 + 4);
+		await page.mouse.move(corner.x, corner.y);
+		const hovered = async () =>
+			(await pixelsIn(page, { x: corner.x - 10, y: corner.y - 10, width: 20, height: 20 })).filter(
+				(rgb) => near(rgb, HOVER, 12),
+			).length;
+		await expect.poll(hovered, { message: `zoom ${zoom}` }).toBeGreaterThan(4);
+		sizes.push(await hovered());
+		await page.keyboard.press('Escape');
+	}
+	// The hovered handle's inside: 5.6 CSS pixels a side less its outline, at every zoom.
+	expect(Math.max(...sizes) - Math.min(...sizes), sizes.join(', ')).toBeLessThanOrEqual(4);
+	expect(Math.max(...sizes)).toBeLessThan(40);
+});
+
+test('a model’s proposal is drawn with a thinner, lighter outline than an accepted shape of its class, with no dashes, and keeps 3:1 against a white picture and a black one', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const accepted = { x: 20, y: 20, width: 50, height: 50 };
+	const proposed = { x: 90, y: 20, width: 50, height: 50 };
+	await openHolding(page, () => [
+		shape({ id: 'a', shape_type: 'bbox', ...accepted, label: 'figure' }),
+		shape({
+			id: 'm',
+			shape_type: 'bbox',
+			...proposed,
+			label: 'figure',
+			status: 'prediction',
+			source: 'model:stand-in-detector',
+			model_version: '1',
+			confidence: 0.8,
+		}),
+	]);
+	/** WCAG's relative luminance of an sRGB pixel, and the contrast of two. */
+	const luminance = (rgb: Rgb) => {
+		const [r, g, b] = rgb.map((c) => {
+			const v = c / 255;
+			return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+		}) as Rgb;
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	};
+	const contrast = (a: Rgb, b: Rgb) => {
+		const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+		return (hi + 0.05) / (lo + 0.05);
+	};
+	/** On a picture all `ground`: a column down through the middle of each box's top edge, and the row along it where
+	 *  that column stands out most, each pixel as its contrast with the ground. */
+	const readOn = async (ground: Rgb) => {
+		await servePicture(
+			page,
+			png(SIZE, SIZE, () => ground),
+		);
+		await page.reload();
+		await ready(page);
+		await fitted(page);
+		await stageAlone(page);
+		// Each box's top edge 0.2 of a pixel below a pixel's top: 1.5 pixels of stroke cover two rows, a proposal's 1.2
+		// one.
+		const view = { zoom: 2, panX: 10, panY: 10.2 - 20 * 2 };
+		const at = await stageView(page, view);
+		const top = Math.round(at.y) + 10;
+		await page.mouse.move(0, 0);
+		const read = async (box: { x: number; width: number }) => {
+			const x = Math.round(at.x + view.panX + (box.x + box.width / 2) * view.zoom);
+			const down = (await pixelsIn(page, { x, y: top - 4, width: 1, height: 8 })).map((rgb) =>
+				contrast(rgb, ground),
+			);
+			const most = Math.max(...down);
+			const row = top - 4 + down.indexOf(most);
+			const along = (await pixelsIn(page, { x: x - 40, y: row, width: 80, height: 1 })).map((rgb) =>
+				contrast(rgb, ground),
+			);
+			return { down, along, most };
+		};
+		await expect.poll(async () => (await read(accepted)).most).toBeGreaterThan(2);
+		return { a: await read(accepted), m: await read(proposed) };
+	};
+	// The rows of a stroke: past half its own strongest, so a box's 8 % fill under it is not counted.
+	const rows = ({ down, most }: { down: number[]; most: number }) =>
+		down.filter((v) => v > 1 + (most - 1) / 2).length;
+
+	const white = await readOn([255, 255, 255]);
+	const black = await readOn([0, 0, 0]);
+	// On white the proposal reads by its dark halo, on black by its own lightened colour.
+	expect({ white: white.m.most >= 3, black: black.m.most >= 3 }).toEqual({
+		white: true,
+		black: true,
+	});
+	// On black, where the halo is not seen: the proposal's own outline is one row to the accepted one's two, and its
+	// colour lighter, so it stands further from the black.
+	expect({ accepted: rows(black.a), proposed: rows(black.m) }).toEqual({
+		accepted: 2,
+		proposed: 1,
+	});
+	expect(black.m.most).toBeGreaterThan(black.a.most);
+	// Along the edge every pixel stands out as much: no dashes, on either picture.
+	for (const { m } of [white, black]) expect(m.along.every((v) => v >= 3)).toBe(true);
+});
+
+test('an edited shape is drawn above the others until the app is idle, and then back in its place, under the smaller shapes drawn after it', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	// Drawn largest first: the figure under the caption, whose top edge crosses the figure's right edge.
+	await openHolding(page, () => [
+		shape({ id: 'f', shape_type: 'bbox', x: 20, y: 20, width: 80, height: 80, label: 'figure' }),
+		shape({ id: 'c', shape_type: 'bbox', x: 90, y: 90, width: 40, height: 40, label: 'caption' }),
+	]);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0.3, panY: 0.2 };
+	const at = await stageView(page, view);
+	await stageAlone(page);
+	/** The page pixel an image point is drawn in. */
+	const pixel = (x: number, y: number) => ({
+		x: Math.round(at.x) + Math.floor(view.panX + x * view.zoom),
+		y: Math.round(at.y) + Math.floor(view.panY + y * view.zoom),
+	});
+	const colourAt = async (x: number, y: number) => {
+		const p = pixel(x, y);
+		return pixelAt(page, p.x, p.y);
+	};
+	const nearer = (rgb: Rgb, a: Rgb, b: Rgb) =>
+		rgb.reduce((d, c, i) => d + Math.abs(c - a[i]!), 0) <
+		rgb.reduce((d, c, i) => d + Math.abs(c - b[i]!), 0);
+	// Where the edges cross, the caption's translucent outline is over the figure's.
+	await expect.poll(async () => 255 - Math.min(...(await colourAt(130, 110)))).toBeGreaterThan(100);
+	const caption = await colourAt(130, 110);
+	const figureEdge = await colourAt(20, 60);
+	await expect.poll(async () => nearer(await colourAt(100, 90), caption, figureEdge)).toBe(true);
+
+	// The figure moved 4 units right and down: its right edge crosses the caption's top edge at (104, 90).
+	await page.evaluate(() =>
+		(
+			globalThis as unknown as { __workbenchHoldFolds: (hold: boolean) => void }
+		).__workbenchHoldFolds(true),
+	);
+	const from = pixel(40, 40);
+	const to = pixel(44, 44);
+	await page.mouse.click(from.x, from.y);
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await page.mouse.up();
+	await page.mouse.move(0, 0);
+	// Unselected, so the figure is drawn in its own colour, not the highlight's.
+	await page.keyboard.press('Escape');
+	await expect
+		.poll(async () => 255 - Math.min(...(await colourAt(24, 60))), {
+			message: 'the figure’s edge is not drawn where it moved',
+		})
+		.toBeGreaterThan(100);
+	const figure = await colourAt(24, 60);
+	await expect.poll(async () => nearer(await colourAt(104, 90), figure, caption)).toBe(true);
+
+	// Idle: the figure is folded back under the caption.
+	await page.evaluate(() =>
+		(
+			globalThis as unknown as { __workbenchHoldFolds: (hold: boolean) => void }
+		).__workbenchHoldFolds(false),
+	);
+	await expect.poll(async () => nearer(await colourAt(104, 90), caption, figure)).toBe(true);
+	await expect.poll(() => colourAt(24, 60)).toEqual(figure);
+});
+
+test('a lost GPU device brings the shapes back on a new one, with no reload', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// The test loses the app's device with `destroy()`.
+	await page.addInitScript(() => {
+		const devices: GPUDevice[] = [];
+		const hook = { devices, lose: () => devices.at(-1)?.destroy() };
+		(window as unknown as { __gpu: typeof hook }).__gpu = hook;
+		const requestDevice = GPUAdapter.prototype.requestDevice;
+		GPUAdapter.prototype.requestDevice = async function (this: GPUAdapter, descriptor) {
+			const device = await requestDevice.call(this, descriptor);
+			devices.push(device);
+			return device;
+		};
+	});
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	await openHolding(page, () => [
+		shape({ id: 'f', shape_type: 'bbox', x: 20, y: 20, width: 80, height: 80, label: 'figure' }),
+	]);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0.3, panY: 0.2 };
+	const at = await stageView(page, view);
+	await stageAlone(page);
+	// The box's left edge, and a pixel inside it.
+	const edge = { x: Math.round(at.x) + 40, y: Math.round(at.y) + 120 };
+	const stroke = await pixelAt(page, edge.x, edge.y);
+	expect(255 - Math.min(...stroke)).toBeGreaterThan(100);
+	await page.evaluate(() => Object.assign(window, { __sameDocument: true }));
+
+	await page.evaluate(() => (window as unknown as { __gpu: { lose: () => void } }).__gpu.lose());
+	const devices = () =>
+		page.evaluate(
+			() => (window as unknown as { __gpu: { devices: unknown[] } }).__gpu.devices.length,
+		);
+	await expect.poll(devices).toBe(2);
+	// The view is kept: the stroke is where it was, drawn on the new device.
+	await stageView(page, view);
+	await expect.poll(() => pixelAt(page, edge.x, edge.y)).toEqual(stroke);
+	expect(
+		await page.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument),
+	).toBe(true);
+});
+
+test('a GPU device that fails to start leaves the canvas saying so beside Try again, which draws it on the device that comes', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// While `refuse` is set every ask for a device fails, as when the GPU process is restarting: the ask the app makes as
+	// it starts, and the canvas's own.
+	await page.addInitScript(() => {
+		const hook = { refuse: true, asked: 0 };
+		(window as unknown as { __gpu: typeof hook }).__gpu = hook;
+		const requestDevice = GPUAdapter.prototype.requestDevice;
+		GPUAdapter.prototype.requestDevice = function (this: GPUAdapter, descriptor) {
+			hook.asked += 1;
+			return hook.refuse
+				? Promise.reject(new DOMException('the GPU process is restarting', 'OperationError'))
+				: requestDevice.call(this, descriptor);
+		};
+	});
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+	const refused = page.getByTestId('image-stage-refused');
+	// What happened, said as such: the browser has WebGPU, and this start of a device failed.
+	await expect(refused).toContainText(
+		'The GPU device could not be started (the GPU process is restarting)',
+	);
+	await expect(refused).not.toContainText('WebGPU is required');
+	await expect(page.getByRole('status').filter({ hasText: 'could not be started' })).toHaveCount(1);
+	const retry = refused.getByRole('button', { name: 'Try again' });
+	await expect(retry).toBeVisible();
+	// The stage's own refusal: the item is not said to have failed to load.
+	await expect(page.getByTestId('annotate-status')).not.toContainText('load failed');
+	await expect(page.getByTestId('canvas-region')).toHaveAttribute('data-ready', 'false');
+
+	await page.evaluate(() => {
+		(window as unknown as { __gpu: { refuse: boolean } }).__gpu.refuse = false;
+	});
+	await retry.click();
+	await ready(page);
+	await expect(refused).toHaveCount(0);
+	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
+	await expect(page.getByTestId('image-stage')).toHaveAttribute('data-natural', `${SIZE}x${SIZE}`);
+	// The figure's box is drawn over the white picture: its fill tints what is inside it.
+	await stageAlone(page);
+	const at = await onScreen(page, FIGURE);
+	await expect
+		.poll(async () => Math.min(...(await pixelAt(page, Math.round(at.x), Math.round(at.y)))))
+		.toBeLessThan(255);
+});
+
+/** The item's rows as the stress item at 5,000 shapes is mixed (`scripts/stress_items.py`): 55 % boxes, 30 % polygons
+ *  (one in twenty of a few hundred points) and 15 % masks, `proposals` of the boxes a model's proposals; inside the
+ *  picture's left 100 units, the rest of it left free. */
+function stressRows(count: number, proposals: number): Row[] {
+	let seed = 7;
+	const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+	const rows: Row[] = [];
+	for (let i = 0; i < count; i += 1) {
+		const x = next() * 80;
+		const y = next() * 140;
+		const w = 2 + next() * 18;
+		const h = 2 + next() * 18;
+		const kind = i % 20;
+		if (kind < 11) {
+			const proposal = i < proposals * 20 && kind === 0;
+			rows.push(
+				shape({
+					id: `s${i}`,
+					shape_type: 'bbox',
+					x,
+					y,
+					width: w,
+					height: h,
+					label: i % 2 ? 'figure' : 'caption',
+					...(proposal
+						? {
+								status: 'prediction',
+								source: 'model:stand-in-detector',
+								model_version: '1',
+								confidence: 0.5,
+							}
+						: {}),
+				}),
+			);
+		} else if (kind < 17) {
+			const points = kind === 11 && i % 100 < 20 ? 300 : 6 + (i % 7);
+			const polygon: number[] = [];
+			for (let k = 0; k < points; k += 1) {
+				const t = (k / points) * 2 * Math.PI;
+				polygon.push(x + w / 2 + (Math.cos(t) * w) / 2, y + h / 2 + (Math.sin(t) * h) / 2);
+			}
+			rows.push(
+				shape({
+					id: `s${i}`,
+					shape_type: 'polygon',
+					x,
+					y,
+					width: w,
+					height: h,
+					polygon,
+					label: 'figure',
+				}),
+			);
+		} else
+			rows.push(
+				shape({
+					id: `s${i}`,
+					shape_type: 'mask',
+					x,
+					y,
+					width: w,
+					height: h,
+					label: 'caption',
+					mask: '312',
+					mask_height: 2,
+					mask_width: 3,
+				}),
+			);
+	}
+	return rows;
+}
+
+test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and draws each batch as one draw of 6 vertices a record, and its 750 masks in at most 2 texture writes to one 4 MiB page and one draw; a pan uploads none; keeping proposals uploads 8 bytes a row, and hovering and selecting a shape 8 bytes each; a drag-end edit and a drawn box upload under 4 KB and no mask again, and read their own rows and not the table, grouped by a column read apart too, the idle choice of the chips in view apart; a save’s reread keeps every mask on its page', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// Every write into a storage buffer (the shapes' records, the style table and the mask records are the stage's only
+	// ones), every texture upload, those into the mask atlas (its `r8unorm` pages) apart, the atlas's bytes, and every
+	// draw, on any device of the page.
+	await page.addInitScript(() => {
+		const seen = {
+			storageCalls: 0,
+			storageBytes: 0,
+			draftWrites: [] as number[],
+			textures: 0,
+			maskWrites: 0,
+			atlasBytes: 0,
+			draws: [] as [number, number][],
+		};
+		(window as unknown as { __seen: typeof seen }).__seen = seen;
+		const create = GPUDevice.prototype.createTexture;
+		GPUDevice.prototype.createTexture = function (
+			this: GPUDevice,
+			descriptor: GPUTextureDescriptor,
+		) {
+			const texture = create.call(this, descriptor);
+			if (texture.format === 'r8unorm')
+				seen.atlasBytes = texture.width * texture.height * texture.depthOrArrayLayers;
+			return texture;
+		};
+		const write = GPUQueue.prototype.writeBuffer;
+		GPUQueue.prototype.writeBuffer = function (
+			this: GPUQueue,
+			buffer: GPUBuffer,
+			offset: number,
+			data: BufferSource,
+			dataOffset?: number,
+			size?: number,
+		) {
+			const bytes = size ?? data.byteLength - (dataOffset ?? 0);
+			// The tools' previews and the editors' handles (`#lib/gpu/draw/draft-layer.ts`), apart from the shapes'.
+			if (buffer.label === 'draft records') seen.draftWrites.push(bytes);
+			else if (buffer.usage & GPUBufferUsage.STORAGE) {
+				seen.storageCalls += 1;
+				seen.storageBytes += bytes;
+			}
+			return write.call(this, buffer, offset, data as never, dataOffset, size);
+		} as typeof write;
+		for (const name of ['writeTexture', 'copyExternalImageToTexture'] as const) {
+			const original = GPUQueue.prototype[name] as (...args: unknown[]) => unknown;
+			Object.assign(GPUQueue.prototype, {
+				[name](this: GPUQueue, ...args: unknown[]) {
+					const into = (args[name === 'writeTexture' ? 0 : 1] as GPUTexelCopyTextureInfo).texture;
+					if (into.format === 'r8unorm') seen.maskWrites += 1;
+					else seen.textures += 1;
+					return original.apply(this, args);
+				},
+			});
+		}
+		const draw = GPURenderPassEncoder.prototype.draw;
+		GPURenderPassEncoder.prototype.draw = function (
+			this: GPURenderPassEncoder,
+			vertices: number,
+			instances?: number,
+			...rest: number[]
+		) {
+			seen.draws.push([vertices, instances ?? 1]);
+			return draw.call(this, vertices, instances, ...rest);
+		};
+	});
+	type Seen = {
+		storageCalls: number;
+		storageBytes: number;
+		draftWrites: number[];
+		textures: number;
+		maskWrites: number;
+		atlasBytes: number;
+		draws: [number, number][];
+	};
+	// With the rows the canvas reads to bring what it shows up to date, its layers and its panels (`#lib/rows-read.ts`).
+	const rowsRead = () =>
+		page.evaluate(() =>
+			(globalThis as unknown as { __workbenchRowsRead: () => number }).__workbenchRowsRead(),
+		);
+	let readBefore = 0;
+	const seen = async () => ({
+		...(await page.evaluate(() => (window as unknown as { __seen: Seen }).__seen)),
+		rows: (await rowsRead()) - readBefore,
+	});
+	const reset = async () => {
+		readBefore = await rowsRead();
+		await page.evaluate(() => {
+			const s = (window as unknown as { __seen: Seen }).__seen;
+			Object.assign(s, {
+				storageCalls: 0,
+				storageBytes: 0,
+				draftWrites: [],
+				textures: 0,
+				maskWrites: 0,
+				draws: [],
+			});
+		});
+	};
+	/** What an edit may read: its own rows, a few times over as a drag moves, and never the table's 5,000. */
+	const OWN_ROWS = 64;
+	const PROPOSALS = 7;
+	const rows = [
+		...stressRows(5000, PROPOSALS),
+		shape({
+			id: 'target',
+			shape_type: 'bbox',
+			x: 115,
+			y: 115,
+			width: 30,
+			height: 30,
+			label: 'figure',
+		}),
+	];
+	await openHolding(page, () => rows);
+	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length} annotations`);
+	await fitted(page);
+	// Records: a box one, a polygon one a point (its closing segment included), a mask none.
+	const records = rows.reduce(
+		(n, row) =>
+			n +
+			(row.shape_type === 'bbox'
+				? 1
+				: row.shape_type === 'polygon'
+					? (row.polygon as number[]).length / 2
+					: 0),
+		0,
+	);
+	const masks = rows.filter((row) => row.shape_type === 'mask').length;
+	await expect.poll(async () => (await seen()).draws.some(([v]) => v === 6 * records)).toBe(true);
+	const outlined = await seen();
+	expect(outlined.storageCalls).toBeLessThanOrEqual(6);
+	expect(outlined.draws.filter(([v]) => v === 6 * records)).toEqual(
+		outlined.draws.filter(([v]) => v === 6 * records).map(() => [6 * records, 1]),
+	);
+	// The masks, painted by a worker, arrive a frame or more later: one draw of all of them, from one page.
+	await expect.poll(async () => (await seen()).draws.some(([v]) => v === 6 * masks)).toBe(true);
+	const opened = await seen();
+	expect(opened.maskWrites).toBeGreaterThan(0);
+	expect(opened.maskWrites).toBeLessThanOrEqual(2);
+	expect(opened.atlasBytes).toBeLessThanOrEqual(4 * 2 ** 20);
+	const maskDraws = opened.draws.filter(([v]) => v === 6 * masks);
+	expect(maskDraws).toEqual(maskDraws.map(() => [6 * masks, 1]));
+	// The masks' records: one write of 32 bytes a mask, beside the shapes' at most 6.
+	expect(opened.storageCalls).toBeLessThanOrEqual(7);
+
+	// A pan and a zoom: frames drawn, nothing uploaded.
+	await reset();
+	await stageView(page, { zoom: 2, panX: 10, panY: 10 });
+	await stageView(page, { zoom: 3, panX: -40, panY: -20 });
+	await expect
+		.poll(async () => (await seen()).draws.filter(([v]) => v === 6 * records).length)
+		.toBeGreaterThan(1);
+	expect((await seen()).storageCalls).toBe(0);
+	expect((await seen()).maskWrites).toBe(0);
+
+	// Keeping the proposals: their 8 bytes of style each.
+	const view = { zoom: 2, panX: 0.3, panY: 0.2 };
+	const at = await stageView(page, view);
+	// The name chips the view moved are chosen when the app is idle, reading the rows in view: that read is the view's,
+	// run now if it has not run, before what the next step reads is counted.
+	await runIdle(page);
+	/** The page point an image point is drawn at. */
+	const point = (x: number, y: number) => ({
+		x: at.x + view.panX + x * view.zoom,
+		y: at.y + view.panY + y * view.zoom,
+	});
+	const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+		await page.mouse.move(from.x, from.y);
+		await page.mouse.down();
+		await page.mouse.move(to.x, to.y, { steps: 4 });
+		await page.mouse.up();
+	};
+	await reset();
+	await page.keyboard.press('Alt+a');
+	await expect(page.getByTestId('shape-status')).not.toContainText('proposed');
+	await expect.poll(async () => (await seen()).storageBytes).toBe(8 * PROPOSALS);
+	expect((await seen()).rows).toBeLessThanOrEqual(OWN_ROWS);
+
+	// The target dragged by its middle: its record into the delta and its row's style, no mask's picture again. What the
+	// edit leaves to the app's next idle moment is held until the edit is read, then let run: the fold that puts it back
+	// in its place, which packs the base again, and the name chips chosen again around the moved and selected shape,
+	// which read the rows in view by design. The rows counted below are the edit's own, the idle work apart.
+	const holdFolds = (hold: boolean) =>
+		page.evaluate(
+			(h) =>
+				(
+					globalThis as unknown as { __workbenchHoldFolds: (hold: boolean) => void }
+				).__workbenchHoldFolds(h),
+			hold,
+		);
+	await holdFolds(true);
+	// Hovered, then selected: each 8 bytes of the target's style.
+	const middle = point(130, 130);
+	await reset();
+	await page.mouse.move(middle.x, middle.y);
+	await expect.poll(async () => (await seen()).storageBytes).toBe(8);
+	await page.mouse.click(middle.x, middle.y);
+	await expect.poll(async () => (await seen()).storageBytes).toBe(16);
+	const selected = await seen();
+	expect(selected.storageCalls).toBe(2);
+	expect(selected.rows).toBeLessThanOrEqual(OWN_ROWS);
+	// The box's editor: its outline and eight handles, 40 bytes a record of its draft, and no texture.
+	await expect.poll(async () => (await seen()).draftWrites.length).toBeGreaterThan(0);
+	expect((await seen()).draftWrites.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(9 * 40);
+	expect((await seen()).textures).toBe(0);
+	await reset();
+	await drag(middle, point(135, 128));
+	await expect.poll(async () => (await seen()).storageBytes).toBeGreaterThan(0);
+	const dragged = await seen();
+	expect(dragged.storageBytes).toBeLessThanOrEqual(4096);
+	// Each frame of the drag writes its handles' records that moved, at most 2 KB, and a frame a pointer move at most:
+	// four moves, the release, and the hover that ends it.
+	expect(dragged.draftWrites.length).toBeGreaterThan(0);
+	expect(dragged.draftWrites.length).toBeLessThanOrEqual(6);
+	expect(Math.max(...dragged.draftWrites)).toBeLessThanOrEqual(2048);
+	expect(dragged.textures).toBe(0);
+	expect(dragged.maskWrites).toBe(0);
+	expect(dragged.rows).toBeLessThanOrEqual(OWN_ROWS);
+	await page.keyboard.press('Escape');
+	await reset();
+	await holdFolds(false);
+	await expect.poll(async () => (await seen()).storageBytes).toBeGreaterThan(32 * (records - 1));
+	await holdFolds(true);
+
+	// Grouped by a column not read with the table, `status`: read once now, every row's style written for its group's
+	// colour, then only for the rows appended.
+	await reset();
+	await page.getByLabel('Group annotations by column').click();
+	await page.getByRole('option', { name: 'status', exact: true }).click();
+	await expect(page.getByLabel('Group annotations by column')).toContainText('status');
+	await expect
+		.poll(async () => (await seen()).storageBytes)
+		.toBeGreaterThanOrEqual(8 * rows.length);
+
+	// A box drawn: appended, so the masks read before are kept, and the group column is read for the row appended alone.
+	await reset();
+	await page.keyboard.press('b');
+	await drag(point(110, 20), point(150, 60));
+	await page.getByTestId('class-picker').getByRole('option').first().click();
+	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length + 1} annotations`);
+	await expect.poll(async () => (await seen()).storageBytes).toBeGreaterThan(0);
+	const drawn = await seen();
+	expect(drawn.storageBytes).toBeLessThanOrEqual(4096);
+	expect(drawn.textures).toBe(0);
+	expect(drawn.maskWrites).toBe(0);
+	expect(drawn.rows).toBeLessThanOrEqual(OWN_ROWS);
+	await holdFolds(false);
+
+	// Saved, and the first shape gone from the item meanwhile: the rows read again are another table, each a row
+	// earlier than it was. Every mask a row of it holds the same is kept where it is on its page, found by its shape's id: none is
+	// painted or uploaded again, and they are still one draw.
+	let sent: Row[] | null = null;
+	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, async (route) => {
+		const req = route.request();
+		if (req.method() === 'POST') {
+			sent = (req.postDataJSON() as { inserts: Row[] }).inserts;
+			return route.fulfill({ json: { saved: sent.length, version: 2 } });
+		}
+		if (sent === null || req.url().includes('/versions')) return route.fallback();
+		// Read as what changed since the revision held, or whole.
+		const added = sent.map(shape);
+		const body = new URL(req.url()).searchParams.has('since')
+			? ipc(added, [], { deleted: JSON.stringify([rows[0]!.id]) })
+			: ipc([...rows.slice(1), ...added], []);
+		await route.fulfill({
+			body: Buffer.from(body),
+			headers: {
+				'content-type': 'application/vnd.apache.arrow.stream',
+				'x-annotations-version': '2',
+			},
+		});
+	});
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length} annotations`);
+	await expect(page.getByTestId('annotate-status')).toContainText(/· saved$/);
+	// Counted from the table read again alone: the view moved, so a frame draws that table, every one of its masks in
+	// the one draw (none waits to be painted), and none was painted or uploaded again for it.
+	await reset();
+	await stageView(page, { zoom: 2, panX: 12, panY: 10 });
+	await expect.poll(async () => (await seen()).draws.some(([v]) => v === 6 * masks)).toBe(true);
+	await stageView(page, { zoom: 2, panX: 14, panY: 10 });
+	await expect
+		.poll(async () => (await seen()).draws.filter(([v]) => v === 6 * masks).length)
+		.toBeGreaterThan(1);
+	const reread = await seen();
+	expect(reread.maskWrites).toBe(0);
+	const rereadMasks = reread.draws.filter(([v]) => v === 6 * masks);
+	expect(rereadMasks).toEqual(rereadMasks.map(() => [6 * masks, 1]));
+});
+
+test('at 5,000 shapes the annotation list draws only the entries in its view: scrolled, it shows the entries there and says where each is in the whole list; a shape selected on the canvas is scrolled into view; a drawn box is its last entry', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const rows = [
+		...stressRows(5000, 7),
+		shape({
+			id: 'needle',
+			shape_type: 'bbox',
+			x: 115,
+			y: 115,
+			width: 30,
+			height: 30,
+			label: 'figure',
+			text: 'the needle',
+		}),
+	];
+	await openHolding(page, () => rows);
+	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length} annotations`);
+	await fitted(page);
+	const list = page.getByTestId('annotation-list').getByRole('list', { name: 'Annotations' });
+	const entries = list.getByRole('listitem');
+	/** As many entries as a view of the sidebar holds and a few more each side: never the item's thousands. */
+	const DRAWN = 64;
+	const drawnNow = async () => {
+		const n = await entries.count();
+		expect(n).toBeGreaterThan(0);
+		expect(n).toBeLessThanOrEqual(DRAWN);
+	};
+	await drawnNow();
+	await expect(entries.first()).toHaveAttribute('aria-setsize', String(rows.length));
+	await expect(entries.first()).toHaveAttribute('aria-posinset', '1');
+	/** The place in the whole list of the first entry in view. */
+	const firstInView = () =>
+		list.evaluate((ul) => {
+			const top = ul.parentElement!.getBoundingClientRect().top;
+			const seen = [...ul.querySelectorAll('li')].find(
+				(li) => li.getBoundingClientRect().bottom > top + 1,
+			);
+			return Number(seen?.getAttribute('aria-posinset'));
+		});
+
+	// Halfway down: the entries there, and still only a view's worth.
+	await list.evaluate((ul) => ul.parentElement!.scrollTo(0, ul.scrollHeight / 2));
+	await expect.poll(firstInView).toBeGreaterThan(1500);
+	expect(await firstInView()).toBeLessThan(3500);
+	await drawnNow();
+	// The end: the last entry, the needle, the item's own last row.
+	await list.evaluate((ul) => ul.parentElement!.scrollTo(0, ul.scrollHeight));
+	await expect(list.getByText('the needle')).toBeInViewport();
+	await expect(entries.last()).toHaveAttribute('aria-posinset', String(rows.length));
+	await drawnNow();
+
+	// Back at the top, picking more than one keeps the list open; the needle chosen on the canvas is scrolled to.
+	await list.evaluate((ul) => ul.parentElement!.scrollTo(0, 0));
+	await expect.poll(firstInView).toBe(1);
+	await expect(list.getByText('the needle')).toHaveCount(0);
+	await entries
+		.first()
+		.getByRole('button')
+		.click({ modifiers: ['Control'] });
+	await clickImage(page, { x: 130, y: 130 });
+	await expect(list.getByText('the needle')).toBeInViewport();
+	await drawnNow();
+
+	// A box drawn is the list's new last entry.
+	await page.keyboard.press('Escape');
+	await drawBox(page, { x: 110, y: 20 }, { x: 150, y: 60 });
+	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length + 1} annotations`);
+	const back = page.getByRole('button', { name: 'Back to list' });
+	if (await back.isVisible()) await back.click();
+	await list.evaluate((ul) => ul.parentElement!.scrollTo(0, ul.scrollHeight));
+	await expect(entries.last()).toHaveAttribute('aria-posinset', String(rows.length + 1));
+	await expect(entries.last()).toHaveAttribute('aria-setsize', String(rows.length + 1));
+	await expect(entries.last()).not.toContainText('the needle');
+	await drawnNow();
+});
+
+test('name chips: at most 256 on screen and none over another, one for a group of shapes, each selecting its row when clicked without taking the focus, and none for a shape too narrow to carry one', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// 400 boxes 13 units wide, each its own class, two of them one group, and a box 4 units wide.
+	const rows: Row[] = [];
+	for (let k = 0; k < 400; k += 1)
+		rows.push(
+			shape({
+				id: `b${k}`,
+				shape_type: 'bbox',
+				x: 2 + (k % 20) * 8,
+				y: 20 + Math.floor(k / 20) * 6,
+				width: 13,
+				height: 5,
+				label: `k${k}`,
+			}),
+		);
+	const part = (id: string, x: number) =>
+		shape({ id, shape_type: 'bbox', x, y: 2, width: 13, height: 10, label: 'pair', group: 'g-1' });
+	rows.push(part('left', 2), part('right', 140));
+	rows.push(
+		shape({ id: 'narrow', shape_type: 'bbox', x: 70, y: 2, width: 4, height: 4, label: 'narrow' }),
+	);
+	await openHolding(page, () => rows);
+	await fitted(page);
+	// At 5 CSS pixels a unit, every box is 65 pixels wide, 40 apart, and the narrow one 20.
+	await stageView(page, { zoom: 5, panX: 0, panY: 0 });
+	// The chips chosen for this view, not those of a view before it still waiting for an idle moment.
+	await runIdle(page);
+	const chips = page.getByTestId('name-chip');
+	await expect(chips).toHaveCount(256);
+	await expect(chips.filter({ hasText: /^pair$/ })).toHaveCount(1);
+	await expect(chips.filter({ hasText: 'narrow' })).toHaveCount(0);
+	await expectNoChipOverlaps(page);
+
+	// Packed closer, at 4 pixels a unit, boxes 32 pixels apart: a chip wider than that, which would cover the one kept
+	// before it, is left out.
+	await stageView(page, { zoom: 4, panX: 0, panY: 0 });
+	await runIdle(page);
+	await expect.poll(() => chips.count()).toBeGreaterThan(0);
+	await expectNoChipOverlaps(page);
+	await stageView(page, { zoom: 5, panX: 0, panY: 0 });
+	await runIdle(page);
+	await expect(chips).toHaveCount(256);
+
+	// The inspector names the row selected by its number in the table; a chip clicked takes no focus.
+	const detail = page.getByTestId('annotation-detail');
+	const chip = chips.filter({ hasText: /^k37$/ });
+	await chip.click();
+	await expect(detail).toContainText(/#38\b/);
+	expect(
+		await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? null),
+	).not.toBe('name-chip');
+	await chips.filter({ hasText: /^pair$/ }).click();
+	await expect(detail).toContainText(/#401\b/);
+	// A drawing tool draws over a chip: the chips take no pointer then.
+	await page.keyboard.press('b');
+	await expect(chips.first()).toHaveCSS('pointer-events', 'none');
+});
+
+test('name chips are chosen for a new view while the page stays busy after a zoom, within the bound on the wait for an idle moment', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const rows: Row[] = Array.from({ length: 12 }, (_, k) =>
+		shape({
+			id: `b${k}`,
+			shape_type: 'bbox',
+			x: 2 + (k % 4) * 30,
+			y: 20 + Math.floor(k / 4) * 20,
+			width: 20,
+			height: 8,
+			label: `k${k}`,
+		}),
+	);
+	await openHolding(page, () => rows);
+	await fitted(page);
+	// At a fifth of a CSS pixel a unit every box is 4 pixels wide: too narrow to carry a chip.
+	await stageView(page, { zoom: 0.2, panX: 0, panY: 0 });
+	await runIdle(page);
+	const chips = page.getByTestId('name-chip');
+	await expect(chips).toHaveCount(0);
+
+	// Zoomed in, and from that same task on the page runs back-to-back tasks of 40 ms each for 2.5 s, leaving no idle
+	// moment: the chips are chosen while it is still busy, and the page says whether they came then.
+	await page.mouse.move(0, 0);
+	await page.evaluate(() => {
+		const state = { busy: true, chipsWhileBusy: null as boolean | null };
+		(globalThis as unknown as { busyPage: typeof state }).busyPage = state;
+		const layer = document.querySelector('[data-testid="name-chips"]');
+		if (!layer) throw new Error('the page has no name chips layer');
+		new MutationObserver((_, observer) => {
+			if (layer.querySelectorAll('[data-testid="name-chip"]').length === 0) return;
+			state.chipsWhileBusy = state.busy;
+			observer.disconnect();
+		}).observe(layer, { childList: true, subtree: true });
+		const set = (
+			globalThis as unknown as { __workbenchStageView: (v: unknown) => number }
+		).__workbenchStageView({ zoom: 5, panX: 0, panY: 0 });
+		if (set !== 1) throw new Error('the view was not set');
+		const until = performance.now() + 2500;
+		const channel = new MessageChannel();
+		const spin = (): void => {
+			const end = performance.now() + 40;
+			while (performance.now() < end);
+			if (performance.now() < until) channel.port2.postMessage(0);
+			else state.busy = false;
+		};
+		channel.port1.onmessage = spin;
+		spin();
+	});
+	const busyPage = () =>
+		page.evaluate(
+			() =>
+				(globalThis as unknown as { busyPage: { busy: boolean; chipsWhileBusy: boolean | null } })
+					.busyPage,
+		);
+	await expect.poll(async () => (await busyPage()).busy, { timeout: 15_000 }).toBe(false);
+	expect((await busyPage()).chipsWhileBusy).toBe(true);
+	await expect(chips).toHaveCount(12);
+});
+
+test('on a busy page name chips are not chosen in the middle of a gesture that keeps moving the view, but after its last move', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const rows: Row[] = Array.from({ length: 12 }, (_, k) =>
+		shape({
+			id: `b${k}`,
+			shape_type: 'bbox',
+			x: 2 + (k % 4) * 30,
+			y: 20 + Math.floor(k / 4) * 20,
+			width: 20,
+			height: 8,
+			label: `k${k}`,
+		}),
+	);
+	await openHolding(page, () => rows);
+	await fitted(page);
+	await stageView(page, { zoom: 0.2, panX: 0, panY: 0 });
+	await runIdle(page);
+	await expect(page.getByTestId('name-chip')).toHaveCount(0);
+
+	// Back-to-back tasks of 40 ms for 2.5 s, the first 1.2 s of them each moving the view a pixel, as a pan does: the
+	// page says whether the chips came while the view was still moving, and whether they came while it was busy.
+	await page.mouse.move(0, 0);
+	await page.evaluate(() => {
+		const state = {
+			busy: true,
+			moving: true,
+			chips: null as null | { moving: boolean; busy: boolean },
+		};
+		(globalThis as unknown as { busyPage: typeof state }).busyPage = state;
+		const layer = document.querySelector('[data-testid="name-chips"]');
+		if (!layer) throw new Error('the page has no name chips layer');
+		new MutationObserver((_, observer) => {
+			if (layer.querySelectorAll('[data-testid="name-chip"]').length === 0) return;
+			state.chips = { moving: state.moving, busy: state.busy };
+			observer.disconnect();
+		}).observe(layer, { childList: true, subtree: true });
+		const view = (globalThis as unknown as { __workbenchStageView: (v: unknown) => number })
+			.__workbenchStageView;
+		const start = performance.now();
+		const channel = new MessageChannel();
+		let panX = 0;
+		const spin = (): void => {
+			const now = performance.now();
+			if (now - start < 1200) {
+				panX -= 1;
+				if (view({ zoom: 5, panX, panY: 0 }) !== 1) throw new Error('the view was not set');
+			} else state.moving = false;
+			const end = performance.now() + 40;
+			while (performance.now() < end);
+			if (performance.now() - start < 2500) channel.port2.postMessage(0);
+			else state.busy = false;
+		};
+		channel.port1.onmessage = spin;
+		spin();
+	});
+	const busyPage = () =>
+		page.evaluate(
+			() =>
+				(
+					globalThis as unknown as {
+						busyPage: { busy: boolean; chips: null | { moving: boolean; busy: boolean } };
+					}
+				).busyPage,
+		);
+	await expect.poll(async () => (await busyPage()).busy, { timeout: 15_000 }).toBe(false);
+	expect((await busyPage()).chips).toEqual({ moving: false, busy: true });
+});
+
+/** No two name chips on screen share a pixel, once the chips the view's last change chose are drawn. */
+async function expectNoChipOverlaps(page: Page): Promise<void> {
+	const overlapping = async () => {
+		const boxes = await page
+			.getByTestId('name-chip')
+			.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+		const pairs: string[] = [];
+		for (let i = 0; i < boxes.length; i += 1)
+			for (let j = i + 1; j < boxes.length; j += 1) {
+				const a = boxes[i]!;
+				const b = boxes[j]!;
+				if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
+					pairs.push(`${i} and ${j}`);
+			}
+		return pairs;
+	};
+	await expect.poll(overlapping).toEqual([]);
+}
+
+test('a selected box’s handle where another shape’s name chip would sit is cleared of that chip at once and takes the drag, and no chip takes the pointer while a press runs, until its release or the window losing focus', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// At 2 CSS pixels a unit, B's chip sits 7 to 25 pixels above B's top left, at A's bottom-right corner.
+	const A = { x: 40, y: 40, width: 40, height: 30 };
+	await openHolding(page, () => [
+		shape({ id: 'a', shape_type: 'bbox', ...A, label: 'figure' }),
+		shape({ id: 'b', shape_type: 'bbox', x: 75, y: 78, width: 40, height: 30, label: 'caption' }),
+	]);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0, panY: 0 };
+	const at = await stageView(page, view);
+	const point = (x: number, y: number) => ({ x: at.x + x * view.zoom, y: at.y + y * view.zoom });
+	const chips = page.getByTestId('name-chip');
+	await expect(chips.filter({ hasText: 'caption' })).toHaveCount(1);
+	// The chips' idle choice held: what the selection takes away goes at once, not when the app is next idle.
+	const holdIdle = (hold: boolean) =>
+		page.evaluate(
+			(on) =>
+				(
+					globalThis as unknown as { __workbenchHoldFolds: (hold: boolean) => void }
+				).__workbenchHoldFolds(on),
+			hold,
+		);
+	await holdIdle(true);
+	const middle = point(A.x + A.width / 2, A.y + A.height / 2);
+	await page.mouse.click(middle.x, middle.y);
+	await expect(page.getByTestId('annotation-detail')).toContainText('figure');
+	// Selected, A's handles are clear: B's chip, which would cover the bottom-right one, is left out.
+	await expect(chips.filter({ hasText: 'caption' })).toHaveCount(0);
+	await expect(chips.filter({ hasText: 'figure' })).toHaveCount(1);
+	await holdIdle(false);
+	const handle = point(A.x + A.width, A.y + A.height);
+	const to = point(A.x + A.width + 10, A.y + A.height + 5);
+	await page.mouse.move(handle.x, handle.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 4 });
+	await expect(chips.first()).toHaveCSS('pointer-events', 'none');
+	await page.mouse.up();
+	await expect(chips.first()).toHaveCSS('pointer-events', 'auto');
+	// A press whose release the window never sees (it lost the focus meanwhile) leaves the chips taking the pointer.
+	const empty = point(10, 150);
+	await page.mouse.move(empty.x, empty.y);
+	await page.mouse.down();
+	await expect(chips.first()).toHaveCSS('pointer-events', 'none');
+	await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+	await expect(chips.first()).toHaveCSS('pointer-events', 'auto');
+	await page.mouse.up();
+	await expect(page.getByTestId('annotate-status')).toContainText('unsaved');
+	const sent = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const { geometry } = (await sent).postDataJSON() as {
+		geometry: { id: string; width: number; height: number }[];
+	};
+	expect(
+		geometry.map(({ id, width, height }) => [id, Math.round(width), Math.round(height)]),
+	).toEqual([['a', 50, 35]]);
+});
+
+test('a relabelled shape’s name chip says its new class whatever the layers are grouped by', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openHolding(page, () => [
+		shape({ id: 'c', shape_type: 'bbox', x: 40, y: 40, width: 60, height: 40, label: 'caption' }),
+	]);
+	await fitted(page);
+	await page.getByLabel('Group annotations by column').click();
+	await page.getByRole('option', { name: 'status', exact: true }).click();
+	const chips = page.getByTestId('name-chip');
+	await expect(chips).toHaveText(['caption']);
+	await clickImage(page, { x: 70, y: 60 });
+	await expect(page.getByTestId('annotation-detail')).toContainText('caption');
+	await page.keyboard.press('1');
+	await expect(chips).toHaveText(['figure']);
+});
+
+test('compare draws the other version’s shapes under the item’s own, each coloured from the style table by how it pairs: one only it has, one that differs, one alike', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Reviewer');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	await page.goto('/projects/pages/tasks/pagesg-r1?project=pages');
+	await ready(page);
+	await fitted(page);
+	await page.getByTestId('compare-version').selectOption('pagesg-r2');
+	await expect(page.getByTestId('compare-summary')).toHaveText('6 differences · 2 alike');
+	await stageAlone(page);
+	const view = { zoom: 4, panX: 4, panY: 4 };
+	const at = await stageView(page, view);
+	const pixel = (x: number, y: number) =>
+		pixelAt(page, at.x + view.panX + x * view.zoom, at.y + view.panY + y * view.zoom);
+	/** A compared stroke at 0.95 over white, its colour `rgb`, within a few steps. */
+	const stroke = (rgb: Rgb): Rgb => rgb.map((c) => Math.round(255 * 0.05 + c * 0.95)) as Rgb;
+	const near = (a: Rgb, b: Rgb) => Math.max(...a.map((c, i) => Math.abs(c - b[i]!))) <= 24;
+	// Theirs alone: the box at 100, 10 the item has not, amber, on its top edge.
+	await expect.poll(async () => near(await pixel(120, 10), stroke([0xf5, 0x9e, 0x0b]))).toBe(true);
+	// Alike: their figure a unit right of the item's, grey, on its left edge; the item's own left edge is not grey.
+	expect(near(await pixel(11, 30), stroke([0x94, 0xa3, 0xb8]))).toBe(true);
+	expect(near(await pixel(10, 30), stroke([0x94, 0xa3, 0xb8]))).toBe(false);
+	expect(near(await pixel(10, 30), [255, 255, 255])).toBe(false);
+	// Differs: their mark a unit right of the item's, pink, on the right of its ring.
+	const ring = 4 / view.zoom;
+	expect(near(await pixel(31 + ring, 130), stroke([0xdb, 0x27, 0x77]))).toBe(true);
 });

@@ -20,6 +20,7 @@ import {
 	type FilmState,
 	type Seen,
 } from '../e2e/films';
+import { ipc } from '../e2e/mock-annotations';
 import { copyReadings } from '../e2e/readings';
 import { person, signIn } from '../e2e/session';
 
@@ -344,6 +345,161 @@ function pacedSince(state: FilmState, from: number) {
 		fedMiBPerFrame: fed,
 	};
 }
+
+/** `tracks` tracks of `keyframes` keyframes each over the 150 frames of `hd.mp4` (1920 × 1080, 1/30), wandering over
+ *  the picture: the rows the annotator would answer, built here. */
+function trackRows(tracks: number, keyframes: number) {
+	const rows = [];
+	for (let t = 0; t < tracks; t += 1)
+		for (let k = 0; k < keyframes; k += 1) {
+			const frame = Math.floor((149 * k) / Math.max(1, keyframes - 1));
+			rows.push({
+				id: `t${t}k${k}`,
+				shape_type: 'bbox',
+				x: ((t * 97 + k * 13) % 1700) + 10,
+				y: ((t * 53 + k * 7) % 900) + 10,
+				width: 40 + (t % 7) * 10,
+				height: 30 + (t % 5) * 10,
+				rotation: 0,
+				polygon: [],
+				time_start: frame,
+				time_end: frame,
+				time_base_num: 1,
+				time_base_den: 30,
+				text: '',
+				parent_id: '',
+				char_start: null,
+				char_end: null,
+				label: 'cart',
+				status: 'accepted',
+				source: 'human',
+				reviewer: '',
+				confidence: null,
+				uncertainty: null,
+				model_version: '',
+				group: `trk-${t}`,
+				metadata: '',
+				links: '',
+			});
+		}
+	return rows;
+}
+
+test('tracks', async ({ page }) => {
+	// Every write into a storage buffer (records, style tables), and the long animation frames with their scripts.
+	await page.addInitScript(() => {
+		const seen = { storageCalls: 0, storageBytes: 0, longFrames: [] as unknown[] };
+		Object.assign(window, { __tracks: seen });
+		const write = GPUQueue.prototype.writeBuffer;
+		GPUQueue.prototype.writeBuffer = function (this: GPUQueue, ...args: Parameters<typeof write>) {
+			const [buffer, , data, dataOffset, size] = args;
+			if (buffer.usage & GPUBufferUsage.STORAGE) {
+				seen.storageCalls += 1;
+				seen.storageBytes += size ?? data.byteLength - (dataOffset ?? 0);
+			}
+			return write.apply(this, args);
+		} as typeof write;
+		new PerformanceObserver((list) => {
+			for (const entry of list.getEntries()) {
+				const frame = entry as PerformanceEntry & {
+					blockingDuration: number;
+					renderStart: number;
+					styleAndLayoutStart: number;
+					scripts: { sourceURL: string; duration: number; invoker: string }[];
+				};
+				seen.longFrames.push({
+					at: frame.startTime,
+					ms: frame.duration,
+					blockingMs: frame.blockingDuration,
+					renderStartMs: frame.renderStart - frame.startTime,
+					styleAndLayoutMs:
+						frame.styleAndLayoutStart > 0
+							? frame.startTime + frame.duration - frame.styleAndLayoutStart
+							: 0,
+					scripts: frame.scripts.map((x) => ({
+						url: x.sourceURL,
+						ms: x.duration,
+						invoker: x.invoker,
+					})),
+				});
+			}
+		}).observe({ type: 'long-animation-frame', buffered: false });
+	});
+	type Seen = { storageCalls: number; storageBytes: number; longFrames: { at: number }[] };
+	const seen = () => page.evaluate(() => (window as unknown as { __tracks: Seen }).__tracks);
+	const cases: Record<string, unknown> = {};
+	for (const [tracks, keyframes] of [
+		[20, 30],
+		[1000, 100],
+	] as const) {
+		await serveTestFilm(page, 'hd.mp4', '1/30');
+		const labels = Buffer.from(ipc(trackRows(tracks, keyframes), [], { time_base: '1/30' }));
+		await page.route('**/api/annotations/**', async (route) => {
+			if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
+				return route.fallback();
+			await route.fulfill({
+				body: labels,
+				headers: {
+					'content-type': 'application/vnd.apache.arrow.stream',
+					'x-annotations-version': '0',
+				},
+			});
+		});
+		await page.goto(`${FILM_TASK}&perf=1`);
+		await expect(filmFrame(page)).toHaveAttribute('data-path', 'decoded', { timeout: 120_000 });
+		await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true', {
+			timeout: 120_000,
+		});
+		await frameDrawn(page, 120_000);
+		await settled(page);
+		await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+		// The readout's window emptied by frames that copy nothing, then the film played once from its start to its end
+		// (149 frames): the window's distributions are of the playing frames and those empty ones alone, none of the
+		// opening's.
+		await emptyWindow(page);
+		const before = await seen();
+		const since = await page.evaluate(() => performance.now());
+		const start = await filmState(page);
+		await page.keyboard.press(' ');
+		await page.getByTestId('film-clock').evaluate(
+			(el: HTMLMediaElement) =>
+				new Promise<void>((done) => {
+					if (el.ended) done();
+					else el.addEventListener('ended', () => done(), { once: true });
+				}),
+		);
+		const after = await seen();
+		const end = await filmState(page);
+		const canvas = await videoCanvas(page);
+		cases[`${tracks} tracks of ${keyframes} keyframes`] = {
+			rows: tracks * keyframes,
+			framesDrawn: end.drawnPlaying - start.drawnPlaying,
+			framesSkipped: end.skipped - start.skipped,
+			cpuMs: canvas.cpuMs,
+			budgetCpuP99Ms: 1,
+			prepareMs: canvas.phases.prepare.ms,
+			uploadMs: canvas.phases.upload.ms,
+			encodeMs: canvas.phases.encode.ms,
+			uploadCallsPerFrame: canvas.phases.upload.calls,
+			uploadBytesPerFrame: canvas.phases.upload.bytes,
+			storageWrites: {
+				calls: after.storageCalls - before.storageCalls,
+				bytes: after.storageBytes - before.storageBytes,
+			},
+			drawn: canvas.drawn,
+			longAnimationFrames: after.longFrames
+				.slice(before.longFrames.length)
+				.filter((f) => f.at >= since),
+		};
+		await leaveFilm(page);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	}
+	write(
+		'tracks',
+		'hd.mp4 (1920 × 1080, 150 frames at 30 a second) played once from its start to its end, after frames that copy nothing emptied the readout’s window, with 20 tracks of 30 keyframes, then 1,000 of 100, the rows built in the test: the video canvas’s CPU a frame (prepare + upload + encode) over its window, its uploads a frame, the writes into storage buffers while it played (records and style tables; the playhead is a uniform), what it drew, and the long animation frames with their scripts',
+		{ cases },
+	);
+});
 
 test('refill', async ({ page }) => {
 	test.skip(FILM === undefined, 'PERF_FILM names no film');

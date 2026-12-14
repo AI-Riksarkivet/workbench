@@ -1,6 +1,6 @@
 /** The ONE shape vocabulary, and the translation from the engine's tool names into it.
  *
- * THE BUG THIS EXISTS TO KILL. The PixiJS engine names its committed shapes after its TOOLS —
+ * THE BUG THIS EXISTS TO KILL. The canvas engine names its committed shapes after its TOOLS —
  * `rect`, `point`, `line`, `polygon`, `mask` — while the annotator service types a draft against
  * `bbox | polygon | mask | segment | tag | text`. Only `polygon` and `mask` appear in both, so five
  * of the seven drawing tools produced a draft the service could not accept, and the shipped default

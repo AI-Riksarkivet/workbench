@@ -117,7 +117,7 @@ Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. T
    points into arrays sized to the manifest's rows, at the chunk's place in the manifest's order, or, past what a page
    reads whole, after the sample in an arena of bounded size (§8.9).
 6. Browser → GPU (`app/atlas/gpu-scatter.svelte`): positions interleaved, colours expanded to RGBA, state padded, each
-   through `writeVertices`, a raw `device.queue.writeBuffer` (`app/gpu/webgpu.ts`).
+   through `writeBytes`, a raw `device.queue.writeBuffer` (`app/gpu/webgpu.ts`).
 7. Thumbnails: signed media links in batches of 48, `createImageBitmap(blob, {resizeWidth: 128})`, copied into one
    128×128×256 `texture_2d_array`, an LRU of tiles (`app/atlas/atlas-thumb-loader.ts`, `atlas-thumb-layer.ts`).
 
@@ -130,7 +130,7 @@ a new table version refetches only the chunks of the fragments it changed (§8).
    (`viewer/api/v1/endpoints/graph.py`) and answered `{nodes, edges}` as JSON; a plain table's graph and tree are
    `ds.take` over an evenly spaced sample, then `to_pylist`, then strict JSON (`viewer/services/derived_views.py`).
 2. Browser: JSON → per-node JS objects for d3-force → `Float32Array` x, y, size and a `Uint32Array` of edge pairs
-   (`app/graph/force-layout.ts`) → re-packed per attribute → `writeVertices` (`app/graph/gpu-graph.svelte`).
+   (`app/graph/force-layout.ts`) → re-packed per attribute → `writeBytes` (`app/graph/gpu-graph.svelte`).
 3. Tree: JSON → DOM/SVG treemap (no GPU).
 
 ### 1.6 A media file → pixels
@@ -179,7 +179,7 @@ The workbench consumes no lakehouse event (ADR 0025).
 | Wire | | nothing is streamed; one buffered body per answer; no batch boundary a client could cache or evict by |
 | Browser decode | atlas: `toArray()` views; labels: the `Table` is kept | search hits and lasso: an object per row; labels: per-vertex polygon reads, string columns undictionaried |
 | Browser store | versions are in cache keys (ETag, `version=` in derived reads) | no columnar store, no chunk identity, no budget, no eviction; each panel holds its own copy |
-| Store → GPU | atlas: one repack, raw `writeBuffer`; rects and graph: typed arrays | labels go through pixi `Graphics`; the time strip rebuilds all rectangles each draw |
+| Store → GPU | atlas: one repack, raw `writeBuffer`; rects and graph: typed arrays | labels were drawn through pixi `Graphics`, and the time strip rebuilt all its rectangles each draw (both since drawn on TypeGPU: `docs/design/renderer.md`, #66 to #71) |
 | Edits | the label table is immutable and appended to; the save is a delta under a revision | an append re-caches the whole table; a saved table is re-read whole |
 | Updates | labels: an event names an id and a revision, the client re-reads | lakehouse data: none |
 

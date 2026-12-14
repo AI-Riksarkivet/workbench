@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import { boundsFromPolygon } from '../interaction/geometry.js';
 import {
 	type CommitShape,
@@ -12,7 +12,7 @@ const MIN_LEN_SQ = 16; // 4px² minimum line length
 /** Line — press-drag-release to draw a straight 2-point open line. */
 export class LineTool implements Tool {
 	readonly name = 'line';
-	readonly preview: Graphics;
+	private readonly preview: Draft;
 	private ctx: InteractionContext;
 	private drawing = false;
 	private x0 = 0;
@@ -22,9 +22,7 @@ export class LineTool implements Tool {
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
-		this.preview = new Graphics();
-		this.preview.label = 'line-tool-preview';
-		ctx.app.stage.addChild(this.preview);
+		this.preview = ctx.draft();
 	}
 
 	onPointerDown(x: number, y: number): boolean {
@@ -37,12 +35,7 @@ export class LineTool implements Tool {
 	onPointerMove(x: number, y: number): void {
 		if (!this.drawing) return;
 		this.preview.clear();
-		this.preview.moveTo(this.x0, this.y0);
-		this.preview.lineTo(x, y);
-		this.preview.stroke({
-			color: STROKE_COLOR,
-			width: 2 / this.ctx.getViewportScale(),
-		});
+		this.preview.polyline([this.x0, this.y0, x, y], false, { stroke: STROKE_COLOR, width: 2 });
 		this.ctx.requestRender();
 	}
 
@@ -81,6 +74,6 @@ export class LineTool implements Tool {
 	}
 
 	destroy(): void {
-		this.preview.destroy();
+		this.preview.clear();
 	}
 }

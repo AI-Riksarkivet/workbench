@@ -1,20 +1,20 @@
 import type { BadgeVariant } from '@riksarkivet/ui/badge';
+import type { StatusMarkTone } from '@riksarkivet/ui/status-mark';
 
-/** Shared status → style map for the review surfaces (list, table, detail). Kept tiny and in
- *  one place so the dot and the badge never disagree, and expressed in the estate's SEMANTIC
- *  tokens (success / warning / destructive / primary), which carry a correct value in both themes. */
-export function statusDot(status: string): string {
+/** Shared status → style map for the review surfaces (list, table, detail). Kept tiny and in one place so the mark and
+ *  the badge never disagree: the tone of a status's `StatusMark`, from the design system's status tones. */
+export function statusTone(status: string): StatusMarkTone {
 	switch (status) {
 		case 'accepted':
-			return 'bg-success';
+			return 'success';
 		case 'rejected':
-			return 'bg-destructive';
+			return 'destructive';
 		case 'prediction':
-			return 'bg-warning';
+			return 'warning';
 		case 'reviewed':
-			return 'bg-primary';
+			return 'accent';
 		default:
-			return 'bg-muted-foreground';
+			return 'neutral';
 	}
 }
 

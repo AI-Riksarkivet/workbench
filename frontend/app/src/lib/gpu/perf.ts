@@ -183,9 +183,9 @@ const STALLS =
 const STORE =
 	'the page’s one store of Arrow answers: bytes are the response bodies its entries lie on (each counted once however many entries share it) and what was derived from them, an entry is one answer (its kind, its address and its version), held while a view shows it; decodes count the answers decoded (one under a version the store holds is not decoded again); evictions count the entries dropped past the budget, the least recently used that no view held';
 const SPANS =
-	'not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. On pixi the fills are drawn by the frame the outlines are, so the two marks are one moment';
+	'not frames: an open runs from the label table’s bytes arriving to the canvas settled, through its marks; an edit from a pointer-up on the canvas (the event’s own time) to the submission of the frame that rebuilt for what that release changed, with that frame’s cost; a rebuild for any other cause (a key, a reload, a playhead, a moved view) is no edit. The first frame draws the picture and every outline; the polygon fills are cut in a task after it and are ready with the frame that draws them';
 const OFF_FRAME =
-	'work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a mask, a picture, an atlas picture), worker jobs, tile fetches (an atlas picture’s download)';
+	'work done off the frame, each kind with how many and how long each took from its start to its result: image decodes (createImageBitmap of a picture, an atlas picture), worker jobs (a batch of brush masks painted), tile fetches (an atlas picture’s download)';
 const LONG_FRAMES =
 	'the browser’s long-animation-frame entries (it reports a frame from 50 ms), each with the scripts behind it';
 const ANIMATION_FRAMES =
@@ -283,10 +283,14 @@ const host: MeterHost = {
 	},
 };
 
-/** A meter for the canvas `name` while the readout is on; null, and nothing made, while it is off. */
-export function perfMeter(name: string): FrameMeter | null {
+/** A meter for the canvas `name` while the readout is on; null, and nothing made, while it is off. `rebuilds`: the
+ *  canvas counts the frames it builds its geometry again for, from its first. */
+export function perfMeter(
+	name: string,
+	{ rebuilds = false }: { rebuilds?: boolean } = {},
+): FrameMeter | null {
 	if (state === null) return null;
-	const meter = new FrameMeter(name, host);
+	const meter = new FrameMeter(name, host, rebuilds);
 	state.live.add(meter);
 	return meter;
 }
@@ -354,28 +358,6 @@ export function perfWorked(kind: WorkKind, began: number): void {
 	if (began < 0 || state === null) return;
 	state.workCounts[kind] += 1;
 	state.work[kind].push(performance.now() - began);
-}
-
-/**
- * The adapter and device a pixi stage is handed (`Application.init`'s `gpu`) while the readout is on: what pixi asks
- * for itself (`GpuDeviceSystem._createDeviceAndAdaptor` in pixi 8.19: the default adapter, and of the texture-compression
- * features the ones it offers) and `timestamp-query` where it offers that, which pixi never asks for. Null while the
- * readout is off or no adapter is found, and pixi makes its device itself as ever.
- */
-export async function pixiTimedGpu(): Promise<{ adapter: GPUAdapter; device: GPUDevice } | null> {
-	if (!enabled || !navigator.gpu) return null;
-	const adapter = await navigator.gpu.requestAdapter();
-	if (adapter === null) return null;
-	const wanted: GPUFeatureName[] = [
-		'texture-compression-bc',
-		'texture-compression-astc',
-		'texture-compression-etc2',
-		'timestamp-query',
-	];
-	const device = await adapter.requestDevice({
-		requiredFeatures: wanted.filter((feature) => adapter.features.has(feature)),
-	});
-	return { adapter, device };
 }
 
 /** Every canvas's readings on the page, with the page's own and the browser's; null while the readout is off. */

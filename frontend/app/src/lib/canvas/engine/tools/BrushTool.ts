@@ -1,7 +1,7 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import { type CommitShape, type InteractionContext, type Tool } from '../interaction/types.js';
 import { boundsFromPolygon, simplifyPath, traceMaskContour } from '../interaction/geometry.js';
-import { MAX_MASK_SIDE, encodeMask } from '../mask-rle.js';
+import { MAX_MASK_SIDE, encodeMask } from '#lib/gpu/labels/mask-rle.ts';
 
 interface Stroke {
 	erase: boolean;
@@ -23,15 +23,15 @@ const ERASE_COLOR = 0xef4444;
  *
  * The mask raster is rendered with a 2D offscreen canvas (deterministic
  * source-over / destination-out compositing) and committed as the run lengths
- * of the bounding-box crop (`../mask-rle.ts`), a pixel in it wherever the brush
+ * of the bounding-box crop (`#lib/gpu/labels/mask-rle.ts`), a pixel in it wherever the brush
  * touched it (alpha not zero). The crop is kept within the picture, and one wider
  * or taller than a mask may be (`MAX_MASK_SIDE`) is refused with `onRefuse`'s
  * words rather than committed, since the annotator would refuse every save that
- * carried it. Live preview uses a Pixi stroke.
+ * carried it. The live preview is the strokes drawn as the stage's own draft, as wide as the brush on the picture.
  */
 export class BrushTool implements Tool {
 	readonly name = 'brush';
-	readonly preview: Graphics;
+	private readonly preview: Draft;
 	/** Brush radius in world (image) units. */
 	radius = 10;
 	/** Eraser sub-mode (Alt held also erases). */
@@ -53,9 +53,7 @@ export class BrushTool implements Tool {
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
-		this.preview = new Graphics();
-		this.preview.label = 'brush-tool-preview';
-		ctx.app.stage.addChild(this.preview);
+		this.preview = ctx.draft();
 	}
 
 	onPointerDown(x: number, y: number): boolean {
@@ -98,7 +96,7 @@ export class BrushTool implements Tool {
 	}
 
 	destroy(): void {
-		this.preview.destroy();
+		this.preview.clear();
 	}
 
 	private bounds(): { x: number; y: number; w: number; h: number } | null {
@@ -236,17 +234,18 @@ export class BrushTool implements Tool {
 		for (const s of this.strokes) {
 			const color = s.erase ? ERASE_COLOR : ADD_COLOR;
 			if (s.pts.length >= 4) {
-				this.preview.poly(s.pts, false);
-				this.preview.stroke({
-					color,
+				this.preview.polyline(s.pts, false, {
+					stroke: color,
+					strokeAlpha: 0.3,
 					width: this.radius * 2,
-					alpha: 0.3,
-					cap: 'round',
-					join: 'round',
+					imageUnits: true,
 				});
 			} else {
-				this.preview.circle(s.pts[0]!, s.pts[1]!, this.radius);
-				this.preview.fill({ color, alpha: 0.3 });
+				this.preview.circle(s.pts[0]!, s.pts[1]!, this.radius, {
+					fill: color,
+					fillAlpha: 0.3,
+					imageUnits: true,
+				});
 			}
 		}
 		this.ctx.requestRender();

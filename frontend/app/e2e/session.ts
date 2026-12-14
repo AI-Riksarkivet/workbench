@@ -17,13 +17,6 @@ import { EDGE } from './ports';
  */
 const ALLOWED_WARNINGS: readonly { text: RegExp; why: string; project?: string }[] = [
 	{
-		text: /^WebGPU canvas configured with a different format than is preferred by this device \("rgba8unorm"\)/,
-		why:
-			'Chromium, about pixi 8.19 configuring its canvas as bgra8unorm (GpuRenderTargetAdaptor.mjs:178) and building ' +
-			'every pipeline for that format (GpuStateSystem.mjs:23): the suite’s SwiftShader adapter prefers rgba8unorm, ' +
-			'where a desktop GPU prefers bgra8unorm and Chromium says nothing',
-	},
-	{
 		text: /^No available adapters\.$/,
 		project: 'no-webgpu',
 		why:

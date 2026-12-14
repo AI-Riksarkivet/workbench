@@ -135,6 +135,35 @@ def test_deleting_a_shape_takes_its_links_and_a_link_to_a_shape_the_work_lacks_i
     assert (dangling.status_code, dangling.json()["detail"]) == (400, "link(s) name shape(s) ['a'] this task's work does not hold")
 
 
+def test_a_deleted_shape_brought_back_by_a_later_save_is_taken_and_keeps_when_it_was_drawn_and_its_import_flag(work_client: TestClient) -> None:
+    """The canvas's undo of a deleted shape saves it again as a new shape by its own id: the id is free once deleted, so
+    the save is taken, and the shape keeps the instant it was first drawn and the ``difficult`` flag its import set,
+    which no person sets on the canvas. Whoever brought it back is its reviewer."""
+    _save(work_client, 0, inserts=[{"id": "x", "shape_type": "bbox", "x": 1, "y": 2, "width": 3, "height": 4, "label": "seal"}])
+    sink = io.BytesIO()
+    with pa.ipc.new_stream(sink, (rows := pa.Table.from_pylist([{"id": "d", "shape_type": "bbox", "label": "seal", "difficult": True}])).schema) as writer:
+        writer.write_table(rows)
+    imported = work_client.post("/tasks/t1/import", content=sink.getvalue(), headers={"content-type": "application/vnd.apache.arrow.stream"})
+    assert imported.status_code == 200, imported.text
+    first = {s["shape_id"]: s for s in work_client.get("/tasks/t1/draft").json()["shapes"]}
+    _save(work_client, 2, deletes=["x", "d"])
+
+    _save(
+        work_client,
+        3,
+        inserts=[
+            {"id": "x", "shape_type": "bbox", "x": 1, "y": 2, "width": 3, "height": 4, "label": "seal"},
+            {"id": "d", "shape_type": "bbox", "label": "seal"},
+        ],
+    )
+
+    back = {s["shape_id"]: s for s in work_client.get("/tasks/t1/draft").json()["shapes"]}
+    assert sorted(back) == ["d", "x"]
+    assert (back["x"]["created_at"], back["x"]["reviewer"]) == (first["x"]["created_at"], "anon")
+    assert back["x"]["updated_at"] != first["x"]["updated_at"]
+    assert (first["d"]["difficult"], back["d"]["difficult"]) == (True, True)
+
+
 def test_the_history_lists_each_save_newest_first_and_a_past_save_reads_back_as_it_was(work_client: TestClient) -> None:
     """A past save reads back as it was, whatever the saves after it did to its rows and links: an edit, a delete, a
     relation drawn. An empty save changes nothing, so it writes nothing and takes no place in the history. Read with

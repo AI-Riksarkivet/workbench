@@ -22,8 +22,6 @@
  * - **No device.** A refusal is not kept: each canvas that was refused says so and offers Try again (`retryGpu`), which
  *   asks the browser again, and a device made on any ask sets up every surface still waiting for one, so one Try again
  *   brings every canvas back on the one device.
- *
- * The labels over the image stage's picture are still drawn by pixi, on a canvas and a device of pixi's own, until #69.
  */
 import { setGlobalJITPreference, tgpu, type TgpuRoot } from 'typegpu';
 import { perfEnabled } from '../perf.ts';
@@ -68,9 +66,14 @@ const hosted = new Set<HostedSurface>();
 
 async function makeGpu(): Promise<Gpu | Refusal> {
 	if (typeof navigator === 'undefined' || !navigator.gpu) return { reason: REASON };
+	let adapter: GPUAdapter | null;
 	try {
-		const adapter = await navigator.gpu.requestAdapter();
-		if (!adapter) return { reason: REASON };
+		adapter = await navigator.gpu.requestAdapter();
+	} catch {
+		return { reason: REASON };
+	}
+	if (!adapter) return { reason: REASON };
+	try {
 		const requiredLimits: Record<string, number> = {};
 		for (const limit of RAISED) requiredLimits[limit] = adapter.limits[limit];
 		// The performance readout's GPU time needs `timestamp-query` (`frame.ts`); asked for only while it is on, and only
@@ -85,8 +88,10 @@ async function makeGpu(): Promise<Gpu | Refusal> {
 		};
 		void device.lost.then(() => restore(gpu));
 		return gpu;
-	} catch {
-		return { reason: REASON };
+	} catch (error) {
+		// The browser has WebGPU and an adapter: what failed is this start of a device, which Try again may get past.
+		const why = error instanceof Error && error.message ? ` (${error.message})` : '';
+		return { reason: `The GPU device could not be started${why}` };
 	}
 }
 

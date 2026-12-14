@@ -711,7 +711,10 @@ function seed(sub: string): World {
 				tools: [],
 				required: false,
 				transcribe: false,
-				attributes: [{ name: 'damaged', type: 'bool', choices: [], required: false }],
+				attributes: [
+					{ name: 'damaged', type: 'bool', choices: [], required: false },
+					{ name: 'place', type: 'free', choices: [], required: false },
+				],
 			},
 			{
 				name: 'caption',
@@ -1245,8 +1248,26 @@ function recordTransition(t: Task, by: string, event: string, to: string): void 
 	t.transitions = [...(t.transitions ?? []), { at, by, event, from: t.state, to }];
 }
 
-/** What a spec changes in an item's work away from the grid: a person's `letter` tag added, or every proposal removed. */
-export type WorkElsewhere = 'tag-letter' | 'remove-proposals';
+/** What a spec changes in an item's work away from the grid: a person's `letter` tag added, every proposal removed, or
+ *  every shape relabelled `seal`. */
+export type WorkElsewhere =
+	| 'tag-letter'
+	| 'remove-proposals'
+	| 'relabel-seal'
+	| 'link-caption'
+	| 'remove-caption';
+
+const WORK_ELSEWHERE: readonly string[] = [
+	'tag-letter',
+	'remove-proposals',
+	'relabel-seal',
+	'link-caption',
+	'remove-caption',
+];
+
+/** Whether `change` names a change of an item's work a spec makes away from the grid. */
+export const isWorkElsewhere = (change: string | null): change is WorkElsewhere =>
+	change !== null && WORK_ELSEWHERE.includes(change);
 
 /** A spec's stand-in for a save to ``taskId``'s work made away from the grid (another tab, the canvas), as one revision
  *  of its own; the grid's listing is not read again. */
@@ -1265,12 +1286,32 @@ export function changeWorkElsewhere(sub: string, taskId: string, change: WorkEls
 						source: 'human',
 					},
 				]
-			: draft.rows.filter((r) => r.status !== 'prediction');
+			: change === 'relabel-seal'
+				? draft.rows.map((r) => ({ ...r, label: 'seal' }))
+				: change === 'remove-caption'
+					? draft.rows.filter((r) => r.id !== 'cap-1')
+					: change === 'link-caption'
+						? draft.rows
+						: draft.rows.filter((r) => r.status !== 'prediction');
+	const held = new Set(rows.map((r) => r.id));
+	// A relation another person drew from the caption to the figure; a shape removed takes its relations with it.
+	const links = [
+		...(change === 'link-caption'
+			? [{ name: 'caption_of', from_shape: 'cap-1', to_shape: 'fig-1' }]
+			: []),
+		...draft.links,
+	].filter((l) => held.has(l.from_shape) && held.has(l.to_shape));
 	const revision = draft.revision + 1;
-	const saved = { version: revision, timestamp: new Date().toISOString(), author: sub, rows };
+	const saved = {
+		version: revision,
+		timestamp: new Date().toISOString(),
+		author: sub,
+		rows,
+		links,
+	};
 	world.drafts.set(taskId, {
 		rows,
-		links: draft.links,
+		links,
 		revision,
 		history: [...draft.history, saved].slice(-50),
 	});

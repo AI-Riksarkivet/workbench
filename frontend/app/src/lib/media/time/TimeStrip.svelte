@@ -31,10 +31,10 @@
 		steps,
 		unitMoment,
 		unitsPerPixel,
-		words,
 		BUCKET_PARTS,
 		type Axis,
 	} from './axis.ts';
+	import { words } from '#lib/gpu/core/words.ts';
 	import { StripRenderer, type AxisUniform, type CountsRow } from './strip-renderer.ts';
 	import { clockDecimals, formatClockRange, formatClockTo } from './timeline.ts';
 	import { MICROSECONDS, secondsOf, unitAt, type TimeBase } from './time-base.ts';
@@ -147,7 +147,7 @@
 	let failure = $state<string | null>(null);
 	let colours = $state.raw<StripColours | null>(null);
 	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
-	const meter = perfMeter('time strip');
+	const meter = perfMeter('time strip', { rebuilds: true });
 
 	const wave = $derived(waveHeight);
 	const height = $derived(stripHeight(rows, wave));
@@ -849,7 +849,12 @@
 		</div>
 		{#if meter && drawable}
 			<!-- Top right, over the ruler: the zoomed stretch's label moves left of it while it is shown. -->
-			<PerfReadout {meter} class={`absolute top-0 z-20 ${zoomed ? 'right-24' : 'right-1'}`} />
+			<!-- The panel is kept within the page's content, beside the canvas the strip is part of, never under the sidebar. -->
+			<PerfReadout
+				{meter}
+				within={host?.closest('#main-content') ?? null}
+				class={`absolute top-0 z-20 ${zoomed ? 'right-24' : 'right-1'}`}
+			/>
 		{/if}
 	</div>
 </div>

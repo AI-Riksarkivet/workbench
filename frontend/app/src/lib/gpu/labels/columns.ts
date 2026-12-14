@@ -1,4 +1,4 @@
-import { DataType, type Data, type Table, type Vector } from 'apache-arrow';
+import { DataType, Table, type Data, type Vector } from 'apache-arrow';
 
 /**
  * A task's label table read as columns (`docs/design/renderer.md` §2.5): each column once, in bulk, from its Arrow
@@ -35,9 +35,11 @@ export interface LabelColumns {
 	y: Float32Array;
 	width: Float32Array;
 	height: Float32Array;
+	/** A box's turn about its centre, in radians; 0 for none. */
+	rotation: Float32Array;
 	polygon: PolygonColumn;
 	id: TextColumn;
-	/** A brush mask's run lengths (COCO's compressed string, `#lib/canvas/engine/mask-rle.ts`) and the rows and columns
+	/** A brush mask's run lengths (COCO's compressed string, `./mask-rle.ts`) and the rows and columns
 	 *  of the picture they cover, 0 where a row states none. */
 	mask: TextColumn;
 	maskHeight: Int32Array;
@@ -74,6 +76,7 @@ export function readLabelColumns(table: Table): LabelColumns {
 		y: readFloats(table.getChild('y'), numRows),
 		width: readFloats(table.getChild('width'), numRows),
 		height: readFloats(table.getChild('height'), numRows),
+		rotation: readFloats(table.getChild('rotation'), numRows),
 		polygon: readPolygons(table.getChild('polygon'), numRows),
 		id: readText(table.getChild('id'), numRows, 'id'),
 		mask: readText(table.getChild('mask'), numRows, 'mask'),
@@ -182,7 +185,7 @@ function isText(type: DataType): boolean {
  * column's rows each its word's bytes. No column reads as every row null; a column of any other type is refused, by
  * name, rather than read as nothing.
  */
-function readText(vector: Vector | null, numRows: number, name: string): TextColumn {
+export function readText(vector: Vector | null, numRows: number, name: string): TextColumn {
 	const offsets = new Int32Array(numRows + 1);
 	const nulls = new Uint8Array(numRows);
 	if (vector === null) {
@@ -371,6 +374,94 @@ function sameBytes(
 	if (offsets[row + 1]! - start !== to - from) return false;
 	for (let k = 0; k < to - from; k += 1) if (values[from + k] !== values[start + k]) return false;
 	return true;
+}
+
+/** Whether `next` is `previous` with rows appended (`Table.concat` keeps every chunk of each column it had). */
+export function appendedTo(previous: Table, next: Table): boolean {
+	if (next.numRows <= previous.numRows || next.batches.length <= previous.batches.length)
+		return false;
+	if (next.schema.fields.length !== previous.schema.fields.length) return false;
+	for (let c = 0; c < previous.numCols; c += 1) {
+		const was = previous.getChildAt(c)?.data ?? [];
+		const now = next.getChildAt(c)?.data ?? [];
+		for (let k = 0; k < was.length; k += 1) if (was[k] !== now[k]) return false;
+	}
+	return true;
+}
+
+/**
+ * The columns of `table`, a table `previous` was read from with rows appended since (`Table.concat`, as a shape drawn on
+ * the canvas is): only the appended rows are read, from the record batches past the first `batches`, and joined onto
+ * `previous`'s. Each column is copied once; the appended rows' text is coded by `previous`'s names, a text they hold
+ * keeping its code and a new one taking the next, so every code `previous` gave stays.
+ */
+export function appendLabelColumns(
+	previous: LabelColumns,
+	table: Table,
+	batches: number,
+): LabelColumns {
+	const added = readLabelColumns(new Table(table.batches.slice(batches)));
+	return {
+		numRows: previous.numRows + added.numRows,
+		x: joined(previous.x, added.x),
+		y: joined(previous.y, added.y),
+		width: joined(previous.width, added.width),
+		height: joined(previous.height, added.height),
+		rotation: joined(previous.rotation, added.rotation),
+		polygon: {
+			offsets: joinedOffsets(previous.polygon.offsets, added.polygon.offsets),
+			values: joined(previous.polygon.values, added.polygon.values),
+		},
+		id: joinedText(previous.id, added.id),
+		mask: joinedText(previous.mask, added.mask),
+		maskHeight: joined(previous.maskHeight, added.maskHeight),
+		maskWidth: joined(previous.maskWidth, added.maskWidth),
+		shapeType: appendCodes(previous.shapeType, added.shapeType),
+		status: appendCodes(previous.status, added.status),
+		label: appendCodes(previous.label, added.label),
+		group: appendCodes(previous.group, added.group),
+		source: appendCodes(previous.source, added.source),
+		modelVersion: appendCodes(previous.modelVersion, added.modelVersion),
+	};
+}
+
+/** `a` then `b`, in one array of their type. */
+function joined<T extends Float32Array | Int32Array | Uint8Array>(a: T, b: T): T {
+	const out = new (a.constructor as new (length: number) => T)(a.length + b.length);
+	out.set(a);
+	out.set(b, a.length);
+	return out;
+}
+
+/** Two offsets arrays as one: `b`'s rows after `a`'s, each moved past `a`'s last value. */
+function joinedOffsets(a: Int32Array, b: Int32Array): Int32Array {
+	const rows = a.length - 1;
+	const out = new Int32Array(rows + b.length);
+	out.set(a);
+	const end = a[rows]!;
+	for (let i = 1; i < b.length; i += 1) out[rows + i] = end + b[i]!;
+	return out;
+}
+
+function joinedText(a: TextColumn, b: TextColumn): TextColumn {
+	return {
+		offsets: joinedOffsets(a.offsets, b.offsets),
+		values: joined(a.values, b.values),
+		nulls: joined(a.nulls, b.nulls),
+	};
+}
+
+/** The codes of `before`'s rows followed by `after`'s, `after`'s names coded as `before` codes them (a name it lacks
+ *  coded next): the codes of a column whose table grew, read only for the rows appended. */
+export function appendCodes(before: Codes, after: Codes): Codes {
+	const merged: Codes = { codes: new Uint32Array(0), names: [...before.names] };
+	const as = after.names.map((name) => codeOf(merged, name));
+	const out = new Uint32Array(before.codes.length + after.codes.length);
+	out.set(before.codes);
+	for (let i = 0; i < after.codes.length; i += 1)
+		out[before.codes.length + i] = as[after.codes[i]!]!;
+	merged.codes = out;
+	return merged;
 }
 
 /** The code of `name` in `codes`, added when it holds none: an edit's text on a row (`setFieldOverride`). */

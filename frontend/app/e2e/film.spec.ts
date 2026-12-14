@@ -334,8 +334,7 @@ test('a lost GPU device draws the frame shown again on a new one, with no reload
 		const requestDevice = GPUAdapter.prototype.requestDevice;
 		GPUAdapter.prototype.requestDevice = async function (this: GPUAdapter, descriptor) {
 			const device = await requestDevice.call(this, descriptor);
-			const limits = descriptor?.requiredLimits as Record<string, unknown> | undefined;
-			if (limits && 'maxStorageBufferBindingSize' in limits) devices.push(device);
+			devices.push(device);
 			return device;
 		};
 	});

@@ -1,0 +1,56 @@
+{
+	"case": "playing",
+	"what": "bframes.mp4 played 3 s at 0.5, 1 and 2×: the frames drawn, skipped and named before they were decoded; the share of the animation frames from half a second on whose frame drawn is the one heard; the share as the sound started within a frame of it; and the clock less the moment heard",
+	"commit": "f0c5f259",
+	"uncommittedChanges": true,
+	"rates": {
+		"0.5×": {
+			"animationFrames": 181,
+			"framesDrawn": 43,
+			"framesSkipped": 0,
+			"namedBeforeDecoded": 0,
+			"steadyOnTheClock": 0.9933774834437086,
+			"startingWithinAFrame": 1,
+			"clockLessHeardMs": {
+				"count": 151,
+				"p5": -13.294358785395755,
+				"median": -8.97723951469931,
+				"p95": -6.354793623433608,
+				"max": -5.226565378341874
+			},
+			"elementStepMs": 7.685000000000053
+		},
+		"1×": {
+			"animationFrames": 181,
+			"framesDrawn": 86,
+			"framesSkipped": 0,
+			"namedBeforeDecoded": 0,
+			"steadyOnTheClock": 0.9801324503311258,
+			"startingWithinAFrame": 1,
+			"clockLessHeardMs": {
+				"count": 151,
+				"p5": -26.138821701808368,
+				"median": -17.069328749962143,
+				"p95": -13.688521558172795,
+				"max": -13.302667012305314
+			},
+			"elementStepMs": 16.519999999999868
+		},
+		"2×": {
+			"animationFrames": 181,
+			"framesDrawn": 171,
+			"framesSkipped": 2,
+			"namedBeforeDecoded": 0,
+			"steadyOnTheClock": 0.8874172185430463,
+			"startingWithinAFrame": 1,
+			"clockLessHeardMs": {
+				"count": 151,
+				"p5": -54.204747746018356,
+				"median": -35.14655632807795,
+				"p95": -22.988551316187156,
+				"max": -19.46381876365777
+			},
+			"elementStepMs": 32.9600000000001
+		}
+	}
+}

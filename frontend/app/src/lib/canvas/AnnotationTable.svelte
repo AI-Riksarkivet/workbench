@@ -7,7 +7,8 @@
 	import * as Table from '@riksarkivet/ui/table';
 	import { SortHeader } from '@riksarkivet/ui/sort-header';
 	import { cn } from '@riksarkivet/ui/utils';
-	import { statusDot } from './statusStyle.ts';
+	import { StatusMark } from '@riksarkivet/ui/status-mark';
+	import { statusTone } from './statusStyle.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
@@ -49,7 +50,7 @@
 	const fmt = (n: number | null): string => (n == null ? '—' : n.toFixed(2));
 </script>
 
-<div class="flex min-h-0 flex-1 flex-col overflow-auto" data-testid="annotation-table">
+<div class="flex h-60 flex-[1_0_auto] flex-col overflow-auto" data-testid="annotation-table">
 	<Table.Root class="text-xs">
 		<Table.Header class="bg-muted/70 sticky top-0 z-10 backdrop-blur">
 			<Table.Row class="hover:bg-transparent">
@@ -77,7 +78,8 @@
 					<Table.Cell class="text-muted-foreground px-2 py-1">{r.shape || '—'}</Table.Cell>
 					<Table.Cell class="px-2 py-1">
 						<span class="inline-flex items-center gap-1.5">
-							<span class={cn('size-2 rounded-full', statusDot(r.status))}></span>
+							<!-- The status is the word beside it: the mark is its colour alone. -->
+							<StatusMark tone={statusTone(r.status)} />
 							{r.status || '—'}
 						</span>
 					</Table.Cell>

@@ -16,7 +16,7 @@
  * What each frame draws is handed over whole (`StripFrame`); the renderer uploads what is not what it holds, by
  * identity, so a caller keeps each part between frames while it stays as it is.
  */
-import { writeVertices, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+import { writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 import type { FrameMeter } from '#lib/gpu/frame.ts';
 import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
 import { d, type RenderPipeline, type Uniform } from '#lib/gpu/core/shaders.ts';
@@ -279,7 +279,7 @@ export class StripRenderer {
 			if (before.length >= words.length)
 				while (last > first && before[last - 1] === words[last - 1]) last -= 1;
 		}
-		if (last > first) writeVertices(root, held.buffer, words.subarray(first, last), first * 4);
+		if (last > first) writeBytes(root, held.buffer, words.subarray(first, last), first * 4);
 		held.words = words;
 	}
 

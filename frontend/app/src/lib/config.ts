@@ -22,7 +22,7 @@
  *   session of its own (Dex without `DEX_SESSIONS_ENABLED`), which shows its form for `prompt=none` and may then refuse
  *   it, so the person would meet the form twice.
  * - `canvas` (optional) tunes the labeling canvas: `autosaveIdleSeconds`, how long after the last edit an autosave
- *   writes (4 by default).
+ *   writes (30 by default; what is unsaved is also saved at once when the person leaves it: `CanvasShell.svelte`).
  */
 import * as v from 'valibot';
 
@@ -57,10 +57,10 @@ function secureIssuer(issuer: string, origin: string): boolean {
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const CanvasSchema = v.object({
-	autosaveIdleSeconds: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(86_400)), 4),
+	autosaveIdleSeconds: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(86_400)), 30),
 });
 export type CanvasSettings = v.InferOutput<typeof CanvasSchema>;
-const DEFAULT_CANVAS: CanvasSettings = { autosaveIdleSeconds: 4 };
+const DEFAULT_CANVAS: CanvasSettings = { autosaveIdleSeconds: 30 };
 
 /** The canvas's settings this page's `/config.json` named, kept by the boot (`auth.svelte.ts`) before any canvas opens. */
 let canvas: CanvasSettings = DEFAULT_CANVAS;

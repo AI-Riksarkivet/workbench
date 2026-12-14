@@ -1,39 +1,20 @@
 <script lang="ts" module>
-	import { Container, Graphics, Sprite, getMaxFragmentPrecision } from 'pixi.js';
 	import type { FrameMeter } from '#lib/gpu/frame.ts';
-	import type { Application } from './pixi.ts';
-	import type { ImagePlugin, ViewportBounds } from './ImagePlugin.ts';
+	import type { ImageView, ViewportBounds } from './ImageView.ts';
 	import type { PictureStage } from './picture.ts';
 
 	/** The stage a layer draws over, the picture loaded and fitted: the picture's renderer, whose layers draw over the
-	 *  picture by its contract (`picture.ts` `StageLayer`, `picture.addLayer`); the view and its gestures (`image`); the
-	 *  pixi application of the labels, a layer of the stage until #69 on a transparent canvas of its own above the
-	 *  picture; and the performance readout's meter, which a layer counts what it draws into (null while the readout is
-	 *  off). */
+	 *  picture by its contract (`picture.ts` `StageLayer`, `picture.addLayer`); the view, its gestures and the element
+	 *  that takes the pointer (`image`); and the performance readout's meter, which a layer counts what it draws into
+	 *  (null while the readout is off). */
 	export interface ImageStageContext {
 		picture: PictureStage;
-		app: Application;
-		image: ImagePlugin;
+		image: ImageView;
 		meter: FrameMeter | null;
 	}
 
-	/** The scene graph's objects, counted by walking it: pixi 8 reports no counts of its own. */
-	function census(root: Container): Record<string, number> {
-		let sprites = 0;
-		let graphics = 0;
-		let containers = 0;
-		const walk = (node: Container): void => {
-			if (!node.visible) return;
-			if (node instanceof Sprite) sprites += 1;
-			else if (node instanceof Graphics) graphics += 1;
-			else containers += 1;
-			for (const child of node.children) walk(child);
-		};
-		walk(root);
-		return { 'scene sprites': sprites, 'scene graphics': graphics, 'scene containers': containers };
-	}
-
-	/** Why the stage shows no picture: no WebGPU here, or the picture did not load. */
+	/** Why the stage shows no picture: no WebGPU device to be had (the stage says so itself, with a Try again), or the
+	 *  picture did not load. */
 	export type ImageStageFailure = { kind: 'gpu' | 'load'; message: string };
 
 	export type { ViewportBounds };
@@ -45,11 +26,10 @@
 	// the keyboard) and panned (drag, the keyboard). It is read-only; a layer that draws over the picture (the labeling
 	// canvas) is handed the stage in `onready` and reads the view through `onviewport`.
 	//
-	// Two canvases, one view: the picture's below, and above it pixi's, transparent, holding the labels only, which
-	// takes the pointer and is drawn as a layer of the stage in the same task as the picture's pass. pixi is WebGPU
-	// ONLY: `preference: ['webgpu']` (pixi 8 appends its other renderers to a STRING preference, so `'webgpu'` would
-	// fall back to WebGL); a browser without WebGPU is a failed init or a refused device, said through `onerror` in the
-	// words the atlas uses (`#lib/gpu`). The renderer pixi made is named on `data-renderer`.
+	// One canvas, one pass: the picture and every layer over it drawn on the app's one device (`picture.ts`), under a
+	// plain element that takes the pointer (`image-stage-pointer`). No device to be had (none in this browser, or one
+	// that failed to start) is said on the stage beside a Try again that asks for the app's device again
+	// (`#lib/gpu/core/host.ts`), and through `onerror`.
 	//
 	// `data-fitted` is the size, in CSS pixels, the picture was last fitted to. While it differs from the box the
 	// stage is laid out in, a resize is still on its way to the view, and a point read off the box is not yet the
@@ -58,11 +38,10 @@
 	// smaller (a picture past the GPU's limit or the stage's memory bound) the stage says both. `aria-busy` is on while
 	// a picture is loading.
 	import { onMount, untrack, type Snippet } from 'svelte';
-	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
-	import { perfMeter, pixiTimedGpu } from '#lib/gpu/perf.ts';
+	import { Button } from '@riksarkivet/ui/button';
+	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
-	import { Application as PixiApplication } from './pixi.ts';
-	import { ImagePlugin as Plugin } from './ImagePlugin.ts';
+	import { ImageView as View } from './ImageView.ts';
 	import { PictureStage as Picture, type PictureSize } from './picture.ts';
 	import ZoomControls from './ZoomControls.svelte';
 	import type { Zoomable } from './zoom.ts';
@@ -82,11 +61,13 @@
 		onerror,
 		onviewport,
 		perfName = 'image stage',
+		perfRebuilds = false,
+		refusalNote = 'The picture is drawn with WebGPU.',
 		children,
 	}: {
 		/** The picture's address: a signed link, which serves without a token. */
 		url?: string;
-		/** A video to show instead of a picture: its frames are the picture (`ImagePlugin.attachVideo`), and its holder
+		/** A video to show instead of a picture: its frames are the picture (`ImageView.attachVideo`), and its holder
 		 *  draws each one it presents through the stage `onready` hands over (`image.showVideoFrame`). */
 		video?: HTMLVideoElement | null;
 		/** A film whose frames its holder decodes itself (`#lib/media/video`): the holder attaches them to the stage
@@ -113,40 +94,51 @@
 		onviewport?: (bounds: ViewportBounds) => void;
 		/** What the performance readout names this stage (`perf=1`): the labeling canvas names itself. */
 		perfName?: string;
+		/** Whether the readout counts the frames the layers over the stage build their shapes again for: the labeling
+		 *  canvas's do, from its first frame, before its layers are over it. */
+		perfRebuilds?: boolean;
+		/** Said after the reason the stage has no device: what is drawn with WebGPU here, and what works without it. */
+		refusalNote?: string;
 		/** Drawn over the stage, inside its box. */
 		children?: Snippet;
 	} = $props();
 
-	let containerEl: HTMLDivElement;
-	let hostEl: HTMLDivElement;
+	// State only so the performance panel reads it once it is bound; nothing else here reacts to it.
+	let containerEl = $state<HTMLDivElement>()!;
+	let pointerEl: HTMLDivElement;
 	let pictureEl: HTMLCanvasElement;
 	let sized = $state<PictureSize | null>(null);
 	const smaller = $derived(
 		sized !== null && (sized.drawnWidth !== sized.width || sized.drawnHeight !== sized.height),
 	);
-	let renderer = $state<string | null>(null);
+	/** No device to be had: the reason, said on the stage beside a Try again. */
+	let refusal = $state<string | null>(null);
+	let stage: Picture | null = null;
 	let fitted = $state<string | null>(null);
 	let onScreen = $state<string | null>(null);
-	let plugin = $state.raw<Plugin | null>(null);
+	let stageView = $state.raw<View | null>(null);
 	let scale = $state(1);
 	let loading = $state(true);
 	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null adds nothing. */
-	const meter = perfMeter(untrack(() => perfName));
+	const meter = perfMeter(
+		untrack(() => perfName),
+		untrack(() => ({ rebuilds: perfRebuilds })),
+	);
 
 	const zoom: Zoomable = {
 		get scale() {
 			return scale;
 		},
-		zoomIn: () => plugin?.zoomIn(),
-		zoomOut: () => plugin?.zoomOut(),
-		resetView: () => plugin?.resetView(),
-		actualSize: () => plugin?.actualSize(),
+		zoomIn: () => stageView?.zoomIn(),
+		zoomOut: () => stageView?.zoomOut(),
+		resetView: () => stageView?.resetView(),
+		actualSize: () => stageView?.actualSize(),
 	};
 
 	/** The picture asked for last: a load that finishes after another was asked for is not reported. */
 	let wanted = '';
 
-	async function show(image: Plugin, next: string): Promise<boolean> {
+	async function show(image: View, next: string): Promise<boolean> {
 		wanted = next;
 		loading = true;
 		try {
@@ -163,132 +155,80 @@
 	}
 
 	onMount(() => {
-		const app = new PixiApplication();
 		let destroyed = false;
 		let reported = false;
-		/** One failure to start is said once, whichever of the two canvases met it first. */
-		const failed = (failure: ImageStageFailure): void => {
+		/** A picture that did not load is said once. */
+		const failed = (message: string): void => {
 			if (destroyed || reported) return;
 			reported = true;
-			onerror?.(failure);
+			onerror?.({ kind: 'load', message });
 		};
 		const picture = new Picture(pictureEl, {
 			meter,
-			refused: (reason) => failed({ kind: 'gpu', message: reason }),
+			refused: (reason) => {
+				if (destroyed) return;
+				refusal = reason;
+				onerror?.({ kind: 'gpu', message: reason });
+			},
+			// A device that came, by this stage's Try again or another canvas's: what it said of the refusal no longer
+			// stands.
+			ready: () => {
+				if (!destroyed) refusal = null;
+			},
 		});
+		stage = picture;
 		picture.onSized = (size) => (sized = size);
-		picture.onFailed = (message) => failed({ kind: 'load', message });
-		let image: Plugin | undefined;
+		picture.onFailed = failed;
 		let untrack: (() => void) | undefined;
 		let layerCleanup: (() => void) | void = undefined;
-		let resizeObs: ResizeObserver | null = null;
-		let initialized = false;
-		/** The device made for the readout (`pixiTimedGpu`), destroyed with the stage; null, pixi made its own. */
-		let timed: { adapter: GPUAdapter; device: GPUDevice } | null = null;
 
+		const { width, height } = containerEl.getBoundingClientRect();
+		picture.resize(Math.max(width, 1), Math.max(height, 1), window.devicePixelRatio || 1);
+		const image = new View(pointerEl, picture);
+		// A resize refits the picture while the person has not yet moved the view themselves: the panels around the
+		// stage settle after the first fit, and a picture fitted to the first size would sit off centre. Once they pan or
+		// zoom, a resize keeps their view.
+		const resizeObs = new ResizeObserver((entries) => {
+			if (destroyed) return;
+			const entry = entries[0];
+			if (!entry) return;
+			const { width: w, height: h } = entry.contentRect;
+			if (w > 0 && h > 0) {
+				picture.resize(w, h, window.devicePixelRatio || 1);
+				if (!image.viewMoved) image.resetView();
+				else image.redraw();
+			}
+		});
+		resizeObs.observe(containerEl);
+
+		// The browser suite's hooks reach the stage (`test-hooks.ts`); a production build leaves this out.
+		if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
+			void import('./test-hooks.ts').then(({ track }) => {
+				if (destroyed) return;
+				untrack = track(image);
+			});
+		}
+		image.meter = meter;
+		image.fitPadding = fitPadding;
+		// The zoom controls float over the bottom of the stage: a fitted picture is kept clear of them.
+		if (controls && reserveControls) image.fitBottom = 40;
+		if (canPan) image.canPan = canPan;
+		image.onFit = (w, h) => (fitted = `${w}x${h}`);
+		image.onViewportChange = (bounds) => {
+			scale = image.scale;
+			onScreen = `${Math.round(image.imageWidth * scale)}x${Math.round(image.imageHeight * scale)}`;
+			onviewport?.(bounds);
+		};
+		stageView = image;
+
+		// The first picture, on the device there is or the first that comes (a refused one waits for a Try again), then
+		// the layers over it.
 		async function start(): Promise<void> {
-			// Sized by a ResizeObserver rather than `resizeTo`, so a resize re-renders with the ticker stopped.
-			const { width, height } = containerEl.getBoundingClientRect();
-			// While the readout is on, pixi is handed a device that can stamp its render passes' times; off, it makes
-			// its own as ever.
-			timed = meter ? await pixiTimedGpu() : null;
-			if (destroyed) {
-				timed?.device.destroy();
-				return;
-			}
-			await app.init({
-				...(timed ? { gpu: timed } : {}),
-				width: Math.max(width, 1),
-				height: Math.max(height, 1),
-				preference: ['webgpu'],
-				// Transparent, so the panel's own surface shows around the picture: `backgroundAlpha < 1` alone makes the
-				// root target transparent (pixi's ViewSystem) and the canvas premultiplied, cleared to rgba(0, 0, 0, 0).
-				// No `background` colour beside it: pixi's BackgroundSystem sets the colour before the alpha, and a
-				// transparent colour met while the alpha is still 1 is warned of as an opaque canvas.
-				backgroundAlpha: 0,
-				antialias: true,
-				resolution: window.devicePixelRatio || 1,
-				autoDensity: true,
-			});
-			if (destroyed) {
-				app.destroy(true, { children: true });
-				timed?.device.destroy();
-				return;
-			}
-			// pixi asks a throwaway WebGL context for the fragment precision once a page, the first time it builds a shader
-			// program, and keeps the answer. Asked here, before any picture, it took 6.4 to 7.7 ms; left to the labels' first
-			// render after a 10000 × 14000 picture was uploaded, that render took 45 to 54 ms, of which the probe was 45.8
-			// (measured 2026-12-10 on the GB10, headless Chromium 159), and with it asked here, 2.6 to 2.8 ms.
-			getMaxFragmentPrecision();
-			const canvas = app.canvas as HTMLCanvasElement;
-			canvas.style.position = 'absolute';
-			canvas.style.inset = '0';
-			canvas.style.display = 'block';
-			canvas.style.maxWidth = '100%';
-			canvas.style.maxHeight = '100%';
-			canvas.style.cursor = 'grab';
-			// The picture's name is its host's, and the keys are the stage's.
-			canvas.setAttribute('aria-hidden', 'true');
-			canvas.dataset.testid = 'image-stage-labels';
-			// eslint-disable-next-line svelte/no-dom-manipulating -- Pixi owns this canvas, appended after the picture's so it lies above
-			hostEl.appendChild(canvas);
-			initialized = true;
-			renderer = app.renderer.name;
-			if (meter) {
-				meter.attachPixi(app);
-				meter.census = () => census(app.stage);
-			}
-
-			// Render on demand only, as the stage's layer drawn after the picture's pass.
-			app.ticker.stop();
-			picture.resize(width, height, window.devicePixelRatio || 1);
-			picture.addLayer({ name: 'labels (pixi)', present: () => app.render() });
-
-			// A resize refits the picture while the person has not yet moved the view themselves: the panels around the
-			// stage settle after the first fit, and a picture fitted to the first size would sit off centre. Once they
-			// pan or zoom, a resize keeps their view.
-			resizeObs = new ResizeObserver((entries) => {
-				if (destroyed || !initialized) return;
-				const entry = entries[0];
-				if (!entry) return;
-				const { width: w, height: h } = entry.contentRect;
-				if (w > 0 && h > 0) {
-					app.renderer.resize(w, h);
-					picture.resize(w, h, window.devicePixelRatio || 1);
-					if (image && !image.viewMoved) image.resetView();
-					else if (image) image.redraw();
-					else app.render();
-				}
-			});
-			resizeObs.observe(containerEl);
-
-			image = new Plugin(app, picture);
-			// The browser suite's hooks reach the stage (`test-hooks.ts`); a production build leaves this out.
-			if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
-				const tracked = image;
-				void import('./test-hooks.ts').then(({ track }) => {
-					if (destroyed) return;
-					untrack = track(tracked);
-				});
-			}
-			image.meter = meter;
-			image.fitPadding = fitPadding;
-			// The zoom controls float over the bottom of the stage: a fitted picture is kept clear of them.
-			if (controls && reserveControls) image.fitBottom = 40;
-			if (canPan) image.canPan = canPan;
-			image.onFit = (w, h) => (fitted = `${w}x${h}`);
-			const loaded = image;
-			image.onViewportChange = (bounds) => {
-				scale = loaded.scale;
-				onScreen = `${Math.round(loaded.imageWidth * scale)}x${Math.round(loaded.imageHeight * scale)}`;
-				onviewport?.(bounds);
-			};
-			plugin = image;
 			if (video) {
 				try {
 					await image.attachVideo(video);
 				} catch (err) {
-					failed({ kind: 'load', message: err instanceof Error ? err.message : String(err) });
+					failed(err instanceof Error ? err.message : String(err));
 					return;
 				}
 				loading = false;
@@ -296,41 +236,38 @@
 			} else if (frames) {
 				loading = false;
 			} else if (!(await show(image, url)) || destroyed) return;
-			layerCleanup = onready?.({ picture, app, image, meter });
+			layerCleanup = onready?.({ picture, image, meter });
 		}
-
-		start().catch(async (err: unknown) => {
-			if (!initialized) timed?.device.destroy();
+		start().catch((err: unknown) => {
 			if (destroyed) return;
-			const reason = await gpuUnsupportedReason();
-			failed(
-				reason !== null
-					? { kind: 'gpu', message: reason }
-					: { kind: 'gpu', message: `the viewer could not start: ${String(err)}` },
-			);
+			failed(`the viewer could not start: ${err instanceof Error ? err.message : String(err)}`);
 		});
 
 		return () => {
 			destroyed = true;
-			resizeObs?.disconnect();
+			resizeObs.disconnect();
 			layerCleanup?.();
 			untrack?.();
-			image?.destroy();
+			image.destroy();
 			picture.close();
-			plugin = null;
+			stage = null;
+			stageView = null;
 			meter?.dispose();
-			if (initialized) {
-				app.destroy(true, { children: true });
-				timed?.device.destroy();
-			}
 		};
 	});
+
+	/** Ask for the app's device again: the stage, and every other canvas waiting for one, is set up on the one that comes,
+	 *  or the refusal is said again. */
+	function retry(): void {
+		refusal = null;
+		stage?.retry();
+	}
 
 	// A new picture in the same stage (the next page of a document): the GPU device and the view's box are kept.
 	let shownUrl = '';
 	$effect(() => {
 		const next = url;
-		const image = plugin;
+		const image = stageView;
 		if (image === null || video || frames) return;
 		if (shownUrl === '') {
 			shownUrl = next;
@@ -350,7 +287,7 @@
 	};
 
 	function onkeydown(e: KeyboardEvent): void {
-		const image = plugin;
+		const image = stageView;
 		if (!keyboard || image === null || e.ctrlKey || e.metaKey || e.altKey) return;
 		const arrow = ARROWS[e.key];
 		if (arrow) {
@@ -380,30 +317,45 @@
 	aria-busy={loading}
 	tabindex={keyboard ? 0 : undefined}
 	data-testid="image-stage"
-	data-renderer={renderer}
 	data-fitted={fitted}
 	data-picture={onScreen}
 	data-natural={sized ? `${sized.width}x${sized.height}` : null}
 	data-drawn={sized ? `${sized.drawnWidth}x${sized.drawnHeight}` : null}
 	{onkeydown}
 >
-	<div
-		bind:this={hostEl}
-		class="absolute inset-0"
-		role={label ? 'img' : undefined}
-		aria-label={label}
-	>
-		<!-- The picture, below pixi's canvas of the labels, which the stage appends here. -->
+	<div class="absolute inset-0" role={label ? 'img' : undefined} aria-label={label}>
 		<canvas
 			bind:this={pictureEl}
 			class="absolute inset-0 block h-full w-full"
 			aria-hidden="true"
 			data-testid="image-stage-picture"
 		></canvas>
+		<!-- What takes the pointer over the picture: the view's gestures and a layer's tools (`ImageView`). -->
+		<div
+			bind:this={pointerEl}
+			class="absolute inset-0 cursor-grab"
+			aria-hidden="true"
+			data-testid="image-stage-pointer"
+		></div>
 	</div>
 	{@render children?.()}
-	{#if controls && plugin !== null}
+	{#if controls && stageView !== null}
 		<ZoomControls target={zoom} keys={keyboard} class={controlsClass} />
+	{/if}
+	<!-- Always in the page, so a refusal said into it is announced. -->
+	<p class="sr-only" role="status">
+		{refusal === null ? '' : `${refusal}. ${refusalNote}`}
+	</p>
+	{#if refusal !== null}
+		<div
+			class="bg-background/95 absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 p-6 text-center"
+			data-testid="image-stage-refused"
+		>
+			<p class="text-muted-foreground text-sm">
+				{refusal}. {refusalNote}
+			</p>
+			<Button variant="outline" size="sm" onclick={retry}>Try again</Button>
+		</div>
 	{/if}
 	{#if smaller && sized}
 		<!-- Top left: what is drawn is smaller than the picture, and by how much. -->
@@ -415,8 +367,8 @@
 			Shown at {sized.drawnWidth} × {sized.drawnHeight} of {sized.width} × {sized.height} pixels
 		</p>
 	{/if}
-	{#if meter && plugin !== null}
+	{#if meter && stageView !== null}
 		<!-- Top right: the zoom controls float along the bottom. -->
-		<PerfReadout {meter} class="absolute top-2 right-2 z-20" />
+		<PerfReadout {meter} within={containerEl} class="absolute top-2 right-2 z-20" />
 	{/if}
 </div>

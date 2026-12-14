@@ -5,7 +5,7 @@
  *   the levels' texture (`strip-wave.*.wgsl`);
  * - `marks`: one instanced quad per span, marker, lane rule, block and the playhead (`strip-marks.*.wgsl`). A time
  *   reaches it as two 32-bit words in the strip's own units, and the view's origin is subtracted there in whole
- *   numbers (`strip-offset.wgsl`).
+ *   numbers (`#lib/gpu/core/time-offset.wgsl`).
  *
  * Both read one bind group: the surface's view, the axis (`StripAxis`, written when the view, the selection or the
  * colours change), the playhead (`StripPlayhead`, the one write of a playing frame), the levels and a crowded lane's
@@ -136,7 +136,7 @@ export const program: Program<StripPipelines> = {
 			.$name('time strip waveform');
 		compile(wave);
 
-		const offset = wgslFn([d.vec2u, d.vec2u, d.f32], d.f32)(wgsl('media/time/strip-offset'));
+		const offset = wgslFn([d.vec2u, d.vec2u, d.f32], d.f32)(wgsl('gpu/core/time-offset'));
 		const marksVertex = vertexFn({
 			in: {
 				vi: d.builtin.vertexIndex,

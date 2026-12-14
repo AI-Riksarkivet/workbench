@@ -27,6 +27,13 @@ export async function canvasReading(page: Page, name: string): Promise<CopiedCan
 	return reading;
 }
 
+/** How many frames a canvas that counts its rebuilds (the labeling canvas, the time strip) built its geometry again
+ *  for: a number from its first frame. */
+export function rebuildsOf(reading: CopiedCanvas): number {
+	if (reading.rebuilds === null) throw new Error(`the canvas ${reading.name} reports no rebuilds`);
+	return reading.rebuilds;
+}
+
 /** The page's Arrow store as its readings carry it, copied from the store's own chip, which every page shows with
  *  `perf=1`, a canvas or none. */
 export async function storeReading(page: Page): Promise<PageReadings['store']> {

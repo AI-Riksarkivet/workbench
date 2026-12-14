@@ -9,3 +9,10 @@ mediabunny 1.66.7 (https://github.com/Vanilagy/mediabunny)
   It reads a video's sample table for the labeling canvas (#lib/media/video, ADR 0045). Its source is the npm
   package mediabunny@1.66.7, pinned exactly in frontend/app/package.json and frontend/bun.lock, and the
   repository above at the tag v1.66.7. Its files keep their licence and copyright headers in the app's build.
+
+earcut 3.2.4 (https://github.com/mapbox/earcut)
+  Copyright (c) 2026, Mapbox.
+  Licensed under the ISC License, unmodified.
+  It cuts a polygon's interior into triangles for the labeling canvas's fills (#lib/gpu/labels/scene.ts) and for the
+  shape being drawn (#lib/gpu/draw/draft.ts). Its source is the npm package earcut, at ^3.2.4 in
+  frontend/app/package.json and 3.2.4 as frontend/bun.lock pins it.

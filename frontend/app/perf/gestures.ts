@@ -34,6 +34,10 @@ const RUNS = Number(process.env.PERF_RUNS ?? 5);
 const EDITS = Number(process.env.PERF_EDITS ?? 10);
 /** How many steps a pan takes. */
 const PANS = Number(process.env.PERF_PANS ?? 40);
+/** How many steps the labeling canvas's pan takes, and how far apart: more than a reading's window of frames (240), so
+ *  every frame the reading's distributions are over is one of the pan's, none of the opening's. */
+const PAN_STEPS = Number(process.env.PERF_PAN_STEPS ?? 300);
+const PAN_STEP_MS = 40;
 /** How many wheel steps a zoom takes. */
 const ZOOMS = Number(process.env.PERF_ZOOMS ?? 20);
 /** The demo corpus `make local` seeds, which declares an atlas and a knowledge graph. */
@@ -137,14 +141,17 @@ for (const item of OPENED) {
 		// One DevTools trace of the first opening, where asked for: the readout's spans are on its timeline.
 		const trace = process.env.PERF_TRACE === '1';
 		for (let run = 0; run < RUNS; run += 1) {
-			if (trace && run === 0) {
+			// The first opening is cold (nothing of the item in the browser's caches), the second warm.
+			const traced = trace && run < 2;
+			if (traced) {
 				mkdirSync(OUT, { recursive: true });
-				await browser.startTracing(page, { path: join(OUT, `open-${item}.trace.json`) });
+				const name = `open-${item}-${run === 0 ? 'cold' : 'warm'}.trace.json`;
+				await browser.startTracing(page, { path: join(OUT, name) });
 			}
 			await page.goto('about:blank');
 			await page.goto(address(at, item));
 			await opened(page);
-			if (trace && run === 0) await browser.stopTracing();
+			if (traced) await browser.stopTracing();
 			// The frames after the opening are done before the reading is taken.
 			await page.waitForTimeout(1000);
 			runs.push(await copyReadings(page));
@@ -180,6 +187,49 @@ test('edit drag-end p5000', async ({ page, request }) => {
 			'edit-drag-end-p5000',
 			'shapes of the stress item p5000 chosen and dragged, each drag ending in one edit',
 			{ reading: await copyReadings(page) },
+		);
+	});
+});
+
+test('drag moves p5000', async ({ page, request }) => {
+	const at = await stress(request);
+	await held(page, request, at.task('p5000'), async () => {
+		await page.goto(address(at, 'p5000'));
+		await opened(page);
+		const box = await picture(page);
+		const framesDrawn = async (): Promise<number> =>
+			Number(
+				await page
+					.locator('[data-testid="perf-readout"][data-canvas="labeling canvas"]')
+					.getAttribute('data-frames'),
+			);
+		// A shape chosen and held: then one drag of more pointer moves than a reading's window of frames holds, each move
+		// one frame asked for by its own event, so the reading is of the drag's move frames alone; let go after it is read.
+		const from = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.5 };
+		await page.mouse.click(from.x, from.y);
+		await page.mouse.move(from.x, from.y);
+		await page.mouse.down();
+		const before = await framesDrawn();
+		for (let step = 1; step <= PAN_STEPS; step += 1) {
+			const along = step % 60;
+			await page.mouse.move(from.x + along * 0.5, from.y + along * 0.3);
+			await page.waitForTimeout(PAN_STEP_MS);
+		}
+		const reading = await copyReadings(page);
+		const moveFrames = (await framesDrawn()) - before;
+		await page.mouse.up();
+		// The drag moved a shape (its release is an edit), not the view.
+		await page.waitForTimeout(300);
+		if ((await copyReadings(page)).spans.edit.length === 0)
+			throw new Error('the press held no shape: the drag panned the view');
+		if (moveFrames < reading.window)
+			throw new Error(
+				`the drag drew ${moveFrames} frames, fewer than the ${reading.window} a reading is over: it would hold the opening's`,
+			);
+		write(
+			'drag-moves-p5000',
+			`a shape of the stress item p5000 chosen and dragged ${PAN_STEPS} pointer moves ${PAN_STEP_MS} ms apart before it is let go, drawing ${moveFrames} frames, so its reading's ${reading.window} frames are the drag's moves alone`,
+			{ moveFrames, reading },
 		);
 	});
 });
@@ -296,19 +346,36 @@ for (const item of PANNED) {
 		await page.getByRole('button', { name: 'Pan', exact: true }).click();
 		const box = await picture(page);
 		const from = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.5 };
+		const framesDrawn = async (): Promise<number> =>
+			Number(
+				await page
+					.locator('[data-testid="perf-readout"][data-canvas="labeling canvas"]')
+					.getAttribute('data-frames'),
+			);
 		await page.mouse.move(from.x, from.y);
 		await page.mouse.down();
-		// Steps a tenth of a second apart, out and back: each is one frame, asked for by its own pointer event.
-		for (let step = 1; step <= PANS; step += 1) {
-			const along = step <= PANS / 2 ? step : PANS - step;
-			await page.mouse.move(from.x - along * 12, from.y - along * 8);
-			await page.waitForTimeout(100);
+		const before = await framesDrawn();
+		// Steps out and back, each one frame asked for by its own pointer event, more of them than a reading's window
+		// holds, so the reading is of the pan's frames alone.
+		for (let step = 1; step <= PAN_STEPS; step += 1) {
+			const half = PAN_STEPS / 2;
+			const along = (step <= half ? step : PAN_STEPS - step) % 60;
+			await page.mouse.move(from.x - along * 6, from.y - along * 4);
+			await page.waitForTimeout(PAN_STEP_MS);
 		}
 		await page.mouse.up();
 		await page.waitForTimeout(1000);
-		write(`pan-${item}`, `${PANS} pan steps 100 ms apart on the stress item ${item}`, {
-			reading: await copyReadings(page),
-		});
+		const reading = await copyReadings(page);
+		const panFrames = (await framesDrawn()) - before;
+		if (panFrames < reading.window)
+			throw new Error(
+				`the pan drew ${panFrames} frames, fewer than the ${reading.window} a reading is over: it would hold the opening's`,
+			);
+		write(
+			`pan-${item}`,
+			`${PAN_STEPS} pan steps ${PAN_STEP_MS} ms apart on the stress item ${item}, drawing ${panFrames} frames, so its reading's ${reading.window} frames are the pan's alone`,
+			{ panFrames, reading },
+		);
 	});
 }
 

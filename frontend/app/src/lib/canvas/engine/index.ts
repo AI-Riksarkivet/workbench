@@ -1,18 +1,17 @@
 /**
  * The labeling canvas's engine — public API.
  *
- * Framework-agnostic annotation + rendering engine: PixiJS rendering, the Apache Arrow data layer,
- * interaction/tools/editors and geometry. Imports no Svelte and no
+ * Framework-agnostic annotation + rendering engine: the shapes and the tools' previews drawn by the workbench's own
+ * renderer (`#lib/gpu`), the Apache Arrow data layer, interaction/tools/editors and geometry. Imports no Svelte and no
  * `$app`; the canvas's Svelte binding (`#lib/canvas`) is its one consumer.
  *
  * The picture under the shapes, its stage and its view (fit, zoom, pan) are the shared image viewer's
- * (`#lib/media/image`), whose pixi entry prepares every renderer for the app's CSP; this engine draws
- * over that stage.
+ * (`#lib/media/image`); this engine draws over that stage, as layers of its one pass.
  */
 
-// ── Rendering (PixiJS plugins + context types) ──
-export * from './pixi/ArrowDataPlugin.js';
-export * from './pixi/types.js';
+// ── Rendering (the shapes' layer + context types) ──
+export * from './layer/AnnotationLayer.js';
+export * from './types.js';
 
 // ── Interaction layer ──
 export * from './interaction/InteractionManager.js';
@@ -39,6 +38,6 @@ export * from './editors/PolygonEditor.js';
 export * from './store/batch.js';
 export * from './store/LayerStore.js';
 
-// The public `Tool` is the tool-id union from ./pixi/types; the engine-internal `Tool`
+// The public `Tool` is the tool-id union from ./types; the engine-internal `Tool`
 // *interface* in ./interaction/types is imported directly by tool classes, not re-exported.
-export type { Tool } from './pixi/types.js';
+export type { Tool } from './types.js';

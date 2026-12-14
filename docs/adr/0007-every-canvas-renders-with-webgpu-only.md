@@ -1,6 +1,6 @@
 # 0007. Every canvas renders with WebGPU only (2026-11-14)
 
-**Status:** accepted. Source: the owner's rule of 2026-11-14 (issue #10): a workbench canvas renders with WebGPU;
+**Status:** accepted; amended by [0046](0046-the-labeling-canvas-draws-on-the-workbenchs-own-renderer-and-pixi-is-gone.md). Source: the owner's rule of 2026-11-14 (issue #10): a workbench canvas renders with WebGPU;
 Annotorious is not an option, and neither is any library that draws only with WebGL or Canvas 2D.
 
 ## Context

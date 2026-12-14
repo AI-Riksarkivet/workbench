@@ -23,7 +23,7 @@
  * - **Lost with the device**: the ring's slots are gone; on the new device a ring is made and the frame shown is decoded
  *   again.
  */
-import type { ImagePlugin } from '#lib/media/image/ImagePlugin.ts';
+import type { ImageView } from '#lib/media/image/ImageView.ts';
 import type { FrameSlot, PictureStage } from '#lib/media/image/picture.ts';
 import { rebase, type TimeBase } from '#lib/media/time/time-base.ts';
 import { SmoothedClock } from './clock.ts';
@@ -167,7 +167,7 @@ export class FilmPlayer {
 	/** Draw on `image`'s stage, which shows this film's frames from now (`attachFrames`): a ring is made on its device
 	 *  now and after each loss, and the frame shown is decoded again into it. Each frame drawn is handed to `show`, which
 	 *  draws the stage. What is returned lets the stage go. */
-	attach(image: ImagePlugin, show: (frame: Frame) => void): () => void {
+	attach(image: ImageView, show: (frame: Frame) => void): () => void {
 		this.#stage = image.picture;
 		this.#show = show;
 		this.#detach = image.attachFrames(this.film.width, this.film.height, {

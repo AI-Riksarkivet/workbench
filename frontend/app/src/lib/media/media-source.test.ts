@@ -12,6 +12,8 @@ class Element extends EventTarget implements MediaElementLike {
 	playbackRate = 1;
 	defaultPlaybackRate = 1;
 	preservesPitch = true;
+	/** Whether a seek is on its way: from the seek until its `seeked`. */
+	seeking = false;
 	#time = 0;
 	/** The seeks made on a source that has read its metadata. */
 	seeks = 0;
@@ -23,21 +25,24 @@ class Element extends EventTarget implements MediaElementLike {
 	get currentTime(): number {
 		return this.#startAt ?? this.#time;
 	}
-	/** A seek: cut at the length the source states (Chromium's), then landed, the source stating more as it read on and
-	 *  saying so. Before a fresh source's metadata, where it starts. */
+	/** A seek: cut at the length the source states (Chromium's), said (`seeking`), then landed, the source stating more as
+	 *  it read on and saying so. Before a fresh source's metadata, where it starts. */
 	set currentTime(t: number) {
 		if (this.#startAt !== null) {
 			this.#startAt = t;
 			return;
 		}
 		this.seeks += 1;
+		this.seeking = true;
 		this.#time = Number.isFinite(this.duration) ? Math.min(t, this.duration) : t;
 		const next = this.reads.shift();
 		queueMicrotask(() => {
+			this.dispatchEvent(new Event('seeking'));
 			if (next !== undefined) {
 				this.duration = next;
 				this.dispatchEvent(new Event('durationchange'));
 			}
+			this.seeking = false;
 			this.dispatchEvent(new Event('seeked'));
 		});
 	}

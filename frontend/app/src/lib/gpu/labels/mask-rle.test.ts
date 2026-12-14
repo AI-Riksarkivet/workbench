@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countsBytes, decodeCounts, encodeMask, maskCoverage, maskPicture } from './mask-rle.ts';
+import { countsBytes, decodeCounts, encodeMask, maskCoverage, paintMask } from './mask-rle.ts';
 
 /** A 5 x 7 mask and its compressed counts as pycocotools 2.0.11 writes them (`mask.encode`, measured 2026-12-10). */
 const PAINTED = [
@@ -28,8 +28,25 @@ describe('a mask as run lengths', () => {
 
 		expect(counts && [...(maskCoverage(counts, 5, 7) ?? [])]).toEqual(PAINTED.flat());
 		expect(long).toEqual(LONG_RUNS);
-		const picture = maskPicture(long ?? [], 300, 300);
-		expect([picture?.[(10 * 300 + 5) * 4 + 3], picture?.[(9 * 300 + 5) * 4 + 3]]).toEqual([255, 0]);
+		const covered = maskCoverage(long ?? [], 300, 300);
+		expect([covered?.[10 * 300 + 5], covered?.[9 * 300 + 5]]).toEqual([1, 0]);
+	});
+
+	it('paints into a larger picture at its place, and at a scale down marks each texel any covered pixel falls in', () => {
+		const counts = decodeCounts(countsBytes(PAINTED_COUNTS)) ?? [];
+		// 5 x 7 at a scale of 2 is 3 x 4 texels, painted at row 1, column 2 of a 6-wide picture.
+		const pixels = new Uint8Array(6 * 5);
+		const target = { pixels, stride: 6, at: 6 + 2, scale: 2, value: 255 };
+
+		expect(paintMask(counts, 5, 7, target)).toBe(true);
+		const rows = Array.from({ length: 5 }, (_, r) => [...pixels.subarray(r * 6, r * 6 + 6)]);
+		expect(rows).toEqual([
+			[0, 0, 0, 0, 0, 0],
+			[0, 0, 255, 255, 0, 255],
+			[0, 0, 255, 255, 255, 0],
+			[0, 0, 255, 255, 255, 255],
+			[0, 0, 0, 0, 0, 0],
+		]);
 	});
 
 	it('reads nothing from a string that is not counts, or counts that do not cover the size', () => {
@@ -38,6 +55,13 @@ describe('a mask as run lengths', () => {
 		expect(decodeCounts(countsBytes('ooooooo0'))).toBeNull(); // more groups than a count takes
 		expect(maskCoverage([1, 2], 1, 2)).toBeNull();
 		expect(maskCoverage([0, 1], 0, 1)).toBeNull();
-		expect(maskPicture([0, 8193], 1, 8193)).toBeNull();
+		const pixels = new Uint8Array(4);
+		expect(paintMask([0, 8193], 1, 8193, { pixels, stride: 2, at: 0, scale: 1, value: 1 })).toBe(
+			false,
+		);
+		expect(paintMask([1, 1, 1], 2, 2, { pixels, stride: 2, at: 0, scale: 1, value: 1 })).toBe(
+			false,
+		);
+		expect([...pixels]).toEqual([0, 0, 0, 0]);
 	});
 });

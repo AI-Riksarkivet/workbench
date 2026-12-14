@@ -576,11 +576,21 @@ export async function annotationsDoor(
 			},
 			404,
 		);
+	// The annotator keeps a row's attributes in its own spelling (`attributes_of`, `_metadata`), not as they were sent.
+	const fresh = new Set(b.inserts.map((r) => r.id));
+	for (const sent of [
+		...b.inserts.map((r) => String(r.metadata ?? '')),
+		...b.edits.map((e) => e.metadata),
+	])
+		if (sent !== undefined && keptMetadata(sent) === null)
+			return answer({ detail: 'metadata is a JSON object of attributes' }, 422);
 	const gone = new Set(b.deletes);
 	const rows = current
 		.filter((r) => !gone.has(r.id))
 		.map((r) => {
 			const edit = b.edits.find((e) => e.id === r.id);
+			const metadata =
+				edit?.metadata ?? (fresh.has(r.id) ? String((r as Row).metadata ?? '') : undefined);
 			const geo = b.geometry.find((g) => g.id === r.id);
 			const span = b.spans.find((s) => s.id === r.id);
 			const time = b.temporal.find((t) => t.id === r.id);
@@ -592,10 +602,23 @@ export async function annotationsDoor(
 				...span,
 				...(time ? { ...time, ...stamped(time) } : {}),
 				...(touched ? { reviewer: sub } : {}),
+				...(metadata === undefined ? {} : { metadata: keptMetadata(metadata) }),
 			};
 		});
 	const links =
 		b.links ?? (draft?.links ?? []).filter((l) => !gone.has(l.from_shape) && !gone.has(l.to_shape));
+	// A link names two shapes the work holds after the save (`apply_save`).
+	const kept = new Set(rows.map((r) => r.id));
+	const dangling = [
+		...new Set(links.flatMap((l) => [l.from_shape, l.to_shape]).filter((id) => !kept.has(id))),
+	].sort();
+	if (dangling.length > 0)
+		return answer(
+			{
+				detail: `link(s) name shape(s) ${JSON.stringify(dangling)} this task's work does not hold`,
+			},
+			400,
+		);
 	const next = version + 1;
 	work.write(taskId, {
 		rows,
@@ -624,6 +647,28 @@ export async function annotationsDoor(
 			].slice(-50),
 		});
 	return answer({ saved: b.inserts.length + b.edits.length + gone.size, version: next });
+}
+
+/** A row's attributes as the annotator keeps them (`annotator.annotations.work.attributes_of`, then `_metadata`): a JSON
+ *  object whose every value is a string (other JSON as its text, null as ''), written with its keys sorted and every
+ *  character past ASCII escaped, as Python's `json.dumps(..., sort_keys=True)` does; null for text that holds no object. */
+function keptMetadata(raw: string): string | null {
+	let parsed: unknown;
+	try {
+		parsed = raw === '' ? {} : JSON.parse(raw);
+	} catch {
+		return null;
+	}
+	if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+	const python = (value: unknown): string =>
+		JSON.stringify(value).replace(
+			/[\u0080-\uffff]/g,
+			(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+		);
+	const attributes = Object.entries(parsed as Record<string, unknown>)
+		.map(([k, v]): [string, string] => [k, typeof v === 'string' ? v : v === null ? '' : python(v)])
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+	return python(Object.fromEntries(attributes));
 }
 
 /** The stand-in endpoint's models, as the annotator lists them (`annotator.model_endpoint.stand_in`): the judge

@@ -1,4 +1,3 @@
-import type { Application } from 'pixi.js';
 import type { FrameMeter } from '#lib/gpu/frame.ts';
 import type { FrameEvents, PictureStage } from './picture.ts';
 
@@ -29,15 +28,13 @@ async function fetchPicture(url: string): Promise<Blob> {
 
 /**
  * The image stage's view and its gestures: the picture (`picture.ts`, the workbench's own renderer on the app's device)
- * loaded, fitted to the view, zoomed and panned; and the pixi stage of the
- * labels above it (`app`), whose canvas takes the pointer and whose stage follows the same view. It knows nothing of
- * what is drawn over the picture; a layer that draws in image space reads the view through `onViewportChange`.
- *
- * Every frame of the stage is drawn by the picture stage (`PictureStage.draw`): its pass, then the labels' pixi render
- * as a layer of it, in the same task.
+ * loaded, fitted to the view, zoomed and panned; and the plain element over it that takes the pointer (`pointerTarget`).
+ * It knows nothing of what is drawn over the picture; a layer that
+ * draws in image space reads the view through `onViewportChange`, and draws in the picture stage's one pass
+ * (`PictureStage.draw`).
  */
-export class ImagePlugin {
-	private app: Application;
+export class ImageView {
+	readonly #target: HTMLElement;
 	readonly picture: PictureStage;
 	private dragging = false;
 	private lastX = 0;
@@ -68,11 +65,9 @@ export class ImagePlugin {
 	onFit?: (width: number, height: number) => void;
 	canPan?: () => boolean;
 
-	constructor(app: Application, picture: PictureStage) {
-		this.app = app;
+	constructor(target: HTMLElement, picture: PictureStage) {
+		this.#target = target;
 		this.picture = picture;
-		// GPU-accelerated transforms for the viewport container
-		app.stage.isRenderGroup = true;
 		this.setupEvents();
 	}
 
@@ -207,14 +202,13 @@ export class ImagePlugin {
 	}
 
 	/**
-	 * Draw the stage with the film's frame its holder chose, and `over` (the shapes at that frame's time) run with the
-	 * labels' renders held, so the frame and everything it changed are ONE frame of the stage (as `showVideoFrame`).
+	 * Draw the stage with the film's frame its holder chose, `over` (the shapes at that frame's time) run first, so ONE
+	 * frame of the stage holds the frame and everything `over` changed (as `showVideoFrame`).
 	 */
 	showFrame(over?: () => void): void {
 		this.meter?.begin();
 		this.placeView();
-		if (over) this.withRendersHeld(over);
-		this.picture.draw();
+		this.picture.drawAfter(() => over?.());
 	}
 
 	/**
@@ -222,9 +216,8 @@ export class ImagePlugin {
 	 * frame, and the frame shown last stays.
 	 *
 	 * `over` is what the holder draws over the frame at that frame's time (a labeling layer's shapes at the playhead).
-	 * It runs after the copy with the labels' renders held, and the frame and everything it changed are drawn in ONE
-	 * frame of the stage: a layer renders whenever it changes, and each of those renders alone would draw the labels
-	 * once more per presented frame.
+	 * It runs after the copy and before the stage is drawn, so ONE frame of the stage holds the frame and everything it
+	 * changed: a frame a layer asks for while it runs is that one (`PictureStage.drawAfter`).
 	 */
 	showVideoFrame(over?: () => void): void {
 		const meter = this.meter;
@@ -242,20 +235,7 @@ export class ImagePlugin {
 			if (!this.viewMoved) this.fit();
 		}
 		this.placeView();
-		if (over) this.withRendersHeld(over);
-		this.picture.draw();
-	}
-
-	/** Run `work` with the labels' `render` answering nothing: whoever called it renders once when `work` is done. The
-	 *  stand-in is the app's own property over its class's method, and is taken off again whatever `work` does. */
-	private withRendersHeld(work: () => void): void {
-		const app = this.app;
-		app.render = () => {};
-		try {
-			work();
-		} finally {
-			Reflect.deleteProperty(app, 'render');
-		}
+		this.picture.drawAfter(() => over?.());
 	}
 
 	/** True once the person zoomed or panned away from the fit: a resize then keeps their view instead of refitting. */
@@ -276,8 +256,8 @@ export class ImagePlugin {
 	private fit(): void {
 		this.viewMoved = false;
 
-		const vw = this.app.screen.width;
-		const vh = this.app.screen.height;
+		const vw = this.picture.viewSize.width;
+		const vh = this.picture.viewSize.height;
 		const pad = Math.min(this.fitPadding, vw / 4, vh / 4);
 		const below = Math.min(this.fitBottom, vh / 4);
 		const width = vw - 2 * pad;
@@ -291,8 +271,8 @@ export class ImagePlugin {
 	}
 
 	getViewportBounds(): ViewportBounds {
-		const vw = this.app.screen.width;
-		const vh = this.app.screen.height;
+		const vw = this.picture.viewSize.width;
+		const vh = this.picture.viewSize.height;
 		return {
 			x: -this.panX / this.zoom,
 			y: -this.panY / this.zoom,
@@ -306,11 +286,8 @@ export class ImagePlugin {
 		this.stopVideo();
 	}
 
-	/** Put the view on the labels' pixi stage and on the picture, and tell the layers. */
+	/** Put the view on the picture, and tell the layers. */
 	private placeView(): void {
-		const stage = this.app.stage;
-		stage.scale.set(this.zoom);
-		stage.position.set(this.panX, this.panY);
 		this.picture.setView(
 			[this.zoom, 0],
 			[0, this.zoom],
@@ -320,7 +297,7 @@ export class ImagePlugin {
 		this.onViewportChange?.(this.getViewportBounds());
 	}
 
-	/** Draw the stage at the view as it is now: one frame, the picture's pass and the labels above it. */
+	/** Draw the stage at the view as it is now: one frame, the picture and its layers in one pass. */
 	private applyTransform(): void {
 		this.meter?.begin();
 		this.placeView();
@@ -332,30 +309,31 @@ export class ImagePlugin {
 		this.applyTransform();
 	}
 
-	private get canvas(): HTMLCanvasElement {
-		return this.app.canvas as HTMLCanvasElement;
+	/** The element that takes the pointer over the stage: the gestures here, and a layer's tools (`ToolView`). */
+	get pointerTarget(): HTMLElement {
+		return this.#target;
 	}
 
 	private setupEvents(): void {
-		this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
-		this.canvas.addEventListener('pointerdown', this.onPointerDown);
-		this.canvas.addEventListener('pointermove', this.onPointerMove);
-		this.canvas.addEventListener('pointerup', this.onPointerUp);
-		this.canvas.addEventListener('pointercancel', this.onPointerUp);
+		this.#target.addEventListener('wheel', this.onWheel, { passive: false });
+		this.#target.addEventListener('pointerdown', this.onPointerDown);
+		this.#target.addEventListener('pointermove', this.onPointerMove);
+		this.#target.addEventListener('pointerup', this.onPointerUp);
+		this.#target.addEventListener('pointercancel', this.onPointerUp);
 		// The pinch and the pan are the canvas's own: the browser does not scroll or zoom the page under them.
-		this.canvas.style.touchAction = 'none';
+		this.#target.style.touchAction = 'none';
 		// No pointerleave→up shortcut: pointer capture keeps the pan alive
 		// even when the cursor leaves the canvas mid-gesture.
-		this.canvas.addEventListener('dblclick', this.onDoubleClick);
+		this.#target.addEventListener('dblclick', this.onDoubleClick);
 	}
 
 	private removeEvents(): void {
-		this.canvas.removeEventListener('wheel', this.onWheel);
-		this.canvas.removeEventListener('pointerdown', this.onPointerDown);
-		this.canvas.removeEventListener('pointermove', this.onPointerMove);
-		this.canvas.removeEventListener('pointerup', this.onPointerUp);
-		this.canvas.removeEventListener('pointercancel', this.onPointerUp);
-		this.canvas.removeEventListener('dblclick', this.onDoubleClick);
+		this.#target.removeEventListener('wheel', this.onWheel);
+		this.#target.removeEventListener('pointerdown', this.onPointerDown);
+		this.#target.removeEventListener('pointermove', this.onPointerMove);
+		this.#target.removeEventListener('pointerup', this.onPointerUp);
+		this.#target.removeEventListener('pointercancel', this.onPointerUp);
+		this.#target.removeEventListener('dblclick', this.onDoubleClick);
 	}
 
 	private zoomAt(x: number, y: number, factor: number): void {
@@ -370,7 +348,7 @@ export class ImagePlugin {
 		e.preventDefault();
 		this.meter?.request(e.timeStamp);
 
-		const rect = this.canvas.getBoundingClientRect();
+		const rect = this.#target.getBoundingClientRect();
 		const mx = e.clientX - rect.left;
 		const my = e.clientY - rect.top;
 
@@ -406,10 +384,10 @@ export class ImagePlugin {
 		this.dragging = true;
 		this.lastX = e.clientX;
 		this.lastY = e.clientY;
-		this.canvas.style.cursor = 'grabbing';
+		this.#target.style.cursor = 'grabbing';
 		// Capture so the pan survives the cursor leaving the canvas mid-drag
 		this.panPointerId = e.pointerId;
-		this.canvas.setPointerCapture(e.pointerId);
+		this.#target.setPointerCapture(e.pointerId);
 	};
 
 	private onPointerMove = (e: PointerEvent): void => {
@@ -418,7 +396,7 @@ export class ImagePlugin {
 			if (this.touches.size === 2) {
 				const spread = this.touchSpread();
 				if (this.pinchDistance > 0 && spread > 0) {
-					const rect = this.canvas.getBoundingClientRect();
+					const rect = this.#target.getBoundingClientRect();
 					const [a, b] = [...this.touches.values()];
 					if (a && b) {
 						this.zoomAt(
@@ -458,10 +436,10 @@ export class ImagePlugin {
 		if (this.dragging) {
 			this.dragging = false;
 			// The pan was the person's to make when it began, so the hand that offers it again is shown.
-			this.canvas.style.cursor = 'grab';
+			this.#target.style.cursor = 'grab';
 		}
 		if (this.panPointerId !== null) {
-			this.canvas.releasePointerCapture(this.panPointerId);
+			this.#target.releasePointerCapture(this.panPointerId);
 			this.panPointerId = null;
 		}
 	};
@@ -476,19 +454,18 @@ export class ImagePlugin {
 		// Double-click intentionally does nothing — use the zoom controls to reset view
 	};
 
-	/** The sliders, each 1 for the picture as it is: one uniform written and the picture's pass drawn, the labels' canvas
-	 *  above it left as it is. */
+	/** The sliders, each 1 for the picture as it is: one uniform written and the stage's pass drawn. */
 	setImageAdjustments(brightness: number, contrast: number, saturation: number): void {
 		this.picture.setAdjust(brightness, contrast, saturation);
 		this.meter?.begin();
-		this.picture.draw(false);
+		this.picture.draw();
 	}
 
 	/** Whether the picture is larger than the view, so there is somewhere to pan to. */
 	get overflows(): boolean {
 		return (
-			this.imageWidth * this.zoom > this.app.screen.width + 1 ||
-			this.imageHeight * this.zoom > this.app.screen.height + 1
+			this.imageWidth * this.zoom > this.picture.viewSize.width + 1 ||
+			this.imageHeight * this.zoom > this.picture.viewSize.height + 1
 		);
 	}
 
@@ -500,8 +477,8 @@ export class ImagePlugin {
 	/** Show the picture at its own size (one image pixel per CSS pixel), centred on the view's middle. */
 	actualSize(): void {
 		if (!this.shown || this.zoom <= 0) return;
-		const vw = this.app.screen.width;
-		const vh = this.app.screen.height;
+		const vw = this.picture.viewSize.width;
+		const vh = this.picture.viewSize.height;
 		this.zoomAt(vw / 2, vh / 2, 1 / this.zoom);
 		this.applyTransform();
 	}
@@ -513,16 +490,16 @@ export class ImagePlugin {
 
 	/** Zoom in by a fixed step, centered on canvas */
 	zoomIn(): void {
-		const vw = this.app.screen.width;
-		const vh = this.app.screen.height;
+		const vw = this.picture.viewSize.width;
+		const vh = this.picture.viewSize.height;
 		this.zoomAt(vw / 2, vh / 2, 1.25);
 		this.applyTransform();
 	}
 
 	/** Zoom out by a fixed step, centered on canvas */
 	zoomOut(): void {
-		const vw = this.app.screen.width;
-		const vh = this.app.screen.height;
+		const vw = this.picture.viewSize.width;
+		const vh = this.picture.viewSize.height;
 		this.zoomAt(vw / 2, vh / 2, 0.8);
 		this.applyTransform();
 	}

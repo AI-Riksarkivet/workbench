@@ -21,7 +21,8 @@ import { startPerf } from '#lib/gpu/perf.ts';
  * and asked by the atlas's canvas it held the frame that drew the first points 191 ms.
  *
  * The browser suite's hooks into the GPU layer (`#lib/gpu/core/test-hooks.ts`), the image stage
- * (`#lib/media/image/test-hooks.ts`) and a film's decoder (`#lib/media/video/test-hooks.ts`) are installed only in a build for the
+ * (`#lib/media/image/test-hooks.ts`), a film's decoder (`#lib/media/video/test-hooks.ts`) and an editor's autosave
+ * (`#lib/autosave-hooks.ts`) are installed only in a build for the
  * suite (`vite build --mode e2e`, its `test:e2e`) or for development: the condition is the build's own constant, so a
  * production build leaves the branch and the module it imports out.
  */
@@ -30,6 +31,7 @@ export const init: ClientInit = async () => {
 		(await import('#lib/gpu/core/test-hooks.ts')).installTestHooks();
 		(await import('#lib/media/image/test-hooks.ts')).installTestHooks();
 		(await import('#lib/media/video/test-hooks.ts')).installTestHooks();
+		(await import('#lib/autosave-hooks.ts')).installTestHooks();
 	}
 	startPerf(new URL(location.href));
 	const reason = missingAtOnce() ?? (await answerWithin(gpuUnsupportedReason(), ADAPTER_WAIT_MS));

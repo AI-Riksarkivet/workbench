@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import { boundsFromPolygon, simplifyPath } from '../interaction/geometry.js';
 import {
 	type CommitShape,
@@ -19,7 +19,7 @@ const MIN_POINTS = 3; // need at least 3 vertices to form a shape
  */
 export class PencilTool implements Tool {
 	readonly name = 'pencil';
-	readonly preview: Graphics;
+	private readonly preview: Draft;
 	/** Simplification tolerance in world units (higher = simpler / fewer vertices). */
 	tolerance = 2;
 
@@ -31,9 +31,7 @@ export class PencilTool implements Tool {
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
-		this.preview = new Graphics();
-		this.preview.label = 'pencil-tool-preview';
-		ctx.app.stage.addChild(this.preview);
+		this.preview = ctx.draft();
 	}
 
 	onPointerDown(x: number, y: number): boolean {
@@ -93,17 +91,19 @@ export class PencilTool implements Tool {
 	}
 
 	destroy(): void {
-		this.preview.destroy();
+		this.preview.clear();
 	}
 
 	private renderPreview(): void {
 		this.preview.clear();
 		if (this.points.length < 4) return;
-		const scale = this.ctx.getViewportScale();
 		const open = this.ctx.getModifiers().shift;
-		this.preview.poly(this.points, !open);
-		if (!open) this.preview.fill({ color: STROKE_COLOR, alpha: 0.06 });
-		this.preview.stroke({ color: STROKE_COLOR, width: 1.5 / scale, alpha: 0.9 });
+		this.preview.polyline(this.points, !open, {
+			stroke: STROKE_COLOR,
+			strokeAlpha: 0.9,
+			width: 1.5,
+			...(open ? {} : { fill: STROKE_COLOR, fillAlpha: 0.06 }),
+		});
 		this.ctx.requestRender();
 	}
 }

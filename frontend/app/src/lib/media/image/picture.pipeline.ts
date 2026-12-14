@@ -15,19 +15,8 @@ import {
 	wgslFn,
 	type RenderPipeline,
 } from '#lib/gpu/core/shaders.ts';
+import { PictureView } from '#lib/gpu/core/stage.ts';
 import { View } from '#lib/gpu/core/view.ts';
-
-/**
- * Where the picture is on the canvas: its image units (x right, y down) to CSS pixels from the canvas's top left, as
- * `origin + axisX * x + axisY * y`, which carries the zoom, the pan and a turn of the view; and the picture's size in
- * image units. A layer drawn over the picture (`StageLayer`) reads the same uniform, so it is drawn in the same place.
- */
-export const PictureView = d.struct({
-	axisX: d.vec2f,
-	axisY: d.vec2f,
-	origin: d.vec2f,
-	size: d.vec2f,
-});
 
 /** The sliders: each 1 is the picture as it is. One uniform, so a slider's tick is one write and the frame's one pass. */
 export const Adjust = d.struct({

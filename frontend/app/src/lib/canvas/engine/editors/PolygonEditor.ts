@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import type { Draft } from '#lib/gpu/draw/draft.ts';
 import { boundsFromPolygon, distance, pointInPolygon } from '../interaction/geometry.js';
 import {
 	CURSOR_MIDPOINT,
@@ -22,7 +22,7 @@ const HOVER_COLOR = 0x2563eb; // blue-600
 
 export class PolygonEditor implements Editor {
 	private ctx: InteractionContext;
-	private handles: Graphics;
+	private readonly handles: Draft;
 	private _attached = false;
 	private _dragging = false;
 	private index = -1;
@@ -41,9 +41,7 @@ export class PolygonEditor implements Editor {
 
 	constructor(ctx: InteractionContext) {
 		this.ctx = ctx;
-		this.handles = new Graphics();
-		this.handles.label = 'polygon-editor-handles';
-		ctx.app.stage.addChild(this.handles);
+		this.handles = ctx.draft();
 	}
 
 	attach(
@@ -67,6 +65,7 @@ export class PolygonEditor implements Editor {
 		this._hoveredVertex = -1;
 		this.dragTarget = null;
 		this.handles.clear();
+		this.ctx.requestRender();
 	}
 
 	isAttached(): boolean {
@@ -199,42 +198,40 @@ export class PolygonEditor implements Editor {
 		if (!this._attached) return;
 
 		this.handles.clear();
-		const scale = this.ctx.getViewportScale();
-		const vr = VERTEX_SIZE_PX / scale;
-		const mr = MIDPOINT_SIZE_PX / scale;
-		const strokeW = 1.5 / scale;
 
 		// Polygon outline
-		this.handles.poly(this.points, true);
-		this.handles.stroke({ color: STROKE_COLOR, width: 2 / scale });
+		this.handles.polyline(this.points, true, { stroke: STROKE_COLOR, width: 2 });
 
 		const n = this.points.length / 2;
 
-		// Midpoint handles
+		// Midpoint handles, each the same size on screen at every zoom
 		for (let i = 0; i < n; i++) {
 			const j = (i + 1) % n;
 			const mx = (this.points[i * 2]! + this.points[j * 2]!) / 2;
 			const my = (this.points[i * 2 + 1]! + this.points[j * 2 + 1]!) / 2;
-			this.handles.circle(mx, my, mr);
-			this.handles.fill({ color: MIDPOINT_FILL });
-			this.handles.stroke({ color: MIDPOINT_STROKE, width: strokeW });
+			this.handles.circle(mx, my, MIDPOINT_SIZE_PX, {
+				fill: MIDPOINT_FILL,
+				stroke: MIDPOINT_STROKE,
+				width: 1.5,
+			});
 		}
 
 		// Vertex handles — hovered vertex is larger and colored
 		for (let i = 0; i < n; i++) {
 			const isHovered = this._hoveredVertex === i;
-			const r = isHovered ? vr * HOVER_VERTEX_SCALE : vr;
-			const fill = isHovered ? HOVER_COLOR : HANDLE_FILL;
-			this.handles.circle(this.points[i * 2]!, this.points[i * 2 + 1]!, r);
-			this.handles.fill({ color: fill });
-			this.handles.stroke({ color: STROKE_COLOR, width: strokeW });
+			this.handles.circle(
+				this.points[i * 2]!,
+				this.points[i * 2 + 1]!,
+				isHovered ? VERTEX_SIZE_PX * HOVER_VERTEX_SCALE : VERTEX_SIZE_PX,
+				{ fill: isHovered ? HOVER_COLOR : HANDLE_FILL, stroke: STROKE_COLOR, width: 1.5 },
+			);
 		}
 
 		this.ctx.requestRender();
 	}
 
 	destroy(): void {
-		this.handles.destroy();
+		this.handles.clear();
 	}
 
 	private emitChange(): void {
