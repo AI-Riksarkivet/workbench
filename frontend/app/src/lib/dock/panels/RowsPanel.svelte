@@ -9,7 +9,7 @@
 	 * screen, disabled, with the reason.
 	 */
 	import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, X } from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui/button';
+	import { Button } from '@ui-kit/core/button';
 	import { cellValue } from '@workbench/explorer-api';
 	import { tableRows, type ColumnView, type PlainPage } from '#lib/api/datasets.api.ts';
 	import { aloneKey, nodeRows, type Extent, type NodeRows } from '#lib/api/derived.api.ts';

@@ -8,9 +8,9 @@
 	// It shares ONE selection with the table (`rowSelection`, keyed by task id, bound from the
 	// parent), so every bulk action works identically from either mode. That is what makes this a
 	// second VIEW rather than a second, weaker table.
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Checkbox } from '@riksarkivet/ui/checkbox';
-	import type { RowSelectionState } from '@riksarkivet/ui/data-table';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Checkbox } from '@ui-kit/core/checkbox';
+	import type { RowSelectionState } from '@ui-kit/core/data-table';
 
 	import { predictedLabels } from './item-columns.ts';
 	import { taskStateVariant } from './presentation.ts';

@@ -43,9 +43,8 @@ FROM python:3.13-slim-trixie@sha256:c33f0bc4364a6881bed1ec0cc2665e6c53c87a43e774
 ARG BUILD_DATE
 ARG VCS_REF
 ARG VERSION
-LABEL org.opencontainers.image.title="rask-annotator" \
-      org.opencontainers.image.description="rask annotator — labeling projects, tasks and publishes over the lakehouse's public doors; FastAPI on :8103" \
-      org.opencontainers.image.source="https://github.com/AI-Riksarkivet/rask" \
+LABEL org.opencontainers.image.title="annotator" \
+      org.opencontainers.image.description="The annotator: labeling projects, tasks and publishes over the lakehouse's public doors; FastAPI on :8103" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="${VERSION}"

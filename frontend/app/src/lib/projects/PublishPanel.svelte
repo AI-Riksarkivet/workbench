@@ -10,11 +10,11 @@
 	//     only the batches still missing (the saga's idempotency contract);
 	//  4. a published project says whether the lakehouse's lineage holds the publish's run and inputs,
 	//     as the annotator read it back from the provenance door.
-	import { Badge } from '@riksarkivet/ui/badge';
+	import { Badge } from '@ui-kit/core/badge';
 	import { formatTime } from '#lib/dates.ts';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Card } from '@riksarkivet/ui/card';
-	import { Dialog } from '@riksarkivet/ui/dialog';
+	import { Button } from '@ui-kit/core/button';
+	import { Card } from '@ui-kit/core/card';
+	import { Dialog } from '@ui-kit/core/dialog';
 	import { Rocket, RotateCcw } from '@lucide/svelte';
 
 	import { fireProjectEvent } from '#lib/api/projects.api.ts';

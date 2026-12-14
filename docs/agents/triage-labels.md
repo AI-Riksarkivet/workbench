@@ -1,7 +1,7 @@
 # Triage labels
 
 The skills speak in terms of five canonical triage roles and two categories. This file maps them to the label strings
-on `AI-Riksarkivet/workbench`.
+on this repository.
 
 | Role in mattpocock/skills | Label in our tracker | Meaning |
 | --- | --- | --- |
@@ -27,18 +27,18 @@ created when the first one is written.
 
 ## Labels the workflow needs that the repository lacks
 
-Read on 2026-11-20 with `gh label list --repo AI-Riksarkivet/workbench`. The five triage roles, `bug`, `enhancement`,
+Read on 2026-11-20 with `gh label list`. The five triage roles, `bug`, `enhancement`,
 `parked`, `duplicate` and `wayfinder:map` exist. `/wayfinder`'s ticket types do not. For the owner's session to run:
 
 ```bash
-gh label create "wayfinder:research"  --repo AI-Riksarkivet/workbench --color c5def5 --description "Wayfinder ticket: research"
-gh label create "wayfinder:prototype" --repo AI-Riksarkivet/workbench --color c5def5 --description "Wayfinder ticket: prototype"
-gh label create "wayfinder:grilling"  --repo AI-Riksarkivet/workbench --color c5def5 --description "Wayfinder ticket: grilling"
-gh label create "wayfinder:task"      --repo AI-Riksarkivet/workbench --color c5def5 --description "Wayfinder ticket: task"
+gh label create "wayfinder:research"  --color c5def5 --description "Wayfinder ticket: research"
+gh label create "wayfinder:prototype" --color c5def5 --description "Wayfinder ticket: prototype"
+gh label create "wayfinder:grilling"  --color c5def5 --description "Wayfinder ticket: grilling"
+gh label create "wayfinder:task"      --color c5def5 --description "Wayfinder ticket: task"
 ```
 
 The labels cloned from rask on 2026-11-14 that name rask's own register mean nothing here: `blocks-prod`,
 `criterion-1` to `criterion-5`, `phase-1`, `phase-1-after-launch`, `phase-2`, `client`, and `client:annotator`,
 `client:compute`, `client:flows`, `client:frontend`, `client:runners`, `client:search`, `client:viewer`. Issue #1 still
 carries `client:flows`, `client:annotator`, `client:viewer` and `client:search`. Deleting them is the owner's choice;
-if chosen, `gh label delete "<name>" --repo AI-Riksarkivet/workbench --yes` for each.
+if chosen, `gh label delete "<name>" --yes` for each.

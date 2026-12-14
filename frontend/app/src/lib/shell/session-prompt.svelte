@@ -3,7 +3,7 @@
 	// however many reads were refused at once, and never on its own leaving the page, so work not yet saved stays on screen
 	// until the person chooses. A service that refuses the session they just signed in again for is said, not asked again.
 	import { page } from '$app/state';
-	import { Button } from '@riksarkivet/ui/button';
+	import { Button } from '@ui-kit/core/button';
 	import { LogIn } from '@lucide/svelte';
 	import { reauth, signInAgain } from '#lib/reauth.svelte.ts';
 

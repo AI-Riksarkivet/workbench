@@ -143,7 +143,7 @@ DOCUMENTS: list[dict] = [
         "doc_id": "fe00cd746463ad2c",
         "title": "Landskapshandlingar 1663",
         "pages": [
-            "Protokoll hållet vid Riksarkivet den tredje maj, rörande jordeböcker och skatt.",
+            "Protokoll hållet vid Arkivet den tredje maj, rörande jordeböcker och skatt.",
             "Vidare antecknades att kronans uppbörd av spannmål blivit fördröjd detta år.",
             "Domboken upptager tvist om ägogränser mellan två hemman i socknen.",
             "Avskrift av brev från landshövdingen angående vägarnas underhåll.",
@@ -166,7 +166,7 @@ DOCUMENTS: list[dict] = [
         "pages": [
             "Domboken för häradet upptager mål om arv, skuld och olovligt skogshygge.",
             "Protokoll från tinget: nämnden avkunnade dom i tvist om fiskevatten.",
-            "Register över parter och vittnen, med hänvisning till Riksarkivet.",
+            "Register över parter och vittnen, med hänvisning till Arkivet.",
         ],
         "topics": [("Rättskipning", "Arv och skuld"), ("Rättskipning", "Fiske"), ("Rättskipning", "Register")],
     },
@@ -181,7 +181,7 @@ TOPIC_ROOT = "Ämnen"
 #: every name a word of those pages' prose, so a search for the name finds them; and the relationships between them. An
 #: entity's id is ``sha1(name)[:16]``, the id the viewer's graph doors take.
 ENTITIES: list[tuple[str, str, list[tuple[int, int]]]] = [
-    ("Riksarkivet", "ORG", [(0, 0), (2, 2)]),
+    ("Arkivet", "ORG", [(0, 0), (2, 2)]),
     ("Landshövdingen", "PERSON", [(0, 3)]),
     ("Domboken", "WORK", [(0, 2), (2, 0)]),
     ("Socknen", "GEO", [(0, 2)]),
@@ -193,9 +193,9 @@ ENTITIES: list[tuple[str, str, list[tuple[int, int]]]] = [
     ("Nämnden", "ORG", [(2, 1)]),
 ]
 RELATIONSHIPS: list[tuple[str, str, str]] = [
-    ("Riksarkivet", "Domboken", "keeps"),
-    ("Riksarkivet", "Protokoll", "keeps"),
-    ("Landshövdingen", "Riksarkivet", "writes to"),
+    ("Arkivet", "Domboken", "keeps"),
+    ("Arkivet", "Protokoll", "keeps"),
+    ("Landshövdingen", "Arkivet", "writes to"),
     ("Domboken", "Socknen", "records a dispute in"),
     ("Domboken", "Tinget", "records"),
     ("Nämnden", "Tinget", "sits at"),
@@ -229,7 +229,7 @@ RECORDINGS_FIXTURE: list[dict] = [
         "doc_id": "e6a3d9f20c5b1847",
         "title": "Samtal om arkivet 1974",
         "segments": [
-            ("A", "Riksarkivet tog emot handlingarna från landskapet samma år."),
+            ("A", "Arkivet tog emot handlingarna från landskapet samma år."),
             ("B", "Jordeböckerna och skattelängderna kom i flera omgångar."),
         ],
     },

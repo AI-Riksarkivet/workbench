@@ -1,5 +1,5 @@
-import type { BadgeVariant } from '@riksarkivet/ui/badge';
-import type { StatusMarkTone } from '@riksarkivet/ui/status-mark';
+import type { BadgeVariant } from '@ui-kit/core/badge';
+import type { StatusMarkTone } from '@ui-kit/core/status-mark';
 
 /** Shared status → style map for the review surfaces (list, table, detail). Kept tiny and in one place so the mark and
  *  the badge never disagree: the tone of a status's `StatusMark`, from the design system's status tones. */
@@ -18,7 +18,7 @@ export function statusTone(status: string): StatusMarkTone {
 	}
 }
 
-/** The @riksarkivet/ui Badge variant for a status — the same badge vocabulary the data and admin
+/** The @ui-kit/core Badge variant for a status — the same badge vocabulary the data and admin
  *  zones use, so a status chip here reads as the same object it does over there. */
 export function statusVariant(status: string): BadgeVariant {
 	switch (status) {

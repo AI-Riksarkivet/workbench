@@ -14,12 +14,12 @@
 	 * A dataset its pipeline or the deployment describes is shown read-only: that description is used, and a person's
 	 * would never be.
 	 */
-	import { Button } from '@riksarkivet/ui/button';
-	import { Checkbox } from '@riksarkivet/ui/checkbox';
-	import { Dialog } from '@riksarkivet/ui/dialog';
-	import { Input } from '@riksarkivet/ui/input';
-	import { RadioGroup } from '@riksarkivet/ui/radio-group';
-	import { Select } from '@riksarkivet/ui/select';
+	import { Button } from '@ui-kit/core/button';
+	import { Checkbox } from '@ui-kit/core/checkbox';
+	import { Dialog } from '@ui-kit/core/dialog';
+	import { Input } from '@ui-kit/core/input';
+	import { RadioGroup } from '@ui-kit/core/radio-group';
+	import { Select } from '@ui-kit/core/select';
 	import {
 		descriptorStanding,
 		descriptorSuggestion,

@@ -1,4 +1,4 @@
-# 0015. The design system lives in AI-Riksarkivet/ui, and Svelte Bits is never copied into it (2026-11-18)
+# 0015. The design system lives in a repository of its own, and Svelte Bits is never copied into it (2026-11-18)
 
 **Status:** accepted. Source: the owner, 2026-11-18, through the question tool: a new repository for the design system
 (its name "ui", "Public"); rask's console adopts it "after it proves out" in the workbench, as one rask row the owner
@@ -14,8 +14,8 @@ its components "whether alone, in a bundle, or as a ported version". Baby UI is 
 
 ## Decision
 
-- Tokens, themes, components, the design document and the one Storybook live in `AI-Riksarkivet/ui`, package
-  `@riksarkivet/ui`, which names neither rask nor the workbench.
+- Tokens, themes, components, the design document and the one Storybook live in the design system's repository,
+  package `@ui-kit/core`, which names neither rask nor the workbench.
 - A component is changed there, never in an app.
 - Nothing from Svelte Bits enters the UI repository. Baby UI components may be adapted, with their notice.
 

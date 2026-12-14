@@ -5,15 +5,15 @@
 	// would otherwise build, style and lay out every one of them, which held its opening for hundreds of milliseconds.
 	// Each entry is measured once drawn; the space of the rest is the list's padding, and each entry says where it is
 	// in the whole list (aria-setsize, aria-posinset), so a screen reader reads the list as long as it is.
-	// The filter is @riksarkivet/ui's DataTableTextFilter — the same search-icon + input pairing the
+	// The filter is @ui-kit/core's DataTableTextFilter — the same search-icon + input pairing the
 	// data/admin list toolbars use. Each entry is the package's ListRow: its name (in the secondary colour when it has
 	// no class to be named by), a line each for what else it says (its time or its track's keyframes, its text, the model
 	// that made it), its class's mark or its track's number before it and its status after.
-	import { DataTableTextFilter } from '@riksarkivet/ui/data-table';
-	import { Chip } from '@riksarkivet/ui/chip';
-	import { ClassMark } from '@riksarkivet/ui/class-mark';
-	import { ListRow } from '@riksarkivet/ui/list-row';
-	import { StatusMark } from '@riksarkivet/ui/status-mark';
+	import { DataTableTextFilter } from '@ui-kit/core/data-table';
+	import { Chip } from '@ui-kit/core/chip';
+	import { ClassMark } from '@ui-kit/core/class-mark';
+	import { ListRow } from '@ui-kit/core/list-row';
+	import { StatusMark } from '@ui-kit/core/status-mark';
 	import { statusTone, statusWord } from './statusStyle.ts';
 	import { provenanceOf } from './annotation-rows.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';

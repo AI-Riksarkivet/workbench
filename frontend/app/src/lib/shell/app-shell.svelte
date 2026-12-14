@@ -1,12 +1,12 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import * as Sidebar from '@riksarkivet/ui/sidebar';
-	import { Separator } from '@riksarkivet/ui/separator';
-	import { BlockMark } from '@riksarkivet/ui/block-mark';
+	import * as Sidebar from '@ui-kit/core/sidebar';
+	import { Separator } from '@ui-kit/core/separator';
+	import { BlockMark } from '@ui-kit/core/block-mark';
 	import AppSidebar from './app-sidebar.svelte';
 	import NavbarUser from './navbar-user.svelte';
 	import ActivityCenter from './activity-center.svelte';
-	import * as DropdownMenu from '@riksarkivet/ui/dropdown-menu';
+	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import MenuLink from './menu-link.svelte';
 	import { ChevronRight, MoreHorizontal } from '@lucide/svelte';
 	import { gsap } from 'gsap';

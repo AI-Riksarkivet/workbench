@@ -2,12 +2,12 @@
 	// Full columns/sort table of the unit's annotations — the review queue as a
 	// spreadsheet (ported from the pre-monorepo AnnotationTable, commit 6afcbc7, which
 	// the apps/explorer move dropped). Reads the controller's rows (no own fetch); click a
-	// row to select it on the canvas; click a header to sort. Built from @riksarkivet/ui's Table
+	// row to select it on the canvas; click a header to sort. Built from @ui-kit/core's Table
 	// parts + SortHeader, so it IS the same table object the data/admin registries render.
-	import * as Table from '@riksarkivet/ui/table';
-	import { SortHeader } from '@riksarkivet/ui/sort-header';
-	import { cn } from '@riksarkivet/ui/utils';
-	import { StatusMark } from '@riksarkivet/ui/status-mark';
+	import * as Table from '@ui-kit/core/table';
+	import { SortHeader } from '@ui-kit/core/sort-header';
+	import { cn } from '@ui-kit/core/utils';
+	import { StatusMark } from '@ui-kit/core/status-mark';
 	import { statusTone } from './statusStyle.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 

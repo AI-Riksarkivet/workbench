@@ -2,9 +2,10 @@
 repo = "https://github.com/pre-commit/pre-commit-hooks"
 rev = "v5.0.0"
 hooks = [
-  # A patch's blank context line is one space; bun refuses a hunk these two have stripped.
-  { id = "trailing-whitespace", exclude = "^frontend/patches/" },
-  { id = "end-of-file-fixer", exclude = "^frontend/patches/" },
+  # A patch's blank context line is one space; bun refuses a hunk these two have stripped. A recorded baseline is kept
+  # byte for byte as the run wrote it.
+  { id = "trailing-whitespace", exclude = "^(frontend/patches/|docs/perf-baselines/)" },
+  { id = "end-of-file-fixer", exclude = "^(frontend/patches/|docs/perf-baselines/)" },
   # deploy/ fixtures may hold multi-document manifests and Helm templates.
   { id = "check-yaml", exclude = "^deploy/" },
   { id = "check-toml" },
@@ -41,6 +42,17 @@ entry = "env -u VIRTUAL_ENV uv run --frozen ty check"
 language = "system"
 pass_filenames = false
 files = "\\.py$"
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "forbidden-names"
+name = "no file names the forbidden organisation"
+# Every tracked file and every untracked one .gitignore keeps, as the working tree holds it, whatever the commit
+# touches (scripts/forbidden_names.py).
+entry = "env -u VIRTUAL_ENV uv run --frozen python scripts/forbidden_names.py"
+language = "system"
+pass_filenames = false
+always_run = true
 stages = ["pre-commit"]
 
 [[repos.hooks]]

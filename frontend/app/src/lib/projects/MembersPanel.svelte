@@ -7,12 +7,12 @@
 	// `can_manage`-gated server-side on READ as well as write: who has access to a thing names the
 	// people worth phishing.
 	import { UserPlus } from '@lucide/svelte';
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
-	import { HoldToConfirm } from '@riksarkivet/ui/hold-to-confirm';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
+	import { HoldToConfirm } from '@ui-kit/core/hold-to-confirm';
 	import Subject from '#lib/identity/Subject.svelte';
-	import { Input } from '@riksarkivet/ui/input';
-	import { Select } from '@riksarkivet/ui/select';
+	import { Input } from '@ui-kit/core/input';
+	import { Select } from '@ui-kit/core/select';
 
 	import {
 		fetchCandidates,

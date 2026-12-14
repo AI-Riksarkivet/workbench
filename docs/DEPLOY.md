@@ -209,6 +209,8 @@ publishes as the annotator does, on a token of the annotator's ServiceAccount fo
 and stores nothing of). Every address and credential is derived from `deploy/values-dev.yaml`, `deploy/dex-client.yaml`
 and the cluster (`scripts/dev_live_suite.py`: the Services' ClusterIPs, the Gateway's address as `make dev-readback`
 reads it); the test client's secret, a literal in git, and the token are handed to the suite as files. Arguments for pytest go in `LIVE_SUITE_ARGS`.
+`make rask-contract-refresh`, which runs it after vendoring, reads rask's docs from the repository the checkout names in
+`RASK_CONTRACT_SOURCE` (`~/.config/workbench/local.mk`), which a new clone sets before its first `make check`.
 
 It needs the workbench deployed (`make deploy-dev`) and the test client at the lakehouse's Dex, which arrives at the
 lakehouse's next Dex fixture deploy with this file (`K3S_DEX_EXTRA_VALUES`, above). That deploy rolls Dex, whose state

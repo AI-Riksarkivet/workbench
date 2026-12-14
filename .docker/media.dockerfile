@@ -62,7 +62,6 @@ ARG VCS_REF
 ARG VERSION
 LABEL org.opencontainers.image.title="media" \
       org.opencontainers.image.description="The media viewer and search services, clients of the lakehouse; one image, per-container uvicorn commands" \
-      org.opencontainers.image.source="https://github.com/AI-Riksarkivet/rask" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="${VERSION}"

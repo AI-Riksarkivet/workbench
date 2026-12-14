@@ -17,8 +17,8 @@
 	 * row opens in the Player. Maximized, the panel stands in for the page it replaced and lists the topic's
 	 * rows beside the map, playable in place.
 	 */
-	import { ResizableSplit } from '@riksarkivet/ui/resizable-split';
-	import { Button } from '@riksarkivet/ui/button';
+	import { ResizableSplit } from '@ui-kit/core/resizable-split';
+	import { Button } from '@ui-kit/core/button';
 	import { X } from '@lucide/svelte';
 	import { topicTree } from '#lib/api/topics.api.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';

@@ -3,10 +3,10 @@
 	// propose anything and the grid can ask about many items at once (`gridAsk`), with the one prompt of words they take,
 	// each judged against the items it would be asked about (`fits`), since the items of one project may have been sent
 	// with different classes. Picking one hands it and the words to the grid (`onask`), which asks each item.
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Input } from '@riksarkivet/ui/input';
-	import * as Popover from '@riksarkivet/ui/popover';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
+	import { Input } from '@ui-kit/core/input';
+	import * as Popover from '@ui-kit/core/popover';
 	import { Sparkles } from '@lucide/svelte';
 
 	import { listModels, proposes, type AssistModel } from '#lib/api/assist.api.ts';

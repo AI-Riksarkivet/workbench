@@ -12,7 +12,7 @@
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import SendToProjectDialog from '#lib/explore/components/send-to-project-dialog.svelte';
-	import { GatedAction } from '@riksarkivet/ui/gated-action';
+	import { GatedAction } from '@ui-kit/core/gated-action';
 	import { sendGate } from '#lib/explore/pane-capabilities.ts';
 	import { itemName } from '#lib/item-name.ts';
 	import { namesByKey, selectionKeys } from '#lib/explore/send.ts';
@@ -33,8 +33,8 @@
 		X,
 	} from '@lucide/svelte';
 	import { activeView, Rows } from '@workbench/explorer-api';
-	import { Badge, Button } from '@riksarkivet/ui';
-	import { Switch } from '@riksarkivet/ui/switch';
+	import { Badge, Button } from '@ui-kit/core';
+	import { Switch } from '@ui-kit/core/switch';
 	import ActiveFilters from '#lib/explore/components/active-filters.svelte';
 	import DocTile from '#lib/explore/components/doc-tile.svelte';
 	import HitCard from '#lib/explore/components/hit-card.svelte';

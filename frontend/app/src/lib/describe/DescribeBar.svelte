@@ -8,7 +8,7 @@
 	 * who may clear it, with "Describe again" and "Clear"; its setter may always clear their own. A dataset its pipeline
 	 * or the deployment describes shows nothing here: its description is reached from the sidebar, read-only.
 	 */
-	import { Button } from '@riksarkivet/ui/button';
+	import { Button } from '@ui-kit/core/button';
 	import { formatDateTime } from '#lib/dates.ts';
 	import type { DatasetFacts } from '#lib/api/datasets.api.ts';
 	import { clearDescriptor, descriptorStanding } from '#lib/api/descriptors.api.ts';

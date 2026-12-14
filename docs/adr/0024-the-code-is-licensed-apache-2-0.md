@@ -4,12 +4,12 @@
 
 ## Context
 
-The workbench and the design-system repository (`AI-Riksarkivet/ui`) are public and carried no licence, which grants
+The workbench and the design system's repository are public and carried no licence, which grants
 nobody the right to reuse them. The design system already holds components copied from Baby UI under Apache-2.0.
 
 ## Decision
 
-The workbench and `AI-Riksarkivet/ui` are licensed Apache-2.0. Third-party code keeps its own licence and notice.
+The workbench and the design system's repository are licensed Apache-2.0. Third-party code keeps its own licence and notice.
 
 ## Consequences
 

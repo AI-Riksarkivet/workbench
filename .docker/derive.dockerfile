@@ -44,7 +44,6 @@ ARG VCS_REF
 ARG VERSION
 LABEL org.opencontainers.image.title="derive" \
       org.opencontainers.image.description="Parses stored media for the viewer (a waveform), holding no grant" \
-      org.opencontainers.image.source="https://github.com/AI-Riksarkivet/rask" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="${VERSION}"

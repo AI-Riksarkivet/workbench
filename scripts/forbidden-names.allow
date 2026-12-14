@@ -1,0 +1,10 @@
+# The texts scripts/forbidden_names.py lets a file hold, `<path><TAB><regex>`, each with its reason. Keep it short: every
+# entry is an address the repository still cannot do without, and any other match in its file fails.
+
+# The design system's git pin, `github:<owner>/ui#<full sha>`, until its repository moves.
+frontend/app/package.json	github:[\w.-]+/ui#[0-9a-f]{40}"
+
+# The lock that records that pin: the spec as written, the resolved spec at its short sha, and the tarball's folder.
+frontend/bun.lock	"github:[\w.-]+/ui#[0-9a-f]{40}"
+frontend/bun.lock	@github:[\w.-]+/ui#[0-9a-f]{7,40}"
+frontend/bun.lock	"[\w.-]+-ui-[0-9a-f]{7,40}"

@@ -63,8 +63,8 @@
 		ZoomIn,
 		ZoomOut,
 	} from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Input } from '@riksarkivet/ui/input';
+	import { Button } from '@ui-kit/core/button';
+	import { Input } from '@ui-kit/core/input';
 	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { documentPeaks } from '#lib/api/timeline.api.ts';
 	import { perfOpen } from '#lib/gpu/perf.ts';

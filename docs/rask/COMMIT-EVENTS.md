@@ -100,7 +100,8 @@ The `rask_lance` facet below is rask's own: `run.facets.rask_lance` on a run, `d
 change. Its `version` is the **Lance version the write committed**, an integer, and is the value to act on:
 open the table at that version, never "latest". It is absent when the catalog could not identify the commit.
 The `rask_lance` and `rask_author` facets have published schemas, `spec/facets/rask/RaskLanceFacet.json` and
-`RaskAuthorFacet.json`, served under the git tag `facets-1.0.0` that each facet's `_schemaURL` names.
+`RaskAuthorFacet.json`, at version 1.0.0, which each facet's `_schemaURL` names as `urn:rask:facets:1.0.0:<file>`: a
+name with no host, which a reader resolves to that file in the release it runs against.
 
 Every governed dataset an event names carries `tableUuid` and `namespaceUuid` in its own `rask_lance` facet
 (`outputs[].facets.rask_lance`, `inputs[].facets.rask_lance`, `dataset.facets.rask_lance`): the uuids the catalog minted for the table
@@ -126,7 +127,7 @@ deleted.
 
 The envelope's `type` names the run state (`rask.lineage.run.complete.v1`; the states are `START`, `RUNNING`,
 `COMPLETE`, `FAIL`, `ABORT`) and its `data` is an OpenLineage `RunEvent` whose `producer` is the catalog's emitter
-(`https://github.com/AI-Riksarkivet/rask/tree/main/services/catalog/src/catalog/core/lineage_emit.py`):
+(`urn:rask:catalog`):
 
 - `outputs[0].name`: the table id, byte-for-byte the catalog's id, as the table was named when the event was made.
   `outputs[0].facets.rask_lance` carries `tableUuid` and `namespaceUuid`, which a rename keeps: the table's OpenFGA object
@@ -155,7 +156,7 @@ as the feed serves it (each facet's `_producer` and `_schemaURL` left out here; 
     "specversion": "1.0",
     "datacontenttype": "application/json",
     "id": "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a10@COMPLETE",
-    "source": "https://github.com/AI-Riksarkivet/rask/tree/main/services/catalog/src/catalog/core/lineage_emit.py",
+    "source": "urn:rask:catalog",
     "type": "rask.lineage.run.complete.v1",
     "subject": "table:9e6d2c71-4f08-4b3a-a5e1-2d7c9b0f6e43",
     "time": "2026-11-30T09:14:02.511204Z",
@@ -164,7 +165,7 @@ as the feed serves it (each facet's `_producer` and `_schemaURL` left out here; 
     "data": {
       "eventType": "COMPLETE",
       "eventTime": "2026-11-30T09:14:02.511204+00:00",
-      "producer": "https://github.com/AI-Riksarkivet/rask/tree/main/services/catalog/src/catalog/core/lineage_emit.py",
+      "producer": "urn:rask:catalog",
       "schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/RunEvent",
       "run": {
         "runId": "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a10",
@@ -261,14 +262,14 @@ The rename of `acme$silver$orders` to `acme$silver$orders_v2`, as the feed serve
     "specversion": "1.0",
     "datacontenttype": "application/json",
     "id": "cc84d2fc-9a11-517d-a972-6864f63b8e96@COMPLETE",
-    "source": "https://github.com/AI-Riksarkivet/rask/tree/main/services/catalog/src/catalog/core/lineage_emit.py",
+    "source": "urn:rask:catalog",
     "type": "rask.lineage.dataset.v1",
     "subject": "table:9e6d2c71-4f08-4b3a-a5e1-2d7c9b0f6e43",
     "time": "2026-11-30T09:20:41.006118Z",
     "dataschema": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/DatasetEvent",
     "data": {
       "eventTime": "2026-11-30T09:20:41.006118+00:00",
-      "producer": "https://github.com/AI-Riksarkivet/rask/tree/main/services/catalog/src/catalog/core/lineage_emit.py",
+      "producer": "urn:rask:catalog",
       "schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/DatasetEvent",
       "dataset": {
         "namespace": "lance-namespace://lakehouse.example/api/catalog",
@@ -328,8 +329,10 @@ Context or the `rask.*` transaction properties of its commit is the announcement
   of events owed, so the reconcile reads no other service's table. It reads the tables a door committed to lately; a walk of every table
   (`catalog.commitReconcile.walkPeriodSeconds`, hourly by default) does the same and is what counts a version written
   past every door. A write's run id is derived from its commit (the table's uuid, ref, ref incarnation and
-  version, keyed by a secret only the catalog holds), so the write's own announcement and a re-announcement are one
-  run and carry one envelope id, whichever arrives first. The reconcile announces such a version by the state of the row of its
+  version, and the uuid of the transaction Lance recorded for the commit, keyed by a secret only the catalog holds), so
+  the write's own announcement and a re-announcement are one run and carry one envelope id, whichever arrives first, and
+  two commits that held one version number carry two (§ A restore). Two bounded cases give one commit a second id
+  (§ Run ids across releases). The reconcile announces such a version by the state of the row of its
   id: where no row stands it writes one owed and publishes it, as a door does (a row the bus then does not take is
   the relay's, and not counted as re-announced); where a row stands owed it does nothing,
   since the relay sends it, and does not count it as re-announced; a commit whose row was sent or refused has its
@@ -343,27 +346,54 @@ Context or the `rask.*` transaction properties of its commit is the announcement
   the estate's operator (LH-550). A table registered over a dataset written elsewhere is
   looked at from its register on (LH-550): the versions it held then were committed past the catalog, so none is
   announced, whatever author it names, and the register's own `register_table` event is the one the feed carries.
-- A table's lifecycle markers (a declare, a register, a rename, a drop, a deregister, an undrop) and the control
-  events the doors that change grants, roles, projects and principals send are filed before their change, as rows of
-  the events the catalog owes written `intended` in a transaction that commits before the change
+- A table's lifecycle markers (a declare, a register, a rename, a drop, a deregister, an undrop), a namespace's create,
+  drop and undrop, a table's create (`table_created`), a tag's create, move and delete, a branch's create and a delete
+  that destroys it, each tag an erasure's verification drops, each ref an erasure release's tick deletes or recreates, a
+  deregister of a table no uuid identifies, and the control
+  events the doors that change grants, roles, projects and principals send are filed before their change, as rows of the
+  events the catalog owes written `intended` in a transaction that commits before the change
   ([ADR 0205](adr/0205-a-changes-announcements-are-filed-before-it-and-a-failed-doors-are-finished.md), ADR 0230 §7).
   The door marks each owed and publishes it once its change is made; a door whose change is itself a row (an
-  offboarding, a role's end, a project's create or delete, a warehouse's delete) marks it owed in that change's own
-  transaction. A door that fails after its change has them sent by the catalog's relay of events owed within about
+  offboarding, a role's end, a project's create or delete, a warehouse's delete, a protection, a data contract, a
+  maintenance policy, a label's definition, attachment or removal) owes it in that change's own transaction. A
+  namespace create that stopped once its namespace stood is ended by the relay before it is told: the namespace is
+  named its parent's child, the edge the door had not written. A table's create is judged landed once its name resolves
+  to the uuid the create declared it under and the table's first version carries the create's own attempt
+  (`rask.create_attempt`), so a create that stopped before it wrote a table someone else then wrote is told by nobody;
+  a tag's or a branch's change once the table's own refs at its location show it (`_refs/tags`, `_refs/branches`,
+  [branch_tag.md](../lance_docs/lance/format/table/branch_tag.md)): a create once a ref of that name was created since
+  the door filed (a tag's `createdAt`, a branch's `createAt`), a tag's move once it names the version asked for and was
+  updated since (`updatedAt`), a delete once no ref of that name and incarnation stands (a tag's `createdAt`, a
+  branch's identifier), so another request moving the tag, or creating the name again, inside the lease leaves the
+  door's change landed; a table no uuid identifies once its name leads to its location no more and no row holds it. A
+  table gone from the store is a definite answer: a ref's delete there landed, and a ref's create or move is told by
+  nobody; a create whose table's first version cleanup has removed is told by nobody too, since whose attempt wrote it
+  can no longer be shown and a create told twice is worse than one told never. A store that does not answer leaves the
+  filing for the next judgement (a door judging an earlier filing answers 503). A door refused before its change
+  withdraws its filing. With the control lane off (`LANCE_CONTROL_EMIT_ENABLED=false`) the
+  doors file the same rows and the relay judges them all the same, so what it ends (a namespace's `child` edge) never
+  waits on the lane's switch; it publishes none of them. A door that fails after its change has them sent by the catalog's relay of events owed within about
   15 minutes, once the store shows the change landed: a filing is judged only once its lease has passed (15 minutes,
   `announcement_intents.LEASE`, the catalog's request lease `request_lease.LEASE`), on the relay's next tick, as the events the door built:
   a marker's run id and a control event's `event_id` are the ones the door would have sent, so a copy that did go out
   lands one row; the namespace and warehouse cascades file theirs the same way. A filing whose change did not land is
-  deleted unsent. A drop's or a deregister's announcement is sent once the table is registered under no name, and the store
+  deleted unsent. A filing whose table's location the store does not answer at (its bucket deleted, a scope revoked)
+  stands, judged again on each tick, and the relay judges the filings after it. A drop's or a deregister's announcement is sent once the table is registered under no name, and the store
   cannot tell who retired it: when such a door died and another request then deregistered or destroyed the same table,
-  both announcements go out, under different ids, and the dead door's names its own verb. A follower that must not miss
+  both announcements go out, under different ids, and the dead door's names its own verb. A ref's delete is the same: a
+  dead door's tag or branch delete is announced when another request deleted that ref since. A follower that must not miss
   a table coming or going still reads `ListTables` and `DescribeTable` as the truth, and the marker as its cue.
 - Every control event on `catalog.control.v1` the catalog sends, every lifecycle marker a door files and every write's
   announcement is a row it owes the bus
   ([ADR 0230](adr/0230-the-catalogs-governance-records-live-in-postgres.md) §7): written in the transaction of the
   change it announces where that change is a row of the catalog's database (a principal's offboarding, a role, a data
-  contract, a maintenance policy, a project, a warehouse), right after the change otherwise, and published by its door
-  once that transaction commits. A change that rolled back announces nothing. The catalog's relay
+  contract, a maintenance policy, a protection, a label, a project, a warehouse, an erasure release's schedule, a branch
+  a delete hides), or filed before the change as above. No producer in the catalog writes one after its change: an
+  erasure release's tick, once it recorded the release's plan, files the event of each ref it is about to delete or
+  recreate, under the door `release_erasure_pins`, and a tick that stops after a ref moved has it told by the relay
+  (the release itself is recorded step by step and finished by the next tick, which files the same changes under the
+  same ids). Each is published by its writer once its
+  transaction commits. A change that rolled back announces nothing. The catalog's relay
   (`catalog.eventsRelay.periodSeconds`, 10 s by default) publishes what the bus did not take, in the order the rows were
   written, under each event's `event_id` as the message id, so a copy sent twice inside the stream's two-minute duplicate
   window is stored once, and a reader keys on `event_id` beyond it. A row the bus can never take (past its size, or not
@@ -387,6 +417,39 @@ Context or the `rask.*` transaction properties of its commit is the announcement
   order the writes of one table by `rask_lance.version`, never by `seq` or by the bus's sequence.
 - The feed keeps a message for as long as the commit topic's stream does (`nats.streamMaxAgeSeconds`, seven days by
   default), so a follower that stops for longer is answered `reset` (see the cursor rule).
+
+### A restore
+
+The platform may restore the estate to a point before some commits (`docs/runbooks/RUNBOOK-restore.md`). The feed is
+no store a restore brings back, so what it served stays served, and after a restore:
+
+- **A table's versions can go backwards.** A commit the restore discarded was announced; the table is back at the
+  version before it, and the next commit to that table and ref takes the discarded commit's version number. The feed
+  then holds two announcements of one `rask_lance.version` of one table: the discarded commit's, then the new one's.
+  A follower that keeps state per version takes the later one as the version's content and re-reads the table there
+  (`DescribeTable`, `ListTableVersions`); it never assumes a version it saw once is the one the table holds.
+- **Ids stay unique per commit.** The two announcements carry two envelope ids, since each commit's id is derived from
+  its own transaction: a follower that acts on each id once acts on the new commit, and the stream does not drop it as
+  a duplicate.
+- **An event owed at the restore point is sent again**, under the id it was owed under, which a follower identifies
+  once.
+- **The cursor holds.** The stream is the same stream, so its sequence goes on; a restore of the bus itself is no part of
+  an estate restore.
+
+### Run ids across releases
+
+A commit's run id names its transaction's uuid from the release that added it to the derivation (XC-243) on, and is
+the same on every release after it. Two cases announce one commit under two ids, and a follower that keeps state per
+version (re-reading the table at `rask_lance.version`) is right in both:
+
+- **The upgrade to that release.** A commit the previous release announced, whose record of announcement it lost (the
+  database refused the row after the commit), is found by the new release's reconcile, within
+  `catalog.commitReconcile.graceSeconds` and one period of the deploy, and announced under the new derivation's id.
+- **A transaction the door could not read back.** The door reads the commit's transaction uuid on the handle it reads
+  the version back on; pylance 15.0.0 answers it from the manifest, not the transaction file (measured 2026-12-12: the
+  `_transactions/` directory deleted, a 1.5 MB transaction still read), so only a fault of the store at that read
+  leaves it unread. The door then announces under a fresh id and logs `transaction_unread` at WARNING; should the
+  reconcile also announce that commit (its record lost), the re-announcement carries the derived id, a second one.
 
 ## Telling people: the notifier contract
 
@@ -518,6 +581,9 @@ name, in the `lakehouse` library:
 - `lakehouse.events.lineage_events`: the `rask_lance` and `rask_author` facet keys and their schema URLs, `dataset_uuids`
   and `with_dataset_uuids`, and `event_identity` and `static_event_id`, the one derivation of an event's identity
   (§ An event's identity below), so a notifier reading the bus and one walking the feed key a change alike;
+- `lakehouse.events.openlineage_models`: the models every lineage event is built from, generated from the OpenLineage
+  schemas and rask's facet schemas that `spec/lakehouse-events.json` gathers (`make openlineage-models`), so an emitter
+  writes no member its schema does not name;
 - `lakehouse.governed.subjects`: `is_person_subject`, the address rule above;
 - `lakehouse.events.signature_doors`: `SignatureDoorSettings`, a verifying door's mode (`RASK_SIGNATURE_DOORS`) and the
   identities that sign the lakehouse's events (`RASK_EVENT_SIGNERS`, `RASK_EVENT_DELEGATORS`,
@@ -543,4 +609,56 @@ Every field a `DatasetEvent`'s identity is derived from can be read by a writer 
 could build an event under the identity the catalog's own announcement carries. Only the signature tells them apart:
 the feed serves only what verifies as signed by a signer the estate lists.
 
-The signature an event carries is verified as `docs/LINEAGE.md` § Signed events (the `rask_signature` facet) describes.
+The signature an event carries is verified as § Verifying a signature below describes; who signs which event and what
+each door does with a refusal is `docs/LINEAGE.md` § Signed events.
+
+### Verifying a signature
+
+Every event the lakehouse publishes carries an Ed25519 signature over its canonical bytes. Under `canon` 2 those are
+RFC 8785's, so a client in any language verifies it with a JSON Canonicalization Scheme (JCS) library and an Ed25519
+one, and needs nothing of the lakehouse's code. The signature is the `rask_signature` facet: in `run.facets` of a RunEvent, in `dataset.facets` of a DatasetEvent,
+and a top-level member of a control event (`spec/facets/rask/RaskSignatureRunFacet.json`).
+
+| member | what it says |
+| --- | --- |
+| `alg` | `Ed25519` |
+| `canon` | `2`: the signed bytes are RFC 8785's; `1`: a CPython-only profile (below) |
+| `identity` | the signer, whose published keys verify it |
+| `kid` | the key: the first 16 hex characters of the SHA-256 of the raw 32-byte public key |
+| `onBehalfOf` | the person a delegator signs for, present only on a delegation |
+| `signature` | the 64-byte signature, base64url with no padding (86 characters) |
+
+To verify an event as it arrived (the envelope's `data`, or a feed row's `event.data`):
+
+1. **Read the facet.** An event without one is unsigned. Refuse an `alg` other than `Ed25519` and a `canon` you cannot
+   rebuild.
+2. **Judge the signer before any key.** Its `identity` is one your configuration lists (`RASK_EVENT_SIGNERS` names the
+   lakehouse's: the catalog's and maintenance's). It is the event's author, `rask_author.sub`, or it is a delegator
+   (`RASK_EVENT_DELEGATORS`, the catalog) and `onBehalfOf` equals that author. On a control event the `actor` plays the
+   author: a `user:` actor is signed only by a delegator with `onBehalfOf` equal to the whole actor, any other actor by a
+   listed signer with no delegation, and only by the role its action names (§ Whom a control event names).
+3. **Find the key** the `kid` names among the keys the identity publishes: the field `keys` of the secret
+   `signing-public-<key name>` in the platform's secret store, comma-separated NKEY public keys, current first. An NKEY
+   public key is the RFC 4648 base32 text, without padding, of the byte `0xA0`, the 32-byte key and a CRC-16/XMODEM of
+   those 33 bytes in little-endian order. Read the list again once for a `kid` it does not hold, since the signer may
+   have rotated since your read.
+4. **Rebuild the bytes.** Remove exactly one member, the facet's `signature`; everything else, the rest of the facet
+   included, stays. Serialize the event under RFC 8785 and encode it in UTF-8. Parse the event as it arrived and
+   canonicalize what you parsed: JCS writes each number as ECMAScript writes the binary64 it parses to, and the
+   lakehouse signs no integer beyond 2^53-1, so every reader rebuilds the same bytes.
+5. **Check the signature** with Ed25519 over those bytes.
+
+The lakehouse checks its own JCS against RFC 8785's vectors and against an event a JavaScript signer canonicalized
+(`canonicalize`) and signed (`packages/lakehouse/tests/events/test_a_producer_signature_binds_the_author_it_stamps.py`).
+JCS libraries exist for every common language: `canonicalize` for JavaScript, `github.com/cyberphone/json-canonicalization`
+for Go and for Java, `serde_jcs` for Rust, `rfc8785` for Python.
+
+**Events signed under `canon` 1.** Events signed before the release that moved to canon 2 carry `canon` 1, a profile of
+CPython's `json.dumps` that names its facet schema at version 1.0.0; no other language rebuilds it. They stay
+on the streams until their `max_age` passes (`nats.streamMaxAgeSeconds`, a week by default) and in the catalog's
+events owed until the relay sends them or the estate admin settles a refused one, and the lakehouse's own verifiers
+accept both forms until both of these hold: one `nats.streamMaxAgeSeconds` has passed since the release whose signers
+write canon 2 was deployed, and `rask.events_owed` holds no row signed under canon 1, owed or refused. The release
+after that verifies canon 2 alone. The catalog's commit feed verifies each event before it serves it, in the mode
+`RASK_SIGNATURE_DOORS` names, so where it enforces, an event signed under canon 1 that a client cannot rebuild has
+already been verified by the feed it came from.

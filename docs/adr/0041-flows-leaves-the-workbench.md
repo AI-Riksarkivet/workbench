@@ -7,7 +7,7 @@ workbench".
 ## Context
 
 Flows (model pipelines over datasets) was parked in the workbench with no screen and no deployment (ADR 0011), its
-service, tests and store kept (ADR 0021). Its service moved to the private repository `AI-Riksarkivet/flows`, its
+service, tests and store kept (ADR 0021). Its service moved to a private repository of its own, its
 history kept by subtree split, and that repository depends on the `workbench` package pinned by commit (`d3e8c101`), so
 nothing the workbench's `main` changes reaches it. The service, its image and its local-stack wiring left in
 `c4b3a95b`; what the workbench still held for it was its authorization, a settings path and its place in the docs.
@@ -23,6 +23,6 @@ nothing the workbench's `main` changes reaches it. The service, its image and it
 
 ## Consequences
 
-- ADR 0011's plan (one flows area in the app, D4) and its waiting rows are void here; whatever flows builds next is
-  `AI-Riksarkivet/flows`'s.
+- ADR 0011's plan (one flows area in the app, D4) and its waiting rows are void here; whatever flows builds next
+  belongs to its own repository.
 - The GitHub label `client:flows` remains on the tracker; deleting it is the owner's call.

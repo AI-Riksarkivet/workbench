@@ -18,10 +18,10 @@
 	import { onMount, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Dialog } from '@riksarkivet/ui/dialog';
-	import { ResizableSplit } from '@riksarkivet/ui/resizable-split';
-	import { cn } from '@riksarkivet/ui/utils';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Dialog } from '@ui-kit/core/dialog';
+	import { ResizableSplit } from '@ui-kit/core/resizable-split';
+	import { cn } from '@ui-kit/core/utils';
 	import { readItem } from '#lib/api/projects.api.ts';
 	import { beforeSigningInAgain } from '#lib/reauth.svelte.ts';
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';

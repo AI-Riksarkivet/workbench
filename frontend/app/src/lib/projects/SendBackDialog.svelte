@@ -3,9 +3,9 @@
 	// canvas's side panel). A note typed is never lost by a stray key: Escape, a click outside or Cancel with text in it
 	// asks before discarding it, while an empty form closes at once. A page may ask one more thing beside the note
 	// (`question`: whether a judge's flag was right), which it holds itself.
-	import { Button } from '@riksarkivet/ui/button';
-	import { Dialog } from '@riksarkivet/ui/dialog';
-	import { Textarea } from '@riksarkivet/ui/textarea';
+	import { Button } from '@ui-kit/core/button';
+	import { Dialog } from '@ui-kit/core/dialog';
+	import { Textarea } from '@ui-kit/core/textarea';
 	import type { Snippet } from 'svelte';
 
 	let {

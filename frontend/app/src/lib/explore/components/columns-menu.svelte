@@ -6,7 +6,7 @@
 	import type { Snippet } from 'svelte';
 	import { Columns3 } from '@lucide/svelte';
 	import { Popover } from 'bits-ui';
-	import { Button, buttonVariants } from '@riksarkivet/ui';
+	import { Button, buttonVariants } from '@ui-kit/core';
 
 	type Props = {
 		columns: readonly { key: string; label: string }[];

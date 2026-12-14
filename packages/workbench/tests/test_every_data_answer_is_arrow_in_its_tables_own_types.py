@@ -272,10 +272,10 @@ DOORS: dict[str, tuple[Ask, tuple[str, list[str], tuple[str, ...]], dict[str, st
         ("lake", ["demo", "corpus"], ("kg_entities", "kg_relationships")),
         {"id": "entity_id", "type": "entity_type", "mentions": "mention_count", "source": "source_entity_id", "target": "target_entity_id"},
     ),
-    "graph-search": (lambda c: c.get("/api/graph/search", params={"dataset": PAGES, "q": "riksarkiv"}), ("lake", ["demo", "corpus"], ("kg_entities",)), {}),
+    "graph-search": (lambda c: c.get("/api/graph/search", params={"dataset": PAGES, "q": "arkivet"}), ("lake", ["demo", "corpus"], ("kg_entities",)), {}),
     "graph-entity": (
         lambda c: c.get(
-            f"/api/graph/entity/{read_tables(c.get('/api/graph/search', params={'dataset': PAGES, 'q': 'riksarkiv'}))[0].column('entity_id')[0].as_py()}",
+            f"/api/graph/entity/{read_tables(c.get('/api/graph/search', params={'dataset': PAGES, 'q': 'arkivet'}))[0].column('entity_id')[0].as_py()}",
             params={"dataset": PAGES},
         ),
         ("lake", ["demo", "corpus"], ("kg_entities", "kg_chunks")),

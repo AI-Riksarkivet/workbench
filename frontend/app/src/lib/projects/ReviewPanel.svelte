@@ -8,7 +8,7 @@
 	// then clear; `passParams`), each item marked with what it said, and the pass started here walks that order. The
 	// items of the page no judge has read are asked about here, a few at once, and the list read again; a judge that
 	// fails is said once and asked no more, and the list works as it does without one.
-	import { Button } from '@riksarkivet/ui/button';
+	import { Button } from '@ui-kit/core/button';
 	import { Play } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';

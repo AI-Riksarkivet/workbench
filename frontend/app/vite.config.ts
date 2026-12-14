@@ -5,7 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { readFileSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { riksarkivetUi } from '@riksarkivet/ui/vite';
+import { uiKit } from '@ui-kit/core/vite';
 import { build, defineConfig, type Connect, type Plugin, type ProxyOptions } from 'vite';
 import { APPEARANCE } from './src/lib/appearance-options.ts';
 
@@ -135,7 +135,7 @@ export default defineConfig({
 		// The design system: its sources compiled by this build (left out of pre-bundling), and the appearance boot
 		// script `/appearance-boot.js`, which `app.html` loads before the first paint (same-origin, so the strict CSP
 		// admits it with no hash), with the options the root layout starts the store with.
-		riksarkivetUi(APPEARANCE),
+		uiKit(APPEARANCE),
 		browserCheck(),
 		tailwindcss(),
 		sveltekit({

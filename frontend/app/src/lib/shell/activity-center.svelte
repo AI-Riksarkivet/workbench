@@ -36,11 +36,11 @@
 
 <script lang="ts">
 	import { Bell, CircleCheck, CircleX } from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui/button';
-	import { HoldToConfirm } from '@riksarkivet/ui/hold-to-confirm';
-	import { RollingDigits } from '@riksarkivet/ui/rolling-digits';
-	import * as Popover from '@riksarkivet/ui/popover';
-	import { cn } from '@riksarkivet/ui/utils';
+	import { Button } from '@ui-kit/core/button';
+	import { HoldToConfirm } from '@ui-kit/core/hold-to-confirm';
+	import { RollingDigits } from '@ui-kit/core/rolling-digits';
+	import * as Popover from '@ui-kit/core/popover';
+	import { cn } from '@ui-kit/core/utils';
 	import { formatZoned } from './timestamp.ts';
 
 	// The bell: the reader's OWN activity, the outcome of every write the app sent for them, kept

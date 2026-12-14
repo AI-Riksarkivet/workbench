@@ -10,9 +10,9 @@
 		LinkHorizontal,
 		LinkHorizontalOff,
 	} from '@lucide/svelte';
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Input } from '@riksarkivet/ui/input';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
+	import { Input } from '@ui-kit/core/input';
 	import { STATUS_MEANING, statusVariant, statusWord } from './statusStyle.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { provenanceOf } from './annotation-rows.ts';

@@ -4,8 +4,8 @@
 	// that the model proposed nothing, or that it has no number yet, with who scored or measured it and when in a tooltip
 	// and in the chip's accessible name, so it is read without a pointer (or as text, `detailed`, in the quick view); and
 	// who chose the item to be sent: sampling or a person.
-	import { badgeVariants } from '@riksarkivet/ui/badge';
-	import * as Tooltip from '@riksarkivet/ui/tooltip';
+	import { badgeVariants } from '@ui-kit/core/badge';
+	import * as Tooltip from '@ui-kit/core/tooltip';
 
 	import { chosenLine, samplingChip, samplingDetail } from './sampling.ts';
 	import type { Chosen, ItemSampling, SamplingStrategy } from '#lib/api/projects.types.ts';

@@ -25,11 +25,11 @@
 	import { untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { Attachment } from 'svelte/attachments';
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Dialog } from '@riksarkivet/ui/dialog';
-	import { Select } from '@riksarkivet/ui/select';
-	import { Textarea } from '@riksarkivet/ui/textarea';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
+	import { Dialog } from '@ui-kit/core/dialog';
+	import { Select } from '@ui-kit/core/select';
+	import { Textarea } from '@ui-kit/core/textarea';
 	import { AudioLines, ExternalLink, Redo2, Undo2 } from '@lucide/svelte';
 
 	import { linkWith } from '#lib/project.ts';

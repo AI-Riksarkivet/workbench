@@ -1,9 +1,9 @@
 <script lang="ts">
-	// Chrome on the design system, @riksarkivet/ui (Button, Select, Input).
-	import { Button } from '@riksarkivet/ui';
-	import { Select } from '@riksarkivet/ui/select';
-	import { Input } from '@riksarkivet/ui/input';
-	import type { SelectOption } from '@riksarkivet/ui/select';
+	// Chrome on the design system, @ui-kit/core (Button, Select, Input).
+	import { Button } from '@ui-kit/core';
+	import { Select } from '@ui-kit/core/select';
+	import { Input } from '@ui-kit/core/input';
+	import type { SelectOption } from '@ui-kit/core/select';
 	import FilterPopover from '#lib/explore/components/filter-popover.svelte';
 	import HelpPopover from '#lib/explore/components/help-popover.svelte';
 	import SearchSettings from '#lib/explore/components/search-settings.svelte';

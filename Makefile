@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e perf-readings scale-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e perf-readings scale-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -100,14 +100,22 @@ local-stop:
 test: $(OPENFGA_BIN) $(OPENBAO_BIN) $(RUSTFS_BIN) $(POSTGRES_DIR)/bin/postgres
 	uv run pytest -m "not e2e" -n $(PYTEST_WORKERS) --dist loadgroup
 
-lint: rask-contract
+lint: forbidden-names rask-contract
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run lint-imports
 	bun --cwd=frontend run lint
 
+# No file names the organisation or the institution this repository must not name, outside the allow-list
+# (scripts/forbidden_names.py, scripts/forbidden-names.allow).
+forbidden-names:
+	uv run python scripts/forbidden_names.py
+
 # The vendored contract (docs/rask) against the lakehouse as deployed, or rask's main with no cluster to ask
-# (scripts/rask_contract.py): a door the workbench uses that changed fails here the day it changes.
+# (scripts/rask_contract.py): a door the workbench uses that changed fails here the day it deploys, or, with no cluster,
+# the day it merges (read from a URL) or the day the named checkout fetches it. rask's repository is the host's to name,
+# in its HOST_SETTINGS file (`export RASK_CONTRACT_SOURCE := <a rask checkout's path, or a git URL>`); unset, this fails
+# saying so.
 rask-contract:
 	uv run python scripts/rask_contract.py
 
@@ -352,9 +360,5 @@ claude-bootstrap:
 	@command -v bunx    >/dev/null 2>&1 || { echo "  !! bunx not found — install bun first (https://bun.sh)"; exit 1; }
 	@echo "==> Svelte MCP server (local scope)..."
 	@claude mcp add -t stdio -s local svelte -- bunx -y @sveltejs/mcp || echo "    (already installed — skipping)"
-	@echo "==> Marketplaces declared in .claude/settings.json..."
-	@python3 -c 'import json; print("\n".join(v["source"]["repo"] for v in json.load(open(".claude/settings.json")).get("extraKnownMarketplaces",{}).values()))' \
-		| while read -r repo; do echo "    + $$repo"; claude plugin marketplace add "$$repo" >/dev/null 2>&1 || true; done
-	@echo "==> Enabled plugins at project scope..."
-	@python3 -c 'import json; print("\n".join(k for k,v in json.load(open(".claude/settings.json")).get("enabledPlugins",{}).items() if v))' \
-		| while read -r plugin; do echo "    + $$plugin"; claude plugin install "$$plugin" -s project >/dev/null 2>&1 || true; done
+	@echo "==> Marketplaces and plugins .claude/settings.json names (scripts/claude_bootstrap.py)..."
+	@uv run python scripts/claude_bootstrap.py

@@ -7,7 +7,7 @@
 	//
 	// A shell, deliberately. `{#if open}` means the form MOUNTS on open, so its fields seed from the
 	// stored ontology through ordinary `$state(initial)` rather than an effect that assigns state.
-	import { Dialog } from '@riksarkivet/ui/dialog';
+	import { Dialog } from '@ui-kit/core/dialog';
 
 	import OntologyForm from './OntologyForm.svelte';
 	import type { Project } from '#lib/api/projects.types.ts';

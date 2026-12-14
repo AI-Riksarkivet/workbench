@@ -13,8 +13,8 @@
 	 */
 	import { page } from '$app/state';
 	import { linkWith } from '#lib/project.ts';
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
 	import { ArrowLeft, Inbox, Pencil, RefreshCw } from '@lucide/svelte';
 	import {
 		fetchMembers,

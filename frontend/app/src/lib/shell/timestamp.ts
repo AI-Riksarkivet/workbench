@@ -1,4 +1,4 @@
-import { formatAbsolute, toDate } from '@riksarkivet/ui/utils';
+import { formatAbsolute, toDate } from '@ui-kit/core/utils';
 
 const pad = (n: number): string => String(n).padStart(2, '0');
 

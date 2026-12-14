@@ -2,7 +2,7 @@
 	/** The mark of an item a project's automatic acceptance took (ADR 0031): accepted by a model with no person, or drawn
 	 *  for a person's check of that, and what the check found; its title names the models. Nothing for an item a person
 	 *  decided, or one reopened into people's work. */
-	import { Badge } from '@riksarkivet/ui/badge';
+	import { Badge } from '@ui-kit/core/badge';
 	import { autoMark } from './auto-accept.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
 

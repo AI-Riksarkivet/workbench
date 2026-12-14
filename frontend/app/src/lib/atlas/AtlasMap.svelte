@@ -86,12 +86,12 @@
 	} from './atlas-legend.ts';
 	// The canvas is this component's own WebGPU renderer; only the overlay CONTROLS
 	// use the shared design system, so the map chrome matches the rest of the estate.
-	import { Button } from '@riksarkivet/ui';
-	import { Select } from '@riksarkivet/ui/select';
-	import type { SelectOption } from '@riksarkivet/ui/select';
-	import { GatedAction } from '@riksarkivet/ui/gated-action';
+	import { Button } from '@ui-kit/core';
+	import { Select } from '@ui-kit/core/select';
+	import type { SelectOption } from '@ui-kit/core/select';
+	import { GatedAction } from '@ui-kit/core/gated-action';
 	import { Loader2, Lasso, X, Hand, Settings2, Images } from '@lucide/svelte';
-	import { appearance } from '@riksarkivet/ui/appearance';
+	import { appearance } from '@ui-kit/core/appearance';
 
 	let {
 		active = $bindable(null),

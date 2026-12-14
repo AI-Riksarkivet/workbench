@@ -7,11 +7,11 @@
 	// when. Saved together, only what changed is sent.
 	import { untrack } from 'svelte';
 	import { formatDateTime } from '#lib/dates.ts';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Input } from '@riksarkivet/ui/input';
-	import { Select } from '@riksarkivet/ui/select';
-	import { Switch } from '@riksarkivet/ui/switch';
-	import { Textarea } from '@riksarkivet/ui/textarea';
+	import { Button } from '@ui-kit/core/button';
+	import { Input } from '@ui-kit/core/input';
+	import { Select } from '@ui-kit/core/select';
+	import { Switch } from '@ui-kit/core/switch';
+	import { Textarea } from '@ui-kit/core/textarea';
 
 	import { judges, listModels, proposes } from '#lib/api/assist.api.ts';
 	import { updateProjectSettings, type ProjectSettings } from '#lib/api/projects.api.ts';

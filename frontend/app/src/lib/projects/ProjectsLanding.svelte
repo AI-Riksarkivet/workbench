@@ -6,15 +6,15 @@
 	import { Plus } from '@lucide/svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { ANNOTATOR_HINT } from './presentation.ts';
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Card } from '@riksarkivet/ui/card';
-	import { Checkbox } from '@riksarkivet/ui/checkbox';
-	import { Input } from '@riksarkivet/ui/input';
-	import { Textarea } from '@riksarkivet/ui/textarea';
-	import { Progress } from '@riksarkivet/ui/progress';
-	import { Select } from '@riksarkivet/ui/select';
-	import * as Tabs from '@riksarkivet/ui/tabs';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
+	import { Card } from '@ui-kit/core/card';
+	import { Checkbox } from '@ui-kit/core/checkbox';
+	import { Input } from '@ui-kit/core/input';
+	import { Textarea } from '@ui-kit/core/textarea';
+	import { Progress } from '@ui-kit/core/progress';
+	import { Select } from '@ui-kit/core/select';
+	import * as Tabs from '@ui-kit/core/tabs';
 	import { FolderPlus, RefreshCw } from '@lucide/svelte';
 
 	import { createProject, listProjects } from '#lib/api/projects.api.ts';

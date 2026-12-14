@@ -7,8 +7,8 @@
 	// review that the project's judge has read shows what it flagged, each flagged label a button that selects it, and
 	// sending a flagged item back asks whether the flag was right (ADR 0026).
 	import { Check, CheckCheck, CornerUpLeft, Hand, Send, Trash, Undo } from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui/button';
-	import { cn } from '@riksarkivet/ui/utils';
+	import { Button } from '@ui-kit/core/button';
+	import { cn } from '@ui-kit/core/utils';
 	import { askJudgeAfterSubmit } from '#lib/projects/judge.ts';
 	import { fireTaskEvent } from '#lib/api/projects.api.ts';
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';

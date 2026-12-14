@@ -10,11 +10,11 @@
 	// ask that fails is said here in the annotator's words, never as an answer with nothing in it. A picture, or a
 	// video's frame, is what a model looks at: on a text or a recording the panel says so instead.
 	import { Check, Minus, Plus, Sparkles, X } from '@lucide/svelte';
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Input } from '@riksarkivet/ui/input';
-	import * as Popover from '@riksarkivet/ui/popover';
-	import { Slider } from '@riksarkivet/ui/slider';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
+	import { Input } from '@ui-kit/core/input';
+	import * as Popover from '@ui-kit/core/popover';
+	import { Slider } from '@ui-kit/core/slider';
 	import {
 		fetchModels,
 		proposes,

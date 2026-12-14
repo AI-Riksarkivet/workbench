@@ -4,7 +4,7 @@
 	import { d, type RenderPipeline } from '#lib/gpu/core/shaders.ts';
 	import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
 	import { pipelinesCompiled } from '#lib/gpu/core/pipelines.ts';
-	import { Button } from '@riksarkivet/ui/button';
+	import { Button } from '@ui-kit/core/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';

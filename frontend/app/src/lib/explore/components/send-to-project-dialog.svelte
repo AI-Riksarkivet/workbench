@@ -13,12 +13,12 @@
 	 */
 	import { resolve } from '$app/paths';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Checkbox } from '@riksarkivet/ui/checkbox';
-	import { Dialog } from '@riksarkivet/ui/dialog';
-	import { Input } from '@riksarkivet/ui/input';
-	import { Select } from '@riksarkivet/ui/select';
-	import { Switch } from '@riksarkivet/ui/switch';
+	import { Button } from '@ui-kit/core/button';
+	import { Checkbox } from '@ui-kit/core/checkbox';
+	import { Dialog } from '@ui-kit/core/dialog';
+	import { Input } from '@ui-kit/core/input';
+	import { Select } from '@ui-kit/core/select';
+	import { Switch } from '@ui-kit/core/switch';
 	import { createProject, fetchProject, listProjects, sendItems } from '#lib/api/projects.api.ts';
 	import { PROPOSAL_CAP, proposeItems } from '#lib/api/sampling.api.ts';
 	import { reasonText } from '#lib/sampling-reason.ts';

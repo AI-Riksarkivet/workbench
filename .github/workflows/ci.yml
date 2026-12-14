@@ -24,4 +24,12 @@ jobs:
       - name: dagger call ${{ matrix.gate }}
         env:
           DAGGER_NO_NAG: "1"
-        run: dagger call ${{ matrix.gate }}
+          # rask's repository, for the lint gate alone: the repository variable RASK_CONTRACT_SOURCE where it is set, else
+          # rask beside this repository under the same owner on the same server. git names no address of it.
+          RASK_CONTRACT_SOURCE: ${{ matrix.gate == 'lint' && (vars.RASK_CONTRACT_SOURCE || format('{0}/{1}/rask', github.server_url, github.repository_owner)) || '' }}
+        run: |
+          if [ "${{ matrix.gate }}" = lint ]; then
+            dagger call lint --rask-contract-source="$RASK_CONTRACT_SOURCE"
+          else
+            dagger call ${{ matrix.gate }}
+          fi

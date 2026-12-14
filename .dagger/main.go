@@ -1,7 +1,9 @@
 // The workbench's Dagger module: every image and every gate runs through it, locally and in CI alike.
 //
 //	dagger call image --name=<stem>     build .docker/<stem>.dockerfile from the repository root
-//	dagger call lint                    ruff (check and format), ty, and the vendored rask contract against rask's main
+//	dagger call lint --rask-contract-source=<rask's git URL>
+//	                                    the forbidden names, ruff (check and format), ty, and the vendored rask contract
+//	                                    against rask's main
 //	dagger call test                    the offline Python suite (-m "not e2e")
 //	dagger call frontend-check          the frontend workspace's check, lint, fmt:check, vitest and knip
 //	dagger call app-end-to-end          the app's Playwright suite on the built app, behind its edge and mocks
@@ -84,10 +86,12 @@ func (m *Workbench) python(src *dagger.Directory) *dagger.Container {
 		WithEnvVariable("UV_LINK_MODE", "copy").
 		WithEnvVariable("UV_PROJECT_ENVIRONMENT", "/opt/venv").
 		// The toolchain .docker/media.dockerfile builds with, for the packages with no wheel for the engine's platform:
-		// lance-graph 0.5.4 publishes none for aarch64, so uv builds it from Rust (pinned as the image pins it).
+		// lance-graph 0.5.4 publishes none for aarch64, so uv builds it from Rust (pinned as the image pins it). And git:
+		// the forbidden-names check lists the files through it, and the rask contract check and its tests read rask's
+		// repository through it.
 		WithMountedCache("/var/cache/apt", dag.CacheVolume("workbench-apt")).
 		WithExec([]string{"apt-get", "update"}).
-		WithExec([]string{"apt-get", "install", "-y", "--no-install-recommends", "ca-certificates", "curl", "gcc", "g++",
+		WithExec([]string{"apt-get", "install", "-y", "--no-install-recommends", "ca-certificates", "curl", "git", "gcc", "g++",
 			"libc6-dev", "make", "cmake", "pkg-config", "protobuf-compiler", "libprotobuf-dev", "libssl-dev"}).
 		WithEnvVariable("RUSTUP_HOME", "/opt/rustup").
 		WithEnvVariable("CARGO_HOME", "/opt/cargo").
@@ -100,8 +104,12 @@ func (m *Workbench) python(src *dagger.Directory) *dagger.Container {
 
 // Lint runs ruff (check and format --check), the import contracts and ty over the Python workspace, then compares the
 // vendored rask contract (docs/rask) with rask's current one (scripts/rask_contract.py). The container reaches no cluster,
-// so it reads rask's main. The function is never cached, and the time it is read at is part of the step, so the
-// comparison runs on every call and is never answered from a cache of an earlier one.
+// so it reads rask's main, from the git URL raskContractSource names: git does not name rask's repository, so the
+// caller does (CI from its own server and owner; a host from its own settings). Left empty, the contract check fails
+// saying so. The function is never cached, and the time it is read at is part of the step, so the comparison runs on
+// every call and is never answered from a cache of an earlier one.
+//
+// It runs the forbidden-names check (scripts/forbidden_names.py) first, as `make lint` and the pre-commit hook do.
 //
 // +cache="never"
 func (m *Workbench) Lint(
@@ -109,12 +117,20 @@ func (m *Workbench) Lint(
 	// +ignore=["**/.venv", ".git", "**/node_modules", "**/.svelte-kit", "**/__pycache__", "**/.ruff_cache"]
 	// +defaultPath="/"
 	src *dagger.Directory,
+	// rask's repository as a git URL (RASK_CONTRACT_SOURCE).
+	// +optional
+	raskContractSource string,
 ) (string, error) {
 	return m.python(src).
+		// The forbidden names list the files of a repository made here: the source leaves .git out, so every file the
+		// ignore above and .gitignore keep is an untracked one of it.
+		WithExec([]string{"git", "init", "--quiet"}).
+		WithExec([]string{"uv", "run", "--frozen", "python", "scripts/forbidden_names.py"}).
 		WithExec([]string{"uv", "run", "--frozen", "ruff", "check", "."}).
 		WithExec([]string{"uv", "run", "--frozen", "ruff", "format", "--check", "."}).
 		WithExec([]string{"uv", "run", "--frozen", "lint-imports"}).
 		WithExec([]string{"uv", "run", "--frozen", "ty", "check"}).
+		WithEnvVariable("RASK_CONTRACT_SOURCE", raskContractSource).
 		WithEnvVariable("RASK_CONTRACT_READ_AT", time.Now().UTC().Format(time.RFC3339Nano)).
 		WithExec([]string{"uv", "run", "--frozen", "python", "scripts/rask_contract.py"}).
 		Stdout(ctx)

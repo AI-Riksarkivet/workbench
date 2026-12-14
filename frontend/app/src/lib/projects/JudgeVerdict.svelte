@@ -4,8 +4,8 @@
 	// have given instead; an item it found nothing in says so quietly. Either names the model and version that judged.
 	// Where the reviewer has decided, whether they agreed with the flags. On the canvas a flagged label is a button
 	// that selects it (`onshape`).
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
 
 	import type { Judgement } from '#lib/api/projects.types.ts';
 

@@ -12,7 +12,7 @@ glossary and no `GLOSSARY-MAP.md`.
 **Run the planning skills from this repository.** `/grill-with-docs`, `/domain-modeling`, `/to-spec`, `/to-tickets`
 and `/triage` write `GLOSSARY.md`, ADRs and issues relative to the session's working directory and its `git remote`. A
 session opened in rask's checkout writes them into rask. Start them only in a session whose working directory is a
-checkout of `AI-Riksarkivet/workbench`.
+checkout of this repository.
 
 ## Before exploring, read these
 

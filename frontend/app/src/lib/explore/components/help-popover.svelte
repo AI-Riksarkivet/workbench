@@ -9,7 +9,7 @@
 	// would type them into.
 	import { Popover } from 'bits-ui';
 	import { HelpCircle, Image as ImageIcon } from '@lucide/svelte';
-	import { buttonVariants } from '@riksarkivet/ui';
+	import { buttonVariants } from '@ui-kit/core';
 
 	type Example = { label: string; example: string; explain: string };
 	type Props = {

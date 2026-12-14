@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACCENT_SURFACES, ACCENT_TINTS, THEMES } from '@riksarkivet/ui/appearance';
+import { ACCENT_SURFACES, ACCENT_TINTS, THEMES } from '@ui-kit/core/appearance';
 import * as spelled from '../../e2e/appearance-lists.ts';
 
 describe("the browser suite's copy of the design system's appearance lists", () => {

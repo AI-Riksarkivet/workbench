@@ -10,7 +10,7 @@ A trace of the workbench at `ea01e1fc` and rask at `00c2efcb1` (2026-12-04), rea
 every hop, set beside Rerun's data model, chunk store and viewer (studied at `d9d5bd64`, the same studies
 `docs/design/renderer.md` rests on). Nothing in §1 to §4 was measured at run time: every "is this what happens now" answer
 is from the code, and line numbers are those of the commits above. Where a citation names rask, the path is in rask's
-repository (`AI-Riksarkivet/rask`), with `lance_docs/` its vendored Lance documentation.
+repository, with `lance_docs/` its vendored Lance documentation.
 
 Path shorthands inside the workbench: `pkg/` is `packages/workbench/src/workbench/`, `viewer/` is
 `services/viewer/src/viewer/`, `search/` is `services/search/src/search/`, `annotator/` is

@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { Check, ChevronRight, ListTree, MoreHorizontal } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
-	import * as Collapsible from '@riksarkivet/ui/collapsible';
-	import * as DropdownMenu from '@riksarkivet/ui/dropdown-menu';
-	import * as Sidebar from '@riksarkivet/ui/sidebar';
-	import { useSidebar } from '@riksarkivet/ui/sidebar';
+	import * as Collapsible from '@ui-kit/core/collapsible';
+	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
+	import * as Sidebar from '@ui-kit/core/sidebar';
+	import { useSidebar } from '@ui-kit/core/sidebar';
 	import { mergeProps } from 'bits-ui';
 	import type { PageNav, PageNavAction, PageNavGroup, PageNavLeaf } from './nav-config.ts';
 

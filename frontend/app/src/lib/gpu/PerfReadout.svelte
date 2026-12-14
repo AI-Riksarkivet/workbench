@@ -4,10 +4,10 @@
 	// readings with the panel left shut, so taking a reading draws nothing over the canvas. It exists only while `perf=1` is on: a
 	// canvas renders it only when it holds a meter. The meter is read four times a second while it is shown. A press on
 	// it stays its own: the canvas under it (a time strip seeks on a press) never sees it.
-	import { Button } from '@riksarkivet/ui/button';
-	import { ChipButton } from '@riksarkivet/ui/chip';
-	import * as Popover from '@riksarkivet/ui/popover';
-	import { Textarea } from '@riksarkivet/ui/textarea';
+	import { Button } from '@ui-kit/core/button';
+	import { ChipButton } from '@ui-kit/core/chip';
+	import * as Popover from '@ui-kit/core/popover';
+	import { Textarea } from '@ui-kit/core/textarea';
 	import { pageReadings, type CanvasReading, type FrameMeter } from './perf.ts';
 	import type { Distribution } from './perf-stats.ts';
 

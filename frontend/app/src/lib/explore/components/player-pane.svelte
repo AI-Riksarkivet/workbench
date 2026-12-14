@@ -32,8 +32,8 @@
 		PanelRightClose,
 		PanelRightOpen,
 	} from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui';
-	import * as Collapsible from '@riksarkivet/ui/collapsible';
+	import { Button } from '@ui-kit/core';
+	import * as Collapsible from '@ui-kit/core/collapsible';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';

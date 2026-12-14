@@ -4,7 +4,7 @@
  * is a lookup, so a canvas that builds its rows on every frame of a drag reads no style. Reading one inside a `$derived`
  * or an `$effect` makes it depend on `appearance.resolved`, so what it drew is drawn again in the new colours.
  */
-import { appearance } from '@riksarkivet/ui/appearance';
+import { appearance } from '@ui-kit/core/appearance';
 import { rgba, themeColour } from './css-color.ts';
 
 type Rgba = [number, number, number, number];

@@ -6,9 +6,9 @@
 	// (`TimeStrip.svelte`).
 	import type { Snippet } from 'svelte';
 	import { Pause, Play, Volume1, Volume2, VolumeX } from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Slider } from '@riksarkivet/ui/slider';
-	import { cn } from '@riksarkivet/ui/utils';
+	import { Button } from '@ui-kit/core/button';
+	import { Slider } from '@ui-kit/core/slider';
+	import { cn } from '@ui-kit/core/utils';
 	import {
 		formatClock,
 		formatFrameClock,

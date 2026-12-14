@@ -40,7 +40,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 COPY frontend/app app
 COPY frontend/packages packages
 
-# The app compiles its packages from source (the design system @riksarkivet/ui, which the install fetched from GitHub
+# The app compiles its packages from source (the design system @ui-kit/core, which the install fetched from GitHub
 # at the commit bun.lock pins, and its workspace packages: their exports name `src/`), so no package builds first.
 # hadolint ignore=DL3059
 RUN bun run --cwd=app build
@@ -57,7 +57,6 @@ ARG VERSION
 LABEL org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.source="https://github.com/AI-Riksarkivet/workbench" \
       org.opencontainers.image.title="workbench-app" \
       org.opencontainers.image.description="The workbench: the single-page app and its static server"
 

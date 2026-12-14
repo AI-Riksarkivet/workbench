@@ -354,11 +354,11 @@ _Avoid_: skin, branding
 
 **Theme**:
 One of the shipped colour sets, each in light and dark: Ink (the default), Fjord, Paper, Moss, Contrast.
-_Lives in_: `@riksarkivet/ui`'s themes; `data-theme` on `<html>`.
+_Lives in_: `@ui-kit/core`'s themes; `data-theme` on `<html>`.
 _Avoid_: palette
 
 **Design system**:
-`@riksarkivet/ui`: the tokens, themes, components and the one Storybook, in its own repository, which the app pins by
+`@ui-kit/core`: the tokens, themes, components and the one Storybook, in its own repository, which the app pins by
 commit.
-_Lives in_: `AI-Riksarkivet/ui`; ADRs 0015, 0016.
+_Lives in_: the design system's repository, at the commit `frontend/app/package.json` pins; ADRs 0015, 0016.
 _Avoid_: UI kit

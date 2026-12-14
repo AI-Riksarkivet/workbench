@@ -25,8 +25,8 @@
 	"dependencies": {
 		"@internationalized/date": "^3.12.4",
 		"@lucide/svelte": "^1.91.0",
-		"@riksarkivet/ui": "github:AI-Riksarkivet/ui#d9e9140372a2da768a2307ebd0258a004d81e4ae",
 		"@tailwindcss/vite": "^4.3.5",
+		"@ui-kit/core": "github:AI-Riksarkivet/ui#0b90d30a1e1a52429b5136e5c5232ea0daa20651",
 		"@workbench/explorer-api": "workspace:*",
 		"@workbench/labeling": "workspace:*",
 		"apache-arrow": "^21.2.0",

@@ -38,7 +38,7 @@
 	// smaller (a picture past the GPU's limit or the stage's memory bound) the stage says both. `aria-busy` is on while
 	// a picture is loading.
 	import { onMount, untrack, type Snippet } from 'svelte';
-	import { Button } from '@riksarkivet/ui/button';
+	import { Button } from '@ui-kit/core/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import { ImageView as View } from './ImageView.ts';

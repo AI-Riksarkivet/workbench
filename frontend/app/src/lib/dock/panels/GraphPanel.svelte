@@ -13,10 +13,10 @@
 	 */
 	import { untrack } from 'svelte';
 	import { HelpCircle, X } from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui';
-	import { Input } from '@riksarkivet/ui/input';
-	import { Select, type SelectOption } from '@riksarkivet/ui/select';
-	import { appearance } from '@riksarkivet/ui/appearance';
+	import { Button } from '@ui-kit/core';
+	import { Input } from '@ui-kit/core/input';
+	import { Select, type SelectOption } from '@ui-kit/core/select';
+	import { appearance } from '@ui-kit/core/appearance';
 	import { graphStatus } from '#lib/api/graph.api.ts';
 	import { failureText } from '#lib/failure.ts';
 	import GpuGraph from '#lib/graph/gpu-graph.svelte';

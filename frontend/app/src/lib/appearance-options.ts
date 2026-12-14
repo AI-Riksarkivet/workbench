@@ -1,4 +1,4 @@
-import type { AppearanceOptions } from '@riksarkivet/ui/appearance';
+import type { AppearanceOptions } from '@ui-kit/core/appearance';
 
 /**
  * Where the person's appearance (theme, mode, accent) is kept, and what a first visit gets: named once, for the design

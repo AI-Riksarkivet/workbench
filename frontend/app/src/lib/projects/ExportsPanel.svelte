@@ -5,12 +5,12 @@
 	// A target is offered only under a location this deployment was granted (the project read's `exports`): the person
 	// picks one and may add a sub-prefix, so nobody guesses; with no store, the panel says so and offers no target. A
 	// refusal (one the store makes) is the door's own words, shown as they are.
-	import { Badge } from '@riksarkivet/ui/badge';
+	import { Badge } from '@ui-kit/core/badge';
 	import { formatDateTime } from '#lib/dates.ts';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Card } from '@riksarkivet/ui/card';
-	import { Input } from '@riksarkivet/ui/input';
-	import { Select } from '@riksarkivet/ui/select';
+	import { Button } from '@ui-kit/core/button';
+	import { Card } from '@ui-kit/core/card';
+	import { Input } from '@ui-kit/core/input';
+	import { Select } from '@ui-kit/core/select';
 	import { Plus, RotateCcw, Trash, Upload } from '@lucide/svelte';
 
 	import {

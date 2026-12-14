@@ -22,8 +22,8 @@
 	 * the way to set it up again, and nothing is read for it.
 	 */
 	import { Hand, Lasso, Loader2, Settings2, X } from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui/button';
-	import { appearance } from '@riksarkivet/ui/appearance';
+	import { Button } from '@ui-kit/core/button';
+	import { appearance } from '@ui-kit/core/appearance';
 	import { interpolateViridis } from 'd3-scale-chromatic';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
 	import AtlasLegend from '#lib/atlas/AtlasLegend.svelte';

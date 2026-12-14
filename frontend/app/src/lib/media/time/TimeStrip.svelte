@@ -18,8 +18,8 @@
 	// that stand for what it shows too narrow to draw, and a playing frame writes the playhead alone.
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { devicePixelRatio } from 'svelte/reactivity/window';
-	import { appearance } from '@riksarkivet/ui/appearance';
-	import { Button } from '@riksarkivet/ui/button';
+	import { appearance } from '@ui-kit/core/appearance';
+	import { Button } from '@ui-kit/core/button';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';

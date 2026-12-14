@@ -10,9 +10,9 @@ The workbench is a client of a rask lakehouse and reaches it only through what r
 
 Data goes through stock `lance_namespace` and pylance on credentials the catalog vends.
 
-These three files are copied unchanged from `AI-Riksarkivet/rask` at `b573c820f` (`docs/`, 2026-12-07), the commit the
-development estate's lakehouse image (`lance-rest-catalog:b573c820f`, helm revision 217) is built from: rask on pylance
-15.0.0, whose `version/create` takes a pylance-15 client's scalar index (manifest writer flag 2^18). There a request
+These three files are copied unchanged from rask's repository at `47885c27b` (`docs/`, 2026-12-14), the commit the
+development estate's lakehouse image (`lance-rest-catalog:47885c27b`, helm revision 273) is built from, read back by
+`make dev-live-suite` (2 passed): rask on pylance 15.0.0, whose `version/create` takes a pylance-15 client's scalar index (manifest writer flag 2^18). There a request
 that fails validation is answered 400 code 13 at every door (rask's ADR 0232), and a query parameter a door does not
 declare is refused 400 code 13 by name; `table/describe` reads `version`, `tag`, `vend_credentials` and `branch` only
 from its body, and `version/describe` its `version`. Links inside
@@ -23,8 +23,12 @@ them that point at rask's own tree (`adr/`, `lance_docs/`) resolve in rask's rep
 The lakehouse keeps changing, so no version is pinned: every `make lint` (so `make check`) and `dagger call lint` runs
 `scripts/rask_contract.py`, which compares these files with the lakehouse's current contract. It reads the development
 estate's catalog when the cluster answers (kubectl's current context, the one `make deploy-dev` deploys with, named in
-the output; the catalog's own `/openapi.json`, and the prose at the commit its image's tag names), and rask's `main` on
-GitHub otherwise, saying so and why: no cluster, a catalog that does not answer, or an image whose tag names no commit.
+the output; the catalog's own `/openapi.json`, and the prose at the commit its image's tag names), and rask's `main`
+otherwise, saying so and why: no cluster, a catalog that does not answer, or an image whose tag names no commit. Where
+rask's repository is, git does not say: each checkout names it in `RASK_CONTRACT_SOURCE`, a local checkout of rask (read
+where it stands; its `main` is its `origin/main` as last fetched) or a git URL (fetched for the run), set in the host's
+`~/.config/workbench/local.mk` (the Makefile's `HOST_SETTINGS`) and passed to `dagger call lint
+--rask-contract-source=<git URL>`; CI passes its own server and owner's `rask`. Unset, the check fails naming it.
 A run that can read neither fails (exit 2, "could not be read"), and so does a document it cannot read as a contract;
 with no network `make check` and `dagger call lint` fail, and there is no switch to skip the check, so every gate run
 compares. `dagger call lint` is never answered from Dagger's cache.

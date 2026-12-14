@@ -1,7 +1,8 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repository live as GitHub issues on `AI-Riksarkivet/workbench`. Use the `gh` CLI for every
-operation. `gh` infers the repository from `git remote -v` when it runs inside a clone.
+Issues and specs for this repository live as its GitHub issues. Use the `gh` CLI for every
+operation. `gh` infers the repository from `git remote -v` when it runs inside a clone,
+and fills `{owner}` and `{repo}` in a `gh api` path from it.
 
 ## The workbench's rules (these override the generic conventions below)
 
@@ -81,7 +82,7 @@ was walking unless the defect is in that row's own code. Otherwise:
   filters.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or
   `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`:
-  `gh api --method POST repos/AI-Riksarkivet/workbench/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>`.
+  `gh api --method POST repos/{owner}/{repo}/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>`.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`.
 - **Apply or remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`.
 - **Close**: `gh issue close <number> --comment "..."` (the comment names the helm revision; see above).
@@ -94,7 +95,7 @@ triage.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue on `AI-Riksarkivet/workbench`, titled by the rules above.
+Create a GitHub issue on this repository, titled by the rules above.
 
 ## When a skill says "fetch the relevant ticket"
 
@@ -110,9 +111,9 @@ Used by `/wayfinder` and by the map. The **map** is a single issue with **child*
   task list in the map body and put `Part of #<map>` at the top of the child body. `/wayfinder` tickets also carry
   `wayfinder:<type>` (`research`, `prototype`, `grilling`, `task`).
 - **Blocking**: GitHub's native issue dependencies. Add an edge with
-  `gh api --method POST repos/AI-Riksarkivet/workbench/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`,
+  `gh api --method POST repos/{owner}/{repo}/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`,
   where `<blocker-db-id>` is the blocker's numeric database id
-  (`gh api repos/AI-Riksarkivet/workbench/issues/<n> --jq .id`, not the `#number`). GitHub reports
+  (`gh api repos/{owner}/{repo}/issues/<n> --jq .id`, not the `#number`). GitHub reports
   `issue_dependencies_summary.blocked_by` (open blockers only). Where dependencies are not available, fall back to a
   `Blocked by: #<n>, #<n>` line at the top of the child body. A row is unblocked when every blocker is closed.
 - **Frontier query**: list the map's open children, drop any with an open blocker or an assignee; the first in the

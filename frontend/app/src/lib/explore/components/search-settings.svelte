@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { Popover } from 'bits-ui';
 	import { Settings2 } from '@lucide/svelte';
-	import { buttonVariants } from '@riksarkivet/ui';
-	import { Select } from '@riksarkivet/ui/select';
-	import { Field } from '@riksarkivet/ui/field';
-	import { RadioGroup, type RadioOption } from '@riksarkivet/ui/radio-group';
-	import { type SelectOption } from '@riksarkivet/ui/select';
-	import { Slider } from '@riksarkivet/ui/slider';
-	import { Switch } from '@riksarkivet/ui/switch';
+	import { buttonVariants } from '@ui-kit/core';
+	import { Select } from '@ui-kit/core/select';
+	import { Field } from '@ui-kit/core/field';
+	import { RadioGroup, type RadioOption } from '@ui-kit/core/radio-group';
+	import { type SelectOption } from '@ui-kit/core/select';
+	import { Slider } from '@ui-kit/core/slider';
+	import { Switch } from '@ui-kit/core/switch';
 
 	/**
 	 * The single "config" surface for a search. All values are bindable and owned

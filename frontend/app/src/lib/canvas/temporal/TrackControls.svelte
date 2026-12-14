@@ -3,8 +3,8 @@
 	// outside the picture here (or back in), hide it from the picture, lock it against edits. Each acts on this track,
 	// whichever is selected; a key of the time canvas (`time-keys.ts`) acts on the selected one.
 	import { Diamond, Eye, EyeOff, LogIn, LogOut, Lock, LockOpen } from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui/button';
-	import { cn } from '@riksarkivet/ui/utils';
+	import { Button } from '@ui-kit/core/button';
+	import { cn } from '@ui-kit/core/utils';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import { boxAt, type Track } from './tracks.ts';
 

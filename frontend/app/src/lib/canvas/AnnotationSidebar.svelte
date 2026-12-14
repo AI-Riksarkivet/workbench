@@ -3,9 +3,9 @@
 	// list or the one selected, the layers and the history. Controlled by the controller.
 	import type { Snippet } from 'svelte';
 	import { ChevronLeft, List, Table } from '@lucide/svelte';
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
-	import { StatusMark } from '@riksarkivet/ui/status-mark';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
+	import { StatusMark } from '@ui-kit/core/status-mark';
 	import { STATUS_MEANING, statusTone, statusWord } from './statusStyle.ts';
 	import AnnotationDetail from './AnnotationDetail.svelte';
 	import AnnotationList from './AnnotationList.svelte';

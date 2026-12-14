@@ -27,18 +27,18 @@
 		type PaginationState,
 		type RowSelectionState,
 		type SortingState,
-	} from '@riksarkivet/ui/data-table';
-	import { Badge } from '@riksarkivet/ui/badge';
-	import { Button } from '@riksarkivet/ui/button';
-	import { Dialog } from '@riksarkivet/ui/dialog';
-	import { DateRangePicker } from '@riksarkivet/ui/date-range-picker';
-	import { HoldToConfirm } from '@riksarkivet/ui/hold-to-confirm';
-	import { Input } from '@riksarkivet/ui/input';
-	import { ResizableSplit } from '@riksarkivet/ui/resizable-split';
-	import { Select } from '@riksarkivet/ui/select';
-	import { StateStrip } from '@riksarkivet/ui/state-strip';
+	} from '@ui-kit/core/data-table';
+	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
+	import { Dialog } from '@ui-kit/core/dialog';
+	import { DateRangePicker } from '@ui-kit/core/date-range-picker';
+	import { HoldToConfirm } from '@ui-kit/core/hold-to-confirm';
+	import { Input } from '@ui-kit/core/input';
+	import { ResizableSplit } from '@ui-kit/core/resizable-split';
+	import { Select } from '@ui-kit/core/select';
+	import { StateStrip } from '@ui-kit/core/state-strip';
 	import { Ellipsis, ExternalLink, Eye, LayoutGrid, Rows3 } from '@lucide/svelte';
-	import * as DropdownMenu from '@riksarkivet/ui/dropdown-menu';
+	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';

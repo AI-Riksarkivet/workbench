@@ -10,7 +10,7 @@ The app reads the design system from source, with no build step, and one person 
 
 ## Decision
 
-- `frontend/app/package.json` names `github:AI-Riksarkivet/ui#<full commit sha>`; `bun.lock` records it.
+- `frontend/app/package.json` names `github:<owner>/ui#<full commit sha>` (the design system's repository); `bun.lock` records it.
 - Upgrading is bumping the sha and running `bun --cwd=frontend install`, after reading the commits in between.
 - The app owns the one copy of each peer (`svelte`, `bits-ui`, `tailwindcss`, `vite`, `gsap`).
 

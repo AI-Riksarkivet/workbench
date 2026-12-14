@@ -2,7 +2,7 @@
 	// What a reviewer sending back an item a judge flagged says of the flag: right, by default, since sending an item back
 	// mostly agrees with it, so they change it only when it was wrong (ADR 0026). Said of every flagged item a send-back
 	// covers at once.
-	import { Checkbox } from '@riksarkivet/ui/checkbox';
+	import { Checkbox } from '@ui-kit/core/checkbox';
 
 	let { agreed = $bindable(true), count = 1 }: { agreed?: boolean; count?: number } = $props();
 </script>

@@ -10,12 +10,22 @@ The lakehouse keeps changing, and the workbench is checked against it as it is d
   names (`deploy/values-dev.yaml`'s `rask` source) serves its own OpenAPI document at `/openapi.json`, which is taken as
   it answers, and the commit its image is built from (the tag of the container serving that Service's port) gives the
   prose files beside it;
-- **rask's `main`** otherwise (a gate run with no cluster, as CI's): the three files at the commit `main` names on
-  GitHub. That may be ahead of what is deployed, so a door changed there fails the day it merges, before it deploys;
-  the run says plainly that it read `main`, not the estate.
+- **rask's `main`** otherwise (a gate run with no cluster, as CI's): the three files at the commit `main` names. That
+  may be ahead of what is deployed, so read from a URL, a door changed there fails the day it merges, before it
+  deploys; read from a local checkout, the day that checkout fetches it. The run says plainly that it read `main`, not
+  the estate, and which commit of it.
 
-Neither needs a credential: rask's repository is public and its catalog serves its document to anyone. A run that can
-read neither fails, saying so; it never passes on a contract it did not read.
+Where rask's repository is, git does not say: each checkout names it in ``RASK_CONTRACT_SOURCE`` (the host's
+``~/.config/workbench/local.mk``, the Makefile's ``HOST_SETTINGS``; ``dagger call lint --rask-contract-source``), either
+a local checkout of rask, read where it stands (its ``main`` is its ``origin/main`` as last fetched, else its own
+``main``, named with its commit's date in the output; nothing in it is written or fetched), or a git URL, whose
+``main`` and commits are fetched into a scratch repository for the run (commits only; a file's trees and blob as it is
+read). Unset, the check fails saying so: there is no switch to skip it.
+
+Nothing here needs a credential, and the source carries none: rask's repository is public, a URL naming a user or a
+password is refused at load, and git runs with every prompt off (no terminal prompt, no askpass, ssh in batch mode)
+and a deadline, so a repository that asks for one fails the run instead of waiting. The catalog serves its document to
+anyone. A run that can read neither fails, saying so; it never passes on a contract it did not read.
 
 What the workbench uses is declared in `docs/rask/used-doors.json`: the doors (method and path) and the terms (the
 `x-rask-*` and `x-lance-*` headers it sends, the properties it reads). The suite's stand-in lakehouses fail the
@@ -37,6 +47,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlsplit
@@ -49,7 +62,8 @@ from pydantic import BaseModel, ConfigDict
 ROOT: Final = Path(__file__).resolve().parent.parent
 VENDORED: Final = ROOT / "docs/rask"
 USED_DOORS: Final = VENDORED / "used-doors.json"
-RASK_REPOSITORY: Final = "AI-Riksarkivet/rask"
+#: The setting that names rask's repository: a local checkout's path or a git URL. It has no default in git.
+SOURCE_SETTING: Final = "RASK_CONTRACT_SOURCE"
 OPENAPI: Final = "catalog-openapi.json"
 PROSE: Final = ("COMMIT-EVENTS.md", "WRITE-GOVERNANCE.md")
 #: Keys of an OpenAPI object that carry prose for a reader and nothing a client is held to.
@@ -109,6 +123,10 @@ class Findings(BaseModel):
 
 class ContractUnreadableError(RuntimeError):
     """The current contract could not be read from where it was looked for."""
+
+
+class SourceUnsetError(RuntimeError):
+    """This checkout names no rask repository to read the contract from, or names one that cannot be one."""
 
 
 def template_of(spec: dict[str, Any], method: str, path: str) -> str | None:
@@ -257,20 +275,107 @@ def _get(url: str, *, headers: dict[str, str] | None = None) -> httpx.Response:
     return answer
 
 
-def rask_file(commit: str, name: str) -> str:
-    """``docs/<name>`` of rask at ``commit``, from its public repository."""
-    return _get(f"https://raw.githubusercontent.com/{RASK_REPOSITORY}/{commit}/docs/{name}").text
+#: How long one git call may take, a fetch included, before the run fails.
+GIT_TIMEOUT_S: Final = 120.0
+#: git with every way of asking for a credential off: a repository that asks for one fails the call.
+GIT_NO_PROMPT: Final = {"GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": "ssh -oBatchMode=yes", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
+#: A source in git's scp-like form, ``host:path`` or ``user@host:path``: a colon before any slash.
+SCP_LIKE: Final = re.compile(r"^[^/:]+:")
 
 
-def rask_main() -> str:
-    """The commit rask's ``main`` names on GitHub, read from the repository's advertised refs (git's smart HTTP, no API
-    and no credential)."""
-    answer = _get(f"https://github.com/{RASK_REPOSITORY}.git/info/refs?service=git-upload-pack")
-    for line in answer.text.splitlines():
-        sha, _, ref = line[4:].partition(" ")
-        if ref.split("\0")[0] == "refs/heads/main" and len(sha) == 40:
-            return sha
-    raise ContractUnreadableError(f"{RASK_REPOSITORY} advertises no refs/heads/main")
+class RaskRepository:
+    """rask's repository as this checkout names it (``RASK_CONTRACT_SOURCE``), read through git."""
+
+    def __init__(self, source: str, git_dir: Path, main_ref: str, env: dict[str, str], *, fetched: bool) -> None:
+        self.source = source
+        self._git_dir = git_dir
+        self._main_ref = main_ref
+        self._env = env
+        self._fetched = fetched
+
+    def _git(self, *args: str) -> str:
+        return _git_output(["-C", str(self._git_dir), *args], f"rask's repository ({self.source})", self._env)
+
+    def main(self) -> str:
+        """The commit rask's ``main`` names, as this source holds it."""
+        return self._git("rev-parse", "--verify", f"{self._main_ref}^{{commit}}").strip()
+
+    def main_named(self) -> str:
+        """Where ``main`` was read, in plain words: fetched now from a URL, or a checkout's ref as it last fetched it."""
+        if self._fetched:
+            return f"{self.source}, fetched now"
+        dated = self._git("log", "-1", "--format=%cs", self._main_ref).strip()
+        ref = self._main_ref.removeprefix("refs/remotes/").removeprefix("refs/heads/")
+        return f"{self.source}'s {ref} of {dated}, as last fetched"
+
+    def file(self, commit: str, name: str) -> str:
+        """``docs/<name>`` of rask at ``commit`` (a full or short sha)."""
+        try:
+            full = self._git("rev-parse", "--verify", f"{commit}^{{commit}}").strip()
+        except ContractUnreadableError as exc:
+            if self._fetched:
+                raise ContractUnreadableError(f"{self.source} has no commit {commit} in the history of its main, the only one fetched") from exc
+            raise ContractUnreadableError(f"rask's checkout {self.source} holds no commit {commit}; fetch it there") from exc
+        return self._git("show", f"{full}:docs/{name}")
+
+
+def _git_output(args: list[str], what: str, env: dict[str, str]) -> str:
+    binary = shutil.which("git")
+    if binary is None:
+        raise ContractUnreadableError("git is not installed, and rask's repository is read through it")
+    try:
+        answer = subprocess.run([binary, *args], capture_output=True, text=True, check=False, env=env, timeout=GIT_TIMEOUT_S)  # noqa: S603 - a fixed binary, arguments from git and the setting
+    except subprocess.TimeoutExpired as exc:
+        raise ContractUnreadableError(f"{what}: git {' '.join(args[2:])} took longer than {GIT_TIMEOUT_S:.0f} s") from exc
+    if answer.returncode != 0:
+        raise ContractUnreadableError(f"{what}: git {' '.join(args[2:])} failed: {answer.stderr.strip()}")
+    return answer.stdout
+
+
+def _refuse_credential(source: str) -> None:
+    """A source naming a user or a password is refused: rask's repository is read without a credential."""
+    parts = urlsplit(source) if "://" in source else None
+    named = (parts is not None and (parts.username is not None or parts.password is not None)) or (
+        parts is None and SCP_LIKE.match(source) is not None and "@" in source.split(":", 1)[0]
+    )
+    if named:
+        raise SourceUnsetError(f"{SOURCE_SETTING} names a user or a password; rask's repository is read without a credential, so name it without one")
+
+
+@contextmanager
+def rask_repository(source: str | None) -> Generator[RaskRepository]:
+    """rask's repository at ``source``: a local checkout read where it stands, or a git URL fetched for this run alone."""
+    if not source:
+        raise SourceUnsetError(
+            f"{SOURCE_SETTING} is not set: name rask's repository, a local checkout's path or a git URL, in this host's"
+            f" settings (`export {SOURCE_SETTING} := <path or URL>` in ~/.config/workbench/local.mk), or pass"
+            " `dagger call lint --rask-contract-source=<git URL>`. There is no switch to skip the check."
+        )
+    _refuse_credential(source)
+    env = {**os.environ, **GIT_NO_PROMPT}
+    if "://" not in source and SCP_LIKE.match(source) is None:
+        checkout = Path(source).expanduser()
+        if not checkout.is_dir():
+            raise SourceUnsetError(f"{SOURCE_SETTING} names {source}: no such directory, and no URL")
+        git_dir = checkout.resolve()
+        # The checkout itself, never a repository above it; and read as it stands, nothing fetched into it.
+        local = {**env, "GIT_CEILING_DIRECTORIES": str(git_dir.parent), "GIT_NO_LAZY_FETCH": "1"}
+        mains = ["refs/remotes/origin/main", "refs/heads/main"]
+        found = _git_output(["-C", str(git_dir), "for-each-ref", "--format=%(refname)", *mains], f"rask's checkout {source}", local).split()
+        if not found:
+            raise ContractUnreadableError(f"rask's checkout {source} has neither origin/main nor main")
+        yield RaskRepository(source, git_dir, mains[0] if mains[0] in found else mains[1], local, fetched=False)
+        return
+    with tempfile.TemporaryDirectory(prefix="rask-contract-") as scratch:
+        what = f"rask's repository ({source})"
+        _git_output(["-C", scratch, "init", "--quiet", "--bare"], what, env)
+        _git_output(["-C", scratch, "remote", "add", "source", source], what, env)
+        try:
+            # Every commit, no tree or blob: a short sha resolves, and the files read are fetched as they are read.
+            _git_output(["-C", scratch, "fetch", "--quiet", "--no-tags", "--filter=tree:0", "source", "+refs/heads/main:refs/remotes/source/main"], what, env)
+        except ContractUnreadableError as exc:
+            raise ContractUnreadableError(f"{exc}; is {source} rask's repository and readable without a credential? set {SOURCE_SETTING}") from exc
+        yield RaskRepository(source, Path(scratch), "refs/remotes/source/main", env, fetched=True)
 
 
 def _document(text: str, where: str) -> dict[str, Any]:
@@ -284,9 +389,9 @@ def _document(text: str, where: str) -> dict[str, Any]:
     return document
 
 
-def at_commit(commit: str, where: str) -> Contract:
-    openapi = _document(rask_file(commit, OPENAPI), f"rask's docs/{OPENAPI} at {commit}")
-    return Contract(where=where, commit=commit, openapi=openapi, prose={name: rask_file(commit, name) for name in PROSE})
+def at_commit(rask: RaskRepository, commit: str, where: str) -> Contract:
+    openapi = _document(rask.file(commit, OPENAPI), f"rask's docs/{OPENAPI} at {commit}")
+    return Contract(where=where, commit=commit, openapi=openapi, prose={name: rask.file(commit, name) for name in PROSE})
 
 
 def commit_of(image: str) -> str | None:
@@ -330,7 +435,7 @@ class _DevValues(BaseModel):
     sources: list[_Source]
 
 
-def deployed() -> tuple[Contract | None, str]:
+def deployed(rask: RaskRepository) -> tuple[Contract | None, str]:
     """The contract of the development estate's lakehouse, or None and why it could not be read from the cluster.
 
     The cluster is the one `make deploy-dev` deploys to: kubectl's current context under the caller's KUBECONFIG, read
@@ -376,14 +481,14 @@ def deployed() -> tuple[Contract | None, str]:
     except ContractUnreadableError as exc:
         return None, f"the cluster answered but its catalog did not ({exc}; {cluster})"
     where = f"the development estate's lakehouse ({image}, its own /openapi.json; {cluster})"
-    return Contract(where=where, commit=commit, openapi=served, prose={n: rask_file(commit, n) for n in PROSE}), ""
+    return Contract(where=where, commit=commit, openapi=served, prose={n: rask.file(commit, n) for n in PROSE}), ""
 
 
-def current() -> Contract:
-    contract, why = deployed()
+def current(rask: RaskRepository) -> Contract:
+    contract, why = deployed(rask)
     if contract is not None:
         return contract
-    return at_commit(rask_main(), f"rask's main on GitHub ({RASK_REPOSITORY}), NOT the deployed lakehouse ({why}), which main may be ahead of")
+    return at_commit(rask, rask.main(), f"rask's main ({rask.main_named()}), NOT the deployed lakehouse ({why}), which main may be ahead of")
 
 
 def vendored() -> Contract:
@@ -404,13 +509,13 @@ def check(mine: Contract, theirs: Contract, used: UsedDoors) -> Findings:
     return findings
 
 
-def refresh(theirs: Contract) -> None:
+def refresh(rask: RaskRepository, theirs: Contract) -> None:
     """Write the current contract over the vendored copy, from rask's repository at its commit; refused when the
     document the lakehouse serves is not that commit's."""
-    published = _document(rask_file(theirs.commit, OPENAPI), f"rask's docs/{OPENAPI} at {theirs.commit}")
+    published = _document(rask.file(theirs.commit, OPENAPI), f"rask's docs/{OPENAPI} at {theirs.commit}")
     if published != theirs.openapi:
         raise ContractUnreadableError(f"what {theirs.where} serves is not rask's docs/{OPENAPI} at {theirs.commit}: not vendored")
-    (VENDORED / OPENAPI).write_text(rask_file(theirs.commit, OPENAPI), encoding="utf-8")
+    (VENDORED / OPENAPI).write_text(rask.file(theirs.commit, OPENAPI), encoding="utf-8")
     for name, text in theirs.prose.items():
         (VENDORED / name).write_text(text, encoding="utf-8")
 
@@ -421,24 +526,32 @@ def main() -> None:
     args = parser.parse_args()
     used = UsedDoors.declared()
     try:
-        theirs = current()
-        findings = check(vendored(), theirs, used)
+        with rask_repository(os.environ.get(SOURCE_SETTING, "").strip()) as rask:
+            theirs = current(rask)
+            findings = check(vendored(), theirs, used)
+            report(findings, theirs)
+            if args.refresh:
+                refresh(rask, theirs)
+                print(f"rask-contract: docs/rask now holds rask {theirs.commit}: record it in docs/rask/PROVENANCE.md")
+                return
+    except SourceUnsetError as exc:
+        print(f"rask-contract: FAILED: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     except ContractUnreadableError as exc:
         print(f"rask-contract: FAILED: the lakehouse's current contract could not be read: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
+    if findings.used:
+        print("rask-contract: FAILED: a door the workbench uses changed; change the workbench with it, then `make rask-contract-refresh`", file=sys.stderr)
+        raise SystemExit(1)
+    print("rask-contract: every door the workbench uses is as vendored" + ("" if findings.unused or findings.used else "; nothing changed"))
+
+
+def report(findings: Findings, theirs: Contract) -> None:
     print(f"rask-contract: docs/rask against {theirs.where}, rask {theirs.commit}")
     for line in findings.unused:
         print(f"  changed, not used by the workbench: {line}")
     for line in findings.used:
         print(f"  CHANGED, USED by the workbench: {line}", file=sys.stderr)
-    if args.refresh:
-        refresh(theirs)
-        print(f"rask-contract: docs/rask now holds rask {theirs.commit}: record it in docs/rask/PROVENANCE.md")
-        return
-    if findings.used:
-        print("rask-contract: FAILED: a door the workbench uses changed; change the workbench with it, then `make rask-contract-refresh`", file=sys.stderr)
-        raise SystemExit(1)
-    print("rask-contract: every door the workbench uses is as vendored" + ("" if findings.unused or findings.used else "; nothing changed"))
 
 
 if __name__ == "__main__":

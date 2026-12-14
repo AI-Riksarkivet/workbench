@@ -6,10 +6,10 @@
 	// for its row while the select tool is chosen and no press on the stage is held (a drag or a resize passes over
 	// chips); the sidebar's list is the keyboard's and a screen reader's way to a row, so the chips are hidden from the
 	// accessibility tree and a press on one never takes focus (`ChipButton`'s `focusable={false}`). A wheel over a chip
-	// zooms the stage as it would beside it. Each chip is `@riksarkivet/ui`'s `ChipButton`, its height and text size the
+	// zooms the stage as it would beside it. Each chip is `@ui-kit/core`'s `ChipButton`, its height and text size the
 	// ones the layer places it by (`CHIP_HEIGHT_PX`) and `chip-width.ts` measures it at (`CHIP_FONT_PX`), its most width
 	// `chip-width.ts`'s too; the chip of a selected row is drawn selected.
-	import { ChipButton } from '@riksarkivet/ui/chip';
+	import { ChipButton } from '@ui-kit/core/chip';
 	import { CHIP_GAP_PX, CHIP_HEIGHT_PX, type NameChip } from './engine/index.ts';
 	import { CHIP_FONT_PX } from './chip-width.ts';
 

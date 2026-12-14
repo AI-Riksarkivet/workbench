@@ -25,12 +25,6 @@
     "mattpocock-skills@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
-    "ra-skills": {
-      "source": {
-        "source": "github",
-        "repo": "AI-Riksarkivet/ra-skills"
-      }
-    },
     "claude-code-toolkit": {
       "source": {
         "source": "github",

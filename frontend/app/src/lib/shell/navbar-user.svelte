@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { Avatar, AvatarFallback } from '@riksarkivet/ui/avatar';
-	import * as DropdownMenu from '@riksarkivet/ui/dropdown-menu';
+	import { Avatar, AvatarFallback } from '@ui-kit/core/avatar';
+	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import MenuLink from './menu-link.svelte';
-	import { Button } from '@riksarkivet/ui/button';
-	import { AccentDialog, AppearanceMenu } from '@riksarkivet/ui/appearance';
+	import { Button } from '@ui-kit/core/button';
+	import { AccentDialog, AppearanceMenu } from '@ui-kit/core/appearance';
 	import { LogIn, LogOut } from '@lucide/svelte';
 	import type { NavUser } from './nav-config.ts';
 

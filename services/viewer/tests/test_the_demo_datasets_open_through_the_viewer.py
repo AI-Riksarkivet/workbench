@@ -67,7 +67,7 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
         [silent_page] = read_table(client.get(f"/api/datasets/{pages}/documents/fe00cd746463ad2c/peaks")).to_pylist()
         topics = client.get("/api/topics", params={"dataset": pages}).json()
         graph = client.get("/api/graph/status", params={"dataset": pages}).json()
-        [archive] = read_table(client.get("/api/graph/search", params={"dataset": pages, "q": "riksarkiv"})).to_pylist()
+        [archive] = read_table(client.get("/api/graph/search", params={"dataset": pages, "q": "arkivet"})).to_pylist()
         entity = {
             name: part.to_pylist() for name, part in read_parts(client.get(f"/api/graph/entity/{archive['entity_id']}", params={"dataset": pages})).items()
         }

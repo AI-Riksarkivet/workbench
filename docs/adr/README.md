@@ -41,7 +41,7 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0012](0012-updates-are-fully-live.md) | Other people's changes appear as they happen | 2026-11-18 | accepted |
 | [0013](0013-publish-has-three-targets.md) | Publish has three targets: a rask table, a Lance table on S3, export files | 2026-11-18 | accepted |
 | [0014](0014-a-descriptor-comes-from-a-pipeline-stamp-or-a-person.md) | A table's descriptor comes from a pipeline stamp or from a person in the app | 2026-11-18 | accepted |
-| [0015](0015-the-design-system-lives-in-its-own-repository.md) | The design system lives in AI-Riksarkivet/ui, and Svelte Bits is never copied into it | 2026-11-18 | accepted |
+| [0015](0015-the-design-system-lives-in-its-own-repository.md) | The design system lives in a repository of its own, and Svelte Bits is never copied into it | 2026-11-18 | accepted |
 | [0016](0016-the-app-takes-its-design-system-by-a-pinned-commit.md) | The app takes its design system by a pinned commit | 2026-11-18 | accepted |
 | [0017](0017-colours-are-the-persons-theme.md) | Colours are the person's theme | 2026-11-18 | accepted |
 | [0018](0018-supported-browsers-are-chromium-with-a-gpu.md) | The supported browsers are current Chrome and Edge on a machine with a GPU | 2026-11-20 | accepted |

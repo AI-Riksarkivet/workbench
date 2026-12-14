@@ -15,10 +15,10 @@
 		Save,
 		SlidersHorizontal,
 	} from '@lucide/svelte';
-	import { Button } from '@riksarkivet/ui/button';
-	import * as Popover from '@riksarkivet/ui/popover';
-	import { Slider } from '@riksarkivet/ui/slider';
-	import { cn } from '@riksarkivet/ui/utils';
+	import { Button } from '@ui-kit/core/button';
+	import * as Popover from '@ui-kit/core/popover';
+	import { Slider } from '@ui-kit/core/slider';
+	import { cn } from '@ui-kit/core/utils';
 	import { COMMITS_SHAPE } from '@workbench/labeling/shape-types';
 	import { TOOL_DEFS, bandsOf } from './tool-defs.ts';
 	import AssistPanel from './AssistPanel.svelte';
