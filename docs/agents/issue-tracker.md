@@ -45,8 +45,8 @@ The assignee field is the only record of who works on what. These hold for every
 - **Who works a row** (owner, 2026-11-20): the agent works rows without waiting for `/implement`, by these same
   rules. It claims the row, writes the RED test first (`/tdd`), runs the type checker and single test files as it
   goes and the full suite once, has the change reviewed by the Standards and the Spec reviewers in parallel (as
-  `/code-review` does; a UI change gets a `playwright-cli` walk in the Spec review), fixes every finding in the
-  row's own code (LOWs included), and lands one commit. `/grill-with-docs`, `/to-spec`, `/to-tickets` and `/triage`
+  `/code-review` does, each reporting by `review.md`; a UI change gets a `playwright-cli` walk in the Spec review),
+  fixes every finding in the row's own code (LOWs included), and lands one commit. `/grill-with-docs`, `/to-spec`, `/to-tickets` and `/triage`
   stay the owner's to start.
 - **Coherent rows ship together, straight to `main`.** One person works this repository, so there is no branch and no
   pull request. Open rows that touch the same seam or the same deploy are one change: one review round, one commit on

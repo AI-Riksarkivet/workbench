@@ -311,7 +311,7 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
   the one that comes; `surface.ts` is a canvas on it with its own size, view and frame scheduler). The browser suite draws
   with the deterministic-coverage switch on (`e2e/session.ts`), which every surface's view carries.
 - **A row lands as one reviewed commit on `main`** (coherent rows together; `docs/agents/issue-tracker.md`). Two
-  reviewers read it in parallel, one for standards and security and one for the spec and usability (a browser walk
+  reviewers read it in parallel, each reporting by `docs/agents/review.md`, one for standards and security and one for the spec and usability (a browser walk
   with `playwright-cli` for UI), and every finding in the row's own code is fixed, LOWs included. Then the gates
   (`dagger call frontend-check`, `dagger call app-end-to-end` at 0 failed and 0 flaky, the full `make test`), one
   commit with the tests delta and `Refs #n`, a push, a deploy to the dev cluster, a live read-back, and the row closed
