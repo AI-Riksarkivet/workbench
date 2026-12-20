@@ -119,6 +119,9 @@ class SourceListing(BaseModel):
     unlisted: list[Unlisted] = Field(default_factory=list)
     #: The walk stopped at its bounds before seeing every namespace.
     truncated: bool = False
+    #: Why the source is listed only as far as it answered, when it is: it did not answer within the list's deadline,
+    #: or has not answered earlier requests for the list (`workbench.lancekit.registry.SourceDiscovery.unanswered`).
+    unanswered: str | None = None
 
 
 class DatasetsResponse(BaseModel):
@@ -184,6 +187,7 @@ def _listing(survey: Survey) -> SourceListing:
         datasets=[_summary(found.source, survey.read_only, dataset) for dataset in survey.datasets],
         unlisted=list(found.unlisted),
         truncated=found.truncated,
+        unanswered=found.unanswered,
     )
 
 
@@ -192,9 +196,10 @@ async def list_datasets(caller: CallerDep, state: StateDep) -> DatasetsResponse:
     """Every source the deployment declares that the caller may read, with the datasets the caller can see in each.
 
     A lakehouse read as the person lists what it lets the caller read, on their own token; any other source is listed
-    only to its declared readers (`workbench.media.source_gate`), with what its catalog holds. Each source is surveyed on
-    its own, within a deadline; a source or namespace that cannot be listed or did not answer in time is reported with a
-    short reason, and a dataset the caller's last open could not open carries why (``unopenable``). No dataset is
+    only to its declared readers (`workbench.media.source_gate`), with what its catalog holds. The sources are walked at
+    once and answered by one deadline, well inside the app's read timeout: a source or namespace that cannot be listed is
+    reported with a short reason, a source not done by then is listed as far as it answered and says why
+    (``unanswered``), so a slow source never hides the ones that answered, and a dataset the caller's last open could not open carries why (``unopenable``). No dataset is
     opened here: the first page after a start answers in the namespace walk's time, and each dataset's facts are read at
     ``GET /api/datasets/{id}/summary``.
     """

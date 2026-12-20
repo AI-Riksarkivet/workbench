@@ -52,6 +52,7 @@ from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnKind,
 from workbench.arrow_answers import arrow_body, dictionary_encoded, part
 from workbench.arrow_ipc import decode_arrow_body, encode_arrow_stream
 from workbench.exceptions import ServiceUnavailableError, ValidationError
+from workbench.lancekit.answers import compacted
 from workbench.media.memory import MiB
 
 
@@ -222,18 +223,21 @@ def _take(ds: lance.LanceDataset, positions: list[int], projection: dict[str, st
     return ds.take(positions, columns=projection)
 
 
-def read_spread(ds: lance.LanceDataset, projection: dict[str, str], cap: int, *, within: Budget, held: int = 0) -> tuple[pa.Table, ReadExtent]:
+def read_spread(
+    ds: lance.LanceDataset, projection: dict[str, str], cap: int, *, within: Budget, held: int = 0, limit: int | None = None
+) -> tuple[pa.Table, ReadExtent]:
     """``projection`` and the row id of at most ``cap`` rows of ``ds``: all of them when the table holds no more, else the
     rows at evenly spaced positions, read a chunk at a time while ``within`` allows.
 
-    ``held`` is what earlier reads of the same build already hold: it counts against :data:`READ_BYTES`, so several
-    tables read for one build share one byte budget, and once any row was read a deadline cuts this read rather than
-    refusing it.
+    ``held`` is what earlier reads of the same build already hold: it counts against :data:`READ_BYTES`, or ``limit``
+    where that is lower, so several tables read for one build share one byte budget, and once any row was read a
+    deadline cuts this read rather than refusing it.
 
     Raises:
         Abandoned: Nobody waits for the read any more.
         ServiceUnavailableError: The deadline passed before a single row was read.
     """
+    bound = READ_BYTES if limit is None else min(READ_BYTES, limit)
     total = ds.count_rows()
     wanted = {**projection, ROW_ID: ROW_ID}
     positions = np.arange(total, dtype=np.int64) if total <= cap else (np.arange(cap, dtype=np.int64) * total) // cap
@@ -248,17 +252,37 @@ def read_spread(ds: lance.LanceDataset, projection: dict[str, str], cap: int, *,
                 raise ServiceUnavailableError(f"this table did not answer within {DEADLINE_SECONDS * READ_SHARE:g} s; try again")
             cut = f"the read stopped after {DEADLINE_SECONDS * READ_SHARE:g} s"
             break
-        if held + own >= READ_BYTES:
-            cut = f"the read stopped at {_size(READ_BYTES)} of values"
+        if held + own >= bound:
+            cut = f"the read stopped at {_size(bound)} of values"
             break
         part = _take(ds, positions[start : start + step].tolist(), wanted)
+        if held + own + part.nbytes > bound:
+            # A read holds its bound, not its bound and one chunk: the longest start of the chunk that fits, copied so the
+            # rest of it is freed.
+            part = compacted(part.slice(0, _fitting(part, bound - held - own)))
+            cut = f"the read stopped at {_size(bound)} of values"
         parts.append(part)
         start += step
         own += part.nbytes
+        if cut is not None:
+            break
         width = max(1, own // max(1, sum(p.num_rows for p in parts)))
-        step = max(1, min(CHUNK_ROWS, CHUNK_BYTES // width, (READ_BYTES - held - own) // width + 1))
+        step = max(1, min(CHUNK_ROWS, CHUNK_BYTES // width, (bound - held - own) // width + 1))
     table = _plain_strings(pa.concat_tables(parts) if parts else _take(ds, [], wanted))
     return table, ReadExtent(total=total, read=table.num_rows, sampled=total > len(positions) or cut is not None, cut=cut)
+
+
+def _fitting(part: pa.Table, room: int) -> int:
+    """How many of ``part``'s first rows fit ``room`` bytes of values, by what those rows themselves hold (a slice's
+    ``nbytes`` counts only the rows it shows), whatever the widths of the rows after them."""
+    low, high = 0, part.num_rows
+    while low < high:
+        middle = (low + high + 1) // 2
+        if part.slice(0, middle).nbytes <= room:
+            low = middle
+        else:
+            high = middle - 1
+    return low
 
 
 def _plain_strings(table: pa.Table) -> pa.Table:

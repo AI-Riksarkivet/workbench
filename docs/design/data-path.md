@@ -127,7 +127,7 @@ a new table version refetches only the chunks of the fragments it changed (§8).
 ### 1.5 Graph and tree
 
 1. Viewer: the knowledge graph reads its four tables, every column, through `ds.take` over an evenly spaced sample past
-   `STRUCTURE_ROWS` rows each, the four within one deadline and one `READ_BYTES` of values together, in one of the
+   `STRUCTURE_ROWS` rows each, the four within one deadline and one bound of values together (`graph.read_bound`, §6), in one of the
    derived build slots, into an in-memory Cypher engine (`viewer/api/v1/endpoints/graph.py`), its status saying what
    the read left out (`cut`), and answered `{nodes, edges}` as JSON; a plain table's graph and tree are `ds.take` over an
    evenly spaced sample, then `to_pylist`, then strict JSON (`viewer/services/derived_views.py`).
@@ -393,16 +393,56 @@ scope: its three opens carry `# noqa: TID251` and say so.
 **One answer store.** `pkg/lancekit/answers.py` is the only cache of answers: search's hits, the atlas's points and
 chunks, the derived views, the knowledge graph's engine, rows, browse, pages, documents, chunks and turns. It is per
 pod, inside one byte budget (`WORKBENCH_ANSWER_BYTES`, the chart's `media.<service>.answerBytes`, 0 keeps nothing),
-evicts the least recently asked, keeps nothing larger than the whole budget, and builds each answer once however many
+evicts the least recently asked, and builds each answer once however many
 ask for it while it is built, whether it will be kept or not: one future per key for a sync door, an awaited flight for
 the derived views, stopped when the last caller leaves. Every caller waiting on a build gets its one result or its one
 failure; a failure is kept nowhere, so the next ask builds again.
 
-The knowledge graph's engine is counted as the four tables it is built over plus the node and edge tables derived from
-them. The four are read as every derived read is (`derived_views.read_spread`): at most `STRUCTURE_ROWS` (1,000,000)
-rows of each, evenly spaced past it, the four within one `DEADLINE_SECONDS` and one `READ_BYTES` (96 MiB) of values
-together, in the order entities, relationships, mentions, chunks (what the graph draws before what an entity's panel
-lists), each table's read handed what the reads before it hold; a deadline passed before any row is read is a 503,
+**One kept answer takes at most half the budget** (`answers.KEPT_SHARE`, `Answers.most_kept`): one larger is served,
+tagged as any other, and kept nowhere, and drops nothing on its way, so no single answer evicts every other the pod
+keeps. Each kind of answer against that half, on the chart's budgets (the viewer's 192 MiB, half 96; search's 64 MiB,
+half 32):
+
+- The knowledge graph's engine: its read is bounded by the half (below), so it fits it and is kept.
+- A derived view (atlas, graph, tree, profile, a node's rows): at most `derived_views.ANSWER_BYTES` (16 MiB, refused
+  past it), a node's rows at most 8 bytes for each of `STRUCTURE_ROWS` rows (8 MiB).
+- A waveform and a spectrogram's coarse levels, plan and tiles: at most `derived_media.ANSWER_JSON_BYTES` as JSON (2,
+  5 and 1 MB), smaller as kept Arrow.
+- The atlas's manifests, samples and chunks, search's hits (at most `MAX_N` 200 neighbours, or a page of fused hits),
+  and the plain table's pages and rows (200 rows, each text cut at 240 characters, a list at 50 items; a row's detail
+  at 65,536 characters a cell): bounded in rows and in each cell, not in their number of columns, so a table of
+  thousands of wide columns can answer a page past the half; such a page is served and not kept, which is the rule,
+  not a failure.
+
+The knowledge graph's engine is answered only kept: every graph door answers from it, so a viewer that keeps no
+answers (`WORKBENCH_ANSWER_BYTES` 0) refuses the graph's doors with 503 naming the setting, rather than building the
+engine for every door in a build slot.
+
+The knowledge graph's engine is counted as every buffer the four tables it is built over and the node and edge tables
+derived from them reference, each once (`answers.held_bytes`: the derived tables select the four's columns and copy
+only each entity's count of documents), at 5/4 (`graph.RESIDENT_PER_HELD`). Measured 2026-12-20 on pylance 15.0.0,
+pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the media image's allocator settings), the process's resident memory with
+the engine kept less with it dropped, each build after a first: 400,000 entities, 600,000 relationships, 1,500,000
+mentions and 400,000 chunks read to 96 MiB held 86.4 MiB of buffers and +100.7 MiB resident (1.17, three runs);
+1,000,000 entities with long names and 1,000,000 relationships with long descriptions, 95.8 MiB and +97 to +113 MiB
+(1.01 to 1.18). The engine itself added nothing measurable over its tables, and what 20 entities' queries left
+resident (+25 MiB) stayed after the engine was dropped, the process's and not the engine's. Counted each table apart,
+the second shape measured 183.8 MiB, nearly the viewer's whole budget.
+
+The four are read as every derived read is (`derived_views.read_spread`): at most `STRUCTURE_ROWS` (1,000,000)
+rows of each, evenly spaced past it, the four within one `DEADLINE_SECONDS` and one byte bound of values together,
+`graph.read_bound`: three quarters (`READ_OF_KEPT`) of the most one kept answer takes, never past `READ_BYTES`
+(96 MiB), so 72 MiB on the viewer's 192 MiB. A read holds its bound: of the chunk that would pass it, the read keeps
+the longest start that fits, found by what those rows themselves hold (a bisection over the chunk's slices), copied, and
+the rest of that chunk is freed; so what the read counts (every value, each row's id included, which the engine drops)
+is at most the bound whatever its rows' widths, and the same rows for a table version and a bound. The engine then references the read less the row ids,
+plus 8 bytes an entity, and a dictionary once however many chunks read it: measured 2026-12-20 on the demo corpus's
+synthetic graph at budgets from 64 KiB to 4 MiB, the engine referenced at most 1.008 of what its read counted, counted
+at most 0.945 of the half, and was kept at each; 1.00 at 96 MiB. So a graph read to its bound is kept. Measured the same day on the two shapes above read to the viewer's 72 MiB: counted 83 and 90 MiB of the 96 the
+half holds, and +69 to +70 and +62 to +64 MiB resident with the engine kept, against it dropped. Should a graph be
+counted past the half all the same (none was, at any budget measured; a budget under 64 KiB was not measured), it is
+served, a warning logged, and built again at its next door: nothing tells the person. The four are read in the order entities, relationships, mentions, chunks (what the graph draws before
+what an entity's panel lists), each table's read handed what the reads before it hold; a deadline passed before any row is read is a 503,
 and a graph built from less than every row says which tables were read in part, how many rows, and why, in its
 status's `cut`. A cold build takes one of the viewer's derived build slots (503 with Retry-After when none is free),
 whose 352 MiB it fits: measured 2026-12-20 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the
@@ -413,9 +453,8 @@ derived from it, which share most of its buffers, each mention's document alone 
 settings), over four 2,000,000-row tables read from Lance with `to_table()` (442 MiB of buffers, text ids as the graph's
 are): `CypherEngine(config, tables)` copies nothing (resident memory +31 to +32 MiB at the build in three runs, the
 Arrow pool +1 MiB; the tables' buffers stay alive while the engine does, and are freed with it), and the entity door's
-four queries for 20 entities in a row left the process +82 to +126 MiB above where it stood before the build. The
-count is 663 MiB for those tables, since the derived tables share column buffers with the four, so it stays an
-overestimate, never an under-count.
+four queries for 20 entities in a row left the process +82 to +126 MiB above where it stood before the build (which,
+measured again 2026-12-20 above, stays when the engine is dropped).
 
 **The key** is `AnswerKey(dataset, reads, request, revision)`:
 
@@ -515,8 +554,10 @@ Not covered:
 
 Pinned by `services/viewer/tests/test_an_answer_is_tagged_by_the_version_of_the_tables_it_read.py` (304, then a new
 tag after a commit; a vend renewed; a table made again read as itself) and
-`packages/workbench/tests/test_one_memory_budget_keeps_the_answers_last_asked.py` (the budget, one build shared kept or
-not, one failure shared and not kept), and `services/search/tests/test_search_table_selector.py` (a key names its dataset;
+`packages/workbench/tests/test_one_memory_budget_keeps_the_answers_last_asked.py` (the budget, an answer past half of
+it not kept, one build shared kept or not, one failure shared and not kept),
+`services/viewer/tests/test_one_kept_answer_takes_at_most_half_the_answer_budget.py` (a graph read to its bound kept
+beside a smaller answer, every door answered from one engine; a viewer keeping no answers refuses the graph), and `services/search/tests/test_search_table_selector.py` (a key names its dataset;
 a search over a table not found, or with a filter of the moment, is not kept).
 
 ## 7. One budgeted Arrow store in the page, with labels as a layer (WB-158)

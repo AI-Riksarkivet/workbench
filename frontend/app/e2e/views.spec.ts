@@ -273,7 +273,7 @@ test('a failed atlas or graph read is tried again, and the panel works once it a
 	await expect(
 		page.getByRole('status').filter({ hasText: 'Not all of the graph was read' }),
 	).toHaveText(
-		'Not all of the graph was read: relationships 2,000 of 9,000 rows read; the read stopped at 96 MiB of values.',
+		'Not all of the graph was read: relationships 2,000 of 9,000 rows read; the read stopped at 72 MiB of values.',
 	);
 	await page.getByRole('combobox', { name: 'Search entities' }).fill('fleet');
 	await expect(page.getByRole('option', { name: /The fleet/ })).toBeVisible();

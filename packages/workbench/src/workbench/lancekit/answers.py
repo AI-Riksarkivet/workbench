@@ -26,8 +26,8 @@ A filter whose value depends on the moment it runs (``now()``, ``current_date``,
 same versions, so such a request is never kept and never tagged (:func:`depends_on_the_moment`, :data:`UNKEPT`).
 
 The answers are kept per pod, in one memory budget (:class:`Answers`, ``WORKBENCH_ANSWER_BYTES``): the least recently
-used dropped first, an answer larger than the budget served once and never kept, and a cold answer built once however
-many ask for it at the same time.
+used dropped first, one answer kept in at most :data:`KEPT_SHARE` of it (one larger is served and never kept, and drops
+nothing), and a cold answer built once however many ask for it at the same time.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ import json
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Annotated, Any, Final, cast
 
@@ -59,6 +59,10 @@ if TYPE_CHECKING:
 WIRE_REVISION: Final = "wb157.1"
 #: The most answers one pod keeps, whatever their size: the lookup bound beside the memory bound.
 MAX_ENTRIES: Final = 4096
+#: The most of the budget one kept answer takes, as a fraction: half, so keeping any one answer leaves room for the
+#: answers asked before it, and a door whose answer would pass it bounds its read by it (the knowledge graph's engine,
+#: `viewer.api.v1.endpoints.graph`) or is served unkept.
+KEPT_SHARE: Final = (1, 2)
 #: How often a caller waiting on an answer built for it asks whether its client is still there, in seconds.
 POLL_SECONDS: Final = 0.5
 
@@ -169,6 +173,39 @@ def table_bytes(table: pa.Table) -> int:
     return table.get_total_buffer_size()
 
 
+def _dictionaries(array: pa.Array) -> Iterator[pa.Array]:
+    """The dictionaries ``array`` references at any depth, each with the dictionaries it references in turn:
+    ``Array.buffers`` walks an array's children but not a dictionary's values (measured on pyarrow 25.0.0)."""
+    kind = array.type
+    if pa.types.is_dictionary(kind):
+        dictionary = cast("pa.DictionaryArray", array).dictionary
+        yield dictionary
+        yield from _dictionaries(dictionary)
+    elif pa.types.is_struct(kind):
+        struct = cast("pa.StructArray", array)
+        for i in range(kind.num_fields):
+            yield from _dictionaries(struct.field(i))
+    elif pa.types.is_list(kind) or pa.types.is_large_list(kind) or pa.types.is_fixed_size_list(kind) or pa.types.is_list_view(kind):
+        yield from _dictionaries(cast("pa.ListArray", array).values)
+    elif pa.types.is_map(kind):
+        mapped = cast("pa.MapArray", array)
+        yield from _dictionaries(mapped.keys)
+        yield from _dictionaries(mapped.items)
+
+
+def held_bytes(*tables: pa.Table) -> int:
+    """What ``tables`` hold together: every buffer their columns reference, a dictionary's values included, each counted
+    once however many of the tables share it (a table derived by selecting another's columns holds nothing of its own);
+    for one table what Arrow counts (``get_total_buffer_size``)."""
+    held: dict[int, int] = {}
+    for table in tables:
+        for column in table.columns:
+            for chunk in column.chunks:
+                for array in (chunk, *_dictionaries(chunk)):
+                    held.update((buffer.address, buffer.size) for buffer in array.buffers() if buffer is not None)
+    return sum(held.values())
+
+
 def compacted(table: pa.Table) -> pa.Table:
     """``table`` in buffers of its own, so a kept answer holds only what it answers and not the read it was sliced from."""
     return table.take(pa.array(range(table.num_rows), pa.int64()))
@@ -191,7 +228,8 @@ class _Flight(BaseModel):
 class Answers:
     """One pod's kept answers, within one memory budget, each built once however many ask for it cold.
 
-    Entries are kept least recently used first out, within ``max_bytes`` (``0`` keeps nothing) and :data:`MAX_ENTRIES`.
+    Entries are kept least recently used first out, within ``max_bytes`` (``0`` keeps nothing) and :data:`MAX_ENTRIES`,
+    each in at most :attr:`most_kept`.
     A threadpool caller builds through :meth:`get_or_build` (one future per key, never waiting on another key's build); an
     event-loop caller through :meth:`get_or_build_async`, whose build runs in the threadpool, is stopped through its
     event once every caller waiting on it has left, and holds no thread while it waits.
@@ -212,6 +250,12 @@ class Answers:
         """The bytes kept now."""
         return self._size
 
+    @property
+    def most_kept(self) -> int:
+        """The most bytes one kept answer may take: :data:`KEPT_SHARE` of the budget."""
+        part, whole = KEPT_SHARE
+        return self.max_bytes * part // whole
+
     def get(self, key: AnswerKey) -> object | None:
         """The answer kept under ``key``, made the most recently used, or ``None``."""
         with self._guard:
@@ -222,9 +266,9 @@ class Answers:
             return entry[0]
 
     def keep(self, key: AnswerKey, value: object, size: int) -> bool:
-        """Keep ``value`` under ``key``, dropping the least recently used to make room; one larger than the whole budget
+        """Keep ``value`` under ``key``, dropping the least recently used to make room; one larger than :attr:`most_kept`
         is not kept, and drops nothing. Returns whether it was kept."""
-        if size > self.max_bytes:
+        if size > self.most_kept:
             return False
         with self._guard:
             old = self._entries.pop(key, None)
@@ -351,6 +395,7 @@ def merged(keys: Mapping[str, AnswerKey], *request: object) -> AnswerKey:
 
 
 __all__ = [
+    "KEPT_SHARE",
     "MAX_ENTRIES",
     "UNKEPT",
     "WIRE_REVISION",
@@ -364,6 +409,7 @@ __all__ = [
     "dataset_of",
     "declared_digest",
     "depends_on_the_moment",
+    "held_bytes",
     "keyed_reads",
     "merged",
     "moment_free",

@@ -1,16 +1,17 @@
 """Listing what the sources hold cannot hang, and one thing that cannot be read is reported, never the whole list's fault.
 
 A source's walk is bounded by pages per listing, names per listing, namespaces, depth and a deadline, and says when it
-stopped at one (`truncated`). A child whose name could only be a path or a delimiter is reported rather than asked for,
-and a source that does not answer in time is reported while every other source is listed. A listing opens no table: its
-cost is the walk, whatever the datasets hold, and a dataset's facts are read when it is opened. Driven on real pylance
-directory catalogs (counted where the work is the claim); only the catalogs that answer pages without end or never
-answer are stand-ins, since no real one misbehaves so on demand.
+stopped at one (`truncated`, or `unanswered` at the deadline). A child whose name could only be a path or a delimiter is
+reported rather than asked for. A source that does not answer in time is reported while every other source is listed,
+which the viewer's list proves over HTTP on a held catalog
+(`services/viewer/tests/test_the_datasets_list_answers_with_the_sources_that_answered_and_names_a_slow_one.py`). A
+listing opens no table: its cost is the walk, whatever the datasets hold, and a dataset's facts are read when it is
+opened. Driven on real pylance directory catalogs (counted where the work is the claim); only the catalogs that answer
+pages without end or name a child a path are stand-ins, since no real one misbehaves so on demand.
 """
 
 from __future__ import annotations
 
-import threading
 import time
 from pathlib import Path
 
@@ -108,8 +109,8 @@ def test_a_walk_cut_at_a_bound_says_so(bound: str, value: int, tmp_path: Path, m
     whole = registry.discover(_source("archive", tmp_path), namespace_client(tmp_path), time.monotonic() + 60) if bound == "deadline" else None
     found = registry.discover(_source("archive", tmp_path), namespace_client(tmp_path), deadline)
 
-    assert found.truncated is True
-    assert whole is None or whole.truncated is False
+    assert (found.truncated, found.unanswered) == ((False, registry.did_not_answer()) if bound == "deadline" else (True, None))
+    assert whole is None or (whole.truncated, whole.unanswered) == (False, None)
 
 
 class _Counted(LanceNamespace):
@@ -133,24 +134,6 @@ class _Counted(LanceNamespace):
     def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
         self._calls.append(("describe_table", tuple(request.id or [])))
         return self._inner.describe_table(request)
-
-
-class _Hung(LanceNamespace):
-    """A catalog that answers no listing until it is released."""
-
-    def __init__(self, released: threading.Event) -> None:
-        self._released = released
-
-    def namespace_id(self) -> str:
-        return "hung"
-
-    def list_namespaces(self, request: ListNamespacesRequest) -> ListNamespacesResponse:
-        self._released.wait(30)
-        return ListNamespacesResponse(namespaces=[])
-
-    def list_tables(self, request: ListTablesRequest) -> ListTablesResponse:
-        self._released.wait(30)
-        return ListTablesResponse(tables=[])
 
 
 def _settings(*names: str, root: Path) -> MediaSettings:
@@ -190,22 +173,3 @@ def test_a_listing_opens_no_table_however_many_datasets_a_source_holds(tmp_path:
     assert [call for call in calls if call[0] == "describe_table"] == []
     assert [(d.id, d.descriptor) for d in warm.datasets if d.descriptor is not None] == [("archive~ns07", opened.descriptor)]
     assert {name: info.row_count for name, info in opened.descriptor.tables.items()} == {"pages": 2, "words": 2}
-
-
-def test_a_source_that_does_not_answer_in_time_is_reported_and_the_others_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_table(tmp_path / "quick", ["fine"], pa.table({"x": [1]}))
-    released = threading.Event()
-    real_connect = registry.connect_as
-    monkeypatch.setattr(registry, "connect_as", lambda source, caller: _Hung(released) if source.name == "slow" else real_connect(source, caller))
-    monkeypatch.setattr(registry, "DISCOVERY_DEADLINE_S", 0.2)
-    monkeypatch.setattr(registry, "CALL_TIMEOUT_S", 0.2)
-
-    try:
-        surveys = registry.DatasetRegistry(_settings("slow", "quick", root=tmp_path)).survey(_admitted("slow", "quick"))
-    finally:
-        released.set()
-
-    assert [(s.discovery.source, [d.id for d in s.datasets], [(u.id, u.reason) for u in s.discovery.unlisted]) for s in surveys] == [
-        ("slow", [], [("slow~", "it did not answer within 0 s")]),
-        ("quick", ["quick~"], []),
-    ]

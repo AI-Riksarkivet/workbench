@@ -1501,6 +1501,7 @@ Bun.serve({
 				title: 'The lakehouse',
 				unlisted: [],
 				truncated: false,
+				unanswered: null,
 			};
 			if (who.name === 'Nobody') return json({ sources: [{ ...lake, datasets: [] }] });
 			// The viewer's listing opens no dataset: the lakehouse's come as a fresh viewer lists them, with only
@@ -1562,6 +1563,7 @@ Bun.serve({
 							{ id: 'archive~sealed', reason: 'catalog denied the request: no read on sealed' },
 						],
 						truncated: false,
+						unanswered: null,
 					},
 				],
 			});
@@ -2090,7 +2092,7 @@ Bun.serve({
 				videos: 3,
 				cut:
 					fault === 'sampled'
-						? 'relationships 2,000 of 9,000 rows read; the read stopped at 96 MiB of values'
+						? 'relationships 2,000 of 9,000 rows read; the read stopped at 72 MiB of values'
 						: null,
 			});
 		}

@@ -8,12 +8,20 @@
 	 * time the sources take to name them: a dataset the reader has not opened yet comes with only its
 	 * tables' names, and its card reads the rest at the list's own door (`datasetSummary`), which answers
 	 * why a dataset cannot be opened rather than failing, so the list makes no request that fails for it.
+	 * The viewer answers by a deadline with the sources that answered, so a slow or failing source is named
+	 * above the list with why, beside a way to read the list again, and never hides the others.
 	 */
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Button } from '@ui-kit/core/button';
-	import { datasetSummary, fetchDatasets, type DatasetSummary } from '#lib/api/datasets.api.ts';
+	import {
+		datasetSummary,
+		fetchDatasets,
+		type DatasetSummary,
+		type SourceListing,
+	} from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
 	import { linkWith, projectOf } from '#lib/project.ts';
 	import { titleOf } from '#lib/nav.ts';
@@ -64,7 +72,54 @@
 	} as const;
 
 	const sources = $derived(datasets.current?.sources ?? []);
-	const empty = $derived(sources.every((s) => s.datasets.length === 0 && s.unlisted.length === 0));
+	const empty = $derived(
+		sources.every(
+			(s) => s.datasets.length === 0 && s.unlisted.length === 0 && s.unanswered === null,
+		),
+	);
+
+	/** The id of a source's root (`<source>~`), which names the whole source when its listing fails. */
+	const rootOf = (name: string): string => `${name}~`;
+
+	/** The sources not shown in full, each with why: it did not answer by the list's deadline, or its root
+	 *  could not be listed at all. The notice names them, and each one's own section says it once. */
+	const leftOut = $derived(
+		sources.flatMap((s) => {
+			const root = s.unlisted.find((u) => u.id === rootOf(s.name));
+			const reason = s.unanswered ?? root?.reason ?? null;
+			return reason === null
+				? []
+				: [
+						{
+							name: s.name,
+							title: s.title || s.name,
+							partly: s.datasets.length > 0,
+							reason,
+							rootReported: s.unanswered === null && root !== undefined,
+						},
+					];
+		}),
+	);
+	const leftOutByName = $derived(new Map(leftOut.map((s) => [s.name, s])));
+
+	/** What of a source could not be listed, but for its root when the notice already says why. */
+	const notListedOf = (source: SourceListing): SourceListing['unlisted'] =>
+		source.unlisted.filter(
+			(item) => !(leftOutByName.get(source.name)?.rootReported && item.id === rootOf(source.name)),
+		);
+
+	let heading: HTMLHeadingElement | undefined = $state();
+
+	/** Read the list again, once at a time. A read that fails keeps the list it had and says why in the
+	 *  notice (`datasets.error`); one that names no source left out removes the notice, and the focus, when
+	 *  it went with it, goes to the page's heading. */
+	async function tryAgain(): Promise<void> {
+		if (datasets.loading) return;
+		await datasets.refresh().catch(() => {});
+		await tick();
+		const lost = document.activeElement === null || document.activeElement === document.body;
+		if (leftOut.length === 0 && lost) heading?.focus();
+	}
 
 	function chooseProject(event: Event): void {
 		const value = (event.currentTarget as HTMLSelectElement).value;
@@ -84,7 +139,9 @@
 <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 overflow-y-auto p-4 sm:p-6">
 	<header class="flex flex-wrap items-end justify-between gap-3">
 		<div>
-			<h1 class="text-2xl font-semibold">Datasets</h1>
+			<h1 class="text-2xl font-semibold outline-none" tabindex="-1" bind:this={heading}>
+				Datasets
+			</h1>
 			<p class="text-muted-foreground text-sm">What the deployment's sources let you read.</p>
 		</div>
 		<label class="flex items-center gap-2 text-sm">
@@ -120,6 +177,38 @@
 			<p>A lakehouse lists a dataset once it grants you a read on it.</p>
 		</div>
 	{:else}
+		{#if leftOut.length > 0}
+			<div
+				role="status"
+				aria-label="Sources not shown in full"
+				class="flex flex-wrap items-start justify-between gap-3 rounded-xl border p-3 text-sm"
+			>
+				{#if datasets.loading}
+					<p>Reading the list again…</p>
+				{:else}
+					{#if datasets.error}
+						<p role="alert">
+							The list could not be read again just now ({message(datasets.error)}): it shows what
+							it last read.
+						</p>
+					{/if}
+					<ul class="flex flex-col gap-0.5">
+						{#each leftOut as source (source.name)}
+							<li>
+								<span class="font-medium">{source.title}</span>
+								{source.partly ? 'is shown only as far as it answered' : 'is not shown'}: {source.reason}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				<Button
+					variant="outline"
+					size="sm"
+					aria-disabled={datasets.loading}
+					onclick={() => void tryAgain()}>Try again</Button
+				>
+			</div>
+		{/if}
 		{#each sources as source (source.name)}
 			<section class="flex flex-col gap-2" aria-labelledby="source-{source.name}">
 				<header class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -210,12 +299,18 @@
 							</li>
 						{/each}
 					</ul>
-				{:else if source.unlisted.length === 0}
+				{:else if !leftOutByName.has(source.name) && source.unlisted.length === 0}
 					<p class="text-muted-foreground text-sm">This source shows you no dataset.</p>
 				{/if}
-				{#if source.unlisted.length > 0}
+				{#if leftOutByName.get(source.name)}
+					{@const left = leftOutByName.get(source.name)}
+					<p class="text-muted-foreground text-sm">
+						{left?.partly ? 'Shown only as far as it answered' : 'Not shown'}: {left?.reason}
+					</p>
+				{/if}
+				{#if notListedOf(source).length > 0}
 					<ul class="text-muted-foreground flex flex-col gap-0.5 text-xs" aria-label="Not listed">
-						{#each source.unlisted as item (item.id)}
+						{#each notListedOf(source) as item (item.id)}
 							<li>
 								<span class="font-mono break-all">{nameOf(item.id)}</span> could not be read: {item.reason}
 							</li>

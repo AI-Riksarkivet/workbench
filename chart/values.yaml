@@ -519,11 +519,13 @@ media:
     # The viewer divides its memory limit into ONE budget (`workbench.media.memory`, from the limit below through the
     # downward API) and refuses to start with values that do not fit it, naming the bound. Reserved first: its own
     # ~320 MiB; `answerBytes`, the answers it keeps (the atlas's points, derived views, the knowledge graph's engine,
-    # pages of rows), the least recently asked dropped first; `derivedBuilds` x 352 MiB, a cold derived build, a set-up view's or the
+    # pages of rows), the least recently asked dropped first, one answer at most half of it, and the knowledge graph's
+    # read three quarters of that half (72 MiB of values here, `docs/design/data-path.md` §6), so its engine fits it
+    # and is kept; `derivedBuilds` x 352 MiB, a cold derived build, a set-up view's or the
     # knowledge graph's engine (`viewer.core.config.DERIVED_BUILD_BYTES`: measured 2026-12-07 with the image's allocator
     # settings over 1,000,000 rows, one build at a time, at the structure bounds every build thins its read to and says
     # so, at most a graph +301 MiB, a parent tree +249 MiB, a path tree +231 MiB and an atlas +68 MiB; the knowledge
-    # graph's engine +163 MiB at its 96 MiB read, `docs/design/data-path.md` §6), a build past them refused with 503
+    # graph's engine +163 MiB at a 96 MiB read, `docs/design/data-path.md` §6), a build past them refused with 503
     # and Retry-After;
     # 48 MiB for the answers of derive's it reads at once (`viewer.core.config.DERIVE_READS` x `DERIVE_READ_BYTES`: a
     # waveform or a spectrogram's coarse levels as JSON, validated and made Arrow, 16 MB at the largest, measured

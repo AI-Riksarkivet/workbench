@@ -107,7 +107,7 @@ class MediaSettings(SecretStoreSettings, ServiceSettings):
     max_body_bytes: int = Field(default=32 * 1024 * 1024, ge=0, alias="WORKBENCH_MAX_BODY_BYTES")
     #: The one memory budget of the data answers this pod keeps (`workbench.lancekit.answers.Answers`): every kept answer
     #: (search's hits, the atlas's points, a derived view, the knowledge graph's engine, a page of rows) shares it, the
-    #: least recently used dropped first, and an answer larger than it is served and never kept. `0` keeps none; every
+    #: least recently used dropped first, and an answer larger than half of it is served and never kept. `0` keeps none; every
     #: answer is still tagged and revalidated. The chart sets it per service from `media.<service>.answerBytes`, sized
     #: against the pod's memory limit.
     answer_bytes: int = Field(default=192 * 1024 * 1024, ge=0, alias="WORKBENCH_ANSWER_BYTES")

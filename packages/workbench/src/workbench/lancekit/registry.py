@@ -37,13 +37,14 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
+from contextlib import contextmanager
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 import lance
 import lance_namespace
@@ -58,7 +59,7 @@ from workbench.descriptors import DescriptorStore, PersonDescriptor, PostgresDes
 from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
-from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded, translate_catalog_errors
+from workbench.lancekit.catalog import bounded, translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, DeclaredBy, validate_descriptor
 from workbench.lancekit.introspect import TableInfo, dataset_info
@@ -101,8 +102,25 @@ DISCOVERY_DEPTH: Final = 8
 #: The most names one listing's pages may answer, and the most pages it reads, past which the listing is cut and says so.
 LISTING_NAMES: Final = 2000
 LISTING_PAGES: Final = 100
-#: How long one source's discovery may take, every listing of it together, before it is cut and says so.
-DISCOVERY_DEADLINE_S: Final = 20.0
+#: How long a list of the datasets waits for the sources' walks, every listing of each together, each source walked on
+#: its own thread at once: a source not done by then is listed as far as it answered and says why
+#: (:attr:`SourceDiscovery.unanswered`). Well inside the app's read timeout (8 s, `FETCH_TIMEOUT_MS` in
+#: `frontend/app/src/lib/api/client.ts`), so a held source never costs a person the sources that answered.
+DISCOVERY_DEADLINE_S: Final = 5.0
+#: How many people's walks of one source may hold a slot at once in a process. A person has one walk of a source holding
+#: a slot: a list of theirs asked meanwhile reads that walk, and never asks the catalog again, so no one person's lists
+#: hold up another's. A list that finds every slot held waits for one until its deadline.
+SURVEYS_PER_SOURCE: Final = 8
+#: How long past its deadline a walk holds its slot. pylance's REST client bounds no call (`workbench.lancekit.catalog`;
+#: measured again 2026-12-20 on pylance 15.0.0: its documented properties are `uri`, `delimiter`, `header.*` and
+#: `tls.*`, and a connection that is accepted and never answered was still waiting after 400 s), so a walk's thread may
+#: never end: its slot is given back at its deadline and this grace, and its thread counted as abandoned until it ends.
+SLOT_GRACE_S: Final = 10.0
+#: At this many abandoned walks of one source still waiting on its catalog no new walk of it starts: the source is named
+#: as not answering, and asked nothing, until one of them ends. A walk starts only below this and below
+#: :data:`SURVEYS_PER_SOURCE`, so a source's walks hold at most 15 threads (7 abandoned and 8 holding slots, which may all
+#: fall due), however long its calls never answer.
+ABANDONED_PER_SOURCE: Final = 8
 #: What a table the catalog lists and Lance cannot find is, in words a person reads. DeclareTable reserves a name and a
 #: location and writes no data (`lance_docs/ns_catalog/namespace/supported-catalogs/lance-dir.md` § DeclareTable), so a
 #: declared table no one has written is listed with no version to open, as one whose data was removed is; measured
@@ -549,17 +567,27 @@ def _bounded_names(list_page: Callable[[str | None], tuple[list[str], str | None
     return Listed(names=sorted(names), truncated=True)
 
 
-def _list_namespaces(client: LanceNamespace, parent: list[str]) -> Listed:
+class _Runs(Protocol):
+    """How a catalog call is run: on the shared catalog-call threads (:func:`bounded`), or on the caller's own."""
+
+    def __call__[T](self, call: Callable[[], T]) -> T: ...
+
+
+def _on_this_thread[T](call: Callable[[], T]) -> T:
+    return call()
+
+
+def _list_namespaces(client: LanceNamespace, parent: list[str], *, run: _Runs = bounded) -> Listed:
     def page(token: str | None) -> tuple[list[str], str | None]:
-        answer = bounded(lambda: client.list_namespaces(ListNamespacesRequest(id=parent, page_token=token)))
+        answer = run(lambda: client.list_namespaces(ListNamespacesRequest(id=parent, page_token=token)))
         return list(answer.namespaces or []), answer.page_token
 
     return _bounded_names(page)
 
 
-def _list_tables(client: LanceNamespace, namespace: list[str]) -> Listed:
+def _list_tables(client: LanceNamespace, namespace: list[str], *, run: _Runs = bounded) -> Listed:
     def page(token: str | None) -> tuple[list[str], str | None]:
-        answer = bounded(lambda: client.list_tables(ListTablesRequest(id=namespace, page_token=token)))
+        answer = run(lambda: client.list_tables(ListTablesRequest(id=namespace, page_token=token)))
         return list(answer.tables or []), answer.page_token
 
     return _bounded_names(page)
@@ -590,6 +618,54 @@ class SourceDiscovery(BaseModel):
     datasets: list[FoundDataset] = Field(default_factory=list)
     unlisted: list[Unlisted] = Field(default_factory=list)
     truncated: bool = False
+    #: Why the source is listed only as far as it answered, when it is: it did not answer within the deadline
+    #: (:func:`did_not_answer`), or was not asked for want of a slot (:data:`STILL_WAITING`, :data:`NOT_ANSWERING`). The
+    #: datasets it named by then are listed.
+    unanswered: str | None = None
+
+
+def did_not_answer(seconds: float | None = None) -> str:
+    """Why a source whose walk its deadline, ``seconds`` (:data:`DISCOVERY_DEADLINE_S`) after it started, ended is
+    listed only as far as it answered."""
+    return f"it did not answer within {DISCOVERY_DEADLINE_S if seconds is None else seconds:g} s"
+
+
+#: Why a source is not walked for a list: as many people's walks of it as it may have hold their slots until the deadline.
+STILL_WAITING: Final = "it has not yet answered earlier requests for this list; try again in a moment"
+#: Why a source is not walked for a list: as many abandoned walks of it as it may have still wait on it.
+NOT_ANSWERING: Final = "it has stopped answering requests for this list, and is asked again once it answers one of them"
+
+
+class _Running:
+    """One person's walk of one source: its deadline (``seconds`` after it started, on the registry's clock), until when
+    it holds its slot, and whether it was abandoned still waiting."""
+
+    def __init__(self, walk: Walk, deadline: float, seconds: float) -> None:
+        self.walk = walk
+        self.deadline = deadline
+        self.seconds = seconds
+        self.slot_until = deadline + SLOT_GRACE_S
+        self.future: Future[None] | None = None
+        self.abandoned = False
+
+
+class Walk:
+    """One source's walk as it goes: what it found so far, read by the list it is for when the deadline comes first."""
+
+    def __init__(self, found: SourceDiscovery) -> None:
+        self._found = found
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def found(self) -> Generator[SourceDiscovery]:
+        """What the walk found, held while the block changes it."""
+        with self._lock:
+            yield self._found
+
+    def so_far(self) -> SourceDiscovery:
+        """A copy of what the walk has found by now."""
+        with self._lock:
+            return self._found.model_copy(deep=True)
 
 
 #: A failure as a person reading the dataset list is told it: a short stable reason, with no location, path or exception
@@ -628,7 +704,12 @@ def _tables_of(source: RaskSource | NamespaceSource | TablesSource, listed: list
 
 
 def discover(
-    source: RaskSource | NamespaceSource | TablesSource, client: LanceNamespace, deadline: float, *, clock: Callable[[], float] = time.monotonic
+    source: RaskSource | NamespaceSource | TablesSource,
+    client: LanceNamespace,
+    deadline: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    walk: Walk | None = None,
 ) -> SourceDiscovery:
     """Every namespace of ``source`` that holds tables, found by walking ListNamespaces from the root and asking each
     namespace's ListTables: tables may sit at the root, one level down, or at any depth
@@ -639,42 +720,55 @@ def discover(
     ``deadline`` (a time on ``clock``), and honest: a namespace whose listing fails, and a child whose name could not be one
     (it holds a delimiter or a path character), is reported with its reason, and a walk cut at a bound says so. A
     lakehouse's warehouses (the first level) serve no tables, so only deeper namespaces are asked for theirs.
+
+    Each listing runs on the calling thread, which waits on it as long as the catalog takes: the list the walk is for
+    waits only until its deadline and reads what ``walk`` holds by then (:meth:`DatasetRegistry.survey`), so a listing
+    the catalog holds costs that source's own survey thread, and none of the catalog-call threads every other read
+    shares (:func:`bounded`).
     """
-    found = SourceDiscovery(source=source.name, kind=source.kind, title=source.title)
+    walk = walk or Walk(SourceDiscovery(source=source.name, kind=source.kind, title=source.title))
     queue: list[list[str]] = [[]]
     visited = 0
     while queue:
         namespace = queue.pop(0)
         visited += 1
-        if visited > DISCOVERY_NAMESPACES or clock() > deadline:
-            found.truncated = True
+        if visited > DISCOVERY_NAMESPACES:
+            with walk.found() as found:
+                found.truncated = True
+            break
+        if clock() > deadline:
+            with walk.found() as found:
+                found.unanswered = did_not_answer()
             break
         label = qualify(source, namespace)
         lakehouse_container = isinstance(source, RaskSource) and len(namespace) < 2
         try:
             with translate_catalog_errors():
                 if not lakehouse_container:
-                    tables = _list_tables(client, namespace)
-                    found.truncated |= tables.truncated
-                    if names := _tables_of(source, tables.names):
-                        found.datasets.append(FoundDataset(id=label, tables=names))
-                children = _list_namespaces(client, namespace) if len(namespace) < DISCOVERY_DEPTH else Listed(names=[], truncated=True)
+                    tables = _list_tables(client, namespace, run=_on_this_thread)
+                    with walk.found() as found:
+                        found.truncated |= tables.truncated
+                        if names := _tables_of(source, tables.names):
+                            found.datasets.append(FoundDataset(id=label, tables=names))
+                children = _list_namespaces(client, namespace, run=_on_this_thread) if len(namespace) < DISCOVERY_DEPTH else Listed(names=[], truncated=True)
         except Exception as exc:
             logger.warning("namespace %s could not be listed", label, exc_info=True)
-            found.unlisted.append(Unlisted(id=label, reason=reason_for(exc)))
+            with walk.found() as found:
+                found.unlisted.append(Unlisted(id=label, reason=reason_for(exc)))
             if not namespace:
                 # The root itself: the whole source could not be read, which the caller is told as such.
-                return found
+                break
             continue
-        found.truncated |= children.truncated
-        for child in children.names:
-            try:
-                queue.append(check_segments([*namespace, child], source.delimiter))
-            except ValueError:
-                found.unlisted.append(
-                    Unlisted(id=f"{label}{source.delimiter if namespace else ''}{child}", reason="its name holds a delimiter or a path character")
-                )
-    return found
+        with walk.found() as found:
+            found.truncated |= children.truncated
+            for child in children.names:
+                try:
+                    queue.append(check_segments([*namespace, child], source.delimiter))
+                except ValueError:
+                    found.unlisted.append(
+                        Unlisted(id=f"{label}{source.delimiter if namespace else ''}{child}", reason="its name holds a delimiter or a path character")
+                    )
+    return walk.so_far()
 
 
 def table_identity(client: LanceNamespace, source: RaskSource | NamespaceSource | TablesSource, table_id: list[str], *, readable: bool = False) -> str | None:
@@ -932,10 +1026,6 @@ class Survey(BaseModel):
     datasets: list[ListedDataset] = Field(default_factory=list)
 
 
-#: The threads sources are surveyed on, each source on its own, so one that hangs delays and hides no other.
-_SURVEYS: Final = ThreadPoolExecutor(max_workers=8, thread_name_prefix="source-survey")
-
-
 class DatasetRegistry:
     """The datasets of every declared source, as each caller sees them, with a bounded cache of the handles opened."""
 
@@ -971,6 +1061,15 @@ class DatasetRegistry:
         self._room = settings.memory.session_share
         self._lock = threading.Lock()
         self._handle_cap = HANDLES_PER_SOURCE * len(settings.sources.items)
+        #: Each person's walk of each source holding its slot, by (source, caller), and how many abandoned walks of each
+        #: source still wait on it; changed and told under the condition. On threads enough for every source's at once,
+        #: so a walk never waits in a queue behind another source's.
+        self._walks: dict[tuple[str, str], _Running] = {}
+        self._abandoned = dict.fromkeys((source.name for source in settings.sources.items), 0)
+        self._walks_changed = threading.Condition()
+        self._surveys = ThreadPoolExecutor(
+            max_workers=(SURVEYS_PER_SOURCE + ABANDONED_PER_SOURCE) * max(1, len(self._abandoned)), thread_name_prefix="source-survey"
+        )
         _MEASURED.add(self)
 
     def client(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller) -> LanceNamespace:
@@ -978,14 +1077,49 @@ class DatasetRegistry:
         any other source with none, once the caller may read it (`workbench.sources.connect_as`)."""
         return connect_as(source, caller)
 
-    def _survey(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, deadline: float) -> Survey:
+    def _walk(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, deadline: float, run: _Running) -> None:
+        """Walk ``source`` into ``run``'s walk, then give back its slot, or its count among the abandoned."""
         try:
-            found = discover(source, self.client(source, caller), deadline, clock=self._clock)
+            discover(source, self.client(source, caller), deadline, clock=self._clock, walk=run.walk)
         except Exception as exc:
             logger.warning("source %s could not be listed", source.name, exc_info=True)
-            found = SourceDiscovery(
-                source=source.name, kind=source.kind, title=source.title, unlisted=[Unlisted(id=qualify(source, []), reason=reason_for(exc))]
-            )
+            with run.walk.found() as found:
+                found.unlisted.append(Unlisted(id=qualify(source, []), reason=reason_for(exc)))
+        finally:
+            with self._walks_changed:
+                if run.abandoned:
+                    self._abandoned[source.name] -= 1
+                elif self._walks.get(key := (source.name, caller.subject)) is run:
+                    del self._walks[key]
+                self._walks_changed.notify_all()
+
+    def _abandon_overdue(self) -> float | None:
+        """Give back the slot of every walk past its deadline and grace, counting it abandoned, and say so in the log;
+        under the condition. How long until the next slot is due back, on the registry's clock, or ``None`` when none is
+        held."""
+        now = self._clock()
+        for key, run in list(self._walks.items()):
+            if run.slot_until <= now:
+                source = key[0]
+                del self._walks[key]
+                run.abandoned = True
+                self._abandoned[source] += 1
+                abandoned = self._abandoned[source]
+                logger.warning(
+                    "source %s: a walk of it is still waiting on its catalog %g s past its deadline and is abandoned; %d abandoned now",
+                    source,
+                    SLOT_GRACE_S,
+                    abandoned,
+                )
+                if abandoned == ABANDONED_PER_SOURCE:
+                    logger.warning(
+                        "source %s: %d abandoned walks still wait on its catalog; it is asked nothing until one of them ends",
+                        source,
+                        abandoned,
+                    )
+        return min((run.slot_until - now for run in self._walks.values()), default=None)
+
+    def _listed(self, source: RaskSource | NamespaceSource | TablesSource, found: SourceDiscovery, caller: LakehouseCaller) -> Survey:
         survey = Survey(discovery=found, read_only=annotatable(source))
         for dataset in found.datasets:
             try:
@@ -1011,30 +1145,91 @@ class DatasetRegistry:
             return None if handle is None else handle.descriptor
 
     def survey(self, caller: LakehouseCaller) -> list[Survey]:
-        """The sources the caller is admitted to (``caller.admitted``), each surveyed on its own within
-        :data:`DISCOVERY_DEADLINE_S`, in the declaration's order: one that cannot be read, or does not answer in time, is
-        reported as such and never hides the others.
+        """The sources the caller is admitted to (``caller.admitted``), each walked on its own thread at once and waited
+        for until :data:`DISCOVERY_DEADLINE_S` from the call, in the declaration's order: one that cannot be read is
+        reported with why, and one whose walk is not done by then is listed as far as it answered with why
+        (:attr:`SourceDiscovery.unanswered`), so it never holds or hides the others.
+
+        A walk is the caller's own, made on their token and admission: a list of theirs asked while their walk of a source
+        holds its slot reads that walk, answered at once when that walk's deadline has passed. A source walked for
+        :data:`SURVEYS_PER_SOURCE` people at once is waited for until the deadline and then named as still waiting
+        (:data:`STILL_WAITING`), as is one whose walk this list started only after waiting for its slot and that is not
+        done by the deadline. A walk holds its slot until it ends, or until :data:`SLOT_GRACE_S` past its deadline on the
+        registry's clock, after which its thread, which a catalog call that never answers may hold for good, is counted
+        abandoned and logged; at :data:`ABANDONED_PER_SOURCE` of them no new walk of the source starts, the source is
+        named as not answering (:data:`NOT_ANSWERING`) at once and asked nothing until one ends, logged once as it
+        reaches them.
 
         A survey lists and opens nothing: what it costs is each source's ListNamespaces and ListTables walk, whatever the
         datasets found hold. A dataset the caller has opened is listed with its descriptor, one they have not with the
         tables its namespace lists, and one their last open could not open with its tables and why.
         """
         sources = [source for source in self._settings.sources.items if source.name in caller.admitted]
-        deadline = self._clock() + DISCOVERY_DEADLINE_S
-        futures: list[Future[Survey]] = []
-        for source in sources:
+        # What this call waits is real time, whatever clock the walks' own cut-off and slots read.
+        answer_by = time.monotonic() + DISCOVERY_DEADLINE_S
+        runs: list[_Running | None] = [None] * len(sources)
+        #: Why a source has no walk for this list: refused for want of a slot, or its walk could not be started.
+        refused: list[str | None] = [None] * len(sources)
+        failed: list[str | None] = [None] * len(sources)
+        #: Whether this list started the source's walk only after waiting for a slot.
+        waited = [False] * len(sources)
+
+        def settled(at: int, *, after_waiting: bool) -> bool:
+            """Whether ``sources[at]`` needs no more waiting for: the caller's own running walk, one started now in a free
+            slot, or an answer without one (refused as not answering, or its walk not started); under the condition."""
+            source = sources[at]
+            key = (source.name, caller.subject)
+            if (run := self._walks.get(key)) is not None:
+                runs[at] = run
+                return True
+            if self._abandoned[source.name] >= ABANDONED_PER_SOURCE:
+                refused[at] = NOT_ANSWERING
+                return True
+            if sum(name == source.name for name, _ in self._walks) >= SURVEYS_PER_SOURCE:
+                refused[at] = STILL_WAITING
+                return False
+            seconds = DISCOVERY_DEADLINE_S
+            run = _Running(Walk(SourceDiscovery(source=source.name, kind=source.kind, title=source.title)), self._clock() + seconds, seconds)
             context = contextvars.copy_context()
-            futures.append(_SURVEYS.submit(lambda c=context, s=source: c.run(self._survey, s, caller, deadline)))
-        surveys: list[Survey] = []
-        for source, future in zip(sources, futures, strict=True):
             try:
-                surveys.append(future.result(timeout=max(0.0, deadline - self._clock()) + CALL_TIMEOUT_S))
-            except FutureTimeoutError:
-                reason = f"it did not answer within {DISCOVERY_DEADLINE_S:.0f} s"
-                late = SourceDiscovery(
-                    source=source.name, kind=source.kind, title=source.title, truncated=True, unlisted=[Unlisted(id=qualify(source, []), reason=reason)]
-                )
-                surveys.append(Survey(discovery=late, read_only=annotatable(source)))
+                run.future = self._surveys.submit(lambda: context.run(self._walk, source, caller, run.deadline, run))
+            except RuntimeError as exc:
+                # The pool is shut down with the service: the source is answered as one that could not be read.
+                logger.warning("source %s could not be walked", source.name, exc_info=True)
+                failed[at] = reason_for(exc)
+                return True
+            runs[at] = self._walks[key] = run
+            refused[at] = None
+            waited[at] = after_waiting
+            return True
+
+        # Every source with a walk for the caller at once; each of the rest as soon as a slot of its own frees, by a walk
+        # ending or its slot falling due, until the deadline.
+        with self._walks_changed:
+            due = self._abandon_overdue()
+            waiting = [at for at in range(len(sources)) if not settled(at, after_waiting=False)]
+            while waiting and (left := answer_by - time.monotonic()) > 0:
+                self._walks_changed.wait(left if due is None else max(0.01, min(left, due)))
+                due = self._abandon_overdue()
+                waiting = [at for at in waiting if not settled(at, after_waiting=True)]
+        surveys: list[Survey] = []
+        for at, source in enumerate(sources):
+            run = runs[at]
+            if run is None or run.future is None:
+                found = SourceDiscovery(source=source.name, kind=source.kind, title=source.title, unanswered=refused[at])
+                if (failure := failed[at]) is not None:
+                    found.unlisted.append(Unlisted(id=qualify(source, []), reason=failure))
+            else:
+                # A walk past its own deadline (one this caller started for an earlier list) is answered as it stands.
+                wait = 0.0 if self._clock() > run.deadline else max(0.0, answer_by - time.monotonic())
+                try:
+                    run.future.result(timeout=wait)
+                    found = run.walk.so_far()
+                except FutureTimeoutError:
+                    found = run.walk.so_far()
+                    # A walk this list waited a slot for began late: the next list reads it, so the true word is "soon".
+                    found.unanswered = found.unanswered or (STILL_WAITING if waited[at] else did_not_answer(run.seconds))
+            surveys.append(self._listed(source, found, caller))
         return surveys
 
     def get(self, dataset_id: str, caller: LakehouseCaller, *, known_revision: int | None = None) -> DatasetHandle:
@@ -1229,7 +1424,9 @@ class DatasetRegistry:
                 self._record_checked.pop(key, None)
 
     def close(self) -> None:
-        """Release the descriptors' pool, at the service's shutdown."""
+        """Release the descriptors' pool and the survey threads, at the service's shutdown: a walk still waiting on its
+        catalog is not waited for."""
+        self._surveys.shutdown(wait=False, cancel_futures=True)
         if self._records is not None:
             self._records.close()
 

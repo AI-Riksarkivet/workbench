@@ -160,6 +160,99 @@ test('the dataset list shows what the viewer lists, each a link to its page', as
 	await expect(page).toHaveTitle('Datasets · workbench');
 });
 
+test('a source that did not answer in time is named with why, the others are listed, and the list is read again', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/viewer\/api\/datasets$/,
+		'the test answers one read again of the list with a 503',
+	);
+	await signIn(context, person('Edsger'));
+	// The viewer's answer when the lakehouse held its listings past the list's deadline, the archive answered
+	// only part of its walk by then, and a third source's root could not be listed at all: what answered, and
+	// each of the three named with why.
+	const late = 'it did not answer within 5 s';
+	const failed = 'it could not be read right now';
+	await page.route('**/api/viewer/api/datasets', async (route) => {
+		const answer = await route.fetch();
+		const body = (await answer.json()) as {
+			sources: ({ name: string; datasets: unknown[]; unanswered: string | null } & Record<
+				string,
+				unknown
+			>)[];
+		};
+		for (const source of body.sources) {
+			if (source.name === 'lake') Object.assign(source, { datasets: [], unanswered: late });
+			if (source.name === 'archive') source.unanswered = late;
+		}
+		const scans = { name: 'scans', kind: 'tables', title: 'Scans', truncated: false };
+		body.sources.push({
+			...scans,
+			datasets: [],
+			unlisted: [{ id: 'scans~', reason: failed }],
+			unanswered: null,
+		});
+		await route.fulfill({ response: answer, json: body });
+	});
+	await page.goto('/datasets');
+
+	const notice = page.getByRole('status', { name: 'Sources not shown in full' });
+	await expect(notice.getByRole('listitem')).toHaveText([
+		`The lakehouse is not shown: ${late}`,
+		`Field archive is shown only as far as it answered: ${late}`,
+		`Scans is not shown: ${failed}`,
+	]);
+	const lake = page.getByRole('region', { name: 'The lakehouse' });
+	await expect(lake.getByText(`Not shown: ${late}`)).toBeVisible();
+	await expect(lake.getByRole('list', { name: 'Datasets in The lakehouse' })).toHaveCount(0);
+	const archive = page.getByRole('list', { name: 'Datasets in Field archive' });
+	await expect(archive.getByRole('link')).toHaveCount(1);
+	// The root's own reason is said once, under its heading, not again as a namespace not listed.
+	const scans = page.getByRole('region', { name: 'Scans' });
+	await expect(scans.getByText(`Not shown: ${failed}`)).toBeVisible();
+	await expect(scans.getByRole('list', { name: 'Not listed' })).toHaveCount(0);
+
+	// The read again is held until the test lets it go, then answered 503: a second press meanwhile sends
+	// nothing, and the failure is said while the list it had stays.
+	const asked: string[] = [];
+	page.on('request', (req) => {
+		if (req.url().endsWith('/api/viewer/api/datasets')) asked.push(req.url());
+	});
+	let letGo = (): void => {};
+	const held = new Promise<void>((resolve) => {
+		letGo = resolve;
+	});
+	await page.unroute('**/api/viewer/api/datasets');
+	await page.route('**/api/viewer/api/datasets', async (route) => {
+		await held;
+		await route.fulfill({ status: 503, json: { detail: 'the viewer is busy' } });
+	});
+	const again = notice.getByRole('button', { name: 'Try again' });
+	await again.focus();
+	await page.keyboard.press('Enter');
+	await expect(notice).toContainText('Reading the list again…');
+	await expect(again).toHaveAttribute('aria-disabled', 'true');
+	await page.keyboard.press('Enter');
+	await expect.poll(() => asked.length).toBe(1);
+	letGo();
+	await expect(notice.getByRole('alert')).toContainText(
+		'The list could not be read again just now',
+	);
+	await expect(archive.getByRole('link')).toHaveCount(1);
+
+	await page.unroute('**/api/viewer/api/datasets');
+	await page.keyboard.press('Enter');
+	await expect(
+		page.getByRole('list', { name: 'Datasets in The lakehouse' }).getByRole('link'),
+	).toHaveCount(9);
+	await expect(notice).toHaveCount(0);
+	await expect(page.getByRole('heading', { level: 1, name: 'Datasets' })).toBeFocused();
+	expect(asked).toHaveLength(2);
+});
+
 test('a dataset page searches through Arrow and shows signed media', async ({ page, context }) => {
 	const who = person('Margaret');
 	await signIn(context, who);

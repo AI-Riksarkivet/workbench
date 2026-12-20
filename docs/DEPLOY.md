@@ -496,6 +496,15 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   `app.routeTimeoutSeconds` (30). A Gateway that does not implement the feature ignores the field: Traefik's Gateway provider (k3s's, the
   development estate's, v3.7.8) advertises no `HTTPRouteRequestTimeout` in its GatewayClass's `supportedFeatures` and
   reads no `timeouts` (read 2026-12-09), so there the timeouts are declared and not enforced.
+- **A source that stops answering the datasets list:** the viewer answers `GET /api/datasets` within 5 s with every
+  source that answered, and walks each source for a person on a thread of its own. pylance's REST client offers no
+  request timeout (pylance 15.0.0, measured 2026-12-20: a call to a socket that accepts and never answers was still
+  waiting after 400 s), so a walk still waiting 10 s past its deadline gives its slot back and its thread is counted
+  abandoned, logged as `source <name>: a walk of it is still waiting on its catalog 10 s past its deadline and is
+  abandoned; <n> abandoned now`. At 8 abandoned walks the viewer logs `source <name>: 8 abandoned walks still wait on its
+  catalog; it is asked nothing until one of them ends`, and every list names that source as not answering, the others
+  listed as usual. It is asked again as soon as one of those calls ends. A catalog that swallowed the connections
+  never ends them: then restart the viewer's pods.
 - **Search's model servers:** `media.models.embedUrl` and `rerankUrl`, the vLLM servers search's semantic and reranked
   queries ask (`/v1/embeddings`, `/v1/rerank`) and the viewer's health report reaches, are required while search is
   enabled; the workbench deploys no model, and a platform supplies real ones in production. The development overlay names

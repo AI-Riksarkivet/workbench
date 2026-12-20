@@ -10,11 +10,11 @@ publish's create and inserts, go through the catalog's doors, :class:`NamespaceC
 governs them (its authorization, its run rule and its announcement on lineage). Every error the SDK raises is one of the spec's
 typed errors, and :func:`translate_catalog_errors` maps its code onto the workbench's DomainError hierarchy.
 
-pylance 13.0.0's ``RestNamespace`` bounds no call (measured 2026-11-02): a catalog that accepts a connection and never
-answers held a call past 45 s, with no setting and under every timeout key tried, and the REST page documents only
-``uri``, ``delimiter`` and the ``header.*`` properties. So each call runs on :data:`_CALLS`, a small pool of its own (:func:`bounded`),
-and its caller waits :data:`CALL_TIMEOUT_S` at most: a hung catalog costs a caller a 503, and holds at most the pool's
-threads until it answers.
+pylance's ``RestNamespace`` bounds no call: on pylance 15.0.0 (measured 2026-12-20) a call to a socket that accepts a
+connection and never answers was still waiting after 400 s, and the client takes no timeout property (the REST page
+documents ``uri``, ``delimiter`` and ``headers.*``; the client reads ``tls.*`` besides). So each call runs on
+:data:`_CALLS`, a small pool of its own (:func:`bounded`), and its caller waits :data:`CALL_TIMEOUT_S` at most: a hung
+catalog costs a caller a 503, and holds at most the pool's threads until it answers.
 """
 
 from __future__ import annotations

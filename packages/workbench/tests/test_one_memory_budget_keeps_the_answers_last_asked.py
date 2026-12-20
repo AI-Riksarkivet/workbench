@@ -1,5 +1,5 @@
 """A pod's kept answers share one memory budget (`workbench.lancekit.answers.Answers`): the least recently asked are
-dropped to make room, an answer larger than the whole budget is served and never kept (and drops nothing on its way),
+dropped to make room, an answer larger than half the budget is served and never kept (and drops nothing on its way),
 and a budget of 0 keeps none. Each answer is built once however many threads ask for it while it is built, kept or not,
 and its failure reaches each of them once and is not kept; a cold build of one answer never holds up another (a
 knowledge graph's engine takes about 20 s to build)."""
@@ -32,9 +32,10 @@ def test_the_budget_keeps_the_answers_last_asked_and_builds_each_once() -> None:
         answers.get_or_build(_key(name), lambda: b"x" * 100, len)
     answers.get_or_build(_key("a"), lambda: b"rebuilt", len)  # asked again: the most recent now
     answers.get_or_build(_key("d"), lambda: b"x" * 100, len)  # room is made by dropping `b`, the least recent
+    past_half = answers.get_or_build(_key("past half"), lambda: b"x" * 151, len)  # within the budget, past half of it
     oversized = answers.get_or_build(_key("huge"), lambda: b"x" * 1000, len)
 
-    kept = {name: answers.get(_key(name)) is not None for name in ("a", "b", "c", "d", "huge")}
+    kept = {name: answers.get(_key(name)) is not None for name in ("a", "b", "c", "d", "past half", "huge")}
     held_a, held_bytes = answers.get(_key("a")), answers.size
     builds: list[int] = []
     building, release = threading.Event(), threading.Event()
@@ -76,8 +77,8 @@ def test_the_budget_keeps_the_answers_last_asked_and_builds_each_once() -> None:
         failed = [future.exception() for future in waiting]
     again = answers.get_or_build(_key("down"), lambda: b"up", len)
 
-    assert kept == {"a": True, "b": False, "c": True, "d": True, "huge": False}
-    assert (held_a, held_bytes, len(oversized)) == (b"x" * 100, 300, 1000)
+    assert kept == {"a": True, "b": False, "c": True, "d": True, "past half": False, "huge": False}
+    assert (held_a, held_bytes, len(past_half), len(oversized)) == (b"x" * 100, 300, 151, 1000)
     assert (cold, cold_builds) == ([b"y"] * 8, 1)
     assert other == b"z"
     assert (none_kept.get(_key("a")), none_kept.size) == (None, 0)

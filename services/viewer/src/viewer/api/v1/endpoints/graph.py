@@ -6,11 +6,13 @@ the three sibling tables are derived by replacing its ``entities`` suffix with
 ``chunks`` / ``mentions`` / ``relationships`` (the KG adapter's naming
 contract). A single :class:`lance_csr.CypherEngine` is built over pyarrow
 snapshots of the four tables, read as every derived read is (`viewer.services.derived_views.read_spread`: at most
-``STRUCTURE_ROWS`` rows of each, evenly spaced past it, the four within one deadline and one ``READ_BYTES`` of values
-together, in one of the viewer's derived build slots), and kept in the pod's answers (`workbench.lancekit.answers`), keyed by
+``STRUCTURE_ROWS`` rows of each, evenly spaced past it, the four within one deadline and one byte bound together,
+:func:`read_bound`, in one of the viewer's derived build slots), and kept in the pod's answers (`workbench.lancekit.answers`), keyed by
 the four tables as read — so a KG rebuild is picked up without a
 server restart (the key changes), while repeat requests reuse the
-engine and a cold build for one dataset never blocks a read of another. A graph built from less than every row says so
+engine and a cold build for one dataset never blocks a read of another. Every door answers from the kept engine: the
+read's bound is derived from the most one kept answer may take, so a graph read at its bound fits it and is kept, and a
+viewer that keeps no answers refuses the graph rather than building it for every door. A graph built from less than every row says so
 on its status (``cut``); a mention naming a chunk the read left out joins none. Every endpoint returns ``built: false`` when the capability is
 undeclared or any table is absent.
 
@@ -45,8 +47,9 @@ from viewer.schemas.graph import GraphStatusResponse
 from viewer.services.derived_views import DEADLINE_SECONDS, STRUCTURE_ROWS, Budget, ReadExtent, budget, read_spread
 from viewer.services.plain_rows import ROW_ID, quote_column
 from workbench.arrow_answers import CLOSED_TEXT, arrow_answer, compute, constant, key_of, part, take_matching, with_metadata
+from workbench.exceptions import ServiceUnavailableError
 from workbench.lancekit import capability_tables
-from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, keyed_reads, not_modified, request_digest, table_bytes
+from workbench.lancekit.answers import UNKEPT, AnswerKey, Answers, IfNoneMatch, held_bytes, keyed_reads, not_modified, request_digest
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
 
@@ -89,6 +92,23 @@ _ENTITY_ID = re.compile(r"^[0-9a-f]{16}$")
 #: cross join of two 2,000,000-row tables given 1 s stopped at 1.0 s). The derived views' deadline, so every view of a
 #: dataset waits as long.
 QUERY_SECONDS: Final = DEADLINE_SECONDS
+
+#: What a kept engine holds resident for each byte of the buffers its tables reference (:func:`held_bytes`), as a
+#: fraction. Measured 2026-12-20 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the media image's
+#: allocator settings), each build after a first one, the process's resident memory with the engine kept less with it
+#: dropped: four tables of 400,000 entities, 600,000 relationships, 1,500,000 mentions and 400,000 chunks read to the
+#: 96 MiB bound held 86.4 MiB of buffers and +100.7 MiB resident (1.17) in three runs; 1,000,000 entities with long names
+#: and 1,000,000 relationships with long descriptions, 95.8 MiB of buffers and +97 to +113 MiB (1.01 to 1.18). The engine
+#: itself added nothing measurable over its tables; what its queries leave resident stays after it is dropped, so it is
+#: the process's, not the engine's.
+RESIDENT_PER_HELD: Final = (5, 4)
+#: The part of the most one kept answer may take (`workbench.lancekit.answers.Answers.most_kept`) the four tables' read
+#: may hold, as a fraction. A read holds its bound (`viewer.services.derived_views.read_spread`) and counts each row's id,
+#: which the engine drops, and the engine's own buffers beyond the read are each entity's count of documents, 8 bytes a
+#: row: measured 2026-12-20 on the demo corpus's synthetic graph at budgets from 64 KiB to 4 MiB, what the engine
+#: references was at most 1.008 of what its read counted (1.00 at 96 MiB), so at :data:`RESIDENT_PER_HELD` a graph read
+#: to three quarters was counted at most 0.945 of the most kept.
+READ_OF_KEPT: Final = (3, 4)
 
 #: What an answer says when its queries stopped at :data:`QUERY_SECONDS`.
 _STOPPED = "the graph's query stopped at its deadline of {seconds:g} s"
@@ -175,8 +195,9 @@ class _GraphResources(BaseModel):
 
     Holds the live :class:`CypherEngine` (which keeps its four pyarrow tables alive), the entities with each one's
     count of documents (``nodes``: ``entity_id``, ``name``, ``entity_type``, ``mention_count`` as the entities table
-    holds them, and ``videos``) and the relationships (``rels``: ``source``, ``target``, ``description``), so the
-    non-Cypher routes (status, search, subgraph) are Arrow operations over tables in memory.
+    holds them, and ``videos``) and the relationships (``rels``: ``source``, ``target``, and ``description`` where the
+    relationships hold one), so the non-Cypher routes (status, search, subgraph) are Arrow operations over tables in
+    memory.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -189,11 +210,9 @@ class _GraphResources(BaseModel):
     clip_title_column: str | None
     #: What the bounded read left out of the four tables, as a person reads it, or ``None`` when every row was read.
     cut: str | None
-    #: What it holds, counted against the pod's one answer budget (`workbench.lancekit.answers`): the four tables as read,
-    #: at most ``READ_BYTES`` of values together, which the engine keeps alive without copying them (measured on
-    #: lance-csr 0.20.0 over 2,000,000-row tables, 442 MiB of buffers: +32 MiB resident at the build, the Arrow pool
-    #: +1 MiB, and +126 MiB at most after 20 entities' queries, `docs/design/data-path.md` §6), and the two derived from
-    #: them, which share most of their buffers, so the count is over, never under.
+    #: What it holds, counted against the pod's one answer budget (`workbench.lancekit.answers`): every buffer the four
+    #: tables as read and the two derived from them reference, each once (the engine keeps the four alive without copying
+    #: them, and the two share their columns), at :data:`RESIDENT_PER_HELD` (`docs/design/data-path.md` §6).
     size: int
 
 
@@ -216,10 +235,17 @@ def _clip_title_column(declared: Declared) -> str | None:
 _LABELS: Final = (("Entity", "entities"), ("RELATIONSHIP", "relationships"), ("MENTIONS", "mentions"), ("Chunk", "chunks"))
 
 
-def _read_tables(names: _KgTables, opened: dict[str, lance.LanceDataset], within: Budget) -> tuple[dict[str, pa.Table], str | None]:
+def read_bound(answers: Answers) -> int:
+    """The most bytes of values the four tables' read holds together: :data:`READ_OF_KEPT` of the most one kept answer
+    may take, so a graph read to it is kept (and never past the derived reads' own ``READ_BYTES``)."""
+    part, whole = READ_OF_KEPT
+    return answers.most_kept * part // whole
+
+
+def _read_tables(names: _KgTables, opened: dict[str, lance.LanceDataset], within: Budget, limit: int) -> tuple[dict[str, pa.Table], str | None]:
     """The four tables, each read whole or as an even sample of at most :data:`STRUCTURE_ROWS` rows, every column of
-    each (the console reads any property), the four within ``within`` and one ``READ_BYTES`` of values together; and
-    what the reads left out, or ``None``.
+    each (the console reads any property), the four within ``within`` and ``limit`` bytes of values together; and what
+    the reads left out, or ``None``.
 
     Raises:
         ServiceUnavailableError: The deadline passed before a single row of any table was read.
@@ -230,7 +256,7 @@ def _read_tables(names: _KgTables, opened: dict[str, lance.LanceDataset], within
     held = 0
     for label, word in _LABELS:
         ds = opened[files[label]]
-        read, extents[word] = read_spread(ds, {f.name: quote_column(f.name) for f in ds.schema}, STRUCTURE_ROWS, within=within, held=held)
+        read, extents[word] = read_spread(ds, {f.name: quote_column(f.name) for f in ds.schema}, STRUCTURE_ROWS, within=within, held=held, limit=limit)
         held += read.nbytes
         tables[label] = read.drop_columns([ROW_ID])
     return tables, _left_out(extents)
@@ -246,8 +272,8 @@ def _left_out(extents: dict[str, ReadExtent]) -> str | None:
     return f"{tables} read; {'; '.join(why)}"
 
 
-def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, lance.LanceDataset], within: Budget) -> _GraphResources:
-    tables, cut = _read_tables(names, opened, within)
+def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, lance.LanceDataset], within: Budget, limit: int) -> _GraphResources:
+    tables, cut = _read_tables(names, opened, within, limit)
     cfg = (
         GraphConfig.builder()
         .node_table("Entity", _ENTITY_ID_COL)
@@ -268,12 +294,15 @@ def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, 
     entities = tables["Entity"].select([_ENTITY_ID_COL, _ENTITY_NAME_COL, _ENTITY_TYPE_COL, _ENTITY_MENTIONS_COL])
     counted = take_matching(entities, key_of(entities, [_ENTITY_ID_COL]), videos, key_of(videos, ["e"])).column("d_count_distinct")
     nodes = entities.append_column(pa.field("videos", pa.int64()), pc.fill_null(counted, 0).cast(pa.int64()))
-    description = (
-        relationships.column(_REL_DESCRIPTION_COL) if _REL_DESCRIPTION_COL in relationships.column_names else pa.nulls(relationships.num_rows, pa.string())
-    )
+    # The relationships' own columns, never a copy: a missing description is filled on the few edges a door answers.
     rels = pa.table(
-        {"source": relationships.column(_REL_SOURCE_COL), "target": relationships.column(_REL_TARGET_COL), "description": pc.fill_null(description, "")}
+        {
+            "source": relationships.column(_REL_SOURCE_COL),
+            "target": relationships.column(_REL_TARGET_COL),
+            **({"description": relationships.column(_REL_DESCRIPTION_COL)} if _REL_DESCRIPTION_COL in relationships.column_names else {}),
+        }
     )
+    resident, held = RESIDENT_PER_HELD
     return _GraphResources(
         engine=engine,
         nodes=nodes,
@@ -282,7 +311,7 @@ def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, 
         n_videos=len(compute("unique", chunks.column(_CHUNK_DOC_COL))),
         clip_title_column=_clip_title_column(handle.declared),
         cut=cut,
-        size=sum(table_bytes(t) for t in [*tables.values(), nodes, rels]),
+        size=held_bytes(*tables.values(), nodes, rels) * resident // held,
     )
 
 
@@ -317,6 +346,7 @@ def _resources(state: AppState, handle: DatasetHandle, slots: BuildSlots) -> _En
 
     Raises:
         BuildsBusy: The engine is cold and every derived build slot is taken (503 with Retry-After).
+        ServiceUnavailableError: The pod keeps no answers, so it would build the engine for every door.
     """
     names = _kg_tables(handle.declared)
     if names is None:
@@ -324,13 +354,28 @@ def _resources(state: AppState, handle: DatasetHandle, slots: BuildSlots) -> _En
     all_names = (names.entities, names.chunks, names.mentions, names.relationships)
     if not all(handle.has_table(n) for n in all_names):
         return None
-    opened, key = keyed_reads(handle, all_names, "graph-engine")
+    answers = state.answers
+    if answers.max_bytes == 0:
+        raise ServiceUnavailableError(
+            "this viewer keeps no answers (WORKBENCH_ANSWER_BYTES is 0), and a knowledge graph is answered only from its kept "
+            "engine: give the viewer an answer budget (the chart's media.viewer.answerBytes)"
+        )
+    limit = read_bound(answers)
+    opened, key = keyed_reads(handle, all_names, "graph-engine", limit)
 
     def build() -> _GraphResources:
         with slots.acquire():
-            return _build_resources(handle, names, opened, budget())
+            built = _build_resources(handle, names, opened, budget(), limit)
+        if built.size > answers.most_kept:
+            logger.warning(
+                "the knowledge graph of %s is counted %d bytes, past the %d one kept answer may take, so it is served unkept and built again at its next door",
+                handle.id,
+                built.size,
+                answers.most_kept,
+            )
+        return built
 
-    res = state.answers.get_or_build(key, build, lambda built: built.size)
+    res = answers.get_or_build(key, build, lambda built: built.size)
     return _Engine(res=res, key=key)
 
 
@@ -642,6 +687,8 @@ def get_subgraph(
     pair = compute("binary_join_element_wise", compute("if_else", first, src, tgt), compute("if_else", first, tgt, src), "\x1f")
     indexed = pa.table({"pair": pair, "i": pa.array(range(among.num_rows), pa.int64())})
     keep = indexed.group_by("pair", use_threads=False).aggregate([("i", "min")]).column("i_min")
-    edges = among.take(keep.take(compute("sort_indices", keep))) if among.num_rows else among
+    picked = among.take(keep.take(compute("sort_indices", keep))) if among.num_rows else among
+    description = picked.column("description") if "description" in picked.column_names else pa.nulls(picked.num_rows, pa.string())
+    edges = pa.table({"source": picked.column("source"), "target": picked.column("target"), "description": pc.fill_null(description, "")})
     graph_nodes = chosen.rename_columns(["id", "name", "type", "mentions", "videos"])
     return arrow_answer(part(graph_nodes, "nodes", built=True), part(edges, "edges"), headers=key.headers)

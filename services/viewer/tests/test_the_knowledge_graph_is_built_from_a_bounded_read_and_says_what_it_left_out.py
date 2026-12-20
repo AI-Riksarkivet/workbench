@@ -97,20 +97,18 @@ def test_a_graph_past_the_row_cap_is_built_from_an_even_sample_and_its_doors_ans
     assert (found.status_code, read_table(found).column("entity_id").to_pylist()) == (200, [ARKIVET])
 
 
-def test_the_four_tables_share_one_byte_budget_and_a_table_read_after_it_is_spent_reads_no_rows(
-    make_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_four_tables_share_one_byte_budget_and_no_read_holds_past_it(make_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(derived_views, "READ_BYTES", 1)
 
     status = _status(make_client())
 
     assert status == {
         "built": True,
-        "entities": 10,
+        "entities": 0,
         "relations": 0,
         "mentions": 0,
         "videos": 0,
-        "cut": "relationships 0 of 9 rows, mentions 0 of 14 rows, chunks 0 of 10 rows read; the read stopped at 1 byte of values",
+        "cut": "entities 0 of 10 rows, relationships 0 of 9 rows, mentions 0 of 14 rows, chunks 0 of 10 rows read; the read stopped at 1 byte of values",
     }
 
 

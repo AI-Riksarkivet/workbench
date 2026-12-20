@@ -20,7 +20,9 @@ stock ``RestNamespace`` speaks), so every row is written and read by real pylanc
 - what the caller may do on a table (`POST /management/v1/table/{id}/access/my-permissions`), from the tables a test
   says the writer may not read.
 
-A test can lose the answer of a write that applied (answered 500 code 18, which pylance reports as an outcome it cannot
+A test can hold every listing (ListNamespaces and ListTables), or those of the callers it names by bearer, or those on
+the paths it names, until it lets them go, as a catalog that takes a listing and does not answer it, and count how many are held at once; a listing keeps
+the hold it met, so a test can let the next listings through while the held ones stay held. It can lose the answer of a write that applied (answered 500 code 18, which pylance reports as an outcome it cannot
 tell), refuse every write past a count (503 code 17, applying nothing), so a publish can be cut short anywhere, and
 refuse every request on a door with a reason (400 code 13, applying nothing), as rask's write judge refuses a write and
 its commit judge a stock client's ``version/create`` it was not checked against.
@@ -66,6 +68,8 @@ from workbench.lancekit.catalog import connect_catalog
 
 #: The doors a write goes through that take a key, by the last segment of their path.
 KEYED_DOORS = {("namespace", "create"), ("table", "create"), ("table", "insert")}
+#: A listing's path: a namespace's ListNamespaces or ListTables (`docs/rask/catalog-openapi.json`).
+LISTING = re.compile(r"/v1/namespace/[^/]+/(table/)?list")
 
 
 class Write(BaseModel):
@@ -191,6 +195,16 @@ class StandInLakehouse:
         self._keys: dict[tuple[str, str], _Kept] = {}
         #: Every request on a door or with a context header `docs/rask/used-doors.json` does not declare.
         self.doors = DoorLedger()
+        #: While set, every listing waits for it to be set before it is answered: what a test lets go by setting it. A
+        #: listing waits on the one it met, so setting this back to ``None`` lets the next ones through and holds the rest.
+        self.hold_listings: threading.Event | None = None
+        #: The bearers whose listings are held; ``None`` holds everyone's.
+        self.held_bearers: set[str] | None = None
+        #: The listing paths that are held (as the request names them, decoded); ``None`` holds every listing.
+        self.held_paths: re.Pattern[str] | None = None
+        #: How many listings are held now, and the most that ever were at once.
+        self.held_now = 0
+        self.held_most = 0
 
     def projected(self, account: str, at: Path) -> ServiceToken:
         """The token file the cluster projects into ``account``'s pod at ``at``, for the catalog's audience, as the pod
@@ -240,7 +254,14 @@ class StandInLakehouse:
         async def authenticate(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
             lakehouse.doors.record(request.method, request.scope["raw_path"].decode("latin-1"), request.headers)
             refused = lakehouse._admits(request.headers.get("authorization"))
-            return refused if refused is not None else await call_next(request)
+            if refused is not None:
+                return refused
+            hold, bearers, paths = lakehouse.hold_listings, lakehouse.held_bearers, lakehouse.held_paths
+            bearer = (request.headers.get("authorization") or "").removeprefix("Bearer ")
+            path = request.url.path
+            if hold is not None and LISTING.fullmatch(path) and (bearers is None or bearer in bearers) and (paths is None or paths.fullmatch(path)):
+                await lakehouse._held(hold)
+            return await call_next(request)
 
         @app.post("/management/v1/table/{table_id}/access/my-permissions")
         async def permissions(table_id: str) -> JSONResponse:
@@ -295,6 +316,14 @@ class StandInLakehouse:
             return await lakehouse._forward(request, await request.body())
 
         return app
+
+    async def _held(self, release: threading.Event) -> None:
+        self.held_now += 1
+        self.held_most = max(self.held_most, self.held_now)
+        try:
+            await asyncio.to_thread(release.wait)
+        finally:
+            self.held_now -= 1
 
     async def _forward(self, request: Request, body: bytes) -> Response:
         """``request`` as the directory catalog answers it, a table's describe naming its versions managed by the catalog."""

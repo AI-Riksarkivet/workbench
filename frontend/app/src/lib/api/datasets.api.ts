@@ -62,6 +62,9 @@ const SourceListing = v.object({
 	datasets: v.array(DatasetSummary),
 	unlisted: v.array(Unlisted),
 	truncated: v.boolean(),
+	/** Why the source is listed only as far as it answered, when it is ("it did not answer within 5 s"): the
+	 *  viewer keeps the list's deadline well inside a read's timeout, so the sources that answered are shown. */
+	unanswered: v.nullable(v.string()),
 });
 export type SourceListing = v.InferOutput<typeof SourceListing>;
 

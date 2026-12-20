@@ -471,7 +471,7 @@ def test_a_read_past_its_deadline_or_its_bytes_and_a_path_tree_past_its_levels_o
 
     assert (cut["diagnostics"]["extent"]["read"], cut["diagnostics"]["extent"]["cut"]) == (4, "the read stopped after 1.6 s")
     assert (stopped.status_code, "did not answer within 0 s" in stopped.text) == (503, True)
-    assert (small["diagnostics"]["extent"]["read"], small["diagnostics"]["extent"]["cut"]) == (2, "the read stopped at 1 byte of values")
+    assert (small["diagnostics"]["extent"]["read"], small["diagnostics"]["extent"]["cut"]) == (0, "the read stopped at 1 byte of values")
     extent = levels["diagnostics"]["extent"]
     assert (extent["read"], extent["sampled"], extent["cut"], levels["hierarchy"]["rows"]) == (
         3,
