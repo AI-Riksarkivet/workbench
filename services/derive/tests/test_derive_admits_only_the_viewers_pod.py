@@ -5,7 +5,9 @@ Driven through the real viewer and `derive` on their sockets (`tests.derive_serv
 development cluster's issuer mirror: a link the viewer signed for one recording is handed to `derive` by each caller in
 turn. No token, the viewer's own token for another audience (the lakehouse's), another of the release's pods with a token
 for `derive`'s audience, and a token another issuer signed are each refused before the cell is read; the viewer's token,
-as its projection holds it, has the waveform answered.
+as its projection holds it, has the waveform answered. Who a caller is is decided before any door reads its request,
+so each caller is held to it at the waveform's door; the spectrogram's (one route for its coarse levels and a tile) is
+held to it by a caller with no token, and answers the viewer both its coarse levels and a tile.
 """
 
 from __future__ import annotations
@@ -48,18 +50,35 @@ CALLERS: dict[str, tuple[Callable[[Pair], str | None], int, str]] = {
 }
 
 
-@pytest.mark.parametrize("caller", list(CALLERS))
+#: Each door of `derive`'s, what it is asked beside the link, and what its answer says of the one second recorded.
+DOORS: dict[str, tuple[str, dict[str, int], str, float]] = {
+    "waveform": ("peaks", {}, "decoded", 1.0),
+    "spectrogram": ("spectrogram", {}, "decoded", 1.0),
+    "spectrogram-tile": ("spectrogram", {"level": 0, "tile": 0}, "columns", 100),
+}
+
+
+@pytest.mark.parametrize(
+    ("caller", "door"),
+    [
+        *[pytest.param(caller, "waveform", id=f"{caller}-waveform") for caller in CALLERS],
+        pytest.param("no-token", "spectrogram", id="no-token-spectrogram"),
+        pytest.param("the-viewer", "spectrogram", id="the-viewer-spectrogram"),
+        pytest.param("the-viewer", "spectrogram-tile", id="the-viewer-spectrogram-tile"),
+    ],
+)
 def test_derive_answers_the_viewers_pod_and_refuses_every_other_caller(
-    tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccountIssuer, recordings: dict[str, object], caller: str
+    tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccountIssuer, recordings: dict[str, object], caller: str, door: str
 ) -> None:
     token_of, status, detail = CALLERS[caller]
+    path, picks, said, recorded = DOORS[door]
     with viewer_and_derive({**recordings, **secret_store.viewer(tmp_path)}, cluster, tmp_path) as pair:
         token = token_of(pair)
         headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
-        answer = httpx.post(f"{pair.derive}/api/v1/peaks", json={"link": _link(pair)}, headers=headers, timeout=60)
+        answer = httpx.post(f"{pair.derive}/api/v1/{path}", json={"link": _link(pair), **picks}, headers=headers, timeout=60)
 
     assert answer.status_code == status, answer.text
     if status == 200:
-        assert answer.json()["decoded"] == 1.0
+        assert answer.json()[said] == recorded
     else:
         assert answer.json()["detail"] == detail

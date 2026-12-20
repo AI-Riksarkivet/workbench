@@ -56,11 +56,14 @@
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { MICROSECONDS, nearestUnit, type TimeBase } from '#lib/media/time/time-base.ts';
 	import { wholeView } from '#lib/media/time/view.ts';
-	import { documentPeaks } from '#lib/api/timeline.api.ts';
+	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
 	import TranscriptView, { type TranscriptLine } from '#lib/media/time/TranscriptView.svelte';
 	import { formatClock, mediaLength, spanAt, type Span } from '#lib/media/time/timeline.ts';
 	import { seekThrough } from '#lib/media/time/seek.ts';
 	import { cutNote } from '#lib/media/time/waveform/peaks.ts';
+	import { spectrogramCutNote } from '#lib/media/time/spectrogram/spectrogram.ts';
+	import { spectrogramChoice } from '#lib/media/time/spectrogram/choice.svelte.ts';
+	import { soundNotes } from '#lib/media/time/sound-notes.ts';
 	import { on } from 'svelte/events';
 
 	type Props = {
@@ -256,14 +259,29 @@
 	const wave = $derived(peaksRead?.current?.ok ? peaksRead.current.data : null);
 	/** How long the recording is (`mediaLength`): what the strip, the transport and the skips are bounded by. */
 	const duration = $derived(mediaLength(elementDuration, wave));
-	const waveNote = $derived(
-		!peaksRead || peaksRead.current === undefined
-			? 'Reading the waveform…'
-			: !peaksRead.current.ok
-				? `No waveform: ${peaksRead.current.detail}`
-				: !peaksRead.current.data.audio
-					? `This ${noun} has no sound.`
-					: null,
+	// A recording's spectrogram, under its waveform, while the person shows it: its plan, then the tiles its view
+	// wants.
+	const spectrogramRead = $derived(
+		hit && plays && mediaKind === 'audio' && spectrogramChoice.shown
+			? documentSpectrogram({ dataset: view.id, docId: view.docId(hit) })
+			: null,
+	);
+	const spectrogram = $derived(spectrogramRead?.current?.ok ? spectrogramRead.current.data : null);
+	const notes = $derived(
+		soundNotes(peaksRead?.current, spectrogramRead ? spectrogramRead.current : null, noun),
+	);
+	/** What the strip says of its spectrogram's tiles. */
+	let tilesNote = $state<string | null>(null);
+	const readTile = $derived.by(() => {
+		const dataset = view.id;
+		const doc = hit ? view.docId(hit) : null;
+		return doc === null
+			? undefined
+			: (level: number, tile: number, signal: AbortSignal) =>
+					spectrogramTile(dataset, doc, level, tile, signal);
+	});
+	const spectrogramCut = $derived(
+		spectrogram ? spectrogramCutNote(spectrogram, formatClock) : null,
 	);
 	/** Said under the strip when the waveform's decode stopped short of the recording. */
 	const waveCut = $derived(wave ? cutNote(wave, formatClock) : null);
@@ -780,8 +798,13 @@
 						base={stripBase}
 						selected={currentSegment >= 0 ? [currentSegment] : []}
 						waveform={wave}
-						{waveNote}
+						waveNote={notes.wave}
 						waveHeight={mediaKind === 'audio' ? 72 : 28}
+						spectrogram={mediaKind === 'audio' ? spectrogram : null}
+						spectrogramNote={notes.spectrogram}
+						spectrogramHeight={mediaKind === 'audio' ? spectrogramChoice.height : 0}
+						{readTile}
+						bind:tilesNote
 						rows={stripRows}
 						playing={!paused}
 						clock={() => mediaEl?.currentTime ?? 0}
@@ -791,6 +814,16 @@
 					/>
 					{#if waveCut}
 						<p class="text-muted-foreground px-1 pb-1 text-xs" data-testid="wave-cut">{waveCut}</p>
+					{/if}
+					{#if spectrogramCut}
+						<p class="text-muted-foreground px-1 pb-1 text-xs" data-testid="spectrogram-cut">
+							{spectrogramCut}
+						</p>
+					{/if}
+					{#if tilesNote}
+						<p class="text-muted-foreground px-1 pb-1 text-xs" data-testid="spectrogram-tiles-note">
+							{tilesNote}
+						</p>
 					{/if}
 				</div>
 				<div class="transport-row shrink-0">

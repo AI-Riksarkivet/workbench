@@ -26,18 +26,19 @@ from pydantic import ValidationError
 from derive.config import DeriveSettings
 from derive.decode import DecodeJob, DecodeOutcome
 from workbench.build_slots import BuildSlots
-from workbench.derived_media import Peaks
+from workbench.derived_media import ANSWER_JSON_BYTES, Peaks, Spectrogram, SpectrogramTile
 from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError
 
 
-#: How long a decode's process is given before it is killed: the decode's own deadline (`derive.peaks.DEADLINE_SECONDS`,
-#: 120 s, at which it stops and answers what it read) and 30 s for its start and a last range read. Not imported from
-#: there: that module loads FFmpeg, which only a decode's own process does.
+#: How long a decode's process is given before it is killed: the decode's own deadline (`derive.peaks.DEADLINE_SECONDS`
+#: and `derive.spectrogram.DEADLINE_SECONDS`, 120 s each, at which it stops and answers what it read) and 30 s for its
+#: start and a last range read. Not imported from there: those modules load FFmpeg, which only a decode's own process
+#: does.
 KILL_AFTER_SECONDS: Final = 150.0
 #: How often a running decode asks whether its caller is still there.
 POLL_SECONDS: Final = 0.5
-#: The most a decode's answer may be: the levels' base64 (1.44 MB at `MAX_BUCKETS`) and the rest of the model.
-MAX_OUTCOME_BYTES: Final = 2 * 1024 * 1024
+#: What a decode's outcome holds beside what it made: the outcome's own keys.
+_OUTCOME_BYTES: Final = 1024
 #: What a decode's process runs with beside the service's own environment: what keeps its address space close to what it
 #: uses, so its limit bounds memory rather than reservations. Measured 2026-12-08 decoding an hour of 48 kHz stereo Opus
 #: (40 MB, 359,252 buckets): with the defaults on a 20-core host it mapped 1,028 MiB (OpenBLAS's per-core buffers, which
@@ -123,7 +124,31 @@ class Decodes:
         self._slots = BuildSlots("decode", settings.decodes)
 
     async def peaks(self, link: str, gone: Callable[[], Awaitable[bool]]) -> Peaks:
-        """The waveform of the cell ``link`` names.
+        """The waveform of the cell ``link`` names (see :meth:`made` for what it raises)."""
+        outcome = await self.made(DecodeJob(url=self._url(link)), gone)
+        if outcome.peaks is None:
+            raise UnreadableMedia("the decode answered no waveform")
+        return outcome.peaks
+
+    async def spectrogram(self, link: str, gone: Callable[[], Awaitable[bool]]) -> Spectrogram:
+        """The coarse levels of the spectrogram of the cell ``link`` names (see :meth:`made`)."""
+        outcome = await self.made(DecodeJob(url=self._url(link), make="spectrogram"), gone)
+        if outcome.spectrogram is None:
+            raise UnreadableMedia("the decode answered no spectrogram")
+        return outcome.spectrogram
+
+    async def tile(self, link: str, level: int, tile: int, gone: Callable[[], Awaitable[bool]]) -> SpectrogramTile:
+        """Tile ``tile`` of level ``level`` of the spectrogram of the cell ``link`` names (see :meth:`made`)."""
+        outcome = await self.made(DecodeJob(url=self._url(link), make="tile", level=level, tile=tile), gone)
+        if outcome.tile is None or (outcome.tile.level, outcome.tile.tile) != (level, tile):
+            raise UnreadableMedia("the decode answered no such tile")
+        return outcome.tile
+
+    def _url(self, link: str) -> str:
+        return f"{str(self._settings.media_url).rstrip('/')}/{link}"
+
+    async def made(self, job: DecodeJob, gone: Callable[[], Awaitable[bool]]) -> DecodeOutcome:
+        """What ``job`` makes of its cell.
 
         Raises:
             BuildsBusy: every decode slot is taken (503, Retry-After).
@@ -133,7 +158,6 @@ class Decodes:
                 decode ended without an answer.
             ServiceUnavailableError: the decode did not end in time, or the door could not be read.
         """
-        job = DecodeJob(url=f"{str(self._settings.media_url).rstrip('/')}/{link}")
         with self._slots.acquire():
             outcome = await self._run(job, gone)
         return self._answer(outcome)
@@ -142,7 +166,8 @@ class Decodes:
         child = _spawn(self._settings.decode_memory_bytes)
         if child.stdin is None or child.stdout is None or child.stderr is None:
             raise TypeError("a decode's process is started with its three pipes")
-        answer = asyncio.ensure_future(asyncio.to_thread(_bounded, child.stdout, MAX_OUTCOME_BYTES))
+        limit = ANSWER_JSON_BYTES[job.make] + _OUTCOME_BYTES
+        answer = asyncio.ensure_future(asyncio.to_thread(_bounded, child.stdout, limit))
         errors = asyncio.ensure_future(asyncio.to_thread(_tail, child.stderr))
         loop = asyncio.get_running_loop()
         deadline = loop.time() + KILL_AFTER_SECONDS
@@ -167,16 +192,16 @@ class Decodes:
                 pipe.close()
         if body is None:
             _log_failed(child.returncode, stderr)
-            raise UnreadableMedia(f"the decode answered more than {MAX_OUTCOME_BYTES} bytes")
+            raise UnreadableMedia(f"the decode answered more than {limit} bytes")
         try:
             return DecodeOutcome.model_validate_json(body)
         except ValidationError as exc:
             _log_failed(child.returncode, stderr)
             raise UnreadableMedia(f"the decode of this media ended without an answer, {_ended(child.returncode)}") from exc
 
-    def _answer(self, outcome: DecodeOutcome) -> Peaks:
-        if outcome.peaks is not None:
-            return outcome.peaks
+    def _answer(self, outcome: DecodeOutcome) -> DecodeOutcome:
+        if outcome.peaks is not None or outcome.spectrogram is not None or outcome.tile is not None:
+            return outcome
         if outcome.out_of_memory:
             raise UnreadableMedia(f"decoding this media needs more than the {self._settings.decode_memory_bytes // (1024 * 1024)} MiB one decode may map")
         if outcome.unreadable is not None:

@@ -11,6 +11,13 @@
  * - **What a view shows too narrow to draw** (blocks, lone short spans, a crowded lane's counts) is a small second
  *   buffer and one small texture, written when the view changes. The counts' texture is one texel until a row is
  *   first drawn as counts, so a strip with no crowded lane holds its waveform's texture and no other.
+ * - **The spectrogram's tiles are layers of one texture array** (`spectrogram/spectrogram.ts`): a tile is uploaded once,
+ *   when it has arrived and a view wants it, into a free layer or the least recently drawn one's, at most
+ *   `TILES_A_FRAME` a frame (the frame after takes the rest). Where the view falls is one small uniform
+ *   (`SpectrogramPlace`), written when the view changes; which tiles it draws from another (`SpectrogramTiles`), written
+ *   when the tiles held change; its contrast and colour map a third (`SpectrogramLook`), so changing them uploads no
+ *   tile. A frame that names the same spectrogram and no tile arrived since the last does none of this. The colour maps
+ *   are one texture, written once on the device.
  * - **A frame of a playing recording writes the playhead's uniform** and nothing else.
  *
  * What each frame draws is handed over whole (`StripFrame`); the renderer uploads what is not what it holds, by
@@ -25,11 +32,31 @@ import {
 	countsTexture,
 	instanceLayout,
 	levelsTexture,
+	mapsTexture,
 	program,
+	SpectrogramLook,
+	SpectrogramPlace as PlaceUniform,
+	SpectrogramTiles,
 	StripAxis,
 	stripLayout,
 	StripPlayhead,
+	tilesTexture,
 } from './strip.pipeline.ts';
+import {
+	colourMapTexels,
+	drawn,
+	tileKey,
+	TileSlots,
+	BANDS,
+	COLOUR_MAPS,
+	DRAWN_TILES,
+	TILE_COLUMNS,
+	TILE_LAYERS,
+	type DrawnTile,
+	type SpectrogramLook as Look,
+	type SpectrogramTile,
+	type TileKey,
+} from './spectrogram/spectrogram.ts';
 import { DENSITY_COLUMNS, INSTANCE_WORDS, NO_PICK, type Instances, type Rgba } from './strip.ts';
 import { MAX_WAVE_LEVELS, type Waveform } from './waveform/peaks.ts';
 
@@ -69,6 +96,33 @@ export interface CountsRow {
 	texels: Uint8Array;
 }
 
+/** Where the spectrogram lane is and where the view falls on its base columns (`SpectrogramView` less its tiles). */
+export interface SpectrogramPlace {
+	top: number;
+	height: number;
+	/** The base column the canvas's first device column begins in, and how far into it. */
+	origin: number;
+	fraction: number;
+	/** Base columns a device column. */
+	perColumn: number;
+}
+
+/** The spectrogram a frame draws: where, the tiles its view wants (finest first) and the one of them that has arrived
+ *  for each key, and how it looks. */
+export interface SpectrogramFrame {
+	place: SpectrogramPlace;
+	want: readonly TileKey[];
+	arrived: (key: TileKey) => SpectrogramTile | null;
+	/** How many tiles have arrived so far (`spectrogram/tiles.ts`): a frame naming the count drawn last has none new. */
+	arrivals: number;
+	look: Look;
+	/** The level a cell of 0 stands for, in dB of full scale (the plan's `floorDb`); 255 is 0 dB. */
+	floorDb: number;
+}
+
+/** The most tiles one frame uploads (each 393 KB): the rest wait for the next. */
+const TILES_A_FRAME = 4;
+
 /** Everything one frame draws. Each part is uploaded when it is another object than the one drawn last. */
 export interface StripFrame {
 	width: number;
@@ -84,6 +138,8 @@ export interface StripFrame {
 	counts: readonly CountsRow[];
 	/** The playhead: its unit as two words and how far into it. */
 	playhead: readonly [number, number, number];
+	/** The spectrogram, or none. */
+	spectrogram: SpectrogramFrame | null;
 }
 
 type InstanceBuffer = VertexBuffer<typeof instanceLayout>;
@@ -111,6 +167,24 @@ interface OnDevice {
 	/** Whether `counts` is the full texture: made when a row is first drawn as counts. */
 	countsFull: boolean;
 	countsOf: readonly CountsRow[] | null;
+	spos: Uniform<typeof PlaceUniform>;
+	sposOf: SpectrogramPlace | null;
+	stab: Uniform<typeof SpectrogramTiles>;
+	/** What `stab` holds, as the words compared before it is written again. */
+	stabOf: readonly number[] | null;
+	/** The spectrogram drawn last, the arrivals it named, and whether it left a tile to upload. */
+	spectrogramOf: SpectrogramFrame | null;
+	arrivalsOf: number;
+	uploadsLeft: boolean;
+	/** Whether the tiles held changed outside a frame (another spectrogram, or none): the next frame writes the place
+	 *  and tiles uniforms again, so a lane given up stops drawing where it was. */
+	tilesChanged: boolean;
+	look: Uniform<typeof SpectrogramLook>;
+	lookOf: Look | null;
+	tiles: ReturnType<typeof tilesTexture>;
+	/** Which tile each of `tiles`' layers holds; none while the strip draws no spectrogram. */
+	slots: TileSlots | null;
+	maps: ReturnType<typeof mapsTexture>;
 	wave: RenderPipeline;
 	marks: RenderPipeline;
 	rows: Held;
@@ -126,6 +200,8 @@ export class StripRenderer {
 	readonly #meter: FrameMeter | null;
 	#on: OnDevice | null = null;
 	#waveform: Waveform | null = null;
+	/** Whether the strip draws a spectrogram, and of what: its tiles are given up when this changes. */
+	#spectrogram: object | null = null;
 
 	/**
 	 * A renderer on `canvas`, set up on the app's device as soon as there is one and again after a loss (`ready`, after
@@ -157,6 +233,7 @@ export class StripRenderer {
 			ready: (gpu) => {
 				this.#on = StripRenderer.#setUp(gpu);
 				this.#uploadLevels();
+				this.#holdTiles();
 				ready();
 			},
 			lost: () => {
@@ -174,6 +251,8 @@ export class StripRenderer {
 		const playhead = root.createUniform(StripPlayhead);
 		const levels = levelsTexture(root, 1);
 		const counts = countsTexture(root, false);
+		const maps = mapsTexture(root);
+		maps.write(colourMapTexels());
 		const on: OnDevice = {
 			gpu,
 			axis,
@@ -183,6 +262,19 @@ export class StripRenderer {
 			counts,
 			countsFull: false,
 			countsOf: null,
+			spos: root.createUniform(PlaceUniform),
+			sposOf: null,
+			stab: root.createUniform(SpectrogramTiles),
+			stabOf: null,
+			spectrogramOf: null,
+			arrivalsOf: -1,
+			uploadsLeft: false,
+			tilesChanged: false,
+			look: root.createUniform(SpectrogramLook),
+			lookOf: null,
+			tiles: tilesTexture(root, 0),
+			slots: null,
+			maps,
 			wave: pipelines.wave,
 			marks: pipelines.marks,
 			rows: empty(),
@@ -202,6 +294,11 @@ export class StripRenderer {
 			ph: on.playhead,
 			peaks: on.levels.createView(d.texture2d(d.u32)),
 			dens: on.counts.createView(d.texture2d(d.u32)),
+			spos: on.spos,
+			stab: on.stab,
+			look: on.look,
+			tiles: on.tiles.createView(d.texture2dArray(d.f32)),
+			maps: on.maps.createView(d.texture2d(d.f32)),
 		});
 		on.wave = pipelines.wave.with(group);
 		on.marks = pipelines.marks.with(group);
@@ -230,6 +327,124 @@ export class StripRenderer {
 		if (waveform === this.#waveform) return;
 		this.#waveform = waveform;
 		this.#uploadLevels();
+	}
+
+	/** Whether the strip draws a spectrogram, named by `of` (its plan): the tiles' texture is made when it does, and
+	 *  given up, every tile with it, when it no longer does or draws another's. */
+	setSpectrogram(of: object | null): void {
+		if (of === this.#spectrogram) return;
+		this.#spectrogram = of;
+		this.#holdTiles();
+	}
+
+	#holdTiles(): void {
+		const on = this.#on;
+		if (on === null) return;
+		on.spectrogramOf = null;
+		on.tilesChanged = true;
+		if ((on.slots !== null) === (this.#spectrogram !== null)) {
+			on.slots?.clear();
+			return;
+		}
+		on.tiles.destroy();
+		on.tiles = tilesTexture(on.gpu.root, this.#spectrogram ? TILE_LAYERS : 0);
+		on.slots = this.#spectrogram ? new TileSlots(TILE_LAYERS) : null;
+		on.stabOf = null;
+		StripRenderer.#bind(on, pipelinesOf(on.gpu, program));
+	}
+
+	/** Bring the tiles the view wants onto the GPU, as many as have arrived and a frame takes, and the view's place,
+	 *  tiles and look into their uniforms where they changed. Returns whether a tile that has arrived waits for a later
+	 *  frame. */
+	#spectrogramOf(on: OnDevice, frame: SpectrogramFrame | null): boolean {
+		if (
+			frame === on.spectrogramOf &&
+			(frame === null || frame.arrivals === on.arrivalsOf) &&
+			!on.uploadsLeft &&
+			!on.tilesChanged
+		)
+			return false;
+		on.tilesChanged = false;
+		on.spectrogramOf = frame;
+		on.arrivalsOf = frame?.arrivals ?? -1;
+		on.uploadsLeft = false;
+		const slots = on.slots;
+		let tiles: DrawnTile[] = [];
+		if (frame && slots) {
+			const keep = new Set(frame.want.map(tileKey));
+			let uploads = 0;
+			for (const key of frame.want) {
+				if (slots.held(key)) continue;
+				const tile = frame.arrived(key);
+				if (!tile) continue;
+				if (uploads === TILES_A_FRAME) {
+					on.uploadsLeft = true;
+					break;
+				}
+				const layer = slots.place(key, tile.columns, keep);
+				if (layer === null) break;
+				uploads += 1;
+				if (tile.columns > 0)
+					on.tiles.write(tile.cells, { origin: [0, 0, layer], size: [BANDS, tile.columns, 1] });
+			}
+			tiles = drawn(frame.want, slots);
+		}
+		const place = frame && slots ? frame.place : null;
+		const was = on.sposOf;
+		if (
+			was?.top !== place?.top ||
+			was?.height !== place?.height ||
+			was?.origin !== place?.origin ||
+			was?.fraction !== place?.fraction ||
+			was?.perColumn !== place?.perColumn
+		) {
+			on.sposOf = place;
+			on.spos.write({
+				top: place?.top ?? 0,
+				height: place?.height ?? 0,
+				origin: place?.origin ?? 0,
+				fraction: place?.fraction ?? 0,
+				perColumn: place?.perColumn ?? 0,
+			});
+		}
+		const words = tiles.flat();
+		const before = on.stabOf;
+		if (!before || before.length !== words.length || before.some((w, i) => w !== words[i])) {
+			on.stabOf = words;
+			on.stab.write({
+				count: tiles.length,
+				bands: BANDS,
+				columns: TILE_COLUMNS,
+				tiles: Array.from({ length: DRAWN_TILES }, (_, i) => {
+					const [level = 0, tile = 0, layer = 0, columns = 0] = tiles[i] ?? [];
+					return d.vec4u(level, tile, layer, columns);
+				}),
+			});
+		}
+		if (frame) this.#lookOf(on, frame);
+		return on.uploadsLeft;
+	}
+
+	#lookOf(on: OnDevice, { look, floorDb }: SpectrogramFrame): void {
+		const was = on.lookOf;
+		if (
+			was &&
+			was.map === look.map &&
+			was.floorDb === look.floorDb &&
+			was.ceilingDb === look.ceilingDb
+		)
+			return;
+		on.lookOf = look;
+		// The look's levels as fractions of the cells' byte scale, from the plan's floor to 0 dB.
+		const at = (db: number): number => 1 - db / floorDb;
+		on.look.write({
+			low: at(look.floorDb),
+			high: at(look.ceilingDb),
+			map: Math.max(
+				0,
+				COLOUR_MAPS.findIndex((map) => map.id === look.map),
+			),
+		});
 	}
 
 	#uploadLevels(): void {
@@ -303,6 +518,8 @@ export class StripRenderer {
 			for (const { row, texels } of frame.counts)
 				on.counts.write(texels, { origin: [0, row], size: [DENSITY_COLUMNS, 1] });
 		}
+		// A tile left for a later frame is asked a frame of its own, whether or not anything else changes.
+		if (this.#spectrogramOf(on, frame.spectrogram)) this.requestFrame();
 		if (on.axisOf !== frame.axis) {
 			on.axisOf = frame.axis;
 			on.axis.write(StripRenderer.#axis(frame.axis, on.levelsOf));
@@ -382,13 +599,19 @@ export class StripRenderer {
 		const on = this.#on;
 		this.#on = null;
 		this.#waveform = null;
+		this.#spectrogram = null;
 		if (on) {
 			on.rows.buffer?.destroy();
 			on.narrow.buffer?.destroy();
 			on.levels.destroy();
 			on.counts.destroy();
+			on.tiles.destroy();
+			on.maps.destroy();
 			on.axis.buffer.destroy();
 			on.playhead.buffer.destroy();
+			on.spos.buffer.destroy();
+			on.stab.buffer.destroy();
+			on.look.buffer.destroy();
 		}
 		this.#surface.close();
 	}

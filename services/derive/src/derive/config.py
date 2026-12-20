@@ -15,8 +15,10 @@ from workbench.config import Settings, StringList
 
 MiB: Final = 1024 * 1024
 #: What the serving process holds beside its decodes: the interpreter, the app factory and its telemetry, the verifier
-#: and a request's answer. Measured 2026-12-08 on the workspace's venv (aarch64): 98 MiB resident after start and one
-#: request; reserved with room for an answer (at most 1.44 MB of JSON, held twice while it is validated and sent).
+#: and each running decode's answer. Measured 2026-12-08 on the workspace's venv (aarch64): 98 MiB resident after start
+#: and one request. An answer is held as the decode's outcome, the model it validates to and the JSON it is sent as:
+#: measured 2026-12-14 on the largest spectrogram (3.7 MB of JSON, `workbench.derived_media.ANSWER_JSON_BYTES`), 19 MB of
+#: Python objects at the peak, so the two decodes `DERIVE_DECODES` allows by default fit with room beside the 98 MiB.
 SERVING_BYTES: Final = 160 * MiB
 
 

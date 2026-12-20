@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { Binary, Bool, Float64, Int32, Int64, Utf8 } from 'apache-arrow';
 import { answerBytes, tableOf } from './arrow-answer';
 import { serveRecording } from './recording';
+import { serveSpectrogram } from './spectrogram';
 
 // A three-hour recording for the specs and the readings that need hours of sound: its waveform as the viewer answers
 // one (`viewer.services.waveform.peaks_table`), generated here, and a real WAV of that length for the element. No
@@ -53,7 +54,15 @@ export interface ShortWaveform {
 /** The recording's waveform as the viewer's peaks door answers it; with `short`, the buckets up to there, and why
  *  there are no more where the decode was cut; `'silent'`, as the viewer answers media that holds no sound. */
 function longPeaks(short: ShortWaveform | 'silent' | null): Uint8Array {
-	const { seconds } = LONG_RECORDING;
+	return peaksOf(LONG_RECORDING.seconds, short);
+}
+
+/** The waveform the viewer answers for media of `seconds` that holds no sound stream. */
+export function noSoundPeaks(seconds: number): Uint8Array {
+	return peaksOf(seconds, 'silent');
+}
+
+function peaksOf(seconds: number, short: ShortWaveform | 'silent' | null): Uint8Array {
 	const sound = short !== 'silent';
 	const sampleRate = sound ? LONG_RECORDING.sampleRate : 0;
 	const samplesPerBucket = sound ? LONG_RECORDING.samplesPerBucket : 0;
@@ -102,6 +111,16 @@ export async function serveLongRecording(
 	const peaks = Buffer.from(longPeaks(short));
 	await page.route('**/api/viewer/api/datasets/*/documents/*/peaks', (route) =>
 		route.fulfill({ body: peaks, contentType: ARROW }),
+	);
+	// Its spectrogram, every cell at the floor (a spec reading the lane's own pixels serves its own over it).
+	await serveSpectrogram(
+		page,
+		{
+			seconds: LONG_RECORDING.seconds,
+			sampleRate: LONG_RECORDING.sampleRate,
+			audio: short !== 'silent',
+		},
+		() => 0,
 	);
 }
 

@@ -2,7 +2,8 @@
 
 `derive.peaks.peaks_of` reads a cell as FFmpeg streams it; what it may read (bytes), decode (seconds) and spend
 (time) is bounded, and the answer names the bound that cut it so the canvas can say the waveform is partial. Each case
-lowers one bound below a three-second WAV and reads what the waveform covers.
+lowers one bound below a three-second WAV and reads what the waveform covers; the deadline's is lowered on a film and
+before sound stamped hours in, below.
 """
 
 from __future__ import annotations
@@ -36,7 +37,6 @@ def _wav(seconds: float, rate: int = 16_000) -> io.BytesIO:
     [
         pytest.param("MAX_READ_BYTES", 32_044, "bytes", id="bytes-read"),
         pytest.param("MAX_SECONDS", 1, "length", id="seconds-decoded"),
-        pytest.param("DEADLINE_SECONDS", -1.0, "time", id="time-spent"),
     ],
 )
 def test_a_waveform_cut_by_a_bound_covers_less_and_names_the_bound(monkeypatch: pytest.MonkeyPatch, bound: str, value: float, cut: str) -> None:

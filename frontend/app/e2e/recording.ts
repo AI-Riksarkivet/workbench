@@ -2,6 +2,7 @@ import type { Page, Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { Binary, Bool, Float64, Int32, Int64, Utf8 } from 'apache-arrow';
 import { answerBytes, likeTable, rowsOf, tableOf, tablesOf } from './arrow-answer';
+import { serveSpectrogram } from './spectrogram';
 
 const ARROW = 'application/vnd.apache.arrow.stream';
 
@@ -232,6 +233,13 @@ export async function asRecording(
 		});
 	});
 	await serveRecording(page, seconds);
+	// A recording's spectrogram: of its length, every cell at the floor, so its lane is one colour.
+	if (kind === 'audio')
+		await serveSpectrogram(
+			page,
+			{ seconds, sampleRate: seconds > 60 ? 3000 : 8000, audio: true },
+			() => 0,
+		);
 	// The waveform, as the viewer answered it for one of the demo's recordings (`seeded-answers.json`).
 	const recorded = JSON.parse(
 		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),

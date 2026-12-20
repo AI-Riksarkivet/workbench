@@ -50,8 +50,8 @@ test('a recording whose media and transcript both fail says so, and one Try agai
 	);
 	consoleGuard.allowRefusal(
 		404,
-		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/[^/]+\/peaks/,
-		'the test reads a document as a recording, for which the stand-in has no waveform',
+		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/[^/]+\/(peaks|spectrogram)/,
+		'the test reads a document as a recording, for which the stand-in has no waveform and no spectrogram',
 	);
 	await signIn(context, person('Ada'));
 	// The stand-in's dataset as a timed recording with a transcript.
@@ -95,8 +95,8 @@ test("a diarized recording's Speakers tab names it a recording", async ({
 }) => {
 	consoleGuard.allowRefusal(
 		404,
-		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/[^/]+\/peaks/,
-		'the test reads a document as a recording, for which the stand-in has no waveform',
+		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/[^/]+\/(peaks|spectrogram)/,
+		'the test reads a document as a recording, for which the stand-in has no waveform and no spectrogram',
 	);
 	await signIn(context, person('Ada'));
 	// The stand-in's letters as a diarized recording.

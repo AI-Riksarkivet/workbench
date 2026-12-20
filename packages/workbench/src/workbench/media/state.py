@@ -67,6 +67,8 @@ class AppState(BaseModel):
     # The slots a sorted page takes (workbench.build_slots.BuildSlots, `viewer.services.plain_rows.SORT_SLOTS`), made
     # on the first sorted page by the event loop, as the derived slots are.
     sort_slots: Any | None = None
+    # The slots a read of `derive`'s answer takes (`viewer.core.config.DERIVE_READS`), made as the derived slots are.
+    derive_slots: Any | None = None
     # The viewer's own opens of the tables its signed media URLs name (viewer.services.signed_media.ServiceReads), built
     # with the viewer's state (`viewer.main.create_viewer_state`).
     service_reads: Any | None = None

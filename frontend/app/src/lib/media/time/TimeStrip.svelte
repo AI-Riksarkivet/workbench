@@ -1,5 +1,6 @@
 <script lang="ts">
-	// A recording's time strip: a ruler, its waveform and rows of spans and markers (speakers, segments, a labeling
+	// A recording's time strip: a ruler, its waveform, its spectrogram where its holder asks for one, and rows of spans
+	// and markers (speakers, segments, a labeling
 	// layer's regions, a track's keyframes), all on one time axis, drawn with WebGPU (`strip-renderer.ts`,
 	// `docs/design/renderer.md` §5.1, §5.3). Shared by the dataset's player, where it is read-only, and the labeling
 	// canvas, which takes its pointer through `onpointer`.
@@ -16,10 +17,20 @@
 	// What is drawn is the view placed on the recording's own grid of pixel columns (`axis.ts`): `shown`, which the
 	// ruler, the overlay and every hit test read. The GPU keeps the rows; a view writes the axis and the few instances
 	// that stand for what it shows too narrow to draw, and a playing frame writes the playhead alone.
+	//
+	// The spectrogram lane (`spectrogram/spectrogram.ts`, `docs/design/renderer.md` §5.2) lies under the waveform and is
+	// part of the sound's area: a press on it seeks. A view reads the tiles it wants (`spectrogram/tiles.ts`) and draws
+	// the finest held one under each column; its pitch scale is named at its left, and the pointer over it reads the
+	// time, the pitch and the level there. Whether it is shown, its contrast and its colour map are the reader's
+	// (`spectrogram/choice.svelte.ts`), in the lane's own menu; hidden, it folds to a strip that offers to show it.
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { devicePixelRatio } from 'svelte/reactivity/window';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';
+	import * as Popover from '@ui-kit/core/popover';
+	import { Select } from '@ui-kit/core/select';
+	import { Slider } from '@ui-kit/core/slider';
+	import { Eye, EyeOff, SlidersHorizontal } from '@lucide/svelte';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
@@ -72,6 +83,22 @@
 	} from './strip.ts';
 	import { clampView, follow, panBy, wholeView, zoomAt, type TimeView } from './view.ts';
 	import type { Waveform } from './waveform/peaks.ts';
+	import {
+		cellAt,
+		levelFor,
+		levelOf,
+		pitchLabel,
+		pitchOf,
+		pitchTicks,
+		tileKey,
+		wanted,
+		BANDS,
+		COLOUR_MAPS,
+		type SpectrogramPlan,
+		type TileKey,
+	} from './spectrogram/spectrogram.ts';
+	import { LOOK_GAP_DB, spectrogramChoice } from './spectrogram/choice.svelte.ts';
+	import { TileReads, type ReadTile } from './spectrogram/tiles.ts';
 
 	let {
 		duration,
@@ -82,6 +109,11 @@
 		waveform,
 		waveNote = null,
 		waveHeight = WAVE,
+		spectrogram = null,
+		spectrogramNote = null,
+		spectrogramHeight = 0,
+		readTile,
+		tilesNote = $bindable(null),
 		rows = [],
 		selected = [],
 		playing = false,
@@ -109,6 +141,18 @@
 		waveNote?: string | null;
 		/** The waveform lane's height in pixels; 0 draws none. */
 		waveHeight?: number;
+		/** The spectrogram's plan, once read; null while it is read or when there is none. */
+		spectrogram?: SpectrogramPlan | null;
+		/** What to say in the spectrogram's lane instead of drawing it (loading, no sound, a failure), or null. */
+		spectrogramNote?: string | null;
+		/** The spectrogram lane's height in pixels, under the waveform (`spectrogramChoice.height`: shown, or folded);
+		 *  0 draws none. */
+		spectrogramHeight?: number;
+		/** Reads one of the spectrogram's tiles. */
+		readTile?: ReadTile;
+		/** What the strip says of its spectrogram's tiles, for its holder to say under it beside its cut notes: the last
+		 *  read that failed, until one succeeds, or a tile cut short by a bound; the strip's to write. */
+		tilesNote?: string | null;
 		rows?: readonly StripRow[];
 		/** The picks drawn selected (`strip.ts` `StripSpan.pick`): four at the most. Changing it uploads no row. */
 		selected?: readonly number[];
@@ -149,7 +193,10 @@
 	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
 	const meter = perfMeter('time strip', { rebuilds: true });
 
-	const wave = $derived(waveHeight);
+	/** The waveform's lane, the spectrogram's under it, and the two as the sound's area, which the rows lie under. */
+	const waveLane = $derived(waveHeight);
+	const specLane = $derived(spectrogramHeight);
+	const wave = $derived(waveLane + specLane);
 	const height = $derived(stripHeight(rows, wave));
 	// How long the recording is, as its holder bounds its element and its edits by it (`mediaLength`).
 	const length = $derived(Number.isFinite(duration) && duration > 0 ? duration : 0);
@@ -206,7 +253,7 @@
 	// The waveform's levels go to the GPU when the waveform arrives or is another, outside any frame; the renderer keeps
 	// only the one named last, and uploads it again itself on the device made after a loss.
 	$effect(() => {
-		renderer?.setWaveform(wave > 0 ? waveform : null);
+		renderer?.setWaveform(waveLane > 0 ? waveform : null);
 		renderer?.requestFrame();
 	});
 
@@ -218,7 +265,7 @@
 	// ── the axis ──
 	/** What the waveform's buckets are counted in; null where the strip draws none, and the columns are the view's. */
 	const grid = $derived(
-		wave > 0 && waveform && waveform.audio
+		waveLane > 0 && waveform && waveform.audio
 			? { sampleRate: waveform.sampleRate, samplesPerBucket: waveform.samplesPerBucket }
 			: null,
 	);
@@ -367,7 +414,7 @@
 			dense: mask,
 			ruler: RULER,
 			waveTop: RULER,
-			waveHeight: wave,
+			waveHeight: waveLane,
 			tickPhase: phase - Math.floor(phase),
 			tickScale: axis.columnSeconds / step,
 			densityScale: countColumns / Math.max(1, width),
@@ -380,6 +427,146 @@
 			selection: colours.selection,
 		};
 	});
+
+	// ── the spectrogram ──
+	const choice = spectrogramChoice;
+	/** The plan the lane draws: none without a lane, hidden, or without sound. */
+	const plan = $derived(specLane > 0 && choice.shown && spectrogram?.audio ? spectrogram : null);
+	/** The reads of the plan's tiles, made again for another plan. */
+	const tileReads = $derived.by(() => {
+		if (!plan) return null;
+		// The holder's reader as it is at each read: one made again for the same plan keeps the tiles read.
+		const reads: TileReads = new TileReads(
+			(level, tile, signal) =>
+				readTile
+					? readTile(level, tile, signal)
+					: Promise.resolve({ ok: false, status: 0, detail: 'nothing reads its tiles' }),
+			() => {
+				tileFailure = reads.failure;
+				tileCut = reads.cut;
+				tileReading = reads.readingFiner;
+				tileArrivals = reads.arrivals;
+				renderer?.requestFrame();
+			},
+			plan.coarseLevel,
+		);
+		return reads;
+	});
+	/** What the last tile read that failed answered, until one succeeds; the bound that cut a tile short; and whether a
+	 *  tile of the level drawn is being decoded, the view showing a coarser one meanwhile. */
+	let tileFailure = $state<string | null>(null);
+	let tileCut = $state<string | null>(null);
+	let tileReading = $state(false);
+	/** How many tiles have arrived, as a state: what the strip says of its drawn level reads it. */
+	let tileArrivals = $state(0);
+	$effect(() => {
+		// A plan that names its own cut is said so by the strip's holder; the tiles it cut are not said again.
+		tilesNote = tileFailure
+			? `Part of the spectrogram could not be read: ${tileFailure}`
+			: tileCut && !plan?.cut
+				? `Part of the spectrogram was built short of its stretch: the build stopped at the ${tileCut} bound.`
+				: null;
+	});
+	$effect(() => {
+		const reads = tileReads;
+		tileFailure = null;
+		tileCut = null;
+		tileReading = false;
+		tileArrivals = 0;
+		renderer?.setSpectrogram(reads ? plan : null);
+		renderer?.requestFrame();
+		return () => reads?.close();
+	});
+	/** Where the view falls on the plan's base columns: its first device column's, and how many a device column holds. */
+	const specPlace = $derived.by(() => {
+		if (!plan) return null;
+		const perSecond = plan.sampleRate / plan.samplesPerColumn;
+		const at = axis.start * perSecond;
+		const origin = Math.floor(at);
+		return {
+			top: RULER + waveLane,
+			height: specLane,
+			origin,
+			fraction: at - origin,
+			perColumn: axis.columnSeconds * perSecond,
+		};
+	});
+	/** The tiles the view draws from, finest first: its level's over its stretch, and every coarser level's; the same
+	 *  array while the keys are the same, so a scroll within the tiles held asks nothing of the reads or the frame. */
+	let wantedLast: readonly TileKey[] = [];
+	const specWant = $derived.by(() => {
+		if (!plan || !specPlace) return (wantedLast = []);
+		const columns = Math.ceil(width * axis.dpr);
+		const level = levelFor(plan, specPlace.perColumn);
+		const keys = wanted(
+			plan,
+			specPlace.origin,
+			specPlace.origin + columns * specPlace.perColumn,
+			level,
+		);
+		const same =
+			keys.length === wantedLast.length &&
+			keys.every((key, i) => tileKey(key) === tileKey(wantedLast[i] ?? key));
+		return same ? wantedLast : (wantedLast = keys);
+	});
+	$effect(() => {
+		const reads = tileReads;
+		reads?.want(specWant);
+		tileReading = reads?.readingFiner ?? false;
+	});
+	/** The spectrogram a frame draws, as the renderer takes it; another object when the view, the tiles wanted or the
+	 *  look change, and the tiles' arrivals read as they are. */
+	const specFrame = $derived.by(() => {
+		const reads = tileReads;
+		if (!plan || !specPlace || !reads) return null;
+		return {
+			place: specPlace,
+			want: specWant,
+			arrived: (key: TileKey) => reads.get(key),
+			get arrivals() {
+				return reads.arrivals;
+			},
+			look: choice.look,
+			floorDb: plan.floorDb,
+		};
+	});
+	/** Whether every tile of the level the view draws has arrived (`drawn`), or the lane stands in for some with a
+	 *  coarser one or nothing (`reading`); none without a plan. Said on the strip (`data-spectrogram`), so a reader of
+	 *  its pixels waits for the picture rather than a moment. */
+	const specState = $derived.by((): 'drawn' | 'reading' | null => {
+		const reads = tileReads;
+		void tileArrivals;
+		if (!plan || !reads) return null;
+		const level = specWant[0]?.level;
+		return specWant.every((key) => key.level !== level || reads.get(key) !== null)
+			? 'drawn'
+			: 'reading';
+	});
+	/** The pitches the lane's scale names, as heights from its top. */
+	const pitchMarks = $derived(
+		plan
+			? pitchTicks(plan).map(({ label, at }) => ({
+					label,
+					top: RULER + waveLane + (1 - at) * specLane,
+				}))
+			: [],
+	);
+	/** The time, the pitch and the level under the pointer over the lane, where a tile there has arrived. */
+	function heardAt(x: number, y: number): string | null {
+		const reads = tileReads;
+		if (!plan || !specPlace || !reads || y < specPlace.top || y >= specPlace.top + specLane)
+			return null;
+		const band = Math.min(
+			BANDS - 1,
+			Math.floor(((specPlace.top + specLane - y) / specLane) * BANDS),
+		);
+		const seconds = shown.start + (x / Math.max(1, width)) * (shown.end - shown.start);
+		const base = Math.floor((seconds * plan.sampleRate) / plan.samplesPerColumn);
+		const cell = cellAt(specWant, (key) => reads.get(key), base, band);
+		if (cell === null) return null;
+		const level = Math.round(levelOf(plan, cell));
+		return `${formatClockTo(seconds, tickDecimals + 1)} · ${pitchLabel(pitchOf(plan, band))} · ${level} dB`;
+	}
 
 	/** The rows' instances drawn last: others are a rebuild, counted for the performance readout. The few instances
 	 *  that stand for what a view shows too narrow to draw are the view's upload, not a rebuild. */
@@ -422,6 +609,7 @@
 			narrow: viewed.instances,
 			counts: viewed.counts,
 			playhead: playheadWords,
+			spectrogram: specFrame,
 		});
 		if (!drew) meter?.withdraw();
 		else if (meter && unmarked !== null && unmarked.audio) {
@@ -434,7 +622,7 @@
 	// changes in one frame (a tick, the element's time, a row) are one draw, at the next animation frame
 	// (the surface's scheduler, `#lib/gpu/core/surface.ts`), which also draws once the device is set up.
 	$effect(() => {
-		void [packed, viewed, ranges, axisUniform, playheadWords, width, height];
+		void [packed, viewed, ranges, axisUniform, playheadWords, width, height, specFrame];
 		renderer?.requestFrame();
 	});
 
@@ -620,6 +808,8 @@
 		formatClockRange(secondsOf(from, base), secondsOf(to, base), unitSeconds);
 	const named = $derived.by(() => {
 		if (hover) {
+			const heard = heardAt(hover.x, hover.y);
+			if (heard !== null) return { text: heard, top: RULER + waveLane + 4, x: hover.x };
 			const h = hitAt(hover.x, hover.y, 0);
 			if (h.area === 'row') {
 				const at = index.find(({ row }) => row.id === h.row);
@@ -709,10 +899,122 @@
 	});
 </script>
 
+{#snippet lookPanel(floorDb: number)}
+	{@const look = choice.look}
+	<div class="flex flex-col gap-3">
+		<div class="flex items-center gap-2">
+			<span class="text-muted-foreground w-20 shrink-0 text-xs">Colour map</span>
+			<Select
+				ariaLabel="Colour map"
+				value={look.map}
+				options={COLOUR_MAPS.map(({ id, label }) => ({ value: id, label }))}
+				onValueChange={(map) => (choice.look = { ...look, map })}
+			/>
+		</div>
+		<div class="flex items-center gap-2">
+			<span class="text-muted-foreground w-20 shrink-0 text-xs">Darkest level</span>
+			<Slider
+				class="flex-1"
+				min={floorDb}
+				max={-LOOK_GAP_DB}
+				step={1}
+				value={look.floorDb}
+				aria-label="Darkest level"
+				aria-valuetext={`${look.floorDb} dB`}
+				onValueChange={(level) =>
+					(choice.look = {
+						...look,
+						floorDb: level,
+						ceilingDb: Math.max(look.ceilingDb, level + LOOK_GAP_DB),
+					})}
+			/>
+			<span class="text-muted-foreground w-12 shrink-0 text-right text-xs tabular-nums"
+				>{look.floorDb} dB</span
+			>
+		</div>
+		<div class="flex items-center gap-2">
+			<span class="text-muted-foreground w-20 shrink-0 text-xs">Brightest level</span>
+			<Slider
+				class="flex-1"
+				min={floorDb + LOOK_GAP_DB}
+				max={0}
+				step={1}
+				value={look.ceilingDb}
+				aria-label="Brightest level"
+				aria-valuetext={`${look.ceilingDb} dB`}
+				onValueChange={(level) =>
+					(choice.look = {
+						...look,
+						ceilingDb: level,
+						floorDb: Math.min(look.floorDb, level - LOOK_GAP_DB),
+					})}
+			/>
+			<span class="text-muted-foreground w-12 shrink-0 text-right text-xs tabular-nums"
+				>{look.ceilingDb} dB</span
+			>
+		</div>
+		<div class="flex justify-end">
+			<Button
+				variant="ghost"
+				size="sm"
+				data-testid="spectrogram-look-reset"
+				onclick={() => choice.reset()}>Reset</Button
+			>
+		</div>
+	</div>
+{/snippet}
+
 <!-- The rows' names in a gutter of their own, which no row draws under, beside the time axis; there from the first
      frame, so the axis does not narrow under a pointer when the rows arrive. -->
 <div class={['flex w-full', className]} style:height={`${height}px`}>
 	<div class="relative shrink-0" style:width={`${GUTTER}px`} data-testid="strip-gutter">
+		{#if specLane > 0}
+			<div
+				class="absolute right-1 left-0 flex flex-col items-start gap-0.5 px-1"
+				style:top={`${RULER + waveLane + 2}px`}
+			>
+				<span class="text-muted-foreground truncate text-[10px] leading-4">Spectrogram</span>
+				{#if choice.shown}
+					<div class="flex items-center">
+						{#if plan}
+							<Popover.Root>
+								<Popover.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											variant="ghost"
+											size="icon-sm"
+											aria-label="Spectrogram contrast and colours"
+											title="Spectrogram contrast and colours"
+											data-testid="spectrogram-look"
+										>
+											<SlidersHorizontal class="size-4" />
+										</Button>
+									{/snippet}
+								</Popover.Trigger>
+								<Popover.Content
+									class="w-80 p-3"
+									aria-label="Spectrogram contrast and colours"
+									data-testid="spectrogram-look-panel"
+								>
+									{@render lookPanel(plan.floorDb)}
+								</Popover.Content>
+							</Popover.Root>
+						{/if}
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							aria-label="Hide the spectrogram"
+							title="Hide the spectrogram"
+							data-testid="spectrogram-hide"
+							onclick={() => (choice.shown = false)}
+						>
+							<EyeOff class="size-4" />
+						</Button>
+					</div>
+				{/if}
+			</div>
+		{/if}
 		{#each rows as row (row.id)}
 			<span
 				class="text-muted-foreground absolute right-1 left-0 truncate px-1 text-[10px] leading-4"
@@ -739,6 +1041,7 @@
 		data-from={shown.start}
 		data-pixel-seconds={pixelSeconds}
 		data-ready={known && drawable && (waveform !== null || wave === 0) ? 'true' : 'false'}
+		data-spectrogram={specState}
 		{onpointerdown}
 		{onpointermove}
 		{onpointerup}
@@ -780,15 +1083,66 @@
 				{/if}
 			{/each}
 		</div>
-		{#if wave > 0 && waveNote}
+		{#if waveLane > 0 && waveNote}
 			<p
 				class="text-muted-foreground pointer-events-none absolute inset-x-2 text-xs"
-				style:top={`${RULER + wave / 2 - 8}px`}
+				style:top={`${RULER + waveLane / 2 - 8}px`}
 				data-testid="wave-note"
 			>
 				{waveNote}
 			</p>
 		{/if}
+		{#if specLane > 0 && !choice.shown}
+			<!-- Its own press is not the strip's: it shows the lane, and seeks nothing. -->
+			<div
+				class="absolute inset-x-2 flex items-center gap-2"
+				style:top={`${RULER + waveLane}px`}
+				style:height={`${specLane}px`}
+				role="presentation"
+				onpointerdown={(e) => e.stopPropagation()}
+			>
+				<p class="text-muted-foreground text-xs">The spectrogram is hidden.</p>
+				<Button
+					variant="link"
+					size="xs"
+					data-testid="spectrogram-show"
+					onclick={() => (choice.shown = true)}
+				>
+					<Eye class="size-3" />Show it
+				</Button>
+			</div>
+		{:else if specLane > 0 && spectrogramNote}
+			<p
+				class="text-muted-foreground pointer-events-none absolute inset-x-2 text-xs"
+				style:top={`${RULER + waveLane + specLane / 2 - 8}px`}
+				data-testid="spectrogram-note"
+			>
+				{spectrogramNote}
+			</p>
+		{:else if plan && tileReading}
+			<!-- The view shows a coarser level while the one it draws is decoded, which can take seconds. -->
+			<span
+				class="bg-background/80 text-muted-foreground pointer-events-none absolute right-1 rounded px-1 text-[10px]"
+				style:top={`${RULER + waveLane + 2}px`}
+				data-testid="spectrogram-reading"
+			>
+				Reading finer detail…
+			</span>
+		{/if}
+		<!-- The lane's pitch scale, at its left edge over what it names. -->
+		{#each pitchMarks as mark, i (mark.label)}
+			<span
+				class={[
+					'bg-background/70 text-muted-foreground pointer-events-none absolute left-0.5 rounded-sm px-0.5 text-[9px] leading-3 tabular-nums',
+					i === 0 ? '-translate-y-full' : i === pitchMarks.length - 1 ? '' : '-translate-y-1/2',
+				]}
+				style:top={`${mark.top}px`}
+				aria-hidden="true"
+				data-testid="spectrogram-pitch"
+			>
+				{mark.label}
+			</span>
+		{/each}
 		<!-- A block wide enough says how many spans it stands for; a press on it zooms to them. -->
 		{#each blockLabels as block (block.key)}
 			<span

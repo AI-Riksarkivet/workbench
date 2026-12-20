@@ -19,42 +19,57 @@ import resource
 import sys
 
 import httpx
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from derive.remote import MediaRefused, Refusal, RemoteCell
-from workbench.derived_media import Peaks
+from workbench.derived_media import MAX_SPECTRUM_LEVELS, MAX_TILE, Derived, Peaks, Spectrogram, SpectrogramTile
 
 
 class DecodeJob(BaseModel):
-    """What one decode reads."""
+    """What one decode reads, and what it makes of it."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: The media door and the link's token: the one cell this decode reads.
     url: str
+    #: The waveform, the spectrogram's coarse levels, or one tile of a finer level (``level`` and ``tile``).
+    make: Derived = "peaks"
+    level: int = Field(default=0, ge=0, lt=MAX_SPECTRUM_LEVELS)
+    tile: int = Field(default=0, ge=0, le=MAX_TILE)
 
 
 class DecodeOutcome(BaseModel):
-    """Exactly one of: the waveform, the door's refusal, why the media could not be decoded, or that it needed more
+    """Exactly one of: what was made, the door's refusal, why the media could not be decoded, or that it needed more
     memory than the decode may map."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     peaks: Peaks | None = None
+    spectrogram: Spectrogram | None = None
+    tile: SpectrogramTile | None = None
     refused: Refusal | None = None
     unreadable: str | None = None
     out_of_memory: bool = False
 
 
-def decode(job: DecodeJob) -> DecodeOutcome:
-    """The cell's waveform, or why there is none; FFmpeg is loaded here, under the limit already set."""
-    import av
-
+def _made(job: DecodeJob, cell: RemoteCell) -> DecodeOutcome:
     from derive.peaks import peaks_of
+    from derive.spectrogram import coarse_of, tile_of
+
+    if job.make == "spectrogram":
+        return DecodeOutcome(spectrogram=coarse_of(cell))
+    if job.make == "tile":
+        return DecodeOutcome(tile=tile_of(cell, job.level, job.tile))
+    return DecodeOutcome(peaks=peaks_of(cell))
+
+
+def decode(job: DecodeJob) -> DecodeOutcome:
+    """What ``job`` asks of the cell, or why there is none; FFmpeg is loaded here, under the limit already set."""
+    import av
 
     try:
         with httpx.Client(follow_redirects=False) as client:
-            return DecodeOutcome(peaks=peaks_of(RemoteCell(client, job.url)))
+            return _made(job, RemoteCell(client, job.url))
     except MediaRefused as exc:
         return DecodeOutcome(refused=exc.refusal)
     except httpx.HTTPError as exc:

@@ -1,15 +1,16 @@
 /**
  * The time strip's pipelines (`strip-renderer.ts`, `docs/design/renderer.md` §5.1, §5.3). Two, drawn in one pass:
  *
- * - `wave`: one quad over the canvas, whose fragment draws the ruler's ticks and the waveform, a column at a time, from
- *   the levels' texture (`strip-wave.*.wgsl`);
+ * - `wave`: one quad over the canvas, whose fragment draws the ruler's ticks, the waveform, a column at a time, from
+ *   the levels' texture, and the spectrogram from its tiles' texture array through a colour map (`strip-wave.*.wgsl`);
  * - `marks`: one instanced quad per span, marker, lane rule, block and the playhead (`strip-marks.*.wgsl`). A time
  *   reaches it as two 32-bit words in the strip's own units, and the view's origin is subtracted there in whole
  *   numbers (`#lib/gpu/core/time-offset.wgsl`).
  *
  * Both read one bind group: the surface's view, the axis (`StripAxis`, written when the view, the selection or the
- * colours change), the playhead (`StripPlayhead`, the one write of a playing frame), the levels and a crowded lane's
- * counts.
+ * colours change), the playhead (`StripPlayhead`, the one write of a playing frame), the levels, a crowded lane's
+ * counts, the spectrogram's place on the view (`SpectrogramPlace`), the tiles it is drawn from (`SpectrogramTiles`), their
+ * texture and the colour maps, and how it is drawn (`SpectrogramLook`, written when its contrast or colour map changes).
  */
 import type { Program } from '#lib/gpu/core/pipelines.ts';
 import {
@@ -28,6 +29,7 @@ import {
 import { View } from '#lib/gpu/core/view.ts';
 import { DENSE_ROWS, DENSITY_COLUMNS } from './strip.ts';
 import { MAX_WAVE_LEVELS, TEXELS_WIDE } from './waveform/peaks.ts';
+import { BANDS, COLOUR_MAPS, DRAWN_TILES, TILE_COLUMNS } from './spectrogram/spectrogram.ts';
 
 /** One instance, as `strip.ts` packs it (`INSTANCE_WORDS` words, no padding in an unstruct). */
 const Instance = d.unstruct({
@@ -84,6 +86,35 @@ export const StripAxis = d.struct({
 	levels: d.arrayOf(d.vec4u, MAX_WAVE_LEVELS),
 });
 
+/** Where the spectrogram falls on the view: the lane's top and height in CSS pixels (0 draws none), the base column the
+ *  canvas's first device column begins in and how far into it, and base columns a device column. Written when the view
+ *  changes, never by a playing frame. */
+export const SpectrogramPlace = d.struct({
+	top: d.f32,
+	height: d.f32,
+	origin: d.u32,
+	fraction: d.f32,
+	perColumn: d.f32,
+});
+
+/** The tiles the spectrogram is drawn from: `count` of them, finest first, (level, tile, layer, columns) each, and the
+ *  bands a column holds and the columns of a tile, as the tiles' texture lays them out. Written when the tiles held
+ *  change. */
+export const SpectrogramTiles = d.struct({
+	count: d.u32,
+	bands: d.u32,
+	columns: d.u32,
+	tiles: d.arrayOf(d.vec4u, DRAWN_TILES),
+});
+
+/** How the spectrogram is drawn: the cells drawn as the colour map's two ends (a fraction of the byte scale each), and
+ *  the map's row. Changing them writes this alone, and no tile. */
+export const SpectrogramLook = d.struct({
+	low: d.f32,
+	high: d.f32,
+	map: d.u32,
+});
+
 /** The playhead: its unit as two words and how far into it. */
 export const StripPlayhead = d.struct({
 	at: d.vec2u,
@@ -103,12 +134,36 @@ export function countsTexture(root: Root, dense: boolean) {
 		.$usage('sampled');
 }
 
+/** The spectrogram's tiles: `layers` layers of `BANDS` texels by `TILE_COLUMNS`, a byte a cell
+ *  (`spectrogram/spectrogram.ts`). `layers` 0 makes the one texel the bind group holds while there is no spectrogram. */
+export function tilesTexture(root: Root, layers: number) {
+	return root
+		.createTexture({
+			size: layers > 0 ? [BANDS, TILE_COLUMNS, layers] : [1, 1, 1],
+			format: 'r8unorm',
+			dimension: '2d',
+		})
+		.$usage('sampled');
+}
+
+/** The colour maps, a row of 256 texels each. */
+export function mapsTexture(root: Root) {
+	return root
+		.createTexture({ size: [256, COLOUR_MAPS.length], format: 'rgba8unorm' })
+		.$usage('sampled');
+}
+
 export const stripLayout = bindGroupLayout({
 	view: { uniform: View },
 	ax: { uniform: StripAxis },
 	ph: { uniform: StripPlayhead },
 	peaks: { texture: d.texture2d(d.u32) },
 	dens: { texture: d.texture2d(d.u32) },
+	spos: { uniform: SpectrogramPlace },
+	stab: { uniform: SpectrogramTiles },
+	look: { uniform: SpectrogramLook },
+	tiles: { texture: d.texture2dArray(d.f32) },
+	maps: { texture: d.texture2d(d.f32) },
 });
 
 export interface StripPipelines {

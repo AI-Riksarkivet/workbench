@@ -45,7 +45,7 @@ VIEWER_ACCOUNT: Final = "workbench-viewer"
 VIEWER_SUBJECT: Final = f"system:serviceaccount:workbench:{VIEWER_ACCOUNT}"
 
 
-def _free_port() -> int:
+def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return int(probe.getsockname()[1])
@@ -137,7 +137,7 @@ def viewer_and_derive(
 ) -> Generator[Pair]:
     """The viewer on ``viewer_env`` (which signs media links: `tests.openbao.WorkbenchStore.viewer`) and `derive` on
     ``derive_env`` beside the wiring, each on its own socket, with the issuer mirror `derive` reads the keys from."""
-    mirror_port, viewer_port, derive_port = _free_port(), _free_port(), _free_port()
+    mirror_port, viewer_port, derive_port = free_port(), free_port(), free_port()
     forked = tmp_path / "derive-forked"
     mirror_url, viewer_url, derive_url = (f"http://127.0.0.1:{port}" for port in (mirror_port, viewer_port, derive_port))
     mirror_token = cluster.project(tmp_path / "mirror" / "token", "workbench-openfga-issuer-mirror", audience=API_AUDIENCE)

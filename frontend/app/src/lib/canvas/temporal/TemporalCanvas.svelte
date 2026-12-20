@@ -66,7 +66,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import { Input } from '@ui-kit/core/input';
 	import { readLayer } from '#lib/api/annotations.api.ts';
-	import { documentPeaks } from '#lib/api/timeline.api.ts';
+	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
 	import { perfOpen } from '#lib/gpu/perf.ts';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
 	import type { MediaLink } from '#lib/api/media-links.svelte.ts';
@@ -90,6 +90,9 @@
 		mediaLength,
 	} from '#lib/media/time/timeline.ts';
 	import { cutNote } from '#lib/media/time/waveform/peaks.ts';
+	import { spectrogramCutNote } from '#lib/media/time/spectrogram/spectrogram.ts';
+	import { spectrogramChoice } from '#lib/media/time/spectrogram/choice.svelte.ts';
+	import { soundNotes } from '#lib/media/time/sound-notes.ts';
 	import { seekThrough } from '#lib/media/time/seek.ts';
 	import { wholeView, xOf, type TimeView } from '#lib/media/time/view.ts';
 	import { rgba } from '#lib/gpu/css-color.ts';
@@ -325,17 +328,21 @@
 	/** How long the recording is (`mediaLength`): what the strip spans, the view opens on and every edit is clamped to. */
 	const duration = $derived(mediaLength(elementDuration, waveform));
 	const cut = $derived(waveform ? cutNote(waveform, formatClock) : null);
-	const waveNote = $derived(
-		peaks === undefined
-			? 'Reading the waveform…'
-			: !peaks.ok
-				? `The waveform could not be read: ${peaks.detail}`
-				: !peaks.data.audio
-					? `This ${noun} has no sound: the time line has no waveform.`
-					: peaks.data.cut
-						? null
-						: null,
+	// ── a recording's spectrogram, under its waveform while the person shows it: its plan, then the tiles its view
+	// wants ──
+	const spectrogramRead = $derived(
+		kind === 'audio' && spectrogramChoice.shown ? documentSpectrogram({ dataset, docId }) : null,
 	);
+	const spectrogramAnswer = $derived(spectrogramRead?.current);
+	const spectrogram = $derived(spectrogramAnswer?.ok ? spectrogramAnswer.data : null);
+	const notes = $derived(soundNotes(peaks, spectrogramRead ? spectrogramAnswer : null, noun));
+	/** What the strip says of its spectrogram's tiles. */
+	let tilesNote = $state<string | null>(null);
+	const spectrogramCut = $derived(
+		spectrogram ? spectrogramCutNote(spectrogram, formatClock) : null,
+	);
+	const readTile = (level: number, tile: number, signal: AbortSignal) =>
+		spectrogramTile(dataset, docId, level, tile, signal);
 
 	// ── the annotations: a recording's rows are read here; a video's with its frame, through the stage ──
 	let alive = true;
@@ -1009,8 +1016,10 @@
 	let stripBox = $state<HTMLDivElement | null>(null);
 	/** A recording has nothing else to look at, so its waveform takes the height; under a video it is a lane. */
 	const waveHeight = $derived(kind === 'audio' ? 144 : 40);
+	/** A recording's spectrogram lies under its waveform; a video has none. */
+	const spectrogramHeight = $derived(kind === 'audio' ? spectrogramChoice.height : 0);
 	const rowTops = $derived(
-		new Map(layout(stripRows, waveHeight).map(({ top, row }) => [row.id, top])),
+		new Map(layout(stripRows, waveHeight + spectrogramHeight).map(({ top, row }) => [row.id, top])),
 	);
 	const pickerAnchor = $derived.by(() => {
 		const open = controller.picker;
@@ -1348,9 +1357,14 @@
 				base={controller.clockBase}
 				selected={stripSelected}
 				{waveform}
-				{waveNote}
+				waveNote={notes.wave}
 				rows={stripRows}
 				{waveHeight}
+				{spectrogram}
+				spectrogramNote={notes.spectrogram}
+				{spectrogramHeight}
+				{readTile}
+				bind:tilesNote
 				playing={!paused}
 				clock={() => transport?.moment() ?? 0}
 				ticker={kind === 'video' && media instanceof HTMLVideoElement
@@ -1375,6 +1389,16 @@
 		</div>
 		{#if cut}
 			<p class="text-muted-foreground px-3 text-xs" data-testid="wave-cut">{cut}</p>
+		{/if}
+		{#if spectrogramCut}
+			<p class="text-muted-foreground px-3 text-xs" data-testid="spectrogram-cut">
+				{spectrogramCut}
+			</p>
+		{/if}
+		{#if tilesNote}
+			<p class="text-muted-foreground px-3 text-xs" data-testid="spectrogram-tiles-note">
+				{tilesNote}
+			</p>
 		{/if}
 		{#if selectedRow && controller.offersTranscription(selectedRow.label) && controller.classDefs.length > 0}
 			<label class="flex items-center gap-2 px-3 py-1 text-xs" data-testid="region-transcription">

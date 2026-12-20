@@ -5,7 +5,7 @@ its author believed the viewer answers. For the set-ups a person draws on the de
 observations and the bare scans table, `scripts/seed_demo_corpus.py`), the mock serves instead the viewer's own answers,
 recorded here: the dataset's facts, its first page of rows, the profile, each set-up's drawn view and its check, and the
 rows of every node drawn. For the labeling canvas over a recording and a video, the demo's stamped recordings and films
-(`seed`): one recording's and one film's descriptor, parts (their manifest and each chunk it lists), waveform (`viewer.services.waveform`) and the film's own WebM
+(`seed`): one recording's and one film's descriptor, parts (their manifest and each chunk it lists), waveform (`viewer.services.waveform`), the recording's spectrogram (`viewer.services.spectrogram`) and the film's own WebM
 bytes, as the signed link serves them (`{"bytes": <base64>}`), so the canvas decodes and draws a real video. `scripts/record_derived_answers.py` writes them to :data:`RECORDING`, and the viewer's suite
 holds that file to what the viewer answers now, so the browser draws what the server sends.
 
@@ -145,6 +145,10 @@ def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) 
                 ask(f"/api/doc-chunks/{doc}/{chunk['id']}", where)
             ask(f"/api/diarization/{doc}", {"dataset": dataset})
             ask(f"/api/datasets/{dataset}/documents/{doc}/peaks", {})
+            if dataset == TIMED[0][0]:
+                # The recording's spectrogram: its plan, and the one tile six seconds hold at every level.
+                ask(f"/api/datasets/{dataset}/documents/{doc}/spectrogram", {})
+                ask(f"/api/datasets/{dataset}/documents/{doc}/spectrogram/0/0", {})
         [link] = client.post("/api/signed-media", json={"dataset": TIMED[1][0], "items": [{"role": "media", "doc_id": TIMED[1][1]}]}).json()["urls"]
         served = client.get(str(link["url"]))
         assert served.status_code == 200, f"the film: {served.status_code}"

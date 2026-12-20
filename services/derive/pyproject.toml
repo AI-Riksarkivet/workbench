@@ -1,7 +1,7 @@
 [project]
 name = "derive"
 version = "0.1.0"
-description = "Derives what a stored media cell shows (its waveform) from bytes read through the viewer's signed media door; holds no grant (ADR 0043)."
+description = "Derives what a stored media cell shows (its waveform and its spectrogram) from bytes read through the viewer's signed media door; holds no grant (ADR 0043)."
 requires-python = ">=3.13"
 license = "Apache-2.0"
 dependencies = [

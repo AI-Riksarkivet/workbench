@@ -525,17 +525,19 @@ media:
     # so, at most a graph +301 MiB, a parent tree +249 MiB, a path tree +231 MiB and an atlas +68 MiB; the knowledge
     # graph's engine +163 MiB at its 96 MiB read, `docs/design/data-path.md` §6), a build past them refused with 503
     # and Retry-After;
-    # and 256 MiB for the one sorted page read at a time; 16 MiB for its own session (signed media cells); and 0.5 MiB
+    # 48 MiB for the answers of derive's it reads at once (`viewer.core.config.DERIVE_READS` x `DERIVE_READ_BYTES`: a
+    # waveform or a spectrogram's coarse levels as JSON, validated and made Arrow, 16 MB at the largest, measured
+    # 2026-12-14); 256 MiB for the one sorted page read at a time; 16 MiB for its own session (signed media cells); and 0.5 MiB
     # for each (caller, source) pair it may keep (`workbench.media.memory.PAIR_BYTES`: 64 callers on each source, the
     # memory a pair holds that no cache ceiling bounds). What remains, divided by 7/4 (what a cache holds resident for
     # each byte of its weight, `RESIDENT_PER_WEIGHT`, measured with the caches filled), is the room of cache weights the
     # callers' Lance sessions share (`workbench.lancekit.sessions`), divided evenly among the pairs read in the last 5
-    # minutes. At 2048Mi with two sources: (2048 - 320 - 192 - 16 - 352 - 256 - 64) x 4/7 = 485 MiB, all of it one
-    # pair's when one is kept alone (a 10,000,000-row table's 83 MB full-text index is kept), 3.8 MiB a pair when 64
-    # read each of two (a large index is then read again for every query; only small entries stay); 7.9 MiB a pair with
-    # one source, 2.4 with three. At least 1 MiB a session when every pair is kept is required: 2048Mi holds six
-    # sources (1.07 MiB a pair), and a seventh needs a higher limit. `derivedBuilds` is 1: a second build (352 MiB)
-    # leaves two sources' pairs 1.9 MiB each, and each further build needs 352 MiB more of limit.
+    # minutes. At 2048Mi with two sources: (2048 - 320 - 192 - 16 - 352 - 48 - 256 - 64) x 4/7 = 457 MiB, all of it
+    # one pair's when one is kept alone (a 10,000,000-row table's 83 MB full-text index is kept), 3.6 MiB a pair when 64
+    # read each of two (a large index is then read again for every query; only small entries stay); 7.4 MiB a pair with
+    # one source, 2.3 with three. At least 1 MiB a session when every pair is kept is required: 2048Mi holds six
+    # sources (1.0 MiB a pair), and a seventh needs a higher limit. `derivedBuilds` is 1: a second build (352 MiB)
+    # leaves two sources' pairs 2.0 MiB each, and each further build needs 352 MiB more of limit.
     answerBytes: 201326592
     derivedBuilds: 1
     # The atlas's bounds (`docs/design/data-path.md` §8.9), part of every manifest's key and metadata: a space of more

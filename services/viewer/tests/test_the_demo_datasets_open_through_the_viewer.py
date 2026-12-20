@@ -156,9 +156,10 @@ def test_the_plain_tables_answer_the_set_ups_the_browser_suite_draws_as_its_reco
     answers = _by_place(answers)
     stale = "the recording is not what the viewer answers: uv run python -m scripts.record_derived_answers"
     assert {key: _beside_its_waveform(body) for key, body in answers.items()} == {key: _beside_its_waveform(body) for key, body in said.items()}, stale
-    # A waveform is the levels a decoder heard. A film's sound is a lossy codec's, whose decoded samples differ in the
-    # last step between processor architectures (measured 2026-11-20: the film's levels recorded on aarch64 are not
-    # byte-equal on x86-64), so its levels are held to one step of 255 and its length exactly.
+    # A waveform is the levels a decoder heard, and a spectrogram the cells its transform rounded. A film's sound is a
+    # lossy codec's, whose decoded samples differ in the last step between processor architectures (measured 2026-11-20:
+    # the film's levels recorded on aarch64 are not byte-equal on x86-64), and a transform's floating point may round a
+    # cell the other way, so each byte is held to one step of 255 and their count exactly.
     for key in said:
         heard, kept = _levels(answers[key]), _levels(said[key])
         assert len(heard) == len(kept), f"{key}: {stale}"
@@ -198,15 +199,24 @@ def _by_place(answers: dict[str, Any]) -> dict[str, Any]:
     return placed
 
 
+#: The columns a decoder's numbers are rounded into: a waveform's levels and a spectrogram's cells, each a byte.
+_DECODED = ("levels", "cells")
+
+
+def _decoded_bytes(row: dict[str, Any]) -> bool:
+    return any(isinstance(row.get(name), bytes) for name in _DECODED)
+
+
 def _beside_its_waveform(body: object) -> object:
-    """An answer without its waveform's levels, which :func:`_levels` reads."""
-    if isinstance(body, list) and body and any("levels" in row for row in body[0]["rows"]):
-        return [{**body[0], "rows": [{k: v for k, v in row.items() if k != "levels"} for row in body[0]["rows"]]}]
+    """An answer without its decoded bytes, which :func:`_levels` reads."""
+    if isinstance(body, list) and body and any(_decoded_bytes(row) for row in body[0]["rows"]):
+        return [{**body[0], "rows": [{k: v for k, v in row.items() if not (k in _DECODED and isinstance(v, bytes))} for row in body[0]["rows"]]}]
     return body
 
 
 def _levels(body: object) -> list[int]:
-    """The levels of an answer's waveform, none where the answer carries no waveform."""
-    if isinstance(body, list) and body and body[0]["rows"] and "levels" in body[0]["rows"][0]:
-        return list(body[0]["rows"][0]["levels"])
+    """The decoded bytes of an answer (a waveform's levels, a spectrogram's cells), none where it carries none."""
+    if isinstance(body, list) and body and body[0]["rows"]:
+        row = body[0]["rows"][0]
+        return [byte for name in _DECODED if isinstance(row.get(name), bytes) for byte in row[name]]
     return []

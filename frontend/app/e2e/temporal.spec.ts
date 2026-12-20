@@ -5,6 +5,11 @@ import { ipc } from './mock-annotations';
 import type { Row } from './mock-projects';
 import { canvasReading, rebuildsOf } from './readings';
 import { LATE_SOUND, serveFilm, serveLateSound } from './recording';
+import {
+	bandOf,
+	BANDS,
+	type SpectrogramPlan,
+} from '../src/lib/media/time/spectrogram/spectrogram.ts';
 import { expect, test, person, signIn, watchCsp } from './session';
 
 // The labeling canvas over a recording and a video: the demo's own, whose descriptor, parts, speakers, waveform and film
@@ -102,6 +107,40 @@ test('a recording opens on its waveform, a dragged region takes a class from the
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('region-label')).toHaveText('question');
 	expect(await violations()).toEqual([]);
+});
+
+test('the demo recording’s spectrogram is bright in each voice’s own band while it speaks, and dark there while the other does', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Annotator'));
+	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
+	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
+	await expect(strip(page)).toHaveAttribute('data-view', '1.50-4.50');
+	// Read once every tile the view draws has arrived, and the strip laid out as it is then.
+	await expect(strip(page)).toHaveAttribute('data-spectrogram', 'drawn');
+	// The seeded recording (`scripts/seed_demo_corpus.py`): two-second turns, A, B, A, each a voice's harmonics over its
+	// own fundamental, 196 Hz and 294 Hz, at 16 kHz, so its bands run from 0 to 8 kHz on the mel scale.
+	const scale = { lowHz: 0, highHz: 8000, bands: BANDS } as SpectrogramPlan;
+	const [a, b] = [bandOf(scale, 196), bandOf(scale, 294)];
+	// The lane lies under the ruler (18 px) and the waveform (144), 96 px tall, a band a pixel, the lowest at its foot.
+	const at = async (seconds: number, band: number): Promise<number> => {
+		const box = await strip(page).boundingBox();
+		if (!box) throw new Error('the time strip has no box');
+		const pixel = await pixelAt(
+			page,
+			Math.round(box.x + ((seconds - 1.5) / 3) * box.width),
+			box.y + 18 + 144 + 96 - band - 0.5,
+		);
+		return pixel.reduce((sum, c) => sum + c, 0);
+	};
+	// A's turn ends at 2 s and B's runs to 4 s: A's band at 1.75 s is far brighter than at 3 s (its cells, 208 and 93
+	// of 255, measured on the seeded answer), and B's the other way.
+	await expect.poll(async () => (await at(1.75, a)) - (await at(3, a))).toBeGreaterThan(80);
+	expect((await at(3, b)) - (await at(1.75, b))).toBeGreaterThan(80);
+	// And A speaks again from 4 s.
+	expect((await at(4.25, a)) - (await at(3, a))).toBeGreaterThan(80);
 });
 
 test('a region is marked from the keys, its end nudged 10 ms and the nudge undone with Ctrl+Z, and saved as its times', async ({
@@ -1748,11 +1787,11 @@ test('a region chosen in the list is drawn selected on the strip from one write 
 		.map(Number);
 	const box = await strip(page).boundingBox();
 	if (!box) throw new Error('the time strip has no box');
-	// The region's upper side, at its middle: the regions' lane lies under the ruler (18 px), the waveform (144), the
+	// The region's upper side, at its middle: the regions' lane lies under the ruler (18 px), the waveform (144), the spectrogram (96), the
 	// speakers (16) and the parts (22), and a region is drawn from 2 px under its lane's top.
 	const side = {
 		x: box.x + ((3 - from) / (to - from)) * box.width,
-		y: box.y + 18 + 144 + 16 + 22 + 2,
+		y: box.y + 18 + 144 + 96 + 16 + 22 + 2,
 	};
 	const far = (a: number[], b: number[]): number =>
 		Math.abs((a[0] ?? 0) - (b[0] ?? 0)) +
@@ -1831,8 +1870,8 @@ test('the toolbar zooms in to where a sample is 24 pixels wide and then says it 
 		const { from, pixelSeconds } = await drawn();
 		return box.x + (sample / 8000 - from) / pixelSeconds;
 	};
-	// The regions' lane lies under the ruler (18 px), the waveform (144), the speakers (16) and the parts (22).
-	const lane = box.y + 18 + 144 + 16 + 22 + 12;
+	// The regions' lane lies under the ruler (18 px), the waveform (144), the spectrogram (96), the speakers (16) and the parts (22).
+	const lane = box.y + 18 + 144 + 96 + 16 + 22 + 12;
 	// The line over the strip names the selected region by its stretch and its class.
 	const selected = page.getByTestId('temporal-status');
 
@@ -2040,8 +2079,8 @@ test('a recording that states less than it plays opens on its part’s whole str
 	const at = await audio.evaluate((el: HTMLMediaElement) => el.currentTime);
 
 	// The first region's end, dragged from 2 s to the playhead, snaps to it and is saved there, in the item's samples.
-	// The regions' lane lies under the ruler (18 px), the waveform (144), the speakers (16) and the parts (22).
-	const lane = box.y + 18 + 144 + 16 + 22 + 12;
+	// The regions' lane lies under the ruler (18 px), the waveform (144), the spectrogram (96), the speakers (16) and the parts (22).
+	const lane = box.y + 18 + 144 + 96 + 16 + 22 + 12;
 	const end = await xOf(2);
 	await page.mouse.move(end - 2, lane);
 	await page.mouse.down();

@@ -300,6 +300,8 @@ DERIVED_READS: list[tuple[str, dict[str, str]]] = [
     ("tree/check", {"shape": "path", "node": "doc_id"}),
     ("tree/rows", {"shape": "path", "node": "doc_id", "key": '{"path":["a"]}'}),
 ]
+#: A document's reads that `derive` decodes: its waveform, its spectrogram's plan and a tile of it.
+DOCUMENT_READS = ["peaks", "spectrogram", "spectrogram/0/0"]
 
 
 @pytest.mark.parametrize("kind", ["namespace", "lakehouse-read-as-the-workbench"])
@@ -311,7 +313,9 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
     opens, reads its rows and has a cell signed; a signed-in stranger sees the source omitted, is refused the dataset, its
     rows and the signing;
     and a link signed for the reader stops serving once they are no longer a reader. A set-up's derived reads (a column
-    profile, the atlas, the graph, the tree) stand behind the same gate."""
+    profile, the atlas, the graph, the tree) and a document's decoded ones (its waveform, its spectrogram) stand behind the
+    same gate: a stranger is refused before the door looks for the document, which the reader is told the dataset does not
+    declare, and a read with no token is refused first."""
     dex = Provider("dex")
     rows = pa.table(
         {
@@ -365,6 +369,11 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
                 ]
                 for sub in ("reader", "stranger")
             }
+            documents = {
+                sub: [client.get(f"/api/datasets/src~wh%24ns/documents/a/{read}", headers=bearer(sub)).status_code for read in DOCUMENT_READS]
+                for sub in ("reader", "stranger")
+            }
+            unsigned = [client.get(f"/api/datasets/src~wh%24ns/documents/a/{read}").status_code for read in DOCUMENT_READS]
             signing = {sub: client.post("/api/signed-media", json={"items": [item]}, headers=bearer(sub)) for sub in ("reader", "stranger")}
             link = str(signing["reader"].json()["urls"][0]["url"])
             served = client.get(link).status_code
@@ -376,6 +385,7 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
 
     assert (listed, opened) == ({"reader": ["src"], "stranger": []}, {"reader": [200, 200, 200], "stranger": [403, 403, 403]})
     assert derived == {"reader": [200] * len(DERIVED_READS), "stranger": [403] * len(DERIVED_READS)}
+    assert (documents, unsigned) == ({"reader": [404] * 3, "stranger": [403] * 3}, [401] * 3)
     assert ({sub: answer.status_code for sub, answer in signing.items()}, served, served_after) == ({"reader": 200, "stranger": 403}, 200, 403)
 
 

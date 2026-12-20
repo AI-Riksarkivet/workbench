@@ -1059,14 +1059,45 @@ int16), `decodeAudioData` cannot stream, and a WebCodecs audio path needs the sa
 decodes with PyAV for the viewer, a decode slot and an address-space limit each (ADR 0043).
 
 - **Tiles**: mel magnitudes in dB as bytes, 96 bins × 4,096 columns a tile (393 KB raw), levels halving in time and
-  anchored at the recording's start, like the waveform's pyramid. The coarse levels are built in one streaming pass
-  (at 10 columns a second, 3 hours are 108,000 columns: 10 MB) and cached like the peaks; fine tiles are decoded for
-  their own time span on demand. Channels follow the peaks' rule: the loudest channel's power, never a mean. Server
-  cost is not measured.
-- **Client**: an LRU of `r8unorm` tile textures (64 tiles are 25 MB), drawn in one draw in time units; the
-  fragment shader maps the byte through a 256×1 colour-map texture with floor and ceiling uniforms, so contrast and
-  colour map change with no upload. The byte is filtered before the colour map only along time within a tile's own
-  level; across levels it switches, it does not blend (filter after mapping, §3).
+  anchored at the recording's start, like the waveform's pyramid. Base columns are a hundredth of a second (a Hann
+  window four columns long, centred on its column); the coarse levels, from the first within 16,384 columns to the
+  first that fits one tile, are built in one streaming pass and kept like the peaks (at most 3.2 MB of cells, about
+  twice the coarse level's, whatever the length: anything under 164 s keeps its base level, nothing else to build);
+  fine tiles are decoded for their own time span on demand (a seek and half a second of pre-roll, the first frame
+  placed by its own stamp) and kept on their own, a kept one answered without the coarse build. Channels follow the
+  peaks' rule, never a mean over channels: a column of the level a build reads the sound for (the coarse level, or a
+  fine tile's) is in each band the loudest channel's mean power over its base columns, and a column of a level above the
+  coarse one the mean of the two under it, each already the loudest channel's (so where the loudest channel changes
+  inside such a column it reads up to 3 dB brighter than the loudest channel's mean over its stretch). A high sample rate transforms fewer columns at
+  a time, so a decode holds about 40 MB of spectra at any rate (192 kHz stereo transformed four seconds at once mapped
+  past the 512 MiB a decode may). Server cost, measured 2026-12-14 on a generated 3-hour 48 kHz stereo Opus recording
+  (44.5 MB) on one aarch64 core: the coarse build 28.6 s, its process's peak resident memory 108 MB (148 MB after a
+  fine tile) under `derive`'s 512 MiB address-space cap, 1,080,000 base columns in ten levels, levels 7 to 9 kept
+  (1.42 MB of cells; `derive`'s answer 1.9 MB of JSON, the viewer's kept Arrow 1.42 MB, its plan 2 KB, the 6 coarse
+  tiles 1.42 MB in all); a finer tile 0.14 s at the base level, doubling with each level up, 6.9 s at level 6 (44
+  minutes of sound decoded), 393 KB. Taken again 2026-12-20 on the same host (a 50.5 MB Opus at 32 kb/s, each build
+  in a process capped as a decode's, under a one-minute load of 3): the coarse build 32.0 s at 113 MB peak, `derive`'s
+  answer 1.89 MB, the kept Arrow 1.42 MB, the plan 2 KB, the 6 coarse tiles 1.42 MB; a base tile 0.14 s, a level-6 tile
+  7.5 s, each 524 KB of JSON (393 KB of cells). That is the price of keeping 1.4 MB rather than 6.3 MB (a 65,536-column coarse
+  level: 5 to 11 minutes of sound kept 6 to 11 MB, the answer budget's 192 MiB filled by twenty recordings): a zoom in
+  from the whole of three hours waits up to 7 s for level 6, with the coarse level drawn stretched meanwhile.
+- **Decode slots**: opening a recording asks `derive` for its waveform and its spectrogram's coarse build, two decodes
+  of the whole recording (29 s each for three hours), each in one of `derive`'s two slots (`DERIVE_DECODES`); the strip
+  asks for the spectrogram's plan only while its lane is shown, so hiding it (the lane's menu, kept per person) costs
+  no decode. Fine tiles are read one at a time, after the kept coarse levels (no decode) and the level drawn, so one
+  person zooming never holds both slots.
+- **Client**: an LRU of `r8unorm` tile textures (64 tiles are 25 MB; a slot is 393 KB of GPU memory whether the
+  tile fills it or not, so the lane costs 25 MB of the device while shown and none hidden), drawn in one draw in time
+  units; at most four tiles are uploaded a frame, the next frame taking the rest. Three uniforms: the lane's place on
+  the view (written when the view moves), the tiles drawn from with the bands and tile width (written when the tiles
+  held change), and the look; a frame that names the same spectrogram with no tile arrived since does none of it.
+  The fragment shader maps the byte through a colour-map texture (a row of 256 texels a map) with floor, ceiling and
+  row in the look's uniform, so a change of contrast or colour map writes that uniform's 16 bytes and no tile. The
+  byte is filtered before the colour map only along time within a tile's own level, across a tile's edge into the
+  next tile of its level where that is held; across levels it switches, it does not blend (filter after mapping, §3).
+  A read a busy service refused (a 503, a 429, a lost connection) is read again after 5 s, doubling to a minute; a
+  refusal by name (a 404, a 422, `derive`'s 502) is not. The lane names its pitch scale (0 Hz, 1 kHz and 4 kHz where
+  they fit, its top) and reads the time, pitch and level under the pointer from the cells held.
 - **Optional later row**: for a window under about 60 s, fetch int16 PCM (960 KB for 30 s) and compute the STFT in a
   compute shader, so window length and hop can be changed live. A worker doing the same on the CPU (about 7,500 FFTs of
   1,024) is an estimated 100 ms and may be enough; decide after the tiles are in use.

@@ -1,5 +1,5 @@
 {
-	// The ruler's ticks and the waveform, a device column at a time. Every edge is a hard one, decided at the
+	// The ruler's ticks, the waveform and the spectrogram, a device column at a time. Every edge is a hard one, decided at the
 	// fragment's centre; colours are composed premultiplied, back to front.
 	let dpr = view.resolution.x / view.size.x;
 	let column = u32(max(in.px.x, 0.0));
@@ -111,6 +111,45 @@
 		// centre lies on the middle is on one side of it at every column.
 		if (floor(y) == floor(mid)) {
 			colour = vec4f(ax.baseline.rgb * ax.baseline.a, ax.baseline.a) + colour * (1.0 - ax.baseline.a);
+		}
+	}
+	if (spos.height > 0.0 && y >= spos.top && y < spos.top + spos.height) {
+		// The row's band, the lowest pitch at the lane's foot.
+		let band = min(u32(floor((spos.top + spos.height - y) / spos.height * f32(stab.bands))), stab.bands - 1u);
+		// The column's middle counted on the base columns, as a whole number and a fraction, so a column hours from
+		// the start is placed as exactly as one at the start.
+		let pos = spos.fraction + (f32(column) + 0.5) * spos.perColumn;
+		let whole = floor(pos);
+		let base = spos.origin + u32(whole);
+		let part = pos - whole;
+		// The finest held tile that covers it; its two nearest columns' bytes mixed along time, within its level alone,
+		// the next tile's first column read past its last where that tile is held, then through the colour map.
+		for (var e = 0u; e < stab.count; e = e + 1u) {
+			let held = stab.tiles[e];
+			let first = held.y * stab.columns;
+			let at = base >> held.x;
+			if (at < first || at >= first + held.w) {
+				continue;
+			}
+			let c = (f32(base - (first << held.x)) + part) / f32(1u << held.x) - 0.5;
+			let near = clamp(floor(c), 0.0, f32(held.w - 1u));
+			let i0 = u32(near);
+			let a = textureLoad(tiles, vec2u(band, i0), held.z, 0).r;
+			var b = textureLoad(tiles, vec2u(band, min(i0 + 1u, held.w - 1u)), held.z, 0).r;
+			if (i0 + 1u == held.w && held.w == stab.columns) {
+				for (var f = 0u; f < stab.count; f = f + 1u) {
+					let next = stab.tiles[f];
+					if (next.x == held.x && next.y == held.y + 1u && next.w > 0u) {
+						b = textureLoad(tiles, vec2u(band, 0u), next.z, 0).r;
+						break;
+					}
+				}
+			}
+			let cell = mix(a, b, clamp(c - near, 0.0, 1.0));
+			let shade = clamp((cell - look.low) / max(look.high - look.low, 0.000001), 0.0, 1.0);
+			let mapped = textureLoad(maps, vec2u(u32(round(shade * 255.0)), look.map), 0);
+			colour = vec4f(mapped.rgb, 1.0);
+			break;
 		}
 	}
 	return colour;

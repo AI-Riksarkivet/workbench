@@ -79,7 +79,7 @@ _SLACK_SECONDS: Final = 1
 _STATES_ITS_END: Final = frozenset({"matroska,webm", "ogg"})
 
 
-class _BoundedReader(io.RawIOBase):
+class BoundedReader(io.RawIOBase):
     """``source`` as FFmpeg reads it, ending at ``limit`` bytes read (counting every read, re-reads after a seek too)."""
 
     def __init__(self, source: io.RawIOBase | io.BufferedIOBase, limit: int) -> None:
@@ -170,7 +170,7 @@ def _levels(b: _Buckets) -> bytes:
     return np.clip(np.nan_to_num(scaled, nan=0.0, neginf=0.0), 0, 255).astype(np.uint8).tobytes()
 
 
-def _duration_of(container: InputContainer, stream: AudioStream | None) -> float:
+def duration_of(container: InputContainer, stream: AudioStream | None) -> float:
     """Where the media ends on its own clock, in seconds: the container's end, or the sound's where that is later or
     the container names none (a film's picture can outlast its sound, and a sound its picture)."""
     from_zero = container.format.name in _STATES_ITS_END
@@ -191,11 +191,11 @@ def peaks_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], No
     Raises:
         av.error.FFmpegError: ``source`` is no container FFmpeg can open.
     """
-    reader = _BoundedReader(source, MAX_READ_BYTES)
+    reader = BoundedReader(source, MAX_READ_BYTES)
     started = time.monotonic()
     with av.open(io.BufferedReader(reader, buffer_size=1 << 20), mode="r") as container:
         stream = container.streams.audio[0] if container.streams.audio else None
-        duration = _duration_of(container, stream)
+        duration = duration_of(container, stream)
         if stream is None:
             return Peaks(duration=duration, decoded=0.0, sample_rate=0, samples_per_bucket=0, audio=False, levels=b"")
         sample_rate = stream.codec_context.sample_rate or stream.rate
@@ -331,4 +331,4 @@ def peaks_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], No
     )
 
 
-__all__ = ["DEADLINE_SECONDS", "MAX_READ_BYTES", "MAX_SECONDS", "peaks_of"]
+__all__ = ["DEADLINE_SECONDS", "MAX_READ_BYTES", "MAX_SECONDS", "BoundedReader", "duration_of", "peaks_of"]

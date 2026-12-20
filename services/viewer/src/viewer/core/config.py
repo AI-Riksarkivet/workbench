@@ -18,6 +18,15 @@ from workbench.media.memory import MiB
 #: paths +231 (1.2 s), one of 96 MB of distinct 120-character level names +207, an atlas by PCA over 64-wide vectors
 #: +68 MiB and by two columns +53 MiB.
 DERIVED_BUILD_BYTES: Final = 352 * MiB
+#: How many of `derive`'s answers the viewer asks for and reads at once (`viewer.services.waveform`), a slot each from
+#: the ask until the answer is kept; one past it is refused with 503 and Retry-After. As many as one `derive` decodes at
+#: once (`DERIVE_DECODES`), which refuses the next itself.
+DERIVE_READS: Final = 2
+#: What one read of `derive`'s answer holds until it is kept: the answer's JSON as it arrived, the model it validates to,
+#: and the Arrow table and stream made of them. Measured 2026-12-14 on the largest coarse build (1,048,576 base columns,
+#: its coarse levels 2.75 MB of cells, 3.7 MB of JSON): 5.5 MB of Python objects and 6.9 MB of Arrow at their peak beside
+#: the body, 16 MB in all; reserved with room for the parser's own.
+DERIVE_READ_BYTES: Final = 24 * MiB
 #: What the one sorted read at a time may hold (`viewer.services.plain_rows.SORT_HELD_BYTES` bounds the rows it keeps).
 #: Measured 2026-12-07 on pylance 15.0.0 with the image's allocator settings and the sort's own scan options, at the
 #: deepest offset each admits: +150 MB on the 10,000,000-row text column (offset 100,000), +218 MB on a 1,000,000-row
@@ -70,8 +79,14 @@ class ViewerSettings(GovernedMediaSettings):
         return 1
 
     def reserved_memory(self) -> dict[str, int]:
-        """The media plane's parts, the derived builds that may run at once, and the one sort slot."""
-        return {**super().reserved_memory(), "derived builds": self.derived_builds * DERIVED_BUILD_BYTES, "sort": SORT_SLOT_BYTES}
+        """The media plane's parts, the derived builds and reads of `derive`'s answers that may run at once, and the one
+        sort slot."""
+        return {
+            **super().reserved_memory(),
+            "derived builds": self.derived_builds * DERIVED_BUILD_BYTES,
+            "derive answers": DERIVE_READS * DERIVE_READ_BYTES,
+            "sort": SORT_SLOT_BYTES,
+        }
 
     @model_validator(mode="after")
     def _derive_reads_through_signed_links(self) -> Self:

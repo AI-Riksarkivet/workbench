@@ -80,13 +80,13 @@ def test_a_caller_reading_alone_after_the_others_went_quiet_keeps_a_full_text_in
     ("limit_mib", "named"),
     [
         # Nothing but the sessions fits: 1024 MiB does not hold the reserved parts at all.
-        (1024, r"derived builds 352 MiB, sort 256 MiB"),
-        # The viewer's own session tips it: 1410 - 1200 reserved (the 128 pairs' own 64 MiB included) leaves 210 MiB, 120
+        (1024, r"derived builds 352 MiB, derive answers 48 MiB, sort 256 MiB"),
+        # The viewer's own session tips it: 1458 - 1248 reserved (the 128 pairs' own 64 MiB included) leaves 210 MiB, 120
         # of cache weight at 7/4, under the 128 MiB two sources' 128 pairs need at 1 MiB each; without it 129.
-        (1410, r"own sessions 16 MiB, .* and 128 callers' sessions on its sources, each pair's session given at least 1 MiB"),
-        # Only the pairs' own memory tips it: 1400 - 1200 leaves 200 MiB, 114 of weight; without the 64 MiB, 150, while
+        (1458, r"own sessions 16 MiB, .* and 128 callers' sessions on its sources, each pair's session given at least 1 MiB"),
+        # Only the pairs' own memory tips it: 1448 - 1248 leaves 200 MiB, 114 of weight; without the 64 MiB, 150, while
         # without the own session alone it would still be 123.
-        (1400, r"callers' sessions' own 64 MiB and 128 callers' sessions on its sources"),
+        (1448, r"callers' sessions' own 64 MiB and 128 callers' sessions on its sources"),
     ],
 )
 def test_settings_that_do_not_fit_the_pods_limit_are_refused_naming_the_bound(tmp_path: Path, limit_mib: int, named: str) -> None:

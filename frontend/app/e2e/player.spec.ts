@@ -6,6 +6,7 @@ import { pixelAt, pixelsIn } from './canvas-pixels';
 import {
 	crowdedTurns,
 	LONG_RECORDING,
+	noSoundPeaks,
 	serveLongRecording,
 	type ShortWaveform,
 	serveTurns,
@@ -14,6 +15,7 @@ import {
 import { png } from './png';
 import { canvasReading, rebuildsOf } from './readings';
 import { asRecording, LATE_SOUND, refusePlay, serveFilm, serveLateSound } from './recording';
+import { coarseLevel, serveSpectrogram, type Plan, type TileAsks } from './spectrogram';
 import { expect, test, person, signIn, watchCsp } from './session';
 
 // The dataset page's viewer, on the built app under its real CSP: a document's pages on the shared WebGPU image stage
@@ -912,15 +914,25 @@ test('a three-hour recording’s strip at 2 h 59 min is the same picture after a
 	await element.evaluate((el: HTMLMediaElement) => (el.currentTime = 10_740));
 	const box = await strip.boundingBox();
 	if (!box) throw new Error('the strip is not laid out');
-	// Everything under the ruler: the waveform, the speakers and the segments, with the playhead across them.
+	// Everything under the ruler: the waveform, the spectrogram, the speakers and the segments, with the playhead across
+	// them.
 	const lanes = {
 		x: Math.round(box.x),
 		y: Math.round(box.y) + 18,
 		width: Math.floor(box.width),
 		height: Math.floor(box.height) - 18,
 	};
-	/** How many pixels of `b` differ from `a` moved `shift` pixels to the right, over the columns both hold; with how
-	 *  many of the columns compared carry any drawing at all, so an empty strip is not a pass. */
+	// The spectrogram lane's pitch scale is named at its left edge, over the canvas and fixed to it: a scroll moves the
+	// picture under the names, never the names. Those pixels of the lane are left out of a comparison, and only those.
+	const pitchNames = await strip
+		.getByTestId('spectrogram-pitch')
+		.evaluateAll((names) => names.map((name) => name.getBoundingClientRect().right));
+	expect(pitchNames.length).toBeGreaterThan(0);
+	const named = Math.ceil(Math.max(...pitchNames) - lanes.x) + 1;
+	const inNames = (x: number, y: number): boolean => y >= 72 && y < 72 + 96 && x < named;
+	/** How many pixels of `b` differ from `a` moved `shift` pixels to the right, over the columns both hold (the pitch
+	 *  scale's names left out); with how many of the columns compared carry any drawing at all, so an empty strip is
+	 *  not a pass. */
 	const differing = (
 		a: [number, number, number][],
 		b: [number, number, number][],
@@ -931,6 +943,7 @@ test('a three-hour recording’s strip at 2 h 59 min is the same picture after a
 		const ground = a[0] ?? [0, 0, 0];
 		for (let y = 0; y < lanes.height; y += 1)
 			for (let x = 0; x + shift < lanes.width; x += 1) {
+				if (inNames(x, y) || inNames(x + shift, y)) continue;
 				const from = a[y * lanes.width + x] ?? [0, 0, 0];
 				const to = b[y * lanes.width + x + shift] ?? [0, 0, 0];
 				if (from[0] !== to[0] || from[1] !== to[1] || from[2] !== to[2]) count += 1;
@@ -1053,8 +1066,8 @@ test('fifty thousand turns over three hours are drawn as blocks that name their 
 	const [from, to] = await shownView(strip);
 	expect([from, Math.round(to)]).toEqual([0, LONG_RECORDING.seconds]);
 	const xOf = (seconds: number): number => box.x + ((seconds - from) / (to - from)) * box.width;
-	// The speakers' row lies under the ruler (18 px) and the waveform (72 px), 16 px tall.
-	const row = box.y + 18 + 72 + 8;
+	// The speakers' row lies under the ruler (18 px), the waveform (72 px) and the spectrogram (96 px), 16 px tall.
+	const row = box.y + 18 + 72 + 96 + 8;
 
 	// Each run is one block, which says how many turns it stands for.
 	const blocks = strip.getByTestId('strip-block');
@@ -1177,10 +1190,10 @@ test('a waveform whose decode stopped after an hour and a half is shaded from th
 		Math.abs((a[0] ?? 0) - (b[0] ?? 0)) +
 		Math.abs((a[1] ?? 0) - (b[1] ?? 0)) +
 		Math.abs((a[2] ?? 0) - (b[2] ?? 0));
-	// The waveform's lane lies under the ruler (18 px), 72 px tall; the speakers' row under it holds nobody at two
+	// The waveform's lane lies under the ruler (18 px), 72 px tall; the speakers' row under the spectrogram holds nobody at two
 	// hours, so it is the panel's own ground there. Four pixels into the lane is clear of its zero line.
 	const lane = Math.round(box.y) + 18 + 4;
-	const ground = Math.round(box.y) + 18 + 72 + 8;
+	const ground = Math.round(box.y) + 18 + 72 + 96 + 8;
 	await expect
 		.poll(async () =>
 			apart(await pixelAt(page, xOf(7200), lane), await pixelAt(page, xOf(7200), ground)),
@@ -1234,7 +1247,7 @@ test('sound that ends an hour and a half into a three-hour recording, its decode
 	// Four pixels into the waveform's lane, clear of its zero line: sound before the end, and after it the panel's own
 	// ground, as under the speakers' row where nobody speaks.
 	const lane = Math.round(box.y) + 18 + 4;
-	const ground = await pixelAt(page, xOf(7200), Math.round(box.y) + 18 + 72 + 8);
+	const ground = await pixelAt(page, xOf(7200), Math.round(box.y) + 18 + 72 + 96 + 8);
 	const apart = (a: number[], b: number[]): number =>
 		Math.abs((a[0] ?? 0) - (b[0] ?? 0)) +
 		Math.abs((a[1] ?? 0) - (b[1] ?? 0)) +
@@ -1275,10 +1288,10 @@ test('at the closest zoom of a three-hour recording with no sound, whose strip c
 	const { strip, element } = await openLongRecording(page, turns, '', 'silent');
 	const box = await strip.boundingBox();
 	if (!box) throw new Error('the strip is not laid out');
-	// A row of pixels through the speakers' lane, under the ruler (18 px) and the waveform's lane (72).
+	// A row of pixels through the speakers' lane, under the ruler (18 px), the waveform's lane (72) and the spectrogram's (96).
 	const row = {
 		x: Math.ceil(box.x),
-		y: Math.round(box.y) + 18 + 72 + 8,
+		y: Math.round(box.y) + 18 + 72 + 96 + 8,
 		width: Math.floor(box.width) - 1,
 		height: 1,
 	};
@@ -1387,4 +1400,432 @@ test('at the closest zoom of a three-hour recording with no sound, whose strip c
 	expect([near(third[0]?.[0], thirdBegins), near(third[0]?.[1], thirdEnds)]).toEqual([true, true]);
 	await scroll(-37);
 	expect(await drawnRuns(10_500.0015)).toEqual(third.map(([a, b]) => [a + 37, b + 37]));
+});
+
+// ── the spectrogram lane ──
+
+/** The audio player's spectrogram lane: under the ruler (18 px) and the waveform (72 px), 96 px tall, a band a pixel. */
+const SPECTROGRAM_TOP = 18 + 72;
+const SPECTROGRAM_HEIGHT = 96;
+/** The middle of band `band`'s row of pixels, from the strip's top: the lowest band at the lane's foot. */
+const bandRow = (band: number): number => SPECTROGRAM_TOP + SPECTROGRAM_HEIGHT - band - 0.5;
+
+/** A recording of `plan`'s length whose spectrogram is `cell`'s, opened in the player and paused; `routes`, routed after
+ *  the spectrogram's, answer before them. */
+async function openSpectrogram(
+	page: Page,
+	plan: Plan,
+	cell: (level: number, column: number, band: number) => number,
+	query = '',
+	routes: () => Promise<unknown> = async () => {},
+): Promise<{ strip: Locator; asks: TileAsks }> {
+	await asRecording(page, 'audio', {}, plan.seconds);
+	const asks = await serveSpectrogram(page, plan, cell);
+	await routes();
+	await page.goto(`/datasets/lake~acme%24letters${query}`);
+	await open(page, /A letter from the harbour/);
+	const strip = player(page).getByTestId('time-strip');
+	await expect(strip).toHaveAttribute('data-ready', 'true');
+	await player(page)
+		.getByRole('group', { name: 'Playback' })
+		.getByRole('button', { name: 'Pause' })
+		.click();
+	return { strip, asks };
+}
+
+/** Twenty seconds at 16 kHz as `derive` hears them: a 1 kHz tone throughout, in band 33 (`workbench.derived_media`'s
+ *  mel bands from 0 to 8 kHz; its suite measures it there), and a click at 10.0 s, which `derive`'s centred windows put
+ *  in base columns 999 and 1000, bright from band 40 up. Every other cell near the floor. */
+const TONE: Plan = { seconds: 20, sampleRate: 16_000, audio: true };
+const toneCell = (level: number, column: number, band: number): number => {
+	const first = column * 2 ** level;
+	const clicked = first <= 1000 && first + 2 ** level > 999;
+	if (clicked && band >= 40) return 230;
+	return band === 33 ? 245 : 20;
+};
+
+/** Whether a pixel is the colour map's bright end, not its dark one nor the playhead's red. */
+const bright = (pixel: readonly number[]): boolean => (pixel[1] ?? 0) > 150;
+
+test('a 1 kHz tone is a bright band at its row, and a click at 10.0 s a line at 10.0 s within one time column', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	const { strip } = await openSpectrogram(page, TONE, toneCell);
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	const [from, to] = await shownView(strip);
+	const x = Math.round(box.x + ((5 - from) / (to - from)) * box.width);
+	// The tone's row is bright, and the rows two bands either side of it are the colour map's dark end.
+	await expect.poll(async () => bright(await pixelAt(page, x, box.y + bandRow(33)))).toBe(true);
+	expect([
+		bright(await pixelAt(page, x, box.y + bandRow(31))),
+		bright(await pixelAt(page, x, box.y + bandRow(35))),
+	]).toEqual([false, false]);
+
+	// Close in on the click, a second or so either side, the playhead at 10.4 s out of its way.
+	await player(page)
+		.locator('audio')
+		.evaluate((el: HTMLMediaElement) => (el.currentTime = 10.4));
+	await strip.focus();
+	for (let i = 0; i < 6; i += 1) await page.keyboard.press('+');
+	await expect
+		.poll(async () => (await shownView(strip))[1] - (await shownView(strip))[0])
+		.toBeLessThan(3);
+	const [start, end] = await shownView(strip);
+	expect(start < 10 && end > 10.5).toBe(true);
+	const pixelSeconds = Number(await strip.getAttribute('data-pixel-seconds'));
+	const column = 0.01 / pixelSeconds;
+	// A row of pixels through band 80, where only the click is bright: its run's middle is at 10.0 s.
+	const row = await pixelsIn(page, {
+		x: Math.round(box.x),
+		y: Math.round(box.y + bandRow(80)),
+		width: Math.floor(box.width),
+		height: 1,
+	});
+	const lit = row.flatMap((pixel, i) => (bright(pixel) ? [i] : []));
+	expect(lit.length).toBeGreaterThan(0);
+	const middle = Math.round(box.x) + ((lit[0] ?? 0) + (lit.at(-1) ?? 0) + 1) / 2;
+	const at = box.x + (10 - start) / pixelSeconds;
+	expect(Math.abs(middle - at)).toBeLessThanOrEqual(column);
+	// And it is a line: as long as two columns and their blend into the next, never more.
+	expect(lit.length).toBeLessThanOrEqual(3 * column + 2);
+});
+
+test('a recording with no sound shows the spectrogram lane’s empty state, and asks for no tile', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	// Media with no sound stream, as the viewer answers it: a waveform and a plan that both say so.
+	const silent = Buffer.from(noSoundPeaks(TONE.seconds));
+	const { strip, asks } = await openSpectrogram(
+		page,
+		{ ...TONE, audio: false },
+		() => 0,
+		'',
+		() =>
+			page.route('**/api/viewer/api/datasets/*/documents/*/peaks', (route) =>
+				route.fulfill({ body: silent, contentType: 'application/vnd.apache.arrow.stream' }),
+			),
+	);
+	await expect(strip.getByTestId('wave-note')).toHaveText('This recording has no sound.');
+	await expect(strip.getByTestId('spectrogram-note')).toHaveText('No sound, so no spectrogram.');
+	await expect(player(page).getByTestId('spectrogram-look')).toHaveCount(0);
+	expect(asks.asked).toEqual([]);
+});
+
+test('changing the spectrogram’s colour map and contrast redraws it from the tiles held, writing its look alone', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	const { strip, asks } = await openSpectrogram(page, TONE, toneCell, '?perf=1');
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	const [from, to] = await shownView(strip);
+	const x = Math.round(box.x + ((5 - from) / (to - from)) * box.width);
+	const toneAt = (): Promise<[number, number, number]> => pixelAt(page, x, box.y + bandRow(33));
+	await expect.poll(async () => bright(await toneAt())).toBe(true);
+	const magma = await toneAt();
+	const asked = asks.asked.length;
+	const before = await canvasReading(page, 'time strip');
+
+	await player(page).getByTestId('spectrogram-look').click();
+	await page.getByLabel('Colour map').click();
+	await page.getByRole('option', { name: 'Viridis' }).click();
+	await expect.poll(async () => (await toneAt()).join(',')).not.toBe(magma.join(','));
+	// The darkest level raised as far as it goes, 5 dB under full scale (the brightest pushed up to 0 dB with it): the
+	// tone, 4 dB under full scale, is a fifth of the way up the map, no longer its bright end.
+	const darkest = page.getByRole('slider', { name: 'Darkest level' });
+	await darkest.focus();
+	await page.keyboard.press('End');
+	await expect.poll(async () => bright(await toneAt())).toBe(false);
+	const after = await canvasReading(page, 'time strip');
+
+	// Each change wrote the look's uniform, 16 bytes at the most, and no tile: none was read or uploaded again.
+	const calls = after.phases.upload.totalCalls - before.phases.upload.totalCalls;
+	expect(calls).toBeGreaterThan(0);
+	expect(after.phases.upload.totalBytes - before.phases.upload.totalBytes).toBeLessThanOrEqual(
+		16 * calls,
+	);
+	expect(asks.asked.length).toBe(asked);
+});
+
+test('a zoom into a long recording says the finer detail is being read until it has arrived', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	const { seconds, sampleRate } = LONG_RECORDING;
+	const plan = { seconds, sampleRate, audio: true };
+	const held: (() => void)[] = [];
+	let hold = false;
+	const { strip } = await openSpectrogram(
+		page,
+		plan,
+		() => 40,
+		'',
+		() =>
+			page.route('**/api/viewer/api/datasets/*/documents/*/spectrogram/*/*', async (route) => {
+				// Once the whole recording is drawn, a tile finer than the coarse levels (a decode of its stretch) is answered
+				// only when the test lets it go: a decode that takes long. The coarse levels' are cut from what the viewer
+				// keeps, answered at once.
+				const level = Number(new URL(route.request().url()).pathname.split('/').at(-2));
+				if (hold && level < coarseLevel(plan)) await new Promise<void>((done) => held.push(done));
+				return route.fallback();
+			}),
+	);
+	const reading = player(page).getByTestId('spectrogram-reading');
+	await expect(strip.getByTestId('spectrogram-pitch')).not.toHaveCount(0);
+	await expect(reading).toHaveCount(0);
+	hold = true;
+	await player(page)
+		.locator('audio')
+		.evaluate((el: HTMLMediaElement) => (el.currentTime = 60));
+	await strip.focus();
+	for (let i = 0; i < 30; i += 1) await page.keyboard.press('+');
+	await expect(reading).toHaveText('Reading finer detail…');
+	expect(held.length).toBeGreaterThan(0);
+	hold = false;
+	for (const done of held.splice(0)) done();
+	await expect(reading).toHaveCount(0, { timeout: 15_000 });
+});
+
+test('scrolling a three-hour spectrogram over the tiles it holds uploads no tile and reads none', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	// Speech-like cells, each its own: phrases of a few seconds with quiet between, louder in the low bands.
+	const noise = (i: number): number => {
+		let x = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b);
+		x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+		return ((x ^ (x >>> 16)) >>> 0) / 2 ** 32;
+	};
+	const { seconds, sampleRate } = LONG_RECORDING;
+	await asRecording(page, 'audio', {}, seconds, { diarization: 'turns' });
+	await serveLongRecording(page, null);
+	await serveTurns(page, []);
+	const asks = await serveSpectrogram(
+		page,
+		{ seconds, sampleRate, audio: true },
+		(level, column, band) => {
+			const base = column * 2 ** level;
+			const loud = noise(Math.floor(base / 300)) < 0.25 ? 0 : 1;
+			return Math.round(loud * (240 - band) * (0.6 + 0.4 * noise(base * 97 + band)));
+		},
+	);
+	await page.goto('/datasets/lake~acme%24letters?perf=1');
+	await open(page, /A letter from the harbour/);
+	const strip = player(page).getByTestId('time-strip');
+	await expect(strip).toHaveAttribute('data-ready', 'true');
+	await player(page)
+		.getByRole('group', { name: 'Playback' })
+		.getByRole('button', { name: 'Pause' })
+		.click();
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+
+	// A minute or so around one minute in.
+	await player(page)
+		.locator('audio')
+		.evaluate((el: HTMLMediaElement) => (el.currentTime = 60));
+	await strip.focus();
+	for (let i = 0; i < 30; i += 1) await page.keyboard.press('+');
+	await expect
+		.poll(async () => (await shownView(strip))[1] - (await shownView(strip))[0])
+		.toBeLessThan(90);
+	await page.mouse.move(box.x + box.width / 2, box.y + 6);
+	const sweep = async (): Promise<void> => {
+		for (const step of [40, 40, 40, 40, 40, 40, 40, 40, -40, -40, -40, -40, -40, -40, -40, -40]) {
+			const shown = await strip.getAttribute('data-from');
+			await page.mouse.wheel(step, 0);
+			await expect(strip).not.toHaveAttribute('data-from', shown ?? '');
+		}
+	};
+	// Once over, so the tiles the stretch wants are read and held; then again, read.
+	await sweep();
+	// Until no tile has been asked for in half a second.
+	let seen = -1;
+	await expect
+		.poll(
+			() => {
+				const now = asks.asked.length;
+				const settled = now === seen;
+				seen = now;
+				return settled;
+			},
+			{ intervals: [500] },
+		)
+		.toBe(true);
+	const asked = asks.asked.length;
+	const before = await canvasReading(page, 'time strip');
+	await sweep();
+	const after = await canvasReading(page, 'time strip');
+	const frames = after.frames - before.frames;
+	const bytes = after.phases.upload.totalBytes - before.phases.upload.totalBytes;
+	test.info().annotations.push({
+		type: 'readings',
+		description: JSON.stringify({
+			frames,
+			uploadCalls: after.phases.upload.totalCalls - before.phases.upload.totalCalls,
+			uploadBytesPerFrame: bytes / Math.max(1, frames),
+			cpuMs: after.cpuMs,
+			tilesAsked: asked,
+		}),
+	});
+	// No tile was read again, and none uploaded: each frame wrote the axis and the lane's place, far under one tile's
+	// 393 KB.
+	expect(frames).toBeGreaterThan(0);
+	expect(asks.asked.length).toBe(asked);
+	expect(bytes / frames).toBeLessThan(1024);
+
+	// The same sweep with the lane hidden, for what the lane itself costs a frame (`docs/design/renderer.md` §5.2).
+	await player(page).getByTestId('spectrogram-hide').click();
+	await expect(strip.getByText('The spectrogram is hidden.')).toBeVisible();
+	// The strip is shorter by the lane's fold, and the player's picture takes what it gave up.
+	const folded = await strip.boundingBox();
+	if (!folded) throw new Error('the strip is not laid out');
+	await page.mouse.move(folded.x + folded.width / 2, folded.y + 6);
+	const hiddenBefore = await canvasReading(page, 'time strip');
+	await sweep();
+	const hiddenAfter = await canvasReading(page, 'time strip');
+	const hiddenFrames = hiddenAfter.frames - hiddenBefore.frames;
+	test.info().annotations.push({
+		type: 'readings without the lane',
+		description: JSON.stringify({
+			frames: hiddenFrames,
+			uploadCalls: hiddenAfter.phases.upload.totalCalls - hiddenBefore.phases.upload.totalCalls,
+			uploadBytesPerFrame:
+				(hiddenAfter.phases.upload.totalBytes - hiddenBefore.phases.upload.totalBytes) /
+				Math.max(1, hiddenFrames),
+			cpuMs: hiddenAfter.cpuMs,
+		}),
+	});
+	expect(hiddenFrames).toBeGreaterThan(0);
+});
+
+test('the lane names its pitch scale, and the pointer over it reads the time, the pitch and the level there', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	const { strip } = await openSpectrogram(page, TONE, toneCell);
+	// From the foot to the top of 0 to 8 kHz on the mel scale, 1 kHz a third of the way up.
+	await expect(strip.getByTestId('spectrogram-pitch')).toHaveText([
+		'0 Hz',
+		'1 kHz',
+		'4 kHz',
+		'8 kHz',
+	]);
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	const [from, to] = await shownView(strip);
+	await expect
+		.poll(async () => bright(await pixelAt(page, box.x + box.width / 2, box.y + bandRow(33))))
+		.toBe(true);
+	// Over the tone at 5 s: band 33, centred at 993 Hz, its cell of 245 four decibels under full scale.
+	await page.mouse.move(box.x + ((5 - from) / (to - from)) * box.width, box.y + bandRow(33));
+	await expect(strip.getByTestId('strip-named')).toHaveText(/^0:05(\.\d+)? · 993 Hz · -4 dB$/);
+	await page.mouse.move(box.x + ((5 - from) / (to - from)) * box.width, box.y + bandRow(60));
+	await expect(strip.getByTestId('strip-named')).toHaveText(/ · -92 dB$/);
+});
+
+test('a hidden spectrogram asks for no plan and no tile, and is shown again from its fold, as the person left it', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	let plans = 0;
+	page.on('request', (request) => {
+		if (/\/documents\/[^/]+\/spectrogram$/.test(new URL(request.url()).pathname)) plans += 1;
+	});
+	const { strip, asks } = await openSpectrogram(page, TONE, toneCell);
+	await expect(strip.getByTestId('spectrogram-pitch')).toHaveCount(4);
+	// Viridis, whose darkest colour is a purple the strip draws nowhere else: what a lane given up would still paint.
+	await player(page).getByTestId('spectrogram-look').click();
+	await page.getByLabel('Colour map').click();
+	await page.getByRole('option', { name: 'Viridis' }).click();
+	await page.keyboard.press('Escape');
+	await player(page).getByTestId('spectrogram-hide').click();
+	await expect(strip.getByText('The spectrogram is hidden.')).toBeVisible();
+	await expect(strip.getByTestId('spectrogram-pitch')).toHaveCount(0);
+	// Where the lane was, now its fold, nothing of it is drawn: a row through the fold holds no viridis floor.
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	const floor = [68, 1, 84];
+	const old = {
+		x: Math.ceil(box.x),
+		y: Math.round(box.y + SPECTROGRAM_TOP + 12),
+		width: Math.floor(box.width) - 1,
+		height: 1,
+	};
+	await expect
+		.poll(async () =>
+			(await pixelsIn(page, old)).some((pixel) =>
+				floor.every((c, i) => Math.abs((pixel[i] ?? 0) - c) <= 12),
+			),
+		)
+		.toBe(false);
+
+	// Kept for the next page: the recording opens with its lane folded, and asks for none of it.
+	const [readPlans, readTiles] = [plans, asks.asked.length];
+	await page.reload();
+	await open(page, /A letter from the harbour/);
+	await expect(strip).toHaveAttribute('data-ready', 'true');
+	await expect(strip.getByText('The spectrogram is hidden.')).toBeVisible();
+	expect([plans, asks.asked.length]).toEqual([readPlans, readTiles]);
+
+	await strip.getByTestId('spectrogram-show').click();
+	await expect(strip.getByTestId('spectrogram-pitch')).toHaveCount(4);
+	await expect.poll(() => plans).toBe(readPlans + 1);
+});
+
+test('a tile that met a busy service is said under the strip, asked again after its wait, and the note goes when it is read', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/spectrogram\/0\/0$/,
+		'the test answers the first read of the tile 503',
+	);
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	let refused = 0;
+	const { strip } = await openSpectrogram(page, TONE, toneCell, '', () =>
+		page.route('**/api/viewer/api/datasets/*/documents/*/spectrogram/0/0', async (route) => {
+			if (refused > 0) return route.fallback();
+			refused += 1;
+			return route.fulfill({
+				status: 503,
+				contentType: 'application/problem+json',
+				body: JSON.stringify({
+					title: 'Service Unavailable',
+					status: 503,
+					detail: 'derive is busy',
+				}),
+			});
+		}),
+	);
+	const note = player(page).getByTestId('spectrogram-tiles-note');
+	await expect(note).toHaveText('Part of the spectrogram could not be read: derive is busy');
+	// Read again by itself once its wait has passed, and drawn: the note is gone (and the strip, laid out again
+	// without it, measured after).
+	await expect(note).toHaveCount(0, { timeout: 15_000 });
+	const box = await strip.boundingBox();
+	if (!box) throw new Error('the strip is not laid out');
+	await expect
+		.poll(async () => bright(await pixelAt(page, box.x + box.width / 2, box.y + bandRow(33))))
+		.toBe(true);
 });
