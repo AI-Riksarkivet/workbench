@@ -15,6 +15,7 @@ import {
 	Pentagon,
 	Square,
 } from '@lucide/svelte';
+import { COMMITS_SHAPE } from '@workbench/labeling/shape-types';
 import type { Tool } from './engine/index.ts';
 
 export interface ToolDef {
@@ -141,6 +142,23 @@ export const TOOL_DEFS: ToolDef[] = [
 		group: 'assist',
 	},
 ];
+
+/** What the rail offers now: a drawing tool only where the canvas may draw, the corner pipeline's only where the
+ *  picture is a still image, and a tool that commits a shape only where the open task's ontology permits it
+ *  (`allowedTools`, `engineToolsFor`'s answer: null when unconstrained), so an annotator never draws with a tool the
+ *  task would refuse at submit. Select, pan and lasso commit nothing, so no task restriction hides them. */
+export function offeredTools(rail: {
+	canDraw: boolean;
+	cvCapable: boolean;
+	allowedTools: ReadonlySet<string> | null;
+}): ToolDef[] {
+	return TOOL_DEFS.filter(
+		(t) =>
+			(!t.drawing || rail.canDraw) &&
+			(!t.cv || rail.cvCapable) &&
+			(!COMMITS_SHAPE.has(t.tool) || rail.allowedTools === null || rail.allowedTools.has(t.tool)),
+	);
+}
 
 /** Split the tools that survived filtering into rail BANDS, in reading order.
  *

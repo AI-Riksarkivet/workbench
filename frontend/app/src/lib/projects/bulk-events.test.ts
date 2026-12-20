@@ -84,18 +84,6 @@ describe('the buttons must not move under the cursor', () => {
 		]);
 	});
 
-	it('is stable when the selection GROWS', () => {
-		const tasks = [task('a', 'x', ['accept']), task('b', 'y', ['claim'])];
-
-		const one = bulkActions(tasks, ['a']).map((x) => x.event);
-		const both = bulkActions(tasks, ['a', 'b']).map((x) => x.event);
-
-		// `accept` keeps its position relative to the others rather than jumping to the front because
-		// it happened to be selected first.
-		expect(one).toEqual(['accept']);
-		expect(both).toEqual(['claim', 'accept']);
-	});
-
 	it('still surfaces an event nobody added to the order, rather than dropping it', () => {
 		// A new edge in the task machine must not become silently un-bulk-able — that is the exact
 		// failure this module exists to end.

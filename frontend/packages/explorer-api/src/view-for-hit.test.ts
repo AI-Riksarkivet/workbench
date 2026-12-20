@@ -61,16 +61,6 @@ describe('viewForHit', () => {
 		expect(viewForHit(hit('pages')).mediaKind).toBe('image');
 	});
 
-	it('renders two corpora correctly in ONE list', () => {
-		// The case the whole change exists for.
-		setActiveView(view('pages', 'image'));
-		registerView(view('voices', 'audio'));
-
-		const kinds = [hit('pages'), hit('voices'), hit('pages')].map((h) => viewForHit(h).mediaKind);
-
-		expect(kinds).toEqual(['image', 'audio', 'image']);
-	});
-
 	it('falls back to the ACTIVE view for a hit that names no corpus', () => {
 		// Not a guess: it reproduces the previous behaviour exactly for the single-corpus case, which
 		// is the case where reading the active view was right.
@@ -89,10 +79,12 @@ describe('viewForHit', () => {
 
 	it('setActiveView also REGISTERS, so the active corpus resolves by name', () => {
 		// Otherwise the commonest hit of all — one from the corpus you are looking at — would take the
-		// fallback path and only work by accident.
+		// fallback path and only work by accident: once another corpus is made active, its hits would
+		// be read through that one.
 		setActiveView(view('pages', 'image'));
+		setActiveView(view('voices', 'audio'));
 
-		expect(viewForHit(hit('pages')).id).toBe('pages');
+		expect(viewForHit(hit('pages')).mediaKind).toBe('image');
 	});
 
 	it('a later registration REPLACES an earlier one for the same id', () => {

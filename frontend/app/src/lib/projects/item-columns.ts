@@ -27,15 +27,6 @@ export function predictedLabels(task: TaskDetail): string[] {
 	return [...new Set(labels)];
 }
 
-/** One sortable/filterable string for the label column.
- *
- *  Joined rather than left as an array because TanStack sorts and filters on a scalar; an array
- *  accessor sorts by reference and produces an order that looks random and is stable enough that
- *  nobody notices it is wrong. */
-export function labelText(task: TaskDetail): string {
-	return predictedLabels(task).join(', ');
-}
-
 /** The corpus an item came from — `source.where`, or the empty string for the default.
  *
  *  Empty rather than a placeholder like "default": the column is filtered by substring, and a

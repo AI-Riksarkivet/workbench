@@ -20,7 +20,7 @@
 	import { Slider } from '@ui-kit/core/slider';
 	import { cn } from '@ui-kit/core/utils';
 	import { COMMITS_SHAPE } from '@workbench/labeling/shape-types';
-	import { TOOL_DEFS, bandsOf } from './tool-defs.ts';
+	import { bandsOf, offeredTools } from './tool-defs.ts';
 	import AssistPanel from './AssistPanel.svelte';
 	import { TIME_LETTERS } from './temporal/time-keys.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
@@ -50,19 +50,7 @@
 		return controller.timeKeys !== null && TIME_LETTERS.has(key.toLowerCase()) ? null : key;
 	}
 
-	// A DRAWING tool is offered only when the open task's ontology permits the shape it commits, so an annotator never
-	// draws with a tool the task would refuse at submit. `allowedTools` is null when unconstrained. Select, pan and lasso
-	// navigate rather than commit, so no task restriction hides them.
-	const visible = $derived(
-		TOOL_DEFS.filter(
-			(t) =>
-				(!t.drawing || controller.canDraw) &&
-				(!t.cv || controller.cvCapable) &&
-				(!COMMITS_SHAPE.has(t.tool) ||
-					controller.allowedTools === null ||
-					controller.allowedTools.has(t.tool)),
-		),
-	);
+	const visible = $derived(offeredTools(controller));
 
 	/** The bar in BANDS: navigate · draw · assist, in reading order. Empty bands are dropped, so a separator never
 	 *  stands beside nothing. */

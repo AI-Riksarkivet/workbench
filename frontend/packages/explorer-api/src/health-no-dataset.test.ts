@@ -1,6 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { getHealth } from './api';
-import { resetTransport } from './base';
 
 /**
  * `/api/health` answers 200 with `db: null` when the media service is up but no corpus dataset resolves,
@@ -10,7 +9,6 @@ import { resetTransport } from './base';
  * 2026-07-28, defect 4), so the backend answers 200 with `db: null` and `db_error`, and each encoder only as reachable or
  * not. A strict client would turn that 200 into a parse error, so the client half is pinned here.
  */
-beforeEach(() => resetTransport());
 
 /** A fetch that answers one JSON body with 200, the way the degraded probe really does. */
 function respondWith(body: unknown): typeof fetch {

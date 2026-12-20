@@ -14,15 +14,16 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { COMMITS_SHAPE, engineToolsFor } from '@workbench/labeling/shape-types';
-import { TOOL_DEFS } from './tool-defs.ts';
+import { engineToolsFor } from '@workbench/labeling/shape-types';
+import { TOOL_DEFS, offeredTools } from './tool-defs.ts';
 
-/** The rail's own predicate, mirrored: a drawing tool survives only if the task permits it. */
+/** The rail of a canvas that may draw over a still image, on a task permitting `allowed`. */
 function railFor(allowed: string[]): string[] {
-	const permitted = engineToolsFor(allowed);
-	return TOOL_DEFS.filter(
-		(t) => !COMMITS_SHAPE.has(t.tool) || permitted === null || permitted.has(t.tool),
-	).map((t) => t.tool);
+	return offeredTools({
+		canDraw: true,
+		cvCapable: true,
+		allowedTools: engineToolsFor(allowed),
+	}).map((t) => t.tool);
 }
 
 describe('a task restricts the rail', () => {
@@ -63,6 +64,14 @@ describe('a task restricts the rail', () => {
 		// The ad-hoc canvas (no task) must be unchanged by this feature.
 		expect(engineToolsFor([])).toBeNull();
 		expect(railFor([])).toEqual(TOOL_DEFS.map((t) => t.tool));
+	});
+
+	it('a canvas that may not draw offers only the tools that draw nothing, and the corner tool needs a still image', () => {
+		const viewing = offeredTools({ canDraw: false, cvCapable: true, allowedTools: null });
+		expect(viewing.map((t) => t.tool)).toEqual(['select', 'pan']);
+		const overVideo = offeredTools({ canDraw: true, cvCapable: false, allowedTools: null });
+		expect(overVideo.map((t) => t.tool)).not.toContain('magnetic');
+		expect(overVideo).toHaveLength(TOOL_DEFS.length - 1);
 	});
 
 	it('a task permitting only non-drawable types does not present an empty rail', () => {

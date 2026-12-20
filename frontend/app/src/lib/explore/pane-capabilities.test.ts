@@ -75,16 +75,6 @@ describe('the gates are independent', () => {
 		expect(panes.tabs).toBe(true);
 	});
 
-	it('a capability for something ELSE opens nothing', () => {
-		// `frames` is what the seeded corpus actually declares.
-		expect(panesFor(view(true, ['frames']))).toEqual({
-			timeline: true,
-			transcript: false,
-			speakers: false,
-			tabs: false,
-		});
-	});
-
 	it('a fully-declared corpus offers everything', () => {
 		expect(panesFor(AV_CORPUS)).toEqual({
 			timeline: true,

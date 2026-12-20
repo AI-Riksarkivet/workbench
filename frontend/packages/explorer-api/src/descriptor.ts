@@ -8,13 +8,11 @@
  * column names — so the same build renders any dataset.
  *
  * :class:`DatasetView` wraps a parsed descriptor with typed accessors
- * (`rowKey`, `title`, `body`, media URLs, search modes, …). Components read
+ * (`rowKey`, `title`, `body`, search modes, …). Components read
  * rows through it instead of hardcoding field names.
  */
 
 import * as v from 'valibot';
-
-import { apiUrl } from './base';
 
 // ─────────────────────────────────────────────────────────────────────
 // Descriptor envelope (mirrors services/common/lancekit/descriptor.py)
@@ -213,41 +211,6 @@ export type SearchMode =
 	| 'all'
 	| (string & {});
 
-/** Generic column categories, derived from the LANCE/Arrow type (never a corpus
- *  role): an embedding is any fixed-size-list<float>, so text / pixel / audio /
- *  any-future embedding are ONE category. Drives type-appropriate UI (filters,
- *  search) without naming what a column means. */
-export type ColumnCategory =
-	| 'embedding'
-	| 'blob'
-	| 'numerical'
-	| 'categorical'
-	| 'temporal'
-	| 'text'
-	| 'other';
-
-// `half_?float` catches both pyarrow's `halffloat` (float16) and a `half_float`
-// spelling; the `\b` keeps `int`/`float` from matching inside longer words.
-const _NUMERIC_RE = /\b(u?int\d*|float\d*|double|decimal\d*|half_?float)\b/;
-const _TEMPORAL_RE = /\b(timestamp|date\d*|time\d*|duration|interval)\b/;
-
-/** Classify a discovered column by its Lance/Arrow type. `ftsColumns` are the
- *  string columns that carry an FTS index (→ `text`, i.e. full-text searchable);
- *  every other string/bool is `categorical`. */
-export function categoryOf(col: ColumnInfo, ftsColumns?: ReadonlySet<string>): ColumnCategory {
-	if (col.vector_dim != null) return 'embedding'; // fixed_size_list<float> — uniform, any modality
-	if (col.is_blob) return 'blob'; // lance.blob.v2 — media bytes
-	const t = col.arrow_type.toLowerCase();
-	if (ftsColumns?.has(col.name) && (t.includes('string') || t.includes('utf8'))) return 'text';
-	// A dictionary type names an integer INDEX type (`dictionary<…, indices=int32>`),
-	// so it must be classified before the numeric test or it'd read as 'numerical'.
-	if (t.includes('dictionary')) return 'categorical';
-	if (_NUMERIC_RE.test(t)) return 'numerical';
-	if (_TEMPORAL_RE.test(t)) return 'temporal';
-	if (t.includes('string') || t.includes('utf8') || t.includes('bool')) return 'categorical';
-	return 'other';
-}
-
 /** One declared embedding space, treated uniformly regardless of what it embeds.
  *  `onRowTable` is the ONLY behavioural distinction (direct search vs a frame
  *  table ranked-then-joined) — derived from the binding, not the role name. */
@@ -422,18 +385,6 @@ export class DatasetView {
 		return this.declared.search?.rerank ?? false;
 	}
 
-	/** String columns that carry an FTS index — the `text` (full-text) category. */
-	private get ftsColumns(): ReadonlySet<string> {
-		const fts = this.declared.search?.fts;
-		return new Set(fts ? [fts.column] : []);
-	}
-
-	/** Category of one declared column, from its Lance type (null if unknown). */
-	columnCategory(table: string, column: string): ColumnCategory | null {
-		const info = this.descriptor.tables[table]?.columns.find((c) => c.name === column);
-		return info ? categoryOf(info, this.ftsColumns) : null;
-	}
-
 	/** Every declared embedding space, uniform — text/pixel/audio all alike. The
 	 *  only per-space behaviour (direct vs frame-join) rides on `onRowTable`. */
 	get vectorSpaces(): VectorSpace[] {
@@ -524,19 +475,6 @@ export class DatasetView {
 		return this.declared.document?.thumbnail != null;
 	}
 
-	mediaUrl(row: Row): string {
-		return apiUrl(`/api/explorer/${encodeURIComponent(this.docId(row))}${this.datasetQuery('?')}`);
-	}
-
-	thumbnailUrl(row: Row): string {
-		return apiUrl(`/api/thumbnail/${encodeURIComponent(this.docId(row))}${this.datasetQuery('?')}`);
-	}
-
-	/** Per-row frame image (route arity = identity key fields). */
-	frameUrl(row: Row): string {
-		return apiUrl(`/api/chunk-frame/${this.keyPath(row).join('/')}${this.datasetQuery('?')}`);
-	}
-
 	// ── capabilities ──────────────────────────────────────────────────
 	hasCapability(name: string): boolean {
 		return name in this.declared.capabilities;
@@ -604,14 +542,10 @@ export class DatasetView {
 	// ── dataset selector (non-default datasets ride a `?dataset=` param) ──
 	private isDefault = true;
 
-	/** Mark this view as a non-default dataset so its URLs carry `?dataset=`. */
+	/** Mark this view as a non-default dataset so the reads made for it carry `?dataset=`. */
 	withDatasetParam(isDefault: boolean): this {
 		this.isDefault = isDefault;
 		return this;
-	}
-
-	private datasetQuery(prefix: '?' | '&'): string {
-		return this.isDefault ? '' : `${prefix}dataset=${encodeURIComponent(this.id)}`;
 	}
 
 	datasetParam(): string | null {
@@ -621,7 +555,7 @@ export class DatasetView {
 
 // ─────────────────────────────────────────────────────────────────────
 // Active view — the app sets this once after loading the default dataset,
-// so pure helpers (hitKey, media URLs) stay descriptor-driven without
+// so pure helpers (hitKey, the `?dataset=` param) stay descriptor-driven without
 // threading a view through every caller.
 // ─────────────────────────────────────────────────────────────────────
 

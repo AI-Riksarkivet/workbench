@@ -161,12 +161,6 @@ describe('DatasetView — transcripts corpus', () => {
 		expect(v.hasMode('hybrid')).toBe(true);
 	});
 
-	it('builds identity-arity media URLs', () => {
-		const row = { doc_id: 'abc', seg_id: 2, chunk_id: 7 } as Row;
-		expect(v.mediaUrl(row)).toBe('/api/explorer/abc');
-		expect(v.frameUrl(row)).toBe('/api/chunk-frame/abc/2/7');
-	});
-
 	it('normalizes relevance so higher is always better', () => {
 		expect(v.relevanceOf({ _distance: 0.4 } as Row, 'semantic')).toBeCloseTo(1.6);
 		expect(v.relevanceOf({ _score: 3 } as Row, 'fts')).toBe(3);
@@ -189,8 +183,6 @@ describe('DatasetView — structurally different corpus (acid-test shape)', () =
 
 	it('handles a single-field identity', () => {
 		expect(v.rowKey({ item_id: 'i9' } as Row)).toBe('i9');
-		expect(v.mediaUrl({ item_id: 'i9' } as Row)).toBe('/api/explorer/i9');
-		expect(v.frameUrl({ item_id: 'i9' } as Row)).toBe('/api/chunk-frame/i9');
 	});
 
 	it('reports no time axis and no vector modes (fts only)', () => {
@@ -201,19 +193,12 @@ describe('DatasetView — structurally different corpus (acid-test shape)', () =
 
 	it('carries a dataset param for a non-default dataset', () => {
 		const nonDefault = view(IMAGES).withDatasetParam(false);
-		expect(nonDefault.mediaUrl({ item_id: 'i9' } as Row)).toBe('/api/explorer/i9?dataset=images');
 		expect(nonDefault.datasetParam()).toBe('images');
 	});
 });
 
 describe('type-category model — schema-agnostic by Lance type', () => {
 	const v = view(TRANSCRIPTS);
-
-	it('classifies columns by Lance type, not by role', () => {
-		expect(v.columnCategory('chunks', 'semantic_vec')).toBe('embedding'); // fixed_size_list<float>
-		expect(v.columnCategory('chunks', 'doc_id')).toBe('categorical'); // string
-		expect(v.columnCategory('chunks', 'nope')).toBeNull();
-	});
 
 	it('treats every embedding as ONE uniform category (text/pixel/scene alike)', () => {
 		const spaces = v.vectorSpaces;
@@ -222,18 +207,6 @@ describe('type-category model — schema-agnostic by Lance type', () => {
 		expect(spaces.find((s) => s.key === 'semantic')?.onRowTable).toBe(true);
 		expect(spaces.find((s) => s.key === 'visual')?.onRowTable).toBe(false);
 		expect(spaces.find((s) => s.key === 'scene')?.captionSource).toBe('caption');
-	});
-
-	it('derives search modes generically (identical to the old fixed set)', () => {
-		expect(v.searchModes).toEqual([
-			'fts',
-			'semantic',
-			'visual',
-			'scene',
-			'scene_fts',
-			'hybrid',
-			'all',
-		]);
 	});
 
 	it('a NEW text-encoder embedding key flows through as a mode with ZERO code edits', () => {
@@ -251,7 +224,6 @@ describe('type-category model — schema-agnostic by Lance type', () => {
 			query_encoder: 'text',
 		};
 		const dv = view(withDense);
-		expect(dv.columnCategory('chunks', 'dense_vec')).toBe('embedding');
 		expect(dv.vectorSpaces.map((s) => s.key)).toContain('dense');
 		expect(dv.searchModes).toContain('dense'); // a text-queryable space surfaces — the point
 	});

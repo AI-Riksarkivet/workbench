@@ -1,14 +1,10 @@
-"""The search service's routing decisions had no tests, and they decide what work runs.
+"""Whether a search mode computes a query embedding, the expensive half of a search.
 
-`services/search/services/service.py` sat at 16% coverage — 140 of 179 statements — and the
-uncovered part includes the two functions that decide, per request, WHICH retrieval leg executes and
-whether a query embedding is computed at all. Embedding is the expensive half: it loads a model and
-runs inference before any Lance read happens, so a mode that wrongly reports it needs one pays that
-cost on every keyword search, and a mode that wrongly reports it does not gets a vector leg with no
-vector.
-
-Neither function touches Lance or lancedb — they route on the declared target and the mode string —
-so the gap was never about needing a dataset.
+Embedding loads a model and runs inference before any Lance read happens, so a mode that wrongly
+reports it needs one pays that cost on every keyword search, and a mode that wrongly reports it does
+not gets a vector leg with no vector. `_mode_needs_query_vector` decides it from the declared target
+and the mode string alone, so it is tested on its own. Which leg a mode then runs is held at the
+search door, by `packages/workbench/tests/test_every_data_answer_is_arrow_in_its_tables_own_types.py`.
 
 Boundaries per `writing-python` references/testing.md § "Test boundary conditions (T5)": the empty
 mode, a declared key vs an undeclared one, the `_fts` suffix against a key that merely CONTAINS it,
@@ -17,7 +13,7 @@ and the composite modes that always embed regardless of what is declared.
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -74,72 +70,3 @@ class TestDeclaredVectorSpaces:
         """Every embedding space is optional. An absent one is empty, not an error — so there is
         nothing to embed FOR, and computing one would be pure waste before an empty read."""
         assert _mode_needs_query_vector(_Target(set()), SearchMode.SEMANTIC.value) is False
-
-
-class TestDispatchRoutesToOneLeg:
-    """`_dispatch` picks the handler. Getting it wrong runs a different retrieval than the caller
-    asked for and returns plausible rows, which is worse than an error."""
-
-    def _ctx(self, mode: str) -> Any:
-        """`_dispatch` reads exactly one field: `ctx.spec.mode`."""
-
-        class _Spec:
-            def __init__(self, mode: str) -> None:
-                self.mode = mode
-
-        class _Ctx:
-            def __init__(self, mode: str) -> None:
-                self.spec = _Spec(mode)
-
-        return _Ctx(mode)
-
-    @pytest.mark.parametrize(
-        ("mode", "expected"),
-        [
-            (SearchMode.FTS.value, "_search_fts"),
-            (SearchMode.HYBRID.value, "_search_hybrid"),
-        ],
-    )
-    def test_a_composite_mode_reaches_its_own_handler(self, monkeypatch: pytest.MonkeyPatch, mode: str, expected: str) -> None:
-        from search.services import service
-
-        seen: list[str] = []
-        for name in ("_search_fts", "_search_hybrid", "_search_all", "_search_vector_mode", "_search_vector_fts_mode"):
-            monkeypatch.setattr(service, name, (lambda n: lambda _ctx: seen.append(n) or [])(name))
-        # the map is built at import time from the ORIGINAL functions, so rebuild it against the fakes
-        monkeypatch.setattr(
-            service,
-            "_COMPOSITE_HANDLERS",
-            {
-                SearchMode.FTS.value: service._search_fts,
-                SearchMode.HYBRID.value: service._search_hybrid,
-                SearchMode.ALL.value: service._search_all,
-            },
-        )
-
-        service._dispatch(self._ctx(mode))
-
-        assert seen == [expected]
-
-    def test_a_key_fts_mode_reaches_the_bm25_leg(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from search.services import service
-
-        seen: list[str] = []
-        monkeypatch.setattr(service, "_search_vector_fts_mode", lambda _c: seen.append("fts_leg") or [])
-        monkeypatch.setattr(service, "_search_vector_mode", lambda _c: seen.append("vector_leg") or [])
-
-        service._dispatch(self._ctx(SearchMode.SCENE_FTS.value))
-
-        assert seen == ["fts_leg"]
-
-    def test_an_undeclared_mode_falls_through_to_the_vector_leg(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Graceful by design: an undeclared space yields no results rather than raising, because
-        every embedding space is optional and the frontend only offers declared ones."""
-        from search.services import service
-
-        seen: list[str] = []
-        monkeypatch.setattr(service, "_search_vector_mode", lambda _c: seen.append("vector_leg") or [])
-
-        service._dispatch(self._ctx("nothing-declares-this"))
-
-        assert seen == ["vector_leg"]

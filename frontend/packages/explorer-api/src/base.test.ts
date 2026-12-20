@@ -1,7 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { apiFetch, apiUrl, resetTransport, setTransport } from './base';
-
-beforeEach(() => resetTransport());
+import { describe, expect, it } from 'vitest';
+import { apiFetch, apiUrl, setTransport } from './base';
 
 describe('a transport carries every call', () => {
 	it('puts each path on the URL the transport maps it to, through its own fetch', async () => {

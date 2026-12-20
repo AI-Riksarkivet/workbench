@@ -523,11 +523,6 @@ export async function getDatasetView(
 	return new DatasetViewClass(descriptor).withDatasetParam(isDefault);
 }
 
-// ── Row-media URL helpers (identity arity from the active view) ──────────────
-export const thumbnailUrl = (row: Row): string => activeView().thumbnailUrl(row);
-export const chunkFrameUrl = (row: Row): string => activeView().frameUrl(row);
-export const mediaUrl = (row: Row): string => activeView().mediaUrl(row);
-
 // ── Embedding Atlas ───────────────────────────────────────────────────────
 /** The projection spaces the atlas can render — names come from the descriptor
  *  (`declared.atlas[].name`), so this is `string`, not a fixed corpus set. */

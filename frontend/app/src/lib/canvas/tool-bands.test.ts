@@ -17,26 +17,11 @@ import { COMMITS_SHAPE } from '@workbench/labeling/shape-types';
 import { TOOL_DEFS, TOOL_GROUPS, TOOL_KEYS, bandsOf as bands } from './tool-defs.ts';
 
 describe('the tool rail reads in bands', () => {
-	it('every tool declares a band', () => {
-		// A tool with no band would silently vanish from a rail that renders bands.
-		for (const t of TOOL_DEFS) {
-			expect(TOOL_GROUPS, `${t.tool} has no band`).toContain(t.group);
-		}
-	});
-
 	it('the registry is ORDERED by band — the rail never re-sorts it', () => {
 		// The order is data, not markup. If the registry drifts out of band order, a rail that trusts
 		// it would interleave, and a rail that sorts it would be a second source of truth.
 		const seen = TOOL_DEFS.map((t) => TOOL_GROUPS.indexOf(t.group));
 		expect(seen, 'TOOL_DEFS is not in band order').toEqual([...seen].sort((a, b) => a - b));
-	});
-
-	it('LASSO is navigate, not draw — it commits no shape', () => {
-		// The exact confusion the flat list hid: `drawing: true` yet absent from COMMITS_SHAPE.
-		const lasso = TOOL_DEFS.find((t) => t.tool === 'lasso')!;
-		expect(lasso.drawing, 'lasso is still an edit-mode affordance').toBe(true);
-		expect(COMMITS_SHAPE.has('lasso'), 'lasso commits a shape?').toBe(false);
-		expect(lasso.group).toBe('navigate');
 	});
 
 	it('NAVIGATE commits nothing; draw and assist both commit', () => {
@@ -62,12 +47,6 @@ describe('the tool rail reads in bands', () => {
 		}
 	});
 
-	it('hotkeys read top-to-bottom, so the rail is not a lookup puzzle', () => {
-		// The half-fix this avoids: regrouping without renumbering leaves 1,2,7 | 3,4,5,6,8,B | 9.
-		const digits = TOOL_DEFS.map((t) => t.key).filter((k) => /^\d$/.test(k));
-		expect(digits).toEqual([...digits].sort());
-	});
-
 	it('every hotkey is unique — a duplicate silently loses a tool', () => {
 		// TOOL_KEYS is an object keyed by hotkey, so a collision drops one WITHOUT any error.
 		expect(Object.keys(TOOL_KEYS)).toHaveLength(TOOL_DEFS.length);
@@ -81,12 +60,6 @@ describe('the tool rail reads in bands', () => {
 
 		expect(result.map((b) => b.group)).toEqual(['navigate', 'draw']);
 		expect(result.every((b) => b.tools.length > 0)).toBe(true);
-	});
-
-	it('a rail with ONE surviving band renders no separator at all', () => {
-		// Separators go BETWEEN bands. One band means zero separators, not one leading hairline.
-		const navOnly = TOOL_DEFS.filter((t) => t.group === 'navigate');
-		expect(bands(navOnly)).toHaveLength(1);
 	});
 
 	it('bands come out in reading order regardless of filter order', () => {

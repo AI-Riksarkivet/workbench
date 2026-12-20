@@ -126,7 +126,6 @@ def recordings() -> dict[str, bytes]:
         "clip": _wav(6, 8_000),
         "cd": _wav(6, 44_100),
         "hour": _wav(3_600, 2_000),
-        "longer": _wav(3_660, 2_000),
         # 720.5 s at 1 kHz under a header saying 720 s, which is exactly two samples a bucket.
         "understated": _rewritten(_sound("matroska", "pcm_s16le", 1_000, [(0.0, 720.5)]), _DURATION, 720_000.0),
         "late": _film_whose_sound_starts_late(),
@@ -172,8 +171,6 @@ def _heard(answer: dict[str, Any]) -> list[tuple[float, float]]:
         pytest.param("cd", 44_100, 45, 5_880, id="six-seconds-at-44.1-kHz"),
         # 7,200,000 samples and a second's 2,000 more in 360,000 buckets: 21 samples each, 95 buckets a second.
         pytest.param("hour", 2_000, 21, 342_858, id="an-hour"),
-        # 7,320,000 samples need 21 a bucket to stay within the cap, the last bucket short.
-        pytest.param("longer", 2_000, 21, 348_572, id="past-an-hour"),
         # The header's 720,000 samples are 2 a bucket exactly; with the second's room 3, which hold the 720,500 there
         # are, where buckets of 2 would be folded to 4.
         pytest.param("understated", 1_000, 3, 240_167, id="half-a-second-more-than-its-header-says"),

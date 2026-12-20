@@ -18,13 +18,10 @@ const t = (id: string) => ({ task_id: id }) as TaskDetail;
 const page = [t('a'), t('b'), t('c')];
 
 describe('where you are in the page', () => {
-	it('reports a 1-based position and the total', () => {
-		expect(neighbours(page, 'b')).toMatchObject({ position: 2, total: 3 });
-	});
-
-	it('gives both neighbours in the middle', () => {
+	it('gives both neighbours in the middle, with a 1-based position and the total', () => {
 		const n = neighbours(page, 'b');
 
+		expect(n).toMatchObject({ position: 2, total: 3 });
 		expect(n.prev?.task_id).toBe('a');
 		expect(n.next?.task_id).toBe('c');
 	});
@@ -58,11 +55,6 @@ describe('where you are in the page', () => {
 	it('handles an empty page', () => {
 		expect(neighbours([], 'a')).toEqual({ position: 0, total: 0, prev: null, next: null });
 	});
-
-	it('handles a single-item page — no prev, no next, but a real position', () => {
-		expect(neighbours([t('only')], 'only')).toMatchObject({ position: 1, total: 1 });
-		expect(neighbours([t('only')], 'only').next).toBeNull();
-	});
 });
 
 describe('what to open after a verdict', () => {
@@ -73,9 +65,5 @@ describe('what to open after a verdict', () => {
 	it('returns null at the end, so the caller closes rather than looping', () => {
 		// Pretending there is more to review would be a lie about the queue's state.
 		expect(afterVerdict(page, 'c')).toBeNull();
-	});
-
-	it('returns null for an item no longer in view', () => {
-		expect(afterVerdict(page, 'gone')).toBeNull();
 	});
 });

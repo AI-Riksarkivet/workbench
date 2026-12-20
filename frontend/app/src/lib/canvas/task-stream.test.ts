@@ -107,23 +107,25 @@ describe('the URL a stream hop navigates to', () => {
 describe('what the canvas renders', () => {
 	const stream = claimedStream(QUEUE, 'me'); // a, c, e
 
-	it('reports a 1-based position over the stream, not the raw queue', () => {
+	it('reports a 1-based position over the stream, not the raw queue, and names the open item and its queue', () => {
 		// `c` is index 2 of 5 in the queue and 2 of 3 in the stream. Showing "3 / 5" would count items
-		// the arrows cannot reach.
+		// the arrows cannot reach. The ids let a tile mark itself active and build its href.
 		const at = streamPosition(stream, 'c', 'bind86');
 
 		expect(at.position).toBe(2);
 		expect(at.total).toBe(3);
+		expect(at.taskId).toBe('c');
+		expect(at.projectId).toBe('bind86');
 	});
 
-	it('is INACTIVE when the canvas was not opened from a queue', () => {
+	it('is INACTIVE and renders NO strip when the canvas was not opened from a queue', () => {
 		// No project → the corpus browser opened this canvas. Rendering "0 / 0" there advertises a
-		// feature that does not apply.
-		expect(streamPosition(stream, 'c', null).active).toBe(false);
-	});
+		// feature that does not apply, and a filmstrip of someone's claimed items would be unrelated
+		// to what is on screen.
+		const at = streamPosition(stream, 'c', null);
 
-	it('is INACTIVE for an item outside the stream, even inside a project', () => {
-		expect(streamPosition(stream, 'b', 'bind86').active).toBe(false);
+		expect(at.active).toBe(false);
+		expect(at.items).toEqual([]);
 	});
 
 	it('offers no prev at the FIRST item and no next at the LAST', () => {
@@ -154,20 +156,6 @@ describe('the FILMSTRIP renders the very list the arrows step through', () => {
 		const at = streamPosition(stream, 'b', 'bind86');
 
 		expect(at.active).toBe(false);
-		expect(at.items.map((t) => t.task_id)).toEqual(['a', 'c', 'e']);
-	});
-
-	it('renders NO strip when there is no queue behind this canvas', () => {
-		// No project → the corpus browser opened it. A filmstrip of someone's claimed items would be
-		// unrelated to what is on screen.
-		expect(streamPosition(stream, 'c', null).items).toEqual([]);
-	});
-
-	it('names the open item and its queue, so a tile can mark itself active and build its href', () => {
-		const at = streamPosition(stream, 'c', 'bind86');
-
-		expect(at.taskId).toBe('c');
-		expect(at.projectId).toBe('bind86');
 		expect(at.items.map((t) => t.task_id)).toEqual(['a', 'c', 'e']);
 	});
 });

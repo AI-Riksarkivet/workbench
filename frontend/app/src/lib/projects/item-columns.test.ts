@@ -14,13 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import * as v from 'valibot';
 
-import {
-	corpusText,
-	datasetShortNames,
-	labelText,
-	mediaText,
-	predictedLabels,
-} from './item-columns.ts';
+import { corpusText, datasetShortNames, mediaText, predictedLabels } from './item-columns.ts';
 import { TaskDetailSchema } from '#lib/api/projects.types.ts';
 import type { TaskDetail } from '#lib/api/projects.types.ts';
 
@@ -40,7 +34,7 @@ function task(over: Partial<TaskDetail> = {}): TaskDetail {
 }
 
 describe('the prediction must SURVIVE the wire schema', () => {
-	it('decodes a task carrying a prediction', () => {
+	it('decodes a task carrying a prediction, keeping the SERVER-stamped source', () => {
 		// The defect. The server returns the whole task document (list_project_tasks spreads `**doc`),
 		// so `prediction` is on the wire — but valibot's `v.object` strips what it does not declare,
 		// in silence. Every bulk-applied label was invisible in the queue that reviews it.
@@ -54,18 +48,7 @@ describe('the prediction must SURVIVE the wire schema', () => {
 		});
 
 		expect(decoded.prediction?.[0]?.label).toBe('letter');
-	});
-
-	it('keeps the SERVER-stamped source, so suggested work is distinguishable from drawn work', () => {
-		const decoded = v.parse(TaskDetailSchema, {
-			task_id: 't1',
-			project_id: 'p1',
-			state: 'unassigned',
-			source: { kind: 'chunks', keys: ['k'] },
-			media: { kind: 'image' },
-			prediction: [{ shape_type: 'tag', label: 'letter', source: 'bulk' }],
-		});
-
+		// The source tells suggested work from drawn work.
 		expect(decoded.prediction?.[0]?.source).toBe('bulk');
 	});
 
@@ -99,7 +82,7 @@ describe('the label column', () => {
 			],
 		});
 
-		expect(labelText(t)).toBe('letter, stamp');
+		expect(predictedLabels(t)).toEqual(['letter', 'stamp']);
 	});
 
 	it('de-duplicates a label repeated across shapes', () => {
@@ -110,7 +93,7 @@ describe('the label column', () => {
 			],
 		});
 
-		expect(labelText(t)).toBe('stamp');
+		expect(predictedLabels(t)).toEqual(['stamp']);
 	});
 
 	it('drops shapes with no label rather than rendering a blank entry', () => {
@@ -118,7 +101,7 @@ describe('the label column', () => {
 			prediction: [{ shape_type: 'bbox' }, { shape_type: 'tag', label: 'letter' }],
 		});
 
-		expect(labelText(t)).toBe('letter');
+		expect(predictedLabels(t)).toEqual(['letter']);
 	});
 });
 

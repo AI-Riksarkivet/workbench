@@ -914,10 +914,6 @@ async def _sent(lakehouse: StandInLakehouse, door: str) -> bool:
     return len(lakehouse.applied(door)) >= 1
 
 
-async def _applied(lakehouse: StandInLakehouse, door: str, count: int) -> bool:
-    return len(lakehouse.applied(door)) >= count
-
-
 async def _failed(store: AnnotatorStore, project_id: str) -> bool:
     return (await _state(store, project_id)).state is ProjectState.PUBLISH_FAILED
 

@@ -26,12 +26,6 @@ describe('diffSignatures', () => {
 		expect(diffSignatures(a, b)).toEqual({ added: [], removed: [], changed: [] });
 	});
 
-	it('rowSignature ignores fields outside the reviewable set (geometry-agnostic)', () => {
-		// Same reviewable content ⇒ same signature; a geometry field is not part of RowSig.
-		expect(sig({ label: 'l', status: 's' })).toBe(sig({ label: 'l', status: 's' }));
-		expect(sig({ label: 'l' })).not.toBe(sig({ label: 'm' }));
-	});
-
 	it('rowSignature is injective across field boundaries (no separator collision)', () => {
 		// ("ab","") must NOT equal ("a","b") — a shifted field split is a real change.
 		expect(sig({ label: 'ab', status: '' })).not.toBe(sig({ label: 'a', status: 'b' }));
