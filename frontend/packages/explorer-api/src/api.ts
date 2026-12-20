@@ -1249,6 +1249,8 @@ export const GraphStatusSchema = v.object({
 	relations: v.pipe(v.number(), v.integer()),
 	mentions: v.pipe(v.number(), v.integer()),
 	videos: v.pipe(v.number(), v.integer()),
+	/** What the bounded read of the graph's tables left out, or null when it was built from every row. */
+	cut: v.nullable(v.string()),
 });
 export type GraphStatus = v.InferOutput<typeof GraphStatusSchema>;
 

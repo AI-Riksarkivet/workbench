@@ -519,10 +519,11 @@ media:
     # The viewer divides its memory limit into ONE budget (`workbench.media.memory`, from the limit below through the
     # downward API) and refuses to start with values that do not fit it, naming the bound. Reserved first: its own
     # ~320 MiB; `answerBytes`, the answers it keeps (the atlas's points, derived views, the knowledge graph's engine,
-    # pages of rows), the least recently asked dropped first; `derivedBuilds` x 352 MiB, a cold derived view's build
-    # (`viewer.core.config.DERIVED_BUILD_BYTES`: measured 2026-12-07 with the image's allocator settings over 1,000,000
-    # rows, one build at a time, at the structure bounds every build thins its read to and says so, at most a graph
-    # +301 MiB, a parent tree +249 MiB, a path tree +231 MiB and an atlas +68 MiB), a build past them refused with 503
+    # pages of rows), the least recently asked dropped first; `derivedBuilds` x 352 MiB, a cold derived build, a set-up view's or the
+    # knowledge graph's engine (`viewer.core.config.DERIVED_BUILD_BYTES`: measured 2026-12-07 with the image's allocator
+    # settings over 1,000,000 rows, one build at a time, at the structure bounds every build thins its read to and says
+    # so, at most a graph +301 MiB, a parent tree +249 MiB, a path tree +231 MiB and an atlas +68 MiB; the knowledge
+    # graph's engine +163 MiB at its 96 MiB read, `docs/design/data-path.md` §6), a build past them refused with 503
     # and Retry-After;
     # and 256 MiB for the one sorted page read at a time; 16 MiB for its own session (signed media cells); and 0.5 MiB
     # for each (caller, source) pair it may keep (`workbench.media.memory.PAIR_BYTES`: 64 callers on each source, the

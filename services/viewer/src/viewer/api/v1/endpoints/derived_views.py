@@ -31,6 +31,7 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
+from viewer.api.dependencies import derived_slots
 from viewer.api.security import READS_DATASET, CallerDep, CurrentSubject, SettingsDep
 from viewer.api.v1.endpoints.datasets import TableParam, table_at
 from viewer.api.v1.endpoints.signed_media import media_links
@@ -67,7 +68,6 @@ from viewer.services.plain_rows import ColumnView, columns_of, page_of_rowids
 from viewer.services.signed_media import SignedBlob
 from viewer.services.waveform import Derive, StoppedWaiting, UnreadableMedia, peaks_table
 from workbench.arrow_answers import arrow_answer, arrow_body
-from workbench.build_slots import BuildSlots
 from workbench.derived_media import DERIVE_LINK_SECONDS
 from workbench.exceptions import NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseCaller
@@ -104,12 +104,6 @@ class _Opened(BaseModel):
     #: The dataset as a key names it (`workbench.lancekit.answers.dataset_of`).
     named: str
     declared: str
-
-
-def _slots(state: AppState, settings: ViewerSettings) -> BuildSlots:
-    if not isinstance(state.derived_slots, BuildSlots):
-        state.derived_slots = BuildSlots("derived view", settings.derived_builds)
-    return state.derived_slots
 
 
 async def _open(state: AppState, caller: LakehouseCaller, dataset_id: str, table: str, version: int | None) -> _Opened:
@@ -157,7 +151,7 @@ async def _answer(
     Raises:
         BuildsBusy: A heavy build is cold and every slot is taken (503 with Retry-After).
     """
-    slots = _slots(state, settings)
+    slots = await derived_slots(state, settings)
     try:
         return await state.answers.get_or_build_async(
             _key(table, read, picks),

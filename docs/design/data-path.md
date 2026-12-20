@@ -126,9 +126,11 @@ a new table version refetches only the chunks of the fragments it changed (§8).
 
 ### 1.5 Graph and tree
 
-1. Viewer: the knowledge graph reads four whole tables with `to_table()` into an in-memory Cypher engine
-   (`viewer/api/v1/endpoints/graph.py`) and answered `{nodes, edges}` as JSON; a plain table's graph and tree are
-   `ds.take` over an evenly spaced sample, then `to_pylist`, then strict JSON (`viewer/services/derived_views.py`).
+1. Viewer: the knowledge graph reads its four tables, every column, through `ds.take` over an evenly spaced sample past
+   `STRUCTURE_ROWS` rows each, the four within one deadline and one `READ_BYTES` of values together, in one of the
+   derived build slots, into an in-memory Cypher engine (`viewer/api/v1/endpoints/graph.py`), its status saying what
+   the read left out (`cut`), and answered `{nodes, edges}` as JSON; a plain table's graph and tree are `ds.take` over an
+   evenly spaced sample, then `to_pylist`, then strict JSON (`viewer/services/derived_views.py`).
 2. Browser: JSON → per-node JS objects for d3-force → `Float32Array` x, y, size and a `Uint32Array` of edge pairs
    (`app/graph/force-layout.ts`) → re-packed per attribute → `writeBytes` (`app/graph/gpu-graph.svelte`).
 3. Tree: JSON → DOM/SVG treemap (no GPU).
@@ -397,7 +399,17 @@ the derived views, stopped when the last caller leaves. Every caller waiting on 
 failure; a failure is kept nowhere, so the next ask builds again.
 
 The knowledge graph's engine is counted as the four tables it is built over plus the node and edge tables derived from
-them. Measured 2026-12-19 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the media image's allocator
+them. The four are read as every derived read is (`derived_views.read_spread`): at most `STRUCTURE_ROWS` (1,000,000)
+rows of each, evenly spaced past it, the four within one `DEADLINE_SECONDS` and one `READ_BYTES` (96 MiB) of values
+together, in the order entities, relationships, mentions, chunks (what the graph draws before what an entity's panel
+lists), each table's read handed what the reads before it hold; a deadline passed before any row is read is a 503,
+and a graph built from less than every row says which tables were read in part, how many rows, and why, in its
+status's `cut`. A cold build takes one of the viewer's derived build slots (503 with Retry-After when none is free),
+whose 352 MiB it fits: measured 2026-12-20 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the
+default allocator) on four tables past the bound together (230 MiB of values: 400,000
+entities, 600,000 relationships, 1,500,000 mentions, 400,000 chunks of 200 characters), the build read 96 MiB and
+stopped in the mentions, and the process stood +163 MiB at its peak and after it (the read, the node and edge tables
+derived from it, which share most of its buffers, each mention's document alone copied, and the engine). Measured 2026-12-19 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the media image's allocator
 settings), over four 2,000,000-row tables read from Lance with `to_table()` (442 MiB of buffers, text ids as the graph's
 are): `CypherEngine(config, tables)` copies nothing (resident memory +31 to +32 MiB at the build in three runs, the
 Arrow pool +1 MiB; the tables' buffers stay alive while the engine does, and are freed with it), and the entity door's

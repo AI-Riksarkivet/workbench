@@ -2088,6 +2088,10 @@ Bun.serve({
 				relations: built ? graphOf(dataset).edges.length : 0,
 				mentions: 11,
 				videos: 3,
+				cut:
+					fault === 'sampled'
+						? 'relationships 2,000 of 9,000 rows read; the read stopped at 96 MiB of values'
+						: null,
 			});
 		}
 		if (url.pathname === '/api/graph/subgraph' && req.method === 'GET') {

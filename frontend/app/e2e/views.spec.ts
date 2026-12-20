@@ -8,12 +8,13 @@ import { expect as baseExpect, test, callsOf, person, signIn } from './session';
 // with none only after the app has started (`adapterAnswersLate`): the panels that draw with WebGPU refuse plainly and
 // fetch nothing they cannot draw, and everything that does not draw still works. `webgpu.spec.ts` runs the renderers.
 
-/** Make one viewer door fail, or answer that nothing is built there, for this person only. */
+/** Make one viewer door fail, answer that nothing is built there, answer slowly, or (the graph's status) answer a
+ *  graph built from part of its tables, for this person only. */
 async function fault(
 	page: Page,
 	who: MockIdentity,
 	path: string,
-	kind: 'fail' | 'unbuilt' | 'slow' | 'clear',
+	kind: 'fail' | 'unbuilt' | 'slow' | 'sampled' | 'clear',
 ) {
 	const params = new URLSearchParams({ sub: who.sub, path, kind });
 	await page.request.post(`${EDGE}/api/viewer/__fault?${params}`);
@@ -265,6 +266,21 @@ test('a failed atlas or graph read is tried again, and the panel works once it a
 	// The graph is usable again: its search finds an entity.
 	await page.getByRole('combobox', { name: 'Search entities' }).fill('fleet');
 	await expect(page.getByRole('option', { name: /The fleet/ })).toBeVisible();
+
+	// A graph built from part of its tables says what was left out, and is no less usable.
+	await fault(page, who, '/api/graph/status', 'sampled');
+	await page.reload();
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Not all of the graph was read' }),
+	).toHaveText(
+		'Not all of the graph was read: relationships 2,000 of 9,000 rows read; the read stopped at 96 MiB of values.',
+	);
+	await page.getByRole('combobox', { name: 'Search entities' }).fill('fleet');
+	await expect(page.getByRole('option', { name: /The fleet/ })).toBeVisible();
+	await page.getByRole('combobox', { name: 'Search entities' }).fill('nowhere at all');
+	await expect(
+		page.getByRole('option', { name: 'No entity matches among the entities read.' }),
+	).toBeVisible();
 });
 
 test('another dataset’s graph is that dataset’s, and a late answer for the first is not drawn on it', async ({

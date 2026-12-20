@@ -298,7 +298,9 @@
 												aria-selected="false"
 												class="text-muted-foreground px-2 py-1.5 text-sm"
 											>
-												No entity matches.
+												{status.current?.cut
+													? 'No entity matches among the entities read.'
+													: 'No entity matches.'}
 											</li>
 										{/each}
 									</ul>
@@ -361,6 +363,12 @@
 							trail={g.trail}
 							onNavigate={(id) => (id ? g.selectEntity(id) : g.loadOverview())}
 						/>
+
+						{#if status.current?.cut}
+							<p class="text-muted-foreground text-xs" role="status">
+								Not all of the graph was read: {status.current.cut}.
+							</p>
+						{/if}
 
 						{#if g.cypherOpen}
 							<div class="flex items-start gap-2">

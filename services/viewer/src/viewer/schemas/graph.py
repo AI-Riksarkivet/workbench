@@ -12,10 +12,13 @@ from pydantic import BaseModel
 
 
 class GraphStatusResponse(BaseModel):
-    """Row counts for the explorer's empty-state / header, or ``built: false``."""
+    """Row counts of the graph as built, for the explorer's empty-state / header, or ``built: false``."""
 
     built: bool
     entities: int = 0
     relations: int = 0
     mentions: int = 0
     videos: int = 0
+    #: What the bounded read of the four tables left out (which tables, how many of their rows, and why), or ``None``
+    #: when the graph was built from every row.
+    cut: str | None = None

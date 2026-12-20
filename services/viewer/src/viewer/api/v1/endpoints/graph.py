@@ -5,10 +5,13 @@ the descriptor's ``graph`` capability (its value IS the entities table name);
 the three sibling tables are derived by replacing its ``entities`` suffix with
 ``chunks`` / ``mentions`` / ``relationships`` (the KG adapter's naming
 contract). A single :class:`lance_csr.CypherEngine` is built over pyarrow
-snapshots of the four tables and kept in the pod's answers (`workbench.lancekit.answers`), keyed by
+snapshots of the four tables, read as every derived read is (`viewer.services.derived_views.read_spread`: at most
+``STRUCTURE_ROWS`` rows of each, evenly spaced past it, the four within one deadline and one ``READ_BYTES`` of values
+together, in one of the viewer's derived build slots), and kept in the pod's answers (`workbench.lancekit.answers`), keyed by
 the four tables as read — so a KG rebuild is picked up without a
 server restart (the key changes), while repeat requests reuse the
-engine and a cold build for one dataset never blocks a read of another. Every endpoint returns ``built: false`` when the capability is
+engine and a cold build for one dataset never blocks a read of another. A graph built from less than every row says so
+on its status (``cut``); a mention naming a chunk the read left out joins none. Every endpoint returns ``built: false`` when the capability is
 undeclared or any table is absent.
 
 The engine is handed Arrow tables, never a URI or storage options: the tables are the caller's own opens, and an engine
@@ -36,9 +39,11 @@ from fastapi import APIRouter, Query, Response
 from lance_csr import CypherEngine, GraphConfig
 from pydantic import BaseModel, ConfigDict
 
+from viewer.api.dependencies import DerivedSlotsDep
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.schemas.graph import GraphStatusResponse
-from viewer.services.derived_views import DEADLINE_SECONDS
+from viewer.services.derived_views import DEADLINE_SECONDS, STRUCTURE_ROWS, Budget, ReadExtent, budget, read_spread
+from viewer.services.plain_rows import ROW_ID, quote_column
 from workbench.arrow_answers import CLOSED_TEXT, arrow_answer, compute, constant, key_of, part, take_matching, with_metadata
 from workbench.lancekit import capability_tables
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, keyed_reads, not_modified, request_digest, table_bytes
@@ -49,6 +54,7 @@ from workbench.media.state import AppState, dataset_handle
 if TYPE_CHECKING:
     import lance
 
+    from workbench.build_slots import BuildSlots
     from workbench.lancekit.descriptor import Declared
     from workbench.lancekit.registry import DatasetHandle
 
@@ -181,11 +187,13 @@ class _GraphResources(BaseModel):
     n_mentions: int
     n_videos: int
     clip_title_column: str | None
-    #: What it holds, counted against the pod's one answer budget (`workbench.lancekit.answers`): the four tables, which
-    #: the engine keeps alive without copying them (measured on lance-csr 0.20.0 over 2,000,000-row tables, 442 MiB of
-    #: buffers: +32 MiB resident at the build, the Arrow pool +1 MiB, and +126 MiB at most after 20 entities' queries,
-    #: `docs/design/data-path.md` §6), and the two derived from them, which share their buffers (663 MiB counted there),
-    #: so the count is over, never under.
+    #: What the bounded read left out of the four tables, as a person reads it, or ``None`` when every row was read.
+    cut: str | None
+    #: What it holds, counted against the pod's one answer budget (`workbench.lancekit.answers`): the four tables as read,
+    #: at most ``READ_BYTES`` of values together, which the engine keeps alive without copying them (measured on
+    #: lance-csr 0.20.0 over 2,000,000-row tables, 442 MiB of buffers: +32 MiB resident at the build, the Arrow pool
+    #: +1 MiB, and +126 MiB at most after 20 entities' queries, `docs/design/data-path.md` §6), and the two derived from
+    #: them, which share most of their buffers, so the count is over, never under.
     size: int
 
 
@@ -202,14 +210,44 @@ def _clip_title_column(declared: Declared) -> str | None:
     return column
 
 
-def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, lance.LanceDataset]) -> _GraphResources:
-    files = {
-        "Entity": names.entities,
-        "Chunk": names.chunks,
-        "MENTIONS": names.mentions,
-        "RELATIONSHIP": names.relationships,
-    }
-    tables = {label: opened[name].to_table() for label, name in files.items()}
+#: The graph's four tables by the label the engine knows each by, and the word a person reads it as, in the order they
+#: are read and so spend the one byte budget: what the graph draws (entities, then their relationships) before what an
+#: entity's panel lists (its mentions, then the chunks, whose text is most of the bytes).
+_LABELS: Final = (("Entity", "entities"), ("RELATIONSHIP", "relationships"), ("MENTIONS", "mentions"), ("Chunk", "chunks"))
+
+
+def _read_tables(names: _KgTables, opened: dict[str, lance.LanceDataset], within: Budget) -> tuple[dict[str, pa.Table], str | None]:
+    """The four tables, each read whole or as an even sample of at most :data:`STRUCTURE_ROWS` rows, every column of
+    each (the console reads any property), the four within ``within`` and one ``READ_BYTES`` of values together; and
+    what the reads left out, or ``None``.
+
+    Raises:
+        ServiceUnavailableError: The deadline passed before a single row of any table was read.
+    """
+    files = {"Entity": names.entities, "Chunk": names.chunks, "MENTIONS": names.mentions, "RELATIONSHIP": names.relationships}
+    tables: dict[str, pa.Table] = {}
+    extents: dict[str, ReadExtent] = {}
+    held = 0
+    for label, word in _LABELS:
+        ds = opened[files[label]]
+        read, extents[word] = read_spread(ds, {f.name: quote_column(f.name) for f in ds.schema}, STRUCTURE_ROWS, within=within, held=held)
+        held += read.nbytes
+        tables[label] = read.drop_columns([ROW_ID])
+    return tables, _left_out(extents)
+
+
+def _left_out(extents: dict[str, ReadExtent]) -> str | None:
+    """What the reads in ``extents`` left out, as a person reads it: each table read in part, then why."""
+    short = {word: extent for word, extent in extents.items() if extent.sampled}
+    if not short:
+        return None
+    tables = ", ".join(f"{word} {extent.read:,} of {extent.total:,} rows" for word, extent in short.items())
+    why = dict.fromkeys(extent.cut or f"a table is read as an even sample of at most {STRUCTURE_ROWS:,} rows" for extent in short.values())
+    return f"{tables} read; {'; '.join(why)}"
+
+
+def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, lance.LanceDataset], within: Budget) -> _GraphResources:
+    tables, cut = _read_tables(names, opened, within)
     cfg = (
         GraphConfig.builder()
         .node_table("Entity", _ENTITY_ID_COL)
@@ -222,7 +260,9 @@ def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, 
 
     chunks, mentions, relationships = tables["Chunk"], tables["MENTIONS"], tables["RELATIONSHIP"]
     # Each mention's document (the chunk it names), then how many distinct documents name each entity.
-    docs = take_matching(mentions, key_of(mentions, [_MENTION_TARGET_COL]), chunks, key_of(chunks, [_CHUNK_ID_COL])).column(_CHUNK_DOC_COL)
+    # Only the document column is taken, so a mention copies its chunk's document and never its text.
+    found = take_matching(mentions, key_of(mentions, [_MENTION_TARGET_COL]), chunks.select([_CHUNK_DOC_COL]), key_of(chunks, [_CHUNK_ID_COL]))
+    docs = found.column(_CHUNK_DOC_COL)
     named = pa.table({"e": mentions.column(_MENTION_SOURCE_COL), "d": docs}).filter(compute("is_valid", docs))
     videos = named.group_by("e").aggregate([("d", "count_distinct")])
     entities = tables["Entity"].select([_ENTITY_ID_COL, _ENTITY_NAME_COL, _ENTITY_TYPE_COL, _ENTITY_MENTIONS_COL])
@@ -241,6 +281,7 @@ def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, 
         n_mentions=mentions.num_rows,
         n_videos=len(compute("unique", chunks.column(_CHUNK_DOC_COL))),
         clip_title_column=_clip_title_column(handle.declared),
+        cut=cut,
         size=sum(table_bytes(t) for t in [*tables.values(), nodes, rels]),
     )
 
@@ -254,12 +295,14 @@ class _Engine(BaseModel):
     key: AnswerKey
 
     def door(self, if_none_match: str | None, *request: object) -> tuple[AnswerKey, Response | None]:
-        """The key of one door's answer from this engine, and the 304 where the browser holds it."""
-        key = AnswerKey(dataset=self.key.dataset, reads=self.key.reads, request=request_digest(self.key.request, *request))
+        """The key of one door's answer from this engine, and the 304 where the browser holds it. What the build's read
+        left out is part of it: a deadline makes the same tables' build depend on how fast they were read, so an answer
+        from a build that read more is never taken for one the browser holds."""
+        key = AnswerKey(dataset=self.key.dataset, reads=self.key.reads, request=request_digest(self.key.request, self.res.cut, *request))
         return key, not_modified(key, if_none_match)
 
 
-def _resources(state: AppState, handle: DatasetHandle) -> _Engine | None:
+def _resources(state: AppState, handle: DatasetHandle, slots: BuildSlots) -> _Engine | None:
     """The pod's graph engine and lookups for the caller's dataset, or ``None`` if the graph isn't built.
 
     Existence is asked of the catalog per request (not read off the descriptor's startup
@@ -269,7 +312,11 @@ def _resources(state: AppState, handle: DatasetHandle) -> _Engine | None:
     Every table the engine is built from is opened AS THE CALLER before anything kept is served (a refusal propagates),
     and the versions of all four key it (`workbench.lancekit.answers`), so a write to any one builds it again. Kept in
     the pod's one answer budget and built once however many ask for it cold: a build for one dataset never blocks a read
-    of another.
+    of another. A cold build takes one of the viewer's derived build slots for its read and its build; the callers that
+    ask while it is built wait for it and take none.
+
+    Raises:
+        BuildsBusy: The engine is cold and every derived build slot is taken (503 with Retry-After).
     """
     names = _kg_tables(handle.declared)
     if names is None:
@@ -278,7 +325,12 @@ def _resources(state: AppState, handle: DatasetHandle) -> _Engine | None:
     if not all(handle.has_table(n) for n in all_names):
         return None
     opened, key = keyed_reads(handle, all_names, "graph-engine")
-    res = state.answers.get_or_build(key, lambda: _build_resources(handle, names, opened), lambda built: built.size)
+
+    def build() -> _GraphResources:
+        with slots.acquire():
+            return _build_resources(handle, names, opened, budget())
+
+    res = state.answers.get_or_build(key, build, lambda built: built.size)
     return _Engine(res=res, key=key)
 
 
@@ -295,9 +347,9 @@ def _not_built(*parts: str) -> Response:
 
 
 @router.get("/status", dependencies=[READS_DATASET])
-def get_status(caller: CallerDep, state: StateDep, dataset: DatasetParam = None) -> GraphStatusResponse:
+def get_status(caller: CallerDep, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None) -> GraphStatusResponse:
     """Row counts for the explorer header, or ``built: false`` if the KG is absent."""
-    engine = _resources(state, dataset_handle(state, dataset, caller))
+    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
     if engine is None:
         return GraphStatusResponse(built=False)
     res = engine.res
@@ -307,6 +359,7 @@ def get_status(caller: CallerDep, state: StateDep, dataset: DatasetParam = None)
         relations=res.rels.num_rows,
         mentions=res.n_mentions,
         videos=res.n_videos,
+        cut=res.cut,
     )
 
 
@@ -318,11 +371,11 @@ class CypherRequest(BaseModel):
 
 
 @router.post("/cypher", dependencies=[READS_DATASET])
-def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, dataset: DatasetParam = None) -> Response:
+def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None) -> Response:
     """Run arbitrary read Cypher: one Arrow IPC stream, the engine's answer as it is, ``built`` and ``error`` in the
     metadata; an invalid query, a write and a query past :data:`QUERY_SECONDS` answer no columns with their ``error``
     (HTTP 200)."""
-    engine = _resources(state, dataset_handle(state, dataset, caller))
+    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
     if engine is None:
         return _not_built()
     res = engine.res
@@ -348,10 +401,12 @@ def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, dataset:
 
 
 @router.get("/search", dependencies=[READS_DATASET])
-def search_entities(caller: CallerDep, q: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
+def search_entities(
+    caller: CallerDep, q: str, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None
+) -> Response:
     """Entity-name substring matches (top 10 by mention count): one Arrow IPC stream of the entities' rows with their
     ``videos``, ``built`` in the metadata, tagged by the tables the engine was built over. ``q`` never hits Cypher."""
-    engine = _resources(state, dataset_handle(state, dataset, caller))
+    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
     if engine is None:
         return _not_built()
     needle = q.strip().lower()
@@ -474,7 +529,9 @@ _ENTITY_PARTS: Final = (("clips", _clips), ("neighbors", _neighbors), ("cooccur"
 
 
 @router.get("/entity/{entity_id}", dependencies=[READS_DATASET])
-def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
+def get_entity(
+    caller: CallerDep, entity_id: str, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None
+) -> Response:
     """An entity's row, its clips, its relationship neighbours and its co-occurrences: four Arrow parts, ``entity`` (no
     row for an unknown or malformed id, and then no others), ``clips``, ``neighbors`` and ``cooccur``, ``built`` on the
     first.
@@ -485,7 +542,7 @@ def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: Data
     browser asks again rather than keep it. The Cypher preset strings are corpus content pending descriptor-ization
     (they name the KG writer contract's columns, no corpus schema).
     """
-    engine = _resources(state, dataset_handle(state, dataset, caller))
+    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
     if engine is None:
         return _not_built("entity", "clips", "neighbors", "cooccur")
     key, unchanged = engine.door(if_none_match, "entity", entity_id)
@@ -515,6 +572,7 @@ def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: Data
 def get_subgraph(
     caller: CallerDep,
     state: StateDep,
+    slots: DerivedSlotsDep,
     entity_id: str | None = None,
     # DECLARED, not clamped: `max(1, min(limit, _MAX_LIMIT))` below is the real bound and the
     # schema never said so.
@@ -530,7 +588,7 @@ def get_subgraph(
     relationship among them). With one → that entity plus its 1-hop relationship
     neighbourhood.
     """
-    engine = _resources(state, dataset_handle(state, dataset, caller))
+    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
     if engine is None:
         return _not_built("nodes", "edges")
     limit = max(1, min(limit, _MAX_LIMIT))

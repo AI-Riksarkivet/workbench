@@ -219,9 +219,13 @@ def _take(ds: lance.LanceDataset, positions: list[int], projection: dict[str, st
     return ds.take(positions, columns=projection)
 
 
-def read_spread(ds: lance.LanceDataset, projection: dict[str, str], cap: int, *, within: Budget) -> tuple[pa.Table, ReadExtent]:
+def read_spread(ds: lance.LanceDataset, projection: dict[str, str], cap: int, *, within: Budget, held: int = 0) -> tuple[pa.Table, ReadExtent]:
     """``projection`` and the row id of at most ``cap`` rows of ``ds``: all of them when the table holds no more, else the
     rows at evenly spaced positions, read a chunk at a time while ``within`` allows.
+
+    ``held`` is what earlier reads of the same build already hold: it counts against :data:`READ_BYTES`, so several
+    tables read for one build share one byte budget, and once any row was read a deadline cuts this read rather than
+    refusing it.
 
     Raises:
         Abandoned: Nobody waits for the read any more.
@@ -232,24 +236,24 @@ def read_spread(ds: lance.LanceDataset, projection: dict[str, str], cap: int, *,
     positions = np.arange(total, dtype=np.int64) if total <= cap else (np.arange(cap, dtype=np.int64) * total) // cap
     parts: list[pa.Table] = []
     cut: str | None = None
-    start, held, step = 0, 0, min(FIRST_CHUNK_ROWS, CHUNK_ROWS)
+    start, own, step = 0, 0, min(FIRST_CHUNK_ROWS, CHUNK_ROWS)
     while start < len(positions):
         if within.cancelled.is_set():
             raise Abandoned
         if within.reading_expired():
-            if not parts:
+            if not parts and not held:
                 raise ServiceUnavailableError(f"this table did not answer within {DEADLINE_SECONDS * READ_SHARE:g} s; try again")
             cut = f"the read stopped after {DEADLINE_SECONDS * READ_SHARE:g} s"
             break
-        if held >= READ_BYTES:
+        if held + own >= READ_BYTES:
             cut = f"the read stopped at {_size(READ_BYTES)} of values"
             break
         part = _take(ds, positions[start : start + step].tolist(), wanted)
         parts.append(part)
         start += step
-        held += part.nbytes
-        width = max(1, held // max(1, sum(p.num_rows for p in parts)))
-        step = max(1, min(CHUNK_ROWS, CHUNK_BYTES // width, (READ_BYTES - held) // width + 1))
+        own += part.nbytes
+        width = max(1, own // max(1, sum(p.num_rows for p in parts)))
+        step = max(1, min(CHUNK_ROWS, CHUNK_BYTES // width, (READ_BYTES - held - own) // width + 1))
     table = _plain_strings(pa.concat_tables(parts) if parts else _take(ds, [], wanted))
     return table, ReadExtent(total=total, read=table.num_rows, sampled=total > len(positions) or cut is not None, cut=cut)
 

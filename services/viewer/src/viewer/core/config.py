@@ -41,7 +41,8 @@ class ViewerSettings(GovernedMediaSettings):
     #: viewer reaches as itself (`WORKBENCH_SECRET_STORE_*`). Unset, the signing door answers 503.
     media_link_transit: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_./-]*$", alias="VIEWER_MEDIA_LINK_TRANSIT")
     media_link_key: str = Field(default="media-links", pattern=r"^[a-z0-9][a-z0-9_.-]*$", alias="VIEWER_MEDIA_LINK_KEY")
-    #: How many views set up on a table nobody stamped are built at once (`workbench.build_slots`): each is bounded
+    #: How many derived builds run at once (`workbench.build_slots`): a view set up on a table nobody stamped, and a
+    #: stamped dataset's knowledge-graph engine built cold (`viewer.api.v1.endpoints.graph`). Each is bounded
     #: (`viewer.services.derived_views`) and reserved :data:`DERIVED_BUILD_BYTES` of the pod's memory budget, and a build
     #: past this many is refused with 503 and Retry-After. The chart sets it from `media.viewer.derivedBuilds`.
     derived_builds: int = Field(default=1, ge=1, le=8, alias="VIEWER_DERIVED_BUILDS")
