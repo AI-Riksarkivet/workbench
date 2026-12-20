@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import re
-import socket
 import subprocess
 import sys
 import time
@@ -28,6 +27,7 @@ from scripts.seed_demo_corpus import DOCUMENTS, seed
 from search.core.config import SearchSettings
 from search.main import create_search_app
 from tests.arrow_answer import read_table
+from tests.loopback import free_port, listens
 from tests.media_catalog import lake, lakehouse_dir
 from workbench.media.lifespan import make_media_state
 
@@ -37,32 +37,43 @@ PAGE = DOCUMENTS[0]["pages"][1]
 
 
 @pytest.fixture
-def stand_in() -> Iterator[str]:
-    """The model stand-in, served on a loopback port by its own entry point, as the dev estate runs it."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    process = subprocess.Popen(  # noqa: S603 - argv is the interpreter and a module of this repository
-        [sys.executable, "-m", "annotator.model_endpoint.stand_in"],
-        cwd=ROOT,
-        env={**os.environ, "MODEL_STAND_IN_HOST": "127.0.0.1", "MODEL_STAND_IN_PORT": str(port)},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    address = f"http://127.0.0.1:{port}"
-    try:
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                httpx.get(f"{address}/v1/models", timeout=1)
-                break
-            except httpx.TransportError:
-                assert time.monotonic() < deadline, "the stand-in did not answer within 30 s"
+def stand_in(tmp_path: Path) -> Iterator[str]:
+    """The model stand-in, served on a loopback port by its own entry point, as the dev estate runs it.
+
+    The entry point takes its port as a number, so it is started on a free one and counted as started once that very
+    process listens on it (`tests.loopback`); one that found the port taken by another process ends, and is started
+    again on another port, at most three times."""
+    failures: list[str] = []
+    for attempt in range(3):
+        port = free_port()
+        log = tmp_path / f"stand-in-{attempt}.log"
+        process = subprocess.Popen(  # noqa: S603 - argv is the interpreter and a module of this repository
+            [sys.executable, "-m", "annotator.model_endpoint.stand_in"],
+            cwd=ROOT,
+            env={**os.environ, "MODEL_STAND_IN_HOST": "127.0.0.1", "MODEL_STAND_IN_PORT": str(port)},
+            stdout=subprocess.DEVNULL,
+            stderr=log.open("wb"),
+        )
+        address = f"http://127.0.0.1:{port}"
+        try:
+            deadline = time.monotonic() + 30
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    # Any answer (a call with no token is a 401), but an answer alone may be another worker's server
+                    # on the port this one could not bind.
+                    httpx.get(f"{address}/v1/models", timeout=1)
+                    if listens(process.pid, port):
+                        yield address
+                        return
+                except httpx.TransportError:
+                    pass
                 time.sleep(0.1)
-        yield address
-    finally:
-        process.terminate()
-        process.wait(timeout=10)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=10)
+        failures.append(log.read_text(errors="replace")[-2000:] or f"no answer at {address} within 30 s")
+    raise RuntimeError(f"the stand-in did not start: {failures}")
 
 
 def _words(text: str) -> set[str]:

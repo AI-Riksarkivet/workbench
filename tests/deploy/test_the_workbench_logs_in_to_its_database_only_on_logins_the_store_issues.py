@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import subprocess
 import time
 from collections.abc import Iterator
@@ -40,7 +39,7 @@ from annotator.projects.models import ProjectState, TaskState
 from annotator.state.migrate import migrate
 from tests.identity import ServiceAccountIssuer
 from tests.openbao import OpenBaoServer, WorkbenchStore, openbao_binary
-from tests.openfga import openfga_binary
+from tests.openfga import OpenFgaServer, openfga_binary
 from tests.postgres import PostgresServer, postgres_tree, server_env
 from viewer.core.config import ViewerSettings
 from workbench.descriptors import PostgresDescriptors
@@ -286,18 +285,12 @@ def test_the_workbench_serves_on_issued_logins_and_its_roles_take_no_password(
     assert refused_logins == {values["migrator"]: True, values["annotator"]: True, values["reader"]: True}
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
 def test_openfga_serves_on_a_password_the_store_rotates(
     database: PostgresServer, openbao: OpenBaoServer, cluster: ServiceAccountIssuer, tmp_path: Path
 ) -> None:
     url = f"postgresql://{{{{username}}}}:{{{{password}}}}@127.0.0.1:{database.port}/annotator?sslmode=disable"
     store = WorkbenchStore(openbao, cluster, databases={"annotator": url})
-    server: subprocess.Popen[bytes] | None = None
+    server: OpenFgaServer | None = None
     sidecar: subprocess.Popen[bytes] | None = None
     try:
         values = _provision(database, store, tmp_path)
@@ -354,25 +347,13 @@ def test_openfga_serves_on_a_password_the_store_rotates(
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "PGPASSFILE": str(pgpass)}
         binary = openfga_binary()
         subprocess.run([binary, "migrate", "--datastore-engine=postgres", f"--datastore-uri={uri}"], env=env, check=True, capture_output=True)  # noqa: S603
-        http = _free_port()
-        server = subprocess.Popen(  # noqa: S603 - argv is a literal around the pinned binary
-            [
-                binary, "run", "--datastore-engine=postgres", f"--datastore-uri={uri}", f"--http-addr=127.0.0.1:{http}",
-                f"--grpc-addr=127.0.0.1:{_free_port()}", "--playground-enabled=false", "--metrics-enabled=false",
-                "--log-level=warn", "--datastore-conn-max-lifetime=1s", "--datastore-conn-max-idle-time=1s",
-            ],
+        server = OpenFgaServer(
+            binary,
+            tmp_path,
+            datastore=("--datastore-engine=postgres", f"--datastore-uri={uri}", "--datastore-conn-max-lifetime=1s", "--datastore-conn-max-idle-time=1s"),
             env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=(tmp_path / "openfga.log").open("wb"),
-        )  # fmt: skip
-        api = f"http://127.0.0.1:{http}"
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            try:
-                if httpx.get(f"{api}/healthz", timeout=1).status_code == 200:
-                    break
-            except httpx.TransportError:
-                time.sleep(0.1)
+        )
+        api = server.url
         before = httpx.post(f"{api}/stores", json={"name": "before-rotation"}, timeout=10).status_code
         # The store sets a password out of schedule, as on a restart of its own: the server's next login is refused
         # until the running sidecar reads the new one.
@@ -394,10 +375,11 @@ def test_openfga_serves_on_a_password_the_store_rotates(
         )
         retired = _refused(database, values["fga"], second, values["fga"])
     finally:
-        for process in (server, sidecar):
-            if process is not None:
-                process.terminate()
-                process.wait(timeout=10)
+        if server is not None:
+            server.close()
+        if sidecar is not None:
+            sidecar.terminate()
+            sidecar.wait(timeout=10)
         store.close()
 
     # The store's rotation queue ticks every 5 s, so a rotation lands up to that past its ttl, and the read one second
@@ -405,7 +387,7 @@ def test_openfga_serves_on_a_password_the_store_rotates(
     assert scheduled_after < 12, (scheduled_after, (tmp_path / "pgpass.log").read_text()[-2000:])
     assert before == 201
     assert first and second and first != second, (tmp_path / "pgpass.log").read_text()[-2000:]
-    assert after == [201, 201, 201], (tmp_path / "openfga.log").read_text()[-2000:]
+    assert after == [201, 201, 201], server.log.read_text()[-2000:]
     assert (first_refused, second_admitted, retired) == (True, True, True)
 
 

@@ -25,7 +25,7 @@ import pytest
 from fastapi import FastAPI, Response
 from lance import blob_array, blob_field
 
-from tests.derive_service import free_port, served
+from tests.loopback import listening, served
 from tests.media_catalog import lakehouse_dir, write_table
 from tests.openbao import WorkbenchStore
 from viewer.core.config import DERIVE_READS, ViewerSettings, get_viewer_settings
@@ -114,19 +114,17 @@ def held(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[tuple[httpx.C
     descriptor = {"identity": {"key_fields": ["doc_id"]}, "document": {"table": "docs", "media_blob": "media", "kind": "audio", "mime": "mime"}}
     write_table(catalog, ["wh", "sound", "docs"], docs, descriptor=descriptor)
     stand_in = _HeldDerive()
-    derive_port, viewer_port = free_port(), free_port()
-    settings = ViewerSettings.model_validate(
-        {**lakehouse_dir(catalog), **secret_store.viewer(tmp_path), "VIEWER_DERIVE_URL": f"http://127.0.0.1:{derive_port}"}
-    )
-    viewer = create_viewer_app(settings)
-    viewer.dependency_overrides[get_viewer_settings] = lambda: settings
-    with (
-        served(stand_in.app, derive_port),
-        served(viewer, viewer_port),
-        httpx.Client(base_url=f"http://127.0.0.1:{viewer_port}", timeout=60) as client,
-    ):
-        yield client, stand_in
-        stand_in.gate.set()
+    with listening() as derive_socket, served(stand_in.app, derive_socket) as derive_url:
+        settings = ViewerSettings.model_validate({**lakehouse_dir(catalog), **secret_store.viewer(tmp_path), "VIEWER_DERIVE_URL": derive_url})
+        viewer = create_viewer_app(settings)
+        viewer.dependency_overrides[get_viewer_settings] = lambda: settings
+        with (
+            listening() as viewer_socket,
+            served(viewer, viewer_socket) as viewer_url,
+            httpx.Client(base_url=viewer_url, timeout=60) as client,
+        ):
+            yield client, stand_in
+            stand_in.gate.set()
 
 
 def _doc(doc: str, read: str) -> str:

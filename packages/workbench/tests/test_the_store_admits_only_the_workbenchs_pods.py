@@ -12,9 +12,6 @@ token file a projection mounts, and the kubelet's rotation of that file is the n
 from __future__ import annotations
 
 import asyncio
-import socket
-import threading
-import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -22,11 +19,11 @@ from pathlib import Path
 import grpc
 import httpx
 import pytest
-import uvicorn
 import yaml
 
 from scripts.issuer_mirror import MirrorSettings, create_app
 from tests.identity import API_AUDIENCE, ServiceAccountIssuer
+from tests.loopback import listening, served, url_of
 from tests.openfga import OpenFgaServer, openfga_binary
 from workbench.exceptions import ServiceUnavailableError
 from workbench.governed import fga
@@ -41,32 +38,20 @@ LISTED = "workbench-annotator"
 UNLISTED = "workbench-stranger"
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
 @pytest.fixture
 def mirror(cluster: ServiceAccountIssuer, tmp_path: Path) -> Iterator[str]:
     """The fixture's issuer mirror on a loopback port, fetching with its own pod's token for the API server's audience."""
     token = cluster.project(tmp_path / "mirror" / "token", "workbench-openfga-issuer-mirror", audience=API_AUDIENCE)
-    port = _free_port()
-    url = f"http://127.0.0.1:{port}"
-    settings = MirrorSettings.model_validate(
-        {"WORKBENCH_ISSUER_MIRROR_UPSTREAM": cluster.address, "WORKBENCH_ISSUER_MIRROR_PUBLIC_URL": url, "WORKBENCH_ISSUER_MIRROR_TOKEN_FILE": str(token)}
-    )
-    server = uvicorn.Server(uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        if not thread.is_alive() or time.monotonic() > deadline:
-            raise RuntimeError("the issuer mirror did not start")
-        time.sleep(0.01)
-    yield url
-    server.should_exit = True
-    thread.join(timeout=10)
+    with listening() as sock:
+        settings = MirrorSettings.model_validate(
+            {
+                "WORKBENCH_ISSUER_MIRROR_UPSTREAM": cluster.address,
+                "WORKBENCH_ISSUER_MIRROR_PUBLIC_URL": url_of(sock),
+                "WORKBENCH_ISSUER_MIRROR_TOKEN_FILE": str(token),
+            }
+        )
+        with served(create_app(settings), sock) as url:
+            yield url
 
 
 @pytest.fixture

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import os
 import signal
-import socket
 import subprocess
 import sys
 import textwrap
@@ -28,6 +27,8 @@ from pathlib import Path
 
 import httpx
 import pytest
+
+from tests.loopback import listening
 
 
 #: uvicorn's own bound on the drain, passed explicitly so "exits within its graceful timeout" has a number.
@@ -165,53 +166,48 @@ class _Server:
         return True
 
 
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
 @contextmanager
 def _uvicorn(tmp_path: Path, loop: str, source: str = _APP) -> Generator[_Server]:
     (tmp_path / "armed_app.py").write_text(source, encoding="utf-8")
-    port = _free_port()
     env = {key: value for key, value in os.environ.items() if not key.startswith(("WORKBENCH_", "OTEL_"))}
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "armed_app:app",
-            "--app-dir",
-            str(tmp_path),
-            "--port",
-            str(port),
-            "--loop",
-            loop,
-            "--timeout-graceful-shutdown",
-            str(_GRACEFUL_S),
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=env,
-    )
-    server = _Server(proc, port)
-    try:
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                httpx.get(server.url("/ping"), timeout=1)
-                break
-            except httpx.TransportError:
-                if proc.poll() is not None or time.monotonic() > deadline:
-                    raise AssertionError(f"uvicorn never served: {server.lines}") from None
-                time.sleep(0.1)
-        yield server
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait()
+    # The socket listens from here to the end, inherited by uvicorn, so no other test can take its port (`tests.loopback`).
+    with listening() as sock:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "armed_app:app",
+                "--app-dir",
+                str(tmp_path),
+                f"--fd={sock.fileno()}",
+                "--loop",
+                loop,
+                "--timeout-graceful-shutdown",
+                str(_GRACEFUL_S),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+            pass_fds=(sock.fileno(),),
+        )
+        server = _Server(proc, sock.getsockname()[1])
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    httpx.get(server.url("/ping"), timeout=1)
+                    break
+                except httpx.TransportError:
+                    if proc.poll() is not None or time.monotonic() > deadline:
+                        raise AssertionError(f"uvicorn never served: {server.lines}") from None
+                    time.sleep(0.1)
+            yield server
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
 
 
 @_EVERY_LOOP

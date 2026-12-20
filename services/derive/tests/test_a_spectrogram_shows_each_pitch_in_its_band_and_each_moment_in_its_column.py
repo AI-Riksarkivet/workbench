@@ -29,8 +29,9 @@ from lance import blob_array, blob_field
 from pydantic import BaseModel, ConfigDict
 
 from tests.arrow_answer import read_table
-from tests.derive_service import free_port, served, viewer_and_derive
+from tests.derive_service import viewer_and_derive
 from tests.identity import ServiceAccountIssuer
+from tests.loopback import listening, served
 from tests.media_catalog import lakehouse_dir, write_table
 from tests.media_door_gate import MediaDoorGate
 from tests.openbao import WorkbenchStore
@@ -122,12 +123,13 @@ def served_pair(tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAc
     docs = pa.table({"doc_id": list(media), "media": blob_array(list(media.values())), "mime": ["audio/wav"] * len(media)}, schema=schema)
     descriptor = {"identity": {"key_fields": ["doc_id"]}, "document": {"table": "docs", "media_blob": "media", "kind": "audio", "mime": "mime"}}
     write_table(catalog, ["wh", "sound", "docs"], docs, descriptor=descriptor)
-    gate, port = MediaDoorGate(), free_port()
-    # One decode at a time, so a build held at the gate holds `derive`'s only slot.
-    derive_env = {"DERIVE_MEDIA_URL": f"http://127.0.0.1:{port}", "DERIVE_DECODES": "1"}
-    with served(gate.app, port), viewer_and_derive({**lakehouse_dir(catalog), **secret_store.viewer(tmp_path)}, cluster, tmp_path, derive_env) as pair:
-        gate.target = f"{str(pair.viewer.base_url).rstrip('/')}/api/signed-media"
-        yield _Served(viewer=pair.viewer, gate=gate)
+    gate = MediaDoorGate()
+    with listening() as sock, served(gate.app, sock) as gate_url:
+        # One decode at a time, so a build held at the gate holds `derive`'s only slot.
+        derive_env = {"DERIVE_MEDIA_URL": gate_url, "DERIVE_DECODES": "1"}
+        with viewer_and_derive({**lakehouse_dir(catalog), **secret_store.viewer(tmp_path)}, cluster, tmp_path, derive_env) as pair:
+            gate.target = f"{str(pair.viewer.base_url).rstrip('/')}/api/signed-media"
+            yield _Served(viewer=pair.viewer, gate=gate)
 
 
 def _cells(tile: dict[str, object]) -> np.ndarray:

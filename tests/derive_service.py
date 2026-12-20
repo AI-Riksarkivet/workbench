@@ -18,22 +18,20 @@ import os
 import socket
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Final
 
 import httpx
-import uvicorn
-from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict
 
 from derive.config import DeriveSettings
 from scripts.issuer_mirror import MirrorSettings
 from scripts.issuer_mirror import create_app as create_mirror
 from tests.identity import API_AUDIENCE, ServiceAccountIssuer
+from tests.loopback import listening, served, url_of
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 
@@ -43,30 +41,6 @@ DERIVE_AUDIENCE: Final = "workbench-derive"
 #: The viewer's ServiceAccount, the one subject `derive` admits.
 VIEWER_ACCOUNT: Final = "workbench-viewer"
 VIEWER_SUBJECT: Final = f"system:serviceaccount:workbench:{VIEWER_ACCOUNT}"
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
-@contextmanager
-def served(app: FastAPI, port: int) -> Generator[str]:
-    """``app`` under uvicorn on the loopback ``port``, its lifespan run, until the block ends."""
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        if not thread.is_alive() or time.monotonic() > deadline:
-            raise RuntimeError(f"{app.title} did not start on {port}")
-        time.sleep(0.01)
-    try:
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        server.should_exit = True
-        thread.join(timeout=15)
 
 
 #: uvicorn's own command line, run with an at-fork hook in the serving process first: the hook appends a line to the file
@@ -83,26 +57,27 @@ uvicorn.main.main()
 
 
 @contextmanager
-def served_derive(settings: Mapping[str, str], port: int, at_fork_marker: Path) -> Generator[str]:
+def served_derive(settings: Mapping[str, str], sock: socket.socket, at_fork_marker: Path) -> Generator[str]:
     """`derive` under uvicorn (its default event loop, as the pod's command runs it) in a process of its own on the
-    loopback ``port``, its environment ``settings`` (validated here first, so a wrong one fails the test rather than the
-    process), until the block ends; a child it forks appends to ``at_fork_marker`` (:data:`_LAUNCH`)."""
+    listening loopback ``sock`` it inherits (`tests.loopback`), its environment ``settings`` (validated here first, so a
+    wrong one fails the test rather than the process), until the block ends; a child it forks appends to
+    ``at_fork_marker`` (:data:`_LAUNCH`)."""
     DeriveSettings.model_validate(settings)
-    command = [sys.executable, "-c", _LAUNCH, str(at_fork_marker), "derive.main:app", "--host", "127.0.0.1", f"--port={port}", "--log-level=warning"]
-    server = subprocess.Popen(command, env={**os.environ, **settings})  # noqa: S603 - the suite's own interpreter and arguments
-    address = f"http://127.0.0.1:{port}"
+    command = [sys.executable, "-c", _LAUNCH, str(at_fork_marker), "derive.main:app", f"--fd={sock.fileno()}", "--log-level=warning"]
+    server = subprocess.Popen(command, env={**os.environ, **settings}, pass_fds=(sock.fileno(),))  # noqa: S603 - the suite's own interpreter and arguments
+    address = url_of(sock)
     try:
         deadline = time.monotonic() + 30
         while True:
             if server.poll() is not None:
-                raise RuntimeError(f"derive ended with status {server.returncode} before it listened on {port}")
+                raise RuntimeError(f"derive ended with status {server.returncode} before it answered on {address}")
             try:
                 if httpx.get(f"{address}/readyz", timeout=1).status_code == 200:
                     break
             except httpx.TransportError:
                 pass
             if time.monotonic() > deadline:
-                raise RuntimeError(f"derive was not ready on {port} within 30 s")
+                raise RuntimeError(f"derive was not ready on {address} within 30 s")
             time.sleep(0.05)
         yield address
     finally:
@@ -137,38 +112,38 @@ def viewer_and_derive(
 ) -> Generator[Pair]:
     """The viewer on ``viewer_env`` (which signs media links: `tests.openbao.WorkbenchStore.viewer`) and `derive` on
     ``derive_env`` beside the wiring, each on its own socket, with the issuer mirror `derive` reads the keys from."""
-    mirror_port, viewer_port, derive_port = free_port(), free_port(), free_port()
-    forked = tmp_path / "derive-forked"
-    mirror_url, viewer_url, derive_url = (f"http://127.0.0.1:{port}" for port in (mirror_port, viewer_port, derive_port))
-    mirror_token = cluster.project(tmp_path / "mirror" / "token", "workbench-openfga-issuer-mirror", audience=API_AUDIENCE)
-    viewer_token = cluster.project(tmp_path / "derive-identity" / "token", VIEWER_ACCOUNT, audience=DERIVE_AUDIENCE)
-    mirror = create_mirror(
-        MirrorSettings.model_validate(
-            {
-                "WORKBENCH_ISSUER_MIRROR_UPSTREAM": cluster.address,
-                "WORKBENCH_ISSUER_MIRROR_PUBLIC_URL": mirror_url,
-                "WORKBENCH_ISSUER_MIRROR_TOKEN_FILE": str(mirror_token),
-            }
+    with ExitStack() as stack:
+        # Each socket listens from here to the end, so no other test can take its port (`tests.loopback`).
+        mirror_socket, viewer_socket, derive_socket = sockets = [stack.enter_context(listening()) for _ in range(3)]
+        mirror_url, viewer_url, derive_url = (url_of(sock) for sock in sockets)
+        forked = tmp_path / "derive-forked"
+        mirror_token = cluster.project(tmp_path / "mirror" / "token", "workbench-openfga-issuer-mirror", audience=API_AUDIENCE)
+        viewer_token = cluster.project(tmp_path / "derive-identity" / "token", VIEWER_ACCOUNT, audience=DERIVE_AUDIENCE)
+        mirror = create_mirror(
+            MirrorSettings.model_validate(
+                {
+                    "WORKBENCH_ISSUER_MIRROR_UPSTREAM": cluster.address,
+                    "WORKBENCH_ISSUER_MIRROR_PUBLIC_URL": mirror_url,
+                    "WORKBENCH_ISSUER_MIRROR_TOKEN_FILE": str(mirror_token),
+                }
+            )
         )
-    )
-    derive_settings = {
-        "DERIVE_MEDIA_URL": f"{viewer_url}/api/signed-media",
-        "DERIVE_CALLER_ISSUER": cluster.issuer,
-        "DERIVE_CALLER_KEYS_URL": mirror_url,
-        "DERIVE_CALLER_KEYS_ALLOW_HTTP": "true",
-        "DERIVE_AUDIENCE": DERIVE_AUDIENCE,
-        "DERIVE_CALLERS": VIEWER_SUBJECT,
-        # The suite runs its services with sign-in off by default; `derive` here verifies its callers as in a cluster.
-        "WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED": "false",
-        **(derive_env or {}),
-    }
-    viewer_settings = ViewerSettings.model_validate({**viewer_env, "VIEWER_DERIVE_URL": derive_url, "VIEWER_DERIVE_TOKEN_FILE": str(viewer_token)})
-    viewer = create_viewer_app(viewer_settings)
-    viewer.dependency_overrides[get_viewer_settings] = lambda: viewer_settings
-    with (
-        served(mirror, mirror_port),
-        served_derive(derive_settings, derive_port, forked),
-        served(viewer, viewer_port),
-        httpx.Client(base_url=viewer_url, timeout=60) as client,
-    ):
+        derive_settings = {
+            "DERIVE_MEDIA_URL": f"{viewer_url}/api/signed-media",
+            "DERIVE_CALLER_ISSUER": cluster.issuer,
+            "DERIVE_CALLER_KEYS_URL": mirror_url,
+            "DERIVE_CALLER_KEYS_ALLOW_HTTP": "true",
+            "DERIVE_AUDIENCE": DERIVE_AUDIENCE,
+            "DERIVE_CALLERS": VIEWER_SUBJECT,
+            # The suite runs its services with sign-in off by default; `derive` here verifies its callers as in a cluster.
+            "WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED": "false",
+            **(derive_env or {}),
+        }
+        viewer_settings = ViewerSettings.model_validate({**viewer_env, "VIEWER_DERIVE_URL": derive_url, "VIEWER_DERIVE_TOKEN_FILE": str(viewer_token)})
+        viewer = create_viewer_app(viewer_settings)
+        viewer.dependency_overrides[get_viewer_settings] = lambda: viewer_settings
+        stack.enter_context(served(mirror, mirror_socket))
+        stack.enter_context(served_derive(derive_settings, derive_socket, forked))
+        stack.enter_context(served(viewer, viewer_socket))
+        client = stack.enter_context(httpx.Client(base_url=viewer_url, timeout=60))
         yield Pair(viewer=client, derive=derive_url, cluster=cluster, viewer_token=viewer_token, forked=forked)

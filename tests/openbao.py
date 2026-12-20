@@ -23,7 +23,6 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
-import socket
 import subprocess
 import time
 import uuid
@@ -34,16 +33,11 @@ import httpx
 import yaml
 
 from tests.identity import ServiceAccountIssuer
+from tests.loopback import free_port
 
 
 CLIENT_FILE = Path(__file__).resolve().parent.parent / "deploy" / "openbao-client.yaml"
 CLIENT_ID = "workbench"
-
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 def openbao_binary() -> str:
@@ -65,7 +59,7 @@ class OpenBaoServer:
         self.root_token = secrets.token_hex(16)
         failures: list[str] = []
         for attempt in range(3 if port is None else 1):
-            chosen = port or _free_port()
+            chosen = port or free_port()
             log = workdir / f"openbao-{attempt}.log"
             process = subprocess.Popen(  # noqa: S603 - argv is a literal around the pinned binary
                 [binary, "server", "-dev", f"-dev-root-token-id={self.root_token}", f"-dev-listen-address=127.0.0.1:{chosen}", "-dev-no-store-token"],

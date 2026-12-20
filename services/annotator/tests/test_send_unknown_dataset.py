@@ -12,7 +12,6 @@ unreachable catalog is a REST door on a port nothing listens on.
 
 from __future__ import annotations
 
-import socket
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,6 +28,7 @@ from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.projects.models import AnnotationProject, ProjectState, Task
 from annotator.state.store import AnnotatorStore
 from annotator.state.task_query import SortOrder, TaskFilter, TaskSort
+from tests.loopback import refusing
 from tests.media_catalog import lakehouse_dir, lakehouse_rest, write_table
 from workbench.media.config import MediaSettings
 from workbench.media.deps import get_state
@@ -159,12 +159,10 @@ def test_an_items_version_is_kept_only_when_its_table_has_it(
 def test_an_unverifiable_catalog_refuses_the_send_and_writes_nothing(state_app: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch) -> None:
     """Whether the sender may read what they send is a check, and a check that did not run proves nothing: the send fails
     closed (503) and is tried again once the catalog answers."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        closed = probe.getsockname()[1]
-    unreachable = MediaSettings.model_validate({**lakehouse_rest(f"http://127.0.0.1:{closed}")})
-
-    r, held = _send(state_app, unreachable, _items("lake~acme$anything"))
+    # Held bound and not listening for the send, so the connection is refused and no other test can take the port.
+    with refusing() as closed:
+        unreachable = MediaSettings.model_validate({**lakehouse_rest(f"http://127.0.0.1:{closed}")})
+        r, held = _send(state_app, unreachable, _items("lake~acme$anything"))
 
     assert r.status_code == 503, r.text
     assert held == []

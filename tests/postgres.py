@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import signal
-import socket
 import subprocess
 import time
 import uuid
@@ -22,11 +21,7 @@ from pathlib import Path
 
 import psycopg
 
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+from tests.loopback import free_port, listens
 
 
 def postgres_tree() -> Path:
@@ -43,7 +38,9 @@ def server_env(tree: Path) -> dict[str, str]:
 
 
 class PostgresServer:
-    """One PostgreSQL process over a fresh data directory; a port another worker took in between is retried."""
+    """One PostgreSQL process over a fresh data directory. PostgreSQL takes only a port number, so it is started on a
+    free one and counted as started once that very process listens on it (`tests.loopback`): a server that found the port
+    taken by another process ends, and is started again on another port, at most three times."""
 
     user = "postgres"
 
@@ -64,7 +61,7 @@ class PostgresServer:
         )
         failures: list[str] = []
         for attempt in range(3):
-            port = _free_port()
+            port = free_port()
             log = workdir / f"postgres-{attempt}.log"
             process = subprocess.Popen(  # noqa: S603 - argv is a literal around the pinned binary
                 [
@@ -95,8 +92,11 @@ class PostgresServer:
             while process.poll() is None and time.monotonic() < deadline:
                 try:
                     with psycopg.connect(host="127.0.0.1", port=port, user=self.user, password=password, dbname="postgres", connect_timeout=1):
-                        self._process, self.port = process, port
-                        return
+                        # An answer alone may be another worker's server on the port this one could not bind.
+                        if listens(process.pid, port):
+                            self._process, self.port = process, port
+                            return
+                    time.sleep(0.05)
                 except psycopg.OperationalError:
                     time.sleep(0.05)
             process.kill()

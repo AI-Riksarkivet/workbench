@@ -19,7 +19,6 @@ import json
 import os
 import secrets
 import shutil
-import socket
 import subprocess
 import threading
 import time
@@ -36,18 +35,13 @@ from botocore.config import Config
 from botocore.credentials import Credentials
 
 from tests.identity import API_AUDIENCE, CLUSTER_ISSUER, ServiceAccountIssuer
+from tests.loopback import free_port
 
 
 CLIENT_FILE: Final = Path(__file__).resolve().parent.parent / "deploy" / "lakehouse-client.yaml"
 #: The audience the store's STS takes a ServiceAccount token for (rask's store, `rask-object-store`).
 STORE_AUDIENCE: Final = "rask-object-store"
 REGION: Final = "us-east-1"
-
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 def rustfs_binary() -> str:
@@ -127,7 +121,7 @@ class RustfsServer:
         (workdir / "secret").write_text(self._root[1])
         failures: list[str] = []
         for attempt in range(3):
-            port = _free_port()
+            port = free_port()
             volume = workdir / f"data-{attempt}"
             volume.mkdir()
             log = workdir / f"rustfs-{attempt}.log"

@@ -12,7 +12,6 @@ address is the live run's (`docs/PUBLISHED-LABELS.md` § Reading it).
 from __future__ import annotations
 
 import asyncio
-import socket
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -29,6 +28,7 @@ from annotator.projects.lakehouse import CatalogPublisher
 from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, encode_batch
 from annotator.projects.saga import PublishRun
 from tests.identity import LAKEHOUSE_AUDIENCE, READER_SUBJECT, Provider
+from tests.loopback import free_port
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from workbench.lancekit.catalog import connect_catalog
 
@@ -55,24 +55,36 @@ def lakehouse(tmp_path: Path) -> Iterator[StandInLakehouse]:
         yield running
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+def _signing_in(provider: Provider, lakehouse: StandInLakehouse, out: Path) -> tuple[subprocess.Popen[str], str]:
+    """The script started and waiting for the person's sign-in: the process and the address it says to sign in at.
+
+    The script takes its redirect's port as a number (the client registers it), so it is started on a free one; one that
+    another process took before the script bound it ends the script with errno 98 before it says where to sign in, and
+    it is started again on another port, at most three times (`tests.loopback`)."""
+    failures: list[str] = []
+    for _ in range(3):
+        port = free_port()
+        provider.reader_redirect = f"http://127.0.0.1:{port}/callback"
+        command = [sys.executable, "-m", "scripts.read_published", "--catalog", lakehouse.url, "--table", TABLE]
+        command += ["--issuer", provider.address, "--port", str(port), "--audience-scope", f"audience:server:client_id:{LAKEHOUSE_AUDIENCE}"]
+        command += ["--out", str(out), "--no-browser"]
+        reader = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)  # noqa: S603 - the test's own command
+        assert reader.stderr is not None
+        line = reader.stderr.readline()
+        if line.startswith("Sign in at: "):
+            return reader, line.removeprefix("Sign in at: ").strip()
+        _, stderr = reader.communicate(timeout=30)
+        failures.append(line + stderr)
+        if "Address already in use" not in stderr:
+            break
+    raise AssertionError(f"the script never asked for a sign-in: {failures}")
 
 
 def test_a_person_signs_in_with_pkce_and_reads_a_whole_publish(lakehouse: StandInLakehouse, tmp_path: Path) -> None:
     provider = Provider("dex")
-    port = _free_port()
-    provider.reader_redirect = f"http://127.0.0.1:{port}/callback"
     out = tmp_path / "labels.parquet"
-    command = [sys.executable, "-m", "scripts.read_published", "--catalog", lakehouse.url, "--table", TABLE]
-    command += ["--issuer", provider.address, "--port", str(port), "--audience-scope", f"audience:server:client_id:{LAKEHOUSE_AUDIENCE}"]
-    command += ["--out", str(out), "--no-browser"]
     try:
-        reader = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)  # noqa: S603 - the test's own command
-        assert reader.stderr is not None
-        address = reader.stderr.readline().removeprefix("Sign in at: ").strip()
+        reader, address = _signing_in(provider, lakehouse, out)
         # The person's browser: it follows the provider's redirect to the script's loopback.
         httpx.get(address, follow_redirects=True, timeout=30).raise_for_status()
         stdout, stderr = reader.communicate(timeout=60)

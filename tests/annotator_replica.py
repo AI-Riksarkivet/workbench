@@ -30,6 +30,7 @@ from annotator.api.v1.endpoints import tasks as task_doors
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.main import live_hub
 from annotator.state.store import AnnotatorStore
+from tests.loopback import listening, url_of
 from tests.media_catalog import lakehouse_dir
 from workbench.exceptions import register_handlers
 from workbench.governed import fga
@@ -120,33 +121,33 @@ def create() -> FastAPI:
     )
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
 @contextmanager
 def served_replica(state_env: Mapping[str, str], lakehouse: str, store: Store) -> Generator[httpx.Client]:
     """A replica in a process of its own under uvicorn, on ``state_env``'s database, until the block ends: a client of
-    its socket, ready once the replica listens on the database's channel (its lifespan waits for that before it serves)."""
-    port = _free_port()
+    its socket, ready once the replica listens on the database's channel (its lifespan waits for that before it serves).
+    Its socket listens from here to the end, inherited by the process, so no other test can take its port (`tests.loopback`)."""
+    with listening() as sock, _replica(state_env, lakehouse, store, sock) as client:
+        yield client
+
+
+@contextmanager
+def _replica(state_env: Mapping[str, str], lakehouse: str, store: Store, sock: socket.socket) -> Generator[httpx.Client]:
     env = {**os.environ, **state_env, "TEST_REPLICA_LAKEHOUSE": lakehouse, "TEST_REPLICA_FGA": store.model_dump_json()}
-    command = [sys.executable, "-m", "uvicorn", "--factory", "tests.annotator_replica:create", "--host", "127.0.0.1", f"--port={port}", "--log-level=warning"]
-    server = subprocess.Popen(command, env=env)  # noqa: S603 - the suite's own interpreter and arguments
-    address = f"http://127.0.0.1:{port}"
+    command = [sys.executable, "-m", "uvicorn", "--factory", "tests.annotator_replica:create", f"--fd={sock.fileno()}", "--log-level=warning"]
+    server = subprocess.Popen(command, env=env, pass_fds=(sock.fileno(),))  # noqa: S603 - the suite's own interpreter and arguments
+    address = url_of(sock)
     try:
         deadline = time.monotonic() + ARRIVES_WITHIN
         while True:
             if server.poll() is not None:
-                raise RuntimeError(f"the replica ended with status {server.returncode} before it listened on {port}")
+                raise RuntimeError(f"the replica ended with status {server.returncode} before it answered on {address}")
             try:
                 httpx.get(f"{address}/projects/none/live", headers={PERSON_HEADER: "nobody"}, timeout=1)
                 break
             except httpx.TransportError:
                 pass
             if time.monotonic() > deadline:
-                raise RuntimeError(f"the replica did not listen on {port} within {ARRIVES_WITHIN:.0f} s")
+                raise RuntimeError(f"the replica did not answer on {address} within {ARRIVES_WITHIN:.0f} s")
             time.sleep(0.05)
         with httpx.Client(base_url=address, timeout=ARRIVES_WITHIN) as client:
             yield client

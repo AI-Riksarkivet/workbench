@@ -11,19 +11,16 @@ import os
 import socket
 import subprocess
 from collections.abc import Iterator
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
 
+from tests.loopback import refusing
+
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ("uv", "bun", "dagger", "prek")
-
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 @pytest.fixture
@@ -42,15 +39,19 @@ def test_make_local_with_a_port_taken_names_it_and_builds_nothing(taken: int, tm
     for tool in TOOLS:
         (tools / tool).write_text(f'#!/bin/sh\necho {tool} >> "{called}"\nexit 1\n')
         (tools / tool).chmod(0o755)
-    env = os.environ | {
-        "PATH": f"{tools}:{os.environ['PATH']}",
-        "EDGE_PORT": str(taken),
-        **{name: str(_free_port()) for name in ("VIEWER_PORT", "SEARCH_PORT", "ANNOTATOR_PORT", "STATE_PORT", "MODEL_PORT")},
-        "PID_FILE": str(tmp_path / "stack.pid"),
-        "TMPDIR": str(tmp_path),
-    }
-
-    run = subprocess.run(["make", "-C", str(ROOT), "local"], env=env, capture_output=True, text=True, timeout=60, check=False)  # noqa: S607 - make from PATH
+    names = ("VIEWER_PORT", "SEARCH_PORT", "ANNOTATOR_PORT", "STATE_PORT", "MODEL_PORT")
+    # The other ports held bound and not listening for the run: distinct (two equal would be refused as a clash before
+    # the busy edge is named), free in the script's eyes, and taken by no other test meanwhile.
+    with ExitStack() as held:
+        ports = [held.enter_context(refusing()) for _ in names]
+        env = os.environ | {
+            "PATH": f"{tools}:{os.environ['PATH']}",
+            "EDGE_PORT": str(taken),
+            **{name: str(port) for name, port in zip(names, ports, strict=True)},
+            "PID_FILE": str(tmp_path / "stack.pid"),
+            "TMPDIR": str(tmp_path),
+        }
+        run = subprocess.run(["make", "-C", str(ROOT), "local"], env=env, capture_output=True, text=True, timeout=60, check=False)  # noqa: S607 - make from PATH
 
     assert run.returncode != 0
     assert f"something already listens on port {taken} (edge)" in run.stderr
