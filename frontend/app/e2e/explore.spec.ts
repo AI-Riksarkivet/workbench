@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { textContrast } from './contrast';
 import { serveRecording } from './recording';
-import { expect, test, person, signIn } from './session';
+import { animationFrames, expect, test, person, signIn } from './session';
 import { EDGE } from './ports';
 
 // The explorer's features on the dataset page, on the built app: browsing before a search, the three
@@ -323,6 +323,16 @@ test('a thumbnail whose signed link expired is signed again and shown, not hidde
 	// The first loads of every image fail, so no expired link is in the document's image cache, which
 	// serves a URL it holds whatever its link's life.
 	await page.route('**/api/viewer/api/signed-media/*', (route) => route.abort());
+	// Every link signed, as the viewer answered it.
+	const signedLinks: string[] = [];
+	page.on('response', async (response) => {
+		if (response.request().method() !== 'POST' || !response.url().endsWith('/api/signed-media'))
+			return;
+		const answer = (await response.json().catch(() => null)) as {
+			urls?: { url: string | null }[];
+		} | null;
+		for (const { url } of answer?.urls ?? []) if (url !== null) signedLinks.push(url);
+	});
 	await page.goto('/datasets/lake~acme%24letters');
 	await searchFor(page, 'harbour');
 	await page.getByRole('button', { name: 'Grid', exact: true }).click();
@@ -332,7 +342,17 @@ test('a thumbnail whose signed link expired is signed again and shown, not hidde
 	// Every link signed so far has expired; in another layout the cards mount again and ask for them.
 	// The renewal answers a second late, as a busy viewer's may, so an expired link handed out would
 	// fail before its replacement arrives.
-	await page.waitForTimeout(2500);
+	await expect
+		.poll(
+			async () => {
+				const last = signedLinks.at(-1);
+				return last === undefined
+					? 0
+					: (await page.request.get(`${EDGE}/api/viewer${last}`)).status();
+			},
+			{ message: 'the last link signed is refused as expired' },
+		)
+		.toBe(403);
 	await page.route('**/api/viewer/api/signed-media', async (route) => {
 		await new Promise((done) => setTimeout(done, 1000));
 		await route.continue();
@@ -395,9 +415,14 @@ test('a dataset opened while another one is still loading is the one the page re
 	await expect(page.getByText('Browsing 3 documents')).toBeVisible();
 
 	const landed = page.waitForResponse('**/lake~acme%24notes/descriptor');
+	const notesRead = page.waitForEvent('requestfinished', (request) =>
+		request.url().endsWith('/lake~acme%24notes/descriptor'),
+	);
 	released();
 	await landed;
-	await page.waitForTimeout(100);
+	// The late answer read and handled, a frame later, before the page is asked to read again.
+	await notesRead;
+	await animationFrames(page, 2);
 	const browse = page.waitForRequest((req) => req.url().includes('/api/documents'));
 	await page.getByRole('button', { name: 'Refresh' }).click();
 	expect(new URL((await browse).url()).searchParams.get('dataset')).toBe('lake~acme$letters');

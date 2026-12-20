@@ -5,7 +5,10 @@
  * - `__workbenchShaders()`: every program built and every shader of the registry compiled on the app's device
  *   (`programs.ts`);
  * - `__workbenchViews()`: each open surface's view as its shaders read it, read back from the GPU buffer itself, named
- *   by the test id of its canvas or of the nearest element around it that has one.
+ *   by the test id of its canvas or of the nearest element around it that has one;
+ * - `__workbenchRests()`: how many times a canvas's view came to rest and the work it leaves to a rest was done (the
+ *   atlas's pictures laid out, `#lib/atlas/gpu-scatter.svelte`), so a test waits for the rest after a gesture rather
+ *   than for its delay.
  */
 import { checkShaders } from './programs.ts';
 import { Surface } from './surface.ts';
@@ -32,6 +35,17 @@ function readViews(): Promise<ViewReading[]> {
 	);
 }
 
+let rests = 0;
+
+/** A view came to rest and its rest's work was done. */
+export function rested(): void {
+	rests += 1;
+}
+
 export function installTestHooks(): void {
-	Object.assign(globalThis, { __workbenchShaders: checkShaders, __workbenchViews: readViews });
+	Object.assign(globalThis, {
+		__workbenchShaders: checkShaders,
+		__workbenchViews: readViews,
+		__workbenchRests: () => rests,
+	});
 }

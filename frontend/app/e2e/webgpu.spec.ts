@@ -4,7 +4,7 @@ import { EDGE } from './ports';
 import { png } from './png';
 import { asRecording, serveFilm } from './recording';
 import { storeReading } from './readings';
-import { expect, test, callsOf, person, signIn, watchCsp } from './session';
+import { animationFrames, expect, test, callsOf, person, signIn, watchCsp } from './session';
 
 // The atlas and the graph drawn by their WebGPU renderers, on Chromium's software adapter
 // (SwiftShader, `--enable-unsafe-webgpu`; the `webgpu` project in `playwright.config.ts`), under the
@@ -405,6 +405,9 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	await expect(page.getByText('Loading embedding map…')).toBeVisible();
 	await gotoInPage(page, '/datasets/lake~acme%24letters?panel=atlas');
 	await expect(page.getByText('60 pts')).toBeVisible();
+	const mapsAnswered = page.waitForEvent('requestfinished', (request) =>
+		/\/api\/atlas\/points\?dataset=lake%7Eacme%24maps/.test(request.url()),
+	);
 	answer();
 	await expect
 		.poll(async () =>
@@ -413,7 +416,9 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 			),
 		)
 		.toBe(true);
-	await page.waitForTimeout(500);
+	// The late answer reached the page and was handled (a frame later), on a page showing another dataset.
+	await mapsAnswered;
+	await animationFrames(page, 2);
 	await expect(page.getByText('60 pts')).toBeVisible();
 	const mapsChunks = async () =>
 		(await callsOf(page, who)).filter(
@@ -593,6 +598,9 @@ type AtlasStats = {
 	/** The camera the frame was drawn with: device pixels per data unit, among the rest. */
 	camera: { x: number; y: number; scale: number };
 };
+/** How many times a canvas's view came to rest and its rest's work was done (`#lib/gpu/core/test-hooks.ts`). */
+const rests = (page: Page): Promise<number> =>
+	page.evaluate(() => (window as unknown as { __workbenchRests: () => number }).__workbenchRests());
 const atlasStats = (page: Page): Promise<AtlasStats | undefined> =>
 	page.evaluate(() => (window as unknown as { __atlasStats?: AtlasStats }).__atlasStats);
 
@@ -774,8 +782,10 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	const canvas = page.locator('canvas').first();
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
-	// At the fit every point is below the size threshold: with the switch on, no picture is asked for.
-	await page.waitForTimeout(500);
+	// At the fit every point is below the size threshold: with the switch on, the rest lays nothing out and no picture
+	// is asked for.
+	await expect.poll(() => rests(page)).toBeGreaterThan(0);
+	expect((await atlasStats(page))?.thumbsWanted, 'pictures laid out at the fit').toBe(0);
 	expect((await callsOf(page, who)).filter((call) => call.path === '/api/signed-media')).toEqual(
 		[],
 	);
@@ -808,7 +818,8 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	const hidden = onScreen(camera, -40.5, -0.5);
 	await page.mouse.move(hidden.x, hidden.y);
 	await page.mouse.move(hidden.x + 1, hidden.y);
-	await page.waitForTimeout(500);
+	// The hover is asked at the next animation frame and its card shown in the same task: after two, none is shown.
+	await animationFrames(page, 2);
 	await expect(card).toHaveCount(0);
 	const picture = onScreen(camera, -41.5, -1.5);
 	await page.mouse.move(picture.x, picture.y);
@@ -819,9 +830,11 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	// the pointer, never the picture that was.
 	while ((await atlasStats(page))!.thumbsDrawn > 0) {
 		const before = (await atlasStats(page))!.camera.scale;
+		const restsBefore = await rests(page);
 		await page.mouse.wheel(0, 400);
 		await expect.poll(async () => (await atlasStats(page))?.camera.scale).toBeLessThan(before);
-		await page.waitForTimeout(300);
+		// The pictures are laid out again once the camera rests.
+		await expect.poll(() => rests(page)).toBeGreaterThan(restsBefore);
 	}
 	await expect(standsFor).toHaveCount(0);
 	await expect(card).toHaveCount(1);

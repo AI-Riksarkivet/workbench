@@ -104,6 +104,8 @@ test('the Rows and the Row panels showing one page of a table hold one copy of i
 }) => {
 	const who = person('Grace');
 	await signIn(context, who);
+	// The page's clock is the spec's to move past a read's freshness, rather than waiting it out.
+	await page.clock.install();
 	await page.goto('/datasets/archive~field%24survey?perf=1');
 	const rows = page.getByRole('region', { name: 'Rows' });
 	await expect(rows.getByRole('table').getByRole('row')).toHaveCount(5);
@@ -123,11 +125,11 @@ test('the Rows and the Row panels showing one page of a table hold one copy of i
 	// The page asked again a second later (past a read's freshness, `FRESH_MS`), after a search in between: the browser
 	// revalidates it by its ETag, the viewer answers 304, and the store keeps the one entry it holds for that version,
 	// decoding only the search's page.
-	await page.waitForTimeout(1_100);
+	await page.clock.fastForward(1_100);
 	await rows.getByRole('searchbox').fill('salt');
 	await rows.getByRole('searchbox').press('Enter');
 	await expect(rows.getByRole('table').getByRole('row')).toHaveCount(3);
-	await page.waitForTimeout(1_100);
+	await page.clock.fastForward(1_100);
 	const reread = page.waitForEvent('requestfinished', (req) => {
 		const url = new URL(req.url());
 		return url.pathname.endsWith('/rows') && !url.searchParams.has('q');

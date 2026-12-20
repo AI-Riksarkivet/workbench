@@ -269,7 +269,16 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
   `testing-python` and read `writing-python`'s `references/testing.md` (and `fastapi`'s testing reference for a FastAPI
   door). Integration tests through real collaborators (the app over HTTP, real pylance, moto, a real OpenFGA) are the
   keepers; a unit test earns its place only for a pure function's distinct branches. No test reads source text, an
-  AST, prose or file names: a code-shape rule belongs in ruff or nowhere. State the net test delta in each commit.
+  AST, prose or file names: a code-shape rule belongs in ruff or nowhere. State the net test delta in each commit
+  (§ Git). No test waits a fixed time: it waits for a condition (a locator, a surface's readiness attribute or test
+  hook, `expect.poll` on the real state, an event) or moves an injected clock (`page.clock`, a `clock=` the code takes);
+  oxlint refuses `waitForTimeout` in `e2e/`, and a wait that is itself what a test proves (nothing happens within a
+  stretch) carries an inline disable giving that reason.
+- **An agent's turn ends with a fast check** (`scripts/agent_check.sh`, the Stop hook in `.claude/settings.json`): on
+  the files the working tree changed against HEAD and the untracked ones git does not ignore, ruff, ruff format, ty,
+  oxlint, rsvelte-fmt, `vitest related` and the changed pytest files with the test files importing a changed module
+  (at most 12), under one lock per host and within 120 s, naming what the cap left unchecked; never Playwright or
+  Dagger. A failure is shown to the agent to fix (exit 2); the same failure shown twice lets it stop.
 - **No silent scope-cuts.** Say what you bounded, sampled or deferred.
 - **No backward compatibility before production.** No shims, dual paths or deprecation windows: change the thing and
   move every consumer in the same commit.
@@ -590,6 +599,14 @@ it otherwise). Add a new Python import name to ruff's `known-first-party` in the
   (the hook refuses it).
 - A commit names each row it carries with `Refs #n`, never `Closes`, `Fixes` or `Resolves`, which would close the
   issue on push.
+- A commit whose staged diff changes a test file carries one line `Tests: Python <n>, vitest <n>, Playwright <n>`
+  (each `0`, `+N` or `-N`, in that order, anything after it free), and the commit-msg hook (`scripts/test_delta.py`)
+  refuses it unless each number is the suite's tests in the staged files less those the same paths held in the parent
+  (HEAD's parent for an amend): Python as pytest collects each changed `tests/**/test_*.py` (every parametrized case
+  one test), vitest by the `it(`/`test(` calls with a literal title in each changed `frontend/**/*.test.ts` (an
+  `.each` one test), Playwright by the `test(` calls with a literal title in each changed `frontend/app/e2e/*.spec.ts`
+  (not `describe`, a hook, `step` or a runtime `test.skip(condition)`); a declaration in a loop is one. A commit
+  touching no test file may leave the line out, or state all zeros.
 
 ## Agent skills
 

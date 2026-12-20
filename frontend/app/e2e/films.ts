@@ -299,6 +299,7 @@ export async function leaveFilm(page: Page): Promise<void> {
 export async function settled(page: Page): Promise<FilmState> {
 	let last = await filmState(page);
 	for (;;) {
+		// oxlint-disable-next-line no-restricted-properties -- settled is quiet for 300 ms: a decoder's reorder buffer gives no signal that it has given its last frame
 		await page.waitForTimeout(300);
 		const now = await filmState(page);
 		if (

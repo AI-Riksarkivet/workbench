@@ -774,6 +774,7 @@ def test_a_discovery_document_that_cannot_be_read_again_is_kept_and_asked_for_ag
         clock.now = at
         _until(lambda: idp.fetches[DISCOVERY_PATH] == 2)
         statuses.append(_call(idp, door, token, client=client)[0])
+    # A fixed wait on purpose: what is proved is that no third read follows within the pace, an absence no event marks.
     time.sleep(0.1)
 
     assert (statuses, idp.fetches[DISCOVERY_PATH]) == ([200, 200], 2)

@@ -54,10 +54,13 @@ def test_the_same_request_is_a_304_until_a_commit_and_a_200_under_a_new_tag_afte
 
 def test_a_vend_is_renewed_before_it_expires_and_a_table_made_again_is_read_as_itself(tmp_path: Path) -> None:
     location = write_table(tmp_path, ["wh", "ns", "chunks"], pa.table({"doc_id": ["old"]})).uri
-    # Each vend lapses 62 s after it is made: an open is reused until 60 s before that (`EXPIRY_MARGIN_S`), so 2 s.
+    # Each vend lapses 62 s after it is made: an open is reused until 60 s before that (`EXPIRY_MARGIN_S`), so 2 s on
+    # the registry's clock, which the test moves past it.
     catalog = VendingCatalog(location, _Expiring(62))
     catalog.properties["rask.uuid"] = "first"
-    app = create_viewer_app(ViewerSettings.model_validate(lakehouse_rest(catalog.url)))
+    settings = ViewerSettings.model_validate(lakehouse_rest(catalog.url))
+    now = [0.0]
+    app = create_viewer_app(settings, AppState(settings=settings, registry=DatasetRegistry(settings, clock=lambda: now[0])))
     app.dependency_overrides[security._deps.lakehouse_caller] = lambda: LakehouseCaller(subject="keycloak~caller", token=lambda: "caller")
     try:
         with TestClient(app) as client:
@@ -65,7 +68,7 @@ def test_a_vend_is_renewed_before_it_expires_and_a_table_made_again_is_read_as_i
             vends_at_first = catalog.described()
             reused = client.get(ROWS, headers={"If-None-Match": first.headers["etag"]})
             vends_on_reuse = catalog.described() - vends_at_first
-            time.sleep(2.2)
+            now[0] += 3
             renewed = client.get(ROWS, headers={"If-None-Match": first.headers["etag"]})
             vends_on_renewal = catalog.described() - vends_at_first - vends_on_reuse
             shutil.rmtree(location.removeprefix("file://"))

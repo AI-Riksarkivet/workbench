@@ -220,8 +220,8 @@ def _raise_if_refused(client: LanceNamespace, table_id: list[str], failure: Exce
         logger.debug("why table %s could not be opened was not answered", "$".join(table_id), exc_info=True)
 
 
-def reusable_until(storage_options: Mapping[str, str] | None) -> float:
-    """The monotonic deadline an open made on ``storage_options`` may be reused until.
+def reusable_until(storage_options: Mapping[str, str] | None, *, clock: Callable[[], float] = time.monotonic) -> float:
+    """The deadline on ``clock`` an open made on ``storage_options`` may be reused until.
 
     A vend that expires says when, in ``expires_at_millis`` (`lance_docs/ns_catalog/spec.yaml` §
     DescribeTableResponse.storage_options); the open is reused until :data:`EXPIRY_MARGIN_S` before it, so a reader never
@@ -230,8 +230,8 @@ def reusable_until(storage_options: Mapping[str, str] | None) -> float:
     """
     expires_at = (storage_options or {}).get("expires_at_millis")
     if expires_at is None:
-        return time.monotonic() + UNEXPIRING_OPEN_TTL_S
-    return time.monotonic() + (int(expires_at) / 1000 - time.time()) - EXPIRY_MARGIN_S
+        return clock() + UNEXPIRING_OPEN_TTL_S
+    return clock() + (int(expires_at) / 1000 - time.time()) - EXPIRY_MARGIN_S
 
 
 class _Opened(BaseModel):
@@ -279,6 +279,8 @@ class DatasetHandle(BaseModel):
     descriptor: DatasetDescriptor
     client: LanceNamespace
     sessions: CallerSessions
+    #: The registry's clock, which a reuse of an open is measured on (:func:`reusable_until`).
+    clock: Callable[[], float] = time.monotonic
 
     _sync_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _opened_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
@@ -405,7 +407,8 @@ class DatasetHandle(BaseModel):
             # Pinned at the version checked, so the version checked is the version read.
             bounded(lambda: opened.checkout(checked.version))
             require_bases_declared(checked, self.source, table)
-        self._keep(key, _Opened(table=opened, until=reusable_until(checked.initial_storage_options), checked=checked, identity=identity, generation=generation))
+        until = reusable_until(checked.initial_storage_options, clock=self.clock)
+        self._keep(key, _Opened(table=opened, until=until, checked=checked, identity=identity, generation=generation))
         return opened, checked
 
     def table_identity(self, table: str, *, readable: bool = False) -> str | None:
@@ -460,7 +463,7 @@ class DatasetHandle(BaseModel):
                 if reads_as_store_outage(exc):
                     raise ServiceUnavailableError(f"the store behind {table!r} is not answering") from exc
                 raise
-        self._keep(key, _Opened(table=opened, until=reusable_until(opened.initial_storage_options), identity=identity))
+        self._keep(key, _Opened(table=opened, until=reusable_until(opened.initial_storage_options, clock=self.clock), identity=identity))
         return opened
 
     def _still_the_table(self, key: tuple[str, str], table: str) -> _Opened | None:
@@ -499,7 +502,7 @@ class DatasetHandle(BaseModel):
     def _reusable_entry(self, key: tuple[str, str]) -> _Opened | None:
         with self._opened_lock:
             entry = self._opened.get(key)
-            if entry is None or entry.until <= time.monotonic():
+            if entry is None or entry.until <= self.clock():
                 self._opened.pop(key, None)
                 return None
             return entry
@@ -948,9 +951,8 @@ class DatasetRegistry:
         self._forced_at: dict[tuple[str, str], list[float]] = {}
         #: One lock per (caller, dataset) a check of its record runs under, so concurrent requests share one check.
         self._check_locks: dict[tuple[str, str], threading.Lock] = {}
-        #: The one clock the registry reads (a survey's deadline, `ABSENT_RECHECK_S`): monotonic, a test's own where it
-        #: names one. A handle's own reuse of an open is measured against the vend's expiry, a wall-clock time
-        #: (`reusable_until`).
+        #: The one clock the registry and its handles read (a survey's deadline, `ABSENT_RECHECK_S`, the reuse of an open
+        #: until shortly before its vend's wall-clock expiry, `reusable_until`): monotonic, a test's own where it names one.
         self._clock = clock
         self._handles: OrderedDict[tuple[str, str], DatasetHandle] = OrderedDict()
         #: When a cached handle holding a table with nothing to read is opened again, by (caller, dataset): one entry per
@@ -1130,6 +1132,7 @@ class DatasetRegistry:
             descriptor=descriptor,
             client=client,
             sessions=sessions,
+            clock=self._clock,
         )
         if descriptor.transient:
             return handle

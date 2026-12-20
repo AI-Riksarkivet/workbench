@@ -479,6 +479,15 @@
 	let offCentre = 0;
 	/** How many laid-out cells have a picture that failed, for the test hook. */
 	let failedShown = 0;
+	/** Told of each rest that laid the cells out, in a build for the browser suite or for development only
+	 *  (`#lib/gpu/core/test-hooks.ts`, `__workbenchRests`): a test waits for the next rest after a gesture before it
+	 *  reads what the rest decided, rather than for the rest's delay. */
+	let rested: (() => void) | undefined;
+	if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
+		void import('#lib/gpu/core/test-hooks.ts').then((hooks) => {
+			rested = hooks.rested;
+		});
+	}
 	/** The cell grid of the last layout, for the cover the dot pass reads; null when nothing is laid out. */
 	let coverGrid: CellGrid | null = null;
 	/** The cover as last written for the dot pass (its grid, side and bits); null while it reads none. */
@@ -590,6 +599,7 @@
 		const wants = cells.map((cell) => input.want(cell.rep));
 		cellKeys = wants.map((w) => w?.key ?? null);
 		loader.want(wants.filter((w): w is ThumbWant => w !== null));
+		rested?.();
 		markThumbs();
 	}
 

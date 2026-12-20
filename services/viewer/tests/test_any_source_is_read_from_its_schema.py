@@ -16,7 +16,6 @@ import io
 import logging
 import shutil
 import threading
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
@@ -195,18 +194,22 @@ def test_a_page_is_sorted_where_lance_orders_the_column_one_sort_at_a_time(clien
     answer = read_table(client.get(ROWS, params={"sort": "n", "order": "desc", "limit": 2, "offset": 1}))
     page = meta(answer, "page")
     released = plain_rows.release_memory
+    holding, finish = threading.Event(), threading.Event()
 
-    def slow() -> None:
-        time.sleep(0.6)
+    def held_open() -> None:
+        if not holding.is_set():
+            holding.set()
+            assert finish.wait(30)
         released()
 
-    # A sort holds its slot until its memory is given back: slowed there, a second sort meanwhile finds none free.
-    monkeypatch.setattr(plain_rows, "release_memory", slow)
+    # A sort holds its slot until its memory is given back: held there, a second sort meanwhile finds none free.
+    monkeypatch.setattr(plain_rows, "release_memory", held_open)
     held: list[int] = []
     first = threading.Thread(target=lambda: held.append(client.get(ROWS, params={"sort": "n", "offset": 2}).status_code))
     first.start()
-    time.sleep(0.2)
+    assert holding.wait(30)
     busy = client.get(ROWS, params={"sort": "note", "offset": 3})
+    finish.set()
     first.join()
 
     assert ([c["name"] for c in page["columns"] if c["sortable"]], page["total"]) == (["n", "note", "kind"], 4)

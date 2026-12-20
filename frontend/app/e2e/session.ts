@@ -211,3 +211,19 @@ export async function grantsOf(page: Page, who: MockIdentity): Promise<string[]>
 	const res = await page.request.get(`${EDGE}/oidc/__grants?sub=${encodeURIComponent(who.sub)}`);
 	return (await res.json()) as string[];
 }
+
+/** Resolve once the page has run `n` more animation frames: what a pointer move or an answer leads to in the next
+ *  frame (a hover's pick, a render of state the answer set) has happened by then. */
+export async function animationFrames(page: Page, n: number): Promise<void> {
+	await page.evaluate(
+		(count) =>
+			new Promise<void>((done) => {
+				const each = (left: number): void => {
+					if (left === 0) done();
+					else requestAnimationFrame(() => each(left - 1));
+				};
+				each(count);
+			}),
+		n,
+	);
+}

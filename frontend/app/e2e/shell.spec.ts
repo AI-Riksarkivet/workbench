@@ -12,6 +12,8 @@ test('a rail row’s tooltip does not open over the page its click went to, unde
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
+	// The page's clock is the spec's to run past the tooltip's delay, rather than waiting it out.
+	await page.clock.install();
 	await page.goto('/projects/sorting');
 	// The rail as icons, where its rows' names are tooltips: a project's page opens it, so the reader collapses it.
 	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
@@ -21,7 +23,7 @@ test('a rail row’s tooltip does not open over the page its click went to, unde
 	await railRow(page, EXPLORE).click();
 	await expect(page).toHaveURL(/\/datasets/);
 	// The tooltip a hover opens does so on a delay: it is read once that has long passed, the pointer not moved.
-	await page.waitForTimeout(1500);
+	await page.clock.runFor(1500);
 
 	const shown = page.locator('[data-slot="tooltip-content"]').filter({ visible: true });
 	await expect(shown).toHaveCount(0);

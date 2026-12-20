@@ -3856,6 +3856,8 @@ test('only a service’s own refusal of the session asks to sign in again, and a
 			headers: CHALLENGE,
 		});
 	});
+	// The page's clock is the spec's to move past a read's freshness, rather than waiting it out.
+	await page.clock.install();
 	await page.goto('/projects/sorting?tab=label');
 	await expect(grid(page)).toBeVisible();
 	answer = 'relayed';
@@ -3870,7 +3872,7 @@ test('only a service’s own refusal of the session asks to sign in again, and a
 	await expect(page.getByTestId('session-prompt')).toContainText('refused by the viewer');
 	answer = 'as-is';
 	// A read settled within a second is reused (`reads.svelte.ts`, FRESH_MS); past it, coming back to the tab reads again.
-	await page.waitForTimeout(1100);
+	await page.clock.fastForward(1100);
 	await openScreen(page, 'Items');
 	await expect(page.getByRole('row').nth(1)).toBeVisible();
 	await openScreen(page, 'Label');

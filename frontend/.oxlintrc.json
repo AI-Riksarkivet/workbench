@@ -469,6 +469,22 @@
 				// constant (`cn('a', false && 'hidden', 'b')`). Flagging it reports the test's premise.
 				"no-constant-binary-expression": "off"
 			}
+		},
+		{
+			// The browser suite waits on a condition, never for a time (`ra-skills` playwright-cli writing-e2e.md): a locator's
+			// state, a surface's readiness, `expect.poll` on the real state, or the page's clock for a delay or a lifetime.
+			// A wait that is itself what a test proves (that nothing happens within a stretch) carries an inline disable
+			// giving that reason.
+			"files": ["app/e2e/**"],
+			"rules": {
+				"no-restricted-properties": [
+					"error",
+					{
+						"property": "waitForTimeout",
+						"message": "Wait for a condition (a locator, a readiness attribute, expect.poll) or move the page's clock (page.clock), never for a fixed time"
+					}
+				]
+			}
 		}
 	],
 	"ignorePatterns": [

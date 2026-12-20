@@ -61,3 +61,12 @@ name = "reject Co-Authored-By Claude"
 entry = "sh -c '! grep -qi \"co-authored-by.*claude\" \"$1\"' --"
 language = "system"
 stages = ["commit-msg"]
+
+[[repos.hooks]]
+id = "test-delta"
+name = "the Tests: line is the change in tests the staged diff makes"
+# The commit message file, judged against the index being committed (scripts/test_delta.py): it sees every edit,
+# whatever made it. VIRTUAL_ENV unset so a worktree resolves its own workspace.
+entry = "env -u VIRTUAL_ENV uv run --frozen python scripts/test_delta.py"
+language = "system"
+stages = ["commit-msg"]

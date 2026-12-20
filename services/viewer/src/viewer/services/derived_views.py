@@ -37,6 +37,7 @@ import math
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from enum import StrEnum
 from typing import Any, Final, Protocol
 
@@ -129,6 +130,8 @@ class Abandoned(Exception):
 
 #: The share of the deadline a read may take; the rest is for the work on what it read.
 READ_SHARE: Final = 2 / 3
+#: The clock every derived read's budget is measured on.
+clock: Callable[[], float] = time.monotonic
 
 
 class Budget:
@@ -140,10 +143,10 @@ class Budget:
         self.cancelled = cancelled or threading.Event()
 
     def expired(self) -> bool:
-        return time.monotonic() > self.deadline
+        return clock() > self.deadline
 
     def reading_expired(self) -> bool:
-        return time.monotonic() > self.read_until
+        return clock() > self.read_until
 
     def check(self) -> None:
         """Stop here when nobody waits, or the deadline passed while working on what was read.
@@ -160,7 +163,7 @@ class Budget:
 
 def budget(cancelled: threading.Event | None = None) -> Budget:
     """A derived read's budget from now: :data:`DEADLINE_SECONDS`, the read stopping at :data:`READ_SHARE` of it."""
-    now = time.monotonic()
+    now = clock()
     return Budget(now + DEADLINE_SECONDS, cancelled, read_until=now + DEADLINE_SECONDS * READ_SHARE)
 
 

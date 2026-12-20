@@ -292,7 +292,10 @@ def test_a_run_whose_lease_lapsed_mid_write_and_the_run_resuming_it_leave_no_exp
     stalled = threading.Thread(target=lambda: answers.update(stalled=client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")))
     stalled.start()
     assert stalled_waiting.wait(30)
-    time.sleep(2.5)
+    # The stalled run renews nothing, so its lease on the record is the one it took: resumed once that has run out.
+    held = _lease(client, store, project_id)
+    while datetime.now(UTC) <= held:
+        time.sleep(0.05)
     record = _project(client, store, project_id).exports[-1]
 
     resumed = client.post(f"/projects/{project_id}/exports/{record.export_id}/resume")

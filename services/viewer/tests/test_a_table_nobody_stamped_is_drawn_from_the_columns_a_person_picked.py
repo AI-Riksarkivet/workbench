@@ -452,15 +452,20 @@ def test_a_read_past_its_deadline_or_its_bytes_and_a_path_tree_past_its_levels_o
     monkeypatch.setattr(derived_views, "PATH_TEXT_BYTES", 12)
     named = make_client(WORKBENCH_ANSWER_BYTES=0).get(f"{BASE}/paths/tree", params=spec).json()
 
+    now = [0.0]
+
     def slow(ds: lance.LanceDataset, positions: list[int], projection: dict[str, str]) -> pa.Table:
-        time.sleep(0.8)
+        now[0] += 0.9
         return ds.take(positions, columns=projection)
 
+    # Each chunk takes 0.9 s on the read's own clock: the read may take two thirds of 2.4 s, so it stops after two.
+    monkeypatch.setattr(derived_views, "clock", lambda: now[0])
     monkeypatch.setattr(derived_views, "_take", slow)
     monkeypatch.setattr(derived_views, "READ_BYTES", 1 << 30)
     monkeypatch.setattr(derived_views, "CHUNK_ROWS", 2)
     monkeypatch.setattr(derived_views, "DEADLINE_SECONDS", 2.4)
     cut = _graph(client.get(f"{BASE}/links/graph", params={"shape": "edges", "source": "src", "target": "dst"}))
+    monkeypatch.setattr(derived_views, "clock", time.monotonic)
     monkeypatch.setattr(derived_views, "DEADLINE_SECONDS", 0.0)
     stopped = client.get(f"{BASE}/org/graph", params={"shape": "edges", "source": "id", "target": "parent"})
 
@@ -486,10 +491,13 @@ def test_cold_builds_take_a_slot_one_answer_is_built_once_and_one_past_the_budge
 ) -> None:
     builds: list[str] = []
     real = doors.build_atlas
+    building, finish = threading.Event(), threading.Event()
 
     def counted(ds: lance.LanceDataset, columns: list[ColumnView], spec: AtlasSpec, *, within: Budget) -> bytes:
         builds.append("atlas")
-        time.sleep(0.3)
+        if not building.is_set():
+            building.set()
+            assert finish.wait(30)
         return real(ds, columns, spec, within=within)
 
     monkeypatch.setattr(doors, "build_atlas", counted)
@@ -500,8 +508,9 @@ def test_cold_builds_take_a_slot_one_answer_is_built_once_and_one_past_the_budge
     ]
     for caller in callers:
         caller.start()
-    time.sleep(0.1)
+    assert building.wait(30)
     busy = client.get(f"{BASE}/points/atlas", params={"x": "north", "y": "east"})
+    finish.set()
     for caller in callers:
         caller.join()
     kept = client.get(f"{BASE}/points/atlas", params={"x": "east", "y": "north"}).status_code

@@ -27,6 +27,9 @@ import { expect, test, person, signIn, watchCsp } from './session';
 // to what FFmpeg presents of the file (`<film>.json`). What a film costs (how near the clock the picture is, a step's
 // time, the long and the large films, a refill) is read by `perf/films.ts`, never gated on.
 
+/** The sound's loudest frequency, the element's time and the audio context's own clock, as the page reads them. */
+type Pitch = { hz: number; at: number; heard: number };
+
 /** Where frame 900's keyframe begins in `jump.mp4`: its first byte, 4.6 MiB in (read with PyAV). */
 const KEYFRAME_900 = 4_825_771;
 
@@ -369,6 +372,7 @@ test('a read of the work that fails once the item loaded, taken by someone else 
 	await expect(page.getByTestId('annotate-status')).toContainText('the annotator is restarting');
 	// Read once, by the stage made again: the item, which loaded, is not opened anew (a read more) under the box the
 	// person has not saved, which the canvas still holds. The half second is the time a remount would take to read.
+	// oxlint-disable-next-line no-restricted-properties -- proves no second read follows: an absence no event marks
 	await page.waitForTimeout(500);
 	expect(reads).toBe(1);
 	await expect(page.getByText('the ones you had not saved cannot be saved')).toBeVisible();
@@ -602,19 +606,21 @@ test('the sound keeps its pitch at 0.5, 1 and 2×', async ({ page, context }) =>
 		analyser.smoothingTimeConstant = 0;
 		context.createMediaElementSource(audio).connect(analyser);
 		analyser.connect(context.destination);
-		(globalThis as unknown as { __pitch: () => { hz: number; at: number } }).__pitch = () => {
+		(globalThis as unknown as { __pitch: () => Pitch }).__pitch = () => {
 			const bins = new Float32Array(analyser.frequencyBinCount);
 			analyser.getFloatFrequencyData(bins);
 			let best = 0;
 			for (let i = 1; i < bins.length; i += 1)
 				if ((bins[i] ?? -Infinity) > (bins[best] ?? -Infinity)) best = i;
-			return { hz: (best * context.sampleRate) / analyser.fftSize, at: audio.currentTime };
+			return {
+				hz: (best * context.sampleRate) / analyser.fftSize,
+				at: audio.currentTime,
+				heard: context.currentTime,
+			};
 		};
 	});
 	const reading = () =>
-		page.evaluate(() =>
-			(globalThis as unknown as { __pitch: () => { hz: number; at: number } }).__pitch(),
-		);
+		page.evaluate(() => (globalThis as unknown as { __pitch: () => Pitch }).__pitch());
 	const pitch: Record<string, number> = {};
 	for (const rate of [0.5, 1, 2]) {
 		for (let i = 0; i < 6; i += 1) await page.keyboard.press('Shift+ArrowLeft');
@@ -623,7 +629,8 @@ test('the sound keeps its pitch at 0.5, 1 and 2×', async ({ page, context }) =>
 		// The analyser's window is 32768 samples, 0.68 s at 48 kHz of the context's own time: read once the element has
 		// played a second of the film and the context 1.2 s at this speed, so the whole window is of it.
 		await expect.poll(async () => (await reading()).at, { timeout: 10_000 }).toBeGreaterThan(1);
-		await page.waitForTimeout(1200);
+		const from = (await reading()).heard;
+		await expect.poll(async () => (await reading()).heard - from).toBeGreaterThan(1.2);
 		pitch[`${rate}×`] = (await reading()).hz;
 		await page.keyboard.press(' ');
 	}
@@ -999,9 +1006,15 @@ test('a link that lapses while the film is paused is signed again before anythin
 	await setSpeed(page, 2);
 	await settled(page);
 	const before = { signed, given: await given() };
-	// Paused past the link's life.
-	await page.waitForTimeout(14_000);
 	const clock = page.getByTestId('film-clock');
+	// Paused past the life of the link the clock element held: until the store refuses it.
+	const pausedOn = await clock.evaluate((el) => new URL((el as HTMLMediaElement).src).pathname);
+	await expect
+		.poll(() => served.serves(pausedOn), {
+			timeout: 20_000,
+			message: 'the link held at the pause lapsed',
+		})
+		.toBe(false);
 	const held = await clock.evaluate((el) => new URL((el as HTMLMediaElement).src).pathname);
 	expect(served.serves(held)).toBe(true);
 	// Every link signed for it meanwhile was swapped in, once each.

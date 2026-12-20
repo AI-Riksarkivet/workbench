@@ -379,11 +379,13 @@ test('a failed graph read is asked once, and Try again asks exactly once more', 
 	const subgraphs = async () =>
 		(await callsOf(page, who)).filter((call) => call.path === '/api/graph/subgraph').length;
 	// Long enough for a loop to have asked many times over.
+	// oxlint-disable-next-line no-restricted-properties -- proves no read follows: an absence no event marks
 	await page.waitForTimeout(1500);
 	expect(await subgraphs()).toBe(1);
 
 	await page.getByRole('button', { name: 'Try again' }).click();
 	await expect.poll(subgraphs).toBe(2);
+	// oxlint-disable-next-line no-restricted-properties -- proves no read follows: an absence no event marks
 	await page.waitForTimeout(1500);
 	expect(await subgraphs()).toBe(2);
 });

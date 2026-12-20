@@ -1360,8 +1360,12 @@ test('the readout counts a strip’s layout and a pan’s mask pass inside a fra
 	if (!frame) throw new Error('the frame has no box');
 	await page.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2);
 	for (let step = 0; step < 4; step += 1) {
+		const drawn = (await canvasReading(page, PICTURE)).frames;
 		await page.mouse.wheel(0, -120);
-		await page.waitForTimeout(80);
+		// The step's own render, before the next step.
+		await expect
+			.poll(async () => (await canvasReading(page, PICTURE)).frames)
+			.toBeGreaterThan(drawn);
 	}
 	await expect
 		.poll(async () => (await canvasReading(page, PICTURE)).phases?.prepare.carriedMs?.count ?? 0)
@@ -1522,6 +1526,7 @@ test('a press that starts a box while a video plays pauses it on the frame shown
 	if (atPress === null) throw new Error('no frame was presented before the press');
 	// The film would have played on under a slow drag.
 	await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.55, { steps: 4 });
+	// oxlint-disable-next-line no-restricted-properties -- the drag's length is what is proved: the film does not play on under it
 	await page.waitForTimeout(400);
 	await page.mouse.up();
 	await page.keyboard.press('2');

@@ -13,7 +13,6 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import SimpleNamespace
 
 import lance
 import lance_namespace
@@ -176,7 +175,7 @@ def test_a_deadline_passed_after_the_entities_were_read_cuts_the_later_tables_an
             skipped[0] = derived_views.DEADLINE_SECONDS * (derived_views.READ_SHARE + 1) / 2
         return read
 
-    monkeypatch.setattr(derived_views, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(derived_views, "clock", clock)
     monkeypatch.setattr(derived_views, "_take", entities_then_late)
 
     status = _status(make_client())
