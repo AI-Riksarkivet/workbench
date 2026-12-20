@@ -21,6 +21,7 @@ from collections.abc import Iterator
 
 import pytest
 import respx
+from hypothesis import settings
 
 from tests.identity import Provider, ServiceAccountIssuer
 from tests.openbao import OpenBaoServer, WorkbenchStore, openbao_binary
@@ -40,6 +41,12 @@ os.environ.setdefault("WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED", "true")
 # `uv run` on an uploaded copy of the working directory instead, where none starts (measured on Ray 2.60.0). Ray reads
 # this once, when it is first imported, so it is set here, before any test module imports it.
 os.environ.setdefault("RAY_ENABLE_UV_RUN_RUNTIME_ENV", "0")
+
+# Every property and state-machine test runs the same inputs on every run, so the gate is deterministic: derandomized,
+# no example database read or written, no per-example deadline (a loaded host is no failure). A local hunt for new
+# counterexamples runs `--hypothesis-profile=default`, which the plugin loads after this.
+settings.register_profile("gate", derandomize=True, database=None, deadline=None, print_blob=True)
+settings.load_profile("gate")
 
 
 #: The hang limit's backstop, past `pyproject.toml`'s `timeout` (300 s): a test still running then ends its process, with

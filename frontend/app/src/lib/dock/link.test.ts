@@ -1,5 +1,128 @@
+import * as fc from 'fast-check';
+import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
+import { SETUP_PARAMS, Setups } from '#lib/plain/setup.ts';
+import { PANELS } from './layout.ts';
 import { readDockLink, writeDockLink, type DockLink } from './link.ts';
+
+/** The gate's inputs are the same on every run. */
+const RUNS = { seed: 20_261_220, numRuns: 300 };
+
+const IDS = PANELS.map((panel) => panel.id);
+/** A value a person may give: any well-formed text. */
+const words = (maxLength: number) => fc.string({ unit: 'binary', minLength: 1, maxLength });
+const column = words(12);
+const optional = { requiredKeys: [] as never[] };
+const atlas = fc.oneof(
+	fc
+		.record({ x: column, y: column, color: column, label: column }, { requiredKeys: ['x', 'y'] })
+		.map((s) => ({ place: 'columns' as const, ...s })),
+	fc
+		.record({ vector: column, color: column, label: column }, { requiredKeys: ['vector'] })
+		.map((s) => ({ place: 'vector' as const, ...s })),
+);
+const graph = fc.record(
+	{
+		shape: fc.constantFrom('edges' as const, 'self' as const),
+		source: column,
+		target: column,
+		relation: column,
+		weight: column,
+		label: column,
+		group: column,
+	},
+	{ requiredKeys: ['shape', 'source', 'target'] },
+);
+const tree = fc.oneof(
+	fc
+		.record(
+			{ node: column, parent: column, label: column, size: column },
+			{ requiredKeys: ['node', 'parent'] },
+		)
+		.map((s) => ({ shape: 'parent' as const, ...s })),
+	fc
+		.record(
+			{ node: column, separator: words(4), size: column },
+			{ requiredKeys: ['node', 'separator'] },
+		)
+		.map((s) => ({ shape: 'path' as const, ...s })),
+);
+/** Every view a page can be in, as the page holds it: a moment of a document only without a row, a pictures'
+ *  placement only while they are drawn. */
+const views: fc.Arbitrary<DockLink> = fc
+	.record({
+		q: fc.option(words(20), { nil: null }),
+		mode: fc.option(words(8), { nil: null }),
+		topic: fc.option(words(20), { nil: null }),
+		row: fc.option(
+			fc.array(fc.string({ unit: 'binary', maxLength: 12 }), { minLength: 1, maxLength: 3 }),
+			{
+				nil: null,
+			},
+		),
+		doc: fc.option(words(20), { nil: null }),
+		t: fc.option(
+			fc.integer({ min: 0, max: 1_000_000_000 }).map((cents) => cents / 100),
+			{ nil: null },
+		),
+		entity: fc.option(fc.stringMatching(/^[0-9a-f]{16}$/), { nil: null }),
+		thumbs: fc.boolean(),
+		placement: fc.constantFrom('grid' as const, 'points' as const),
+		panels: fc.uniqueArray(fc.constantFrom(...IDS)),
+		max: fc.option(fc.constantFrom(...IDS), { nil: null }),
+		setups: fc.record({ atlas, graph, tree }, optional),
+		node: fc.option(
+			fc.record({
+				of: fc.constantFrom('graph' as const, 'tree' as const),
+				id: fc.string({ unit: 'binary', maxLength: 40 }),
+			}),
+			{ nil: null },
+		),
+		setupProblem: fc.constant(null),
+	})
+	.map((view) => ({
+		...view,
+		doc: view.row === null ? view.doc : null,
+		placement: view.thumbs ? view.placement : 'grid',
+	}));
+
+/** Each panel's set-up parameters, by the panel. */
+const SETUP_OF = {
+	atlas: ['ax', 'ay', 'av', 'ac', 'al'],
+	graph: ['gs', 'gf', 'gt', 'gr', 'gw', 'gl', 'gg'],
+	tree: ['ts', 'tn', 'tp', 'tsep', 'tl', 'tz'],
+} as const;
+/** Any address a person could type or paste: the link's own parameters and others, each any value, any number of times. */
+const addresses = fc
+	.array(
+		fc.tuple(
+			fc.oneof(
+				fc.constantFrom(
+					'q',
+					'mode',
+					'topic',
+					'row',
+					'doc',
+					't',
+					'entity',
+					'thumbs',
+					'at',
+					'panel',
+					'max',
+					'node',
+					'nodeof',
+				),
+				fc.constantFrom(...SETUP_PARAMS),
+				fc.string({ maxLength: 6 }),
+			),
+			fc.oneof(
+				fc.string({ unit: 'binary', maxLength: 30 }),
+				fc.constantFrom(...IDS, 'graph', 'tree', '1', 'points', 'NaN', '-4', '1e400'),
+			),
+		),
+		{ maxLength: 16 },
+	)
+	.map((pairs) => new URLSearchParams(pairs));
 
 const EMPTY: DockLink = {
 	q: null,
@@ -84,5 +207,41 @@ describe('a dataset page’s link', () => {
 			new URLSearchParams('panel=atlas&panel=nope&panel=atlas&max=nope&entity=DROP&t=soon'),
 		);
 		expect(link).toEqual({ ...EMPTY, panels: ['atlas'] });
+	});
+
+	it('reads every view back from the address it wrote', async () => {
+		await fc.assert(
+			fc.property(views, (view) => {
+				const address = writeDockLink(new URLSearchParams('project=acme'), view).toString();
+				expect(readDockLink(new URLSearchParams(address))).toEqual(view);
+			}),
+			RUNS,
+		);
+	});
+
+	it('reads any address as a view it can use, leaving out what it cannot read and saying so for a set-up', async () => {
+		await fc.assert(
+			fc.property(addresses, (params) => {
+				const link = readDockLink(params);
+				expect(new Set(link.panels).size).toBe(link.panels.length);
+				expect(
+					[...link.panels, ...(link.max === null ? [] : [link.max])].every((id) =>
+						IDS.includes(id),
+					),
+				).toBe(true);
+				expect(link.entity ?? '0000000000000000').toMatch(/^[0-9a-f]{16}$/);
+				expect(link.t ?? 0).toBeGreaterThanOrEqual(0);
+				expect(Number.isFinite(link.t ?? 0)).toBe(true);
+				expect([link.q, link.mode, link.topic, link.doc].every((value) => value !== '')).toBe(true);
+				expect(v.safeParse(Setups, link.setups).success).toBe(true);
+				for (const [panel, names] of Object.entries(SETUP_OF)) {
+					// An empty value names no column: a set-up of empty values alone is no set-up.
+					const given = names.some((name) => (params.get(name) ?? '') !== '');
+					const kept = link.setups[panel as keyof typeof SETUP_OF] !== undefined;
+					if (given && !kept) expect(link.setupProblem).toEqual(expect.any(String));
+				}
+			}),
+			RUNS,
+		);
 	});
 });

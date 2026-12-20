@@ -13,11 +13,14 @@ claims and only one of them is true.
 
 from __future__ import annotations
 
+import itertools
 import json
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from annotator.projects.label_format import LABEL_FORMAT_VERSION
 from annotator.projects.models import AnnotationProject, Draft, Link, Shape, Task, TaskState
@@ -29,6 +32,7 @@ from annotator.projects.publish import (
     PublishRefusal,
     batch_bounds,
     build_plan,
+    row_bytes,
     table_metadata,
 )
 
@@ -228,17 +232,43 @@ def test_table_metadata_is_strings_naming_the_ontology_and_how_many_rows_make_th
     }
 
 
-@pytest.mark.parametrize(
-    ("sizes", "budget", "bounds"),
-    [
-        pytest.param([10, 10, 10], 10_000, [(0, 3)], id="all-within-one-batch"),
-        pytest.param([1000, 1000, 1000], 2 * (1000 + ROW_OVERHEAD_BYTES), [(0, 2), (2, 3)], id="the-budget-reached-starts-the-next"),
-    ],
-)
-def test_batches_are_cut_to_the_byte_budget(sizes: list[int], budget: int, bounds: list[tuple[int, int]]) -> None:
-    rows = [{"text": "x" * size} for size in sizes]
+#: Rows of a plan as the batch cut reads them: a text, and a list of texts, each any length, so a row may cost more than
+#: a whole budget on its own.
+_rows = st.lists(st.fixed_dictionaries({"text": st.text(max_size=300), "names": st.lists(st.text(max_size=20), max_size=4)}), max_size=40)
 
-    assert batch_bounds(rows, budget) == bounds
+
+@st.composite
+def _cuts(draw: st.DrawFn) -> tuple[list[dict[str, Any]], int]:
+    """Rows and a byte budget: any, or one the first rows fill exactly, the boundary a cut is decided at."""
+    rows = draw(_rows)
+    filled = [sum(row_bytes(row) for row in rows[:n]) for n in range(1, len(rows) + 1)]
+    exact = [st.sampled_from(filled)] if filled else []
+    return rows, draw(st.one_of(st.integers(min_value=1, max_value=4 * ROW_OVERHEAD_BYTES), *exact))
+
+
+@given(cut=_cuts())
+def test_every_row_is_in_exactly_one_batch_in_order_and_each_batch_is_within_the_budget_or_one_row(cut: tuple[list[dict[str, Any]], int]) -> None:
+    rows, budget = cut
+
+    bounds = batch_bounds(rows, budget)
+
+    assert bounds[0][0] == 0 and bounds[-1][1] == len(rows), bounds
+    assert all(end == next_start for (_, end), (next_start, _) in itertools.pairwise(bounds)), bounds
+    for start, end in bounds:
+        assert end > start or len(rows) == 0, bounds
+        # A row past the budget on its own is a batch of its own; every other batch is within it.
+        assert end - start == 1 or sum(row_bytes(row) for row in rows[start:end]) <= budget, (start, end)
+
+
+@given(cut=_cuts())
+def test_a_batch_ends_only_where_the_next_row_would_take_it_past_the_budget(cut: tuple[list[dict[str, Any]], int]) -> None:
+    """The pair of the partition above: a cut of one row a batch, or one that stops short, fails here."""
+    rows, budget = cut
+
+    bounds = batch_bounds(rows, budget)
+
+    for (start, end), _ in itertools.pairwise(bounds):
+        assert sum(row_bytes(row) for row in rows[start : end + 1]) > budget, (start, end)
 
 
 # --------------------------------------------------------------------------------------------------

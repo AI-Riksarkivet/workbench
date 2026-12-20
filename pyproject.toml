@@ -39,6 +39,8 @@ dev = [
     "import-linter>=2.5",
     "ray[serve]>=2.60",
     "pycocotools>=2.0",
+    # Property and state-machine tests; the gate runs them derandomized (the root conftest's `gate` profile).
+    "hypothesis>=6.177",
 ]
 
 [tool.ruff]

@@ -20,12 +20,15 @@ import json
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from annotator.core.config import AnnotatorSettings
 from search.core.config import SearchSettings
 from viewer.core.config import ViewerSettings
 from workbench.media.config import GovernedMediaSettings, MediaSettings
+from workbench.sources import qualify
 
 
 SOURCES = [
@@ -58,20 +61,65 @@ def test_a_table_is_its_sources_namespace_then_its_name(qualified: str, table: s
         pytest.param("acme$bronze", "pages", "names no source", id="no-source"),
         pytest.param("elsewhere~acme$bronze", "pages", "no source is named 'elsewhere'", id="undeclared-source"),
         pytest.param("lake~bronze", "pages", "not warehouse-qualified", id="lakehouse-one-segment"),
-        pytest.param("lake~acme$", "pages", "names no table or namespace", id="empty-segment"),
-        pytest.param("lake~acme$bronze", "a$b", "holds a delimiter", id="delimiter-in-table"),
-        pytest.param("lake~acme$bronze", "", "names no table or namespace", id="empty-table"),
-        pytest.param("archive~..", "pages", "names no table or namespace", id="dot-dot"),
-        pytest.param("archive~a", "../outside", "path or control character", id="slash"),
-        pytest.param("archive~a", "a\\b", "path or control character", id="backslash"),
-        pytest.param("archive~a", "a\x00b", "path or control character", id="nul"),
-        pytest.param("archive~a", "a\nb", "path or control character", id="control"),
-        pytest.param("archive~a", "x~y", "holds a delimiter", id="source-separator"),
     ],
 )
 def test_a_name_its_source_could_not_hold_is_refused(qualified: str, table: str, error: str) -> None:
     with pytest.raises(ValueError, match=error):
         _settings().sources.table(qualified, table)
+
+
+#: What a segment may never hold: a path's separators, a control character (Unicode's `Cc`, C0 and C1 both), the source
+#: separator and the catalog's delimiter.
+_REFUSED_CHARACTERS = "/\\~$"
+
+
+def _segments(delimiter: str = "$") -> st.SearchStrategy[str]:
+    """A segment a catalog can only read as a name: anything but the refused characters and the names of a path."""
+    alphabet = st.characters(exclude_categories=["Cc"], exclude_characters=_REFUSED_CHARACTERS + delimiter)
+    return st.text(alphabet, min_size=1, max_size=12).filter(lambda segment: segment not in (".", ".."))
+
+
+#: Each kind of segment a catalog could read as a path or rejoin into another id, and the refusal that names it.
+_REFUSALS = {"name": "names no table or namespace", "path": "holds a path or control character", "delimiter": "holds a delimiter an id is joined with"}
+
+
+def _refused_segments(kind: str, delimiter: str = "$") -> st.SearchStrategy[str]:
+    """A segment of one refused kind alone: a path's own name; or a name holding, anywhere in it, a path separator or a
+    control character; or a delimiter an id is joined with."""
+    if kind == "name":
+        return st.sampled_from(["", ".", ".."])
+    held = st.characters(categories=["Cc"]) | st.sampled_from("/\\") if kind == "path" else st.sampled_from(["~", "$", delimiter])
+    filler = st.text(st.characters(exclude_categories=["Cc"], exclude_characters=_REFUSED_CHARACTERS + delimiter), max_size=4)
+    return st.tuples(filler, held, filler).map("".join)
+
+
+@given(source=st.sampled_from(["lake", "archive"]), identifier=st.lists(_segments(), max_size=4))
+def test_every_id_of_name_segments_reads_back_as_its_source_and_segments(source: str, identifier: list[str]) -> None:
+    sources = _settings().sources
+
+    located = sources.locate(qualify(sources.named(source), identifier))
+
+    assert (located.source.name, located.identifier) == (source, identifier)
+
+
+@given(data=st.data())
+def test_a_table_or_dataset_id_holding_any_segment_a_catalog_could_read_as_a_path_is_refused(data: st.DataObject) -> None:
+    """The pair of the round trip above, through the same settings: a check that passed every id through fails here, by the
+    refusal of the segment's kind. The refused segment is the table's name, or one of its dataset's segments (where a
+    delimiter in it would only split it); a lakehouse's dataset names its warehouse and a namespace first, as it must."""
+    source = data.draw(st.sampled_from(["lake", "archive"]))
+    names = data.draw(st.lists(_segments(), min_size=2 if source == "lake" else 0, max_size=3))
+    kind = data.draw(st.sampled_from(sorted(_REFUSALS)))
+    refused = data.draw(_refused_segments(kind))
+    # A delimiter in a dataset's id only splits it, and the empty id alone is the source's root.
+    if data.draw(st.booleans()) and "$" not in refused and (refused or names):
+        at = data.draw(st.integers(min_value=0, max_value=len(names)))
+        dataset, table = [*names[:at], refused, *names[at:]], "pages"
+    else:
+        dataset, table = names, refused
+
+    with pytest.raises(ValueError, match=_REFUSALS[kind]):
+        _settings().sources.table(f"{source}~" + "$".join(dataset), table)
 
 
 def test_a_source_naming_one_table_holds_no_other() -> None:

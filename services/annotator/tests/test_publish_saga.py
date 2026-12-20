@@ -11,9 +11,11 @@ stood in for (`_Publisher`), with the contract the real one keeps: a create is i
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import threading
 import time
+import uuid
 from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,9 @@ import pyarrow as pa
 import pycocotools.mask as coco
 import pytest
 import pytest_asyncio
+from hypothesis import Phase, settings
+from hypothesis import strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule, run_state_machine_as_test
 from lance_namespace import CreateNamespaceRequest
 
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
@@ -37,6 +42,7 @@ from annotator.projects.publish import PublishRefusal, build_plan, row_bytes
 from annotator.projects.saga import PublishRun, VersionProvenance, run_id_of, run_publish, table_id_for
 from annotator.state.store import AnnotatorStore
 from tests.identity import ServiceAccountIssuer
+from tests.postgres import StateDatabase
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.governed.token_exchange import ServiceToken
@@ -735,15 +741,20 @@ async def test_a_publish_of_several_batches_writes_each_once_and_the_lakehouse_h
 
 
 @pytest.mark.asyncio
-async def test_a_write_whose_answer_was_lost_is_sent_again_with_its_key_and_bytes_and_commits_once(store: AnnotatorStore, lakehouse: StandInLakehouse) -> None:
+@pytest.mark.parametrize("door", ["namespace/create", "table/create", "table/insert"])
+async def test_a_write_whose_answer_was_lost_is_sent_again_with_its_key_and_bytes_and_commits_once(
+    store: AnnotatorStore, lakehouse: StandInLakehouse, door: str
+) -> None:
+    """On each keyed door, the first write's answer lost. (The state machine below loses only a table write's: the
+    namespace is created before a run's first write, once for every example it runs.)"""
     project_id = await _publishing(store, *FOUR_ITEMS)
-    lakehouse.lose_answers = {"table/insert": 1}
+    lakehouse.lose_answers = {door: 1}
 
     out = await _publish_over_http(store, project_id, lakehouse)
 
-    first_insert = lakehouse.applied("table/insert")[0]
-    resent = [w for w in lakehouse.writes if w.key == first_insert.key]
-    assert [(w.applied, w.digest) for w in resent] == [(True, first_insert.digest), (False, first_insert.digest)]
+    first = lakehouse.applied(door)[0]
+    resent = [w for w in lakehouse.writes if w.key == first.key]
+    assert [(w.applied, w.digest) for w in resent] == [(True, first.digest), (False, first.digest)]
     assert (len(lakehouse.applied("table/insert")), lakehouse.table(out.table_id).count_rows(), out.version) == (3, 4, 4)
 
 
@@ -957,3 +968,265 @@ async def test_a_sweep_never_claims_a_publish_its_own_process_still_has_a_run_of
     await old
     assert (while_old_runs, await runner.sweep()) == ([], [project_id])
     await runner.close()
+
+
+# --------------------------------------------------------------------------------------------------
+# The saga as a state machine: any order of runs, replicas and faults converges on one table
+# --------------------------------------------------------------------------------------------------
+
+
+class _Gate:
+    """Where one replica's run parks before each write it is about to send, until the machine lets it send that one: so
+    each turn of a replica is one write, and a replica not given a turn is a process frozen mid-publish, holding its
+    lease and no connection."""
+
+    def __init__(self) -> None:
+        #: Whether a run parks at all: the machine's end lets every run go on to its end.
+        self.parking = True
+        self.parked = asyncio.Event()
+        self.go = asyncio.Event()
+
+    async def pass_through(self) -> None:
+        if not self.parking:
+            return
+        self.parked.set()
+        await self.go.wait()
+        self.go.clear()
+
+    def release(self) -> None:
+        """Let the parked run send its write."""
+        self.parked.clear()
+        self.go.set()
+
+
+class _GatedPublisher(CatalogPublisher):
+    """The annotator's own publisher over the stand-in lakehouse's doors, stopping where its replica's gate says."""
+
+    def __init__(self, running: StandInLakehouse, gate: _Gate, subject: str) -> None:
+        super().__init__(running.url, source="lake", session=lance.Session(), originator=subject, token=_annotator_pod(running).read)
+        self._gate = gate
+
+    async def write_batch(self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Any = None) -> int:  # noqa: ANN401
+        await self._gate.pass_through()
+        return await super().write_batch(table_id, body, create=create, key=key, run=run, renew=renew)
+
+
+#: How many orders of rules the state machine tries, and how many rules each takes: bounded for the gate's time.
+SAGA_EXAMPLES, SAGA_STEPS = 25, 20
+#: How long one rule may wait for a run to end or park at its gate: far above one write, so a run that does neither fails
+#: the example soon enough for its shrinking to end.
+SETTLE_SECONDS = 15
+#: One replica's turn (which replica, whether it starts a run by its sweep, and what goes wrong first): nothing; the
+#: answer of the next table write lost; the catalog refusing table writes after a count; or the lease of the run holding
+#: the publish lapsing. A namespace's create is not among them: it is sent before a run's first write, and once for every
+#: example, so the example test above loses its answer. One rule, so every step of the machine is a run's progress
+#: (Hypothesis tries the rules with the fewest arguments first).
+STEPS = st.tuples(
+    st.sampled_from([0, 1]),
+    st.booleans(),
+    st.one_of(
+        st.none(),
+        st.tuples(st.just("lose"), st.sampled_from(["table/create", "table/insert"])),
+        st.tuples(st.just("cut"), st.integers(min_value=0, max_value=3)),
+        st.tuples(st.just("expire"), st.none()),
+    ),
+)
+
+
+class _PublishSaga(RuleBasedStateMachine):
+    """One project's publish, driven by two replicas' runners in any order the rules take, over the real store and the
+    stand-in lakehouse, with its faults: a write's answer lost, the catalog refusing writes past a count (the run fails),
+    a run frozen before a write, its lease expired, the publish retried, abandoned and published again.
+
+    After every rule: no batch of any of the project's publishes committed twice, and none committed under a key that is
+    not its own or into another table. At the end, every fault cleared and the publish driven to its end: each batch of
+    the publish that stands committed exactly once, into the one table its token names, which holds exactly the planned
+    rows; each publish abandoned on the way is named on the project with the table it left."""
+
+    def __init__(self, store: AnnotatorStore, loop: asyncio.Runner, lakehouse: StandInLakehouse, database: StateDatabase) -> None:
+        super().__init__()
+        self.store, self.loop, self.lakehouse, self.database = store, loop, lakehouse, database
+        lakehouse.lose_answers, lakehouse.refuse_after = {}, None
+        self.gates = (_Gate(), _Gate())
+        self.replicas = tuple(
+            PublishRunner(
+                store,
+                None,
+                lease_seconds=300,
+                redrive_seconds=30,
+                concurrency=1,
+                publisher_for=lambda subject, gate=gate: _GatedPublisher(lakehouse, gate, subject),
+                heartbeat_seconds=3600,
+            )
+            for gate in self.gates
+        )
+        self.project_id = ""
+        self.items: list[str] = []
+        #: Every publish token the project has had, and those abandoned.
+        self.publishes: set[str] = set()
+        self.abandoned: set[str] = set()
+        self.state = ProjectState.LABELING
+
+    def _run(self, work: Any) -> Any:
+        return self.loop.run(work)
+
+    async def _refresh(self) -> None:
+        project = await _state(self.store, self.project_id)
+        self.project = project
+        self.state = project.state
+        if project.pending_publish_id is not None:
+            self.publishes.add(project.pending_publish_id)
+
+    async def _settle(self, replica: int) -> None:
+        """Wait until the replica's run ended or parked at its gate."""
+        deadline = time.monotonic() + SETTLE_SECONDS
+        while self.project_id in self.replicas[replica].driving and not self.gates[replica].parked.is_set():
+            assert time.monotonic() < deadline, f"replica {replica}'s run neither ended nor parked at its gate"
+            await asyncio.sleep(0.01)
+        await self._refresh()
+
+    async def _drive(self, replica: int, *, sweep: bool = False) -> None:
+        runner = self.replicas[replica]
+        if self.project_id not in runner.driving:
+            if sweep:
+                await runner.sweep()
+            else:
+                runner.spawn(self.project_id)
+        await self._settle(replica)
+
+    def _table(self, publish_id: str) -> str:
+        return table_id_for(self.project, publish_id, TARGET)
+
+    def _keys(self, publish_id: str) -> set[str]:
+        return {saga.write_key(publish_id, f"batch:{index}") for index in range(len(self.items))}
+
+    @initialize(items=st.integers(min_value=1, max_value=4))
+    def publishing(self, items: int) -> None:
+        # An item belongs to one project, so each example's are its own.
+        run = uuid.uuid4().hex[:8]
+        self.items = sorted(f"{run}-t{i}" for i in range(items))
+        self.project_id = self._run(_publishing(self.store, *((task, TaskState.ACCEPTED, 1, PAGES, 24) for task in self.items)))
+        self._run(self._refresh())
+
+    @rule(step=STEPS)
+    def drive(self, step: tuple[int, bool, tuple[str, str | None] | tuple[str, int] | None]) -> None:
+        """One replica's turn, once ``fault`` is in place: its run parked before a write sends it and goes on to the
+        next; a replica with no run starts one, by the publish door or by its sweep where no live lease holds the
+        publish, which goes on to its first write. A publish that is not publishing starts no run."""
+        replica, sweep, fault = step
+        match fault:
+            case ("lose", str(door)):
+                # The next write on the door applies and its answer is lost.
+                self.lakehouse.lose_answers[door] = self.lakehouse.lose_answers.get(door, 0) + 1
+            case ("cut", int(after)) if self.lakehouse.refuse_after is None:
+                # The catalog stops taking table writes after `after` more: the run then fails.
+                self.lakehouse.refuse_after = len(self.lakehouse.applied("table/create") + self.lakehouse.applied("table/insert")) + after
+            case ("expire", None):
+                # The lease of the run holding the publish lapses, so this replica's sweep may claim it.
+                with self.database.connect() as conn:
+                    conn.execute(
+                        "UPDATE projects SET publish_lease_until = clock_timestamp() - interval '1 second' WHERE project_id = %s AND publish_owner IS NOT NULL",
+                        (self.project_id,),
+                    )
+        if self.gates[replica].parked.is_set():
+            self.gates[replica].release()
+            self._run(self._settle(replica))
+        else:
+            self._run(self._drive(replica, sweep=sweep))
+
+    @precondition(lambda self: self.state in (ProjectState.PUBLISH_FAILED, ProjectState.FROZEN))
+    @rule()
+    def publish(self) -> None:
+        """The person publishes again: the same token after a failure, a new one after an abandon."""
+        self.lakehouse.refuse_after = None
+        self._run(self.store.fire_project(self.project_id, event="publish", actor="henry", target_namespace=TARGET))
+        self._run(self._refresh())
+
+    @precondition(lambda self: self.state is ProjectState.PUBLISH_FAILED)
+    @rule()
+    def abandon(self) -> None:
+        """The person gives the failed publish up: its partial table stays, named on the project."""
+        self.abandoned.add(self.project.pending_publish_id or "")
+        self._run(self.store.fire_project(self.project_id, event="abandon_publish", actor="henry"))
+        self._run(self._refresh())
+
+    @invariant()
+    def no_batch_committed_twice_or_elsewhere(self) -> None:
+        if not self.project_id:
+            return
+        for publish_id in self.publishes:
+            keys, table = self._keys(publish_id), self._table(publish_id)
+            applied = [w for w in self.lakehouse.applied() if w.key in keys or (w.object_id == table and w.door != "namespace/create")]
+            assert all(w.object_id == table and w.key in keys for w in applied), f"a batch of publish {publish_id} committed elsewhere: {applied}"
+            assert len({w.key for w in applied}) == len(applied), f"a batch of publish {publish_id} committed twice: {applied}"
+
+    def teardown(self) -> None:
+        try:
+            if self.project_id:
+                self._run(self._finish())
+        finally:
+            for replica in self.replicas:
+                self._run(replica.close())
+            if self.project_id:
+                self._run(self._leave())
+
+    async def _leave(self) -> None:
+        """A publish an example left publishing (its end failed) is failed, so no later example's sweep claims it."""
+        if (await _state(self.store, self.project_id)).state is ProjectState.PUBLISHING:
+            await self.store.fire_project(self.project_id, event="publish_failed", actor="henry", error="the example ended")
+
+    async def _finish(self) -> None:
+        """Every fault cleared and the publish driven to its end, then the end checked."""
+        self.lakehouse.lose_answers, self.lakehouse.refuse_after = {}, None
+        for replica, gate in enumerate(self.gates):
+            gate.parking = False
+            gate.release()
+            await self._settle(replica)
+        for gate in self.gates:
+            gate.parked.clear()
+        for _ in range(4):
+            if self.state is ProjectState.PUBLISHED:
+                break
+            if self.state is not ProjectState.PUBLISHING:
+                await self.store.fire_project(self.project_id, event="publish", actor="henry", target_namespace=TARGET)
+            with self.database.connect() as conn:
+                conn.execute("UPDATE projects SET publish_lease_until = NULL, publish_owner = NULL WHERE project_id = %s", (self.project_id,))
+            await self._drive(0)
+        project = self.project
+        record = project.published
+        assert project.state is ProjectState.PUBLISHED and record is not None, (project.state, project.publish_error)
+        table = self._table(record.publish_id)
+        committed = sorted(str(w.key) for w in self.lakehouse.applied() if w.object_id == table and w.door != "namespace/create")
+        assert committed == sorted(self._keys(record.publish_id)), "a planned batch of the publish was not committed exactly once"
+        written = self.lakehouse.table(table)
+        assert (record.table_id, sorted(written.to_table(columns=["task_id"]).column("task_id").to_pylist())) == (table, self.items)
+        for publish_id in self.abandoned:
+            [left] = [a for a in project.abandoned_publishes if a.publish_id == publish_id]
+            created = any(w.object_id == left.table_id for w in self.lakehouse.applied("table/create"))
+            held = self.lakehouse.table(left.table_id).count_rows() if created else 0
+            assert (left.table_id, left.batches) == (self._table(publish_id), len(self.items))
+            assert left.batches_written <= held <= len(self.items), (left, held)
+
+
+def test_any_order_of_runs_replicas_and_faults_commits_each_batch_once_into_one_table(
+    state_settings: AnnotatorSettings, state_database: StateDatabase, lakehouse: StandInLakehouse, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_PublishSaga` over the real store and runners and the stand-in lakehouse's doors, each row a batch of its own.
+
+    The gate does not shrink a failure (each step of a sequence waits on real runs, and shrinking one took minutes): it
+    reports the sequence that failed and its reproduce blob. Shrink it locally with ``SAGA_SHRINK=1 uv run pytest
+    <this test>``, or replay the blob with ``@reproduce_failure``."""
+    monkeypatch.setenv("ANNOTATOR_PUBLISH_BATCH_BYTES", str(ROW_BY_ROW))
+    get_annotator_settings.cache_clear()
+    with asyncio.Runner() as loop:
+        store = loop.run(AnnotatorStore.open(state_settings))
+
+        class Saga(_PublishSaga):
+            def __init__(self) -> None:
+                super().__init__(store, loop, lakehouse, state_database)
+
+        try:
+            phases = tuple(p for p in settings().phases if p is not Phase.shrink or os.environ.get("SAGA_SHRINK") == "1")
+            run_state_machine_as_test(Saga, settings=settings(max_examples=SAGA_EXAMPLES, stateful_step_count=SAGA_STEPS, phases=phases))
+        finally:
+            loop.run(store.close())

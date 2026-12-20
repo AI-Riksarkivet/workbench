@@ -4,9 +4,22 @@
  * annotations corrupted by the act of improving the data they annotate.
  */
 
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { editedRegions, remapSpans } from './span-remap.ts';
+import { pointLength } from './text/codepoints.ts';
+
+/** The gate's inputs are the same on every run. */
+const RUNS = { seed: 20_261_220, numRuns: 300 };
+
+const textOf = (characters: string[], maxLength = 12) =>
+	fc.string({ unit: fc.constantFrom(...characters), maxLength });
+/** Three alphabets no two of which share a character, astral ones among them: the words a span marks, and the text
+ *  before and after it, so no diff can take one for another. */
+const MARKED = ['A', 'B', '𝔄', '𝔅'];
+const BEFORE = ['a', 'b', ' ', '😀'];
+const AFTER = ['x', 'y', '.', '🙂'];
 
 // 'Gustaf Eriksson Vasa reste till Dalarna' — span 'Vasa' at [16, 20), 'Dalarna' at [32, 39).
 const TEXT = 'Gustaf Eriksson Vasa reste till Dalarna';
@@ -27,17 +40,6 @@ describe('remapSpans', () => {
 		{ index: 2, start: 32, end: 39 }, // 'Dalarna'
 	];
 
-	it('an edit BEFORE a span shifts it; an edit AFTER leaves it alone', () => {
-		// 'Eriksson' → 'Erikssonn' (+1 char at offset ~15): both spans sit after → both shift.
-		const grown = TEXT.replace('Eriksson', 'Erikssonn');
-		expect(remapSpans(TEXT, grown, SPANS)).toEqual([
-			{ index: 1, start: 17, end: 21 },
-			{ index: 2, start: 33, end: 40 },
-		]);
-		// Append at the very end: nothing before it moves.
-		expect(remapSpans(TEXT, `${TEXT} 1520`, SPANS)).toEqual(SPANS);
-	});
-
 	it('an edit INSIDE a span stretches the span with its text', () => {
 		// 'Dalarna' → 'Dalecarlia' (+3): the span grows, start pinned.
 		const edited = TEXT.replace('Dalarna', 'Dalecarlia');
@@ -54,11 +56,6 @@ describe('remapSpans', () => {
 		]);
 	});
 
-	it('counts code points, so a character outside the BMP is one character before the spans it moves', () => {
-		// '𝔄' (U+1D504) is two UTF-16 units and one code point; 'Vasa' moves by one.
-		expect(remapSpans(TEXT, `𝔄${TEXT}`, SPANS)[0]).toEqual({ index: 1, start: 17, end: 21 });
-	});
-
 	it('a span whose every word is deleted is dropped, not kept empty', () => {
 		const gone = TEXT.replace('Vasa', '');
 		expect(remapSpans(TEXT, gone, SPANS)[0]).toEqual({ index: 1, start: null, end: null });
@@ -70,5 +67,64 @@ describe('remapSpans', () => {
 		const [vasa, dalarna] = remapSpans(TEXT, cut, SPANS);
 		expect(vasa).toEqual({ index: 1, start: null, end: null });
 		expect(dalarna).toEqual({ index: 2, start: 16, end: 23 });
+	});
+
+	it('keeps every span it keeps within the new text, whatever the edit', async () => {
+		const text = textOf(['a', 'b', ' ', '𝔄', '😀'], 16);
+		// Each a range of at least one code point of the old text.
+		const spans = (old: string) =>
+			fc.array(
+				fc
+					.nat(Math.max(0, pointLength(old) - 1))
+					.chain((start) =>
+						fc.integer({ min: start + 1, max: pointLength(old) }).map((end) => ({ start, end })),
+					),
+				{ maxLength: pointLength(old) === 0 ? 0 : 4 },
+			);
+		await fc.assert(
+			fc.property(
+				text.chain((old) => fc.tuple(fc.constant(old), text, spans(old))),
+				([old, edited, ranges]) => {
+					const indexed = ranges.map((range, index) => ({ index, ...range }));
+					const remapped = remapSpans(old, edited, indexed);
+					expect(remapped.map((span) => span.index)).toEqual(indexed.map((span) => span.index));
+					for (const { start, end } of remapped) {
+						if (start === null || end === null) expect([start, end]).toEqual([null, null]);
+						else {
+							expect(start).toBeGreaterThanOrEqual(0);
+							expect(end).toBeGreaterThan(start);
+							expect(end).toBeLessThanOrEqual(pointLength(edited));
+						}
+					}
+				},
+			),
+			RUNS,
+		);
+	});
+
+	it('keeps a span on the words it marked through any edit of the text around it', async () => {
+		await fc.assert(
+			fc.property(
+				textOf(BEFORE),
+				textOf(MARKED).filter((marked) => marked !== ''),
+				textOf(AFTER),
+				textOf(BEFORE),
+				textOf(AFTER),
+				(before, marked, after, newBefore, newAfter) => {
+					const start = pointLength(before);
+					const edited = newBefore + marked + newAfter;
+					const [span] = remapSpans(before + marked + after, edited, [
+						{ index: 0, start, end: start + pointLength(marked) },
+					]);
+					// Where the marked words now stand, so the span covers them and nothing else.
+					expect(span).toEqual({
+						index: 0,
+						start: pointLength(newBefore),
+						end: pointLength(newBefore) + pointLength(marked),
+					});
+				},
+			),
+			RUNS,
+		);
 	});
 });
