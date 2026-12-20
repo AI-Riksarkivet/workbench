@@ -362,8 +362,8 @@ Common rules:
 | `GET /api/datasets/{id}/documents/{doc}/peaks` | one row: `duration`, `decoded`, `floor_db` (`float64`), `sample_rate` (`int32`) and `samples_per_bucket` (`int64`), the stream's samples a second and the samples one bucket spans, counted from 0 on the media's own clock (both 0 with no sound; the bucket is the fewest whole samples that keep the recording, and a second more than its header says, within 360,000 buckets, never under a millisecond's, so an hour has just under 100 buckets a second and anything under six minutes 1,000), `audio` (`bool`), `cut` (dictionary, null when whole), `levels` (`binary`, three bytes a bucket) |
 | `GET /api/graph/subgraph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `videos`) and `edges` (`source`, `target`, `description`), the entity and relationship tables' types; `built` in the metadata |
 | `GET /api/graph/search` | one stream of matches (`entity_id`, `name`, `entity_type`, `mention_count`, `videos`); `built` |
-| `GET /api/graph/entity/{id}` | four parts: `entity` (the entities table's row; none for an unknown id), `clips` (`chunk_id`, `doc_id`, `title`, `start`, `end`, `text`), `neighbors` (`entity_id`, `name`, `entity_type`, `description`, `direction`) and `cooccur` (`entity_id`, `name`, `shared`), each as the Cypher engine answered over the tables; `built` |
-| `POST /api/graph/cypher` | one stream, the engine's answer as it is; `built` and `error` in the metadata |
+| `GET /api/graph/entity/{id}` | four parts: `entity` (the entities table's row; none for an unknown id), `clips` (`chunk_id`, `doc_id`, `title`, `start`, `end`, `text`), `neighbors` (`entity_id`, `name`, `entity_type`, `description`, `direction`) and `cooccur` (`entity_id`, `name`, `shared`), each as the Cypher engine answered over the tables within one deadline (`QUERY_SECONDS`); `built`, and `cut` on `entity` when the deadline stopped them, the parts it did not reach answered with no rows and the answer not tagged |
+| `POST /api/graph/cypher` | one stream, the engine's answer as it is; `built` and `error` in the metadata (an invalid query, a write, a query past its deadline: no columns) |
 | `GET /api/datasets/{id}/tables/{t}/graph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `rows`, `first`, `labelled_by`) and `edges` (`source`, `target`, `description`); `diagnostics` (JSON) on `nodes` |
 
 Unchanged, because each is a control answer or already Arrow from its table: the atlas's points and status, a plain
@@ -397,9 +397,12 @@ the derived views, stopped when the last caller leaves. Every caller waiting on 
 failure; a failure is kept nowhere, so the next ask builds again.
 
 The knowledge graph's engine is counted as the four tables it is built over plus the node and edge tables derived from
-them. Measured on pylance 15.0.0 and `lance_graph` (2,000,000-row tables): `lg.CypherEngine(cfg, tables)` copies
-nothing (resident memory +11 MiB at the build, the Arrow pool unchanged, and the tables' buffers stay alive while the
-engine does and are freed with it). The derived tables share column buffers with the four, so the count is an
+them. Measured 2026-12-19 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the media image's allocator
+settings), over four 2,000,000-row tables read from Lance with `to_table()` (442 MiB of buffers, text ids as the graph's
+are): `CypherEngine(config, tables)` copies nothing (resident memory +31 to +32 MiB at the build in three runs, the
+Arrow pool +1 MiB; the tables' buffers stay alive while the engine does, and are freed with it), and the entity door's
+four queries for 20 entities in a row left the process +82 to +126 MiB above where it stood before the build. The
+count is 663 MiB for those tables, since the derived tables share column buffers with the four, so it stays an
 overestimate, never an under-count.
 
 **The key** is `AnswerKey(dataset, reads, request, revision)`:

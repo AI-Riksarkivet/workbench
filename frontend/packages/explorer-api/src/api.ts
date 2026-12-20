@@ -1367,6 +1367,8 @@ export interface GraphEntityResponse {
 	clips: GraphClip[];
 	neighbors: GraphNeighbor[];
 	cooccur: GraphCooccur[];
+	/** Why the lists stop short (the graph's queries passed their deadline, and the parts after it are empty), or null. */
+	cut: string | null;
 }
 
 /** Each row of `rows` as `make` builds it: the entity panel lists them as DOM. */
@@ -1422,6 +1424,7 @@ function graphEntityOf(parts: Entry): GraphEntityResponse {
 			name: text(cooccur, 'name', i),
 			shared: count(cooccur, 'shared', i),
 		})),
+		cut: entity.meta('cut'),
 	};
 }
 

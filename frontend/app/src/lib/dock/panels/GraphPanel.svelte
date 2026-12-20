@@ -627,6 +627,11 @@
 								>{e.mention_count} {e.mention_count === 1 ? 'mention' : 'mentions'}</span
 							>
 						</div>
+						{#if g.detail.cut}
+							<p class="text-muted-foreground mt-2 text-xs" role="status">
+								Not all listed: {g.detail.cut}.
+							</p>
+						{/if}
 
 						{#if g.detail.clips.length > 0}
 							<h3

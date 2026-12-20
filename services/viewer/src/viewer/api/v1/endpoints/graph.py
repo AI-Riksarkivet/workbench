@@ -1,39 +1,47 @@
-"""Knowledge-graph endpoints — lance-graph Cypher over the ``kg_*`` Lance tables.
+"""Knowledge-graph endpoints — lance-csr Cypher over the ``kg_*`` Lance tables.
 
 The entities table comes from
 the descriptor's ``graph`` capability (its value IS the entities table name);
 the three sibling tables are derived by replacing its ``entities`` suffix with
 ``chunks`` / ``mentions`` / ``relationships`` (the KG adapter's naming
-contract). A single :class:`lance_graph.CypherEngine` is built over pyarrow
+contract). A single :class:`lance_csr.CypherEngine` is built over pyarrow
 snapshots of the four tables and kept in the pod's answers (`workbench.lancekit.answers`), keyed by
 the four tables as read — so a KG rebuild is picked up without a
 server restart (the key changes), while repeat requests reuse the
 engine and a cold build for one dataset never blocks a read of another. Every endpoint returns ``built: false`` when the capability is
 undeclared or any table is absent.
 
-``/cypher`` runs arbitrary read Cypher (the explorer's REPL); invalid queries
-come back as a 200 with ``error`` set, not an HTTP failure. The ``q`` /
-``entity_id`` inputs to the other routes are whitelisted before they are ever
-inlined into a Cypher literal — entity ids are 16-char hex slugs.
+The engine is handed Arrow tables, never a URI or storage options: the tables are the caller's own opens, and an engine
+that opened them itself would read as the pod, outside the caller's read (lance-csr refuses a dataset opened through a
+namespace client for the same reason, `docs/lance.md` § Not supported). It builds no CSR (``use_csr`` off: our ids are
+text, and a CSR needs integer endpoints, lance-csr `docs/csr.md`) and never writes one beside a source (``persist_csr``
+off).
+
+``/cypher`` runs arbitrary read Cypher (the explorer's REPL); an invalid query, a write and a query past
+:data:`QUERY_SECONDS` come back as a 200 with ``error`` set and no rows, not an HTTP failure. The other routes put a
+person's input into a query only as a bound ``$parameter``, never into its text, and each query they run is held to
+the same deadline: an entity's parts the deadline left unanswered are answered empty, and the answer says it stopped.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from typing import TYPE_CHECKING, Annotated, Any, Final
+import time
+from typing import TYPE_CHECKING, Annotated, Final
 
-import lance_graph as lg
 import pyarrow as pa
 import pyarrow.compute as pc
 from fastapi import APIRouter, Query, Response
+from lance_csr import CypherEngine, GraphConfig
 from pydantic import BaseModel, ConfigDict
 
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.schemas.graph import GraphStatusResponse
+from viewer.services.derived_views import DEADLINE_SECONDS
 from workbench.arrow_answers import CLOSED_TEXT, arrow_answer, compute, constant, key_of, part, take_matching, with_metadata
 from workbench.lancekit import capability_tables
-from workbench.lancekit.answers import AnswerKey, IfNoneMatch, keyed_reads, not_modified, request_digest, table_bytes
+from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, keyed_reads, not_modified, request_digest, table_bytes
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
 
@@ -67,13 +75,20 @@ _REL_SOURCE_COL = capability_tables.RELATIONSHIP_SOURCE
 _REL_TARGET_COL = capability_tables.RELATIONSHIP_TARGET
 _REL_DESCRIPTION_COL = capability_tables.RELATIONSHIP_DESCRIPTION
 
-#: entity_id is sha1(name)[:16] — 16 lowercase hex chars. Validated before any
-#: Cypher interpolation so a crafted id can't break out of the single-quoted
-#: literal (the same threat the doc_id whitelist guards elsewhere).
+#: entity_id is sha1(name)[:16] — 16 lowercase hex chars, the KG writer's contract; any other id names no entity.
 _ENTITY_ID = re.compile(r"^[0-9a-f]{16}$")
 
+#: How long one door's graph queries may run in all, the console's one query included: the engine's ``timeout``, which
+#: it checks cooperatively, not as a hard limit (lance-csr `docs/api-reference.md` § Timeouts; measured on 0.20.0, a
+#: cross join of two 2,000,000-row tables given 1 s stopped at 1.0 s). The derived views' deadline, so every view of a
+#: dataset waits as long.
+QUERY_SECONDS: Final = DEADLINE_SECONDS
+
+#: What an answer says when its queries stopped at :data:`QUERY_SECONDS`.
+_STOPPED = "the graph's query stopped at its deadline of {seconds:g} s"
+
 #: A Cypher-safe column identifier — descriptor-fed preset columns are matched
-#: against this before they are inlined into a query.
+#: against this before they are inlined into a query (a parameter binds a value, never a property name).
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 _DEFAULT_LIMIT = 200
@@ -160,16 +175,17 @@ class _GraphResources(BaseModel):
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
-    engine: Any  # lance_graph.CypherEngine
+    engine: CypherEngine
     nodes: pa.Table
     rels: pa.Table
     n_mentions: int
     n_videos: int
     clip_title_column: str | None
     #: What it holds, counted against the pod's one answer budget (`workbench.lancekit.answers`): the four tables, which
-    #: the engine keeps alive without copying them (measured on lance_graph with 2,000,000-row tables: +11 MiB resident
-    #: at the build, the Arrow pool unchanged), and the two derived from them, which share their buffers, so the count
-    #: is over, never under.
+    #: the engine keeps alive without copying them (measured on lance-csr 0.20.0 over 2,000,000-row tables, 442 MiB of
+    #: buffers: +32 MiB resident at the build, the Arrow pool +1 MiB, and +126 MiB at most after 20 entities' queries,
+    #: `docs/design/data-path.md` §6), and the two derived from them, which share their buffers (663 MiB counted there),
+    #: so the count is over, never under.
     size: int
 
 
@@ -195,14 +211,14 @@ def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, 
     }
     tables = {label: opened[name].to_table() for label, name in files.items()}
     cfg = (
-        lg.GraphConfigBuilder()
-        .with_node_label("Entity", _ENTITY_ID_COL)
-        .with_node_label("Chunk", _CHUNK_ID_COL)
-        .with_relationship("MENTIONS", _MENTION_SOURCE_COL, _MENTION_TARGET_COL)
-        .with_relationship("RELATIONSHIP", _REL_SOURCE_COL, _REL_TARGET_COL)
+        GraphConfig.builder()
+        .node_table("Entity", _ENTITY_ID_COL)
+        .node_table("Chunk", _CHUNK_ID_COL)
+        .rel_table("MENTIONS", "Entity", "Chunk", _MENTION_SOURCE_COL, _MENTION_TARGET_COL)
+        .rel_table("RELATIONSHIP", "Entity", "Entity", _REL_SOURCE_COL, _REL_TARGET_COL)
         .build()
     )
-    engine = lg.CypherEngine(cfg, tables)
+    engine = CypherEngine(cfg, tables)
 
     chunks, mentions, relationships = tables["Chunk"], tables["MENTIONS"], tables["RELATIONSHIP"]
     # Each mention's document (the chunk it names), then how many distinct documents name each entity.
@@ -304,7 +320,8 @@ class CypherRequest(BaseModel):
 @router.post("/cypher", dependencies=[READS_DATASET])
 def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, dataset: DatasetParam = None) -> Response:
     """Run arbitrary read Cypher: one Arrow IPC stream, the engine's answer as it is, ``built`` and ``error`` in the
-    metadata; an invalid query answers no columns with its ``error`` (HTTP 200)."""
+    metadata; an invalid query, a write and a query past :data:`QUERY_SECONDS` answer no columns with their ``error``
+    (HTTP 200)."""
     engine = _resources(state, dataset_handle(state, dataset, caller))
     if engine is None:
         return _not_built()
@@ -320,8 +337,12 @@ def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, dataset:
         return arrow_answer(with_metadata(pa.table({}), built=True, error=error))
     query = _enforce_limit(statements[0].strip(), max(1, min(body.limit, _MAX_LIMIT)))
     try:
-        result = res.engine.execute(query)
-    except Exception as exc:
+        result = res.engine.execute(query, timeout=QUERY_SECONDS)
+    except TimeoutError:
+        return arrow_answer(with_metadata(pa.table({}), built=True, error=_STOPPED.format(seconds=QUERY_SECONDS)))
+    # What lance-csr raises for the query it was given (`docs/api-reference.md` § Exceptions): an invalid query, a
+    # feature that parses but is not supported (a write among them), and a failure while it ran.
+    except (ValueError, NotImplementedError, RuntimeError) as exc:
         return arrow_answer(with_metadata(pa.table({}), built=True, error=f"{type(exc).__name__}: {exc}"))
     return arrow_answer(with_metadata(result, built=True))
 
@@ -345,13 +366,34 @@ def search_entities(caller: CallerDep, q: str, state: StateDep, dataset: Dataset
     return arrow_answer(with_metadata(ranked, built=True), headers=key.headers)
 
 
-def _clips(res: _GraphResources, entity_id: str) -> pa.Table:
+class _Deadline(BaseModel):
+    """One door's deadline for all its graph queries, :data:`QUERY_SECONDS` from when it started."""
+
+    at: float
+
+    @classmethod
+    def starting(cls) -> _Deadline:
+        return cls(at=time.monotonic() + QUERY_SECONDS)
+
+    def left(self) -> float:
+        """The seconds the next query may run; ``0`` once the deadline passed, which the engine answers at once."""
+        return max(0.0, self.at - time.monotonic())
+
+
+def _clips(res: _GraphResources, entity_id: str, within: _Deadline) -> pa.Table:
     """The chunks that mention the entity, as the engine answers them over the chunks table, named ``chunk_id``,
     ``doc_id``, ``start``, ``end``, ``text`` and ``title`` (the preset title column, else the doc id), by document and
-    start."""
+    start.
+
+    Raises:
+        TimeoutError: The query ran past ``within``.
+    """
     title_part = f", c.{res.clip_title_column}" if res.clip_title_column else ""
     found = res.engine.execute(
-        f"MATCH (e:Entity {{entity_id:'{entity_id}'}})-[:MENTIONS]->(c:Chunk) RETURN c.chunk_id, c.doc_id, c.start_s, c.end_s, c.text{title_part} LIMIT 40"
+        f"MATCH (e:Entity {{entity_id: $id}})-[:MENTIONS]->(c:Chunk) RETURN c.chunk_id, c.doc_id, c.start_s, c.end_s, c.text{title_part} "
+        "ORDER BY c.doc_id, c.start_s, c.chunk_id LIMIT 40",
+        {"id": entity_id},
+        timeout=within.left(),
     )
     doc = found.column("c.doc_id")
     title = (
@@ -372,14 +414,22 @@ def _clips(res: _GraphResources, entity_id: str) -> pa.Table:
     return clips.sort_by([("doc_id", "ascending"), ("start", "ascending")])
 
 
-def _neighbors(res: _GraphResources, entity_id: str) -> pa.Table:
-    """The entity's relationship neighbours, out and in, as the engine answers them, each with its ``direction``."""
+def _neighbors(res: _GraphResources, entity_id: str, within: _Deadline) -> pa.Table:
+    """The entity's relationship neighbours, out and in, as the engine answers them, each with its ``direction``.
+
+    Raises:
+        TimeoutError: A query ran past ``within``.
+    """
     found: list[pa.Table] = []
     for direction, pattern in (
-        ("out", f"(a:Entity {{entity_id:'{entity_id}'}})-[r:RELATIONSHIP]->(b:Entity)"),
-        ("in", f"(b:Entity)-[r:RELATIONSHIP]->(a:Entity {{entity_id:'{entity_id}'}})"),
+        ("out", "(a:Entity {entity_id: $id})-[r:RELATIONSHIP]->(b:Entity)"),
+        ("in", "(b:Entity)-[r:RELATIONSHIP]->(a:Entity {entity_id: $id})"),
     ):
-        rows = res.engine.execute(f"MATCH {pattern} RETURN b.entity_id, b.name, b.entity_type, r.description LIMIT 30")
+        rows = res.engine.execute(
+            f"MATCH {pattern} RETURN b.entity_id, b.name, b.entity_type, r.description ORDER BY b.name, b.entity_id LIMIT 30",
+            {"id": entity_id},
+            timeout=within.left(),
+        )
         named = pa.table(
             {
                 "entity_id": rows.column("b.entity_id"),
@@ -390,6 +440,22 @@ def _neighbors(res: _GraphResources, entity_id: str) -> pa.Table:
         )
         found.append(constant(named, "direction", direction).cast(_NEIGHBORS))
     return pa.concat_tables(found)
+
+
+def _cooccur(res: _GraphResources, entity_id: str, within: _Deadline) -> pa.Table:
+    """The entities that share a chunk with the entity, the most shared first.
+
+    Raises:
+        TimeoutError: The query ran past ``within``.
+    """
+    return res.engine.execute(
+        "MATCH (a:Entity {entity_id: $id})-[:MENTIONS]->(c:Chunk)<-[:MENTIONS]-(b:Entity) "
+        "WHERE b.entity_id <> $id "
+        "RETURN b.entity_id, b.name, count(c.chunk_id) AS shared "
+        "ORDER BY shared DESC, b.entity_id LIMIT 12",
+        {"id": entity_id},
+        timeout=within.left(),
+    ).rename_columns(["entity_id", "name", "shared"])
 
 
 #: The neighbours' columns as the panel reads them; ``direction`` a closed set.
@@ -403,6 +469,9 @@ _NEIGHBORS: Final = pa.schema(
     ]
 )
 
+#: An entity's parts the engine answers, in the order they are asked: each one's name and how it is read.
+_ENTITY_PARTS: Final = (("clips", _clips), ("neighbors", _neighbors), ("cooccur", _cooccur))
+
 
 @router.get("/entity/{entity_id}", dependencies=[READS_DATASET])
 def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
@@ -410,9 +479,11 @@ def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: Data
     row for an unknown or malformed id, and then no others), ``clips``, ``neighbors`` and ``cooccur``, ``built`` on the
     first.
 
-    Clips, neighbours and co-occurrences are answered through the live :class:`CypherEngine` (the prod Cypher path). The
-    Cypher preset strings below are corpus content pending descriptor-ization (they name the KG writer contract's
-    columns, no corpus schema).
+    Clips, neighbours and co-occurrences are answered through the live :class:`CypherEngine`, in that order, within
+    one :data:`QUERY_SECONDS`: a part the deadline stopped, and every part after it, is answered with no rows, and the
+    ``entity`` part says so in its ``cut``, as a derived view says what it cut. Such an answer is not tagged, so the
+    browser asks again rather than keep it. The Cypher preset strings are corpus content pending descriptor-ization
+    (they name the KG writer contract's columns, no corpus schema).
     """
     engine = _resources(state, dataset_handle(state, dataset, caller))
     if engine is None:
@@ -423,22 +494,21 @@ def get_entity(caller: CallerDep, entity_id: str, state: StateDep, dataset: Data
     res = engine.res
     entity = _entity(res, entity_id) if _ENTITY_ID.match(entity_id) else res.nodes.slice(0, 0)
     if entity.num_rows == 0:
-        empty = [part(pa.table({}), name) for name in ("clips", "neighbors", "cooccur")]
+        empty = [part(pa.table({}), name) for name, _ in _ENTITY_PARTS]
         return arrow_answer(part(entity.drop_columns(["videos"]), "entity", built=True), *empty, headers=key.headers)
-    cooccur = res.engine.execute(
-        f"MATCH (a:Entity {{entity_id:'{entity_id}'}})-[:MENTIONS]->(c:Chunk)"
-        "<-[:MENTIONS]-(b:Entity) "
-        f"WHERE b.entity_id <> '{entity_id}' "
-        "RETURN b.entity_id, b.name, count(c.chunk_id) AS shared "
-        "ORDER BY shared DESC LIMIT 12",
-    ).rename_columns(["entity_id", "name", "shared"])
-    return arrow_answer(
-        part(entity.drop_columns(["videos"]), "entity", built=True),
-        part(_clips(res, entity_id), "clips"),
-        part(_neighbors(res, entity_id), "neighbors"),
-        part(cooccur, "cooccur"),
-        headers=key.headers,
-    )
+    within = _Deadline.starting()
+    answered: list[pa.Table] = []
+    for name, read in _ENTITY_PARTS:
+        try:
+            answered.append(part(read(res, entity_id, within), name))
+        except TimeoutError:
+            break
+    if len(answered) == len(_ENTITY_PARTS):
+        return arrow_answer(part(entity.drop_columns(["videos"]), "entity", built=True), *answered, headers=key.headers)
+    unanswered = [part(pa.table({}), name) for name, _ in _ENTITY_PARTS[len(answered) :]]
+    cut = _STOPPED.format(seconds=QUERY_SECONDS)
+    head = part(entity.drop_columns(["videos"]), "entity", built=True, cut=cut)
+    return arrow_answer(head, *answered, *unanswered, headers=dict(UNKEPT))
 
 
 @router.get("/subgraph", dependencies=[READS_DATASET])
