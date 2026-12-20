@@ -20,6 +20,16 @@ Report a finding only when all of these hold:
 - **One place enforces an invariant.** An invariant the schema, a generated column, a ruff or oxlint rule or the
   chart's checks already enforce is not asked for again as a runtime check.
 
+## Tests
+
+A test that cannot fail proves nothing, so every new or changed test's red check is shown, not described:
+
+- **The builder's report pastes the red run's failing assertion line** for each new or changed test: the line the
+  runner printed with the change reverted (or the line under test broken), on the assertion the test exists for.
+- **A reviewer who has not seen that line runs the red check** (`testing-python`'s § The red check; one browser spec by
+  `make app-e2e SPEC=… GREP=…`) and pastes the line it failed on. A red check reasoned through but not run is not
+  confirmed: the test goes under "Could not confirm", said to be not run, with why.
+
 ## Claims about other tools
 
 A finding that rests on how a tool outside this repository behaves cites where that is written: Lance and

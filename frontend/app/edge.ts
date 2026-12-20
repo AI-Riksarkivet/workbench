@@ -17,11 +17,12 @@
 //   OIDC_MOCK                  /oidc and /oidc-dex → the mock issuer in its two shapes (the Playwright suite's; unset,
 //                              neither route)
 //   WORKBENCH_APP_CONFIG_FILE  passed through to serve.ts (absent: /config.json 404s and the app refuses to run)
-//   INNER is PORT + 1000, where serve.ts listens behind this edge.
+//   INNER_PORT                 where serve.ts listens behind this edge (default PORT + 1000, the local stack's; the
+//                              Playwright suite names its own, inside its port window, `e2e/ports.ts`)
 
 const PORT = Number(process.env.PORT);
 const HOST = process.env.HOST ?? '127.0.0.1';
-const INNER = PORT + 1000;
+const INNER = process.env.INNER_PORT ? Number(process.env.INNER_PORT) : PORT + 1000;
 
 const env = process.env;
 // Each route strips its prefix: the upstream answers at its root.

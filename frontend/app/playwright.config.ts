@@ -6,6 +6,7 @@ import {
 	MOCK_OIDC_PORT,
 	MOCK_SEARCH_PORT,
 	MOCK_VIEWER_PORT,
+	SERVE_PORT,
 } from './e2e/ports';
 
 // Hermetic e2e for the app, against the BUILT app (`vite build` first; `test:e2e` does it) served by
@@ -32,7 +33,10 @@ export default defineConfig({
 	fullyParallel: true,
 	workers: process.env.CI ? 2 : 4,
 	forbidOnly: !!process.env.CI,
+	// The gate's one retry is for the trace it keeps (`trace: 'on-first-retry'`), never a second chance: a test that
+	// passes only on its retry fails the run, so a flake is a red gate and not a line in the summary.
 	retries: process.env.CI ? 1 : 0,
+	failOnFlakyTests: !!process.env.CI,
 	reporter: process.env.CI ? 'github' : 'list',
 	use: { baseURL: EDGE, trace: 'on-first-retry', ...devices['Desktop Chrome'] },
 	// The supported browser is Chromium with a GPU adapter (ADR 0018), so every project that runs the app gives Chromium
@@ -75,6 +79,7 @@ export default defineConfig({
 			timeout: 60_000,
 			env: {
 				PORT: String(EDGE_PORT),
+				INNER_PORT: String(SERVE_PORT),
 				HOST: '127.0.0.1',
 				WORKBENCH_APP_CONFIG_FILE: './e2e/app-config.json',
 				OIDC_MOCK: local(MOCK_OIDC_PORT),

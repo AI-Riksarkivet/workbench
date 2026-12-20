@@ -51,7 +51,7 @@ The assignee field is the only record of who works on what. These hold for every
 - **Coherent rows ship together, straight to `main`.** One person works this repository, so there is no branch and no
   pull request. Open rows that touch the same seam or the same deploy are one change: one review round, one commit on
   `main` naming each row with `Refs #n`, the gates once (`make test`, `make check`, `make frontend-check`,
-  `dagger call app-end-to-end` at 0 failed and 0 flaky, `make chart-check` when the chart changed), one push, one
+  `make dagger-e2e` at 0 failed, a flaky test failing it, `make chart-check` when the chart changed), one push, one
   build, one deploy, and a read-back that proves each row's closes-when. A real defect found while working is fixed
   in that change when it is in or next to the work; otherwise it is proposed as a row.
 - **Reference a row with `Refs #n`, never a closing keyword.** `Closes`, `Fixes` or `Resolves` in a commit message

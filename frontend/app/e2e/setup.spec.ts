@@ -44,7 +44,11 @@ test('the atlas opens on the vector the schema suggests, draws once confirmed, a
 		'4 of 4 rows · embedding projected (PCA, 91% of the variance)',
 	);
 	// One of the four points sits in the middle of the map, where the pixels are read.
-	await expect.poll(() => drawnPixels(page, atlas.locator('canvas').first())).toBeGreaterThan(10);
+	await expect
+		.poll(() => drawnPixels(page, atlas.locator('canvas').first()), {
+			message: 'coloured pixels in the middle of the set-up atlas canvas',
+		})
+		.toBeGreaterThan(10);
 	await expect(page).toHaveURL(/av=embedding&ac=site&al=note/);
 	const asked = (await callsOf(page, who)).find((c) => c.path.endsWith('/atlas'));
 	expect(asked?.query).toBe('?vector=embedding&color=site&label=note&version=3');
@@ -98,7 +102,11 @@ test('the graph says what its columns hold before it is drawn, and a node lists 
 	await expect(graph.getByRole('status').first()).toHaveText(
 		'4 nodes and 4 edges drawn · from 2 of 4 rows: the read stopped after 10 s',
 	);
-	await expect.poll(() => drawnPixels(page, graph.locator('canvas').first())).toBeGreaterThan(50);
+	await expect
+		.poll(() => drawnPixels(page, graph.locator('canvas').first()), {
+			message: 'coloured pixels in the middle of the set-up graph canvas',
+		})
+		.toBeGreaterThan(50);
 
 	// A node's rows, as a link to its node (by its typed key) names them: the node's own door lists them.
 	await page.goto(
@@ -364,7 +372,11 @@ test('the demo survey draws its suggested atlas, graph and tree, and a port no c
 		/^shipped_from → shipped_to/,
 		'5 nodes and 8 edges drawn',
 	);
-	await expect.poll(() => drawnPixels(page, graph.locator('canvas').first())).toBeGreaterThan(50);
+	await expect
+		.poll(() => drawnPixels(page, graph.locator('canvas').first()), {
+			message: "coloured pixels in the middle of the suggested graph's canvas",
+		})
+		.toBeGreaterThan(50);
 	// Lübeck is only ever shipped to: the rows naming it are the rows whose “to” holds it.
 	await page.goto(`${page.url()}&node=s%3AL%C3%BCbeck&nodeof=graph`);
 	const rows = page.getByRole('region', { name: 'Rows' });
@@ -380,7 +392,10 @@ test('the demo survey draws its suggested atlas, graph and tree, and a port no c
 	const atlas = await drawSuggested(page, 'Atlas', /^embedding/, '60 of 60 rows');
 	// Its four clusters lie towards the panel's edges, so the whole canvas is read, clear of what is laid over it.
 	await expect
-		.poll(() => drawnPixelsClearOf(page, atlas.locator('canvas').first(), atlas))
+		.poll(() => drawnPixelsClearOf(page, atlas.locator('canvas').first(), atlas), {
+			message:
+				"coloured pixels over the suggested atlas's whole canvas, clear of what is laid over it",
+		})
 		.toBeGreaterThan(10);
 	expect((await callsOf(page, who)).filter((c) => c.status !== 200)).toEqual([]);
 });
@@ -400,7 +415,9 @@ test('the demo scans draw their citations as a graph and a tree, the scan citing
 		'3 nodes and 1 edges drawn · 1 references match no row',
 	);
 	await expect
-		.poll(() => drawnPixels(page, graph.locator('canvas').first(), { whole: true }))
+		.poll(() => drawnPixels(page, graph.locator('canvas').first(), { whole: true }), {
+			message: "coloured pixels over the whole suggested graph's canvas",
+		})
 		.toBeGreaterThan(10);
 
 	const tree = await drawSuggested(

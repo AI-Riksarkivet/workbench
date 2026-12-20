@@ -572,7 +572,11 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 	await expect(tracks.first().getByTestId('track-number')).toBeVisible();
 
 	// The picture is drawn with its boxes: the stage's coloured pixels, read off a screenshot.
-	await expect.poll(() => drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
+	await expect
+		.poll(() => drawnPixels(page, stage, { whole: true }), {
+			message: "coloured pixels over the whole video's image stage, with 20 tracks and 50 boxes",
+		})
+		.toBeGreaterThan(2000);
 
 	// One objects lane, whatever the count: with none selected, every keyframe a tick on it.
 	await expect(strip(page).locator('[data-row="objects"]')).toHaveAttribute('data-markers', '50');
@@ -593,7 +597,10 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 	await page.keyboard.press('1');
 	await expect(page.getByTestId('shape-count')).toHaveText('21');
 	await expect(stage).toHaveAttribute('data-picture', picture ?? '');
-	expect(await drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
+	expect(
+		await drawnPixels(page, stage, { whole: true }),
+		"coloured pixels over the whole video's image stage, after a box was drawn",
+	).toBeGreaterThan(2000);
 });
 
 /** The element that is a video's sound and clock: the hidden `<audio>` beside the app's own decoder (path A′). */
@@ -1439,7 +1446,11 @@ test('a playing video’s frame is drawn by the image stage’s own renderer, an
 
 	// On the box's frame: the stage draws the box over the picture, and with its layer hidden, leaves the frame as it
 	// was.
-	await expect.poll(() => drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
+	await expect
+		.poll(() => drawnPixels(page, stage, { whole: true }), {
+			message: "coloured pixels over the whole video's image stage, on the box's frame",
+		})
+		.toBeGreaterThan(2000);
 	const withBox = await stage.screenshot();
 	await page.getByRole('button', { name: 'Hide layer cart' }).click();
 	await expect(page.getByRole('button', { name: 'Show layer cart' })).toBeVisible();
@@ -1474,7 +1485,11 @@ test('a playing video’s frame is drawn by the image stage’s own renderer, an
 	await page.keyboard.press(' ');
 	await expect.poll(async () => (await presented()).frames).toBeGreaterThan(5);
 	const first = await stage.screenshot();
-	await expect.poll(() => drawnPixels(page, stage, { whole: true })).toBeGreaterThan(2000);
+	await expect
+		.poll(() => drawnPixels(page, stage, { whole: true }), {
+			message: "coloured pixels over the whole video's image stage, while the video plays",
+		})
+		.toBeGreaterThan(2000);
 	await expect.poll(async () => Buffer.compare(await stage.screenshot(), first) !== 0).toBe(true);
 	await page.keyboard.press(' ');
 });

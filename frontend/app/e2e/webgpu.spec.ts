@@ -21,7 +21,11 @@ test('the atlas draws its points under the CSP, revalidates its manifest by ETag
 
 	await expect(page.getByText('60 pts')).toBeVisible();
 	const canvas = page.locator('canvas').first();
-	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, canvas), {
+			message: 'coloured pixels in the middle of the atlas canvas',
+		})
+		.toBeGreaterThan(100);
 	// The suite's screenshots are taken with every edge drawn hard (`e2e/session.ts`): the map's view, read back from
 	// the GPU buffer its shaders read, carries the switch.
 	await expect
@@ -126,7 +130,11 @@ test('the performance readout is on the atlas only with perf=1, and counts the f
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 	await expect(page.getByText('60 pts')).toBeVisible();
 	const canvas = page.locator('canvas').first();
-	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, canvas), {
+			message: 'coloured pixels in the middle of the atlas canvas',
+		})
+		.toBeGreaterThan(100);
 	await expect(readout).toHaveCount(0);
 	const off = await left();
 	expect({ ...off, features: off.features.filter((f) => f === 'timestamp-query') }).toEqual({
@@ -207,7 +215,11 @@ test('the atlas fits its points in the area its toolbar and status bar leave fre
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 	await expect(page.getByText('60 pts')).toBeVisible();
 	const canvas = page.locator('canvas').first();
-	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, canvas), {
+			message: 'coloured pixels in the middle of the atlas canvas',
+		})
+		.toBeGreaterThan(100);
 
 	const map = (await canvas.boundingBox())!;
 	const toolbar = page.getByText('60 pts').locator('..');
@@ -264,7 +276,11 @@ test('the graph draws its entities under the CSP, and a node’s panel re-centre
 	await page.goto('/datasets/lake~acme%24letters/graph');
 
 	const canvas = page.locator('canvas').first();
-	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, canvas), {
+			message: 'coloured pixels in the middle of the graph canvas',
+		})
+		.toBeGreaterThan(100);
 
 	await page.getByRole('combobox', { name: 'Search entities' }).fill('fleet');
 	await page.getByRole('option', { name: /The fleet/ }).click();
@@ -302,7 +318,11 @@ test('a maximized graph stays maximized when an entity is picked, beside its det
 	await page.setViewportSize({ width: 1600, height: 900 });
 	await page.goto('/datasets/lake~acme%24letters?max=graph');
 	const canvas = page.locator('canvas').first();
-	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, canvas), {
+			message: 'coloured pixels in the middle of the maximized graph canvas',
+		})
+		.toBeGreaterThan(100);
 
 	await page.getByRole('combobox', { name: 'Search entities' }).fill('harbour master');
 	await page.getByRole('option', { name: /The harbour master/ }).click();
@@ -313,7 +333,12 @@ test('a maximized graph stays maximized when an entity is picked, beside its det
 		rows.getByRole('list', { name: 'Search results' }).getByRole('listitem'),
 	).toHaveCount(1);
 	// Wide, the detail is beside the graph, which is still drawn.
-	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, canvas), {
+			message:
+				'coloured pixels in the middle of the maximized graph canvas, beside the picked entity',
+		})
+		.toBeGreaterThan(100);
 	const graph = (await canvas.boundingBox())!;
 	const detail = (await page
 		.getByRole('complementary', { name: 'The harbour master' })
@@ -941,7 +966,11 @@ test('the graph clears to the page background, and to the new one when another t
 	});
 	await page.goto('/datasets/lake~acme%24letters/graph');
 	const canvas = page.locator('canvas').first();
-	await expect.poll(() => drawnPixels(page, canvas)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, canvas), {
+			message: 'coloured pixels in the middle of the graph canvas',
+		})
+		.toBeGreaterThan(100);
 	/** The canvas's corner, clear of nodes and overlays. */
 	const corner = async (): Promise<number[]> =>
 		page.evaluate(
@@ -1071,7 +1100,11 @@ async function threeCanvases(
 	await page.getByRole('button', { name: 'Open a panel' }).first().click();
 	await page.getByRole('menuitem', { name: /^Graph/ }).click();
 	const graph = page.getByTestId('graph-canvas');
-	await expect.poll(() => drawnPixels(page, graph)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, graph), {
+			message: 'coloured pixels in the middle of the graph canvas, opened again over the results',
+		})
+		.toBeGreaterThan(100);
 	return { strip, atlas, graph };
 }
 
@@ -1140,16 +1173,32 @@ test('the atlas, the graph and a recording’s time strip draw on one device, wh
 		await page.getByRole('menuitem', { name: /^Atlas/ }).click();
 		await expect(atlas).toHaveAttribute('data-ready', 'true');
 	}
-	await expect.poll(() => drawnPixels(page, atlas)).toBeGreaterThan(100);
-	await expect.poll(() => drawnPixels(page, graph)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, atlas), {
+			message: 'coloured pixels in the middle of the atlas canvas, after fifty openings',
+		})
+		.toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, graph), {
+			message: 'coloured pixels in the middle of the graph canvas, after fifty openings',
+		})
+		.toBeGreaterThan(100);
 	await expect(strip).toHaveAttribute('data-ready', 'true');
 	expect(await created()).toBe(1);
 
 	// Maximized and restored, the graph draws again on the same device.
 	await page.getByRole('button', { name: 'Maximize Graph' }).click();
-	await expect.poll(() => drawnPixels(page, graph)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, graph), {
+			message: 'coloured pixels in the middle of the maximized graph canvas',
+		})
+		.toBeGreaterThan(100);
 	await page.getByRole('button', { name: 'Restore' }).click();
-	await expect.poll(() => drawnPixels(page, graph)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, graph), {
+			message: 'coloured pixels in the middle of the graph canvas, restored',
+		})
+		.toBeGreaterThan(100);
 	expect(await created()).toBe(1);
 
 	// Popped out into a window of its own it draws there, on the page's device, and closing the window brings it back
@@ -1158,11 +1207,17 @@ test('the atlas, the graph and a recording’s time strip draw on one device, wh
 	await page.getByRole('button', { name: 'Pop out Graph' }).click();
 	const window = await opened;
 	await expect
-		.poll(() => drawnPixels(window, window.getByTestId('graph-canvas')))
+		.poll(() => drawnPixels(window, window.getByTestId('graph-canvas')), {
+			message: 'coloured pixels in the middle of the graph canvas, popped out into its window',
+		})
 		.toBeGreaterThan(100);
 	expect(await created()).toBe(1);
 	await window.close();
-	await expect.poll(() => drawnPixels(page, graph)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, graph), {
+			message: 'coloured pixels in the middle of the graph canvas, back in the dock',
+		})
+		.toBeGreaterThan(100);
 	await expect(strip).toHaveAttribute('data-ready', 'true');
 	expect(await work()).toEqual(first);
 });
@@ -1243,12 +1298,20 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 	await expect(player.getByTestId('image-stage')).toHaveAttribute('data-natural', '160x160');
 	const still = player.getByTestId('image-stage-picture');
 	await expect.poll(async () => (await gpu()).drew).toContain('image-stage-picture');
-	await expect.poll(() => drawnPixels(page, still)).toBeGreaterThan(2000);
+	await expect
+		.poll(() => drawnPixels(page, still), {
+			message: "coloured pixels in the middle of the player's picture, before the device is lost",
+		})
+		.toBeGreaterThan(2000);
 	await page.evaluate(() => Object.assign(window, { __samePage: true }));
 	await page.evaluate(() => (window as unknown as { __gpu: { lose: () => void } }).__gpu.lose());
 	await expect.poll(async () => (await gpu()).devices).toBe(2);
 	await expect.poll(async () => (await gpu()).drew).toContain('image-stage-picture');
-	await expect.poll(() => drawnPixels(page, still)).toBeGreaterThan(2000);
+	await expect
+		.poll(() => drawnPixels(page, still), {
+			message: "coloured pixels in the middle of the player's picture, on the new device",
+		})
+		.toBeGreaterThan(2000);
 	expect(
 		await page.evaluate(() => (window as unknown as { __samePage?: boolean }).__samePage),
 	).toBe(true);
@@ -1258,7 +1321,11 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 	const picture = page.getByTestId('image-stage-picture');
 	const all = ['atlas-canvas', 'graph-canvas', 'image-stage-picture', 'time-strip'];
 	await expect.poll(async () => (await gpu()).drew.sort()).toEqual(all);
-	await expect.poll(() => drawnPixels(page, picture)).toBeGreaterThan(2000);
+	await expect
+		.poll(() => drawnPixels(page, picture), {
+			message: "coloured pixels in the middle of the video's picture, before the device is lost",
+		})
+		.toBeGreaterThan(2000);
 	// A reload would lose this.
 	await page.evaluate(() => Object.assign(window, { __samePage: true }));
 	// Paused, the video presents no frame of its own after the loss: the frame drawn on the new device is the one the
@@ -1268,9 +1335,21 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 	await page.evaluate(() => (window as unknown as { __gpu: { lose: () => void } }).__gpu.lose());
 	await expect.poll(async () => (await gpu()).devices).toBe(2);
 	await expect.poll(async () => (await gpu()).drew.sort()).toEqual(all);
-	await expect.poll(() => drawnPixels(page, atlas)).toBeGreaterThan(100);
-	await expect.poll(() => drawnPixels(page, picture)).toBeGreaterThan(2000);
-	await expect.poll(() => drawnPixels(page, graph)).toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, atlas), {
+			message: 'coloured pixels in the middle of the atlas canvas, on the new device',
+		})
+		.toBeGreaterThan(100);
+	await expect
+		.poll(() => drawnPixels(page, picture), {
+			message: "coloured pixels in the middle of the video's picture, on the new device",
+		})
+		.toBeGreaterThan(2000);
+	await expect
+		.poll(() => drawnPixels(page, graph), {
+			message: 'coloured pixels in the middle of the graph canvas, on the new device',
+		})
+		.toBeGreaterThan(100);
 	await expect(strip).toHaveAttribute('data-ready', 'true');
 	expect(
 		await page.evaluate(() => (window as unknown as { __samePage?: boolean }).__samePage),

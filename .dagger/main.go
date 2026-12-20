@@ -185,13 +185,25 @@ func (m *Workbench) FrontendCheck(
 
 // AppEndToEnd runs the app's Playwright suite (frontend/app/e2e) on the BUILT app, behind `edge.ts` with its mock issuer
 // and services, in Microsoft's Playwright image with the workspace's bun beside it. The suite's test films are written
-// for it by `films`, beside the stamp the suite's global set-up checks (`frontend/app/e2e/global-setup.ts`).
+// for it by `films`, beside the stamp the suite's global set-up checks (`frontend/app/e2e/global-setup.ts`). With
+// neither spec nor grep the whole suite runs; on a host, run it through `make dagger-e2e`, which holds the host's one
+// Playwright lock around it.
 func (m *Workbench) AppEndToEnd(
 	ctx context.Context,
 	// +ignore=["**/node_modules", "**/.svelte-kit", "**/build", "**/test-results", ".git", "**/.venv", "frontend/app/e2e/films"]
 	// +defaultPath="/"
 	src *dagger.Directory,
+	// Spec files to run, separated by spaces, each a path or a file name as playwright test matches its arguments.
+	// +optional
+	spec string,
+	// The titles to run, a regular expression (playwright test's -g).
+	// +optional
+	grep string,
 ) (string, error) {
+	run := append([]string{"bun", "--cwd=app", "run", "test:e2e"}, strings.Fields(spec)...)
+	if grep != "" {
+		run = append(run, "-g", grep)
+	}
 	return dag.Container().From(PlaywrightImage).
 		WithFile("/usr/local/bin/bun", dag.Container().From(BunImage).File("/usr/local/bin/bun")).
 		WithMountedCache("/root/.bun/install/cache", dag.CacheVolume("workbench-bun")).
@@ -200,7 +212,7 @@ func (m *Workbench) AppEndToEnd(
 		WithWorkdir("/src/frontend").
 		WithExec([]string{"bun", "install", "--frozen-lockfile"}).
 		WithEnvVariable("CI", "1").
-		WithExec([]string{"bun", "--cwd=app", "run", "test:e2e"}).
+		WithExec(run).
 		Stdout(ctx)
 }
 

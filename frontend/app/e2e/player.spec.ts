@@ -930,15 +930,19 @@ test('a three-hour recording’s strip at 2 h 59 min is the same picture after a
 	expect(pitchNames.length).toBeGreaterThan(0);
 	const named = Math.ceil(Math.max(...pitchNames) - lanes.x) + 1;
 	const inNames = (x: number, y: number): boolean => y >= 72 && y < 72 + 96 && x < named;
+	/** The lane a row of `lanes` lies in: the waveform's first 72 pixels, then the spectrogram's 96. */
+	const laneOf = (y: number): string =>
+		y < 72 ? 'waveform' : y < 72 + 96 ? 'spectrogram' : 'lanes below the spectrogram';
 	/** How many pixels of `b` differ from `a` moved `shift` pixels to the right, over the columns both hold (the pitch
-	 *  scale's names left out); with how many of the columns compared carry any drawing at all, so an empty strip is
-	 *  not a pass. */
+	 *  scale's names left out), and where the first of them is, which a failure prints; with how many of the columns
+	 *  compared carry any drawing at all, so an empty strip is not a pass. */
 	const differing = (
 		a: [number, number, number][],
 		b: [number, number, number][],
 		shift: number,
-	): { differing: number; drawnColumns: number } => {
+	): { differing: number; first: string | null; drawnColumns: number } => {
 		let count = 0;
+		let first: string | null = null;
 		const drawn = new Set<number>();
 		const ground = a[0] ?? [0, 0, 0];
 		for (let y = 0; y < lanes.height; y += 1)
@@ -946,11 +950,14 @@ test('a three-hour recording’s strip at 2 h 59 min is the same picture after a
 				if (inNames(x, y) || inNames(x + shift, y)) continue;
 				const from = a[y * lanes.width + x] ?? [0, 0, 0];
 				const to = b[y * lanes.width + x + shift] ?? [0, 0, 0];
-				if (from[0] !== to[0] || from[1] !== to[1] || from[2] !== to[2]) count += 1;
+				if (from[0] !== to[0] || from[1] !== to[1] || from[2] !== to[2]) {
+					count += 1;
+					first ??= `${laneOf(y)} lane at (${x + shift}, ${y}) of the ${lanes.width}x${lanes.height} lanes box: rgb(${from.join(', ')}) became rgb(${to.join(', ')})`;
+				}
 				if (y < 72 && (from[0] !== ground[0] || from[1] !== ground[1] || from[2] !== ground[2]))
 					drawn.add(x);
 			}
-		return { differing: count, drawnColumns: drawn.size };
+		return { differing: count, first, drawnColumns: drawn.size };
 	};
 	const scroll = async (pixels: number): Promise<void> => {
 		// Where the view begins, to the bit: at the closest zoom 37 pixels are half a millisecond.
@@ -1003,35 +1010,50 @@ test('a three-hour recording’s strip at 2 h 59 min is the same picture after a
 		let first: [number, number, number][] = [];
 		// The view stands still once two reads of it are the same picture.
 		await expect
-			.poll(async () => {
-				const before = first;
-				first = await pixelsIn(page, lanes);
-				return before.length > 0 && differing(before, first, 0).differing === 0;
-			})
+			.poll(
+				async () => {
+					const before = first;
+					first = await pixelsIn(page, lanes);
+					return before.length > 0 && differing(before, first, 0).differing === 0;
+				},
+				{ message: `zoom level ${level}: two reads of the strip's lanes are the same picture` },
+			)
 			.toBe(true);
-		expect(differing(first, first, 0).drawnColumns).toBeGreaterThan(lanes.width / 4);
+		expect(
+			differing(first, first, 0).drawnColumns,
+			`zoom level ${level}: columns of the waveform lane carrying a drawing, of ${lanes.width}`,
+		).toBeGreaterThan(lanes.width / 4);
 		// The twenty turns' block, some tens of pixels wide, says how many it stands for by the number alone.
 		if (level === 1) await expect(strip.getByTestId('strip-block')).toHaveText(['20']);
 		if (level >= 3) {
 			// A bucket is several pixels wide: steps. The picture changes between two columns only where a bucket ends,
 			// and at many of those ends (neighbouring buckets of this recording differ wherever somebody speaks).
 			const { edges, insideABucket, buckets } = await stepEdges(first);
-			expect(insideABucket).toBe(0);
+			expect(
+				insideABucket,
+				`zoom level ${level}: waveform columns that change inside a bucket, of ${edges} that change`,
+			).toBe(0);
 			if (level === 3) {
-				expect(buckets).toBeGreaterThan(20);
-				expect(edges).toBeGreaterThan(buckets / 4);
+				expect(buckets, 'buckets across the waveform lane').toBeGreaterThan(20);
+				expect(edges, `waveform columns that change, over ${buckets} buckets`).toBeGreaterThan(
+					buckets / 4,
+				);
 			}
 		}
 		// Scrolled 37 pixels earlier, what was drawn stands 37 pixels to the right, pixel for pixel.
 		await scroll(-37);
 		await expect
-			.poll(async () => differing(first, await pixelsIn(page, lanes), 37).differing)
-			.toBe(0);
+			.poll(async () => differing(first, await pixelsIn(page, lanes), 37), {
+				message: `zoom level ${level}: the lanes scrolled 37 pixels earlier, against the picture moved right`,
+			})
+			.toMatchObject({ differing: 0 });
 		// Scrolled back, the same view is the same picture: no edge moved between two draws of it.
 		await scroll(37);
 		await expect
-			.poll(async () => differing(first, await pixelsIn(page, lanes), 0).differing)
-			.toBe(0);
+			.poll(async () => differing(first, await pixelsIn(page, lanes), 0), {
+				message: `zoom level ${level}: the lanes scrolled back, against the picture before the scroll`,
+			})
+			.toMatchObject({ differing: 0 });
 	}
 	// The zoom stopped where a sample (a 3,000th of a second) is 24 pixels wide, however often it was asked, and says
 	// it is the closest.

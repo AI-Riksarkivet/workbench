@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e perf-readings scale-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -15,7 +15,7 @@ HOST_SETTINGS ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/workbench/local.mk
 PYTEST_WORKERS ?= 8
 
 help:
-	@echo "Targets: install local local-stop test lint fmt typecheck check chart-check frontend-check app-dev app-e2e fga-test fga-model openfga openbao postgres image NAME=<stem> claude-bootstrap"
+	@echo "Targets: install local local-stop test lint fmt typecheck check chart-check frontend-check app-dev app-e2e SPEC= GREP= dagger-e2e fga-test fga-model openfga openbao postgres image NAME=<stem> claude-bootstrap"
 	@echo "Dev cluster (docs/DEPLOY.md): deploy-dev undeploy-dev, or one step at a time: dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback; the live lakehouse suite: dev-live-suite"
 
 # The pinned OpenFGA server the offline suite asserts authorization against (tests/openfga.py), exported from the image
@@ -150,9 +150,25 @@ frontend-check:
 app-dev:
 	bun --cwd=frontend/app run dev
 
-# The app's Playwright suite on the BUILT app, behind edge.ts with its mock issuer and services.
+# The app's Playwright suite on the BUILT app, behind edge.ts with its mock issuer and services. SPEC names spec files
+# (paths or file names, matched as Playwright matches its arguments) and GREP a title regex (`-g`); with neither the
+# whole suite runs. Both are taken from the command line only (`make app-e2e SPEC=… GREP=…`): assigned here, a SPEC or
+# GREP exported in the shell cannot narrow a gate run unseen. The recipe hands them to the shell unexpanded by make
+# (`$(value …)`, exported), so a title's apostrophe or a regex's `$` reaches Playwright as typed. Each run waits for the
+# host's one Playwright lock: one run at a time on a host, whatever checkout or worktree starts it. E2E_PORT_BASE (4310)
+# moves the window of 16 ports the suite listens on (`frontend/app/e2e/ports.ts`), so a run never meets a foreign
+# server on them. dagger-e2e runs the same in Dagger, the gate's container, under the same lock; `dagger call
+# app-end-to-end` itself takes no lock (CI has no host to share).
+E2E_LOCK ?= /tmp/workbench-playwright.lock
+SPEC :=
+GREP :=
+app-e2e dagger-e2e: export E2E_SPEC = $(value SPEC)
+app-e2e dagger-e2e: export E2E_GREP = $(value GREP)
 app-e2e:
-	bun --cwd=frontend/app run test:e2e
+	flock $(E2E_LOCK) bun --cwd=frontend/app run test:e2e $$E2E_SPEC $${E2E_GREP:+-g "$$E2E_GREP"}
+
+dagger-e2e:
+	flock $(E2E_LOCK) $(DAGGER) call app-end-to-end $${E2E_SPEC:+--spec="$$E2E_SPEC"} $${E2E_GREP:+--grep="$$E2E_GREP"}
 
 # The canvases' performance readings (docs/PERFORMANCE.md): the gestures of `frontend/app/perf/gestures.ts` on the
 # stress items (`scripts/stress_items.py`) of a stack that is already running, one JSON per case under
