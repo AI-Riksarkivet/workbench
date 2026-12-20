@@ -20,5 +20,7 @@ perf-readings/
 .playwright-cli/
 .claude/settings.local.json
 .claude/worktrees/
+# An agent session's handoff notes and scratch, local to one checkout.
+.claude/handoff/
 local.mk
 frontend/app/e2e/films/
