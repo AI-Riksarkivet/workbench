@@ -71,10 +71,31 @@ _Lives in_: `#lib/dock`; ADR 0008.
 _Avoid_: workspace, layout manager, dockview
 
 **Panel**:
-One view inside the dock: Results, Player, Atlas, Graph, Tree, and on a plain table Rows and Row. A panel the dataset
+One view inside the dock: Results, Player, Atlas, Graph, Tree, Schema, Reads, and on a plain table Rows and Row. A panel the dataset
 cannot feed is offered disabled with its reason.
 _Lives in_: `#lib/dock/panels`; `panelGates` in `#lib/explore/pane-capabilities.ts`.
 _Avoid_: pane, widget, tab (a tab is a panel's handle)
+
+**Schema**:
+The panel that shows what a dataset is made of: each table with its columns and their types, its row count and
+version, its indexes, the role the descriptor gives it and how the tables connect. It is also where a dataset's
+descriptor is set and corrected. It is not the descriptor: it shows the tables as they are, described or not.
+_Avoid_: description (the older dialog), mapping, metadata
+
+**Status bar**:
+The one line at the foot of every page that says where the page stands: whether the dataset is described, its tables
+and their versions, whether a newer version exists, whether live updates are connected, and the last read.
+_Avoid_: bottom bar, footer (a footer is a panel's)
+
+**Panel footer**:
+The last line of a panel: what it shows, what a bound or a sample left out, how long the read took, and the one action
+on what is listed or selected.
+_Avoid_: status bar (that is the page's)
+
+**Reads**:
+The panel that lists each read the page made: the door, the table and its version, the filter, the rows and bytes, the
+time, and the bound that cut it. It is the person's own view of this tab, kept nowhere else.
+_Avoid_: log, console, history (history is the queries a person ran)
 
 **Saved view**:
 A named arrangement of a dataset page: the dock's panels, a plain table's set-ups, and the search or node its rows
