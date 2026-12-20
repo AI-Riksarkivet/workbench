@@ -9,8 +9,11 @@ which carries this file and the definitions it loads. It writes the demo dataset
 ``--namespace`` (``workbench-demo$demo$corpus``, ...), with those definitions' tables, columns, rows and blobs, the page
 corpus's score column and embedding among them, and each dataset's full-text index on its row table's ``text``. The
 local seed writes more than those definitions: its page corpus also holds the large sheet and the query vectors, added
-by steps of its own, which this loader does not write, since it writes each table once and never appends to it. Each
-write goes through one of the doors `docs/rask/WRITE-GOVERNANCE.md` names for a client: a namespace through
+by steps of its own, which this loader does not write, since it writes each table once and never appends to it; and a
+synthetic knowledge graph in place of the definition's ten entities, which this loader does not write either, since it
+leaves and names any table that is not as its definition writes it, and the lakehouse's graph tables were loaded with the
+ten. Each write goes through one of the doors
+`docs/rask/WRITE-GOVERNANCE.md` names for a client: a namespace through
 `CreateNamespace`, a table through `CreateTable` (its rows as one Arrow IPC body, which the catalog writes and commits
 in that one request, at file format 2.2 with stable row ids), and an index through pylance's ``create_scalar_index`` on
 the table opened through the namespace (built on this compute and committed through ``version/create``: the catalog's

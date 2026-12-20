@@ -19,6 +19,7 @@ import lance
 import lance_namespace
 from lance_namespace import DropNamespaceRequest, DropTableRequest
 
+from scripts.seed_demo_corpus import fresh_table, pages_dataset
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY
 
 
@@ -96,6 +97,7 @@ def test_a_volume_an_earlier_seeder_filled_gets_the_datasets_it_lacks_and_keeps_
     assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
         "archive",
         "lakehouse-corpus",
+        "lakehouse-corpus-graph-v1",
         "lakehouse-corpus-large-sheet",
         "lakehouse-corpus-sampling",
         "lakehouse-corpus-vectors",
@@ -117,10 +119,11 @@ def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:
 
     assert [r.returncode for r in runs] == [0, 0], [r.stderr for r in runs]
     written = sorted(line for r in runs for line in r.stdout.splitlines() if line.startswith("seeded"))
-    assert len(written) == 10 and len(set(written)) == 10, written
+    assert len(written) == 11 and len(set(written)) == 11, written
     assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
         "archive",
         "lakehouse-corpus",
+        "lakehouse-corpus-graph-v1",
         "lakehouse-corpus-large-sheet",
         "lakehouse-corpus-sampling",
         "lakehouse-corpus-vectors",
@@ -155,6 +158,35 @@ def test_a_corpus_an_earlier_seeder_wrote_gains_its_sampling_columns_in_place(tm
     # Every fourth page of a volume is one a pipeline has not scored.
     assert [r["model_score"] is None for r in rows] == [r["chunk_id"] % 4 == 3 for r in rows]
     assert after.version > before
+    assert {name: stat for name, stat in _files(volume).items() if name in kept} == kept
+
+
+def test_a_corpus_an_earlier_seeder_wrote_gains_the_synthetic_graph_and_keeps_every_table_an_item_is_sent_from(tmp_path: Path) -> None:
+    """A volume whose page corpus holds the definition's ten-entity graph, as every seeder before the synthetic one left
+    it: the next run writes the synthetic graph's entities, relationships and mentions in their place, and leaves every
+    other file, the corpus's pages, documents and graph chunks among them, byte for byte."""
+    volume = tmp_path / "demo"
+    assert _seed_once(volume).returncode == 0
+    lakehouse = lance_namespace.connect("dir", {"root": str(volume / "lakehouse")})
+    small = pages_dataset().tables
+    graph = ("kg_entities", "kg_relationships", "kg_mentions")
+    for table in graph:
+        fresh_table(lakehouse, ["demo", "corpus", table], small[table])
+    (volume / ".seeded.d" / "lakehouse-corpus-graph-v1").unlink()
+    kept = {
+        name: stat
+        for name, stat in _files(volume).items()
+        if not any(f"corpus${table}" in name for table in graph) and not name.startswith((".seeded", ".seeding", "lakehouse/__manifest/"))
+    }
+
+    run = _seed_once(volume)
+
+    held = {table: lance.dataset(namespace_client=lakehouse, table_id=["demo", "corpus", table]).count_rows() for table in graph}
+    assert (run.returncode, run.stdout.strip()) == (
+        0,
+        "seeded lakehouse demo$corpus synthetic graph v1, 3,000 entities, 4,968 relationships, 7,901 mentions (written)",
+    ), run.stderr
+    assert held == {"kg_entities": 3000, "kg_relationships": 4968, "kg_mentions": 7901}
     assert {name: stat for name, stat in _files(volume).items() if name in kept} == kept
 
 

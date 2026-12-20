@@ -17,8 +17,9 @@ declares three (`scripts/local-sources.json`), one of each kind, and this writes
 The three stamped datasets, in one warehouse:
 
 - ``<warehouse>$corpus``: page images. Three volumes of a few pages each, every page a drawn PNG with distinct prose and
-  an FTS index, a thumbnail per volume, an atlas projection, a two-layer topic tree over the pages, a small knowledge
-  graph of the people, places and works the pages name, and what sampling reads: a score column by the stand-in
+  an FTS index, a thumbnail per volume, an atlas projection, a two-layer topic tree over the pages, a knowledge graph
+  (in its definition the ten people, places and works the pages name; in this seed's copy a synthetic graph of 3,000
+  entities around them, :func:`synthetic_graph`), and what sampling reads: a score column by the stand-in
   endpoint's scorer (every fourth page of a volume unscored) and an embedding per page. It also holds one large page
   that the lakehouse's copy of the corpus does not: a 20000 x 14000 chart, wider than a GPU draws in one texture
   (:data:`LARGE_SHEET`). A step of this seeder's own adds it (:func:`add_large_sheet`), because the lakehouse loader
@@ -48,7 +49,7 @@ volume its demo source reads (`chart/templates/demo.yaml`).
 Each stamped dataset's tables are defined once (:data:`DATASETS`, each a :class:`DemoDataset`), and two writers write
 them: this seed, into its directory catalog with the descriptor stamped, and the lakehouse loader
 (`scripts/load_demo_lakehouse.py`), through a catalog's doors with none. This seed then adds what only its own copy
-holds, each by a step with a marker of its own: the page corpus's query vectors and its large sheet.
+holds, each by a step with a marker of its own: the page corpus's query vectors, its large sheet and its synthetic graph.
 """
 
 from __future__ import annotations
@@ -57,9 +58,12 @@ import contextlib
 import fcntl
 import hashlib
 import io
+import itertools
 import json
 import math
 import os
+import random
+import re
 import struct
 import sys
 import wave
@@ -85,7 +89,7 @@ from lance_namespace import (
     TableNotFoundError,
 )
 from PIL import Image, ImageDraw, ImageFont
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, Declared, TimeBaseColumns
 from workbench.lancekit.predicate import eq
@@ -192,16 +196,18 @@ ENTITIES: list[tuple[str, str, list[tuple[int, int]]]] = [
     ("Tinget", "EVENT", [(2, 1)]),
     ("Nämnden", "ORG", [(2, 1)]),
 ]
-RELATIONSHIPS: list[tuple[str, str, str]] = [
-    ("Arkivet", "Domboken", "keeps"),
-    ("Arkivet", "Protokoll", "keeps"),
-    ("Landshövdingen", "Arkivet", "writes to"),
-    ("Domboken", "Socknen", "records a dispute in"),
-    ("Domboken", "Tinget", "records"),
-    ("Nämnden", "Tinget", "sits at"),
-    ("Protokoll", "Sjöfart", "records"),
-    ("Skeppslistan", "Hamnen", "lists the ships in"),
-    ("Sjöfart", "Hamnen", "passes through"),
+#: Each relationship: its source, its target, its type (the synthetic graph's `relationship_type`, which the definition's
+#: table does not carry) and its description.
+RELATIONSHIPS: list[tuple[str, str, str, str]] = [
+    ("Arkivet", "Domboken", "KEEPS", "keeps"),
+    ("Arkivet", "Protokoll", "KEEPS", "keeps"),
+    ("Landshövdingen", "Arkivet", "WRITES_TO", "writes to"),
+    ("Domboken", "Socknen", "RECORDS_A_DISPUTE_IN", "records a dispute in"),
+    ("Domboken", "Tinget", "RECORDS", "records"),
+    ("Nämnden", "Tinget", "SITS_AT", "sits at"),
+    ("Protokoll", "Sjöfart", "RECORDS", "records"),
+    ("Skeppslistan", "Hamnen", "LISTS_THE_SHIPS_IN", "lists the ships in"),
+    ("Sjöfart", "Hamnen", "PASSES_THROUGH", "passes through"),
 ]
 
 #: The audio fixture: three recordings, each a few segments of two speakers taking turns. Each segment is one turn, so
@@ -686,7 +692,7 @@ def _graph() -> dict[str, pa.Table]:
     mentions = [{"source_entity_id": _entity_id(name), "target_chunk_id": chunk_id(d, p)} for name, _, pages in ENTITIES for d, p in pages]
     relationships = [
         {"source_entity_id": _entity_id(source), "target_entity_id": _entity_id(target), "description": description}
-        for source, target, description in RELATIONSHIPS
+        for source, target, _kind, description in RELATIONSHIPS
     ]
     tables = {
         "kg_entities": (
@@ -720,6 +726,330 @@ def _graph() -> dict[str, pa.Table]:
         ),
     }
     return {name: pa.Table.from_pylist(rows, schema=schema) for name, (rows, schema) in tables.items()}
+
+
+#: The synthetic knowledge graph the local seed gives the page corpus in place of the definition's small one
+#: (:func:`add_synthetic_graph`), big enough to judge the Graph panel by: a few thousand entities of seven types, every
+#: name made up here from syllables, related in communities around a few hubs, with long chains and isolated entities,
+#: and mentioned over the corpus's pages. Drawn from one seed with the standard library's `random`, so every run writes
+#: the same rows. The ten entities of :data:`ENTITIES` are kept in it with their pages, and their relationships with the
+#: type :data:`RELATIONSHIPS` gives each and its description written out as a sentence ("Arkivet keeps Domboken.").
+GRAPH_SEED = 213
+#: What the generator writes, as a number: a change to it takes the next one, which names a new marker
+#: (:data:`GRAPH_MARKER`), so the demo Job writes the new graph into a volume an earlier one seeded.
+GRAPH_VERSION = 1
+#: How many entities of each type the generator makes, beside the ten of :data:`ENTITIES`.
+GRAPH_TYPES: dict[str, int] = {"PERSON": 1040, "GEO": 460, "ORG": 330, "VESSEL": 290, "WORK": 420, "EVENT": 280, "CONCEPT": 170}
+GRAPH_COMMUNITIES = 32
+#: The hubs by type, each related to 80 to 200 entities across the communities; the corpus's Arkivet is one more.
+GRAPH_HUBS: dict[str, int] = {"GEO": 2, "ORG": 2, "PERSON": 1, "VESSEL": 1}
+#: The chains, each a path of entities of one type related only to the next, so a path through one is long.
+GRAPH_CHAINS: list[tuple[str, int]] = [("PERSON", 18), ("PERSON", 14), ("GEO", 20), ("GEO", 16)]
+GRAPH_ISOLATED = 24
+GRAPH_BRIDGES = 260
+
+_ONSETS = ["b", "br", "d", "dr", "f", "fr", "g", "gr", "h", "hj", "j", "k", "kl", "l", "m", "n", "p", "r", "s", "sk", "sl", "st", "sv", "t", "tr", "v"]
+_VOWELS = ["a", "e", "i", "o", "u", "y", "å", "ä", "ö"]
+_CODAS = ["", "", "l", "n", "r", "s", "lm", "nd", "lv", "ng", "t"]
+_FIRST_ENDINGS = ["", "a", "e", "ar", "ulf", "hild", "vald", "mund", "gerd", "bert"]
+_SURNAME_ENDINGS = ["ström", "berg", "qvist", "lund", "ander", "felt", "hielm", "stedt", "gren", "ius", "man"]
+_PLACE_ENDINGS = ["by", "vik", "holm", "näs", "sund", "torp", "åsen", "hamn", "stad", "bro", "fors", "ö"]
+_ORG_KINDS = ["gille", "kompani", "bruk", "rätt", "nämnd", "handelshus", "skrå", "rederi", "kontor"]
+_VESSEL_PREFIXES = ["Havs", "Sjö", "Storm", "Silver", "Norr", "Väster", "Ost", "Is", "Gull"]
+_WORK_KINDS = ["Tullängd", "Mantalslängd", "Skeppsjournal", "Dombok", "Räkenskap", "Brevkopia", "Inventarium", "Sjökort", "Taxering", "Supplik"]
+_EVENT_KINDS = ["Rättegången", "Branden", "Stormen", "Mässan", "Skeppsbrottet", "Uppbördsmötet", "Synen", "Mönstringen"]
+_CONCEPT_HEADS = ["Salt", "Järn", "Tjär", "Fisk", "Skogs", "Spannmåls", "Tull", "Lots", "Skatte", "Arvs", "Gräns", "Fyr", "Hamn", "Vägs", "Kyrko"]
+_CONCEPT_TAILS = ["handel", "rätt", "plikt", "frihet", "tvist", "avgift", "skifte", "ordning", "privilegium", "räkenskap", "väsende", "längd"]
+#: Text no made-up name may hold, in any case: the name of each of :data:`ENTITIES`, so a search for one finds it alone,
+#: and words a syllable can spell that no demo should show.
+_KEPT_OUT = re.compile(
+    "|".join(
+        [
+            *(re.escape(name.lower()) for name, _, _ in ENTITIES),
+            "kuk",
+            "hor",
+            "kåt",
+            "pung",
+            "slut",
+            "fitt",
+            "knull",
+            "fan",
+            "fis(?!k)",
+            "tutt",
+            "pul",
+            "runk",
+            "vulv",
+            "pis",
+            "fit",
+            "tit",
+            "röv",
+            "bajs",
+            "snopp",
+            "spy",
+        ]
+    )
+)
+
+#: Each relationship between two types, its type and its description, the first type its source; a pair of entities
+#: whose types are listed the other way round is related the other way round.
+_RELATIONS: dict[tuple[str, str], list[tuple[str, str]]] = {
+    ("PERSON", "PERSON"): [("WROTE_TO", "{a} wrote to {b}."), ("KIN_OF", "{a} is kin of {b}."), ("WITNESSED_FOR", "{a} witnessed for {b}.")],
+    ("PERSON", "GEO"): [("LIVED_IN", "{a} lived in {b}."), ("BORN_IN", "{a} was born in {b}.")],
+    ("PERSON", "ORG"): [("MEMBER_OF", "{a} was a member of {b}."), ("LED", "{a} led {b}.")],
+    ("PERSON", "VESSEL"): [("SAILED_ON", "{a} sailed on {b}."), ("MASTER_OF", "{a} was master of {b}.")],
+    ("PERSON", "WORK"): [("WROTE", "{a} wrote {b}."), ("SIGNED", "{a} signed {b}.")],
+    ("PERSON", "EVENT"): [("TOOK_PART_IN", "{a} took part in {b}.")],
+    ("PERSON", "CONCEPT"): [("PETITIONED_ON", "{a} petitioned on {b}.")],
+    ("ORG", "GEO"): [("BASED_IN", "{a} was based in {b}.")],
+    ("ORG", "ORG"): [("TRADED_WITH", "{a} traded with {b}.")],
+    ("ORG", "VESSEL"): [("OWNED", "{a} owned {b}.")],
+    ("ORG", "WORK"): [("KEPT", "{a} kept {b}."), ("ISSUED", "{a} issued {b}.")],
+    ("ORG", "EVENT"): [("HELD", "{a} held {b}.")],
+    ("ORG", "CONCEPT"): [("GOVERNED", "{a} governed {b}.")],
+    ("VESSEL", "GEO"): [("CALLED_AT", "{a} called at {b}."), ("REGISTERED_IN", "{a} was registered in {b}.")],
+    ("VESSEL", "EVENT"): [("NAMED_AT", "{a} is named at {b}.")],
+    ("VESSEL", "VESSEL"): [("SAILED_WITH", "{a} sailed with {b}.")],
+    ("VESSEL", "CONCEPT"): [("SUBJECT_TO", "{a} was subject to {b}.")],
+    ("WORK", "VESSEL"): [("LISTS", "{a} lists {b}.")],
+    ("WORK", "GEO"): [("DESCRIBES", "{a} describes {b}.")],
+    ("WORK", "EVENT"): [("RECORDS", "{a} records {b}.")],
+    ("WORK", "WORK"): [("CITES", "{a} cites {b}.")],
+    ("WORK", "CONCEPT"): [("CONCERNS", "{a} concerns {b}.")],
+    ("EVENT", "GEO"): [("TOOK_PLACE_IN", "{a} took place in {b}.")],
+    ("EVENT", "EVENT"): [("FOLLOWED", "{a} followed {b}.")],
+    ("EVENT", "CONCEPT"): [("SETTLED", "{a} settled a question of {b}.")],
+    ("GEO", "GEO"): [("BORDERS", "{a} borders {b}.")],
+    ("CONCEPT", "GEO"): [("APPLIED_IN", "{a} applied in {b}.")],
+    ("CONCEPT", "CONCEPT"): [("RELATES_TO", "{a} relates to {b}.")],
+}
+#: A chain's relationship, by its entities' type.
+_CHAIN_RELATIONS: dict[str, tuple[str, str]] = {
+    "PERSON": ("PASSED_A_LETTER_TO", "{a} passed the letter on to {b}."),
+    "GEO": ("ROUTE_TO", "{a} lies on the route to {b}."),
+}
+
+KG_ENTITY_COLUMNS = pa.schema(
+    [pa.field("entity_id", pa.utf8()), pa.field("name", pa.utf8()), pa.field("entity_type", pa.utf8()), pa.field("mention_count", pa.int64())]
+)
+KG_MENTION_COLUMNS = pa.schema([pa.field("source_entity_id", pa.utf8()), pa.field("target_chunk_id", pa.utf8())])
+#: The synthetic graph's relationships carry their type beside their description.
+KG_RELATIONSHIP_COLUMNS = pa.schema(
+    [
+        pa.field("source_entity_id", pa.utf8()),
+        pa.field("target_entity_id", pa.utf8()),
+        pa.field("relationship_type", pa.utf8()),
+        pa.field("description", pa.utf8()),
+    ]
+)
+
+
+class _Names(BaseModel):
+    """Made-up names, each new: every one :meth:`make` returns differs from all it returned before."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    rng: random.Random
+    taken: set[str]
+
+    def root(self, syllables: int) -> str:
+        return "".join(self.rng.choice(_ONSETS) + self.rng.choice(_VOWELS) + self.rng.choice(_CODAS) for _ in range(syllables)).capitalize()
+
+    def place(self) -> str:
+        return self.root(self.rng.choice((1, 1, 2))) + self.rng.choice(_PLACE_ENDINGS)
+
+    def year(self) -> int:
+        return self.rng.randrange(1620, 1721)
+
+    def candidate(self, kind: str) -> str:
+        match kind:
+            case "PERSON":
+                first = self.root(self.rng.choice((1, 1, 2))) + self.rng.choice(_FIRST_ENDINGS)
+                return f"{first} {self.root(self.rng.choice((1, 2)))}{self.rng.choice(_SURNAME_ENDINGS)}"
+            case "GEO":
+                return self.place()
+            case "ORG":
+                place = self.place()
+                return f"{place}{'' if place.endswith('s') else 's'} {self.rng.choice(_ORG_KINDS)}"
+            case "VESSEL":
+                return f"{self.rng.choice(_VESSEL_PREFIXES)}{self.root(1).lower()}"
+            case "WORK":
+                return f"{self.rng.choice(_WORK_KINDS)} {self.place()} {self.year()}"
+            case "EVENT":
+                return f"{self.rng.choice(_EVENT_KINDS)} vid {self.place()} {self.year()}"
+            case "CONCEPT":
+                return f"{self.rng.choice(_CONCEPT_HEADS)}{self.rng.choice(_CONCEPT_TAILS)}"
+            case _:
+                raise ValueError(f"no names are made for the type {kind!r}")
+
+    def make(self, kind: str) -> str:
+        while True:
+            # A letter thrice where two words meet is written twice, as Swedish spells it ("Tull" + "längd": "Tullängd").
+            name = re.sub(r"(.)\1\1", r"\1\1", self.candidate(kind))
+            if name not in self.taken and _KEPT_OUT.search(name.lower()) is None:
+                self.taken.add(name)
+                return name
+
+
+class _Graph(BaseModel):
+    """The synthetic graph while it is drawn: each entity's type, the relationships so far, and the pairs they relate
+    (two entities are related at most once, either way round)."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    rng: random.Random
+    kinds: dict[str, str]
+    relationships: list[dict[str, str]] = Field(default_factory=list)
+    pairs: set[frozenset[str]] = Field(default_factory=set)
+
+    def relate(self, a: str, b: str, how: tuple[str, str] | None = None) -> bool:
+        """Relate ``a`` to ``b`` by ``how`` (a type and a description of ``{a}`` and ``{b}``), else as :data:`_RELATIONS`
+        lists their types, which may turn it round; whether they were not related yet."""
+        pair = frozenset((a, b))
+        if a == b or pair in self.pairs:
+            return False
+        self.pairs.add(pair)
+        if how is None:
+            if (self.kinds[a], self.kinds[b]) not in _RELATIONS:
+                a, b = b, a
+            how = self.rng.choice(_RELATIONS[(self.kinds[a], self.kinds[b])])
+        kind, text = how
+        self.relationships.append(
+            {"source_entity_id": _entity_id(a), "target_entity_id": _entity_id(b), "relationship_type": kind, "description": text.format(a=a, b=b)}
+        )
+        return True
+
+    def community(self, members: Sequence[str]) -> None:
+        """Relate each of ``members`` to one or two before it, the more related ones the likelier."""
+        degree = dict.fromkeys(members, 1)
+        for i, name in enumerate(members[1:], start=1):
+            earlier = members[:i]
+            picks = self.rng.choices(earlier, weights=[degree[e] for e in earlier], k=self.rng.choices((1, 2), weights=(7, 3))[0])
+            for target in dict.fromkeys(picks):
+                if self.relate(name, target):
+                    degree[name] += 1
+                    degree[target] += 1
+
+
+class _Cast(BaseModel):
+    """The synthetic graph's entities by the part they play: its hubs, its chains, the isolated ones, and the
+    communities everyone else belongs to, the first holding the corpus's own entities."""
+
+    hubs: list[str]
+    chains: list[list[str]]
+    isolated: list[str]
+    communities: list[list[str]]
+
+
+def _cast(made: Mapping[str, list[str]], rng: random.Random) -> _Cast:
+    """Give each of the entities ``made`` (by type) its part."""
+    hubs = [made[kind][i] for kind, count in GRAPH_HUBS.items() for i in range(count)]
+    taken = set(hubs)
+    chains: list[list[str]] = []
+    for kind, length in GRAPH_CHAINS:
+        chains.append(rng.sample([name for name in made[kind] if name not in taken], length))
+        taken.update(chains[-1])
+    isolated = rng.sample([name for group in made.values() for name in group if name not in taken], GRAPH_ISOLATED)
+    taken.update(isolated)
+    members = [name for group in made.values() for name in group if name not in taken]
+    rng.shuffle(members)
+    communities: list[list[str]] = [[name for name, _, _ in ENTITIES], *([] for _ in range(GRAPH_COMMUNITIES - 1))]
+    for i, name in enumerate(members):
+        communities[i % GRAPH_COMMUNITIES].append(name)
+    return _Cast(hubs=hubs, chains=chains, isolated=isolated, communities=communities)
+
+
+def _relate_all(graph: _Graph, cast: _Cast) -> None:
+    """Every relationship of the synthetic graph beside the corpus's own: within each community, from each hub across
+    them all (the corpus's Arkivet keeping works), between communities, and along each chain."""
+    for community in cast.communities:
+        graph.community(community)
+    members = [name for community in cast.communities[1:] for name in community]
+    for hub in cast.hubs:
+        for other in graph.rng.sample(members, graph.rng.randrange(80, 200)):
+            graph.relate(hub, other)
+    for work in graph.rng.sample([name for name in members if graph.kinds[name] == "WORK"], 120):
+        graph.relate("Arkivet", work, ("KEEPS", "{a} keeps {b}."))
+    for _ in range(GRAPH_BRIDGES):
+        a, b = graph.rng.sample(range(GRAPH_COMMUNITIES), 2)
+        graph.relate(graph.rng.choice(cast.communities[a]), graph.rng.choice(cast.communities[b]))
+    # Each chain hangs from a community by its head; every other one is tied to a second community by its tail too.
+    for c, chain in enumerate(cast.chains):
+        for a, b in itertools.pairwise(chain):
+            graph.relate(a, b, _CHAIN_RELATIONS[graph.kinds[a]])
+        graph.relate(graph.rng.choice(cast.communities[c + 1]), chain[0])
+        if c % 2 == 0:
+            graph.relate(chain[-1], graph.rng.choice(cast.communities[GRAPH_COMMUNITIES - 1 - c]))
+
+
+def _mentions(cast: _Cast, rng: random.Random) -> dict[str, list[tuple[int, int]]]:
+    """The pages (by ``(document index, page)``) that mention each entity: the corpus's own where :data:`ENTITIES` says,
+    a community's member first on its community's page, a hub on most pages."""
+    pages = [(d, p) for d, document in enumerate(DOCUMENTS) for p in range(len(document["pages"]))]
+    home = {name: c for c, community in enumerate(cast.communities) for name in community}
+    mentioned: dict[str, list[tuple[int, int]]] = {name: list(at) for name, _, at in ENTITIES}
+    for name in (*cast.hubs, *(n for community in cast.communities for n in community), *cast.isolated, *(n for chain in cast.chains for n in chain)):
+        if name in mentioned:
+            continue
+        count = rng.randrange(7, len(pages) + 1) if name in cast.hubs else rng.choices((1, 2, 3, 4, 5, 6), weights=(30, 25, 20, 12, 8, 5))[0]
+        first = pages[home.get(name, rng.randrange(len(pages))) % len(pages)]
+        mentioned[name] = [first, *rng.sample([p for p in pages if p != first], count - 1)]
+    return mentioned
+
+
+@cache
+def synthetic_graph() -> dict[str, pa.Table]:
+    """The synthetic knowledge graph (:data:`GRAPH_SEED`) as the page corpus's ``kg_entities``, ``kg_relationships`` and
+    ``kg_mentions``; its mentions name the corpus's pages as ``kg_chunks`` holds them,
+    and each entity's ``mention_count`` is how many it has."""
+    rng = random.Random(GRAPH_SEED)  # noqa: S311 - a fixture's shape, not a secret
+    names = _Names(rng=rng, taken={name for name, _, _ in ENTITIES})
+    made = {kind: [names.make(kind) for _ in range(count)] for kind, count in GRAPH_TYPES.items()}
+    kinds = {name: kind for name, kind, _ in ENTITIES} | {name: kind for kind, group in made.items() for name in group}
+    cast = _cast(made, rng)
+    graph = _Graph(rng=rng, kinds=kinds)
+    for source, target, kind, description in RELATIONSHIPS:
+        graph.relate(source, target, (kind, f"{{a}} {description} {{b}}."))
+    _relate_all(graph, cast)
+    mentioned = _mentions(cast, rng)
+
+    order = [name for name, _, _ in ENTITIES] + [name for group in made.values() for name in group]
+    entities = [{"entity_id": _entity_id(n), "name": n, "entity_type": kinds[n], "mention_count": len(mentioned[n])} for n in order]
+    mentions = [{"source_entity_id": _entity_id(n), "target_chunk_id": chunk_id(d, p)} for n in order for d, p in mentioned[n]]
+    return {
+        "kg_entities": pa.Table.from_pylist(entities, schema=KG_ENTITY_COLUMNS),
+        "kg_relationships": pa.Table.from_pylist(graph.relationships, schema=KG_RELATIONSHIP_COLUMNS),
+        "kg_mentions": pa.Table.from_pylist(mentions, schema=KG_MENTION_COLUMNS),
+    }
+
+
+def add_synthetic_graph(client: LanceNamespace, namespace: list[str]) -> bool:
+    """Give the page corpus under ``namespace`` the synthetic graph (:func:`synthetic_graph`) where it lacks it: its
+    entities, relationships and mentions each written over its table as a new version of it, the corpus's ``kg_chunks``
+    and every table an item is sent from left as they are. Whether it wrote them.
+
+    Overwritten in place, never dropped and made again: Lance's Overwrite "creates or completely overwrites the table with
+    new data, schema, and configuration" as the next version (`lance_docs/lance/format/table/transaction.md` § Overwrite),
+    so a viewer holding the graph open moves to it at its next read (`workbench.lancekit.registry.latest_of`), where a
+    dropped table's held open fails every read until it expires. The demo Job runs beside the pods that read it."""
+    if _synthetic_graph_present(client, namespace):
+        return False
+    for name, table in synthetic_graph().items():
+        lance.write_dataset(
+            table, namespace_client=client, table_id=[*namespace, name], mode="overwrite", data_storage_version="2.2", enable_stable_row_ids=True
+        )
+    return True
+
+
+def _synthetic_graph_present(client: LanceNamespace, namespace: list[str]) -> bool:
+    """Whether each of the graph's three tables under ``namespace`` holds exactly the rows :func:`synthetic_graph` gives it."""
+    try:
+        for name, table in synthetic_graph().items():
+            ds = lance.dataset(namespace_client=client, table_id=[*namespace, name])
+            if ds.schema.names != table.schema.names or ds.to_table().to_pylist() != table.to_pylist():
+                return False
+    except (LanceNamespaceError, OSError, ValueError):
+        return False
+    return True
 
 
 def recordings_dataset() -> DemoDataset:
@@ -1000,6 +1330,7 @@ def seed(client: LanceNamespace, connection: lancedb.DBConnection, warehouse: st
         seed_dataset(client, connection, [warehouse, name], build())
     add_page_query_vectors(client, [warehouse, PAGES])
     add_large_sheet(client, [warehouse, PAGES])
+    add_synthetic_graph(client, [warehouse, PAGES])
     return [CATALOG_DELIMITER.join([warehouse, name]) for name in DATASETS]
 
 
@@ -1254,6 +1585,7 @@ def main() -> None:
         TIME_BASES_MARKER: partial(_seed_time_bases, client, DEFAULT_WAREHOUSE),
         # After the corpus's columns, so the sheet's page carries every column the table holds.
         LARGE_SHEET_MARKER: partial(_seed_large_sheet, client, [DEFAULT_WAREHOUSE, PAGES]),
+        GRAPH_MARKER: partial(_seed_synthetic_graph, client, [DEFAULT_WAREHOUSE, PAGES]),
     }
     if once:
         with seeding(root):
@@ -1265,6 +1597,7 @@ def main() -> None:
                 PAGE_VECTORS_MARKER: partial(_page_query_vectors_present, client, [DEFAULT_WAREHOUSE, PAGES]),
                 TIME_BASES_MARKER: partial(_time_bases_present, client, DEFAULT_WAREHOUSE),
                 LARGE_SHEET_MARKER: partial(_large_sheet_present, client, [DEFAULT_WAREHOUSE, PAGES]),
+                GRAPH_MARKER: partial(_synthetic_graph_present, client, [DEFAULT_WAREHOUSE, PAGES]),
             }
             _adopt_whole_volume_marker(root, present)
             _write(root, writers, once=True)
@@ -1373,6 +1706,17 @@ def _large_sheet_present(client: LanceNamespace, namespace: list[str]) -> bool:
         return not _large_sheet_missing(client, namespace)
     except (LanceNamespaceError, OSError, ValueError, KeyError):
         return False
+
+
+#: The marker of the page corpus's synthetic graph, a step of its own after the corpus's; its version names it, so a new
+#: version of the graph is written into a volume holding an earlier one.
+GRAPH_MARKER = f"lakehouse-{PAGES}-graph-v{GRAPH_VERSION}"
+
+
+def _seed_synthetic_graph(client: LanceNamespace, namespace: list[str]) -> str:
+    wrote = add_synthetic_graph(client, namespace)
+    counts = ", ".join(f"{table.num_rows:,} {name.removeprefix('kg_')}" for name, table in synthetic_graph().items())
+    return f"lakehouse {CATALOG_DELIMITER.join(namespace)} synthetic graph v{GRAPH_VERSION}, {counts} ({'written' if wrote else 'already there'})"
 
 
 class DemoTimeBase(BaseModel):

@@ -280,7 +280,12 @@ claim (or `make undeploy-dev`, which deletes the namespace) seeds again. The cor
 volumes, the 20000 × 14000 chart "Karta af Hamnen och Farleden 1705", wider than the GPU draws in one texture, which the
 image stage shows smaller with its note "Shown at … of 20000 × 14000 pixels"; a step of the seeder's own adds it (its
 marker `lakehouse-corpus-large-sheet`), so a volume seeded before it gains it in place, and the lakehouse's demo
-namespace does not hold it. Its readers are four of the dev Dex's demo
+namespace does not hold it. Its knowledge graph is a synthetic one, big enough to judge the Graph panel by: 3,000
+entities of seven types (every name made up from syllables, from one fixed seed), 4,968 relationships in communities
+around a few hubs with long chains and 24 isolated entities, and 7,901 mentions over the corpus's pages. A step of the
+seeder's own writes it too (its marker `lakehouse-corpus-graph-v<n>`, the generator's version, so a new version is
+written into a volume holding an earlier one), replacing the graph's entities, relationships and mentions and leaving
+every table an item is sent from as it is; the lakehouse's demo namespace holds the definition's ten-entity graph. Its readers are four of the dev Dex's demo
 people (alice, bob, carol and dave, as `dex~<user id>`), granted `reader` on `source:demo` by the model writer; erin is
 left out on purpose, so a signed-in person who is not a reader is refused the demo's list entry, its rows, its signed
 links and its search, and that refusal can be read back on the cluster.

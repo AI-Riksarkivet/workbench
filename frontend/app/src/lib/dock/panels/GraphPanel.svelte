@@ -44,6 +44,7 @@
 		EVENT: [167, 139, 250],
 		CONCEPT: [244, 114, 182],
 		WORK: [251, 146, 60],
+		VESSEL: [163, 230, 53],
 		OTHER: [148, 163, 184],
 	};
 	const TYPE_RGB_LIGHT: Record<string, Rgb> = {
@@ -53,6 +54,7 @@
 		EVENT: [124, 58, 237],
 		CONCEPT: [219, 39, 119],
 		WORK: [234, 88, 12],
+		VESSEL: [101, 163, 13],
 		OTHER: [100, 116, 139],
 	};
 	const typeRgb = $derived(appearance.dark ? TYPE_RGB_DARK : TYPE_RGB_LIGHT);
