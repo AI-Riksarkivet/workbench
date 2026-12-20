@@ -117,15 +117,15 @@
 		},
 		{
 			label: 'Strongest links',
-			desc: 'Relationships asserted most often, with their description.',
+			desc: 'Relationships between the most-mentioned entities, with their description.',
 			query:
-				'MATCH (a:Entity)-[r:RELATIONSHIP]->(b:Entity) RETURN a.name, b.name, r.weight, r.description ORDER BY r.weight DESC LIMIT 15',
+				'MATCH (a:Entity)-[r:RELATIONSHIP]->(b:Entity) RETURN a.name, b.name, r.description, a.mention_count + b.mention_count AS mentions ORDER BY mentions DESC LIMIT 15',
 		},
 		{
 			label: 'Search by word',
 			desc: 'Entities whose name contains a word: edit the word in the query.',
 			query:
-				"MATCH (a:Entity) WHERE a.name_lower CONTAINS 'word' RETURN a.name, a.entity_type, a.mention_count LIMIT 20",
+				"MATCH (a:Entity) WHERE toLower(a.name) CONTAINS 'word' RETURN a.name, a.entity_type, a.mention_count ORDER BY a.mention_count DESC LIMIT 20",
 		},
 	];
 
