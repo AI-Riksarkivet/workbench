@@ -506,6 +506,53 @@ Measured on pylance 15.0.0 over a local store: on an unchanged table this costs 
 dropped and made again at the same location with the same version number, it answers the manifest the open already
 held, and the read then fails on a data file that is gone.
 
+**A page learns that a table moved on, and reads at it when the reader asks** (WB-217). `GET /api/datasets/{id}/versions`
+answers each table of the dataset at its latest version and that version's commit time, in UTC
+(`DatasetHandle.latest_versions`), asked as the caller of the handle the caller holds already
+(`DatasetRegistry.held`: their admission, and on a lakehouse their own token): each table is asked as a reuse asks it
+(`latest_of` above), on the caller's own open, and nothing of the answer is kept for anyone (`Cache-Control:
+no-store`). A check is no read: it opens nothing, does not count as the caller's use of their sessions (whose idleness
+lets them go, `SESSION_IDLE_S`) and does not move the handle in the registry's order, so a caller who only polls lets
+their sessions go, and the door then answers no tables and `held: false` until a read opens the dataset again
+(`held` is each replica's own: a check another replica answers may be `held: false` too). The app leaves a timed
+check answered so and reads nothing; on the reader's return to the page, their own act, it reads the dataset's facts
+once instead (which opens it again on whichever replica answers, the page not moved by it) and compares their versions,
+so a returning reader is told at once either way. One
+check runs at a time per caller and dataset (the handle is theirs alone; an ask while one runs takes its outcome, and
+one that waits past `VERSIONS_WAIT_S` is a 503 with Retry-After); it asks no further table once
+`registry.VERSIONS_DEADLINE_S` (10 s, on the handle's clock) has passed, and names each table it did not answer in
+`unchecked`, with why (not asked before the deadline, gone from the catalog, or not readable): one table that cannot be
+read fails neither the others nor the facts. The dataset's facts (`GET /api/datasets/{id}`) and descriptor are read at
+the same latest versions before they answer, so what a page opens or refreshes at is the latest whichever replica
+answers it; one check within `VERSIONS_FRESH_S` (2 s) of the last serves both (a page's open asks the facts then the
+descriptor), which is safe because the handle is the caller's alone and a write in those two seconds is told at the
+page's next check.
+
+What a check costs, measured 2026-12-21 on pylance 15.0.0. On a local store, a table of 20 versions: moving a held open
+to the latest took 0.008 ms on average over 200 asks with 0 read IOPS (`io_stats_incremental`), and 0.07 ms with one
+read of 1,944 bytes (the new manifest) after a commit; the door, asked 200 times over HTTP (FastAPI's TestClient) of a
+dataset of four unchanged tables, answered in 9.9 ms on average. On a lakehouse each table costs two catalog calls on
+the caller's token: a DescribeTable, which proves the table at the name is still the one opened (its uuid; kept, since
+ListTableVersions names no uuid, `lance_docs/ns_catalog/spec.yaml:4725-4740` and its TableVersion, `:5070-5100`), and a
+ListTableVersions under managed versioning. Against the suite's stand-in lakehouse (`tests/stand_in_lakehouse.py`, a
+`rask` source of four tables, on the loopback, 50 asks each): the versions door made 8 catalog calls and answered in
+54 ms on average; a page's open (its facts, then its descriptor, the second served by the first's check) 8 calls in
+65 to 79 ms, where the facts alone had made none and answered in 6 ms before they were read at the latest versions.
+So two catalog calls a table per check and per page open, about 13 ms a table on the loopback, more on a real network.
+The app asks the versions door every two minutes while the page is visible and on the reader's return to it
+(`#lib/dock/newer-versions.svelte.ts`, which says why two), and compares them with the versions of the facts the page
+opened at.
+
+Its Refresh reads the facts again, and the dock is mounted afresh on the new versions, so every panel reads them: the
+results list and the graph ask again what they showed (the graph's reads and every signed media link are keyed by the
+versions the page reads, `#lib/api/reading.ts`, the older versions' links let go once the newer ones' first answer
+lands), and a plain table keeps the page, sort, search or ranking, the
+row open and the set-ups the reader had. That an open is a Refresh's is said by the Refresh itself, never inferred
+from the versions: a dataset opened again from its link, at newer versions or not, opens as a dataset opens. A plain table's reads of its rows and views (rows, a row, a set-up and a
+node's rows) each name the version of the page's facts, so they read it until Refresh; a described dataset's doors,
+and a plain table's description suggestion, name no version and read each table at its latest as they are asked, so a
+panel read after a write may be newer than the facts the page opened at.
+
 **Under managed versioning the namespace is asked.** DescribeTable's `managed_versioning`
 (`lance_docs/ns_catalog/spec.yaml:2920-2925`) tells the caller to use the namespace's version operations
 (ListTableVersions, DescribeTableVersion) instead of Lance's own listing; the REST catalog's version doors then act as
@@ -552,7 +599,10 @@ Not covered:
 - A revoked data grant is served until the vend's renewal point (above).
 - The atlas's lasso doors (POST) are not tagged.
 
-Pinned by `services/viewer/tests/test_an_answer_is_tagged_by_the_version_of_the_tables_it_read.py` (304, then a new
+Pinned by `services/viewer/tests/test_a_page_learns_a_newer_version_of_its_tables_and_reads_at_it.py` (the facts and
+the versions door answer a write at once in UTC; a read at the opened version and at the newer one, each with that
+version's indexes; a table that cannot be read named and failing nothing else; a check past its deadline; a waiter past
+its wait answered 503; a check that is no read), `services/viewer/tests/test_an_answer_is_tagged_by_the_version_of_the_tables_it_read.py` (304, then a new
 tag after a commit; a vend renewed; a table made again read as itself) and
 `packages/workbench/tests/test_one_memory_budget_keeps_the_answers_last_asked.py` (the budget, an answer past half of
 it not kept, one build shared kept or not, one failure shared and not kept),

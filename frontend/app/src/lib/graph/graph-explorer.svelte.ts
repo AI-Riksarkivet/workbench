@@ -24,6 +24,7 @@ import {
 } from '@workbench/explorer-api';
 import { activeView } from '@workbench/explorer-api/descriptor';
 import { graphEntity, graphMatches, graphSubgraph, runCypher } from '#lib/api/graph.api.ts';
+import { reading } from '#lib/api/reading.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { failureText } from '#lib/failure.ts';
@@ -115,8 +116,9 @@ class GraphExplorer {
 
 	/**
 	 * Lay the dataset out once its graph is built: the selected entity's neighbourhood, else the overview.
-	 * Asked once per dataset: a panel remounted draws what is held, and a read that failed is asked again
-	 * only when the person presses Try again (`retry`).
+	 * Asked once per dataset and the versions it is read at: a panel remounted draws what is held, a page read again at
+	 * newer versions asks again (`readAgain`), and a read that failed is asked again only when the person presses Try
+	 * again (`retry`).
 	 */
 	ensureLoaded(): void {
 		const dataset = this.dataset;
@@ -124,6 +126,12 @@ class GraphExplorer {
 		this.#attempted = dataset;
 		if (this.selectedId !== null) void this.selectEntity(this.selectedId, { filter: false });
 		else void this.loadOverview();
+	}
+
+	/** The page reads `dataset` at newer versions (the status bar's Refresh): what is shown is asked again at them when
+	 *  the panel next lays it out (`ensureLoaded`), the entity selected kept. */
+	readAgain(dataset: string): void {
+		if (this.dataset === dataset && this.#attempted === dataset) this.#attempted = null;
 	}
 
 	/** The person's Try again: the read that failed is asked once more. */
@@ -139,7 +147,12 @@ class GraphExplorer {
 		this.loading = true;
 		this.failure = null;
 		try {
-			const sub = await graphSubgraph({ dataset, entityId: null, limit: 120 });
+			const sub = await graphSubgraph({
+				dataset,
+				at: reading.at(dataset),
+				entityId: null,
+				limit: 120,
+			});
 			if (mine !== this.#loadSeq) return;
 			this.selectedId = null;
 			this.detail = null;
@@ -169,8 +182,8 @@ class GraphExplorer {
 		this.failure = null;
 		try {
 			const [sub, d] = await Promise.all([
-				graphSubgraph({ dataset, entityId: id, limit: 60 }),
-				graphEntity({ dataset, entityId: id }),
+				graphSubgraph({ dataset, at: reading.at(dataset), entityId: id, limit: 60 }),
+				graphEntity({ dataset, at: reading.at(dataset), entityId: id }),
 			]);
 			if (mine !== this.#loadSeq) return;
 			this.selectedId = id;
@@ -271,7 +284,7 @@ class GraphExplorer {
 			return;
 		}
 		this.#searchTimer = setTimeout(() => {
-			graphMatches({ dataset, q }).then(
+			graphMatches({ dataset, at: reading.at(dataset), q }).then(
 				(r) => {
 					if (this.searchQ.trim() !== q || this.dataset !== dataset) return;
 					this.matches = r.matches;

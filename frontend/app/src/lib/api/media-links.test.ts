@@ -244,4 +244,26 @@ describe('how long a link a media element holds serves before it is due', () => 
 		await forever.resolve('acme$films', doc);
 		expect(forever.dueIn('/signed/held')).toBeNull();
 	});
+
+	it('lets go of a dataset’s links for the versions it was read at before, once its newer versions’ first answer lands', async () => {
+		const clock = { now: 1000 };
+		const door = viewer();
+		const read = { at: 'documents@1' };
+		const links = new MediaLinks(
+			door.sign,
+			() => clock.now,
+			() => read.at,
+		);
+		links.link('acme$letters', thumb('a'));
+		await links.settled();
+		const older = links.link('acme$letters', thumb('a'))?.url ?? '';
+		expect(links.dueIn(older)).toBeGreaterThan(0);
+
+		read.at = 'documents@2';
+		expect(links.link('acme$letters', thumb('a'))).toBeUndefined();
+		await links.settled();
+
+		expect(links.link('acme$letters', thumb('a'))?.url).toBe('/signed/thumbnail/a/2');
+		expect(links.dueIn(older)).toBe(0);
+	});
 });

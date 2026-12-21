@@ -27,6 +27,20 @@ export function projectStateVariant(state: ProjectState): BadgeVariant {
 	}
 }
 
+/** A project's state as the status bar says it, and the tone of its mark. */
+export const PROJECT_STATE_STATUS: Record<
+	ProjectState,
+	{ text: string; tone: 'neutral' | 'accent' | 'success' | 'warning' | 'destructive' }
+> = {
+	draft: { text: 'Project in draft', tone: 'neutral' },
+	labeling: { text: 'Project open for labeling', tone: 'accent' },
+	frozen: { text: 'Project frozen', tone: 'neutral' },
+	publishing: { text: 'Project publishing', tone: 'warning' },
+	published: { text: 'Project published', tone: 'success' },
+	publish_failed: { text: 'Project: publish failed', tone: 'destructive' },
+	archived: { text: 'Project archived', tone: 'neutral' },
+};
+
 /** Each task state in words, in sentence case: the CSS sets a label in capitals, the name keeps the words as written. */
 export const STATE_LABELS: Record<TaskState, string> = {
 	unassigned: 'Unassigned',

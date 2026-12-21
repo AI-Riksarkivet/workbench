@@ -41,7 +41,7 @@ from collections.abc import Callable, Generator, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -53,13 +53,13 @@ import psycopg
 from lance_namespace import DescribeTableRequest, LanceNamespace, ListNamespacesRequest, ListTablesRequest
 from lancedb.namespace import LanceNamespaceDBConnection
 from opentelemetry import metrics
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
 from workbench.descriptors import DescriptorStore, PersonDescriptor, PostgresDescriptors
 from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
-from workbench.lancekit.catalog import bounded, translate_catalog_errors
+from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded, translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, DeclaredBy, validate_descriptor
 from workbench.lancekit.introspect import TableInfo, dataset_info
@@ -155,6 +155,23 @@ OUTAGE_RETRY_AFTER_S: Final = 5
 #: The property a lakehouse's DescribeTable answers a table's uuid under: the identity a table made again under the same
 #: name does not share.
 TABLE_UUID_PROPERTY: Final = "rask.uuid"
+
+
+#: How long one check of a dataset's latest versions (:meth:`DatasetHandle.latest_versions`) goes on asking for the next
+#: table, on the handle's clock: a check past it answers the tables it asked about and names the rest (``unchecked``).
+#: It is read between tables, so the table asked when it passes is still asked to the end: :data:`VERSIONS_WAIT_S`.
+VERSIONS_DEADLINE_S: Final = 10.0
+#: How long an ask waits on a check of the same caller and dataset already under way before it is answered 503 with
+#: Retry-After: the deadline, then the one table asked when it passed, which may take its reopen (a DescribeTable with a
+#: vend, and the open's own read of the manifest) and on a lakehouse the identity's DescribeTable and the
+#: ListTableVersions of its latest version, each bounded by ``CALL_TIMEOUT_S``.
+VERSIONS_WAIT_S: Final = VERSIONS_DEADLINE_S + 4 * CALL_TIMEOUT_S
+#: A check answered this recently (on the handle's clock) is the answer to a facts or descriptor read of the same caller
+#: and dataset (:func:`current`'s ``fresh_within``): a page opening reads both, and pays for one check. The handle is the
+#: caller's alone, so no one else is answered from it; a write in that moment is seen by the next poll.
+VERSIONS_FRESH_S: Final = 2.0
+#: The reason a check names a table it did not ask about because its deadline passed.
+NOT_ASKED: Final = "not asked: the check ran out of time"
 
 
 class UnknownDatasetError(LookupError):
@@ -285,6 +302,27 @@ def latest_of(held: lance.LanceDataset) -> lance.LanceDataset:
     return latest
 
 
+class TableVersion(BaseModel):
+    """One table's latest version, as its store holds it now."""
+
+    version: int
+    #: When that version was committed, from its manifest (``get_version()``, which reads nothing from storage), in UTC.
+    committed_at: AwareDatetime
+
+
+class LatestVersions(BaseModel):
+    """A dataset's tables at their latest versions, as one caller may read them now (:meth:`DatasetHandle.latest_versions`)."""
+
+    tables: dict[str, TableVersion]
+    #: The tables the check has no version of, each with why: not asked before its deadline (:data:`NOT_ASKED`), or the
+    #: table's own failure, as a person reads it (:func:`reason_for`), which fails no other table's answer.
+    unchecked: dict[str, str] = Field(default_factory=dict)
+    #: False where this caller holds no open of the dataset now (none of their reads of it for
+    #: :data:`SESSION_IDLE_S`): a check asks only what the caller's own reads hold open and is no read itself, so it opens
+    #: nothing; it is asked again once they read.
+    held: bool = True
+
+
 class DatasetHandle(BaseModel):
     """One dataset as one caller sees it: its namespace, its descriptor, and the caller's namespace client and sessions,
     which every table of it opens through."""
@@ -309,6 +347,10 @@ class DatasetHandle(BaseModel):
     #: generation it was made on (`workbench.lancekit.sessions.CallerSessions.generation`).
     _connection: lancedb.DBConnection | None = PrivateAttr(default=None)
     _connection_generation: int = PrivateAttr(default=0)
+    #: The check of the tables' latest versions under way for this caller and dataset, which another ask waits on.
+    _versions_check: Future[LatestVersions] | None = PrivateAttr(default=None)
+    #: The last check answered, and when on :attr:`clock` (:data:`VERSIONS_FRESH_S`).
+    _versions_checked: tuple[float, LatestVersions] | None = PrivateAttr(default=None)
 
     def connection(self) -> tuple[lancedb.DBConnection, int]:
         """The lancedb connection on the same namespace client (so lancedb's opens carry the same token and trace
@@ -379,6 +421,80 @@ class DatasetHandle(BaseModel):
         ds = self._latest(table)
         self.sync_table_info(table, int(ds.version))
         return ds
+
+    def latest_versions(self, *, fresh_within: float = 0.0) -> LatestVersions:
+        """Every table of the dataset at its latest version, as this caller reads it now, its facts brought to it
+        (:meth:`dataset`, :meth:`sync_table_info`).
+
+        Each table is asked as :meth:`dataset` asks it, on the caller's own open and credential: a copy of the held open
+        moved to the latest (:func:`latest_of`), which on a table that has not changed reads no object from a store. On a
+        lakehouse that is two catalog calls a table: the DescribeTable that holds the open to the table's uuid
+        (:meth:`_still_the_table`; ListTableVersions names no uuid, `lance_docs/ns_catalog/spec.yaml:4725-4740` and
+        `:5070-5100`, so it cannot tell a table made again under its name), then, under managed versioning, the
+        ListTableVersions of its latest version. Nothing of it is kept for anyone else.
+
+        A table that fails is named in ``unchecked`` with why, and fails no other table's answer. One check runs at a
+        time for a caller and dataset (this handle is theirs alone): an ask while one is under way is answered with its
+        outcome, or 503 with Retry-After past :data:`VERSIONS_WAIT_S`. A check answered within ``fresh_within`` seconds
+        (on :attr:`clock`) is answered again without asking. The check asks no further table once
+        :data:`VERSIONS_DEADLINE_S` has passed, and names those it did not ask about.
+
+        Raises:
+            ServiceUnavailableError: A check under way did not end within :data:`VERSIONS_WAIT_S`.
+            UnauthorizedError: The catalog did not accept the caller's credential, which no table's answer stands for.
+        """
+        with self._opened_lock:
+            last = self._versions_checked
+            if last is not None and fresh_within > 0 and self.clock() - last[0] <= fresh_within:
+                return last[1]
+            running = self._versions_check
+            owner = running is None
+            if running is None:
+                running = self._versions_check = Future()
+        if not owner:
+            try:
+                return running.result(timeout=VERSIONS_WAIT_S)
+            except FutureTimeoutError as exc:
+                raise ServiceUnavailableError(
+                    f"the latest versions of {self.id!r} are being checked and the check has not ended",
+                    headers={"Retry-After": str(OUTAGE_RETRY_AFTER_S)},
+                ) from exc
+        try:
+            checked = self._check_versions()
+        except BaseException as exc:
+            running.set_exception(exc)
+            raise
+        else:
+            with self._opened_lock:
+                self._versions_checked = (self.clock(), checked)
+            running.set_result(checked)
+            return checked
+        finally:
+            with self._opened_lock:
+                self._versions_check = None
+
+    def _check_versions(self) -> LatestVersions:
+        deadline = self.clock() + VERSIONS_DEADLINE_S
+        tables: dict[str, TableVersion] = {}
+        unchecked: dict[str, str] = {}
+        for name in sorted(self.descriptor.tables):
+            if self.clock() >= deadline:
+                unchecked[name] = NOT_ASKED
+                continue
+            try:
+                ds = self.dataset(name)
+            except _REFUSALS:
+                raise
+            except (DomainError, lance_namespace.LanceNamespaceError, ValueError, OSError) as exc:
+                logger.warning("latest version of %s/%s not read", self.id, name, exc_info=True)
+                unchecked[name] = reason_for(exc)
+                continue
+            committed = ds.get_version()["timestamp"]
+            if not isinstance(committed, datetime):
+                raise TypeError(f"Lance answered a version's timestamp as {type(committed).__name__}, not a datetime")
+            # Lance answers a naive datetime in the process's local time (pylance 15.0.0); the answer is UTC.
+            tables[name] = TableVersion(version=int(ds.version), committed_at=committed.astimezone(UTC))
+        return LatestVersions(tables=tables, unchecked=unchecked)
 
     def open_table(self, table: str) -> lancedb.table.Table:
         """One table as a lancedb table (:meth:`pinned`)."""
@@ -1347,6 +1463,28 @@ class DatasetRegistry:
                 self._drop_handle(next(iter(self._handles)))
         logger.info("opened dataset %s (%d tables)", dataset_id, len(descriptor.tables))
         return handle
+
+    def held(self, dataset_id: str, caller: LakehouseCaller) -> DatasetHandle | None:
+        """The caller's handle on ``dataset_id`` as it is held now, or ``None`` where it is not; asked as no read.
+
+        Unlike :meth:`get` it opens nothing, and neither marks the caller's sessions read nor moves the handle up the
+        handles kept: what only looks at a dataset (a check of its latest versions, polled while a page is shown) never
+        keeps a caller's share of the pod's room past :data:`SESSION_IDLE_S` from their last read.
+
+        Raises:
+            UnknownDatasetError: The id names no declared source, or is not a namespace id the source admits.
+            ForbiddenError: The source is the workbench's to decide and the caller is not one of its readers.
+        """
+        try:
+            located = self._settings.sources.dataset(dataset_id)
+        except ValueError as exc:
+            raise UnknownDatasetError(f"invalid dataset id {dataset_id!r}: {exc}") from exc
+        require_admitted(located.source, caller)
+        with self._lock:
+            handle = self._handles.get((caller.subject, dataset_id))
+            if handle is None or self._sessions.get((located.source.name, caller.subject)) is not handle.sessions:
+                return None
+            return handle
 
     def _record_due(self, key: tuple[str, str], handle: DatasetHandle, now: float, known_revision: int | None) -> bool:
         """Whether the person-set descriptor ``handle`` was opened with is to be asked again before it is served, for a

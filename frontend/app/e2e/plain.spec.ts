@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test, callsOf, person, signIn } from './session';
 import { storeReading } from './readings';
+import { EDGE } from './ports';
 
 // A dataset with no workbench descriptor, in a source that is not a lakehouse: listed under its source as a
 // plain table with what could not be opened, and shown in the dock as rows and one row, from its schema. What
@@ -90,9 +91,9 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 	const calls = (await callsOf(page, who)).filter((c) => c.path.includes('/rows'));
 	expect(calls.map((c) => new URLSearchParams(c.query ?? '').toString())).toEqual(
 		expect.arrayContaining([
-			'offset=0&limit=50&sort=n&order=desc',
-			'offset=0&limit=50&q=salt',
-			'offset=0&limit=50&near=0',
+			'offset=0&limit=50&sort=n&order=desc&version=3',
+			'offset=0&limit=50&q=salt&version=3',
+			'offset=0&limit=50&near=0&version=3',
 		]),
 	);
 });
@@ -186,6 +187,17 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 
 const FILMS = '/datasets/lake~acme%24films';
 
+/** The status bar at the foot of the page. */
+const statusBar = (page: Page): Locator => page.getByRole('region', { name: 'Status' });
+
+/** Open what the status bar says of the dataset's description, and answer the detail it opens. */
+async function description(page: Page): Promise<Locator> {
+	await statusBar(page)
+		.getByRole('button', { name: /^Description: / })
+		.click();
+	return page.getByRole('dialog', { name: 'Description' });
+}
+
 /** The dock's menu, which opens the panels and the dataset's description. */
 async function datasetMenu(page: Page): Promise<Locator> {
 	await page.getByRole('button', { name: 'Open a panel' }).first().click();
@@ -237,7 +249,8 @@ test('a candidate naming a table the reader may not write is shown unavailable, 
 	await dialog.getByRole('button', { name: 'Save description' }).click();
 
 	await expect(dialog).toBeHidden();
-	await expect(page.getByTestId('describe-bar')).toContainText('Described by Partial');
+	await expect(statusBar(page)).toContainText('Described by a person');
+	await expect(await description(page)).toContainText('Described by Partial');
 });
 
 test('a description naming a table that no longer exists is offered to be described again or cleared', async ({
@@ -247,15 +260,20 @@ test('a description naming a table that no longer exists is offered to be descri
 	await signIn(context, person('Heir'));
 	await page.goto(FILMS);
 
-	const bar = page.getByTestId('describe-bar');
+	// The bar says it plainly, and offers to describe it again where the reader may.
+	await expect(statusBar(page)).toContainText('Plain table: its description could not be used');
+	await expect(statusBar(page).getByRole('button', { name: 'Describe again' })).toBeVisible();
+	const bar = await description(page);
 	await expect(bar).toContainText(
 		'The description Ada set names a table that no longer exists, so it applies to nobody',
 	);
-	await expect(bar.getByRole('button', { name: 'Describe again' })).toBeVisible();
 	page.once('dialog', (confirm) => void confirm.accept());
 	await bar.getByRole('button', { name: 'Clear', exact: true }).click();
 
-	await expect(bar.getByRole('button', { name: 'Describe this dataset' })).toBeVisible();
+	await expect(statusBar(page)).toContainText('Plain table: not described');
+	await expect(
+		statusBar(page).getByRole('button', { name: 'Describe', exact: true }),
+	).toBeVisible();
 	await expect(bar).not.toContainText('no longer exists');
 });
 
@@ -271,8 +289,9 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await signIn(context, who);
 	await page.goto(FILMS);
 
-	const bar = page.getByTestId('describe-bar');
-	await expect(bar).toContainText('Shown as a table.');
+	await expect(statusBar(page)).toContainText('Plain table: not described');
+	await expect(await description(page)).toContainText('Shown as a table.');
+	await page.keyboard.press('Escape');
 	const menu = await datasetMenu(page);
 	// Undescribed, its rows have no identity a task can name: Send says so.
 	const send = menu.getByRole('menuitem', { name: 'Send to a project' });
@@ -327,8 +346,11 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	// The page is the media view now, without a reload: the plain table's rows are gone.
 	await expect(page.getByRole('region', { name: 'Rows' })).toHaveCount(0);
 	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toBeVisible();
+	await expect(statusBar(page)).toContainText('Described by a person');
+	const bar = await description(page);
 	await expect(bar).toContainText(`Described by ${who.name}`);
 	await expect(bar.getByRole('button', { name: 'Edit description' })).toBeVisible();
+	await page.keyboard.press('Escape');
 	// Described, it may be sent: Send now waits only for something to be listed.
 	const after = await datasetMenu(page);
 	await expect(
@@ -348,7 +370,7 @@ test('a refused save keeps the answers: a refused answer is marked on its choice
 }) => {
 	await signIn(context, person('Ada'));
 	await page.goto(FILMS);
-	await page.getByRole('button', { name: 'Describe this dataset' }).click();
+	await statusBar(page).getByRole('button', { name: 'Describe', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
 	await answerFilms(dialog);
 
@@ -423,9 +445,13 @@ test('a reader who may not write the tables is told why, and offered no form', a
 	await page.goto(FILMS);
 	const why =
 		'you may read chunk_frames, chunks, documents but not write it, and only someone who may write every table a descriptor names may set it';
-	const bar = page.getByTestId('describe-bar');
+	// No act in the bar; its detail leads with why.
+	await expect(statusBar(page)).toContainText('Plain table: not described');
+	await expect(statusBar(page).getByRole('button', { name: /^Describe/ })).toHaveCount(0);
+	const bar = await description(page);
+	await expect(bar.getByRole('paragraph').first()).toHaveText(`You may not describe it: ${why}`);
 	await expect(bar.getByTestId('describe-refusal')).toHaveText(why);
-	await expect(bar.getByRole('button', { name: 'Describe this dataset' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
 	const menu = await datasetMenu(page);
 	const row = menu.getByRole('menuitem', { name: 'Describe this dataset' });
 	await expect(row).toHaveAttribute('aria-disabled', 'true');
@@ -438,7 +464,7 @@ test('a person’s description is edited from its answers, the page follows it a
 }) => {
 	await signIn(context, person('Grace'));
 	await page.goto(FILMS);
-	await page.getByRole('button', { name: 'Describe this dataset' }).click();
+	await statusBar(page).getByRole('button', { name: 'Describe', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
 	await answerFilms(dialog);
 	await dialog.getByRole('button', { name: 'Save description' }).click();
@@ -449,8 +475,8 @@ test('a person’s description is edited from its answers, the page follows it a
 	await expect(await atlas()).not.toHaveAttribute('aria-disabled', 'true');
 	await page.keyboard.press('Escape');
 
-	const bar = page.getByTestId('describe-bar');
-	await bar.getByRole('button', { name: 'Edit description' }).click();
+	await expect(statusBar(page)).toContainText('Described by a person');
+	await (await description(page)).getByRole('button', { name: 'Edit description' }).click();
 	const key = dialog.getByRole('group', { name: /A row’s key/ });
 	await expect(key.getByRole('checkbox', { name: 'chunk_id' })).toBeChecked();
 	await expect(dialog.getByLabel(/Model behind chunks\.score/)).toHaveValue('scorer-2');
@@ -471,8 +497,10 @@ test('a person’s description is edited from its answers, the page follows it a
 	await page.keyboard.press('Escape');
 
 	page.once('dialog', (confirm) => void confirm.accept());
+	const bar = await description(page);
 	await bar.getByRole('button', { name: 'Clear description' }).click();
 	await expect(bar).toContainText('Shown as a table.');
+	await expect(statusBar(page)).toContainText('Plain table: not described');
 	await expect(page.getByRole('region', { name: 'Rows' })).toBeVisible();
 });
 
@@ -482,7 +510,12 @@ test('a dataset its pipeline describes shows its description read-only', async (
 }) => {
 	await signIn(context, person('Barbara'));
 	await page.goto('/datasets/lake~acme%24letters');
-	await expect(page.getByTestId('describe-bar')).toHaveCount(0);
+	await expect(statusBar(page)).toContainText('Described by its pipeline');
+	// Read-only: the bar's detail says who described it and offers nothing to do.
+	const said = await description(page);
+	await expect(said).toContainText('Described by the pipeline that wrote its tables');
+	await expect(said.getByRole('button')).toHaveCount(0);
+	await page.keyboard.press('Escape');
 	const menu = await datasetMenu(page);
 	await menu.getByRole('menuitem', { name: 'Description' }).click();
 
@@ -492,4 +525,283 @@ test('a dataset its pipeline describes shows its description read-only', async (
 	await expect(dialog.locator('details')).toHaveAttribute('open');
 	await expect(dialog).toContainText('chunks');
 	await expect(dialog).toContainText('Its description states it.');
+});
+
+test('the status bar says whether a dataset is described and what it holds, and nothing stands above the dock', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	const bar = statusBar(page);
+
+	// Described: by its pipeline, its tables counted; its panels read each table at its latest version, so no pin is said.
+	await page.goto('/datasets/lake~acme%24letters');
+	await expect(bar).toContainText('Described by its pipeline');
+	await expect(bar).toContainText('2 tables');
+	await expect(bar).not.toContainText('pinned');
+
+	// Plain, in a read-only source: nothing describes it, and every read names the version the page opened at.
+	await page.goto('/datasets/archive~field%24survey');
+	await expect(page.getByRole('region', { name: 'Rows' }).getByRole('table')).toBeVisible();
+	await expect(bar).toContainText('Plain table: not described');
+	await expect(bar).toContainText('1 table, version pinned');
+	await expect(page.getByText('Shown as a table')).toHaveCount(0);
+	await bar.getByRole('button', { name: 'Tables and versions: 1 table, version pinned' }).click();
+	await expect(
+		page
+			.getByRole('dialog', { name: 'Tables and versions' })
+			.getByRole('list', { name: 'Tables and versions' }),
+	).toHaveText(/observations\s*version 3/);
+	await page.keyboard.press('Escape');
+
+	// Undescribed, where the reader may describe it: the bar offers it.
+	await page.goto(FILMS);
+	await expect(bar).toContainText('Plain table: not described');
+	await expect(bar).toContainText('3 tables, versions pinned');
+	await expect(bar.getByRole('button', { name: 'Describe', exact: true })).toBeVisible();
+
+	// A page that says nothing of where it stands has no bar.
+	await page.goto('/datasets');
+	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+	await expect(bar).toHaveCount(0);
+});
+
+/** Write `table` of `dataset` again at `version`, for `who`'s reads alone. */
+async function write(
+	page: Page,
+	who: { sub: string },
+	dataset: string,
+	table: string,
+	version: number,
+): Promise<void> {
+	const written = await page.request.post(
+		`${EDGE}/api/viewer/__write?${new URLSearchParams({ sub: who.sub, dataset, table, version: String(version) })}`,
+	);
+	expect(written.ok()).toBe(true);
+}
+
+/** Let the page's clock run `ms` (its timers firing in turn) while its wall clock stays the spec's own: a DPoP proof
+ *  names the page's time, which the services refuse more than a minute from theirs (`e2e/dpop.ts`). */
+async function wait(page: Page, ms: number): Promise<void> {
+	for (let left = ms; left > 0; left -= 10_000) {
+		await page.clock.fastForward(Math.min(10_000, left));
+		await page.clock.setSystemTime(Date.now());
+	}
+}
+
+/** A read of the plain table's rows (or, with `row`, of one row) at `version`. */
+const rowsAt = (page: Page, version: number, row?: number) =>
+	page.waitForRequest((req) => {
+		const url = new URL(req.url());
+		const path = `/tables/observations/rows${row === undefined ? '' : `/${row}`}`;
+		return url.pathname.endsWith(path) && url.searchParams.get('version') === String(version);
+	});
+
+test('a table written again while the page is open is said to have a newer version, and Refresh reads the page at it as the reader left it', async ({
+	page,
+	context,
+}) => {
+	const who = person('Ken');
+	await signIn(context, who);
+	// The page's clock is the spec's to move: the page asks for the latest versions every two minutes while it is shown.
+	await page.clock.install();
+	await page.goto('/datasets/archive~field%24survey');
+	const rows = page.getByRole('region', { name: 'Rows' });
+	const table = rows.getByRole('table');
+	await expect(table.getByRole('row')).toHaveCount(5);
+	const bar = statusBar(page);
+	await expect(bar).toContainText('1 table, version pinned');
+	// Sorted, and a row open.
+	await rows.getByRole('button', { name: 'n', exact: true }).click();
+	await rows.getByRole('button', { name: 'n', exact: true }).click();
+	const sorted = table.getByRole('columnheader', { name: /^n integer$/ });
+	await expect(sorted).toHaveAttribute('aria-sort', 'descending');
+	await table.getByRole('row', { name: /salt in the harbour/ }).click();
+	const row = page.getByRole('region', { name: /observations · row 0/ });
+	await expect(row).toContainText('salt in the harbour');
+
+	await write(page, who, 'archive~field$survey', 'observations', 4);
+	const asked = async (): Promise<number> =>
+		(await callsOf(page, who)).filter((c) => c.path.endsWith('/versions')).length;
+	expect(await asked()).toBe(0);
+	await wait(page, 120_000);
+	await expect(bar).toContainText('A newer version of observations exists');
+	expect(await asked()).toBe(1);
+
+	const rereadRows = rowsAt(page, 4);
+	const rereadRow = rowsAt(page, 4, 0);
+	await bar.getByRole('button', { name: 'Refresh' }).click();
+	await Promise.all([rereadRows, rereadRow]);
+	await expect(bar).not.toContainText('newer version');
+	// The reader's page is as they left it, at the newer version, and the focus is on what it now reads.
+	await expect(sorted).toHaveAttribute('aria-sort', 'descending');
+	await expect(table.getByRole('row').nth(1)).toContainText('salt and grain');
+	await expect(row).toContainText('salt in the harbour');
+	const tables = bar.getByRole('button', { name: 'Tables and versions: 1 table, version pinned' });
+	await expect(tables).toBeFocused();
+
+	// A search, through a second Refresh.
+	await rows.getByRole('searchbox').fill('salt');
+	await rows.getByRole('searchbox').press('Enter');
+	await expect(table.getByRole('row')).toHaveCount(3);
+	await write(page, who, 'archive~field$survey', 'observations', 5);
+	await wait(page, 120_000);
+	await expect(bar).toContainText('A newer version of observations exists');
+	const searched = page.waitForRequest((req) => {
+		const url = new URL(req.url());
+		return url.searchParams.get('q') === 'salt' && url.searchParams.get('version') === '5';
+	});
+	await bar.getByRole('button', { name: 'Refresh' }).click();
+	await searched;
+	await expect(rows.getByRole('searchbox')).toHaveValue('salt');
+	await expect(table.getByRole('row')).toHaveCount(3);
+	await tables.click();
+	await expect(page.getByRole('list', { name: 'Tables and versions' })).toHaveText(
+		/observations\s*version 5/,
+	);
+});
+
+test('a reader coming back to the page is told of a newer version at once', async ({
+	page,
+	context,
+}) => {
+	const who = person('Lena');
+	await signIn(context, who);
+	await page.clock.install();
+	await page.goto('/datasets/archive~field%24survey');
+	await expect(page.getByRole('region', { name: 'Rows' }).getByRole('table')).toBeVisible();
+	const bar = statusBar(page);
+	await expect(bar).toContainText('1 table, version pinned');
+	await write(page, who, 'archive~field$survey', 'observations', 4);
+	// Away for longer than a return waits between asks, and far less than the page's turn.
+	await page.clock.fastForward(15_000);
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect(bar).toContainText('A newer version of observations exists');
+});
+
+test('Refresh on a described dataset brings the graph to the newer versions', async ({
+	page,
+	context,
+}) => {
+	const who = person('Mona');
+	await signIn(context, who);
+	await page.clock.install();
+	const subgraphs = (): Promise<number> =>
+		callsOf(page, who).then(
+			(calls) => calls.filter((c) => c.path === '/api/graph/subgraph').length,
+		);
+	await page.goto('/datasets/lake~acme%24letters');
+	await page.getByRole('tab', { name: /^Graph/ }).click();
+	await expect(page.getByRole('region', { name: 'Graph' })).toBeVisible();
+	await expect.poll(subgraphs).toBe(1);
+	const bar = statusBar(page);
+	await write(page, who, 'lake~acme$letters', 'chunks', 99);
+	await wait(page, 120_000);
+	await expect(bar).toContainText('A newer version of chunks exists');
+	await bar.getByRole('button', { name: 'Refresh' }).click();
+	await expect(bar).not.toContainText('newer version');
+	await expect.poll(subgraphs).toBe(2);
+});
+
+test('a plain dataset opened again from its link starts afresh: the sort and the row open are not carried', async ({
+	page,
+	context,
+}) => {
+	const who = person('Nils');
+	await signIn(context, who);
+	await page.goto('/datasets/archive~field%24survey');
+	const rows = page.getByRole('region', { name: 'Rows' });
+	const table = rows.getByRole('table');
+	await rows.getByRole('button', { name: 'n', exact: true }).click();
+	const sorted = table.getByRole('columnheader', { name: /^n integer$/ });
+	await expect(sorted).toHaveAttribute('aria-sort', 'ascending');
+	await table.getByRole('row', { name: /salt in the harbour/ }).click();
+	await expect(page.getByRole('region', { name: /observations · row 0/ })).toBeVisible();
+
+	// Away, the table written meanwhile, and back by the dataset's bare link in the list, in the same page life.
+	await page.getByRole('link', { name: 'Datasets', exact: true }).first().click();
+	await expect(page).toHaveURL(/\/datasets$/);
+	await write(page, who, 'archive~field$survey', 'observations', 4);
+	await page
+		.getByRole('region', { name: 'Field archive' })
+		.getByRole('link', { name: /field\$survey/ })
+		.click();
+	await expect(page).toHaveURL(/\/datasets\/archive~field%24survey/);
+	await expect(table.getByRole('row')).toHaveCount(5);
+	await expect(sorted).not.toHaveAttribute('aria-sort', 'ascending');
+	await expect(page.getByRole('region', { name: /observations · row/ })).toHaveCount(0);
+	await expect(page.getByText('Choose a row to see it in full.')).toBeVisible();
+});
+
+test('a dataset opened again after a write opens with its default view', async ({
+	page,
+	context,
+}) => {
+	const who = person('Olive');
+	await signIn(context, who);
+	await page.goto('/datasets/lake~acme%24letters');
+	const picker = page.getByRole('button', { name: /^View: / });
+	await expect(page.getByRole('tab', { name: /^Graph/ })).toBeVisible();
+	// A view without the graph, made the default; then the graph is brought back.
+	await page.getByRole('button', { name: 'Close Graph' }).click();
+	await expect(page.getByRole('tab', { name: /^Graph/ })).toHaveCount(0);
+	await picker.click();
+	await page.getByRole('menuitem', { name: 'New view…' }).click();
+	await page.getByLabel('View name').fill('No graph');
+	await page.getByLabel('View name').press('Enter');
+	await expect(picker).toHaveAccessibleName('View: No graph');
+	await picker.click();
+	await page
+		.getByRole('menu')
+		.getByRole('menuitemcheckbox', { name: 'Make default: No graph' })
+		.click();
+	await page.keyboard.press('Escape');
+	await (await datasetMenu(page)).getByRole('menuitem', { name: /^Graph/ }).click();
+	await expect(page.getByRole('tab', { name: /^Graph/ })).toBeVisible();
+
+	await page.getByRole('link', { name: 'Datasets', exact: true }).first().click();
+	await expect(page).toHaveURL(/\/datasets$/);
+	await write(page, who, 'lake~acme$letters', 'chunks', 7);
+	await page
+		.getByRole('list', { name: 'Datasets in The lakehouse' })
+		.getByRole('link', { name: /acme\$letters/ })
+		.click();
+	await expect(page).toHaveURL(/\/datasets\/lake~acme%24letters/);
+	await expect(picker).toHaveAccessibleName('View: No graph');
+	await expect(page.getByRole('tab', { name: /^Graph/ })).toHaveCount(0);
+});
+
+test('where the viewer no longer holds the dataset, a reader coming back is told by its facts, and a timed check reads nothing', async ({
+	page,
+	context,
+}) => {
+	const who = person('Pia');
+	await signIn(context, who);
+	await page.clock.install();
+	await page.goto('/datasets/archive~field%24survey');
+	await expect(page.getByRole('region', { name: 'Rows' }).getByRole('table')).toBeVisible();
+	const bar = statusBar(page);
+	await expect(bar).toContainText('1 table, version pinned');
+	const unheld = await page.request.post(
+		`${EDGE}/api/viewer/__unheld?${new URLSearchParams({ sub: who.sub })}`,
+	);
+	expect(unheld.ok()).toBe(true);
+	await write(page, who, 'archive~field$survey', 'observations', 4);
+	const asked = async (path: (p: string) => boolean): Promise<number> =>
+		(await callsOf(page, who)).filter((c) => path(c.path)).length;
+	const facts = (p: string): boolean => /\/api\/datasets\/[^/]+$/.test(p);
+	const checks = (p: string): boolean => p.endsWith('/versions');
+
+	// A timed check answered `held` false: nothing else is read, and nothing is said.
+	const factsBefore = await asked(facts);
+	await wait(page, 120_000);
+	await expect.poll(() => asked(checks)).toBe(1);
+	expect(await asked(facts)).toBe(factsBefore);
+	await expect(bar).not.toContainText('newer version');
+
+	// The reader comes back: the facts are read once, and the newer version is said.
+	await wait(page, 15_000);
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect(bar).toContainText('A newer version of observations exists');
+	expect(await asked(facts)).toBe(factsBefore + 1);
 });

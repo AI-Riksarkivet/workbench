@@ -456,6 +456,9 @@ test('the header’s view picker names the view applied or says none is, makes, 
 	await page.keyboard.press('Enter');
 	await picker.focus();
 	await page.keyboard.press('Enter');
+	// Opened by the keyboard, the menu moves the focus to its first row a tick later (bits-ui's own): the focus is
+	// moved on from there, or that tick takes it back.
+	await expect(items.first()).toBeFocused();
 	await expect(
 		page.getByRole('menu').getByRole('menuitemcheckbox', { name: 'Default: Graph too' }),
 	).toHaveAttribute('aria-checked', 'true');
@@ -493,6 +496,7 @@ test('the header’s view picker names the view applied or says none is, makes, 
 	// The applied view deleted by keyboard, after a yes: no view is applied, and the screen stays as arranged.
 	await picker.focus();
 	await page.keyboard.press('Enter');
+	await expect(items.first()).toBeFocused();
 	await expect(choice('Spare')).toHaveCount(0);
 	await page.getByRole('menu').getByLabel('Delete Graph too', { exact: true }).focus();
 	await page.keyboard.press('Enter');

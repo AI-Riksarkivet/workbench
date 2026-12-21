@@ -4,7 +4,8 @@
  * dataset the reader has not opened comes without its facts), `GET /api/datasets/{id}/summary` (one
  * dataset opened for the list: its facts, or why it cannot be opened, answered 200), `GET /api/datasets/{id}`
  * (one dataset's facts as its page reads them: its source, tables, whether it carries a workbench
- * descriptor and whether it may be annotated; a 404 for one that cannot be opened), and the plain table's `GET /api/datasets/{id}/tables/{table}/rows` and `.../rows/{rowid}`,
+ * descriptor and whether it may be annotated; a 404 for one that cannot be opened), `GET /api/datasets/{id}/versions`
+ * (each table's latest version, which the page's status bar compares the versions it reads at with), and the plain table's `GET /api/datasets/{id}/tables/{table}/rows` and `.../rows/{rowid}`,
  * read from the table's schema alone and answered as Arrow with the table's own column types. A lakehouse is read as the person, whose refusal is final; any
  * other source is read with no token. A dataset's descriptor is read through the explorer's client
  * (`explore.api.ts`'s `datasetView`).
@@ -239,6 +240,33 @@ export const datasetFacts = query(v.string(), async (id) =>
 	),
 );
 
+/** The dataset's facts as the viewer answers them now, outside the page's reads: nothing holds the answer and no page
+ *  is moved by it. Opens the dataset for the reader on the replica that answers, as any read does. */
+export async function factsNow(id: string): Promise<ApiResult<DatasetFacts>> {
+	return readJSON(serviceUrl('viewer', datasetPath(id)), DatasetFacts, 'the viewer');
+}
+
+const DatasetVersions = v.object({
+	/** Each table at the version its store holds now, and when that version was committed. */
+	tables: v.record(v.string(), v.object({ version: v.number(), committed_at: v.string() })),
+	/** The tables the check could not answer, each with why: not reached before its deadline, or not read. */
+	unchecked: v.record(v.string(), v.string()),
+	/** Whether the viewer holds the dataset open for the reader. A check opens nothing and is no read (the reader's
+	 *  sessions go when only it asks), so a dataset no longer held answers no tables and `held` false. */
+	held: v.boolean(),
+});
+export type DatasetVersions = v.InferOutput<typeof DatasetVersions>;
+
+/** Each table of a dataset at its latest version, asked as the reader (`GET /api/datasets/{id}/versions`): what the
+ *  page compares the versions it reads at with. Not a cached read: each call asks, and the answer is kept by nobody. */
+export async function datasetVersions(id: string): Promise<ApiResult<DatasetVersions>> {
+	return readJSON(
+		serviceUrl('viewer', `${datasetPath(id)}/versions`),
+		DatasetVersions,
+		'the viewer',
+	);
+}
+
 /** The query string one page of rows asks with: a search, a similarity ranking, or a sort. */
 function rowsParams(rows: RowsQuery): URLSearchParams {
 	const params = new URLSearchParams({ offset: String(rows.offset), limit: String(rows.limit) });
@@ -251,13 +279,26 @@ function rowsParams(rows: RowsQuery): URLSearchParams {
 	return params;
 }
 
-/** One page of a table's rows, from its schema alone. */
+/** One page of a table's rows, from its schema alone, at the version the page reads the table at (its facts'): a
+ *  version written since is read only once the page is refreshed, with every other read of the page. */
 export const tableRows = stored(
 	'unchecked',
-	async ({ dataset, table, rows }: { dataset: string; table: string; rows: RowsQuery }) => {
+	async ({
+		dataset,
+		table,
+		rows,
+		version,
+	}: {
+		dataset: string;
+		table: string;
+		rows: RowsQuery;
+		version: number;
+	}) => {
+		const params = rowsParams(rows);
+		params.set('version', String(version));
 		const url = serviceUrl(
 			'viewer',
-			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows?${rowsParams(rows)}`,
+			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows?${params}`,
 		);
 		return plainPageOf(answerEntry('table-rows', url, orFail(await readBytes(url, 'the viewer'))));
 	},

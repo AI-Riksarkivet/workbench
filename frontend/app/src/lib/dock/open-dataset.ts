@@ -15,6 +15,8 @@ import {
 	type DatasetView,
 } from '@workbench/explorer-api/descriptor';
 import type { DatasetFacts } from '#lib/api/datasets.api.ts';
+import { reading, readingOf } from '#lib/api/reading.ts';
+import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { plain } from '#lib/plain/plain.svelte.ts';
 import { readDockLink, type DockLink } from './link.ts';
@@ -29,12 +31,22 @@ export interface OpenedDataset {
 	table: string | null;
 }
 
-/** Make `opened` the dataset the explorer reads, and the plain table's when it has no descriptor. */
+/** Make `opened` the dataset the explorer reads, and the plain table's when it has no descriptor, at the versions its
+ *  facts name (`#lib/api/reading.ts`). */
 export function openDataset(opened: OpenedDataset): void {
+	const refreshed = reading.set(opened.id, readingOf(opened.facts));
 	explore.open(opened.id);
 	setActiveTable(opened.table);
 	if (opened.view !== null) setActiveView(opened.view);
-	else if (opened.facts !== null && !opened.facts.stamped) plain.open(opened.facts, opened.table);
+	else if (opened.facts !== null && !opened.facts.stamped)
+		plain.open(opened.facts, opened.table, { keep: refreshed });
+	if (refreshed && opened.view !== null) {
+		// Read again at the newer versions (the status bar's Refresh): what the results list and the graph hold is asked
+		// again, each kept as the reader left it. Every other panel reads as it mounts again (the dock is mounted
+		// afresh), and a held media link is one of the older versions' (`#lib/api/media-links.svelte.ts`).
+		void explore.refresh();
+		graphExplorer.readAgain(opened.id);
+	}
 }
 
 /** What a plain table's link says, with what a table with no descriptor cannot use left out and said. Pure. */
@@ -63,7 +75,13 @@ export function followDatasetLink(opened: OpenedDataset, link: DockLink): void {
 		return;
 	}
 	if (plain.facts?.id !== opened.id) return;
-	if (Object.keys(link.setups).length > 0 || link.node !== null)
+	// The link the page holds already (a page mounted again on newer versions follows its own address once more) moves
+	// nothing: the rows' page, sort and open row the reader has are kept.
+	const node = plain.node === null ? null : { of: plain.node.of, id: plain.node.key };
+	const held =
+		JSON.stringify(link.setups) === JSON.stringify(plain.setups) &&
+		JSON.stringify(link.node) === JSON.stringify(node);
+	if (!held && (Object.keys(link.setups).length > 0 || link.node !== null))
 		plain.restore(link.setups, link.node);
-	if (link.q) plain.search(link.q);
+	if (link.q && link.q !== plain.rows.q) plain.search(link.q);
 }

@@ -20,21 +20,28 @@ import { query, stored } from '#lib/reads.svelte.ts';
 import { answerEntry, readBytes, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 
-/** `dataset` keys each read: the client reads the active view's. */
+/** `dataset` keys each read (the client reads the active view's), and `at`, the versions the page reads it at
+ *  (`./reading.ts`): a page read again at newer versions reads each again. */
 export const graphStatus = query(v.string(), () => getGraphStatus());
 
 export const graphSubgraph = stored(
-	v.object({ dataset: v.string(), entityId: v.nullable(v.string()), limit: v.number() }),
+	v.object({
+		dataset: v.string(),
+		at: v.string(),
+		entityId: v.nullable(v.string()),
+		limit: v.number(),
+	}),
 	({ entityId, limit }) => getGraphSubgraph(entityId ?? undefined, limit),
 );
 
 export const graphEntity = stored(
-	v.object({ dataset: v.string(), entityId: v.string() }),
+	v.object({ dataset: v.string(), at: v.string(), entityId: v.string() }),
 	({ entityId }) => getGraphEntity(entityId),
 );
 
-export const graphMatches = stored(v.object({ dataset: v.string(), q: v.string() }), ({ q }) =>
-	searchGraphEntities(q),
+export const graphMatches = stored(
+	v.object({ dataset: v.string(), at: v.string(), q: v.string() }),
+	({ q }) => searchGraphEntities(q),
 );
 
 /** The rows the viewer's console answers at most. */

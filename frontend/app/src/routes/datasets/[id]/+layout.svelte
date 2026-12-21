@@ -2,14 +2,18 @@
 	/**
 	 * One dataset: its dock (`/datasets/[id]`, named by the dataset's id), whose panels are every view of the
 	 * dataset (`#lib/dock`). What the layout adds is the dataset's failure states: a viewer that could not be
-	 * reached, told apart from a dataset the reader cannot see; and the one place a dataset is opened for the explorer
-	 * and the plain table, `DatasetScope`, around the page it renders, so only a load's result that is shown opens one.
+	 * reached, told apart from a dataset the reader cannot see; the one place a dataset is opened for the explorer
+	 * and the plain table, `DatasetScope`, around the page it renders, so only a load's result that is shown opens one;
+	 * and what the status bar says of the dataset (`DatasetStatus`), whose Refresh reads it again at newer versions.
 	 */
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { invalidateAll } from '$app/navigation';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import DatasetScope from '#lib/dock/DatasetScope.svelte';
+	import DatasetStatus from '#lib/dock/DatasetStatus.svelte';
+	import { datasetFacts } from '#lib/api/datasets.api.ts';
+	import { reading as versionsRead, readingOf } from '#lib/api/reading.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { projectOf } from '#lib/project.ts';
 
@@ -23,6 +27,24 @@
 	const described = $derived(
 		data.view === null ? '' : JSON.stringify(data.view.descriptor.declared),
 	);
+	/** The versions the page reads its tables at, from its facts: facts read again at newer versions (the status bar's
+	 *  Refresh) mount the dock afresh on them, so every panel reads the newer versions together and none keeps an answer
+	 *  of the older ones. */
+	const reading = $derived(readingOf(data.facts));
+
+	/** Read the dataset again at its tables' latest versions: its facts here, so a failure is the status bar's to say
+	 *  and the page stays as it was, then the loads, which reuse the facts just read (`#lib/reads.svelte.ts` reuses a
+	 *  read settled within a second) and read its descriptor where it has one: each is read once. */
+	async function refresh(): Promise<void> {
+		await datasetFacts(id).refresh();
+		// The open this brings is the Refresh's: it keeps what the reader had (`#lib/api/reading.ts`).
+		versionsRead.refreshing(id);
+		try {
+			await invalidateAll();
+		} finally {
+			versionsRead.refreshDone(id);
+		}
+	}
 </script>
 
 {#if data.failure !== null && data.unreachable}
@@ -57,9 +79,14 @@
 	<!-- Another dataset mounts its dock afresh: no panel's state or late answer outlives the dataset it was
 	     read for, and the dataset's own layout is restored for it. So does one described, described anew or cleared on
 	     its page, whose panels are fed otherwise now. -->
-	{#key `${data.id}\n${isPlain}\n${described}`}
+	{#key `${data.id}\n${isPlain}\n${described}\n${reading}`}
 		<DatasetScope opened={data}>
 			{@render children()}
 		</DatasetScope>
 	{/key}
+	{#if data.facts}
+		{#key data.id}
+			<DatasetStatus dataset={data.id} facts={data.facts} onrefresh={refresh} />
+		{/key}
+	{/if}
 {/if}

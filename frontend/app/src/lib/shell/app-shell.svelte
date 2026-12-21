@@ -13,6 +13,7 @@
 	import type { ActivityFeed, NavUser, PageNav } from './nav-config.ts';
 	import { pathCrumbs, type Crumb } from './breadcrumb.ts';
 	import { headerPart } from './header-part.svelte.ts';
+	import { statusBar } from './status-bar.svelte.ts';
 	import { rememberOpen, rememberedOpen, type RailKind } from './sidebar-memory.ts';
 	import { crumbNames } from './crumb-names.svelte.ts';
 
@@ -240,12 +241,14 @@
 						{/each}
 					</Breadcrumb.List>
 				</Breadcrumb.Root>
-				{#if headerPart.current}
+				{#if headerPart.segments}
 					<!-- What the page puts beside its name (a dataset's view picker): after the path in reading and Tab order,
 					     outside its landmark, since it is no level of the path. -->
 					<span aria-hidden="true" class="text-muted-foreground/40 shrink-0">/</span>
 					<div class="flex min-w-0 items-center" data-slot="header-part">
-						{@render headerPart.current()}
+						{#key headerPart.owner}
+							{@render headerPart.segments(headerPart.value)}
+						{/key}
 					</div>
 				{/if}
 			</div>
@@ -269,6 +272,22 @@
 		>
 			{@render children()}
 		</div>
+		{#if statusBar.segments}
+			<!-- The status bar: one line at the foot of the page, on a page that says where it stands, and none on one that
+			     does not. A region named Status (a `<footer>` inside the inset's `<main>` is no landmark), polite, so a
+			     change of what it says (a newer version, live updates lost) is read out without taking the focus. The line
+			     is mounted afresh, a new region, for each component that hands one over (its owner, `shown.svelte.ts`), so a
+			     page that mounts its own reads nothing out as it appears; what one owner says next is read out. -->
+			{#key statusBar.owner}
+				<section
+					aria-label="Status"
+					aria-live="polite"
+					class="border-border text-muted-foreground flex h-7 min-w-0 shrink-0 items-center overflow-hidden border-t text-xs md:px-3 [&>*+*]:border-l"
+				>
+					{@render statusBar.segments(statusBar.value)}
+				</section>
+			{/key}
+		{/if}
 	</Sidebar.Inset>
 </Sidebar.Provider>
 

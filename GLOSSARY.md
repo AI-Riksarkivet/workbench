@@ -83,8 +83,9 @@ descriptor is set and corrected. It is not the descriptor: it shows the tables a
 _Avoid_: description (the older dialog), mapping, metadata
 
 **Status bar**:
-The one line at the foot of every page that says where the page stands: whether the dataset is described, its tables
-and their versions, whether a newer version exists, whether live updates are connected, and the last read.
+The one line at the foot of a page that has something to say of where it stands: whether the dataset is described,
+its tables and their versions, whether a newer version exists; a project's state, whether live updates are connected,
+and on the labeling canvas its last outcome. A page with nothing to say has none.
 _Avoid_: bottom bar, footer (a footer is a panel's)
 
 **Panel footer**:

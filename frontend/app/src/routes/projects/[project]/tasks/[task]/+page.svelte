@@ -57,9 +57,11 @@
 	import { carryVerdict } from '#lib/projects/pass-verdict.ts';
 	import { panelState } from '#lib/canvas/task-panel.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
-	import LiveNotice from '#lib/projects/LiveNotice.svelte';
+	import BehindNotice from '#lib/projects/BehindNotice.svelte';
+	import ProjectStatus from '#lib/projects/ProjectStatus.svelte';
 	import { gathered, projectLive } from '#lib/api/live.svelte.ts';
 	import CanvasShell from '#lib/canvas/CanvasShell.svelte';
+	import type { CanvasSaid } from '#lib/canvas/controller.svelte.ts';
 	import { readOnlyReason } from '#lib/canvas/editability.ts';
 	import {
 		claimedStream,
@@ -127,6 +129,8 @@
 	// EVERY READ HERE IS MADE BEHIND THE PAGE'S BACK (`reread`): one that reaches no answer leaves the item as it was
 	// read, so the canvas and its unsaved edits stay, and the page says it could not be read again.
 	let canvas = $state<CanvasShell | undefined>();
+	/** What the canvas says, shown in the status bar. */
+	let canvasSaid = $state.raw<CanvasSaid | null>(null);
 	const feed = $derived(task && !elsewhere ? projectLive(task.project_id) : null);
 	$effect(() => {
 		if (!feed) return;
@@ -462,6 +466,7 @@
 				{link}
 				{replicas}
 				{judgement}
+				onsaid={(said) => (canvasSaid = said)}
 			/>
 		{/key}
 	{/if}
@@ -471,8 +476,13 @@
 <svelte:document onvisibilitychange={returned} />
 
 <h1 class="sr-only">{doing ? `${doing} ${name}` : name}</h1>
-{#if feed && (feed.status === 'lost' || behind !== null)}
-	<div class="flex flex-col gap-1 px-3 pt-1"><LiveNotice status={feed.status} {behind} /></div>
+<ProjectStatus
+	project={detailRead?.current?.ok ? detailRead.current.data.project.state : null}
+	live={feed?.status ?? null}
+	canvas={canvasSaid}
+/>
+{#if behind !== null}
+	<div class="flex flex-col gap-1 px-3 pt-1"><BehindNotice {behind} /></div>
 {/if}
 {#if gpuReason}
 	<div

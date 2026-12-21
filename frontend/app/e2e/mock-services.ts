@@ -18,7 +18,11 @@
 // can say each call it caused carried a valid proof. `POST /api/viewer/__fault?sub=<sub>&path=<path>&kind=`
 // makes one door fail (`fail`), answer that nothing is built there yet (`unbuilt`) or answer 2.5 s late
 // (`slow`), for that person only;
-// `clear` puts it back. `POST /api/viewer/__reclaim?sub=<sub>&task=<task>` has that person let go of a claim and take
+// `clear` puts it back. `POST /api/viewer/__write?sub=<sub>&dataset=<id>&table=<table>&version=<n>` writes a table again,
+// for that person's reads alone, on the plain table or a described dataset: its facts and its latest version
+// (`GET /api/datasets/{id}/versions`) say version n. `POST /api/viewer/__unheld?sub=<sub>[&on=0]` has every check of that
+// person's answer `held` false, as a replica holding none of their datasets open answers.
+// `POST /api/viewer/__reclaim?sub=<sub>&task=<task>` has that person let go of a claim and take
 // it again away from the grid (`reclaimElsewhere`), and `POST /api/viewer/__move?sub=<sub>&task=<task>&to=<state>` moves
 // an item on away from the grid (`moveElsewhere`); `POST /api/viewer/__work?sub=<sub>&task=<task>&change=<change>`
 // changes an item's work away from the grid (`changeWorkElsewhere`), told to the live streams with `&told=1`.
@@ -1279,6 +1283,29 @@ const TOPICS = {
 
 /** Who asked a door to fail or to have nothing built, by person and path. The path `*` is every door of the person's:
  *  a session a service no longer believes is refused at each of its doors, never at one alone. */
+/** The tables a person wrote again (`POST /__write`): the version each is at now, by dataset and table. A person's
+ *  writes are theirs alone, so the specs that run beside each other read the tables as the mock declares them. */
+const written = new Map<string, Map<string, number>>();
+/** The people whose datasets the viewer holds open for no check (`POST /__unheld`): each check answers `held` false. */
+const unheld = new Set<string>();
+const tableKey = (dataset: string, table: string): string => `${dataset}\u0000${table}`;
+
+/** `tables` (a dataset's tables as its facts name them) at the versions `sub`'s writes left them. */
+function asWritten<T extends { version: number }>(
+	sub: string,
+	dataset: string,
+	tables: Record<string, T>,
+): Record<string, T> {
+	const mine = written.get(sub);
+	if (mine === undefined) return tables;
+	return Object.fromEntries(
+		Object.entries(tables).map(([name, info]) => [
+			name,
+			{ ...info, version: mine.get(tableKey(dataset, name)) ?? info.version },
+		]),
+	);
+}
+
 const faults = new Map<string, Map<string, Fault>>();
 const faultOf = (sub: string, path: string): Fault | undefined =>
 	faults.get(sub)?.get(path) ?? faults.get(sub)?.get('*');
@@ -1347,6 +1374,25 @@ Bun.serve({
 		const url = new URL(req.url);
 		if (url.pathname === '/__calls')
 			return json(ledger.get(url.searchParams.get('sub') ?? '') ?? []);
+		if (url.pathname === '/__write' && req.method === 'POST') {
+			// A table written again behind the page's back: its next version, for this person's reads alone.
+			const sub = url.searchParams.get('sub') ?? '';
+			const key = tableKey(
+				url.searchParams.get('dataset') ?? '',
+				url.searchParams.get('table') ?? '',
+			);
+			const mine = written.get(sub) ?? new Map<string, number>();
+			mine.set(key, Number(url.searchParams.get('version')));
+			written.set(sub, mine);
+			return json({ ok: true });
+		}
+		if (url.pathname === '/__unheld' && req.method === 'POST') {
+			// The viewer replica that answers no longer holds this person's datasets open: a check answers `held` false.
+			const sub = url.searchParams.get('sub') ?? '';
+			if (url.searchParams.get('on') === '0') unheld.delete(sub);
+			else unheld.add(sub);
+			return json({ ok: true });
+		}
 		if (url.pathname === '/__fault' && req.method === 'POST') {
 			const sub = url.searchParams.get('sub') ?? '';
 			const path = url.searchParams.get('path') ?? '';
@@ -1568,6 +1614,43 @@ Bun.serve({
 				],
 			});
 		}
+		const versions = /^\/api\/datasets\/([^/]+)\/versions$/.exec(url.pathname);
+		if (versions && req.method === 'GET') {
+			// Each table at its latest version, as the viewer's door answers it: the tables of the facts this person reads.
+			const id = decodeURIComponent(versions[1] ?? '');
+			const recorded = SEEDED.get(
+				seededKey(`/api/datasets/${encodeURIComponent(id)}`, new URLSearchParams()),
+			);
+			const tables: Record<string, { version: number }> | null =
+				id === PLAIN_ID
+					? asWritten(who.sub, id, PLAIN_FACTS.tables)
+					: id === FILMS_ID
+						? FILMS_TABLES
+						: isDataset(id)
+							? asWritten(who.sub, id, DATASETS[id].tables)
+							: recorded && 'json' in recorded
+								? (recorded.json as { tables: Record<string, { version: number }> }).tables
+								: null;
+			if (tables === null) {
+				ok(404);
+				return json({ detail: `unknown dataset ${id}` }, 404);
+			}
+			ok(200);
+			if (unheld.has(who.sub))
+				return json({ tables: {}, unchecked: {}, held: false }, 200, {
+					'cache-control': 'no-store',
+				});
+			const at = (version: number) => ({ version, committed_at: '2026-12-20T09:00:00Z' });
+			return json(
+				{
+					tables: Object.fromEntries(Object.entries(tables).map(([n, t]) => [n, at(t.version)])),
+					unchecked: {},
+					held: true,
+				},
+				200,
+				{ 'cache-control': 'no-store' },
+			);
+		}
 		const seeded =
 			req.method === 'GET' ? SEEDED.get(seededKey(url.pathname, url.searchParams)) : undefined;
 		if (seeded) {
@@ -1627,7 +1710,7 @@ Bun.serve({
 			return json({
 				facts: {
 					stamped: true,
-					tables: Object.fromEntries(tables),
+					tables: asWritten(who.sub, id, Object.fromEntries(tables)),
 					capabilities: DATASETS[id].capabilities,
 					problem: null,
 					unreadable: {},
@@ -1640,7 +1723,7 @@ Bun.serve({
 			const id = decodeURIComponent(facts[1] ?? '');
 			if (id === PLAIN_ID) {
 				ok(200);
-				return json(PLAIN_FACTS);
+				return json({ ...PLAIN_FACTS, tables: asWritten(who.sub, id, PLAIN_FACTS.tables) });
 			}
 			if (id === FILMS_ID) {
 				ok(200);
@@ -1662,7 +1745,7 @@ Bun.serve({
 				kind: 'rask',
 				stamped: true,
 				declared_by: 'stamp',
-				tables: DATASETS[id].tables,
+				tables: asWritten(who.sub, id, DATASETS[id].tables),
 				capabilities: DATASETS[id].capabilities,
 				problem: null,
 				unreadable: {},
@@ -1676,7 +1759,11 @@ Bun.serve({
 		if (plainRows && req.method === 'GET' && decodeURIComponent(plainRows[1] ?? '') === PLAIN_ID) {
 			if (plainRows[3] === undefined) {
 				// Tagged by the version of the table it read, as the viewer tags every data answer, and revalidated by it.
-				const headers = { etag: '"survey-observations-v3"', 'cache-control': 'private, no-cache' };
+				const version = url.searchParams.get('version') ?? '3';
+				const headers = {
+					etag: `"survey-observations-v${version}"`,
+					'cache-control': 'private, no-cache',
+				};
 				if (req.headers.get('if-none-match') === headers.etag) {
 					ok(304);
 					return new Response(null, { status: 304, headers });

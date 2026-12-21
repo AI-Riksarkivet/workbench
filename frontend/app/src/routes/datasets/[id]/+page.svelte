@@ -32,7 +32,7 @@
 	 * The page also hosts what every panel shares and none owns: the health poll the search modes read,
 	 * and the keyboard's `/` and Escape.
 	 */
-	import { onMount, tick, untrack } from 'svelte';
+	import { onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import type { LayoutConfig } from 'horizon-layout';
 	import { navigating, page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -57,6 +57,7 @@
 	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import { followLink } from '#lib/dock/follow-link.ts';
 	import { followDatasetLink } from '#lib/dock/open-dataset.ts';
+	import { reading } from '#lib/api/reading.ts';
 	import { readDockLink, writeDockLink, type DockLink } from '#lib/dock/link.ts';
 	import { startWorkbench, type WorkbenchSession } from '#lib/dock/session.ts';
 	import { openWorkbenchStore, type ViewSnapshot } from '#lib/dock/store.ts';
@@ -73,7 +74,6 @@
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { thumbSource } from '#lib/atlas/atlas-thumbs.ts';
 	import { titleOf } from '#lib/nav.ts';
-	import DescribeBar from '#lib/describe/DescribeBar.svelte';
 	import DescribeDialog from '#lib/describe/DescribeDialog.svelte';
 	import { describing, personal } from '#lib/describe/describe.svelte.ts';
 	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
@@ -256,9 +256,19 @@
 		}),
 	);
 
+	/** Who hands the shell its part: this instance (`#lib/shell/shown.svelte.ts`). */
+	const owner = {};
+
 	// The header names the view applied and offers the rest, beside the dataset's name, once the views are read.
 	$effect(() => {
-		if (views) return headerPart.attach(viewPicker);
+		if (views)
+			return headerPart.show(owner, viewPicker, {
+				views,
+				dataset: id,
+				linked: linkedView,
+				onapply: applyView,
+				oncreate: createView,
+			});
 	});
 
 	/** Save what is on screen as a new view, which is then the one applied. */
@@ -372,7 +382,8 @@
 	/** The dataset's default view, where it has one and the link names nothing else to show. */
 	function applyDefault(): void {
 		const preferred = session?.views.defaultId ?? null;
-		if (preferred !== null && !linked(opened)) applyView(preferred);
+		// A page mounted again on newer versions keeps what the reader had: the layout it restores is theirs.
+		if (preferred !== null && !linked(opened) && !reading.refreshed(id)) applyView(preferred);
 	}
 
 	/**
@@ -551,16 +562,9 @@
 	}
 </script>
 
-{#snippet viewPicker()}
-	{#if views}
-		<ViewPicker
-			{views}
-			dataset={id}
-			linked={linkedView}
-			onapply={applyView}
-			oncreate={createView}
-		/>
-	{/if}
+<!-- Drawn by the shell from the values handed over alone (`#lib/shell/shown.svelte.ts`). -->
+{#snippet viewPicker(picker: ComponentProps<typeof ViewPicker>)}
+	<ViewPicker {...picker} />
 {/snippet}
 
 <!-- What kept an act on a view from happening, and what keeps the views from being read or listed. -->
@@ -603,7 +607,6 @@
 			</p>
 		{/if}
 		{#if data.facts}
-			<DescribeBar facts={data.facts} />
 			<DescribeDialog dataset={id} declaredBy={data.facts.declared_by} />
 		{/if}
 		{#if views}

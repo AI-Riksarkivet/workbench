@@ -459,6 +459,8 @@ test('a project the reader cannot see reads the same whether it exists or not', 
 		page.getByRole('heading', { level: 1, name: 'No project letters that you can see' }),
 	).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Back to the projects' })).toBeVisible();
+	// Nothing read, no live feed: the page says nothing of where it stands, so it has no status bar.
+	await expect(page.getByRole('region', { name: 'Status' })).toHaveCount(0);
 });
 
 test('the rows a search answered are sent to a project, labelled, and appear in its queue', async ({
@@ -1160,7 +1162,7 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 	await theirs.close();
 });
 
-test('with the live stream stopped the page says so and reads again when the reader comes back to the window, and by Refresh, until the stream is back', async ({
+test('the status bar says the project’s state and that live updates are connected; with the stream stopped it says so and the page reads again when the reader comes back to the window, and by Refresh, until the stream is back', async ({
 	consoleGuard,
 	page,
 	context,
@@ -1181,13 +1183,17 @@ test('with the live stream stopped the page says so and reads again when the rea
 	const claimed = stateFilter(page, 'claimed');
 	const reads = (n: number) => `Claimed ${n}`;
 	await expect(claimed).toHaveAccessibleName(reads(1));
-	const lost = page.getByTestId('live-lost');
-	await expect(lost).toHaveCount(0);
+	const bar = page.getByRole('region', { name: 'Status' });
+	await expect(bar).toContainText('Project open for labeling');
+	await expect(bar).toContainText('Live updates connected');
+	// Said once, in the bar: the page above it carries no notice of its own.
+	await expect(page.getByText(/Live updates/)).toHaveCount(1);
 
 	// The stream is cut on the way, and the annotator opens no other.
 	await stream('fail');
 	await page.request.post(`${EDGE}/api/viewer/__live-cut?sub=${encodeURIComponent(who.sub)}`);
-	await expect(lost).toContainText('Live updates have stopped');
+	await expect(bar).toContainText('Live updates lost, reconnecting');
+	await expect(page.getByText(/Live updates/)).toHaveCount(1);
 
 	// The same person acts in another tab: nobody is told.
 	const other = await context.newPage();
@@ -1219,7 +1225,7 @@ test('with the live stream stopped the page says so and reads again when the rea
 	// The annotator opens streams again: the next attempt finds one, the notice goes, and changes are told again.
 	await stream('clear');
 	await page.clock.fastForward(40_000);
-	await expect(lost).toHaveCount(0);
+	await expect(bar).toContainText('Live updates connected');
 	await act('Claim', 2, 'Claimed');
 	await expect(claimed).toHaveAccessibleName(reads(2));
 });

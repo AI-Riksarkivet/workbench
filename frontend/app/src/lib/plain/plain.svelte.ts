@@ -67,8 +67,10 @@ class PlainTable {
 	/** The node whose rows the Rows panel lists, the set-up it was drawn from, and the name it is shown by. */
 	node = $state.raw<(NodePick & { name: string }) | null>(null);
 
-	/** Show `facts`' dataset afresh: `table` (or its first), the first page, no row open, nothing set up. */
-	open(facts: DatasetFacts, table: string | null = null): void {
+	/** Show `facts`' dataset afresh: `table` (or its first), the first page, no row open, nothing set up; the same
+	 *  `keep`: the status bar's Refresh of the same dataset, which keeps what the reader had (`#keep`). */
+	open(facts: DatasetFacts, table: string | null = null, { keep = false } = {}): void {
+		if (keep && this.#keep(facts, table)) return;
 		this.facts = facts;
 		const tables = Object.keys(facts.tables).sort();
 		this.table = table !== null && tables.includes(table) ? table : (tables[0] ?? null);
@@ -78,6 +80,22 @@ class PlainTable {
 		this.setups = {};
 		this.editing = CLOSED;
 		this.node = null;
+	}
+
+	/** The status bar's Refresh read the same dataset again (`#lib/api/reading.ts` says so; never inferred): the
+	 *  page as the reader left it is kept (the page asked, its sort, search or ranking, the row open, the set-ups and the
+	 *  node), read at the newer versions, unless its tables are no longer the same. The row open is asked for again by
+	 *  its Lance row id at its table's newer version, which answers that it is gone where the write removed it. */
+	#keep(facts: DatasetFacts, table: string | null): boolean {
+		const held = this.facts;
+		if (held === null || held.id !== facts.id || held.stamped !== facts.stamped) return false;
+		const names = (of: DatasetFacts): string => Object.keys(of.tables).sort().join('\n');
+		if (names(held) !== names(facts) || (table !== null && table !== this.table)) return false;
+		this.facts = facts;
+		const opened = this.opened;
+		const at = opened === null ? undefined : facts.tables[opened.table]?.version;
+		if (opened !== null && at !== undefined) this.opened = { ...opened, version: at };
+		return true;
 	}
 
 	/** A table a view or a link named that this dataset does not hold; shown, never waited for. */

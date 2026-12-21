@@ -216,6 +216,12 @@ test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP,
 	await expect(list).toContainText('figure');
 	await expect(list).toContainText('caption');
 	await expect(page.getByRole('application', { name: CANVAS })).toBeVisible();
+	// One line at the foot of the page: the canvas's outcomes first in the status bar, beside the project's state and
+	// its live updates.
+	const bar = page.getByRole('region', { name: 'Status' });
+	await expect(bar).toContainText('Live updates connected');
+	await expect(bar.getByTestId('canvas-notice')).toBeAttached();
+	await expect(page.getByTestId('canvas-notice')).toHaveCount(1);
 	expect(calls.length).toBeGreaterThan(0);
 	for (const call of calls) {
 		const url = new URL(call.url());

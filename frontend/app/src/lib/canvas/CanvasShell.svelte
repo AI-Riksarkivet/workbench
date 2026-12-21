@@ -26,7 +26,7 @@
 	import { beforeSigningInAgain } from '#lib/reauth.svelte.ts';
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
-	import { AnnotatorController, UNSAVABLE } from './controller.svelte.ts';
+	import { AnnotatorController, UNSAVABLE, type CanvasSaid } from './controller.svelte.ts';
 	import AnnotationSidebar from './AnnotationSidebar.svelte';
 	import CanvasToolbar from './CanvasToolbar.svelte';
 	import ClassificationBar from './ClassificationBar.svelte';
@@ -68,6 +68,7 @@
 		replicas = [],
 		judgement = null,
 		arrival = null,
+		onsaid,
 	}: {
 		task: TaskDetail;
 		/** The open unit's key path. */
@@ -111,9 +112,14 @@
 		judgement?: Judgement | null;
 		/** What happened that brought the reader here (a review pass's verdict on the item before), said once on arrival. */
 		arrival?: string | null;
+		/** What the canvas says now (its last outcome, why it is read-only), which its page shows at its foot, in the
+		 *  status bar; null once the canvas is gone. */
+		onsaid: (said: CanvasSaid | null) => void;
 	} = $props();
 
 	const controller = new AnnotatorController();
+	$effect(() => onsaid({ notice: controller.notice, readOnly: controller.readOnly }));
+	$effect(() => () => onsaid(null));
 	controller.autosaveIdleMs = canvasSettings().autosaveIdleSeconds * 1000;
 	// The task's captured ontology, read once with the task: the rail offers no tool the task will refuse, the inspector
 	// its relations, tag choices, attributes and transcription per class; the submit still enforces it. Read untracked,
@@ -818,24 +824,6 @@
 				{/snippet}
 			</ResizableSplit>
 		</div>
-	</div>
-	<!-- The canvas's outcomes (a save, a relabel, a refusal, why it is read-only), said in a live region of one fixed
-	     line, so a notice coming or going never moves the canvas above it (the picture would be fitted again). -->
-	<div
-		class={cn(
-			'flex h-7 shrink-0 items-center gap-2 overflow-hidden border-t px-3 text-xs whitespace-nowrap',
-			controller.notice?.tone === 'error' ? 'text-destructive' : 'text-muted-foreground',
-		)}
-		role="status"
-		data-testid="canvas-notice"
-	>
-		{#if controller.readOnly !== null && controller.notice === null}
-			<span data-testid="canvas-read-only">{controller.readOnly}</span>
-		{:else}
-			<span class="min-w-0 truncate" title={controller.notice?.text}
-				>{controller.notice?.text ?? ''}</span
-			>
-		{/if}
 	</div>
 </div>
 

@@ -13,8 +13,8 @@
  * WHEN IT STOPS. The annotator ends a stream on purpose every few minutes and says so a few seconds ahead (`renew`):
  * the next one is opened while this one still tells everything, and takes over once it is open, so nothing is missed
  * between the two and nothing is read again. A stream that ends any other way (its token ended, the replica stopped,
- * the connection broke) is tried again at once; when that attempt fails the feed is `lost`, the pages say so and read
- * on the reader's return to the window instead, and it is tried again with a growing wait (1 s doubling to 30 s,
+ * the connection broke) is tried again at once; when that attempt fails the feed is `lost`, the status bar says so
+ * (`#lib/shell/live-status.svelte`) and the pages read on the reader's return to the window instead, and it is tried again with a growing wait (1 s doubling to 30 s,
  * jittered). A stream that does not open within `OPEN_MS`, or says nothing for longer than its heartbeat allows, is
  * taken as broken. Every stream that opens after a gap tells its listeners to read everything again (`resync`), since
  * changes were missed in between.

@@ -125,6 +125,13 @@ export interface CanvasNotice {
 	text: string;
 }
 
+/** What the canvas says at the foot of its page (the status bar, `#lib/projects/ProjectStatus.svelte`): its last
+ *  outcome, and why it is read-only where it is. */
+export interface CanvasSaid {
+	notice: CanvasNotice | null;
+	readOnly: string | null;
+}
+
 /** What a brush stroke commits: a raster mask, or the polygon traced around it. */
 const BRUSH_OUTPUTS = ['mask', 'polygon'] as const;
 

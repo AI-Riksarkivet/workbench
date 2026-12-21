@@ -23,6 +23,7 @@
  * `SvelteMap`, which re-renders whoever asked.
  */
 import { SvelteMap } from 'svelte/reactivity';
+import { reading } from './reading.ts';
 
 /** The viewer's own cap on one batch (`signed_media.MAX_BATCH`). */
 export const MAX_BATCH = 200;
@@ -76,7 +77,8 @@ interface Waiting {
 	settle: Array<{ answer: (link: MediaLink) => void; fresh: boolean }>;
 }
 
-const keyOf = (dataset: string, item: MediaItem): string => JSON.stringify([dataset, item]);
+/** What a held link is keyed by: its dataset, the versions the page reads the dataset at, and its cell. */
+type Keyed = [dataset: string, at: string, item: MediaItem];
 
 /** The browser's monotonic clock, in seconds. */
 const monotonic = (): number => performance.now() / 1000;
@@ -90,17 +92,40 @@ export class MediaLinks {
 	readonly #batches = new Set<Promise<void>>();
 	readonly #sign: SignBatch;
 	readonly #now: () => number;
+	readonly #readingAt: (dataset: string) => string;
 	#scheduled = false;
 
-	constructor(sign: SignBatch, now: () => number = monotonic) {
+	/** `readingAt`: the versions the page reads a dataset at (`./reading.ts`). A link is held per those versions,
+	 *  so one signed for a cell at older versions is never handed to a page read again at newer ones, and the links of
+	 *  the versions a dataset was read at before are let go once its newer versions' first answer lands: nothing asks
+	 *  for them again. */
+	constructor(
+		sign: SignBatch,
+		now: () => number = monotonic,
+		readingAt: (dataset: string) => string = (dataset) => reading.at(dataset),
+	) {
 		this.#sign = sign;
 		this.#now = now;
+		this.#readingAt = readingAt;
+	}
+
+	#keyOf(dataset: string, item: MediaItem): string {
+		return JSON.stringify([dataset, this.#readingAt(dataset), item] satisfies Keyed);
+	}
+
+	/** Let go of `dataset`'s links held for versions other than `at`. */
+	#forgetOthers(dataset: string, at: string): void {
+		// A Map deletes safely under its own iteration.
+		for (const key of this.#held.keys()) {
+			const [heldDataset, heldAt] = JSON.parse(key) as Keyed;
+			if (heldDataset === dataset && heldAt !== at) this.#held.delete(key);
+		}
 	}
 
 	/** The link for `item` while it serves; asks the viewer when none is held, when the held one is due
 	 *  for renewal, and when it expired. `undefined` until the viewer answers, and once a link expired. */
 	link(dataset: string, item: MediaItem): MediaLink | undefined {
-		const key = keyOf(dataset, item);
+		const key = this.#keyOf(dataset, item);
 		const held = this.#held.get(key);
 		const now = this.#now();
 		if (!held || (held.renewAt !== null && now >= held.renewAt)) this.#ask(key, dataset, item);
@@ -113,7 +138,7 @@ export class MediaLinks {
 	 *  signing fails is answered with the failure, never with the link held: its caller holds that link
 	 *  already and has seen it stop serving, whatever this loader's clock says of its life. */
 	resolve(dataset: string, item: MediaItem, fresh = false): Promise<MediaLink> {
-		const key = keyOf(dataset, item);
+		const key = this.#keyOf(dataset, item);
 		const held = this.#held.get(key);
 		if (!fresh && held && (held.renewAt === null || this.#now() < held.renewAt)) {
 			return Promise.resolve(held.link);
@@ -183,6 +208,9 @@ export class MediaLinks {
 			failed = err instanceof Error ? err.message : String(err);
 		}
 		const now = this.#now();
+		// Out of any render (a batch's answer): the versions this batch was asked at are the ones the page reads now.
+		const first = batch[0];
+		if (first !== undefined) this.#forgetOthers(dataset, (JSON.parse(first[0]) as Keyed)[1]);
 		batch.forEach(([key, waiting], index) => {
 			const answer = answers[index];
 			let held: Held;

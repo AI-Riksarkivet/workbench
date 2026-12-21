@@ -44,7 +44,8 @@
 	} from '#lib/projects/presentation.ts';
 	import type { LegalEvent } from '#lib/api/projects.types.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
-	import LiveNotice from '#lib/projects/LiveNotice.svelte';
+	import BehindNotice from '#lib/projects/BehindNotice.svelte';
+	import ProjectStatus from '#lib/projects/ProjectStatus.svelte';
 	import { gathered, projectLive } from '#lib/api/live.svelte.ts';
 	import { PROJECT_SCREENS, titleOf, type ProjectScreen } from '#lib/nav.ts';
 	import { nameCrumb } from '#lib/shell/crumb-names.svelte.ts';
@@ -197,6 +198,7 @@
 
 <!-- The tab names the project once it is read, never by its id: a screen reader announces the title on arrival. -->
 <svelte:head><title>{detail ? titleOf(name, 'Projects') : titleOf('Projects')}</title></svelte:head>
+<ProjectStatus project={detail?.project.state ?? null} live={feed.status} />
 
 {#key projectId}
 	{#if answer === undefined}
@@ -287,7 +289,7 @@
 			{#if notice}
 				<p class="text-destructive text-sm break-words" role="alert">{notice}</p>
 			{/if}
-			<LiveNotice status={feed.status} {behind} />
+			<BehindNotice {behind} />
 
 			<!-- The screen the address chooses (`?tab=`), reached from the sidebar's rows of the project; its name heads it. -->
 			<section class="flex min-w-0 flex-col gap-3" aria-labelledby="project-screen">

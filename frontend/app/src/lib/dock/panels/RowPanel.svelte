@@ -29,10 +29,17 @@
 	);
 	const row = $derived(read?.current ?? null);
 	// The columns' kinds come from the page the row was opened from, which is held by the same read.
+	const tableVersion = $derived(
+		facts && plain.table ? (facts.tables[plain.table]?.version ?? null) : null,
+	);
 	const columns = $derived(
-		facts && plain.table
-			? (tableRows({ dataset: facts.id, table: plain.table, rows: $state.snapshot(plain.rows) })
-					.current?.columns ?? [])
+		facts && plain.table && tableVersion !== null
+			? (tableRows({
+					dataset: facts.id,
+					table: plain.table,
+					rows: $state.snapshot(plain.rows),
+					version: tableVersion,
+				}).current?.columns ?? [])
 			: [],
 	);
 	const panes = $derived(plainPanes(columns, facts?.read_only ?? null));

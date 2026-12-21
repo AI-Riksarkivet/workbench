@@ -32,8 +32,8 @@
 					offset: plain.rows.offset,
 					limit: plain.rows.limit,
 				})
-			: facts && table
-				? tableRows({ dataset: facts.id, table, rows: $state.snapshot(plain.rows) })
+			: facts && table && version !== null
+				? tableRows({ dataset: facts.id, table, rows: $state.snapshot(plain.rows), version })
 				: null,
 	);
 	const page = $derived(read?.current ?? null);
