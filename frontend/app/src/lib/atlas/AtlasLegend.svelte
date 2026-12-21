@@ -48,7 +48,7 @@
 <!-- legend / distribution (clickable → select) -->
 {#if legendMode === 'cluster' && clusterRows.length}
 	<div
-		class="border-border bg-card/85 absolute top-24 right-3 max-h-[60%] w-52 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg border p-2 text-xs shadow-sm backdrop-blur @2xl:top-3"
+		class="border-border bg-card/85 absolute top-3 right-3 max-h-[60%] w-52 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg border p-2 text-xs shadow-sm backdrop-blur"
 	>
 		<div class="mb-1 flex items-center gap-2">
 			<span class="text-muted-foreground font-medium"
@@ -149,7 +149,7 @@
 	</div>
 {:else if categoryRows.length}
 	<div
-		class="border-border bg-card/85 absolute top-24 right-3 max-h-[60%] w-60 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg border p-2 text-xs shadow-sm backdrop-blur @2xl:top-3"
+		class="border-border bg-card/85 absolute top-3 right-3 max-h-[60%] w-60 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg border p-2 text-xs shadow-sm backdrop-blur"
 	>
 		<div class="mb-1 flex items-center gap-2">
 			<span class="text-muted-foreground font-medium">

@@ -20,6 +20,11 @@
  *    attempt that got no answer, or a service's own failure, leaves a `.current` that held an answer as it was and is
  *    held as `.behind` until a read answers, so the page keeps what it shows (a canvas its unsaved edits) and says it
  *    could not be read again. A refusal that is about the reader (401, 403, 404) replaces `.current` as any read's does.
+ *  - `read().ms` is how long the read that answered `.current` took, from its start to its answer parsed: the time a
+ *    panel's footer gives the read behind what it shows. A read of this layer is measured here, at its one seam, and a
+ *    caller that awaits one takes its time with its answer (`timedRead`), so a read two callers share is not measured
+ *    again as the wait for one already answered. A read made outside this layer is measured the same way by `timed`;
+ *    a map's chunks, which arrive one by one, are measured by the atlas from its first fetch to its last arrival.
  *  - Calling a read never makes the CALLER depend on the read's own bookkeeping: an effect that calls
  *    `read()` must not re-run because that read started or settled (its `loading`), or a refresh from
  *    anywhere would re-run every effect that once asked for it.
@@ -150,6 +155,10 @@ class Query<T> implements Promise<T> {
 
 	error = $state.raw<unknown>(undefined);
 	loading = $state(false);
+	/** How long the read that answered `current` took, in milliseconds, from its start to its answer parsed (the
+	 *  function the read was declared with, its request and its decoding): what a panel's footer says of the read behind
+	 *  what it shows. Null until a read answers; a read that leaves `current` as it was leaves this as it was too. */
+	ms = $state<number | null>(null);
 	/** Why the last `reread` left `current` as it was (the failed answer's own words), until a read answers. */
 	behind = $state.raw<string | null>(null);
 	#run: () => Promise<T>;
@@ -169,12 +178,16 @@ class Query<T> implements Promise<T> {
 		const generation = ++this.#generation;
 		const latest = (): boolean => generation === this.#generation;
 		this.loading = true;
+		const started = performance.now();
 		const promise = this.#run().then(
 			(value) => {
 				if (latest()) {
 					const kept = background && unreached(value) && answered(this.current);
 					this.behind = kept ? value.detail : null;
-					if (!kept && !(sessionRefused(value) && answered(this.current))) this.current = value;
+					if (!kept && !(sessionRefused(value) && answered(this.current))) {
+						this.current = value;
+						this.ms = performance.now() - started;
+					}
 					this.error = undefined;
 					this.loading = false;
 					this.#settledAt = Date.now();
@@ -235,6 +248,21 @@ class Query<T> implements Promise<T> {
 	}
 
 	readonly [Symbol.toStringTag] = 'Query';
+}
+
+/** Await a read of this layer and take, with its answer, how long the read that answered took (`ms`): not the wait,
+ *  which is nothing for a read already answered. */
+export async function timedRead<T>(read: Query<T>): Promise<{ value: T; ms: number | null }> {
+	const value = await read;
+	return { value, ms: read.ms };
+}
+
+/** Run a read made outside this layer (a search with an image, a Cypher query, an atlas selection's rows) and say how
+ *  long it took, measured as a `query`'s is: from its start to its answer parsed. */
+export async function timed<T>(run: () => Promise<T>): Promise<{ value: T; ms: number }> {
+	const started = performance.now();
+	const value = await run();
+	return { value, ms: performance.now() - started };
 }
 
 const keyOf = (args: unknown[]): string => JSON.stringify(args);

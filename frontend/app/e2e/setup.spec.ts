@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { answerBytes, tablesOf } from './arrow-answer';
 import { drawnPixels, drawnPixelsClearOf } from './canvas-pixels';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
+import { footer, shown, toolbar } from './panel';
 
 /** The header's view picker. */
 const picker = (page: Page): Locator => page.getByRole('button', { name: /^View: / });
@@ -57,9 +58,10 @@ test('the atlas opens on the vector the schema suggests, draws once confirmed, a
 	await form.getByRole('button', { name: 'Draw the atlas' }).click();
 
 	const atlas = page.getByRole('region', { name: 'Atlas' });
-	await expect(atlas.getByRole('status').first()).toContainText(
-		'4 of 4 rows · embedding projected (PCA, 91% of the variance)',
-	);
+	await expect(shown(page, 'Atlas')).toHaveText('4 of 4 rows');
+	// How the map was placed is a note, not something left out: it is in the footer's note.
+	await footer(page, 'Atlas').getByRole('button', { name: 'Note' }).focus();
+	await expect(page.getByText('PCA of embedding, 91% of variance kept')).toBeVisible();
 	// One of the four points sits in the middle of the map, where the pixels are read.
 	await expect
 		.poll(() => drawnPixels(page, atlas.locator('canvas').first()), {
@@ -116,8 +118,9 @@ test('the graph says what its columns hold before it is drawn, and a node lists 
 	await form.getByRole('button', { name: 'Draw the graph' }).click();
 
 	const graph = page.getByRole('region', { name: 'Graph' });
-	await expect(graph.getByRole('status').first()).toHaveText(
-		'4 nodes and 4 edges drawn · from 2 of 4 rows: the read stopped after 10 s',
+	await expect(shown(page, 'Graph')).toHaveText('4 nodes and 4 edges');
+	await expect(footer(page, 'Graph')).toContainText(
+		'2 of 4 rows read: the read stopped after 10 s',
 	);
 	await expect
 		.poll(() => drawnPixels(page, graph.locator('canvas').first()), {
@@ -351,7 +354,8 @@ test('a view shared by its link opens for another reader as it was saved and is 
 // real viewer by `scripts/record_derived_answers.py` and held to it by the viewer's suite): the suggested set-ups
 // are drawn, not only filled in, so an answer the app cannot read fails here.
 
-/** Draw `name` from the form's suggestion `lead`, and wait for its status line: drawn, and nothing reported failing. */
+/** Draw `name` from the form's suggestion `lead`, and wait for its footer to say `status`: drawn, and nothing reported
+ *  failing. */
 async function drawSuggested(
 	page: Page,
 	name: 'Atlas' | 'Graph' | 'Tree',
@@ -363,7 +367,7 @@ async function drawSuggested(
 	await form.getByRole('button', { name: lead }).click();
 	await form.getByRole('button', { name: `Draw the ${name.toLowerCase()}` }).click();
 	const region = page.getByRole('region', { name });
-	await expect(region.getByRole('status').first()).toContainText(status);
+	await expect(footer(page, name)).toContainText(status);
 	await expect(region.getByRole('alert')).toHaveCount(0);
 	return region;
 }
@@ -380,20 +384,31 @@ test('the demo survey draws its suggested atlas, graph and tree, and a port no c
 		page,
 		'Graph',
 		/^shipped_from → shipped_to/,
-		'5 nodes and 8 edges drawn',
+		'5 nodes and 8 edges',
 	);
 	await expect
 		.poll(() => drawnPixels(page, graph.locator('canvas').first()), {
 			message: "coloured pixels in the middle of the suggested graph's canvas",
 		})
 		.toBeGreaterThan(50);
+	// A toolbar that would hold More alone holds its entries instead.
+	await expect(
+		toolbar(page, 'Graph').getByRole('button', { name: 'Change set-up…' }),
+	).toBeVisible();
+	await expect(
+		toolbar(page, 'Graph').getByRole('button', { name: 'More', exact: true }),
+	).toHaveCount(0);
 	// Lübeck is only ever shipped to: the rows naming it are the rows whose “to” holds it.
 	await page.goto(`${page.url()}&node=s%3AL%C3%BCbeck&nodeof=graph`);
 	const rows = page.getByRole('region', { name: 'Rows' });
 	await expect(rows.getByRole('status').last()).toHaveText('1–12 of 12 rows naming Lübeck');
 
 	const tree = await drawSuggested(page, 'Tree', /^place \(split at/, '12 nodes, 4 levels');
+	// More closes when the map is pressed, as at a press anywhere else.
+	await toolbar(page, 'Tree').getByRole('button', { name: 'More', exact: true }).click();
+	await expect(page.getByRole('dialog', { name: 'More of Tree' })).toBeVisible();
 	await tree.getByRole('button', { name: /^Sverige — 60 rows/ }).click();
+	await expect(page.getByRole('dialog', { name: 'More of Tree' })).toHaveCount(0);
 	await tree.getByRole('button', { name: /^Götaland — 30 rows/ }).click();
 	await tree.getByRole('button', { name: /^Gotland — 15 rows/ }).click();
 	await tree.getByRole('button', { name: /^Visby — 15 rows/ }).click();
@@ -418,24 +433,18 @@ test('the demo scans draw their citations as a graph and a tree, the scan citing
 	await signIn(context, who);
 	await page.goto('/datasets/loose~');
 
-	const graph = await drawSuggested(
-		page,
-		'Graph',
-		/^scan → cites/,
-		'3 nodes and 1 edges drawn · 1 references match no row',
-	);
+	const graph = await drawSuggested(page, 'Graph', /^scan → cites/, '3 nodes and 1 edge');
+	await expect(footer(page, 'Graph')).toContainText('1 reference to no row');
 	await expect
 		.poll(() => drawnPixels(page, graph.locator('canvas').first(), { whole: true }), {
 			message: "coloured pixels over the whole suggested graph's canvas",
 		})
 		.toBeGreaterThan(10);
 
-	const tree = await drawSuggested(
-		page,
-		'Tree',
-		/^scan, each under its cites/,
-		'1 orphans at the top',
-	);
+	const tree = await drawSuggested(page, 'Tree', /^scan, each under its cites/, 'nodes');
+	// A row whose parent is not among the rows is put at the top: a note, not something left out.
+	await footer(page, 'Tree').getByRole('button', { name: 'Note' }).focus();
+	await expect(page.getByText('1 orphan at the top')).toBeVisible();
 	await tree.getByRole('button', { name: /^Domboksregister 1688 — 1 rows?/ }).click();
 	const rows = page.getByRole('region', { name: 'Rows' });
 	await expect(rows.getByRole('status').last()).toHaveText(

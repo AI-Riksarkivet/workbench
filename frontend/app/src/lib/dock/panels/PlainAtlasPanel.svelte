@@ -18,10 +18,10 @@
 	 * It draws as the stamped atlas does, with the same WebGPU renderer (`#lib/atlas/gpu-scatter.svelte`):
 	 * lasso and pan, a legend whose category selects its points, a hovered point's label, and a clicked
 	 * point opened in full in the Row panel. A table past the viewer's cap is drawn from an evenly spaced
-	 * sample, and the panel says so. A set-up naming a column the table no longer holds is reported, with
+	 * sample, and the panel's footer says so. A set-up naming a column the table no longer holds is reported, with
 	 * the way to set it up again, and nothing is read for it.
 	 */
-	import { Hand, Lasso, Loader2, Settings2, X } from '@lucide/svelte';
+	import { Hand, Lasso, List as ListIcon, Loader2, Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { interpolateViridis } from 'd3-scale-chromatic';
@@ -39,13 +39,26 @@
 	import { indicesInPolygon, type Pt } from '#lib/atlas/atlas-geometry.ts';
 	import { buildGrid, nearestIndex } from '#lib/atlas/atlas-grid.ts';
 	import { buildCategoryLegend } from '#lib/atlas/atlas-legend.ts';
+	import { LEGEND_BESIDE_PX } from '#lib/atlas/atlas-tools.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { failureText } from '#lib/failure.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
-	import { extentNote } from '#lib/plain/extent.ts';
+	import FitItem from '#lib/dock/FitItem.svelte';
+	import FitTip from '#lib/dock/FitTip.svelte';
+	import PanelFrame from '#lib/dock/PanelFrame.svelte';
+	import {
+		bothCuts,
+		counted,
+		extentCut,
+		notesCut,
+		type FooterFields,
+	} from '#lib/dock/panel-footer.ts';
+	import PanelHelp from '#lib/dock/PanelHelp.svelte';
+	import FilterChip from '#lib/dock/FilterChip.svelte';
+	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import type { AtlasSetup } from '#lib/api/setups.ts';
 	import { missingColumns } from '#lib/plain/setup.ts';
@@ -188,9 +201,8 @@
 	/** Whether the legend shows on a narrow map, where it is a toggle (always shown when wide). */
 	let legendOpen = $state(false);
 	let mapW = $state(0);
+	const legendBeside = $derived(mapW >= LEGEND_BESIDE_PX);
 	let mapH = $state(0);
-	let toolbarH = $state(0);
-	let statusH = $state(0);
 	let hover = $state<{ index: number; x: number; y: number } | null>(null);
 	let pointer = { x: 0, y: 0 };
 	const opened = $derived(plain.opened);
@@ -261,244 +273,264 @@
 	const selectedLabels = $derived(
 		[...selected].slice(0, 8).map((i) => label(i) ?? `row ${pts?.rowid[i]}`),
 	);
+
+	/** What the map places; what its read left out; and how it placed the rows, a note, not something left out. */
+	const footer = $derived.by((): FooterFields | undefined => {
+		if (!pts) return undefined;
+		return {
+			shown: `${n(pts.count)} of ${counted(pts.extent.total, 'row')}`,
+			cut: bothCuts(
+				pts.dropped > 0
+					? notesCut([`${counted(pts.dropped, 'row')} left out: no finite position`])
+					: null,
+				extentCut(pts.extent),
+			),
+			notes:
+				pts.method === 'pca' && pts.variance !== null && setup?.place === 'vector'
+					? [`PCA of ${setup.vector}, ${Math.round(pts.variance * 100)}% of variance kept`]
+					: [],
+			ms: read?.ms ?? null,
+		};
+	});
+
+	const GESTURES = [
+		'Drag to lasso a region, or pick a category in the legend, to select its points.',
+		'Click a point to open its row.',
+		'Scroll to zoom; with Pan, or a shift- or middle-drag, move the map.',
+	];
 </script>
 
-<section
-	class="flex h-full min-h-0 flex-col"
-	aria-labelledby="plain-atlas-heading"
-	bind:clientWidth={panelWidth}
->
-	<h2 id="plain-atlas-heading" class="sr-only">Atlas</h2>
-	{#if !args}
-		<NoTable />
-	{:else if editing}
-		<div class="min-h-0 flex-1 overflow-auto">
-			{#if profile?.error && !profile.current}
-				<div class="grid h-full place-items-center">
-					<LoadFailure
-						what="The table's columns could not be read."
-						detail={failureText(profile.error)}
-						onretry={() => void profile.refresh()}
-					/>
-				</div>
-			{:else if !profile?.current}
-				<p class="text-muted-foreground p-6 text-center text-sm" role="status">
-					Reading a sample of the table to suggest columns…
-				</p>
-			{:else}
-				<SetupForm
-					panel="atlas"
-					dataset={args.dataset}
-					profile={profile.current}
-					current={setup}
-					onconfirm={(next) => plain.setUp('atlas', next as AtlasSetup)}
-					oncancel={setup ? () => plain.edit('atlas', false) : undefined}
-				/>
-			{/if}
-		</div>
-	{:else if missing.length > 0}
-		<div class="m-auto flex max-w-sm flex-col items-center gap-2 p-6 text-center" role="alert">
-			<p class="text-sm font-medium">This atlas cannot be drawn</p>
-			<p class="text-muted-foreground text-xs">
-				Its set-up names {missing.length === 1 ? 'a column' : 'columns'} the table no longer holds:
-				<span class="text-foreground font-mono">{missing.join(', ')}</span>.
-			</p>
-			<Button size="sm" onclick={() => plain.edit('atlas')}>Set up again</Button>
-		</div>
-	{:else if gpuReason}
-		<div class="m-auto flex flex-col items-center gap-1 px-6 text-center text-sm" role="status">
-			<span class="text-destructive">{gpuReason}</span>
-			<span class="text-muted-foreground"
-				>The atlas draws with WebGPU. The rows work without it.</span
+{#snippet tool(value: 'lasso' | 'pan', word: string, title: string)}
+	<FitTip tip={title}>
+		{#snippet control(props)}
+			<Button
+				{...props}
+				variant={mode === value ? 'secondary' : 'ghost'}
+				size="xs"
+				aria-pressed={mode === value}
+				aria-label={word}
+				onclick={() => (mode = value)}
+				>{#if value === 'lasso'}<Lasso />{:else}<Hand />{/if}<span data-fit-word>{word}</span
+				></Button
 			>
-		</div>
-	{:else if read?.error && !pts}
-		<div class="grid h-full place-items-center">
-			<LoadFailure
-				what="The atlas could not be drawn."
-				detail={failureText(read.error)}
-				onretry={() => void read.refresh()}
-			/>
-		</div>
-	{:else if !pts || !baseRgb || !pointState}
-		<p class="text-muted-foreground m-auto flex items-center gap-2 text-sm" role="status">
-			<Loader2 class="size-4 animate-spin" /> Placing the points…
-		</p>
-	{:else}
-		<div class="flex min-h-0 flex-1">
-			<div
-				bind:clientWidth={mapW}
-				bind:clientHeight={mapH}
-				onpointermove={(e) => {
-					const rect = e.currentTarget.getBoundingClientRect();
-					pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-				}}
-				role="presentation"
-				class="bg-background @container relative min-h-0 min-w-0 flex-1"
-			>
-				{#if mapW > 0 && mapH > 0}
-					<GpuScatter
-						xBits={pts.xBits}
-						yBits={pts.yBits}
-						{fitBounds}
-						{baseRgb}
-						state={pointState}
-						filterAlpha={DIM_ALPHA}
-						noiseAlpha={NOISE_ALPHA}
-						pointSize={pts.count > 5000 ? 4 : 7}
-						width={mapW}
-						height={mapH}
-						{background}
-						{onHover}
-						onHoverEnd={() => (hover = null)}
-						{onPick}
-						{onLasso}
-						{mode}
-						markerXY={marker}
-						insets={{
-							top: toolbarH + 20,
-							// Beside the legend where it stands at the map's side (a wide map, `@2xl`); a narrow map
-							// holds it under the toolbar.
-							right: (category || numberRange) && mapW >= 672 ? 240 : 20,
-							bottom: statusH + 20,
-							left: 20,
-						}}
-					/>
-				{/if}
+		{/snippet}
+	</FitTip>
+{/snippet}
 
-				{#if hover}
-					<div
-						class="border-border bg-popover text-popover-foreground pointer-events-none absolute z-30 max-w-xs rounded-lg border px-2 py-1 text-xs shadow-md"
-						style:left="{hover.x + 12}px"
-						style:top="{hover.y + 12}px"
+{#snippet modes()}
+	<FitItem id="plain-atlas-tool" steps="icon:1">
+		<div class="flex items-center gap-0.5" role="group" aria-label="Tool">
+			{@render tool('lasso', 'Lasso', 'Lasso: drag to select a region')}
+			{@render tool('pan', 'Pan', 'Pan: drag to move; scroll to zoom')}
+		</div>
+	</FitItem>
+	{#if (category || numberRange) && !legendBeside}
+		<!-- The legend, behind a toggle where the map is too narrow to hold it beside its points (the map's own layout):
+		     drawn or not, never hidden by the panel's width, since its measured width must not depend on the row's. -->
+		<FitItem id="plain-atlas-legend" steps="icon:1">
+			<FitTip tip="Legend">
+				{#snippet control(props)}
+					<Button
+						{...props}
+						variant={legendOpen ? 'secondary' : 'ghost'}
+						size="xs"
+						aria-label="Legend"
+						aria-pressed={legendOpen}
+						onclick={() => (legendOpen = !legendOpen)}
+						><ListIcon /><span data-fit-word>Legend</span></Button
 					>
-						<span class="font-medium">{label(hover.index) ?? `row ${pts.rowid[hover.index]}`}</span>
-						{#if colourOf(hover.index) !== null}
-							<span class="text-muted-foreground"> · {setup?.color} {colourOf(hover.index)}</span>
-						{/if}
-					</div>
-				{/if}
+				{/snippet}
+			</FitTip>
+		</FitItem>
+	{/if}
+{/snippet}
 
-				<div
-					bind:offsetHeight={toolbarH}
-					class={[
-						'border-border bg-card/85 absolute top-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 rounded-lg border p-1 text-xs shadow-sm backdrop-blur',
-						(category || numberRange) && '@2xl:max-w-[calc(100%-16rem)]',
-					]}
-				>
-					<span class="text-muted-foreground px-1.5" role="status">
-						{n(pts.count)} of {n(pts.extent.total)} rows{extentNote(pts.extent)
-							? ` (${extentNote(pts.extent)})`
-							: ''}{pts.dropped > 0 ? ` · ${n(pts.dropped)} left out: no finite position` : ''}
-						{#if pts.method === 'pca' && pts.variance !== null}
-							<span
-								class="hidden @2xl:inline"
-								title="The vectors' first two principal components, which keep this share of their variance"
-								>· {setup?.place === 'vector' ? setup.vector : ''} projected (PCA, {Math.round(
-									pts.variance * 100,
-								)}% of the variance)</span
-							>
-						{/if}
-					</span>
-					<div class="border-border flex items-center gap-0.5 rounded-lg border p-0.5">
-						<Button
-							variant={mode === 'lasso' ? 'secondary' : 'ghost'}
-							size="icon-xs"
-							aria-label="Lasso select"
-							title="Lasso: drag to select a region"
-							aria-pressed={mode === 'lasso'}
-							onclick={() => (mode = 'lasso')}><Lasso /></Button
-						>
-						<Button
-							variant={mode === 'pan' ? 'secondary' : 'ghost'}
-							size="icon-xs"
-							aria-label="Pan"
-							title="Pan: drag to move; scroll to zoom"
-							aria-pressed={mode === 'pan'}
-							onclick={() => (mode = 'pan')}><Hand /></Button
-						>
-					</div>
-					{#if category || numberRange}
-						<Button
-							variant={legendOpen ? 'secondary' : 'ghost'}
-							size="xs"
-							class="@2xl:hidden"
-							aria-pressed={legendOpen}
-							onclick={() => (legendOpen = !legendOpen)}>Legend</Button
-						>
-					{/if}
-					<Button variant="ghost" size="xs" onclick={() => plain.edit('atlas')}>
-						<Settings2 /> Change set-up
-					</Button>
-				</div>
+{#snippet more()}
+	<Button variant="ghost" size="xs" onclick={() => plain.edit('atlas')}>
+		<Settings2 /> Change set-up…
+	</Button>
+	<PanelHelp title="How to use the map" items={GESTURES} />
+{/snippet}
 
-				<div class={[legendOpen ? 'contents' : 'hidden', '@2xl:contents']}>
-					{#if category}
-						<AtlasLegend
-							legendMode={setup?.color ?? 'none'}
-							clusterRows={[]}
-							categoryRows={legendRows}
-							clusterStats={{ total: 0, noise: 0 }}
-							categoryTitle={setup?.color ?? ''}
-							categoryTotal={category.labels.length}
-							legendFiltered={selected.size > 0}
-							{hidden}
-							{isDark}
-							onPickCluster={() => {}}
-							onPickCategory={pickCategory}
-							onToggleHidden={toggleHidden}
-							onShowAll={() => (kept.hidden = [])}
+{#snippet filters()}
+	<FitItem id="plain-atlas-selection" steps="truncate:6:76">
+		<FilterChip
+			label="{n(selected.size)} selected"
+			title="{selectedLabels.join(', ')}{selected.size > selectedLabels.length ? ', …' : ''}"
+			clear="Clear the selection"
+			onclear={() => select([])}
+		/>
+	</FitItem>
+{/snippet}
+
+{#snippet action()}
+	<SendAction keys={[]} total={selected.size} from={null} origin="atlas" />
+{/snippet}
+
+<PanelFrame
+	name="Atlas"
+	filters={pts && !editing && selected.size > 0 ? filters : undefined}
+	modes={pts && !editing ? modes : undefined}
+	more={pts && !editing ? more : undefined}
+	{footer}
+	action={pts && !editing ? action : undefined}
+>
+	<div class="flex h-full min-h-0 flex-col" bind:clientWidth={panelWidth}>
+		{#if !args}
+			<NoTable />
+		{:else if editing}
+			<div class="min-h-0 flex-1 overflow-auto">
+				{#if profile?.error && !profile.current}
+					<div class="grid h-full place-items-center">
+						<LoadFailure
+							what="The table's columns could not be read."
+							detail={failureText(profile.error)}
+							onretry={() => void profile.refresh()}
 						/>
-					{:else if numberRange}
+					</div>
+				{:else if !profile?.current}
+					<p class="text-muted-foreground p-6 text-center text-sm" role="status">
+						Reading a sample of the table to suggest columns…
+					</p>
+				{:else}
+					<SetupForm
+						panel="atlas"
+						dataset={args.dataset}
+						profile={profile.current}
+						current={setup}
+						onconfirm={(next) => plain.setUp('atlas', next as AtlasSetup)}
+						oncancel={setup ? () => plain.edit('atlas', false) : undefined}
+					/>
+				{/if}
+			</div>
+		{:else if missing.length > 0}
+			<div class="m-auto flex max-w-sm flex-col items-center gap-2 p-6 text-center" role="alert">
+				<p class="text-sm font-medium">This atlas cannot be drawn</p>
+				<p class="text-muted-foreground text-xs">
+					Its set-up names {missing.length === 1 ? 'a column' : 'columns'} the table no longer holds:
+					<span class="text-foreground font-mono">{missing.join(', ')}</span>.
+				</p>
+				<Button size="sm" onclick={() => plain.edit('atlas')}>Set up again</Button>
+			</div>
+		{:else if gpuReason}
+			<div class="m-auto flex flex-col items-center gap-1 px-6 text-center text-sm" role="status">
+				<span class="text-destructive">{gpuReason}</span>
+				<span class="text-muted-foreground"
+					>The atlas draws with WebGPU. The rows work without it.</span
+				>
+			</div>
+		{:else if read?.error && !pts}
+			<div class="grid h-full place-items-center">
+				<LoadFailure
+					what="The atlas could not be drawn."
+					detail={failureText(read.error)}
+					onretry={() => void read.refresh()}
+				/>
+			</div>
+		{:else if !pts || !baseRgb || !pointState}
+			<p class="text-muted-foreground m-auto flex items-center gap-2 text-sm" role="status">
+				<Loader2 class="size-4 animate-spin" /> Placing the points…
+			</p>
+		{:else}
+			<div class="flex min-h-0 flex-1">
+				<div
+					bind:clientWidth={mapW}
+					bind:clientHeight={mapH}
+					onpointermove={(e) => {
+						const rect = e.currentTarget.getBoundingClientRect();
+						pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+					}}
+					role="presentation"
+					class="bg-background @container relative min-h-0 min-w-0 flex-1"
+				>
+					{#if mapW > 0 && mapH > 0}
+						<GpuScatter
+							xBits={pts.xBits}
+							yBits={pts.yBits}
+							{fitBounds}
+							{baseRgb}
+							state={pointState}
+							filterAlpha={DIM_ALPHA}
+							noiseAlpha={NOISE_ALPHA}
+							pointSize={pts.count > 5000 ? 4 : 7}
+							width={mapW}
+							height={mapH}
+							{background}
+							{onHover}
+							onHoverEnd={() => (hover = null)}
+							{onPick}
+							{onLasso}
+							{mode}
+							markerXY={marker}
+							insets={{
+								top: 20,
+								// Beside the legend where it stands at the map's side (a wide map); a narrow map holds it
+								// at its top, behind the toolbar's Legend.
+								right: (category || numberRange) && legendBeside ? 240 : 20,
+								bottom: 20,
+								left: 20,
+							}}
+						/>
+					{/if}
+
+					{#if hover}
 						<div
-							class="border-border bg-card/85 absolute top-24 right-3 flex flex-col gap-1 rounded-lg border p-2 text-xs shadow-sm backdrop-blur @2xl:top-3"
-							aria-label="Colour scale"
+							class="border-border bg-popover text-popover-foreground pointer-events-none absolute z-30 max-w-xs rounded-lg border px-2 py-1 text-xs shadow-md"
+							style:left="{hover.x + 12}px"
+							style:top="{hover.y + 12}px"
 						>
-							<span class="text-muted-foreground font-medium">{setup?.color}</span>
-							<span
-								class="block h-2 w-40 rounded"
-								style:background="linear-gradient(to right, {interpolateViridis(0)}, {interpolateViridis(
-									0.5,
-								)}, {interpolateViridis(1)})"
-							></span>
-							<span class="text-muted-foreground flex justify-between tabular-nums"
-								><span>{numberRange.lo.toLocaleString()}</span><span
-									>{numberRange.hi.toLocaleString()}</span
-								></span
+							<span class="font-medium"
+								>{label(hover.index) ?? `row ${pts.rowid[hover.index]}`}</span
 							>
+							{#if colourOf(hover.index) !== null}
+								<span class="text-muted-foreground"> · {setup?.color} {colourOf(hover.index)}</span>
+							{/if}
 						</div>
 					{/if}
-				</div>
 
-				<div
-					bind:offsetHeight={statusH}
-					class="border-border bg-card/85 absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-lg border p-1 pl-2 text-xs shadow-sm backdrop-blur"
-				>
-					{#if selected.size > 0}
-						<span class="text-foreground" role="status">{n(selected.size)} selected</span>
-						<span class="text-muted-foreground min-w-0 truncate"
-							>{selectedLabels.join(', ')}{selected.size > selectedLabels.length ? ', …' : ''}</span
-						>
-						<Button
-							variant="ghost"
-							size="icon-xs"
-							aria-label="Clear selection"
-							title="Clear selection"
-							onclick={() => select([])}><X /></Button
-						>
-					{:else}
-						<Lasso class="text-muted-foreground size-3.5" />
-						<span class="text-muted-foreground"
-							>drag to lasso · click a legend to select · click a point to open its row · scroll to
-							zoom</span
-						>
-					{/if}
+					<div class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
+						{#if category}
+							<AtlasLegend
+								legendMode={setup?.color ?? 'none'}
+								clusterRows={[]}
+								categoryRows={legendRows}
+								clusterStats={{ total: 0, noise: 0 }}
+								categoryTitle={setup?.color ?? ''}
+								categoryTotal={category.labels.length}
+								legendFiltered={selected.size > 0}
+								{hidden}
+								{isDark}
+								onPickCluster={() => {}}
+								onPickCategory={pickCategory}
+								onToggleHidden={toggleHidden}
+								onShowAll={() => (kept.hidden = [])}
+							/>
+						{:else if numberRange}
+							<div
+								class="border-border bg-card/85 absolute top-3 right-3 flex flex-col gap-1 rounded-lg border p-2 text-xs shadow-sm backdrop-blur"
+								aria-label="Colour scale"
+							>
+								<span class="text-muted-foreground font-medium">{setup?.color}</span>
+								<span
+									class="block h-2 w-40 rounded"
+									style:background="linear-gradient(to right, {interpolateViridis(0)}, {interpolateViridis(
+										0.5,
+									)}, {interpolateViridis(1)})"
+								></span>
+								<span class="text-muted-foreground flex justify-between tabular-nums"
+									><span>{numberRange.lo.toLocaleString()}</span><span
+										>{numberRange.hi.toLocaleString()}</span
+									></span
+								>
+							</div>
+						{/if}
+					</div>
 				</div>
+				{#if beside}
+					<!-- Maximized, the atlas stands in for its page: the point opened, in full, beside it. -->
+					<div class="border-border w-[26rem] max-w-[40%] shrink-0 border-l"><RowPanel /></div>
+				{/if}
 			</div>
-			{#if beside}
-				<!-- Maximized, the atlas stands in for its page: the point opened, in full, beside it. -->
-				<div class="border-border w-[26rem] max-w-[40%] shrink-0 border-l"><RowPanel /></div>
-			{/if}
-		</div>
-	{/if}
-</section>
+		{/if}
+	</div>
+</PanelFrame>

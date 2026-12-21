@@ -18,15 +18,15 @@
 	 * noise" to bring it back (shown muted). Topic names are the data's own;
 	 * the chrome is English.
 	 */
+	import { counted } from '#lib/dock/panel-footer.ts';
 	import { Chart, Svg } from 'layerchart';
 	import { Treemap } from 'layerchart/hierarchy';
 	import { hierarchy as d3hierarchy, type HierarchyRectangularNode } from 'd3-hierarchy';
 	import { scaleOrdinal } from 'd3-scale';
 	import { schemeTableau10 } from 'd3-scale-chromatic';
-	import { ChevronRight, ArrowRight, Eye, EyeOff } from '@lucide/svelte';
-	import { Button } from '@ui-kit/core';
 	import type { TopicNode } from '@workbench/explorer-api';
 	import TopicSankey from './topic-sankey.svelte';
+	import { pruneNoise, treePath } from './tree-view.ts';
 
 	// `noiseLabel` is the unclustered-bucket name, sourced from /api/topics
 	// (topic_tree.py:NOISE_LABEL) — never hardcoded here, so the two can't drift.
@@ -34,10 +34,10 @@
 		hierarchy,
 		noiseLabel,
 		onShowResults,
-		view = $bindable('drill'),
-		showNoise = $bindable(false),
+		view = 'drill',
+		showNoise = false,
 		drill = $bindable([]),
-		unit = 'chunks',
+		count = (n: number) => counted(n, 'chunk'),
 	}: {
 		hierarchy: TopicNode;
 		noiseLabel: string;
@@ -45,51 +45,29 @@
 		/** Open a node's results: its name, and the node itself (a set-up tree's carries the `id` its rows are
 		 *  filtered by). */
 		onShowResults: (name: string, node: TopicNode) => void;
-		/** The layout shown, bindable so the panel's host keeps it across a remount. */
+		/** The layout shown: the panel's, which its toolbar sets (`TreeModes.svelte`). */
 		view?: 'drill' | 'nested' | 'flow';
 		showNoise?: boolean;
-		/** The NAMES of the branches descended into below the root. */
+		/** The NAMES of the branches descended into below the root: the panel's, which a click on a branch extends and
+		 *  its toolbar's path (`TreeCrumbs.svelte`) shortens. */
 		drill?: string[];
-		/** What a leaf's value counts, in the words the map shows (a set-up tree counts rows). */
-		unit?: string;
+		/** A cell's value in words, its noun agreeing with it: "1 chunk", "4 rows". */
+		count?: (n: number) => string;
 	} = $props();
 
 	const fmt = (n: number) => n.toLocaleString();
 	const sumLeaves = (d: TopicNode) => (d.children?.length ? 0 : (d.value ?? 0));
 
-	// The layout tabs, rendered as one segmented control in the header.
-	const VIEW_TABS = [
-		{ value: 'drill', label: 'Flat', title: 'One level at a time — click to zoom in' },
-		{ value: 'nested', label: 'Nested', title: 'All levels nested at once' },
-		{ value: 'flow', label: 'Flow', title: 'Sankey flow — ribbon width = chunk count' },
-	] as const;
 	let hovered = $state<string | null>(null);
 
 	// Drill stack: NAMES of the branches descended into below the root, resolved
 	// against the `hierarchy` prop each time — never against the pruned display
 	// copy, so the noise toggle (and its hidden-count hint) keeps working after a
 	// drill. `current` is the deepest node shown.
-	const path = $derived.by((): TopicNode[] => {
-		const nodes: TopicNode[] = [hierarchy];
-		for (const name of drill) {
-			const next = nodes.at(-1)?.children?.find((c) => c.name === name);
-			if (!next) break;
-			nodes.push(next);
-		}
-		return nodes;
-	});
+	const path = $derived(treePath(hierarchy, drill));
 	const current = $derived(path.at(-1) ?? hierarchy);
 
-	/** Drop the noise bucket (recursively) so real topics fill the canvas. */
-	function pruneNoise(node: TopicNode): TopicNode {
-		if (!node.children) return node;
-		return {
-			...node,
-			children: node.children.filter((c) => c.name !== noiseLabel).map(pruneNoise),
-		};
-	}
-
-	const displayData = $derived(showNoise ? current : pruneNoise(current));
+	const displayData = $derived(showNoise ? current : pruneNoise(current, noiseLabel));
 
 	// d3 hierarchy for the shown node: branches contribute 0 (leaves carry the
 	// chunk count), so the treemap areas sum cleanly. Largest topics first.
@@ -98,13 +76,6 @@
 			.sum(sumLeaves)
 			.sort((a, b) => (b.value ?? 0) - (a.value ?? 0)),
 	);
-
-	// Chunks hidden by the noise toggle (for the breadcrumb hint).
-	const hiddenCount = $derived.by(() => {
-		if (showNoise) return 0;
-		const full = d3hierarchy<TopicNode>(current).sum(sumLeaves);
-		return (full.value ?? 0) - (root.value ?? 0);
-	});
 
 	// Nested view reserves a top strip per branch for its label; drill view doesn't.
 	const pad = $derived(
@@ -165,11 +136,6 @@
 		showResults(find(displayData) ?? { name });
 	}
 
-	/** Zoom out to breadcrumb position `index` (0 = root). */
-	function crumbTo(index: number) {
-		drill = drill.slice(0, index);
-	}
-
 	/** Trim a label to roughly fit a cell's width (no SVG text clipping). */
 	function fit(name: string, width: number): string {
 		const max = Math.floor((width - 12) / 7.2);
@@ -179,66 +145,6 @@
 </script>
 
 <div class="flex h-full w-full flex-col">
-	<!-- Breadcrumb + view/noise controls -->
-	<div
-		class="border-border bg-card/30 flex flex-wrap items-center gap-1 border-b px-4 py-2 text-xs"
-	>
-		{#each path as node, i (i)}
-			{#if i > 0}<ChevronRight class="text-muted-foreground/50 size-3" />{/if}
-			<Button
-				variant="ghost"
-				size="xs"
-				class={i === path.length - 1
-					? 'text-foreground disabled:cursor-default disabled:opacity-100'
-					: 'text-muted-foreground'}
-				disabled={i === path.length - 1}
-				onclick={() => crumbTo(i)}
-			>
-				{node.name}
-			</Button>
-		{/each}
-		<span class="text-muted-foreground ml-1">
-			· {fmt(root.value ?? 0)}
-			{unit}
-			{#if hiddenCount > 0}· noise hidden: {fmt(hiddenCount)}{/if}
-		</span>
-
-		<div class="ml-auto flex items-center gap-2">
-			<!-- noise toggle, where the hierarchy has a noise bucket to hide -->
-			{#if noiseLabel !== ''}<Button
-					variant="outline"
-					size="xs"
-					aria-pressed={showNoise}
-					onclick={() => (showNoise = !showNoise)}
-					title={showNoise ? 'Hide the unclustered rows' : 'Show the unclustered rows'}
-				>
-					{#if showNoise}<EyeOff /> Hide noise{:else}<Eye /> Show noise{/if}
-				</Button>{/if}
-
-			<!-- view switch (the estate segmented-control idiom) -->
-			<div class="border-border bg-background flex items-center gap-0.5 rounded-lg border p-0.5">
-				{#each VIEW_TABS as tab (tab.value)}
-					<Button
-						variant={view === tab.value ? 'secondary' : 'ghost'}
-						size="xs"
-						class={view === tab.value ? '' : 'text-muted-foreground'}
-						aria-pressed={view === tab.value}
-						onclick={() => (view = tab.value)}
-						title={tab.title}
-					>
-						{tab.label}
-					</Button>
-				{/each}
-			</div>
-
-			{#if path.length > 1 && isInteractive(current)}
-				<Button variant="secondary" size="xs" onclick={() => showResults(current)}>
-					Show results <ArrowRight />
-				</Button>
-			{/if}
-		</div>
-	</div>
-
 	<!-- Treemap / Sankey canvas -->
 	<div class="min-h-0 flex-1 p-2 {view === 'flow' ? 'px-6' : ''}">
 		{#if view === 'flow'}
@@ -288,8 +194,7 @@
 									onmouseleave={() => (hovered = null)}
 								>
 									<title
-										>{node.data.name} — {fmt(node.value ?? 0)}
-										{unit}{isBranch
+										>{node.data.name} — {count(node.value ?? 0)}{isBranch
 											? ' (click to zoom in)'
 											: interactive
 												? ' (click to show results)'

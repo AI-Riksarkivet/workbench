@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { activity } from './activity.svelte';
-import { command, query, stored } from './reads.svelte';
+import { command, query, stored, timed, timedRead } from './reads.svelte';
 
 /** A read whose every start waits for the test to answer it, in whatever order the test chooses. */
 function heldRead() {
@@ -40,6 +40,59 @@ describe('query', () => {
 
 		expect(held.loading).toBe(true);
 		expect(held.current).toBeUndefined();
+	});
+});
+
+describe('how long a read took', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it('is the time from its start to its answer, kept with the answer and replaced by the next one’s', async () => {
+		const now = vi.spyOn(performance, 'now');
+		const { read, answer } = heldRead();
+		now.mockReturnValue(1000);
+		const held = read();
+		await settle();
+		expect(held.ms).toBeNull();
+		now.mockReturnValue(1042);
+		answer[0]!('first');
+		await settle();
+		expect(held.ms).toBe(42);
+
+		now.mockReturnValue(2000);
+		void held.refresh();
+		await settle();
+		// The answer shown is still the first's, so its time is too, until the next answers.
+		expect(held.ms).toBe(42);
+		now.mockReturnValue(2007);
+		answer[1]!('second');
+		await settle();
+		expect(held.ms).toBe(7);
+	});
+
+	it('is, for a read a second caller awaits once answered, the time the read took and not the wait', async () => {
+		const now = vi.spyOn(performance, 'now');
+		const answer: ((value: string) => void)[] = [];
+		const read = stored(
+			'unchecked',
+			(_key: string) => new Promise<string>((resolve) => answer.push(resolve)),
+		);
+		now.mockReturnValue(100);
+		const first = timedRead(read('a'));
+		await settle();
+		now.mockReturnValue(160);
+		answer[0]!('rows');
+		expect(await first).toEqual({ value: 'rows', ms: 60 });
+		now.mockReturnValue(900);
+		expect(await timedRead(read('a'))).toEqual({ value: 'rows', ms: 60 });
+		expect(answer).toHaveLength(1);
+	});
+
+	it('is, for a read made outside the layer, the time from its start to its answer', async () => {
+		const now = vi.spyOn(performance, 'now');
+		now.mockReturnValueOnce(500).mockReturnValueOnce(513);
+		expect(await timed(async () => 'answered')).toEqual({ value: 'answered', ms: 13 });
 	});
 });
 

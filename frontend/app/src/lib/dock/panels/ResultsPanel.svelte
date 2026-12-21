@@ -7,18 +7,16 @@
 	 * What must survive a remount lives in `explore` (the dock's first invariant); the table's columns,
 	 * widths and wrap and the grid's column count are the reader's preferences, kept in this browser.
 	 */
-	import { page } from '$app/state';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
-	import SendToProjectDialog from '#lib/explore/components/send-to-project-dialog.svelte';
-	import { GatedAction } from '@ui-kit/core/gated-action';
-	import { sendGate } from '#lib/explore/pane-capabilities.ts';
-	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+	import SendAction from '#lib/explore/components/send-action.svelte';
+	import { nothingListed } from '#lib/explore/pane-capabilities.ts';
+	import PanelFrame from '#lib/dock/PanelFrame.svelte';
+	import { counted, range, selectionListed, type FooterFields } from '#lib/dock/panel-footer.ts';
+	import FilterChip from '#lib/dock/FilterChip.svelte';
+	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { itemName } from '#lib/item-name.ts';
-	import { namesByKey, selectionKeys } from '#lib/explore/send.ts';
-	import { projectOf } from '#lib/project.ts';
+	import { namesByKey, selectionKeys, SEND_TASK_CAP } from '#lib/explore/send.ts';
 	import {
-		Inbox,
-		Lasso,
 		ChevronLeft,
 		ChevronRight,
 		LayoutGrid,
@@ -29,12 +27,15 @@
 		RefreshCw,
 		SearchX,
 		Table as TableIcon,
-		X,
 	} from '@lucide/svelte';
+	import { untrack } from 'svelte';
 	import { activeView, Rows } from '@workbench/explorer-api';
-	import { Badge, Button } from '@ui-kit/core';
+	import { Button } from '@ui-kit/core';
 	import { Switch } from '@ui-kit/core/switch';
-	import ActiveFilters from '#lib/explore/components/active-filters.svelte';
+	import FitItem from '#lib/dock/FitItem.svelte';
+	import FitTip from '#lib/dock/FitTip.svelte';
+	import { FitState } from '#lib/dock/fit.svelte.ts';
+	import { filterPills, withoutPills, type ActiveFilter } from '#lib/explore/filter-pills.ts';
 	import DocTile from '#lib/explore/components/doc-tile.svelte';
 	import HitCard from '#lib/explore/components/hit-card.svelte';
 	import HitList from '#lib/explore/components/hit-list.svelte';
@@ -42,8 +43,12 @@
 	import { documentColumns, fieldColumnKey, hitColumns } from '#lib/explore/columns.ts';
 	import SavedViews from '#lib/explore/components/saved-views.svelte';
 	import SearchBar from '#lib/explore/components/search-bar.svelte';
+	import FilterPopover from '#lib/explore/components/filter-popover.svelte';
+	import HelpPopover from '#lib/explore/components/help-popover.svelte';
+	import SearchSettings from '#lib/explore/components/search-settings.svelte';
+	import { EXAMPLES, SearchDials } from '#lib/explore/search-dials.svelte.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
-	import { explore, MAP_ROWS_MAX, PAGE_STEP, PER_PAGE } from '#lib/explore/explore.svelte.ts';
+	import { explore, PAGE_STEP, PER_PAGE } from '#lib/explore/explore.svelte.ts';
 	import {
 		loadCols,
 		loadTablePrefs,
@@ -71,10 +76,47 @@
 	const gridHighlight = $derived(makeHighlighter(queryTerms(explore.spec.q)));
 	const docCount = $derived(new Set(answer.texts(ds.docKeyField)).size);
 
-	// Send to project: the rows the search answered, or the atlas selection shown as rows (all of it, listed or not).
-	let sendOpen = $state(false);
-	/** Why this dataset's rows cannot be sent to a project (`sendGate`), shown on the disabled control. */
-	const sendBlocked = $derived(sendGate(page.data.facts ?? null));
+	// The search's dials, which its row, Settings and Help share; taken again from the search whenever it is replaced
+	// from outside (a saved search applied, a link: `explore.adopt`), never from the search's own echo.
+	const dials = new SearchDials(untrack(() => explore.spec));
+	/** How far each item of the panel's lines has given way: the More menu draws the stepper it folded. */
+	const fit = new FitState();
+	/** What narrows the list: the search's pills and the atlas selection shown as the results. */
+	const activeFilters = $derived.by<ActiveFilter[]>(() => {
+		const out: ActiveFilter[] = searchable
+			? filterPills(explore.spec, ds).map((pill) => ({
+					id: pill.id,
+					label: `${pill.label}: ${pill.value}`,
+					clear: `Remove ${pill.label} filter`,
+					onclear: () => void explore.runSearch(pill.without(explore.spec)),
+				}))
+			: [];
+		if (explore.mapSelection)
+			out.push({
+				id: 'atlas',
+				label: `Atlas: ${counted(explore.mapSelection.points, 'point')} selected`,
+				clear: 'Clear the atlas selection',
+				onclear: () => explore.dismissMapSelection(),
+			});
+		return out;
+	});
+	const imageSpace = ds.vectorSpaces.find((s) => s.encoder === 'image')?.key ?? null;
+	let adopted = untrack(() => explore.adopt);
+	$effect(() => {
+		if (explore.adopt !== adopted) {
+			adopted = explore.adopt;
+			untrack(() => dials.adopt(explore.spec));
+		}
+	});
+	function submit(): void {
+		const next = dials.build(explore.spec, imageSpace);
+		explore.spec = next;
+		void explore.runSearch(next);
+	}
+
+	// Send to project: the rows the search answered, or the atlas selection shown as rows (all of it, listed or not), or
+	// while browsing a dataset of rows, the page listed; documents browsed are not items.
+	const sendable = $derived(!explore.browsing || browseRows !== null);
 	const sendKeys = $derived(selectionKeys(hits, (h) => ds.keyPath(h)));
 	const sendNames = $derived(
 		namesByKey(
@@ -84,15 +126,17 @@
 		),
 	);
 	const sendTotal = $derived(explore.mapSelection?.points ?? hits.length);
-	const orgs = $derived((page.data.me?.orgs ?? []).map((o: { org: string }) => o.org));
-	// The dock menu's "Send to a project" (`dockControl.askSend`) opens the send below once this panel is in front; the
-	// menu offers it only while something is listed, and a page of rows still being read is waited for.
-	$effect(() => {
-		if (!dockControl.sendAsked) return;
-		if (browseRows !== null && browseRows.current === undefined) return;
-		dockControl.takeSend();
-		if (sendBlocked === null && hits.length > 0) sendOpen = true;
-	});
+	const hasFilters = $derived(searchable || explore.mapSelection !== null);
+	/** The atlas selection's rows are being read, or could not be: what is listed is not the selection yet. */
+	const selectionBusy = $derived(
+		explore.mapSelection === null
+			? null
+			: explore.loadingHits
+				? 'The selection’s rows are still being read.'
+				: explore.error && hits.length === 0
+					? 'The selection’s rows could not be read.'
+					: null,
+	);
 	const documents = $derived(browsingDocuments ? explore.documents() : null);
 	const docs = $derived(documents?.current?.rows.objects() ?? []);
 	const docsTotal = $derived(
@@ -100,6 +144,48 @@
 	);
 	const docsTotalPages = $derived(Math.max(1, Math.ceil(docsTotal / PER_PAGE)));
 	const activeDocId = $derived(active ? ds.docId(active) : null);
+	/** What is listed a page at a time: the documents or rows browsed. */
+	const paged = $derived(explore.browsing && (browseRows !== null || documents !== null));
+	const pageRead = $derived(browseRows ?? documents);
+
+	/** What the footer says of what is listed. */
+	const footerFields = $derived.by((): FooterFields => {
+		if (paged) {
+			if (!pageRead?.current) return { shown: null };
+			const first = (explore.docsPage - 1) * PER_PAGE + 1;
+			const listed = browseRows ? hits.length : docs.length;
+			return {
+				shown: range(
+					listed > 0 ? first : 0,
+					first + listed - 1,
+					docsTotal,
+					browseRows ? 'rows' : 'documents',
+				),
+				ms: pageRead.ms,
+			};
+		}
+		if (explore.loadingHits)
+			return { shown: explore.mapSelection ? 'Reading the selection…' : 'Searching…' };
+		if (explore.error && hits.length === 0) return { shown: null };
+		if (explore.mapSelection) {
+			return {
+				shown: `${counted(hits.length, 'row')} of the atlas selection`,
+				cut: selectionListed(hits.length, explore.mapSelection.points, SEND_TASK_CAP),
+				ms: explore.hitsMs,
+			};
+		}
+		return {
+			shown: `${counted(hits.length, 'result')} in ${counted(docCount, 'document')}`,
+			cut:
+				hits.length > 0 && !explore.allLoaded
+					? {
+							text: `The first ${counted(hits.length, 'hit')}`,
+							detail: `The search answered as many hits as it asked for, so more may match: Show ${PAGE_STEP} more asks for more.`,
+						}
+					: null,
+			ms: explore.hitsMs,
+		};
+	});
 
 	// ── Table preferences, kept in this browser ──
 	const META_KEYS = ds.metadataFields.map((m) => fieldColumnKey(m.field));
@@ -195,16 +281,159 @@
 				: String(err);
 </script>
 
-{#snippet pager(label: string)}
-	{#if docsTotalPages > 1}
-		<nav
-			class="border-border bg-card/80 sticky bottom-0 flex items-center justify-end gap-1 border-t px-4 py-2 text-xs backdrop-blur"
-			aria-label={label}
-		>
-			<span class="text-muted-foreground mr-2">Page {explore.docsPage} of {docsTotalPages}</span>
+{#snippet scope()}
+	{#if searchable}
+		<SearchBar {dials} onsubmit={submit} />
+	{:else}
+		<p class="text-muted-foreground text-xs">
+			This dataset declares no search; its documents are listed below.
+		</p>
+	{/if}
+{/snippet}
+
+{#snippet filters()}
+	{#if searchable}
+		<FilterPopover
+			bind:spec={explore.spec}
+			onchange={submit}
+			active={activeFilters}
+			onclearall={() => void explore.runSearch(withoutPills(explore.spec))}
+		/>
+	{/if}
+	<!-- Each chip truncates, then folds into the Filters count when the line has no room for it. -->
+	{#each activeFilters as filter (filter.id)}
+		<FitItem id="chip-{filter.id}" steps={searchable ? 'truncate:5:72,more:7' : 'truncate:5:72'}>
+			<FilterChip
+				label={filter.label}
+				title={filter.label}
+				clear={filter.clear}
+				onclear={filter.onclear}
+			/>
+		</FitItem>
+	{/each}
+{/snippet}
+
+{#snippet layoutButton(layout: 'list' | 'grid' | 'table', word: string, title: string)}
+	<FitTip tip={title}>
+		{#snippet control(props)}
 			<Button
-				variant="outline"
-				size="icon-sm"
+				{...props}
+				variant={explore.layout === layout ? 'secondary' : 'ghost'}
+				size="xs"
+				aria-label={word}
+				aria-pressed={explore.layout === layout}
+				onclick={() => (explore.layout = layout)}
+			>
+				{#if layout === 'list'}<ListIcon />{:else if layout === 'grid'}<LayoutGrid
+					/>{:else}<TableIcon />{/if}<span data-fit-word>{word}</span>
+			</Button>
+		{/snippet}
+	</FitTip>
+{/snippet}
+
+{#snippet perRow()}
+	<!-- A stepper: its word is the group's, and each step names what it does. -->
+	<div class="flex items-center gap-1" role="group" aria-label="Per row">
+		<span class="text-muted-foreground">Per row</span>
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			disabled={gridCols <= 1}
+			title="Fewer columns"
+			aria-label="Fewer grid columns"
+			onclick={() => setGridCols(Math.max(1, gridCols - 1))}
+		>
+			<Minus />
+		</Button>
+		<span class="w-4 text-center font-mono text-xs">{gridCols}</span>
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			disabled={gridCols >= 6}
+			title="More columns"
+			aria-label="More grid columns"
+			onclick={() => setGridCols(Math.min(6, gridCols + 1))}
+		>
+			<Plus />
+		</Button>
+	</div>
+{/snippet}
+
+{#snippet modes()}
+	<FitItem id="results-layout" steps="icon:1">
+		<div class="flex items-center gap-0.5" role="group" aria-label="Results layout">
+			{@render layoutButton('list', 'List', 'List')}
+			{@render layoutButton('grid', 'Grid', 'Grid')}
+			{@render layoutButton('table', 'Table', "Table: each column's value per row")}
+		</div>
+	</FitItem>
+	{#if explore.layout === 'grid'}
+		<FitItem id="results-per-row" steps="more:2">{@render perRow()}</FitItem>
+	{:else if explore.layout === 'table' && browsingDocuments}
+		<FitItem id="results-columns" steps="icon:1">
+			<ColumnsMenu columns={DOC_COLUMNS} shown={docTableCols} ontoggle={toggleDocCol} />
+		</FitItem>
+	{:else if explore.layout === 'table'}
+		<FitItem id="results-columns" steps="icon:1">
+			<ColumnsMenu columns={offeredHitColumns} shown={tableCols} ontoggle={toggleCol}>
+				<label class="text-muted-foreground flex cursor-pointer items-center gap-1.5 select-none">
+					<Switch
+						bind:checked={() => tableWrap, setTableWrap}
+						aria-label="Wrap text in the text columns"
+					/>
+					<span>Wrap text</span>
+				</label>
+			</ColumnsMenu>
+		</FitItem>
+	{/if}
+{/snippet}
+
+{#snippet more()}
+	{#if explore.layout === 'grid' && fit.stage('results-per-row') > 0}
+		<div class="px-2 py-1">{@render perRow()}</div>
+	{/if}
+	<Button
+		variant="ghost"
+		size="xs"
+		title="Read the results again: rows written since appear"
+		disabled={explore.loadingHits}
+		onclick={() => void explore.refresh()}
+	>
+		<RefreshCw /> Refresh
+	</Button>
+	{#if searchable}
+		<SavedViews spec={explore.spec} onapply={(next) => explore.apply(next)} />
+		<SearchSettings
+			bind:resultN={dials.resultN}
+			bind:rerank={dials.rerank}
+			bind:rerankN={dials.rerankN}
+			bind:weightPct={dials.weightPct}
+			bind:style={dials.style}
+			bind:sceneMethod={dials.sceneMethod}
+			kind={dials.kind}
+		/>
+		<HelpPopover
+			examples={EXAMPLES}
+			summary={dials.summary}
+			onpick={(key, example) => dials.pick(key, example)}
+		/>
+	{:else}
+		<PanelHelp
+			title="How to browse"
+			items={[
+				'The dataset’s documents are listed a page at a time; open one to play it in the Player.',
+				'List, Grid and Table show the same documents; the table’s columns are yours to choose.',
+			]}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet controls()}
+	{#if paged && docsTotalPages > 1}
+		<nav class="flex items-center gap-0.5" aria-label={browseRows ? 'Row pages' : 'Document pages'}>
+			<Button
+				variant="ghost"
+				size="icon-xs"
 				aria-label="Previous page"
 				disabled={explore.docsPage <= 1}
 				onclick={() => (explore.docsPage = Math.max(1, explore.docsPage - 1))}
@@ -212,8 +441,8 @@
 				<ChevronLeft />
 			</Button>
 			<Button
-				variant="outline"
-				size="icon-sm"
+				variant="ghost"
+				size="icon-xs"
 				aria-label="Next page"
 				disabled={explore.docsPage >= docsTotalPages}
 				onclick={() => (explore.docsPage = Math.min(docsTotalPages, explore.docsPage + 1))}
@@ -221,202 +450,51 @@
 				<ChevronRight />
 			</Button>
 		</nav>
+	{:else if !explore.browsing && !explore.mapSelection && hits.length > 0 && !explore.allLoaded}
+		<Button
+			variant="ghost"
+			size="xs"
+			disabled={explore.loadingMore}
+			onclick={() => void explore.loadMore()}
+		>
+			{explore.loadingMore ? 'Loading…' : `Show ${PAGE_STEP} more`}
+		</Button>
 	{/if}
 {/snippet}
 
-{#snippet panelActions()}
-	<Button
-		variant="outline"
-		size="sm"
-		title="Read the results again: rows written since appear"
-		disabled={explore.loadingHits}
-		onclick={() => void explore.refresh()}
-	>
-		<RefreshCw />
-		<span class="sr-only @2xl:not-sr-only">Refresh</span>
-	</Button>
-	{#if searchable}
-		<SavedViews spec={explore.spec} onapply={(next) => explore.apply(next)} />
-	{/if}
+{#snippet action()}
+	<SendAction
+		keys={sendKeys}
+		names={sendNames}
+		total={sendable ? sendTotal : 0}
+		from={{ dataset: ds.id, version: ds.rowTableVersion, mediaKind: ds.mediaKind }}
+		origin={explore.mapSelection ? 'atlas' : browseRows ? 'rows' : 'search'}
+		empty={nothingListed(searchable)}
+		busy={selectionBusy}
+	/>
 {/snippet}
 
 <!-- A container: the controls fit the PANEL's width, which the dock changes independently of the
      window's (CSS container queries, `@lg` and up). -->
-<section class="@container flex h-full min-h-0 flex-col" aria-labelledby="results-heading">
-	<h2 id="results-heading" class="sr-only">Results</h2>
-	<div class="border-border bg-card/40 border-b">
-		{#if searchable}
-			<SearchBar
-				bind:spec={explore.spec}
-				onsubmit={(next) => void explore.runSearch(next)}
-				adoptSignal={explore.adopt}
-				actions={panelActions}
-			/>
-		{:else}
-			<div class="flex items-center gap-2 px-3 py-2">
-				<p class="text-muted-foreground min-w-0 flex-1 text-sm">
-					This dataset declares no search; its documents are listed below.
-				</p>
-				{@render panelActions()}
-			</div>
+<PanelFrame
+	{fit}
+	name="Results"
+	scopeLabel={searchable ? 'Search' : 'Scope'}
+	scopeRow={searchable}
+	{scope}
+	filters={hasFilters ? filters : undefined}
+	{modes}
+	{more}
+	footer={footerFields}
+	{controls}
+	{action}
+>
+	<div class="@container h-full min-h-0">
+		{#if explore.error && hits.length > 0}
+			<p class="text-destructive border-border border-b px-3 py-1.5 text-xs" role="alert">
+				{explore.error}
+			</p>
 		{/if}
-		{#if searchable}
-			<ActiveFilters bind:spec={explore.spec} onchange={(next) => void explore.runSearch(next)} />
-		{/if}
-		{#if explore.mapSelection}
-			<div class="flex flex-wrap items-center gap-2 px-3 pb-3 text-xs">
-				<Badge variant="secondary" class="gap-1.5 py-0.5 pr-0.5 pl-2">
-					<Lasso class="text-primary" />
-					<span>
-						Atlas selection: {explore.mapSelection.points.toLocaleString()}
-						{explore.mapSelection.points === 1 ? 'point' : 'points'}
-					</span>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						class="size-4 rounded-full"
-						title="Clear the atlas selection: back to the search"
-						aria-label="Clear atlas selection"
-						onclick={() => explore.dismissMapSelection()}
-					>
-						<X />
-					</Button>
-				</Badge>
-				{#if explore.mapSelection.points > MAP_ROWS_MAX}
-					<span class="text-muted-foreground"
-						>the first {MAP_ROWS_MAX.toLocaleString()} are listed</span
-					>
-				{/if}
-			</div>
-		{/if}
-	</div>
-
-	<div
-		class="border-border bg-card/30 flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-2 text-xs"
-	>
-		<span class="text-muted-foreground min-w-0" role="status">
-			{#if browseRows}
-				{#if !(browseRows.error && !browseRows.current)}
-					Browsing {docsTotal} row{docsTotal === 1 ? '' : 's'}
-				{/if}
-			{:else if explore.browsing}
-				{#if !(documents?.error && !documents.current)}
-					Browsing {docsTotal} document{docsTotal === 1 ? '' : 's'}
-				{/if}
-			{:else if explore.loadingHits}
-				Searching…
-			{:else if explore.error && hits.length > 0}
-				<span class="text-destructive">{explore.error}</span>
-			{:else if explore.error}
-				<!-- The failure is said once, below, beside the way to try again. -->
-			{:else if hits.length === 0}
-				No hits.
-			{:else}
-				<strong class="text-foreground">{hits.length}</strong>
-				{hits.length === 1 ? 'chunk' : 'chunks'} across
-				<strong class="text-foreground">{docCount}</strong>
-				{docCount === 1 ? 'document' : 'documents'}
-				{#if explore.allLoaded}<span class="text-muted-foreground">· all results shown</span>{/if}
-			{/if}
-		</span>
-
-		<div class="ml-auto flex items-center gap-2">
-			{#if (!explore.browsing || browseRows) && hits.length > 0}
-				<GatedAction
-					allowed={sendBlocked === null}
-					action="Send to a project"
-					reason={sendBlocked ?? ''}
-				>
-					<Button
-						variant="outline"
-						size="xs"
-						data-testid="send-to-project-open"
-						aria-label="Send to a project"
-						onclick={() => (sendOpen = true)}
-					>
-						<Inbox /><span class="hidden @2xl:inline">Send to a project</span>
-					</Button>
-				</GatedAction>
-			{/if}
-			{#if explore.layout === 'table' && browsingDocuments}
-				<ColumnsMenu columns={DOC_COLUMNS} shown={docTableCols} ontoggle={toggleDocCol} />
-			{:else if explore.layout === 'table'}
-				<ColumnsMenu columns={offeredHitColumns} shown={tableCols} ontoggle={toggleCol}>
-					<label class="text-muted-foreground flex cursor-pointer items-center gap-1.5 select-none">
-						<Switch
-							bind:checked={() => tableWrap, setTableWrap}
-							aria-label="Wrap text in the text columns"
-						/>
-						<span>Wrap text</span>
-					</label>
-				</ColumnsMenu>
-			{/if}
-			{#if explore.layout === 'grid'}
-				<div class="border-border flex items-center gap-1 border-r pr-2">
-					<span class="text-muted-foreground mr-1 hidden @lg:inline">Per row</span>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						disabled={gridCols <= 1}
-						title="Fewer columns"
-						aria-label="Fewer grid columns"
-						onclick={() => setGridCols(Math.max(1, gridCols - 1))}
-					>
-						<Minus />
-					</Button>
-					<span class="w-4 text-center font-mono text-xs">{gridCols}</span>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						disabled={gridCols >= 6}
-						title="More columns"
-						aria-label="More grid columns"
-						onclick={() => setGridCols(Math.min(6, gridCols + 1))}
-					>
-						<Plus />
-					</Button>
-				</div>
-			{/if}
-			<div
-				class="border-border bg-background flex items-center gap-0.5 rounded-lg border p-0.5"
-				role="group"
-				aria-label="Results layout"
-			>
-				<Button
-					variant={explore.layout === 'list' ? 'secondary' : 'ghost'}
-					size="icon-sm"
-					title="List"
-					aria-label="List"
-					aria-pressed={explore.layout === 'list'}
-					onclick={() => (explore.layout = 'list')}
-				>
-					<ListIcon />
-				</Button>
-				<Button
-					variant={explore.layout === 'grid' ? 'secondary' : 'ghost'}
-					size="icon-sm"
-					title="Grid"
-					aria-label="Grid"
-					aria-pressed={explore.layout === 'grid'}
-					onclick={() => (explore.layout = 'grid')}
-				>
-					<LayoutGrid />
-				</Button>
-				<Button
-					variant={explore.layout === 'table' ? 'secondary' : 'ghost'}
-					size="icon-sm"
-					title="Table: each column's value per row"
-					aria-label="Table"
-					aria-pressed={explore.layout === 'table'}
-					onclick={() => (explore.layout = 'table')}
-				>
-					<TableIcon />
-				</Button>
-			</div>
-		</div>
-	</div>
-
-	<div class="relative min-h-0 flex-1 overflow-y-auto">
 		{#if browsingDocuments}
 			{#if documents?.error && !documents.current}
 				<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
@@ -527,8 +605,6 @@
 					{/each}
 				</ul>
 			{/if}
-
-			{@render pager('Document pages')}
 		{:else if browseRows && browseRows.error && !browseRows.current}
 			<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
 				<p class="text-destructive" role="alert">
@@ -548,7 +624,8 @@
 			</p>
 		{:else if explore.loadingHits}
 			<div class="text-muted-foreground flex items-center justify-center py-8 text-sm">
-				<Loader2 class="mr-2 size-4 animate-spin" /> Searching…
+				<Loader2 class="mr-2 size-4 animate-spin" />
+				{explore.mapSelection ? 'Reading the selection…' : 'Searching…'}
 			</div>
 		{:else if explore.error && hits.length === 0}
 			<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
@@ -600,32 +677,5 @@
 		{:else}
 			<HitList {hits} query={explore.spec.q} {active} onselect={(hit) => (explore.active = hit)} />
 		{/if}
-
-		{#if browseRows}
-			{@render pager('Row pages')}
-		{/if}
-		{#if !explore.browsing && hits.length > 0 && !explore.allLoaded}
-			<div class="border-border bg-card/40 flex justify-center border-t px-4 py-3">
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={explore.loadingMore}
-					onclick={() => void explore.loadMore()}
-				>
-					{explore.loadingMore ? 'Loading…' : `Show ${PAGE_STEP} more`}
-				</Button>
-			</div>
-		{/if}
 	</div>
-</section>
-
-<SendToProjectDialog
-	bind:open={sendOpen}
-	keys={sendKeys}
-	names={sendNames}
-	total={sendTotal}
-	from={{ dataset: ds.id, version: ds.rowTableVersion, mediaKind: ds.mediaKind }}
-	origin={explore.mapSelection ? 'atlas' : browseRows ? 'rows' : 'search'}
-	{orgs}
-	project={projectOf(page.url)}
-/>
+</PanelFrame>

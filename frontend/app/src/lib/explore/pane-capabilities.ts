@@ -92,6 +92,9 @@ export interface PlainPanes {
 	send: string;
 }
 
+/** Why a plain table's rows cannot be sent where its source could be: nothing names an item of it yet. */
+export const UNDESCRIBED = 'Describe this dataset first: its rows have no identity yet.';
+
 export function plainPanes(columns: readonly PlainColumn[], readOnly: string | null): PlainPanes {
 	const searchable = columns.find((c) => c.text_search);
 	const similar = columns.find((c) => c.similar);
@@ -112,9 +115,7 @@ export function plainPanes(columns: readonly PlainColumn[], readOnly: string | n
 						? 'no vector column of this table carries a vector index'
 						: 'this table has no vector column',
 				},
-		send:
-			readOnly ??
-			'nothing describes this dataset yet, so its rows have no identity a task can name: describe it first',
+		send: readOnly ?? UNDESCRIBED,
 	};
 }
 

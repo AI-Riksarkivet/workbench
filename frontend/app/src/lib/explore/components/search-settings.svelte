@@ -103,11 +103,11 @@
 
 <Popover.Root>
 	<Popover.Trigger
-		class={buttonVariants({ variant: 'outline', size: 'sm' })}
+		class={buttonVariants({ variant: 'ghost', size: 'xs' })}
 		title="Search settings — result count, reranking, fusion balance, match style"
 	>
 		<Settings2 />
-		<span class="sr-only @2xl:not-sr-only">Settings</span>
+		<span>Settings</span>
 	</Popover.Trigger>
 
 	<Popover.Portal>

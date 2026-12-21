@@ -68,7 +68,7 @@
 	import { sharedViewsOf } from '#lib/dock/shared-views.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import { nothingListed, panelGates, sendGate } from '#lib/explore/pane-capabilities.ts';
+	import { panelGates } from '#lib/explore/pane-capabilities.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
@@ -532,25 +532,6 @@
 
 	const describeItem = $derived(describeRow());
 
-	/** How many items the Results panel lists that a send would take: the search's hits or the atlas's selection, or
-	 *  while browsing a dataset whose items are its rows, the page of rows read; documents browsed are not items. */
-	const listed = $derived.by((): number => {
-		if (view === null || isPlain) return 0;
-		if (!explore.browsing) return explore.mapSelection?.points ?? explore.hits.length;
-		return view.itemsAreRows ? (explore.rows()?.current?.rows.length ?? 0) : 0;
-	});
-	/** The dock menu's "Send to a project": what the dataset's gate refuses, else what to do first while nothing is
-	 *  listed. */
-	const sendItem = $derived(
-		data.facts === null
-			? null
-			: {
-					unavailable:
-						sendGate(data.facts) ??
-						(listed === 0 ? nothingListed((view?.searchModes.length ?? 0) > 0) : null),
-				},
-	);
-
 	/** The person's explicit choice to replace a stored layout that could not be read. */
 	function resetLayout(): void {
 		const fresh = firstLayout();
@@ -642,8 +623,6 @@
 				{gates}
 				describe={describeItem}
 				ondescribe={() => (describing.open = id)}
-				send={sendItem}
-				onsend={() => dockControl.askSend()}
 			/>
 		{/if}
 	</div>

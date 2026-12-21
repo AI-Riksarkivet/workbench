@@ -5,6 +5,17 @@ import { png } from './png';
 import { asRecording, serveFilm } from './recording';
 import { storeReading } from './readings';
 import { animationFrames, expect, test, callsOf, person, signIn, watchCsp } from './session';
+import {
+	footer,
+	footerBoxes,
+	groupsAsDrawn,
+	openMore,
+	overlap,
+	READ_TIME,
+	shown,
+	toolbar as tools,
+	toolbarBoxes,
+} from './panel';
 
 // The atlas and the graph drawn by their WebGPU renderers, on Chromium's software adapter
 // (SwiftShader, `--enable-unsafe-webgpu`; the `webgpu` project in `playwright.config.ts`), under the
@@ -19,7 +30,7 @@ test('the atlas draws its points under the CSP, revalidates its manifest by ETag
 	const violations = await watchCsp(page);
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	const canvas = page.locator('canvas').first();
 	await expect
 		.poll(() => drawnPixels(page, canvas), {
@@ -36,7 +47,7 @@ test('the atlas draws its points under the CSP, revalidates its manifest by ETag
 
 	// A legend's cluster is a selection: its rows are listed, and one opens in the player.
 	await page.getByRole('button', { name: 'Select cluster #0, 20 points' }).click();
-	await expect(page.getByRole('status').filter({ hasText: '20 rows' })).toBeVisible();
+	await expect(shown(page, 'Atlas')).toHaveText('60 points · 20 selected');
 	const body = page.getByRole('table').getByRole('rowgroup').nth(1);
 	await expect(body.getByRole('row')).toHaveCount(20);
 	// The keyboard opens a row as a click does.
@@ -56,9 +67,9 @@ test('the atlas draws its points under the CSP, revalidates its manifest by ETag
 	// bytes travel. A reload signs in again (the tokens were in memory) and asks. Its chunks are the browser's own: their
 	// ids fix their bytes, so the second view asks no one for them.
 	await page.reload();
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(60);
-	await expect(page.getByText(/ of 60 pts/)).toHaveCount(0);
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
 	await expect
 		.poll(async () =>
 			(await callsOf(page, who))
@@ -128,7 +139,7 @@ test('the performance readout is on the atlas only with perf=1, and counts the f
 
 	// Without the switch nothing of it exists: no chip, and nothing made, observed, asked of the GPU or timed.
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	const canvas = page.locator('canvas').first();
 	await expect
 		.poll(() => drawnPixels(page, canvas), {
@@ -147,7 +158,7 @@ test('the performance readout is on the atlas only with perf=1, and counts the f
 
 	// With it, the atlas carries one, and a pan's frames are counted (their timing is the GPU's and is not asserted).
 	await page.goto('/datasets/lake~acme%24letters?max=atlas&perf=1');
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	await expect(readout).toHaveCount(1);
 	await expect(readout).toHaveAttribute('data-canvas', 'atlas');
 	await expect
@@ -207,13 +218,13 @@ async function colouredIn(
 	);
 }
 
-test('the atlas fits its points in the area its toolbar and status bar leave free', async ({
+test('the atlas draws in the space between its toolbar and its footer, and the page does not scroll', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Grace'));
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	const canvas = page.locator('canvas').first();
 	await expect
 		.poll(() => drawnPixels(page, canvas), {
@@ -222,21 +233,30 @@ test('the atlas fits its points in the area its toolbar and status bar leave fre
 		.toBeGreaterThan(100);
 
 	const map = (await canvas.boundingBox())!;
-	const toolbar = page.getByText('60 pts').locator('..');
-	const status = page.getByText('drag to lasso', { exact: false }).locator('..');
-	const top = (await toolbar.boundingBox())!;
-	const bottom = (await status.boundingBox())!;
-	// The overlays hidden, the areas they covered show the map alone: no point was drawn there.
-	await toolbar.evaluate((el) => (el.style.visibility = 'hidden'));
-	await status.evaluate((el) => (el.style.visibility = 'hidden'));
-	const above = { x: top.x, y: map.y, width: top.width, height: top.y + top.height - map.y };
-	const below = {
-		x: bottom.x,
-		y: bottom.y,
-		width: bottom.width,
-		height: map.y + map.height - bottom.y,
-	};
-	expect([await colouredIn(page, above), await colouredIn(page, below)]).toEqual([0, 0]);
+	const top = (await tools(page, 'Atlas').boundingBox())!;
+	const bottom = (await footer(page, 'Atlas').boundingBox())!;
+	// Nothing is laid over the map's top or foot: the toolbar ends where the map starts, and the footer starts below
+	// where it ends.
+	expect(map.y).toBeCloseTo(top.y + top.height, 0);
+	expect(map.y + map.height).toBeLessThanOrEqual(bottom.y + 0.5);
+	expect(
+		await page.evaluate(
+			() => document.scrollingElement!.scrollHeight <= document.scrollingElement!.clientHeight,
+		),
+	).toBe(true);
+	// The map's tools are in the toolbar's order, the drag tool in View; its display settings and its gestures are
+	// in More, not a line on the map.
+	expect(await groupsAsDrawn(page, 'Atlas')).toEqual(['View', 'More']);
+	await expect(tools(page, 'Atlas').getByRole('group', { name: 'View' })).toHaveText(
+		/Lasso[\s\S]*Pan/,
+	);
+	await expect(page.getByText(/drag to lasso/i)).toHaveCount(0);
+	await tools(page, 'Atlas').getByRole('button', { name: 'More', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Display' })).toBeVisible();
+	await page.getByRole('button', { name: 'Help' }).click();
+	await expect(page.getByRole('dialog', { name: 'How to use the map' })).toContainText(
+		'Drag to lasso a region, or click a legend entry to select its points.',
+	);
 });
 
 test('in the dock, a map selection becomes the results, and a search afterwards replaces it', async ({
@@ -245,8 +265,8 @@ test('in the dock, a map selection becomes the results, and a search afterwards 
 }) => {
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24letters');
-	await expect(page.getByText('60 pts')).toBeVisible();
-	await expect(page.getByText('Browsing 3 documents')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 
 	// The panel is narrower than the map's toolbar and legend together, so the legend is a toggle.
 	const legend = page.getByRole('button', { name: 'Legend' });
@@ -255,11 +275,12 @@ test('in the dock, a map selection becomes the results, and a search afterwards 
 	await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
 	await page.getByRole('button', { name: 'Show as results' }).click();
 	const results = page.getByRole('list', { name: 'Search results' }).getByRole('listitem');
-	await expect(page.getByText('Atlas selection: 20 points')).toBeVisible();
+	await expect(page.getByText('Atlas: 20 points selected')).toBeVisible();
 	await expect(results).toHaveCount(20);
+	await expect(shown(page, 'Results')).toHaveText('20 rows of the atlas selection');
 
-	await page.getByRole('button', { name: 'Clear atlas selection' }).click();
-	await expect(page.getByText('Browsing 3 documents')).toBeVisible();
+	await page.getByRole('button', { name: 'Clear the atlas selection' }).click();
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 
 	await page.getByRole('searchbox').fill('harbour');
 	await page.getByRole('button', { name: 'Search', exact: true }).click();
@@ -363,17 +384,17 @@ test('a dataset of a source not marked annotatable offers no send: each send con
 	await page.goto('/datasets/lake~acme%24letters');
 	await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
 	await page.getByRole('button', { name: 'Search', exact: true }).click();
-	const send = page.getByRole('button', { name: 'Send to a project' });
+	const send = footer(page, 'Results').getByRole('button', { name: 'Send 3 items to a project' });
 	await expect(send).toHaveAccessibleDescription(why);
 	await send.click({ force: true });
 	await expect(page.getByTestId('send-to-project')).toHaveCount(0);
 
 	await page.getByRole('button', { name: 'Maximize Atlas' }).click();
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	await page.getByRole('button', { name: /^Select cluster #0, / }).click();
-	await expect(page.getByRole('button', { name: 'Send to a project' })).toHaveAccessibleDescription(
-		why,
-	);
+	await expect(
+		footer(page, 'Atlas').getByRole('button', { name: 'Send 20 items to a project' }),
+	).toHaveAccessibleDescription(why);
 });
 
 test('another dataset’s atlas draws that dataset’s points, read for it', async ({
@@ -383,8 +404,10 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	const who = person('Margaret');
 	await signIn(context, who);
 	await page.goto('/datasets/lake~acme%24letters?panel=atlas');
-	await expect(page.getByText('60 pts')).toBeVisible();
-	// The letters' points are chunks and the dataset declares no frames: the pictures switch says so and stays off.
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
+	// The letters' points are chunks and the dataset declares no frames: the pictures switch says so and stays off. The
+	// docked panel is too narrow for it on the toolbar's line, so it is in More.
+	await openMore(page, 'Atlas');
 	const pictures = page.getByRole('button', { name: 'Show pictures' });
 	await expect(pictures).toHaveAccessibleDescription(
 		'This dataset declares no frames for its chunks, and its documents’ thumbnails would show one picture for every chunk.',
@@ -392,6 +415,12 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	await pictures.click({ force: true });
 	await expect(pictures).toHaveAttribute('aria-pressed', 'false');
 	await expect(page).not.toHaveURL(/thumbs=1/);
+	// Escape closes the topmost layer first: the reason's tooltip, where the click's focus opened it, then More.
+	const more = page.getByRole('dialog', { name: 'More of Atlas' });
+	await expect(async () => {
+		await page.keyboard.press('Escape');
+		await expect(more).toHaveCount(0, { timeout: 500 });
+	}).toPass();
 
 	// Left for the maps and back before the maps' manifest answered: the letters stay, and the maps' late answer starts
 	// nothing.
@@ -404,7 +433,7 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	await gotoInPage(page, '/datasets/lake~acme%24maps?panel=atlas');
 	await expect(page.getByText('Loading embedding map…')).toBeVisible();
 	await gotoInPage(page, '/datasets/lake~acme%24letters?panel=atlas');
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	const mapsAnswered = page.waitForEvent('requestfinished', (request) =>
 		/\/api\/atlas\/points\?dataset=lake%7Eacme%24maps/.test(request.url()),
 	);
@@ -419,7 +448,7 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	// The late answer reached the page and was handled (a frame later), on a page showing another dataset.
 	await mapsAnswered;
 	await animationFrames(page, 2);
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	const mapsChunks = async () =>
 		(await callsOf(page, who)).filter(
 			(c) => c.path.startsWith('/api/atlas/points/') && /maps/.test(c.query ?? ''),
@@ -429,7 +458,7 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 
 	// Straight from one dataset's atlas to another's, client-side, inside the dataset layout.
 	await gotoInPage(page, '/datasets/lake~acme%24maps?panel=atlas');
-	await expect(page.getByText('24 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('24 points');
 	const points = (await callsOf(page, who)).filter((c) => c.path.startsWith('/api/atlas/points'));
 	expect(points.at(-1)?.query).toContain('dataset=lake%7Eacme%24maps');
 });
@@ -479,7 +508,7 @@ test('the atlas fetches only the chunks in view, a few bytes at a time, gives up
 	await page.goto('/datasets/lake~acme%24reels?max=atlas&perf=1');
 	const canvas = page.locator('canvas').first();
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
-	await expect(page.getByText('0 of 32 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('0 of 32 points');
 	await expect.poll(() => asked).toEqual(['0']);
 
 	// Zoomed in on the far group: the near group's chunk, still on its way, is given up, and the far one fetched.
@@ -492,7 +521,7 @@ test('the atlas fetches only the chunks in view, a few bytes at a time, gives up
 		await expect.poll(async () => (await atlasStats(page))?.camera.scale).toBeGreaterThan(before);
 	}
 	// The far chunk was gone: the manifest is read again, and the far chunk fetched by what it lists.
-	await expect(page.getByText('16 of 32 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('16 of 32 points');
 	expect(asked).toEqual(['0', '16', '16']);
 	// A whole space's chunk is the store's to evict once its points are copied out: the store keeps it, and no view holds it.
 	const kept = await storeReading(page);
@@ -519,12 +548,11 @@ test('a space past what the page reads whole draws its sample at once, marked wi
 	await page.goto('/datasets/lake~acme%24reels?max=atlas');
 	const canvas = page.locator('canvas').first();
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
-	const sample = page.locator('[data-atlas-sample]');
-	await expect(sample).toHaveText('sample');
-	await expect(sample).toHaveAttribute('data-atlas-sample', '32');
+	// The footer says the map is drawn from a sample, and of how many points.
+	await expect(footer(page, 'Atlas')).toContainText('Drawn from a sample of 32 points');
 	// The near chunk holds seven of the sample's points and the far one six: the near one fills in first, and its
 	// sixteen points are drawn in place of its seven.
-	await expect(page.getByText('22 of 32 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('22 of 32 points');
 	const chunkStarts = async () =>
 		(await callsOf(page, who))
 			.filter((c) => c.path.startsWith('/api/atlas/points/'))
@@ -547,12 +575,12 @@ test('a space past what the page reads whole draws its sample at once, marked wi
 	};
 	// Zoomed in on the far group: the near chunk is let go and the far one filled in.
 	await zoom(40, true);
-	await expect(page.getByText('23 of 32 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('23 of 32 points');
 	expect(await chunkStarts()).toEqual(['0', '16']);
 	// Back on the near group: its chunk is drawn again from what the page kept, with nothing asked of the viewer.
 	await zoom(40, false);
 	await zoom(-40, true);
-	await expect(page.getByText('22 of 32 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('22 of 32 points');
 	expect(await chunkStarts()).toEqual(['0', '16']);
 
 	// A lasso round the near group, panned (a shift-drag) to the canvas's middle, selects its sixteen points as drawn,
@@ -583,9 +611,8 @@ test('a space past what the page reads whole draws its sample at once, marked wi
 	await page.mouse.down();
 	for (const corner of ring.slice(1)) await page.mouse.move(corner.x, corner.y, { steps: 4 });
 	await page.mouse.up();
-	await expect(page.locator('[data-atlas-selection]')).toHaveText(
-		'16 selected of the points shown, a sample of 32',
-	);
+	await expect(shown(page, 'Atlas')).toContainText('16 selected of the points drawn');
+	await expect(footer(page, 'Atlas')).toContainText('Drawn from a sample of 32 points');
 });
 
 type AtlasStats = {
@@ -644,7 +671,7 @@ test('the atlas’s pictures switch draws the points in view as their frames, sa
 	const tiles = () =>
 		page.evaluate(() => (window as unknown as { __tiles: { tiles: number } }).__tiles.tiles);
 	await page.goto('/datasets/lake~acme%24reels?max=atlas');
-	await expect(page.getByText('32 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('32 points');
 	const canvas = page.locator('canvas').first();
 	// The two groups lie at the canvas's left and right edges, outside the middle `drawnPixels` reads.
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
@@ -778,7 +805,7 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	await signIn(context, who);
 	const violations = await watchCsp(page);
 	await page.goto('/datasets/lake~acme%24reels?max=atlas&thumbs=1');
-	await expect(page.getByText('32 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('32 points');
 	const canvas = page.locator('canvas').first();
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
@@ -789,16 +816,21 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	expect((await callsOf(page, who)).filter((call) => call.path === '/api/signed-media')).toEqual(
 		[],
 	);
+	const onScreen = await zoomOnFirstReelGroup(page, canvas);
+	expect(await atlasStats(page)).toMatchObject({ thumbPlacement: 'grid', thumbsOffCentre: 0 });
+
+	// Where the pictures are drawn is a display setting, in More.
+	await tools(page, 'Atlas').getByRole('button', { name: 'More', exact: true }).click();
+	await page.getByRole('button', { name: 'Display' }).click();
 	const placement = page.getByRole('group', { name: 'Picture placement' });
 	const grid = placement.getByRole('button', { name: 'Grid' });
 	const atPoints = placement.getByRole('button', { name: 'At points' });
 	await expect(grid).toHaveAttribute('aria-pressed', 'true');
-
-	const onScreen = await zoomOnFirstReelGroup(page, canvas);
-	expect(await atlasStats(page)).toMatchObject({ thumbPlacement: 'grid', thumbsOffCentre: 0 });
-
 	await atPoints.click();
 	await expect(atPoints).toHaveAttribute('aria-pressed', 'true');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await expect(placement).toHaveCount(0);
 	await expect(page).toHaveURL(/[?&]thumbs=1&at=points(&|$)/);
 	// Each picture drawn moved off its cell's centre toward its point.
 	await expect
@@ -840,8 +872,10 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	await expect(card).toHaveCount(1);
 
 	await page.reload();
-	await expect(page.getByText('32 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('32 points');
 	await expect(page).toHaveURL(/[?&]thumbs=1&at=points(&|$)/);
+	await openMore(page, 'Atlas');
+	await page.getByRole('button', { name: 'Display' }).click();
 	await expect(atPoints).toHaveAttribute('aria-pressed', 'true');
 	await expect.poll(async () => (await atlasStats(page))?.thumbPlacement).toBe('points');
 	expect(await violations()).toEqual([]);
@@ -860,7 +894,7 @@ test('a picture reads its points’ state, and a lasso, a pick and hiding act on
 	test.setTimeout(60_000);
 	await signIn(context, person('Grace'));
 	await page.goto('/datasets/lake~acme%24reels?max=atlas&thumbs=1');
-	await expect(page.getByText('32 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('32 points');
 	const canvas = page.locator('canvas').first();
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
@@ -890,7 +924,11 @@ test('a picture reads its points’ state, and a lasso, a pick and hiding act on
 	await page.mouse.down();
 	for (const corner of ring.slice(1)) await page.mouse.move(corner.x, corner.y, { steps: 4 });
 	await page.mouse.up();
-	await expect(page.getByRole('status').filter({ hasText: '4 rows' })).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('4 selected');
+	// What the lasso took is what the footer's action sends.
+	await expect(
+		footer(page, 'Atlas').getByRole('button', { name: 'Send 4 items to a project' }),
+	).toBeEnabled();
 	await page.mouse.move(0, 0);
 	// The first cell's points are dimmed now, and so is its picture; the selected cell's is as it was.
 	await expect
@@ -1045,27 +1083,29 @@ test('an atlas selection is sent to a project whole, each item from the dataset 
 	await signIn(context, who);
 	// An item open as well: Escape on the dialog closes the dialog alone, and the item stays open.
 	await page.goto('/datasets/lake~acme%24letters?project=letters&max=atlas&row=letter-001&row=0');
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	await page.getByRole('button', { name: 'Select cluster #0, 20 points' }).click();
-	await expect(page.getByRole('status').filter({ hasText: '20 rows' })).toBeVisible();
-	await page.getByRole('button', { name: 'Send to a project' }).click();
+	await expect(shown(page, 'Atlas')).toContainText('20 selected');
+	// The send is the Atlas panel's footer action, and says how many it sends.
+	const send = footer(page, 'Atlas').getByRole('button', { name: 'Send 20 items to a project' });
+	await send.click();
 	const dialog = page.getByTestId('send-to-project');
 	await expect(dialog).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeHidden();
 	expect(new URL(page.url()).searchParams.getAll('row')).toEqual(['letter-001', '0']);
-	await page.getByRole('button', { name: 'Send to a project' }).click();
+	await send.click();
 	await expect(dialog.getByTestId('send-project')).toHaveValue('letters');
 	const posted = page.waitForRequest((req) =>
 		req.url().endsWith('/api/annotator/projects/letters/items'),
 	);
 
-	await dialog.getByRole('button', { name: /^Send \d+ items$/ }).click();
+	await dialog.getByRole('button', { name: 'Send 20 items', exact: true }).click();
 
 	const items = (
 		(await posted).postDataJSON() as { items: { source: { where: string; keys: string[] } }[] }
 	).items;
-	expect(items.length).toBeGreaterThan(0);
+	expect(items).toHaveLength(20);
 	expect(
 		items.every(
 			(item) =>
@@ -1405,7 +1445,7 @@ test('every shader in the app’s registry compiles on the browser’s own WGSL 
 	await signIn(context, person('Ada'));
 	// Asked once the app has settled on its page: the sign-in round trip navigates first.
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
-	await expect(page.getByText('60 pts')).toBeVisible();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	// The app builds every render pipeline it has on its device and answers for every shader in its registry
 	// (`#lib/gpu/core/programs.ts`): the list is the app's, so a shader added anywhere is compiled here.
 	const check = await page.evaluate(() =>
@@ -1424,4 +1464,492 @@ test('every shader in the app’s registry compiles on the browser’s own WGSL 
 	expect(check.shaders.filter((shader) => shader.modules === 0)).toEqual([]);
 	expect(check.shaders.filter((shader) => shader.messages.length > 0)).toEqual([]);
 	expect(check.errors).toEqual([]);
+});
+
+/** The bound on a toolbar of `lines` lines: a line is one row of the design system's small controls and its padding. */
+const lineBound = (lines: number): number => 42 * lines;
+
+/** Every footer box apart from every other, the count shown, and the action inside its panel. */
+async function footerHolds(page: Page, panel: string): Promise<void> {
+	const boxes = await footerBoxes(page, panel);
+	for (const [i, a] of boxes.entries())
+		for (const b of boxes.slice(i + 1))
+			expect(overlap(a, b), `${panel}'s footer: “${a.text}” over “${b.text}”`).toBe(false);
+	const count = (await shown(page, panel).boundingBox())!;
+	expect(count.width, `${panel}'s count is drawn`).toBeGreaterThan(24);
+	const region = (await page.getByRole('region', { name: panel, exact: true }).boundingBox())!;
+	for (const box of boxes)
+		expect(box.x + box.width).toBeLessThanOrEqual(region.x + region.width + 0.5);
+}
+
+for (const [width, height] of [
+	[1600, 1000],
+	[1280, 800],
+] as const) {
+	test(`at ${width}×${height}, in the default layout, a lassoed selection, a chip and the grid keep each footer apart and each toolbar on its line`, async ({
+		page,
+		context,
+	}) => {
+		await page.setViewportSize({ width, height });
+		await signIn(context, person('Ada'));
+		await page.goto('/datasets/lake~acme%24letters?project=letters');
+		await expect(shown(page, 'Atlas')).toHaveText('60 points');
+		// Where the panel is too narrow to hold the legend beside the points, it is behind its toggle.
+		await expect(tools(page, 'Atlas').getByRole('group', { name: 'View' })).toBeVisible();
+		const legend = tools(page, 'Atlas').getByRole('button', { name: 'Legend' });
+		if (await legend.isVisible()) await legend.click();
+		await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
+		await expect(shown(page, 'Atlas')).toHaveText('60 points · 20 selected');
+		await footerHolds(page, 'Atlas');
+		// The selection is a chip in the Atlas's filters, beside what acts on it.
+		await expect(tools(page, 'Atlas').getByRole('group', { name: 'Filters' })).toContainText(
+			'20 selected',
+		);
+		await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
+		await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
+		await expect(shown(page, 'Results')).toHaveText('3 results in 2 documents');
+		await footerHolds(page, 'Results');
+		await tools(page, 'Results').getByRole('button', { name: 'Grid' }).click();
+		for (const [panel, lines] of [
+			['Results', 2],
+			['Atlas', 1],
+		] as const)
+			expect(
+				(await tools(page, panel).boundingBox())!.height,
+				`${panel}'s toolbar`,
+			).toBeLessThanOrEqual(lineBound(lines));
+		await page.getByRole('tab', { name: /^Graph/ }).click();
+		expect((await tools(page, 'Graph').boundingBox())!.height).toBeLessThanOrEqual(lineBound(1));
+		await page.getByRole('tab', { name: /^Tree/ }).click();
+		await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
+		await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+		await page.keyboard.press('Enter');
+		await expect(tools(page, 'Tree').getByRole('group', { name: 'Filters' })).toContainText(
+			'Letters',
+		);
+		expect((await tools(page, 'Tree').boundingBox())!.height).toBeLessThanOrEqual(lineBound(1));
+		await footerHolds(page, 'Tree');
+		// The groups are drawn in the one order; the tree's layouts fold into More where its line has no room for them.
+		expect(await groupsAsDrawn(page, 'Results')).toEqual(['Search', 'Filters', 'View', 'More']);
+		const tree = await groupsAsDrawn(page, 'Tree');
+		expect(tree).toEqual(
+			['Scope', 'Filters', 'View', 'More'].filter(
+				(group) => group !== 'View' || tree.includes('View'),
+			),
+		);
+	});
+}
+
+/** The footer's read time, by what its tooltip says it is. */
+const readTime = (page: Page, panel: string): Locator =>
+	footer(page, panel).getByTitle('How long the read of what is shown took');
+
+/** Whether `el` shows the whole of its text, cut by no ellipsis. */
+const whole = (el: Locator): Promise<boolean> =>
+	el.evaluate((node) => node.scrollWidth <= node.clientWidth + 1);
+
+/** Move the dock's split between its columns `split` and `split + 1` by the keyboard until `panel` is at most
+ *  `width` pixels wide: left to narrow a panel left of it, right for one on its right. */
+async function narrow(
+	page: Page,
+	panel: string,
+	split: number,
+	key: 'ArrowLeft' | 'ArrowRight',
+	width: number,
+): Promise<void> {
+	await drag(
+		page,
+		panel,
+		split,
+		key,
+		(drawn) => drawn <= width,
+		`${panel} narrowed to ${width} px`,
+	);
+}
+
+/** The opposite of `narrow`: move the split until `panel` is at least `width` pixels wide. */
+async function widen(
+	page: Page,
+	panel: string,
+	split: number,
+	key: 'ArrowLeft' | 'ArrowRight',
+	width: number,
+): Promise<void> {
+	await drag(page, panel, split, key, (drawn) => drawn >= width, `${panel} widened to ${width} px`);
+}
+
+async function drag(
+	page: Page,
+	panel: string,
+	split: number,
+	key: 'ArrowLeft' | 'ArrowRight',
+	reached: (drawn: number) => boolean,
+	message: string,
+): Promise<void> {
+	const region = page.getByRole('region', { name: panel, exact: true });
+	// The split between two columns stands upright, unlike one inside a column.
+	let handle: Locator | undefined;
+	for (const candidate of await page
+		.getByRole('separator', { name: `Resize pane ${split}` })
+		.all()) {
+		const box = (await candidate.boundingBox())!;
+		if (box.height > box.width) handle = candidate;
+	}
+	await handle!.focus();
+	await expect
+		.poll(
+			async () => {
+				const drawn = (await region.boundingBox())!.width;
+				if (!reached(drawn)) await page.keyboard.press(key);
+				return reached(drawn);
+			},
+			{ message, intervals: [50] },
+		)
+		.toBe(true);
+}
+
+/** Every toolbar box apart from every other and inside its panel, and `kept` among them, once the toolbar has given
+ *  way to the panel's width. */
+async function toolbarHolds(page: Page, panel: string, kept: RegExp[]): Promise<void> {
+	await expect(() => toolbarFits(page, panel, kept)).toPass({ timeout: 10_000 });
+}
+
+async function toolbarFits(page: Page, panel: string, kept: RegExp[]): Promise<void> {
+	const boxes = await toolbarBoxes(page, panel);
+	for (const [i, a] of boxes.entries())
+		for (const b of boxes.slice(i + 1))
+			expect(overlap(a, b), `${panel}'s toolbar: “${a.text}” over “${b.text}”`).toBe(false);
+	const region = (await page.getByRole('region', { name: panel, exact: true }).boundingBox())!;
+	for (const box of boxes) {
+		expect(box.x, `${panel}'s “${box.text}” inside it`).toBeGreaterThanOrEqual(region.x - 0.5);
+		expect(box.x + box.width, `${panel}'s “${box.text}” inside it`).toBeLessThanOrEqual(
+			region.x + region.width + 0.5,
+		);
+	}
+	for (const want of kept)
+		expect(
+			boxes.some((b) => want.test(b.text) && b.width > 16),
+			`${panel} keeps ${want}`,
+		).toBe(true);
+}
+
+for (const [width, height] of [
+	[1600, 1000],
+	[1280, 800],
+] as const) {
+	test(`at ${width}×${height}, in the default layout, every footer shows its read time, the views keep their words, and the tree's level is whole`, async ({
+		page,
+		context,
+	}) => {
+		await page.setViewportSize({ width, height });
+		await signIn(context, person('Ada'));
+		await page.goto('/datasets/lake~acme%24letters?project=letters');
+		await expect(shown(page, 'Atlas')).toHaveText('60 points');
+		await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
+		await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
+		await expect(shown(page, 'Results')).toHaveText('3 results in 2 documents');
+		await expect(readTime(page, 'Results')).toBeVisible();
+		await expect(readTime(page, 'Results')).toHaveText(READ_TIME);
+		await expect(readTime(page, 'Atlas')).toBeVisible();
+		await expect(readTime(page, 'Atlas')).toHaveText(READ_TIME);
+		// Where there is room, a view's controls are their words, and the atlas's colour stays on the line, worded where
+		// the window gives it the room (a third of 1,280 pixels does not).
+		await expect(tools(page, 'Results').getByRole('button', { name: 'Grid' })).toHaveText(
+			/^grid$/i,
+			{
+				useInnerText: true,
+			},
+		);
+		if (width === 1600)
+			await expect(
+				tools(page, 'Atlas').getByText('Colour by', { exact: true }).first(),
+			).toBeVisible();
+		await expect(tools(page, 'Atlas').getByRole('combobox', { name: /^Colour by/ })).toBeVisible();
+		await page.getByRole('tab', { name: /^Graph/ }).click();
+		await expect(readTime(page, 'Graph')).toBeVisible();
+		await expect(readTime(page, 'Graph')).toHaveText(READ_TIME);
+		// At the graph's root there is no trail to walk back along.
+		await expect(page.getByRole('navigation', { name: 'Graph trail' })).toHaveCount(0);
+		await page.getByRole('tab', { name: /^Tree/ }).click();
+		await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
+		await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+		await page.keyboard.press('Enter');
+		await expect(tools(page, 'Tree').getByRole('group', { name: 'Filters' })).toContainText(
+			'Letters',
+		);
+		// The level shown is whole, and with a topic chosen its chip says what Show results would.
+		const level = tools(page, 'Tree')
+			.getByRole('navigation', { name: 'Where in the tree' })
+			.getByText('Collections', { exact: true });
+		await expect(level).toBeVisible();
+		expect(await whole(level)).toBe(true);
+		await expect(tools(page, 'Tree').getByRole('button', { name: 'Show results' })).toHaveCount(0);
+		await expect(readTime(page, 'Tree')).toBeVisible();
+	});
+}
+
+test('a long SQL filter is a chip whose remove is in reach, and filters that do not fit are counted on Filters and removed from its list', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters?project=letters');
+	await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
+	await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
+	await expect(shown(page, 'Results')).toHaveText('3 results in 2 documents');
+	const filters = tools(page, 'Results').getByRole('group', { name: 'Filters' });
+	const where = async (sql: string): Promise<void> => {
+		await filters.getByRole('button', { name: /^Filters/ }).click();
+		// The raw SQL's disclosure stays as the person left it.
+		const advanced = page.getByText('Advanced — raw SQL (WHERE)');
+		const clause = page.getByRole('textbox', { name: 'The WHERE clause' });
+		await expect(advanced).toBeVisible();
+		if (!(await clause.isVisible())) await advanced.click();
+		await clause.fill(sql);
+		await clause.press('Tab');
+		await page.keyboard.press('Escape');
+	};
+	await where(
+		"collection LIKE '%harbour%' AND title NOT LIKE '%draft%' AND year BETWEEN 1850 AND 1899",
+	);
+	const remove = filters.getByRole('button', { name: 'Remove SQL filter' });
+	await expect(remove).toBeVisible();
+	await toolbarHolds(page, 'Results', [/^Filters/]);
+	await remove.click();
+	await expect(remove).toHaveCount(0);
+	// A second filter beside it: the topic chosen in the tree.
+	await where("collection = 'Letters' AND title NOT LIKE '%draft%' AND year BETWEEN 1850 AND 1899");
+	await page.getByRole('tab', { name: /^Tree/ }).click();
+	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
+	await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+	await page.keyboard.press('Enter');
+	await narrow(page, 'Results', 1, 'ArrowLeft', 420);
+	const button = filters.getByRole('button', { name: /^Filters/ });
+	await expect(button).toHaveText(/Filters\s*·\s*2/);
+	await toolbarHolds(page, 'Results', [/^Filters/]);
+	await button.click();
+	const listed = page.getByRole('list', { name: 'Active filters' });
+	await expect(listed.getByRole('listitem')).toHaveCount(2);
+	await listed.getByRole('button', { name: 'Remove SQL filter' }).click();
+	await expect(listed.getByRole('listitem')).toHaveCount(1);
+	await expect(button).toHaveText(/Filters\s*·\s*1/);
+	// The SQL added again beside the topic, and Clear all removes both.
+	await page.keyboard.press('Escape');
+	await where("collection = 'Letters'");
+	await expect(button).toHaveText(/Filters\s*·\s*2/);
+	await button.click();
+	await page.getByRole('button', { name: 'Clear all' }).click();
+	await expect(button).toHaveText(/^\s*Filters\s*$/);
+	await expect(listed).toHaveCount(0);
+});
+
+test('a topic chosen in the tree is a filter: adding a SQL filter after it keeps it, both listed and both asked of search', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters?project=letters');
+	await page.getByRole('tab', { name: /^Tree/ }).click();
+	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
+	await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+	await page.keyboard.press('Enter');
+	const button = tools(page, 'Results')
+		.getByRole('group', { name: 'Filters' })
+		.getByRole('button', { name: /^Filters/ });
+	await expect(button).toHaveText(/Filters\s*·\s*1/);
+	const asked = page.waitForRequest((req) => {
+		const url = new URL(req.url());
+		return (
+			url.pathname.startsWith('/api/search') &&
+			url.searchParams.get('where') === "collection = 'Letters'"
+		);
+	});
+	await button.click();
+	await page.getByText('Advanced — raw SQL (WHERE)').click();
+	const clause = page.getByRole('textbox', { name: 'The WHERE clause' });
+	await clause.fill("collection = 'Letters'");
+	await clause.press('Tab');
+	expect(new URL((await asked).url()).searchParams.get('topic')).toBe('Letters');
+	await expect(button).toHaveText(/Filters\s*·\s*2/);
+	const listed = page.getByRole('list', { name: 'Active filters' });
+	await expect(listed.getByRole('listitem')).toHaveCount(2);
+});
+
+test('an atlas widened past where its legend stands beside its points and narrowed again keeps its toolbar inside it', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters?project=letters');
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	await widen(page, 'Atlas', 2, 'ArrowLeft', 712);
+	await tools(page, 'Atlas').getByRole('button', { name: 'Pan' }).click();
+	await narrow(page, 'Atlas', 2, 'ArrowRight', 294);
+	await toolbarHolds(page, 'Atlas', [/^More$/]);
+});
+
+test('a narrow tree keeps its layouts on the line at its root, shows its noise from More, and its folded path is walked by keyboard with the focus kept in it', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters?project=letters');
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	await page.getByRole('tab', { name: /^Tree/ }).click();
+	await narrow(page, 'Tree', 2, 'ArrowRight', 282);
+	// At the root the path is one short name: the layouts fit beside it as their icons.
+	await toolbarHolds(page, 'Tree', [/^More$/]);
+	await expect(tools(page, 'Tree').getByRole('group', { name: 'Tree layout' })).toBeVisible();
+	// The rows no topic took are shown from More.
+	await openMore(page, 'Tree');
+	const tree = page.getByRole('region', { name: 'Tree', exact: true });
+	await expect(tree.getByText('unclustered', { exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Show noise' }).click();
+	await expect(page.getByRole('button', { name: 'Hide noise' })).toBeVisible();
+	await expect(tree.getByText('unclustered', { exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	// Into a branch the path folds what is above behind its ellipsis; going back up by keyboard keeps the focus there.
+	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
+	const crumbs = tools(page, 'Tree').getByRole('navigation', { name: 'Where in the tree' });
+	const above = crumbs.getByRole('button', { name: 'Show the levels above' });
+	await above.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('menuitem', { name: 'All topics' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(above).toHaveCount(0);
+	await expect
+		.poll(() => crumbs.evaluate((nav) => nav.contains(document.activeElement)))
+		.toBe(true);
+});
+
+test('an open select on the atlas toolbar stays on its line while the page narrows, and folds into More once closed', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters?project=letters');
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	const colour = tools(page, 'Atlas').getByRole('combobox', { name: /^Colour by/ });
+	await colour.click();
+	await expect(page.getByRole('listbox')).toBeVisible();
+	await page.setViewportSize({ width: 1024, height: 800 });
+	await expect(() => toolbarFits(page, 'Atlas', [/^More$/])).toPass({ timeout: 10_000 });
+	await expect(colour).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('listbox')).toHaveCount(0);
+	await colour.blur();
+	await expect(colour).toHaveCount(0);
+});
+
+test('at 280 px wide each docked panel keeps its toolbar apart and inside it, a word dropped to its icon is a tooltip, and the footer keeps its count and action', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters?project=letters');
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	const legend = tools(page, 'Atlas').getByRole('button', { name: 'Legend' });
+	if (await legend.isVisible()) await legend.click();
+	await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('60 points · 20 selected');
+	await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
+	await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
+	await expect(shown(page, 'Results')).toHaveText('3 results in 2 documents');
+
+	await narrow(page, 'Results', 1, 'ArrowLeft', 290);
+	await toolbarHolds(page, 'Results', [/^Filters/, /^More$/]);
+	// The search keeps a box to type in: Search gives up its word before the box gives up its width.
+	await expect(
+		tools(page, 'Results').getByRole('button', { name: 'Search', exact: true }),
+	).toHaveText('', { useInnerText: true });
+	expect(
+		(await page.getByRole('searchbox', { name: /this dataset/ }).boundingBox())!.width,
+	).toBeGreaterThanOrEqual(96);
+	await expect(() => footerHolds(page, 'Results')).toPass();
+	await expect(readTime(page, 'Results')).toBeHidden();
+	await expect(footer(page, 'Results').getByRole('button', { name: /^Send/ })).toBeVisible();
+	await tools(page, 'Results').getByRole('button', { name: 'Grid' }).click();
+	await toolbarHolds(page, 'Results', [/^Filters/, /^More$/]);
+
+	await narrow(page, 'Atlas', 2, 'ArrowRight', 290);
+	await toolbarHolds(page, 'Atlas', [/selected/, /^More$/]);
+	await expect(() => footerHolds(page, 'Atlas')).toPass();
+	await expect(readTime(page, 'Atlas')).toBeHidden();
+	// The tool's word is its icon's tooltip, on focus as on hover.
+	const lasso = tools(page, 'Atlas').getByRole('button', { name: 'Lasso' });
+	await expect(lasso).toHaveText('', { useInnerText: true });
+	await lasso.focus();
+	const tip = page.getByText('Lasso: drag to select a region', { exact: true });
+	await expect(tip).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(tip).toBeHidden();
+	for (const panel of ['Graph', 'Tree']) {
+		await page.getByRole('tab', { name: new RegExp(`^${panel}`) }).click();
+		await expect(tools(page, panel)).toBeVisible();
+		await toolbarHolds(page, panel, [/^More$/]);
+		await expect(() => footerHolds(page, panel)).toPass();
+		if (panel === 'Graph')
+			await expect(tools(page, 'Graph').getByRole('button', { name: 'Overview' })).toBeVisible();
+	}
+	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
+	await toolbarHolds(page, 'Tree', [/^More$/, /^Collections$/]);
+});
+
+test('an atlas selection shown as results sends nothing until its rows are read, then exactly them', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await page.goto('/datasets/lake~acme%24letters?project=letters');
+	await expect(tools(page, 'Atlas').getByRole('group', { name: 'View' })).toBeVisible();
+	const legend = tools(page, 'Atlas').getByRole('button', { name: 'Legend' });
+	if (await legend.isVisible()) await legend.click();
+	await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('60 points · 20 selected');
+	// A search's hits are listed, and sendable, before the selection is shown as the results.
+	await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
+	await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
+	await expect(shown(page, 'Results')).toHaveText('3 results in 2 documents');
+	// The selection's rows are held back: until they come, the Results list nothing to send.
+	let release: () => void = () => {};
+	const held = new Promise<void>((done) => (release = done));
+	await page.route(/\/api\/viewer\/api\/atlas\/chunks\?/, async (route) => {
+		await held;
+		await route.continue();
+	});
+	await tools(page, 'Atlas').getByRole('button', { name: 'Show as results' }).click();
+	const send = footer(page, 'Results').getByRole('button', { name: /^Send/ });
+	await expect(send).toBeDisabled();
+	await expect(shown(page, 'Results')).toHaveText('Reading the selection…');
+	release();
+	await expect(shown(page, 'Results')).toHaveText('20 rows of the atlas selection');
+	await send.click();
+	const posted = page.waitForRequest((req) =>
+		req.url().endsWith('/api/annotator/projects/letters/items'),
+	);
+	await page
+		.getByTestId('send-to-project')
+		.getByRole('button', { name: 'Send 20 items', exact: true })
+		.click();
+	expect(((await posted).postDataJSON() as { items: unknown[] }).items).toHaveLength(20);
+});
+
+test('a popped-out atlas opens its Help and More in its own window', async ({ page, context }) => {
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters?panel=atlas');
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	const opened = page.waitForEvent('popup');
+	await page.getByRole('button', { name: 'Pop out Atlas' }).click();
+	const window = await opened;
+	await expect(shown(window, 'Atlas')).toHaveText('60 points');
+	await tools(window, 'Atlas').getByRole('button', { name: 'More' }).click();
+	await window.getByRole('button', { name: 'Help' }).click();
+	await expect(window.getByRole('dialog', { name: 'How to use the map' })).toBeVisible();
+	await expect(page.getByRole('dialog', { name: 'How to use the map' })).toHaveCount(0);
 });

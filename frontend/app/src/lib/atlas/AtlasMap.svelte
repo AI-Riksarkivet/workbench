@@ -86,12 +86,13 @@
 	} from './atlas-legend.ts';
 	// The canvas is this component's own WebGPU renderer; only the overlay CONTROLS
 	// use the shared design system, so the map chrome matches the rest of the estate.
-	import { Button } from '@ui-kit/core';
-	import { Select } from '@ui-kit/core/select';
 	import type { SelectOption } from '@ui-kit/core/select';
-	import { GatedAction } from '@ui-kit/core/gated-action';
-	import { Loader2, Lasso, X, Hand, Settings2, Images } from '@lucide/svelte';
+	import { Loader2 } from '@lucide/svelte';
 	import { appearance } from '@ui-kit/core/appearance';
+	import { bothCuts, counted, selectionListed } from '#lib/dock/panel-footer.ts';
+	import { MAP_ROWS_MAX } from '#lib/explore/explore.svelte.ts';
+	import { SEND_TASK_CAP } from '#lib/explore/send.ts';
+	import { LEGEND_BESIDE_PX, type AtlasMapState, type AtlasTool } from './atlas-tools.ts';
 
 	let {
 		active = $bindable(null),
@@ -99,6 +100,11 @@
 		onCentred,
 		onSeedSearch,
 		onSelectionHits,
+		mode = $bindable('lasso'),
+		pointSize = $bindable(0),
+		filterAlpha = $bindable(DIM_ALPHA),
+		legendOpen = $bindable(false),
+		onstate,
 	}: {
 		active?: Hit | null;
 		/** A row the map centres its camera on once its point is in (`key` as `hitKey` makes it), numbered so each
@@ -111,6 +117,17 @@
 		onSeedSearch?: (rowids: number[]) => void;
 		/** Surface the lasso/box selection's hits to the page (drives HitTable). */
 		onSelectionHits?: (hits: Rows, total: number) => void;
+		/** What a drag does: the panel's toolbar sets it (`AtlasTools.svelte`), as it does the three below. */
+		mode?: AtlasTool;
+		/** The points' size, 0 for the map's own. */
+		pointSize?: number;
+		/** How visible the points a search or a selection leaves out are, 0 to 160. */
+		filterAlpha?: number;
+		/** Whether the legend shows on a narrow map, where it is a toggle (always shown when wide). */
+		legendOpen?: boolean;
+		/** Told what the panel's toolbar and footer say of the map, as a value, each time it changes; null once the map
+		 *  is gone. */
+		onstate?: (state: AtlasMapState | null) => void;
 	} = $props();
 
 	// The dataset descriptor — every space/channel/identity read routes through
@@ -133,19 +150,16 @@
 	let yBits = $state.raw<Uint16Array | null>(null);
 	// Data extent computed from the decoded f32 x/y (same source the grid uses) so
 	// GpuScatter's camera fit matches the rendered f16 positions.
-	// The toolbar's and the status bar's heights, so the fit keeps the points out from under them: each sits 12 px
-	// (`top-3`, `bottom-3`) from its edge, and the points keep 8 px clear of it.
-	let toolbarH = $state(0);
-	let statusH = $state(0);
+	// The toolbar and the footer are the panel's, above and below the canvas, so the points keep only a margin from
+	// its edges: an overlay's edge (12 px, `top-3`) and 8 px clear of it, so no point is fitted against a border.
 	const OVERLAY_EDGE = 12;
 	const OVERLAY_CLEAR = 8;
-	// The sides keep the same margin an overlay's edge does, so no point is fitted against the panel's border.
-	const fitInsets = $derived({
-		top: toolbarH > 0 ? toolbarH + OVERLAY_EDGE + OVERLAY_CLEAR : 0,
+	const fitInsets = {
+		top: OVERLAY_EDGE + OVERLAY_CLEAR,
 		right: OVERLAY_EDGE + OVERLAY_CLEAR,
-		bottom: statusH > 0 ? statusH + OVERLAY_EDGE + OVERLAY_CLEAR : 0,
+		bottom: OVERLAY_EDGE + OVERLAY_CLEAR,
 		left: OVERLAY_EDGE + OVERLAY_CLEAR,
-	});
+	};
 	let fitBounds = $state.raw<{ minX: number; minY: number; maxX: number; maxY: number }>({
 		minX: 0,
 		minY: 0,
@@ -154,13 +168,10 @@
 	});
 	let grid = $state.raw<SpatialGrid | null>(null); // uniform bucket index for hover
 
-	let pointSize = $state(0); // 0 = auto
-	let filterAlpha = $state(DIM_ALPHA); // 0..160 — opacity of EXCLUDED points (search-filtered OR lasso-not-selected)
 	// Derived straight from the store — the selection is also cleared OUTSIDE this
 	// component (routes/+page, the workflow Atlas modal), so a manual copy desyncs.
 	const selectionCount = $derived(crossFilter.selectedIds.size);
 	let tableLoading = $state(false);
-	let mode = $state<'lasso' | 'pan'>('lasso');
 
 	// hover popover
 	let hoverIndex = $state<number | null>(null);
@@ -169,16 +180,14 @@
 	let hoverX = $state(0);
 	let hoverY = $state(0);
 	let mapEl = $state<HTMLDivElement | null>(null);
-	let toolbarEl = $state<HTMLDivElement | null>(null);
 	let legendEl = $state<HTMLDivElement | null>(null);
-	let statusEl = $state<HTMLDivElement | null>(null);
 
-	/** The overlays drawn over the map (the toolbar, the legend, the status bar), in css px from the map's top left:
-	 *  read when the pictures are laid out, so no picture is drawn under one. */
+	/** The overlays drawn over the map (the legend), in css px from the map's top left: read when the pictures are laid
+	 *  out, so no picture is drawn under one. */
 	function obstacles(): { left: number; top: number; width: number; height: number }[] {
 		const origin = mapEl?.getBoundingClientRect();
 		if (!origin) return [];
-		const overlays = [toolbarEl, statusEl, ...(legendEl ? [...legendEl.children] : [])];
+		const overlays = legendEl ? [...legendEl.children] : [];
 		return overlays.flatMap((el) => {
 			const box = el?.getBoundingClientRect();
 			return box && box.width > 0 && box.height > 0
@@ -196,6 +205,7 @@
 
 	// scatter size
 	let mapW = $state(0);
+	const legendBeside = $derived(mapW >= LEGEND_BESIDE_PX);
 	let mapH = $state(0);
 
 	// theme follows the app's theme button (toggles `.dark` on <html>)
@@ -236,6 +246,13 @@
 	/** Whether the camera's extent is what the points arrived so far bound (a manifest with no boxes), refitted to as
 	 *  more arrive until the reader moves it. */
 	let fitGrows = $state(false);
+	/** When the read behind what the map shows began: a space's load (its manifest, then its chunks), or the first
+	 *  fetch of chunks a moved view wants, kept until the last of those arrives and is shown; null while none is out.
+	 *  `readMs` is how long that read took to the latest arrival shown, for the panel's footer. */
+	let askedAt: number | null = null;
+	/** The chunk fetches in flight: the read is over when none is and every arrival is shown. */
+	let fetching = 0;
+	let readMs = $state<number | null>(null);
 	/** How many points the space holds, where it is drawn from its sample: the rows the sample was drawn from. */
 	let sampledOf = $state<number | null>(null);
 	/** The pause after the view moves before a sampled space's detail follows it: a pan or a zoom is many views in a row,
@@ -372,6 +389,7 @@
 	 *  table no longer lists), never reusing the answer it had. */
 	async function load(space: AtlasSpace, again = false, refound = false): Promise<void> {
 		const seq = ++loadSeq;
+		askedAt = performance.now();
 		// The dot pipeline compiles while the reads below wait, not in the frame that first draws (`pipelines.ts`).
 		compileAhead(dotProgram);
 		// Finding a shown space's chunks again keeps the map (and its camera) on screen meanwhile.
@@ -406,14 +424,26 @@
 			}
 			fitGrows = grows;
 			show(assembly, universe, box);
+			if (askedAt !== null) readMs = performance.now() - askedAt;
 			sampledOf = assembly.sampled ? assembly.manifest.count : null;
 			// A selection the same points kept is listed again; a new universe starts with none.
 			if (crossFilter.hasSelection) void loadTableForIndices([...crossFilter.selectedIds]);
 			else onSelectionHits?.(Rows.empty(), 0);
+			const fetchChunk = atlasChunk(view.id, space);
 			const next = new ChunkReader(
 				'atlas-chunk',
 				assembly.manifest.chunks,
-				atlasChunk(view.id, space),
+				// The read is timed from the first fetch it starts, not from when the view moved: a pan that wants no new
+				// chunk starts no read, and one that does is timed from its first fetch to its last arrival shown.
+				async (ref, signal) => {
+					askedAt ??= performance.now();
+					fetching += 1;
+					try {
+						return await fetchChunk(ref, signal);
+					} finally {
+						fetching -= 1;
+					}
+				},
 				(ref, entry) => {
 					if (reader !== next) return;
 					let range: [number, number] | null;
@@ -442,7 +472,9 @@
 						if (reader !== next || ranges.length === 0) return;
 						lastArrivalShown = performance.now();
 						showArrived(assembly, universe, ranges);
+						if (askedAt !== null) readMs = lastArrivalShown - askedAt;
 						if (arrivedRanges.length > 0) arrivalTask = setTimeout(showNext, 0);
+						else if (fetching === 0) askedAt = null;
 					};
 					arrivalTask ??= setTimeout(
 						showNext,
@@ -464,6 +496,8 @@
 			shownUniverse = universe;
 			if (assembly.sampled) followView(assembly, next, universe);
 			else next.want(inView);
+			// A space whose view wants no chunk is read whole with its manifest.
+			if (fetching === 0) askedAt = null;
 		} catch (e) {
 			if (seq !== loadSeq) return;
 			pts = null;
@@ -561,7 +595,7 @@
 		void load(shown);
 	});
 
-	async function switchSpace(space: AtlasSpace): Promise<void> {
+	export async function switchSpace(space: AtlasSpace): Promise<void> {
 		if (space === crossFilter.space) return;
 		if (spaceTabs.find((t) => t.value === space)?.disabled) return; // gated until built
 		crossFilter.setSpace(space);
@@ -754,15 +788,6 @@
 	const pictures = $derived(thumbSource(view));
 	/** Whether the switch is on: only for a dataset that has pictures to show. */
 	const picturesOn = $derived(pictures.role !== null && crossFilter.picturesOn(view.id));
-	/** Where the pictures are drawn, as the placement control offers it. */
-	const placementTabs: readonly { value: ThumbPlacement; label: string; title: string }[] = [
-		{ value: 'grid', label: 'Grid', title: 'Each picture at its cell’s centre, in a tidy grid' },
-		{
-			value: 'points',
-			label: 'At points',
-			title: 'Each picture at its point’s own position, following the shape of the data',
-		},
-	];
 	/** The scatter's input while the switch is on: each point's picture is read from what the points carry. */
 	const thumbs = $derived.by((): ThumbsInput | null => {
 		const source = pictures;
@@ -858,12 +883,6 @@
 		opts.push({ value: 'none', label: 'None' });
 		return opts;
 	});
-	const colorValues = $derived(new Set(colorOptions.map((o) => o.value as string)));
-
-	// Toolbar: the size/opacity sliders live in a ⚙ popover to keep the bar clean.
-	let showSettings = $state(false);
-	/** Whether the legend shows on a narrow map, where it is a toggle (always shown when wide). */
-	let legendOpen = $state(false);
 
 	// Space tabs come from the descriptor's declared atlas spaces (DRY the
 	// segmented toggle). The first declared space stays selectable; the rest are
@@ -911,7 +930,7 @@
 		);
 	}
 
-	// ── load the table for a set of indices (1000-cap; full set stays in store) ─
+	// ── load the table for a set of indices (capped; the full set stays in store) ─
 	// Resolved by stable `_rowid` (one per point from /points) — the backend takes
 	// exactly these rows, so even a max-size selection lists in a few hundred ms.
 	async function loadTableForIndices(idx: number[]): Promise<void> {
@@ -932,7 +951,7 @@
 			return;
 		}
 		const ids = idx
-			.slice(0, 1000)
+			.slice(0, MAP_ROWS_MAX)
 			.map((i) => rowids[i])
 			.filter((r): r is number => r !== undefined);
 		tableLoading = true;
@@ -1029,12 +1048,12 @@
 		await loadTableForIndices(idx);
 	}
 
-	function clearSelection(): void {
+	export function clearSelection(): void {
 		crossFilter.clearSelection();
 		onSelectionHits?.(Rows.empty(), 0);
 	}
 
-	function seedSearch(): void {
+	export function seedSearch(): void {
 		const rowids = pts?.rowid;
 		if (!rowids) return;
 		const ids = [...crossFilter.selectedIds]
@@ -1070,6 +1089,45 @@
 	});
 
 	const legendMode = $derived(crossFilter.colorBy);
+
+	// What the panel's toolbar and footer say of the map, handed up as a value whenever it changes: the panel draws its
+	// own tools from it (`AtlasTools.svelte`), so nothing the map owns is drawn after it is gone.
+	const drawing = $derived(hasAtlas && !error && pts !== null && !unbuilt && !gpuReason);
+	const mapState = $derived.by((): AtlasMapState => {
+		const total = pts?.total ?? pts?.count ?? 0;
+		return {
+			drawing,
+			spaceTabs,
+			colorOptions,
+			pictures,
+			picturesOn,
+			selectionCount,
+			tableLoading,
+			legendBeside,
+			footer: drawing
+				? {
+						shown: `${arrived < total ? `${arrived.toLocaleString()} of ` : ''}${counted(total, 'point')}${
+							selectionCount > 0
+								? ` · ${selectionCount.toLocaleString()} selected${sampledOf !== null ? ' of the points drawn' : ''}`
+								: ''
+						}`,
+						cut: bothCuts(
+							sampledOf !== null
+								? {
+										text: `Drawn from a sample of ${counted(sampledOf, 'point')}`,
+										detail: `A sample of the ${counted(sampledOf, 'point')} is drawn; zoom in and the points in view fill in. A selection counts the points drawn.`,
+									}
+								: null,
+							selectionListed(MAP_ROWS_MAX, selectionCount, SEND_TASK_CAP),
+						),
+						ms: readMs,
+						settling: arrived < total,
+					}
+				: null,
+		};
+	});
+	$effect(() => onstate?.(mapState));
+	$effect(() => () => onstate?.(null));
 </script>
 
 {#if !hasAtlas}
@@ -1165,193 +1223,8 @@
 
 			<AtlasTooltip {pts} index={hoverIndex} standsFor={hoverStandsFor} x={hoverX} y={hoverY} />
 
-			<!-- toolbar -->
-			<div
-				bind:this={toolbarEl}
-				bind:offsetHeight={toolbarH}
-				class="border-border bg-card/85 absolute top-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 rounded-lg border p-1 text-xs shadow-sm backdrop-blur"
-			>
-				<span class="text-muted-foreground px-1.5"
-					>{arrived < (pts.total ?? pts.count) ? `${arrived.toLocaleString()} of ` : ''}{(
-						pts.total ?? pts.count
-					).toLocaleString()} pts</span
-				>
-				{#if sampledOf !== null}
-					<span
-						class="bg-muted text-muted-foreground rounded px-1.5 py-0.5"
-						data-atlas-sample={sampledOf}
-						title={`A sample of ${sampledOf.toLocaleString()} points is shown; zoom in and the points in view fill in`}
-						>sample</span
-					>
-				{/if}
-
-				<!-- projection space (segmented) -->
-				<div class="border-border flex items-center gap-0.5 rounded-lg border p-0.5">
-					{#each spaceTabs as t (t.value)}
-						<Button
-							variant={crossFilter.space === t.value ? 'secondary' : 'ghost'}
-							size="xs"
-							class={crossFilter.space === t.value ? '' : 'text-muted-foreground'}
-							aria-pressed={crossFilter.space === t.value}
-							disabled={t.disabled}
-							title={t.title}
-							onclick={() => switchSpace(t.value)}
-						>
-							{t.label}
-						</Button>
-					{/each}
-				</div>
-
-				<!-- tool: lasso / pan (segmented, icon-only) -->
-				<div class="border-border flex items-center gap-0.5 rounded-lg border p-0.5">
-					<Button
-						variant={mode === 'lasso' ? 'secondary' : 'ghost'}
-						size="icon-xs"
-						title="Lasso — drag to select a region"
-						aria-label="Lasso select"
-						aria-pressed={mode === 'lasso'}
-						onclick={() => (mode = 'lasso')}
-					>
-						<Lasso />
-					</Button>
-					<Button
-						variant={mode === 'pan' ? 'secondary' : 'ghost'}
-						size="icon-xs"
-						title="Pan — drag to move (or shift / middle-drag in any mode; scroll to zoom)"
-						aria-label="Pan"
-						aria-pressed={mode === 'pan'}
-						onclick={() => (mode = 'pan')}
-					>
-						<Hand />
-					</Button>
-				</div>
-
-				<!-- pictures: each point drawn as its own item's picture where it is large enough on screen -->
-				<GatedAction
-					allowed={pictures.role !== null}
-					action="Show pictures"
-					reason={pictures.role === null ? pictures.reason : ''}
-				>
-					<Button
-						variant={picturesOn ? 'secondary' : 'ghost'}
-						size="icon-xs"
-						title={pictures.role === 'frame'
-							? 'Pictures — draw each point as its chunk’s frame where there is room'
-							: 'Pictures — draw each point as its document’s thumbnail where there is room'}
-						aria-label="Show pictures"
-						aria-pressed={picturesOn}
-						onclick={() => crossFilter.setPictures(view.id, !picturesOn)}
-					>
-						<Images />
-					</Button>
-				</GatedAction>
-				{#if picturesOn}
-					<!-- where the pictures are drawn: a tidy grid, or at their points, following the data's shape -->
-					<div
-						role="group"
-						aria-label="Picture placement"
-						class="border-border flex items-center gap-0.5 rounded-lg border p-0.5"
-					>
-						{#each placementTabs as t (t.value)}
-							<Button
-								variant={crossFilter.picturePlacement === t.value ? 'secondary' : 'ghost'}
-								size="xs"
-								class={crossFilter.picturePlacement === t.value ? '' : 'text-muted-foreground'}
-								aria-pressed={crossFilter.picturePlacement === t.value}
-								title={t.title}
-								onclick={() => (crossFilter.picturePlacement = t.value)}
-							>
-								{t.label}
-							</Button>
-						{/each}
-					</div>
-				{/if}
-
-				<!-- colour by: a function binding straight to the singleton — the design-system
-             Select binds a plain string, so the setter narrows it to the store's
-             ColorBy union at the boundary (no shadow $state to clobber the
-             persisted value on remount). -->
-				<Select
-					bind:value={
-						() => crossFilter.colorBy,
-						(v) => {
-							if (colorValues.has(v)) crossFilter.colorBy = v;
-						}
-					}
-					options={colorOptions}
-					ariaLabel="Colour points by"
-				/>
-
-				<!-- The legend, behind a toggle where the map is too narrow to hold it beside the toolbar. -->
-				<Button
-					variant={legendOpen ? 'secondary' : 'ghost'}
-					size="xs"
-					class="@2xl:hidden"
-					aria-pressed={legendOpen}
-					onclick={() => (legendOpen = !legendOpen)}
-				>
-					Legend
-				</Button>
-
-				<!-- display settings (point size, filtered opacity) -->
-				<div class="relative">
-					<Button
-						variant={showSettings ? 'secondary' : 'ghost'}
-						size="icon-sm"
-						title="Display settings"
-						aria-label="Display settings"
-						aria-pressed={showSettings}
-						onclick={() => (showSettings = !showSettings)}
-					>
-						<Settings2 />
-					</Button>
-					{#if showSettings}
-						<button
-							type="button"
-							aria-label="Close settings"
-							class="fixed inset-0 z-10 cursor-default"
-							onclick={() => (showSettings = false)}
-						></button>
-						<div
-							class="border-border bg-popover text-popover-foreground absolute top-full left-0 z-20 mt-1 flex w-56 flex-col gap-3 rounded-lg border p-3 text-xs shadow-md"
-						>
-							<label class="block">
-								<span class="text-muted-foreground mb-1 flex items-center justify-between">
-									Point size <span class="font-mono">{pointSize === 0 ? 'auto' : pointSize}</span>
-								</span>
-								<input
-									type="range"
-									min="0"
-									max="20"
-									step="0.5"
-									bind:value={pointSize}
-									class="accent-primary w-full"
-								/>
-							</label>
-							<label class="block">
-								<span class="text-muted-foreground mb-1 flex items-center justify-between">
-									Dimmed opacity <span class="font-mono">{filterAlpha}</span>
-								</span>
-								<input
-									type="range"
-									min="0"
-									max="160"
-									step="1"
-									bind:value={filterAlpha}
-									class="accent-primary w-full"
-								/>
-								<span class="text-muted-foreground mt-0.5 block text-[0.7rem]">
-									How visible excluded points are — search-filtered or not in the lasso/cluster
-									selection (left = hidden).
-								</span>
-							</label>
-						</div>
-					{/if}
-				</div>
-			</div>
-
-			<!-- legend / distribution (clickable → select); below the toolbar on a narrow map -->
-			<div bind:this={legendEl} class={[legendOpen ? 'contents' : 'hidden', '@2xl:contents']}>
+			<!-- legend / distribution (clickable → select); behind the toolbar's Legend on a narrow map -->
+			<div bind:this={legendEl} class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
 				<AtlasLegend
 					{legendMode}
 					{clusterRows}
@@ -1367,49 +1240,6 @@
 					onToggleHidden={(code) => crossFilter.toggleHidden(hiddenLabelOf(code, modeLabels))}
 					onShowAll={() => crossFilter.showAll()}
 				/>
-			</div>
-
-			<!-- selection status + actions -->
-			<div
-				bind:this={statusEl}
-				bind:offsetHeight={statusH}
-				class="border-border bg-card/85 absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-lg border p-1 pl-2 text-xs shadow-sm backdrop-blur"
-			>
-				{#if tableLoading}
-					<Loader2 class="text-muted-foreground size-3.5 animate-spin" />
-				{/if}
-				{#if selectionCount > 0}
-					<span class="text-foreground" data-atlas-selection
-						>{selectionCount.toLocaleString()} selected{sampledOf !== null
-							? ` of the points shown, a sample of ${sampledOf.toLocaleString()}`
-							: ''}</span
-					>
-					{#if selectionCount > 1000}
-						<span class="text-muted-foreground">· table shows 1000</span>
-					{/if}
-					<Button
-						variant="outline"
-						size="xs"
-						onclick={seedSearch}
-						title="Open this map selection as the full results list (paging, rerank, table/grid views)"
-					>
-						Show as results
-					</Button>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						onclick={clearSelection}
-						title="Clear selection"
-						aria-label="Clear selection"
-					>
-						<X />
-					</Button>
-				{:else}
-					<Lasso class="text-muted-foreground size-3.5" />
-					<span class="text-muted-foreground"
-						>drag to lasso · click a legend to select · click a point to play · scroll to zoom</span
-					>
-				{/if}
 			</div>
 		{/if}
 	</div>

@@ -25,6 +25,7 @@ import {
 import { activeView } from '@workbench/explorer-api/descriptor';
 import { graphEntity, graphMatches, graphSubgraph, runCypher } from '#lib/api/graph.api.ts';
 import { reading } from '#lib/api/reading.ts';
+import { timed, timedRead } from '#lib/reads.svelte.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { failureText } from '#lib/failure.ts';
@@ -42,7 +43,6 @@ class GraphExplorer {
 	loading = $state(false);
 	/** Why the last subgraph or entity could not be read. */
 	failure = $state<{ what: string; detail: string } | null>(null);
-	showHelp = $state(false);
 
 	searchQ = $state('');
 	matches = $state.raw<GraphMatch[]>([]);
@@ -52,6 +52,9 @@ class GraphExplorer {
 	cypherOpen = $state(false);
 	cypherResult = $state.raw<GraphCypherResponse | null>(null);
 	cypherRunning = $state(false);
+	/** How long the read of the graph shown took, and the console's last query; null while none has. */
+	readMs = $state<number | null>(null);
+	cypherMs = $state<number | null>(null);
 
 	detail = $state.raw<GraphEntityResponse | null>(null);
 	/** Whether the selected entity's panel is open; closing it keeps the selection. */
@@ -107,6 +110,8 @@ class GraphExplorer {
 		this.cypherOpen = false;
 		this.cypherResult = null;
 		this.cypherRunning = false;
+		this.readMs = null;
+		this.cypherMs = null;
 		this.detail = null;
 		this.detailOpen = false;
 		this.selectedId = entity;
@@ -147,13 +152,11 @@ class GraphExplorer {
 		this.loading = true;
 		this.failure = null;
 		try {
-			const sub = await graphSubgraph({
-				dataset,
-				at: reading.at(dataset),
-				entityId: null,
-				limit: 120,
-			});
+			const { value: sub, ms } = await timedRead(
+				graphSubgraph({ dataset, at: reading.at(dataset), entityId: null, limit: 120 }),
+			);
 			if (mine !== this.#loadSeq) return;
+			this.readMs = ms;
 			this.selectedId = null;
 			this.detail = null;
 			this.detailOpen = false;
@@ -181,11 +184,13 @@ class GraphExplorer {
 		this.loading = true;
 		this.failure = null;
 		try {
-			const [sub, d] = await Promise.all([
-				graphSubgraph({ dataset, at: reading.at(dataset), entityId: id, limit: 60 }),
-				graphEntity({ dataset, at: reading.at(dataset), entityId: id }),
+			// The two reads run at once: what is shown took as long as the slower.
+			const [{ value: sub, ms: subMs }, { value: d, ms: entityMs }] = await Promise.all([
+				timedRead(graphSubgraph({ dataset, at: reading.at(dataset), entityId: id, limit: 60 })),
+				timedRead(graphEntity({ dataset, at: reading.at(dataset), entityId: id })),
 			]);
 			if (mine !== this.#loadSeq) return;
+			this.readMs = subMs === null || entityMs === null ? null : Math.max(subMs, entityMs);
 			this.selectedId = id;
 			this.detail = d;
 			this.detailOpen = true;
@@ -203,11 +208,12 @@ class GraphExplorer {
 		}
 	}
 
-	/** The results list the rows that name the entity, and the Results panel comes in front. */
+	/** The results list the rows that name the entity, within the filters set (the topic among them), and the Results
+	 *  panel comes in front. */
 	#searchFor(name: string): void {
 		const view = activeView();
 		if (!view.hasMode('fts')) return;
-		explore.apply({ ...explore.spec, q: name, topic: undefined, image: undefined, mode: 'fts' });
+		explore.apply({ ...explore.spec, q: name, image: undefined, mode: 'fts' });
 		// A maximized graph lists the rows itself, as the page it stands in for did.
 		if (dockControl.maximized !== 'graph') dockControl.reveal('results');
 	}
@@ -258,9 +264,10 @@ class GraphExplorer {
 		this.view = 'table';
 		this.cypherRunning = true;
 		const mine = ++this.#cypherSeq;
-		const res = await runCypher(dataset, q);
+		const { value: res, ms } = await timed(() => runCypher(dataset, q));
 		if (mine !== this.#cypherSeq) return;
 		this.cypherRunning = false;
+		this.cypherMs = ms;
 		// A refused or unreachable console call shows in the table as the result's own error.
 		this.cypherResult = res.ok
 			? res.data

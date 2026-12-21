@@ -7,6 +7,7 @@
 	import { Columns3 } from '@lucide/svelte';
 	import { Popover } from 'bits-ui';
 	import { Button, buttonVariants } from '@ui-kit/core';
+	import FitTip from '#lib/dock/FitTip.svelte';
 
 	type Props = {
 		columns: readonly { key: string; label: string }[];
@@ -18,13 +19,18 @@
 </script>
 
 <Popover.Root>
-	<Popover.Trigger
-		class={buttonVariants({ variant: 'outline', size: 'sm' })}
-		title="Choose the table's columns"
-	>
-		<Columns3 />
-		<span class="sr-only @2xl:not-sr-only">Columns</span>
-	</Popover.Trigger>
+	<FitTip tip="Choose the table's columns">
+		{#snippet control(props)}
+			<Popover.Trigger
+				{...props}
+				class={buttonVariants({ variant: 'ghost', size: 'xs' })}
+				aria-label="Columns"
+			>
+				<Columns3 />
+				<span data-fit-word>Columns</span>
+			</Popover.Trigger>
+		{/snippet}
+	</FitTip>
 	<Popover.Portal>
 		<Popover.Content
 			sideOffset={6}

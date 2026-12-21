@@ -1,12 +1,6 @@
 <script lang="ts">
-	// The search-bar `?` — a small popover with click-to-run examples + tips that
-	// make search easier.
-	//
-	// It used to end with a link to a /guide page: 2 091 lines of prose about how search works.
-	// That page was already gone from the SIDEBAR (nav.ts: "documentation is not an area of the
-	// corpus"), leaving this popover as its only entrance, and the whole route was deleted with it.
-	// What survives is what earned its place — examples you can CLICK TO RUN, next to the box you
-	// would type them into.
+	// The Results panel's Help, in its More menu: what the chosen mode does, and examples that are one click from the
+	// search box, kept beside the box they fill rather than on a page of prose about how search works.
 	import { Popover } from 'bits-ui';
 	import { HelpCircle, Image as ImageIcon } from '@lucide/svelte';
 	import { buttonVariants } from '@ui-kit/core';
@@ -14,10 +8,12 @@
 	type Example = { label: string; example: string; explain: string };
 	type Props = {
 		examples: Record<string, Example>;
+		/** What the chosen mode does, in a sentence. */
+		summary: string;
 		/** Called when the user clicks an example row — fires (key, example). */
 		onpick?: (key: string, example: string) => void;
 	};
-	let { examples, onpick }: Props = $props();
+	let { examples, summary, onpick }: Props = $props();
 
 	let open = $state(false);
 
@@ -29,11 +25,11 @@
 
 <Popover.Root bind:open>
 	<Popover.Trigger
-		class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
-		title="Examples & tips"
-		aria-label="Examples and tips"
+		class={buttonVariants({ variant: 'ghost', size: 'xs' })}
+		title="What each search mode does, with examples"
 	>
 		<HelpCircle />
+		<span>Help</span>
 	</Popover.Trigger>
 	<Popover.Portal>
 		<Popover.Content
@@ -42,6 +38,7 @@
 			sideOffset={6}
 			class="border-border bg-popover text-popover-foreground z-50 w-[min(92vw,400px)] rounded-lg border p-3 text-xs shadow-md"
 		>
+			<p class="text-muted-foreground mb-2">{summary}</p>
 			<div class="text-foreground mb-1.5 font-medium">Try an example</div>
 			<div class="grid gap-0.5">
 				{#each Object.entries(examples) as [key, info] (key)}
@@ -66,7 +63,8 @@
 			>
 				<ImageIcon class="mt-0.5 size-3.5 shrink-0" />
 				<span
-					><strong class="text-foreground">Attach an image</strong> (📎 or drag in) to add a visual pass.</span
+					><strong class="text-foreground">Attach an image</strong> (Image, or drop one on the search)
+					to add a visual pass.</span
 				>
 			</div>
 		</Popover.Content>

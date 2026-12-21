@@ -1,87 +1,21 @@
 <script lang="ts">
-	// Chrome on the design system, @ui-kit/core (Button, Select, Input).
+	/**
+	 * The Results panel's search, one row: the mode, the query (two in Hybrid), an attached image, and Search. Its dials
+	 * are `dials`, which the toolbar's Settings and Help share; the filters are the toolbar's Filters, on `spec`.
+	 */
 	import { Button } from '@ui-kit/core';
+	import FitItem from '#lib/dock/FitItem.svelte';
+	import FitTip from '#lib/dock/FitTip.svelte';
 	import { Select } from '@ui-kit/core/select';
 	import { Input } from '@ui-kit/core/input';
 	import type { SelectOption } from '@ui-kit/core/select';
-	import FilterPopover from '#lib/explore/components/filter-popover.svelte';
-	import HelpPopover from '#lib/explore/components/help-popover.svelte';
-	import SearchSettings from '#lib/explore/components/search-settings.svelte';
-	import { activeView, type SearchSpec, type SearchMode } from '@workbench/explorer-api';
-	import { untrack, type Snippet } from 'svelte';
+	import { activeView } from '@workbench/explorer-api';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
-	import { Paperclip, Search, X, ImagePlus } from '@lucide/svelte';
+	import type { SearchDials } from '#lib/explore/search-dials.svelte.ts';
+	import { Paperclip, Search, X } from '@lucide/svelte';
 	import { on } from 'svelte/events';
 
-	type Props = {
-		spec: SearchSpec;
-		onsubmit?: (spec: SearchSpec) => void;
-		/** Bump when the spec was replaced EXTERNALLY (SavedViews apply, deep links):
-		 *  the bar re-adopts the spec into its dials. Echoes of the bar's own submit
-		 *  must NOT bump — adoptSpec is a lossy inverse of buildSpec, so adopting an
-		 *  echo would flip custom vector-space/image modes and reset latent dials. */
-		adoptSignal?: number;
-		/** The hosting panel's own actions, at the end of the bar's one row of controls. */
-		actions?: Snippet;
-	};
-	let { spec = $bindable(), onsubmit, adoptSignal = 0, actions }: Props = $props();
-
-	/**
-	 * `kind` (Keyword | Vector | Hybrid) maps to the backend mode; `style`
-	 * (loose | phrase | fuzzy) only matters when keyword is involved. Both are
-	 * plain strings so they bind cleanly to the shadcn Select/RadioGroup.
-	 * Internal values stay 'meaning'/'both' to map onto modes semantic/hybrid.
-	 */
-	let kind = $state<string>('keyword');
-	// For the Scene kind: search the caption field by meaning (vector) or keyword (BM25).
-	let sceneMethod = $state<string>('vector');
-	let style = $state<string>('loose');
-	let rerank = $state(false);
-	let rerankN = $state('20');
-	let resultN = $state('100');
-	// Hybrid blend: 0 = pure FTS, 100 = pure vector; null = parameter-free RRF.
-	let weightPct = $state<number | null>(null);
-	let q = $state('');
-	// Optional separate text for the VECTOR leg of hybrid; falls back to `q`.
-	let qVec = $state('');
-	let imageFile = $state<File | null>(null);
-
-	/** The ONE spec→locals mapping — at init and whenever the spec is replaced
-	 *  externally (SavedViews apply, deep links, atlas flows), so the bar always shows
-	 *  what will actually run. Replaces the parent's old force-remount hack. */
-	function adoptSpec(s: SearchSpec): void {
-		kind =
-			s.mode === 'semantic'
-				? 'meaning'
-				: s.mode === 'scene' || s.mode === 'scene_fts'
-					? 'scene'
-					: s.mode === 'fts'
-						? 'keyword'
-						: 'both';
-		sceneMethod = s.mode === 'scene_fts' ? 'fts' : 'vector';
-		style = s.phrase ? 'phrase' : s.fuzziness === 2 ? 'fuzzy' : 'loose';
-		rerank = s.rerank ?? false;
-		rerankN = String(s.rerankN ?? 20);
-		resultN = String(s.n ?? 100);
-		weightPct = s.weight === undefined || s.weight === null ? null : Math.round(s.weight * 100);
-		q = s.q;
-		qVec = s.qVec ?? '';
-		imageFile = s.image ?? null;
-	}
-	adoptSpec(spec);
-
-	// Resync ONLY when the parent signals an external replacement. Value-based echo
-	// detection is inherently ambiguous (applying a saved view identical to the last
-	// submit looks exactly like the submit's own echo), so the signal is explicit.
-	// `untrack` keeps `spec` out of the effect's deps — echoes never re-run it.
-	// Initial value IS the intent (baseline at mount) — untrack documents that.
-	let lastSignal = untrack(() => adoptSignal);
-	$effect(() => {
-		if (adoptSignal !== lastSignal) {
-			lastSignal = adoptSignal;
-			untrack(() => adoptSpec(spec));
-		}
-	});
+	let { dials, onsubmit }: { dials: SearchDials; onsubmit: () => void } = $props();
 
 	// Title-case a raw vector-space key for a dial label ('audio' → 'Audio',
 	// 'frame_caption' → 'Frame Caption').
@@ -127,68 +61,27 @@
 	// The first declared IMAGE-embedding space (any key — not just `visual`) — an
 	// image-only query runs this mode, and its presence gates the Image attach
 	// affordance below. So an image embedding under any name still gets upload.
-	const imageSpace = $derived(activeView().vectorSpaces.find((s) => s.encoder === 'image') ?? null);
-	const hasVisual = $derived(imageSpace !== null);
+	const hasVisual = $derived(activeView().vectorSpaces.some((s) => s.encoder === 'image'));
 
 	// Keep `kind` valid if the dataset doesn't offer the current mode — or if the deployment stopped being
 	// able to serve it (the encoder went down while a vector mode was selected). Falls back to the first
 	// SELECTABLE option, so it cannot land on a disabled one.
 	$effect(() => {
 		const usable = kindOptions.filter((o) => !o.disabled);
-		if (usable.length > 0 && !usable.some((o) => o.value === kind)) {
-			kind = usable[0]!.value;
+		if (usable.length > 0 && !usable.some((o) => o.value === dials.kind)) {
+			dials.kind = usable[0]!.value;
 		}
 	});
 
 	let imagePreview: string | null = $state(null);
 	$effect(() => {
-		if (imageFile) {
-			const url = URL.createObjectURL(imageFile);
+		if (dials.imageFile) {
+			const url = URL.createObjectURL(dials.imageFile);
 			imagePreview = url;
 			return () => URL.revokeObjectURL(url);
 		}
 		imagePreview = null;
 	});
-
-	/** Derive backend SearchMode from the dial + image-attach state. */
-	function buildSpec(): SearchSpec {
-		let mode: SearchMode;
-		const keywordInvolved = kind === 'keyword' || kind === 'both';
-		const hasText = q.trim() !== '' || qVec.trim() !== '';
-		// Image + any text → 3-way "all" (FTS + text-vector + frame-vector). Image
-		// alone → visual. Otherwise the dial decides.
-		if (imageFile && hasText) mode = 'all';
-		else if (imageFile) mode = imageSpace?.key ?? 'visual';
-		else if (kind === 'meaning') mode = 'semantic';
-		else if (kind === 'scene') mode = sceneMethod === 'fts' ? 'scene_fts' : 'scene';
-		else if (kind === 'both') mode = 'hybrid';
-		else if (kind === 'keyword') mode = 'fts';
-		else mode = kind; // a raw vector-space key — a new embedding searched by its own mode
-		return {
-			q: q.trim(),
-			qVec: qVec.trim() || undefined,
-			mode,
-			phrase: keywordInvolved && style === 'phrase',
-			fuzziness: keywordInvolved && style === 'fuzzy' ? 2 : 0,
-			rerank,
-			rerankN: rerank ? Number(rerankN) : undefined,
-			weight: kind === 'both' && weightPct !== null ? weightPct / 100 : undefined,
-			n: Number(resultN) || 30,
-			image: imageFile,
-			// Filter fields are owned by <FilterPopover> on `spec` — pass them
-			// through so a new search keeps the active filters (the old buildSpec
-			// dropped `where`/`prefilter`, silently discarding the SQL filter).
-			filters: spec.filters,
-			where: spec.where,
-			prefilter: spec.prefilter,
-		};
-	}
-
-	function submit() {
-		const next = buildSpec();
-		spec = next;
-		onsubmit?.(next);
-	}
 
 	let fileInput = $state<HTMLInputElement | null>(null);
 
@@ -197,7 +90,7 @@
 		const onDrop = (e: DragEvent) => {
 			e.preventDefault();
 			const f = e.dataTransfer?.files?.[0];
-			if (hasVisual && f && f.type.startsWith('image/')) imageFile = f;
+			if (hasVisual && f && f.type.startsWith('image/')) dials.imageFile = f;
 		};
 		const offDragOver = on(node, 'dragover', onDragOver);
 		const offDrop = on(node, 'drop', onDrop);
@@ -207,205 +100,110 @@
 		};
 	}
 
-	// Help popover examples — also reused as plain-language summary copy.
-	const examples = {
-		keyword: {
-			label: 'Keyword',
-			example: 'harbour',
-			explain:
-				'Match rows that CONTAIN your words, in any order. The index stems words in the language the dataset declares, so inflections match too.',
-		},
-		phrase: {
-			label: 'Phrase',
-			example: 'harbour master',
-			explain: 'Words must appear in this EXACT order, side by side.',
-		},
-		fuzzy: {
-			label: 'Fuzzy',
-			example: 'harbuor',
-			explain:
-				'Like Keyword but allows up to 2 letter typos per word — useful when unsure of spelling.',
-		},
-		meaning: {
-			label: 'Vector',
-			example: 'shipping',
-			explain:
-				'Vector search: finds rows that are ABOUT the topic, even without those exact words.',
-		},
-		both: {
-			label: 'Hybrid',
-			example: 'ships at dawn',
-			explain: 'Run Keyword (FTS) AND Vector together, fuse the rankings. Recommended default.',
-		},
-		scene: {
-			label: 'Scene',
-			example: 'people holding signs',
-			explain:
-				'Searches the caption written for each FRAME: finds items by what is visible, described in words. Complements Image search, which matches the pixels.',
-		},
-	} satisfies Record<string, { label: string; example: string; explain: string }>;
-
 	/** Placeholder for the single query box (non-hybrid modes). */
 	const singlePlaceholder = $derived(
-		kind === 'scene'
+		dials.kind === 'scene'
 			? "Describe what's on screen…"
-			: kind === 'meaning'
+			: dials.kind === 'meaning'
 				? 'Search by meaning…'
 				: 'Search this dataset…',
 	);
-
-	/** Single-line summary that always reflects the current setting. */
-	const summary = $derived.by(() => {
-		if (imageFile) {
-			if (kind === 'meaning' || kind === 'both')
-				return 'Image + your text → fused over transcript meaning AND visually similar frames.';
-			return 'Image only → finds visually similar frames. (Switch to Vector or Hybrid to also use your text.)';
-		}
-		if (kind === 'scene') return examples.scene.explain;
-		if (kind === 'meaning') return examples.meaning.explain;
-		if (kind === 'both')
-			return `Hybrid — ${examples.keyword.explain} PLUS ${examples.meaning.explain}`;
-		if (style === 'phrase') return examples.phrase.explain;
-		if (style === 'fuzzy') return examples.fuzzy.explain;
-		return examples.keyword.explain;
-	});
 </script>
 
-<!-- One row of icon controls, labelled in words only in a wide panel (the accessible names stay
-     either way), and the help line only where it fits whole: the panel's width decides, not the
-     window's (CSS container queries on the Results panel). -->
-<div class="px-3 py-2 @lg:px-4 @lg:py-3" {@attach dropZone}>
-	<form
-		class="flex flex-col gap-2.5"
-		onsubmit={(e) => {
-			e.preventDefault();
-			submit();
-		}}
-	>
-		<!-- ── Row A: mode + actions ── -->
-		<div class="flex flex-wrap items-center gap-1 @lg:gap-2">
-			<Select bind:value={kind} options={kindOptions} ariaLabel="Search mode" />
-			<div class="ml-auto flex flex-wrap items-center gap-1 @lg:gap-1.5">
-				{#if hasVisual}
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						title="Attach an image (drag-drop also works) — search by visual similarity"
-						onclick={() => fileInput?.click()}
-					>
-						<Paperclip />
-						<span class="sr-only @2xl:not-sr-only">Image</span>
-					</Button>
-					<input
-						bind:this={fileInput}
-						type="file"
-						accept="image/*"
-						class="hidden"
-						onchange={(e) => {
-							const f = e.currentTarget.files?.[0];
-							if (f && f.type.startsWith('image/')) imageFile = f;
-							e.currentTarget.value = '';
-						}}
-					/>
-				{/if}
-				<SearchSettings
-					bind:resultN
-					bind:rerank
-					bind:rerankN
-					bind:weightPct
-					bind:style
-					bind:sceneMethod
-					{kind}
-				/>
-				<FilterPopover bind:spec onchange={submit} />
-				<HelpPopover
-					{examples}
-					onpick={(key, ex) => {
-						if (key === 'phrase' || key === 'fuzzy') {
-							kind = 'keyword';
-							style = key;
-						} else if (key === 'meaning') kind = 'meaning';
-						else if (key === 'scene') kind = 'scene';
-						else if (key === 'both') {
-							kind = 'both';
-							style = 'loose';
-						} else {
-							kind = 'keyword';
-							style = 'loose';
-						}
-						q = ex;
-					}}
-				/>
-				{@render actions?.()}
-			</div>
-		</div>
-
-		<!-- ── Row B: query input(s) + Search ── -->
-		<!-- Same single row in every mode (consistent height); Hybrid just adds the
-         second input. Labels live in the placeholders so the row never grows. -->
-		{#if kind === 'both'}
-			<div class="flex items-center gap-2">
-				<Input
-					bind:value={q}
-					type="search"
-					data-dataset-search
-					class="h-8 rounded-lg sm:w-52"
-					placeholder="Keyword — exact words"
-					aria-label="Keyword (FTS)"
-				/>
-				<Input
-					bind:value={qVec}
-					type="search"
-					class="h-8 flex-1 rounded-lg sm:max-w-2xl"
-					placeholder="Vector — search by meaning (primary)"
-					aria-label="Vector — search by meaning"
-				/>
-				<Button type="submit">
-					<Search />
-					Search
-				</Button>
-			</div>
+<!-- One row: the panel's search line. Image search also takes a file dropped on it. -->
+<form
+	class="flex w-full min-w-0 items-center gap-1.5"
+	{@attach dropZone}
+	onsubmit={(e) => {
+		e.preventDefault();
+		onsubmit();
+	}}
+>
+	<Select bind:value={dials.kind} options={kindOptions} ariaLabel="Search mode" />
+	<!-- The query keeps a box wide enough to type in: Search gives up its word before the box shrinks to its floor. -->
+	<FitItem id="search-query" steps="truncate:6:96" class="flex-1">
+		{#if dials.kind === 'both'}
+			<Input
+				bind:value={dials.q}
+				type="search"
+				data-dataset-search
+				class="h-7 min-w-0 flex-1 rounded-lg"
+				placeholder="Keyword: exact words"
+				aria-label="Keyword (FTS)"
+			/>
+			<Input
+				bind:value={dials.qVec}
+				type="search"
+				class="h-7 min-w-0 flex-1 rounded-lg"
+				placeholder="Vector: by meaning"
+				aria-label="Vector: search by meaning"
+			/>
 		{:else}
-			<div class="flex items-center gap-2">
-				<Input
-					bind:value={q}
-					type="search"
-					data-dataset-search
-					class="h-8 flex-1 rounded-lg"
-					placeholder={singlePlaceholder}
-				/>
-				<Button type="submit">
-					<Search />
-					Search
-				</Button>
-			</div>
+			<Input
+				bind:value={dials.q}
+				type="search"
+				data-dataset-search
+				class="h-7 min-w-0 flex-1 rounded-lg"
+				placeholder={singlePlaceholder}
+			/>
 		{/if}
-
-		{#if imagePreview && imageFile}
-			<div
-				class="border-border bg-muted flex w-fit items-center gap-2 rounded-lg border py-1 pr-1 pl-1"
+	</FitItem>
+	{#if hasVisual}
+		{#if imagePreview && dials.imageFile}
+			<span
+				class="border-border bg-muted flex shrink-0 items-center gap-1 rounded-md border py-0.5 pr-0.5 pl-0.5"
+				title={dials.imageFile.name}
 			>
-				<img src={imagePreview} alt="" class="h-12 w-auto rounded-md object-cover" />
-				<span class="text-foreground max-w-[12rem] truncate text-xs" title={imageFile.name}>
-					{imageFile.name}
-				</span>
+				<img src={imagePreview} alt="" class="h-5 w-auto rounded-sm object-cover" />
 				<Button
 					variant="ghost"
 					size="icon-xs"
 					title="Remove image"
 					aria-label="Remove image"
-					onclick={() => (imageFile = null)}
+					onclick={() => (dials.imageFile = null)}
 				>
 					<X />
 				</Button>
-			</div>
+			</span>
+		{:else}
+			<FitItem id="search-image" steps="icon:1">
+				<FitTip tip="Attach an image (dropping one works too) to search by visual similarity">
+					{#snippet control(props)}
+						<Button
+							{...props}
+							type="button"
+							variant="ghost"
+							size="xs"
+							aria-label="Image"
+							onclick={() => fileInput?.click()}
+						>
+							<Paperclip />
+							<span data-fit-word>Image</span>
+						</Button>
+					{/snippet}
+				</FitTip>
+			</FitItem>
 		{/if}
-
-		<!-- What the chosen mode does, in full where the panel has the width; the ? menu says it too. -->
-		<div class="text-muted-foreground hidden items-baseline gap-2 text-xs @lg:flex">
-			{#if imageFile}<ImagePlus class="text-primary size-3.5 self-center" />{/if}
-			<span>{summary}</span>
-		</div>
-	</form>
-</div>
+		<input
+			bind:this={fileInput}
+			type="file"
+			accept="image/*"
+			class="hidden"
+			onchange={(e) => {
+				const f = e.currentTarget.files?.[0];
+				if (f && f.type.startsWith('image/')) dials.imageFile = f;
+				e.currentTarget.value = '';
+			}}
+		/>
+	{/if}
+	<FitItem id="search-submit" steps="icon:4">
+		<FitTip tip="Search">
+			{#snippet control(props)}
+				<Button {...props} type="submit" size="xs" aria-label="Search">
+					<Search />
+					<span data-fit-word>Search</span>
+				</Button>
+			{/snippet}
+		</FitTip>
+	</FitItem>
+</form>

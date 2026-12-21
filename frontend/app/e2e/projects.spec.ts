@@ -3,6 +3,7 @@ import { answerBytes, likeTable, rowsOf, tablesOf } from './arrow-answer';
 import { expect, test, callsOf, person, signIn, watchCsp, type Call } from './session';
 import { openScreen } from './rail';
 import { EDGE } from './ports';
+import { footer, shown } from './panel';
 import type { MockIdentity } from './mock-oidc';
 import { SENT_BACK_NOTE, type Elsewhere, type Fault, type WorkElsewhere } from './mock-projects';
 import { FIRST_KEY } from './dpop';
@@ -471,7 +472,8 @@ test('the rows a search answered are sent to a project, labelled, and appear in 
 	await page.goto('/datasets/lake~acme%24letters?project=letters');
 	await page.getByRole('searchbox').fill('harbour');
 	await page.keyboard.press('Enter');
-	await page.getByRole('button', { name: 'Send to a project' }).click();
+	// The Results panel's footer sends what the search listed, and counts it.
+	await footer(page, 'Results').getByRole('button', { name: 'Send 3 items to a project' }).click();
 	const dialog = page.getByTestId('send-to-project');
 	await expect(dialog.getByTestId('send-project')).toHaveValue('letters');
 	await dialog.getByLabel('Label every item as').selectOption('letter');
@@ -479,13 +481,14 @@ test('the rows a search answered are sent to a project, labelled, and appear in 
 		req.url().endsWith('/api/annotator/projects/letters/items'),
 	);
 
-	await dialog.getByRole('button', { name: /^Send \d+ items?$/ }).click();
+	await dialog.getByRole('button', { name: 'Send 3 items', exact: true }).click();
 
 	const items = (
 		(await posted).postDataJSON() as {
 			items: { source: { where: string; keys: string[] }; prediction: unknown }[];
 		}
 	).items;
+	expect(items).toHaveLength(3);
 	expect(items[0]).toMatchObject({
 		source: { where: 'lake~acme$letters', dataset_version: 3 },
 		prediction: [{ shape_type: 'tag', label: 'letter' }],
@@ -506,16 +509,20 @@ test('a corpus of texts is browsed by its rows a page at a time, in the table to
 	const who = await as(context, 'Annotator');
 	await page.goto('/datasets/lake~acme%24memos?project=letters');
 
-	await expect(page.getByText('Browsing 30 rows')).toBeVisible();
+	await expect(shown(page, 'Results')).toHaveText('1–24 of 30 rows');
 	const results = page.getByRole('list', { name: 'Search results' });
 	await expect(results.getByRole('listitem')).toHaveCount(24);
-	await page.getByRole('navigation', { name: 'Row pages' }).getByLabel('Next page').click();
+	await footer(page, 'Results')
+		.getByRole('navigation', { name: 'Row pages' })
+		.getByLabel('Next page')
+		.click();
 	await expect(results.getByRole('listitem')).toHaveCount(6);
+	await expect(shown(page, 'Results')).toHaveText('25–30 of 30 rows');
 	await page.getByRole('button', { name: 'Table', exact: true }).click();
 	await expect(
 		page.getByRole('cell', { name: /Line 10: the harbour master/ }).first(),
 	).toBeVisible();
-	await page.getByRole('button', { name: 'Send to a project' }).click();
+	await footer(page, 'Results').getByRole('button', { name: 'Send 6 items to a project' }).click();
 	const dialog = page.getByTestId('send-to-project');
 	await expect(dialog).toContainText('From the rows listed on lake~acme$memos');
 	const posted = page.waitForRequest((req) =>
@@ -847,7 +854,7 @@ test('a viewer is offered no project to send to: the list is the projects the st
 	await page.goto('/datasets/lake~acme%24letters?project=letters');
 	await page.getByRole('searchbox').fill('harbour');
 	await page.keyboard.press('Enter');
-	await page.getByRole('button', { name: 'Send to a project' }).click();
+	await footer(page, 'Results').getByRole('button', { name: 'Send 3 items to a project' }).click();
 	const dialog = page.getByTestId('send-to-project');
 
 	await expect(dialog.getByText('No project is taking items: create one below.')).toBeVisible();
@@ -860,7 +867,7 @@ async function sendDialog(page: Page) {
 	await page.goto('/datasets/lake~acme%24letters?project=letters');
 	await page.getByRole('searchbox').fill('harbour');
 	await page.keyboard.press('Enter');
-	await page.getByRole('button', { name: 'Send to a project' }).click();
+	await footer(page, 'Results').getByRole('button', { name: 'Send 3 items to a project' }).click();
 	return page.getByTestId('send-to-project');
 }
 

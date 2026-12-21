@@ -19,14 +19,28 @@
 	 * below it (its own rows and every descendant's, the rows its size counts), and choosing its
 	 * "(itself)" leaf the rows at it alone, read from the node's own door by its key.
 	 */
-	import { Loader2, Settings2, X } from '@lucide/svelte';
+	import { Loader2, Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { derivedTree, tableProfile } from '#lib/api/derived.api.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { failureText } from '#lib/failure.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
-	import { extentNote } from '#lib/plain/extent.ts';
+	import PanelFrame from '#lib/dock/PanelFrame.svelte';
+	import {
+		bothCuts,
+		counted,
+		extentCut,
+		notesCut,
+		type FooterFields,
+	} from '#lib/dock/panel-footer.ts';
+	import FilterChip from '#lib/dock/FilterChip.svelte';
+	import PanelHelp from '#lib/dock/PanelHelp.svelte';
+	import TreeCrumbs from '#lib/topics/TreeCrumbs.svelte';
+	import TreeModes from '#lib/topics/TreeModes.svelte';
+	import FitItem from '#lib/dock/FitItem.svelte';
+	import { FitState } from '#lib/dock/fit.svelte.ts';
+	import { treeCount, treePath } from '#lib/topics/tree-view.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import type { TreeSetup } from '#lib/api/setups.ts';
 	import { missingColumns } from '#lib/plain/setup.ts';
@@ -59,6 +73,8 @@
 		args && setup ? `${args.dataset}\u0000${args.table}\u0000${JSON.stringify(setup)}` : '',
 	);
 	const chosen = $derived(plain.node?.of === 'tree' ? plain.node : null);
+	/** How far the toolbar gave way: the More menu draws the layouts it folded. */
+	const fit = new FitState();
 
 	/** The drill and layout of this set-up's treemap; another set-up's start at the root. */
 	const view = $derived(kept.key === key ? kept.view : 'drill');
@@ -85,109 +101,161 @@
 	let panelWidth = $state(0);
 	const beside = $derived(maximized && panelWidth >= 768);
 	const n = (v: number): string => v.toLocaleString();
+
+	/** What the tree holds and what the level shown counts; what its build left out, the read's own bound last; and
+	 *  where it put the rows whose parent is not among them, which is a note, not something left out. */
+	const footer = $derived.by((): FooterFields | undefined => {
+		if (!tree) return undefined;
+		const d = tree.diagnostics;
+		const level = treePath(tree.hierarchy, drill).at(-1) ?? tree.hierarchy;
+		const count = treeCount(level, '', true).shown;
+		const unit = setup?.size ?? 'rows';
+		const counts = unit === 'rows' ? counted(count, 'row') : `${n(count)} ${unit}`;
+		const left = [
+			...(d.cycles > 0 ? [`${counted(d.cycles, 'row')} on a cycle, left out`] : []),
+			...(d.cut_nodes > 0 ? [`${counted(d.cut_nodes, 'node')} folded into “more”`] : []),
+			...(d.dropped_sizes > 0
+				? [`${counted(d.dropped_sizes, 'row')} left out: their size is no finite number`]
+				: []),
+			...(d.clipped > 0 ? [`${counted(d.clipped, 'long value')} cut`] : []),
+		];
+		return {
+			shown: `${counted(d.nodes, 'node')}, ${counted(d.depth, 'level')} · ${counts}`,
+			cut: bothCuts(notesCut(left), extentCut(d.extent)),
+			notes: d.orphans > 0 ? [`${counted(d.orphans, 'orphan')} at the top`] : [],
+			ms: read?.ms ?? null,
+		};
+	});
 </script>
 
-<section
-	class="flex h-full min-h-0 flex-col"
-	aria-labelledby="plain-tree-heading"
-	bind:clientWidth={panelWidth}
->
-	<h2 id="plain-tree-heading" class="sr-only">Tree</h2>
-	{#if !args}
-		<NoTable />
-	{:else if editing}
-		<div class="min-h-0 flex-1 overflow-auto">
-			{#if profile?.error && !profile.current}
-				<div class="grid h-full place-items-center">
-					<LoadFailure
-						what="The table's columns could not be read."
-						detail={failureText(profile.error)}
-						onretry={() => void profile.refresh()}
-					/>
-				</div>
-			{:else if !profile?.current}
-				<p class="text-muted-foreground p-6 text-center text-sm" role="status">
-					Reading a sample of the table to suggest columns…
-				</p>
-			{:else}
-				<SetupForm
-					panel="tree"
-					dataset={args.dataset}
-					profile={profile.current}
-					current={setup}
-					onconfirm={(next) => plain.setUp('tree', next as TreeSetup)}
-					oncancel={setup ? () => plain.edit('tree', false) : undefined}
-				/>
-			{/if}
-		</div>
-	{:else if missing.length > 0}
-		<div class="m-auto flex max-w-sm flex-col items-center gap-2 p-6 text-center" role="alert">
-			<p class="text-sm font-medium">This tree cannot be drawn</p>
-			<p class="text-muted-foreground text-xs">
-				Its set-up names {missing.length === 1 ? 'a column' : 'columns'} the table no longer holds:
-				<span class="text-foreground font-mono">{missing.join(', ')}</span>.
-			</p>
-			<Button size="sm" onclick={() => plain.edit('tree')}>Set up again</Button>
-		</div>
-	{:else if read?.error && !tree}
-		<div class="grid h-full place-items-center">
-			<LoadFailure
-				what="The tree could not be drawn."
-				detail={failureText(read.error)}
-				onretry={() => void read.refresh()}
+{#snippet scope()}
+	{#if tree}
+		<TreeCrumbs
+			hierarchy={tree.hierarchy}
+			noiseLabel=""
+			chosen={!!chosen}
+			bind:drill={() => drill, (v) => keep({ drill: v })}
+			onShowResults={(name, node) => choose(name, node.id)}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet modes()}
+	<FitItem id="tree-layout" steps="icon:1,more:4">
+		<TreeModes bind:view={() => view, (v) => keep({ view: v })} />
+	</FitItem>
+{/snippet}
+
+{#snippet filters()}
+	{#if chosen}
+		<FitItem id="tree-node" steps="truncate:5:72">
+			<FilterChip
+				label={chosen.name}
+				title="Node: {chosen.name}"
+				clear="Clear the node {chosen.name}"
+				onclear={() => plain.reset()}
 			/>
-		</div>
-	{:else if !tree}
-		<p class="text-muted-foreground m-auto flex items-center gap-2 text-sm" role="status">
-			<Loader2 class="size-4 animate-spin" /> Nesting the rows…
-		</p>
-	{:else}
-		{@const d = tree.diagnostics}
-		<div
-			class="border-border bg-card/40 flex flex-wrap items-center gap-2 border-b px-3 py-1.5 text-xs"
-		>
-			<span class="text-muted-foreground min-w-0" role="status">
-				{n(d.nodes)} nodes, {d.depth} levels{d.orphans > 0
-					? ` · ${n(d.orphans)} orphans at the top`
-					: ''}{d.cycles > 0 ? ` · ${n(d.cycles)} on a cycle, left out` : ''}{d.cut_nodes > 0
-					? ` · ${n(d.cut_nodes)} folded into “more”`
-					: ''}{extentNote(d.extent) ? ` · ${extentNote(d.extent)}` : ''}{d.dropped_sizes > 0
-					? ` · ${n(d.dropped_sizes)} rows left out: their size is no finite number`
-					: ''}{d.clipped > 0 ? ` · ${n(d.clipped)} long values cut` : ''}
-			</span>
-			{#if chosen}
-				<span class="text-foreground flex items-center gap-1"
-					>The rows list <span class="font-medium">{chosen.name}</span>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						aria-label="Clear {chosen.name}"
-						onclick={() => plain.reset()}><X /></Button
-					></span
-				>
-			{/if}
-			<Button class="ml-auto" variant="ghost" size="xs" onclick={() => plain.edit('tree')}>
-				<Settings2 /> Change set-up
-			</Button>
-		</div>
-		<div class="flex min-h-0 flex-1">
-			<div class="relative min-h-0 min-w-0 flex-1" bind:clientWidth={width}>
-				{#if width > 0}
-					<TopicTreemap
-						hierarchy={tree.hierarchy}
-						noiseLabel=""
-						unit={setup?.size ?? 'rows'}
-						onShowResults={(name, node) => choose(name, node.id)}
-						bind:view={() => view, (v) => keep({ view: v })}
-						showNoise={true}
-						bind:drill={() => drill, (v) => keep({ drill: v })}
+		</FitItem>
+	{/if}
+{/snippet}
+
+{#snippet more()}
+	{#if fit.stage('tree-layout') >= 2}
+		<div class="px-1 py-1"><TreeModes bind:view={() => view, (v) => keep({ view: v })} /></div>
+	{/if}
+	<Button variant="ghost" size="xs" onclick={() => plain.edit('tree')}>
+		<Settings2 /> Change set-up…
+	</Button>
+	<PanelHelp
+		title="How to read the tree"
+		items={[
+			'A cell’s area is what its rows count, by the size the set-up names, else one a row.',
+			'Click a branch to go into it, and a step of the path above to come back up.',
+			'Click a node with nothing under it, or Show results, to list its rows in Rows; “(itself)” lists the rows at a node alone.',
+		]}
+	/>
+{/snippet}
+
+<PanelFrame
+	{fit}
+	name="Tree"
+	scope={tree ? scope : undefined}
+	filters={tree && chosen ? filters : undefined}
+	modes={tree ? modes : undefined}
+	more={tree ? more : undefined}
+	{footer}
+>
+	<div class="flex h-full min-h-0 flex-col" bind:clientWidth={panelWidth}>
+		{#if !args}
+			<NoTable />
+		{:else if editing}
+			<div class="min-h-0 flex-1 overflow-auto">
+				{#if profile?.error && !profile.current}
+					<div class="grid h-full place-items-center">
+						<LoadFailure
+							what="The table's columns could not be read."
+							detail={failureText(profile.error)}
+							onretry={() => void profile.refresh()}
+						/>
+					</div>
+				{:else if !profile?.current}
+					<p class="text-muted-foreground p-6 text-center text-sm" role="status">
+						Reading a sample of the table to suggest columns…
+					</p>
+				{:else}
+					<SetupForm
+						panel="tree"
+						dataset={args.dataset}
+						profile={profile.current}
+						current={setup}
+						onconfirm={(next) => plain.setUp('tree', next as TreeSetup)}
+						oncancel={setup ? () => plain.edit('tree', false) : undefined}
 					/>
 				{/if}
 			</div>
-			{#if beside}
-				<!-- Maximized, the tree stands in for its page: the rows under the chosen node, beside it. -->
-				<div class="border-border w-[28rem] max-w-[45%] shrink-0 border-l"><RowsPanel /></div>
-			{/if}
-		</div>
-	{/if}
-</section>
+		{:else if missing.length > 0}
+			<div class="m-auto flex max-w-sm flex-col items-center gap-2 p-6 text-center" role="alert">
+				<p class="text-sm font-medium">This tree cannot be drawn</p>
+				<p class="text-muted-foreground text-xs">
+					Its set-up names {missing.length === 1 ? 'a column' : 'columns'} the table no longer holds:
+					<span class="text-foreground font-mono">{missing.join(', ')}</span>.
+				</p>
+				<Button size="sm" onclick={() => plain.edit('tree')}>Set up again</Button>
+			</div>
+		{:else if read?.error && !tree}
+			<div class="grid h-full place-items-center">
+				<LoadFailure
+					what="The tree could not be drawn."
+					detail={failureText(read.error)}
+					onretry={() => void read.refresh()}
+				/>
+			</div>
+		{:else if !tree}
+			<p class="text-muted-foreground m-auto flex items-center gap-2 text-sm" role="status">
+				<Loader2 class="size-4 animate-spin" /> Nesting the rows…
+			</p>
+		{:else}
+			<div class="flex min-h-0 flex-1">
+				<div class="relative min-h-0 min-w-0 flex-1" bind:clientWidth={width}>
+					{#if width > 0}
+						<TopicTreemap
+							hierarchy={tree.hierarchy}
+							noiseLabel=""
+							count={setup?.size
+								? (n: number) => `${n.toLocaleString()} ${setup.size}`
+								: (n: number) => counted(n, 'row')}
+							onShowResults={(name, node) => choose(name, node.id)}
+							{view}
+							showNoise={true}
+							bind:drill={() => drill, (v) => keep({ drill: v })}
+						/>
+					{/if}
+				</div>
+				{#if beside}
+					<!-- Maximized, the tree stands in for its page: the rows under the chosen node, beside it. -->
+					<div class="border-border w-[28rem] max-w-[45%] shrink-0 border-l"><RowsPanel /></div>
+				{/if}
+			</div>
+		{/if}
+	</div>
+</PanelFrame>

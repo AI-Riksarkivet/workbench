@@ -12,7 +12,10 @@
 	 * cover the result area instead of squeezing it, and the example queries stack under it.
 	 */
 	import { untrack } from 'svelte';
-	import { HelpCircle, X } from '@lucide/svelte';
+	import { Braces, House, Network, Table as TableIcon, X } from '@lucide/svelte';
+	import FitItem from '#lib/dock/FitItem.svelte';
+	import FitTip from '#lib/dock/FitTip.svelte';
+	import { FitState } from '#lib/dock/fit.svelte.ts';
 	import { Button } from '@ui-kit/core';
 	import { Input } from '@ui-kit/core/input';
 	import { Select, type SelectOption } from '@ui-kit/core/select';
@@ -28,10 +31,15 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import SearchRowsPanel from '#lib/explore/components/search-rows-panel.svelte';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+	import PanelFrame from '#lib/dock/PanelFrame.svelte';
+	import PanelHelp from '#lib/dock/PanelHelp.svelte';
+	import { counted, type FooterFields } from '#lib/dock/panel-footer.ts';
 
 	// The dataset the graph's state is for (`graphExplorer.open`), not one a navigation is still loading.
 	const dataset = $derived(g.dataset ?? '');
 	const status = $derived(graphStatus(dataset));
+	/** How far the toolbar gave way: the More menu draws the views it folded. */
+	const fit = new FitState();
 
 	// ── type → colour, per theme: Tailwind 400 on the dark canvas, 600 on the light one, so a node
 	// stands out from the canvas the theme clears it to. An entity in more than one document is drawn
@@ -229,11 +237,185 @@
 	$effect(() => {
 		if (status.current?.built) untrack(() => g.ensureLoaded());
 	});
+
+	const VIEWS = [
+		{
+			value: 'graph',
+			label: 'Graph',
+			title: 'The entities and their relationships, drawn',
+			Icon: Network,
+		},
+		{
+			value: 'table',
+			label: 'Table',
+			title: 'The rows the console’s query answered',
+			Icon: TableIcon,
+		},
+		{ value: 'json', label: 'JSON', title: 'The console’s answer as JSON', Icon: Braces },
+	] as const;
+	const HELP = [
+		'Each node is an entity (a person, an organisation, a place, an event) and each edge a relationship read from the dataset’s text.',
+		'A node’s size is how many clips mention it.',
+		'A deeper shade means it appears in more than one document; its colour is its type, named in the legend.',
+		'Click a node to list the clips that mention it.',
+		'Search an entity, or pick one related to the node open, to centre the graph on it.',
+		'Drag to pan, scroll to zoom.',
+		'One name can be several entities: they are linked by name only, so read each clip to tell them apart.',
+		'Cypher presets and the console answer precise questions, in the Table and JSON views.',
+	];
+
+	/** What the view shows (the entities and relationships drawn, or the rows the console's query answered), what
+	 *  of the graph its build left out, and how long the read took. */
+	const footer = $derived.by((): FooterFields => {
+		const cut = status.current?.cut
+			? {
+					text: 'Not all of the graph was read',
+					detail: `Not all of the graph was read: ${status.current.cut}.`,
+				}
+			: null;
+		if (g.view !== 'graph') {
+			const rows = g.cypherResult && !g.cypherResult.error ? g.cypherResult.rows.length : null;
+			return { shown: rows === null ? null : counted(rows, 'row'), cut, ms: g.cypherMs };
+		}
+		if (!status.current?.built || g.nodes.length === 0) return { shown: null, cut };
+		return {
+			shown: `${counted(g.nodes.length, 'entity', 'entities')} and ${counted(g.edgesIdx.length / 2, 'relationship')}`,
+			cut,
+			ms: g.readMs,
+		};
+	});
 </script>
 
-<section class="flex h-full min-h-0 flex-col overflow-auto" aria-labelledby="graph-heading">
-	<h2 id="graph-heading" class="sr-only">Graph</h2>
-	<div class="flex flex-1">
+{#snippet scope()}
+	<FitItem id="graph-search" steps="truncate:6:80" class="w-48">
+		<div class="relative w-full" onfocusout={onSearchFocusOut}>
+			<!-- A combobox over its listbox (WAI-ARIA APG): the arrows move the option in view, Enter picks
+	     it, Escape closes the list; focus stays in the box throughout. -->
+			<Input
+				class="h-8 rounded-lg"
+				type="search"
+				role="combobox"
+				placeholder="Search entities…"
+				aria-label="Search entities"
+				aria-autocomplete="list"
+				aria-expanded={g.dropdownOpen}
+				aria-controls={g.dropdownOpen ? 'graph-matches' : undefined}
+				aria-activedescendant={g.dropdownOpen && highlighted >= 0
+					? `graph-match-${highlighted}`
+					: undefined}
+				bind:value={g.searchQ}
+				oninput={() => {
+					highlighted = -1;
+					g.searchInput();
+				}}
+				onfocus={() => (g.dropdownOpen = g.matches.length > 0)}
+				onkeydown={onSearchKey}
+			/>
+			{#if g.dropdownOpen}
+				<ul
+					id="graph-matches"
+					role="listbox"
+					aria-label="Matching entities"
+					class="border-border bg-popover text-popover-foreground absolute z-20 mt-1 max-h-72 w-72 overflow-auto rounded-lg border p-1 shadow-md"
+				>
+					{#each g.matches as m, i (m.entity_id)}
+						<!-- The pointer picks an option without taking focus from the box; the keyboard picks it from
+				     the box itself (`onSearchKey`), as the combobox pattern has it. -->
+						<!-- svelte-ignore a11y_click_events_have_key_events -->
+						<li
+							id="graph-match-{i}"
+							role="option"
+							aria-selected={i === highlighted}
+							class={[
+								'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm',
+								i === highlighted ? 'bg-muted' : 'hover:bg-muted',
+							]}
+							onpointerdown={(e) => e.preventDefault()}
+							onclick={() => void g.selectEntity(m.entity_id)}
+						>
+							<span class="truncate">{m.name}</span>
+							<span class="text-muted-foreground shrink-0 text-xs"
+								>{m.entity_type} · {m.mention_count}×</span
+							>
+						</li>
+					{:else}
+						<li
+							role="option"
+							aria-disabled="true"
+							aria-selected="false"
+							class="text-muted-foreground px-2 py-1.5 text-sm"
+						>
+							{status.current?.cut
+								? 'No entity matches among the entities read.'
+								: 'No entity matches.'}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+	</FitItem>
+	<FitItem id="graph-overview" steps="icon:3">
+		<FitTip tip="Overview: the graph's best-connected entities">
+			{#snippet control(props)}
+				<Button
+					{...props}
+					variant="ghost"
+					size="xs"
+					aria-label="Overview"
+					disabled={!status.current?.built}
+					onclick={() => void g.loadOverview()}><House /><span data-fit-word>Overview</span></Button
+				>
+			{/snippet}
+		</FitTip>
+	</FitItem>
+{/snippet}
+
+{#snippet views()}
+	<div class="flex items-center gap-0.5" role="group" aria-label="Result view">
+		{#each VIEWS as v (v.value)}
+			<FitTip tip={v.title}>
+				{#snippet control(props)}
+					<Button
+						{...props}
+						variant={g.view === v.value ? 'secondary' : 'ghost'}
+						size="xs"
+						aria-pressed={g.view === v.value}
+						aria-label={v.label}
+						onclick={() => (g.view = v.value)}
+						><v.Icon /><span data-fit-word>{v.label}</span></Button
+					>
+				{/snippet}
+			</FitTip>
+		{/each}
+	</div>
+{/snippet}
+
+{#snippet modes()}
+	<FitItem id="graph-views" steps="icon:1,more:4">{@render views()}</FitItem>
+{/snippet}
+
+{#snippet more()}
+	{#if fit.stage('graph-views') >= 2}<div class="px-1 py-1">{@render views()}</div>{/if}
+	<Select
+		options={PRESETS}
+		bind:value={presetValue}
+		onValueChange={onPreset}
+		placeholder="Cypher presets…"
+		ariaLabel="Cypher presets"
+	/>
+	<Button
+		variant="ghost"
+		size="xs"
+		aria-expanded={g.cypherOpen}
+		onclick={() => (g.cypherOpen = !g.cypherOpen)}
+	>
+		{g.cypherOpen ? 'Hide Cypher' : 'Cypher'}
+	</Button>
+	<PanelHelp title="How to read the graph" items={HELP} />
+{/snippet}
+
+<PanelFrame {fit} name="Graph" {scope} {modes} {more} {footer}>
+	<div class="flex min-h-full">
 		<!-- The container a width query measures (the panel's own width, not the window's); the row inside it
 	     lays the entity's detail below the graph when narrow and beside it when wide. -->
 		<div class="@container flex min-w-0 flex-1">
@@ -241,190 +423,30 @@
 				<!-- ── main column: query bar + result views ───────────────────────────── -->
 				<!-- The graph keeps a usable height however short the panel: below it, the panel scrolls. -->
 				<div class="flex min-h-72 min-w-0 flex-1 flex-col">
-					<div class="border-border bg-card/40 flex flex-col gap-2 border-b p-3">
-						<div class="flex flex-wrap items-center gap-2">
-							<div class="relative w-full @2xl:w-64" onfocusout={onSearchFocusOut}>
-								<!-- A combobox over its listbox (WAI-ARIA APG): the arrows move the option in view, Enter picks
-						     it, Escape closes the list; focus stays in the box throughout. -->
-								<Input
-									class="h-8 rounded-lg"
-									type="search"
-									role="combobox"
-									placeholder="Search entities…"
-									aria-label="Search entities"
-									aria-autocomplete="list"
-									aria-expanded={g.dropdownOpen}
-									aria-controls={g.dropdownOpen ? 'graph-matches' : undefined}
-									aria-activedescendant={g.dropdownOpen && highlighted >= 0
-										? `graph-match-${highlighted}`
-										: undefined}
-									bind:value={g.searchQ}
-									oninput={() => {
-										highlighted = -1;
-										g.searchInput();
-									}}
-									onfocus={() => (g.dropdownOpen = g.matches.length > 0)}
-									onkeydown={onSearchKey}
+					<!-- The trail is drawn once it leads somewhere: on the overview alone it would say only "Overview". -->
+					{#if g.trail.length > 0 || g.cypherOpen}
+						<div class="border-border bg-card/40 flex flex-col gap-2 border-b p-3">
+							{#if g.trail.length > 0}
+								<GraphBreadcrumb
+									trail={g.trail}
+									onNavigate={(id) => (id ? g.selectEntity(id) : g.loadOverview())}
 								/>
-								{#if g.dropdownOpen}
-									<ul
-										id="graph-matches"
-										role="listbox"
-										aria-label="Matching entities"
-										class="border-border bg-popover text-popover-foreground absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-lg border p-1 shadow-md @2xl:w-80"
-									>
-										{#each g.matches as m, i (m.entity_id)}
-											<!-- The pointer picks an option without taking focus from the box; the keyboard picks it from
-									     the box itself (`onSearchKey`), as the combobox pattern has it. -->
-											<!-- svelte-ignore a11y_click_events_have_key_events -->
-											<li
-												id="graph-match-{i}"
-												role="option"
-												aria-selected={i === highlighted}
-												class={[
-													'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm',
-													i === highlighted ? 'bg-muted' : 'hover:bg-muted',
-												]}
-												onpointerdown={(e) => e.preventDefault()}
-												onclick={() => void g.selectEntity(m.entity_id)}
-											>
-												<span class="truncate">{m.name}</span>
-												<span class="text-muted-foreground shrink-0 text-xs"
-													>{m.entity_type} · {m.mention_count}×</span
-												>
-											</li>
-										{:else}
-											<li
-												role="option"
-												aria-disabled="true"
-												aria-selected="false"
-												class="text-muted-foreground px-2 py-1.5 text-sm"
-											>
-												{status.current?.cut
-													? 'No entity matches among the entities read.'
-													: 'No entity matches.'}
-											</li>
-										{/each}
-									</ul>
-								{/if}
-							</div>
+							{/if}
 
-							<Select
-								options={PRESETS}
-								bind:value={presetValue}
-								onValueChange={onPreset}
-								placeholder="Cypher presets…"
-								ariaLabel="Cypher presets"
-							/>
-
-							<Button
-								variant="outline"
-								size="sm"
-								aria-expanded={g.cypherOpen}
-								onclick={() => (g.cypherOpen = !g.cypherOpen)}
-							>
-								{g.cypherOpen ? 'Hide Cypher' : 'Cypher'}
-							</Button>
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={!status.current?.built}
-								onclick={() => void g.loadOverview()}>Overview</Button
-							>
-
-							<div class="ml-auto flex items-center gap-2">
-								<Button
-									variant={g.showHelp ? 'secondary' : 'ghost'}
-									size="icon-sm"
-									aria-pressed={g.showHelp}
-									onclick={() => (g.showHelp = !g.showHelp)}
-									title="How to read this"
-									aria-label="How to read this"
-								>
-									<HelpCircle />
-								</Button>
-								<div
-									class="border-border bg-background flex items-center gap-0.5 rounded-lg border p-0.5"
-									role="group"
-									aria-label="Result view"
-								>
-									{#each ['graph', 'table', 'json'] as const as v (v)}
-										<Button
-											variant={g.view === v ? 'secondary' : 'ghost'}
-											size="xs"
-											aria-pressed={g.view === v}
-											onclick={() => (g.view = v)}
-											class={v === 'json' ? '' : 'capitalize'}>{v === 'json' ? 'JSON' : v}</Button
-										>
-									{/each}
+							{#if g.cypherOpen}
+								<div class="flex items-start gap-2">
+									<textarea
+										aria-label="Cypher query"
+										class="border-input dark:bg-input/30 focus-visible:border-ring focus-visible:ring-ring/50 h-20 min-w-0 flex-1 rounded-lg border bg-transparent p-2 font-mono text-xs transition-colors outline-none focus-visible:ring-3"
+										placeholder="MATCH (a:Entity)-[:RELATIONSHIP]->(b:Entity) RETURN a.name, b.name LIMIT 25"
+										bind:value={g.cypherText}></textarea>
+									<Button size="sm" disabled={g.cypherRunning} onclick={() => void g.runQuery()}>
+										{g.cypherRunning ? 'Running…' : 'Run'}
+									</Button>
 								</div>
-							</div>
+							{/if}
 						</div>
-
-						<GraphBreadcrumb
-							trail={g.trail}
-							onNavigate={(id) => (id ? g.selectEntity(id) : g.loadOverview())}
-						/>
-
-						{#if status.current?.cut}
-							<p class="text-muted-foreground text-xs" role="status">
-								Not all of the graph was read: {status.current.cut}.
-							</p>
-						{/if}
-
-						{#if g.cypherOpen}
-							<div class="flex items-start gap-2">
-								<textarea
-									aria-label="Cypher query"
-									class="border-input dark:bg-input/30 focus-visible:border-ring focus-visible:ring-ring/50 h-20 min-w-0 flex-1 rounded-lg border bg-transparent p-2 font-mono text-xs transition-colors outline-none focus-visible:ring-3"
-									placeholder="MATCH (a:Entity)-[:RELATIONSHIP]->(b:Entity) RETURN a.name, b.name LIMIT 25"
-									bind:value={g.cypherText}></textarea>
-								<Button size="sm" disabled={g.cypherRunning} onclick={() => void g.runQuery()}>
-									{g.cypherRunning ? 'Running…' : 'Run'}
-								</Button>
-							</div>
-						{/if}
-
-						{#if g.showHelp}
-							<div
-								class="bg-muted/40 border-border text-muted-foreground max-h-64 overflow-auto rounded-lg border p-3 text-xs leading-relaxed"
-							>
-								<p class="text-foreground mb-1 font-medium">What is this?</p>
-								The dataset's knowledge graph. Each<b>node is an entity</b> (a person, an
-								organisation, a place, an event…) and each <b>edge is a relationship</b> extracted
-								from the dataset's text. It is queried live with Cypher.
-								<p class="text-foreground mt-2 mb-1 font-medium">How to use it</p>
-								<ul class="ml-4 list-disc space-y-0.5">
-									<li><b>Search</b> an entity, or click a node: its panel opens.</li>
-									<li>
-										The panel lists the <b>clips</b> that mention it (open one to play it), and its
-										<b>related</b> and <b>co-occurring</b> entities (pick one to re-centre).
-									</li>
-									<li>
-										<b>Cypher presets</b> and the console answer precise questions, in the
-										<b>Table</b>
-										and
-										<b>JSON</b> views.
-									</li>
-								</ul>
-								<p class="text-foreground mt-2 mb-1 font-medium">How to read the graph</p>
-								<ul class="ml-4 list-disc space-y-0.5">
-									<li>
-										<b>Node size</b> is how many clips mention it; a <b>more intense shade</b> means it
-										appears in more than one document.
-									</li>
-									<li>
-										<b>Colour</b> is the type (the legend, bottom left). Drag to pan, scroll to zoom,
-										“Fit” to recentre.
-									</li>
-									<li>
-										<b>One name can be several entities</b>: entities are linked by name only, so
-										read each clip's context to tell them apart.
-									</li>
-								</ul>
-							</div>
-						{/if}
-					</div>
+					{/if}
 
 					<!-- result area + example-query rail -->
 					<div class="flex min-h-0 flex-1 flex-col @2xl:flex-row">
@@ -527,9 +549,6 @@
 													{t}
 												</span>
 											{/each}
-											<span class="hidden @2xl:inline"
-												>· size = mentions · click a node for its clips</span
-											>
 										</div>
 									{/if}
 								</div>
@@ -560,9 +579,6 @@
 												{/each}
 											</tbody>
 										</table>
-										<p class="text-muted-foreground mt-2 text-xs">
-											{g.cypherResult.rows.length} rows
-										</p>
 									{:else if g.cypherResult}
 										<p class="text-muted-foreground text-sm">The query answered no rows.</p>
 									{:else}
@@ -729,4 +745,4 @@
 			</div>
 		{/if}
 	</div>
-</section>
+</PanelFrame>

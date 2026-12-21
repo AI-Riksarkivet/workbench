@@ -1,0 +1,104 @@
+/**
+ * What a panel's footer says, in words (the glossary's Panel footer): what the panel shows, what a bound or a sample
+ * left out of it, how long the read that produced it took, and the one action on what it lists or selects. Pure, so
+ * every panel says each of them the same way and each wording is held by its unit test; `PanelFrame.svelte` draws them.
+ */
+
+/** What a bound or a sample left out: the few words the line holds, and the whole of it, shown on hover and focus. */
+export interface Cut {
+	text: string;
+	detail: string;
+}
+
+/** The footer's fields. `shown`: what the panel shows, null while it has nothing to count. `cut`: what was left out.
+ *  `notes`: what the reader should know of what is shown that is not something left out (how it was placed, what was
+ *  put where), each a sentence. `ms`: how long the read that produced what is shown took, from its request to its
+ *  answer parsed; null when no read produced it. `settling`: what is shown is still arriving (a map's chunks), so the
+ *  count is drawn as it goes but announced only once it settles. */
+export interface FooterFields {
+	shown?: string | null;
+	cut?: Cut | null;
+	notes?: readonly string[];
+	ms?: number | null;
+	settling?: boolean;
+}
+
+/** `n` things, the noun agreeing with the number: "1 row", "12,430 rows". */
+export function counted(n: number, one: string, other = `${one}s`): string {
+	return `${n.toLocaleString()} ${n === 1 ? one : other}`;
+}
+
+/** A page of `total` things, by the positions of its first and last: "1–50 of 12,430 rows". `things` is the plural. */
+export function range(first: number, last: number, total: number, things: string): string {
+	if (total === 0) return `0 ${things}`;
+	return `${first.toLocaleString()}–${last.toLocaleString()} of ${total.toLocaleString()} ${things}`;
+}
+
+/** How long a read took, at the precision a person reads it: "42 ms", "1.2 s", "12 s". */
+export function readTime(ms: number): string {
+	if (ms < 1) return '<1 ms';
+	if (ms < 999.5) return `${Math.round(ms)} ms`;
+	if (ms < 9950) return `${(ms / 1000).toFixed(1)} s`;
+	return `${Math.round(ms / 1000)} s`;
+}
+
+/** What a derived read of a table saw (the viewer's `extent`): how many of its rows it read, whether it thinned them
+ *  evenly, and the bound that stopped it, if one did. */
+export interface ReadExtent {
+	total: number;
+	read: number;
+	sampled: boolean;
+	cut: string | null;
+}
+
+/** What a derived read left out, or null when it read the whole table. */
+export function extentCut(extent: ReadExtent): Cut | null {
+	if (!extent.sampled && extent.cut === null) return null;
+	const read = extent.read.toLocaleString();
+	const total = extent.total.toLocaleString();
+	if (extent.cut === null)
+		return {
+			text: `Sample of ${read} of ${total} rows`,
+			detail: `Built from an evenly spaced sample of ${read} of the table’s ${total} rows.`,
+		};
+	return {
+		text: `${read} of ${total} rows read: ${extent.cut}`,
+		detail: `Built from ${read} of the table’s ${total} rows: ${extent.cut}.`,
+	};
+}
+
+/** Several things a read left out, as one line; null when there are none. */
+export function notesCut(notes: readonly string[]): Cut | null {
+	if (notes.length === 0) return null;
+	return { text: notes.join(' · '), detail: notes.map((note) => `${note}.`).join(' ') };
+}
+
+/** What a list of a selection holds when the selection is larger than what is listed of it: "The first 1,000 of 1,200
+ *  selected are listed", and what a send of it takes (`sendCap`, the most one send takes); null when all of it is. */
+export function selectionListed(listed: number, selected: number, sendCap: number): Cut | null {
+	if (selected <= listed) return null;
+	const sent =
+		selected > sendCap
+			? `One send takes at most ${counted(sendCap, 'item')}, so narrow the selection to ${sendCap.toLocaleString()} to send it.`
+			: 'The whole selection is what is sent.';
+	return {
+		text: `The first ${listed.toLocaleString()} of ${selected.toLocaleString()} selected are listed`,
+		detail: `The selection holds ${counted(selected, 'point')}; its first ${listed.toLocaleString()} rows are read and listed. ${sent}`,
+	};
+}
+
+/** Two things left out, as one: the line names both, the detail says each. */
+export function bothCuts(a: Cut | null, b: Cut | null): Cut | null {
+	if (a === null || b === null) return a ?? b;
+	return { text: `${a.text} · ${b.text}`, detail: `${a.detail} ${b.detail}` };
+}
+
+/** The send action's words, with the count it sends; with nothing to send, the action alone. */
+export function sendLabel(n: number): string {
+	return n === 0 ? 'Send to a project' : `Send ${counted(n, 'item')} to a project`;
+}
+
+/** The same, short, for a footer too narrow for the whole: "Send 20 items", or "Send". */
+export function sendShort(n: number): string {
+	return n === 0 ? 'Send' : `Send ${counted(n, 'item')}`;
+}

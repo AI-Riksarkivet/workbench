@@ -276,7 +276,7 @@ for (const { kind, noun } of [
 		await scrubber.focus();
 		await page.keyboard.press('Home');
 		await expect(scrubber).toHaveAttribute('aria-valuetext', '0:00 of 0:30');
-		await viewer.getByRole('heading').click();
+		await viewer.getByTestId('viewer-title').click();
 		await page.keyboard.press('Space');
 		await expect(transport.getByRole('button', { name: 'Pause' })).toBeVisible();
 		await page.keyboard.press('Space');

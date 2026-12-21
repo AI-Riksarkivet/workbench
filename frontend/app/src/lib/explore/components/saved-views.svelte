@@ -37,12 +37,9 @@
 </script>
 
 <Popover.Root bind:open>
-	<Popover.Trigger
-		class={buttonVariants({ variant: 'outline', size: 'sm' })}
-		title="Saved searches"
-	>
+	<Popover.Trigger class={buttonVariants({ variant: 'ghost', size: 'xs' })} title="Saved searches">
 		<Bookmark />
-		<span class="sr-only @2xl:not-sr-only">Saved searches</span>
+		<span>Saved searches</span>
 		{#if views.length}
 			<Badge variant="secondary" class="px-1.5 py-0 text-[0.7rem]">{views.length}</Badge>
 		{/if}

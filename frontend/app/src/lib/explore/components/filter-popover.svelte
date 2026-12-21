@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Button, Badge, buttonVariants } from '@ui-kit/core';
+	import { Button, buttonVariants } from '@ui-kit/core';
+	import type { ActiveFilter } from '#lib/explore/filter-pills.ts';
 	import { Select } from '@ui-kit/core/select';
 	import { Input } from '@ui-kit/core/input';
 	import { type SelectOption } from '@ui-kit/core/select';
@@ -11,15 +12,18 @@
 	type Props = {
 		spec: SearchSpec;
 		onchange?: () => void;
+		/** Counted on the button and listed first, so a filter the toolbar has no room to show stays read and removable. */
+		active?: readonly ActiveFilter[];
+		onclearall?: () => void;
 	};
-	let { spec = $bindable(), onchange }: Props = $props();
+	let { spec = $bindable(), onchange, active = [], onclearall }: Props = $props();
 
 	// All filters go through the generic column builder below, which compiles to
 	// a `where` clause — no hardcoded per-corpus quick filters.
 	//
 	// Writable $derived: re-syncs from `spec` when it changes OUTSIDE this popover
-	// — an active-filter pill removed (active-filters.svelte), a topic seeded, or
-	// Clear-all — fixing the not-dropped-when-popped bug a mount-time snapshot
+	// — an active filter removed (its chip or this popover's list), a topic seeded, or
+	// Clear all — fixing the not-dropped-when-popped bug a mount-time snapshot
 	// had. Typing in the raw-SQL box is NOT clobbered: it reassigns `whereSql`
 	// locally (allowed on a writable derived) and only an external `spec.where`
 	// change recomputes it.
@@ -30,13 +34,6 @@
 		spec = { ...spec, where: whereSql || undefined };
 		onchange?.();
 	}
-
-	function clearAll() {
-		whereSql = '';
-		commit();
-	}
-
-	const activeCount = $derived(whereSql.trim() ? 1 : 0);
 
 	// Example WHERE for the raw-SQL box: a real filterable field where one is
 	// declared, else a generic numeric comparison — never a hardcoded corpus name.
@@ -161,13 +158,13 @@
 
 <Popover.Root>
 	<Popover.Trigger
-		class={buttonVariants({ variant: 'outline', size: 'sm' })}
+		class={buttonVariants({ variant: 'ghost', size: 'xs' })}
 		title="Filter results by any column"
 	>
 		<Filter />
-		<span class="sr-only @2xl:not-sr-only">Filters</span>
-		{#if activeCount > 0}
-			<Badge class="px-1.5 py-0 text-[0.7rem]">{activeCount}</Badge>
+		<span>Filters</span>
+		{#if active.length > 0}
+			<span class="tabular-nums">· {active.length}</span>
 		{/if}
 	</Popover.Trigger>
 
@@ -181,12 +178,31 @@
 				<span class="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
 					Filter results
 				</span>
-				{#if activeCount > 0}
-					<Button variant="ghost" size="xs" class="ml-auto" onclick={clearAll}>
-						<X /> Clear
+				{#if active.length > 1 && onclearall}
+					<Button variant="ghost" size="xs" class="ml-auto" onclick={onclearall}>
+						<X /> Clear all
 					</Button>
 				{/if}
 			</div>
+			{#if active.length > 0}
+				<ul class="flex flex-col gap-1" aria-label="Active filters">
+					{#each active as filter (filter.id)}
+						<li class="flex min-w-0 items-center gap-1">
+							<span class="min-w-0 flex-1 truncate" title={filter.label}>{filter.label}</span>
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								class="hover:text-destructive shrink-0"
+								aria-label={filter.clear}
+								title={filter.clear}
+								onclick={filter.onclear}
+							>
+								<X />
+							</Button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 
 			<!-- Builder: column · operator · value → Add -->
 			<div class="flex flex-col gap-1.5">
@@ -276,6 +292,7 @@
 					Advanced — raw SQL (WHERE)
 				</summary>
 				<textarea
+					aria-label="The WHERE clause"
 					bind:value={whereSql}
 					onchange={commit}
 					onblur={commit}

@@ -26,6 +26,7 @@ import {
 	type SearchSpec,
 } from '@workbench/explorer-api';
 import { atlasRows } from '#lib/api/atlas.api.ts';
+import { timed, timedRead } from '#lib/reads.svelte.ts';
 import { documentsPage, rowsPage, searchHits } from '#lib/api/explore.api.ts';
 import { rowKeysOf } from './utils.ts';
 
@@ -66,6 +67,8 @@ class Explore {
 	error = $state<string | null>(null);
 	/** A page answered fewer hits than asked for: nothing more to page. */
 	allLoaded = $state(false);
+	/** How long the read that answered `hits` took; null while none has. */
+	hitsMs = $state<number | null>(null);
 	/** Bumped when the search is replaced from outside the search bar (a saved view, a deep link), so
 	 *  the bar adopts it. */
 	adopt = $state(0);
@@ -132,6 +135,7 @@ class Explore {
 		this.loadingMore = false;
 		this.error = null;
 		this.allLoaded = false;
+		this.hitsMs = null;
 		this.docsPage = 1;
 		this.mapSelection = null;
 		this.#linked = null;
@@ -215,6 +219,7 @@ class Explore {
 		this.allLoaded = false;
 		if (!this.spec.q && !this.spec.image && !this.spec.topic) {
 			this.hits = Rows.empty();
+			this.hitsMs = null;
 			this.loadingHits = false;
 			return;
 		}
@@ -222,9 +227,10 @@ class Explore {
 		this.error = null;
 		try {
 			const requested = this.spec.n ?? PAGE_STEP;
-			const result = await this.#search(this.spec);
+			const { value: result, ms } = await this.#search(this.spec);
 			if (seq !== this.#seq) return;
 			this.hits = result;
+			this.hitsMs = ms;
 			this.active = this.#takeLinked(result);
 			if (result.length < requested) this.allLoaded = true;
 		} catch (e) {
@@ -244,9 +250,10 @@ class Explore {
 		const seq = this.#next();
 		try {
 			const nextN = (this.spec.n ?? PAGE_STEP) + PAGE_STEP;
-			const result = await this.#search({ ...this.spec, n: nextN });
+			const { value: result, ms } = await this.#search({ ...this.spec, n: nextN });
 			if (seq === this.#seq) {
 				this.hits = result;
+				this.hitsMs = ms;
 				this.spec = { ...this.spec, n: nextN };
 				if (result.length < nextN) this.allLoaded = true;
 			}
@@ -264,12 +271,17 @@ class Explore {
 		const seq = this.#next();
 		this.mapSelection = { points };
 		this.#mapRowids = rowids;
+		// The search's hits are not the selection's: nothing is listed, and nothing can be sent, until its rows answer.
+		this.hits = Rows.empty();
+		this.hitsMs = null;
+		this.active = null;
 		this.loadingHits = true;
 		this.error = null;
 		try {
-			const rows = await atlasRows(rowids.slice(0, MAP_ROWS_MAX));
+			const { value: rows, ms } = await timed(() => atlasRows(rowids.slice(0, MAP_ROWS_MAX)));
 			if (seq !== this.#seq) return;
 			this.hits = rows;
+			this.hitsMs = ms;
 			this.active = null;
 			this.allLoaded = true;
 		} catch (e) {
@@ -299,11 +311,11 @@ class Explore {
 		await this.runSearch(this.spec);
 	}
 
-	/** A search through the data layer, or straight to the client when it carries an image. */
-	#search(spec: SearchSpec): Promise<Rows> {
-		if (spec.image) return search(spec);
+	/** A search through the data layer, or straight to the client when it carries an image, with how long it took. */
+	#search(spec: SearchSpec): Promise<{ value: Rows; ms: number | null }> {
+		if (spec.image) return timed(() => search(spec));
 		const { image: _image, ...keyed } = spec;
-		return searchHits({ dataset: this.dataset ?? '', spec: keyed });
+		return timedRead(searchHits({ dataset: this.dataset ?? '', spec: keyed }));
 	}
 }
 

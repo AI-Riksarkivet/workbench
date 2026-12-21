@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import type { MockIdentity } from './mock-oidc';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { EDGE } from './ports';
+import { footer, groupsAsDrawn, openMore, shown, toolbar } from './panel';
 import { expect as baseExpect, test, callsOf, person, signIn } from './session';
 
 // A dataset's views as panels of its one dock, the atlas, the graph and the tree, in a browser whose GPU adapter answers
@@ -51,11 +52,10 @@ test('the dock is the one way to every view: its menu opens a panel, and lists o
 	await graph.click({ force: true });
 	await expect(page.getByRole('tab')).toHaveCount(2);
 	// The keyboard reaches it like any item, its name the panel's alone, and one Escape closes the menu. The dataset's
-	// description and the send to a project end the menu, under the panels.
+	// description ends the menu, under the panels; sending to a project is no item of it (a panel's footer sends).
 	await page.keyboard.press('End');
 	await expect(page.getByRole('menuitem').last()).toHaveAccessibleName('Description');
-	await page.keyboard.press('ArrowUp');
-	await expect(page.getByRole('menuitem', { name: 'Send to a project' })).toBeFocused();
+	await expect(page.getByRole('menuitem', { name: /Send/ })).toHaveCount(0);
 	await page.keyboard.press('ArrowUp');
 	const tree = page.getByRole('menuitem', { name: 'Tree', exact: true });
 	await expect(tree).toBeFocused();
@@ -125,7 +125,7 @@ test('picking an entity lists the rows that name it, and its clip plays in the p
 	await signIn(context, person('Barbara'));
 	await page.goto('/datasets/lake~acme%24letters?panel=graph');
 	await expect(page.getByText('WebGPU is required (no GPU adapter available)')).toBeVisible();
-	await expect(page.getByText('Browsing 3 documents')).toBeVisible();
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 
 	// The entity search is a combobox: the arrows move through its matches, Enter picks one.
 	const search = page.getByRole('combobox', { name: 'Search entities' });
@@ -163,7 +163,10 @@ test('the Cypher console answers in the table, and a query it cannot run says wh
 }) => {
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24letters?panel=graph');
+	// The console is asked for in the Graph's More.
+	await openMore(page, 'Graph');
 	await page.getByRole('button', { name: 'Cypher', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: /Who are the people\?/ }).click();
 	const table = page.getByRole('table');
 	await expect(table.getByRole('row')).toHaveCount(6);
@@ -187,14 +190,16 @@ test('the tree drills into a branch, and a topic chosen lists its rows in the re
 
 	await expect(results(page).getByRole('listitem')).toHaveCount(3);
 	await expect(
-		page.getByRole('status').filter({ hasText: 'The results list the topic' }),
-	).toHaveText(/Letters/);
+		toolbar(page, 'Tree').getByRole('group', { name: 'Filters' }).getByRole('button', {
+			name: 'Clear the topic Letters',
+		}),
+	).toBeVisible();
 	await expect(page).toHaveURL(/topic=Letters/);
 	// The drill is kept while the topic is shown.
 	await expect(page.getByRole('button', { name: /^Letters — 3 chunks/ })).toBeVisible();
 
 	await page.getByRole('button', { name: 'Clear the topic Letters' }).click();
-	await expect(page.getByText('Browsing 3 documents')).toBeVisible();
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 	await expect(page).not.toHaveURL(/topic=/);
 });
 
@@ -275,11 +280,14 @@ test('a failed atlas or graph read is tried again, and the panel works once it a
 	// A graph built from part of its tables says what was left out, and is no less usable.
 	await fault(page, who, '/api/graph/status', 'sampled');
 	await page.reload();
+	// The Graph panel's footer names the cut, and its tooltip gives the whole account.
+	const cut = footer(page, 'Graph').getByRole('button', { name: 'Not all of the graph was read' });
+	await cut.focus();
 	await expect(
-		page.getByRole('status').filter({ hasText: 'Not all of the graph was read' }),
-	).toHaveText(
-		'Not all of the graph was read: relationships 2,000 of 9,000 rows read; the read stopped at 72 MiB of values.',
-	);
+		page.getByText(
+			'Not all of the graph was read: relationships 2,000 of 9,000 rows read; the read stopped at 72 MiB of values.',
+		),
+	).toBeVisible();
 	await page.getByRole('combobox', { name: 'Search entities' }).fill('fleet');
 	await expect(page.getByRole('option', { name: /The fleet/ })).toBeVisible();
 	await page.getByRole('combobox', { name: 'Search entities' }).fill('nowhere at all');
@@ -730,3 +738,59 @@ async function gotoInPage(page: Page, path: string): Promise<void> {
 		await page.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument),
 	).toBe(true);
 }
+
+test('every panel’s toolbar draws its tools in one order, search or scope, filters, view, more, each naming what it does, and Help is in More', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	// Icon buttons the design system draws with a name and a tooltip: a stepper's steps, a chip's remove and a folded
+	// path's ellipsis.
+	const ICON_ONLY =
+		/^(Fewer grid columns|More grid columns|Remove .* filter|Clear .*|Show the levels above)$/;
+	const inOrder = async (panel: string, expected: string[]): Promise<void> => {
+		await expect(toolbar(page, panel)).toBeVisible();
+		// A view's controls fold into More where the panel has no room for them, the order kept.
+		const drawn = await groupsAsDrawn(page, panel);
+		expect(drawn).toEqual(expected.filter((group) => group !== 'View' || drawn.includes('View')));
+		for (const button of await toolbar(page, panel).getByRole('button').all()) {
+			if (!(await button.isVisible())) continue;
+			const name = (await button.getAttribute('aria-label')) ?? '';
+			if (ICON_ONLY.test(name)) continue;
+			// A word, or, where the panel was too narrow for it, its icon named by it.
+			expect(
+				((await button.innerText()) || '').trim() || name,
+				`a word on ${panel}'s ${name}`,
+			).not.toBe('');
+		}
+		const more = toolbar(page, panel).getByRole('button', { name: 'More', exact: true });
+		await more.click();
+		await expect(
+			page.getByRole('dialog', { name: `More of ${panel}` }).getByRole('button', { name: 'Help' }),
+		).toBeVisible();
+		await more.click();
+		await expect(page.getByRole('dialog', { name: `More of ${panel}` })).toHaveCount(0);
+	};
+	await page.goto('/datasets/lake~acme%24letters?panel=graph');
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	// The Filters button opens the filters, so it is drawn with them.
+	await expect(
+		toolbar(page, 'Results').getByRole('group', { name: 'Filters' }).getByRole('button', {
+			name: 'Filters',
+		}),
+	).toBeVisible();
+	await inOrder('Results', ['Search', 'Filters', 'View', 'More']);
+	await inOrder('Graph', ['Scope', 'View', 'More']);
+	// The graph's Help says what its drawing means: what a node's size counts, and what a click on one does.
+	await toolbar(page, 'Graph').getByRole('button', { name: 'More', exact: true }).click();
+	await page.getByRole('button', { name: 'Help', exact: true }).click();
+	await expect(page.getByText('A node’s size is how many clips mention it.')).toBeVisible();
+	await expect(page.getByText('Click a node to list the clips that mention it.')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await page.goto('/datasets/lake~acme%24letters?panel=tree&table=chunks');
+	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
+	await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+	await page.keyboard.press('Enter');
+	await inOrder('Tree', ['Scope', 'Filters', 'View', 'More']);
+	await expect(shown(page, 'Tree')).toContainText('chunks');
+});

@@ -5,7 +5,8 @@
 	 *
 	 * Every panel the workbench has is reached from the one "open a panel" menu on each group, and from
 	 * the sidebar's rows of the dataset, which bring it in front as that menu does (`dockControl.reveal`). The menu
-	 * also opens the dataset's description (`describe`), which no panel holds.
+	 * also opens the dataset's description (`describe`), which no panel holds. Sending to a project is no menu item: it is
+	 * the footer's action of each panel that lists or selects items (`PanelFrame.svelte`).
 	 *
 	 * The whole arrangement is the one bound `layout` value; every control here writes a new value
 	 * through `layout.ts`, and the library validates each against `views` before it draws it.
@@ -57,8 +58,7 @@
 	 * `gates`: which panels the dataset can feed (`pane-capabilities`); one it cannot is listed in the menu
 	 * disabled with its reason, and shows that reason inside where a saved view or a link opened it.
 	 * `describe`: the menu's item for the dataset's description, titled for what it does, with why the reader may not
-	 * use it; null while the page has no facts. `ondescribe` opens it. `send`: the menu's "Send to a project", with
-	 * why it cannot send now (the dataset's gate, or nothing listed yet); `onsend` sends what the Results panel lists.
+	 * use it; null while the page has no facts. `ondescribe` opens it.
 	 */
 	let {
 		layout = $bindable(),
@@ -66,16 +66,12 @@
 		gates,
 		describe = null,
 		ondescribe,
-		send = null,
-		onsend,
 	}: {
 		layout: LayoutConfig;
 		plain?: boolean;
 		gates: PanelGates;
 		describe?: { title: string; unavailable: string | null } | null;
 		ondescribe?: () => void;
-		send?: { unavailable: string | null } | null;
-		onsend?: () => void;
 	} = $props();
 
 	const titleOf = (id: Id): string => panelTitle(id, plain);
@@ -305,13 +301,8 @@
 					</DropdownMenu.Item>
 				{/if}
 			{/each}
-			{#if describe !== null || send !== null}
-				<DropdownMenu.Separator />
-			{/if}
-			{#if send !== null}
-				{@render extra('send', 'Send to a project', send.unavailable, () => onsend?.())}
-			{/if}
 			{#if describe !== null}
+				<DropdownMenu.Separator />
 				{@render extra('describe', describe.title, describe.unavailable, () => ondescribe?.())}
 			{/if}
 		</DropdownMenu.Content>

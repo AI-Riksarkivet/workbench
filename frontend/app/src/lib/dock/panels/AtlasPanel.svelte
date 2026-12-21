@@ -5,18 +5,18 @@
 	 * clicked opens in the Player; a lasso or a legend pick can be shown as the results.
 	 *
 	 * Maximized, the panel stands in for the page it replaced: the map beside its own player, over a table
-	 * of what the map has selected (a lasso, or a legend's cluster or category), which can be sent to a
-	 * project whole. A row a link opened (`row=`, `explore.openLinked`) is centred on once, when its point arrives
+	 * of what the map has selected (a lasso, or a legend's cluster or category). Docked or maximized, what the map has
+	 * selected is sent to a project whole from the panel's footer, which says how many it sends. A row a link opened (`row=`, `explore.openLinked`) is centred on once, when its point arrives
 	 * (`explore.centreOn`). The selection and the colour choice are the map's store's
 	 * (`#lib/atlas/cross-filter.svelte.ts`), so maximizing and restoring keeps them.
 	 */
-	import { page } from '$app/state';
-	import { Inbox } from '@lucide/svelte';
 	import type { Hit } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
-	import { Button } from '@ui-kit/core/button';
 	import { ResizableSplit } from '@ui-kit/core/resizable-split';
 	import AtlasMap from '#lib/atlas/AtlasMap.svelte';
+	import AtlasTools from '#lib/atlas/AtlasTools.svelte';
+	import type { AtlasMapState, AtlasTool } from '#lib/atlas/atlas-tools.ts';
+	import { DIM_ALPHA } from '#lib/atlas/atlas-colors.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
@@ -25,10 +25,9 @@
 	import PlayerPane from '#lib/explore/components/player-pane.svelte';
 	import { explore } from '#lib/explore/explore.svelte.ts';
 	import { loadCols, persistCols } from '#lib/explore/table-columns.ts';
-	import { projectOf } from '#lib/project.ts';
-	import SendToProjectDialog from '#lib/explore/components/send-to-project-dialog.svelte';
-	import { GatedAction } from '@ui-kit/core/gated-action';
-	import { sendGate } from '#lib/explore/pane-capabilities.ts';
+	import { FitState } from '#lib/dock/fit.svelte.ts';
+	import PanelFrame from '#lib/dock/PanelFrame.svelte';
+	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { itemName } from '#lib/item-name.ts';
 	import { namesByKey, selectionKeys } from '#lib/explore/send.ts';
 
@@ -72,12 +71,20 @@
 		persistCols(COLS_KEY, shown);
 	}
 
-	let sendOpen = $state(false);
-	/** Why this dataset's rows cannot be sent to a project (`sendGate`), shown on the disabled control. */
-	const sendBlocked = $derived(sendGate(page.data.facts ?? null));
+	// The map's tools are this panel's, drawn in its toolbar from what the map hands up (`state`), and what they set is
+	// held here, so it outlives the map's remounts (docked, maximized, narrow); what they ask of the map is a call on
+	// the map drawn now (`atlas`), which is none while it is gone.
+	let atlas = $state<ReturnType<typeof AtlasMap> | null>(null);
+	let mapState = $state.raw<AtlasMapState | null>(null);
+	let mode = $state<AtlasTool>('lasso');
+	let pointSize = $state(0);
+	let filterAlpha = $state(DIM_ALPHA);
+	let legendOpen = $state(false);
 
 	let width = $state(0);
 	const narrow = $derived(width > 0 && width < 768);
+	/** How far the toolbar's line gave way: what it folded into More, the tools draw there. */
+	const fit = new FitState();
 	let narrowTab = $state<'selection' | 'player'>('selection');
 	/** A row of the selection opened: narrow, the player is the tab beside the table. */
 	function open(hit: Hit | null): void {
@@ -99,8 +106,36 @@
 			rows = hits.objects();
 			selected = total;
 		}}
+		bind:this={atlas}
+		bind:mode
+		bind:pointSize
+		bind:filterAlpha
+		bind:legendOpen
+		onstate={(next) => (mapState = next)}
 	/>
 {/snippet}
+
+{#snippet tools(part: 'scope' | 'filters' | 'modes' | 'more')}
+	{#if mapState}
+		<AtlasTools
+			{part}
+			{mapState}
+			bind:mode
+			bind:pointSize
+			bind:filterAlpha
+			bind:legendOpen
+			{fit}
+			onspace={(space) => void atlas?.switchSpace(space)}
+			onseed={() => atlas?.seedSearch()}
+			onclear={() => atlas?.clearSelection()}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet scope()}{@render tools('scope')}{/snippet}
+{#snippet filters()}{@render tools('filters')}{/snippet}
+{#snippet modes()}{@render tools('modes')}{/snippet}
+{#snippet more()}{@render tools('more')}{/snippet}
 
 {#snippet player()}
 	<section class="bg-muted/30 h-full min-h-0 overflow-auto" aria-label="Player">
@@ -116,48 +151,49 @@
 		class="bg-card/30 flex h-full min-h-0 flex-col"
 		aria-labelledby="atlas-selection-heading"
 	>
-		<div class="border-border flex flex-wrap items-center gap-2 border-b px-3 py-1.5 text-xs">
+		<div class="border-border flex items-center gap-2 border-b px-3 py-1 text-xs">
 			<h3 id="atlas-selection-heading" class="text-foreground font-medium">Selection</h3>
-			<span class="text-muted-foreground min-w-0" role="status">
-				{#if selected > 0}
-					{selected.toLocaleString()}
-					{selected === 1 ? 'row' : 'rows'}
-					{#if selected > rows.length}· the first {rows.length.toLocaleString()} are listed{/if}
-				{:else}
-					Lasso a region, or pick a cluster in the legend, to list its rows.
-				{/if}
-			</span>
-			<div class="ml-auto flex items-center gap-2">
-				{#if selected > 0}
-					<GatedAction
-						allowed={sendBlocked === null}
-						action="Send to a project"
-						reason={sendBlocked ?? ''}
-					>
-						<Button
-							variant="outline"
-							size="xs"
-							data-testid="send-to-project-open"
-							onclick={() => (sendOpen = true)}
-						>
-							<Inbox /> Send to a project
-						</Button>
-					</GatedAction>
-				{/if}
-				<ColumnsMenu columns={offered} {shown} ontoggle={toggleColumn} />
-			</div>
+			<div class="ml-auto"><ColumnsMenu columns={offered} {shown} ontoggle={toggleColumn} /></div>
 		</div>
 		<div class="min-h-0 flex-1 overflow-auto">
 			{#if rows.length > 0}
 				<HitTable hits={rows} active={explore.active} visible={shown} onselect={open} />
+			{:else}
+				<p class="text-muted-foreground p-3 text-xs">
+					Lasso a region, or pick a cluster in the legend, to list its rows.
+				</p>
 			{/if}
 		</div>
 	</section>
 {/snippet}
 
-<section class="flex h-full min-h-0 flex-col" aria-labelledby="atlas-heading">
-	<h2 id="atlas-heading" class="sr-only">Atlas</h2>
-	<div class="min-h-0 flex-1" bind:clientWidth={width}>
+{#snippet action()}
+	<SendAction
+		keys={selectionKeys(rows, (h) => view.keyPath(h))}
+		names={namesByKey(
+			rows,
+			(h) => view.keyPath(h),
+			(h) => itemName(view, h),
+		)}
+		total={selected}
+		from={{ dataset: view.id, version: view.rowTableVersion, mediaKind: view.mediaKind }}
+		origin="atlas"
+		empty="Lasso a region, or pick a cluster in the legend, to select the items to send."
+		busy={mapState?.tableLoading ? 'The selection’s rows are still being read.' : null}
+	/>
+{/snippet}
+
+<PanelFrame
+	{fit}
+	name="Atlas"
+	scope={mapState?.drawing && mapState.spaceTabs.length > 1 ? scope : undefined}
+	filters={mapState?.drawing && mapState.selectionCount > 0 ? filters : undefined}
+	modes={mapState?.drawing ? modes : undefined}
+	more={mapState?.drawing ? more : undefined}
+	footer={mapState?.footer ?? undefined}
+	action={mapState?.drawing ? action : undefined}
+>
+	<div class="h-full min-h-0" bind:clientWidth={width}>
 		{#if !maximized}
 			{@render map()}
 		{:else if width === 0}
@@ -243,19 +279,4 @@
 			</ResizableSplit>
 		{/if}
 	</div>
-</section>
-
-<SendToProjectDialog
-	bind:open={sendOpen}
-	keys={selectionKeys(rows, (h) => view.keyPath(h))}
-	names={namesByKey(
-		rows,
-		(h) => view.keyPath(h),
-		(h) => itemName(view, h),
-	)}
-	total={selected}
-	from={{ dataset: view.id, version: view.rowTableVersion, mediaKind: view.mediaKind }}
-	origin="atlas"
-	orgs={(page.data.me?.orgs ?? []).map((o: { org: string }) => o.org)}
-	project={projectOf(page.url)}
-/>
+</PanelFrame>

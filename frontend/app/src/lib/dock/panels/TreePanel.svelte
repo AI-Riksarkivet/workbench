@@ -18,8 +18,6 @@
 	 * rows beside the map, playable in place.
 	 */
 	import { ResizableSplit } from '@ui-kit/core/resizable-split';
-	import { Button } from '@ui-kit/core/button';
-	import { X } from '@lucide/svelte';
 	import { topicTree } from '#lib/api/topics.api.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
@@ -27,6 +25,16 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import SearchRowsPanel from '#lib/explore/components/search-rows-panel.svelte';
 	import TopicTreemap from '#lib/topics/topic-treemap.svelte';
+	import TreeCrumbs from '#lib/topics/TreeCrumbs.svelte';
+	import TreeModes from '#lib/topics/TreeModes.svelte';
+	import FitItem from '#lib/dock/FitItem.svelte';
+	import { FitState } from '#lib/dock/fit.svelte.ts';
+	import NoiseToggle from '#lib/topics/NoiseToggle.svelte';
+	import { treeCount, treePath } from '#lib/topics/tree-view.ts';
+	import PanelFrame from '#lib/dock/PanelFrame.svelte';
+	import FilterChip from '#lib/dock/FilterChip.svelte';
+	import PanelHelp from '#lib/dock/PanelHelp.svelte';
+	import { counted, type FooterFields } from '#lib/dock/panel-footer.ts';
 
 	const dataset = $derived(explore.dataset ?? '');
 	const read = $derived(topicTree(dataset));
@@ -54,28 +62,80 @@
 	function clear(): void {
 		explore.apply({ ...explore.spec, topic: undefined });
 	}
+
+	const hierarchy = $derived(
+		read.current?.built && read.current.hierarchy ? read.current.hierarchy : null,
+	);
+	const noiseLabel = $derived(read.current?.noise_label ?? '');
+	/** How far the toolbar gave way: the More menu draws the layouts it folded. */
+	const fit = new FitState();
+	/** What the level shown counts, and what the noise toggle hides of it. */
+	const footer = $derived.by((): FooterFields | undefined => {
+		if (hierarchy === null) return undefined;
+		const level = treePath(hierarchy, kept.drill).at(-1) ?? hierarchy;
+		const { shown, hidden } = treeCount(level, noiseLabel, kept.showNoise);
+		return {
+			shown: `${counted(shown, 'chunk')}${hidden > 0 ? `, ${counted(hidden, 'noise chunk')} hidden` : ''}`,
+			ms: read.ms,
+		};
+	});
 </script>
 
-<section class="flex h-full min-h-0 flex-col" aria-labelledby="tree-heading">
-	<h2 id="tree-heading" class="sr-only">Tree</h2>
-	{#if chosen && !maximized}
-		<div
-			class="border-border bg-card/40 flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs"
-			role="status"
-		>
-			<span class="text-muted-foreground min-w-0 truncate"
-				>The results list the topic <span class="text-foreground font-medium">{chosen}</span></span
-			>
-			<Button
-				class="ml-auto"
-				variant="ghost"
-				size="xs"
-				aria-label="Clear the topic {chosen}"
-				onclick={clear}><X /> Clear</Button
-			>
-		</div>
+{#snippet scope()}
+	{#if hierarchy}
+		<TreeCrumbs
+			{hierarchy}
+			{noiseLabel}
+			chosen={!!chosen}
+			bind:drill={kept.drill}
+			onShowResults={choose}
+		/>
 	{/if}
-	<div class="relative min-h-0 flex-1" bind:clientWidth={width}>
+{/snippet}
+
+{#snippet modes()}
+	<FitItem id="tree-layout" steps="icon:1,more:4"><TreeModes bind:view={kept.view} /></FitItem>
+{/snippet}
+
+{#snippet more()}
+	{#if fit.stage('tree-layout') >= 2}<div class="px-1 py-1">
+			<TreeModes bind:view={kept.view} />
+		</div>{/if}
+	{#if noiseLabel !== ''}<NoiseToggle bind:showNoise={kept.showNoise} />{/if}
+	<PanelHelp
+		title="How to read the tree"
+		items={[
+			'A cell’s area is how many chunks carry its topic.',
+			'Click a branch to go into it, and a step of the path above to come back up.',
+			'Click a topic with no branches under it, or Show results, to list its chunks in Results.',
+			'Noise is the chunks no topic took; it is hidden until Show noise.',
+		]}
+	/>
+{/snippet}
+
+{#snippet filters()}
+	{#if chosen}
+		<FitItem id="tree-topic" steps="truncate:5:72">
+			<FilterChip
+				label={chosen}
+				title="Topic: {chosen}"
+				clear="Clear the topic {chosen}"
+				onclear={clear}
+			/>
+		</FitItem>
+	{/if}
+{/snippet}
+
+<PanelFrame
+	{fit}
+	name="Tree"
+	scope={hierarchy ? scope : undefined}
+	filters={chosen && !maximized ? filters : undefined}
+	modes={hierarchy ? modes : undefined}
+	{more}
+	{footer}
+>
+	<div class="relative h-full min-h-0" bind:clientWidth={width}>
 		{#if read.error && !read.current}
 			<div class="grid h-full place-items-center">
 				<LoadFailure
@@ -106,8 +166,8 @@
 					hierarchy={tree}
 					{noiseLabel}
 					onShowResults={choose}
-					bind:view={kept.view}
-					bind:showNoise={kept.showNoise}
+					view={kept.view}
+					showNoise={kept.showNoise}
 					bind:drill={kept.drill}
 				/>
 			{/snippet}
@@ -148,4 +208,4 @@
 			{/if}
 		{/if}
 	</div>
-</section>
+</PanelFrame>

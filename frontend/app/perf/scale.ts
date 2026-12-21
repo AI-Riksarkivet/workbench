@@ -10,12 +10,13 @@ import { copyReadings } from '../e2e/readings';
 // (`cold`) and the next one that has answered it once (`warm`). Each writes `SCALE_OUT/browser-atlas-<SCALE_SLUG>-<case>.json`
 // (the slug names the dataset and the store it was read from; the reading wraps it with the machine, the load and the
 // store, as every case of `scripts/scale_readings.py`):
-// when the status bar first counts points and when it counts every one (the method of #79, a MutationObserver on its
-// `<n> of <total> pts`), each also from when the page asked for the space's manifest (the page's boot before it is the
+// when the Atlas panel's footer first counts points and when it counts every one (the method of #79, a MutationObserver
+// on its count, `<n> of <total> points`), each also from when the page asked for the space's manifest (the page's boot before it is the
 // app's, not the atlas's), the answers the atlas's doors gave, what the page said if it gave up, the heap, the page's
 // Arrow store against its budget, every long animation frame from the manifest's request on, and the atlas's frames over
 // a zoom, a pan away and back, and a zoom out. A space past what a page reads whole is drawn from its sample: it never
-// counts every point, so it is settled once it is marked a sample and its count has stood still for a while; the pan
+// counts every point, so it is settled once its footer says it is drawn from a sample and its count has stood still
+// for a while; the pan
 // back records which chunks were asked again and whether the browser's cache answered them. A recording, never a gate.
 
 const DATASET = process.env.SCALE_DATASET ?? 'scale~m1';
@@ -121,10 +122,13 @@ for (const name of CASES) {
 			held.__seen = { frames: [] };
 			const mark = (): void => {
 				const now = performance.now();
-				for (const span of document.querySelectorAll('span')) {
-					const text = span.textContent ?? '';
-					const counted = /^\s*(?:([\d,]+) of )?([\d,]+) pts\s*$/.exec(text);
-					if (!counted) continue;
+				const count = document.querySelector(
+					'[role="group"][aria-label="Atlas footer"] [role="status"]',
+				);
+				if (count) {
+					const text = count.textContent ?? '';
+					const counted = /^\s*(?:([\d,]+) of )?([\d,]+) points?\b/.exec(text);
+					if (!counted) return;
 					if (text !== held.__seen.text) {
 						held.__seen.text = text;
 						held.__seen.changed = now;
@@ -196,7 +200,9 @@ for (const name of CASES) {
 				(still_ms) => {
 					const seen = (window as unknown as { __seen: Seen }).__seen;
 					const refused = /could not be loaded/i.test(document.body.textContent ?? '');
-					const sampled = document.querySelector('[data-atlas-sample]') !== null;
+					const sampled = /Drawn from a sample of/.test(
+						document.querySelector('[role="group"][aria-label="Atlas footer"]')?.textContent ?? '',
+					);
 					const still =
 						sampled &&
 						seen.points !== undefined &&
@@ -215,8 +221,12 @@ for (const name of CASES) {
 			return /[^.]*could not be loaded[^.]*/i.exec(text)?.[0]?.trim() ?? null;
 		});
 		const sampledOf = await page
-			.locator('[data-atlas-sample]')
-			.getAttribute('data-atlas-sample', { timeout: 1000 })
+			.getByRole('group', { name: 'Atlas footer' })
+			.textContent({ timeout: 1000 })
+			.then(
+				(text) =>
+					/Drawn from a sample of ([\d,]+) points/.exec(text ?? '')?.[1]?.replace(/,/g, '') ?? null,
+			)
 			.catch(() => null);
 		const heapAfterLoad = await heapMB(page);
 		// The heap again once the garbage is collected: what the page holds, apart from what it has let go of.

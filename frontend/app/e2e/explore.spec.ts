@@ -3,6 +3,7 @@ import { textContrast } from './contrast';
 import { serveRecording } from './recording';
 import { animationFrames, expect, test, person, signIn } from './session';
 import { EDGE } from './ports';
+import { READ_TIME, footer, openMore, shown } from './panel';
 
 // The explorer's features on the dataset page, on the built app: browsing before a search, the three
 // layouts, saved views, a topic link, the keyboard, and the states a reader meets
@@ -23,7 +24,12 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 	await page.goto('/datasets/lake~acme%24letters');
 
 	const documents = page.getByRole('list', { name: 'Documents' });
-	await expect(page.getByText('Browsing 3 documents')).toBeVisible();
+	// The Results panel's footer says what is listed and how long its read took; no line above the list counts it.
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	await expect(
+		footer(page, 'Results').getByTitle('How long the read of what is shown took'),
+	).toHaveText(READ_TIME);
+	await expect(page.getByText(/^Browsing/)).toHaveCount(0);
 	await expect(documents.getByRole('listitem')).toHaveCount(3);
 	// Each row carries its preview and its metadata with the label that says what the value is.
 	const first = documents.getByRole('listitem').first();
@@ -36,6 +42,8 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 	// The player names what it opened (the picture itself is the WebGPU project's, `player.spec.ts`).
 	const player = page.getByRole('region', { name: 'Player' });
 	await expect(player.getByRole('heading', { name: 'A map of the harbour' })).toBeVisible();
+	// Its header says where in the item the reader is; the Player has no footer to say it again.
+	await expect(footer(page, 'Player')).toHaveCount(0);
 });
 
 test('a recording whose media and transcript both fail says so, and one Try again brings both back', async ({
@@ -181,6 +189,7 @@ test('a saved search is kept for the person and applied again on another visit',
 	await searchFor(page, 'harvest');
 	await expect(results(page).getByRole('listitem')).toHaveCount(1);
 
+	await openMore(page, 'Results');
 	await page.getByRole('button', { name: 'Saved searches', exact: true }).click();
 	await page.getByLabel('Name of the search to save').fill('Harvest letters');
 	await page.getByRole('button', { name: 'Save search' }).click();
@@ -188,8 +197,9 @@ test('a saved search is kept for the person and applied again on another visit',
 
 	// A visit with nothing searched (the dataset's own address, not this search's link).
 	await page.goto('/datasets/lake~acme%24letters');
-	await expect(page.getByText('Browsing 3 documents')).toBeVisible();
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 	// The trigger counts the searches kept for this dataset.
+	await openMore(page, 'Results');
 	await page.getByRole('button', { name: /^Saved searches\s*1$/ }).click();
 	await page.getByRole('button', { name: 'Harvest letters', exact: true }).click();
 
@@ -412,7 +422,7 @@ test('a dataset opened while another one is still loading is the one the page re
 	const datasets = page.getByRole('list', { name: 'Datasets in The lakehouse' });
 	await datasets.getByRole('link', { name: /acme\$notes/ }).click();
 	await datasets.getByRole('link', { name: /acme\$letters/ }).click();
-	await expect(page.getByText('Browsing 3 documents')).toBeVisible();
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 
 	const landed = page.waitForResponse('**/lake~acme%24notes/descriptor');
 	const notesRead = page.waitForEvent('requestfinished', (request) =>
@@ -424,6 +434,7 @@ test('a dataset opened while another one is still loading is the one the page re
 	await notesRead;
 	await animationFrames(page, 2);
 	const browse = page.waitForRequest((req) => req.url().includes('/api/documents'));
+	await openMore(page, 'Results');
 	await page.getByRole('button', { name: 'Refresh' }).click();
 	expect(new URL((await browse).url()).searchParams.get('dataset')).toBe('lake~acme$letters');
 });

@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, test, callsOf, person, signIn } from './session';
 import { storeReading } from './readings';
 import { EDGE } from './ports';
+import { footer, shown } from './panel';
 
 // A dataset with no workbench descriptor, in a source that is not a lakehouse: listed under its source as a
 // plain table with what could not be opened, and shown in the dock as rows and one row, from its schema. What
@@ -68,7 +69,9 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 	const rows = page.getByRole('region', { name: 'Rows' });
 	const table = rows.getByRole('table');
 	await expect(table.getByRole('row')).toHaveCount(5);
-	await expect(rows.getByRole('status').last()).toHaveText('1–4 of 4 rows');
+	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');
+	// One page: no arrows to turn it.
+	await expect(rows.getByRole('navigation', { name: 'Row pages' })).toHaveCount(0);
 
 	await rows.getByRole('button', { name: 'n', exact: true }).click();
 	await rows.getByRole('button', { name: 'n', exact: true }).click();
@@ -83,10 +86,11 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 	await expect(table.getByRole('row')).toHaveCount(3);
 
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
-	const row = page.getByRole('region', { name: /observations · row 0/ });
+	const row = page.getByRole('region', { name: 'Row', exact: true });
 	await expect(row).toContainText('salt in the harbour');
+	await expect(shown(page, 'Row')).toHaveText('Row id 0 · observations v3');
 	await row.getByRole('button', { name: 'Similar rows' }).click();
-	await expect(rows.getByRole('status').last()).toHaveText('1–3 of 3 nearest rows');
+	await expect(shown(page, 'Rows')).toHaveText('1–3 of 3 nearest rows');
 
 	const calls = (await callsOf(page, who)).filter((c) => c.path.includes('/rows'));
 	expect(calls.map((c) => new URLSearchParams(c.query ?? '').toString())).toEqual(
@@ -113,7 +117,7 @@ test('the Rows and the Row panels showing one page of a table hold one copy of i
 		.getByRole('table')
 		.getByRole('row', { name: /salt in the harbour/ })
 		.click();
-	await expect(page.getByRole('region', { name: /observations · row 0/ })).toContainText(
+	await expect(page.getByRole('region', { name: 'Row', exact: true })).toContainText(
 		'salt in the harbour',
 	);
 	// Both panels read the page of rows (the Row panel takes its columns' kinds from it): one entry, held by both.
@@ -169,7 +173,7 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('menu')).toHaveCount(0);
 	await page.getByRole('table').getByRole('row').nth(1).click();
-	const send = page.getByRole('button', { name: 'Send to a project' });
+	const send = footer(page, 'Row').getByRole('button', { name: 'Send to a project' });
 	await expect(send).toHaveAccessibleDescription("source 'archive' is not marked annotatable");
 	await send.focus();
 	await expect(page.getByRole('status').filter({ hasText: /^Send to a project — / })).toHaveText(
@@ -292,11 +296,13 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await expect(statusBar(page)).toContainText('Plain table: not described');
 	await expect(await description(page)).toContainText('Shown as a table.');
 	await page.keyboard.press('Escape');
-	const menu = await datasetMenu(page);
-	// Undescribed, its rows have no identity a task can name: Send says so.
-	const send = menu.getByRole('menuitem', { name: 'Send to a project' });
+	// Undescribed, its rows have no identity a task can name: the Rows panel's Send says so.
+	const send = footer(page, 'Rows').getByRole('button', { name: 'Send to a project' });
 	await expect(send).toHaveAttribute('aria-disabled', 'true');
-	await expect(send).toHaveAccessibleDescription(/describe it first/);
+	await expect(send).toHaveAccessibleDescription(
+		'Describe this dataset first: its rows have no identity yet.',
+	);
+	const menu = await datasetMenu(page);
 	await menu.getByRole('menuitem', { name: 'Describe this dataset' }).click();
 
 	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
@@ -351,14 +357,12 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await expect(bar).toContainText(`Described by ${who.name}`);
 	await expect(bar.getByRole('button', { name: 'Edit description' })).toBeVisible();
 	await page.keyboard.press('Escape');
-	// Described, it may be sent: Send now waits only for something to be listed.
-	const after = await datasetMenu(page);
+	// Described, it may be sent: the Results panel's Send now waits only for something to be listed.
 	await expect(
-		after.getByRole('menuitem', { name: 'Send to a project' }),
+		footer(page, 'Results').getByRole('button', { name: 'Send to a project' }),
 	).toHaveAccessibleDescription(
 		'Search, or select a region of the atlas, then send what is listed to a project.',
 	);
-	await page.keyboard.press('Escape');
 	const put = (await callsOf(page, who)).filter((c) => c.method === 'PUT');
 	expect(put.map((c) => [c.path, c.status])).toEqual([['/descriptors/lake~acme%24films', 200]]);
 });
@@ -621,7 +625,7 @@ test('a table written again while the page is open is said to have a newer versi
 	const sorted = table.getByRole('columnheader', { name: /^n integer$/ });
 	await expect(sorted).toHaveAttribute('aria-sort', 'descending');
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
-	const row = page.getByRole('region', { name: /observations · row 0/ });
+	const row = page.getByRole('region', { name: 'Row', exact: true });
 	await expect(row).toContainText('salt in the harbour');
 
 	const asked = async (): Promise<number> =>
@@ -810,7 +814,7 @@ test('a plain dataset opened again from its link starts afresh: the sort and the
 	const sorted = table.getByRole('columnheader', { name: /^n integer$/ });
 	await expect(sorted).toHaveAttribute('aria-sort', 'ascending');
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
-	await expect(page.getByRole('region', { name: /observations · row 0/ })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Row', exact: true })).toBeVisible();
 
 	// Away, the table written meanwhile, and back by the dataset's bare link in the list, in the same page life.
 	await page.getByRole('link', { name: 'Datasets', exact: true }).first().click();
@@ -823,7 +827,7 @@ test('a plain dataset opened again from its link starts afresh: the sort and the
 	await expect(page).toHaveURL(/\/datasets\/archive~field%24survey/);
 	await expect(table.getByRole('row')).toHaveCount(5);
 	await expect(sorted).not.toHaveAttribute('aria-sort', 'ascending');
-	await expect(page.getByRole('region', { name: /observations · row/ })).toHaveCount(0);
+	await expect(footer(page, 'Row')).toHaveCount(0);
 	await expect(page.getByText('Choose a row to see it in full.')).toBeVisible();
 });
 
