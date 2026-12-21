@@ -13,6 +13,7 @@
 	 * hierarchy walk happens here instead, stamping each node with what the
 	 * template needs (key, colour key, branch flag).
 	 */
+	import { observeSize } from '#lib/element-size.ts';
 	import { Chart, Svg, Link } from 'layerchart';
 	import { Sankey } from 'layerchart/graph';
 	import { hierarchy as d3hierarchy } from 'd3-hierarchy';
@@ -88,6 +89,10 @@
 
 	const isInteractive = (node: FlowNode) => node.depth > 0 && !node.noise;
 	let hovered = $state<string | null>(null);
+	/** The canvas's width, measured in its own window (`#lib/element-size.ts`) and handed to layerchart, whose own
+	 *  measuring observes from the page's window and so never follows a popped-out panel's. Until it is measured
+	 *  layerchart reads the box itself. */
+	let canvasWidth = $state(0);
 
 	/** Vertical room per leaf row. d3-sankey does NOT shrink its padding to fit:
 	 *  once a column's padding alone exceeds the canvas height, the scale goes
@@ -111,8 +116,8 @@
 	</div>
 {:else}
 	<div class="h-full overflow-y-auto">
-		<div style="height: {canvasHeight}px">
-			<Chart data={graph}>
+		<div style="height: {canvasHeight}px" {@attach observeSize((w) => (canvasWidth = w))}>
+			<Chart data={graph} width={canvasWidth || undefined} height={canvasHeight}>
 				<Svg>
 					<Sankey nodeWidth={10} nodePadding={6} nodeAlign="justify">
 						{#snippet children(laidOut)}

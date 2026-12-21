@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LayoutAutosave } from './autosave.ts';
-import { defaultLayout } from './layout.ts';
+import { closePanel, defaultLayout } from './layout.ts';
 import { MAX_LAYOUTS, openWorkbenchStore, viewsOf, type ViewSnapshot } from './store.ts';
-import type { LayoutConfig } from 'horizon-layout';
+import type { LayoutConfig, SplitConfig } from 'horizon-layout';
 
 /** A `Storage` over a Map: the test environment has no DOM, as `activity.test.ts` does it. */
 function memoryStorage(initial: Record<string, string> = {}): Storage {
@@ -86,6 +86,29 @@ describe('the workbench store', () => {
 		expect(JSON.parse(storage.getItem('workbench-dock:local') ?? '')).toEqual({
 			layouts: [{ dataset: D, layout: defaultLayout() }],
 		});
+	});
+
+	it('stores no layout the dock could not show, and keeps saving the ones it can', async () => {
+		vi.useFakeTimers();
+		const storage = memoryStorage();
+		const store = await openWorkbenchStore(null, () => storage);
+		const autosave = new LayoutAutosave(store.layoutOf(D), 10);
+		expect(autosave.restore().status).toBe('absent');
+		autosave.schedule(defaultLayout());
+		await vi.advanceTimersByTimeAsync(50);
+		const kept = storage.getItem('workbench-dock:local');
+		// A pane under the library's minimum ratio: the dock would draw nothing, and a reload would read it as unreadable.
+		const narrow = {
+			root: { ...(defaultLayout().root as SplitConfig), splitPoints: [0.072, 0.452] },
+		} as LayoutConfig;
+		autosave.schedule(narrow);
+		await vi.advanceTimersByTimeAsync(50);
+		expect(storage.getItem('workbench-dock:local')).toBe(kept);
+		expect(autosave.saving).toBe(true);
+		const shown = closePanel(defaultLayout(), 'tree');
+		autosave.schedule(shown);
+		await vi.advanceTimersByTimeAsync(50);
+		expect(store.loadLayout(D)).toEqual({ status: 'ok', layout: shown });
 	});
 
 	it('works from memory, and says so, where the browser refuses storage', async () => {

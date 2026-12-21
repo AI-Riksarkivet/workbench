@@ -1,7 +1,17 @@
 import type { Locator, Page } from '@playwright/test';
-import { drawnPixels, pixelAt } from './canvas-pixels';
+import {
+	backingRatio,
+	dotWidth,
+	drawnPixels,
+	drawnSpanClearOf,
+	emulatePixelRatio,
+	moveToScreenOfRatio,
+	pixelAt,
+	removeScreens,
+} from './canvas-pixels';
 import { EDGE } from './ports';
 import { png } from './png';
+import { emulateOpenerWithoutFrames, popOut, whileOpenerRendersNothing } from './popout';
 import { asRecording, serveFilm } from './recording';
 import { storeReading } from './readings';
 import { animationFrames, expect, test, callsOf, person, signIn, watchCsp } from './session';
@@ -257,6 +267,200 @@ test('the atlas draws in the space between its toolbar and its footer, and the p
 	await expect(page.getByRole('dialog', { name: 'How to use the map' })).toContainText(
 		'Drag to lasso a region, or click a legend entry to select its points.',
 	);
+});
+
+test('a popped-out atlas fits its points to its window, and to the window again once it is resized', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await emulateOpenerWithoutFrames(page);
+	await page.goto('/datasets/lake~acme%24letters?panel=atlas');
+	await expect(page.getByTestId('atlas-canvas')).toHaveAttribute('data-ready', 'true');
+
+	const popout = await popOut(page, 'Atlas');
+	const canvas = popout.getByTestId('atlas-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	// How much of the window's map its points span, along the side the fit is bound by.
+	const fills = async (): Promise<number> => {
+		const { across, down } = await drawnSpanClearOf(popout, canvas, popout.locator('body'));
+		return Math.max(across, down);
+	};
+	await expect
+		.poll(fills, { message: 'the share of the window’s map its points span' })
+		.toBeGreaterThan(0.8);
+	const fitted = await fills();
+	// Its toolbar was fitted once the window was styled and the panel shown.
+	await toolbarHolds(popout, 'Atlas', [/^More$/]);
+	const before = (await canvas.boundingBox())!;
+
+	// The window made larger while the page that opened it renders nothing: the map takes the window's new size, its
+	// points are fitted to it again, and its toolbar to its width.
+	await whileOpenerRendersNothing(page, async () => {
+		await popout.setViewportSize({ width: 1600, height: 1000 });
+		await expect
+			.poll(
+				async () => {
+					const box = (await canvas.boundingBox())!;
+					return [box.width - before.width, box.height - before.height];
+				},
+				{ message: 'how much wider and taller the map is, the window 320 by 280 px larger' },
+			)
+			.toEqual([320, 280]);
+		await expect
+			.poll(async () => Math.abs((await fills()) - fitted), {
+				message: `how far the share of the larger window’s map its points span moved from ${fitted}`,
+			})
+			.toBeLessThan(0.03);
+		await toolbarHolds(popout, 'Atlas', [/^More$/]);
+		// Made narrow, the toolbar gives way to the window's width, measured in the window itself: first past where the
+		// legend leaves the map's side (the toolbar's contents change), then narrower still, where only its width does.
+		await popout.setViewportSize({ width: 640, height: 1000 });
+		await toolbarHolds(popout, 'Atlas', [/^More$/]);
+		await popout.setViewportSize({ width: 320, height: 1000 });
+		await toolbarHolds(popout, 'Atlas', [/^More$/]);
+	});
+});
+
+test('the atlas, the graph, the time strip and the picture draw at their window’s pixel ratio, and at the new one once the window moves to a screen of another', async ({
+	browser,
+}) => {
+	// A context of the window's own size and ratio, as a person's browser is, so moving the window to another screen
+	// changes its ratio (the suite's contexts emulate a viewport at ratio 1, which no screen changes).
+	const own = await browser.newContext({
+		baseURL: EDGE,
+		viewport: null,
+		deviceScaleFactor: undefined,
+		isMobile: undefined,
+	});
+	await own.addInitScript(() =>
+		Object.assign(globalThis, { __workbenchDeterministicCoverage: true }),
+	);
+	await signIn(own, person('Ada'));
+	const page = await own.newPage();
+	// The screens the window was moved to, removed with the context whatever the test's outcome.
+	const screens: string[] = [];
+	try {
+		const size = { width: 1600, height: 1000 };
+		screens.push(await moveToScreenOfRatio(page, 1, size));
+		const { strip, atlas, graph } = await threeCanvases(page, 'video');
+		const stripCanvas = strip.locator('canvas').first();
+		const stage = page.getByTestId('image-stage').locator('canvas').first();
+		await expect(stage).toBeVisible();
+		const region = page.getByRole('region', { name: 'Atlas', exact: true });
+		const spans = async () => {
+			const { across, down } = await drawnSpanClearOf(page, atlas, region);
+			return Math.max(across, down);
+		};
+		expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1);
+		await expect.poll(() => backingRatio(atlas)).toBeCloseTo(1, 2);
+		await expect.poll(spans).toBeGreaterThan(0.3);
+		const before = await spans();
+		const cssBefore = (await atlas.boundingBox())!;
+		// A point's size is CSS pixels: the dot it draws is as wide on every screen.
+		await expect
+			.poll(() => dotWidth(page, atlas), { message: 'a dot the atlas draws' })
+			.not.toBeNull();
+		const dot = (await dotWidth(page, atlas))!;
+
+		// Moved to a monitor of twice the scale: every canvas draws at it (the atlas and the graph at their cap of 1.5), at
+		// the same CSS size, and the atlas's points span what they spanned.
+		screens.push(await moveToScreenOfRatio(page, 2, size));
+		await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBe(2);
+		await expect
+			.poll(() => backingRatio(atlas), { message: 'the atlas at 1.5' })
+			.toBeCloseTo(1.5, 2);
+		await expect
+			.poll(() => backingRatio(graph), { message: 'the graph at 1.5' })
+			.toBeCloseTo(1.5, 2);
+		await expect
+			.poll(() => backingRatio(stripCanvas), { message: 'the time strip at 2' })
+			.toBeCloseTo(2, 2);
+		await expect.poll(() => backingRatio(stage), { message: 'the picture at 2' }).toBeCloseTo(2, 2);
+		expect(await atlas.boundingBox()).toMatchObject({
+			width: cssBefore.width,
+			height: cssBefore.height,
+		});
+		await expect
+			.poll(async () => Math.abs((await spans()) - before), {
+				message: 'how far the share the points span moved',
+			})
+			.toBeLessThan(0.03);
+		await expect
+			.poll(async () => Math.abs(((await dotWidth(page, atlas)) ?? 0) - dot), {
+				message: `how far a dot's CSS width moved from its ${dot} px at a ratio of 1`,
+			})
+			.toBeLessThanOrEqual(1);
+	} finally {
+		await removeScreens(page, screens);
+		await own.close();
+	}
+});
+
+test('a popped-out atlas draws at its own window’s pixel ratio, not the page’s', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/lake~acme%24letters?panel=atlas');
+	await expect(page.getByTestId('atlas-canvas')).toHaveAttribute('data-ready', 'true');
+	// The page that opens the popout reports twice the ratio its popout window will: their canvases differ.
+	await emulatePixelRatio(page, 2);
+	const popout = await popOut(page, 'Atlas');
+	const canvas = popout.getByTestId('atlas-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	expect(await page.evaluate(() => window.devicePixelRatio)).toBe(2);
+	expect(await popout.evaluate(() => window.devicePixelRatio)).toBe(1);
+	await expect
+		.poll(() => backingRatio(canvas), { message: 'the popped-out atlas at its window’s 1' })
+		.toBeCloseTo(1, 2);
+	await expect
+		.poll(async () => {
+			const { across, down } = await drawnSpanClearOf(popout, canvas, popout.locator('body'));
+			return Math.max(across, down);
+		})
+		.toBeGreaterThan(0.8);
+});
+
+test('a popped-out graph takes its window’s size when the window is resized', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await emulateOpenerWithoutFrames(page);
+	await page.goto('/datasets/lake~acme%24letters?panel=graph');
+	const docked = page.getByTestId('graph-canvas');
+	await expect.poll(() => drawnPixels(page, docked)).toBeGreaterThan(100);
+
+	const popout = await popOut(page, 'Graph');
+	const canvas = popout.getByTestId('graph-canvas');
+	await expect
+		.poll(() => drawnPixels(popout, canvas), {
+			message: 'coloured pixels in the middle of the graph canvas, popped out',
+		})
+		.toBeGreaterThan(100);
+	const before = (await canvas.boundingBox())!;
+
+	// The window made larger while the page that opened it renders nothing: the canvas grows with it, and still draws.
+	await whileOpenerRendersNothing(page, async () => {
+		await popout.setViewportSize({ width: 1600, height: 1000 });
+		await expect
+			.poll(
+				async () => {
+					const box = (await canvas.boundingBox())!;
+					return [box.width - before.width, box.height - before.height];
+				},
+				{
+					message: 'how much wider and taller the graph canvas is, the window 320 by 280 px larger',
+				},
+			)
+			.toEqual([320, 280]);
+		await expect
+			.poll(() => drawnPixels(popout, canvas), {
+				message: 'coloured pixels in the middle of the graph canvas, its window resized',
+			})
+			.toBeGreaterThan(100);
+	});
 });
 
 test('in the dock, a map selection becomes the results, and a search afterwards replaces it', async ({

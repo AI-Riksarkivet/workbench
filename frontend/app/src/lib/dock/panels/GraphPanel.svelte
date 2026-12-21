@@ -11,6 +11,7 @@
 	 * without it still reads the graph. Narrow (the panel's own width, a container query), the side panels
 	 * cover the result area instead of squeezing it, and the example queries stack under it.
 	 */
+	import { observeSize } from '#lib/element-size.ts';
 	import { untrack } from 'svelte';
 	import { Braces, House, Network, Table as TableIcon, X } from '@lucide/svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
@@ -484,7 +485,7 @@
 									/>
 								</div>
 							{:else if g.view === 'graph'}
-								<div class="absolute inset-0" bind:clientWidth={gw} bind:clientHeight={gh}>
+								<div class="absolute inset-0" {@attach observeSize((w, h) => ([gw, gh] = [w, h]))}>
 									{#if gpuReason}
 										<div
 											class="flex h-full flex-col items-center justify-center gap-1 px-6 text-center text-sm"

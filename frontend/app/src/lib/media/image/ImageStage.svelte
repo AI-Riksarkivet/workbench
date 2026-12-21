@@ -37,6 +37,7 @@
 	// `data-natural` and `data-drawn` are the picture's own size and the size its texture holds; when the second is
 	// smaller (a picture past the GPU's limit or the stage's memory bound) the stage says both. `aria-busy` is on while
 	// a picture is loading.
+	import { resizeObserverIn } from '#lib/element-size.ts';
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';
@@ -183,18 +184,18 @@
 		let layerCleanup: (() => void) | void = undefined;
 
 		const { width, height } = containerEl.getBoundingClientRect();
-		picture.resize(Math.max(width, 1), Math.max(height, 1), window.devicePixelRatio || 1);
+		picture.resize(Math.max(width, 1), Math.max(height, 1));
 		const image = new View(pointerEl, picture);
 		// A resize refits the picture while the person has not yet moved the view themselves: the panels around the
 		// stage settle after the first fit, and a picture fitted to the first size would sit off centre. Once they pan or
 		// zoom, a resize keeps their view.
-		const resizeObs = new ResizeObserver((entries) => {
+		const resizeObs = resizeObserverIn(containerEl, (entries) => {
 			if (destroyed) return;
 			const entry = entries[0];
 			if (!entry) return;
 			const { width: w, height: h } = entry.contentRect;
 			if (w > 0 && h > 0) {
-				picture.resize(w, h, window.devicePixelRatio || 1);
+				picture.resize(w, h);
 				if (!image.viewMoved) image.resetView();
 				else image.redraw();
 			}

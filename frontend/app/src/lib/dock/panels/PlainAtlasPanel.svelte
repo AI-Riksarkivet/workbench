@@ -21,6 +21,7 @@
 	 * sample, and the panel's footer says so. A set-up naming a column the table no longer holds is reported, with
 	 * the way to set it up again, and nothing is read for it.
 	 */
+	import { observeSize } from '#lib/element-size.ts';
 	import { Hand, Lasso, List as ListIcon, Loader2, Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { appearance } from '@ui-kit/core/appearance';
@@ -375,7 +376,7 @@
 	{footer}
 	action={pts && !editing ? action : undefined}
 >
-	<div class="flex h-full min-h-0 flex-col" bind:clientWidth={panelWidth}>
+	<div class="flex h-full min-h-0 flex-col" {@attach observeSize((w) => (panelWidth = w))}>
 		{#if !args}
 			<NoTable />
 		{:else if editing}
@@ -434,8 +435,7 @@
 		{:else}
 			<div class="flex min-h-0 flex-1">
 				<div
-					bind:clientWidth={mapW}
-					bind:clientHeight={mapH}
+					{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
 					onpointermove={(e) => {
 						const rect = e.currentTarget.getBoundingClientRect();
 						pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top };

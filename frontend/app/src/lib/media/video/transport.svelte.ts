@@ -14,6 +14,7 @@
  * the press was made on (`holdFrame`): the shape is saved on the frame it was drawn over, not on one playback reached
  * before the pointer was let go.
  */
+import { frameIn } from '#lib/element-size.ts';
 import type { FrameMeter } from '#lib/gpu/frame.ts';
 import type { ImageView } from '#lib/media/image/ImageView.ts';
 import { seekThrough } from '#lib/media/time/seek.ts';
@@ -115,6 +116,8 @@ export class DecodedTransport implements VideoTransport {
 		this.#host = host;
 		this.player = new FilmPlayer(film, {
 			...watched,
+			// The element is in the window the film is shown in: a popped-out Player's frames are that window's.
+			frames: (callback) => frameIn(host.element(), callback),
 			// Said from inside the decoder's or the player's own call: the player is closed once that call has returned.
 			onFail: (reason, at) =>
 				queueMicrotask(() => {
@@ -233,12 +236,13 @@ export class DecodedTransport implements VideoTransport {
 		}
 		p.play(el.currentTime, performance.now(), el.playbackRate, outputLatency());
 		this.#playedSince = true;
-		let frame = requestAnimationFrame(function each(now: number) {
+		// The element's own window's frames: a popped-out Player is paced by its window, not the page's.
+		let cancel = frameIn(el, function each(now: number) {
 			// The element paused before its holder heard of it: the frame shown stays, no frame after it is drawn.
 			if (!el.paused) p.frame(now, el.currentTime, el.playbackRate);
-			frame = requestAnimationFrame(each);
+			cancel = frameIn(el, each);
 		});
-		return () => cancelAnimationFrame(frame);
+		return () => cancel();
 	}
 
 	attach({ image }: TransportStage): () => void {

@@ -253,8 +253,10 @@ function watchPage(): PageState {
 			if (made.longIntervals.length > WINDOW) made.longIntervals.shift();
 		}
 		last = now;
+		// oxlint-disable-next-line no-restricted-globals -- the readings are the page's: the intervals between its own frames
 		requestAnimationFrame(each);
 	};
+	// oxlint-disable-next-line no-restricted-globals -- the readings are the page's: the intervals between its own frames
 	requestAnimationFrame(each);
 	return made;
 }
@@ -384,6 +386,7 @@ export function pageReadings(): PageReadings | null {
 		commit: null,
 		commitNote: 'the build does not carry its commit',
 		userAgent: navigator.userAgent,
+		// oxlint-disable-next-line no-restricted-properties -- the readings are the page's: its ratio, beside its window's size
 		devicePixelRatio: window.devicePixelRatio,
 		window: WINDOW,
 		canvases: canvases.map((canvas) => ({

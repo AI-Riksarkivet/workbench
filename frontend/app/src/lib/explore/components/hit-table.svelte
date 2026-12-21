@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import { frameIn } from '#lib/element-size.ts';
 	import type { Hit } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { fieldColumnKey, hitColumns, type TableColumn } from '#lib/explore/columns.ts';
@@ -89,7 +90,7 @@
 	let dragStartX = 0;
 	let dragStartW = 0;
 	let dragPendingX = 0;
-	let dragRafId = 0;
+	let cancelDragFrame: (() => void) | null = null;
 
 	const clampWidth = (w: number): number => Math.max(MIN_COL_PX, Math.round(w));
 
@@ -115,12 +116,12 @@
 		handle.setPointerCapture(e.pointerId);
 	}
 
-	function onHandleMove(e: PointerEvent): void {
+	function onHandleMove(e: PointerEvent & { currentTarget: HTMLElement }): void {
 		if (!drag) return;
 		dragPendingX = e.clientX;
-		if (dragRafId) return; // a frame is already scheduled — just retarget it
-		dragRafId = requestAnimationFrame(() => {
-			dragRafId = 0;
+		if (cancelDragFrame !== null) return; // a frame is already scheduled — just retarget it
+		cancelDragFrame = frameIn(e.currentTarget, () => {
+			cancelDragFrame = null;
 			if (!drag) return; // drag ended before the frame fired
 			drag = { key: drag.key, width: clampWidth(dragStartW + dragPendingX - dragStartX) };
 		});
@@ -128,10 +129,8 @@
 
 	function onHandleUp(e: PointerEvent & { currentTarget: HTMLElement }): void {
 		if (!drag) return;
-		if (dragRafId) {
-			cancelAnimationFrame(dragRafId);
-			dragRafId = 0;
-		}
+		cancelDragFrame?.();
+		cancelDragFrame = null;
 		const handle = e.currentTarget;
 		if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
 		// Settle at the last tracked pointer position (NOT e.clientX — pointercancel

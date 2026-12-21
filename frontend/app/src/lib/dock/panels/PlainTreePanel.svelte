@@ -19,6 +19,7 @@
 	 * below it (its own rows and every descendant's, the rows its size counts), and choosing its
 	 * "(itself)" leaf the rows at it alone, read from the node's own door by its key.
 	 */
+	import { observeSize } from '#lib/element-size.ts';
 	import { Loader2, Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { derivedTree, tableProfile } from '#lib/api/derived.api.ts';
@@ -185,7 +186,7 @@
 	more={tree ? more : undefined}
 	{footer}
 >
-	<div class="flex h-full min-h-0 flex-col" bind:clientWidth={panelWidth}>
+	<div class="flex h-full min-h-0 flex-col" {@attach observeSize((w) => (panelWidth = w))}>
 		{#if !args}
 			<NoTable />
 		{:else if editing}
@@ -236,7 +237,7 @@
 			</p>
 		{:else}
 			<div class="flex min-h-0 flex-1">
-				<div class="relative min-h-0 min-w-0 flex-1" bind:clientWidth={width}>
+				<div class="relative min-h-0 min-w-0 flex-1" {@attach observeSize((w) => (width = w))}>
 					{#if width > 0}
 						<TopicTreemap
 							hierarchy={tree.hierarchy}

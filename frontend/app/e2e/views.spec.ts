@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import type { MockIdentity } from './mock-oidc';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
+import { emulateOpenerWithoutFrames, popOut, whileOpenerRendersNothing } from './popout';
 import { EDGE } from './ports';
 import { footer, groupsAsDrawn, openMore, shown, toolbar } from './panel';
 import { expect as baseExpect, test, callsOf, person, signIn } from './session';
@@ -201,6 +202,198 @@ test('the tree drills into a branch, and a topic chosen lists its rows in the re
 	await page.getByRole('button', { name: 'Clear the topic Letters' }).click();
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 	await expect(page).not.toHaveURL(/topic=/);
+});
+
+/** Every group's tabs, the groups as the dock lays them out: left to right, then top to bottom. */
+function dockGroups(page: Page): Promise<string[][]> {
+	return page.evaluate(() =>
+		[...document.querySelectorAll('[role="tablist"]')]
+			.map((list) => ({
+				box: list.getBoundingClientRect(),
+				tabs: (list.getAttribute('aria-owns') ?? '')
+					.split(' ')
+					.map((id) => document.getElementById(id)?.textContent?.trim() ?? ''),
+			}))
+			.sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y)
+			.map((group) => group.tabs),
+	);
+}
+
+test('a closed popout docks its panel back where it left, in front, and the stored layout is as before', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	await page.goto('/datasets/lake~acme%24letters');
+	const graphTab = page.getByRole('tab', { name: /^Graph/ });
+	await graphTab.click();
+	await expect(graphTab).toHaveAttribute('aria-selected', 'true');
+	const stored = () => storedLayout(page, 'lake~acme$letters');
+	await expect
+		.poll(stored, { message: 'the arranged layout stored' })
+		.toContain('"activeTabIndex":1');
+	const before = await stored();
+	// The tabs of the group Graph is a tab of, in order: its tab list owns them by id (`aria-owns`).
+	const graphGroup = () =>
+		graphTab.evaluate((tab) => {
+			const list = [...tab.ownerDocument.querySelectorAll('[role="tablist"]')].find((l) =>
+				(l.getAttribute('aria-owns') ?? '').split(' ').includes(tab.id),
+			);
+			return (list?.getAttribute('aria-owns') ?? '')
+				.split(' ')
+				.map((id) => tab.ownerDocument.getElementById(id)?.textContent?.trim() ?? '');
+		});
+	await expect.poll(graphGroup).toEqual(['Atlas', 'Graph', 'Tree']);
+
+	const popout = await popOut(page, 'Graph');
+	await expect(graphTab).toHaveCount(0);
+	await popout.close();
+
+	await expect
+		.poll(graphGroup, { message: 'the tabs of Graph’s group, the popout closed' })
+		.toEqual(['Atlas', 'Graph', 'Tree']);
+	await expect(graphTab).toHaveAttribute('aria-selected', 'true');
+	// The focus is on the panel come back, as a sidebar row leaves it, not on the control that sent it out.
+	await expect(page.locator('[data-dock-panel="graph"]')).toBeFocused();
+	await expect.poll(stored, { message: 'the stored layout, the popout closed' }).toBe(before);
+
+	await page.reload();
+	await expect
+		.poll(graphGroup, { message: 'the tabs of Graph’s group, reloaded' })
+		.toEqual(['Atlas', 'Graph', 'Tree']);
+	await expect(graphTab).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a panel alone in its group, popped out and closed, is its own column again where it stood', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	await page.goto('/datasets/lake~acme%24letters');
+	const playerTab = page.getByRole('tab', { name: /^Player/ });
+	await expect(playerTab).toBeVisible();
+	// A layout is stored once the person arranges it: here the Graph brought in front of the views.
+	await page.getByRole('tab', { name: /^Graph/ }).click();
+	const stored = () => storedLayout(page, 'lake~acme$letters');
+	await expect
+		.poll(stored, { message: 'the arranged layout stored' })
+		.toContain('"activeTabIndex":1');
+	const before = await stored();
+	const groups = () => dockGroups(page);
+	await expect.poll(groups).toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+
+	const popout = await popOut(page, 'Player');
+	await expect(playerTab).toHaveCount(0);
+	await popout.close();
+
+	await expect
+		.poll(groups, { message: 'the dock’s groups, the popout closed' })
+		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+	await expect(page.getByRole('tab', { name: /^Results/ })).toHaveAttribute(
+		'aria-selected',
+		'true',
+	);
+	await expect.poll(stored, { message: 'the stored layout, the popout closed' }).toBe(before);
+	await page.reload();
+	await expect
+		.poll(groups, { message: 'the dock’s groups, reloaded' })
+		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+
+	// Reloaded while it is out: its window closes with the page, and the page opens with it where it stood.
+	const again = await popOut(page, 'Player');
+	await expect(page.getByRole('tab', { name: /^Player/ })).toHaveCount(0);
+	await page.reload();
+	await expect.poll(() => again.isClosed(), { message: 'the popout window, reloaded' }).toBe(true);
+	await expect
+		.poll(groups, { message: 'the dock’s groups, reloaded with the Player out' })
+		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+});
+
+test('a panel whose popout window the browser keeps blocking stays where it stood', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	// A browser that refuses every new window, as a popup blocker does.
+	await page.addInitScript(() => {
+		window.open = () => null;
+	});
+	await page.goto('/datasets/lake~acme%24letters');
+	await expect(page.getByRole('tab', { name: /^Player/ })).toBeVisible();
+	await expect
+		.poll(() => dockGroups(page))
+		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+
+	await page.getByRole('button', { name: 'Pop out Player' }).click();
+	// Out while the library tries its window again, once a frame for half a second, then given up on.
+	await expect(page.getByRole('tab', { name: /^Player/ })).toHaveCount(0);
+	await expect
+		.poll(() => dockGroups(page), { message: 'the dock’s groups, the popout given up on' })
+		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+	await expect(page.locator('[data-dock-panel="player"]')).toBeFocused();
+});
+
+test('a popped-out panel whose window’s stylesheets never answer is shown unstyled once the wait for them is over', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	// The context's clock, installed in every window it opens: the popout's wait is moved on, not waited out.
+	await context.clock.install();
+	await page.goto('/datasets/lake~acme%24letters?panel=tree');
+	await expect(page.getByRole('button', { name: /^Collections — 4 chunks/ })).toBeVisible();
+	// The popout window's copies of the page's stylesheets: requests that are never answered.
+	await context.route(/\.css(\?.*)?$/, () => {});
+
+	const popout = await popOut(page, 'Tree');
+	const branch = popout.getByRole('button', { name: /^Collections — 4 chunks/ });
+	const unanswered = () =>
+		popout.evaluate(
+			() =>
+				[...document.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')].filter(
+					(link) => link.sheet === null,
+				).length,
+		);
+	await expect
+		.poll(unanswered, { message: 'the popout’s stylesheets still loading' })
+		.toBeGreaterThan(0);
+	await expect(branch).toBeHidden();
+
+	// A minute on: well past the popout's wait for its stylesheets (`STYLES_WAIT_MS` in `#lib/dock/popout-styles.ts`), which
+	// this suite may not import.
+	await context.clock.runFor(60_000);
+	await expect(branch).toBeVisible();
+	expect(await unanswered(), 'the stylesheets, still unanswered').toBeGreaterThan(0);
+});
+
+test('a popped-out tree takes its window’s size when the window is resized', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	await emulateOpenerWithoutFrames(page);
+	await page.goto('/datasets/lake~acme%24letters?panel=tree');
+	await expect(page.getByRole('button', { name: /^Collections — 4 chunks/ })).toBeVisible();
+
+	const popout = await popOut(page, 'Tree');
+	const branch = popout.getByRole('button', { name: /^Collections — 4 chunks/ });
+	await expect(branch).toBeVisible();
+	const map = branch.locator('xpath=ancestor::*[local-name()="svg"][1]');
+	const before = (await map.boundingBox())!;
+
+	// The window made larger while the page that opened it renders nothing: the treemap grows with it.
+	await whileOpenerRendersNothing(page, async () => {
+		await popout.setViewportSize({ width: 1600, height: 1000 });
+		await expect
+			.poll(
+				async () => {
+					const box = (await map.boundingBox())!;
+					return [box.width - before.width, box.height - before.height];
+				},
+				{ message: 'how much wider and taller the treemap is, the window 320 by 280 px larger' },
+			)
+			.toEqual([320, 280]);
+	});
 });
 
 test('each view says when nothing is built yet, and when its door fails', async ({
@@ -794,3 +987,19 @@ test('every panel’s toolbar draws its tools in one order, search or scope, fil
 	await inOrder('Tree', ['Scope', 'Filters', 'View', 'More']);
 	await expect(shown(page, 'Tree')).toContainText('chunks');
 });
+
+/** The layout this browser keeps for `dataset` (`#lib/dock/store.ts`) once its autosave has written it, as stored. */
+function storedLayout(page: Page, dataset: string): Promise<string | null> {
+	return page.evaluate((name) => {
+		for (let i = 0; i < localStorage.length; i++) {
+			const key = localStorage.key(i)!;
+			if (!key.startsWith('workbench-dock')) continue;
+			const doc = JSON.parse(localStorage.getItem(key)!) as {
+				layouts?: { dataset: string; layout: unknown }[];
+			};
+			const kept = doc.layouts?.find((l) => l.dataset === name);
+			if (kept) return JSON.stringify(kept.layout);
+		}
+		return null;
+	}, dataset);
+}

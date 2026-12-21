@@ -14,6 +14,7 @@ import {
 	type TgpuRoot,
 	type TgpuUniform,
 } from 'typegpu';
+import { ownWindow } from '#lib/element-size.ts';
 import type { FrameMeter } from '../frame.ts';
 import { acquireGpu, deterministicCoverage, host, retryGpu, type Gpu } from './host.ts';
 import { View } from './view.ts';
@@ -29,6 +30,10 @@ export interface SurfaceGpu {
 	readonly view: TgpuUniform<typeof View>;
 }
 
+/** The most device pixels to a CSS pixel a canvas of many small marks draws at (the atlas, the graph): past it the
+ *  marks are no sharper to the eye, and the GPU pays for every pixel. */
+export const MAX_CANVAS_RATIO = 1.5;
+
 export interface SurfaceOptions {
 	/** Set up everything the canvas draws with on `gpu` and draw: at open, and on the device made after a loss. */
 	ready(gpu: SurfaceGpu): void;
@@ -40,6 +45,11 @@ export interface SurfaceOptions {
 	draw(): void;
 	/** The canvas's performance meter while the readout is on (`perf.ts`); null adds nothing. */
 	meter: FrameMeter | null;
+	/** The most `Surface.ratio` is (`MAX_CANVAS_RATIO` for a canvas of many marks); the window's own ratio when unset. */
+	maxRatio?: number;
+	/** `Surface.ratio` changed (the canvas's window's ratio, at most `maxRatio`): what was made for the old one is made
+	 *  again. A frame is asked for after it. */
+	ratioChanged?(ratio: number): void;
 }
 
 /** A pass's begin and end on the GPU, read after each frame stamped, where the device offers `timestamp-query`. */
@@ -98,14 +108,19 @@ export class Surface {
 	#stamps: PassStamps | null = null;
 	#closed = false;
 	#frame = 0;
-	/** The window `#frame` was asked of. */
-	#frameView: Window = window;
 	/** The size last written into the view: CSS pixels, then device pixels. */
 	#size = [0, 0, 0, 0];
+	/** The window the canvas is in, and its device pixel ratio as last read (uncapped). */
+	readonly #window: Window;
+	#ratio: number;
+	#unwatchRatio: () => void = () => {};
 
 	private constructor(canvas: HTMLCanvasElement, options: SurfaceOptions) {
 		this.#canvas = canvas;
 		this.#options = options;
+		this.#window = ownWindow(canvas);
+		this.#ratio = this.#window.devicePixelRatio || 1;
+		this.#watchRatio();
 		this.#unhost = host({
 			lost: () => this.#lost(),
 			ready: (gpu) => this.#ready(gpu),
@@ -123,6 +138,33 @@ export class Surface {
 			else surface.#ready(gpu);
 		});
 		return surface;
+	}
+
+	/**
+	 * The device pixel ratio of the window the canvas is in: its own, never the page's (a panel popped out into a window
+	 * on a monitor of another scale), followed as it changes (that window moved to another monitor, or zoomed); at most
+	 * the surface's `maxRatio`.
+	 */
+	get ratio(): number {
+		return Math.min(this.#ratio, this.#options.maxRatio ?? Infinity);
+	}
+
+	/** Follow the window's ratio: a media query for the ratio it has now, which matches no more once it changes, asked
+	 *  again for the new one each time. */
+	#watchRatio(): void {
+		const query = this.#window.matchMedia(`(resolution: ${this.#ratio}dppx)`);
+		const changed = (): void => {
+			query.removeEventListener('change', changed);
+			if (this.#closed) return;
+			const was = this.ratio;
+			this.#ratio = this.#window.devicePixelRatio || 1;
+			this.#watchRatio();
+			if (this.ratio === was) return;
+			this.#options.ratioChanged?.(this.ratio);
+			this.requestFrame();
+		};
+		query.addEventListener('change', changed);
+		this.#unwatchRatio = () => query.removeEventListener('change', changed);
 	}
 
 	/** The device, root, format and view while the surface is set up; null before, after a loss and once closed. */
@@ -162,9 +204,7 @@ export class Surface {
 	requestFrame(): void {
 		if (this.#frame !== 0 || this.#closed) return;
 		this.#options.meter?.request();
-		const view = this.#canvas.ownerDocument.defaultView ?? window;
-		this.#frameView = view;
-		this.#frame = view.requestAnimationFrame(() => {
+		this.#frame = this.#window.requestAnimationFrame(() => {
 			this.#frame = 0;
 			this.#options.draw();
 		});
@@ -172,7 +212,7 @@ export class Surface {
 
 	#cancelFrame(): void {
 		if (this.#frame === 0) return;
-		this.#frameView.cancelAnimationFrame(this.#frame);
+		this.#window.cancelAnimationFrame(this.#frame);
 		this.#frame = 0;
 		// The ask that frame was to answer is not left to stretch a later frame's wait.
 		this.#options.meter?.withdraw();
@@ -239,6 +279,7 @@ export class Surface {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
+		this.#unwatchRatio();
 		this.#cancelFrame();
 		this.#unhost();
 		open.delete(this);

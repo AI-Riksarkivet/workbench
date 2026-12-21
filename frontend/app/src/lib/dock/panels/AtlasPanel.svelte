@@ -10,6 +10,7 @@
 	 * (`explore.centreOn`). The selection and the colour choice are the map's store's
 	 * (`#lib/atlas/cross-filter.svelte.ts`), so maximizing and restoring keeps them.
 	 */
+	import { observeSize } from '#lib/element-size.ts';
 	import type { Hit } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { ResizableSplit } from '@ui-kit/core/resizable-split';
@@ -193,7 +194,7 @@
 	footer={mapState?.footer ?? undefined}
 	action={mapState?.drawing ? action : undefined}
 >
-	<div class="h-full min-h-0" bind:clientWidth={width}>
+	<div class="h-full min-h-0" {@attach observeSize((w) => (width = w))}>
 		{#if !maximized}
 			{@render map()}
 		{:else if width === 0}

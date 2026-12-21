@@ -217,12 +217,15 @@ export class StripRenderer {
 			ready,
 			lost,
 			refused,
+			ratioChanged,
 		}: {
 			meter: FrameMeter | null;
 			draw: () => void;
 			ready: () => void;
 			lost: () => void;
 			refused: (reason: string) => void;
+			/** The canvas's window's device pixel ratio changed (`ratio`). */
+			ratioChanged: (ratio: number) => void;
 		},
 	) {
 		this.#meter = meter;
@@ -230,6 +233,7 @@ export class StripRenderer {
 			meter,
 			draw,
 			refused,
+			ratioChanged,
 			ready: (gpu) => {
 				this.#on = StripRenderer.#setUp(gpu);
 				this.#uploadLevels();
@@ -242,6 +246,11 @@ export class StripRenderer {
 				lost();
 			},
 		});
+	}
+
+	/** The device pixel ratio of the canvas's own window (`Surface.ratio`). */
+	get ratio(): number {
+		return this.#surface.ratio;
 	}
 
 	static #setUp(gpu: SurfaceGpu): OnDevice {

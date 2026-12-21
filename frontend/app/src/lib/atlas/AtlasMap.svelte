@@ -18,6 +18,7 @@
 	 * points by their ETag, which spaces are built, and the rows of a selection or a clicked point by
 	 * their stable row id.
 	 */
+	import { frameIn, observeSize } from '#lib/element-size.ts';
 	import GpuScatter from './gpu-scatter.svelte';
 	import { program as dotProgram } from './atlas-points.pipeline.ts';
 	import { compileAhead } from '#lib/gpu/core/pipelines.ts';
@@ -1067,9 +1068,9 @@
 	// never rendered directly — so a pointermove no longer triggers reactivity.
 	let lastPointerX = 0;
 	let lastPointerY = 0;
-	let rafId = 0;
+	let cancelHoverFrame: (() => void) | null = null;
 	function flushHover(): void {
-		rafId = 0;
+		cancelHoverFrame = null;
 		if (hoverIndex != null) {
 			hoverX = lastPointerX;
 			hoverY = lastPointerY;
@@ -1080,12 +1081,12 @@
 		if (!rect) return;
 		lastPointerX = e.clientX - rect.left;
 		lastPointerY = e.clientY - rect.top;
-		if (hoverIndex != null && rafId === 0) {
-			rafId = requestAnimationFrame(flushHover);
+		if (hoverIndex != null && cancelHoverFrame === null) {
+			cancelHoverFrame = frameIn(mapEl, flushHover);
 		}
 	}
 	$effect(() => () => {
-		if (rafId !== 0) cancelAnimationFrame(rafId);
+		cancelHoverFrame?.();
 	});
 
 	const legendMode = $derived(crossFilter.colorBy);
@@ -1145,8 +1146,7 @@
 {:else}
 	<div
 		bind:this={mapEl}
-		bind:clientWidth={mapW}
-		bind:clientHeight={mapH}
+		{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
 		onpointermove={trackPointer}
 		role="presentation"
 		class="bg-background @container relative h-full min-h-0"

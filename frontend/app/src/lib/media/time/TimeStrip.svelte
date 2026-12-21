@@ -23,8 +23,8 @@
 	// the finest held one under each column; its pitch scale is named at its left, and the pointer over it reads the
 	// time, the pitch and the level there. Whether it is shown, its contrast and its colour map are the reader's
 	// (`spectrogram/choice.svelte.ts`), in the lane's own menu; hidden, it folds to a strip that offers to show it.
+	import { observeSize } from '#lib/element-size.ts';
 	import { onMount, untrack, type Snippet } from 'svelte';
-	import { devicePixelRatio } from 'svelte/reactivity/window';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';
 	import * as Popover from '@ui-kit/core/popover';
@@ -241,7 +241,9 @@
 				drawable = false;
 				failure = reason;
 			},
+			ratioChanged: (ratio) => (dpr = ratio),
 		});
+		dpr = made.ratio;
 		renderer = made;
 		return () => {
 			made.close();
@@ -269,7 +271,8 @@
 			? { sampleRate: waveform.sampleRate, samplesPerBucket: waveform.samplesPerBucket }
 			: null,
 	);
-	const dpr = $derived(devicePixelRatio.current ?? 1);
+	/** Device pixels to a CSS pixel: the canvas's own window's ratio, which its renderer follows (`Surface.ratio`). */
+	let dpr = $state(1);
 	/** The shortest stretch the strip shows: one unit of its times `UNIT_PIXELS` wide (`axis.ts`). */
 	const shortest = $derived(shortestSpan(width, dpr, base, grid, length));
 	/** The axis drawn last: a view of the same zoom keeps its columns' width to the bit (`axis.ts`). */
@@ -1029,7 +1032,7 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		bind:this={host}
-		bind:clientWidth={width}
+		{@attach observeSize((w) => (width = w))}
 		class="focus-visible:ring-ring relative h-full min-w-0 flex-1 touch-none outline-none select-none focus-visible:ring-2"
 		role="group"
 		aria-label={label}

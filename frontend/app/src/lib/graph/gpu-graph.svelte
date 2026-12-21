@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { frameIn } from '#lib/element-size.ts';
 	import { untrack } from 'svelte';
 	import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 	import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
 	import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
-	import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
+	import { MAX_CANVAS_RATIO, Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
 	import { Button } from '@ui-kit/core/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
@@ -63,7 +64,7 @@
 		nodesY: Float32Array; // data-space Y per node
 		layoutVersion: number; // bump to re-upload positions (they mutate in place)
 		nodeRgb: Uint8Array; // 3 bytes/node, category hue
-		nodeSize: Float32Array; // device-px diameter per node
+		nodeSize: Float32Array; // CSS-px diameter per node, drawn at the canvas's ratio
 		nodeState: Uint8Array; // 0 normal / 2 dimmed / 3 hidden
 		edges: Uint32Array; // flat node-index pairs [a0,b0,a1,b1,...]
 		edgeAlpha?: number; // 0..255
@@ -76,7 +77,14 @@
 		markerIndex?: number | null; // node index to ring-highlight
 	} = $props();
 
-	const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 1.5);
+	/** Device pixels to a CSS pixel: the canvas's own window's ratio (`Surface.ratio`), at most `MAX_CANVAS_RATIO`. The
+	 *  camera's `scale` is in device pixels, so a change of it rescales the camera to show the same. */
+	let dpr = $state(1);
+	function ratioChanged(next: number): void {
+		scale *= next / dpr;
+		dpr = next;
+		requestDraw();
+	}
 	const PICK_RADIUS = 14; // css px — nearest-node hit radius
 	const DIMMED_ALPHA = 0.16;
 	const EDGE_RGB: [number, number, number] = [0.55, 0.58, 0.64]; // slate
@@ -264,6 +272,7 @@
 			lineWidth: Math.max(1, 2 * dpr),
 			edgeAlpha: Math.max(0, Math.min(255, edgeAlpha)) / 255,
 			dimmed: DIMMED_ALPHA,
+			ratio: dpr,
 			edgeRgb: d.vec3f(...EDGE_RGB),
 		});
 
@@ -331,6 +340,8 @@
 		const canvas = gpuCanvas;
 		if (!canvas) return;
 		const opening = Surface.open(canvas, {
+			maxRatio: MAX_CANVAS_RATIO,
+			ratioChanged,
 			meter,
 			draw,
 			refused: (reason) => (gpuError = reason),
@@ -357,6 +368,7 @@
 			},
 			lost: () => dropBuffers(false),
 		});
+		dpr = opening.ratio;
 		surface = opening;
 		return () => {
 			dropBuffers(true);
@@ -443,10 +455,10 @@
 	let drag: Drag | null = null;
 	const CLICK_SLOP = 4;
 
-	let hoverRaf = 0;
+	let hoverRaf: (() => void) | null = null;
 	let pendingHover: { idx: number | null; cx: number; cy: number } | null = null;
 	function flushHover(): void {
-		hoverRaf = 0;
+		hoverRaf = null;
 		if (pendingHover) onHover?.(pendingHover.idx, pendingHover.cx, pendingHover.cy);
 	}
 
@@ -476,7 +488,7 @@
 			return;
 		}
 		pendingHover = { idx: nearestNode(cx, cy), cx: e.clientX, cy: e.clientY };
-		if (hoverRaf === 0) hoverRaf = requestAnimationFrame(flushHover);
+		hoverRaf ??= frameIn(gpuCanvas, flushHover);
 	}
 
 	function onPointerUp(e: PointerEvent): void {
@@ -489,9 +501,9 @@
 	}
 
 	function onPointerLeave(): void {
-		if (hoverRaf !== 0) {
-			cancelAnimationFrame(hoverRaf);
-			hoverRaf = 0;
+		if (hoverRaf !== null) {
+			hoverRaf();
+			hoverRaf = null;
 		}
 		pendingHover = null;
 		onHover?.(null, 0, 0);
@@ -514,7 +526,7 @@
 	}
 
 	$effect(() => () => {
-		if (hoverRaf !== 0) cancelAnimationFrame(hoverRaf);
+		hoverRaf?.();
 	});
 
 	const markerScreen = $derived.by((): { left: number; top: number } | null => {
@@ -528,11 +540,15 @@
 	});
 </script>
 
-<!-- The canvas stays while there is no device, so Try again (or another canvas's) sets it up on the one that comes. -->
+<!-- The canvas stays while there is no device, so Try again (or another canvas's) sets it up on the one that comes.
+     Its position is inline as well as a utility class: laid out where the app's stylesheet does not apply (a popped-out
+     window before its copied stylesheets load), a canvas in flow would size the box its own size is measured from, and
+     grow with it each frame. -->
 <canvas
 	bind:this={gpuCanvas}
 	data-testid="graph-canvas"
 	class="absolute inset-0 block touch-none"
+	style:position="absolute"
 	style:width="{width}px"
 	style:height="{height}px"
 	style:cursor="grab"

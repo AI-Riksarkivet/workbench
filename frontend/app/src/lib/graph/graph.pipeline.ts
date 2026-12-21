@@ -25,6 +25,7 @@ export const GraphUniforms = d.struct({
 	lineWidth: d.f32, // device px
 	edgeAlpha: d.f32, // 0..1
 	dimmed: d.f32, // 0..1
+	ratio: d.f32, // device px to a CSS px: a node's size is CSS px, drawn at the canvas's ratio
 	edgeRgb: d.vec3f,
 });
 
@@ -32,7 +33,7 @@ export const GraphUniforms = d.struct({
 export const edgeLayout = vertexLayout(d.arrayOf(d.vec4f), 'instance');
 // A node's attributes, each in a buffer of its own so each is re-uploaded alone.
 export const positionLayout = vertexLayout(d.arrayOf(d.vec2f), 'instance');
-/** Diameter, device px. */
+/** Diameter, CSS px (drawn times the uniforms' `ratio`). */
 export const sizeLayout = vertexLayout(d.arrayOf(d.f32), 'instance');
 /** The category RGB (alpha byte unused). */
 export const colourLayout = vertexLayout(d.disarrayOf(d.unorm8x4), 'instance');

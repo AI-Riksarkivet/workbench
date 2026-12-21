@@ -52,6 +52,7 @@
 		panelTitle,
 		revealPanel,
 		shownPanels,
+		homeOf,
 		type LayoutFit,
 	} from '#lib/dock/layout.ts';
 	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
@@ -147,6 +148,9 @@
 	}
 
 	let layout = $state<LayoutConfig | null>(null);
+	/** The arrangement with every popped-out panel docked while any is out (`homeOf`): what is stored and saved as a
+	 *  view, since a popout window closes with its page. */
+	let home = $state.raw<LayoutConfig | null>(null);
 	let session = $state.raw<WorkbenchSession | null>(null);
 	/** Why the stored layout could not be read; while set, nothing is saved over it. */
 	let unreadable = $state<string | null>(null);
@@ -169,7 +173,7 @@
 	function snapshot(): ViewSnapshot | null {
 		if (layout === null) return null;
 		return {
-			layout: $state.snapshot(layout),
+			layout: homeOf($state.snapshot(layout), home),
 			table: isPlain ? plain.table : null,
 			setups: isPlain ? $state.snapshot(plain.setups) : {},
 			q: isPlain ? plain.rows.q : explore.spec.q || null,
@@ -327,7 +331,7 @@
 		}
 		last = serialized;
 		views?.touch();
-		autosave.schedule(snapshot);
+		autosave.schedule(homeOf(snapshot, home));
 	});
 
 	/** Apply a saved view; one this app cannot show leaves what is on screen as it is, and says why. */
@@ -619,6 +623,7 @@
 		{#if layout}
 			<Dock
 				bind:layout
+				bind:home
 				plain={isPlain}
 				{gates}
 				describe={describeItem}

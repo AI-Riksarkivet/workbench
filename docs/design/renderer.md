@@ -200,7 +200,8 @@ hand-written `GPUVertexBufferLayout`s, which I estimate at about 300 more lines 
 
 ```
 #lib/gpu/core/      host.ts      one adapter + device, limits, loss and restore, timestamp queries
-                    surface.ts   a canvas on the device: context, size, view uniform, frame scheduler, one pass
+                    surface.ts   a canvas on the device: context, size, view uniform, frame scheduler, one pass;
+                                 it follows its own window's device pixel ratio and takes its frames from that window
                     frame.ts     the phases every frame is timed in (§6)
                     buffers.ts   growable buffers, dirty-range writes
 #lib/gpu/draw/      quads.ts     SDF quads from a storage buffer: rect, rotated rect, circle, diamond, handle, tick

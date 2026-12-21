@@ -23,8 +23,8 @@ import type { SpatialGrid } from './atlas-grid.ts';
 
 /** A cell's smallest side on screen, in css px: a picture this size still shows what a frame is of. */
 export const CELL_PX = 72;
-/** A picture's tile, in texels: a cell is drawn at most `2 × CELL_PX` css px at the map's 1.5 device px ratio, 216
- *  device px, and 128 texels keep that sharp enough while a tile stays 64 KiB. */
+/** A picture's tile, in texels: a cell is drawn at most `2 × CELL_PX` css px at the map's most device px to a css px
+ *  (`MAX_CANVAS_RATIO`, 1.5), 216 device px, and 128 texels keep that sharp enough while a tile stays 64 KiB. */
 export const TILE_PX = 128;
 /** How many pictures the GPU holds: WebGPU's guaranteed `maxTextureArrayLayers` (256), so one texture array holds
  *  them on any adapter. 256 × 128 × 128 × 4 bytes = 16 MiB, whatever the dataset's size. */

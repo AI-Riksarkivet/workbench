@@ -10,7 +10,7 @@
  *    to the trailing edge, and a save still pending when the page goes is written then (`flush`).
  */
 import type { LayoutConfig } from 'horizon-layout';
-import type { LayoutRead } from './layout.ts';
+import { showable, type LayoutRead } from './layout.ts';
 
 /** What the autosave needs from the store: one read, one write, and the explicit reset. */
 export interface LayoutStore {
@@ -59,9 +59,13 @@ export class LayoutAutosave {
 		return !this.#refuseToSave;
 	}
 
-	/** The layout changed: store it after the debounce, unless saving is off. */
+	/**
+	 * The layout changed: store it after the debounce (with every popped-out panel docked, `homeOf`: the caller's), unless
+	 * saving is off or the dock could not show it. Such a layout would be read back as unreadable after a reload; it is
+	 * not stored, and what was stored stays (the library refuses to draw it, and says so on the console).
+	 */
 	schedule(layout: LayoutConfig): void {
-		if (this.#refuseToSave) return;
+		if (this.#refuseToSave || !showable(layout)) return;
 		if (this.#timer !== null) clearTimeout(this.#timer);
 		this.#pending = layout;
 		this.#timer = setTimeout(() => this.flush(), this.#debounceMs);

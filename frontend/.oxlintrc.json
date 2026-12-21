@@ -471,6 +471,111 @@
 			}
 		},
 		{
+			// A panel the dock can pop out lives in another window's document, and a ResizeObserver is delivered at its
+			// own window's rendering: one of this page's window tells a popped-out panel its size only when this page
+			// renders a frame. Observe an element in its own window (`#lib/element-size.ts`). This page's
+			// `devicePixelRatio` is not a popped-out canvas's either: its surface reads its own window's and follows it. An
+			// animation frame asked of this page's window comes only when this page renders too: ask the element's own
+			// (`frameIn`). Each is refused by name and as a property of this page's window (`window.`, `globalThis.`,
+			// `self.`); one read off an element's own window (`ownWindow(node).ResizeObserver`) is the way. Svelte's `bind:clientWidth`,
+			// `bind:clientHeight`, `bind:offsetWidth` and `bind:offsetHeight` make the page's own observer as well; oxlint
+			// reads a component's script and not its markup, so those directives are left to review.
+			"files": [
+				"app/src/lib/dock/**",
+				"app/src/lib/atlas/**",
+				"app/src/lib/graph/**",
+				"app/src/lib/topics/**",
+				"app/src/lib/plain/**",
+				"app/src/lib/media/**",
+				"app/src/lib/gpu/**",
+				"app/src/lib/explore/**"
+			],
+			"rules": {
+				"no-restricted-globals": [
+					"error",
+					{
+						"name": "ResizeObserver",
+						"message": "Observe the element in its own window: resizeObserverIn or observeSize from #lib/element-size.ts"
+					},
+					{
+						"name": "devicePixelRatio",
+						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (#lib/gpu/core/surface.ts)"
+					},
+					{
+						"name": "requestAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+					},
+					{
+						"name": "cancelAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+					}
+				],
+				"no-restricted-properties": [
+					"error",
+					{
+						"object": "window",
+						"property": "ResizeObserver",
+						"message": "Observe the element in its own window: resizeObserverIn or observeSize from #lib/element-size.ts"
+					},
+					{
+						"object": "window",
+						"property": "devicePixelRatio",
+						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (#lib/gpu/core/surface.ts)"
+					},
+					{
+						"object": "globalThis",
+						"property": "ResizeObserver",
+						"message": "Observe the element in its own window: resizeObserverIn or observeSize from #lib/element-size.ts"
+					},
+					{
+						"object": "globalThis",
+						"property": "devicePixelRatio",
+						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (#lib/gpu/core/surface.ts)"
+					},
+					{
+						"object": "self",
+						"property": "ResizeObserver",
+						"message": "Observe the element in its own window: resizeObserverIn or observeSize from #lib/element-size.ts"
+					},
+					{
+						"object": "self",
+						"property": "devicePixelRatio",
+						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (#lib/gpu/core/surface.ts)"
+					},
+					{
+						"object": "window",
+						"property": "requestAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+					},
+					{
+						"object": "window",
+						"property": "cancelAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+					},
+					{
+						"object": "globalThis",
+						"property": "requestAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+					},
+					{
+						"object": "globalThis",
+						"property": "cancelAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+					},
+					{
+						"object": "self",
+						"property": "requestAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+					},
+					{
+						"object": "self",
+						"property": "cancelAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+					}
+				]
+			}
+		},
+		{
 			// The browser suite waits on a condition, never for a time (`ra-skills` playwright-cli writing-e2e.md): a locator's
 			// state, a surface's readiness, `expect.poll` on the real state, or the page's clock for a delay or a lifetime.
 			// A wait that is itself what a test proves (that nothing happens within a stretch) carries an inline disable

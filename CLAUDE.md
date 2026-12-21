@@ -325,7 +325,9 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
   warning or a shader compiled into no module. The atlas, the graph, the time strip and the image stage are
   surfaces on the app's ONE device (`#lib/gpu/core`: `host.ts` makes it when the first canvas opens and keeps it for the tab, on a loss sets every
   surface up again on a new one, and when none comes, or one fails to start, each canvas offers Try again, which sets every waiting surface up on
-  the one that comes; `surface.ts` is a canvas on it with its own size, view and frame scheduler). The browser suite draws
+  the one that comes; `surface.ts` is a canvas on it with its own size, view and frame scheduler, which follows its own
+  window's device pixel ratio, at most `MAX_CANVAS_RATIO` for the atlas and the graph, and takes its frames from that
+  window, so a popped-out panel's canvas draws at its window's scale and when that window renders). The browser suite draws
   with the deterministic-coverage switch on (`e2e/session.ts`), which every surface's view carries.
 - **A row lands as one reviewed commit on `main`** (coherent rows together; `docs/agents/issue-tracker.md`). Two
   reviewers read it in parallel, each reporting by `docs/agents/review.md`, one for standards and security and one for the spec and usability (a browser walk
@@ -486,7 +488,7 @@ Two language-pure planes, as in rask; never blur them.
     which assemble the two, import both (oxlint's `no-restricted-imports`, `frontend/.oxlintrc.json`, in `make frontend-check`). Its data layer is `#lib/reads.svelte.ts`; its fetch seam is `#lib/api/client.ts`,
     which `@workbench/explorer-api` also calls through (`#lib/api/explorer.ts` installs it); every media element's
     link comes from one batched loader (`#lib/api/media-links.svelte.ts`); its explorer is `#lib/explore`; its viewers, shared by the explorer's player and the labeling canvas and importing neither, are `#lib/media` (the WebGPU image stage with fit, zoom and pan: its picture drawn by its own renderer, `#lib/media/image/picture.ts`, a surface on the app's one device, decoded in a worker and mipmapped, with the labels over it as layers of its one pass (`#lib/gpu/labels`, `#lib/gpu/draw`, the canvas's `AnnotationLayer`) under a plain element that takes the pointer; a recording's transport, whose scrubber takes an overlay on its time axis; the synced transcript); its dock is
-    `#lib/dock` (horizon-layout 2.1.1, unpatched: its tabs carry the WAI-ARIA semantics and a popout window mirrors the page's stylesheets and `<html>` theme itself). A dataset is ONE dock (`/datasets/[id]`), whose
+    `#lib/dock` (horizon-layout 2.1.1, unpatched: its tabs carry the WAI-ARIA semantics and a popout window mirrors the page's stylesheets and `<html>` theme itself; a popped-out panel's sizes and animation frames come from its own window, `#lib/element-size.ts`, never `bind:client*` or the page's `ResizeObserver` or `requestAnimationFrame`, which oxlint refuses in the dock's panels; while any panel is out the dock keeps one home arrangement, every popped-out panel docked, and shows it with those panels closed, so a closed or blocked popout docks its panel again exactly where it stood, with the focus; a docked edit meanwhile is carried into home by one rule, and home is what is stored and saved as a view, since a popout window closes with its page: `popOut`, `dockBack`, `homeOf` in `#lib/dock/layout.ts`). A dataset is ONE dock (`/datasets/[id]`), whose
     panels the sidebar lists too (`#lib/nav.ts`, below): Results, Player, Atlas (`#lib/atlas`), Graph (`#lib/graph`) and Tree (`#lib/topics`) are its
     panels, each opened from the dock's "open a panel" menu, which lists a panel the dataset cannot feed disabled with its
     reason (`GatedAction`); the reasons are `panelGates` in `#lib/explore/pane-capabilities.ts`, and an open panel the

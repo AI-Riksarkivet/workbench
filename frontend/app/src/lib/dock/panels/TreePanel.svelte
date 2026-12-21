@@ -17,6 +17,7 @@
 	 * row opens in the Player. Maximized, the panel stands in for the page it replaced and lists the topic's
 	 * rows beside the map, playable in place.
 	 */
+	import { observeSize } from '#lib/element-size.ts';
 	import { ResizableSplit } from '@ui-kit/core/resizable-split';
 	import { topicTree } from '#lib/api/topics.api.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
@@ -135,7 +136,7 @@
 	{more}
 	{footer}
 >
-	<div class="relative h-full min-h-0" bind:clientWidth={width}>
+	<div class="relative h-full min-h-0" {@attach observeSize((w) => (width = w))}>
 		{#if read.error && !read.current}
 			<div class="grid h-full place-items-center">
 				<LoadFailure

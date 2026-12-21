@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { frameIn } from '#lib/element-size.ts';
 	import { untrack } from 'svelte';
 	import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 	import { d, type RenderPipeline } from '#lib/gpu/core/shaders.ts';
-	import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
+	import { MAX_CANVAS_RATIO, Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
 	import { pipelinesCompiled } from '#lib/gpu/core/pipelines.ts';
 	import { Button } from '@ui-kit/core/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';
@@ -124,7 +125,7 @@
 		state: Uint8Array; // length count, membership enum (0 NORMAL / 1 NOISE / 2 DIMMED / 3 HIDDEN)
 		filterAlpha: number; // 0..120 byte-scale opacity of DIMMED points (slider)
 		noiseAlpha: number; // 0..255 byte-scale opacity of NOISE points (const)
-		pointSize: number; // device px diameter; clamped to a sane minimum
+		pointSize: number; // CSS px diameter, drawn at the canvas's ratio; clamped to a sane minimum
 		width: number; // css px
 		height: number; // css px
 		background: string; // css hex, e.g. '#0a0a0a'
@@ -164,7 +165,18 @@
 		spans?: readonly (readonly [number, number])[] | null;
 	} = $props();
 
-	const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 1.5);
+	/** Device pixels to a CSS pixel: the canvas's own window's ratio (`Surface.ratio`), at most `MAX_CANVAS_RATIO`. The
+	 *  camera's `scale` is in device pixels, so a change of it rescales the camera to show the same. */
+	let dpr = $state(1);
+	function ratioChanged(next: number): void {
+		const by = next / dpr;
+		dpr = next;
+		scale *= by;
+		fitScale *= by;
+		thumbLayer?.rescale(dpr);
+		if (thumbs) scheduleRest(0);
+		requestDraw();
+	}
 
 	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
 	const meter = perfMeter('atlas');
@@ -371,7 +383,7 @@
 		uniforms.write({
 			center: d.vec2f(center[0], center[1]),
 			scale,
-			pointSize: Math.max(1.5, pointSize),
+			pointSize: Math.max(1.5, pointSize) * dpr,
 			filterAlpha: filterAlpha / 255,
 			noiseAlpha: noiseAlpha / 255,
 		});
@@ -777,6 +789,8 @@
 		const opening = Surface.open(canvas, {
 			meter,
 			draw,
+			maxRatio: MAX_CANVAS_RATIO,
+			ratioChanged,
 			refused: (reason) => (gpuError = reason),
 			// Set up at open and again on the device made after a loss, from what the props hold, once the dot pipeline
 			// is compiled: off the frame (`pipelinesCompiled`), which the atlas started when it began to read
@@ -816,6 +830,7 @@
 			gpuGeneration += 1;
 			requestDraw();
 		}
+		dpr = opening.ratio;
 		surface = opening;
 		return () => {
 			dropGpu(true);
@@ -869,15 +884,20 @@
 		onFocused?.(at.seq);
 	});
 
-	// The overlays measure after the map mounts and change size as the toolbar wraps: refit to the area they leave
-	// free, unless the reader has moved the camera since.
+	// The fit is made for the canvas's size and the area its overlays leave free, and either changes after it: the
+	// canvas as its panel or window is resized (a popout's window is first laid out before the page's styles it copies
+	// apply), the overlays as they measure after the map mounts and as the toolbar wraps. Refit to them, unless the
+	// reader has moved the camera since. Every input is read here, before the `ready` check (a plain flag, not state),
+	// so the effect follows each of them from its first run.
 	$effect(() => {
+		void width;
+		void height;
 		void insets.top;
 		void insets.right;
 		void insets.bottom;
 		void insets.left;
 		if (!ready || moved) return;
-		fit();
+		untrack(fit);
 		requestDraw();
 	});
 
@@ -984,7 +1004,7 @@
 	const CLICK_SLOP = 4; // css px; below this a drag counts as a click
 
 	// rAF-throttled hover (never write reactive state per raw pointer event)
-	let hoverRaf = 0;
+	let hoverRaf: (() => void) | null = null;
 	let pendingHover: [number, number] | null = null;
 	/** Where the pointer rests over the canvas (css px), null while it is elsewhere. */
 	let pointerCss: [number, number] | null = null;
@@ -996,17 +1016,17 @@
 	function hoverAgain(): void {
 		if (pointerCss === null) return;
 		if (drag) {
-			if (hoverRaf !== 0) cancelAnimationFrame(hoverRaf);
-			hoverRaf = 0;
+			hoverRaf?.();
+			hoverRaf = null;
 			pendingHover = null;
 			onHoverEnd();
 			return;
 		}
 		pendingHover = screenToData(pointerCss[0], pointerCss[1]);
-		if (hoverRaf === 0) hoverRaf = requestAnimationFrame(flushHover);
+		hoverRaf ??= frameIn(gpuCanvas, flushHover);
 	}
 	function flushHover(): void {
-		hoverRaf = 0;
+		hoverRaf = null;
 		if (pendingHover)
 			onHover(
 				pendingHover[0],
@@ -1063,7 +1083,7 @@
 		// plain hover (rAF-coalesced)
 		const [dx, dy] = screenToData(cx, cy);
 		pendingHover = [dx, dy];
-		if (hoverRaf === 0) hoverRaf = requestAnimationFrame(flushHover);
+		hoverRaf ??= frameIn(gpuCanvas, flushHover);
 	}
 
 	function onPointerUp(e: PointerEvent): void {
@@ -1095,9 +1115,9 @@
 
 	function onPointerLeave(): void {
 		pointerCss = null;
-		if (hoverRaf !== 0) {
-			cancelAnimationFrame(hoverRaf);
-			hoverRaf = 0;
+		if (hoverRaf !== null) {
+			hoverRaf();
+			hoverRaf = null;
 		}
 		pendingHover = null;
 		onHoverEnd();
@@ -1161,7 +1181,7 @@
 	}
 
 	$effect(() => () => {
-		if (hoverRaf !== 0) cancelAnimationFrame(hoverRaf);
+		hoverRaf?.();
 	});
 
 	const cursor = $derived(mode === 'pan' ? 'grab' : 'crosshair');
@@ -1178,11 +1198,15 @@
 	});
 </script>
 
-<!-- The canvas stays while there is no device, so Try again (or another canvas's) sets it up on the one that comes. -->
+<!-- The canvas stays while there is no device, so Try again (or another canvas's) sets it up on the one that comes.
+     Its position is inline as well as a utility class: laid out where the app's stylesheet does not apply (a popped-out
+     window before its copied stylesheets load), a canvas in flow would size the box its own size is measured from, and
+     grow with it each frame. -->
 <canvas
 	bind:this={gpuCanvas}
 	data-testid="atlas-canvas"
 	class="absolute inset-0 block touch-none"
+	style:position="absolute"
 	style:width="{width}px"
 	style:height="{height}px"
 	style:cursor
@@ -1197,6 +1221,7 @@
 <canvas
 	bind:this={overlayCanvas}
 	class="pointer-events-none absolute inset-0 block"
+	style:position="absolute"
 	style:width="{width}px"
 	style:height="{height}px"
 ></canvas>

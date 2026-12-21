@@ -64,6 +64,8 @@ export interface PlayerOptions {
 	onFail: (reason: string, at: Frame | null) => void;
 	ringBytes?: number;
 	probe?: FilmProbe | null;
+	/** Ask an animation frame of the window the film is shown in (`FilmDecoder`'s `frames`). */
+	frames?: (callback: FrameRequestCallback) => () => void;
 }
 
 /** What the player is doing. Paused, the frame being reached (`target`: a seek's when `jumping`, else a step's, timed
@@ -111,7 +113,7 @@ export class FilmPlayer {
 	/** The seek asked last: a seek still queued behind a later one is not made. */
 	#seekSeq = 0;
 
-	constructor(film: Film, { onFail, ringBytes = RING_BYTES, probe = null }: PlayerOptions) {
+	constructor(film: Film, { onFail, ringBytes = RING_BYTES, probe = null, frames }: PlayerOptions) {
 		this.film = film;
 		this.ringBytes = ringBytes;
 		this.#probe = probe;
@@ -122,6 +124,7 @@ export class FilmPlayer {
 			heldAfter: (frame) => this.#ring?.frames().filter((f) => before(frame, f)).length ?? 0,
 			onFail: (reason) => this.#fail(reason),
 			probe,
+			frames,
 		});
 		probe?.opened(this);
 	}

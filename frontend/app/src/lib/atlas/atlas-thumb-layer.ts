@@ -45,36 +45,55 @@ export interface DrawnThumb {
 }
 
 export class ThumbLayer {
+	readonly #gpu: SurfaceGpu;
 	readonly #root: Root;
+	readonly #uniforms: Uniform<typeof ScatterUniforms>;
 	readonly #tiles;
-	readonly #digits;
+	#digits;
 	readonly #thumbUniforms: Uniform<typeof ThumbUniforms>;
-	readonly #pipeline: RenderPipeline;
+	#pipeline: RenderPipeline;
 	#instances: VertexBuffer<typeof thumbLayout> | null = null;
 	#count = 0;
 
 	constructor(gpu: SurfaceGpu, uniforms: Uniform<typeof ScatterUniforms>, dpr: number) {
 		const { root } = gpu;
+		this.#gpu = gpu;
 		this.#root = root;
-		const strip = digitStrip(dpr);
+		this.#uniforms = uniforms;
 		this.#tiles = tilesTexture(root);
-		this.#digits = digitsTexture(root, strip.width, strip.height);
-		this.#digits.write(strip);
-		this.#thumbUniforms = root.createUniform(ThumbUniforms, {
+		this.#thumbUniforms = root.createUniform(ThumbUniforms);
+		[this.#digits, this.#pipeline] = this.#drawnAt(dpr);
+	}
+
+	/** The count's digits and the border drawn at `dpr`, and the pipeline reading them with the tiles. */
+	#drawnAt(dpr: number): [ReturnType<typeof digitsTexture>, RenderPipeline] {
+		const root = this.#root;
+		const strip = digitStrip(dpr);
+		const digits = digitsTexture(root, strip.width, strip.height);
+		digits.write(strip);
+		this.#thumbUniforms.write({
 			glyph: d.vec2f(strip.width / 10, strip.height),
 			border: BORDER * dpr,
 		});
-
-		this.#pipeline = pipelinesOf(gpu, program).with(
+		const pipeline = pipelinesOf(this.#gpu, program).with(
 			root.createBindGroup(picturesLayout, {
-				u: uniforms,
-				view: gpu.view,
+				u: this.#uniforms,
+				view: this.#gpu.view,
 				t: this.#thumbUniforms,
 				tiles: this.#tiles.createView(d.texture2dArray(d.f32)),
-				digits: this.#digits.createView(d.texture2d(d.f32)),
+				digits: digits.createView(d.texture2d(d.f32)),
 				smp: root.createSampler({ magFilter: 'linear', minFilter: 'linear' }),
 			}),
 		);
+		return [digits, pipeline];
+	}
+
+	/** The canvas's ratio changed: the digits and the border are drawn again at `dpr`. The pictures in the tiles are kept
+	 *  as they are, read again by nobody: a tile is sampled to the quad's size at any ratio. */
+	rescale(dpr: number): void {
+		const old = this.#digits;
+		[this.#digits, this.#pipeline] = this.#drawnAt(dpr);
+		old.destroy();
 	}
 
 	/** Copy a decoded picture into `tile`; answers the share of the tile it fills. */

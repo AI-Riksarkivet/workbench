@@ -176,7 +176,7 @@ export class PictureStage {
 	readonly #decoder = new PictureDecoder();
 	#view = { axisX: [1, 0], axisY: [0, 1], origin: [0, 0], size: [1, 1] };
 	#adjust = { brightness: 1, contrast: 1, saturation: 1 };
-	#size = { width: 1, height: 1, dpr: 1 };
+	#size = { width: 1, height: 1 };
 	#sized: PictureSize | null = null;
 	/** The picture's sizes, each time a texture of another size is made for it. */
 	onSized?: (size: PictureSize) => void;
@@ -554,9 +554,9 @@ export class PictureStage {
 		this.#on?.adjust.write(this.#adjust);
 	}
 
-	/** The canvas's size in CSS pixels at `dpr`, set before the next draw. */
-	resize(width: number, height: number, dpr: number): void {
-		this.#size = { width, height, dpr };
+	/** The canvas's size in CSS pixels, set before the next draw; drawn at its own window's ratio (`Surface.ratio`). */
+	resize(width: number, height: number): void {
+		this.#size = { width, height };
 	}
 
 	/** Ask for the app's device again after a refusal (`Surface.retry`): the stage is set up on the one that comes. */
@@ -606,8 +606,8 @@ export class PictureStage {
 		const on = this.#on;
 		const meter = this.#meter;
 		if (on) {
-			const { width, height, dpr } = this.#size;
-			this.#surface.resize(width, height, dpr);
+			const { width, height } = this.#size;
+			this.#surface.resize(width, height, this.#surface.ratio);
 			const drawing = on.drawing;
 			meter?.count('picture', drawing ? 1 : 0);
 			this.#surface.render(CLEAR, (pass) => {

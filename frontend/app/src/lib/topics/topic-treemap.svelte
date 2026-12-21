@@ -19,6 +19,7 @@
 	 * the chrome is English.
 	 */
 	import { counted } from '#lib/dock/panel-footer.ts';
+	import { observeSize } from '#lib/element-size.ts';
 	import { Chart, Svg } from 'layerchart';
 	import { Treemap } from 'layerchart/hierarchy';
 	import { hierarchy as d3hierarchy, type HierarchyRectangularNode } from 'd3-hierarchy';
@@ -54,6 +55,12 @@
 		/** A cell's value in words, its noun agreeing with it: "1 chunk", "4 rows". */
 		count?: (n: number) => string;
 	} = $props();
+
+	// The chart's box, measured in its own window (`#lib/element-size.ts`) and handed to layerchart, whose own
+	// measuring observes from the page's window and so never follows a popped-out panel's. Until it is measured
+	// layerchart reads the box itself.
+	let chartW = $state(0);
+	let chartH = $state(0);
 
 	const fmt = (n: number) => n.toLocaleString();
 	const sumLeaves = (d: TopicNode) => (d.children?.length ? 0 : (d.value ?? 0));
@@ -146,11 +153,14 @@
 
 <div class="flex h-full w-full flex-col">
 	<!-- Treemap / Sankey canvas -->
-	<div class="min-h-0 flex-1 p-2 {view === 'flow' ? 'px-6' : ''}">
+	<div
+		class="min-h-0 flex-1 p-2 {view === 'flow' ? 'px-6' : ''}"
+		{@attach observeSize((w, h) => ([chartW, chartH] = [w, h]), 'content')}
+	>
 		{#if view === 'flow'}
 			<TopicSankey data={displayData} {noiseLabel} onSelect={showNamed} />
 		{:else}
-			<Chart data={root}>
+			<Chart data={root} width={chartW || undefined} height={chartH || undefined}>
 				<Svg>
 					<Treemap hierarchy={root} {...pad}>
 						{#snippet children({ nodes }: { nodes: HierarchyRectangularNode<TopicNode>[] })}

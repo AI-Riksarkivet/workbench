@@ -23,6 +23,7 @@
  *   second.
  */
 import type { EncodedPacket } from 'mediabunny';
+import { frameIn } from '#lib/element-size.ts';
 import { errorText, type Film } from './film.ts';
 import { frameCost, mayFeed, paced, plan, type DecoderState } from './feed.ts';
 import { before, FrameIndex, presented, unitsOf, type Frame, type Group } from './frames.ts';
@@ -107,7 +108,10 @@ export class FilmDecoder {
 	/** The bytes of frames fed since this animation frame began, and the next animation frame asked for, which starts the
 	 *  count again. */
 	#fedBytes = 0;
-	#nextFrame: number | null = null;
+	/** Takes back the animation frame asked for the next feed, while one is. */
+	#nextFrame: (() => void) | null = null;
+	/** Asks an animation frame of the window the film is shown in. */
+	readonly #frames: (callback: FrameRequestCallback) => () => void;
 	/** Wakes the feed when the decoder gives a frame or takes a chunk, or the next animation frame begins. */
 	#wake: (() => void) | null = null;
 	/** The failure, once there is one: the decoder is put away with it. */
@@ -121,14 +125,19 @@ export class FilmDecoder {
 			heldAfter,
 			onFail,
 			probe = null,
+			frames,
 		}: {
 			onFrame: (frame: Frame, image: VideoFrame) => void;
 			held: (frame: Frame) => boolean;
 			heldAfter: (frame: Frame) => number;
 			onFail: (reason: string) => void;
 			probe?: DecoderProbe | null;
+			/** Ask an animation frame of the window the film is shown in (a popped-out Player's, not the page's); the
+			 *  page's where none is given. */
+			frames?: (callback: FrameRequestCallback) => () => void;
 		},
 	) {
+		this.#frames = frames ?? ((callback) => frameIn(null, callback));
 		this.#film = film;
 		this.#onFrame = onFrame;
 		this.#held = held;
@@ -474,7 +483,7 @@ export class FilmDecoder {
 	#took(): void {
 		this.#fedBytes += this.#frameBytes;
 		if (this.#nextFrame !== null) return;
-		this.#nextFrame = requestAnimationFrame(() => {
+		this.#nextFrame = this.#frames(() => {
 			this.#nextFrame = null;
 			this.#probe?.paced(this.#fedBytes);
 			this.#fedBytes = 0;
@@ -485,7 +494,7 @@ export class FilmDecoder {
 	close(): void {
 		this.#closed = true;
 		this.#want = null;
-		if (this.#nextFrame !== null) cancelAnimationFrame(this.#nextFrame);
+		this.#nextFrame?.();
 		this.#nextFrame = null;
 		void this.#packets?.return();
 		if (this.#decoder && this.#decoder.state !== 'closed') this.#decoder.close();

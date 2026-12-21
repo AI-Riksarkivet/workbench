@@ -25,6 +25,7 @@
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import type { PanelGates } from '#lib/explore/pane-capabilities.ts';
 	import { dockControl } from './dock-control.svelte.ts';
+	import { hiddenUntilStyled } from './popout-styles.ts';
 	import AtlasPanel from './panels/AtlasPanel.svelte';
 	import GraphPanel from './panels/GraphPanel.svelte';
 	import PlainAtlasPanel from './panels/PlainAtlasPanel.svelte';
@@ -41,6 +42,7 @@
 		PANELS,
 		closePanel,
 		closedPanels,
+		dockBack,
 		isPanelId,
 		maximizePanel,
 		openPanel,
@@ -59,15 +61,19 @@
 	 * disabled with its reason, and shows that reason inside where a saved view or a link opened it.
 	 * `describe`: the menu's item for the dataset's description, titled for what it does, with why the reader may not
 	 * use it; null while the page has no facts. `ondescribe` opens it.
+	 * `home`: while any panel is popped out, the arrangement with every one of them docked (`layout.ts`), which their
+	 * return and what the page stores are made from; null while none is.
 	 */
 	let {
 		layout = $bindable(),
+		home = $bindable(null),
 		plain = false,
 		gates,
 		describe = null,
 		ondescribe,
 	}: {
 		layout: LayoutConfig;
+		home?: LayoutConfig | null;
 		plain?: boolean;
 		gates: PanelGates;
 		describe?: { title: string; unavailable: string | null } | null;
@@ -148,25 +154,32 @@
 		['tree', { title: titleOf('tree'), snippet: tree, tabControls: [closeTab] }],
 	]);
 
-	/** A closed popout window returns its panel to the dock. The library has already dropped it from
-	 *  `popouts`; closing it first keeps this correct whichever value the binding holds now. */
+	function popOutPanel(id: Id): void {
+		({ layout, home } = popOut(layout, home, id));
+	}
+
+	/** A closed popout window, or one the browser kept blocking, returns its panel to where it stands in the dock's home
+	 *  (`dockBack`) and gives it the focus, as a sidebar row does: the control that popped it out, or the window that
+	 *  held it, has it no more. */
 	function returnFromPopout(id: Id): void {
-		if (isPanelId(id)) layout = openPanel(closePanel(layout, id), id);
+		if (!isPanelId(id)) return;
+		({ layout, home } = dockBack(layout, home, id));
+		void focusPanel(id);
 	}
 </script>
 
 {#snippet results()}
-	<div class="dock-panel" tabindex="-1" data-dock-panel="results">
+	<div class="dock-panel" tabindex="-1" data-dock-panel="results" {@attach hiddenUntilStyled}>
 		{#if plain}<RowsPanel />{:else}<ResultsPanel />{/if}
 	</div>
 {/snippet}
 {#snippet player()}
-	<div class="dock-panel" tabindex="-1" data-dock-panel="player">
+	<div class="dock-panel" tabindex="-1" data-dock-panel="player" {@attach hiddenUntilStyled}>
 		{#if plain}<RowPanel />{:else}<PlayerPanel />{/if}
 	</div>
 {/snippet}
 {#snippet atlas()}
-	<div class="dock-panel" tabindex="-1" data-dock-panel="atlas">
+	<div class="dock-panel" tabindex="-1" data-dock-panel="atlas" {@attach hiddenUntilStyled}>
 		{#if gates.atlas !== null}
 			<UnavailablePanel title={titleOf('atlas')} reason={gates.atlas} {plain} />
 		{:else if plain}
@@ -177,7 +190,7 @@
 	</div>
 {/snippet}
 {#snippet graph()}
-	<div class="dock-panel" tabindex="-1" data-dock-panel="graph">
+	<div class="dock-panel" tabindex="-1" data-dock-panel="graph" {@attach hiddenUntilStyled}>
 		{#if gates.graph !== null}
 			<UnavailablePanel title={titleOf('graph')} reason={gates.graph} {plain} />
 		{:else if plain}
@@ -188,7 +201,7 @@
 	</div>
 {/snippet}
 {#snippet tree()}
-	<div class="dock-panel" tabindex="-1" data-dock-panel="tree">
+	<div class="dock-panel" tabindex="-1" data-dock-panel="tree" {@attach hiddenUntilStyled}>
 		{#if gates.tree !== null}
 			<UnavailablePanel title={titleOf('tree')} reason={gates.tree} {plain} />
 		{:else if plain}
@@ -326,7 +339,7 @@
 			size="icon-xs"
 			aria-label="Pop out {titleOf(active)}"
 			title="Pop out {titleOf(active)} into its own window"
-			onclick={() => (layout = popOut(layout, active))}
+			onclick={() => popOutPanel(active)}
 		>
 			<ExternalLink />
 		</Button>
@@ -350,6 +363,7 @@
 		{views}
 		tabgroupControls={[groupActions]}
 		onPopoutClose={returnFromPopout}
+		onPopoutBlocked={returnFromPopout}
 	/>
 	{#if !layout.root && !maximized}
 		<div class="dock-empty">

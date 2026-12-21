@@ -19,6 +19,7 @@
 import { getContext, setContext, untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { SvelteMap } from 'svelte/reactivity';
+import { ownWindow, resizeObserverIn } from '#lib/element-size.ts';
 import { decide, flags, parseSteps, type FitMeasure, type FitStep } from './fit.ts';
 
 /** How many steps each item of a panel's rows has taken, read by the items and by what holds their folded copies. */
@@ -113,7 +114,7 @@ function measure(row: HTMLElement): Measured {
 					widths[i]!.push(Math.min(step.floor, widths[i]![stage - 1]!));
 					return;
 				}
-				const gap = parseFloat(getComputedStyle(el.parentElement!).columnGap) || 0;
+				const gap = parseFloat(ownWindow(el).getComputedStyle(el.parentElement!).columnGap) || 0;
 				widths[i]!.push(flags(steps, stage).gone ? -gap : el.getBoundingClientRect().width);
 			});
 		}
@@ -138,7 +139,7 @@ function measure(row: HTMLElement): Measured {
 
 /** The room `row` gives its contents. */
 function room(row: HTMLElement): number {
-	const style = getComputedStyle(row);
+	const style = ownWindow(row).getComputedStyle(row);
 	return row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
 }
 
@@ -184,8 +185,8 @@ export function fitRow(state: FitState): Attachment<HTMLElement> {
 			measured = null;
 			apply();
 		};
-		const view = row.ownerDocument.defaultView ?? window;
-		const resized = new view.ResizeObserver(() => apply());
+		const view = ownWindow(row);
+		const resized = resizeObserverIn(row, () => apply());
 		resized.observe(row);
 		// What the row holds changed (a count, a chip, an item come or gone): its widths are measured again. A popup
 		// opened or closed changes no width, only whether its item may fold.

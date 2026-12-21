@@ -11,6 +11,7 @@
 	 * neighbours, each of which re-centres the selection) and lists the rows that name it in the Rows panel,
 	 * by the set-up's own columns (`plain.pickNode`). What the read left out is said in the panel's footer.
 	 */
+	import { observeSize } from '#lib/element-size.ts';
 	import { Loader2, Settings2, X } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { appearance } from '@ui-kit/core/appearance';
@@ -202,7 +203,7 @@
 {/snippet}
 
 <PanelFrame name="Graph" more={graph ? more : undefined} {footer}>
-	<div class="flex h-full min-h-0 flex-col" bind:clientWidth={panelWidth}>
+	<div class="flex h-full min-h-0 flex-col" {@attach observeSize((w) => (panelWidth = w))}>
 		{#if !args}
 			<NoTable />
 		{:else if editing}
@@ -254,7 +255,10 @@
 		{:else}
 			<div class="@container flex min-h-0 flex-1">
 				<div class="flex min-h-0 min-w-0 flex-1 flex-col @2xl:flex-row">
-					<div class="relative min-h-60 flex-1" bind:clientWidth={gw} bind:clientHeight={gh}>
+					<div
+						class="relative min-h-60 flex-1"
+						{@attach observeSize((w, h) => ([gw, gh] = [w, h]))}
+					>
 						{#if gpuReason}
 							<div
 								class="flex h-full flex-col items-center justify-center gap-1 px-6 text-center text-sm"
