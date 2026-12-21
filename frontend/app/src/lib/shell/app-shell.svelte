@@ -7,11 +7,12 @@
 	import NavbarUser from './navbar-user.svelte';
 	import ActivityCenter from './activity-center.svelte';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
+	import * as Breadcrumb from '@ui-kit/core/breadcrumb';
 	import MenuLink from './menu-link.svelte';
-	import { ChevronRight, MoreHorizontal } from '@lucide/svelte';
 	import { gsap } from 'gsap';
 	import type { ActivityFeed, NavUser, PageNav } from './nav-config.ts';
-	import { collapseCrumbs, pathCrumbs, type Crumb } from './breadcrumb.ts';
+	import { pathCrumbs, type Crumb } from './breadcrumb.ts';
+	import { headerPart } from './header-part.svelte.ts';
 	import { rememberOpen, rememberedOpen, type RailKind } from './sidebar-memory.ts';
 	import { crumbNames } from './crumb-names.svelte.ts';
 
@@ -111,7 +112,7 @@
 	// A deep path does not fit one row, so the MIDDLE of the trail folds behind an ellipsis menu
 	// rather than squeezing every crumb into illegibility — and the current page, the one crumb worth
 	// keeping, is never the thing that disappears.
-	const trail = $derived(collapseCrumbs(crumbs, 4));
+	const trail = $derived(Breadcrumb.foldTrail(crumbs, 4));
 	// Every crumb but the last is a link back up its own path; the last IS the current page, so it
 	// renders as text and carries aria-current instead.
 	const lastCrumbId = $derived(trail.tail.at(-1)?.id);
@@ -145,15 +146,13 @@
 	{#if crumb.page === false}
 		<!-- A path that is no page of its own (a group such as Catalog): naming it places the reader,
 		     linking it would send them somewhere else. -->
-		<span class="text-muted-foreground truncate" data-slot="breadcrumb-group" title={crumb.title}
-			>{crumb.label}</span
-		>
+		<Breadcrumb.Text title={crumb.title}>{crumb.label}</Breadcrumb.Text>
 	{:else}
-		<a
+		<!-- The ring inside the link: the header's row clips what overflows it. -->
+		<Breadcrumb.Link
 			href={link(crumb.href)}
 			title={crumb.title}
-			class="text-muted-foreground hover:text-foreground focus-visible:ring-ring truncate transition-colors outline-none focus-visible:ring-2"
-			>{crumb.label}</a
+			class="px-0.5 focus-visible:ring-inset">{crumb.label}</Breadcrumb.Link
 		>
 	{/if}
 {/snippet}
@@ -190,67 +189,66 @@
 				>
 			</span>
 			<Separator orientation="vertical" class="data-[orientation=vertical]:h-4" />
-			<!-- The breadcrumb takes the row's free width; a trail too long to fit folds its MIDDLE
-			     behind the ellipsis menu (`collapseCrumbs`) instead of shrinking the current page. -->
-			<nav aria-label="Breadcrumb" class="flex min-w-0 flex-1 items-center overflow-hidden text-sm">
-				<ol class="flex min-w-0 items-center gap-1.5">
-					{#each trail.lead as crumb (crumb.id)}
-						<li class="flex min-w-0 shrink-0 items-center gap-1.5">
-							{@render ancestor(crumb)}
-						</li>
-					{/each}
-					{#if trail.hidden.length > 0}
-						<!-- The folded middle: an affordance, not a deletion — every skipped ancestor is one
-					     click away, so the trail stays navigable at any width. -->
-						<li class="flex shrink-0 items-center gap-1.5">
-							<ChevronRight class="text-muted-foreground/40 size-3.5 shrink-0" />
-							<DropdownMenu.Root>
-								<DropdownMenu.Trigger>
-									{#snippet child({ props })}
-										<button
-											{...props}
-											type="button"
-											data-slot="breadcrumb-ellipsis"
-											aria-label="Show hidden breadcrumbs"
-											class="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 flex size-5 items-center justify-center rounded-sm transition-colors outline-none focus-visible:ring-3"
-										>
-											<MoreHorizontal class="size-3.5" />
-										</button>
-									{/snippet}
-								</DropdownMenu.Trigger>
-								<DropdownMenu.Content class="min-w-40" side="bottom" align="start">
-									{#each trail.hidden as crumb (crumb.id)}
-										{#if crumb.page === false}
-											<DropdownMenu.Item disabled>{crumb.label}</DropdownMenu.Item>
-										{:else}
-											<!-- The anchor IS the menu item, so one element takes focus and the Enter. -->
-											<MenuLink href={link(crumb.href)} class="truncate">{crumb.label}</MenuLink>
-										{/if}
-									{/each}
-								</DropdownMenu.Content>
-							</DropdownMenu.Root>
-						</li>
-					{/if}
-					{#each trail.tail as crumb (crumb.id)}
-						<li class="flex min-w-0 items-center gap-1.5">
-							{#if crumb.id !== firstCrumbId}
-								<ChevronRight class="text-muted-foreground/40 size-3.5 shrink-0" />
-							{/if}
-							{#if crumb.id === lastCrumbId}
-								<span
-									aria-current="page"
-									class="text-foreground truncate font-medium"
-									title={crumb.title}
-									data-slot="breadcrumb-page">{crumb.label}</span
-								>
-							{:else}
-								<!-- An ancestor: `collapseCrumbs` puts the whole trail in `tail` when it fits. -->
-								{@render ancestor(crumb)}
-							{/if}
-						</li>
-					{/each}
-				</ol>
-			</nav>
+			<!-- The path and what the page puts beside its name take the row's free width; a trail too long to fit folds
+			     its MIDDLE behind the ellipsis menu (`foldTrail`) instead of shrinking the current page. -->
+			<div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+				<Breadcrumb.Root class="min-w-0 overflow-hidden">
+					<Breadcrumb.List class="flex-nowrap">
+						{#each trail.lead as crumb (crumb.id)}
+							<Breadcrumb.Item class="shrink-0">{@render ancestor(crumb)}</Breadcrumb.Item>
+						{/each}
+						{#if trail.hidden.length > 0}
+							<!-- The folded middle: an affordance, not a deletion — every skipped ancestor is one
+							     click away, so the trail stays navigable at any width. -->
+							<Breadcrumb.Separator />
+							<Breadcrumb.Item class="shrink-0">
+								<DropdownMenu.Root>
+									<DropdownMenu.Trigger>
+										{#snippet child({ props })}
+											<Breadcrumb.Ellipsis
+												{...props}
+												label="Show hidden breadcrumbs"
+												class="focus-visible:ring-inset"
+											/>
+										{/snippet}
+									</DropdownMenu.Trigger>
+									<DropdownMenu.Content class="min-w-40" side="bottom" align="start">
+										{#each trail.hidden as crumb (crumb.id)}
+											{#if crumb.page === false}
+												<DropdownMenu.Item disabled>{crumb.label}</DropdownMenu.Item>
+											{:else}
+												<!-- The anchor IS the menu item, so one element takes focus and the Enter. -->
+												<MenuLink href={link(crumb.href)} class="truncate">{crumb.label}</MenuLink>
+											{/if}
+										{/each}
+									</DropdownMenu.Content>
+								</DropdownMenu.Root>
+							</Breadcrumb.Item>
+						{/if}
+						{#each trail.tail as crumb (crumb.id)}
+							{#if crumb.id !== firstCrumbId}<Breadcrumb.Separator />{/if}
+							<Breadcrumb.Item>
+								{#if crumb.id === lastCrumbId}
+									<Breadcrumb.Page class="font-medium" title={crumb.title}
+										>{crumb.label}</Breadcrumb.Page
+									>
+								{:else}
+									<!-- An ancestor: `foldTrail` puts the whole trail in `tail` when it fits. -->
+									{@render ancestor(crumb)}
+								{/if}
+							</Breadcrumb.Item>
+						{/each}
+					</Breadcrumb.List>
+				</Breadcrumb.Root>
+				{#if headerPart.current}
+					<!-- What the page puts beside its name (a dataset's view picker): after the path in reading and Tab order,
+					     outside its landmark, since it is no level of the path. -->
+					<span aria-hidden="true" class="text-muted-foreground/40 shrink-0">/</span>
+					<div class="flex min-w-0 items-center" data-slot="header-part">
+						{@render headerPart.current()}
+					</div>
+				{/if}
+			</div>
 			<div class="ml-auto flex shrink-0 items-center">
 				{#if activity}
 					<ActivityCenter

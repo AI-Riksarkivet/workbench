@@ -148,66 +148,6 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	await expect(page.getByRole('dialog')).toBeVisible();
 });
 
-test('the bar’s Saved views menu applies a view and marks it, makes one the default and deletes one, by keyboard, leaving the screen as arranged', async ({
-	page,
-	context,
-}) => {
-	await signIn(context, person('Ada'));
-	await page.goto(LETTERS);
-	const menu = page.getByRole('button', { name: 'Saved views', exact: true });
-	const listed = (name: string): Locator =>
-		page.getByRole('menu').getByRole('menuitem', { name: new RegExp(`^${name}`) });
-
-	// A view saved from the bar is listed, applied and marked so; chosen again, it brings back what it holds.
-	await page.getByRole('button', { name: 'Open a panel' }).first().click();
-	await page.getByRole('menuitem', { name: /^Tree/ }).click();
-	await page.getByRole('button', { name: 'New view' }).click();
-	await page.getByLabel('View name').fill('Tree first');
-	await page.getByLabel('View name').press('Enter');
-	await menu.click();
-	await expect(listed('Tree first')).toHaveAttribute('aria-current', 'true');
-	await expect(listed('Tree first').getByLabel('applied')).toBeVisible();
-	await page.keyboard.press('Escape');
-	await page.getByRole('button', { name: 'Close Tree' }).click();
-	await expect(page.getByRole('tab', { name: /^Tree/ })).toHaveCount(0);
-	await menu.click();
-	await listed('Tree first').click();
-	await expect(page.getByRole('tab', { name: /^Tree/ })).toHaveAttribute('aria-selected', 'true');
-
-	// Another view; the first is made the default and deleted from the menu by keyboard, and what is on screen stays.
-	await page.getByRole('button', { name: 'New view' }).click();
-	await page.getByLabel('View name').fill('Graph too');
-	await page.getByLabel('View name').press('Enter');
-	await page.getByRole('button', { name: 'Close Tree' }).click();
-	const tabs = async (): Promise<string[]> => page.getByRole('tab').allInnerTexts();
-	const arranged = await tabs();
-	await menu.focus();
-	await page.keyboard.press('Enter');
-	const byDefault = page.getByRole('menuitemcheckbox', { name: 'Make default: Tree first' });
-	await expect(byDefault).toHaveAttribute('aria-checked', 'false');
-	await expect(byDefault).toHaveText('Make default');
-	// The menu takes the focus, its arrows move it, and Enter does the focused act.
-	const first = page.getByRole('menu').locator('[role^="menuitem"]').first();
-	await expect(first).toBeFocused();
-	await page.keyboard.press('ArrowDown');
-	await expect(page.getByRole('menu').locator('[role^="menuitem"]').nth(1)).toBeFocused();
-	await byDefault.focus();
-	await page.keyboard.press('Enter');
-	await menu.focus();
-	await page.keyboard.press('Enter');
-	const isDefault = page.getByRole('menuitemcheckbox', { name: 'Default: Tree first' });
-	await expect(isDefault).toHaveAttribute('aria-checked', 'true');
-	await expect(isDefault).toHaveText('Default');
-	const remove = page.getByRole('menu').getByLabel('Delete Tree first', { exact: true });
-	await remove.focus();
-	await page.keyboard.press('Enter');
-	await menu.click();
-	await expect(listed('Tree first')).toHaveCount(0);
-	await expect(listed('Graph too')).toHaveAttribute('aria-current', 'true');
-	await page.keyboard.press('Escape');
-	expect(await tabs()).toEqual(arranged);
-});
-
 test('a dataset opened before is chosen from the switcher’s recents, by a click or by its name and Enter, without the Datasets page', async ({
 	page,
 	context,

@@ -1,7 +1,9 @@
 <script lang="ts">
 	/**
 	 * One dataset: a dock of the workbench's panels over it (Results, Player, Atlas, Graph, Tree), which the
-	 * sidebar lists (`dockRail`); its saved views are the bar's above the dock (`ViewBar`). The arrangement is the dataset's: restored once, autosaved after every change,
+	 * sidebar lists (`dockRail`); its saved views are the picker the header shows beside its name (`ViewPicker`, through
+	 * `headerPart`), which says what an act on a view did; what kept one from happening, and what a view or a link
+	 * could not bring back, is said in the page's notice lines. The arrangement is the dataset's: restored once, autosaved after every change,
 	 * and can be saved as a named view with a plain table's set-ups and the rows it listed; where both are
 	 * kept is `#lib/dock/store.ts`'s decision alone (this browser, per person). A dataset opened with no
 	 * link that says otherwise opens with its default view, else its last arrangement, else the default
@@ -16,8 +18,8 @@
 	 * A SHARED VIEW'S LINK (`?view=<id>`, ADR 0022) opens the view the annotator keeps under that id, read under the
 	 * reader's own rights, and applies it over the dataset's default view: the same arrangement, table, set-ups and
 	 * search the sharer saved, checked part by part as a view kept in this browser is. Once applied the parameter
-	 * leaves the address, which then carries what is shown as any address here does. A refusal is said with the door's
-	 * reason and nothing is applied.
+	 * leaves the address, which then carries what is shown as any address here does, and the header's picker names it.
+	 * A refusal is said with the door's reason and nothing is applied.
 	 *
 	 * WHAT A VIEW NAMES THAT IS GONE (a table the dataset no longer holds, a column its table no longer has) is left out
 	 * and named in the dock's one status line (`#lib/dock/view-fit.ts`), for a view kept here and a shared one alike.
@@ -39,7 +41,8 @@
 	import { auth } from '#lib/auth.svelte.ts';
 	import Dock from '#lib/dock/Dock.svelte';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
-	import ViewBar from '#lib/dock/ViewBar.svelte';
+	import ViewPicker from '#lib/dock/ViewPicker.svelte';
+	import { headerPart } from '#lib/shell/header-part.svelte.ts';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
 	import {
 		PANELS,
@@ -58,11 +61,10 @@
 	import { startWorkbench, type WorkbenchSession } from '#lib/dock/session.ts';
 	import { openWorkbenchStore, type ViewSnapshot } from '#lib/dock/store.ts';
 	import { fitView } from '#lib/dock/view-fit.ts';
-	import { readSharedView, type ViewRead } from '#lib/dock/views.svelte.ts';
+	import { readSharedView, type DockViews, type ViewRead } from '#lib/dock/views.svelte.ts';
 	import type { ApiResult } from '#lib/api/client.ts';
 	import { openSharedView, type SharedView } from '#lib/api/views.api.ts';
 	import { sharedViewsOf } from '#lib/dock/shared-views.ts';
-	import { told } from '#lib/told.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
 	import { nothingListed, panelGates, sendGate } from '#lib/explore/pane-capabilities.ts';
@@ -159,6 +161,9 @@
 	let sharedApplied = $state(false);
 	/** What applying a view did that the person should know: a shared view opened, a refusal, or what is gone. */
 	let viewNotice = $state<{ text: string; problem: boolean } | null>(null);
+	/** The shared view this page's link opened, which the header's picker names until another view is applied or
+	 *  made. */
+	let linkedView = $state<{ name: string } | null>(null);
 
 	/** What a view holds of what is on screen now. */
 	function snapshot(): ViewSnapshot | null {
@@ -251,15 +256,16 @@
 		}),
 	);
 
-	/** Stop sharing a view, after a deliberate yes: its link then opens nothing. */
-	function stopSharing(viewId: string): void {
-		const shared = views?.shared.find((v) => v.id === viewId);
-		if (!views || !shared) return;
-		if (
-			!confirm(`Stop sharing ${shared.name}? Its link will open nothing for anyone who holds it.`)
-		)
-			return;
-		void views.stopSharing(viewId);
+	// The header names the view applied and offers the rest, beside the dataset's name, once the views are read.
+	$effect(() => {
+		if (views) return headerPart.attach(viewPicker);
+	});
+
+	/** Save what is on screen as a new view, which is then the one applied. */
+	async function createView(name: string): Promise<boolean> {
+		if (!views || !(await views.saveAs(name))) return false;
+		linkedView = null;
+		return true;
 	}
 
 	onMount(() => {
@@ -325,6 +331,7 @@
 		if (read.status !== 'ok') return;
 		const missing = applySnapshot(read.view);
 		viewNotice = missing.length > 0 ? { text: missing.join(' '), problem: true } : null;
+		linkedView = null;
 		session?.views.activate(viewId);
 	}
 
@@ -370,8 +377,8 @@
 
 	/**
 	 * Apply the shared view this page's link names, or say why it was not and open as the dataset opens with no shared
-	 * view. It is not made the bar's active view: only its owner's listing could show it, and that listing is read
-	 * beside it, so the opened view is told in the status line instead, the same for every reader on every load.
+	 * view. It is not made the views' active one: only its owner's listing could show it, and that listing is read
+	 * beside it, so the header's picker names it as one from a link, the same for every reader on every load.
 	 */
 	function openShared(result: ApiResult<SharedView>): void {
 		const refuse = (text: string): void => {
@@ -398,10 +405,9 @@
 		}
 		const missing = applySnapshot(read.view);
 		sharedApplied = true;
-		viewNotice = {
-			text: [told('Opened the shared view', shared.name), ...missing].join(' '),
-			problem: missing.length > 0,
-		};
+		// The picker names the view opened; only what it named that is gone is said here.
+		linkedView = { name: shared.name };
+		viewNotice = missing.length > 0 ? { text: missing.join(' '), problem: true } : null;
 	}
 
 	/** The first visit's arrangement. */
@@ -545,6 +551,42 @@
 	}
 </script>
 
+{#snippet viewPicker()}
+	{#if views}
+		<ViewPicker
+			{views}
+			dataset={id}
+			linked={linkedView}
+			onapply={applyView}
+			oncreate={createView}
+		/>
+	{/if}
+{/snippet}
+
+<!-- What kept an act on a view from happening, and what keeps the views from being read or listed. -->
+{#snippet viewNotices(views: DockViews)}
+	{#if views.phase === 'unreadable'}
+		<!-- Never shown as "no saved views": that reads as empty and invites recreating work that is still there. -->
+		<p class="note problem" role="status">
+			<span>Your saved views could not be read ({views.detail}). They have not been changed.</span>
+			<Button
+				variant="outline"
+				size="xs"
+				disabled={views.busy}
+				title="Discard the saved views that could not be read, so views can be saved again"
+				onclick={() => void views.reset()}>Reset views</Button
+			>
+		</p>
+	{/if}
+	{#if views.lastError !== null}
+		<!-- Cleared by the next act that succeeds. -->
+		<p class="note problem" role="status">{views.lastError}</p>
+	{/if}
+	{#if views.canShare && views.sharedProblem !== null}
+		<p class="note problem" role="status">{views.sharedProblem}</p>
+	{/if}
+{/snippet}
+
 <svelte:head><title>{titleOf(id, 'Datasets')}</title></svelte:head>
 <!-- Leaving or reloading the page writes a save the debounce still holds. -->
 <svelte:window onpagehide={() => autosave?.flush()} onkeydown={onKeydown} />
@@ -565,7 +607,7 @@
 			<DescribeDialog dataset={id} declaredBy={data.facts.declared_by} />
 		{/if}
 		{#if views}
-			<ViewBar {views} dataset={id} onapply={applyView} onstopsharing={stopSharing} />
+			{@render viewNotices(views)}
 		{/if}
 		{#if unreadable}
 			<p class="note problem" role="status">

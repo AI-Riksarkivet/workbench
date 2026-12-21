@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import type { MockIdentity } from './mock-oidc';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { EDGE } from './ports';
@@ -326,6 +326,253 @@ test('another dataset’s graph is that dataset’s, and a late answer for the f
 	await expect(page.getByRole('complementary', { name: 'The harbour master' })).toHaveCount(0);
 	const subgraphs = (await callsOf(page, who)).filter((c) => c.path === '/api/graph/subgraph');
 	expect(subgraphs.at(-1)?.query).toContain('dataset=lake%7Eacme%24maps');
+});
+
+/** The header's view picker. */
+const pickerOf = (page: Page): Locator => page.getByRole('button', { name: /^View: / });
+
+/** Save what is on screen as a new view named `name`, from the picker's form. */
+async function newView(page: Page, name: string): Promise<void> {
+	await pickerOf(page).click();
+	await page.getByRole('menuitem', { name: 'New view…' }).click();
+	await page.getByLabel('View name').fill(name);
+	await page.getByLabel('View name').press('Enter');
+	await baseExpect(pickerOf(page)).toHaveAccessibleName(`View: ${name}`);
+}
+
+/** Whether `target`'s focus ring (its outline and every box shadow drawn outside it) lies inside the nearest ancestor
+ *  that clips what overflows it, so no part of the ring is cut. */
+async function ringUnclipped(target: Locator): Promise<boolean> {
+	return target.evaluate((el) => {
+		const style = getComputedStyle(el);
+		let out = 0;
+		for (const layer of style.boxShadow === 'none' ? [] : style.boxShadow.split(/,(?![^(]*\))/)) {
+			if (layer.includes('inset')) continue;
+			const lengths = [...layer.matchAll(/(-?[\d.]+)px/g)].map((m) => Number(m[1]));
+			const [x = 0, y = 0, blur = 0, spread = 0] = lengths;
+			out = Math.max(out, Math.abs(x) + blur + spread, Math.abs(y) + blur + spread);
+		}
+		if (style.outlineStyle !== 'none')
+			out = Math.max(out, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
+		const ring = el.getBoundingClientRect();
+		let clip = el.parentElement;
+		while (clip && getComputedStyle(clip).overflow === 'visible') clip = clip.parentElement;
+		if (!clip) return true;
+		const box = clip.getBoundingClientRect();
+		return (
+			ring.left - out >= box.left &&
+			ring.right + out <= box.right &&
+			ring.top - out >= box.top &&
+			ring.bottom + out <= box.bottom
+		);
+	});
+}
+
+test('the header’s view picker names the view applied or says none is, makes, changes, defaults and deletes one by keyboard, and no bar sits above the dock', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters');
+	const picker = pickerOf(page);
+	const choice = (name: string): Locator =>
+		page.getByRole('menu').getByRole('menuitemradio', { name: new RegExp(`^${name}`) });
+	const tabs = async (): Promise<string[]> => page.getByRole('tab').allInnerTexts();
+	// The open menu's rows; the first takes the focus as it opens.
+	const items = page.getByRole('menu').locator('[role^="menuitem"]');
+
+	// Beside the dataset's name, next in the Tab order after the path, its focus ring whole; nothing about views above
+	// the dock.
+	await expect(picker).toHaveAccessibleName('View: no view');
+	await expect(picker).toHaveText('Views');
+	await expect(page.getByRole('group', { name: 'Saved views' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Saved views' })).toHaveCount(0);
+	const datasets = page
+		.getByRole('navigation', { name: 'Breadcrumb' })
+		.getByRole('link', { name: 'Datasets' });
+	await datasets.focus();
+	expect(await ringUnclipped(datasets)).toBe(true);
+	await page.keyboard.press('Tab');
+	await expect(picker).toBeFocused();
+	expect(await ringUnclipped(picker)).toBe(true);
+
+	// A view made from the picker's form is named, checked in its list, and the focus comes back to the picker.
+	await page.getByRole('button', { name: 'Open a panel' }).first().click();
+	await page.getByRole('menuitem', { name: /^Tree/ }).click();
+	await newView(page, 'Tree first');
+	await expect(picker).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(items.first()).toBeFocused();
+	await expect(choice('Tree first')).toHaveAttribute('aria-checked', 'true');
+	// Save changes is refused with its reason, which the arrows reach.
+	await page.getByRole('menuitem', { name: 'New view…' }).focus();
+	await page.keyboard.press('ArrowDown');
+	const save = page.getByRole('menuitem', { name: 'Save changes', exact: true });
+	await expect(save).toBeFocused();
+	await expect(save).toHaveAttribute('aria-disabled', 'true');
+	await expect(save).toHaveAccessibleDescription('No changes to save.');
+	await page.keyboard.press('Enter');
+	await expect(save).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(picker).toBeFocused();
+
+	// Moving on from it is said, in words and on hover; choosing it again brings back what it holds; Save changes
+	// writes the change into it.
+	await page.getByRole('button', { name: 'Close Tree' }).click();
+	await expect(picker).toHaveAccessibleName('View: Tree first (unsaved changes)');
+	await expect(picker).toContainText('· unsaved');
+	await expect(picker).toHaveAttribute('title', 'Tree first has unsaved changes');
+	await picker.click();
+	await choice('Tree first').click();
+	await expect(page.getByRole('tab', { name: /^Tree/ })).toHaveAttribute('aria-selected', 'true');
+	await expect(picker).toHaveAccessibleName('View: Tree first');
+	await page.getByRole('button', { name: 'Close Tree' }).click();
+	await picker.click();
+	await page.getByRole('menuitem', { name: 'Save changes to Tree first' }).click();
+	await expect(picker).toHaveAccessibleName('View: Tree first');
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Saved changes to Tree first.' }),
+	).toBeVisible();
+
+	// Two more views; the applied one is made the default by keyboard, under its own name in the menu.
+	await newView(page, 'Graph too');
+	await newView(page, 'Spare');
+	await picker.click();
+	await choice('Graph too').click();
+	await expect(picker).toHaveAccessibleName('View: Graph too');
+	const arranged = await tabs();
+	await picker.focus();
+	await page.keyboard.press('Enter');
+	// The menu takes the focus, its arrows move it, and Enter does the focused act.
+	await expect(items.first()).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	await expect(items.nth(1)).toBeFocused();
+	const byDefault = page
+		.getByRole('menu')
+		.getByRole('menuitemcheckbox', { name: 'Make default: Graph too' });
+	await expect(byDefault).toHaveAttribute('aria-checked', 'false');
+	await expect(byDefault).toHaveText('Make default');
+	await byDefault.focus();
+	await page.keyboard.press('Enter');
+	await picker.focus();
+	await page.keyboard.press('Enter');
+	await expect(
+		page.getByRole('menu').getByRole('menuitemcheckbox', { name: 'Default: Graph too' }),
+	).toHaveAttribute('aria-checked', 'true');
+	await expect(choice('Graph too')).toHaveText(/default$/);
+
+	// A view not applied is made the default from its row's submenu, by the right arrow, and another is deleted after a
+	// yes: the view applied and what is on screen stay as they were.
+	await page.getByRole('menuitem', { name: 'More for Tree first' }).focus();
+	await page.keyboard.press('ArrowRight');
+	const more = (name: string): Locator => page.getByRole('menu', { name: `More for ${name}` });
+	await expect(more('Tree first').locator('[role^="menuitem"]').first()).toBeFocused();
+	await more('Tree first')
+		.getByRole('menuitemcheckbox', { name: 'Make default: Tree first' })
+		.click();
+	await picker.click();
+	await expect(choice('Tree first')).toHaveText(/default$/);
+	await expect(choice('Graph too')).not.toHaveText(/default$/);
+	await page.getByRole('menuitem', { name: 'More for Spare' }).click();
+	await more('Spare').getByLabel('Delete Spare', { exact: true }).click();
+	const asked = page.getByRole('alertdialog', { name: 'Delete Spare?' });
+	await expect(asked).toHaveAccessibleDescription('This cannot be undone.');
+	// Cancel is where the focus starts: Enter keeps the view.
+	await expect(asked.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(asked).toHaveCount(0);
+	await expect(picker).toBeFocused();
+	await picker.click();
+	await page.getByRole('menuitem', { name: 'More for Spare' }).click();
+	await more('Spare').getByLabel('Delete Spare', { exact: true }).click();
+	await asked.getByRole('button', { name: 'Delete' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Deleted: Spare.' })).toBeVisible();
+	await expect(picker).toHaveAccessibleName('View: Graph too');
+	expect(await tabs()).toEqual(arranged);
+
+	// The applied view deleted by keyboard, after a yes: no view is applied, and the screen stays as arranged.
+	await picker.focus();
+	await page.keyboard.press('Enter');
+	await expect(choice('Spare')).toHaveCount(0);
+	await page.getByRole('menu').getByLabel('Delete Graph too', { exact: true }).focus();
+	await page.keyboard.press('Enter');
+	await page
+		.getByRole('alertdialog', { name: 'Delete Graph too?' })
+		.getByRole('button', { name: 'Delete' })
+		.click();
+	await expect(picker).toHaveAccessibleName('View: no view');
+	await expect(page.getByRole('status').filter({ hasText: 'Deleted: Graph too.' })).toBeVisible();
+	await picker.click();
+	await expect(choice('Graph too')).toHaveCount(0);
+	await expect(choice('Tree first')).toHaveAttribute('aria-checked', 'false');
+	await page.keyboard.press('Escape');
+	expect(await tabs()).toEqual(arranged);
+
+	// Only a dataset's page has it.
+	await page.goto('/datasets');
+	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+	await expect(picker).toHaveCount(0);
+});
+
+test('a view shared from the picker shows its link in the picker, copies it and moves nothing on the page; a refused clipboard leaves the link selected to copy by hand', async ({
+	page,
+	context,
+}) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters');
+	const picker = pickerOf(page);
+	await newView(page, 'Harbour');
+	const firstTab = page.getByRole('tab').first();
+	const before = await firstTab.boundingBox();
+
+	await picker.click();
+	await page.getByRole('menu').getByLabel('Share a link to Harbour', { exact: true }).click();
+	const shared = page.getByRole('group', { name: 'Shared: Harbour' });
+	const field = shared.getByRole('textbox', { name: 'The link to Harbour' });
+	const link = await field.inputValue();
+	expect(link).toMatch(/\/datasets\/lake~acme%24letters\?view=[0-9a-f]{32}$/);
+	// Nothing was put above the dock.
+	expect(await firstTab.boundingBox()).toEqual(before);
+	await shared.getByRole('button', { name: 'Copy link' }).click();
+	await expect(shared.getByRole('status')).toHaveText('Link copied.');
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+	await page.keyboard.press('Escape');
+	await expect(shared).toHaveCount(0);
+	await expect(picker).toBeFocused();
+	expect(await firstTab.boundingBox()).toEqual(before);
+
+	// A clipboard that refuses (a stand-in for a denied permission: the browser's write answers NotAllowedError) leaves
+	// the link shown and selected, and says to copy it by hand.
+	await page.addInitScript(() => {
+		navigator.clipboard.writeText = () =>
+			Promise.reject(new DOMException('Write permission denied.', 'NotAllowedError'));
+	});
+	await page.reload();
+	await picker.click();
+	await page
+		.getByRole('menu')
+		.getByRole('menuitemradio', { name: /^Harbour\s*shared$/ })
+		.click();
+	await expect(picker).toHaveAccessibleName('View: Harbour (shared)');
+	await picker.click();
+	await page.getByRole('menu').getByLabel('Copy link to Harbour', { exact: true }).click();
+	const copied = page.getByRole('group', { name: 'Link to Harbour' });
+	await expect(copied.getByRole('status')).toHaveText(
+		'The link could not be copied here: it is selected, copy it by hand.',
+	);
+	const again = copied.getByRole('textbox', { name: 'The link to Harbour' });
+	await expect(again).toBeFocused();
+	await expect(again).toHaveValue(link);
+	const selected = (): Promise<boolean> =>
+		again.evaluate(
+			(el: HTMLInputElement) => el.selectionStart === 0 && el.selectionEnd === el.value.length,
+		);
+	expect(await selected()).toBe(true);
+	// Tried again from the popover's own button, the field takes the focus back, selected.
+	await copied.getByRole('button', { name: 'Copy link' }).click();
+	await expect(again).toBeFocused();
+	expect(await selected()).toBe(true);
 });
 
 test('a reload, or the link sent to someone else, shows the search, the row opened and the panel maximized', async ({

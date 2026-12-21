@@ -28,7 +28,6 @@ import type { ApiResult } from '#lib/api/client.ts';
 import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
 import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import { parseSetups } from '#lib/plain/setup.ts';
-import { told } from '#lib/told.ts';
 import { readStoredLayout } from './layout.ts';
 import type { StoredView, ViewSnapshot, ViewsStore } from './store.ts';
 
@@ -155,10 +154,8 @@ export class DockViews {
 	#sharedMore = $state(false);
 	/** Why the shared views could not be listed, or null. */
 	#sharedProblem = $state<string | null>(null);
-	/** The shared view whose link the view bar shows: the one just shared, or one whose link was asked for. */
+	/** The shared view made by the last share, whose link the picker shows. */
 	#linkShown = $state.raw<SharedSummary | null>(null);
-	/** What the last action did, told in the past tense; cleared by the next action. */
-	#notice = $state<string | null>(null);
 
 	#views = $state<StoredView[]>([]);
 	#activeId = $state<string | null>(null);
@@ -169,7 +166,7 @@ export class DockViews {
 	#phase = $state<ViewsPhase>('loading');
 	#detail = $state<string | null>(null);
 	#busy = $state(false);
-	/** The last refused write, or null — the view bar renders it instead of failing silently. */
+	/** The last refused write, or null — the page says it instead of failing silently. */
 	#lastError = $state<string | null>(null);
 
 	constructor(
@@ -205,23 +202,7 @@ export class DockViews {
 		return this.#linkShown;
 	}
 
-	/** Show the link of the shared view `id`. */
-	showLink(id: string): void {
-		const view = this.#shared.find((v) => v.view_id === id);
-		this.#linkShown = view === undefined ? null : { id, name: view.name };
-	}
-
-	get notice(): string | null {
-		return this.#notice;
-	}
-
-	/** Say what an action the page carried out for the view bar did (a link copied). */
-	tell(done: string): void {
-		this.#notice = done;
-		this.#lastError = null;
-	}
-
-	/** Every saved view, newest first. Layout payloads stay inside — the view bar renders summaries. */
+	/** Every saved view, newest first. Layout payloads stay inside — the picker lists summaries. */
 	get views(): ViewSummary[] {
 		return this.#views.map(({ id, name, updated, isDefault }) => ({
 			id,
@@ -341,13 +322,11 @@ export class DockViews {
 			const result = await door.share(view.name, read.view);
 			if (!result.ok) {
 				this.#lastError = `Sharing failed: ${result.detail}`;
-				this.#notice = null;
 				return false;
 			}
 			this.#shared = [result.data, ...this.#shared];
 			this.#linkShown = { id: result.data.view_id, name: result.data.name };
 			this.#lastError = null;
-			this.#notice = told('Shared', result.data.name);
 			return true;
 		} finally {
 			this.#busy = false;
@@ -364,14 +343,12 @@ export class DockViews {
 			const result = await door.stop(id, view.name);
 			if (!result.ok) {
 				this.#lastError = `Stopping sharing failed: ${result.detail}`;
-				this.#notice = null;
 				return false;
 			}
 			this.#shared = this.#shared.filter((v) => v.view_id !== id);
 			if (this.#linkShown?.id === id) this.#linkShown = null;
 			if (this.#activeId === id) this.clearActive();
 			this.#lastError = null;
-			this.#notice = told('Stopped sharing', view.name);
 			return true;
 		} finally {
 			this.#busy = false;
@@ -509,7 +486,6 @@ export class DockViews {
 		try {
 			const ok = await fn();
 			this.#lastError = ok ? null : `${op} failed — not saved`;
-			this.#notice = null;
 			return ok;
 		} finally {
 			this.#busy = false;
