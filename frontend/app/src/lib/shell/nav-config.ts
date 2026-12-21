@@ -25,87 +25,80 @@ export type ActivityFeed = {
 	onclear?: () => void;
 };
 
-/** Something a reader may do to a row's object without opening it (share a saved view, delete it): offered from a
- *  menu on the row, and in the icon rail's menu under the row. */
-export type PageNavAction = {
-	/** What the menu says, beside the row's own name. */
-	title: string;
-	/** The whole name, the row's included (`Delete Harbour`): a menu item read alone still says what it acts on. */
-	label: string;
-	onselect: () => void;
-	/** A switch's state (the view the dataset opens with), or absent for an act. */
-	pressed?: boolean;
-	disabled?: boolean;
-};
-
-/** A leaf route in the sidebar. */
+/** One row of the sidebar: one of the two halves of the product, or one of the open object's panels or screens. */
 export type PageNavLeaf = {
 	title: string;
-	/** ABSOLUTE, domain-relative href (e.g. /catalog/tables), query included. Absent only on a row
-	 *  that acts on the page it is on (`onselect`) and has no address of its own to open. */
-	href?: string;
-	/** What a plain click on the row does instead of navigating, on a row that acts on the page it is
-	 *  on (brings a dataset's panel in front, applies a saved view). Its `href`, where it has one, is
-	 *  still the address that act leads to, so a new tab or a copied link opens the same. */
+	/** ABSOLUTE, domain-relative href (e.g. /catalog/tables), query included. */
+	href: string;
+	/** What a plain click on the row does instead of navigating, on a row that acts on the page it is on (brings a
+	 *  dataset's panel in front). Its `href` is still the address that act leads to, so a new tab or a copied link
+	 *  opens the same. */
 	onselect?: () => void;
-	/** Active predicate vs the FULL pathname. A row whose activity is not in the path (a panel shown,
-	 *  a view applied) answers from what the page told the nav. */
+	/** Active predicate vs the FULL pathname. A row whose activity is not in the path (a panel shown) answers from
+	 *  what the page told the nav. */
 	match: (p: string) => boolean;
-	/** What `aria-current` says on an active row: `page` (the default) for the page itself, `true`
-	 *  for one of several things current on it (each panel shown). */
+	/** What `aria-current` says on an active row: `page` (the default) for the page itself, `true` for one of several
+	 *  things current on it (each panel shown) or for the half of the product the page is in. */
 	current?: 'page' | 'true';
-	/** The row's identity among its siblings, where its title may repeat (a saved view named like a
-	 *  panel). Defaults to the title. */
+	/** How an active row is marked: the sidebar's fill (the default), for where the reader is; or `quiet`, the bar
+	 *  alone, for one of several things current on the page (each panel in front). */
+	mark?: 'quiet';
+	/** The row's identity among its siblings. Defaults to the title. */
 	key?: string;
-	icon?: IconComponent;
-	/** A short word beside the title (a saved view that is `shared`). */
-	tag?: string;
-	/** What may be done to the row's object without opening it. */
-	actions?: PageNavAction[];
-	/** The name of the button that opens `actions` (`Actions for Harbour`). */
-	actionsLabel?: string;
-	/** The heading a sub-route sits under, said once above the first of a run that shares it. */
-	section?: string;
-	/** Sub-routes, rendered as a `Sidebar.MenuSub` under this leaf and auto-expanded while any of
-	 *  them (or the parent) is active; in the icon rail, a menu that opens to the side from a button
-	 *  under the leaf. One level only — a third tier is a sign the PAGE should have
-	 *  been split, not the menu. */
-	children?: PageNavLeaf[];
-	/** What the sub-routes are of (`The dataset …`): the name of their list, of the icon rail's
-	 *  button that opens them, and of that menu. */
-	childrenLabel?: string;
-	/** WHY this area cannot be opened by the current identity — one plain sentence, or absent when it
-	 *  can.
+	/** The row's own icon: no two rows of one list share one, since the icons are all the rail shows collapsed. */
+	icon: IconComponent;
+	/** WHY this row cannot be opened by the current identity — one plain sentence, or absent when it can.
 	 *
-	 *  A leaf carrying this renders DISABLED rather than being dropped: a missing row reads as a
-	 *  product without the feature, while a disabled one says who may open it. The reason is printed
-	 *  once under its group (rows sharing it share the note) and is each row's description, so a
-	 *  pointer, a keyboard and a touch all reach it; the icon rail's tooltip carries it too. It is not the door: the route's own guard refuses regardless,
-	 *  and a disabled row cannot navigate. Its `children` must be dropped by whoever disables it, so
-	 *  showing the row hands out none of its sub-routes. */
+	 *  A leaf carrying this renders DISABLED rather than being dropped: a missing row reads as a product without the
+	 *  feature, while a disabled one says who may open it. The reason is printed once under its list (rows sharing it
+	 *  share the note) and is each row's description; the icon rail's tooltip carries it too. It is not the door: the
+	 *  route's own guard refuses regardless, and a disabled row cannot navigate. */
 	unavailable?: string;
 };
 
-/** One section of the sidebar: a `Sidebar.Group`, under a collapsible label when it has one. */
-export type PageNavGroup = {
-	/** The section heading (e.g. "Catalog"). Absent: the rows render with no heading, as the top
-	 *  rows and the pinned footer do. */
-	label?: string;
-	items: PageNavLeaf[];
-	/** Start collapsed. Ignored while the group contains the active route. Once the reader opens or
-	 *  closes the group, their choice holds; a closed group holding the active route marks its
-	 *  heading. */
-	defaultCollapsed?: boolean;
+/** One place the switcher offers: an object opened lately, by the name it was shown by, its id the tooltip. */
+export type PageNavPlace = {
+	key: string;
+	name: string;
+	/** What the place is besides its name (a dataset's source), said beside it in the list. */
+	detail?: string;
+	title: string;
+	href: string;
 };
 
-/** The sidebar config the app passes to the shared AppShell, grouped into sections so the whole
- *  surface is visible at once. */
+/** The switcher of the object a half of the product is about (a dataset, a project): the one open, and the ones
+ *  opened lately in this browser, each navigated to when chosen. */
+export type PageNavSwitcher = {
+	/** What it switches (`Dataset`): the combobox's name. */
+	label: string;
+	icon: IconComponent;
+	/** The object open now, or null on a page of no object (the list itself): its name, what it is besides (a
+	 *  dataset's source) and its id. */
+	chosen: { name: string; detail?: string; title: string } | null;
+	/** What the switcher says when nothing is chosen (`Choose a dataset`). */
+	placeholder: string;
+	/** The name of its search field (`Search recent datasets`). */
+	search: string;
+	/** What a row is, for the count its search field's live region says. */
+	noun: { one: string; other: string };
+	/** The places opened lately, most recent first. */
+	recents: readonly PageNavPlace[];
+	/** What the list says when no place was opened yet. */
+	empty: string;
+	/** What it says when none matches the search. */
+	unmatched: string;
+	/** The way to the whole list (`All datasets`). */
+	all: { title: string; href: string };
+};
+
+/** The sidebar, on three levels: the halves of the product, the switcher of the object the half is about, and that
+ *  object's panels or screens. */
 export type PageNav = {
-	groups: PageNavGroup[];
-	/** PINNED TO THE BOTTOM, in `Sidebar.Footer` — it does not scroll with `groups`. Rendered by the
-	 *  same `PageNav` component as the rail, so a footer leaf keeps active-state matching and its
-	 *  tooltip. */
-	footer?: PageNavGroup;
+	/** The halves of the product, under their list's name. */
+	halves: { label: string; items: PageNavLeaf[] };
+	switcher: PageNavSwitcher | null;
+	/** The open object's rows, under their list's name (`Panels`, `Screens`). */
+	rows: { label: string; items: PageNavLeaf[] } | null;
 };
 
 /** The navbar profile identity — populated from the OIDC session. */

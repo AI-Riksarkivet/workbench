@@ -50,8 +50,13 @@ test('the dock is the one way to every view: its menu opens a panel, and lists o
 	// A pointer on it opens nothing: the reason is what it gives.
 	await graph.click({ force: true });
 	await expect(page.getByRole('tab')).toHaveCount(2);
-	// The keyboard reaches it like any item, its name the panel's alone, and one Escape closes the menu.
+	// The keyboard reaches it like any item, its name the panel's alone, and one Escape closes the menu. The dataset's
+	// description and the send to a project end the menu, under the panels.
 	await page.keyboard.press('End');
+	await expect(page.getByRole('menuitem').last()).toHaveAccessibleName('Description');
+	await page.keyboard.press('ArrowUp');
+	await expect(page.getByRole('menuitem', { name: 'Send to a project' })).toBeFocused();
+	await page.keyboard.press('ArrowUp');
 	const tree = page.getByRole('menuitem', { name: 'Tree', exact: true });
 	await expect(tree).toBeFocused();
 	await expect(tree).toHaveAttribute('aria-disabled', 'true');

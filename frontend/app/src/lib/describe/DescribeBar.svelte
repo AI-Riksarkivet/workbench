@@ -6,7 +6,7 @@
 	 * "Describe this dataset", or "Edit description" and "Clear description"; one who may not reads why, in the words a
 	 * refused save would answer, and is offered no form. A description naming a table that no longer exists is said so to
 	 * who may clear it, with "Describe again" and "Clear"; its setter may always clear their own. A dataset its pipeline
-	 * or the deployment describes shows nothing here: its description is reached from the sidebar, read-only.
+	 * or the deployment describes shows nothing here: its description is reached from the dock's menu, read-only.
 	 */
 	import { Button } from '@ui-kit/core/button';
 	import { formatDateTime } from '#lib/dates.ts';

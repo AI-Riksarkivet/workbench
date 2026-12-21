@@ -11,7 +11,7 @@
  *
  * The two alternatives are both worse and both silent. Overwriting the view on every drag means you
  * can never open a saved arrangement to look at it without destroying it — the exact opposite of what
- * saving one is for. Silently forking (auto-creating "Compare two runs (2)") fills the sidebar with
+ * saving one is for. Silently forking (auto-creating "Compare two runs (2)") fills the list of views with
  * layouts nobody asked for and makes the name you chose stop meaning anything. So: the draft absorbs
  * every change, the view is a snapshot, and the gap between them is shown rather than resolved
  * behind the user's back — `dirty` is that gap, and the UI renders it as a modified marker beside the
@@ -155,7 +155,7 @@ export class DockViews {
 	#sharedMore = $state(false);
 	/** Why the shared views could not be listed, or null. */
 	#sharedProblem = $state<string | null>(null);
-	/** The shared view whose link the sidebar shows: the one just shared, or one whose link was asked for. */
+	/** The shared view whose link the view bar shows: the one just shared, or one whose link was asked for. */
 	#linkShown = $state.raw<SharedSummary | null>(null);
 	/** What the last action did, told in the past tense; cleared by the next action. */
 	#notice = $state<string | null>(null);
@@ -169,7 +169,7 @@ export class DockViews {
 	#phase = $state<ViewsPhase>('loading');
 	#detail = $state<string | null>(null);
 	#busy = $state(false);
-	/** The last refused write, or null — the sidebar renders it instead of failing silently. */
+	/** The last refused write, or null — the view bar renders it instead of failing silently. */
 	#lastError = $state<string | null>(null);
 
 	constructor(
@@ -215,13 +215,13 @@ export class DockViews {
 		return this.#notice;
 	}
 
-	/** Say what an action the page carried out for the sidebar did (a link copied). */
+	/** Say what an action the page carried out for the view bar did (a link copied). */
 	tell(done: string): void {
 		this.#notice = done;
 		this.#lastError = null;
 	}
 
-	/** Every saved view, newest first. Layout payloads stay inside — the sidebar renders summaries. */
+	/** Every saved view, newest first. Layout payloads stay inside — the view bar renders summaries. */
 	get views(): ViewSummary[] {
 		return this.#views.map(({ id, name, updated, isDefault }) => ({
 			id,
@@ -388,7 +388,7 @@ export class DockViews {
 
 	/**
 	 * The layout to apply for a view, as the dock's own three-outcome contract: a missing view is
-	 * `absent` (a stale sidebar click is ordinary, not a crash), and a stored layout this workbench
+	 * `absent` (a stale menu click is ordinary, not a crash), and a stored layout this workbench
 	 * cannot show is `unreadable`.
 	 *
 	 * Read-only: the caller applies the layout first, then commits with `activate(id)`, so a click

@@ -1,6 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test, callsOf, person, signIn } from './session';
-import { rail } from './rail';
 import { storeReading } from './readings';
 
 // A dataset with no workbench descriptor, in a source that is not a lakehouse: listed under its source as a
@@ -187,11 +186,9 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 
 const FILMS = '/datasets/lake~acme%24films';
 
-/** The rail's menu of the open dataset (the rail starts as icons on a dataset's page). */
-async function datasetMenu(page: Page, dataset: string): Promise<Locator> {
-	await rail(page)
-		.getByRole('button', { name: `The dataset ${dataset}` })
-		.click();
+/** The dock's menu, which opens the panels and the dataset's description. */
+async function datasetMenu(page: Page): Promise<Locator> {
+	await page.getByRole('button', { name: 'Open a panel' }).first().click();
 	return page.getByRole('menu');
 }
 
@@ -223,7 +220,7 @@ test('a candidate naming a table the reader may not write is shown unavailable, 
 }) => {
 	await signIn(context, person('Partial'));
 	await page.goto(FILMS);
-	const menu = await datasetMenu(page, 'lake~acme$films');
+	const menu = await datasetMenu(page);
 	await menu.getByRole('menuitem', { name: 'Describe this dataset' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
 
@@ -276,11 +273,11 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 
 	const bar = page.getByTestId('describe-bar');
 	await expect(bar).toContainText('Shown as a table.');
-	const menu = await datasetMenu(page, 'lake~acme$films');
-	await expect(menu.getByRole('menuitem', { name: 'Send to a project' })).toHaveAttribute(
-		'aria-disabled',
-		'true',
-	);
+	const menu = await datasetMenu(page);
+	// Undescribed, its rows have no identity a task can name: Send says so.
+	const send = menu.getByRole('menuitem', { name: 'Send to a project' });
+	await expect(send).toHaveAttribute('aria-disabled', 'true');
+	await expect(send).toHaveAccessibleDescription(/describe it first/);
 	await menu.getByRole('menuitem', { name: 'Describe this dataset' }).click();
 
 	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
@@ -332,10 +329,12 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toBeVisible();
 	await expect(bar).toContainText(`Described by ${who.name}`);
 	await expect(bar.getByRole('button', { name: 'Edit description' })).toBeVisible();
-	const after = await datasetMenu(page, 'lake~acme$films');
-	await expect(after.getByRole('menuitem', { name: 'Send to a project' })).toHaveAttribute(
-		'aria-disabled',
-		'false',
+	// Described, it may be sent: Send now waits only for something to be listed.
+	const after = await datasetMenu(page);
+	await expect(
+		after.getByRole('menuitem', { name: 'Send to a project' }),
+	).toHaveAccessibleDescription(
+		'Search, or select a region of the atlas, then send what is listed to a project.',
 	);
 	await page.keyboard.press('Escape');
 	const put = (await callsOf(page, who)).filter((c) => c.method === 'PUT');
@@ -427,7 +426,7 @@ test('a reader who may not write the tables is told why, and offered no form', a
 	const bar = page.getByTestId('describe-bar');
 	await expect(bar.getByTestId('describe-refusal')).toHaveText(why);
 	await expect(bar.getByRole('button', { name: 'Describe this dataset' })).toHaveCount(0);
-	const menu = await datasetMenu(page, 'lake~acme$films');
+	const menu = await datasetMenu(page);
 	const row = menu.getByRole('menuitem', { name: 'Describe this dataset' });
 	await expect(row).toHaveAttribute('aria-disabled', 'true');
 	await expect(row).toHaveAccessibleDescription(why);
@@ -446,10 +445,7 @@ test('a person’s description is edited from its answers, the page follows it a
 	await expect(dialog).toBeHidden();
 	// The chunks are the items, and the films' atlas is over the chunks: the Atlas is fed.
 	const atlas = async (): Promise<Locator> =>
-		(await datasetMenu(page, 'lake~acme$films')).getByRole('menuitem', {
-			name: 'Atlas',
-			exact: true,
-		});
+		(await datasetMenu(page)).getByRole('menuitem', { name: /^Atlas/ });
 	await expect(await atlas()).not.toHaveAttribute('aria-disabled', 'true');
 	await page.keyboard.press('Escape');
 
@@ -487,7 +483,7 @@ test('a dataset its pipeline describes shows its description read-only', async (
 	await signIn(context, person('Barbara'));
 	await page.goto('/datasets/lake~acme%24letters');
 	await expect(page.getByTestId('describe-bar')).toHaveCount(0);
-	const menu = await datasetMenu(page, 'lake~acme$letters');
+	const menu = await datasetMenu(page);
 	await menu.getByRole('menuitem', { name: 'Description' }).click();
 
 	const dialog = page.getByRole('dialog', { name: 'How this dataset is described' });

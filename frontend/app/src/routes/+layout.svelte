@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { APPEARANCE } from '#lib/appearance-options.ts';
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { AppShell, type NavUser } from '#lib/shell/index.ts';
 	import SessionPrompt from '#lib/shell/session-prompt.svelte';
 	import StoreReadout from '#lib/gpu/StoreReadout.svelte';
@@ -15,6 +15,15 @@
 	import { track } from '#lib/view-transition.svelte.ts';
 	import { appSidebar, isCanvas, PAGE_NAMES, type ProjectRows } from '#lib/nav.ts';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
+	import { datasetName } from '#lib/dataset-label.ts';
+	import {
+		forgetVisit,
+		readRecents,
+		rememberVisit,
+		visited,
+		type Recent,
+		type RecentKind,
+	} from '#lib/shell/recents.ts';
 	import { fetchProject } from '#lib/api/projects.api.ts';
 	import { linkWith, projectOf } from '#lib/project.ts';
 	import type { LayoutData } from './$types';
@@ -42,6 +51,45 @@
 		const { project, permissions } = answer.data;
 		return { project: projectId, name: project.title || project.slug, permissions };
 	});
+	// The datasets and projects opened lately in this browser, which the sidebar's switcher offers: one is remembered
+	// once its page has opened it (the dataset's dock mounted, the project's read answered), and a project whose read
+	// is refused (403) or finds nothing (404) is forgotten. A dataset no longer readable stays until the person opens
+	// it again: its page says why, as any address's does. Each write merges into what storage holds then, so two tabs
+	// keep each other's visits; where no key can be made the lists last the page.
+	let recentDatasets = $derived(data.railKey === null ? [] : readRecents(data.railKey, 'datasets'));
+	let recentProjects = $derived(data.railKey === null ? [] : readRecents(data.railKey, 'projects'));
+	function keep(kind: RecentKind, next: Recent[]): void {
+		if (kind === 'datasets') recentDatasets = next;
+		else recentProjects = next;
+	}
+	function remember(kind: RecentKind, entry: Recent): void {
+		const key = data.railKey;
+		const held = untrack(() => (kind === 'datasets' ? recentDatasets : recentProjects));
+		keep(kind, key === null ? visited(held, entry) : rememberVisit(key, kind, entry));
+	}
+	function forget(kind: RecentKind, id: string): void {
+		const key = data.railKey;
+		const held = untrack(() => (kind === 'datasets' ? recentDatasets : recentProjects));
+		keep(kind, key === null ? held.filter((r) => r.id !== id) : forgetVisit(key, kind, id));
+	}
+	$effect(() => {
+		const opened = dockRail.current?.dataset;
+		if (opened !== undefined) remember('datasets', { id: opened, name: datasetName(opened) });
+	});
+	$effect(() => {
+		if (projectRows !== null)
+			remember('projects', { id: projectRows.project, name: projectRows.name });
+	});
+	$effect(() => {
+		const answer = projectRead?.current;
+		if (
+			projectId !== null &&
+			answer &&
+			!answer.ok &&
+			(answer.status === 403 || answer.status === 404)
+		)
+			forget('projects', projectId);
+	});
 	const pageNav = $derived(
 		appSidebar(
 			link,
@@ -51,7 +99,11 @@
 				dataset: page.params.id ?? null,
 				project: projectId,
 			},
-			{ dataset: dockRail.current, project: projectRows },
+			{
+				dataset: dockRail.current,
+				project: projectRows,
+				recents: { datasets: recentDatasets, projects: recentProjects },
+			},
 		),
 	);
 

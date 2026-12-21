@@ -272,3 +272,11 @@ export function sendGate(
 	if (facts === null) return null;
 	return facts.stamped ? facts.read_only : plainPanes([], facts.read_only).send;
 }
+
+/** Why a dataset whose rows may be sent has nothing to send yet: what the reader does first, as the place it is sent
+ *  from says it. */
+export function nothingListed(searchable: boolean): string {
+	return searchable
+		? 'Search, or select a region of the atlas, then send what is listed to a project.'
+		: 'Select a region of the atlas, then send what is listed to a project.';
+}

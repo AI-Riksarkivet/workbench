@@ -2,7 +2,13 @@ import type { Locator, Page } from '@playwright/test';
 import { answerBytes, tablesOf } from './arrow-answer';
 import { drawnPixels, drawnPixelsClearOf } from './canvas-pixels';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
-import { rail, toggleRail, viewAction } from './rail';
+
+/** Do `action` (its whole name, `Delete Harbour`) to a saved view without applying it, from the Saved views menu of
+ *  the bar above the dock. */
+async function viewAction(page: Page, action: string): Promise<void> {
+	await page.getByRole('button', { name: 'Saved views', exact: true }).click();
+	await page.getByRole('menu').getByLabel(action, { exact: true }).click();
+}
 
 // A table nobody stamped feeds the Atlas, the Graph and the Tree once a person picks its columns
 // (`#lib/plain/SetupForm.svelte`, the viewer's derived doors mocked in `mock-services.ts`): the form opens on
@@ -161,12 +167,7 @@ test('a view keeps the set-ups and opens with the dataset, a link draws them in 
 	await page.getByRole('button', { name: 'New view' }).click();
 	await page.getByLabel('View name').fill('Embedding');
 	await page.getByLabel('View name').press('Enter');
-	await viewAction(
-		page,
-		'archive~field$survey',
-		'Actions for Embedding',
-		'Embedding: the default view',
-	);
+	await viewAction(page, 'Make default: Embedding');
 	const link = page.url();
 
 	// The dataset opened afresh opens with its default view, set-up and all.
@@ -243,25 +244,25 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	await page.getByLabel('View name').fill('Salt atlas');
 	await page.getByLabel('View name').press('Enter');
 
-	await toggleRail(page);
-	await viewAction(page, 'archive~field$survey', 'Actions for Salt atlas', 'Share Salt atlas');
+	await viewAction(page, 'Share Salt atlas');
 	await expect(page.getByRole('status').filter({ hasText: 'Shared: Salt atlas.' })).toBeVisible();
 	const link = await page.getByRole('textbox', { name: 'The link to Salt atlas' }).inputValue();
 	expect(link).toMatch(/\/datasets\/archive~field%24survey\?view=[0-9a-f]{32}$/);
-	// The reader's shared views are rows of the dataset in the rail, marked shared, which a canvas starts as icons.
-	const shared = (on: Page) =>
-		rail(on)
-			.getByRole('list', { name: 'The dataset archive~field$survey' })
-			.getByRole('link', { name: /^Salt atlas\s*shared$/ });
-	await expect(shared(page)).toBeVisible();
+	// The reader's shared views are listed among the saved views, marked shared.
+	const shared = async (on: Page): Promise<Locator> => {
+		await on.getByRole('button', { name: 'Saved views', exact: true }).click();
+		return on.getByRole('menu').getByRole('menuitem', { name: /^Salt atlas\s*shared$/ });
+	};
+	await expect(await shared(page)).toBeVisible();
+	await page.keyboard.press('Escape');
 
 	// The sharer on a browser that never saved it finds it listed, marked shared.
 	const elsewhere = await browser.newContext();
 	await signIn(elsewhere, sharer);
 	const own = await elsewhere.newPage();
 	await own.goto(DATASET);
-	await toggleRail(own);
-	await expect(shared(own)).toBeVisible();
+	await expect(await shared(own)).toBeVisible();
+	await own.keyboard.press('Escape');
 	await expect(
 		own.getByText('No saved views of this dataset yet.', { exact: false }),
 	).toBeVisible();
@@ -317,19 +318,15 @@ test('a view shared by its link opens for another reader as it was saved and is 
 		asked.push(dialog.message());
 		await dialog.accept();
 	});
-	await viewAction(
-		page,
-		'archive~field$survey',
-		'Actions for Salt atlas, shared',
-		'Stop sharing Salt atlas',
-	);
+	await viewAction(page, 'Stop sharing Salt atlas');
 	await expect(
 		page.getByRole('status').filter({ hasText: 'Stopped sharing: Salt atlas.' }),
 	).toBeVisible();
 	expect(asked).toEqual([
 		'Stop sharing Salt atlas? Its link will open nothing for anyone who holds it.',
 	]);
-	await expect(shared(page)).toHaveCount(0);
+	await expect(await shared(page)).toHaveCount(0);
+	await page.keyboard.press('Escape');
 	await reader.goto(link);
 	await expect(
 		reader.getByRole('status').filter({ hasText: 'This shared view could not be opened' }),

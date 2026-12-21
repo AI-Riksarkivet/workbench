@@ -11,3 +11,10 @@ export function datasetParts(id: string): { source: string | null; namespace: st
 	const namespace = id.slice(at + 1);
 	return { source: id.slice(0, at), namespace: namespace === '' ? null : namespace };
 }
+
+/** The name a dataset is shown by where its tables are not at hand (the sidebar's switcher): its namespace within its
+ *  source, or the source's own name for its root; the id itself where it names no source. */
+export function datasetName(id: string): string {
+	const { source, namespace } = datasetParts(id);
+	return namespace ?? source ?? id;
+}

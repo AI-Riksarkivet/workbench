@@ -2,8 +2,8 @@
  * What a panel may ask of the dock it sits in: bring another panel in front of the person (the tree's
  * topic lists its rows in the Results panel, the graph's clip plays in the Player), and whether a panel is
  * maximized (a maximized panel stands in for the page it replaced, so it shows what that page showed).
- * What the page around the dock may ask of it too: the sidebar's rows bring a panel in front, and ask the
- * Results panel to send what it lists to a project (`askSend`), as its own control does.
+ * What the page around the dock may ask of it too: the sidebar's rows bring a panel in front and give it the focus,
+ * and the dock's menu asks the Results panel to send what it lists to a project (`askSend`), as its own control does.
  *
  * A module and not a context, because a popped-out panel is mounted in another window, outside the page's
  * component tree; the same module instance serves it. The dock attaches itself while it is mounted.
@@ -13,6 +13,7 @@ import type { PanelId } from './layout.ts';
 
 interface Attached {
 	reveal: (id: PanelId) => void;
+	focus: (id: PanelId) => void;
 	maximized: () => Id | undefined;
 }
 
@@ -33,6 +34,11 @@ class DockControl {
 	/** Bring `id` in front: restore a maximized other panel, front its tab, or open it. */
 	reveal(id: PanelId): void {
 		this.#attached?.reveal(id);
+	}
+
+	/** Bring `id` in front and give it the focus. */
+	focus(id: PanelId): void {
+		this.#attached?.focus(id);
 	}
 
 	#sendAsked = $state(false);

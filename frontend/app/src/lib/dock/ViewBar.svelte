@@ -5,20 +5,21 @@
 	 * last act on a view did. A view is the arrangement of panels, a plain table's set-ups of its Atlas, Graph and Tree,
 	 * and the rows it listed (`./store.ts`'s `ViewSnapshot`). (A saved SEARCH is the Results panel's own, `saved-views`.)
 	 *
-	 * THE VIEWS ARE LISTED IN THE SIDEBAR, and only there (`#lib/nav.ts`): each row applies its view, and its own menu
-	 * makes it the default, shares it, gives its link, stops sharing it or deletes it, without applying it. What stays
-	 * here is what concerns the arrangement on screen, which no row can act on: saving into the applied view, and
-	 * saving a new one. It costs one line of the dock's height where a list cost a column of its width.
+	 * THE VIEWS ARE LISTED HERE, in the bar's one menu ("Saved views"): each item applies its view, and the items under
+	 * it make it the default, share it, give its link, stop sharing it or delete it, without applying it. Beside it
+	 * are what concerns the arrangement on screen: saving into the applied view, and saving a new one. It costs one
+	 * line of the dock's height where a list cost a column of its width.
 	 *
 	 * The modified marker beside the view's name is the visible half of the decision `DockViews` makes: loading a view
 	 * does NOT redirect autosave at it. Autosave keeps writing the implicit draft, and the view stays frozen until the
 	 * reader presses Save. Overwriting on every drag would mean a saved arrangement could never be opened to LOOK at it
 	 * without destroying it.
 	 *
-	 * A view shared from the sidebar (ADR 0022) is kept by the annotator; its link, `/datasets/<id>?view=<view id>`, is
+	 * A view shared from the menu (ADR 0022) is kept by the annotator; its link, `/datasets/<id>?view=<view id>`, is
 	 * shown here once it is shared or asked for.
 	 */
-	import { Link, Plus, Save } from '@lucide/svelte';
+	import { Bookmark, Check, Link, Plus, Save } from '@lucide/svelte';
+	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import { copyViewLink, viewLink } from './view-link.ts';
 	import type { DockViews } from './views.svelte.ts';
 
@@ -26,8 +27,78 @@
 		views: DockViews;
 		/** The dataset the views are of, which a shared view's link names. */
 		dataset: string;
+		/** Apply a saved view, as the page applies one. */
+		onapply: (id: string) => void;
+		/** Stop sharing a view, once the person has said yes. */
+		onstopsharing: (id: string) => void;
 	}
-	let { views, dataset }: Props = $props();
+	let { views, dataset, onapply, onstopsharing }: Props = $props();
+
+	/** One act on a view, named with the view it acts on (`Delete Harbour`), so an item read alone says it all. */
+	interface ViewAct {
+		title: string;
+		label: string;
+		run: () => void;
+		/** A switch's state (the view the dataset opens with), or absent for an act. */
+		pressed?: boolean;
+		disabled: boolean;
+	}
+
+	/** What may be done to a view kept here: made the default, shared or deleted. */
+	function keptActs(view: { id: string; name: string; isDefault: boolean }): ViewAct[] {
+		return [
+			{
+				title: view.isDefault ? 'Default' : 'Make default',
+				// The visible words first, so a voice command saying them finds the item.
+				label: `${view.isDefault ? 'Default' : 'Make default'}: ${view.name}`,
+				run: () => void views.toggleDefault(view.id),
+				pressed: view.isDefault,
+				disabled: views.busy,
+			},
+			...(views.canShare
+				? [
+						{
+							title: 'Share',
+							label: `Share ${view.name}`,
+							run: () => void views.share(view.id),
+							disabled: views.busy,
+						},
+					]
+				: []),
+			{
+				title: 'Delete',
+				label: `Delete ${view.name}`,
+				run: () => void views.remove(view.id),
+				disabled: views.busy,
+			},
+		];
+	}
+
+	/** What may be done to one of the reader's shared views: give its link, or stop sharing it. */
+	function sharedActs(view: { id: string; name: string }): ViewAct[] {
+		return [
+			{
+				title: 'Copy the link',
+				label: `Copy the link to ${view.name}`,
+				run: () => void copyViewLink(views, dataset, view.id, view.name),
+				disabled: false,
+			},
+			{
+				title: 'Stop sharing',
+				label: `Stop sharing ${view.name}`,
+				run: () => onstopsharing(view.id),
+				disabled: views.busy,
+			},
+		];
+	}
+
+	/** Every view listed, kept here first, then the reader's shared ones. */
+	const listed = $derived([
+		...views.views.map((v) => ({ id: v.id, name: v.name, shared: false, acts: keptActs(v) })),
+		...(views.canShare
+			? views.shared.map((v) => ({ id: v.id, name: v.name, shared: true, acts: sharedActs(v) }))
+			: []),
+	]);
 
 	let creating = $state(false);
 	let draftName = $state('');
@@ -85,7 +156,57 @@
 				>No saved views of this dataset yet. Arrange the dock, then press New view.</span
 			>
 		{:else}
-			<span class="empty">None applied: open one from the sidebar.</span>
+			<span class="empty">None applied: open one from Saved views.</span>
+		{/if}
+		{#if listed.length > 0}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<button {...props} type="button" class="text menu">
+							<Bookmark size={13} /> Saved views
+						</button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="start" class="w-64">
+					{#each listed as view, index (`${view.shared}:${view.id}`)}
+						{#if index > 0}<DropdownMenu.Separator />{/if}
+						<DropdownMenu.Item onSelect={() => onapply(view.id)}>
+							{#snippet child({ props })}
+								<div
+									{...props}
+									aria-current={views.activeId === view.id ? 'true' : undefined}
+									class="{props['class'] as string} font-medium"
+								>
+									<span class="flex-1 truncate">{view.name}</span>
+									{#if view.shared}<span class="tag">shared</span>{/if}
+									{#if views.activeId === view.id}<Check
+											class="size-3.5"
+											aria-label="applied"
+										/>{/if}
+								</div>
+							{/snippet}
+						</DropdownMenu.Item>
+						<!-- A view's own acts follow it, indented, each named with the view it acts on. -->
+						{#each view.acts as act (act.label)}
+							<DropdownMenu.Item disabled={act.disabled} onSelect={act.run}>
+								{#snippet child({ props })}
+									<!-- Its own element, so a switch's role and state are set after the menu's props. -->
+									<div
+										{...props}
+										aria-label={act.label}
+										role={act.pressed === undefined ? 'menuitem' : 'menuitemcheckbox'}
+										aria-checked={act.pressed}
+										class="{props['class'] as string} ps-6"
+									>
+										<span class="flex-1">{act.title}</span>
+										{#if act.pressed}<Check class="size-3.5" />{/if}
+									</div>
+								{/snippet}
+							</DropdownMenu.Item>
+						{/each}
+					{/each}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
 		{/if}
 		{#if creating}
 			<form
@@ -108,7 +229,7 @@
 		{/if}
 		<button
 			type="button"
-			class="text"
+			class={['text', { menu: listed.length === 0 }]}
 			title="Save what is on screen as a new view"
 			aria-expanded={creating}
 			onclick={() => (creating = !creating)}
@@ -128,7 +249,7 @@
 {/if}
 {#if views.canShare && views.sharedCut}
 	<p class="line">
-		The sidebar lists your {views.shared.length} newest shared views of this dataset; you share more.
+		Saved views lists your {views.shared.length} newest shared views of this dataset; you share more.
 	</p>
 {/if}
 {#if views.linkShown}
@@ -217,9 +338,12 @@
 		width: 22px;
 	}
 	.text {
-		margin-inline-start: auto;
 		padding: 0 6px;
 		font-size: 11px;
+	}
+	/* The menu of the views stands apart from the applied view's name; New view follows it. */
+	.menu {
+		margin-inline-start: auto;
 	}
 	.icon:hover:not(:disabled),
 	.text:hover:not(:disabled) {

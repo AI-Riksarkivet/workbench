@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * One dataset: a dock of the workbench's panels over it (Results, Player, Atlas, Graph, Tree), which the
-	 * sidebar lists with the dataset's saved views (`dockRail`). The arrangement is the dataset's: restored once, autosaved after every change,
+	 * sidebar lists (`dockRail`); its saved views are the bar's above the dock (`ViewBar`). The arrangement is the dataset's: restored once, autosaved after every change,
 	 * and can be saved as a named view with a plain table's set-ups and the rows it listed; where both are
 	 * kept is `#lib/dock/store.ts`'s decision alone (this browser, per person). A dataset opened with no
 	 * link that says otherwise opens with its default view, else its last arrangement, else the default
@@ -41,7 +41,6 @@
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import ViewBar from '#lib/dock/ViewBar.svelte';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
-	import { copyViewLink } from '#lib/dock/view-link.ts';
 	import {
 		PANELS,
 		defaultLayout,
@@ -52,6 +51,7 @@
 		shownPanels,
 		type LayoutFit,
 	} from '#lib/dock/layout.ts';
+	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import { followLink } from '#lib/dock/follow-link.ts';
 	import { followDatasetLink } from '#lib/dock/open-dataset.ts';
 	import { readDockLink, writeDockLink, type DockLink } from '#lib/dock/link.ts';
@@ -65,7 +65,7 @@
 	import { told } from '#lib/told.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import { panelGates, sendGate } from '#lib/explore/pane-capabilities.ts';
+	import { nothingListed, panelGates, sendGate } from '#lib/explore/pane-capabilities.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
@@ -223,8 +223,7 @@
 
 	onMount(() => serviceHealth.subscribe());
 
-	// The sidebar lists this dataset's panels, its saved views and the send (`#lib/nav.ts`), read from this page as it
-	// changes; it is the one list of the saved views (`ViewBar` acts on the one applied).
+	// The sidebar lists this dataset's panels (`#lib/nav.ts`), read from this page as it changes.
 	onMount(() =>
 		dockRail.attach({
 			dataset: id,
@@ -232,70 +231,16 @@
 				return PANELS.map((panel) => ({
 					id: panel.id,
 					title: panelTitle(panel.id, isPlain),
+					icon: PANEL_ICONS[panel.id],
 					unavailable: gates[panel.id],
 				}));
 			},
 			get shown() {
 				return layout === null ? [] : shownPanels(layout).filter(isPanelId);
 			},
-			get views() {
-				if (views === null) return [];
-				return [
-					...views.views.map((v) => ({
-						id: v.id,
-						name: v.name,
-						shared: false,
-						isDefault: v.isDefault,
-					})),
-					...(views.canShare
-						? views.shared.map((v) => ({
-								id: v.id,
-								name: v.name,
-								shared: true,
-								isDefault: false,
-							}))
-						: []),
-				];
-			},
-			get activeView() {
-				return views?.activeId ?? null;
-			},
-			get canShare() {
-				return views?.canShare ?? false;
-			},
-			get busy() {
-				return views?.busy ?? true;
-			},
-			get send() {
-				return sendGate(data.facts);
-			},
-			get describe() {
-				return describeRow();
-			},
-			askDescribe: () => (describing.open = id),
 			reveal: (panel) => {
-				if (isPanelId(panel)) dockControl.reveal(panel);
+				if (isPanelId(panel)) dockControl.focus(panel);
 			},
-			openView: applyView,
-			askSend: () => dockControl.askSend(),
-			toggleDefault: (viewId) => void views?.toggleDefault(viewId),
-			share: (viewId) => void views?.share(viewId),
-			copyLink: (viewId) => {
-				const shared = views?.shared.find((v) => v.id === viewId);
-				if (views && shared) void copyViewLink(views, id, viewId, shared.name);
-			},
-			stopSharing: (viewId) => {
-				const shared = views?.shared.find((v) => v.id === viewId);
-				if (!views || !shared) return;
-				if (
-					!confirm(
-						`Stop sharing ${shared.name}? Its link will open nothing for anyone who holds it.`,
-					)
-				)
-					return;
-				void views.stopSharing(viewId);
-			},
-			remove: (viewId) => void views?.remove(viewId),
 			panelQuery: (panel) => {
 				if (layout === null || !isPanelId(panel))
 					return new URLSearchParams(location.search).toString();
@@ -305,6 +250,17 @@
 			},
 		}),
 	);
+
+	/** Stop sharing a view, after a deliberate yes: its link then opens nothing. */
+	function stopSharing(viewId: string): void {
+		const shared = views?.shared.find((v) => v.id === viewId);
+		if (!views || !shared) return;
+		if (
+			!confirm(`Stop sharing ${shared.name}? Its link will open nothing for anyone who holds it.`)
+		)
+			return;
+		void views.stopSharing(viewId);
+	}
 
 	onMount(() => {
 		let left = false;
@@ -414,7 +370,7 @@
 
 	/**
 	 * Apply the shared view this page's link names, or say why it was not and open as the dataset opens with no shared
-	 * view. It is not made the sidebar's active view: only its owner's listing could show it, and that listing is read
+	 * view. It is not made the bar's active view: only its owner's listing could show it, and that listing is read
 	 * beside it, so the opened view is told in the status line instead, the same for every reader on every load.
 	 */
 	function openShared(result: ApiResult<SharedView>): void {
@@ -539,7 +495,7 @@
 		data.facts !== null && personal(data.facts.declared_by) ? descriptorStanding(id) : null,
 	);
 
-	/** The sidebar's row for the dataset's description: describe a plain table, edit a person's description, read one
+	/** The dock menu's item for the dataset's description: describe a plain table, edit a person's description, read one
 	 *  its pipeline or the deployment gives; one the reader may not set is disabled with the annotator's reason. */
 	function describeRow(): { title: string; unavailable: string | null } | null {
 		const facts = data.facts;
@@ -556,6 +512,27 @@
 			};
 		return { title, unavailable: held.may_set ? null : held.refusal };
 	}
+
+	const describeItem = $derived(describeRow());
+
+	/** How many items the Results panel lists that a send would take: the search's hits or the atlas's selection, or
+	 *  while browsing a dataset whose items are its rows, the page of rows read; documents browsed are not items. */
+	const listed = $derived.by((): number => {
+		if (view === null || isPlain) return 0;
+		if (!explore.browsing) return explore.mapSelection?.points ?? explore.hits.length;
+		return view.itemsAreRows ? (explore.rows()?.current?.rows.length ?? 0) : 0;
+	});
+	/** The dock menu's "Send to a project": what the dataset's gate refuses, else what to do first while nothing is
+	 *  listed. */
+	const sendItem = $derived(
+		data.facts === null
+			? null
+			: {
+					unavailable:
+						sendGate(data.facts) ??
+						(listed === 0 ? nothingListed((view?.searchModes.length ?? 0) > 0) : null),
+				},
+	);
 
 	/** The person's explicit choice to replace a stored layout that could not be read. */
 	function resetLayout(): void {
@@ -588,7 +565,7 @@
 			<DescribeDialog dataset={id} declaredBy={data.facts.declared_by} />
 		{/if}
 		{#if views}
-			<ViewBar {views} dataset={id} />
+			<ViewBar {views} dataset={id} onapply={applyView} onstopsharing={stopSharing} />
 		{/if}
 		{#if unreadable}
 			<p class="note problem" role="status">
@@ -614,7 +591,15 @@
 			</p>
 		{/if}
 		{#if layout}
-			<Dock bind:layout plain={isPlain} {gates} />
+			<Dock
+				bind:layout
+				plain={isPlain}
+				{gates}
+				describe={describeItem}
+				ondescribe={() => (describing.open = id)}
+				send={sendItem}
+				onsend={() => dockControl.askSend()}
+			/>
 		{/if}
 	</div>
 </div>

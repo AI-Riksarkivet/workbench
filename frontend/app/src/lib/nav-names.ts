@@ -1,5 +1,5 @@
 /**
- * The words the sidebar's two top-level rows say: what the reader does there, not what the page lists. The pages keep
+ * The words the sidebar's two halves of the product say: what the reader does there, not what the page lists. The pages keep
  * the names of the things they list ("Datasets", "Projects": their heading, breadcrumb and `<title>`, `PAGE_NAMES` in
  * `./nav.ts`), so a row reads as the act and the page it opens as the place.
  *
@@ -10,6 +10,5 @@
 /** The row that opens the datasets: looking at them, never changing them. */
 export const EXPLORE = 'Explore';
 
-/** The row that opens the projects: annotating a dataset's items with people and models. It also heads a dataset's
- *  "Send to a project", the way from that dataset into it. */
+/** The row that opens the projects: annotating a dataset's items with people and models. */
 export const ANNOTATE = 'Annotate';

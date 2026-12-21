@@ -25,7 +25,7 @@ const resultsOnly: LayoutConfig = { root: { tabs: ['results'], activeTabIndex: 0
 const D = 'archive~field$survey';
 const ATLAS = { place: 'vector', vector: 'embedding', color: 'site' } as const;
 
-/** The sidebar's state model over a store, with what is on screen in `live`. */
+/** The views' state model over a store, with what is on screen in `live`. */
 async function viewsOver(storage: Storage, dataset = D, door: SharedViewsDoor | null = null) {
 	const store = await openWorkbenchStore(null, () => storage);
 	const live: {

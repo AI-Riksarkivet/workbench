@@ -1,6 +1,6 @@
 /**
  * Whether the open dataset's "Describe this dataset" dialog is open: a module, as `#lib/dock/dock-control.svelte.ts`
- * is, since the sidebar (built by the root layout) opens the dialog the dataset page mounts.
+ * is, since the dock's menu and the bar above it open the dialog the dataset page mounts.
  *
  * After a save or a clear the dataset's facts, its suggestion and the reader's standing are read again and every load
  * runs again, so the page shows the dataset as it now is (media, or a plain table) without a reload; the layout mounts

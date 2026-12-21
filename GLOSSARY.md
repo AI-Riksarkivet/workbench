@@ -100,7 +100,7 @@ _Avoid_: log, console, history (history is the queries a person ran)
 **Saved view**:
 A named arrangement of a dataset page: the dock's panels, a plain table's set-ups, and the search or node its rows
 listed. A dataset may have several and one default. Kept in this browser.
-_Lives in_: the Views rail, `#lib/dock/views.svelte.ts`.
+_Lives in_: the Saved views menu of the bar above the dock (`ViewBar.svelte`), `#lib/dock/views.svelte.ts`.
 _Avoid_: layout (the older name)
 
 **Saved search**:
