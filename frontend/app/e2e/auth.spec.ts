@@ -262,7 +262,7 @@ for (const issuer of ['keycloak', 'dex', 'dex-sessions'] as const) {
 			await arrive(issuer, page);
 			await expect.poll(() => grantsOf(page, who), { timeout: 15_000 }).toContain('refresh_token');
 			await page.getByRole('link', { name: /acme\$letters/ }).click();
-			await expect(page.getByRole('region', { name: 'Player' })).toBeVisible();
+			await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
 			expect(
 				(await grantsOf(page, who)).filter((grant) => grant === 'authorization_code'),
 			).toHaveLength(1);

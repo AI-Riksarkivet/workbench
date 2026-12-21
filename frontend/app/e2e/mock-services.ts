@@ -660,7 +660,10 @@ function plainAnswer(
 			types: PLAIN_TYPES,
 			metadata: {
 				page: JSON.stringify(envelope),
-				...(detail ? { media: '{}' } : {}),
+				// What each row's blob cell sniffs as: a picture, and the last row a recording.
+				...(detail
+					? { media: JSON.stringify({ image: rows[0]?.rowid === 3 ? 'audio/wav' : 'image/png' }) }
+					: {}),
 			},
 		}),
 	);
@@ -1052,6 +1055,8 @@ const REEL_POINTS: Point[] = Array.from({ length: 32 }, (_, i) => {
 const REEL_BROKEN_FRAME = 5;
 /** The reels' signed frames: the link names one chunk's frame. */
 const signedReels = new Map<string, { chunk: number; exp: number }>();
+/** The plain table's blob cells signed, by their row id. */
+const signedCells = new Map<string, { row: number; exp: number }>();
 
 /** A `size`-square PNG of one colour (`png.ts`). */
 function solidPng(size: number, rgb: [number, number, number]): Uint8Array {
@@ -1425,6 +1430,58 @@ function chunkTable(
 	);
 }
 
+/** A chunk's row in full, as the viewer's row door answers it by its key: every column with its type, the ones no hit
+ *  carries among them (a vector, and a transcriber nobody named), and its picture as its size. */
+function chunkInFull(dataset: string, chunk: Chunk, version: number): Uint8Array {
+	const { doc_id, chunk_id, title, text } = chunkRow(chunk);
+	const rowid = CHUNKS.indexOf(chunk);
+	const columns = [
+		column('doc_id', 'string', 'text'),
+		column('chunk_id', 'int64', 'integer'),
+		column('title', 'string', 'text'),
+		column('text', 'string', 'text'),
+		column('transcriber', 'string', 'text'),
+		column('embedding', 'fixed_size_list<item: float>[8]', 'vector', { dim: 8 }),
+	];
+	const cells = {
+		doc_id,
+		chunk_id: BigInt(chunk_id),
+		title,
+		text,
+		transcriber: null,
+		embedding: [rowid, 0.5, 0.25, 0, 0, 0, 0, 0],
+	};
+	return rowInFull(
+		{ table: 'chunks', qualified: `${dataset}$chunks`, ...tableAt(version) },
+		rowid,
+		cells,
+		columns,
+		{
+			chunk_id: new Int64(),
+			transcriber: new Utf8(),
+			embedding: new FixedSizeList(8, new Field('item', new Float32(), true)),
+		},
+	);
+}
+
+/** One row in full as the viewer's row doors answer it: `_rowid`, its cells with `types`, and `page` naming its table. */
+function rowInFull(
+	at: { table: string; qualified: string; version: number; committed_at: string },
+	rowid: number,
+	cells: Record<string, unknown>,
+	columns: ReturnType<typeof column>[],
+	types: Record<string, DataType>,
+	media: Record<string, string> = {},
+): Uint8Array {
+	const page = { ...at, columns, total: 1, offset: 0, limit: 1, unread: [] };
+	return answerBytes(
+		tableOf([{ _rowid: BigInt(rowid), ...cells }], {
+			types: { _rowid: new Uint64(), ...types },
+			metadata: { page: JSON.stringify(page), media: JSON.stringify(media) },
+		}),
+	);
+}
+
 /** Search hits: the chunk rows without their caption, which the search's projection leaves out. */
 function searchStream(hits: Chunk[]): Uint8Array {
 	return answerBytes(
@@ -1633,6 +1690,16 @@ Bun.serve({
 			return new Response(Buffer.from(media.body.subarray(from, to + 1)), {
 				status: 206,
 				headers: { ...headers, 'content-range': `bytes ${from}-${to}/${media.body.length}` },
+			});
+		}
+		const cellLink = link ? signedCells.get(link[1] ?? '') : undefined;
+		if (link && req.method === 'GET' && cellLink) {
+			const [body, type] =
+				cellLink.row === 3
+					? [toneWav(1), 'audio/wav']
+					: [solidPng(8, [40 * cellLink.row, 160, 90]), 'image/png'];
+			return new Response(Buffer.from(body), {
+				headers: { 'content-type': type, 'cache-control': 'private, max-age=300, immutable' },
 			});
 		}
 		const reelLink = link ? signedReels.get(link[1] ?? '') : undefined;
@@ -2094,6 +2161,24 @@ Bun.serve({
 					{ date },
 				);
 			}
+			if (body.dataset === PLAIN_ID) {
+				ok(200);
+				// A plain row's blob cell, by its row id.
+				return json(
+					{
+						urls: body.items.map((item) => {
+							const row = (item as { row?: number }).row;
+							if (item.role !== 'cell' || row === undefined) return { detail: 'not a cell' };
+							const token = crypto.randomUUID();
+							const exp = Date.now() / 1000 + 300;
+							signedCells.set(token, { row, exp });
+							return { url: `/api/signed-media/${token}`, expires_at: exp };
+						}),
+					},
+					200,
+					{ date },
+				);
+			}
 			ok(200);
 			return json(
 				{
@@ -2225,6 +2310,36 @@ Bun.serve({
 					),
 				),
 			);
+		}
+		if (url.pathname === '/api/row' && req.method === 'GET') {
+			const key = url.searchParams.getAll('key');
+			const memo = MEMOS.findIndex((m) => m.memo_id === key[0] && String(m.line) === key[1]);
+			if (dataset === 'lake~acme$memos' && memo >= 0) {
+				ok(200);
+				const { memo_id, line, title, text } = MEMOS[memo]!;
+				return arrow(
+					rowInFull(
+						{ table: 'memos', qualified: `${dataset}$memos`, ...tableAt(2) },
+						memo,
+						{ memo_id, line: BigInt(line), title, text },
+						[
+							column('memo_id', 'string', 'text'),
+							column('line', 'int64', 'integer'),
+							column('title', 'string', 'text'),
+							column('text', 'string', 'text'),
+						],
+						{ line: new Int64() },
+					),
+				);
+			}
+			const found = CHUNKS.find((c) => c.doc.doc_id === key[0] && String(c.chunk_id) === key[1]);
+			if (!found) {
+				ok(404);
+				return json({ detail: `the dataset holds no row by the key ${key.join(', ')}` }, 404);
+			}
+			ok(200);
+			const version = versionRead(who.sub, dataset ?? '', url, 'chunks', 3);
+			return arrow(chunkInFull(dataset ?? '', found, version));
 		}
 		if (url.pathname === '/api/columns' && req.method === 'GET') {
 			ok(200);

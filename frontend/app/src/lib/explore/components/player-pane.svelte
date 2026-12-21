@@ -28,11 +28,12 @@
 	import { sourceRenewal } from '#lib/media/media-source.ts';
 	import { documentChunks, documentRow, speakerTurns } from '#lib/api/explore.api.ts';
 	import { fmtTime, hitKey, mediaNoun, queryTerms } from '#lib/explore/utils.ts';
-	import { partIndexOf, turnedTo } from '#lib/explore/doc-parts.ts';
+	import { openedKey, pageShown, partIndexOf, turnedTo } from '#lib/explore/doc-parts.ts';
 	import {
 		AudioLines,
 		ChevronLeft,
 		ChevronRight,
+		FileText,
 		Maximize2,
 		Minimize2,
 		MousePointerClick,
@@ -40,6 +41,7 @@
 		PanelRightOpen,
 	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core';
+	import * as Empty from '@ui-kit/core/empty';
 	import * as Collapsible from '@ui-kit/core/collapsible';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
@@ -74,7 +76,7 @@
 		/** What the empty player tells the reader to do, in the words of the page it is on. */
 		idle?: string;
 	};
-	let { hit, query = '', idle = 'Click a hit to play.' }: Props = $props();
+	let { hit, query = '', idle = 'Select a result to open it here.' }: Props = $props();
 
 	/** The view THIS hit is rendered through: a fused result set carries rows of several datasets, and each names its
 	 *  own (`_dataset`, stamped by search). A hit that names none is the active dataset's. */
@@ -98,7 +100,7 @@
 	// ── pages: a still-image document is read a page at a time, in the order its rows are listed ──
 	/** Which opened row the pager's memory is for: the pane mounts again when the dock moves or maximizes it, and
 	 *  the reader stays on the page they turned to. */
-	const opened = $derived(hit ? `${view.id}\u0000${hitKey(hit)}` : '');
+	const opened = $derived(hit ? openedKey(view, hit) : '');
 	/** Where a player before this one left the same item, taken when this one mounts (`playhead`). */
 	let resume = untrack(() => {
 		const kept = playhead;
@@ -113,11 +115,7 @@
 	});
 	/** The page shown, an index into the document's parts; -1 shows the opened row itself (its document lists no
 	 *  parts, or not this one). A newly opened row starts on its own page. */
-	const page = $derived(
-		mediaKind !== 'image' || hitPart < 0
-			? -1
-			: Math.min(docChunks.length - 1, turnedTo.get(opened) ?? hitPart),
-	);
+	const page = $derived(hit ? pageShown(view, docChunks, hit, opened) : -1);
 	const pageCount = $derived(page >= 0 ? docChunks.length : 0);
 	/** The row the still shows: the page's own keys over the opened row's document and dataset. */
 	// The open row with its document's own fields under it. A row opened from an address is built from its keys alone
@@ -614,12 +612,13 @@
 {/snippet}
 
 {#if !hit}
-	<div
-		class="text-muted-foreground flex h-full min-h-0 flex-col items-center justify-center gap-2 px-6 text-center text-sm"
-	>
-		<MousePointerClick class="size-5 opacity-60" aria-hidden="true" />
-		<p>{idle}</p>
-	</div>
+	<Empty.Root size="sm" class="h-full">
+		<Empty.Header>
+			<Empty.Media variant="icon"><MousePointerClick /></Empty.Media>
+			<Empty.Title>Nothing selected</Empty.Title>
+			<Empty.Description>{idle}</Empty.Description>
+		</Empty.Header>
+	</Empty.Root>
 {:else}
 	<!-- One element holds the whole viewer, so it is the one that goes fullscreen and the one whose keys are the
 	     viewer's. Focusable by script and pointer only (tabindex -1): its controls are the tab stops. In a panel too
@@ -795,6 +794,18 @@
 						</div>
 					{/if}
 				{/if}
+			{:else}
+				<!-- The dataset declares no media for its items (`itemsHaveMedia`): nothing to play, said once. -->
+				<Empty.Root size="sm" class="media flex-1">
+					<Empty.Header>
+						<Empty.Media variant="icon"><FileText /></Empty.Media>
+						<Empty.Title>No media</Empty.Title>
+						<Empty.Description>
+							This dataset’s items are text, with no picture or sound to play. Row shows each of its
+							values.
+						</Empty.Description>
+					</Empty.Header>
+				</Empty.Root>
 			{/if}
 
 			{#if plays && linkFailure === null && !gone}

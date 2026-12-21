@@ -23,7 +23,7 @@ import {
 import { cellValue } from '@workbench/explorer-api';
 import { describe, expect, it } from 'vitest';
 import type { ColumnView } from '#lib/api/datasets.api.ts';
-import { cellText } from './cells.ts';
+import { cellDetail, cellText, DETAIL_CHARS } from './cells.ts';
 
 /** One cell of `type` whose buffer holds `values`, as a one-row vector. */
 const one = (type: DataType, values: ArrayLike<number> | ArrayLike<bigint>): Vector =>
@@ -106,5 +106,32 @@ describe('a plain cell as text, from its Arrow value and its column type', () =>
 	] as const)('%s %o (unread %s) reads %j', (kind, vector, unread, text) => {
 		const column: Pick<ColumnView, 'kind' | 'dim'> = { kind, dim: kind === 'vector' ? 8 : null };
 		expect(cellText(column, cellValue(vector as Vector | null, 0), 4, unread)).toBe(text);
+	});
+});
+
+describe('a cell in a row’s detail says what was left out of it', () => {
+	const long = 'a'.repeat(DETAIL_CHARS + 1);
+	it.each([
+		['text', 'whole', false, 'whole', null],
+		['text', long, false, `${'a'.repeat(65_536)}…`, 'the first 65,536 characters'],
+		['text', null, false, null, null],
+		['vector', [0.5, 1], false, '[0.500, 1.000] · 2d', null],
+		[
+			'vector',
+			Array(8).fill(0),
+			false,
+			'[0.000, 0.000, 0.000, 0.000, 0.000, 0.000, …] · 8d',
+			'the first 6 of 8 values',
+		],
+		[
+			'json',
+			Array(50).fill(1),
+			false,
+			`[${Array(50).fill(1).join(',')}]`,
+			'the first 50 items, the most a read takes',
+		],
+		['binary', null, true, 'bytes', 'not read here'],
+	] as const)('%s: %#', (kind, value, unread, text, cut) => {
+		expect(cellDetail({ kind, dim: null }, value, unread)).toEqual({ text, cut });
 	});
 });

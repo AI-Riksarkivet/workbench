@@ -1421,12 +1421,12 @@ test('the atlas, the graph and a recording’s time strip draw on one device, wh
 	expect(first.modules).toBeGreaterThan(0);
 	expect(first.pipelines).toBeGreaterThan(0);
 
-	// The views' group is the last: closing the atlas brings the tree in front of it, and its panel picker opens the
-	// atlas there again, set up afresh on the device the page has.
+	// The views' group is the second, before the inspector's: closing the atlas brings the tree in front of it, and its
+	// panel picker opens the atlas there again, set up afresh on the device the page has.
 	for (let i = 0; i < 50; i++) {
 		await page.getByRole('button', { name: 'Close Atlas' }).click();
 		await expect(atlas).toHaveCount(0);
-		await page.getByRole('button', { name: 'Open a panel' }).last().click();
+		await page.getByRole('button', { name: 'Open a panel' }).nth(1).click();
 		await page.getByRole('menuitem', { name: /^Atlas/ }).click();
 		await expect(atlas).toHaveAttribute('data-ready', 'true');
 	}
@@ -1989,9 +1989,9 @@ test('an atlas widened past where its legend stands beside its points and narrow
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24letters?project=letters');
 	await expect(shown(page, 'Atlas')).toHaveText('60 points');
-	await widen(page, 'Atlas', 2, 'ArrowLeft', 712);
+	await widen(page, 'Atlas', 1, 'ArrowLeft', 712);
 	await tools(page, 'Atlas').getByRole('button', { name: 'Pan' }).click();
-	await narrow(page, 'Atlas', 2, 'ArrowRight', 294);
+	await narrow(page, 'Atlas', 1, 'ArrowRight', 294);
 	await toolbarHolds(page, 'Atlas', [/^More$/]);
 });
 
@@ -2004,7 +2004,7 @@ test('a narrow tree keeps its layouts on the line at its root, shows its noise f
 	await page.goto('/datasets/lake~acme%24letters?project=letters');
 	await expect(shown(page, 'Atlas')).toHaveText('60 points');
 	await page.getByRole('tab', { name: /^Tree/ }).click();
-	await narrow(page, 'Tree', 2, 'ArrowRight', 282);
+	await narrow(page, 'Tree', 1, 'ArrowRight', 282);
 	// At the root the path is one short name: the layouts fit beside it as their icons.
 	await toolbarHolds(page, 'Tree', [/^More$/]);
 	await expect(tools(page, 'Tree').getByRole('group', { name: 'Tree layout' })).toBeVisible();
@@ -2038,6 +2038,8 @@ test('an open select on the atlas toolbar stays on its line while the page narro
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24letters?project=letters');
 	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	// The inspector open too, so the narrowed page leaves the atlas a third of it.
+	await page.getByRole('link', { name: 'Player', exact: true }).click();
 	const colour = tools(page, 'Atlas').getByRole('combobox', { name: /^Colour by/ });
 	await colour.click();
 	await expect(page.getByRole('listbox')).toBeVisible();
@@ -2081,7 +2083,7 @@ test('at 280 px wide each docked panel keeps its toolbar apart and inside it, a 
 	await tools(page, 'Results').getByRole('button', { name: 'Grid' }).click();
 	await toolbarHolds(page, 'Results', [/^Filters/, /^More$/]);
 
-	await narrow(page, 'Atlas', 2, 'ArrowRight', 290);
+	await narrow(page, 'Atlas', 1, 'ArrowRight', 290);
 	await toolbarHolds(page, 'Atlas', [/selected/, /^More$/]);
 	await expect(() => footerHolds(page, 'Atlas')).toPass();
 	await expect(readTime(page, 'Atlas')).toBeHidden();

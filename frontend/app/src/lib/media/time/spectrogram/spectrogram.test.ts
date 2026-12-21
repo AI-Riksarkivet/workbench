@@ -3,6 +3,7 @@ import { Binary, Bool, Float64, Int32, Int64, Table, Utf8, vectorFromArray } fro
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiResult } from '#lib/api/client.ts';
 import {
+	bandUnder,
 	bandOf,
 	cellAt,
 	drawn,
@@ -168,6 +169,34 @@ describe('the tiles a view draws from', () => {
 		expect([slots.held(a)?.layer, slots.held(b), slots.held(c)?.layer]).toEqual([0, null, 1]);
 		// Every layer holds a tile the view wants: nothing is given up, and the new one waits.
 		expect(slots.place(b, 1, new Set(['0/0', '0/2']))).toBeNull();
+	});
+});
+
+describe('the band under the pointer', () => {
+	// A lane of 96 CSS pixels, a band to a pixel row, its foot at 196: band b is drawn in the row [195 - b, 196 - b), in
+	// every device pixel whose centre lies in it, as the strip's shader chooses a fragment's band.
+	it.each([1, 2])(
+		'is the band drawn in the pixel the pointer is in, at its edge as in its middle (ratio %s)',
+		(ratio) => {
+			for (const band of [0, 33, 95]) {
+				const row = 195 - band;
+				expect([bandUnder(row, 100, 96, ratio), bandUnder(row + 0.5, 100, 96, ratio)]).toEqual([
+					band,
+					band,
+				]);
+			}
+		},
+	);
+
+	it('follows the device pixel the pointer is in where a band is shorter than one', () => {
+		// 96 bands in 48 CSS pixels at ratio 2: each device row a band.
+		expect([
+			bandUnder(100, 100, 48, 2),
+			bandUnder(100.5, 100, 48, 2),
+			bandUnder(147.5, 100, 48, 2),
+		]).toEqual([95, 94, 0]);
+		// At 1.25 the device pixel holding CSS 195 reaches up to 194.4, and its centre, in band 1's row, decides it.
+		expect([bandUnder(195, 100, 96, 1.25), bandUnder(195.5, 100, 96, 1.25)]).toEqual([1, 0]);
 	});
 });
 

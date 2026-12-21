@@ -489,7 +489,7 @@ Two language-pure planes, as in rask; never blur them.
     which `@workbench/explorer-api` also calls through (`#lib/api/explorer.ts` installs it); every media element's
     link comes from one batched loader (`#lib/api/media-links.svelte.ts`); its explorer is `#lib/explore`; its viewers, shared by the explorer's player and the labeling canvas and importing neither, are `#lib/media` (the WebGPU image stage with fit, zoom and pan: its picture drawn by its own renderer, `#lib/media/image/picture.ts`, a surface on the app's one device, decoded in a worker and mipmapped, with the labels over it as layers of its one pass (`#lib/gpu/labels`, `#lib/gpu/draw`, the canvas's `AnnotationLayer`) under a plain element that takes the pointer; a recording's transport, whose scrubber takes an overlay on its time axis; the synced transcript); its dock is
     `#lib/dock` (horizon-layout 2.1.1, unpatched: its tabs carry the WAI-ARIA semantics and a popout window mirrors the page's stylesheets and `<html>` theme itself; a popped-out panel's sizes and animation frames come from its own window, `#lib/element-size.ts`, never `bind:client*` or the page's `ResizeObserver` or `requestAnimationFrame`, which oxlint refuses in the dock's panels; while any panel is out the dock keeps one home arrangement, every popped-out panel docked, and shows it with those panels closed, so a closed or blocked popout docks its panel again exactly where it stood, with the focus; a docked edit meanwhile is carried into home by one rule, and home is what is stored and saved as a view, since a popout window closes with its page: `popOut`, `dockBack`, `homeOf` in `#lib/dock/layout.ts`). A dataset is ONE dock (`/datasets/[id]`), whose
-    panels the sidebar lists too (`#lib/nav.ts`, below): Results, Player, Atlas (`#lib/atlas`), Graph (`#lib/graph`) and Tree (`#lib/topics`) are its
+    panels the sidebar lists too (`#lib/nav.ts`, below): Results (Rows on a plain table), Player, Row, Atlas (`#lib/atlas`), Graph (`#lib/graph`) and Tree (`#lib/topics`) are its
     panels, each opened from the dock's "open a panel" menu, which lists a panel the dataset cannot feed disabled with its
     reason (`GatedAction`); the reasons are `panelGates` in `#lib/explore/pane-capabilities.ts`, and an open panel the
     dataset cannot feed shows the same reason. Every panel is one frame (`#lib/dock/PanelFrame.svelte`): one toolbar
@@ -517,7 +517,7 @@ Two language-pure planes, as in rask; never blur them.
     footer the action takes its short words first ("Send 20 items", its whole name kept), then the time hides, then
     what was left out folds to its mark, and the count gives way last. Page arrows show only past one page. A panel with
     nothing to say has no footer: the Player, whose header names what is open and which reads its document whole, and
-    the Row panel with no row open. A read's time is measured in the app from its request to its answer parsed: a read
+    Row with nothing selected. A read's time is measured in the app from its request to its answer parsed: a read
     of `#lib/reads.svelte.ts` at its one seam (`read().ms`, and `timedRead` for a caller awaiting it), a read made
     outside it by `timed`, and the atlas's chunks from the first fetch of a load or a moved view to the last arrival
     shown. A map's or a treemap's tools are its panel's, drawn from a value the map hands up (`#lib/atlas/atlas-tools.ts`,
@@ -525,7 +525,24 @@ Two language-pure planes, as in rask; never blur them.
     offered as "Set up…" where the table's columns could feed them (`plainGates`) and holding their set-up in
     `#lib/plain/plain.svelte.ts`; a set-up naming a column the table no longer holds says so and offers to set up again. A
     dataset's layout is kept per dataset (`#lib/dock/store.ts`); one never arranged opens with the default that fits it
-    (`defaultLayout`: only the panels it can feed, the views tabbed together). A dataset's named views (in the header's view picker beside the dataset's name, `#lib/dock/ViewPicker.svelte`, the
+    (`defaultLayout`: its main panel, Results or Rows, on the left with the described views it can feed tabbed beside
+    it, or alone where it feeds none; a plain table's views, set-up forms until a person fills them, are not opened).
+    The first view opened from there takes a column beside the main panel rather than a tab over it (`bring`).
+    What is selected is shown in the inspector: Player and Row as the two tabs of one group (a plain table's is Row
+    alone, since nothing describes its media to a player and Row previews a cell's picture or sound). A panel that opens
+    an item asks the dock for it at the selection itself (`dockControl.inspect`, `inspect` in `#lib/dock/layout.ts`):
+    closed, it opens on the right, Player in front (Row where the descriptor declares no media for the items, no
+    document media and no frames, `itemsHaveMedia`; Player then says so), at the share of the width that suits a page, a film or a row
+    (`INSPECTOR_SHARE`), the other panels keeping their proportions; open, no tab moves, so the one the reader chose
+    stays; its own button closes both tabs, and the next selection opens it where it stood, by the rule a popped-out
+    panel comes back by. The focus and the scroll stay where they were though the dock mounts a panel again
+    (`#lib/dock/panel-place.ts`), and the address names the open row only while something shows it, so a link that names
+    one opens the inspector on it. Row (`RowPanel.svelte`, one component for both kinds of dataset) lists every column
+    with its Arrow type, its value and the design system's copy button, a cut value saying what was cut; a described
+    hit's row is read whole by its key (`GET /api/row`, answered as a plain table's row door answers), and where the
+    Player turns a still-image document's pages, each a row of the row table, Row shows the page shown (`pageShown`,
+    `#lib/explore/doc-parts.ts`), its footer saying which row it shows. A stored
+    arrangement or a view opens as it was stored. A dataset's named views (in the header's view picker beside the dataset's name, `#lib/dock/ViewPicker.svelte`, the
     design system's dropdown menu, handed to the shell through `#lib/shell/header-part.svelte.ts`: its trigger names the view
     applied, or says none is, or that the arrangement has unsaved changes; its menu lists them, the applied one checked,
     and offers New view, Save changes and the applied view's acts, and each row a submenu of that view's acts without

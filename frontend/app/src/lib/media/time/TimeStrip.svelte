@@ -92,7 +92,7 @@
 		pitchTicks,
 		tileKey,
 		wanted,
-		BANDS,
+		bandUnder,
 		COLOUR_MAPS,
 		type SpectrogramPlan,
 		type TileKey,
@@ -559,10 +559,7 @@
 		const reads = tileReads;
 		if (!plan || !specPlace || !reads || y < specPlace.top || y >= specPlace.top + specLane)
 			return null;
-		const band = Math.min(
-			BANDS - 1,
-			Math.floor(((specPlace.top + specLane - y) / specLane) * BANDS),
-		);
+		const band = bandUnder(y, specPlace.top, specLane, dpr);
 		const seconds = shown.start + (x / Math.max(1, width)) * (shown.end - shown.start);
 		const base = Math.floor((seconds * plan.sampleRate) / plan.samplesPerColumn);
 		const cell = cellAt(specWant, (key) => reads.get(key), base, band);

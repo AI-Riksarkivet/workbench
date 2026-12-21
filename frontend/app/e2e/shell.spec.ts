@@ -106,11 +106,12 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	await expect(panels.getByRole('link')).toHaveText([
 		'Results',
 		'Player',
+		'Row',
 		'Atlas',
 		'Graph',
 		'Tree',
 	]);
-	await expect(panels.getByRole('link').locator('svg')).toHaveCount(5);
+	await expect(panels.getByRole('link').locator('svg')).toHaveCount(6);
 
 	// A panel's row brings it in front with the focus, as the dock's own menu does, and the address carries it; a row
 	// whose panel is already in front moves the focus to it.

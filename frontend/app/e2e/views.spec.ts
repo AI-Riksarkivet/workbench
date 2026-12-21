@@ -3,7 +3,7 @@ import type { MockIdentity } from './mock-oidc';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { emulateOpenerWithoutFrames, popOut, whileOpenerRendersNothing } from './popout';
 import { EDGE } from './ports';
-import { footer, groupsAsDrawn, openMore, shown, toolbar } from './panel';
+import { dockGroups, footer, groupsAsDrawn, openMore, shown, toolbar } from './panel';
 import { expect as baseExpect, test, callsOf, person, signIn } from './session';
 
 // A dataset's views as panels of its one dock, the atlas, the graph and the tree, in a browser whose GPU adapter answers
@@ -38,10 +38,10 @@ test('the dock is the one way to every view: its menu opens a panel, and lists o
 	context,
 }) => {
 	await signIn(context, person('Barbara'));
-	// A dataset that declares no view opens with its results and its player alone.
+	// A dataset that declares no view opens with its results alone.
 	await page.goto('/datasets/lake~acme%24notes');
-	await expect(page.getByRole('region', { name: 'Player' })).toBeVisible();
-	await expect(page.getByRole('tab')).toHaveCount(2);
+	await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
+	await expect(page.getByRole('tab')).toHaveCount(1);
 
 	await page.getByRole('button', { name: 'Open a panel' }).first().click();
 	const graph = page.getByRole('menuitem', { name: /^Graph/ });
@@ -51,7 +51,7 @@ test('the dock is the one way to every view: its menu opens a panel, and lists o
 	);
 	// A pointer on it opens nothing: the reason is what it gives.
 	await graph.click({ force: true });
-	await expect(page.getByRole('tab')).toHaveCount(2);
+	await expect(page.getByRole('tab')).toHaveCount(1);
 	// The keyboard reaches it like any item, its name the panel's alone, and one Escape closes the menu. The dataset's
 	// description ends the menu, under the panels; sending to a project is no item of it (a panel's footer sends).
 	await page.keyboard.press('End');
@@ -204,21 +204,6 @@ test('the tree drills into a branch, and a topic chosen lists its rows in the re
 	await expect(page).not.toHaveURL(/topic=/);
 });
 
-/** Every group's tabs, the groups as the dock lays them out: left to right, then top to bottom. */
-function dockGroups(page: Page): Promise<string[][]> {
-	return page.evaluate(() =>
-		[...document.querySelectorAll('[role="tablist"]')]
-			.map((list) => ({
-				box: list.getBoundingClientRect(),
-				tabs: (list.getAttribute('aria-owns') ?? '')
-					.split(' ')
-					.map((id) => document.getElementById(id)?.textContent?.trim() ?? ''),
-			}))
-			.sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y)
-			.map((group) => group.tabs),
-	);
-}
-
 test('a closed popout docks its panel back where it left, in front, and the stored layout is as before', async ({
 	page,
 	context,
@@ -264,6 +249,15 @@ test('a closed popout docks its panel back where it left, in front, and the stor
 	await expect(graphTab).toHaveAttribute('aria-selected', 'true');
 });
 
+/** The columns the dock holds with the inspector's Player alone on its right. */
+const THREE_COLUMNS = [['Results'], ['Atlas', 'Graph', 'Tree'], ['Player']];
+
+/** Open the inspector on nothing, by its Player's row in the sidebar, and close its Row tab. */
+async function openPlayerAlone(page: Page): Promise<void> {
+	await page.getByRole('link', { name: 'Player', exact: true }).click();
+	await page.getByRole('button', { name: 'Close Row' }).click();
+}
+
 test('a panel alone in its group, popped out and closed, is its own column again where it stood', async ({
 	page,
 	context,
@@ -271,7 +265,7 @@ test('a panel alone in its group, popped out and closed, is its own column again
 	await signIn(context, person('Edsger'));
 	await page.goto('/datasets/lake~acme%24letters');
 	const playerTab = page.getByRole('tab', { name: /^Player/ });
-	await expect(playerTab).toBeVisible();
+	await openPlayerAlone(page);
 	// A layout is stored once the person arranges it: here the Graph brought in front of the views.
 	await page.getByRole('tab', { name: /^Graph/ }).click();
 	const stored = () => storedLayout(page, 'lake~acme$letters');
@@ -280,7 +274,7 @@ test('a panel alone in its group, popped out and closed, is its own column again
 		.toContain('"activeTabIndex":1');
 	const before = await stored();
 	const groups = () => dockGroups(page);
-	await expect.poll(groups).toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+	await expect.poll(groups).toEqual(THREE_COLUMNS);
 
 	const popout = await popOut(page, 'Player');
 	await expect(playerTab).toHaveCount(0);
@@ -288,16 +282,14 @@ test('a panel alone in its group, popped out and closed, is its own column again
 
 	await expect
 		.poll(groups, { message: 'the dock’s groups, the popout closed' })
-		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+		.toEqual(THREE_COLUMNS);
 	await expect(page.getByRole('tab', { name: /^Results/ })).toHaveAttribute(
 		'aria-selected',
 		'true',
 	);
 	await expect.poll(stored, { message: 'the stored layout, the popout closed' }).toBe(before);
 	await page.reload();
-	await expect
-		.poll(groups, { message: 'the dock’s groups, reloaded' })
-		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+	await expect.poll(groups, { message: 'the dock’s groups, reloaded' }).toEqual(THREE_COLUMNS);
 
 	// Reloaded while it is out: its window closes with the page, and the page opens with it where it stood.
 	const again = await popOut(page, 'Player');
@@ -306,7 +298,7 @@ test('a panel alone in its group, popped out and closed, is its own column again
 	await expect.poll(() => again.isClosed(), { message: 'the popout window, reloaded' }).toBe(true);
 	await expect
 		.poll(groups, { message: 'the dock’s groups, reloaded with the Player out' })
-		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+		.toEqual(THREE_COLUMNS);
 });
 
 test('a panel whose popout window the browser keeps blocking stays where it stood', async ({
@@ -319,17 +311,15 @@ test('a panel whose popout window the browser keeps blocking stays where it stoo
 		window.open = () => null;
 	});
 	await page.goto('/datasets/lake~acme%24letters');
-	await expect(page.getByRole('tab', { name: /^Player/ })).toBeVisible();
-	await expect
-		.poll(() => dockGroups(page))
-		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+	await openPlayerAlone(page);
+	await expect.poll(() => dockGroups(page)).toEqual(THREE_COLUMNS);
 
 	await page.getByRole('button', { name: 'Pop out Player' }).click();
 	// Out while the library tries its window again, once a frame for half a second, then given up on.
 	await expect(page.getByRole('tab', { name: /^Player/ })).toHaveCount(0);
 	await expect
 		.poll(() => dockGroups(page), { message: 'the dock’s groups, the popout given up on' })
-		.toEqual([['Results'], ['Player'], ['Atlas', 'Graph', 'Tree']]);
+		.toEqual(THREE_COLUMNS);
 	await expect(page.locator('[data-dock-panel="player"]')).toBeFocused();
 });
 
@@ -912,7 +902,7 @@ test('a link’s row waits for the link’s search in the address, and a newer s
 	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toHaveValue('fleet');
 	await expect(page).not.toHaveURL(/row=/);
 	await expect(
-		page.getByRole('region', { name: 'Player' }).getByText('Click a hit to play.'),
+		page.getByRole('region', { name: 'Player' }).getByText('Nothing selected'),
 	).toBeVisible();
 });
 

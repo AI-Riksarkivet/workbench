@@ -71,10 +71,16 @@ _Lives in_: `#lib/dock`; ADR 0008.
 _Avoid_: workspace, layout manager, dockview
 
 **Panel**:
-One view inside the dock: Results, Player, Atlas, Graph, Tree, Schema, Reads, and on a plain table Rows and Row. A panel the dataset
+One view inside the dock: Results (Rows on a plain table), Player, Row, Atlas, Graph, Tree, Schema, Reads. A panel the dataset
 cannot feed is offered disabled with its reason.
 _Lives in_: `#lib/dock/panels`; `panelGates` in `#lib/explore/pane-capabilities.ts`.
 _Avoid_: pane, widget, tab (a tab is a panel's handle)
+
+**Inspector**:
+The Player and Row panels as two tabs of one group, which opens on the right when something is selected and closes by its
+own button: the item's media, and its row's values with their types. A plain table's is Row alone.
+_Lives in_: `INSPECTOR` and `inspect` in `#lib/dock/layout.ts`.
+_Avoid_: details, preview, sidebar
 
 **Schema**:
 The panel that shows what a dataset is made of: each table with its columns and their types, its row count and

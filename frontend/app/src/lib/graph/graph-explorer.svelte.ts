@@ -218,7 +218,7 @@ class GraphExplorer {
 		if (dockControl.maximized !== 'graph') dockControl.reveal('results');
 	}
 
-	/** Open a clip in the Player panel, at the moment it mentions the entity, titled and worded as the clip is. */
+	/** Open a clip in the inspector, at the moment it mentions the entity, titled and worded as the clip is. */
 	playClip(clip: {
 		doc_id: string;
 		start: number;
@@ -236,7 +236,7 @@ class GraphExplorer {
 		const at = docs.findIndex((doc, i) => doc === clip.doc_id && (bodies[i] ?? '') === clip.text);
 		if (at >= 0) {
 			explore.active = hits.row(at);
-			this.#showPlayer();
+			dockControl.inspect();
 			return;
 		}
 		const shown: Record<string, unknown> = {};
@@ -248,12 +248,7 @@ class GraphExplorer {
 			_score: 0,
 			alignments: [],
 		});
-		this.#showPlayer();
-	}
-
-	/** A maximized graph plays the row beside it; docked, the Player panel comes in front. */
-	#showPlayer(): void {
-		if (dockControl.maximized !== 'graph') dockControl.reveal('player');
+		dockControl.inspect();
 	}
 
 	async runQuery(): Promise<void> {

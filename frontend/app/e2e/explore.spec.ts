@@ -3,7 +3,9 @@ import { textContrast } from './contrast';
 import { serveRecording } from './recording';
 import { animationFrames, expect, test, person, signIn } from './session';
 import { EDGE } from './ports';
-import { READ_TIME, footer, openMore, shown } from './panel';
+import { READ_TIME, dockGroups, footer, openMore, shown } from './panel';
+import { versionAt } from './table-at';
+import { popOut } from './popout';
 
 // The explorer's features on the dataset page, on the built app: browsing before a search, the three
 // layouts, saved views, a topic link, the keyboard, and the states a reader meets
@@ -44,6 +46,196 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 	await expect(player.getByRole('heading', { name: 'A map of the harbour' })).toBeVisible();
 	// Its header says where in the item the reader is; the Player has no footer to say it again.
 	await expect(footer(page, 'Player')).toHaveCount(0);
+});
+
+/** The dock's groups on a dataset never arranged: its results, and its views beside them. */
+const UNARRANGED = [['Results'], ['Atlas', 'Graph', 'Tree']];
+const INSPECTED = [...UNARRANGED, ['Player', 'Row']];
+
+test('a hit opens the inspector on the right with Player in front, the focus left on the hit; the tab the reader chose stays, and closed it opens again on the next selection', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters');
+	await searchFor(page, 'harbour');
+	// Nothing on the page waits for a choice until one is made.
+	await expect.poll(() => dockGroups(page)).toEqual(UNARRANGED);
+
+	const twelve = results(page).getByRole('button', { name: /counted twelve/ });
+	await twelve.focus();
+	await page.keyboard.press('Enter');
+	await expect.poll(() => dockGroups(page)).toEqual(INSPECTED);
+	const player = page.getByRole('region', { name: 'Player' });
+	await expect(player.getByRole('heading', { name: 'A letter from the harbour' })).toBeVisible();
+	await expect(twelve).toBeFocused();
+	await expect(page).toHaveURL(/row=letter-001&row=1/);
+
+	// On Row, the next hit shows in Row.
+	await page.getByRole('tab', { name: /^Row/ }).click();
+	const row = page.getByRole('region', { name: 'Row', exact: true });
+	await expect(row).toContainText('The harbour master counted twelve.');
+	const soundings = results(page).getByRole('button', { name: /Soundings along the harbour/ });
+	await soundings.click();
+	await expect(row).toContainText('Soundings along the harbour mouth.');
+	await expect(player).toHaveCount(0);
+
+	// Its own button closes both tabs, and the address names no row a reload would open it on.
+	await page.getByRole('button', { name: 'Close the inspector' }).click();
+	await expect.poll(() => dockGroups(page)).toEqual(UNARRANGED);
+	await expect(page).not.toHaveURL(/row=/);
+	await expect(page.locator('[data-dock-panel="results"]')).toBeFocused();
+	// The same hit again: it opens where it stood, on the tab it was closed on.
+	await soundings.click();
+	await expect.poll(() => dockGroups(page)).toEqual(INSPECTED);
+	await expect(row).toContainText('Soundings along the harbour mouth.');
+});
+
+test('the Row tab lists each value of a described hit’s row with its type and copies it, read at the versions the page reads', async ({
+	page,
+	context,
+}) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await signIn(context, person('Grace'));
+	const asked = page.waitForRequest((req) => new URL(req.url()).pathname.endsWith('/api/row'));
+	await page.goto('/datasets/lake~acme%24letters?q=harbour&row=letter-001&row=1&panel=row');
+
+	const row = page.getByRole('region', { name: 'Row', exact: true });
+	const params = new URL((await asked).url()).searchParams;
+	expect(params.getAll('key')).toEqual(['letter-001', '1']);
+	expect(params.getAll('at')).toContain(`chunks@${versionAt(3)}`);
+	await expect(shown(page, 'Row')).toHaveText('Page 2 of 2 in Player · Row id 1 · chunks v3');
+	await expect(row.getByRole('term')).toHaveText([
+		/doc_id\s*string/,
+		/chunk_id\s*int64/,
+		/title\s*string/,
+		/text\s*string/,
+		/transcriber\s*string/,
+		/embedding\s*fixed_size_list<item: float>\[8\]/,
+	]);
+	const copied = (): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
+	await row.getByRole('button', { name: 'Copy text', exact: true }).click();
+	await expect(row.getByRole('button', { name: 'Copied text', exact: true })).toBeVisible();
+	expect(await copied()).toBe('The harbour master counted twelve.');
+	// A value cut short says so, and so does its copy, which is of what is shown.
+	const vector = '[1.000, 0.500, 0.250, 0.000, 0.000, 0.000, …] · 8d';
+	await expect(row.getByRole('definition').last()).toHaveText(
+		new RegExp(`^\\s*${RegExp.escape(vector)}\\s*Shown: the first 6 of 8 values\\s*$`),
+	);
+	await row
+		.getByRole('button', { name: 'Copy embedding as shown, the first 6 of 8 values' })
+		.click();
+	expect(await copied()).toBe(vector);
+	// Nothing to copy of a null.
+	await expect(row.getByRole('definition').nth(4)).toHaveText('null');
+	await expect(row.getByRole('button', { name: /^Cop(y|ied) / })).toHaveCount(5);
+});
+
+test('a page turned in the Player is the row Row shows, its footer saying so', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters?q=harbour&row=letter-001&row=1');
+	const player = page.getByRole('region', { name: 'Player' });
+	await expect(player.getByText('Page 2 of 2')).toBeVisible();
+	await player.getByRole('button', { name: 'Previous page' }).click();
+	await expect(player.getByText('Page 1 of 2')).toBeVisible();
+
+	await page.getByRole('tab', { name: /^Row/ }).click();
+	const row = page.getByRole('region', { name: 'Row', exact: true });
+	await expect(row).toContainText('The ships came into the harbour at dawn.');
+	await expect(shown(page, 'Row')).toHaveText('Page 1 of 2 in Player · Row id 0 · chunks v3');
+	// Another hit selected: Row follows it, from its own page.
+	await results(page)
+		.getByRole('button', { name: /Soundings along the harbour/ })
+		.click();
+	await expect(row).toContainText('Soundings along the harbour mouth.');
+	await expect(shown(page, 'Row')).toHaveText('Page 1 of 1 in Player · Row id 3 · chunks v3');
+});
+
+test('a dataset whose items have no media opens the inspector on Row, its Player saying there is no media, and Row on the selected row says so', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/viewer\/api\/doc-chunks\/memo/,
+		'the stand-in lists no memo’s lines as a document’s parts, which the Player asks for',
+	);
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24memos');
+	await page
+		.getByRole('list', { name: 'Search results' })
+		.getByRole('button', { name: /Line 2:/ })
+		.first()
+		.click();
+	await expect.poll(() => dockGroups(page)).toEqual([['Results'], ['Player', 'Row']]);
+	await expect(page.getByRole('tab', { name: /^Row/ })).toHaveAttribute('aria-selected', 'true');
+	const row = page.getByRole('region', { name: 'Row', exact: true });
+	await expect(row).toContainText('Line 2: the harbour master writes of salt and grain.');
+	await expect(shown(page, 'Row')).toHaveText('Selected row · Row id 1 · memos v2');
+	await page.getByRole('tab', { name: /^Player/ }).click();
+	const player = page.getByRole('region', { name: 'Player' });
+	await expect(player.getByText('No media', { exact: true })).toBeVisible();
+	await expect(player).toContainText(
+		'This dataset’s items are text, with no picture or sound to play.',
+	);
+});
+
+test('a value copied in a popped-out Row is on the clipboard, as the window holding it has the focus', async ({
+	page,
+	context,
+}) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/lake~acme%24letters?q=harbour&row=letter-001&row=1&panel=row');
+	await expect(page.getByRole('region', { name: 'Row', exact: true })).toContainText(
+		'The harbour master counted twelve.',
+	);
+	const window = await popOut(page, 'Row');
+	const row = window.getByRole('region', { name: 'Row', exact: true });
+	await expect(row).toContainText('The harbour master counted twelve.');
+	// The popout has the focus and the page that opened it has not, whose clipboard then refuses a write, as Chromium's
+	// does (`NotAllowedError: Document is not focused`, seen with focus emulation off). The suite's browser keeps every
+	// page focused, so the refusal is stood in for on the opener.
+	await page.evaluate(() => {
+		navigator.clipboard.writeText = () =>
+			Promise.reject(new DOMException('Document is not focused.', 'NotAllowedError'));
+	});
+	await row.getByRole('button', { name: 'Copy text', exact: true }).click();
+	await expect(row.getByRole('button', { name: 'Copied text', exact: true })).toBeVisible();
+	expect(await window.evaluate(() => navigator.clipboard.readText())).toBe(
+		'The harbour master counted twelve.',
+	);
+});
+
+test('an arrangement a person stored opens as stored, its empty inspector saying nothing is selected, and a selection fills it where it stands', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	await page.goto('/datasets/lake~acme%24letters');
+	await page
+		.getByRole('list', { name: 'Documents' })
+		.getByRole('button', { name: /A map of the harbour/ })
+		.click();
+	await page.getByRole('button', { name: 'Close Row' }).click();
+	const arranged = [...UNARRANGED, ['Player']];
+	await expect.poll(() => dockGroups(page)).toEqual(arranged);
+
+	// Another visit, by the dataset's own address.
+	await page.goto('/datasets/lake~acme%24letters');
+	const player = page.getByRole('region', { name: 'Player' });
+	await expect(player).toContainText('Nothing selected');
+	expect(await dockGroups(page)).toEqual(arranged);
+	await page
+		.getByRole('list', { name: 'Documents' })
+		.getByRole('button', { name: /A letter about the harvest/ })
+		.click();
+	await expect(player.getByRole('heading', { name: 'A letter about the harvest' })).toBeVisible();
+	await expect.poll(() => dockGroups(page)).toEqual(arranged);
 });
 
 test('a recording whose media and transcript both fail says so, and one Try again brings both back', async ({
@@ -222,7 +414,7 @@ test('a topic link opens the page filtered to it, and the keyboard reaches the s
 	await expect(player.getByRole('heading', { name: 'A map of the harbour' })).toBeVisible();
 
 	await page.keyboard.press('Escape');
-	await expect(player.getByText('Click a hit to play.')).toBeVisible();
+	await expect(player.getByText('Nothing selected')).toBeVisible();
 	await page.keyboard.press('/');
 	await expect(page.getByRole('searchbox')).toBeFocused();
 
@@ -305,7 +497,11 @@ test('a filter narrows the results, shows as a pill, and clearing it brings them
 
 	await expect(results(page).getByRole('listitem')).toHaveCount(1);
 	await expect(results(page)).toContainText('Soundings along the harbour mouth.');
-	await page.getByRole('button', { name: /^Remove .* filter$/ }).click();
+	// The toolbar's pill: the popover, which lists the same filter, may still be fading out.
+	await page
+		.getByRole('group', { name: 'Filters' })
+		.getByRole('button', { name: /^Remove .* filter$/ })
+		.click();
 	await expect(results(page).getByRole('listitem')).toHaveCount(3);
 });
 

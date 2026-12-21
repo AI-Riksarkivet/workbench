@@ -24,3 +24,30 @@ export function partIndexOf(view: PartKeys, parts: readonly Row[], row: Row): nu
  * maximizes its panel, and the reader stays where they were. Keyed by the dataset and the opened row.
  */
 export const turnedTo = new SvelteMap<string, number>();
+
+/** What a page turned to is remembered by (`turnedTo`): the dataset and the row opened. */
+export const openedKey = (
+	view: { readonly id: string; rowKey(row: Row): string },
+	row: Row,
+): string => `${view.id}\u0000${view.rowKey(row)}`;
+
+/** What `pageShown` reads of a dataset's view. */
+export interface PagedView extends PartKeys {
+	readonly mediaKind: 'image' | 'audio' | 'video' | 'none';
+}
+
+/**
+ * The page the player shows of the row `opened` opened (`row`), an index into its document's `parts`, or -1 where it
+ * shows the row itself: a still-image document is read a page at a time, starting on the row's own page, and stays on
+ * the page the reader turned to (`turnedTo`). A recording's parts are no pages: it shows the row opened. The player and
+ * the Row panel both read it, so Row shows the row the player shows.
+ */
+export function pageShown(
+	view: PagedView,
+	parts: readonly Row[],
+	row: Row,
+	opened: string,
+): number {
+	const own = view.mediaKind === 'image' ? partIndexOf(view, parts, row) : -1;
+	return own < 0 ? -1 : Math.min(parts.length - 1, turnedTo.get(opened) ?? own);
+}

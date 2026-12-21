@@ -331,13 +331,13 @@ test('an hour-long recording’s scrubber has the same thousand positions as a s
 	await expect(scrubber).toHaveAttribute('aria-valuetext', '30:00 of 1:00:00');
 });
 
-test('a diarized 85-minute video at the dock’s default size draws its picture a third of the panel wide or more, its speakers on the time strip, and its Speakers and Transcript views in a narrow column beside the picture that folds away', async ({
+test('a diarized 85-minute video in the inspector draws its picture three quarters of the panel wide or more with the synced views under it, its speakers on the time strip; maximized, the views take a narrow column beside the picture that folds away', async ({
 	page,
 	context,
 }) => {
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await signIn(context, person('Ada'));
-	// A knowledge graph declared too, so the dock opens as it does for such a dataset: the player above the views. The
+	// A knowledge graph declared too, so the dock opens as it does for such a dataset: the player right of the views. The
 	// media is a real film whose header says 85 minutes, as long as the owner's recordings.
 	await asRecording(page, 'video', {}, 30, { diarization: 'turns', graph: 'graph' });
 	await serveFilm(page, 85 * 60);
@@ -363,24 +363,29 @@ test('a diarized 85-minute video at the dock’s default size draws its picture 
 	await expect(strip.locator('[data-row="parts"]')).toHaveAttribute('data-spans', '2');
 	await expect(viewer.getByTestId('clock')).toContainText('1:25:00');
 
-	// The picture, as the stage draws it (its on-screen size, `data-picture`), is a third of the panel's width or more.
+	// The picture, as the stage draws it (its on-screen size, `data-picture`), is three quarters of the panel's width or more.
 	const stage = viewer.getByTestId('viewer-media').getByTestId('image-stage');
 	const pictureShare = async (): Promise<number> => {
 		const [w] = ((await stage.getAttribute('data-picture')) ?? '0x0').split('x').map(Number);
 		const panel = await viewer.getByTestId('viewer').boundingBox();
 		return (w ?? 0) / (panel?.width ?? Infinity);
 	};
-	await expect.poll(pictureShare).toBeGreaterThanOrEqual(1 / 3);
+	await expect.poll(pictureShare).toBeGreaterThanOrEqual(3 / 4);
 	expect(coloured(await centreColour(page, stage))).toBe(true);
 
-	// The player opens above the views, as the dock's default lays out a dataset with a time axis, in a panel too short
-	// for the picture, the strip, the transport and the synced views in one column: the views take a column of their
-	// own, as tall as the panel under its header, and nothing of the viewer is scrolled out of the panel.
+	// The inspector is as tall as the dock: the picture, the strip, the transport and the synced views stand in one
+	// column, and nothing of the viewer is scrolled out of the panel.
 	const views = viewer.getByRole('region', { name: 'Synced views' });
 	const whole = viewer.getByTestId('viewer');
+	const hidden = () => whole.evaluate((el) => el.scrollHeight - el.clientHeight);
+	expect(await hidden()).toBe(0);
+	expect((await views.boundingBox())!.width).toBeCloseTo((await whole.boundingBox())!.width, -1);
+
+	// Maximized, a wide panel: the views take a column of their own, as tall as the panel under its header.
+	await page.getByRole('button', { name: 'Maximize Player' }).click();
 	await viewer.getByRole('button', { name: 'Speakers', exact: true }).click();
 	await expect(viewer.getByRole('button', { name: /^Speaker B from / })).toBeVisible();
-	expect(await whole.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+	expect(await hidden()).toBe(0);
 	const [panel, beside] = [await whole.boundingBox(), await views.boundingBox()];
 	expect(beside && panel && beside.height / panel.height).toBeGreaterThan(0.6);
 	await viewer.getByRole('button', { name: 'Transcript', exact: true }).click();
@@ -398,13 +403,13 @@ test('a diarized 85-minute video at the dock’s default size draws its picture 
 		.toBeGreaterThan(roomBefore + 150);
 	expect(await pictureShare()).toBeGreaterThanOrEqual(1 / 3);
 	await page.reload();
-	await open(page, /A letter from the harbour/);
 	await expect(player(page).getByRole('region', { name: 'Synced views' })).toHaveAttribute(
 		'data-folded',
 		'true',
 	);
 	await player(page).getByTestId('views-fold').click();
 	await expect(views).toHaveAttribute('data-folded', 'false');
+	await page.getByRole('button', { name: 'Restore' }).click();
 
 	// A turn is named under the pointer, and while the strip has the focus the turn at the playhead is said.
 	const element = viewer.locator('video');
@@ -1429,8 +1434,8 @@ test('at the closest zoom of a three-hour recording with no sound, whose strip c
 /** The audio player's spectrogram lane: under the ruler (18 px) and the waveform (72 px), 96 px tall, a band a pixel. */
 const SPECTROGRAM_TOP = 18 + 72;
 const SPECTROGRAM_HEIGHT = 96;
-/** The middle of band `band`'s row of pixels, from the strip's top: the lowest band at the lane's foot. */
-const bandRow = (band: number): number => SPECTROGRAM_TOP + SPECTROGRAM_HEIGHT - band - 0.5;
+/** Band `band`'s row of pixels, from the strip's top: the lowest band at the lane's foot. */
+const bandRow = (band: number): number => SPECTROGRAM_TOP + SPECTROGRAM_HEIGHT - band - 1;
 
 /** A recording of `plan`'s length whose spectrogram is `cell`'s, opened in the player and paused; `routes`, routed after
  *  the spectrogram's, answer before them. */

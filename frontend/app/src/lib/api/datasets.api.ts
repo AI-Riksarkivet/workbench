@@ -6,7 +6,8 @@
  * (one dataset's facts as its page reads them: its source, tables, whether it carries a workbench
  * descriptor and whether it may be annotated; a 404 for one that cannot be opened), `GET /api/datasets/{id}/versions`
  * (each table's latest version, which the page's status bar compares the versions it reads at with), and the plain table's `GET /api/datasets/{id}/tables/{table}/rows` and `.../rows/{rowid}`,
- * read from the table's schema alone and answered as Arrow with the table's own column types. A lakehouse is read as the person, whose refusal is final; any
+ * read from the table's schema alone and answered as Arrow with the table's own column types; a described dataset's row is
+ * read the same way by its key (`GET /api/row`). A lakehouse is read as the person, whose refusal is final; any
  * other source is read with no token. A dataset's descriptor is read through the explorer's client
  * (`explore.api.ts`'s `datasetView`).
  */
@@ -359,12 +360,41 @@ export const tableRow = stored(
 			'viewer',
 			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows/${rowid}?version=${encodeURIComponent(version)}`,
 		);
-		const entry = answerEntry('table-row', url, orFail(await readBytes(url, 'the viewer')));
-		return entry.derive('table-row', () => {
-			const page = plainPageOf(entry);
-			// The media type each blob cell's bytes sniff as, where they sniff as anything.
-			const media = v.safeParse(v.record(v.string(), v.string()), page.rows.metaJson('media'));
-			return { ...page, media: media.success ? media.output : {} };
-		});
+		return rowOf(url);
+	},
+);
+
+/** One row in full, as either row door answers it: its page of one, and the media type each blob cell's bytes sniff as,
+ *  where they sniff as anything. */
+export type RowDetail = PlainPage & { media: Record<string, string> };
+
+async function rowOf(url: string): Promise<RowDetail> {
+	const entry = answerEntry('table-row', url, orFail(await readBytes(url, 'the viewer')));
+	return entry.derive('table-row', () => {
+		const page = plainPageOf(entry);
+		const media = v.safeParse(v.record(v.string(), v.string()), page.rows.metaJson('media'));
+		return { ...page, media: media.success ? media.output : {} };
+	});
+}
+
+/** A described dataset's row in full, by the key a hit, an atlas point or a link carries (`GET /api/row`): `key` in the
+ *  descriptor's key-field order, `search` the declared search whose rows it names (null for the default). Read at the
+ *  versions its page reads (`at`, `reading.at(dataset)`, which the address names), so a row held at others is not it. */
+export const rowByKey = stored(
+	'unchecked',
+	async ({
+		dataset,
+		key,
+		search,
+	}: {
+		dataset: string;
+		key: readonly string[];
+		search: string | null;
+		at: string;
+	}) => {
+		const params = new URLSearchParams({ dataset });
+		if (search !== null) params.set('table', search);
+		for (const value of key) params.append('key', value);
+		return rowOf(serviceUrl('viewer', `/api/row?${params}`));
 	},
 );

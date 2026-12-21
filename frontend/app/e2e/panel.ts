@@ -88,3 +88,18 @@ export async function groupsAsDrawn(page: Page, panel: string): Promise<string[]
 	);
 	return boxes.sort((a, b) => (Math.abs(a.y - b.y) > 4 ? a.y - b.y : a.x - b.x)).map((g) => g.name);
 }
+
+/** Every group's tabs, the groups as the dock lays them out: left to right, then top to bottom. */
+export function dockGroups(page: Page): Promise<string[][]> {
+	return page.evaluate(() =>
+		[...document.querySelectorAll('[role="tablist"]')]
+			.map((list) => ({
+				box: list.getBoundingClientRect(),
+				tabs: (list.getAttribute('aria-owns') ?? '')
+					.split(' ')
+					.map((id) => document.getElementById(id)?.textContent?.trim() ?? ''),
+			}))
+			.sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y)
+			.map((group) => group.tabs),
+	);
+}

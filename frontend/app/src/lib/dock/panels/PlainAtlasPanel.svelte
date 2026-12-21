@@ -237,7 +237,7 @@
 			committed_at: info.committed_at,
 			qualified: qualifiedTable(facts.id, table),
 		};
-		if (dockControl.maximized !== 'atlas') dockControl.reveal('player');
+		dockControl.inspect();
 	}
 
 	function onLasso(poly: number[]): void {
@@ -529,7 +529,9 @@
 				</div>
 				{#if beside}
 					<!-- Maximized, the atlas stands in for its page: the point opened, in full, beside it. -->
-					<div class="border-border w-[26rem] max-w-[40%] shrink-0 border-l"><RowPanel /></div>
+					<div class="border-border w-[26rem] max-w-[40%] shrink-0 border-l">
+						<RowPanel plain />
+					</div>
 				{/if}
 			</div>
 		{/if}

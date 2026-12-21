@@ -2,7 +2,7 @@
 	/**
 	 * Search and browse one dataset: the search bar (text, semantic, image), its filters and
 	 * saved views, and the results as a list, a grid or a table; before any search, the dataset's
-	 * documents, a page at a time. Picking a result opens it in the Player panel.
+	 * documents, a page at a time. Picking a result opens it in the inspector.
 	 *
 	 * What must survive a remount lives in `explore` (the dock's first invariant); the table's columns,
 	 * widths and wrap and the grid's column count are the reader's preferences, kept in this browser.
@@ -10,6 +10,7 @@
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { nothingListed } from '#lib/explore/pane-capabilities.ts';
+	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import { counted, range, selectionListed, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import FilterChip from '#lib/dock/FilterChip.svelte';
@@ -28,7 +29,7 @@
 		Table as TableIcon,
 	} from '@lucide/svelte';
 	import { untrack } from 'svelte';
-	import { activeView, Rows } from '@workbench/explorer-api';
+	import { activeView, Rows, type Document, type Hit } from '@workbench/explorer-api';
 	import { Button } from '@ui-kit/core';
 	import { Switch } from '@ui-kit/core/switch';
 	import FitItem from '#lib/dock/FitItem.svelte';
@@ -272,6 +273,18 @@
 		} catch {
 			// A browser that keeps no site storage keeps the count for this panel's life.
 		}
+	}
+
+	/** Open `hit`: the inspector shows it. */
+	function open(hit: Hit): void {
+		explore.active = hit;
+		dockControl.inspect();
+	}
+
+	/** Open a browsed document from its start: the inspector shows it. */
+	function openDocument(doc: Document): void {
+		explore.openDocument(doc);
+		dockControl.inspect();
 	}
 
 	const message = (err: unknown): string =>
@@ -518,7 +531,7 @@
 							<DocTile
 								{doc}
 								active={activeDocId === ds.docId(doc)}
-								onclick={() => explore.openDocument(doc)}
+								onclick={() => openDocument(doc)}
 							/>
 						</li>
 					{/each}
@@ -565,7 +578,7 @@
 											variant="ghost"
 											size="xs"
 											aria-label={`Open ${ds.title(doc)}`}
-											onclick={() => explore.openDocument(doc)}
+											onclick={() => openDocument(doc)}
 										>
 											Open
 										</Button>
@@ -582,7 +595,7 @@
 						<li>
 							<button
 								type="button"
-								onclick={() => explore.openDocument(doc)}
+								onclick={() => openDocument(doc)}
 								aria-pressed={activeDocId === ds.docId(doc)}
 								class="hover:bg-muted/60 focus-visible:ring-ring aria-pressed:bg-primary/10 flex w-full items-center gap-3 px-4 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset"
 							>
@@ -656,7 +669,7 @@
 							highlight={gridHighlight}
 							active={activeKey === hitKey(hit)}
 							layout="tile"
-							onclick={() => (explore.active = hit)}
+							onclick={() => open(hit)}
 						/>
 					</li>
 				{/each}
@@ -670,10 +683,10 @@
 				wrap={tableWrap}
 				onwidthchange={setColWidth}
 				query={explore.spec.q}
-				onselect={(hit) => (explore.active = hit)}
+				onselect={(hit) => open(hit)}
 			/>
 		{:else}
-			<HitList {hits} query={explore.spec.q} {active} onselect={(hit) => (explore.active = hit)} />
+			<HitList {hits} query={explore.spec.q} {active} onselect={(hit) => open(hit)} />
 		{/if}
 	</div>
 </PanelFrame>

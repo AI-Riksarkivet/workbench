@@ -9,23 +9,34 @@ import {
 import type { PanelGates } from '#lib/explore/pane-capabilities.ts';
 import {
 	PANELS,
+	bring,
 	closePanel,
+	closePanels,
 	closedPanels,
 	defaultLayout,
 	dockBack,
 	homeOf,
+	inspect,
 	maximizePanel,
 	openPanel,
 	popOut,
 	readStoredLayout,
 	revealPanel,
 	shownPanels,
+	type Arranged,
 	type LayoutFit,
 } from './layout.ts';
 
 const registry: ReadonlyMap<Id, true> = new Map(PANELS.map((p) => [p.id, true] as const));
 
-const OPEN: PanelGates = { results: null, player: null, atlas: null, graph: null, tree: null };
+const OPEN: PanelGates = {
+	results: null,
+	player: null,
+	row: null,
+	atlas: null,
+	graph: null,
+	tree: null,
+};
 const NO_VIEWS: PanelGates = { ...OPEN, atlas: 'no', graph: 'no', tree: 'no' };
 const fits: Record<string, LayoutFit> = {
 	'a page corpus with every view': { kind: 'image', gates: OPEN },
@@ -33,6 +44,43 @@ const fits: Record<string, LayoutFit> = {
 	'a recording with an atlas': { kind: 'time', gates: { ...NO_VIEWS, atlas: null } },
 	'a recording with none': { kind: 'time', gates: NO_VIEWS },
 	'a plain table': { kind: 'plain', gates: NO_VIEWS },
+};
+
+const docked = (layout: LayoutConfig): Arranged => ({ layout, home: null });
+
+/** The arrangement `fit` opens with once something is selected: the inspector on its right. */
+const inspected = (fit: LayoutFit = fits['a page corpus with every view']!): LayoutConfig =>
+	inspect(docked(defaultLayout(fit)), fit.kind).layout;
+
+/** A row of one-tab-in-front columns, as a layout's root. */
+const columns = (groups: Id[][], splitPoints: number[]): SplitConfig =>
+	({
+		direction: 'horizontal',
+		views: groups.map((tabs) => ({ tabs, activeTabIndex: 0 })),
+		splitPoints,
+	}) as unknown as SplitConfig;
+
+/** Arrangements a person made: the player in a column of its own between the results and the views; and the inspector
+ *  over the views, a split in a split, with every panel open. */
+const THREE_COLUMNS: LayoutConfig = {
+	root: columns([['results'], ['player'], ['atlas', 'graph', 'tree']], [0.32, 0.7]),
+};
+const STACKED: LayoutConfig = {
+	root: {
+		direction: 'horizontal',
+		views: [
+			{ tabs: ['results'], activeTabIndex: 0 },
+			{
+				direction: 'vertical',
+				views: [
+					{ tabs: ['player', 'row'], activeTabIndex: 0 },
+					{ tabs: ['atlas', 'graph', 'tree'], activeTabIndex: 0 },
+				],
+				splitPoints: [0.72],
+			},
+		],
+		splitPoints: [0.4],
+	},
 };
 
 describe('the panel registry and the default layout', () => {
@@ -44,29 +92,146 @@ describe('the panel registry and the default layout', () => {
 		}
 	});
 
-	it('opens only the panels the dataset can feed, its views tabbed together with the atlas in front', () => {
-		const every = defaultLayout(fits['a page corpus with every view']!);
-		expect(closedPanels(every)).toEqual([]);
-		expect(shownPanels(every)).toEqual(['results', 'player', 'atlas']);
-		expect(closedPanels(defaultLayout(fits['a page corpus with none']!))).toEqual([
+	it('opens the main panel with the views the dataset can feed tabbed beside it, and nothing that waits for a choice', () => {
+		expect(defaultLayout(fits['a page corpus with every view']!).root).toEqual(
+			columns([['results'], ['atlas', 'graph', 'tree']], [0.5161]),
+		);
+		expect(defaultLayout(fits['a recording with an atlas']!).root).toEqual(
+			columns([['results'], ['atlas']], [0.4]),
+		);
+		const alone = { tabs: ['results'], activeTabIndex: 0 };
+		expect(defaultLayout(fits['a page corpus with none']!).root).toEqual(alone);
+		// A plain table's views are forms to fill in until the person has set them up: none is opened for them.
+		expect(defaultLayout({ kind: 'plain', gates: OPEN }).root).toEqual(alone);
+	});
+});
+
+describe('the inspector', () => {
+	it.each([
+		[
+			'pages',
+			'a page corpus with every view',
+			[['results'], ['atlas', 'graph', 'tree'], ['player', 'row']],
+			[0.32, 0.62],
+		],
+		[
+			'a recording',
+			'a recording with an atlas',
+			[['results'], ['atlas'], ['player', 'row']],
+			[0.224, 0.56],
+		],
+		['pages with no view', 'a page corpus with none', [['results'], ['player', 'row']], [0.42]],
+		['a plain table', 'a plain table', [['results'], ['row']], [0.6]],
+	] as const)(
+		'opens on the right on a selection, its first tab in front, the rest keeping their proportions: %s',
+		(_, fit, groups, points) => {
+			const layout = inspected(fits[fit]!);
+			expect(layout.root).toEqual(columns(groups as unknown as Id[][], [...points]));
+			expect(() => validateConfig(layout, registry)).not.toThrow();
+		},
+	);
+
+	it('opens with Row in front on a dataset whose items have no media, Player a tab beside it', () => {
+		const text: LayoutFit = { kind: 'text', gates: NO_VIEWS };
+		const layout = inspect(docked(defaultLayout(text)), 'text').layout;
+		expect(layout.root).toEqual({
+			...columns([['results'], ['player', 'row']], [0.6]),
+			views: [
+				{ tabs: ['results'], activeTabIndex: 0 },
+				{ tabs: ['player', 'row'], activeTabIndex: 1 },
+			],
+		});
+	});
+
+	it('open, a selection moves nothing: the tab the reader chose stays in front; behind another tab, it comes in front', () => {
+		const onRow = docked(revealPanel(inspected(), 'row'));
+		expect(inspect(onRow, 'image')).toBe(onRow);
+		const behind = openPanel(
+			closePanels(docked(inspected()), ['player', 'row']).layout,
+			'row',
 			'atlas',
-			'graph',
-			'tree',
-		]);
-		expect(shownPanels(defaultLayout(fits['a recording with an atlas']!))).toEqual([
-			'results',
+		);
+		const covered = revealPanel(behind, 'atlas');
+		expect(shownPanels(inspect(docked(covered), 'image').layout)).toEqual(['results', 'row']);
+	});
+
+	it('closed, opens where it stood with the tab that was in front, the dividers moved meanwhile kept', () => {
+		// The reader's own arrangement: the inspector on the left at a quarter, Row in front.
+		const left: LayoutConfig = {
+			root: {
+				...columns([['player', 'row'], ['results'], ['atlas']], [0.25, 0.7]),
+			},
+		};
+		const closed = closePanels(docked(revealPanel(left, 'row')), ['player', 'row']);
+		expect(closed.layout.root).toEqual(columns([['results'], ['atlas']], [0.6]));
+		const again = inspect(docked(closed.layout), 'image', closed.place).layout;
+		expect(again).toEqual(revealPanel(left, 'row'));
+		// Asked for by its Player, there too, on Player.
+		const { place } = closed;
+		expect(bring(docked(closed.layout), 'player', 'image', { place }).layout).toEqual(left);
+
+		const moved = { root: columns([['results'], ['atlas']], [0.5]) };
+		expect(
+			(inspect(docked(moved), 'image', closed.place).layout.root as SplitConfig).splitPoints,
+		).toEqual([0.25, 0.625]);
+	});
+
+	it('closed a tab at a time, stands whole again where its last tab stood', () => {
+		const one = closePanels(docked(inspected()), ['player']);
+		expect(one.place).toBeNull();
+		const both = closePanels(docked(one.layout), ['row']);
+		const again = inspect(docked(both.layout), 'image', both.place).layout;
+		expect(again).toEqual(revealPanel(inspected(), 'row'));
+	});
+
+	it('goes to the right where the dock was rearranged since, and fills an empty dock', () => {
+		const { place } = closePanels(docked(inspected()), ['player', 'row']);
+		const rows: LayoutConfig = {
+			root: { ...columns([['results'], ['atlas']], [0.5]), direction: 'vertical' },
+		};
+		expect(inspect(docked(rows), 'image', place).layout.root).toEqual({
+			direction: 'horizontal',
+			views: [rows.root, { tabs: ['player', 'row'], activeTabIndex: 0 }],
+			splitPoints: [0.42],
+		});
+		const empty = inspect(docked({}), 'image').layout;
+		expect(empty.root).toEqual({ tabs: ['player', 'row'], activeTabIndex: 0 });
+	});
+
+	it('opens under a maximized panel, which stays maximized, and beside panels popped out, which come back to their place', () => {
+		const maximized = maximizePanel(defaultLayout(), 'atlas');
+		const under = inspect(docked(maximized), 'image').layout;
+		expect(shownPanels(under)).toEqual(['atlas']);
+		expect({ root: under.root }).toEqual(inspected());
+
+		const out = popOut(defaultLayout(), null, 'graph');
+		const opened = inspect(out, 'image');
+		expect(shownPanels(opened.layout)).toEqual(['results', 'atlas', 'player', 'graph']);
+		expect(dockBack(opened.layout, opened.home, 'graph')).toEqual(docked(inspected()));
+	});
+
+	it('opens on the panel asked for, and a tab closed alone comes back beside the other, also while that is popped out', () => {
+		expect(bring(docked(defaultLayout()), 'row', 'image').layout).toEqual(
+			revealPanel(inspected(), 'row'),
+		);
+		const alone = closePanel(inspected(), 'player');
+		expect(tabsOfGroup(bring(docked(alone), 'player', 'image').layout, 'player')).toEqual([
+			'row',
 			'player',
-			'atlas',
 		]);
-		const plain = defaultLayout(fits['a plain table']!);
-		expect(shownPanels(plain)).toEqual(['results', 'player']);
-		expect(closedPanels(plain)).toEqual(['atlas', 'graph', 'tree']);
+		const out = popOut(alone, null, 'row');
+		const both = bring(out, 'player', 'image');
+		expect(shownPanels(both.layout)).toEqual(['results', 'atlas', 'player', 'row']);
+		expect(tabsOfGroup(dockBack(both.layout, both.home, 'row').layout, 'row')).toEqual([
+			'row',
+			'player',
+		]);
 	});
 });
 
 describe('bringing a panel in front', () => {
 	it('fronts a tab behind another, restores a maximized other panel, and opens a closed one', () => {
-		const base = defaultLayout(fits['a page corpus with every view']!);
+		const base = THREE_COLUMNS;
 		expect(shownPanels(revealPanel(base, 'graph'))).toEqual(['results', 'player', 'graph']);
 		expect(revealPanel(base, 'results')).toBe(base);
 
@@ -75,14 +240,42 @@ describe('bringing a panel in front', () => {
 		expect(shownPanels(revealPanel(maximized, 'results'))).toEqual(['results', 'player', 'atlas']);
 
 		const closed = closePanel(base, 'graph');
-		expect(closedPanels(closed)).toEqual(['graph']);
+		expect(closedPanels(closed)).toEqual(['row', 'graph']);
 		expect(shownPanels(revealPanel(closed, 'graph'))).toContain('graph');
+	});
+});
+
+describe('opening a closed view', () => {
+	const tabs = (layout: LayoutConfig, id: Id) => tabsOfGroup(layout, id);
+
+	it('opens, the first of them, beside the main panel and never over it: a column of its own, the inspector keeping its width', () => {
+		const alone = docked(defaultLayout({ kind: 'plain', gates: OPEN }));
+		expect(bring(alone, 'graph', 'plain', { beside: 'results' }).layout.root).toEqual(
+			columns([['results'], ['graph']], [0.5161]),
+		);
+		const beside = bring(inspect(alone, 'plain'), 'graph', 'plain').layout;
+		expect(beside.root).toEqual(columns([['results'], ['graph'], ['row']], [0.3097, 0.6]));
+	});
+
+	it('leaves every pane its minimum when the main panel it shares with is narrow', () => {
+		const narrow = docked({ root: columns([['results'], ['row']], [0.12]) });
+		const layout = bring(narrow, 'atlas', 'plain').layout;
+		expect(tabs(layout, 'atlas')).toEqual(['atlas']);
+		expect(() => validateConfig(layout, registry)).not.toThrow();
+	});
+
+	it('joins the views already open, or the group whose control asked for it', () => {
+		const without = docked(closePanel(inspected(), 'tree'));
+		const from = (beside?: Id) => tabs(bring(without, 'tree', 'image', { beside }).layout, 'tree');
+		expect(from()).toEqual(['atlas', 'graph', 'tree']);
+		expect(from('row')).toEqual(['player', 'row', 'tree']);
+		expect(from('results')).toEqual(['results', 'tree']);
 	});
 });
 
 describe('maximizing a panel', () => {
 	it('maximizes an open panel where it is, and opens a closed one before maximizing it', () => {
-		const base = defaultLayout(fits['a page corpus with none']!);
+		const base = inspected(fits['a page corpus with none']);
 		const open = maximizePanel(base, 'player');
 		expect(open.maximizedView).toBe('player');
 		expect(open.root).toEqual(base.root);
@@ -96,20 +289,33 @@ describe('maximizing a panel', () => {
 
 describe('closing and opening a panel', () => {
 	it('closes a panel out of its split and opens it again beside the panel whose control was used', () => {
-		const recording = defaultLayout(fits['a recording with an atlas']!);
-		const closed = closePanel(recording, 'atlas');
+		const closed = closePanel(STACKED, 'player');
 		expect(closed.root).toEqual({
 			direction: 'horizontal',
 			views: [
 				{ tabs: ['results'], activeTabIndex: 0 },
-				{ tabs: ['player'], activeTabIndex: 0 },
+				{
+					direction: 'vertical',
+					views: [
+						{ tabs: ['row'], activeTabIndex: 0 },
+						{ tabs: ['atlas', 'graph', 'tree'], activeTabIndex: 0 },
+					],
+					splitPoints: [0.72],
+				},
 			],
 			splitPoints: [0.4],
 		});
-		expect(closedPanels(closed)).toEqual(['atlas', 'graph', 'tree']);
+		const without = closePanel(closed, 'row');
+		expect(without.root).toEqual(columns([['results'], ['atlas', 'graph', 'tree']], [0.4]));
+		expect(closedPanels(without)).toEqual(['player', 'row']);
 
-		const reopened = openPanel(closePanel(closed, 'player'), 'atlas', 'results');
-		expect(reopened.root).toEqual({ tabs: ['results', 'atlas'], activeTabIndex: 1 });
+		const reopened = openPanel(without, 'player', 'results');
+		expect(reopened.root).toMatchObject({
+			views: [
+				{ tabs: ['results', 'player'], activeTabIndex: 1 },
+				{ tabs: ['atlas', 'graph', 'tree'] },
+			],
+		});
 		expect(() => validateConfig(reopened, registry)).not.toThrow();
 	});
 
@@ -122,18 +328,16 @@ describe('closing and opening a panel', () => {
 });
 
 describe('a popped-out panel coming back', () => {
-	const RECORDING: LayoutFit = { kind: 'time', gates: OPEN };
-
 	it.each([
-		['a page corpus', defaultLayout()],
-		['a recording', defaultLayout(RECORDING)],
+		['the inspector on the right', inspected()],
+		['the inspector over the views', STACKED],
 	] as const)(
 		'any panels out, in any order, come back in any order to the arrangement they left, which is also what is stored meanwhile: %s',
 		(_, before) => {
 			const ids = PANELS.map((p) => p.id);
 			for (const set of subsets(ids))
 				for (const out of orders(set))
-					for (const back of orders(set)) {
+					for (const back of backs(out)) {
 						const name = `out ${out.join(', ')}; back ${back.join(', ')}`;
 						let state: { layout: LayoutConfig; home: LayoutConfig | null } = {
 							layout: before,
@@ -157,7 +361,7 @@ describe('a popped-out panel coming back', () => {
 	it('keeps a divider moved while two panels are out, and gives the panels back their shares', () => {
 		// Player and Graph out of a page corpus's three columns: Results and the views share what is left.
 		let state: { layout: LayoutConfig; home: LayoutConfig | null } = popOut(
-			defaultLayout(),
+			THREE_COLUMNS,
 			null,
 			'player',
 		);
@@ -187,7 +391,7 @@ describe('a popped-out panel coming back', () => {
 	});
 
 	it('leaves every pane its minimum when the others were narrowed while it was out', () => {
-		const out = popOut(defaultLayout(), null, 'player');
+		const out = popOut(THREE_COLUMNS, null, 'player');
 		const narrowed = {
 			...out.layout,
 			root: { ...(out.layout.root as SplitConfig), splitPoints: [0.1] },
@@ -206,7 +410,7 @@ describe('a popped-out panel coming back', () => {
 	});
 
 	it('comes back where it stood when a panel beside it was closed while it was out', () => {
-		const out = popOut(defaultLayout(), null, 'player');
+		const out = popOut(THREE_COLUMNS, null, 'player');
 		const back = dockBack(closePanel(out.layout, 'results'), out.home, 'player');
 		expect(back.layout.root).toEqual({
 			direction: 'horizontal',
@@ -245,11 +449,11 @@ describe('a popped-out panel coming back', () => {
 				{ tabs: ['player'], activeTabIndex: 0 },
 				{ tabs: ['atlas', 'tree'], activeTabIndex: 0 },
 			],
-			closePanel(defaultLayout(), 'graph'),
+			closePanel(THREE_COLUMNS, 'graph'),
 		],
 	] as const)(
 		'keeps its place when a tab was moved or opened in another group while it was out: %s',
-		(_, id, edit, views, before = defaultLayout()) => {
+		(_, id, edit, views, before = THREE_COLUMNS) => {
 			const out = popOut(before, null, id);
 			expect(dockBack(edit(out.layout), out.home, id).layout.root).toEqual({
 				direction: 'horizontal',
@@ -261,7 +465,7 @@ describe('a popped-out panel coming back', () => {
 
 	it('joins the group holding most of the tabs it stood with when the splits themselves changed', () => {
 		// Atlas out of [atlas, graph, tree, player]; then the columns made rows, Graph moved in with the results.
-		const before = openPanel(closePanel(defaultLayout(), 'player'), 'player', 'tree');
+		const before = openPanel(closePanel(THREE_COLUMNS, 'player'), 'player', 'tree');
 		const out = popOut(before, null, 'atlas');
 		const root: NodeConfig = {
 			direction: 'vertical',
@@ -277,7 +481,7 @@ describe('a popped-out panel coming back', () => {
 
 	it('comes back behind the tabs it stood beside when the dock was rearranged otherwise while it was out', () => {
 		// The Tree out, then the Results closed and opened again as a tab beside the views: no edit home can take.
-		const out = popOut(defaultLayout(), null, 'tree');
+		const out = popOut(THREE_COLUMNS, null, 'tree');
 		const moved = openPanel(closePanel(out.layout, 'results'), 'results', 'atlas');
 		const back = dockBack(moved, out.home, 'tree');
 		expect(tabsOfGroup(back.layout, 'atlas')).toEqual(['atlas', 'graph', 'results', 'tree']);
@@ -285,7 +489,7 @@ describe('a popped-out panel coming back', () => {
 	});
 
 	it('maximizes no popped-out panel, which a maximized view may not be', () => {
-		const out = popOut(defaultLayout(), null, 'graph').layout;
+		const out = popOut(THREE_COLUMNS, null, 'graph').layout;
 		expect(() => validateConfig(maximizePanel(out, 'graph'), registry)).not.toThrow();
 	});
 });
@@ -298,6 +502,13 @@ function orders<T>(xs: readonly T[]): T[][] {
 				orders([...xs.slice(0, i), ...xs.slice(i + 1)]).map((rest) => [x, ...rest]),
 			);
 }
+
+/** The orders the panels that went out in the order `out` come back in: every one of up to four panels; of five and six,
+ *  whose pairs of orders are 610,000, the same order, its reverse and one that is neither. */
+const backs = <T>(out: readonly T[]): T[][] =>
+	out.length <= 4
+		? orders(out)
+		: [[...out], out.toReversed(), [...out.slice(2), ...out.slice(0, 2)]];
 
 /** Every non-empty subset of `xs`. */
 function subsets<T>(xs: readonly T[]): T[][] {

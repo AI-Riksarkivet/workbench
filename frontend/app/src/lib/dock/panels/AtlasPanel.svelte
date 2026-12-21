@@ -2,7 +2,7 @@
 	/**
 	 * The dock's atlas: the dataset's embedding map (`#lib/atlas/AtlasMap.svelte`), linked both ways to the
 	 * Results panel through `explore`. The search's hits light up on the map and the rest dims; a point
-	 * clicked opens in the Player; a lasso or a legend pick can be shown as the results.
+	 * clicked opens in the inspector; a lasso or a legend pick can be shown as the results.
 	 *
 	 * Maximized, the panel stands in for the page it replaced: the map beside its own player, over a table
 	 * of what the map has selected (a lasso, or a legend's cluster or category). Docked or maximized, what the map has
@@ -45,10 +45,10 @@
 	});
 
 	const active = (): Hit | null => explore.active;
-	/** A point opened from the map: docked, it plays in the Player panel, brought in front. */
+	/** A point opened from the map: docked, the inspector shows it. */
 	const setActive = (hit: Hit | null): void => {
 		explore.active = hit;
-		if (hit && !maximized) dockControl.reveal('player');
+		if (hit) dockControl.inspect();
 	};
 
 	/** The selection's rows the map read (its first thousand), and how many points it holds. */

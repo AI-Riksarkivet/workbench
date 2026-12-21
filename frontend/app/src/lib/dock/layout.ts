@@ -25,6 +25,7 @@ export const PANELS = [
 		title: 'Player',
 		keywords: ['player', 'media', 'image', 'video', 'audio', 'transcript', 'speakers'],
 	},
+	{ id: 'row', title: 'Row', keywords: ['row', 'values', 'fields', 'columns', 'types', 'copy'] },
 	{ id: 'atlas', title: 'Atlas', keywords: ['atlas', 'map', 'projection', 'embedding'] },
 	{ id: 'graph', title: 'Graph', keywords: ['graph', 'knowledge', 'entities', 'cypher'] },
 	{ id: 'tree', title: 'Tree', keywords: ['tree', 'topics', 'treemap', 'hierarchy'] },
@@ -32,13 +33,9 @@ export const PANELS = [
 
 export type PanelId = (typeof PANELS)[number]['id'];
 
-/** The panels' names on a dataset shown as a plain table: the results and the player hold the table's
- *  rows and the row opened. */
-const PLAIN_TITLES: Readonly<Record<string, string>> = { results: 'Rows', player: 'Row' };
-
-/** A panel's name as the dock's tabs, its menu and the sidebar say it: a plain table's own where it has one. */
+/** A panel's name as the dock's tabs, its menu and the sidebar say it: a plain table's results are its rows. */
 export const panelTitle = (id: string, plain: boolean): string =>
-	(plain ? PLAIN_TITLES[id] : undefined) ?? PANELS.find((p) => p.id === id)?.title ?? id;
+	plain && id === 'results' ? 'Rows' : (PANELS.find((p) => p.id === id)?.title ?? id);
 
 const PANEL_IDS: ReadonlySet<string> = new Set(PANELS.map((p) => p.id));
 
@@ -46,8 +43,18 @@ export function isPanelId(id: string): id is PanelId {
 	return PANEL_IDS.has(id);
 }
 
-/** The views beside the results and the player, in the order a default layout tabs them. */
+/** The inspector's panels, in the order its group tabs them: what is selected, played and as its row's values. */
+export const INSPECTOR = ['player', 'row'] as const satisfies readonly PanelId[];
+
+const isInspector = (id: Id): boolean => INSPECTOR.some((panel) => panel === id);
+
+/** The views beside the results, in the order a default layout tabs them. */
 const VIEW_PANELS: readonly PanelId[] = ['atlas', 'graph', 'tree'];
+
+/** What a dataset's items are, which its default layout and its inspector are fitted to: still pages (`image`), a
+ *  recording or a film (`time`), described items with no media, a text each (`text`), or a table with no descriptor
+ *  (`plain`). */
+export type DatasetKind = 'image' | 'time' | 'text' | 'plain';
 
 /**
  * What a default layout is fitted to: the dataset's shape (`image` for still pages, `time` for audio and
@@ -55,14 +62,14 @@ const VIEW_PANELS: readonly PanelId[] = ['atlas', 'graph', 'tree'];
  * `pane-capabilities`).
  */
 export interface LayoutFit {
-	kind: 'image' | 'time' | 'plain';
+	kind: DatasetKind;
 	gates: PanelGates;
 }
 
 /** Every panel's gate open: the fit a layout is checked against when no dataset is in view. */
 const EVERY_VIEW: LayoutFit = {
 	kind: 'image',
-	gates: { results: null, player: null, atlas: null, graph: null, tree: null },
+	gates: { results: null, player: null, row: null, atlas: null, graph: null, tree: null },
 };
 
 const tabGroup = (tabs: Id[]): TabGroupConfig => ({
@@ -71,64 +78,51 @@ const tabGroup = (tabs: Id[]): TabGroupConfig => ({
 });
 
 /**
- * The arrangement a dataset opens with, before the person arranges it: only the panels the dataset can
- * feed, the views it declares tabbed together (the atlas in front) so none hides behind a menu.
+ * The arrangement a dataset opens with, before the person arranges it: the main panel (the results, or a plain table's
+ * rows) on the left and the views the dataset declares tabbed together beside it (the atlas in front), so none hides
+ * behind a menu. Nothing in it waits for a choice: the inspector opens when something is selected (`inspect`), and a
+ * plain table's views, each a set-up form until the person has set it up, are opened from the dock's menu.
  *
- * - A page corpus (`image`) sets the player in a full-height middle column, since a portrait page fitted
- *   into a short pane is drawn too small to read: the results on the left, the views on the right.
- * - A recording (`time`) gives the player most of the right-hand column, above the views, and the results
- *   the narrower left: a video's picture is what the reader looks at, and a player squeezed under the
- *   views draws it a thumbnail's size (measured at 1600x1000: a 358 px tall panel left the picture 13 %).
- *   The views keep a share the person drags back.
- * - A plain table opens its rows and the row opened, nothing else.
+ * Still pages (`image`) and their map share the width about evenly; a recording's or a film's results (`time`), a line
+ * of words each, leave the views more of it.
  *
  * Split points stay inside horizon-layout's minimums (a tenth of the width, a fifth of the height), or it
  * renders no dock.
  */
 export function defaultLayout(fit: LayoutFit = EVERY_VIEW): LayoutConfig {
-	const views = VIEW_PANELS.filter((id) => fit.gates[id] === null);
-	if (fit.kind === 'plain') {
-		return {
-			root: {
-				direction: 'horizontal',
-				views: [tabGroup(['results']), tabGroup(['player'])],
-				splitPoints: [0.6],
-			},
-		};
-	}
-	if (views.length === 0) {
-		return {
-			root: {
-				direction: 'horizontal',
-				views: [tabGroup(['results']), tabGroup(['player'])],
-				splitPoints: [fit.kind === 'image' ? 0.42 : 0.4],
-			},
-		};
-	}
-	if (fit.kind === 'image') {
-		return {
-			root: {
-				direction: 'horizontal',
-				views: [tabGroup(['results']), tabGroup(['player']), tabGroup(views)],
-				splitPoints: [0.32, 0.7],
-			},
-		};
-	}
+	const views = fit.kind === 'plain' ? [] : VIEW_PANELS.filter((id) => fit.gates[id] === null);
+	if (views.length === 0) return { root: tabGroup(['results']) };
 	return {
 		root: {
 			direction: 'horizontal',
-			views: [
-				tabGroup(['results']),
-				{
-					direction: 'vertical',
-					views: [tabGroup(['player']), tabGroup(views)],
-					splitPoints: [0.72],
-				},
-			],
-			splitPoints: [0.4],
+			views: [tabGroup(['results']), tabGroup(views)],
+			splitPoints: [MAIN_SHARE[fit.kind]],
 		},
 	};
 }
+
+/** The main panel's share of what it and the views beside it have. */
+const MAIN_SHARE: Readonly<Record<DatasetKind, number>> = {
+	image: 0.5161,
+	time: 0.4,
+	text: 0.5161,
+	plain: 0.5161,
+};
+
+/**
+ * The share of the dock's width the inspector opens with, by what it shows and whether the main panel stands alone.
+ *
+ * A portrait page needs the full height and about two fifths of the width (fitted into less it is drawn too small to
+ * read); a film's picture is what the reader looks at, so it takes more; a row's values (an item with no media, a plain
+ * table's row) are a column of short lines.
+ * Beside the main panel alone each has more room.
+ */
+const INSPECTOR_SHARE: Readonly<Record<DatasetKind, { alone: number; beside: number }>> = {
+	image: { alone: 0.58, beside: 0.38 },
+	time: { alone: 0.6, beside: 0.44 },
+	text: { alone: 0.4, beside: 0.3 },
+	plain: { alone: 0.4, beside: 0.3 },
+};
 
 const isSplit = (node: NodeConfig): node is SplitConfig => 'splitPoints' in node;
 
@@ -467,13 +461,13 @@ function dockedBeside(
 	};
 }
 
-/** Home, given the layout as the dock holds it now with the panels in `out` popped out: `home` with any docked edit
- *  made since carried into it (the rule above). */
-function carried(
+/** `home` with any docked edit made since in `layout`, which lacks the panels in `out`, carried into it (the rule above);
+ *  null where it cannot take the edit. */
+function carriedInto(
 	home: LayoutConfig | null,
 	layout: LayoutConfig,
 	out: readonly Id[],
-): LayoutConfig {
+): LayoutConfig | null {
 	const gone = new Set(out);
 	const docked = new Set(tabsOf(layout.root));
 	const homeTabs = home === null ? [] : tabsOf(home.root);
@@ -497,8 +491,16 @@ function carried(
 			}
 		}
 	}
-	return dockedBeside(home, layout, out);
+	return null;
 }
+
+/** Home, given the layout as the dock holds it now with the panels in `out` popped out: `home` with the edits made since,
+ *  else the layout with those panels docked beside the tabs they stood with. */
+const carried = (
+	home: LayoutConfig | null,
+	layout: LayoutConfig,
+	out: readonly Id[],
+): LayoutConfig => carriedInto(home, layout, out) ?? dockedBeside(home, layout, out);
 
 /** The arrangement with every popped-out panel docked where it stands in `home` (null while none is out): what is
  *  stored and saved as a view. */
@@ -507,26 +509,218 @@ export function homeOf(layout: LayoutConfig, home: LayoutConfig | null): LayoutC
 	return out.length === 0 ? layout : carried(home, layout, out);
 }
 
-/** Pop the docked `id` out into a window of its own: the layout the dock shows, and its home. */
-export function popOut(
-	layout: LayoutConfig,
-	home: LayoutConfig | null,
-	id: Id,
-): { layout: LayoutConfig; home: LayoutConfig } {
+/** What the dock holds: the layout it shows, and its home while any panel is popped out (else null). */
+export interface Arranged {
+	layout: LayoutConfig;
+	home: LayoutConfig | null;
+}
+
+/** Pop the docked `id` out into a window of its own. */
+export function popOut(layout: LayoutConfig, home: LayoutConfig | null, id: Id): Arranged {
 	const now = homeOf(layout, home);
 	return { layout: shown(now, [...(layout.popouts ?? []), id]), home: now };
 }
 
+/** `home`, an arrangement with every panel docked, as the dock holds it with the panels in `out` popped out. */
+const withOut = (home: LayoutConfig, out: readonly Id[]): Arranged =>
+	out.length === 0 ? { layout: home, home: null } : { layout: shown(home, out), home };
+
 /** The popped-out `id` docked again where it stands in `home`, its window closed (the library may already have dropped
- *  it from `popouts`): the layout the dock shows, and its home while others are out, else null. */
-export function dockBack(
-	layout: LayoutConfig,
-	home: LayoutConfig | null,
-	id: Id,
-): { layout: LayoutConfig; home: LayoutConfig | null } {
+ *  it from `popouts`). */
+export function dockBack(layout: LayoutConfig, home: LayoutConfig | null, id: Id): Arranged {
 	const rest = (layout.popouts ?? []).filter((p) => p !== id);
-	const now = carried(home, layout, [...rest, id]);
-	return rest.length === 0 ? { layout: now, home: null } : { layout: shown(now, rest), home: now };
+	return withOut(carried(home, layout, [...rest, id]), rest);
+}
+
+/*
+ * The inspector: the Player and Row panels as the two tabs of one group (a plain table's is Row alone: nothing describes
+ * its media to a player, and Row previews a cell's picture or sound). It opens on the right when something is selected
+ * and closes as one; closed, it opens again where it stood, by the rule a popped-out panel comes back by.
+ */
+
+const inspectorOf = (kind: DatasetKind): readonly PanelId[] =>
+	kind === 'plain' ? ['row'] : INSPECTOR;
+
+/** The inspector's tab in front when it opens on the right: Row where the items have no media to play, else Player. */
+const frontOf = (kind: DatasetKind): PanelId => (kind === 'text' ? 'row' : inspectorOf(kind)[0]!);
+
+/** `config` with nothing maximized. */
+function unmaximized(config: LayoutConfig): LayoutConfig {
+	const next = { ...config };
+	delete next.maximizedView;
+	return next;
+}
+
+/** Whether what is selected is shown in full: an inspector's tab is open, or a maximized view shows it beside itself. */
+export function inspecting(config: LayoutConfig): boolean {
+	return config.maximizedView !== undefined || [...openPanels(config)].some(isInspector);
+}
+
+/** Points for a horizontal split of `shares`, no pane under its minimum: the dock's six panels, a column each, all fit. */
+const columnPoints = (shares: readonly number[]): SplitConfig['splitPoints'] =>
+	pointsOf(atLeast(shares, MIN_SHARE.horizontal) ?? shares);
+
+/** `config` with a group of `tabs` on its right at `share` of its width, the rest keeping their proportions. */
+function onTheRight(
+	config: LayoutConfig,
+	tabs: readonly PanelId[],
+	share: (typeof INSPECTOR_SHARE)[DatasetKind],
+): LayoutConfig {
+	const group = tabGroup([...tabs]);
+	const { root } = config;
+	if (root === undefined) return { ...config, root: group };
+	const columns = isSplit(root) && root.direction === 'horizontal' ? root : null;
+	const width = columns ? share.beside : share.alone;
+	return {
+		...config,
+		root: {
+			direction: 'horizontal',
+			views: columns ? [...columns.views, group] : [root, group],
+			splitPoints: columnPoints([
+				...(columns ? sharesOf(columns) : [1]).map((s) => s * (1 - width)),
+				width,
+			]),
+		},
+	};
+}
+
+/** Where the closed inspector stood (`place`), with any of `tabs` closed before the last of them back beside it; null
+ *  where none of them stands in it. */
+function wholePlace(place: LayoutConfig, tabs: readonly PanelId[]): LayoutConfig | null {
+	const stood = tabsOf(place.root);
+	const beside = tabs.find((id) => stood.includes(id));
+	if (beside === undefined || place.root === undefined) return null;
+	const missing = tabs.filter((id) => !stood.includes(id));
+	if (missing.length === 0) return place;
+	return {
+		...place,
+		root: mapGroups(place.root, (g) => {
+			if (!g.tabs.includes(beside)) return g;
+			const all = withOutTabs(tabs, g.tabs, new Set(missing)) as TabGroupConfig['tabs'];
+			return { tabs: all, activeTabIndex: all.indexOf(g.tabs[g.activeTabIndex]!) };
+		}),
+	};
+}
+
+/** The closed inspector opened: where it stood (`place`, `closeInspector`), the tab that was in front there in front
+ *  again unless `front` is asked for; else on the right, `frontOf` its kind in front. A maximized panel stays maximized over
+ *  it. */
+function openInspector(
+	{ layout, home }: Arranged,
+	kind: DatasetKind,
+	place: LayoutConfig | null,
+	front?: PanelId,
+): Arranged {
+	const tabs = inspectorOf(kind);
+	const now = homeOf(layout, home);
+	const stood = place === null ? null : wholePlace(place, tabs);
+	const back = stood === null ? null : carriedInto(stood, now, tabs);
+	const max = now.maximizedView;
+	let next = unmaximized(back ?? onTheRight(unmaximized(now), tabs, INSPECTOR_SHARE[kind]));
+	const shows = shownPanels(next);
+	if (front !== undefined) next = revealPanel(next, front);
+	else if (back === null || !tabs.some((id) => shows.includes(id)))
+		next = revealPanel(next, frontOf(kind));
+	return withOut(max === undefined ? next : { ...next, maximizedView: max }, layout.popouts ?? []);
+}
+
+/**
+ * Something was selected: the inspector shows it. Closed, it opens (`openInspector`); open with a tab in front, nothing
+ * moves, whichever tab the reader chose; open behind other tabs, it is brought in front. Under a maximized panel only a
+ * closed one changes, to be there once the panel is restored.
+ */
+export function inspect(
+	at: Arranged,
+	kind: DatasetKind,
+	place: LayoutConfig | null = null,
+): Arranged {
+	const open = openPanels(at.layout);
+	const tabs = inspectorOf(kind).filter((id) => open.has(id));
+	if (tabs.length === 0) return openInspector(at, kind, place);
+	const shows = shownPanels(at.layout);
+	if (at.layout.maximizedView !== undefined || tabs.some((id) => shows.includes(id))) return at;
+	return {
+		...at,
+		layout: revealPanel(at.layout, tabs.includes(frontOf(kind)) ? frontOf(kind) : tabs[0]!),
+	};
+}
+
+const holdsMain = (node: NodeConfig): boolean => !isSplit(node) && node.tabs.includes('results');
+
+/** `node` with `group` in a column of its own right of the main panel, sharing its room, `share` of it the main panel's. */
+function besideMain(node: NodeConfig, group: TabGroupConfig, share: number): NodeConfig {
+	if (holdsMain(node))
+		return { direction: 'horizontal', views: [node, group], splitPoints: [share] };
+	if (!isSplit(node)) return node;
+	const at = node.direction === 'horizontal' ? node.views.findIndex(holdsMain) : -1;
+	if (at === -1)
+		return {
+			...node,
+			views: node.views.map((v) => besideMain(v, group, share)) as SplitConfig['views'],
+		};
+	const shares = sharesOf(node);
+	const room = shares[at]!;
+	return {
+		direction: 'horizontal',
+		views: node.views.toSpliced(at + 1, 0, group) as SplitConfig['views'],
+		splitPoints: columnPoints(shares.toSpliced(at, 1, room * share, room * (1 - share))),
+	};
+}
+
+/** The closed view `id` opened in `config` (every panel docked): in the group holding `beside`, or, asked for from
+ *  nowhere, with the views open already. The first view opens in a column beside the main panel, from its own group's
+ *  control too, never over what it is a view of. */
+function openView(
+	config: LayoutConfig,
+	id: PanelId,
+	share: number,
+	beside: Id | undefined,
+): LayoutConfig {
+	const { root } = config;
+	if (root === undefined) return openPanel(config, id);
+	const groups = groupsOf(root);
+	const views = groups.find((g) => VIEW_PANELS.some((view) => g.tabs.includes(view)));
+	const from = beside === undefined ? views : groupOf(root, beside);
+	if (from !== undefined && (views !== undefined || !holdsMain(from)))
+		return openPanel(config, id, from.tabs[0]);
+	return groups.some(holdsMain)
+		? { ...config, root: besideMain(root, tabGroup([id]), share) }
+		: openPanel(config, id, beside);
+}
+
+/**
+ * Bring `id` in front, as the sidebar's rows, the dock's menu and a link do: a closed one is opened, one of the
+ * inspector's in its place (beside its other tab where that is open), a view as `openView` says, the main panel as a tab
+ * of the group holding `beside`, else of the first.
+ */
+export function bring(
+	at: Arranged,
+	id: PanelId,
+	kind: DatasetKind,
+	{ place = null, beside }: { place?: LayoutConfig | null; beside?: Id | undefined } = {},
+): Arranged {
+	if (openPanels(at.layout).has(id)) return { ...at, layout: revealPanel(at.layout, id) };
+	const layout = unmaximized(at.layout);
+	const now = homeOf(layout, at.home);
+	const out = layout.popouts ?? [];
+	if (VIEW_PANELS.includes(id)) return withOut(openView(now, id, MAIN_SHARE[kind], beside), out);
+	if (!inspectorOf(kind).includes(id)) return withOut(openPanel(now, id, beside), out);
+	const other = INSPECTOR.find((tab) => tabsOf(now.root).includes(tab));
+	return other === undefined
+		? openInspector({ ...at, layout }, kind, place, id)
+		: withOut(openPanel(now, id, other), out);
+}
+
+/** Close `ids` wherever they are. `place` is where the inspector stood, when this closed the last of it: what
+ *  `openInspector` opens it at again. */
+export function closePanels(
+	{ layout, home }: Arranged,
+	ids: readonly Id[],
+): { layout: LayoutConfig; place: LayoutConfig | null } {
+	const next = ids.reduce(closePanel, layout);
+	const was = [...openPanels(layout)].some(isInspector);
+	const is = [...openPanels(next)].some(isInspector);
+	return { layout: next, place: was && !is ? unmaximized(homeOf(layout, home)) : null };
 }
 
 /** The three outcomes of reading a stored layout. `unreadable` means one exists and could not be

@@ -3,6 +3,10 @@
 	 * The dataset page's dock: `horizon-layout` over the workbench's panels, with the controls the library
 	 * leaves to its host — close a tab, open a closed panel, maximize and restore, pop out.
 	 *
+	 * The inspector (the Player and Row panels, `layout.ts`) opens on the right when something is selected
+	 * (`dockControl.inspect`) and has a close button of its own in its group's controls; closed, it is opened again where it
+	 * stood. Opening or closing it leaves the reader where they were in every other panel (`panel-place.ts`).
+	 *
 	 * Every panel the workbench has is reached from the one "open a panel" menu on each group, and from
 	 * the sidebar's rows of the dataset, which bring it in front as that menu does (`dockControl.reveal`). The menu
 	 * also opens the dataset's description (`describe`), which no panel holds. Sending to a project is no menu item: it is
@@ -19,7 +23,15 @@
 	import { HorizonLayout, type Id, type LayoutConfig, type View } from 'horizon-layout';
 	import { onMount, tick } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { Check, ExternalLink, Maximize2, Minimize2, Plus, X } from '@lucide/svelte';
+	import {
+		Check,
+		ExternalLink,
+		Maximize2,
+		Minimize2,
+		PanelRightClose,
+		Plus,
+		X,
+	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import { GatedAction } from '@ui-kit/core/gated-action';
@@ -39,23 +51,27 @@
 	import TreePanel from './panels/TreePanel.svelte';
 	import UnavailablePanel from './panels/UnavailablePanel.svelte';
 	import {
+		INSPECTOR,
 		PANELS,
-		closePanel,
+		bring,
+		closePanels,
 		closedPanels,
 		dockBack,
+		inspect,
 		isPanelId,
 		maximizePanel,
-		openPanel,
 		panelTitle,
 		popOut,
-		revealPanel,
 		shownPanels,
+		type Arranged,
+		type DatasetKind,
 		type PanelId,
 	} from './layout.ts';
+	import { keepPlaces } from './panel-place.ts';
 
 	/**
-	 * `plain`: the dataset carries no workbench descriptor, so its results and player are the plain
-	 * table's rows and the row opened (`#lib/plain/plain.svelte.ts`), and its Atlas, Graph and Tree are the
+	 * `kind`: what the dataset holds, which the inspector's tabs and width are fitted to. `plain`: it carries no workbench
+	 * descriptor, so its results are the plain table's rows (`#lib/plain/plain.svelte.ts`), and its Atlas, Graph and Tree are the
 	 * person's to set up from the table's columns: the menu offers one not yet set up as "Set up…".
 	 * `gates`: which panels the dataset can feed (`pane-capabilities`); one it cannot is listed in the menu
 	 * disabled with its reason, and shows that reason inside where a saved view or a link opened it.
@@ -63,23 +79,27 @@
 	 * use it; null while the page has no facts. `ondescribe` opens it.
 	 * `home`: while any panel is popped out, the arrangement with every one of them docked (`layout.ts`), which their
 	 * return and what the page stores are made from; null while none is.
+	 * `place`: where the inspector stood when it was closed, which it opens at again; null while that is not known.
 	 */
 	let {
 		layout = $bindable(),
 		home = $bindable(null),
-		plain = false,
+		place = $bindable(null),
+		kind,
 		gates,
 		describe = null,
 		ondescribe,
 	}: {
 		layout: LayoutConfig;
 		home?: LayoutConfig | null;
-		plain?: boolean;
+		place?: LayoutConfig | null;
+		kind: DatasetKind;
 		gates: PanelGates;
 		describe?: { title: string; unavailable: string | null } | null;
 		ondescribe?: () => void;
 	} = $props();
 
+	const plain = $derived(kind === 'plain');
 	const titleOf = (id: Id): string => panelTitle(id, plain);
 
 	const closed = $derived(closedPanels(layout));
@@ -92,12 +112,44 @@
 	const menuId = $props.id();
 	const maximized = $derived(layout.maximizedView);
 
-	function close(id: Id): void {
-		layout = closePanel(layout, id);
+	/** The dock's frame, where the panels shown in this window are. */
+	let frame = $state<HTMLElement | undefined>();
+
+	function arrange(next: Arranged): void {
+		({ layout, home } = next);
 	}
 
-	function openPanelBeside(id: PanelId, beside?: Id): void {
-		layout = openPanel(layout, id, beside);
+	/** Make `change` to the arrangement, the reader left where they are in every panel it does not close. */
+	async function around(change: () => void): Promise<void> {
+		const back = frame ? keepPlaces(frame) : null;
+		change();
+		await tick();
+		back?.();
+	}
+
+	/** Close `ids`; the control that did it is gone with them, so the focus goes to the panel that lists what was open. */
+	async function close(ids: readonly Id[]): Promise<void> {
+		await around(() => {
+			const closed = closePanels({ layout, home }, ids);
+			layout = closed.layout;
+			if (closed.place !== null) place = closed.place;
+		});
+		if (document.activeElement !== document.body) return;
+		const left = frame?.querySelector<HTMLElement>(
+			'[data-dock-panel="results"], [data-dock-panel]',
+		);
+		left?.focus({ preventScroll: true });
+	}
+
+	/** Something was selected: the inspector shows it, and the focus stays on what was selected. */
+	async function inspectSelected(): Promise<void> {
+		const next = inspect({ layout, home }, kind, place);
+		if (next.layout !== layout) await around(() => arrange(next));
+	}
+
+	/** Bring `id` in front, open or closed, asked for from the group holding `beside` (`bring`). */
+	function reveal(id: PanelId, beside?: Id): void {
+		arrange(bring({ layout, home }, id, kind, { place, beside }));
 	}
 
 	function maximize(id: Id): void {
@@ -112,27 +164,20 @@
 		act?.();
 	}
 
-	/** Bring an open panel in front, from the menu. */
-	function reveal(id: PanelId): void {
-		layout = revealPanel(layout, id);
-	}
-
 	const shown = $derived(new Set(shownPanels(layout)));
 
 	// The panels ask the dock to bring another in front (`dock-control.svelte.ts`) while it is mounted.
-	/** The dock's frame, where the panels shown in this window are. */
-	let frame = $state<HTMLElement | undefined>();
-
 	/** Bring `id` in front and give it the focus, once it is drawn: what a sidebar row does. */
 	async function focusPanel(id: PanelId): Promise<void> {
-		layout = revealPanel(layout, id);
+		reveal(id);
 		await tick();
 		frame?.querySelector<HTMLElement>(`[data-dock-panel="${id}"]`)?.focus();
 	}
 
 	onMount(() =>
 		dockControl.attach({
-			reveal: (id) => (layout = revealPanel(layout, id)),
+			reveal: (id) => reveal(id),
+			inspect: () => void inspectSelected(),
 			focus: (id) => void focusPanel(id),
 			maximized: () => layout.maximizedView,
 		}),
@@ -149,6 +194,7 @@
 	const views = new SvelteMap<Id, View>([
 		['results', { title: titleOf('results'), snippet: results, tabControls: [closeTab] }],
 		['player', { title: titleOf('player'), snippet: player, tabControls: [closeTab] }],
+		['row', { title: titleOf('row'), snippet: row, tabControls: [closeTab] }],
 		['atlas', { title: titleOf('atlas'), snippet: atlas, tabControls: [closeTab] }],
 		['graph', { title: titleOf('graph'), snippet: graph, tabControls: [closeTab] }],
 		['tree', { title: titleOf('tree'), snippet: tree, tabControls: [closeTab] }],
@@ -175,7 +221,16 @@
 {/snippet}
 {#snippet player()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="player" {@attach hiddenUntilStyled}>
-		{#if plain}<RowPanel />{:else}<PlayerPanel />{/if}
+		{#if gates.player !== null}
+			<UnavailablePanel title={titleOf('player')} reason={gates.player} {plain} />
+		{:else}
+			<PlayerPanel />
+		{/if}
+	</div>
+{/snippet}
+{#snippet row()}
+	<div class="dock-panel" tabindex="-1" data-dock-panel="row" {@attach hiddenUntilStyled}>
+		<RowPanel {plain} />
 	</div>
 {/snippet}
 {#snippet atlas()}
@@ -220,7 +275,7 @@
 		title="Close {titleOf(id)}"
 		onclick={(e) => {
 			e.stopPropagation();
-			close(id);
+			void close([id]);
 		}}
 	>
 		<X class="size-3" />
@@ -256,7 +311,7 @@
 
 {#snippet panelPicker(beside?: Id)}
 	<!-- Every panel is listed: an open one is brought in front, a closed one opens beside the panel whose
-	     control was used, and one the dataset cannot feed is listed disabled with its reason. -->
+	     control was used, or in its own place (`bring`), and one the dataset cannot feed is listed disabled with its reason. -->
 	<!-- The layout changes once the menu has finished closing: changed while it closes, the group holding the
 	     menu re-renders under it, and its dismissible layer reads its state after the menu was destroyed. -->
 	<DropdownMenu.Root onOpenChangeComplete={(isOpen) => isOpen || settleChosen()}>
@@ -279,10 +334,7 @@
 				{@const why = gates[panel.id]}
 				{@const open = !closed.includes(panel.id)}
 				{#if why === null}
-					<DropdownMenu.Item
-						onSelect={() =>
-							(chosen = () => (open ? reveal(panel.id) : openPanelBeside(panel.id, beside)))}
-					>
+					<DropdownMenu.Item onSelect={() => (chosen = () => reveal(panel.id, beside))}>
 						<span class="flex-1">{titleOf(panel.id)}</span>
 						{#if needsSetup(panel.id)}
 							<span class="text-muted-foreground text-xs">Set up…</span>
@@ -343,6 +395,17 @@
 		>
 			<ExternalLink />
 		</Button>
+		{#if INSPECTOR.some((id) => id === active)}
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				aria-label="Close the inspector"
+				title="Close the inspector: it opens again on your next selection"
+				onclick={() => void close(INSPECTOR)}
+			>
+				<PanelRightClose />
+			</Button>
+		{/if}
 	</div>
 {/snippet}
 
@@ -377,7 +440,7 @@
 						action="Open {titleOf(id)}"
 						reason={gates[id] ?? ''}
 					>
-						<Button variant="outline" size="sm" onclick={() => openPanelBeside(id)}>
+						<Button variant="outline" size="sm" onclick={() => reveal(id)}>
 							<Plus />
 							{titleOf(id)}
 						</Button>

@@ -62,6 +62,11 @@ def _written_again(client: lance_namespace.LanceNamespace) -> None:
     lance.write_dataset(pa.Table.from_pylist([row], schema=entities.schema), entities.uri, mode="append")
 
 
+def _version_of(at: list[str], table: str) -> int:
+    """The version of ``table`` that ``at`` names."""
+    return int(next(v for v in at if v.startswith(f"{table}@")).split("@")[1])
+
+
 def _at(facts: dict[str, Any]) -> list[str]:
     return [f"{name}@{info['version']}@{info['committed_at']}" for name, info in facts["tables"].items()]
 
@@ -95,6 +100,10 @@ def _documents(client: TestClient, at: list[str] | None) -> object:
 
 def _document(client: TestClient, at: list[str] | None) -> object:
     return client.get(f"/api/documents/{NEW['doc_id']}", params=_params(at)).status_code
+
+
+def _row(client: TestClient, at: list[str] | None) -> object:
+    return client.get("/api/row", params={**_params(at), "key": [NEW["doc_id"], "0", "0"]}).status_code
 
 
 def _pages(client: TestClient, at: list[str] | None) -> object:
@@ -133,6 +142,7 @@ OLD_DOCUMENTS = sorted(d["doc_id"] for d in DOCUMENTS)
     [
         pytest.param(_documents, OLD_DOCUMENTS, sorted([*OLD_DOCUMENTS, NEW["doc_id"]]), id="documents"),
         pytest.param(_document, 404, 200, id="document"),
+        pytest.param(_row, 404, 200, id="row"),
         pytest.param(_pages, [], NEW["pages"], id="doc-chunks"),
         pytest.param(_topic_pages, PAGES, PAGES + 1, id="topics"),
         pytest.param(_entities, [], [ENTITY], id="graph"),
@@ -147,6 +157,15 @@ def test_each_described_door_answers_the_versions_the_request_names(
     at_new = door(corpus.client, corpus.new)
 
     assert (at_old, at_new, latest) == (old, new, new)
+
+
+def test_a_row_read_by_its_key_is_read_at_the_versions_named(corpus: Read) -> None:
+    """A row that both versions hold is answered as the version named holds it, and says which."""
+    key = {"key": [DOCUMENTS[0]["doc_id"], "0", "0"]}
+    read = [meta(read_table(corpus.client.get("/api/row", params={**_params(at), **key})), "page")["version"] for at in (corpus.old, corpus.new)]
+
+    assert read == [_version_of(corpus.old, "chunks"), _version_of(corpus.new, "chunks")]
+    assert read[0] != read[1]
 
 
 def test_the_descriptor_names_its_tables_at_the_versions_asked(corpus: Read) -> None:

@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, test, callsOf, person, signIn } from './session';
 import { storeReading } from './readings';
 import { EDGE } from './ports';
-import { footer, shown } from './panel';
+import { dockGroups, footer, shown } from './panel';
 import { versionAt } from './table-at';
 
 // A dataset with no workbench descriptor, in a source that is not a lakehouse: listed under its source as a
@@ -104,7 +104,56 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 	);
 });
 
-test('the Rows and the Row panels showing one page of a table hold one copy of it in the page’s store, and a revalidated read of it decodes nothing again', async ({
+test('a plain table opens on its rows alone; a row opened from the keyboard opens Row beside them, the reader left on the row where they were', async ({
+	page,
+	context,
+}) => {
+	// Short enough that the rows scroll.
+	await page.setViewportSize({ width: 1280, height: 320 });
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/archive~field%24survey');
+	const table = page.getByRole('region', { name: 'Rows' }).getByRole('table');
+	await expect(table.getByRole('row')).toHaveCount(5);
+	expect(await dockGroups(page)).toEqual([['Rows']]);
+
+	const last = table.getByRole('row').last();
+	await last.focus();
+	const scrolled = () => table.evaluate((el) => el.parentElement!.scrollTop);
+	await expect.poll(scrolled).toBeGreaterThan(0);
+	await page.keyboard.press('Enter');
+	await expect.poll(() => dockGroups(page)).toEqual([['Rows'], ['Row']]);
+	const row = page.getByRole('region', { name: 'Row', exact: true });
+	await expect(row.getByRole('term').first()).toHaveText(/^\s*n\s*int64\s*$/);
+	await expect(row.getByRole('button', { name: 'Copy note', exact: true })).toBeAttached();
+	await expect(last).toBeFocused();
+	await expect(last).toBeInViewport();
+	await expect.poll(scrolled).toBeGreaterThan(0);
+});
+
+test('a row’s blob cell is previewed through a signed link: a picture drawn, a recording playable', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/archive~field%24survey');
+	const table = page.getByRole('region', { name: 'Rows' }).getByRole('table');
+	const row = page.getByRole('region', { name: 'Row', exact: true });
+	await table.getByRole('row', { name: /salt in the harbour/ }).click();
+	const picture = row.getByRole('img', { name: 'image of row 0' });
+	await expect(picture).toHaveAttribute('src', /\/api\/signed-media\//);
+	await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(8);
+	await expect(row.getByText('image/png', { exact: true })).toBeVisible();
+
+	await table.getByRole('row', { name: /letters from the governor/ }).click();
+	const sound = row.locator('audio');
+	await expect(sound).toHaveAttribute('src', /\/api\/signed-media\//);
+	await expect
+		.poll(() => sound.evaluate((el: HTMLAudioElement) => el.readyState))
+		.toBeGreaterThanOrEqual(1);
+	await expect(row.getByRole('img', { name: /of row/ })).toHaveCount(0);
+});
+
+test('the page’s store holds one copy of a page of a table’s rows, and a revalidated read of it decodes nothing again', async ({
 	page,
 	context,
 }) => {
@@ -122,7 +171,7 @@ test('the Rows and the Row panels showing one page of a table hold one copy of i
 	await expect(page.getByRole('region', { name: 'Row', exact: true })).toContainText(
 		'salt in the harbour',
 	);
-	// Both panels read the page of rows (the Row panel takes its columns' kinds from it): one entry, held by both.
+	// The page of rows and the row opened from it: an entry each, both held.
 	const held = await storeReading(page);
 	expect(held.kinds['table-rows']).toBe(1);
 	expect(held.kinds['table-row']).toBe(1);
@@ -164,14 +213,17 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	await signIn(context, person('Barbara'));
 	await page.goto('/datasets/archive~field%24survey');
 
-	// The dock opens the rows and the row alone; every view its columns could feed is offered to set up.
-	await expect(page.getByRole('tab')).toHaveCount(2);
+	// The dock opens the rows alone; every view its columns could feed is offered to set up.
+	await expect(page.getByRole('tab')).toHaveCount(1);
 	await page.getByRole('button', { name: 'Open a panel' }).first().click();
 	for (const view of ['Atlas', 'Graph', 'Tree']) {
 		await expect(page.getByRole('menuitem', { name: new RegExp(`^${view}`) })).toHaveText(
 			`${view} Set up…`,
 		);
 	}
+	await expect(page.getByRole('menuitem', { name: 'Player' })).toHaveAccessibleDescription(
+		'nothing describes this table’s media to a player, and Row shows a row’s own pictures and sound',
+	);
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('menu')).toHaveCount(0);
 	await page.getByRole('table').getByRole('row').nth(1).click();
@@ -1210,7 +1262,7 @@ test('a plain dataset opened again from its link starts afresh: the sort and the
 	await expect(table.getByRole('row')).toHaveCount(5);
 	await expect(sorted).not.toHaveAttribute('aria-sort', 'ascending');
 	await expect(footer(page, 'Row')).toHaveCount(0);
-	await expect(page.getByText('Choose a row to see it in full.')).toBeVisible();
+	await expect(page.getByText('Select a row to see each of its values here.')).toBeVisible();
 });
 
 test('a dataset opened again after a write opens with its default view', async ({

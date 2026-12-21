@@ -119,6 +119,19 @@ export function plainPanes(columns: readonly PlainColumn[], readOnly: string | n
 	};
 }
 
+/** The part of `DatasetView` that says what media its items have. */
+export interface MediaCapabilities {
+	mediaKind: 'image' | 'audio' | 'video' | 'none';
+	hasCapability(name: string): boolean;
+}
+
+/** Whether a described dataset's items have media to show, from what it declares: a document's media, or a frame per
+ *  item (`frames`). A dataset with neither (a corpus of texts) has nothing for a player, and its inspector opens on its
+ *  row. */
+export function itemsHaveMedia(view: MediaCapabilities): boolean {
+	return view.mediaKind !== 'none' || view.hasCapability('frames');
+}
+
 /**
  * The dock panels a dataset can feed, and why each other one cannot: the one place a panel's gate is
  * decided, read by the dock's "open a panel" menu (an unavailable panel is listed disabled with this
@@ -130,7 +143,7 @@ export function plainPanes(columns: readonly PlainColumn[], readOnly: string | n
  * the names the viewer itself reads: `graph` is the capability its graph door looks up, `topics` the one its
  * topics door looks up, and the atlas gates on the declared spaces its atlas door draws.
  */
-export type DockPanel = 'results' | 'player' | 'atlas' | 'graph' | 'tree';
+export type DockPanel = 'results' | 'player' | 'row' | 'atlas' | 'graph' | 'tree';
 
 /** A panel's gate: null when the dataset can feed it, else why not. */
 export type PanelGates = Readonly<Record<DockPanel, string | null>>;
@@ -238,10 +251,21 @@ export function panelGates(
 		limits?: SetupLimits;
 	} = {},
 ): PanelGates {
-	if (plain) return { results: null, player: null, ...plainGates(columns, limits) };
+	if (plain) {
+		const player =
+			'nothing describes this table’s media to a player, and Row shows a row’s own pictures and sound';
+		return { results: null, player, row: null, ...plainGates(columns, limits) };
+	}
 	if (view === null) {
 		const reading = 'the dataset is still being read';
-		return { results: null, player: null, atlas: reading, graph: reading, tree: reading };
+		return {
+			results: null,
+			player: null,
+			row: null,
+			atlas: reading,
+			graph: reading,
+			tree: reading,
+		};
 	}
 	const atlas =
 		rowTable === null
@@ -250,6 +274,7 @@ export function panelGates(
 	return {
 		results: null,
 		player: null,
+		row: null,
 		atlas: atlas
 			? null
 			: view.atlasSpaces.length === 0

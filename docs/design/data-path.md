@@ -359,6 +359,7 @@ Common rules:
 | `GET /api/rows`, `GET /api/documents`, `GET /api/documents/{doc}` | one stream of hits or documents; a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`) and `cut_at` (the characters a text cell is cut to) |
 | `GET /api/doc-chunks/{doc}`, then `GET /api/doc-chunks/{doc}/{chunk}` | the manifest of the document's rows (§8), then each chunk: the document's rows in it ordered by the declared start, with `alignments`; `doc_id` in the metadata of both |
 | `GET /api/datasets/{id}/tables/{t}/rows`, `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and `_score` or `_distance` for a search or a ranking; a plain binary column, and in a page a vector (its dimension is its column's), is not read and answered as nulls of its own type; `page` (JSON: `table`, `qualified`, `version`, `columns`, `total`, `offset`, `limit`, `max_offset`, `unread`, the columns not read, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
+| `GET /api/row?key=…` | a described dataset's one row by its key (a value per key field, repeated): the row's detail as above, from the declared search's row table, or the document's row where that holds none by the key; `page.table` names which |
 | `GET /api/pages` | one stream: `id`, `source_uri`, `stage` with the table's types, `size` (`int64`), `has_payload` (`bool`, null where unknowable); `dataset` in the metadata |
 | `GET /api/diarization/{doc}` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
 | `GET /api/datasets/{id}/documents/{doc}/peaks` | one row: `duration`, `decoded`, `floor_db` (`float64`), `sample_rate` (`int32`) and `samples_per_bucket` (`int64`), the stream's samples a second and the samples one bucket spans, counted from 0 on the media's own clock (both 0 with no sound; the bucket is the fewest whole samples that keep the recording, and a second more than its header says, within 360,000 buckets, never under a millisecond's, so an hour has just under 100 buckets a second and anything under six minutes 1,000), `audio` (`bool`), `cut` (dictionary, null when whole), `levels` (`binary`, three bytes a bucket) |
@@ -788,7 +789,7 @@ Not covered:
 
 Pinned by `frontend/packages/explorer-api/src/store.test.ts` (the eviction order; an admitted entry kept until its first
 hold or its claim lapses; a layer moved with no row copied), `frontend/app/src/lib/reads.test.ts` (a failed read no view
-watches is not kept), `frontend/app/e2e/plain.spec.ts` ("the Rows and the Row panels … hold one copy …, and a revalidated
+watches is not kept), `frontend/app/e2e/plain.spec.ts` ("the page’s store holds one copy of a page …, and a revalidated
 read of it decodes nothing again"), `frontend/app/e2e/canvas.spec.ts`
 ("the item's labels are one layer of the page's store …") and the `since` read in
 `services/annotator/tests/test_annotate_versions.py`.

@@ -7,7 +7,9 @@ pattern and renders identity predicates through here, so no service imports anot
 import re
 from collections.abc import Sequence
 
-from workbench.exceptions import ValidationError
+import pyarrow as pa
+
+from workbench.exceptions import UnprocessableError, ValidationError
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.predicate import and_, eq
 
@@ -45,4 +47,37 @@ def chunk_key_filter(declared: Declared, doc_id: str, rest: Sequence[int]) -> st
     # strict=False: pairs positionally, tolerating identities with fewer
     # non-doc key fields than the legacy 3-segment route shape provides.
     clauses.extend(eq(field, int(value)) for field, value in zip(others, rest, strict=False))
+    return and_(*clauses)
+
+
+def doc_of_key(declared: Declared, key: Sequence[str]) -> str:
+    """The doc key of a row's ``key`` (a value per identity key field, in the descriptor's order), validated.
+
+    Raises:
+        UnprocessableError: Another number of values than the key has fields.
+        ValidationError: The doc key is not one the descriptor's pattern admits.
+    """
+    fields = declared.identity.key_fields
+    if len(key) != len(fields):
+        raise UnprocessableError(f"a row's key here is {', '.join(fields)}: {len(fields)} values, not {len(key)}")
+    return validate_doc_key(declared, key[fields.index(declared.identity.doc_key)])
+
+
+def row_key_filter(declared: Declared, schema: pa.Schema, key: Sequence[str]) -> str:
+    """SQL predicate for the one row ``key`` names, each value, text as an address carries it, read as its column's own
+    type in ``schema`` (an integer, else text).
+
+    Raises:
+        UnprocessableError: Another number of values than the key has fields, or text for an integer.
+        ValidationError: The doc key is not one the descriptor's pattern admits.
+    """
+    doc_of_key(declared, key)
+    clauses: list[str] = []
+    for field, value in zip(declared.identity.key_fields, key, strict=True):
+        if not pa.types.is_integer(schema.field(field).type):
+            clauses.append(eq(field, value))
+        elif re.fullmatch(r"-?[0-9]{1,18}", value):
+            clauses.append(eq(field, int(value)))
+        else:
+            raise UnprocessableError(f"{field} is an integer, not {value!r}")
     return and_(*clauses)

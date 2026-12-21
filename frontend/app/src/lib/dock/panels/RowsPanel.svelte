@@ -5,7 +5,7 @@
 	 * full-text index, and the rows ranked by similarity to one where a vector column carries a vector
 	 * index (`#lib/plain/plain.svelte.ts`), or the rows a Graph or Tree node stands for, read from the
 	 * node's own door (the rows the node's count counted, in the table's order, from the same read). Each
-	 * cell is written by its column's kind; a row opens in the Row panel. What the table cannot do stays on
+	 * cell is written by its column's kind; a row opens in the inspector's Row panel. What the table cannot do stays on
 	 * screen, disabled, with the reason.
 	 */
 	import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search } from '@lucide/svelte';
@@ -17,6 +17,7 @@
 	import { cellText, numeric, PAGE_CHARS } from '#lib/plain/cells.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import { plain } from '#lib/plain/plain.svelte.ts';
+	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import { extentCut, range, type FooterFields } from '#lib/dock/panel-footer.ts';
@@ -89,6 +90,7 @@
 		if (!page) return;
 		const { table, version, committed_at, qualified } = page;
 		plain.opened = { table, rowid, version, committed_at, qualified };
+		dockControl.inspect();
 	}
 
 	const first = $derived(page && page.rows.length > 0 ? page.offset + 1 : 0);
@@ -315,7 +317,8 @@
 							<tr
 								class={[
 									'border-border/60 hover:bg-muted/60 focus-visible:ring-ring/50 cursor-pointer border-b outline-none focus-visible:ring-2 focus-visible:ring-inset',
-									plain.opened?.rowid === row.rowid && 'bg-muted',
+									plain.opened?.rowid === row.rowid &&
+										'bg-primary/15 [box-shadow:inset_3px_0_0_0_var(--color-primary)]',
 								]}
 								tabindex="0"
 								aria-selected={plain.opened?.rowid === row.rowid}

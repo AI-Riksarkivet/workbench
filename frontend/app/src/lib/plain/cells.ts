@@ -15,6 +15,8 @@ import type { ColumnView } from '#lib/api/datasets.api.ts';
 export const PAGE_CHARS = 240;
 /** How many a row's detail shows (`viewer.services.plain_rows.DETAIL_CHARS`). */
 export const DETAIL_CHARS = 65536;
+/** How many items of a list a read takes (`viewer.services.plain_rows.LIST_ITEMS`). */
+const LIST_ITEMS = 50;
 /** How many of a vector's values a cell shows. */
 const VECTOR_HEAD = 6;
 
@@ -74,6 +76,33 @@ export function cellText(
 		default:
 			return typeof value === 'object' ? json(value) : String(value);
 	}
+}
+
+/** One cell of a row's detail: its text, null for a null cell, and what of the value the text leaves out, null when it is
+ *  whole. */
+export interface CellDetail {
+	text: string | null;
+	cut: string | null;
+}
+
+/** One cell as a row's detail shows it (`cellText` at {@link DETAIL_CHARS}), saying what was cut. */
+export function cellDetail(
+	column: Pick<ColumnView, 'kind' | 'dim'>,
+	value: unknown,
+	unread: boolean,
+): CellDetail {
+	if (unread) return { text: cellText(column, null, DETAIL_CHARS, true), cut: 'not read here' };
+	if (value === null || value === undefined) return { text: null, cut: null };
+	const text = cellText(column, value, DETAIL_CHARS);
+	const items = Array.isArray(value) ? value.length : 0;
+	let cut: string | null = null;
+	if (column.kind === 'vector')
+		cut = items > VECTOR_HEAD ? `the first ${VECTOR_HEAD} of ${items} values` : null;
+	else if (text.length > DETAIL_CHARS)
+		cut = `the first ${DETAIL_CHARS.toLocaleString('en')} characters`;
+	else if (column.kind === 'json' && items >= LIST_ITEMS)
+		cut = `the first ${LIST_ITEMS} items, the most a read takes`;
+	return { text, cut };
 }
 
 /** Whether a kind is right-aligned in a table, as numbers are. */

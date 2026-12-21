@@ -26,6 +26,16 @@ const CUTS: readonly string[] = ['bytes', 'length', 'time'];
 export const TILE_COLUMNS = 4096;
 /** The pitch bands a column holds (`workbench.derived_media.SPECTRUM_BANDS`). */
 export const BANDS = 96;
+
+/**
+ * The band under the pointer at `y` (CSS pixels, from the strip's top) in a lane `height` tall from `top`, at `ratio`
+ * device pixels a CSS pixel: the band drawn in the device pixel the pointer is in, which the strip's shader chooses by
+ * that pixel's centre (`strip-wave.fragment.wgsl`), the lowest band at the lane's foot.
+ */
+export function bandUnder(y: number, top: number, height: number, ratio: number): number {
+	const centre = (Math.floor(y * ratio) + 0.5) / ratio;
+	return Math.min(BANDS - 1, Math.max(0, Math.floor(((top + height - centre) / height) * BANDS)));
+}
 /** The tile layers one strip holds: 64 of 96 × 4,096 bytes are 25.2 MB of texture, within the design's 64 MB. */
 export const TILE_LAYERS = 64;
 /** The tiles a view draws from at once, finest first (`SpectrogramTiles.tiles`): three of the level drawn at the widest

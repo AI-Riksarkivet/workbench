@@ -338,7 +338,7 @@ test('a viewer that cannot be reached is told apart from a dataset that does not
 
 	await page.unroute(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/);
 	await page.getByRole('button', { name: 'Try again' }).click();
-	await expect(page.getByRole('region', { name: 'Player' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
 });
 
 test('a /config.json the app cannot use is a 503 that says why, and calls no service', async ({

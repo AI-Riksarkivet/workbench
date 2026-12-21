@@ -1,13 +1,14 @@
 <script lang="ts">
 	/**
-	 * One dataset: a dock of the workbench's panels over it (Results, Player, Atlas, Graph, Tree), which the
+	 * One dataset: a dock of the workbench's panels over it (Results, Player, Row, Atlas, Graph, Tree), which the
 	 * sidebar lists (`dockRail`); its saved views are the picker the header shows beside its name (`ViewPicker`, through
 	 * `headerPart`), which says what an act on a view did; what kept one from happening, and what a view or a link
 	 * could not bring back, is said in the page's notice lines. The arrangement is the dataset's: restored once, autosaved after every change,
 	 * and can be saved as a named view with a plain table's set-ups and the rows it listed; where both are
 	 * kept is `#lib/dock/store.ts`'s decision alone (this browser, per person). A dataset opened with no
 	 * link that says otherwise opens with its default view, else its last arrangement, else the default
-	 * that fits it (`defaultLayout`): only the panels it can feed (`panelGates`).
+	 * that fits it (`defaultLayout`): its main panel and the views it can feed (`panelGates`). What is selected opens the
+	 * inspector, and so does a link that names a row.
 	 *
 	 * THE ADDRESS IS THE VIEW (`#lib/dock/link.ts`): the search, the topic, the row opened, the graph's
 	 * entity, a plain table's set-ups and the node its rows are filtered to, the panels shown and the one
@@ -46,14 +47,17 @@
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
 	import {
 		PANELS,
+		bring,
 		defaultLayout,
+		homeOf,
+		inspect,
+		inspecting,
 		isPanelId,
 		maximizePanel,
 		panelTitle,
-		revealPanel,
 		shownPanels,
-		homeOf,
-		type LayoutFit,
+		type Arranged,
+		type DatasetKind,
 	} from '#lib/dock/layout.ts';
 	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import { followLink } from '#lib/dock/follow-link.ts';
@@ -69,7 +73,7 @@
 	import { sharedViewsOf } from '#lib/dock/shared-views.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import { panelGates } from '#lib/explore/pane-capabilities.ts';
+	import { itemsHaveMedia, panelGates } from '#lib/explore/pane-capabilities.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
@@ -111,11 +115,14 @@
 			...(plain.facts ? { limits: plain.facts.setup_limits } : {}),
 		}),
 	);
-	/** What the default layout is fitted to: the dataset's shape and the panels it can feed. */
-	const fit = (): LayoutFit => ({
-		kind: isPlain ? 'plain' : view?.isPlayable && view.hasTime ? 'time' : 'image',
-		gates,
-	});
+	/** What the dataset holds, which its default layout and its inspector are fitted to. */
+	const kind: DatasetKind = isPlain
+		? 'plain'
+		: view?.isPlayable && view.hasTime
+			? 'time'
+			: view !== null && !itemsHaveMedia(view)
+				? 'text'
+				: 'image';
 	/**
 	 * The link this page opened on, followed as the page mounts (`followDatasetLink`): the load only read it. Back or
 	 * Forward to an entry whose address this page wrote (a shallow entry) loads the page at the address it first opened
@@ -140,17 +147,22 @@
 		untrack(() => followDatasetLink(data, link));
 	});
 
-	/** `base` with the panels a link named brought in front, and the one it maximized maximized. */
-	function withLink(base: LayoutConfig, link: DockLink = opened): LayoutConfig {
+	/** `base` with the panels a link named brought in front, the inspector open where it named a row or a document, and the
+	 *  panel it maximized maximized. */
+	function withLink(base: Arranged, link: DockLink = opened): Arranged {
 		let next = base;
-		for (const panel of link.panels) next = revealPanel(next, panel);
-		return link.max === null ? next : maximizePanel(next, link.max);
+		for (const panel of link.panels) next = bring(next, panel, kind, { place });
+		if (!isPlain && (link.row !== null || link.doc !== null)) next = inspect(next, kind, place);
+		return link.max === null ? next : { ...next, layout: maximizePanel(next.layout, link.max) };
 	}
 
 	let layout = $state<LayoutConfig | null>(null);
 	/** The arrangement with every popped-out panel docked while any is out (`homeOf`): what is stored and saved as a
 	 *  view, since a popout window closes with its page. */
 	let home = $state.raw<LayoutConfig | null>(null);
+	/** Where the inspector stood in this arrangement when it was closed (`Dock.svelte`); another arrangement, a view's or a
+	 *  fresh one, has none. */
+	let place = $state.raw<LayoutConfig | null>(null);
 	let session = $state.raw<WorkbenchSession | null>(null);
 	/** Why the stored layout could not be read; while set, nothing is saved over it. */
 	let unreadable = $state<string | null>(null);
@@ -253,7 +265,7 @@
 			panelQuery: (panel) => {
 				if (layout === null || !isPanelId(panel))
 					return new URLSearchParams(location.search).toString();
-				const query = addressOf(revealPanel(layout, panel));
+				const query = addressOf(bring({ layout, home }, panel, kind, { place }).layout);
 				query.delete('view');
 				return query.toString();
 			},
@@ -298,12 +310,14 @@
 					if (wasRefused && read.status === 'ok') {
 						last = JSON.stringify(read.layout);
 						layout = read.layout;
+						place = null;
 					}
 				},
 				started: (started) => {
 					const read = started.restored;
 					unreadable = read.status === 'unreadable' ? read.detail : null;
-					layout = withLink(read.status === 'ok' ? read.layout : firstLayout());
+					const stored = read.status === 'ok' ? read.layout : firstLayout();
+					({ layout, home } = withLink({ layout: stored, home: null }));
 					session = started;
 					if (sharedOpening === null) applyDefault();
 					void sharedOpening?.then((result) => {
@@ -380,6 +394,7 @@
 			crossFilter.picturePlacement = held.placement;
 		}
 		layout = held.layout;
+		place = null;
 		return missing;
 	}
 
@@ -426,7 +441,7 @@
 	}
 
 	/** The first visit's arrangement. */
-	const firstLayout = (): LayoutConfig => defaultLayout(fit());
+	const firstLayout = (): LayoutConfig => defaultLayout({ kind, gates });
 
 	// A link to this same dataset (an in-app link, or Back and Forward to such a link's entry) does not remount
 	// the page: the panels it names are brought in front once it has landed. The page's own address writes are
@@ -437,7 +452,7 @@
 		if (navigation.type !== 'link' && navigation.type !== 'popstate') return;
 		if (!to || navigation.from === null || to.pathname !== location.pathname) return;
 		const link = readDockLink(to.searchParams);
-		if (layout !== null) layout = withLink(layout, link);
+		if (layout !== null) ({ layout, home } = withLink({ layout, home }, link));
 	});
 
 	// Another row opened than the one the task's link opened: the way back to the task goes.
@@ -473,9 +488,11 @@
 	/** The page's address for what is on screen with the dock showing `shown`: what the address effect writes, and
 	 *  what a panel's row in the sidebar links to (with that panel brought in front). */
 	function addressOf(shown: LayoutConfig): URLSearchParams {
-		const active = explore.active;
+		// A row is part of the view while something shows it: with the inspector closed, a link does not open it.
+		const showing = inspecting(shown);
+		const active = showing ? explore.active : null;
 		/** A row a link opened that still waits for its search keeps its place in the address. */
-		const linked = active === null ? explore.linked : null;
+		const linked = showing && active === null ? explore.linked : null;
 		const time = active && view?.hasTime ? view.time(active) : null;
 		const searched = !isPlain && explore.mapSelection === null;
 		// The address as it is now (a shallow replace is not a navigation), not as the page opened.
@@ -543,6 +560,7 @@
 		unreadable = null;
 		last = JSON.stringify(fresh);
 		layout = fresh;
+		place = null;
 		void views?.refresh();
 	}
 </script>
@@ -624,7 +642,8 @@
 			<Dock
 				bind:layout
 				bind:home
-				plain={isPlain}
+				bind:place
+				{kind}
 				{gates}
 				describe={describeItem}
 				ondescribe={() => (describing.open = id)}

@@ -5,6 +5,9 @@
 	 * and fetches nothing. On a stamped dataset it also says that a set-up from picked columns is no way
 	 * round it: set-ups apply to a table with no workbench descriptor.
 	 */
+	import { CircleSlash } from '@lucide/svelte';
+	import * as Empty from '@ui-kit/core/empty';
+
 	let {
 		title,
 		reason,
@@ -13,18 +16,20 @@
 	const id = $props.id();
 </script>
 
-<section
-	class="flex h-full flex-col items-center justify-center gap-1 p-6 text-center"
-	aria-labelledby="unavailable-{id}"
->
-	<h2 id="unavailable-{id}" class="text-sm font-medium">No {title.toLowerCase()} here</h2>
-	<p class="text-muted-foreground max-w-sm text-xs">
-		{title} is not available: {reason}. Close this panel, or open a dataset that declares it.
-	</p>
-	{#if !plain}
-		<p class="text-muted-foreground max-w-sm text-xs">
-			Setting it up from picked columns applies to a table with no workbench descriptor; this
-			dataset has one, which declares what it draws.
-		</p>
-	{/if}
+<section class="flex h-full" aria-labelledby="unavailable-{id}">
+	<Empty.Root size="sm">
+		<Empty.Header>
+			<Empty.Media variant="icon"><CircleSlash /></Empty.Media>
+			<Empty.Title><h2 id="unavailable-{id}">No {title.toLowerCase()} here</h2></Empty.Title>
+			<Empty.Description>
+				{title} is not available: {reason}. Close this panel, or open a dataset that declares it.
+			</Empty.Description>
+			{#if !plain}
+				<Empty.Description>
+					Setting it up from picked columns applies to a table with no workbench descriptor; this
+					dataset has one, which declares what it draws.
+				</Empty.Description>
+			{/if}
+		</Empty.Header>
+	</Empty.Root>
 </section>

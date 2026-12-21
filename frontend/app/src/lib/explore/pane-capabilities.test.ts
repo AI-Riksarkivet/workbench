@@ -16,6 +16,7 @@ import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 
 import {
+	itemsHaveMedia,
 	panelGates,
 	plainGates,
 	panesFor,
@@ -191,9 +192,9 @@ const openable = (gates: PanelGates): ViewPanel[] => VIEW_PANELS.filter((p) => g
 const why = (gates: PanelGates, panel: ViewPanel): string | null => gates[panel];
 
 describe('the view panels follow what the dataset declares', () => {
-	it('feeds the results and the player always, and no view panel on a dataset that declares nothing', () => {
+	it('feeds the results and the inspector always, and no view panel on a dataset that declares nothing', () => {
 		const gates = panelGates(stamped());
-		expect([gates.results, gates.player]).toEqual([null, null]);
+		expect([gates.results, gates.player, gates.row]).toEqual([null, null, null]);
 		expect(openable(gates)).toEqual([]);
 	});
 
@@ -262,7 +263,7 @@ describe('a dataset shown as a plain table', () => {
 				col('embedding', 'fixed_size_list<item: float>[16]'),
 			],
 		});
-		expect(gates).toEqual({ results: null, player: null, atlas: null, graph: null, tree: null });
+		expect(openable(gates)).toEqual(['atlas', 'graph', 'tree']);
 		expect(plainGates([col('east', 'double'), col('north', 'float')]).atlas).toBeNull();
 		// A vector placed by its type alone: no two numeric columns stand in for it.
 		expect(
@@ -281,11 +282,30 @@ describe('a dataset shown as a plain table', () => {
 			plain: true,
 			columns: [col('n', 'int64'), col('when', 'timestamp[us]')],
 		});
-		expect([gates.results, gates.player]).toEqual([null, null]);
+		// Its rows and one of them are shown; nothing says what of them a player would play.
+		expect([gates.results, gates.row]).toEqual([null, null]);
+		expect(gates.player).toMatch(/Row shows a row’s own pictures and sound/);
 		expect(gates.atlas).toBe(
 			'a point is placed by two numeric columns or one vector column, and this table has one numeric column',
 		);
 		expect(gates.graph).toMatch(/fewer than two/);
 		expect(gates.tree).toMatch(/has neither/);
+	});
+});
+
+describe('whether a dataset’s items have media', () => {
+	it('is decided by what the descriptor declares: document media or frames', () => {
+		const declares = (
+			mediaKind: 'image' | 'audio' | 'video' | 'none',
+			capabilities: string[] = [],
+		) => ({
+			mediaKind,
+			hasCapability: (name: string) => capabilities.includes(name),
+		});
+		expect(itemsHaveMedia(declares('image'))).toBe(true);
+		expect(itemsHaveMedia(declares('audio'))).toBe(true);
+		expect(itemsHaveMedia(declares('none'))).toBe(false);
+		expect(itemsHaveMedia(declares('none', ['frames']))).toBe(true);
+		expect(itemsHaveMedia(declares('none', ['graph']))).toBe(false);
 	});
 });

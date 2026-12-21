@@ -1,6 +1,6 @@
 /**
  * What a panel may ask of the dock it sits in: bring another panel in front of the person (the tree's
- * topic lists its rows in the Results panel, the graph's clip plays in the Player), and whether a panel is
+ * topic lists its rows in the Results panel), show what was selected in it in the inspector, and whether a panel is
  * maximized (a maximized panel stands in for the page it replaced, so it shows what that page showed).
  * What the page around the dock may ask of it too: the sidebar's rows bring a panel in front and give it the focus.
  *
@@ -12,6 +12,7 @@ import type { PanelId } from './layout.ts';
 
 interface Attached {
 	reveal: (id: PanelId) => void;
+	inspect: () => void;
 	focus: (id: PanelId) => void;
 	maximized: () => Id | undefined;
 }
@@ -30,6 +31,12 @@ class DockControl {
 	/** Bring `id` in front: restore a maximized other panel, front its tab, or open it. */
 	reveal(id: PanelId): void {
 		this.#attached?.reveal(id);
+	}
+
+	/** Something was selected in a panel: the inspector shows it, opened where it is closed. Asked at the selection itself,
+	 *  so the same item selected again after the inspector was closed opens it again. The focus stays where it is. */
+	inspect(): void {
+		this.#attached?.inspect();
 	}
 
 	/** Bring `id` in front and give it the focus. */
