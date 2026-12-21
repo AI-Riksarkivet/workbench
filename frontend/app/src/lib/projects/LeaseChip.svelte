@@ -2,7 +2,7 @@
 	// A2's honest lease chip. The wall clock is part of the truth here: a lease that lapsed between
 	// server reminder ticks must read EXPIRED, never "held" — showing a corpse lease as held is how
 	// an annotator loses work to a reclaim they were never warned about.
-	import { Badge } from '@ui-kit/core/badge';
+	import { Chip } from '@ui-kit/core/chip';
 
 	import { wallClock } from './clock.svelte.ts';
 	import { leaseView, formatLease } from './lease.ts';
@@ -41,9 +41,10 @@
 		class="flex flex-col items-start gap-0.5"
 		title="{view.assignee}: the claim lapses unless it is renewed — {formatLease(view.secondsLeft)}"
 	>
-		<Badge variant={view.mine ? 'default' : 'secondary'}
-			>{view.mine ? 'yours' : personName(view.assignee, people)}</Badge
-		>
+		<Chip
+			tone={view.mine ? 'accent' : 'neutral'}
+			label={view.mine ? 'Yours' : personName(view.assignee, people)}
+		/>
 		<span class="text-muted-foreground text-xs whitespace-nowrap"
 			>{formatLease(view.secondsLeft)}</span
 		>
@@ -53,7 +54,7 @@
 		class="flex flex-col items-start gap-0.5"
 		title="{view.assignee}: assigned by a manager — the lease never expires"
 	>
-		<Badge variant="secondary">{personName(view.assignee, people)}</Badge>
+		<Chip label={personName(view.assignee, people)} />
 		<span class="text-muted-foreground text-xs">pinned</span>
 	</span>
 {:else if view.kind === 'expired'}
@@ -61,7 +62,7 @@
 		class="flex flex-col items-start gap-0.5"
 		title="the lease lapsed — this claim is gone; the task returns to the queue"
 	>
-		<Badge variant="destructive">{personName(view.assignee, people)}</Badge>
+		<Chip class="text-destructive" label={personName(view.assignee, people)} />
 		<span class="text-muted-foreground text-xs">expired</span>
 	</span>
 {/if}

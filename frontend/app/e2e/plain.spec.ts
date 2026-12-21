@@ -20,7 +20,7 @@ test('the dataset list groups the datasets by source and says what could not be 
 	await expect(archive).toContainText('Lance namespace');
 	await expect(archive).toContainText('read-only');
 	const survey = archive.getByRole('link', { name: /field\$survey/ });
-	await expect(survey).toContainText('table');
+	await expect(survey).toContainText('Table');
 	await expect(survey).toContainText('drafts could not be opened: the catalog lists it');
 	await expect(archive.getByRole('list', { name: 'Not listed' })).toContainText(
 		'sealed could not be read: catalog denied the request',

@@ -29,6 +29,7 @@
 		type SortingState,
 	} from '@ui-kit/core/data-table';
 	import { Badge } from '@ui-kit/core/badge';
+	import { Chip } from '@ui-kit/core/chip';
 	import { Button } from '@ui-kit/core/button';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { DateRangePicker } from '@ui-kit/core/date-range-picker';
@@ -74,6 +75,7 @@
 		ANNOTATOR_HINT,
 		EVENT_LABELS,
 		STATE_LABELS,
+		eventLabel,
 		taskStateVariant,
 		VERDICTS,
 	} from './presentation.ts';
@@ -441,7 +443,7 @@
 	function replicaLabel(task: TaskDetail): string | null {
 		if (!task.replica_of) return null;
 		const k = /-r(\d+)$/.exec(task.task_id)?.[1];
-		return k ? `replica ${k}/${consensusN}` : `replica of ${task.replica_of}`;
+		return k ? `Replica ${k}/${consensusN}` : `Replica of ${task.replica_of}`;
 	}
 	// What a row is: an item, or on a consensus project one of an item's replicas, each its own task and its own count.
 	const rows = $derived(consensusN > 1 ? 'replicas' : 'items');
@@ -655,7 +657,7 @@
 					{replicaLabel(task)}
 				</Badge>
 				{#if task.replica_of && adjudications[task.replica_of]?.task_id === task.task_id}
-					<Badge title="the manager's canonical pick for group {task.replica_of}">canonical</Badge>
+					<Badge title="the manager's canonical pick for group {task.replica_of}">Canonical</Badge>
 				{/if}
 			</span>
 		{/if}
@@ -664,7 +666,7 @@
 
 {#snippet stateCell(task: TaskDetail)}
 	<span class="inline-flex flex-wrap items-center gap-1">
-		<Badge variant={taskStateVariant(task.state)}>{task.state.replace('_', ' ')}</Badge>
+		<Badge variant={taskStateVariant(task.state)}>{STATE_LABELS[task.state]}</Badge>
 		<AutoMark acceptance={task.auto_acceptance} />
 	</span>
 {/snippet}
@@ -732,14 +734,12 @@
 	<!-- A SUGGESTED label, not an accepted one: `secondary` keeps a machine's guess from looking like someone's work. -->
 	<div class="flex flex-wrap gap-1">
 		{#each predictedLabels(task) as label (label)}
-			<Badge
-				variant="secondary"
+			<Chip
+				{label}
 				title="suggested{task.prediction?.[0]?.source
 					? ` (${task.prediction[0].source})`
 					: ''} — not reviewed"
-			>
-				{label}
-			</Badge>
+			/>
 		{/each}
 	</div>
 {/snippet}
@@ -835,7 +835,7 @@
 								} else void fire(task, event);
 							}}
 						>
-							{EVENT_LABELS[event] ?? event}
+							{eventLabel(event)}
 						</DropdownMenu.Item>
 					{/each}
 				</DropdownMenu.Content>
@@ -970,7 +970,7 @@
 							disabled={bulkBusy}
 							onclick={() => void bulkFire(action.event)}
 						>
-							{(EVENT_LABELS[action.event] ?? action.event).replace('…', '')}
+							{eventLabel(action.event).replace('…', '')}
 							{action.count}
 						</Button>
 					{/each}

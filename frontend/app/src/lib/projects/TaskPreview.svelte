@@ -6,8 +6,10 @@
 	// CONTROL surfaces, not the canvas — pixels come from the item, and the contract is what a
 	// template decides.
 	import { Badge } from '@ui-kit/core/badge';
+	import { Chip } from '@ui-kit/core/chip';
 	import { LinkHorizontal, Square, SquareDashed, Timer, Waypoints } from '@lucide/svelte';
 	import { previewModel } from './task-preview.ts';
+	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import type { TaskDraft } from './task-yaml.ts';
 
 	let { draft }: { draft: TaskDraft } = $props();
@@ -41,7 +43,7 @@
 						class="border-border bg-background inline-flex items-center gap-1 rounded border px-1.5 py-0.5"
 					>
 						<Icon class="size-3" />
-						{tool}
+						{shapeTypeLabel(tool)}
 					</span>
 				{/each}
 			</div>
@@ -63,7 +65,7 @@
 			<div class="flex flex-wrap items-center gap-1" data-testid="preview-tags">
 				<span class="text-muted-foreground w-16 shrink-0 text-xs">item tags</span>
 				{#each model.tags as tag (tag)}
-					<Badge variant="secondary">{tag}</Badge>
+					<Chip label={tag} />
 				{/each}
 			</div>
 		{/if}
@@ -85,7 +87,7 @@
 				<span class="text-muted-foreground w-16 shrink-0 text-xs">inspector</span>
 				{row.class}:
 				{#if row.transcribe}
-					<Badge variant="outline">transcription</Badge>
+					<Badge variant="outline">Transcription</Badge>
 				{/if}
 				{#each row.fields as field (field.name)}
 					<span class="border-border bg-background rounded border px-1.5 py-0.5">

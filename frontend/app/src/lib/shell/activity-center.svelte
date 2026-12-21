@@ -100,7 +100,7 @@
 					     button's corner, ringed in the page's colour, so the bell stays whole beside it. -->
 					<span
 						data-slot="activity-count"
-						class="bg-primary text-primary-foreground ring-background absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center px-1 text-xs leading-none tracking-normal normal-case ring-2"
+						class="bg-primary text-primary-foreground ring-background absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center px-1 text-xs leading-none ring-2"
 					>
 						<RollingDigits value={unread} format={badge} live={false} />
 					</span>

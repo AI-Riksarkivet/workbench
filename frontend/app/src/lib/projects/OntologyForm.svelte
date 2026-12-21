@@ -11,6 +11,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import { Input } from '@ui-kit/core/input';
+	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { Select } from '@ui-kit/core/select';
 
 	import { updateProjectOntology } from '#lib/api/projects.api.ts';
@@ -115,7 +116,7 @@
 			<Select
 				bind:value={shapeKind}
 				ariaLabel="Shape kind"
-				options={SHAPE_KINDS.map((kind) => ({ value: kind, label: kind }))}
+				options={SHAPE_KINDS.map((kind) => ({ value: kind, label: shapeTypeLabel(kind) }))}
 			/>
 		</label>
 		<label class="flex flex-col gap-1 text-sm">
@@ -124,7 +125,7 @@
 				bind:value={taskKind}
 				ariaLabel="Task type"
 				options={[
-					{ value: 'free', label: 'free (no task type)' },
+					{ value: 'free', label: 'Free (no task type)' },
 					...TASK_KINDS.map((kind) => ({ value: kind, label: kind })),
 				]}
 			/>

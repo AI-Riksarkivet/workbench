@@ -38,7 +38,7 @@ describe('which classes a grid labels', () => {
 			['map', 2, '#123456'],
 		]);
 		expect(split.canvas).toEqual([
-			{ name: 'stamp', why: 'bbox, polygon' },
+			{ name: 'stamp', why: 'Rectangle, Polygon' },
 			{ name: 'any', why: 'any shape' },
 			{ name: 'dated', why: 'a required attribute' },
 		]);

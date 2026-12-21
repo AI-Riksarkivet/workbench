@@ -55,9 +55,9 @@ test('the projects of the reader’s organisation are listed with their state an
 	await expect(page.getByRole('heading', { level: 1, name: 'Projects' })).toBeVisible();
 	const list = page.getByRole('list', { name: 'Projects of acme' });
 	await expect(
-		list.getByRole('link', { name: /Letters.*labeling.*1\/4 items finished/s }),
+		list.getByRole('link', { name: /Letters.*Labeling.*1\/4 items finished/s }),
 	).toBeVisible();
-	await expect(list.getByRole('link', { name: /Charters.*frozen/s })).toBeVisible();
+	await expect(list.getByRole('link', { name: /Charters.*Frozen/s })).toBeVisible();
 	await expect(page).toHaveTitle('Projects · workbench');
 	// Every in-app link carries the project it opens as the reader's (`?project=`).
 	await expect(list.getByRole('link', { name: /Letters/ })).toHaveAttribute(
@@ -138,18 +138,18 @@ test('a project is created from a template, its whole ontology in one document',
 		slug: 'portraits',
 		title: 'Portraits',
 	});
-	await expect(page.getByRole('link', { name: /Portraits.*draft/s })).toBeVisible();
+	await expect(page.getByRole('link', { name: /Portraits.*Draft/s })).toBeVisible();
 
 	// The next project starts from a blank task: the YAML view's task is not carried into it.
 	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByRole('combobox', { name: 'Task template' }).click();
-	await page.getByRole('option', { name: 'custom (define in YAML)' }).click();
+	await page.getByRole('option', { name: 'Custom (define in YAML)' }).click();
 	await page.getByLabel('Slug').fill('scratch');
 	await page.getByRole('button', { name: 'Create project' }).click();
 	await expect(page.getByRole('link', { name: /scratch/ })).toBeVisible();
 	await page.getByRole('button', { name: 'New project' }).click();
 	await expect(page.getByRole('combobox', { name: 'Task template' })).toContainText(
-		'custom (type your own classes)',
+		'Custom (type your own classes)',
 	);
 	await page.getByLabel('Slug').fill('seals');
 	await page.getByRole('textbox', { name: /Label classes/ }).fill('seal');
@@ -234,7 +234,7 @@ test('a reviewer requests changes with a note, and the note is read on the item�
 	await form.getByRole('textbox').fill(SENT_BACK_NOTE);
 	await form.getByRole('button', { name: 'Send back' }).click();
 
-	await expect(row(page, 'letter-002/0')).toContainText('changes requested');
+	await expect(row(page, 'letter-002/0')).toContainText('Changes requested');
 	const note = row(page, 'letter-002/0').getByTestId('row-review-note');
 	// By the reviewer's name, as they signed in.
 	await expect(note.locator('summary')).toContainText('Reviewer: Check the class');
@@ -279,7 +279,7 @@ test('a manager freezes and publishes a project whose items are all finished', a
 		.getByRole('button', { name: /Publish/ })
 		.click();
 
-	await expect(page.getByRole('heading', { level: 1, name: /Charters\s*published/ })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: /Charters\s*Published/ })).toBeVisible();
 	// No target named, none sent: the service publishes into its default namespace of the project's own warehouse.
 	expect((await sent).postDataJSON()).toEqual({ event: 'publish' });
 	expect(await annotatorCalls(page, who)).toContainEqual({
@@ -302,7 +302,7 @@ test('a manager edits the labels while labeling, and the edit is gone once the p
 
 	await page.getByRole('button', { name: 'Freeze' }).click();
 
-	await expect(page.getByRole('heading', { level: 1, name: /Letters\s*frozen/ })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: /Letters\s*Frozen/ })).toBeVisible();
 	await openScreen(page, 'Settings');
 	await expect(page.getByTestId('edit-ontology-trigger')).toHaveCount(0);
 });
@@ -581,8 +581,8 @@ test('consensus: each replica wears its chip, and the create form sends how many
 }) => {
 	await as(context, 'Manager');
 	await panel(page);
-	await expect(page.getByText('replica 1/2')).toHaveCount(2);
-	await expect(page.getByText('replica 2/2')).toHaveCount(2);
+	await expect(page.getByText('Replica 1/2')).toHaveCount(2);
+	await expect(page.getByText('Replica 2/2')).toHaveCount(2);
 
 	await page.goto('/projects');
 	await page.getByRole('button', { name: 'New project' }).click();
@@ -608,13 +608,13 @@ test('adjudication: a manager picks the canonical replica, the pick is PUT, and 
 	await adjudication.getByRole('button', { name: 'Pick' }).first().click();
 
 	// The chip, not the panel's instruction, which also says the word.
-	await expect(adjudication.getByText('canonical', { exact: true })).toBeVisible();
+	await expect(adjudication.getByText('Canonical', { exact: true })).toBeVisible();
 	await expect(adjudication.getByRole('button', { name: 'Pick', exact: true })).toHaveCount(0);
 	await expect(adjudication.getByRole('button', { name: 'Re-pick' })).toHaveCount(1);
 	await openScreen(page, 'Items');
 	const replica = (key: string, by: string) => row(page, key).filter({ hasText: by });
-	await expect(replica('letter-001/0', 'Alma Alpha').getByText('canonical')).toBeVisible();
-	await expect(replica('letter-001/0', 'Bert Beta').getByText('canonical')).toHaveCount(0);
+	await expect(replica('letter-001/0', 'Alma Alpha').getByText('Canonical')).toBeVisible();
+	await expect(replica('letter-001/0', 'Bert Beta').getByText('Canonical')).toHaveCount(0);
 	expect(await annotatorCalls(page, who)).toContainEqual({
 		service: 'annotator',
 		method: 'PUT',
@@ -631,7 +631,7 @@ test('assign names a recipient, and the item is theirs', async ({ page, context 
 	await page.getByRole('dialog').getByRole('textbox', { name: 'Their principal' }).fill('kc~fay');
 	await page.getByRole('dialog').getByRole('button', { name: 'Assign', exact: true }).click();
 
-	await expect(row(page, 'letter-001/0')).toContainText('claimed');
+	await expect(row(page, 'letter-001/0')).toContainText('Claimed');
 	// Assigned from its own row, the item is named.
 	await expect(page.getByTestId('queue-notice')).toHaveText(
 		`Assigned to fay: ${NAMES['letter-001/0']}.`,
@@ -695,8 +695,8 @@ test('an item the reader submitted is offered no verdict in the table, the quick
 	await page.getByTestId('bulk-accept').click();
 
 	await expect(page.getByTestId('queue-notice')).toHaveText('Accepted: 1 item.');
-	await expect(replicas.filter({ hasText: 'Alma Alpha' })).toContainText('accepted');
-	await expect(own).toContainText('in review');
+	await expect(replicas.filter({ hasText: 'Alma Alpha' })).toContainText('Accepted');
+	await expect(own).toContainText('In review');
 });
 
 test('annotations made elsewhere are imported into the item the reader holds', async ({
@@ -738,7 +738,7 @@ test('a failed publish says what stands, and a retry publishes and reads its lin
 
 	await page.getByRole('button', { name: 'Retry publish' }).click();
 
-	await expect(page.getByRole('heading', { level: 1, name: /Minutes\s*published/ })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: /Minutes\s*Published/ })).toBeVisible();
 	await expect(page.getByTestId('publish-lineage')).toContainText(
 		"The lakehouse records this publish's run on every version it wrote, read from lake~acme$letters$chunks.",
 	);
@@ -752,6 +752,9 @@ test('a publish that cannot be resumed is abandoned, its partial table named on 
 	await page.goto('/projects/ledgers');
 	await openScreen(page, 'Publish');
 	await expect(page.getByText(/encodes to other bytes than were first sent/)).toBeVisible();
+	// The abandon is offered once, on the Publish screen beside what it does, never as a bare button in the header.
+	await expect(page.getByRole('button', { name: 'Abandon this publish' })).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Abandon publish', exact: true })).toHaveCount(0);
 
 	await page.getByRole('button', { name: 'Abandon this publish' }).click();
 
@@ -785,7 +788,7 @@ test('a manager picks a granted location for an export target, and an export say
 	);
 	await exports.getByTestId('export-to-target').click();
 	await expect(exports.getByTestId('export-result')).toHaveText(
-		'exported 40 rows written to s3://workbench-exports/minutes/minutes_5e6f7a8b9c0d',
+		'Exported 40 rows written to s3://workbench-exports/minutes/minutes_5e6f7a8b9c0d',
 	);
 
 	await page.route(/\/api\/annotator\/projects\/minutes\/tasks\?/, async (route) => {
@@ -833,7 +836,7 @@ test('task YAML that does not parse names each error once and blocks the create'
 	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByLabel('Slug').fill('broken');
 	await page.getByRole('combobox', { name: 'Task template' }).click();
-	await page.getByRole('option', { name: 'custom (define in YAML)' }).click();
+	await page.getByRole('option', { name: 'Custom (define in YAML)' }).click();
 
 	await page
 		.getByRole('textbox', { name: /YAML/i })
@@ -1474,7 +1477,7 @@ test('sending a flagged item back from the items table or the grid asks whether 
 	await question.getByRole('checkbox').click();
 	await form.getByRole('textbox').fill('The caption is a figure after all? No.');
 	await form.getByRole('button', { name: 'Send back' }).click();
-	await expect(row(page, 'map-003/0')).toContainText('changes requested');
+	await expect(row(page, 'map-003/0')).toContainText('Changes requested');
 	expect(fired['vetting-d']).toEqual({
 		event: 'request_changes',
 		message: 'The caption is a figure after all? No.',
@@ -1603,7 +1606,7 @@ test('the grid labels items by keyboard alone, each claimed and saved on its own
 		page.getByTestId('grid-palette').getByRole('button', { name: /letter/ }),
 	).toHaveAttribute('aria-keyshortcuts', '1');
 	await expect(page.getByTestId('grid-canvas-classes')).toHaveText(
-		'Labelled on the canvas, one item at a time: stamp (bbox).',
+		'Labelled on the canvas, one item at a time: stamp (Rectangle).',
 	);
 
 	await cellOf(page, 'sorting-00').focus();
@@ -1753,7 +1756,7 @@ test('a label over a selection one item of which was released meanwhile labels t
 	await other.getByTestId('grid-bulk-claim').click();
 	await expect(other.getByTestId('grid-notice')).toHaveText('Claimed: 1 item.');
 	await page.getByRole('button', { name: 'Refresh' }).click();
-	await expect(cellOf(page, 'sorting-mine').getByText('claimed', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-mine').getByText('Claimed', { exact: true })).toBeVisible();
 	await expect(refused).toHaveCount(0);
 });
 
@@ -1903,7 +1906,7 @@ test('the grid keeps and removes an item’s proposals, each one action its undo
 	await expect(cellOf(page, 'sorting-21').getByTestId('grid-cell-suggested')).toHaveText('map?');
 	await expect(proposals).toHaveText('1 proposal to keep or remove');
 	// The claim the keep took is given back with it.
-	await expect(cellOf(page, 'sorting-21').getByText('unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-21').getByText('Unassigned', { exact: true })).toBeVisible();
 
 	// Claimed, it is offered for submitting, and the submit names the proposal rather than sending it.
 	await cellOf(page, 'sorting-21').click();
@@ -2057,7 +2060,7 @@ test('a model asked over a selection proposes on each item with its model, versi
 		(c) => c.method === 'POST' && c.path.startsWith('/api/annotations/'),
 	);
 	expect(saves.map((c) => c.status)).toEqual([200, 200, 200, 200]);
-	await expect(cellOf(page, 'sorting-00').getByText('claimed', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-00').getByText('Claimed', { exact: true })).toBeVisible();
 
 	// The keyboard is back in the grid. Undo takes the ask back item by item: each holds what it held before it was
 	// asked, and an item claimed only to be asked about is given back.
@@ -2072,8 +2075,8 @@ test('a model asked over a selection proposes on each item with its model, versi
 		await expect(cellOf(page, id).getByTestId('grid-cell-proposals')).toHaveCount(0);
 	}
 	for (const id of open)
-		await expect(cellOf(page, id).getByText('unassigned', { exact: true })).toBeVisible();
-	await expect(cellOf(page, 'sorting-mine').getByText('claimed', { exact: true })).toBeVisible();
+		await expect(cellOf(page, id).getByText('Unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-mine').getByText('Claimed', { exact: true })).toBeVisible();
 	expect(fired.toSorted()).toEqual(open.map((id) => [id, 'release']));
 	const released = (await annotatorCalls(page, who)).filter(
 		(c) => c.method === 'POST' && /^\/tasks\/sorting-0[0-2]\/events$/.test(c.path),
@@ -2091,7 +2094,7 @@ test('a model asked over a selection proposes on each item with its model, versi
 			'1 proposal to keep or remove',
 		);
 	for (const id of open)
-		await expect(cellOf(page, id).getByText('claimed', { exact: true })).toBeVisible();
+		await expect(cellOf(page, id).getByText('Claimed', { exact: true })).toBeVisible();
 	expect(fired.toSorted()).toEqual(open.map((id) => [id, 'claim']));
 });
 
@@ -2211,9 +2214,9 @@ test('an undo keeps the claim it took on an item that had been sent back, and sa
 		'it stays claimed by you: it had been sent back, and releasing it would not send it back again (1): A letter about the harvest · page 1',
 	]);
 	const sentBack = cellOf(page, 'batch-sent-back');
-	await expect(sentBack.getByText('claimed', { exact: true })).toBeVisible();
+	await expect(sentBack.getByText('Claimed', { exact: true })).toBeVisible();
 	await expect(sentBack.getByTestId('grid-cell-proposals')).toHaveCount(0);
-	await expect(cellOf(page, 'batch-00').getByText('unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'batch-00').getByText('Unassigned', { exact: true })).toBeVisible();
 	expect(fired).toEqual([['batch-00', 'release']]);
 });
 
@@ -2251,7 +2254,7 @@ test('a release refused after an undo is said on the item, which stays claimed b
 	await expect(item.getByTestId('grid-cell-stays')).toHaveText(
 		'it stays claimed by you (the claim could not be released now)',
 	);
-	await expect(item.getByText('claimed', { exact: true })).toBeVisible();
+	await expect(item.getByText('Claimed', { exact: true })).toBeVisible();
 	await expect(item.getByTestId('grid-cell-proposals')).toHaveCount(0);
 });
 
@@ -2282,7 +2285,7 @@ test('an undo after the person released the item and claimed it again leaves the
 		'Undone step 1 of 1 (Asked Stand-in tagger): 1 changed.',
 	);
 	await expect(item.getByTestId('grid-cell-proposals')).toHaveCount(0);
-	await expect(item.getByText('claimed', { exact: true })).toBeVisible();
+	await expect(item.getByText('Claimed', { exact: true })).toBeVisible();
 	expect(fired).toEqual([]);
 });
 
@@ -2312,7 +2315,7 @@ test('an undo leaves alone a claim the person let go and took again away from th
 		'Undone step 1 of 1 (Asked Stand-in tagger): 1 changed.',
 	);
 	await expect(item.getByTestId('grid-cell-proposals')).toHaveCount(0);
-	await expect(item.getByText('claimed', { exact: true })).toBeVisible();
+	await expect(item.getByText('Claimed', { exact: true })).toBeVisible();
 	expect(fired).toEqual([]);
 });
 
@@ -2347,7 +2350,7 @@ test('whether a claim the grid took goes back is decided by the claim’s own an
 
 	// Read as open, it was claimed, submitted and sent back elsewhere: its claim stays, and says why.
 	await page.goto('/projects/sorting?tab=label');
-	await expect(cellOf(page, 'sorting-00').getByText('unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-00').getByText('Unassigned', { exact: true })).toBeVisible();
 	expect((await moveElsewhere(page, who, 'sorting-00', 'changes_requested')).status()).toBe(200);
 	await refuseSaves(page, UNITS['sorting-00']);
 	await cellOf(page, 'sorting-00').focus();
@@ -2355,14 +2358,14 @@ test('whether a claim the grid took goes back is decided by the claim’s own an
 	await expect(page.getByTestId('grid-refusals').getByRole('listitem')).toHaveText([
 		'not labelled: annotations changed on the server; it stays claimed by you: it had been sent back, and releasing it would not send it back again (1): A letter from the harbour · page 1',
 	]);
-	await expect(cellOf(page, 'sorting-00').getByText('claimed', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-00').getByText('Claimed', { exact: true })).toBeVisible();
 	expect(fired).toEqual([['sorting-00', 'claim']]);
 	await page.unrouteAll({ behavior: 'wait' });
 
 	// Read as sent back, it was claimed and let go elsewhere: open now, its claim goes back, and nothing says otherwise.
 	fired.length = 0;
 	await page.goto('/projects/batch?tab=label&size=50');
-	await expect(cellOf(page, 'batch-sent-back').getByText('changes requested')).toBeVisible();
+	await expect(cellOf(page, 'batch-sent-back').getByText('Changes requested')).toBeVisible();
 	expect((await moveElsewhere(page, who, 'batch-sent-back', 'unassigned')).status()).toBe(200);
 	await refuseSaves(page, 'letter-002/0');
 	await cellOf(page, 'batch-sent-back').focus();
@@ -2390,7 +2393,7 @@ test('a label or a keep that finds what it asked already so gives back the claim
 	const who = await as(context, 'Annotator');
 	const fired = taskEvents(page);
 	await page.goto('/projects/sorting?tab=label');
-	await expect(cellOf(page, 'sorting-00').getByText('unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-00').getByText('Unassigned', { exact: true })).toBeVisible();
 	await expect(cellOf(page, 'sorting-21').getByTestId('grid-cell-proposals')).toBeVisible();
 	// Elsewhere, the item is labelled `letter`; the grid has not read it again.
 	expect((await changeWorkElsewhere(page, who, 'sorting-00', 'tag-letter')).status()).toBe(200);
@@ -2400,7 +2403,7 @@ test('a label or a keep that finds what it asked already so gives back the claim
 	await expect(page.getByTestId('grid-notice')).toHaveText(
 		'Labelled letter: 0 changed, 1 already so.',
 	);
-	await expect(cellOf(page, 'sorting-00').getByText('unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-00').getByText('Unassigned', { exact: true })).toBeVisible();
 	// Elsewhere, the other model's proposal is removed; the grid has not read it again.
 	expect((await changeWorkElsewhere(page, who, 'sorting-21', 'remove-proposals')).status()).toBe(
 		200,
@@ -2410,7 +2413,7 @@ test('a label or a keep that finds what it asked already so gives back the claim
 	await expect(page.getByTestId('grid-notice')).toHaveText(
 		'Kept the proposals: 0 changed, 1 already so.',
 	);
-	await expect(cellOf(page, 'sorting-21').getByText('unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-21').getByText('Unassigned', { exact: true })).toBeVisible();
 	expect(fired).toEqual([
 		['sorting-00', 'claim'],
 		['sorting-00', 'release'],
@@ -2494,7 +2497,7 @@ test('an item asked twice is undone one ask after another back to as it was, its
 		'Undone step 2 of 2 (Asked Stand-in tagger): 1 changed.',
 	);
 	await expect(item.getByTestId('grid-cell-proposals')).toHaveText('1 proposal to keep or remove');
-	await expect(item.getByText('claimed', { exact: true })).toBeVisible();
+	await expect(item.getByText('Claimed', { exact: true })).toBeVisible();
 	expect(fired).toEqual([]);
 	await page.keyboard.press('Control+z');
 	await expect(page.getByTestId('grid-notice')).toHaveText(
@@ -2502,7 +2505,7 @@ test('an item asked twice is undone one ask after another back to as it was, its
 	);
 	await expect(item.getByTestId('grid-cell-proposals')).toHaveCount(0);
 	await expect(labelsOf(page, 'sorting-00')).toHaveText('no label');
-	await expect(item.getByText('unassigned', { exact: true })).toBeVisible();
+	await expect(item.getByText('Unassigned', { exact: true })).toBeVisible();
 	expect(fired).toEqual([['sorting-00', 'release']]);
 
 	fired.length = 0;
@@ -2510,7 +2513,7 @@ test('an item asked twice is undone one ask after another back to as it was, its
 	await expect(page.getByTestId('grid-notice')).toHaveText(
 		'Redone step 1 of 2 (Asked Stand-in tagger): 1 changed.',
 	);
-	await expect(item.getByText('claimed', { exact: true })).toBeVisible();
+	await expect(item.getByText('Claimed', { exact: true })).toBeVisible();
 	await page.keyboard.press('Control+Shift+z');
 	await expect(page.getByTestId('grid-notice')).toHaveText(
 		'Redone step 2 of 2 (Asked Stand-in tagger): 1 changed.',
@@ -2769,7 +2772,7 @@ test('a slow, busy or failing model is named on each item it failed for, the ans
 	);
 	await expect(cellOf(page, 'sorting-00').getByTestId('grid-cell-proposals')).toBeVisible();
 	for (const id of ['sorting-01', 'sorting-02', 'sorting-03']) {
-		await expect(cellOf(page, id).getByText('unassigned', { exact: true })).toBeVisible();
+		await expect(cellOf(page, id).getByText('Unassigned', { exact: true })).toBeVisible();
 		await expect(cellOf(page, id).getByTestId('grid-cell-proposals')).toHaveCount(0);
 	}
 });
@@ -2808,7 +2811,7 @@ test('Stop ends an ask with what is in flight given up and what is still waiting
 		`Not attempted, stopped while it was asked, and released again (4): ${[0, 1, 2, 3].map(openItemName).join(', ')}`,
 	]);
 	expect(held.length).toBe(4);
-	await expect(cellOf(page, 'sorting-00').getByText('unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-00').getByText('Unassigned', { exact: true })).toBeVisible();
 	// No answer landed: no item says the model proposed anything (another model's earlier proposal stays said).
 	await expect(
 		grid(page).getByTestId('grid-cell-assisted').filter({ hasText: 'stand-in-tagger' }),
@@ -2961,7 +2964,7 @@ test('an endpoint unavailable for an item, and an answer its classes cannot hold
 		'⚠ refused, not answered, and released again: assist is unavailable: this deployment names no model endpoint',
 	);
 	for (const id of ['sorting-01', 'sorting-02'])
-		await expect(cellOf(page, id).getByText('unassigned', { exact: true })).toBeVisible();
+		await expect(cellOf(page, id).getByText('Unassigned', { exact: true })).toBeVisible();
 });
 
 test('a save whose answer was lost after it landed is reported as saved, keeps its claim, and is undone', async ({
@@ -2990,7 +2993,7 @@ test('a save whose answer was lost after it landed is reported as saved, keeps i
 		'stand-in-tagger stand-in.1 proposed letter 0.60',
 	);
 	await expect(landed.getByTestId('grid-cell-refused')).toHaveCount(0);
-	await expect(landed.getByText('claimed', { exact: true })).toBeVisible();
+	await expect(landed.getByText('Claimed', { exact: true })).toBeVisible();
 
 	await page.keyboard.press('Control+z');
 	await expect(page.getByTestId('grid-notice')).toHaveText(
@@ -3135,7 +3138,7 @@ test('a long run says how far it is and stops when asked, the items in flight fi
 	);
 	await expect(labelsOf(page, 'sorting-03')).toHaveText('letter');
 	await expect(labelsOf(page, 'sorting-04')).toHaveText('no label');
-	await expect(cellOf(page, 'sorting-04').getByText('unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-04').getByText('Unassigned', { exact: true })).toBeVisible();
 });
 
 test('one key lists the items most like the one in focus, nearest first, of those open to the reader, and a dataset with no embeddings says so', async ({
@@ -3316,8 +3319,8 @@ test('an item the grid claimed only to label is released again when its label is
 		'not labelled, and released again: the annotator could not read the task’s work (1): A letter about the harvest · page 1',
 	);
 	await expect(labelsOf(page, 'sorting-01')).toHaveText('letter');
-	await expect(cellOf(page, 'sorting-02').getByText('unassigned', { exact: true })).toBeVisible();
-	await expect(cellOf(page, 'sorting-01').getByText('claimed', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-02').getByText('Unassigned', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-01').getByText('Claimed', { exact: true })).toBeVisible();
 });
 
 test('a label or an undo whose answer was lost is judged by what the item now holds, not refused', async ({
@@ -3347,7 +3350,7 @@ test('a label or an undo whose answer was lost is judged by what the item now ho
 	// Its own tag is there: this save landed, and is reported done, its claim kept with it.
 	await expect(page.getByTestId('grid-notice')).toHaveText('Labelled letter: 1 changed.');
 	await expect(labelsOf(page, 'sorting-00')).toHaveText('letter');
-	await expect(cellOf(page, 'sorting-00').getByText('claimed', { exact: true })).toBeVisible();
+	await expect(cellOf(page, 'sorting-00').getByText('Claimed', { exact: true })).toBeVisible();
 	await page.unrouteAll({ behavior: 'wait' });
 	await cellOf(page, 'sorting-01').focus();
 	await page.keyboard.press('1');

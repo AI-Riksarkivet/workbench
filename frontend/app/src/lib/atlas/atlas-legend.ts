@@ -136,15 +136,13 @@ export function buildCategoryLegend(
 		.sort((a, b) => b.count - a.count);
 }
 
-/** Humanize a descriptor field/channel/space name for a menu or legend label
- *  (`doc_topic` → `Doc Topic`) — derived from the descriptor string at runtime,
- *  never a hardcoded corpus column. */
+/** Humanize a descriptor field/channel/space name for a menu, tab or legend label, in sentence case as every control
+ *  label is (`doc_topic` → `Doc topic`) — derived from the descriptor string at runtime, never a hardcoded corpus
+ *  column. */
 export function channelLabel(name: string): string {
-	return name
-		.split(/[_\s]+/)
-		.filter((w) => w.length > 0)
-		.map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-		.join(' ');
+	const words = name.split(/[_\s]+/).filter((w) => w.length > 0);
+	const text = words.join(' ');
+	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** The legend panel's title for the active categorical colour mode — the

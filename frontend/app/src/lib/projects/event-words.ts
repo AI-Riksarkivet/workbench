@@ -5,7 +5,7 @@
  * naming the item it was done to, or how many items for an action over many.
  */
 import type { Intent } from './label-grid.ts';
-import { EVENT_LABELS } from './presentation.ts';
+import { eventLabel } from './presentation.ts';
 
 /** An action's words: while it runs, and once it is done. */
 export interface Wording {
@@ -30,7 +30,7 @@ const EVENTS: Record<string, Wording> = {
 export function eventWording(event: string): Wording {
 	const known = EVENTS[event];
 	if (known) return known;
-	const label = (EVENT_LABELS[event] ?? event).replace('…', '');
+	const label = eventLabel(event).replace('…', '');
 	return { running: label, done: label };
 }
 

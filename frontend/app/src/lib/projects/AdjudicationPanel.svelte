@@ -8,7 +8,7 @@
 	import { Card } from '@ui-kit/core/card';
 
 	import { adjudicate, clearAdjudication, pageTasks } from '#lib/api/projects.api.ts';
-	import { taskStateVariant } from './presentation.ts';
+	import { STATE_LABELS, taskStateVariant } from './presentation.ts';
 	import type { Adjudication, TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
@@ -112,14 +112,14 @@
 					{@const isCanonical = current?.task_id === member.task_id}
 					<div class="flex items-center gap-2 text-xs">
 						<span class="font-mono">r{replicaK(member.task_id)}</span>
-						<Badge variant={taskStateVariant(member.state)}>{member.state.replace('_', ' ')}</Badge>
+						<Badge variant={taskStateVariant(member.state)}>{STATE_LABELS[member.state]}</Badge>
 						{#if member.submitted_by}
 							<span class="text-muted-foreground">{member.submitted_by}</span>
 						{/if}
 						{#if isCanonical}
 							{#if member.state === 'accepted'}
 								<Badge title="the manager's canonical pick — picked by {current?.by}"
-									>canonical</Badge
+									>Canonical</Badge
 								>
 							{:else}
 								<!-- The pick's target left `accepted` since it was made. The server voids it on
@@ -129,7 +129,7 @@
 									variant="destructive"
 									title="picked by {current?.by}, but this replica is no longer accepted — withdraw or re-pick"
 								>
-									stale pick
+									Stale pick
 								</Badge>
 							{/if}
 							{#if mayManage}

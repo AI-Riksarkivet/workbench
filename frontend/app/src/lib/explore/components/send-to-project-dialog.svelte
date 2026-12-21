@@ -15,6 +15,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Button } from '@ui-kit/core/button';
 	import { Checkbox } from '@ui-kit/core/checkbox';
+	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { Input } from '@ui-kit/core/input';
 	import { Select } from '@ui-kit/core/select';
@@ -423,7 +424,7 @@
 						<Select
 							bind:value={newShape}
 							ariaLabel="Shape kind"
-							options={SHAPE_KINDS.map((kind) => ({ value: kind, label: kind }))}
+							options={SHAPE_KINDS.map((kind) => ({ value: kind, label: shapeTypeLabel(kind) }))}
 						/>
 					</label>
 				</div>

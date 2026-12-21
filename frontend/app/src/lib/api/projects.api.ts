@@ -10,7 +10,7 @@
  * The annotation, tag, version and assist doors are the ones that take `?project=` (D3b's canvas).
  *
  * The project doors take no `Idempotency-Key`, so no write here is keyed: a write that got no answer is reported
- * NOT CONFIRMED (`writeJSON`), and the page re-reads the project before anything is sent again.
+ * Not confirmed (`writeJSON`), and the page re-reads the project before anything is sent again.
  */
 import * as v from 'valibot';
 import { query, command, stored } from '#lib/reads.svelte.ts';
@@ -342,7 +342,7 @@ async function sendRaw<T>(
 		return {
 			ok: false,
 			status: 0,
-			detail: `NOT CONFIRMED: ${UPSTREAM} gave no answer (${String(err)}), so the write may have landed`,
+			detail: `Not confirmed: ${UPSTREAM} gave no answer (${String(err)}), so the write may have landed`,
 		};
 	}
 	return answered(res, schema);

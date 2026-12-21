@@ -127,7 +127,7 @@
 						class="size-2.5 shrink-0 rounded-full"
 						style:background={(isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).noise}
 					></span>
-					<span class={{ 'line-through': noiseHidden }}>noise (unclustered)</span>
+					<span class={{ 'line-through': noiseHidden }}>Noise (unclustered)</span>
 					<span class="ml-auto font-mono">{clusterStats.noise.toLocaleString()}</span>
 				</button>
 				<button

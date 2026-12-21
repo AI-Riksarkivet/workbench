@@ -65,6 +65,12 @@
 			? datasetSummary(dataset.id)
 			: { current: { facts: dataset.facts, unopenable: dataset.unopenable }, error: undefined };
 
+	/** A capability the descriptor declares, as its chip names it: sentence case, like the source-kind chip beside it. */
+	const capabilityName = (capability: string): string => {
+		const words = capability.replaceAll('_', ' ');
+		return words.charAt(0).toUpperCase() + words.slice(1);
+	};
+
 	const KIND_NAMES = {
 		rask: 'Lakehouse',
 		namespace: 'Lance namespace',
@@ -251,7 +257,7 @@
 													facts.stamped
 														? 'bg-primary/10 text-primary'
 														: 'bg-muted text-muted-foreground',
-												]}>{facts.stamped ? 'media' : 'table'}</span
+												]}>{facts.stamped ? 'Media' : 'Table'}</span
 											>
 										{/if}
 									</span>
@@ -265,7 +271,9 @@
 										{#if facts.capabilities.length > 0}
 											<span class="flex flex-wrap gap-1">
 												{#each facts.capabilities as capability (capability)}
-													<span class="bg-muted rounded px-1.5 py-0.5 text-xs">{capability}</span>
+													<span class="bg-muted rounded px-1.5 py-0.5 text-xs"
+														>{capabilityName(capability)}</span
+													>
 												{/each}
 											</span>
 										{/if}

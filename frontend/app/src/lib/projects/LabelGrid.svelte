@@ -64,7 +64,7 @@
 	import { itemNameParts } from '#lib/item-name.ts';
 	import GridAskPanel from './GridAskPanel.svelte';
 	import MediaThumb from './MediaThumb.svelte';
-	import { ANNOTATOR_HINT, EVENT_LABELS, taskStateVariant } from './presentation.ts';
+	import { ANNOTATOR_HINT, STATE_LABELS, eventLabel, taskStateVariant } from './presentation.ts';
 	import {
 		askWording,
 		eventWording,
@@ -477,7 +477,7 @@
 			.catch((err: unknown) => {
 				notice = {
 					tone: 'error',
-					text: `NOT CONFIRMED: ${String(err)}`,
+					text: `Not confirmed: ${String(err)}`,
 					...NO_GROUPS,
 				};
 			})
@@ -1487,7 +1487,7 @@
 						data-testid="grid-bulk-{action.event}"
 						onclick={() => fireAll(action.event)}
 					>
-						{(EVENT_LABELS[action.event] ?? action.event).replace('…', '')}
+						{eventLabel(action.event).replace('…', '')}
 						{action.count}
 					</Button>
 				{/each}
@@ -1781,7 +1781,7 @@
 								</div>
 								<div class="flex flex-col items-start gap-1">
 									<Badge variant={taskStateVariant(task.state)} class="text-xs">
-										{task.state.replace('_', ' ')}
+										{STATE_LABELS[task.state]}
 									</Badge>
 									{#if detailedIn(tagsOf(task), gridNames)}
 										<span

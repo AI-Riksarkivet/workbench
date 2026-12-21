@@ -5,7 +5,8 @@
 	 * map selection or a node reads as one more filter. `title` is the whole of it where the words are cut.
 	 */
 	import { X } from '@lucide/svelte';
-	import { Badge, Button } from '@ui-kit/core';
+	import { Button } from '@ui-kit/core';
+	import { chipVariants } from '@ui-kit/core/chip';
 
 	let {
 		label,
@@ -21,9 +22,13 @@
 	} = $props();
 </script>
 
-<Badge
-	variant="secondary"
-	class="max-w-64 min-w-0 shrink gap-1 py-0.5 pr-0.5 pl-2"
+<!-- The design system's chip, not a badge: the words are a search's or a selection's, shown as written, never in
+     capitals. -->
+<span
+	class={[
+		chipVariants({ tone: 'neutral' }),
+		'inline-flex h-5 max-w-64 min-w-0 shrink items-center gap-1 py-0.5 pr-0.5 pl-2',
+	]}
 	title={title ?? label}
 >
 	<span class="truncate">{label}</span>
@@ -37,4 +42,4 @@
 	>
 		<X />
 	</Button>
-</Badge>
+</span>

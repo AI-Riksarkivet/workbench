@@ -34,8 +34,8 @@ const asStr = (v: unknown): string | null => (v === null || v === undefined ? nu
 const asNum = (v: unknown): number | null =>
 	typeof v === 'number' && Number.isFinite(v) ? v : null;
 
-/** Title-case a raw identity field name for a header (drops a trailing `id`,
- *  so `doc_id` → "Doc", `chunk_id` → "Chunk"). */
+/** A raw identity field name as a column head, in sentence case (drops an `id` word, so `doc_id` → "Doc",
+ *  `chunk_id` → "Chunk"). */
 function humanize(field: string): string {
 	const parts = field.split(/[_\s]+/).filter((p) => p && p.toLowerCase() !== 'id');
 	const base = parts.length ? parts.join(' ') : field;

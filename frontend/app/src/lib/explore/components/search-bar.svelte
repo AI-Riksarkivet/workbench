@@ -17,10 +17,11 @@
 
 	let { dials, onsubmit }: { dials: SearchDials; onsubmit: () => void } = $props();
 
-	// Title-case a raw vector-space key for a dial label ('audio' → 'Audio',
-	// 'frame_caption' → 'Frame Caption').
-	const humanize = (key: string): string =>
-		key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+	// A raw vector-space key as a dial label, in sentence case ('audio' → 'Audio', 'frame_caption' → 'Frame caption').
+	const humanize = (key: string): string => {
+		const words = key.replace(/[_-]+/g, ' ');
+		return words.charAt(0).toUpperCase() + words.slice(1);
+	};
 
 	// Offered search kinds come from the dataset's declared modes — a mode the
 	// dataset lacks (e.g. no Scene captions, no vectors) never shows. The named

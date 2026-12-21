@@ -12,7 +12,7 @@
 	import AutoMark from './AutoMark.svelte';
 	import { itemName } from '#lib/item-name.ts';
 	import PersonName from './PersonName.svelte';
-	import { taskStateVariant } from './presentation.ts';
+	import { STATE_LABELS, taskStateVariant } from './presentation.ts';
 	import type { People, TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
@@ -56,7 +56,7 @@
 		return (row && view ? itemName(view, row) : null) ?? task.source.keys[0] ?? task.task_id;
 	}
 	const replica = (task: TaskDetail): string | null =>
-		task.replica_of ? `replica ${/-r(\d+)$/.exec(task.task_id)?.[1] ?? '?'}/${consensusN}` : null;
+		task.replica_of ? `Replica ${/-r(\d+)$/.exec(task.task_id)?.[1] ?? '?'}/${consensusN}` : null;
 </script>
 
 <ul class="flex flex-col divide-y rounded-md border" data-testid={testid}>
@@ -73,7 +73,7 @@
 			{#if replica(task)}
 				<Badge variant="outline">{replica(task)}</Badge>
 			{/if}
-			<Badge variant={taskStateVariant(task.state)}>{task.state.replace('_', ' ')}</Badge>
+			<Badge variant={taskStateVariant(task.state)}>{STATE_LABELS[task.state]}</Badge>
 			<AutoMark acceptance={task.auto_acceptance} />
 			<span class="text-muted-foreground ml-auto text-xs">
 				{#if task.submitted_by}

@@ -27,6 +27,37 @@ export function projectStateVariant(state: ProjectState): BadgeVariant {
 	}
 }
 
+/** A project's roles, the model's ladder from the top (`model.fga`). */
+type Role = 'owner' | 'manager' | 'reviewer' | 'annotator' | 'viewer';
+
+/** Each role in words, in sentence case, as its badge and the role picker name it. */
+const ROLE_LABELS: Record<Role, string> = {
+	owner: 'Owner',
+	manager: 'Manager',
+	reviewer: 'Reviewer',
+	annotator: 'Annotator',
+	viewer: 'Viewer',
+};
+
+const isRole = (relation: string): relation is Role => Object.hasOwn(ROLE_LABELS, relation);
+
+/** A role's words from the relation the members door answers, an open string on the wire: one the ladder does not
+ *  name is shown as itself. */
+export function roleLabel(relation: string): string {
+	return isRole(relation) ? ROLE_LABELS[relation] : relation;
+}
+
+/** Each project state in words, in sentence case, as its badge names it. */
+export const PROJECT_STATE_LABELS: Record<ProjectState, string> = {
+	draft: 'Draft',
+	labeling: 'Labeling',
+	frozen: 'Frozen',
+	publishing: 'Publishing',
+	published: 'Published',
+	publish_failed: 'Publish failed',
+	archived: 'Archived',
+};
+
 /** A project's state as the status bar says it, and the tone of its mark. */
 export const PROJECT_STATE_STATUS: Record<
 	ProjectState,
@@ -41,7 +72,8 @@ export const PROJECT_STATE_STATUS: Record<
 	archived: { text: 'Project archived', tone: 'neutral' },
 };
 
-/** Each task state in words, in sentence case: the CSS sets a label in capitals, the name keeps the words as written. */
+/** Each task state in words, in sentence case: a badge sets them in capitals by CSS alone, so its name keeps the words as
+ *  written; everywhere else they show as written. */
 export const STATE_LABELS: Record<TaskState, string> = {
 	unassigned: 'Unassigned',
 	claimed: 'Claimed',
@@ -75,12 +107,33 @@ export function taskProgress(counts: Record<string, number>): { done: number; to
 	return { done, total };
 }
 
+/** The events a person fires on a project or a task, as the machines name them (`annotator.projects.machines`). */
+type PersonEvent =
+	| 'open'
+	| 'freeze'
+	| 'publish'
+	| 'abandon_publish'
+	| 'archive'
+	| 'send'
+	| 'claim'
+	| 'assign'
+	| 'save_draft'
+	| 'submit'
+	| 'release'
+	| 'skip'
+	| 'requeue'
+	| 'accept'
+	| 'fix_and_accept'
+	| 'request_changes'
+	| 'reopen';
+
 /** The human word for each event button. The EVENT names stay the machine's — this is labelling,
  *  not a second vocabulary: `fix_and_accept` must remain distinguishable from `accept`. */
-export const EVENT_LABELS: Record<string, string> = {
+export const EVENT_LABELS: Record<PersonEvent, string> = {
 	open: 'Open for labeling',
 	freeze: 'Freeze',
 	publish: 'Publish…',
+	abandon_publish: 'Abandon publish',
 	archive: 'Archive',
 	send: 'Send items…',
 	claim: 'Claim',
@@ -95,6 +148,14 @@ export const EVENT_LABELS: Record<string, string> = {
 	request_changes: 'Send back…',
 	reopen: 'Reopen',
 };
+
+const isPersonEvent = (event: string): event is PersonEvent => Object.hasOwn(EVENT_LABELS, event);
+
+/** An event's button words from a `legal_events` entry, an open string on the wire (the doors answer what the machines
+ *  allow, and a machine may grow an event before the app does): the one place an unnamed event is shown as itself. */
+export function eventLabel(event: string): string {
+	return isPersonEvent(event) ? EVENT_LABELS[event] : event;
+}
 
 /** A review's verdict as every surface words it (`review_action`): the table's "reviewed" column and the canvas's
  *  panel say the same thing of one item. */

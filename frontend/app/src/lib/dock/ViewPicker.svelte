@@ -324,16 +324,17 @@
 <DropdownMenu.Root onOpenChangeComplete={settle}>
 	<DropdownMenu.Trigger bind:ref={trigger}>
 		{#snippet child({ props })}
-			<!-- A plain button: the design system's Button sets its label in uppercase, which would misspell a person's
-			     view name. The ring is drawn inside it, since the header's row clips what overflows it. -->
-			<button
+			<!-- The ring is drawn inside it, since the header's row clips what overflows it; it shrinks with the row, so a
+			     long view name truncates. -->
+			<Button
 				{...props}
-				type="button"
+				variant="ghost"
+				size="sm"
 				aria-label={summary.label}
 				title={summary.unsaved && summary.shown !== null
 					? `${summary.shown} has unsaved changes`
 					: (summary.shown ?? undefined)}
-				class="hover:bg-accent aria-expanded:bg-accent focus-visible:ring-ring flex h-7 min-w-0 items-center gap-1.5 px-2 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset"
+				class="min-w-0 shrink px-2 focus-visible:ring-inset focus-visible:ring-offset-0"
 			>
 				<Bookmark class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
 				{#if unreadable}
@@ -354,7 +355,7 @@
 					{/if}
 				{/if}
 				<ChevronDown class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
-			</button>
+			</Button>
 		{/snippet}
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Content align="start" class="w-80">

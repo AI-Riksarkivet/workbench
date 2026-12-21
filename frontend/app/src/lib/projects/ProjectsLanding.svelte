@@ -4,6 +4,7 @@
 	// dataset's search or atlas.
 	import { resolve } from '$app/paths';
 	import { Plus } from '@lucide/svelte';
+	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { ANNOTATOR_HINT } from './presentation.ts';
 	import { Badge } from '@ui-kit/core/badge';
@@ -19,7 +20,7 @@
 
 	import { createProject, listProjects } from '#lib/api/projects.api.ts';
 	import type { Project } from '#lib/api/projects.types.ts';
-	import { projectStateVariant, taskProgress } from './presentation.ts';
+	import { PROJECT_STATE_LABELS, projectStateVariant, taskProgress } from './presentation.ts';
 	import { PROJECT_TEMPLATES, templateById } from './templates.ts';
 	import TaskPreview from './TaskPreview.svelte';
 	import {
@@ -374,7 +375,7 @@
 						<div class="flex items-start justify-between gap-2">
 							<span class="min-w-0 text-sm break-words">{project.title || project.slug}</span>
 							<Badge variant={projectStateVariant(project.state)}
-								>{project.state.replace('_', ' ')}</Badge
+								>{PROJECT_STATE_LABELS[project.state]}</Badge
 							>
 						</div>
 						<span class="text-muted-foreground font-mono text-xs break-all">{project.slug}</span>
@@ -480,8 +481,8 @@
 						bind:value={() => templateId, pickTemplate}
 						ariaLabel="Task template"
 						options={[
-							{ value: 'custom', label: 'custom (type your own classes)' },
-							{ value: 'yaml', label: 'custom (define in YAML)' },
+							{ value: 'custom', label: 'Custom (type your own classes)' },
+							{ value: 'yaml', label: 'Custom (define in YAML)' },
 							...PROJECT_TEMPLATES.map((t) => ({ value: t.id, label: t.name })),
 						]}
 					/>
@@ -582,7 +583,7 @@
 												data-testid={`class-${i}-tool-${tool}`}
 												onclick={() => toggleDraw(row, tool)}
 											>
-												{tool}
+												{shapeTypeLabel(tool)}
 											</Button>
 										{/each}
 										<span class="text-muted-foreground px-0.5">·</span>
@@ -595,7 +596,7 @@
 											data-testid={`class-${i}-cap-transcribe`}
 											onclick={() => (row.transcribe = !row.transcribe)}
 										>
-											transcribe
+											Transcribe
 										</Button>
 										<Button
 											variant={row.span ? 'secondary' : 'ghost'}
@@ -606,7 +607,7 @@
 											data-testid={`class-${i}-cap-span`}
 											onclick={() => (row.span = !row.span)}
 										>
-											span
+											Span
 										</Button>
 										<Button
 											variant={row.tag ? 'secondary' : 'ghost'}
@@ -617,7 +618,7 @@
 											data-testid={`class-${i}-cap-tag`}
 											onclick={() => (row.tag = !row.tag)}
 										>
-											tag
+											Tag
 										</Button>
 									</div>
 									{#if row.fields.length}
@@ -656,7 +657,7 @@
 											},
 										])}
 								>
-									+ add label
+									+ Add label
 								</Button>
 								<span class="text-muted-foreground text-xs"
 									>typed fields &amp; relations: the YAML view</span
@@ -699,7 +700,7 @@
 						<Select
 							bind:value={shapeKind}
 							ariaLabel="Shape kind"
-							options={SHAPE_KINDS.map((kind) => ({ value: kind, label: kind }))}
+							options={SHAPE_KINDS.map((kind) => ({ value: kind, label: shapeTypeLabel(kind) }))}
 						/>
 					</label>
 					<label class="flex flex-col gap-1 text-sm">
@@ -712,7 +713,7 @@
 							bind:value={taskKind}
 							ariaLabel="Task type"
 							options={[
-								{ value: 'free', label: 'free (no task type)' },
+								{ value: 'free', label: 'Free (no task type)' },
 								...Object.keys(TASK_PRESETS).map((kind) => ({ value: kind, label: kind })),
 							]}
 						/>

@@ -51,7 +51,7 @@
 		{#snippet child({ props })}
 			<Button {...props} variant="ghost" size="icon" aria-label="Account">
 				<Avatar class="size-7">
-					<AvatarFallback class="bg-secondary text-secondary-foreground text-xs tracking-normal"
+					<AvatarFallback class="bg-secondary text-secondary-foreground text-xs"
 						>{identity.initials ?? '—'}</AvatarFallback
 					>
 				</Avatar>

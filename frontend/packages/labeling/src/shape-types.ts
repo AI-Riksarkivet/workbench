@@ -35,6 +35,28 @@ export const SHAPE_TYPES = [
 
 export type ShapeType = (typeof SHAPE_TYPES)[number];
 
+/** Each shape type as a person reads it, wherever a kind is shown or chosen: the ids stay the wire's. A `bbox` is drawn
+ *  with the canvas's Rectangle and a `keypoint` and a `polyline` with its Point and Line, so each is named as that tool
+ *  is. */
+export const SHAPE_TYPE_LABELS: Record<ShapeType, string> = {
+	bbox: 'Rectangle',
+	polygon: 'Polygon',
+	mask: 'Mask',
+	keypoint: 'Point',
+	polyline: 'Line',
+	segment: 'Segment',
+	tag: 'Tag',
+	text: 'Text',
+};
+
+const isShapeType = (kind: string): kind is ShapeType =>
+	(SHAPE_TYPES as readonly string[]).includes(kind);
+
+/** A shape type's words from its id as the wire holds it; an id this vocabulary does not know is shown as itself. */
+export function shapeTypeLabel(kind: string): string {
+	return isShapeType(kind) ? SHAPE_TYPE_LABELS[kind] : kind;
+}
+
 /** Engine tool-name -> canonical shape type. Only the names that DIFFER need an entry; anything
  *  already canonical passes through, which keeps `polygon`/`mask`/`segment` a no-op. */
 const FROM_ENGINE: Record<string, ShapeType> = {

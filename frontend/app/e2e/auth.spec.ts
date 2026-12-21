@@ -232,7 +232,7 @@ for (const issuer of ['keycloak', 'dex', 'dex-sessions'] as const) {
 				if (issuer === 'dex') await throughForms(page, page.getByTestId('canvas-region'), 20_000);
 				await drawABox(page);
 				await page.getByRole('button', { name: 'Save', exact: true }).click();
-				await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+				await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
 				const calls = await lakehouseOf(page, who);
 				expect(calls).toContainEqual({

@@ -28,7 +28,7 @@ const FETCH_TIMEOUT_MS = 8000;
 const UPLOAD_TIMEOUT_MS = 30_000;
 
 /** A write's timeout: a write given up on may land anyway, so it is waited for, and a page tells the
- *  person only that it is NOT CONFIRMED when no answer came. */
+ *  person only that it is not confirmed when no answer came. */
 const WRITE_TIMEOUT_MS = 120_000;
 
 /** What a request is sent with: the token, and the proof signed for it when the token is bound to a key. */
@@ -397,7 +397,7 @@ const KEEPALIVE_BYTES = 64 * 1024;
 /** A write of JSON, waited for up to {@link WRITE_TIMEOUT_MS}. `key` makes a resend converge: the write
  *  goes with `Idempotency-Key`, the same one while an unsettled write of the same body is retried
  *  (`WriteKey`), so the service applies it once. A write with no answer is `status: 0`, whose detail says
- *  it is NOT CONFIRMED: it may have landed. */
+ *  it is not confirmed: it may have landed. */
 export async function writeJSON<T>(
 	url: string,
 	body: unknown,
@@ -417,7 +417,7 @@ export async function writeJSON<T>(
 }
 
 /** A write that sends no body and is answered with none (a DELETE answered 204), waited for as {@link writeJSON}
- *  waits. A write with no answer is `status: 0`, NOT CONFIRMED. */
+ *  waits. A write with no answer is `status: 0`, not confirmed. */
 export async function writeNoContent(
 	url: string,
 	upstream: string,
@@ -435,7 +435,7 @@ export async function writeNoContent(
 		return {
 			ok: false,
 			status: 0,
-			detail: `NOT CONFIRMED: ${upstream} gave no answer (${String(err)}), so the write may have landed`,
+			detail: `Not confirmed: ${upstream} gave no answer (${String(err)}), so the write may have landed`,
 		};
 	}
 	if (!res.ok) return failure(res, upstream);
@@ -476,7 +476,7 @@ async function sendWrite<T>(
 		return {
 			ok: false,
 			status: 0,
-			detail: `NOT CONFIRMED: ${upstream} gave no answer (${String(err)}), so the write may have landed`,
+			detail: `Not confirmed: ${upstream} gave no answer (${String(err)}), so the write may have landed`,
 		};
 	}
 	if (!res.ok) return failure(res, upstream);

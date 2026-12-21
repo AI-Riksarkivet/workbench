@@ -1293,7 +1293,6 @@
 				{:else if controller.canEditTime && segmentsAllowed}Drag on the waveform to mark a region.
 				{:else if controller.canEditTime}None of this project's classes marks a region of time.
 				{:else}{countLine}{/if}
-				{#if controller.saveStatus}<span data-testid="temporal-save"> · {controller.saveStatus}</span>{/if}
 			</span>
 			{#if controller.canEditTime && segmentsAllowed && regions.length === 0 && parts.length > 0}
 				<Button variant="outline" size="xs" onclick={importParts} data-testid="import-parts">

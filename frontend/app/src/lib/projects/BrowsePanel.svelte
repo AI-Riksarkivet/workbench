@@ -23,7 +23,7 @@
 		writeItemQuery,
 		type ItemQuery,
 	} from './item-query.ts';
-	import { ANNOTATOR_HINT } from './presentation.ts';
+	import { ANNOTATOR_HINT, STATE_LABELS } from './presentation.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
@@ -94,7 +94,7 @@
 			onValueChange={(v) => show({ ...query, states: v ? [v as ItemQuery['states'][number]] : [] })}
 			options={[
 				{ value: '', label: 'Any labeled state' },
-				...LABELED_STATES.map((s) => ({ value: s, label: s.replace('_', ' ') })),
+				...LABELED_STATES.map((s) => ({ value: s, label: STATE_LABELS[s] })),
 			]}
 		/>
 		{#if mayReview}

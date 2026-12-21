@@ -14,11 +14,12 @@
 	// The pane is held to the window's height: its head (the item by name, its state), its actions and the walk stay
 	// in view, and the picture, the suggestions and the notes scroll beneath them.
 	import { Badge } from '@ui-kit/core/badge';
+	import { Chip } from '@ui-kit/core/chip';
 	import { Button } from '@ui-kit/core/button';
 	import { ChevronLeft, ChevronRight, ExternalLink, X } from '@lucide/svelte';
 
 	import { datasetVersionText, predictedLabels } from './item-columns.ts';
-	import { EVENT_LABELS, taskStateVariant } from './presentation.ts';
+	import { STATE_LABELS, eventLabel, taskStateVariant } from './presentation.ts';
 	import { neighbours } from './quick-view.ts';
 	import { taskImageUrl } from './task-media.ts';
 	import PersonName from './PersonName.svelte';
@@ -92,7 +93,7 @@
 				>
 					{nameOf(task)}
 				</h2>
-				<Badge variant={taskStateVariant(task.state)}>{task.state.replace('_', ' ')}</Badge>
+				<Badge variant={taskStateVariant(task.state)}>{STATE_LABELS[task.state]}</Badge>
 				<!-- A pane has no backdrop to click and no Escape handler of its own, so it needs an
 				     explicit way out — a Sheet got both for free. -->
 				<Button
@@ -130,7 +131,7 @@
 					data-testid="quick-{event}"
 					onclick={() => onfire?.(task, event)}
 				>
-					{EVENT_LABELS[event] ?? event}
+					{eventLabel(event)}
 				</Button>
 			{/each}
 			<Button size="sm" variant="ghost" href={canvasHref(task)}>
@@ -182,7 +183,7 @@
 				<div class="flex flex-wrap items-center gap-1 text-xs">
 					<span class="text-muted-foreground">suggested:</span>
 					{#each predictedLabels(task) as label (label)}
-						<Badge variant="secondary">{label}</Badge>
+						<Chip {label} />
 					{/each}
 				</div>
 			{/if}

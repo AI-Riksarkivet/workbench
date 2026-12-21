@@ -256,7 +256,7 @@
 					class="text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-xs"
 				>
 					<span>Manage columns ({visibleCols.length}/{columns.length} shown)</span>
-					<span class="text-[0.7rem]">{manageOpen ? 'hide' : 'show'}</span>
+					<span class="text-[0.7rem]">{manageOpen ? 'Hide' : 'Show'}</span>
 				</button>
 				{#if manageOpen}
 					<div class="mt-1.5 flex flex-wrap gap-1">

@@ -126,10 +126,16 @@ export interface CanvasNotice {
 }
 
 /** What the canvas says at the foot of its page (the status bar, `#lib/projects/ProjectStatus.svelte`): its last
- *  outcome, and why it is read-only where it is. */
+ *  outcome, why it is read-only where it is, and where its work stands. */
 export interface CanvasSaid {
 	notice: CanvasNotice | null;
 	readOnly: string | null;
+	/** Where the work stands (`saveSaid`), shown and not read out. */
+	save: { text: string; error: boolean } | null;
+	/** What is read out of it (`announce`): a save that stopped, and the first that lands after one. */
+	announce: string | null;
+	/** Why the item's picture or work could not be read, while it could not. */
+	failure: string | null;
 }
 
 /** What a brush stroke commits: a raster mask, or the polygon traced around it. */
@@ -2414,13 +2420,38 @@ export class AnnotatorController implements Zoomable {
 	lastSavedAt = $state<number | null>(null);
 	private _autosaveTimer: ReturnType<typeof setTimeout> | null = null;
 
-	/** What the status line says. One string, so the canvas can never show two answers at once. */
-	readonly saveStatus = $derived.by<string>(() => {
-		if (this.saving) return 'saving…';
-		if (this.autosaveHalted) return this.autosaveHalted;
-		if (this.dirty) return this.autosaveOn ? 'unsaved — autosaving' : 'unsaved';
-		if (this.lastSavedAt !== null) return 'saved';
-		return '';
+	/** Why the last save the person asked for was not saved, said until a save lands (an autosave's failure halts
+	 *  autosave instead, `autosaveHalted`, in its own words). */
+	failedSave = $state<string | null>(null);
+	/** Whether an autosave waits for its quiet time now: only then does the canvas say one is coming. */
+	private _armed = $state(false);
+	/** Whether the last save landed after one that stopped (a failed or halted save): the one outcome besides a stop
+	 *  that is read out. */
+	private _recovered = $state(false);
+
+	/** Where the work stands, as the status bar says it: one sentence, so the canvas can never show two answers at once,
+	 *  and whether it is an error (a save stopped, and the person must act). It is shown, never read out: an autosave
+	 *  goes from unsaved to saving to saved at every pause, so what is read out is `announce`. */
+	readonly saveSaid = $derived.by<{ text: string; error: boolean } | null>(() => {
+		if (this.saving) return { text: 'Saving…', error: false };
+		if (this.autosaveHalted) return { text: this.autosaveHalted, error: true };
+		if (this.failedSave !== null && this.dirty) return { text: this.failedSave, error: true };
+		if (this.dirty)
+			return {
+				text: this._armed ? 'Unsaved changes, autosaving' : 'Unsaved changes',
+				error: false,
+			};
+		if (this.lastSavedAt !== null) return { text: 'Saved', error: false };
+		return null;
+	});
+
+	/** What the status bar reads out of the work's state: a save that stopped, and the first save that lands after
+	 *  one; null for the ordinary unsaved, saving and saved, which every autosave passes through. */
+	readonly announce = $derived.by<string | null>(() => {
+		const said = this.saveSaid;
+		if (said?.error) return said.text;
+		if (this._recovered && said?.text === 'Saved') return 'Saved';
+		return null;
 	});
 
 	/** Begin autosaving. Idempotent; the caller owns the stop. */
@@ -2438,6 +2469,7 @@ export class AnnotatorController implements Zoomable {
 			clearTimeout(this._autosaveTimer);
 			this._autosaveTimer = null;
 		}
+		this._armed = false;
 	}
 
 	/** Called by the shell on every edit (`edits`), so the timer restarts from the last one. DEBOUNCED on
@@ -2452,11 +2484,13 @@ export class AnnotatorController implements Zoomable {
 		if (!this.autosaveOn || this.autosaveHalted !== null) return;
 		if (!this.canSave) return;
 		this._autosaveTimer = setTimeout(() => this._autosaveDue(), this.autosaveIdleMs);
+		this._armed = true;
 	}
 
 	/** The quiet wait is over. */
 	private _autosaveDue(): void {
 		this._autosaveTimer = null;
+		this._armed = false;
 		// A save reloads the rows; one landing while a shape or a region is held would drop the gesture, so it waits
 		// for the release (measured on a video: a keyframe dragged across an autosave's reload was lost).
 		if (this.gesturing()) {
@@ -2577,23 +2611,31 @@ export class AnnotatorController implements Zoomable {
 		const sent = this._carried(payload);
 		this._sending = { sent, linksSent, version: payload.base_version };
 
+		// A save that lands after one that stopped is read out once (`announce`).
+		const stopped = this.failedSave !== null || this.autosaveHalted !== null;
+		this._recovered = false;
 		this.saving = true;
 		this.saveError = null;
+		// Said where a save got no answer: whether it landed is not known, so it is not said to have failed.
+		let unconfirmed: string | null = null;
 		try {
 			const status = await saveAnnotations(url, payload, { keepalive: opts.keepalive });
 			if (status === 'signed-out') {
 				// The shell's one prompt offers to sign in again, and the canvas keeps these edits through it.
 				this.saveError = 'Your session ended, so nothing was saved. Your edits are still here.';
-				this.notice = { tone: 'error', text: this.saveError };
+				this.failedSave = 'Not saved: your session ended. Your edits are still here.';
 				return;
 			}
 			if (status === 'conflict') {
+				// What a failed save said is answered here: the conflict's own words say where the work stands now.
+				this.failedSave = null;
 				if (opts.auto) {
 					// HALT rather than reload: a background timer must never discard someone's work while
 					// they type. Stop, say so, and leave the edits exactly where they are.
-					this.autosaveHalted = 'conflict — autosave paused, save manually to resolve';
+					this.autosaveHalted =
+						'Autosave paused: the work changed on the server, save to resolve it';
 					this.saveError =
-						'Annotations changed on the server. Your edits are still here — press Save to review the conflict.';
+						'Annotations changed on the server. Your edits are still here: press Save to review the conflict.';
 					this.notice = { tone: 'error', text: this.saveError };
 					return;
 				}
@@ -2611,7 +2653,8 @@ export class AnnotatorController implements Zoomable {
 					{ keepSelection: true },
 				);
 				if (!read) {
-					this.autosaveHalted = 'changed elsewhere — autosave paused, save manually to resolve';
+					this.autosaveHalted =
+						'Autosave paused: the work changed on the server, save to resolve it';
 					this.saveError = CONFLICT_UNREAD;
 					this.notice = { tone: 'error', text: this.saveError };
 					return;
@@ -2620,7 +2663,8 @@ export class AnnotatorController implements Zoomable {
 				this._resetOverlays();
 				const lost = notKept(gone, this.applyPending(edits));
 				if (this.dirty) {
-					this.autosaveHalted = 'changed elsewhere — autosave paused, save manually to resolve';
+					this.autosaveHalted =
+						'Autosave paused: the work changed on the server, save to resolve it';
 					this.saveError = lost ? `${CONFLICT_REBASED} ${lost}` : CONFLICT_REBASED;
 					this.notice = { tone: 'error', text: this.saveError };
 				} else {
@@ -2637,6 +2681,7 @@ export class AnnotatorController implements Zoomable {
 				// No answer came, so whether it landed is not known: the edits stay here, unsaved, and the work may have moved
 				// past what this canvas read, so it is read again as soon as nothing here is unsaved (`catchUp`).
 				this._behind = true;
+				unconfirmed = status.unconfirmed;
 				throw new Error(status.unconfirmed);
 			}
 			if (typeof status === 'object') {
@@ -2652,10 +2697,8 @@ export class AnnotatorController implements Zoomable {
 							? 'Every proposal met the project’s threshold: the item is accepted by the model.'
 							: 'Every proposal met the project’s threshold: the item is accepted by the model, and went to review for a person to check.',
 				};
-			} else if (!opts.auto) {
-				// An autosave is silent on success: a message every four idle seconds is noise.
-				this.notice = { tone: 'success', text: 'Annotations saved' };
 			} else if (this.notice?.tone === 'error') {
+				// A landing is said by the work's state (`saveSaid`), never by a notice beside it.
 				// What a refused or failed save said is answered by this one landing: it no longer stands.
 				this.notice = null;
 			}
@@ -2680,7 +2723,8 @@ export class AnnotatorController implements Zoomable {
 				this._unreadLater = later;
 				this._editability(was);
 				this._clearAutosaveTimer();
-				this.autosaveHalted = 'saved, but not read again — no edits until it is';
+				this.autosaveHalted = 'Saved, but the item could not be read again: no edits until it is';
+				this.failedSave = null;
 				this.notice = { tone: 'error', text: UNREAD };
 				this.onSaved?.();
 				if (status === 'accepted' || status === 'check') this.onLeftHands?.();
@@ -2695,12 +2739,14 @@ export class AnnotatorController implements Zoomable {
 			// A successful save is what clears a halt: a manual one because the conflict has been looked at, an
 			// autosave's because the failure it stopped for has passed.
 			this.autosaveHalted = null;
+			this.failedSave = null;
+			this._recovered = stopped;
 		} catch (e) {
 			this.saveError = e instanceof Error ? e.message : String(e);
 			// A transport failure halts autosave too: retrying a broken connection every four seconds
-			// buries the real error under a hundred identical messages.
-			if (opts.auto) this.autosaveHalted = `autosave paused — ${this.saveError}`;
-			this.notice = { tone: 'error', text: `Save failed: ${this.saveError}` };
+			// buries the real error under a hundred identical messages. The reason is said once, as the work's state.
+			if (opts.auto) this.autosaveHalted = `Autosave paused: ${this.saveError}`;
+			else this.failedSave = unconfirmed ?? `Not saved: ${this.saveError}`;
 		} finally {
 			this._sending = null;
 			this.saving = false;
@@ -2751,7 +2797,7 @@ export class AnnotatorController implements Zoomable {
 			// Behind the work, which is read again as soon as nothing here is unsaved (`catchUp`).
 			this._behind = true;
 			this._clearAutosaveTimer();
-			this.autosaveHalted = 'changed elsewhere — autosave paused, save manually to resolve';
+			this.autosaveHalted = 'Autosave paused: the work changed on the server, save to resolve it';
 			this.saveError = CONFLICT_HELD;
 			this.notice = { tone: 'error', text: this.saveError };
 			return;
@@ -2783,6 +2829,7 @@ export class AnnotatorController implements Zoomable {
 			// Nothing is left unsaved on the rows read, so nothing keeps autosave paused.
 			this.autosaveHalted = null;
 			this.saveError = null;
+			this.failedSave = null;
 		}
 		if (this._version !== null && held !== null && this._version > held)
 			this.notice = {

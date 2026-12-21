@@ -13,6 +13,7 @@ import type { AssistAnswer, AssistModel } from '#lib/api/assist.api.ts';
 import { ACCEPTED_BY_MODEL } from '#lib/canvas/annotation-rows.ts';
 import type { ClassDef } from '#lib/canvas/classes.ts';
 import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
+import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 
 /** One of the project's classes as the grid offers it: a grid label, or one to label on the canvas and why. */
 export interface GridClass extends ClassDef {
@@ -37,7 +38,10 @@ export function gridClasses(
 	for (const c of classes) {
 		const tools = c.tools ?? [];
 		if (!tools.includes('tag')) {
-			canvas.push({ name: c.name, why: tools.length > 0 ? tools.join(', ') : 'any shape' });
+			canvas.push({
+				name: c.name,
+				why: tools.length > 0 ? tools.map(shapeTypeLabel).join(', ') : 'any shape',
+			});
 			continue;
 		}
 		if ((c.attributes ?? []).some((a) => a.required)) {

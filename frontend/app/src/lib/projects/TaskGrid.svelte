@@ -9,11 +9,12 @@
 	// parent), so every bulk action works identically from either mode. That is what makes this a
 	// second VIEW rather than a second, weaker table.
 	import { Badge } from '@ui-kit/core/badge';
+	import { Chip } from '@ui-kit/core/chip';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import type { RowSelectionState } from '@ui-kit/core/data-table';
 
 	import { predictedLabels } from './item-columns.ts';
-	import { taskStateVariant } from './presentation.ts';
+	import { STATE_LABELS, taskStateVariant } from './presentation.ts';
 	import { cardCaption } from './queue-view.ts';
 	import { taskImageUrl } from './task-media.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
@@ -92,7 +93,7 @@
 						{cardCaption(task)}
 					</span>
 					<Badge variant={taskStateVariant(task.state)} class="shrink-0 text-xs">
-						{task.state.replace('_', ' ')}
+						{STATE_LABELS[task.state]}
 					</Badge>
 				</div>
 
@@ -100,9 +101,7 @@
 				{#if predictedLabels(task).length > 0}
 					<div class="flex flex-wrap gap-1">
 						{#each predictedLabels(task) as label (label)}
-							<Badge variant="secondary" class="text-xs" title="suggested — not reviewed">
-								{label}
-							</Badge>
+							<Chip {label} title="suggested — not reviewed" />
 						{/each}
 					</div>
 				{/if}

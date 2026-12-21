@@ -140,7 +140,7 @@ describe('the DPoP fetch seam', () => {
 });
 
 describe('a write', () => {
-	it('that got no answer is NOT CONFIRMED, and its retry keeps the Idempotency-Key', async () => {
+	it('that got no answer is not confirmed, and its retry keeps the Idempotency-Key', async () => {
 		const key = new WriteKey();
 		vi.stubGlobal(
 			'fetch',
@@ -156,7 +156,7 @@ describe('a write', () => {
 		await writeJSON('/api/annotator/x', { a: 1 }, v.unknown(), 'the annotator', { key });
 
 		expect(first).toMatchObject({ ok: false, status: 0 });
-		expect(first.ok ? '' : first.detail).toMatch(/^NOT CONFIRMED/);
+		expect(first.ok ? '' : first.detail).toMatch(/^Not confirmed/);
 		const [one, two] = sent.map((req) => req.headers.get('idempotency-key'));
 		expect(one).toBeTruthy();
 		expect(two).toBe(one);

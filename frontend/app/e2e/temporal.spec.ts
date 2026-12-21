@@ -168,7 +168,7 @@ test('a region is marked from the keys, its end nudged 10 ms and the nudge undon
 	const [made] = inserted.inserts;
 	// A second of the 8 kHz recording, in samples.
 	expect(made && Math.round((made.time_end - made.time_start) / 800) / 10).toBe(1);
-	await expect(page.getByTestId('temporal-save')).toContainText('saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
 	// Its end, nudged 10 ms later from the keys, then undone; then later again.
 	await page.getByTestId('region-label').waitFor();
@@ -195,7 +195,7 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	const frame = page.getByTestId('video-frame');
 	await expect(frame.getByTestId('image-stage')).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/);
-	await expect(page.getByTestId('annotate-status')).toBeHidden();
+	await expect(page.getByTestId('annotate-count')).toBeHidden();
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	expect(await rowSummary(page, 'parts')).toEqual({ spans: 2, markers: 0 });
@@ -284,7 +284,7 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	]);
 	expect(new Set(body.inserts.map((r) => r.group)).size).toBe(1);
 	// The save's answer is read back, which clears the selection: waited for, so the press below comes after it.
-	await expect(page.getByTestId('temporal-save')).toContainText('saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
 	// The inspector names the track as the list does and lists its keyframes; a press goes to one, and the transport's
 	// keyframe buttons step between them.
@@ -1262,7 +1262,7 @@ test('a video with 20 tracks of 30 keyframes plays with no buffer written but th
 	expect(body.deletes).toEqual(['pinned']);
 	for (const key of ['edits', 'inserts', 'geometry', 'spans', 'temporal'])
 		expect(body[key], key).toEqual([]);
-	await expect(page.getByTestId('temporal-save')).toContainText('saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
 	// On a keyframe's own frame (track 1's sixth, frame 20, its box at 10, 4), the box dragged: the two stretches it
 	// ends and starts are written again, and nothing else of the tracks.
@@ -1959,7 +1959,7 @@ test('the toolbar zooms in to where a sample is 24 pixels wide and then says it 
 		temporal: { id: string; time_start: number; time_end: number }[];
 	};
 	expect(body.temporal.map((t) => [t.id, t.time_start, t.time_end])).toEqual([['r2', 8004, 8007]]);
-	await expect(page.getByTestId('temporal-save')).toContainText('saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 });
 
 test('a recording whose own length the element has not read yet is zoomed, stepped through with N and shown whole on the length its waveform states', async ({

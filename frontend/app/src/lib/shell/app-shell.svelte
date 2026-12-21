@@ -161,7 +161,7 @@
 <!-- The first stop on every page: past the sidebar's rows straight to the page's own content. -->
 <a
 	href="#main-content"
-	class="bg-primary text-primary-foreground focus-visible:ring-ring sr-only z-50 px-3 py-2 text-xs uppercase focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus-visible:ring-2"
+	class="bg-primary text-primary-foreground focus-visible:ring-ring sr-only z-50 px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus-visible:ring-2"
 	onclick={(e) => {
 		e.preventDefault();
 		document.getElementById('main-content')?.focus();

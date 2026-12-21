@@ -218,7 +218,7 @@
 	{/if}
 	{#if last && last.state === 'written'}
 		<p class="text-xs" data-testid="export-result">
-			<Badge variant="success">exported</Badge>
+			<Badge variant="success">Exported</Badge>
 			{last.rows} rows written to <span class="font-mono">{last.uri}</span>
 		</p>
 	{/if}

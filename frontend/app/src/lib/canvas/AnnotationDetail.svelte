@@ -11,6 +11,7 @@
 		LinkHorizontalOff,
 	} from '@lucide/svelte';
 	import { Badge } from '@ui-kit/core/badge';
+	import { Chip } from '@ui-kit/core/chip';
 	import { Button } from '@ui-kit/core/button';
 	import { Input } from '@ui-kit/core/input';
 	import { STATUS_MEANING, statusVariant, statusWord } from './statusStyle.ts';
@@ -327,7 +328,7 @@
 				{#each links as link (link.name + link.from_shape + link.to_shape)}
 					<div class="flex items-center justify-between gap-2 text-xs">
 						<span class="truncate">
-							<Badge variant="outline">{link.name}</Badge>
+							<Chip label={link.name} />
 							<span
 								class="text-muted-foreground"
 								title={otherEnd(link, row.id)}

@@ -210,7 +210,7 @@ test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP,
 	await page.getByRole('link', { name: `Annotate ${NAME}` }).click();
 
 	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t1\?project=pages$/);
-	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('2 annotations');
 	await expect(page.getByTestId('image-stage')).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/);
 	const list = page.getByTestId('annotation-list');
 	await expect(list).toContainText('figure');
@@ -391,7 +391,7 @@ test('a box, a point, a polygon and a line are drawn from the keyboard alone, co
 	// A line, held from one Space to the next.
 	await press('n', 'Shift+ArrowLeft', 'Space', 'Shift+ArrowLeft', 'Shift+ArrowLeft', 'Space', '1');
 	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(6);
-	await expect(page.getByTestId('annotate-status')).toContainText('6 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('6 annotations');
 
 	const save = saved(page);
 	await page.keyboard.press('Control+s');
@@ -402,10 +402,10 @@ test('a box, a point, a polygon and a line are drawn from the keyboard alone, co
 		'polygon',
 		'polyline',
 	]);
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
 	await page.reload();
-	await expect(page.getByTestId('annotate-status')).toContainText('6 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('6 annotations');
 });
 
 test('a point and a line read back from the service are drawn as a point and a line', async ({
@@ -436,7 +436,7 @@ test('a point and a line read back from the service are drawn as a point and a l
 	await save;
 
 	await page.reload();
-	await expect(page.getByTestId('annotate-status')).toContainText('4 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('4 annotations');
 	expect(
 		Buffer.compare(await settledPixels(page, dot), dotBefore),
 		'the point has no marker',
@@ -460,7 +460,7 @@ test('a box drawn with the mouse is saved and read back after a reload, and the 
 	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(3);
 
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	// The open panel reads the history again once the save lands: the new save is the current one, and who made it.
 	await expect(history.getByRole('button', { name: /^v\d/ })).toHaveText([
 		/^v2.*· current.+3$/,
@@ -469,7 +469,7 @@ test('a box drawn with the mouse is saved and read back after a reload, and the 
 	await history.getByRole('button', { name: /^v1/ }).click();
 	await expect(history).toContainText('vs current: +1 −0 ~0');
 	await page.reload();
-	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('3 annotations');
 });
 
 test('the item’s labels are one layer of the page’s store: an unsaved box is drawn over it, and a save moves it to the revision it wrote from the rows that changed, never reading the rest again', async ({
@@ -494,15 +494,15 @@ test('the item’s labels are one layer of the page’s store: an unsaved box is
 	expect(await layers()).toBe(1);
 
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(3);
-	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('3 annotations');
 	// One read of the whole work, at opening; after the save only the rows changed since the revision held.
 	expect(sinces()).toEqual([null, '1']);
 	// The layer moved: the store holds one entry of the item's labels, at the revision the save wrote.
 	expect(await layers()).toBe(1);
 	await page.reload();
-	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('3 annotations');
 });
 
 test('a box drawn, classed and undone twice before the autosave sends nothing and leaves the canvas saved, and redone it is the next autosave’s', async ({
@@ -520,7 +520,8 @@ test('a box drawn, classed and undone twice before the autosave sends nothing an
 		if (res.url().includes('/api/annotations/') && res.status() >= 400) refusals.push(res.status());
 	});
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
 	const list = page.getByTestId('annotation-list').getByRole('button');
 	const draw = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
 		await page.keyboard.press('b');
@@ -538,7 +539,7 @@ test('a box drawn, classed and undone twice before the autosave sends nothing an
 	// A first box, classed and autosaved: the canvas has a save to report.
 	await draw({ x: 70, y: 60 }, { x: 85, y: 80 });
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	await expect(list).toHaveCount(3);
 	expect(posts()).toHaveLength(1);
 
@@ -548,7 +549,7 @@ test('a box drawn, classed and undone twice before the autosave sends nothing an
 	await page.keyboard.press('Control+z');
 	await expect(list).toHaveCount(3);
 	// The canvas holds nothing unsaved at once, so no autosave waits: nothing was sent and nothing refused.
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	expect(await autosaveNow(page)).toBe(0);
 	expect(posts()).toHaveLength(1);
 	expect(refusals).toEqual([]);
@@ -556,16 +557,16 @@ test('a box drawn, classed and undone twice before the autosave sends nothing an
 	// Redone, the box and its class are the next autosave's: one insert carrying the class, and no edit.
 	await page.keyboard.press('Control+y');
 	await page.keyboard.press('Control+y');
-	await expect(status).toContainText('4 annotations');
+	await expect(shapes).toContainText('4 annotations');
 	await autosave(page);
 	await expect.poll(() => posts().length).toBe(2);
 	const [, second] = posts();
 	expect(second?.edits).toEqual([]);
 	expect(second?.inserts.map((row) => row.label)).toEqual([expect.stringMatching(/\S/)]);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	expect(refusals).toEqual([]);
 	await page.reload();
-	await expect(status).toContainText('4 annotations');
+	await expect(shapes).toContainText('4 annotations');
 });
 
 test('an edit made while a save is in flight, or while its reload is, survives it, and is the next save’s', async ({
@@ -643,16 +644,17 @@ test('a box drawn and deleted before a save, whose delete is undone while the sa
 	const body = (await first).postDataJSON() as { inserts: { x: number }[] };
 	expect(body.inserts.map((i) => Math.round(i.x))).toEqual([100]);
 	// While the save is held at the door, the delete undone: the box is back, and no save has carried it.
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
 	await page.keyboard.press('Control+z');
-	await expect(status).toContainText('4 annotations');
+	await expect(shapes).toContainText('4 annotations');
 	const reloaded = page.waitForResponse(
 		(res) => res.request().method() === 'GET' && res.url().includes(`/api/annotations/${UNIT}?`),
 	);
 	release();
 	await reloaded;
-	await expect(status).toContainText('4 annotations');
-	await expect(status).toContainText('unsaved');
+	await expect(shapes).toContainText('4 annotations');
+	await expect(saveState).toContainText('Unsaved');
 
 	await page.unroute(`**/api/annotations/${UNIT}?*`);
 	const second = saved(page);
@@ -667,7 +669,7 @@ test('a drag of a saved box undone draws it where the item holds it, with nothin
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const saveState = page.getByTestId('canvas-save');
 	// The baseline is taken after the same select and deselect the undo leaves, so only the drag could differ.
 	await clickImage(page, CAPTION);
 	await expect(page.getByTestId('annotation-detail')).toContainText('caption');
@@ -682,12 +684,12 @@ test('a drag of a saved box undone draws it where the item holds it, with nothin
 	await page.mouse.down();
 	await page.mouse.move(to.x, to.y, { steps: 4 });
 	await page.mouse.up();
-	await expect(status).toContainText('unsaved');
+	await expect(saveState).toContainText('Unsaved');
 	await expect.poll(async () => Buffer.compare(await pixels(page), before)).not.toBe(0);
 
 	await page.keyboard.press('Control+z');
 	await page.keyboard.press('Escape');
-	await expect(status).not.toContainText('unsaved');
+	await expect(saveState.filter({ hasText: 'Unsaved' })).toHaveCount(0);
 	await expect.poll(async () => Buffer.compare(await pixels(page), before)).toBe(0);
 });
 
@@ -711,7 +713,7 @@ test('a save that lands while the read of its rows after it is refused shows wha
 			return route.fulfill({ status: 403, json: { detail: 'not now' } });
 		await route.continue();
 	});
-	const status = page.getByTestId('annotate-status');
+	const saveState = page.getByTestId('canvas-save');
 	const detail = page.getByTestId('annotation-detail');
 	const save = page.getByRole('button', { name: 'Save', exact: true });
 	// A box drawn and a field edit: the caption relabelled with the class key 1.
@@ -720,7 +722,7 @@ test('a save that lands while the read of its rows after it is refused shows wha
 	await clickImage(page, CAPTION);
 	await expect(detail).toContainText('caption');
 	await page.keyboard.press('1');
-	await expect(status).toContainText('unsaved');
+	await expect(saveState).toContainText('Unsaved');
 	const first = saved(page);
 	await save.click();
 	const drawn = ((await first).postDataJSON() as SaveBody).inserts[0]!.id;
@@ -728,7 +730,9 @@ test('a save that lands while the read of its rows after it is refused shows wha
 	await expect(page.getByTestId('canvas-notice')).toHaveText(
 		'Saved, but the item could not be read again: it takes no edits until it is. Come back to this window to read it again.',
 	);
-	await expect(status).toContainText('saved, but not read again — no edits until it is');
+	await expect(saveState).toHaveText(
+		'Saved, but the item could not be read again: no edits until it is',
+	);
 	await expect(save).toBeHidden();
 	await page.keyboard.press('Escape');
 	await expect(page.getByTestId('annotation-list')).toContainText('figure');
@@ -738,13 +742,13 @@ test('a save that lands while the read of its rows after it is refused shows wha
 	refuse = false;
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
 	await expect(page.getByTestId('canvas-notice')).toHaveText('This item was read again.');
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	await expect(save).toBeDisabled();
 	// The box drawn before the save is a saved row now: its relabel is an edit of it by its id.
 	await clickImage(page, { x: 120, y: 40 });
 	await expect(detail).toContainText('figure');
 	await page.keyboard.press('2');
-	await expect(status).toContainText('unsaved');
+	await expect(saveState).toContainText('Unsaved');
 	const second = saved(page);
 	await save.click();
 	const body = (await second).postDataJSON() as SaveBody;
@@ -799,14 +803,14 @@ test('a shape selected before an autosave stays selected after it lands, and a d
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const saveState = page.getByTestId('canvas-save');
 	const detail = page.getByTestId('annotation-detail');
 	await clickImage(page, CAPTION);
 	await expect(detail).toContainText('caption');
 	await page.keyboard.press('1');
 	await expect(detail).toContainText('figure');
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	// Still selected after the save's reload: its inspector open, and the next digit is its.
 	await expect(detail).toContainText('figure');
 	const second = saved(page);
@@ -823,7 +827,8 @@ test('a draw, a move and a class change the autosave saved are undone, the undo 
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
 	const detail = page.getByTestId('annotation-detail');
 	const first = saved(page);
 	// A box drawn and classed, the caption moved, the figure relabelled: four steps, saved by one autosave.
@@ -836,14 +841,14 @@ test('a draw, a move and a class change the autosave saved are undone, the undo 
 	await page.keyboard.press('Escape');
 	await autosave(page);
 	const drawn = ((await first).postDataJSON() as SaveBody).inserts[0]!.id;
-	await expect(status).toContainText(/· saved$/);
-	await expect(status).toContainText('3 annotations');
+	await expect(saveState).toHaveText('Saved');
+	await expect(shapes).toContainText('3 annotations');
 
 	// All four undone after the save: the figure's class, the caption's place, the box's class and its drawing.
 	const undone = saved(page);
 	for (let k = 0; k < 4; k += 1) await page.keyboard.press('Control+z');
-	await expect(status).toContainText('2 annotations');
-	await expect(status).toContainText('unsaved');
+	await expect(shapes).toContainText('2 annotations');
+	await expect(saveState).toContainText('Unsaved');
 	await autosave(page);
 	const body = (await undone).postDataJSON() as SaveBody;
 	expect(body.edits).toEqual([{ id: 'fig-1', label: 'figure' }]);
@@ -852,10 +857,10 @@ test('a draw, a move and a class change the autosave saved are undone, the undo 
 	]);
 	expect(body.deletes).toEqual([drawn]);
 	expect(body.inserts).toEqual([]);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 
 	await page.reload();
-	await expect(status).toContainText('2 annotations');
+	await expect(shapes).toContainText('2 annotations');
 	await clickImage(page, FIGURE);
 	await expect(detail).toContainText('figure');
 });
@@ -866,7 +871,8 @@ test('steps undone after their save are redone, the redo the next save’s, the 
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
 	const detail = page.getByTestId('annotation-detail');
 	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
 	await page.keyboard.press('v');
@@ -877,23 +883,23 @@ test('steps undone after their save are redone, the redo the next save’s, the 
 	const first = saved(page);
 	await autosave(page);
 	const drawn = ((await first).postDataJSON() as SaveBody).inserts[0]!;
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	for (let k = 0; k < 3; k += 1) await page.keyboard.press('Control+z');
-	await expect(status).toContainText('2 annotations');
+	await expect(shapes).toContainText('2 annotations');
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 
 	const redone = saved(page);
 	for (let k = 0; k < 3; k += 1) await page.keyboard.press('Control+y');
-	await expect(status).toContainText('3 annotations');
+	await expect(shapes).toContainText('3 annotations');
 	await autosave(page);
 	const body = (await redone).postDataJSON() as SaveBody;
 	expect(body.inserts.map((row) => [row.id, row.label])).toEqual([[drawn.id, drawn.label]]);
 	expect(body.edits).toEqual([{ id: 'fig-1', label: 'caption' }]);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 
 	await page.reload();
-	await expect(status).toContainText('3 annotations');
+	await expect(shapes).toContainText('3 annotations');
 	await clickImage(page, FIGURE);
 	await expect(detail).toContainText('caption');
 });
@@ -904,27 +910,28 @@ test('a shape whose removal was saved is undone back under its own id, its attri
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
 	await clickImage(page, FIGURE);
 	await expect(page.getByTestId('annotation-detail')).toContainText('figure');
 	await page.keyboard.press('Delete');
-	await expect(status).toContainText('1 annotation ');
+	await expect(shapes).toHaveText('1 annotation');
 	const removed = saved(page);
 	await autosave(page);
 	expect(((await removed).postDataJSON() as SaveBody).deletes).toEqual(['fig-1']);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 
 	const back = saved(page);
 	await page.keyboard.press('Control+z');
-	await expect(status).toContainText('2 annotations');
+	await expect(shapes).toContainText('2 annotations');
 	await autosave(page);
 	const body = (await back).postDataJSON() as SaveBody;
 	expect(body.inserts.map((row) => [row.id, row.label, row['metadata']])).toEqual([
 		['fig-1', 'figure', '{"damaged":"false","provenance":{"source":"ocr","page":3}}'],
 	]);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	await page.reload();
-	await expect(status).toContainText('2 annotations');
+	await expect(shapes).toContainText('2 annotations');
 });
 
 test('an undo of a saved step whose shape another person’s save changed since is refused, and leaves their change', async ({
@@ -933,14 +940,14 @@ test('an undo of a saved step whose shape another person’s save changed since 
 }) => {
 	const who = await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const saveState = page.getByTestId('canvas-save');
 	const detail = page.getByTestId('annotation-detail');
 	const notice = page.getByTestId('canvas-notice');
 	await clickImage(page, CAPTION);
 	await page.keyboard.press('1');
 	await expect(detail).toContainText('figure');
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 
 	// Another person's save relabels every shape; the canvas, holding nothing unsaved, reads it.
 	const elsewhere = await page.request.post(
@@ -958,7 +965,7 @@ test('an undo of a saved step whose shape another person’s save changed since 
 	);
 	await expect(list).not.toContainText('figure');
 	await expect(list).toContainText('seal');
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	expect(await autosaveNow(page)).toBe(0);
 });
 
@@ -974,7 +981,8 @@ test('a move and a draw undone while their save is in flight are undone after it
 		if (route.request().method() === 'POST') await held;
 		await route.continue();
 	});
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
 	await moveCaption(page, -12, -10);
 	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
 	const first = saved(page);
@@ -982,14 +990,14 @@ test('a move and a draw undone while their save is in flight are undone after it
 	const drawn = ((await first).postDataJSON() as SaveBody).inserts[0]!.id;
 	// While the save is held at the door: the box's class, its drawing and the move undone.
 	for (let k = 0; k < 3; k += 1) await page.keyboard.press('Control+z');
-	await expect(status).toContainText('2 annotations');
+	await expect(shapes).toContainText('2 annotations');
 	const reloaded = page.waitForResponse(
 		(res) => res.request().method() === 'GET' && res.url().includes(`/api/annotations/${UNIT}?`),
 	);
 	release();
 	await reloaded;
-	await expect(status).toContainText('2 annotations');
-	await expect(status).toContainText('unsaved');
+	await expect(shapes).toContainText('2 annotations');
+	await expect(saveState).toContainText('Unsaved');
 
 	await page.unroute(`**/api/annotations/${UNIT}?*`);
 	const second = saved(page);
@@ -1000,7 +1008,7 @@ test('a move and a draw undone while their save is in flight are undone after it
 		['cap-1', 90, 100],
 	]);
 	await page.reload();
-	await expect(status).toContainText('2 annotations');
+	await expect(shapes).toContainText('2 annotations');
 });
 
 test('the tab hidden saves what is unsaved at once, and letting the item go saves it first', async ({
@@ -1009,10 +1017,10 @@ test('the tab hidden saves what is unsaved at once, and letting the item go save
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const saveState = page.getByTestId('canvas-save');
 	await clickImage(page, CAPTION);
 	await page.keyboard.press('1');
-	await expect(status).toContainText('unsaved');
+	await expect(saveState).toContainText('Unsaved');
 	const hidden = saved(page);
 	await page.evaluate(() => {
 		Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -1021,7 +1029,7 @@ test('the tab hidden saves what is unsaved at once, and letting the item go save
 	expect(((await hidden).postDataJSON() as SaveBody).edits).toEqual([
 		{ id: 'cap-1', label: 'figure' },
 	]);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	await page.evaluate(() => {
 		Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
 		document.dispatchEvent(new Event('visibilitychange'));
@@ -1035,7 +1043,7 @@ test('the tab hidden saves what is unsaved at once, and letting the item go save
 		else if (req.url().includes('/tasks/pages-t1/')) order.push('release');
 	});
 	await page.keyboard.press('2');
-	await expect(status).toContainText('unsaved');
+	await expect(saveState).toContainText('Unsaved');
 	await page.getByTestId('task-release').click();
 	await expect.poll(() => order).toEqual(['save', 'release']);
 });
@@ -1280,8 +1288,8 @@ test('a click on an armed relation’s source on the picture disarms it, as its 
 	await expect(page.getByTestId('link-hint')).toHaveCount(0);
 	await expect(relation).toHaveAttribute('aria-pressed', 'false');
 	await expect(page.getByTestId('annotation-detail')).toContainText('figure');
-	const status = page.getByTestId('annotate-status');
-	await expect(status).not.toContainText('unsaved');
+	const saveState = page.getByTestId('canvas-save');
+	await expect(saveState.filter({ hasText: 'Unsaved' })).toHaveCount(0);
 	// A press that wanders 2 pixels before its release is a click too: it disarms, and moves nothing.
 	await relation.click();
 	const at = await onScreen(page, FIGURE);
@@ -1294,7 +1302,7 @@ test('a click on an armed relation’s source on the picture disarms it, as its 
 	expect(await figureChip.boundingBox()).toEqual(chipBefore);
 	await page.mouse.up();
 	await expect(page.getByTestId('link-hint')).toHaveCount(0);
-	await expect(status).not.toContainText('unsaved');
+	await expect(saveState.filter({ hasText: 'Unsaved' })).toHaveCount(0);
 	// Disarmed: a click on the caption now chooses it, and links nothing.
 	await clickImage(page, CAPTION);
 	await expect(page.getByTestId('annotation-detail')).toContainText('caption');
@@ -1332,7 +1340,7 @@ test('a pen’s press on an armed relation’s source that wanders less than a p
 		.click();
 	const relation = page.getByTestId('relations-panel').getByRole('button', { name: 'caption_of' });
 	const hint = page.getByTestId('link-hint');
-	const status = page.getByTestId('annotate-status');
+	const saveState = page.getByTestId('canvas-save');
 	await relation.click();
 	// A pen, through the browser's own input: pressed on the figure, moved 6 pixels, lifted.
 	const at = await onScreen(page, FIGURE);
@@ -1353,7 +1361,7 @@ test('a pen’s press on an armed relation’s source that wanders less than a p
 	await pen('mouseMoved', at.x + 6, 1);
 	await pen('mouseReleased', at.x + 6, 0);
 	await expect(hint).toHaveCount(0);
-	await expect(status).not.toContainText('unsaved');
+	await expect(saveState.filter({ hasText: 'Unsaved' })).toHaveCount(0);
 	// The keyboard's cursor: armed again, the cursor moved onto the figure and Space pressed there.
 	await relation.click();
 	await page.getByRole('application', { name: CANVAS }).focus();
@@ -1362,7 +1370,7 @@ test('a pen’s press on an armed relation’s source that wanders less than a p
 	await expect(hint).toBeVisible();
 	await page.keyboard.press('Space');
 	await expect(hint).toHaveCount(0);
-	await expect(status).not.toContainText('unsaved');
+	await expect(saveState.filter({ hasText: 'Unsaved' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Remove this link' })).toHaveCount(0);
 });
 
@@ -1374,7 +1382,7 @@ test('attributes set with å, ä and ö beside another, and autosaved, are undon
 	await openItem(page);
 	const detail = page.getByTestId('annotation-detail');
 	const notice = page.getByTestId('canvas-notice');
-	const status = page.getByTestId('annotate-status');
+	const saveState = page.getByTestId('canvas-save');
 	await page
 		.getByTestId('annotation-list')
 		.getByRole('button', { name: /^figure/ })
@@ -1382,7 +1390,7 @@ test('attributes set with å, ä and ö beside another, and autosaved, are undon
 	await detail.getByTestId('attr-damaged').check();
 	await detail.getByTestId('attr-place').fill('Västerås');
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 
 	const undone = saved(page);
 	await focusCanvas(page);
@@ -1396,7 +1404,7 @@ test('attributes set with å, ä and ö beside another, and autosaved, are undon
 	expect(body.edits.map((e) => [e.id, JSON.parse(e['metadata'] ?? '{}')])).toEqual([
 		['fig-1', { damaged: 'false', provenance: { source: 'ocr', page: 3 } }],
 	]);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 
 	await page.keyboard.press('Control+y');
 	await page.keyboard.press('Control+y');
@@ -1411,33 +1419,34 @@ test('a saved shape with a relation, removed and saved, then undone and redone, 
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
 	const notice = page.getByTestId('canvas-notice');
 	await relateFigureToCaption(page);
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(notice).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
 	await clickImage(page, FIGURE);
 	await page.keyboard.press('Delete');
-	await expect(status).toContainText('1 annotation ');
+	await expect(shapes).toHaveText('1 annotation');
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 
 	await page.keyboard.press('Control+z');
-	await expect(status).toContainText('2 annotations');
+	await expect(shapes).toContainText('2 annotations');
 	await page.keyboard.press('Control+Shift+z');
-	await expect(status).toContainText('1 annotation ');
+	await expect(shapes).toHaveText('1 annotation');
 	// The shape and its relation are gone again, as the item holds them: nothing to save, and no save refused.
-	await expect(status).not.toContainText('unsaved');
+	await expect(saveState.filter({ hasText: 'Unsaved' })).toHaveCount(0);
 	expect(await autosaveNow(page)).toBe(0);
 
 	const back = saved(page);
 	await page.keyboard.press('Control+z');
-	await expect(status).toContainText('2 annotations');
+	await expect(shapes).toContainText('2 annotations');
 	await autosave(page);
 	const body = (await back).postDataJSON() as SaveBody & { links?: unknown[] };
 	expect([body.inserts.map((r) => r.id), body.links]).toEqual([['fig-1'], [RELATION]]);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	await expect(notice).not.toHaveText(/failed/);
 	await page.reload();
 	await expect(await figureLinks(page)).toHaveCount(1);
@@ -1456,7 +1465,7 @@ test('a relation drawn and one of its shapes removed before the save saves the r
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	const body = (await save).postDataJSON() as SaveBody & { links?: unknown[] };
 	expect([body.deletes, body.links ?? []]).toEqual([['cap-1'], []]);
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	// The removal undone brings the caption back, and the relation drawn with it.
 	await page.keyboard.press('Control+z');
 	await expect(await figureLinks(page)).toHaveCount(1);
@@ -1468,10 +1477,11 @@ test('a removal of a shape with a relation undone while its save is in flight br
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
 	await relateFigureToCaption(page);
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
 	let release: () => void = () => {};
 	const held = new Promise<void>((resolve) => (release = resolve));
@@ -1490,8 +1500,8 @@ test('a removal of a shape with a relation undone while its save is in flight br
 	);
 	release();
 	await reloaded;
-	await expect(status).toContainText('2 annotations');
-	await expect(status).toContainText('unsaved');
+	await expect(shapes).toContainText('2 annotations');
+	await expect(saveState).toContainText('Unsaved');
 	await expect(await figureLinks(page)).toHaveCount(1);
 
 	await page.unroute(`**/api/annotations/${UNIT}?*`);
@@ -1511,9 +1521,7 @@ async function signInAgainAfterARefusedSave(
 ): Promise<void> {
 	await fault(page, who, `/api/annotations/${UNIT}`, 'unauthorized-write');
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByTestId('canvas-notice')).toContainText(
-		'Your session ended, so nothing was saved',
-	);
+	await expect(page.getByTestId('canvas-save')).toContainText('Not saved: your session ended');
 	await fault(page, who, `/api/annotations/${UNIT}`, 'clear');
 	await between?.();
 	await page.getByTestId('session-prompt').getByRole('button', { name: 'Sign in again' }).click();
@@ -1543,7 +1551,7 @@ test('a relation drawn and not saved comes back after signing in again, and the 
 	// The relation removed again: nothing is unsaved, and nothing is kept to come back.
 	await links.click();
 	await expect(links).toHaveCount(0);
-	await expect(page.getByTestId('annotate-status')).not.toContainText('unsaved');
+	await expect(page.getByTestId('canvas-save').filter({ hasText: 'Unsaved' })).toHaveCount(0);
 	await page.reload();
 	await ready(page);
 	await expect(await figureLinks(page)).toHaveCount(0);
@@ -1565,7 +1573,7 @@ test('edits kept through signing in again on a shape another person removed mean
 	await clickImage(page, FIGURE);
 	await page.keyboard.press('2');
 	await autosave(page);
-	await expect(page.getByTestId('annotate-status')).toContainText(/· saved$/);
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	await clickImage(page, CAPTION);
 	await page.keyboard.press('1');
 	await signInAgainAfterARefusedSave(page, who, () =>
@@ -1574,7 +1582,7 @@ test('edits kept through signing in again on a shape another person removed mean
 	await expect(page.getByTestId('canvas-notice')).toContainText(
 		'Your edits to 1 shape the other save removed were not kept.',
 	);
-	await expect(page.getByTestId('annotate-status')).toContainText('1 annotation ');
+	await expect(page.getByTestId('annotate-count')).toHaveText('1 annotation');
 });
 
 test('a page closed with unsaved edits sends them from its pagehide at once, as a keepalive request with a proof signed ahead, which the annotator takes', async ({
@@ -1599,7 +1607,7 @@ test('a page closed with unsaved edits sends them from its pagehide at once, as 
 	await openItem(page);
 	await clickImage(page, CAPTION);
 	await page.keyboard.press('1');
-	await expect(page.getByTestId('annotate-status')).toContainText('unsaved');
+	await expect(page.getByTestId('canvas-save')).toContainText('Unsaved');
 	// The proof is signed ahead by WebCrypto once the canvas holds unsaved edits (`#lib/autosave-hooks.ts`).
 	await expect
 		.poll(() =>
@@ -1654,7 +1662,7 @@ test('the class picker open on a box drawn after a removal classes that box once
 	const first = saved(page);
 	await autosave(page);
 	await first;
-	await expect(page.getByTestId('annotate-status')).toContainText(/· saved$/);
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	await page.keyboard.press('1');
 	await expect(list.getByRole('button', { name: /^figure/ })).toHaveCount(1);
 	await expect(list.getByRole('button', { name: /^caption/ })).toHaveCount(1);
@@ -1666,27 +1674,27 @@ test('a canvas told of another person’s save while it held an edit reads the w
 }) => {
 	const who = await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const saveState = page.getByTestId('canvas-save');
 	const list = page.getByTestId('annotation-list');
 	await clickImage(page, FIGURE);
 	await page.keyboard.press('2');
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	await clickImage(page, CAPTION);
 	await page.keyboard.press('1');
 	await elsewhere(page, who, 'relabel-seal');
-	await expect(status).toContainText('paused');
+	await expect(saveState).toContainText('paused');
 
 	await page.keyboard.press('Escape');
 	await focusCanvas(page);
 	await page.keyboard.press('Control+z');
 	await page.keyboard.press('Escape');
 	await expect(list).toContainText('seal');
-	await expect(status).not.toContainText('paused');
+	await expect(saveState.filter({ hasText: 'paused' })).toHaveCount(0);
 	await clickImage(page, CAPTION);
 	await page.keyboard.press('1');
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 });
 
 test('a save whose answer is lost though it landed, then undone, reads the work again and autosaves again', async ({
@@ -1704,7 +1712,7 @@ test('a save whose answer is lost though it landed, then undone, reads the work 
 	// No live update tells the canvas of its own save landing: it knows only that it got no answer.
 	await page.route('**/api/annotator/projects/pages/live*', (route) => route.abort('failed'));
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const saveState = page.getByTestId('canvas-save');
 	const list = page.getByTestId('annotation-list');
 	await page.route(`**/api/annotations/${UNIT}?*`, async (route) => {
 		if (route.request().method() !== 'POST') return route.continue();
@@ -1714,7 +1722,9 @@ test('a save whose answer is lost though it landed, then undone, reads the work 
 	await clickImage(page, CAPTION);
 	await page.keyboard.press('1');
 	await autosave(page);
-	await expect(status).toContainText('paused');
+	// Said in words at the foot of the page, as an error: paused, and why.
+	await expect(saveState).toHaveText(/Autosave paused: \S/);
+	await expect(saveState).toHaveAttribute('data-tone', 'error');
 	await page.unroute(`**/api/annotations/${UNIT}?*`);
 
 	await page.keyboard.press('Escape');
@@ -1723,11 +1733,11 @@ test('a save whose answer is lost though it landed, then undone, reads the work 
 	await page.keyboard.press('Escape');
 	// The save landed: the work read again holds it.
 	await expect(list.getByRole('button', { name: /^figure/ })).toHaveCount(2);
-	await expect(status).not.toContainText('paused');
+	await expect(saveState.filter({ hasText: 'paused' })).toHaveCount(0);
 	await clickImage(page, CAPTION);
 	await page.keyboard.press('2');
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 });
 
 /** The canvas's words while a save landed and the rows could not be read again after it. */
@@ -1888,7 +1898,7 @@ test('a relation another person drew while this canvas saved is kept by its next
 	await first;
 	await relateFigureToCaption(page);
 	release();
-	await expect(page.getByTestId('annotate-status')).toContainText('unsaved');
+	await expect(page.getByTestId('canvas-save')).toContainText('Unsaved');
 	await page.unroute(`**/api/annotations/${UNIT}?*`);
 	const second = saved(page);
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -1902,10 +1912,11 @@ test('an undo of a box drawn and saved, which another person has since relabelle
 }) => {
 	const who = await as(context, 'Annotator');
 	await openItem(page);
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
 	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
 	await autosave(page);
-	await expect(status).toContainText(/· saved$/);
+	await expect(saveState).toHaveText('Saved');
 	await elsewhere(page, who, 'relabel-seal');
 	await expect(page.getByTestId('canvas-notice')).toHaveText(
 		'This item was changed elsewhere: its work was read again.',
@@ -1914,7 +1925,7 @@ test('an undo of a box drawn and saved, which another person has since relabelle
 	await page.keyboard.press('Control+z');
 	await page.keyboard.press('Control+z');
 	await expect(page.getByTestId('canvas-notice')).toHaveText(UNDO_CHANGED);
-	await expect(status).toContainText('3 annotations');
+	await expect(shapes).toContainText('3 annotations');
 	expect(await autosaveNow(page)).toBe(0);
 });
 
@@ -1937,10 +1948,10 @@ test('a shape with times on an item that declares no time base, removed, saved a
 		}),
 	];
 	await openHolding(page, () => rows);
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
 	await clickImage(page, { x: 40, y: 40 });
 	await page.keyboard.press('Delete');
-	await expect(status).toContainText('0 annotations');
+	await expect(shapes).toContainText('0 annotations');
 	// The removal saved, and the rows read after it, as what changed since the revision held, or whole: none.
 	let removed = false;
 	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, async (route) => {
@@ -1967,7 +1978,7 @@ test('a shape with times on an item that declares no time base, removed, saved a
 		return route.fulfill({ json: { saved: 1, version: body.inserts.length > 0 ? 3 : 2 } });
 	});
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	const back = saved(page);
 	await page.keyboard.press('Control+z');
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -1975,7 +1986,7 @@ test('a shape with times on an item that declares no time base, removed, saved a
 	expect(body.inserts.map((row) => [row['id'], row['time_start'], row['time_end']])).toEqual([
 		['timed', null, null],
 	]);
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 });
 
 test('an undo that would put more shapes in one save than a save takes is refused and said, and the canvas keeps working', async ({
@@ -2000,8 +2011,9 @@ test('an undo that would put more shapes in one save than a save takes is refuse
 		}),
 	);
 	await openHolding(page, () => proposals);
-	const status = page.getByTestId('annotate-status');
-	await expect(status).toContainText('5001 annotations');
+	const shapes = page.getByTestId('annotate-count');
+	const saveState = page.getByTestId('canvas-save');
+	await expect(shapes).toContainText('5001 annotations');
 	// Their removal saved, as the proposals' own door would (the annotator takes it in one revision), and the rows read
 	// after it, as what changed since the revision held, or whole: none.
 	let removed = false;
@@ -2024,18 +2036,19 @@ test('an undo that would put more shapes in one save than a save takes is refuse
 	});
 	await page.getByTestId('remove-all-proposals').click();
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	// The save settled, its rows read again: an undo now is of a removal the item holds.
-	await expect(status).toContainText(/^0 annotations · saved$/);
+	await expect(shapes).toHaveText('0 annotations');
+	await expect(saveState).toHaveText('Saved');
 
 	await page.keyboard.press('Control+z');
 	await expect(page.getByTestId('canvas-notice')).toHaveText(
 		'Not undone: it would put 5,001 shapes in one save, and a save takes at most 5,000. It was left as it is.',
 	);
-	await expect(status).toContainText('0 annotations');
-	await expect(status).not.toContainText('unsaved');
+	await expect(shapes).toContainText('0 annotations');
+	await expect(saveState.filter({ hasText: 'Unsaved' })).toHaveCount(0);
 	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
-	await expect(status).toContainText('1 annotation ');
+	await expect(shapes).toHaveText('1 annotation');
 });
 
 test('removing or keeping every proposal, and undoing and redoing either, builds the list of rows a few times, not once a proposal', async ({
@@ -2060,8 +2073,8 @@ test('removing or keeping every proposal, and undoing and redoing either, builds
 		}),
 	);
 	await openHolding(page, () => proposals);
-	const status = page.getByTestId('annotate-status');
-	await expect(status).toContainText('3000 annotations');
+	const shapes = page.getByTestId('annotate-count');
+	await expect(shapes).toContainText('3000 annotations');
 	const keepAll = page.getByTestId('keep-all-proposals');
 	// How many times the canvas built its panels' list of rows (`#lib/rows-read.ts`).
 	const listed = () =>
@@ -2077,8 +2090,8 @@ test('removing or keeping every proposal, and undoing and redoing either, builds
 	};
 	// The panels that read the list each read it once per change: a few builds an action, however many shapes it is over.
 	const BUILDS = 3;
-	const removed = () => expect(status).toContainText(/^0 annotations/);
-	const back = () => expect(status).toContainText(/^3000 annotations/);
+	const removed = () => expect(shapes).toHaveText('0 annotations');
+	const back = () => expect(shapes).toHaveText('3000 annotations');
 	const press = (key: string) => () => page.keyboard.press(key);
 
 	expect(
@@ -2128,7 +2141,7 @@ test('a manual save that fails, with an edit made while it was in flight, is tri
 	await clickImage(page, FIGURE);
 	await page.keyboard.press('2');
 	release();
-	await expect(page.getByTestId('canvas-notice')).toContainText('Save failed');
+	await expect(page.getByTestId('canvas-save')).toContainText('Not saved:');
 	await page.unroute(`**/api/annotations/${UNIT}?*`);
 	const again = saved(page);
 	await autosave(page);
@@ -2138,7 +2151,7 @@ test('a manual save that fails, with an edit made while it was in flight, is tri
 		{ id: 'cap-1', label: 'figure' },
 		{ id: 'fig-1', label: 'caption' },
 	]);
-	await expect(page.getByTestId('annotate-status')).toContainText(/· saved$/);
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 });
 
 test('the class picker shows each class’s own key beside it, and keeps it with a query typed, on a task whose ontology names classes and on one whose classes are the labels on its item', async ({
@@ -2237,7 +2250,7 @@ test('a save by the item’s annotator appears on a reviewer’s open canvas, an
 	const other = await theirs.newPage();
 	await other.goto('/projects/pages/tasks/pages-t1?project=pages');
 	await ready(other);
-	await expect(other.getByTestId('annotate-status')).toContainText('2 annotations');
+	await expect(other.getByTestId('annotate-count')).toContainText('2 annotations');
 	await openItem(page);
 	const list = page.getByTestId('annotation-list').getByRole('button');
 	const save = page.getByRole('button', { name: 'Save', exact: true });
@@ -2245,8 +2258,8 @@ test('a save by the item’s annotator appears on a reviewer’s open canvas, an
 	// The annotator's save is read by the reviewer's canvas, which nobody reloads.
 	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
 	await save.click();
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
-	await expect(other.getByTestId('annotate-status')).toContainText('3 annotations');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
+	await expect(other.getByTestId('annotate-count')).toContainText('3 annotations');
 	await expect(other.getByTestId('canvas-notice')).toHaveText(
 		'This item was changed elsewhere: its work was read again.',
 	);
@@ -2270,7 +2283,7 @@ test('a save by the item’s annotator appears on a reviewer’s open canvas, an
 		'This item was changed elsewhere. Your edits are still here, unsaved: press Save to put them on the changed item.',
 	);
 	await expect(list).toHaveCount(4);
-	await expect(other.getByTestId('annotate-status')).toContainText('2 annotations');
+	await expect(other.getByTestId('annotate-count')).toContainText('2 annotations');
 
 	// Save is refused as stale, the door's own answer: the changed item is read (the caption is gone from it), the box
 	// is put back on it, unsaved, and the relation, whose caption is gone, is said not to have been kept.
@@ -2293,8 +2306,8 @@ test('a save by the item’s annotator appears on a reviewer’s open canvas, an
 	await save.click();
 	const body = (await landed).postDataJSON() as { inserts: { x: number; y: number }[] };
 	expect(body.inserts.map((i) => [Math.round(i.x), Math.round(i.y)])).toEqual([[100, 80]]);
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
-	await expect(other.getByTestId('annotate-status')).toContainText('3 annotations');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
+	await expect(other.getByTestId('annotate-count')).toContainText('3 annotations');
 	await theirs.close();
 });
 
@@ -2348,7 +2361,7 @@ test('a save whose answer was lost is found on the item when the next is refused
 	await save.click();
 	const body = (await next).postDataJSON() as { inserts: { y: number }[] };
 	expect(body.inserts.map((i) => Math.round(i.y))).toEqual([80]);
-	await expect(notice).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	await expect(list).toHaveCount(4);
 });
 
@@ -2457,7 +2470,7 @@ test('leaving an item saves it first, and a save that fails keeps the person on 
 	await save;
 	await expect(page).toHaveURL(/\/tasks\/pages-t2\?/);
 	await page.goBack();
-	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('3 annotations');
 });
 
 test('a submit whose save failed says so, and a later save that lands takes the refusal away', async ({
@@ -2480,12 +2493,100 @@ test('a submit whose save failed says so, and a later save that lands takes the 
 	await fault(page, who, `/api/annotations/${UNIT}`, 'fail');
 	await page.getByTestId('task-submit').click();
 	await expect(page.getByTestId('task-failure')).toContainText('Not submitted:');
-	await expect(page.getByTestId('canvas-notice')).toContainText('Save failed:');
+	await expect(page.getByTestId('canvas-save')).toContainText('Not saved:');
 
 	await fault(page, who, `/api/annotations/${UNIT}`, 'clear');
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	await expect(page.getByTestId('task-failure')).toHaveCount(0);
+});
+
+test('a save the person asked for that fails is said in the status bar, as an error, through later edits and notices, until a save lands', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test fails the save with a 503',
+	);
+	const who = await as(context, 'Annotator');
+	await openItem(page);
+	const saveState = page.getByTestId('canvas-save');
+	const notice = page.getByTestId('canvas-notice');
+	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
+	await fault(page, who, `/api/annotations/${UNIT}`, 'fail');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(saveState).toHaveText('Not saved: the annotator could not read the task’s work');
+	await expect(saveState).toHaveAttribute('data-tone', 'error');
+	// Said once: the state holds the reason, and no notice repeats it.
+	await expect(notice).not.toContainText('the annotator could not read');
+
+	// An edit and the notice it brings take nothing from it: nothing was saved yet, and no autosave is promised.
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.first()
+		.click();
+	await page.keyboard.press('2');
+	await expect(notice).toContainText('Labeled');
+	await expect(saveState).toHaveText('Not saved: the annotator could not read the task’s work');
+	await expect(saveState).toHaveAttribute('data-tone', 'error');
+
+	await fault(page, who, `/api/annotations/${UNIT}`, 'clear');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(saveState).toHaveText('Saved');
+	await expect(saveState).toHaveAttribute('data-tone', 'quiet');
+});
+
+test('the status bar reads out a save that stopped and the save that lands after it, and never each autosave', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/api\/annotations\//,
+		'the test fails the save with a 503',
+	);
+	const who = await as(context, 'Annotator');
+	await openItem(page);
+	const saveState = page.getByTestId('canvas-save');
+	// Every text the bar's read-out takes, in order, as a screen reader would hear it.
+	await page.evaluate(() => {
+		const heard: string[] = [];
+		(globalThis as unknown as { __heard: string[] }).__heard = heard;
+		let last = '';
+		new MutationObserver(() => {
+			const now = document.querySelector('[data-testid="canvas-announce"]')?.textContent ?? '';
+			if (now !== last && now !== '') heard.push(now);
+			last = now;
+		}).observe(document.body, { subtree: true, childList: true, characterData: true });
+	});
+	const heard = (): Promise<string[]> =>
+		page.evaluate(() => [...(globalThis as unknown as { __heard: string[] }).__heard]);
+
+	for (const digit of ['2', '1', '2']) {
+		await clickImage(page, FIGURE);
+		await page.keyboard.press(digit);
+		await expect(saveState).toContainText('Unsaved');
+		await autosave(page);
+		await expect(saveState).toHaveText('Saved');
+	}
+	expect(await heard()).toEqual([]);
+
+	await fault(page, who, `/api/annotations/${UNIT}`, 'fail');
+	await clickImage(page, FIGURE);
+	await page.keyboard.press('1');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect.poll(heard).toEqual(['Not saved: the annotator could not read the task’s work']);
+
+	await fault(page, who, `/api/annotations/${UNIT}`, 'clear');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect
+		.poll(heard)
+		.toEqual(['Not saved: the annotator could not read the task’s work', 'Saved']);
 });
 
 test('a save refused because the session ended keeps the edits through signing in again', async ({
@@ -2505,7 +2606,7 @@ test('a save refused because the session ended keeps the edits through signing i
 
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	const notice = page.getByTestId('canvas-notice');
-	await expect(notice).toContainText('Your session ended, so nothing was saved');
+	await expect(page.getByTestId('canvas-save')).toContainText('Not saved: your session ended');
 	await fault(page, who, `/api/annotations/${UNIT}`, 'clear');
 	await page.getByTestId('session-prompt').getByRole('button', { name: 'Sign in again' }).click();
 
@@ -3040,11 +3141,11 @@ test('a relation is drawn by two picks, undone and redone, and saved on its own 
 		[],
 		[],
 	]);
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
 	// Reopened, the task shows its link, read back with its rows.
 	await page.reload();
-	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('2 annotations');
 	await page
 		.getByTestId('annotation-list')
 		.getByRole('button', { name: /^figure/ })
@@ -3170,11 +3271,11 @@ test('the brush paints a mask drawn on the stage, gone at an undo and back at a 
 	// Its class is an edit of its own: two undos take the stroke back off, and two redos put it back with its class.
 	await page.keyboard.press('Control+z');
 	await page.keyboard.press('Control+z');
-	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('2 annotations');
 	expect(Buffer.compare(await settledPixels(page, painted), before)).toBe(0);
 	await page.keyboard.press('Control+y');
 	await page.keyboard.press('Control+y');
-	await expect(page.getByTestId('annotate-status')).toContainText('3 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('3 annotations');
 	await page.keyboard.press('Escape');
 	expect(Buffer.compare(await settledPixels(page, painted), inked)).toBe(0);
 	const save = saved(page);
@@ -3276,7 +3377,7 @@ test('a double-click on the stage selects no text, so the brush stroke after it 
 	await page.mouse.up();
 	await page.keyboard.press('Enter');
 	await page.getByTestId('class-picker').getByRole('option').first().click();
-	await expect(page.getByTestId('annotate-status')).toContainText('1 annotation');
+	await expect(page.getByTestId('annotate-count')).toContainText('1 annotation');
 	const save = saved(page);
 	await page.keyboard.press('Control+s');
 	masksNear((await save).postDataJSON() as SaveBody, [
@@ -3453,10 +3554,10 @@ test('annotations that cannot be read leave the canvas read-only, and say why', 
 		await route.continue();
 	});
 	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
-	await expect(page.getByTestId('annotate-status')).toContainText('loading');
+	await expect(page.getByTestId('annotate-count')).toHaveText('Loading…');
 	await expect(page.getByTestId('canvas-readonly')).toHaveCount(0);
 	release();
-	await expect(page.getByTestId('annotate-status')).toContainText('load failed');
+	await expect(page.getByTestId('canvas-failure')).toContainText('Could not load');
 	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Rectangle', exact: true })).toHaveCount(0);
 });
@@ -3470,8 +3571,8 @@ test('a task’s work in a label format this page does not read is refused on th
 
 	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
 
-	await expect(page.getByTestId('annotate-status')).toContainText(
-		'load failed — the annotator answered a table that is label format 999, and this page reads label format 4: reload the page',
+	await expect(page.getByTestId('canvas-failure')).toHaveText(
+		'Could not load: the annotator answered a table that is label format 999, and this page reads label format 4: reload the page',
 	);
 	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
 });
@@ -3547,7 +3648,7 @@ test('a URL naming another project than the task’s opens the task in its own',
 	await page.goto('/projects/letters/tasks/pages-t1?project=letters');
 
 	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t1\?project=pages$/);
-	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('2 annotations');
 });
 
 for (const item of [
@@ -3710,7 +3811,7 @@ test('a picture the viewer could not sign is signed again by Try again', async (
 
 	await fault(page, who, '/api/signed-media', 'clear');
 	await page.getByRole('button', { name: /try again/i }).click();
-	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('2 annotations');
 });
 
 test('the queue’s next claimed item is one step away, in the stream and the filmstrip', async ({
@@ -3735,7 +3836,7 @@ test('the queue’s next claimed item is one step away, in the stream and the fi
 	const region = page.getByRole('application', {
 		name: 'Labeling canvas: A map of the harbour · page 1',
 	});
-	await expect(page.getByTestId('annotate-status')).toContainText(/\d+ annotations?/);
+	await expect(page.getByTestId('annotate-count')).toContainText(/\d+ annotations?/);
 	await expect(region).toHaveAttribute('aria-busy', 'true');
 	await expect(region).toHaveAttribute('data-ready', 'true');
 	await expect(region).toHaveAttribute('aria-busy', 'false');
@@ -4214,7 +4315,7 @@ test('a consensus replica whose work the reader may not read until they claim it
 	);
 	await as(context, 'Annotator');
 	await page.goto('/projects/pairs/tasks/pairs-g2-r2?project=pairs');
-	await expect(page.getByTestId('annotate-status')).toContainText(
+	await expect(page.getByTestId('canvas-failure')).toContainText(
 		"you may not read this replica's work",
 	);
 	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
@@ -4222,7 +4323,7 @@ test('a consensus replica whose work the reader may not read until they claim it
 	// Claimed, the replica is the reader's: its work is read, and the canvas takes edits.
 	await ready(page);
 	await expect(page.getByTestId('canvas-readonly')).toHaveCount(0);
-	await expect(page.getByTestId('annotate-status')).toContainText('1 annotation');
+	await expect(page.getByTestId('annotate-count')).toContainText('1 annotation');
 	await page
 		.getByTestId('annotation-list')
 		.getByRole('button', { name: /^figure/ })
@@ -4378,7 +4479,7 @@ test('a model asked from the canvas proposes shapes, each naming its model, vers
 		for (const p of answer?.proposals ?? []) issued.add(p.id);
 	}
 	expect(body.inserts.every((i) => issued.has(i.id))).toBe(true);
-	await expect(page.getByTestId('canvas-notice')).toHaveText('Annotations saved');
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
 	// R turns a proposal down: it is no label, and both the list and its detail say it is not published. The save kept
 	// what was selected; back to the list.
@@ -5126,14 +5227,14 @@ test('a picture magnified 8 times is drawn as sharp pixels, and a click on a dra
 	expect(sameAs(await drawn(flatSquare))).toBe(true);
 
 	// A point on the centre of pixel (5, 2), and one on pixel (3, 6).
-	const status = page.getByTestId('annotate-status');
+	const shapes = page.getByTestId('annotate-count');
 	const place = async (at: { x: number; y: number }, count: number) => {
 		await page.keyboard.press('d');
 		await page.mouse.click(at.x + ZOOM / 2, at.y + ZOOM / 2);
 		// The class picker opens on the point, its filter focused: Enter picks the first class.
 		await expect(page.getByTestId('class-picker')).toBeVisible();
 		await page.keyboard.press('Enter');
-		await expect(status).toContainText(`${count} annotations`);
+		await expect(shapes).toContainText(`${count} annotations`);
 		// Nothing selected, so the next click places rather than lets go of this point.
 		await page.keyboard.press('Escape');
 	};
@@ -5318,7 +5419,7 @@ test('a translucent outline covers each pixel within half its stroke once and no
 			}),
 		];
 		await page.reload();
-		await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length} annotations`);
+		await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length} annotations`);
 		await ready(page);
 		await fitted(page);
 		const at = await stageView(page, { zoom, panX: ORIGIN.x, panY: ORIGIN.y });
@@ -5551,7 +5652,7 @@ test('a drag of a shape the browser cancels leaves it, its handles and its links
 	const dragged = pixel(80, 65);
 	await expect.poll(async () => amber(await pixelAt(page, stored.x, stored.y))).toBe(true);
 	expect(amber(await pixelAt(page, dragged.x, dragged.y))).toBe(false);
-	await expect(page.getByTestId('annotate-status')).not.toContainText('unsaved');
+	await expect(page.getByTestId('canvas-save').filter({ hasText: 'Unsaved' })).toHaveCount(0);
 	// The handles are on the box where it is: a drag by its middle there moves it 10 down, the one move saved.
 	const lower = pixel(30, 90);
 	await page.mouse.move(from.x, from.y);
@@ -6126,7 +6227,7 @@ test('a GPU device that fails to start leaves the canvas saying so beside Try ag
 	const retry = refused.getByRole('button', { name: 'Try again' });
 	await expect(retry).toBeVisible();
 	// The stage's own refusal: the item is not said to have failed to load.
-	await expect(page.getByTestId('annotate-status')).not.toContainText('load failed');
+	await expect(page.getByTestId('canvas-failure')).toHaveCount(0);
 	await expect(page.getByTestId('canvas-region')).toHaveAttribute('data-ready', 'false');
 
 	await page.evaluate(() => {
@@ -6135,7 +6236,7 @@ test('a GPU device that fails to start leaves the canvas saying so beside Try ag
 	await retry.click();
 	await ready(page);
 	await expect(refused).toHaveCount(0);
-	await expect(page.getByTestId('annotate-status')).toContainText('2 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('2 annotations');
 	await expect(page.getByTestId('image-stage')).toHaveAttribute('data-natural', `${SIZE}x${SIZE}`);
 	// The figure's box is drawn over the white picture: its fill tints what is inside it.
 	await stageAlone(page);
@@ -6335,7 +6436,7 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 		}),
 	];
 	await openHolding(page, () => rows);
-	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length} annotations`);
+	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length} annotations`);
 	await fitted(page);
 	// Records: a box one, a polygon one a point (its closing segment included), a mask none.
 	const records = rows.reduce(
@@ -6460,7 +6561,7 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 	await page.keyboard.press('b');
 	await drag(point(110, 20), point(150, 60));
 	await page.getByTestId('class-picker').getByRole('option').first().click();
-	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length + 1} annotations`);
+	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length + 1} annotations`);
 	await expect.poll(async () => (await seen()).storageBytes).toBeGreaterThan(0);
 	const drawn = await seen();
 	expect(drawn.storageBytes).toBeLessThanOrEqual(4096);
@@ -6494,8 +6595,8 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 		});
 	});
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length} annotations`);
-	await expect(page.getByTestId('annotate-status')).toContainText(/· saved$/);
+	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length} annotations`);
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	// Counted from the table read again alone: the view moved, so a frame draws that table, every one of its masks in
 	// the one draw (none waits to be painted), and none was painted or uploaded again for it.
 	await reset();
@@ -6530,7 +6631,7 @@ test('at 5,000 shapes the annotation list draws only the entries in its view: sc
 		}),
 	];
 	await openHolding(page, () => rows);
-	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length} annotations`);
+	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length} annotations`);
 	await fitted(page);
 	const list = page.getByTestId('annotation-list').getByRole('list', { name: 'Annotations' });
 	const entries = list.getByRole('listitem');
@@ -6580,7 +6681,7 @@ test('at 5,000 shapes the annotation list draws only the entries in its view: sc
 	// A box drawn is the list's new last entry.
 	await page.keyboard.press('Escape');
 	await drawBox(page, { x: 110, y: 20 }, { x: 150, y: 60 });
-	await expect(page.getByTestId('annotate-status')).toContainText(`${rows.length + 1} annotations`);
+	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length + 1} annotations`);
 	const back = page.getByRole('button', { name: 'Back to list' });
 	if (await back.isVisible()) await back.click();
 	await list.evaluate((ul) => ul.parentElement!.scrollTo(0, ul.scrollHeight));
@@ -6855,7 +6956,7 @@ test('a selected box’s handle where another shape’s name chip would sit is c
 	await page.evaluate(() => window.dispatchEvent(new Event('blur')));
 	await expect(chips.first()).toHaveCSS('pointer-events', 'auto');
 	await page.mouse.up();
-	await expect(page.getByTestId('annotate-status')).toContainText('unsaved');
+	await expect(page.getByTestId('canvas-save')).toContainText('Unsaved');
 	const sent = saved(page);
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	const { geometry } = (await sent).postDataJSON() as {

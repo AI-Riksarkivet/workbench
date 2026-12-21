@@ -369,7 +369,7 @@ test('a read of the work that fails once the item loaded, taken by someone else 
 	await page.keyboard.press('Shift+ArrowRight');
 	await page.keyboard.press('Shift+ArrowRight');
 	await expect(frame(page)).toHaveAttribute('data-path', 'element');
-	await expect(page.getByTestId('annotate-status')).toContainText('the annotator is restarting');
+	await expect(page.getByTestId('canvas-failure')).toContainText('the annotator is restarting');
 	// Read once, by the stage made again: the item, which loaded, is not opened anew (a read more) under the box the
 	// person has not saved, which the canvas still holds. The half second is the time a remount would take to read.
 	// oxlint-disable-next-line no-restricted-properties -- proves no second read follows: an absence no event marks

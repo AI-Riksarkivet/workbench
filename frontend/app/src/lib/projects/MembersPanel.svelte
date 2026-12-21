@@ -21,6 +21,7 @@
 		revokeMember,
 	} from '#lib/api/projects.api.ts';
 	import PersonName from './PersonName.svelte';
+	import { roleLabel } from './presentation.ts';
 	import { shortPrincipal } from './people.ts';
 	import type { People } from '#lib/api/projects.types.ts';
 
@@ -150,7 +151,7 @@
 							>has not signed in here yet</span
 						>
 					{/if}
-					<Badge variant="outline">{m.relation}</Badge>
+					<Badge variant="outline">{roleLabel(m.relation)}</Badge>
 					<!-- Held to confirm, or pressed twice: no single click takes a person's role away. -->
 					<HoldToConfirm
 						variant="destructive"
@@ -203,7 +204,7 @@
 			<Select
 				bind:value={rung}
 				ariaLabel="Role to grant"
-				options={grantable.map((g) => ({ value: g, label: g }))}
+				options={grantable.map((g) => ({ value: g, label: roleLabel(g) }))}
 			/>
 			<Button type="submit" size="sm" disabled={busy || !who.trim()} data-testid="grant-member">
 				<UserPlus class="size-3.5" /> Grant

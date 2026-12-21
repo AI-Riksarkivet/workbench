@@ -152,7 +152,7 @@
 		<Button
 			variant="ghost"
 			size="sm"
-			class="shrink-0 px-2 text-xs tracking-wide uppercase"
+			class="shrink-0 px-2"
 			disabled={controller.brushOutputs.length < 2}
 			title={controller.brushOutputs.length < 2
 				? controller.brushOptions.output === 'mask'
@@ -167,7 +167,7 @@
 					output: controller.brushOptions.output === 'mask' ? 'polygon' : 'mask',
 				})}
 		>
-			{controller.brushOptions.output === 'mask' ? 'Mask' : 'Poly'}
+			{controller.brushOptions.output === 'mask' ? 'Mask' : 'Polygon'}
 		</Button>
 	{/if}
 

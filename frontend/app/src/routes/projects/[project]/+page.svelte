@@ -15,6 +15,7 @@
 	import { linkWith } from '#lib/project.ts';
 	import { Badge } from '@ui-kit/core/badge';
 	import { Button } from '@ui-kit/core/button';
+	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { ArrowLeft, Inbox, Pencil, RefreshCw } from '@lucide/svelte';
 	import {
 		fetchMembers,
@@ -39,6 +40,8 @@
 		ANNOTATOR_HINT,
 		EVENT_LABELS,
 		EVERY_ROLE,
+		PROJECT_STATE_LABELS,
+		eventLabel,
 		projectStateVariant,
 		roleSummary,
 	} from '#lib/projects/presentation.ts';
@@ -155,12 +158,16 @@
 		return () => clearInterval(timer);
 	});
 
-	/** The header's transitions: what the project's state allows and the reader's role permits, except publish (the
-	 *  Publish tab confirms it) and send (its dialog takes the items). */
+	/** The header's transitions: what the project's state allows and the reader's role permits, except publish and
+	 *  abandon_publish (the Publish tab offers each beside what it does) and send (its dialog takes the items). */
 	const legal = $derived(
 		(detail?.legal_events ?? []).filter((e: LegalEvent) => held.has(e.permission)),
 	);
-	const headerEvents = $derived(legal.filter((e) => e.event !== 'publish' && e.event !== 'send'));
+	const headerEvents = $derived(
+		legal.filter(
+			(e) => e.event !== 'publish' && e.event !== 'abandon_publish' && e.event !== 'send',
+		),
+	);
 	const canSend = $derived(legal.some((e) => e.event === 'send'));
 	const canPublish = $derived((detail?.legal_events ?? []).some((e) => e.event === 'publish'));
 
@@ -240,7 +247,7 @@
 						<h1 class="flex flex-wrap items-center gap-2 text-2xl break-words">
 							{name}
 							<Badge variant={projectStateVariant(project.state)}
-								>{project.state.replace('_', ' ')}</Badge
+								>{PROJECT_STATE_LABELS[project.state]}</Badge
 							>
 						</h1>
 						<p class="text-muted-foreground font-mono text-xs break-all">
@@ -268,7 +275,7 @@
 							disabled={firing}
 							onclick={() => void fireProject(event.event)}
 						>
-							{EVENT_LABELS[event.event] ?? event.event}
+							{eventLabel(event.event)}
 						</Button>
 					{/each}
 				</div>
@@ -385,17 +392,22 @@
 									data-testid="label-taxonomy"
 								>
 									{#each project.ontology.classes as labelClass (labelClass.name)}
-										<Badge variant={labelClass.required ? 'default' : 'outline'}>
-											{labelClass.name}
+										<!-- A class's name as its owner wrote it (no badge, which sets capitals), what draws it and whether
+										     it is required beside it, muted. -->
+										<span
+											class="border-border inline-flex items-baseline gap-1 border px-1.5 py-0.5"
+										>
+											<span class={labelClass.required ? 'font-medium' : ''}>{labelClass.name}</span
+											>
 											{#if labelClass.tools.length > 0}
-												<span class={labelClass.required ? '' : 'text-muted-foreground'}
-													>· {labelClass.tools.join('/')}</span
+												<span class="text-muted-foreground text-xs"
+													>· {labelClass.tools.map(shapeTypeLabel).join('/')}</span
 												>
 											{/if}
 											{#if labelClass.required}
-												<span>· required</span>
+												<span class="text-muted-foreground text-xs">· required</span>
 											{/if}
-										</Badge>
+										</span>
 									{/each}
 								</div>
 							{:else}

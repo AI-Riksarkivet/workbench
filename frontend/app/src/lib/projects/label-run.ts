@@ -176,7 +176,7 @@ export interface Doors {
 	undone(task: TaskDetail, revision: number): Promise<number | null>;
 }
 
-/** A refusal that may be a write which landed: no answer came (`NOT CONFIRMED`), or the work had moved, which a resend
+/** A refusal that may be a write which landed: no answer came (`Not confirmed`), or the work had moved, which a resend
  *  of a write that landed meets. The item is read again and judged by what it now holds. */
 const mayHaveLanded = (status: number): boolean => status === 0 || status === 409;
 

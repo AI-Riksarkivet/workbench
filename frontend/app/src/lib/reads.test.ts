@@ -153,11 +153,11 @@ describe('the instance cache', () => {
 });
 
 describe('a command', () => {
-	it('records a write that got no answer in the reader’s activity log as NOT CONFIRMED', async () => {
+	it('records a write that got no answer in the reader’s activity log as not confirmed', async () => {
 		const write = command('Save annotation letter-001', async () => ({
 			ok: false as const,
 			status: 0,
-			detail: 'NOT CONFIRMED: the annotator gave no answer, so the write may have landed',
+			detail: 'Not confirmed: the annotator gave no answer, so the write may have landed',
 		}));
 
 		await write();
@@ -166,7 +166,7 @@ describe('a command', () => {
 			label: 'Save annotation letter-001',
 			ok: false,
 			status: 0,
-			detail: expect.stringMatching(/^NOT CONFIRMED/),
+			detail: expect.stringMatching(/^Not confirmed/),
 		});
 	});
 });

@@ -18,7 +18,6 @@
 	import { onMount, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Badge } from '@ui-kit/core/badge';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { ResizableSplit } from '@ui-kit/core/resizable-split';
 	import { cn } from '@ui-kit/core/utils';
@@ -118,7 +117,8 @@
 	} = $props();
 
 	const controller = new AnnotatorController();
-	$effect(() => onsaid({ notice: controller.notice, readOnly: controller.readOnly }));
+	/** A reason the server worded as a clause, begun with a capital where it begins a notice. */
+	const sentence = (reason: string): string => reason.charAt(0).toUpperCase() + reason.slice(1);
 	$effect(() => () => onsaid(null));
 	controller.autosaveIdleMs = canvasSettings().autosaveIdleSeconds * 1000;
 	// The task's captured ontology, read once with the task: the rail offers no tool the task will refuse, the inspector
@@ -303,7 +303,7 @@
 			if (controller.dirty) {
 				controller.notice = {
 					tone: 'error',
-					text: `${controller.saveError ?? 'The edits were not saved'}: they are still here, so you stayed on this item.`,
+					text: `${sentence(controller.saveError ?? 'The edits were not saved')}: they are still here, so you stayed on this item.`,
 				};
 				return;
 			}
@@ -345,12 +345,20 @@
 		untrack(() => (reading += 1));
 	});
 	const count = $derived(controller.rows.length);
-	const statusText = $derived(
-		status === 'loading'
-			? 'loading…'
-			: status === 'failed'
-				? `load failed — ${failure}`
-				: `${count} annotation${count === 1 ? '' : 's'}`,
+	/** How many annotations the picture holds, over its corner: a plain count, never a sentence (the work's state and
+	 *  the canvas's outcomes are the status bar's). */
+	const countText = $derived(
+		status === 'loading' ? 'Loading…' : `${count} annotation${count === 1 ? '' : 's'}`,
+	);
+
+	$effect(() =>
+		onsaid({
+			notice: controller.notice,
+			readOnly: controller.readOnly,
+			save: controller.saveSaid,
+			announce: controller.announce,
+			failure: status === 'failed' ? failure : null,
+		}),
 	);
 
 	let helpOpen = $state(false);
@@ -758,14 +766,11 @@
 			{#if pickerAnchor}
 				<ClassPicker {controller} anchor={pickerAnchor} onclose={refocus} />
 			{/if}
-			<Badge
-				hidden={media.kind !== 'image' && status !== 'failed'}
-				variant={status === 'failed' ? 'destructive' : 'secondary'}
-				class="pointer-events-none absolute bottom-2 left-2 z-10 max-w-[calc(100%-1rem)] truncate font-mono shadow-sm backdrop-blur"
-				data-testid="annotate-status"
+			<span
+				hidden={media.kind !== 'image' || status === 'failed'}
+				class="bg-background/80 text-muted-foreground pointer-events-none absolute bottom-2 left-2 z-10 px-1.5 py-0.5 text-xs tabular-nums shadow-sm backdrop-blur"
+				data-testid="annotate-count">{countText}</span
 			>
-				{statusText}{controller.saveStatus ? ` · ${controller.saveStatus}` : ''}
-			</Badge>
 			<TaskStreamNav {stream} label={walk.label} />
 			{#if media.kind === 'image'}
 				<ZoomControls target={controller} />

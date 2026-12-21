@@ -87,7 +87,7 @@
 		{#if project.state === 'published' && project.published}
 			<div class="flex flex-col gap-1">
 				<p>
-					<Badge variant="success">published</Badge>
+					<Badge variant="success">Published</Badge>
 					<span class="ml-1 font-mono text-xs">{project.published.table_id}</span>
 				</p>
 				<p class="text-muted-foreground text-xs">
@@ -96,14 +96,14 @@
 				</p>
 				{#if project.published.lineage?.holds}
 					<p class="text-xs" data-testid="publish-lineage">
-						<Badge variant="success">lineage</Badge>
+						<Badge variant="success">Lineage</Badge>
 						The lakehouse records this publish's run on every version it wrote{project.published.lineage.inputs.length > 0
 							? `, read from ${project.published.lineage.inputs.join(', ')}`
 							: ''}.
 					</p>
 				{:else if project.published.lineage}
 					<p class="text-xs" data-testid="publish-lineage">
-						<Badge variant="warning">lineage</Badge>
+						<Badge variant="warning">Lineage</Badge>
 						{project.published.lineage.problem}
 					</p>
 				{:else}
@@ -114,7 +114,7 @@
 			</div>
 		{:else if project.state === 'publishing'}
 			<div class="flex items-center gap-2">
-				<Badge variant="warning">publishing</Badge>
+				<Badge variant="warning">Publishing</Badge>
 				<!-- The saga narrates its step onto the project document; this is that narration, not a
 				     spinner. The page's poll keeps it current. -->
 				<span class="text-muted-foreground text-xs">{project.publish_progress ?? 'starting…'}</span>
@@ -129,7 +129,7 @@
 		{:else if project.state === 'publish_failed'}
 			<div class="flex flex-col gap-2">
 				<p>
-					<Badge variant="destructive">publish failed</Badge>
+					<Badge variant="destructive">Publish failed</Badge>
 					{#if project.publish_progress}
 						<span class="text-muted-foreground ml-1 text-xs">at: {project.publish_progress}</span>
 					{/if}
