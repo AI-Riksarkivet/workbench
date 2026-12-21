@@ -19,8 +19,11 @@
 // makes one door fail (`fail`), answer that nothing is built there yet (`unbuilt`) or answer 2.5 s late
 // (`slow`), for that person only;
 // `clear` puts it back. `POST /api/viewer/__write?sub=<sub>&dataset=<id>&table=<table>&version=<n>` writes a table again,
-// for that person's reads alone, on the plain table or a described dataset: its facts and its latest version
-// (`GET /api/datasets/{id}/versions`) say version n. `POST /api/viewer/__unheld?sub=<sub>[&on=0]` has every check of that
+// for that person's reads alone, on the plain table or a described dataset: its latest version
+// (`GET /api/datasets/{id}/versions`) says version n, and so do its facts and descriptor read with `?latest=true`; read
+// without it they answer the versions that person's open of the dataset holds, as the viewer does (a dataset first read
+// is opened at its latest, `heldTables`). `POST /api/viewer/__replica?sub=<sub>` has a second viewer replica answer that
+// person from then on, holding their opens at the versions their first reads opened them at. `POST /api/viewer/__unheld?sub=<sub>[&on=0]` has every check of that
 // person's answer `held` false, as a replica holding none of their datasets open answers.
 // `POST /api/viewer/__reclaim?sub=<sub>&task=<task>` has that person let go of a claim and take
 // it again away from the grid (`reclaimElsewhere`), and `POST /api/viewer/__move?sub=<sub>&task=<task>&to=<state>` moves
@@ -1306,6 +1309,47 @@ function asWritten<T extends { version: number }>(
 	);
 }
 
+/** The versions a person's open of a dataset holds its tables at, by person (and replica, `replicaOf`) and dataset:
+ *  set when they first read it there and when a read asks for the latest (`?latest=true`). */
+const opened = new Map<string, Map<string, Record<string, number>>>();
+/** The versions each person's first read of each dataset opened it at, which a second replica holds (`__replica`). */
+const firstOpened = new Map<string, Map<string, Record<string, number>>>();
+/** The people whose reads a second viewer replica answers (`POST /__replica`): one that holds their opens at the versions
+ *  their first read of each dataset opened it at, as a replica that served them earlier and never since. */
+const onSecondReplica = new Set<string>();
+const replicaOf = (sub: string): string => `${sub}\u0000${onSecondReplica.has(sub) ? 'b' : 'a'}`;
+
+/** `tables` as `sub`'s read of `dataset` answers them: at the versions the answering replica's open holds, as the
+ *  viewer answers a read that does not ask for the latest; a dataset it holds no open of (none read yet, or under
+ *  `__unheld`), and any read with `latest`, opens it at the versions `sub`'s writes left. */
+function heldTables<T extends { version: number }>(
+	sub: string,
+	dataset: string,
+	tables: Record<string, T>,
+	latest: boolean,
+): Record<string, T> {
+	const mine = opened.get(replicaOf(sub)) ?? new Map<string, Record<string, number>>();
+	opened.set(replicaOf(sub), mine);
+	const held = mine.get(dataset);
+	if (held === undefined || latest || unheld.has(sub)) {
+		const now = asWritten(sub, dataset, tables);
+		const versions = Object.fromEntries(
+			Object.entries(now).map(([name, info]) => [name, info.version]),
+		);
+		mine.set(dataset, versions);
+		const first = firstOpened.get(sub) ?? new Map<string, Record<string, number>>();
+		if (!first.has(dataset)) first.set(dataset, versions);
+		firstOpened.set(sub, first);
+		return now;
+	}
+	return Object.fromEntries(
+		Object.entries(tables).map(([name, info]) => [
+			name,
+			{ ...info, version: held[name] ?? info.version },
+		]),
+	);
+}
+
 const faults = new Map<string, Map<string, Fault>>();
 const faultOf = (sub: string, path: string): Fault | undefined =>
 	faults.get(sub)?.get(path) ?? faults.get(sub)?.get('*');
@@ -1384,6 +1428,13 @@ Bun.serve({
 			const mine = written.get(sub) ?? new Map<string, number>();
 			mine.set(key, Number(url.searchParams.get('version')));
 			written.set(sub, mine);
+			return json({ ok: true });
+		}
+		if (url.pathname === '/__replica' && req.method === 'POST') {
+			// A second viewer replica answers this person's reads from now on, holding their opens as their first reads did.
+			const sub = url.searchParams.get('sub') ?? '';
+			onSecondReplica.add(sub);
+			opened.set(replicaOf(sub), new Map(firstOpened.get(sub) ?? []));
 			return json({ ok: true });
 		}
 		if (url.pathname === '/__unheld' && req.method === 'POST') {
@@ -1721,9 +1772,13 @@ Bun.serve({
 		const facts = /^\/api\/datasets\/([^/]+)$/.exec(url.pathname);
 		if (facts && req.method === 'GET') {
 			const id = decodeURIComponent(facts[1] ?? '');
+			const latest = url.searchParams.get('latest') === 'true';
 			if (id === PLAIN_ID) {
 				ok(200);
-				return json({ ...PLAIN_FACTS, tables: asWritten(who.sub, id, PLAIN_FACTS.tables) });
+				return json({
+					...PLAIN_FACTS,
+					tables: heldTables(who.sub, id, PLAIN_FACTS.tables, latest),
+				});
 			}
 			if (id === FILMS_ID) {
 				ok(200);
@@ -1745,7 +1800,7 @@ Bun.serve({
 				kind: 'rask',
 				stamped: true,
 				declared_by: 'stamp',
-				tables: asWritten(who.sub, id, DATASETS[id].tables),
+				tables: heldTables(who.sub, id, DATASETS[id].tables, latest),
 				capabilities: DATASETS[id].capabilities,
 				problem: null,
 				unreadable: {},
@@ -1888,7 +1943,12 @@ Bun.serve({
 				return json({ detail: `unknown dataset ${id}` }, 404);
 			}
 			ok(200);
-			return json({ id, tables: DATASETS[id].tables, declared: DATASETS[id].declared });
+			const latest = url.searchParams.get('latest') === 'true';
+			return json({
+				id,
+				tables: heldTables(who.sub, id, DATASETS[id].tables, latest),
+				declared: DATASETS[id].declared,
+			});
 		}
 		if (url.pathname === '/api/signed-media' && req.method === 'POST') {
 			if (faultOf(who.sub, url.pathname) === 'fail') {

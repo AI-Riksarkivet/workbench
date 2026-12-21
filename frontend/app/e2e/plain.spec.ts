@@ -580,6 +580,10 @@ async function write(
 	expect(written.ok()).toBe(true);
 }
 
+/** How long after a dataset's page opens it asks for its tables' latest versions the first time
+ *  (`#lib/dock/newer-versions.svelte.ts`). */
+const FIRST_CHECK_MS = 5_000;
+
 /** Let the page's clock run `ms` (its timers firing in turn) while its wall clock stays the spec's own: a DPoP proof
  *  names the page's time, which the services refuse more than a minute from theirs (`e2e/dpop.ts`). */
 async function wait(page: Page, ms: number): Promise<void> {
@@ -620,13 +624,16 @@ test('a table written again while the page is open is said to have a newer versi
 	const row = page.getByRole('region', { name: /observations · row 0/ });
 	await expect(row).toContainText('salt in the harbour');
 
-	await write(page, who, 'archive~field$survey', 'observations', 4);
 	const asked = async (): Promise<number> =>
 		(await callsOf(page, who)).filter((c) => c.path.endsWith('/versions')).length;
-	expect(await asked()).toBe(0);
+	// The page's first check, shortly after it opens, finds nothing newer.
+	await wait(page, FIRST_CHECK_MS);
+	await expect.poll(asked).toBe(1);
+	await expect(bar).not.toContainText('newer version');
+	await write(page, who, 'archive~field$survey', 'observations', 4);
 	await wait(page, 120_000);
 	await expect(bar).toContainText('A newer version of observations exists');
-	expect(await asked()).toBe(1);
+	expect(await asked()).toBe(2);
 
 	const rereadRows = rowsAt(page, 4);
 	const rereadRow = rowsAt(page, 4, 0);
@@ -672,10 +679,97 @@ test('a reader coming back to the page is told of a newer version at once', asyn
 	await expect(page.getByRole('region', { name: 'Rows' }).getByRole('table')).toBeVisible();
 	const bar = statusBar(page);
 	await expect(bar).toContainText('1 table, version pinned');
+	const checks = async (): Promise<number> =>
+		(await callsOf(page, who)).filter((c) => c.path.endsWith('/versions')).length;
+	await wait(page, FIRST_CHECK_MS);
+	await expect.poll(checks).toBe(1);
 	await write(page, who, 'archive~field$survey', 'observations', 4);
 	// Away for longer than a return waits between asks, and far less than the page's turn.
 	await page.clock.fastForward(15_000);
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect(bar).toContainText('A newer version of observations exists');
+});
+
+test('a page opened on a dataset the viewer holds at an older version is told of the newer one by its first check', async ({
+	page,
+	context,
+}) => {
+	const who = person('Quinn');
+	await signIn(context, who);
+	await page.clock.install();
+	await page.goto('/datasets/archive~field%24survey');
+	await expect(page.getByRole('region', { name: 'Rows' }).getByRole('table')).toBeVisible();
+	// Away, the table written meanwhile, and back by its link: the viewer still holds the reader's open of it, so the
+	// page opens at the version that open holds, and its facts ask the catalog nothing.
+	await page.getByRole('link', { name: 'Datasets', exact: true }).first().click();
+	await expect(page).toHaveURL(/\/datasets$/);
+	await write(page, who, 'archive~field$survey', 'observations', 4);
+	await page
+		.getByRole('region', { name: 'Field archive' })
+		.getByRole('link', { name: /field\$survey/ })
+		.click();
+	const bar = statusBar(page);
+	await bar.getByRole('button', { name: 'Tables and versions: 1 table, version pinned' }).click();
+	await expect(page.getByRole('list', { name: 'Tables and versions' })).toHaveText(
+		/observations\s*version 3/,
+	);
+	await page.keyboard.press('Escape');
+	await wait(page, FIRST_CHECK_MS);
+	await expect(bar).toContainText('A newer version of observations exists');
+});
+
+test('after a Refresh, the dataset opened again on a replica that holds it behind is read at the refreshed version', async ({
+	page,
+	context,
+}) => {
+	const who = person('Rhea');
+	await signIn(context, who);
+	await page.clock.install();
+	await page.goto('/datasets/archive~field%24survey');
+	await expect(page.getByRole('region', { name: 'Rows' }).getByRole('table')).toBeVisible();
+	const bar = statusBar(page);
+	await write(page, who, 'archive~field$survey', 'observations', 4);
+	await wait(page, FIRST_CHECK_MS);
+	await expect(bar).toContainText('A newer version of observations exists');
+	await bar.getByRole('button', { name: 'Refresh' }).click();
+	await expect(bar).not.toContainText('newer version');
+
+	// Away, and back by its link once the page's last read of the facts is no longer reused, answered now by a replica
+	// that holds the reader's open at the version the page first opened at.
+	await page.getByRole('link', { name: 'Datasets', exact: true }).first().click();
+	await expect(page).toHaveURL(/\/datasets$/);
+	const replica = await page.request.post(
+		`${EDGE}/api/viewer/__replica?${new URLSearchParams({ sub: who.sub })}`,
+	);
+	expect(replica.ok()).toBe(true);
+	await page.clock.fastForward(2_000);
+	await page
+		.getByRole('region', { name: 'Field archive' })
+		.getByRole('link', { name: /field\$survey/ })
+		.click();
+	await bar.getByRole('button', { name: 'Tables and versions: 1 table, version pinned' }).click();
+	await expect(page.getByRole('list', { name: 'Tables and versions' })).toHaveText(
+		/observations\s*version 4/,
+	);
+});
+
+test('a page whose first check finds the viewer holds the dataset no more reads its facts once and is told of the newer version', async ({
+	page,
+	context,
+}) => {
+	const who = person('Sven');
+	await signIn(context, who);
+	await page.clock.install();
+	await page.goto('/datasets/archive~field%24survey');
+	await expect(page.getByRole('region', { name: 'Rows' }).getByRole('table')).toBeVisible();
+	const bar = statusBar(page);
+	await expect(bar).toContainText('1 table, version pinned');
+	const unheld = await page.request.post(
+		`${EDGE}/api/viewer/__unheld?${new URLSearchParams({ sub: who.sub })}`,
+	);
+	expect(unheld.ok()).toBe(true);
+	await write(page, who, 'archive~field$survey', 'observations', 4);
+	await wait(page, FIRST_CHECK_MS);
 	await expect(bar).toContainText('A newer version of observations exists');
 });
 
@@ -782,20 +876,23 @@ test('where the viewer no longer holds the dataset, a reader coming back is told
 	await expect(page.getByRole('region', { name: 'Rows' }).getByRole('table')).toBeVisible();
 	const bar = statusBar(page);
 	await expect(bar).toContainText('1 table, version pinned');
+	const asked = async (path: (p: string) => boolean): Promise<number> =>
+		(await callsOf(page, who)).filter((c) => path(c.path)).length;
+	const facts = (p: string): boolean => /\/api\/datasets\/[^/]+$/.test(p);
+	const checks = (p: string): boolean => p.endsWith('/versions');
+	// The page's first check, shortly after it opens, while the viewer holds the dataset.
+	await wait(page, FIRST_CHECK_MS);
+	await expect.poll(() => asked(checks)).toBe(1);
 	const unheld = await page.request.post(
 		`${EDGE}/api/viewer/__unheld?${new URLSearchParams({ sub: who.sub })}`,
 	);
 	expect(unheld.ok()).toBe(true);
 	await write(page, who, 'archive~field$survey', 'observations', 4);
-	const asked = async (path: (p: string) => boolean): Promise<number> =>
-		(await callsOf(page, who)).filter((c) => path(c.path)).length;
-	const facts = (p: string): boolean => /\/api\/datasets\/[^/]+$/.test(p);
-	const checks = (p: string): boolean => p.endsWith('/versions');
 
 	// A timed check answered `held` false: nothing else is read, and nothing is said.
 	const factsBefore = await asked(facts);
 	await wait(page, 120_000);
-	await expect.poll(() => asked(checks)).toBe(1);
+	await expect.poll(() => asked(checks)).toBe(2);
 	expect(await asked(facts)).toBe(factsBefore);
 	await expect(bar).not.toContainText('newer version');
 

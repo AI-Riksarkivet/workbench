@@ -229,21 +229,52 @@ export const datasetSummary = query(v.string(), async (id) =>
 	),
 );
 
-/** One dataset's facts; the dataset's page reads them first, and its descriptor only when it has one. */
+/** The datasets this page life has read at their tables' latest versions (a Refresh, or the facts read when the reader
+ *  came back and the viewer held the dataset no more). Every later facts and descriptor read of one asks for the latest
+ *  too: another replica may still hold the reader's open at older versions, and a read answered from it would take the
+ *  page back behind what it was refreshed to. So the catalog is asked on every such read, and only for these datasets. */
+const readAtLatest = new Set<string>();
+
+/** Whether the facts and descriptor reads of `id` ask for each table's latest version (`readAtLatest`). */
+export const readsAtLatest = (id: string): boolean => readAtLatest.has(id);
+
+/** The facts' address: at the versions the reader's open of the dataset holds, which asks the catalog nothing, or with
+ *  `latest` at each table's latest version, on whichever replica answers. */
+function factsPath(id: string, latest: boolean): string {
+	const path = datasetPath(id) + descriptorRevisionQuery(id);
+	if (!latest) return path;
+	return `${path}${path.includes('?') ? '&' : '?'}latest=true`;
+}
+
+/** One dataset's facts; the dataset's page reads them first, and its descriptor only when it has one. They are the
+ *  versions the reader's open holds (a dataset opened now is at its latest), so a page's open asks the catalog nothing,
+ *  and the status bar asks for newer versions shortly after (`#lib/dock/newer-versions.svelte.ts`); a dataset this page
+ *  life has read at the latest is read at the latest again (`readAtLatest`). */
 export const datasetFacts = query(v.string(), async (id) =>
 	orFail(
 		await readJSON(
-			serviceUrl('viewer', datasetPath(id) + descriptorRevisionQuery(id)),
+			serviceUrl('viewer', factsPath(id, readsAtLatest(id))),
 			DatasetFacts,
 			'the viewer',
 		),
 	),
 );
 
-/** The dataset's facts as the viewer answers them now, outside the page's reads: nothing holds the answer and no page
- *  is moved by it. Opens the dataset for the reader on the replica that answers, as any read does. */
+/** Read the dataset's facts again at each table's latest version (`?latest=true`): the status bar's Refresh, which lands
+ *  on the newest versions whichever replica answers. From here on every facts and descriptor read of the dataset in
+ *  this page life asks for the latest (`readAtLatest`), so none answers versions older than these. Every holder of
+ *  `datasetFacts(id)` sees the answer. */
+export function refreshFactsAtLatest(id: string): Promise<void> {
+	readAtLatest.add(id);
+	return datasetFacts(id).refresh();
+}
+
+/** The dataset's facts as the viewer answers them now, at each table's latest version, outside the page's reads:
+ *  nothing holds the answer and no page is moved by it. Opens the dataset for the reader on the replica that answers,
+ *  as any read does, and from here on its reads ask for the latest (`readAtLatest`). */
 export async function factsNow(id: string): Promise<ApiResult<DatasetFacts>> {
-	return readJSON(serviceUrl('viewer', datasetPath(id)), DatasetFacts, 'the viewer');
+	readAtLatest.add(id);
+	return readJSON(serviceUrl('viewer', factsPath(id, true)), DatasetFacts, 'the viewer');
 }
 
 const DatasetVersions = v.object({

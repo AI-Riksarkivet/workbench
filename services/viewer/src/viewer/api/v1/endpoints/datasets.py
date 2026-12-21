@@ -9,8 +9,8 @@ one they have not opened without either until it is read. ``GET /api/datasets/{i
 one dataset opened, answered as the listing would show it, 200 with ``unopenable`` for one that cannot be opened.
 ``GET /api/datasets/{id}`` is one dataset's facts as its page reads them, read by opening it (a dataset with no
 descriptor is shown from them, as a plain table; one with nothing to read is a 404 with why, one the catalog refuses
-every table of a 403; each table at the version its store holds now), ``GET /api/datasets/{id}/versions`` each table's
-latest version alone, which a page compares the versions it reads at with, ``GET /api/datasets/{id}/descriptor`` the merged descriptor the
+every table of a 403; each table at the version the caller's open holds, or at its latest with ``?latest=true``),
+``GET /api/datasets/{id}/versions`` each table's latest version alone, which a page compares the versions it reads at with, ``GET /api/datasets/{id}/descriptor`` the merged descriptor the
 stamped views render from, ``GET /api/datasets/{id}/descriptor/suggestion`` the descriptor its tables tell, role by role
 (`workbench.lancekit.suggestion`), and ``GET /api/datasets/{id}/tables/{table}/rows`` (and ``.../rows/{rowid}``) any table's
 rows from its schema alone (`viewer.services.plain_rows`).
@@ -217,12 +217,22 @@ async def list_datasets(caller: CallerDep, state: StateDep) -> DatasetsResponse:
 KnownRevision = Annotated[int | None, Query(ge=1, le=2**62)]
 
 
-def current(handle: DatasetHandle) -> DatasetHandle:
-    """``handle`` with every table's facts at the version its store holds now (`DatasetHandle.latest_versions`): what a
-    page opens or refreshes at is the latest, whichever replica answers it, never the version this pod's handle last
-    read. A check answered within `VERSIONS_FRESH_S` for this caller is not asked again (a page opening reads the facts
-    and the descriptor, and pays for one). A table whose version could not be read keeps the facts it had, and a check
-    another read of this caller is waiting on that does not end leaves them all as they were: neither fails the read."""
+#: Whether a facts or descriptor read asks for every table's latest version first (the status bar's Refresh, and the
+#: page's read of the facts when its reader comes back and the viewer holds the dataset no more): without it the read
+#: answers the versions the caller's open of the dataset holds, and asks the catalog nothing.
+Latest = Annotated[bool, Query()]
+
+
+def current(handle: DatasetHandle, *, latest: bool) -> DatasetHandle:
+    """``handle``, with every table's facts at the version its store holds now where ``latest`` asks for it
+    (`DatasetHandle.latest_versions`), so a Refresh lands on the latest whichever replica answers it; else as the
+    caller's open holds it, which a dataset opened now is at the latest already, and a page open pays no catalog call
+    for it (the page asks `/versions` once shortly after, `#lib/dock/newer-versions.svelte.ts`). A check answered
+    within `VERSIONS_FRESH_S` for this caller is not asked again (a Refresh reads the facts and the descriptor, and pays
+    for one). A table whose version could not be read keeps the facts it had, and a check another read of this caller
+    is waiting on that does not end leaves them all as they were: neither fails the read."""
+    if not latest:
+        return handle
     try:
         handle.latest_versions(fresh_within=VERSIONS_FRESH_S)
     except ServiceUnavailableError:
@@ -231,10 +241,13 @@ def current(handle: DatasetHandle) -> DatasetHandle:
 
 
 @router.get("/datasets/{dataset_id}", dependencies=[READS_DATASET])
-async def dataset_facts(caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None) -> DatasetFacts:
-    """One dataset's facts, read as the caller; 404 for an id no source holds, and for a dataset no table of which holds a
-    version to read, with why; 403 for one every table of which the catalog refuses the caller, with why."""
-    descriptor = (await run_in_threadpool(lambda: current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision)))).descriptor
+async def dataset_facts(caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None, latest: Latest = False) -> DatasetFacts:
+    """One dataset's facts, read as the caller, at the versions the caller's open holds, or at each table's latest with
+    ``latest``; 404 for an id no source holds, and for a dataset no table of which holds a version to read, with why;
+    403 for one every table of which the catalog refuses the caller, with why."""
+    descriptor = (
+        await run_in_threadpool(lambda: current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision), latest=latest))
+    ).descriptor
     return DatasetFacts(
         id=descriptor.id,
         source=descriptor.source,
@@ -289,10 +302,13 @@ async def dataset_summary(caller: CallerDep, dataset_id: str, state: StateDep) -
 
 
 @router.get("/datasets/{dataset_id}/descriptor", dependencies=[READS_DATASET])
-async def dataset_descriptor(caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None) -> DatasetDescriptor:
-    """The full merged descriptor (discovered tables + declared roles), read as the caller; 404 via the domain handler
-    for an unknown id or one that declares no descriptor, and the lakehouse's own refusal for one it will not open."""
-    handle = await run_in_threadpool(lambda: current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision)))
+async def dataset_descriptor(
+    caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None, latest: Latest = False
+) -> DatasetDescriptor:
+    """The full merged descriptor (discovered tables + declared roles), read as the caller, its tables at the versions
+    the caller's open holds, or at each one's latest with ``latest``; 404 via the domain handler for an unknown id or
+    one that declares no descriptor, and the lakehouse's own refusal for one it will not open."""
+    handle = await run_in_threadpool(lambda: current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision), latest=latest))
     if handle.descriptor.declared is None:
         raise NotFoundError(f"dataset {dataset_id!r} declares no workbench descriptor: it is shown as a plain table")
     return handle.descriptor

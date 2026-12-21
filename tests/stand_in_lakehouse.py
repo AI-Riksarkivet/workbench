@@ -22,7 +22,8 @@ stock ``RestNamespace`` speaks), so every row is written and read by real pylanc
 
 A test can hold every listing (ListNamespaces and ListTables), or those of the callers it names by bearer, or those on
 the paths it names, until it lets them go, as a catalog that takes a listing and does not answer it, and count how many are held at once; a listing keeps
-the hold it met, so a test can let the next listings through while the held ones stay held. It can lose the answer of a write that applied (answered 500 code 18, which pylance reports as an outcome it cannot
+the hold it met, so a test can let the next listings through while the held ones stay held. It can hold every
+DescribeTable the same way, and tells each change of how many requests are held through a condition a test waits on. It can lose the answer of a write that applied (answered 500 code 18, which pylance reports as an outcome it cannot
 tell), refuse every write past a count (503 code 17, applying nothing), so a publish can be cut short anywhere, and
 refuse every request on a door with a reason (400 code 13, applying nothing), as rask's write judge refuses a write and
 its commit judge a stock client's ``version/create`` it was not checked against.
@@ -70,6 +71,8 @@ from workbench.lancekit.catalog import connect_catalog
 KEYED_DOORS = {("namespace", "create"), ("table", "create"), ("table", "insert")}
 #: A listing's path: a namespace's ListNamespaces or ListTables (`docs/rask/catalog-openapi.json`).
 LISTING = re.compile(r"/v1/namespace/[^/]+/(table/)?list")
+#: A table's DescribeTable.
+DESCRIBE = re.compile(r"/v1/table/[^/]+/describe")
 
 
 class Write(BaseModel):
@@ -202,9 +205,12 @@ class StandInLakehouse:
         self.held_bearers: set[str] | None = None
         #: The listing paths that are held (as the request names them, decoded); ``None`` holds every listing.
         self.held_paths: re.Pattern[str] | None = None
-        #: How many listings are held now, and the most that ever were at once.
+        #: While set, every DescribeTable waits for it to be set before it is answered, as a held listing does.
+        self.hold_describes: threading.Event | None = None
+        #: How many requests are held now, and the most that ever were at once, told through :attr:`held_changed`.
         self.held_now = 0
         self.held_most = 0
+        self.held_changed = threading.Condition()
 
     def projected(self, account: str, at: Path) -> ServiceToken:
         """The token file the cluster projects into ``account``'s pod at ``at``, for the catalog's audience, as the pod
@@ -261,6 +267,8 @@ class StandInLakehouse:
             path = request.url.path
             if hold is not None and LISTING.fullmatch(path) and (bearers is None or bearer in bearers) and (paths is None or paths.fullmatch(path)):
                 await lakehouse._held(hold)
+            if (describes := lakehouse.hold_describes) is not None and DESCRIBE.fullmatch(path):
+                await lakehouse._held(describes)
             return await call_next(request)
 
         @app.post("/management/v1/table/{table_id}/access/my-permissions")
@@ -318,12 +326,16 @@ class StandInLakehouse:
         return app
 
     async def _held(self, release: threading.Event) -> None:
-        self.held_now += 1
-        self.held_most = max(self.held_most, self.held_now)
+        with self.held_changed:
+            self.held_now += 1
+            self.held_most = max(self.held_most, self.held_now)
+            self.held_changed.notify_all()
         try:
             await asyncio.to_thread(release.wait)
         finally:
-            self.held_now -= 1
+            with self.held_changed:
+                self.held_now -= 1
+                self.held_changed.notify_all()
 
     async def _forward(self, request: Request, body: bytes) -> Response:
         """``request`` as the directory catalog answers it, a table's describe naming its versions managed by the catalog."""

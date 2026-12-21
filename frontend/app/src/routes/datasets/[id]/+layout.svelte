@@ -12,7 +12,7 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import DatasetScope from '#lib/dock/DatasetScope.svelte';
 	import DatasetStatus from '#lib/dock/DatasetStatus.svelte';
-	import { datasetFacts } from '#lib/api/datasets.api.ts';
+	import { datasetFacts, refreshFactsAtLatest } from '#lib/api/datasets.api.ts';
 	import { reading as versionsRead, readingOf } from '#lib/api/reading.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { projectOf } from '#lib/project.ts';
@@ -32,11 +32,14 @@
 	 *  of the older ones. */
 	const reading = $derived(readingOf(data.facts));
 
-	/** Read the dataset again at its tables' latest versions: its facts here, so a failure is the status bar's to say
-	 *  and the page stays as it was, then the loads, which reuse the facts just read (`#lib/reads.svelte.ts` reuses a
-	 *  read settled within a second) and read its descriptor where it has one: each is read once. */
+	/** Read the dataset again at its tables' latest versions, asked for explicitly (`?latest=true`, so the replica that
+	 *  answers asks the catalog first, and so does every later read of the dataset in this page life,
+	 *  `refreshFactsAtLatest`): its facts and, where it has one, its descriptor here, so a failure is the status
+	 *  bar's to say and the page stays as it was, then the loads, which reuse what was just read (`#lib/reads.svelte.ts`
+	 *  reuses a read settled within a second): each is read once. */
 	async function refresh(): Promise<void> {
-		await datasetFacts(id).refresh();
+		await refreshFactsAtLatest(id);
+		if (datasetFacts(id).current?.stamped) await datasetView(id).refresh();
 		// The open this brings is the Refresh's: it keeps what the reader had (`#lib/api/reading.ts`).
 		versionsRead.refreshing(id);
 		try {

@@ -1,12 +1,17 @@
 """A dataset page learns that a table it reads has a newer version, and reads at that version once it asks to.
 
 Driven through the real viewer app over HTTP on real pylance tables (`GET /api/datasets/{id}/versions`, the dataset's
-facts, a plain table's rows at a version), the registry's clock injected where time matters:
+facts, a plain table's rows at a version), the registry's clock injected where time matters, and on a lakehouse whose
+catalog counts and holds its calls (the stand-in lakehouse over pylance's own REST doors, `tests.stand_in_lakehouse`):
 
-- after a table is written again, the dataset's facts, which the page's Refresh reads, answer its newer version at once,
-  with no wait on any interval the viewer holds a caller's open for, and so does the versions door, its commit time in
-  UTC; a read naming the version the page opened at still reads that version, and one naming the newer version reads
-  the new rows;
+- a page's open of a dataset the caller holds asks the catalog nothing: its facts answer the versions the caller's open
+  holds (seen live: fourteen catalog calls one after another, up to 1.2 s, on every open of a seven-table lakehouse
+  dataset);
+- after a table is written again, the dataset's facts asked for the latest (`?latest=true`, the page's Refresh) answer
+  its newer version at once, with no wait on any interval the viewer holds a caller's open for, and so does the
+  versions door, its commit time in UTC; a read naming the version the page opened at still reads that version, and one
+  naming the newer version reads the new rows;
+- the versions door asks the tables together, :data:`registry.VERSIONS_FAN_OUT` at once;
 - a table that cannot be read any more (dropped through the catalog, or its directory removed) is named, with why, by
   the check, and fails neither the facts nor the other tables' versions;
 - a read pinned at the version a page opened at answers what that version holds: an index made since is no search there;
@@ -21,7 +26,8 @@ from __future__ import annotations
 import asyncio
 import shutil
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -34,9 +40,12 @@ from lance_namespace import DropTableRequest
 from pydantic import BaseModel, ConfigDict
 
 from tests.arrow_answer import read_table
-from tests.media_catalog import lakehouse_dir, namespace_client, write_table
+from tests.media_catalog import lakehouse_dir, lakehouse_rest, namespace_client, write_table
+from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
+from viewer.api import security
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app, create_viewer_state
+from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import registry
 
 
@@ -81,17 +90,78 @@ def two_tables(tmp_path: Path) -> Iterator[TwoTables]:
         yield TwoTables(client=client, clock=clock, root=tmp_path, documents=documents.uri)
 
 
-def test_a_table_written_again_is_answered_at_its_newer_version_and_read_at_either(tmp_path: Path) -> None:
+class Lakehouse(BaseModel):
+    """The viewer over the stand-in lakehouse holding :data:`registry.VERSIONS_FAN_OUT` tables, the catalog, and the
+    registry's clock."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    client: TestClient
+    lakehouse: StandInLakehouse
+    clock: Clock
+
+
+@pytest.fixture
+def lakehouse(tmp_path: Path) -> Iterator[Lakehouse]:
+    for at in range(registry.VERSIONS_FAN_OUT):
+        write_table(tmp_path, ["wh", "ns", f"table_{at}"], pa.table({"doc_id": ["a"]}))
+    clock = Clock()
+    with stand_in_lakehouse(tmp_path) as catalog:
+        settings = ViewerSettings.model_validate(lakehouse_rest(catalog.url))
+        state = create_viewer_state(settings)
+        state.registry = registry.DatasetRegistry(settings, clock=clock)
+        app = create_viewer_app(settings, state)
+        app.dependency_overrides[security._deps.lakehouse_caller] = lambda: LakehouseCaller(subject="keycloak~ada", token=lambda: "ada")
+        try:
+            with TestClient(app) as client:
+                yield Lakehouse(client=client, lakehouse=catalog, clock=clock)
+        finally:
+            if catalog.hold_describes is not None:
+                catalog.hold_describes.set()
+
+
+def test_a_held_datasets_facts_ask_the_catalog_nothing(lakehouse: Lakehouse) -> None:
+    client, catalog = lakehouse.client, lakehouse.lakehouse
+    opened = client.get(DATASET)
+    # Past the moment a check is answered again without asking.
+    lakehouse.clock.now += registry.VERSIONS_FRESH_S + 1
+    asked_before = len(catalog.bearers)
+    again = client.get(DATASET)
+
+    assert opened.status_code == 200, opened.text
+    assert again.json() == opened.json()
+    assert len(catalog.bearers) - asked_before == 0
+
+
+def test_the_versions_door_asks_the_tables_together(lakehouse: Lakehouse) -> None:
+    client, catalog = lakehouse.client, lakehouse.lakehouse
+    client.get(DATASET)
+    catalog.hold_describes = release = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as asking:
+        checked = asking.submit(client.get, f"{DATASET}/versions")
+        try:
+            with catalog.held_changed:
+                together = catalog.held_changed.wait_for(lambda: catalog.held_now == registry.VERSIONS_FAN_OUT, timeout=30)
+        finally:
+            release.set()
+        answer = checked.result(timeout=60)
+
+    assert together, f"{catalog.held_most} of {registry.VERSIONS_FAN_OUT} tables were asked at once"
+    assert answer.status_code == 200, answer.text
+    assert (sorted(answer.json()["tables"]), answer.json()["unchecked"]) == ([f"table_{at}" for at in range(registry.VERSIONS_FAN_OUT)], {})
+
+
+def test_a_table_written_again_is_answered_at_its_newer_version_when_asked_for_the_latest_and_read_at_either(tmp_path: Path) -> None:
     table = write_table(tmp_path, ["wh", "ns", "chunks"], pa.table({"doc_id": ["a"]}))
     clock = Clock()
     with _viewer(lakehouse_dir(str(tmp_path)), clock) as client:
         opened = client.get(DATASET).json()["tables"]["chunks"]["version"]
         before = client.get(f"{DATASET}/versions")
         lance.write_dataset(pa.table({"doc_id": ["b"]}), table.uri, mode="append")
-        # The facts first, as a replica that answered no check since the write answers them, past the moment a page
-        # open's facts and descriptor share one check in.
+        # Past the moment a check is answered again without asking, as a replica that answered none since the write.
         clock.now += registry.VERSIONS_FRESH_S + 1
-        refreshed = client.get(DATASET).json()["tables"]["chunks"]
+        held = client.get(DATASET).json()["tables"]["chunks"]
+        refreshed = client.get(DATASET, params={"latest": "true"}).json()["tables"]["chunks"]
         after = client.get(f"{DATASET}/versions")
         at_opened = client.get(ROWS, params={"version": opened})
         at_newer = client.get(ROWS, params={"version": opened + 1})
@@ -101,6 +171,7 @@ def test_a_table_written_again_is_answered_at_its_newer_version_and_read_at_eith
     assert before.json()["tables"]["chunks"]["version"] == opened
     assert datetime.fromisoformat(before.json()["tables"]["chunks"]["committed_at"]).utcoffset() == timedelta(0)
     assert (after.json()["tables"]["chunks"]["version"], after.json()["unchecked"], after.json()["held"]) == (opened + 1, {}, True)
+    assert (held["version"], held["row_count"]) == (opened, 1)
     assert (refreshed["version"], refreshed["row_count"]) == (opened + 1, 2)
     assert read_table(at_opened).column("doc_id").to_pylist() == ["a"]
     assert read_table(at_newer).column("doc_id").to_pylist() == ["a", "b"]
@@ -118,13 +189,15 @@ def test_a_table_written_again_is_answered_at_its_newer_version_and_read_at_eith
 def test_a_table_that_cannot_be_read_is_named_and_fails_neither_the_facts_nor_the_other_tables(two_tables: TwoTables, gone: str, why: str) -> None:
     client = two_tables.client
     opened = client.get(DATASET)
+    # The page's first check after it opens, which holds an open of each table.
+    client.get(f"{DATASET}/versions")
     if gone == "dropped through the catalog":
         namespace_client(two_tables.root).drop_table(DropTableRequest(id=["wh", "ns", "documents"]))
     else:
         shutil.rmtree(two_tables.documents.removeprefix("file://"))
-    # Past the moment a page open's facts and descriptor share one check in, so the facts ask again.
+    # Past the moment a Refresh's facts and descriptor share one check in, so the facts ask again.
     two_tables.clock.now += registry.VERSIONS_FRESH_S + 1
-    facts = client.get(DATASET)
+    facts = client.get(DATASET, params={"latest": "true"})
     versions = client.get(f"{DATASET}/versions")
 
     assert opened.status_code == 200, opened.text
@@ -136,14 +209,34 @@ def test_a_table_that_cannot_be_read_is_named_and_fails_neither_the_facts_nor_th
 def test_a_check_past_its_deadline_answers_the_tables_it_asked_about_and_names_the_rest(two_tables: TwoTables, monkeypatch: pytest.MonkeyPatch) -> None:
     client, clock = two_tables.client, two_tables.clock
     client.get(DATASET)
-    asked = registry.latest_of
+    # The page's first check after it opens, which holds an open of each table.
+    client.get(f"{DATASET}/versions")
+    asks = registry._VERSION_ASKS
 
-    def asked_then_late(held: lance.LanceDataset) -> lance.LanceDataset:
-        # The first table's ask takes the whole deadline.
-        clock.now += registry.VERSIONS_DEADLINE_S
-        return asked(held)
+    class StartsLate:
+        """The check's threads, on which the second ask starts once the first has answered and the deadline has passed
+        (as on a pool busy with other checks)."""
 
-    monkeypatch.setattr(registry, "latest_of", asked_then_late)
+        submitted = 0
+        first_answered = threading.Event()
+
+        def submit[T](self, ask: Callable[[], T]) -> Future[T]:
+            self.submitted += 1
+            first = self.submitted == 1
+
+            def started() -> T:
+                if first:
+                    try:
+                        return ask()
+                    finally:
+                        self.first_answered.set()
+                self.first_answered.wait()
+                clock.now += registry.VERSIONS_DEADLINE_S
+                return ask()
+
+            return asks.submit(started)
+
+    monkeypatch.setattr(registry, "_VERSION_ASKS", StartsLate())
     checked = client.get(f"{DATASET}/versions")
 
     assert checked.status_code == 200, checked.text
@@ -165,6 +258,8 @@ def test_an_ask_while_the_callers_check_is_under_way_past_its_wait_is_a_503_with
     async def two_asks() -> tuple[httpx.Response, httpx.Response]:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://viewer") as client:
             await client.get(DATASET)
+            # The page's first check after it opens, which holds an open of each table.
+            await client.get(f"{DATASET}/versions")
             monkeypatch.setattr(registry, "latest_of", held_by_the_store)
             monkeypatch.setattr(registry, "VERSIONS_WAIT_S", 0.0)
             first = asyncio.create_task(client.get(f"{DATASET}/versions"))

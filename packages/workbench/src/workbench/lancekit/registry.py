@@ -59,7 +59,7 @@ from workbench.descriptors import DescriptorStore, PersonDescriptor, PostgresDes
 from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
-from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded, translate_catalog_errors
+from workbench.lancekit.catalog import CALL_THREADS, CALL_TIMEOUT_S, bounded, translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, DeclaredBy, validate_descriptor
 from workbench.lancekit.introspect import TableInfo, dataset_info
@@ -157,21 +157,35 @@ OUTAGE_RETRY_AFTER_S: Final = 5
 TABLE_UUID_PROPERTY: Final = "rask.uuid"
 
 
-#: How long one check of a dataset's latest versions (:meth:`DatasetHandle.latest_versions`) goes on asking for the next
-#: table, on the handle's clock: a check past it answers the tables it asked about and names the rest (``unchecked``).
-#: It is read between tables, so the table asked when it passes is still asked to the end: :data:`VERSIONS_WAIT_S`.
+#: How long one check of a dataset's latest versions (:meth:`DatasetHandle.latest_versions`) goes on asking tables, on
+#: the handle's clock: a check past it answers the tables it asked about and names the rest (``unchecked``). It is read
+#: as each table's ask starts on its thread, so the asks under way when it passes are still asked to the end:
+#: :data:`VERSIONS_WAIT_S`.
 VERSIONS_DEADLINE_S: Final = 10.0
+#: How many tables one check asks at once. On a lakehouse each ask is two catalog calls one after the other (a
+#: DescribeTable, then a ListTableVersions), so a check of seven tables asked one at a time is fourteen round trips (850 ms
+#: on the development estate), and asked four at a time two rounds of two (`docs/design/data-path.md` §6). Four, a
+#: quarter of the catalog-call threads (`workbench.lancekit.catalog.CALL_THREADS`, 16), so one check never takes more
+#: than a quarter of them from the readers' own calls.
+VERSIONS_FAN_OUT: Final = 4
 #: How long an ask waits on a check of the same caller and dataset already under way before it is answered 503 with
-#: Retry-After: the deadline, then the one table asked when it passed, which may take its reopen (a DescribeTable with a
-#: vend, and the open's own read of the manifest) and on a lakehouse the identity's DescribeTable and the
-#: ListTableVersions of its latest version, each bounded by ``CALL_TIMEOUT_S``.
+#: Retry-After: the deadline, then the asks under way when it passed (at most :data:`VERSIONS_FAN_OUT`, together), each
+#: of which may take its reopen (a DescribeTable with a vend, and the open's own read of the manifest) and on a
+#: lakehouse the identity's DescribeTable and the ListTableVersions of its latest version, each bounded by
+#: ``CALL_TIMEOUT_S``.
 VERSIONS_WAIT_S: Final = VERSIONS_DEADLINE_S + 4 * CALL_TIMEOUT_S
 #: A check answered this recently (on the handle's clock) is the answer to a facts or descriptor read of the same caller
-#: and dataset (:func:`current`'s ``fresh_within``): a page opening reads both, and pays for one check. The handle is the
-#: caller's alone, so no one else is answered from it; a write in that moment is seen by the next poll.
+#: and dataset that asks for the latest versions (:func:`current`'s ``fresh_within``): a Refresh reads the facts then the
+#: descriptor, and pays for one check. The handle is the caller's alone, so no one else is answered from it; a write in
+#: that moment is seen by the next poll.
 VERSIONS_FRESH_S: Final = 2.0
 #: The reason a check names a table it did not ask about because its deadline passed.
 NOT_ASKED: Final = "not asked: the check ran out of time"
+#: The threads every check's table asks run on, each at most :data:`VERSIONS_FAN_OUT` of one check at once: as many as
+#: the catalog-call threads, since an ask holds one catalog call at a time and more would only wait there. An ask holds
+#: its thread only while its calls are waited for (each bounded by ``CALL_TIMEOUT_S``, `workbench.lancekit.catalog.bounded`),
+#: so a catalog that never answers holds none of these for good.
+_VERSION_ASKS: Final = ThreadPoolExecutor(max_workers=CALL_THREADS, thread_name_prefix="versions-ask")
 
 
 class UnknownDatasetError(LookupError):
@@ -419,7 +433,7 @@ class DatasetHandle(BaseModel):
             NotFoundError: The catalog holds no such table in this dataset.
         """
         ds = self._latest(table)
-        self.sync_table_info(table, int(ds.version))
+        self.sync_table_info(table, ds)
         return ds
 
     def latest_versions(self, *, fresh_within: float = 0.0) -> LatestVersions:
@@ -431,13 +445,14 @@ class DatasetHandle(BaseModel):
         lakehouse that is two catalog calls a table: the DescribeTable that holds the open to the table's uuid
         (:meth:`_still_the_table`; ListTableVersions names no uuid, `lance_docs/ns_catalog/spec.yaml:4725-4740` and
         `:5070-5100`, so it cannot tell a table made again under its name), then, under managed versioning, the
-        ListTableVersions of its latest version. Nothing of it is kept for anyone else.
+        ListTableVersions of its latest version. The tables are asked :data:`VERSIONS_FAN_OUT` at once, so a check takes
+        about a table's two calls for each such round, not for each table. Nothing of it is kept for anyone else.
 
         A table that fails is named in ``unchecked`` with why, and fails no other table's answer. One check runs at a
         time for a caller and dataset (this handle is theirs alone): an ask while one is under way is answered with its
         outcome, or 503 with Retry-After past :data:`VERSIONS_WAIT_S`. A check answered within ``fresh_within`` seconds
-        (on :attr:`clock`) is answered again without asking. The check asks no further table once
-        :data:`VERSIONS_DEADLINE_S` has passed, and names those it did not ask about.
+        (on :attr:`clock`) is answered again without asking. A table whose ask starts once
+        :data:`VERSIONS_DEADLINE_S` has passed is not asked, and is named as not asked about.
 
         Raises:
             ServiceUnavailableError: A check under way did not end within :data:`VERSIONS_WAIT_S`.
@@ -474,27 +489,63 @@ class DatasetHandle(BaseModel):
                 self._versions_check = None
 
     def _check_versions(self) -> LatestVersions:
+        """Each table asked on :data:`_VERSION_ASKS`, at most :data:`VERSIONS_FAN_OUT` at once, in the caller's context
+        (its trace and token); an ask that starts once the deadline has passed asks nothing (:data:`NOT_ASKED`). Every
+        ask is waited for (each bounded by its catalog calls' own) before the check answers or raises, so nothing of
+        it outlives the check."""
         deadline = self.clock() + VERSIONS_DEADLINE_S
+        slots = threading.Semaphore(VERSIONS_FAN_OUT)
+        asks: dict[str, Future[TableVersion | str]] = {}
+
+        def ask(name: str) -> TableVersion | str:
+            try:
+                if self.clock() >= deadline:
+                    return NOT_ASKED
+                return self._table_version(name)
+            finally:
+                slots.release()
+
+        for name in sorted(self.descriptor.tables):
+            slots.acquire()
+            context = contextvars.copy_context()
+            asks[name] = _VERSION_ASKS.submit(lambda name=name, context=context: context.run(ask, name))
         tables: dict[str, TableVersion] = {}
         unchecked: dict[str, str] = {}
-        for name in sorted(self.descriptor.tables):
-            if self.clock() >= deadline:
-                unchecked[name] = NOT_ASKED
-                continue
+        failed: BaseException | None = None
+        for name, future in asks.items():
             try:
-                ds = self.dataset(name)
-            except _REFUSALS:
-                raise
-            except (DomainError, lance_namespace.LanceNamespaceError, ValueError, OSError) as exc:
-                logger.warning("latest version of %s/%s not read", self.id, name, exc_info=True)
-                unchecked[name] = reason_for(exc)
+                answer = future.result()
+            except BaseException as exc:
+                # The first failure is raised once every ask has ended: a refusal of the caller's credential, or a fault.
+                failed = failed or exc
                 continue
-            committed = ds.get_version()["timestamp"]
-            if not isinstance(committed, datetime):
-                raise TypeError(f"Lance answered a version's timestamp as {type(committed).__name__}, not a datetime")
-            # Lance answers a naive datetime in the process's local time (pylance 15.0.0); the answer is UTC.
-            tables[name] = TableVersion(version=int(ds.version), committed_at=committed.astimezone(UTC))
+            if isinstance(answer, TableVersion):
+                tables[name] = answer
+            else:
+                unchecked[name] = answer
+        if failed is not None:
+            raise failed
         return LatestVersions(tables=tables, unchecked=unchecked)
+
+    def _table_version(self, name: str) -> TableVersion | str:
+        """``name`` at its latest version (:meth:`dataset`), or why it could not be read (:func:`reason_for`), which
+        fails no other table's ask.
+
+        Raises:
+            UnauthorizedError: The catalog did not accept the caller's credential (or another of ``_REFUSALS``).
+        """
+        try:
+            ds = self.dataset(name)
+        except _REFUSALS:
+            raise
+        except (DomainError, lance_namespace.LanceNamespaceError, ValueError, OSError) as exc:
+            logger.warning("latest version of %s/%s not read", self.id, name, exc_info=True)
+            return reason_for(exc)
+        committed = ds.get_version()["timestamp"]
+        if not isinstance(committed, datetime):
+            raise TypeError(f"Lance answered a version's timestamp as {type(committed).__name__}, not a datetime")
+        # Lance answers a naive datetime in the process's local time (pylance 15.0.0); the answer is UTC.
+        return TableVersion(version=int(ds.version), committed_at=committed.astimezone(UTC))
 
     def open_table(self, table: str) -> lancedb.table.Table:
         """One table as a lancedb table (:meth:`pinned`)."""
@@ -558,25 +609,27 @@ class DatasetHandle(BaseModel):
             return False
         return True
 
-    def sync_table_info(self, table: str, observed_version: int) -> None:
-        """Fold a version the cached descriptor does not know (a write bumped it, or the table is new) back into it.
+    def sync_table_info(self, table: str, ds: lance.LanceDataset) -> None:
+        """Fold the facts of ``ds``, an open of ``table`` the caller already holds, into the cached descriptor where it
+        knows another version (a write bumped it, or the table is new).
 
-        Only that table is re-read, and the tables dict is rebound rather than mutated, so a reader iterating it never
-        sees it change underneath. A failed re-read is logged and the cached descriptor kept: the caller already holds a
-        good open, and a stale fact must not fail its request.
+        The facts are read from ``ds`` itself, with no second open and outside any lock, so the tables a check finds
+        changed are read together; only the rebind is locked, and it is skipped where another sync of the table landed
+        meanwhile. The tables dict is rebound rather than mutated, so a reader iterating it never sees it change
+        underneath. A failed read is logged and the cached descriptor kept: the caller already holds a good open, and a
+        stale fact must not fail its request.
         """
         info = self.descriptor.tables.get(table)
-        if info is not None and info.version == observed_version:
+        if info is not None and info.version == int(ds.version):
+            return
+        try:
+            fresh = dataset_info(ds, table)
+        except Exception:
+            logger.warning("table info sync failed for %s/%s", self.id, table, exc_info=True)
             return
         with self._sync_lock:
-            if self.descriptor.tables.get(table) is not info:
-                return
-            try:
-                fresh = dataset_info(self._latest(table), table)
-            except Exception:
-                logger.warning("table info sync failed for %s/%s", self.id, table, exc_info=True)
-                return
-            self.descriptor.tables = {**self.descriptor.tables, table: fresh}
+            if self.descriptor.tables.get(table) is info:
+                self.descriptor.tables = {**self.descriptor.tables, table: fresh}
 
     def _latest(self, table: str) -> lance.LanceDataset:
         """``table`` at its latest version, on this caller's reusable open or a new one."""

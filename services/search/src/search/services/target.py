@@ -147,7 +147,7 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
         row_tbl, row_ds = handle.pinned(search.row_table)
     except NotFoundError as e:
         raise ValidationError("search row table missing from dataset") from e
-    handle.sync_table_info(search.row_table, int(row_tbl.version))
+    handle.sync_table_info(search.row_table, row_ds)
     row_info = handle.descriptor.tables[search.row_table]
     tables: dict[str, Any] = {search.row_table: row_tbl}
     datasets: dict[str, Any] = {search.row_table: row_ds}

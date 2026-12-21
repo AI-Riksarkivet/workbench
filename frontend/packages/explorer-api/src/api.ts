@@ -509,13 +509,15 @@ export async function listDatasets(fetcher: Fetcher = apiFetch) {
 	return asJson(r, DatasetsResponseSchema).then((d) => d.sources.flatMap((s) => s.datasets));
 }
 
-/** Fetch + parse one dataset's descriptor and wrap it in a DatasetView. */
+/** One dataset's descriptor, parsed and wrapped in a DatasetView: its tables at the versions the reader's open of it holds, or with `latest` at each
+ *  table's latest version (`?latest=true`, a Refresh's). */
 export async function getDatasetView(
 	datasetId: string,
 	isDefault: boolean,
-	fetcher: Fetcher = apiFetch,
+	{ latest = false, fetcher = apiFetch }: { latest?: boolean; fetcher?: Fetcher } = {},
 ): Promise<DatasetView> {
-	const r = await fetcher(apiUrl(`/api/datasets/${encodeURIComponent(datasetId)}/descriptor`));
+	const path = `/api/datasets/${encodeURIComponent(datasetId)}/descriptor`;
+	const r = await fetcher(apiUrl(latest ? `${path}?latest=true` : path));
 	if (!r.ok) throw await apiErrorFrom(r);
 	// Parse directly (not via asJson) so the value keeps the schema's OUTPUT type,
 	// where `.default()`-ed fields are required — the DatasetView ctor's shape.

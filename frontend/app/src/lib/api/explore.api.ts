@@ -22,10 +22,14 @@ import {
 	type SearchSpec,
 } from '@workbench/explorer-api';
 import { query, stored } from '#lib/reads.svelte.ts';
+import { readsAtLatest } from './datasets.api.ts';
 
-/** The dataset's descriptor as the renderers read it; a dataset the reader may not see is the viewer's
- *  refusal, as the read's error. */
-export const datasetView = query(v.string(), (id) => getDatasetView(id, false));
+/** The dataset's descriptor as the renderers read it, its tables at the versions the reader's open holds, or at their
+ *  latest for a dataset this page life has read so (`readsAtLatest`: a Refresh's, whose descriptor is read after its
+ *  facts); a dataset the reader may not see is the viewer's refusal, as the read's error. */
+export const datasetView = query(v.string(), (id) =>
+	getDatasetView(id, false, { latest: readsAtLatest(id) }),
+);
 
 /** A search with no file attached. `dataset` keys the read: the client reads the active view's. */
 export const searchHits = stored(

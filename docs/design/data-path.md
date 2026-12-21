@@ -522,11 +522,29 @@ check runs at a time per caller and dataset (the handle is theirs alone; an ask 
 one that waits past `VERSIONS_WAIT_S` is a 503 with Retry-After); it asks no further table once
 `registry.VERSIONS_DEADLINE_S` (10 s, on the handle's clock) has passed, and names each table it did not answer in
 `unchecked`, with why (not asked before the deadline, gone from the catalog, or not readable): one table that cannot be
-read fails neither the others nor the facts. The dataset's facts (`GET /api/datasets/{id}`) and descriptor are read at
-the same latest versions before they answer, so what a page opens or refreshes at is the latest whichever replica
-answers it; one check within `VERSIONS_FRESH_S` (2 s) of the last serves both (a page's open asks the facts then the
-descriptor), which is safe because the handle is the caller's alone and a write in those two seconds is told at the
-page's next check.
+read fails neither the others nor the facts. A check asks the tables `registry.VERSIONS_FAN_OUT` (4) at once, each on
+the caller's own open and context, on threads of its own as many as the catalog-call threads (`_VERSION_ASKS`; an ask
+holds its thread only while its calls, each bounded by `CALL_TIMEOUT_S`, are waited for, so a catalog that never
+answers holds none for good); an ask that starts once the deadline has passed asks nothing and names its table as not
+asked, and every ask has ended before the check answers or fails. A table the check finds changed has its facts read
+from the open the check just moved (`DatasetHandle.sync_table_info`), with no second open and outside the handle's
+lock, so a Refresh of several changed tables reads them together.
+
+The dataset's facts (`GET /api/datasets/{id}`) and descriptor answer the versions the caller's open of the dataset
+holds, and ask the catalog nothing: a dataset opened now is at its latest, and a page opened on one the replica already
+held learns of anything newer from its first check, which the app asks five seconds after the page opens (after the
+page's own opening reads, so it never holds them up). They read every table's latest version first only when the
+request says so (`?latest=true`): the status bar's Refresh asks it of the facts, then of the descriptor where the
+dataset has one, so what a Refresh lands on is the latest whichever replica answers it, and so does the facts read
+that the page's first check, or a check on the reader's return, makes where it answered `held: false`. Once a page
+life has read a dataset at the latest so, every later facts and descriptor read of that dataset in it asks for the
+latest too (`readAtLatest`, `#lib/api/datasets.api.ts`): another replica may still hold the reader's open at the
+versions it first opened, and a read answered from it would take the page back behind what it was refreshed to. So
+the catalog is asked on each of those reads, and only for the datasets a reader refreshed or was told of so. One check within `VERSIONS_FRESH_S` (2 s) of the last
+serves both of a Refresh's reads, which is safe because the handle is the caller's alone and a write in those two
+seconds is told at the page's next check. Seen on the development estate before (helm revision 90, a seven-table
+lakehouse dataset opened three times with its handle held): when every facts read checked first, the page's opening
+read took 1,210, 880 and 478 ms against 60, 11 and 11 ms for a local dataset, fourteen catalog calls one after another.
 
 What a check costs, measured 2026-12-21 on pylance 15.0.0. On a local store, a table of 20 versions: moving a held open
 to the latest took 0.008 ms on average over 200 asks with 0 read IOPS (`io_stats_incremental`), and 0.07 ms with one
@@ -535,15 +553,22 @@ dataset of four unchanged tables, answered in 9.9 ms on average. On a lakehouse 
 the caller's token: a DescribeTable, which proves the table at the name is still the one opened (its uuid; kept, since
 ListTableVersions names no uuid, `lance_docs/ns_catalog/spec.yaml:4725-4740` and its TableVersion, `:5070-5100`), and a
 ListTableVersions under managed versioning. Against the suite's stand-in lakehouse (`tests/stand_in_lakehouse.py`, a
-`rask` source of four tables, on the loopback, 50 asks each): the versions door made 8 catalog calls and answered in
-54 ms on average; a page's open (its facts, then its descriptor, the second served by the first's check) 8 calls in
-65 to 79 ms, where the facts alone had made none and answered in 6 ms before they were read at the latest versions.
-So two catalog calls a table per check and per page open, about 13 ms a table on the loopback, more on a real network.
-The app asks the versions door every two minutes while the page is visible and on the reader's return to it
-(`#lib/dock/newer-versions.svelte.ts`, which says why two), and compares them with the versions of the facts the page
+`rask` source of seven tables, on the loopback, 20 asks each, measured 2026-12-21 with no delay and with 60 ms added to
+every catalog call, about what one took on the development estate): the versions door made 14 catalog calls and
+answered in 97 ms (no delay) and 985 ms (60 ms) asking one table at a time, and in 70 ms and 336 ms asking four at a time
+(medians; 14 calls still, each ask's two calls one after the other, so two rounds of two). A facts read at the versions
+the caller's open holds made no catalog call and answered in 2 to 3 ms either way; one asking for the latest
+(`?latest=true`) costs what the check costs, 343 ms at 60 ms a call where each of a page's facts reads had cost 1,000 ms
+before. A Refresh of the seven tables at 60 ms a call, all seven written since: 1,178 ms and 28 calls when each
+changed table was opened a second time for its facts, under the handle's lock, one after another; 368 ms and 14 calls
+with its facts read from the open the check moved (none changed: 341 ms; one: 356 ms; medians of 10). So two catalog
+calls a table per check, the tables of one check asked four at once, and none on a page's open.
+The app asks the versions door five seconds after the page opens, then every two minutes while the page is visible and
+on the reader's return to it (`#lib/dock/newer-versions.svelte.ts`, which says why five and two), and compares them with the versions of the facts the page
 opened at.
 
-Its Refresh reads the facts again, and the dock is mounted afresh on the new versions, so every panel reads them: the
+Its Refresh reads the facts again at the latest versions (`?latest=true`; the descriptor too, where the dataset has
+one), and the dock is mounted afresh on the new versions, so every panel reads them: the
 results list and the graph ask again what they showed (the graph's reads and every signed media link are keyed by the
 versions the page reads, `#lib/api/reading.ts`, the older versions' links let go once the newer ones' first answer
 lands), and a plain table keeps the page, sort, search or ranking, the

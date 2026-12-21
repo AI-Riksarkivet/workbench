@@ -55,7 +55,8 @@ CALL_TIMEOUT_S: Final = 30.0
 WRITE_TIMEOUT_S: Final = 120.0
 #: The threads catalog calls run on. Bounded so a catalog that holds its connections open holds at most these: further
 #: calls wait in the queue and their callers time out, rather than each taking a thread of its own.
-_CALLS: Final = ThreadPoolExecutor(max_workers=16, thread_name_prefix="catalog-call")
+CALL_THREADS: Final = 16
+_CALLS: Final = ThreadPoolExecutor(max_workers=CALL_THREADS, thread_name_prefix="catalog-call")
 
 #: The spec's error codes a caller can act on, each as the workbench error that carries it: the code-to-status table of
 #: `lance_docs/ns_catalog/namespace/supported-catalogs/lance-rest.md` § Error Code to HTTP Status Mapping. Every other code
