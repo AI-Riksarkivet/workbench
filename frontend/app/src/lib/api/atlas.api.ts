@@ -28,7 +28,7 @@ import {
 } from '@workbench/explorer-api';
 import { query, stored } from '#lib/reads.svelte.ts';
 import { orFail } from './datasets.api.ts';
-import { datasetView } from './explore.api.ts';
+import { heldView } from './explore.api.ts';
 import { answerEntry, readBytes } from './client.ts';
 import { forgetOtherVersions, reading } from './reading.ts';
 import { serviceUrl } from './services.ts';
@@ -43,7 +43,7 @@ export const atlasManifest = stored(
 	async ({ dataset, space }): Promise<AtlasAssembly> => {
 		const query = new URLSearchParams({ dataset, space });
 		const url = serviceUrl('viewer', `/api/atlas/points?${query}`);
-		const [view, read] = await Promise.all([datasetView(dataset), readBytes(url, 'the viewer')]);
+		const [view, read] = await Promise.all([heldView(dataset), readBytes(url, 'the viewer')]);
 		const manifest = answerEntry('atlas-manifest', url, orFail(read));
 		const planned = atlasManifestOf(manifest);
 		if (!isSampled(planned)) return atlasAssemblyOf(manifest, view, space);

@@ -40,6 +40,10 @@ export function datasetView(id: string, at: readonly string[] = reading.versions
 	return descriptorAt({ id, at: [...at] });
 }
 
+/** The descriptor `dataset`'s page is shown by, as it is held: decoding an answer of the page's asks for no other. */
+export const heldView = (id: string, at: readonly string[] = reading.versions(id)) =>
+	descriptorAt.held({ id, at: [...at] });
+
 /** A search with no file attached. `dataset` keys the read: the client reads the active view's. */
 export const searchHits = stored(
 	'unchecked',

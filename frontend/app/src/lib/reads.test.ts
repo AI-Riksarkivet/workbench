@@ -45,6 +45,20 @@ describe('query', () => {
 	});
 });
 
+describe('a read as it is held', () => {
+	afterEach(() => vi.useRealTimers());
+
+	it('is started where none is held, and never read again for being asked, however long after', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		let runs = 0;
+		const read = query(async () => ++runs);
+		expect(await read.held()).toBe(1);
+		vi.setSystemTime(Date.now() + 60_000);
+		expect(await read.held()).toBe(1);
+		expect(await read()).toBe(2);
+	});
+});
+
 describe('a refresh of a read', () => {
 	afterEach(() => vi.useRealTimers());
 

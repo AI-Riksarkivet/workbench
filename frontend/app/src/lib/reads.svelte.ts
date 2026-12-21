@@ -302,6 +302,9 @@ type QueryRead<A extends unknown[], T> = Read<A, T> & {
 	/** Forget each instance whose arguments `stale` picks: a later call with them reads afresh. For arguments that
 	 *  nothing can read any more (a dataset's versions a page moved past), never ones a view may still refresh. */
 	forget(stale: (...args: A) => boolean): void;
+	/** The read for these arguments as it is held, never read again for being asked: for a caller that needs what the
+	 *  page already shows by. Started where none is held. */
+	held(...args: A): Query<T>;
 };
 
 /** Declare a read. With a schema first, the argument is validated before the read runs. */
@@ -323,19 +326,21 @@ export function query(
 	// its declarer forgets as no longer readable.
 	const instances = new Map<string, { args: unknown[]; instance: Query<unknown> }>();
 	const [schema, run] = declared.length === 1 ? (['unchecked', declared[0]] as const) : declared;
-	const read = (...args: unknown[]) =>
+	const at = (args: unknown[], held: (instance: Query<unknown>) => void) =>
 		untrack(() => {
 			const key = keyOf(args);
-			const held = instances.get(key);
-			if (held) {
-				held.instance.touch();
-				return held.instance;
+			const kept = instances.get(key);
+			if (kept) {
+				held(kept.instance);
+				return kept.instance;
 			}
 			const instance = new Query(async () => run(await validated(schema, args[0])));
 			instances.set(key, { args, instance });
 			return instance;
 		});
+	const read = (...args: unknown[]) => at(args, (instance) => instance.touch());
 	return Object.assign(read, {
+		held: (...args: unknown[]) => at(args, () => {}),
 		forget(stale: (...args: unknown[]) => boolean): void {
 			for (const [key, held] of instances) if (stale(...held.args)) instances.delete(key);
 		},

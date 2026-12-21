@@ -670,6 +670,13 @@ async function write(
 	expect(written.ok()).toBe(true);
 }
 
+/** Wait until the Atlas, where the page shows one, has read its points: a version taken from under a read still in
+ *  flight is rightly refused, which a test of what the reader does next would meet or not by how fast the map read. */
+async function mapRead(page: Page): Promise<void> {
+	if (await page.getByRole('region', { name: 'Atlas' }).isVisible())
+		await expect(shown(page, 'Atlas')).toHaveText(/^\d+ points?/);
+}
+
 /** Remove `who`'s versions of `table` below `below`, as a cleanup does. */
 async function cleanUp(
 	page: Page,
@@ -678,6 +685,7 @@ async function cleanUp(
 	table: string,
 	below: number,
 ): Promise<void> {
+	await mapRead(page);
 	const cleaned = await page.request.post(
 		`${EDGE}/api/viewer/__cleanup?${new URLSearchParams({ sub: who.sub, dataset, table, below: String(below) })}`,
 	);
@@ -1181,8 +1189,7 @@ test('a table made again under its name is said so, though it counts fewer versi
 	await signIn(context, who);
 	await page.goto('/datasets/lake~acme%24letters');
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
-	// Every panel in front has read: one still reading when the table is made again would rightly meet its version gone.
-	await expect(shown(page, 'Atlas')).toHaveText(/^60 points/);
+	await mapRead(page);
 	const bar = statusBar(page);
 	await write(page, who, 'lake~acme$letters', 'chunks', 1, 1);
 	await bar.getByRole('button', { name: /^Tables and versions/ }).click();

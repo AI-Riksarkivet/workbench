@@ -2987,13 +2987,18 @@ async function openHolding(
 	holding: () => Row[],
 	links: Parameters<typeof ipc>[1] = [],
 ): Promise<void> {
+	let version = 1;
 	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, async (route) => {
+		// A save is answered here too: the annotator's stand-in holds none of these shapes and would refuse it, which a
+		// test ending on what was sent meets or not by how soon the answer lands.
+		if (route.request().method() === 'POST')
+			return route.fulfill({ json: { saved: 1, version: ++version } });
 		if (route.request().method() !== 'GET') return route.fallback();
 		await route.fulfill({
 			body: Buffer.from(ipc(holding(), links)),
 			headers: {
 				'content-type': 'application/vnd.apache.arrow.stream',
-				'x-annotations-version': '1',
+				'x-annotations-version': String(version),
 			},
 		});
 	});
