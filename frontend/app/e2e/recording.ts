@@ -107,10 +107,13 @@ export async function serveLateSound(page: Page, answered?: Promise<void>): Prom
 	const sound = readFileSync(new URL('./late-sound.mp4', import.meta.url));
 	await page.route('**/api/viewer/api/signed-media/*', inRanges(sound, 'audio/mp4'));
 	const peaks = Buffer.from(latePeaks());
-	await page.route('**/api/viewer/api/datasets/*/documents/*/peaks', async (route) => {
-		await answered;
-		await route.fulfill({ body: peaks, contentType: ARROW });
-	});
+	await page.route(
+		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/peaks(\?.*)?$/,
+		async (route) => {
+			await answered;
+			await route.fulfill({ body: peaks, contentType: ARROW });
+		},
+	);
 }
 
 /** The page's media elements refuse to play, as a browser refuses media that may not play on its own: a `play()` is
@@ -180,7 +183,7 @@ export async function asRecording(
 	seconds = 30,
 	capabilities: Record<string, string> = {},
 ): Promise<void> {
-	await page.route('**/api/viewer/api/datasets/*/descriptor', async (route) => {
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, async (route) => {
 		const answer = await route.fetch();
 		const body = await answer.json();
 		body.declared.document.kind = kind;
@@ -248,7 +251,8 @@ export async function asRecording(
 		recorded['/api/datasets/lake~demo$recordings/documents/c41f0e2a9b7d3e15/peaks']?.arrow ?? '',
 		'base64',
 	);
-	await page.route('**/api/viewer/api/datasets/*/documents/*/peaks', (route) =>
-		route.fulfill({ body: peaks, contentType: ARROW }),
+	await page.route(
+		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/peaks(\?.*)?$/,
+		(route) => route.fulfill({ body: peaks, contentType: ARROW }),
 	);
 }

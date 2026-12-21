@@ -805,7 +805,7 @@ test('a video whose link stops serving while no fresh link can be signed says it
 			headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${bytes.length}` },
 		});
 	});
-	await page.route('**/api/viewer/api/signed-media', (route) =>
+	await page.route(/\/api\/viewer\/api\/signed-media(\?.*)?$/, (route) =>
 		signingFails && route.request().method() === 'POST'
 			? route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
 			: route.fallback(),

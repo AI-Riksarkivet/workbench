@@ -22,14 +22,13 @@
 	import { Select, type SelectOption } from '@ui-kit/core/select';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { graphStatus } from '#lib/api/graph.api.ts';
-	import { failureText } from '#lib/failure.ts';
 	import GpuGraph from '#lib/graph/gpu-graph.svelte';
 	import GraphBreadcrumb from '#lib/graph/graph-breadcrumb.svelte';
 	import { graphExplorer as g } from '#lib/graph/graph-explorer.svelte.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
-	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import SearchRowsPanel from '#lib/explore/components/search-rows-panel.svelte';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
@@ -268,6 +267,8 @@
 	/** What the view shows (the entities and relationships drawn, or the rows the console's query answered), what
 	 *  of the graph its build left out, and how long the read took. */
 	const footer = $derived.by((): FooterFields => {
+		// The failure stands in the panel in place of what was drawn.
+		if (g.failure !== null) return { shown: null };
 		const cut = status.current?.cut
 			? {
 					text: 'Not all of the graph was read',
@@ -454,9 +455,9 @@
 						<div class="relative min-h-0 flex-1">
 							{#if status.error && !status.current}
 								<div class="grid h-full place-items-center">
-									<LoadFailure
+									<ReadFailure
 										what="The knowledge graph could not be loaded."
-										detail={failureText(status.error)}
+										error={status.error}
 										onretry={() => void status.refresh()}
 									/>
 								</div>
@@ -478,9 +479,9 @@
 								</div>
 							{:else if g.failure}
 								<div class="grid h-full place-items-center">
-									<LoadFailure
+									<ReadFailure
 										what={g.failure.what}
-										detail={g.failure.detail}
+										error={g.failure.error}
 										onretry={() => void g.retry()}
 									/>
 								</div>

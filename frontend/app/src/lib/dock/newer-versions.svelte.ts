@@ -28,6 +28,7 @@
  * table answers without reading an object while it has not changed.
  */
 import { datasetVersions, factsNow } from '#lib/api/datasets.api.ts';
+import type { TableAt } from '#lib/api/reading.ts';
 
 /** How long after the page starts asking it asks the first time. */
 const FIRST_CHECK_MS = 5_000;
@@ -36,15 +37,16 @@ const CHECK_MS = 120_000;
 /** A return to the page asks at once, unless an ask was made this recently (on the monotonic clock). */
 const RETURN_GAP_MS = 10_000;
 
-/** Each table at its latest version, and when that was committed where the check said (a facts read does not). */
-export type LatestTables = Record<string, { version: number; committed_at: string | null }>;
+/** Each table at its latest version. */
+export type LatestTables = Record<string, TableAt>;
 
 export class NewerVersions {
 	/** The dataset's tables at their latest versions, as last answered; null until the first answer. */
 	latest = $state.raw<LatestTables | null>(null);
+	/** Whether a check is in flight. */
+	checking = $state(false);
 	#dataset: string;
 	#timer: ReturnType<typeof setTimeout> | null = null;
-	#asking = false;
 	#askedAt = 0;
 	/** When the page started asking, and whether it has asked since: until it has, the next ask is the first. */
 	#startedAt = 0;
@@ -93,11 +95,22 @@ export class NewerVersions {
 		this.#timer = setTimeout(() => void this.#ask(), wait);
 	}
 
+	/** Check at once, at the reader's word (the bar's "Check for newer versions"), as a return to the page checks; nothing while a check is
+	 *  in flight. The page stays where it is: Refresh alone moves it. */
+	checkNow(): Promise<void> {
+		return this.#ask(true);
+	}
+
+	/** The page was read again at its tables' latest versions: what a check answered before is no news of it. */
+	moved(): void {
+		this.latest = null;
+	}
+
 	/** `returned`: asked on the reader's return to the page, which, as the first check does, reads the facts where the
 	 *  check is not held. */
 	async #ask(returned = false): Promise<void> {
-		if (this.#asking) return;
-		this.#asking = true;
+		if (this.checking) return;
+		this.checking = true;
 		const first = !this.#asked;
 		this.#asked = true;
 		this.#askedAt = performance.now();
@@ -113,15 +126,9 @@ export class NewerVersions {
 			// held no more it reads the facts at the latest once, as a return does. A later timed one reads nothing.
 			if (!returned && !first) return;
 			const facts = await factsNow(this.#dataset);
-			if (facts.ok)
-				this.latest = Object.fromEntries(
-					Object.entries(facts.data.tables).map(([name, t]) => [
-						name,
-						{ version: t.version, committed_at: null },
-					]),
-				);
+			if (facts.ok) this.latest = facts.data.tables;
 		} finally {
-			this.#asking = false;
+			this.checking = false;
 			this.#schedule();
 		}
 	}

@@ -16,6 +16,7 @@
 		label = undefined,
 		shrink = false,
 		segment = undefined,
+		busy = false,
 		children,
 	}: {
 		/** The state's tone, drawn as a mark before the words; none for a fact that is no state. */
@@ -31,6 +32,8 @@
 		shrink?: boolean;
 		/** A name the page finds the segment by, to move the focus to it (`data-status-segment`). */
 		segment?: string;
+		/** Whether what the segment says is being checked again now (`aria-busy`). */
+		busy?: boolean;
 		children: Snippet;
 	} = $props();
 
@@ -59,6 +62,7 @@
 			]}
 			aria-label={label === undefined ? undefined : `${detailLabel}: ${label}`}
 			data-status-segment={segment}
+			aria-busy={busy || undefined}
 		>
 			{@render words()}
 			<!-- What says the words open more: the popover opens above the bar. -->
@@ -74,5 +78,7 @@
 		</Popover.Content>
 	</Popover.Root>
 {:else}
-	<span class={SEGMENT} data-status-segment={segment}>{@render words()}</span>
+	<span class={SEGMENT} data-status-segment={segment} aria-busy={busy || undefined}
+		>{@render words()}</span
+	>
 {/if}

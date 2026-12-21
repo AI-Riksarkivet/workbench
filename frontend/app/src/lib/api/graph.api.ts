@@ -18,11 +18,16 @@ import {
 } from '@workbench/explorer-api';
 import { query, stored } from '#lib/reads.svelte.ts';
 import { answerEntry, readBytes, type ApiResult } from './client.ts';
+import { forgetOtherVersions, reading } from './reading.ts';
 import { serviceUrl } from './services.ts';
 
 /** `dataset` keys each read (the client reads the active view's), and `at`, the versions the page reads it at
  *  (`./reading.ts`): a page read again at newer versions reads each again. */
-export const graphStatus = query(v.string(), () => getGraphStatus());
+const graphStatusAt = query(v.object({ dataset: v.string(), at: v.string() }), () =>
+	getGraphStatus(),
+);
+forgetOtherVersions(graphStatusAt, (input) => input);
+export const graphStatus = (dataset: string) => graphStatusAt({ dataset, at: reading.at(dataset) });
 
 export const graphSubgraph = stored(
 	v.object({

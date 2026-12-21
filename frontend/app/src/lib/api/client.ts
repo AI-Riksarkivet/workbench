@@ -19,6 +19,7 @@
 import * as v from 'valibot';
 import { store, type Entry } from '@workbench/explorer-api/store';
 import type { WriteKey } from '../write-key.svelte.ts';
+import { versionGone } from './version-gone.svelte.ts';
 
 /** Per-request timeout for a read: a hung service must not stack reads. */
 const FETCH_TIMEOUT_MS = 8000;
@@ -158,6 +159,8 @@ export async function authorizedFetch(input: string, init: RequestInit = {}): Pr
 	if (ended && htu !== null) watcher(401, htu, true);
 	const res = await fetch(input, { ...init, method, headers });
 	if (signed && htu !== null) watcher(res.status, htu, res.headers.has('www-authenticate'));
+	// A version the page reads at that cleanup removed: the status bar offers its Refresh (`./version-gone.svelte.ts`).
+	if (res.status === 410) void versionGone.report(input, res.clone());
 	return res;
 }
 

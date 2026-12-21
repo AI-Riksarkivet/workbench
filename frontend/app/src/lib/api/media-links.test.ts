@@ -16,10 +16,10 @@ import {
 
 /** A viewer that signs every item for `ttl` seconds, numbering each signature, recording each batch. */
 function viewer(ttl = 300) {
-	const batches: { dataset: string; items: MediaItem[] }[] = [];
+	const batches: { dataset: string; at: string; items: MediaItem[] }[] = [];
 	let signature = 0;
-	const sign = async (dataset: string, items: MediaItem[]): Promise<MediaLink[]> => {
-		batches.push({ dataset, items });
+	const sign = async (dataset: string, at: string, items: MediaItem[]): Promise<MediaLink[]> => {
+		batches.push({ dataset, at, items });
 		signature += 1;
 		return items.map((item) => {
 			const name = 'doc_id' in item ? item.doc_id : `${item.table}/${item.row}`;
@@ -44,7 +44,9 @@ describe('the signed-media loader', () => {
 		expect(links.link('acme$letters', thumb('a'))).toBeUndefined();
 		await links.settled();
 
-		expect(door.batches).toEqual([{ dataset: 'acme$letters', items: [thumb('a'), thumb('b')] }]);
+		expect(door.batches).toEqual([
+			{ dataset: 'acme$letters', at: '', items: [thumb('a'), thumb('b')] },
+		]);
 		expect(links.link('acme$letters', thumb('a'))?.url).toBe('/signed/thumbnail/a/1');
 		expect(door.batches).toHaveLength(1);
 	});
@@ -96,9 +98,9 @@ describe('the signed-media loader', () => {
 		const door = viewer(300);
 		let down = false;
 		const links = new MediaLinks(
-			async (dataset, items) => {
+			async (dataset, at, items) => {
 				if (down) throw new Error('the viewer is unreachable');
-				return door.sign(dataset, items);
+				return door.sign(dataset, at, items);
 			},
 			() => clock.now,
 		);
@@ -124,9 +126,9 @@ describe('the signed-media loader', () => {
 		const door = viewer(300);
 		let down = false;
 		const links = new MediaLinks(
-			async (dataset, items) => {
+			async (dataset, at, items) => {
 				if (down) throw new Error('the viewer is unreachable');
-				return door.sign(dataset, items);
+				return door.sign(dataset, at, items);
 			},
 			() => clock.now,
 		);
@@ -175,9 +177,9 @@ describe('the signed-media loader', () => {
 		let down = true;
 		const door = viewer();
 		const links = new MediaLinks(
-			async (dataset, items) => {
+			async (dataset, at, items) => {
 				if (down) throw new Error('the viewer is unreachable');
-				return door.sign(dataset, items);
+				return door.sign(dataset, at, items);
 			},
 			() => clock.now,
 		);
@@ -238,7 +240,7 @@ describe('how long a link a media element holds serves before it is due', () => 
 		expect(links.dueIn(first.url)).toBe(0);
 
 		const forever = new MediaLinks(
-			async (_, items) => items.map(() => ({ url: '/signed/held', lifetime: null })),
+			async (_dataset, _at, items) => items.map(() => ({ url: '/signed/held', lifetime: null })),
 			() => clock.now,
 		);
 		await forever.resolve('acme$films', doc);
@@ -265,5 +267,26 @@ describe('how long a link a media element holds serves before it is due', () => 
 
 		expect(links.link('acme$letters', thumb('a'))?.url).toBe('/signed/thumbnail/a/2');
 		expect(links.dueIn(older)).toBe(0);
+	});
+
+	it('signs each link at the versions it is held for: asks at other versions in one turn are batches of their own', async () => {
+		const clock = { now: 1000 };
+		const door = viewer();
+		const read = { at: 'documents@1' };
+		const links = new MediaLinks(
+			door.sign,
+			() => clock.now,
+			() => read.at,
+		);
+		links.link('acme$letters', thumb('a'));
+		// The page is left in the same turn: the next ask is a read at the latest.
+		read.at = '';
+		links.link('acme$letters', thumb('b'));
+		await links.settled();
+
+		expect(door.batches.map(({ at, items }) => [at, items])).toEqual([
+			['documents@1', [thumb('a')]],
+			['', [thumb('b')]],
+		]);
 	});
 });

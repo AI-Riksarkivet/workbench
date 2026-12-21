@@ -22,6 +22,7 @@ from workbench.exceptions import ValidationError
 from workbench.lancekit import capability_tables
 from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
 from workbench.lancekit.predicate import eq
+from workbench.lancekit.read_at import AtParam
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
 
@@ -43,11 +44,13 @@ def _not_built(doc_id: str) -> Response:
 
 
 @router.get("/{doc_id}", dependencies=[READS_DATASET])
-def get_diarization(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
+def get_diarization(
+    caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, at: AtParam = None, if_none_match: IfNoneMatch = None
+) -> Response:
     """A recording's speaker turns sorted by start, as one Arrow IPC stream of the turns table's own columns
     (``turn_id``, ``speaker``, ``start``, ``end``, with their types), ``built`` and ``doc_id`` in the metadata;
     ``built: false`` and no columns if absent; tagged by the turns table read (`workbench.lancekit.answers`)."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     # Whitelist the path param against the descriptor's identity pattern BEFORE
     # it is inlined into the Lance filter literal below — otherwise a crafted
     # doc_id is a SQL-injection vector.

@@ -42,7 +42,8 @@ from workbench.exceptions import NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, TableRead, answer_bytes, dataset_of, declared_digest, request_digest
 from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy
-from workbench.lancekit.introspect import TableInfo, dataset_info
+from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
+from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.registry import (
     VERSIONS_FRESH_S,
     DatasetAbsentError,
@@ -303,41 +304,46 @@ async def dataset_summary(caller: CallerDep, dataset_id: str, state: StateDep) -
 
 @router.get("/datasets/{dataset_id}/descriptor", dependencies=[READS_DATASET])
 async def dataset_descriptor(
-    caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None, latest: Latest = False
+    caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None, latest: Latest = False, at: AtParam = None
 ) -> DatasetDescriptor:
     """The full merged descriptor (discovered tables + declared roles), read as the caller, its tables at the versions
-    the caller's open holds, or at each one's latest with ``latest``; 404 via the domain handler for an unknown id or
-    one that declares no descriptor, and the lakehouse's own refusal for one it will not open."""
-    handle = await run_in_threadpool(lambda: current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision), latest=latest))
+    ``at`` names (`workbench.lancekit.read_at`: the page's, from its facts), else at the versions the caller's open
+    holds, or at each one's latest with ``latest``; 404 via the domain handler for an unknown id or one that declares no
+    descriptor, and the lakehouse's own refusal for one it will not open."""
+    handle = await run_in_threadpool(
+        lambda: current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision, at=at), latest=latest and not at)
+    )
     if handle.descriptor.declared is None:
         raise NotFoundError(f"dataset {dataset_id!r} declares no workbench descriptor: it is shown as a plain table")
     return handle.descriptor
 
 
 @router.get("/datasets/{dataset_id}/descriptor/suggestion", dependencies=[READS_DATASET])
-async def suggested_descriptor(caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None) -> DescriptorSuggestion:
+async def suggested_descriptor(
+    caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None, at: AtParam = None
+) -> DescriptorSuggestion:
     """The descriptor a dataset's tables tell, read as the caller: each role stated where Lance states it, filled in
     where exactly one candidate fits, and asked, with its candidates, where two fit or only a person knows, each with the
     rule that said so. Only the tables the caller may read are read, and a table they may not is named nowhere in it. A
     dataset git's file or its writer's stamp declares is answered from that, every role stated by it; one a person
     described carries their answers."""
-    return await run_in_threadpool(lambda: descriptor_suggestion(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision)))
+    return await run_in_threadpool(lambda: descriptor_suggestion(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision, at=at)))
 
 
 TableParam = Annotated[str, Path(min_length=1, max_length=256)]
 
 
-def table_at(handle: DatasetHandle, table: str, version: int | None) -> tuple[lance.LanceDataset, TableInfo]:
+def table_at(handle: DatasetHandle, table: str, version: str | None) -> tuple[lance.LanceDataset, TableInfo]:
     info = handle.descriptor.tables.get(table)
     if info is None:
         if table in handle.descriptor.unreadable:
             # Opened again, so a table its source refuses (a storage base outside it) answers that refusal, not absence.
             handle.dataset(table)
         raise NotFoundError(f"table {table!r} missing from dataset {handle.id!r}")
-    ds = at_version(handle.dataset(table), version)
+    ds = at_version(handle.dataset(table), table, version)
     if version is not None:
         require_bases_declared(ds, handle.source, table)
-    if int(ds.version) != info.version:
+    if info.at != TableAt.of(ds):
         # A read pinned at another version than the facts hold answers what that version holds: its own indices (an
         # index made since is no search at it) and row count, read from its manifest.
         info = dataset_info(ds, table)
@@ -358,7 +364,7 @@ async def table_rows(
     column: Annotated[str | None, Query(max_length=256)] = None,
     near: Annotated[int | None, Query(ge=0)] = None,
     vector: Annotated[str | None, Query(max_length=256)] = None,
-    version: Annotated[int | None, Query(ge=1)] = None,
+    version: VersionAt | None = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """One page of a table's rows, from its schema alone, read as the caller: in table order or sorted, a full-text
@@ -401,7 +407,7 @@ async def table_row(
     dataset_id: str,
     table: TableParam,
     rowid: Annotated[int, Path(ge=0)],
-    version: Annotated[int | None, Query(ge=1)] = None,
+    version: VersionAt | None = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """One row in full, at the version its page was read at, with the media type of each blob cell that names one: one

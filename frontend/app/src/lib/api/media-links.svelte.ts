@@ -24,6 +24,7 @@
  */
 import { SvelteMap } from 'svelte/reactivity';
 import { reading } from './reading.ts';
+import { isVersionGone } from './version-gone.svelte.ts';
 
 /** The viewer's own cap on one batch (`signed_media.MAX_BATCH`). */
 export const MAX_BATCH = 200;
@@ -36,18 +37,21 @@ export const MIN_LIFETIME_S = 10;
 
 /** One cell to sign, as the viewer's batch door names it: a document's media or thumbnail, a chunk's
  *  frame (the key fields after the doc key, in the descriptor's order), or any table's binary cell by
- *  its qualified table, column, Lance row id and the version its row was read at (a plain table's row). */
+ *  its qualified table, column, Lance row id and the version its row was read at (`writtenVersion`) (a plain table's row). */
 export type MediaItem =
 	| { role: 'media' | 'thumbnail'; doc_id: string }
 	| { role: 'frame'; doc_id: string; keys: number[]; frame_idx: number }
-	| { role: 'cell'; table: string; column: string; row: number; version: number };
+	| { role: 'cell'; table: string; column: string; row: number; version: string };
 
 /** One item's answer: a same-origin link and how many seconds it serves from the answer's arrival, or
  *  why there is none. */
-export type MediaLink = { url: string; lifetime: number | null } | { url: null; detail: string };
+export type MediaLink =
+	| { url: string; lifetime: number | null }
+	| { url: null; detail: string; gone?: boolean };
 
-/** Sign one batch of one dataset's items; one answer per item, in order. Throws when the batch failed. */
-export type SignBatch = (dataset: string, items: MediaItem[]) => Promise<MediaLink[]>;
+/** Sign one batch of one dataset's items at the versions `at` names (`versionsOf` its facts, joined by commas, as
+ *  `reading.at` keys them; '' for the latest); one answer per item, in order. Throws when the batch failed. */
+export type SignBatch = (dataset: string, at: string, items: MediaItem[]) => Promise<MediaLink[]>;
 
 /**
  * How long a link serves, from the viewer's absolute `expires_at` and the `Date` its answer carries:
@@ -72,6 +76,8 @@ interface Held {
 
 interface Waiting {
 	dataset: string;
+	/** The versions the link is held for and signed at. */
+	at: string;
 	item: MediaItem;
 	/** Who waits for this ask's answer; `fresh` for one that asked for a link signed now. */
 	settle: Array<{ answer: (link: MediaLink) => void; fresh: boolean }>;
@@ -79,6 +85,10 @@ interface Waiting {
 
 /** What a held link is keyed by: its dataset, the versions the page reads the dataset at, and its cell. */
 type Keyed = [dataset: string, at: string, item: MediaItem];
+
+/** No link, and why: `gone` where a version it was to be signed at is gone. */
+const failedLink = (detail: string, gone: boolean): MediaLink =>
+	gone ? { url: null, detail, gone } : { url: null, detail };
 
 /** The browser's monotonic clock, in seconds. */
 const monotonic = (): number => performance.now() / 1000;
@@ -171,7 +181,8 @@ export class MediaLinks {
 			if (settle) waiting.settle.push(settle);
 			return;
 		}
-		this.#queue.set(key, { dataset, item, settle: settle ? [settle] : [] });
+		const [, at] = JSON.parse(key) as Keyed;
+		this.#queue.set(key, { dataset, at, item, settle: settle ? [settle] : [] });
 		if (this.#scheduled) return;
 		this.#scheduled = true;
 		queueMicrotask(() => this.#flush());
@@ -179,63 +190,67 @@ export class MediaLinks {
 
 	#flush(): void {
 		this.#scheduled = false;
-		const byDataset = new Map<string, [string, Waiting][]>();
+		// A batch is one dataset's items at one set of versions: a link is signed at the versions it is held for.
+		const byReading = new Map<string, [string, Waiting][]>();
 		for (const entry of this.#queue) {
 			const [, waiting] = entry;
-			byDataset.set(waiting.dataset, [...(byDataset.get(waiting.dataset) ?? []), entry]);
+			const reading = JSON.stringify([waiting.dataset, waiting.at]);
+			byReading.set(reading, [...(byReading.get(reading) ?? []), entry]);
 			this.#inFlight.set(entry[0], waiting);
 		}
 		this.#queue.clear();
-		for (const [dataset, entries] of byDataset) {
+		for (const entries of byReading.values()) {
+			const [, { dataset, at }] = entries[0]!;
 			for (let start = 0; start < entries.length; start += MAX_BATCH) {
 				const batch = entries.slice(start, start + MAX_BATCH);
-				const sent = this.#send(dataset, batch).finally(() => this.#batches.delete(sent));
+				const sent = this.#send(dataset, at, batch).finally(() => this.#batches.delete(sent));
 				this.#batches.add(sent);
 			}
 		}
 	}
 
-	async #send(dataset: string, batch: [string, Waiting][]): Promise<void> {
+	async #send(dataset: string, at: string, batch: [string, Waiting][]): Promise<void> {
 		let answers: MediaLink[];
 		let failed: string | null = null;
+		/** The batch was refused because a version it was signed at is gone (`isVersionGone`). */
+		let gone = false;
 		try {
 			answers = await this.#sign(
 				dataset,
+				at,
 				batch.map(([, waiting]) => waiting.item),
 			);
 		} catch (err) {
 			answers = [];
 			failed = err instanceof Error ? err.message : String(err);
+			gone = isVersionGone(err);
 		}
 		const now = this.#now();
 		// Out of any render (a batch's answer): the versions this batch was asked at are the ones the page reads now.
-		const first = batch[0];
-		if (first !== undefined) this.#forgetOthers(dataset, (JSON.parse(first[0]) as Keyed)[1]);
+		this.#forgetOthers(dataset, at);
 		batch.forEach(([key, waiting], index) => {
 			const answer = answers[index];
 			let held: Held;
 			let refused: string | null = null;
 			if (failed !== null || answer === undefined) {
 				refused = failed ?? 'the viewer named no link for this item';
-				held = this.#failure(key, now, refused);
+				held = this.#failure(key, now, refused, gone);
 			} else held = this.#answer(answer, now);
 			this.#inFlight.delete(key);
 			this.#held.set(key, held);
 			for (const settle of waiting.settle)
-				settle.answer(
-					refused !== null && settle.fresh ? { url: null, detail: refused } : held.link,
-				);
+				settle.answer(refused !== null && settle.fresh ? failedLink(refused, gone) : held.link);
 		});
 	}
 
 	/** A renewal that failed keeps the link it would have replaced while that link serves, and is asked
 	 *  again later; with none to keep, the failure is the answer until then. */
-	#failure(key: string, now: number, detail: string): Held {
+	#failure(key: string, now: number, detail: string, gone: boolean): Held {
 		const prior = this.#held.get(key);
 		if (prior && prior.link.url !== null && (prior.expiresAt === null || now < prior.expiresAt)) {
 			return { ...prior, renewAt: now + RETRY_AFTER_S };
 		}
-		return { link: { url: null, detail }, expiresAt: null, renewAt: now + RETRY_AFTER_S };
+		return { link: failedLink(detail, gone), expiresAt: null, renewAt: now + RETRY_AFTER_S };
 	}
 
 	#answer(answer: MediaLink, now: number): Held {

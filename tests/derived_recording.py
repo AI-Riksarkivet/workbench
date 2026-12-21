@@ -9,6 +9,8 @@ rows of every node drawn. For the labeling canvas over a recording and a video, 
 bytes, as the signed link serves them (`{"bytes": <base64>}`), so the canvas decodes and draws a real video. `scripts/record_derived_answers.py` writes them to :data:`RECORDING`, and the viewer's suite
 holds that file to what the viewer answers now, so the browser draws what the server sends.
 
+A version is named by its commit time too, which every seed writes anew, so each is recorded as :data:`COMMITTED`.
+
 Each answer is keyed by its path and its query with the parameters sorted (:func:`answer_key`), as the mock looks it up.
 """
 
@@ -32,6 +34,10 @@ from tests.identity import ServiceAccountIssuer
 
 #: Where the recording lives: beside the mock that serves it.
 RECORDING = Path(__file__).resolve().parents[1] / "frontend" / "app" / "e2e" / "seeded-answers.json"
+
+#: The commit time every table's version is recorded with: as long as one Lance answers, so an Arrow answer that names
+#: it in its metadata keeps its layout.
+COMMITTED = "2026-12-21T09:00:00.000001Z"
 
 #: The two datasets, by the ids the recording's sources give them.
 SURVEY = f"seeded~{'$'.join(ARCHIVE_NAMESPACE)}"
@@ -112,7 +118,7 @@ def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) 
             facts = ask(base, {})
             tables = facts["tables"] if facts is not None else None
             assert isinstance(tables, dict), f"{dataset}: no tables in its facts"
-            version = str(tables[table]["version"])
+            version = f"{tables[table]['version']}@{tables[table]['committed_at']}"
             here = f"{base}/tables/{table}"
             ask(f"{here}/rows", {"offset": "0", "limit": "50", "version": version})
             ask(f"{here}/profile", {"version": version})
@@ -153,7 +159,30 @@ def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) 
         served = client.get(str(link["url"]))
         assert served.status_code == 200, f"the film: {served.status_code}"
         answers[f"/__media/{TIMED[1][1]}"] = {"bytes": base64.b64encode(served.content).decode()}
-    return answers
+    return _committed_alike(answers)
+
+
+def _commit_times(value: object) -> set[str]:
+    if isinstance(value, dict):
+        return {str(v) for k, v in value.items() if k == "committed_at"}.union(*(_commit_times(v) for v in value.values()))
+    return set().union(*(_commit_times(v) for v in value)) if isinstance(value, list) else set()
+
+
+def _committed_alike(answers: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """``answers`` with every commit time the facts and descriptors name put as :data:`COMMITTED`, wherever it stands: in
+    an address, a JSON answer or an Arrow one's metadata."""
+    alike: dict[str, dict[str, Any]] = {}
+    times = _commit_times([answer.get("json") for answer in answers.values()])
+    assert all(len(time) == len(COMMITTED) for time in times), times
+    for key, answer in answers.items():
+        for time in times:
+            key = key.replace(quote(time, safe=""), quote(COMMITTED, safe=""))
+            if "json" in answer:
+                answer = {"json": json.loads(json.dumps(answer["json"]).replace(time, COMMITTED))}
+            elif "arrow" in answer:
+                answer = {"arrow": base64.b64encode(base64.b64decode(answer["arrow"]).replace(time.encode(), COMMITTED.encode())).decode()}
+        alike[key] = answer
+    return alike
 
 
 def recorded() -> dict[str, dict[str, Any]]:

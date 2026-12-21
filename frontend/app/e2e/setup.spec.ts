@@ -3,6 +3,7 @@ import { answerBytes, tablesOf } from './arrow-answer';
 import { drawnPixels, drawnPixelsClearOf } from './canvas-pixels';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { footer, shown, toolbar } from './panel';
+import { versionAt } from './table-at';
 
 /** The header's view picker. */
 const picker = (page: Page): Locator => page.getByRole('button', { name: /^View: / });
@@ -70,7 +71,9 @@ test('the atlas opens on the vector the schema suggests, draws once confirmed, a
 		.toBeGreaterThan(10);
 	await expect(page).toHaveURL(/av=embedding&ac=site&al=note/);
 	const asked = (await callsOf(page, who)).find((c) => c.path.endsWith('/atlas'));
-	expect(asked?.query).toBe('?vector=embedding&color=site&label=note&version=3');
+	expect(asked?.query).toBe(
+		`?vector=embedding&color=site&label=note&version=${encodeURIComponent(versionAt(3))}`,
+	);
 	expect(await violations()).toEqual([]);
 });
 
@@ -137,7 +140,7 @@ test('the graph says what its columns hold before it is drawn, and a node lists 
 	await expect(page.getByRole('heading', { name: 'Kalmar' })).toBeVisible();
 	const listed = (await callsOf(page, who)).filter((c) => c.path.endsWith('/graph/rows'));
 	expect(listed.at(-1)?.query).toBe(
-		'?shape=edges&source=src&target=dst&weight=n&key=s%3AKalmar&offset=0&limit=50&version=3',
+		`?shape=edges&source=src&target=dst&weight=n&key=s%3AKalmar&offset=0&limit=50&version=${encodeURIComponent(versionAt(3))}`,
 	);
 });
 

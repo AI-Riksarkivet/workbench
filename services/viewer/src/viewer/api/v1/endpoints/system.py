@@ -26,6 +26,7 @@ from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
 from workbench.lancekit.introspect import ColumnInfo
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
+from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.registry import DatasetHandle
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.source_gate import admit
@@ -145,13 +146,13 @@ def _filterable(column: ColumnInfo, exclude: set[str]) -> ColumnKind | None:
 
 
 @router.get("/columns", dependencies=[READS_DATASET])
-def columns(caller: CallerDep, state: StateDep, dataset: DatasetParam = None) -> list[FilterColumn]:
+def columns(caller: CallerDep, state: StateDep, dataset: DatasetParam = None, at: AtParam = None) -> list[FilterColumn]:
     """Filterable scalar columns of the declared row table (name + friendly kind).
 
     Lets the UI show *what* can go in a WHERE filter. Vector / blob / list /
     alignments columns are omitted — they can't appear in a SQL filter anyway.
     """
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     if declared.search is None:
         return []
@@ -179,6 +180,7 @@ def documents(
     # the 100 ceiling.
     pagination: PaginationDep,
     dataset: DatasetParam = None,
+    at: AtParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """Documents gallery: the declared doc-level display fields, paged, as one Arrow IPC stream with the document
@@ -186,7 +188,7 @@ def documents(
     names a document by its title, never by a column it was not given), and its duration; the page's envelope in the
     metadata's ``page``. A dataset that declares no document answers no columns and no rows. Tagged by the document
     table read (`workbench.lancekit.answers`)."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     shown = _document_columns(handle)
     if shown is None:
         return arrow_answer(with_metadata(pa.table({}), page=page_of(total=0, params=pagination)))
@@ -207,11 +209,11 @@ def documents(
 
 
 @router.get("/documents/{doc_id}", dependencies=[READS_DATASET])
-def document(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
+def document(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, at: AtParam = None, if_none_match: IfNoneMatch = None) -> Response:
     """One document's display fields, as the gallery lists them: what names an item opened from a link, which carries its
     key alone. One Arrow IPC stream of one row, tagged by the document table read; 404 when the dataset declares no
     document or holds none by that key."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     doc_id = validate_doc_key(handle.declared, doc_id)
     shown = _document_columns(handle)
     if shown is None:

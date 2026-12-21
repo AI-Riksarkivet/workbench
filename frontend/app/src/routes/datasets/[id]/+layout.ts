@@ -1,6 +1,8 @@
 import { ApiError } from '@workbench/explorer-api';
 import { datasetFacts } from '#lib/api/datasets.api.ts';
 import { datasetView } from '#lib/api/explore.api.ts';
+import { versionsOf } from '#lib/api/reading.ts';
+import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 import { failureText } from '#lib/failure.ts';
 import type { LayoutLoad } from './$types';
 
@@ -11,7 +13,9 @@ import type { LayoutLoad } from './$types';
  * that, since the dataset may well exist: `unreachable`, with a way to try again.
  *
  * The dataset's facts are read first: one that carries no workbench descriptor is shown as a plain table and its
- * descriptor is never asked for.
+ * descriptor is never asked for. A descriptor refused because the versions the facts name are gone (cleanup removed one
+ * since the reader's open read them) is `gone`: the dataset is there, and its page offers the Refresh that reads it at
+ * its latest, never the "no such dataset" state.
  *
  * The load only reads and returns: it opens nothing. SvelteKit runs it for a hover's preload, out of order, and for
  * navigations it never shows, so the dataset is made the explorer's and the plain table's only by the layout that
@@ -30,17 +34,22 @@ export const load: LayoutLoad = async ({ params, url, parent }) => {
 	await parent();
 	const id = params.id;
 	const table = url.searchParams.get('table');
+	const shown = { id, table, failure: null, unreachable: false, gone: false };
+	let facts: Awaited<ReturnType<typeof datasetFacts>> | null = null;
 	try {
-		const facts = await datasetFacts(id);
-		if (!facts.stamped) return { id, table, failure: null, unreachable: false, view: null, facts };
-		const view = await datasetView(id);
-		return { id, table, failure: null, unreachable: false, view, facts };
+		facts = await datasetFacts(id);
+		if (!facts.stamped) return { ...shown, view: null, facts };
+		// The versions the page will read at, named before the page that shows them is mounted (`#lib/api/reading.ts`).
+		const view = await datasetView(id, versionsOf(facts));
+		return { ...shown, view, facts };
 	} catch (err) {
+		if (facts !== null && isVersionGone(err)) return { ...shown, gone: true, view: null, facts };
 		return {
 			id,
 			table,
 			failure: failureText(err),
 			unreachable: unreachable(err),
+			gone: false,
 			view: null,
 			facts: null,
 		};

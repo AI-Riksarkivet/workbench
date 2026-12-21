@@ -113,24 +113,31 @@ export async function serveSpectrogram(
 ): Promise<TileAsks> {
 	const asks: TileAsks = { asked: [] };
 	const body = Buffer.from(planBytes(plan));
-	await page.route('**/api/viewer/api/datasets/*/documents/*/spectrogram', (route) =>
-		route.fulfill({ body, contentType: ARROW }),
+	await page.route(
+		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/spectrogram(\?.*)?$/,
+		(route) => route.fulfill({ body, contentType: ARROW }),
 	);
-	await page.route('**/api/viewer/api/datasets/*/documents/*/spectrogram/*/*', (route) => {
-		const [level = 0, tile = 0] = new URL(route.request().url()).pathname
-			.split('/')
-			.slice(-2)
-			.map(Number);
-		asks.asked.push(`${level}/${tile}`);
-		const first = tile * TILE_COLUMNS;
-		const columns = Math.max(
-			0,
-			Math.min(TILE_COLUMNS, levelColumns(columnsOf(plan), level) - first),
-		);
-		const cells = new Uint8Array(columns * BANDS);
-		for (let c = 0; c < columns; c += 1)
-			for (let b = 0; b < BANDS; b += 1) cells[c * BANDS + b] = cell(level, first + c, b);
-		return route.fulfill({ body: Buffer.from(tileBytes(level, tile, cells)), contentType: ARROW });
-	});
+	await page.route(
+		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/spectrogram\/[^/?]*\/[^/?]*(\?.*)?$/,
+		(route) => {
+			const [level = 0, tile = 0] = new URL(route.request().url()).pathname
+				.split('/')
+				.slice(-2)
+				.map(Number);
+			asks.asked.push(`${level}/${tile}`);
+			const first = tile * TILE_COLUMNS;
+			const columns = Math.max(
+				0,
+				Math.min(TILE_COLUMNS, levelColumns(columnsOf(plan), level) - first),
+			);
+			const cells = new Uint8Array(columns * BANDS);
+			for (let c = 0; c < columns; c += 1)
+				for (let b = 0; b < BANDS; b += 1) cells[c * BANDS + b] = cell(level, first + c, b);
+			return route.fulfill({
+				body: Buffer.from(tileBytes(level, tile, cells)),
+				contentType: ARROW,
+			});
+		},
+	);
 	return asks;
 }

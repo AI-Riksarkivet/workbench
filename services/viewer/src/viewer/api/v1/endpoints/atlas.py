@@ -71,9 +71,10 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, request_digest
 from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
-from workbench.lancekit.introspect import is_text_type
+from workbench.lancekit.introspect import TableAt, is_text_type
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
 from workbench.lancekit.predicate import or_
+from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
@@ -119,10 +120,10 @@ def _built(ds: lance.LanceDataset, space: AtlasSpace) -> bool:
 
 
 @router.get("/status", dependencies=[READS_DATASET])
-def atlas_status(caller: CallerDep, state: StateDep, space: SpaceParam = None, dataset: DatasetParam = None) -> AtlasStatusResponse:
+def atlas_status(caller: CallerDep, state: StateDep, space: SpaceParam = None, dataset: DatasetParam = None, at: AtParam = None) -> AtlasStatusResponse:
     """Which projection spaces are built: ``spaces`` reports every declared space's (so the UI can gate its toggle), and
     ``projected`` the requested ``space``'s."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     requested = _space(declared, space)
     datasets: dict[str, lance.LanceDataset] = {}
@@ -141,6 +142,7 @@ def atlas_points_manifest(
     settings: SettingsDep,
     space: SpaceParam = None,
     dataset: DatasetParam = None,
+    at: AtParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """Find a space's points: the manifest, one Arrow row per chunk (`docs/design/data-path.md` §8.3), which the map
@@ -155,7 +157,7 @@ def atlas_points_manifest(
     Planned from what the table's manifest records of each fragment and from its zone maps alone, so no row is read,
     and only after the caller's own open of the table: tagged by its version, 304 while it stands, with nothing counted
     first."""
-    declared, requested, ds, key, handle = _read_as_caller(state, caller, space, dataset, settings)
+    declared, requested, ds, key, handle = _read_as_caller(state, caller, space, dataset, at, settings)
     table = _identity(handle, requested.table, ds)
     return answer_bytes(state.answers, key, if_none_match, lambda: _manifest(table, declared, requested, ds, settings))
 
@@ -165,9 +167,10 @@ def atlas_points_sample(
     caller: CallerDep,
     state: StateDep,
     settings: SettingsDep,
-    version: Annotated[int, Query(ge=1)],
+    version: VersionAt,
     space: SpaceParam = None,
     dataset: DatasetParam = None,
+    at: AtParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """A sample of a space's points, drawn by a page before any chunk where the space is past what it reads whole: the
@@ -177,9 +180,10 @@ def atlas_points_sample(
     chunk is, with each point's ``fragment`` and live-row ``offset`` beside it, so the page knows which chunk holds it;
     the metadata says the ``rows`` it was drawn from. Read at ``version``, the table version the manifest was planned at
     (its ``version`` metadata), so each point's fragment and offset name a chunk of that manifest whatever was committed
-    between the two reads; a version the table no longer holds is a 404, and the page finds its chunks again."""
-    declared, requested, ds, key, _ = _read_as_caller(state, caller, space, dataset, settings, "sample", SAMPLE_POINTS, version)
-    return answer_bytes(state.answers, key, if_none_match, lambda: _sample(declared, requested, at_version(ds, version)))
+    between the two reads; a version gone is a 410 (`workbench.lancekit.read_at.VersionGoneError`), which the page answers
+    with the status bar's Refresh."""
+    declared, requested, ds, key, _ = _read_as_caller(state, caller, space, dataset, at, settings, "sample", SAMPLE_POINTS, version)
+    return answer_bytes(state.answers, key, if_none_match, lambda: _sample(declared, requested, at_version(ds, requested.table, version)))
 
 
 @router.get("/points/{chunk}", dependencies=[READS_DATASET])
@@ -192,6 +196,7 @@ def atlas_points_chunk(
     end: Annotated[int, Query(ge=1, le=2**32)],
     space: SpaceParam = None,
     dataset: DatasetParam = None,
+    at: AtParam = None,
 ) -> Response:
     """Fetch one chunk of a space's points by its id: one Arrow IPC stream (float16 ``x``/``y``, the identity keys,
     ``rowid``, the ``doc`` dictionary, the ``cluster`` codes and the channels, each dictionary the chunk's own; the doc
@@ -200,7 +205,7 @@ def atlas_points_chunk(
     Read as the caller on every fetch, like any read: the dataset resolved and the table opened as them (a refusal
     is theirs, whatever id they name), and the id derived again from the fragment that open holds, so an id the table no
     longer holds (a delete or an update on its fragment, a compaction) is a 404 and the page finds again."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     requested = _space(declared, space)
     ds = handle.dataset(requested.table)
@@ -291,7 +296,7 @@ def _manifest(table: TableIdentity, declared: Declared, space: AtlasSpace, ds: l
         with_metadata(
             manifest,
             space=space.name,
-            version=str(ds.version),
+            version=TableAt.of(ds).written,
             count=str(sum(s.end - s.start for s in spans)),
             whole=str(settings.atlas_whole_points),
             detail=str(settings.atlas_detail_points),
@@ -316,11 +321,11 @@ def _sample(declared: Declared, space: AtlasSpace, ds: lance.LanceDataset) -> by
 
 
 def _read_as_caller(
-    state: AppState, caller: LakehouseCaller, space: str | None, dataset: str | None, settings: ViewerSettings, *request: object
+    state: AppState, caller: LakehouseCaller, space: str | None, dataset: str | None, at: list[str] | None, settings: ViewerSettings, *request: object
 ) -> tuple[Declared, AtlasSpace, lance.LanceDataset, AnswerKey, DatasetHandle]:
     """The caller's own open of the space's table, resolved and opened as them, or their refusal, and the key of what it
     answers: nothing is read past the table's manifest."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     requested = _space(declared, space)
     opened, key = keyed_reads(
@@ -525,12 +530,13 @@ def atlas_chunk(
     group_id: int,
     chunk_id: int,
     dataset: DatasetParam = None,
+    at: AtParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """Full hit for one chunk (detail pane + playback), looked up by key: one Arrow IPC stream of one row, tagged by the
     tables read (`workbench.lancekit.answers`). The path params map positionally onto the descriptor's identity key
     fields."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     doc_id = validate_doc_key(declared, doc_id)
     if declared.search is None:
@@ -550,7 +556,7 @@ def atlas_chunk(
 
 
 @router.post("/chunks/by-key", dependencies=[READS_DATASET])
-def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dataset: DatasetParam = None) -> Response:
+def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dataset: DatasetParam = None, at: AtParam = None) -> Response:
     """Full hits for rows addressed BY KEY — the join a labelling queue needs (#60).
 
     ``POST /chunks`` beside this is cheaper and stays the right door for anything that came from
@@ -573,7 +579,7 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
     reading each row's own key back out of it (order cannot be trusted), which means knowing WHICH columns form the key —
     and a caller holding a task has no reason to have fetched the descriptor.
     """
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
@@ -591,7 +597,7 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
 
 
 @router.post("/chunks", dependencies=[READS_DATASET])
-def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset: DatasetParam = None) -> Response:
+def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset: DatasetParam = None, at: AtParam = None) -> Response:
     """Full hits for a lasso/box/legend selection, addressed by ``_rowid``: one Arrow IPC stream of the rows as read, with
     the row table's own types, kept nowhere (a POST, untagged: `workbench.lancekit.answers.UNKEPT`).
 
@@ -601,7 +607,7 @@ def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset:
     stable for the served table version; stale ids simply don't match. Capped at
     1000 (the table render budget); the full selection still drives map dimming.
     """
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")

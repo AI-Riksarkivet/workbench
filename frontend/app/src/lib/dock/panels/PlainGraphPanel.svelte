@@ -18,7 +18,6 @@
 	import { derivedGraph, tableProfile } from '#lib/api/derived.api.ts';
 	import { buildHuePalette } from '#lib/atlas/atlas-colors.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
-	import { failureText } from '#lib/failure.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { fitOf, layoutGraph } from '#lib/graph/force-layout.ts';
@@ -37,8 +36,9 @@
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import type { GraphSetup } from '#lib/api/setups.ts';
 	import { missingColumns } from '#lib/plain/setup.ts';
-	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import RowsPanel from './RowsPanel.svelte';
+	import { writtenVersion } from '#lib/api/reading.ts';
 
 	const facts = $derived(plain.facts);
 	const table = $derived(plain.table);
@@ -53,7 +53,7 @@
 			: [],
 	);
 	const args = $derived(
-		facts && table && info ? { dataset: facts.id, table, version: info.version } : null,
+		facts && table && info ? { dataset: facts.id, table, version: writtenVersion(info) } : null,
 	);
 	const editing = $derived(plain.editing.graph || setup === undefined);
 	const profile = $derived(args && editing ? tableProfile(args) : null);
@@ -210,9 +210,9 @@
 			<div class="min-h-0 flex-1 overflow-auto">
 				{#if profile?.error && !profile.current}
 					<div class="grid h-full place-items-center">
-						<LoadFailure
+						<ReadFailure
 							what="The table's columns could not be read."
-							detail={failureText(profile.error)}
+							error={profile.error}
 							onretry={() => void profile.refresh()}
 						/>
 					</div>
@@ -242,9 +242,9 @@
 			</div>
 		{:else if read?.error && !graph}
 			<div class="grid h-full place-items-center">
-				<LoadFailure
+				<ReadFailure
 					what="The graph could not be drawn."
-					detail={failureText(read.error)}
+					error={read.error}
 					onretry={() => void read.refresh()}
 				/>
 			</div>

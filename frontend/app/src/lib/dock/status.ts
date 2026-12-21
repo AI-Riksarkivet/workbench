@@ -4,6 +4,8 @@
  * held by its unit test; the bar (`DatasetStatus.svelte`) draws them.
  */
 import type { DatasetFacts } from '#lib/api/datasets.api.ts';
+import type { TableAt } from '#lib/api/reading.ts';
+import type { GoneVersion } from '#lib/api/version-gone.svelte.ts';
 
 /** Who declared a dataset's descriptor, as the viewer's facts name it. */
 type DeclaredBy = DatasetFacts['declared_by'];
@@ -32,14 +34,11 @@ export function describedAs(
 	return { text: 'Plain table: not described', plain: true };
 }
 
-/** The tables segment: how many tables the page reads, and, where every read names the version the page opened the
- *  table at (a plain table's rows, row and set-ups), that the versions are pinned. A described dataset's panels read
- *  each table at its latest version as they read, so its versions are not said to be pinned. */
-export function tablesText(facts: Pick<DatasetFacts, 'stamped' | 'tables'>): string {
+/** The tables segment: how many tables the page reads, and that the versions are pinned: every read of a dataset's
+ *  page names the version the page opened each table at (`#lib/api/reading.ts`), described or plain, until Refresh. */
+export function tablesText(facts: { tables: Readonly<Record<string, unknown>> }): string {
 	const count = Object.keys(facts.tables).length;
-	const tables = count === 1 ? '1 table' : `${count} tables`;
-	if (facts.stamped) return tables;
-	return count === 1 ? `${tables}, version pinned` : `${tables}, versions pinned`;
+	return count === 1 ? '1 table, version pinned' : `${count} tables, versions pinned`;
 }
 
 /** A table the page reads at one version whose store now holds a newer one. */
@@ -47,19 +46,35 @@ export interface NewerTable {
 	table: string;
 	read: number;
 	latest: number;
+	/** Whether it is another table now, made again under the name: its versions count from 1 again. */
+	remade: boolean;
+}
+
+/** Whether `now`, a table's latest version, is newer than `read`, the one the page reads: a higher number, or a later
+ *  commit of no higher one, which only a table made again holds. An answer from before the page read its version is
+ *  neither. */
+export function isNewer(now: TableAt, read: TableAt): boolean {
+	return now.version > read.version || isRemade(now, read);
+}
+
+/** Whether `now` is of a table made again since `read`: a later commit under no higher a number. */
+export function isRemade(now: TableAt, read: TableAt): boolean {
+	return (
+		now.version <= read.version && Date.parse(now.committed_at) > Date.parse(read.committed_at)
+	);
 }
 
 /** The tables of `read` (the versions the page reads at) that `latest` (the versions the dataset reports now) holds a
  *  newer version of, by name. A table `latest` does not name (one the check did not reach) is not said to be newer. */
 export function newerTables(
-	read: Readonly<Record<string, { version: number }>>,
-	latest: Readonly<Record<string, { version: number }>>,
+	read: Readonly<Record<string, TableAt>>,
+	latest: Readonly<Record<string, TableAt>>,
 ): NewerTable[] {
 	return Object.entries(read)
 		.flatMap(([table, at]) => {
-			const now = latest[table]?.version;
-			return now !== undefined && now > at.version
-				? [{ table, read: at.version, latest: now }]
+			const now = latest[table];
+			return now !== undefined && isNewer(now, at)
+				? [{ table, read: at.version, latest: now.version, remade: isRemade(now, at) }]
 				: [];
 		})
 		.sort((a, b) => a.table.localeCompare(b.table));
@@ -67,6 +82,14 @@ export function newerTables(
 
 /** The newer-version notice's words: the table by name when it is one. */
 export function newerText(newer: readonly NewerTable[]): string {
+	if (newer.length === 1 && newer[0]?.remade) return `${newer[0].table} was made again`;
 	if (newer.length === 1) return `A newer version of ${newer[0]?.table} exists`;
 	return `Newer versions of ${newer.length} tables exist`;
+}
+
+/** The notice when a read met a version that is gone: the table and the version by name; or, where the page's versions
+ *  predate the table, that it is newer than the page. */
+export function goneText(gone: GoneVersion): string {
+	if (gone.version === null) return `${gone.table} is newer than this page`;
+	return `Version ${gone.version} of ${gone.table} is gone`;
 }

@@ -47,6 +47,7 @@ const ProfiledColumn = v.object({
 const TableProfile = v.object({
 	table: v.string(),
 	version: v.number(),
+	committed_at: v.string(),
 	extent: Extent,
 	columns: v.array(ProfiledColumn),
 });
@@ -163,14 +164,15 @@ export interface DerivedPoints {
 interface TableArgs {
 	dataset: string;
 	table: string;
-	version: number;
+	/** The version as a read names it (`writtenVersion`, `./reading.ts`). */
+	version: string;
 }
 
 const tablePath = ({ dataset, table }: TableArgs, read: string): string =>
 	`/api/datasets/${encodeURIComponent(dataset)}/tables/${encodeURIComponent(table)}/${read}`;
 
-function withVersion(params: URLSearchParams, version: number): string {
-	params.set('version', String(version));
+function withVersion(params: URLSearchParams, version: string): string {
+	params.set('version', version);
 	return params.toString();
 }
 

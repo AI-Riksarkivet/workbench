@@ -35,9 +35,8 @@
 	} from '@workbench/explorer-api';
 	import { untrack } from 'svelte';
 	import { atlasChunk, atlasManifest, atlasRows, atlasStatus } from '#lib/api/atlas.api.ts';
-	import { failureText } from '#lib/failure.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
-	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import {
 		crossFilter,
 		buildKeyIndex,
@@ -142,7 +141,8 @@
 	// DISTINCT cluster/language hues only to keep the legend sane.
 	const MAX_DISTINCT = 512;
 
-	let error = $state<string | null>(null);
+	/** What the map's last read threw, said by `ReadFailure`; null while none failed. */
+	let error = $state.raw<unknown>(null);
 	let loading = $state(true);
 	let pts = $state.raw<AtlasPoints | null>(null);
 	let x = $state.raw<Float32Array | null>(null); // decoded f32 coords (CPU math)
@@ -451,7 +451,7 @@
 					try {
 						range = assembly.add(ref, entry);
 					} catch (e) {
-						error = failureText(e);
+						error = e;
 						return;
 					}
 					// Its values are the assembly's now: the entry is the store's to evict, and the chunk is not read again while
@@ -488,7 +488,7 @@
 					if (reader !== next) return;
 					// The table changed since its manifest was read: find its chunks again, once.
 					if (isGone(e) && !refound) void load(space, true, true);
-					else error = failureText(e);
+					else error = e;
 				},
 				{ has: (id) => assembly.has(id) },
 			);
@@ -508,7 +508,7 @@
 			xBits = null;
 			yBits = null;
 			grid = null;
-			error = failureText(e);
+			error = e;
 		} finally {
 			if (seq === loadSeq) loading = false;
 		}
@@ -1093,7 +1093,7 @@
 
 	// What the panel's toolbar and footer say of the map, handed up as a value whenever it changes: the panel draws its
 	// own tools from it (`AtlasTools.svelte`), so nothing the map owns is drawn after it is gone.
-	const drawing = $derived(hasAtlas && !error && pts !== null && !unbuilt && !gpuReason);
+	const drawing = $derived(hasAtlas && error === null && pts !== null && !unbuilt && !gpuReason);
 	const mapState = $derived.by((): AtlasMapState => {
 		const total = pts?.total ?? pts?.count ?? 0;
 		return {
@@ -1135,11 +1135,11 @@
 	<div class="text-muted-foreground grid h-full place-items-center p-6 text-center text-sm">
 		This dataset has no embedding map.
 	</div>
-{:else if error}
+{:else if error !== null}
 	<div class="grid h-full place-items-center">
-		<LoadFailure
+		<ReadFailure
 			what="The embedding map could not be loaded."
-			detail={error}
+			{error}
 			onretry={() => void load(space, true)}
 		/>
 	</div>
@@ -1153,9 +1153,9 @@
 	>
 		{#if status?.error && !status.current}
 			<div class="grid h-full place-items-center">
-				<LoadFailure
+				<ReadFailure
 					what="The embedding map could not be loaded."
-					detail={failureText(status.error)}
+					error={status.error}
 					onretry={() => void status.refresh()}
 				/>
 			</div>

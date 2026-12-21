@@ -101,6 +101,14 @@ function entryOfValue(value: unknown): Entry | null {
 	return store.entryOf(value.data);
 }
 
+/** `promise` as a `Promise<void>` that rejects for whoever awaits it, and is no unhandled rejection for a caller that
+ *  does not: a holder of the read sees its failure in `.error`. */
+function settledQuietly(promise: Promise<unknown>): Promise<void> {
+	const settled = promise.then(() => undefined);
+	settled.catch(() => {});
+	return settled;
+}
+
 /** One read, held. It is a Promise of its latest read; what is reactive is `.current`, `.error` and
  *  `.loading`. The promise itself is a plain field, so an effect that awaits a read does not come to
  *  depend on it and re-run when the read is refreshed elsewhere.
@@ -168,21 +176,42 @@ class Query<T> implements Promise<T> {
 	 *  started while an older read is in flight supersedes it, and the older answer, however late it
 	 *  lands, must not overwrite the newer one or clear `loading` while the newer is still out. */
 	#generation = 0;
+	/** The read a call (`read()`) started that has not been asked yet, while it has not: a `refresh` in the same turn is
+	 *  this read, never a second one beside it. Once asked it is a read of what stood then, and a refresh asks again. */
+	#starting: { background: boolean } | null = null;
 
 	constructor(run: () => Promise<T>) {
 		this.#run = run;
-		this.#promise = this.#start();
+		this.#promise = this.#begin();
 	}
 
-	#start(background = false): Promise<T> {
+	/** Start a read for a call: its run is asked in a later turn of the microtask queue (`#start`). */
+	#begin(): Promise<T> {
+		const starting = { background: false };
+		this.#starting = starting;
+		return this.#start(starting);
+	}
+
+	/** Start a read, or take the one this turn's call started, as a read behind the page's back or not. */
+	#again(background: boolean): Promise<void> {
+		if (this.#starting !== null) this.#starting.background = background;
+		else this.#promise = this.#start({ background });
+		return settledQuietly(this.#promise);
+	}
+
+	#start(how: { background: boolean }): Promise<T> {
 		const generation = ++this.#generation;
 		const latest = (): boolean => generation === this.#generation;
 		this.loading = true;
 		const started = performance.now();
-		const promise = this.#run().then(
+		const asked = Promise.resolve().then(() => {
+			this.#starting = null;
+			return this.#run();
+		});
+		const promise = asked.then(
 			(value) => {
 				if (latest()) {
-					const kept = background && unreached(value) && answered(this.current);
+					const kept = how.background && unreached(value) && answered(this.current);
 					this.behind = kept ? value.detail : null;
 					if (!kept && !(sessionRefused(value) && answered(this.current))) {
 						this.current = value;
@@ -209,23 +238,22 @@ class Query<T> implements Promise<T> {
 		return promise;
 	}
 
-	/** Read again; holders of this instance see the new value. */
+	/** Read again; holders of this instance see the new value. A caller that awaits it meets its failure; one that does
+	 *  not (`void read.refresh()`) leaves it to `.error`, never an unhandled rejection. */
 	refresh(): Promise<void> {
-		this.#promise = this.#start();
-		return this.#promise.then(() => undefined);
+		return this.#again(false);
 	}
 
 	/** Read again behind the page's back: an attempt that did not reach an answer leaves `current` as it was and says
-	 *  why in `behind` (the module's note on `reread`). */
+	 *  why in `behind` (the module's note on `reread`). Its failure is met as {@link refresh}'s is. */
 	reread(): Promise<void> {
-		this.#promise = this.#start(true);
-		return this.#promise.then(() => undefined);
+		return this.#again(true);
 	}
 
 	/** Re-read unless a read is in flight or settled within {@link FRESH_MS}. */
 	touch(): void {
 		if (this.loading || Date.now() - this.#settledAt < FRESH_MS) return;
-		this.#promise = this.#start();
+		this.#promise = this.#begin();
 	}
 
 	// A read IS a promise of its latest value, as a SvelteKit remote query is: `await read()` is how a
@@ -269,36 +297,49 @@ const keyOf = (args: unknown[]): string => JSON.stringify(args);
 
 type Read<A extends unknown[], T> = (...args: A) => Query<T>;
 
+/** A read declared by `query`, which can also let go of the instances it holds for arguments no page reads any more. */
+type QueryRead<A extends unknown[], T> = Read<A, T> & {
+	/** Forget each instance whose arguments `stale` picks: a later call with them reads afresh. For arguments that
+	 *  nothing can read any more (a dataset's versions a page moved past), never ones a view may still refresh. */
+	forget(stale: (...args: A) => boolean): void;
+};
+
 /** Declare a read. With a schema first, the argument is validated before the read runs. */
-export function query<T>(run: () => Promise<T>): Read<[], T>;
+export function query<T>(run: () => Promise<T>): QueryRead<[], T>;
 export function query<In, Out, T>(
 	schema: StandardSchema<In, Out>,
 	run: (input: Out) => Promise<T>,
-): Read<[In], T>;
-export function query<I, T>(schema: 'unchecked', run: (input: I) => Promise<T>): Read<[I], T>;
+): QueryRead<[In], T>;
+export function query<I, T>(schema: 'unchecked', run: (input: I) => Promise<T>): QueryRead<[I], T>;
 export function query(
 	...declared:
 		| [() => Promise<unknown>]
 		| [StandardSchema<unknown, unknown> | 'unchecked', (input: unknown) => Promise<unknown>]
-): Read<unknown[], unknown> {
-	// UNBOUNDED, on purpose. Same arguments, same instance is what lets a write's `read().refresh()`
-	// reach every holder; evicting an instance a component still holds would leave that holder on a
-	// copy no refresh reaches. The map lives one page life (tokens are in memory, so a reload starts
-	// a new one) and grows by the distinct argument sets a person opens in it.
-	const instances = new Map<string, Query<unknown>>();
+): QueryRead<unknown[], unknown> {
+	// Unbounded but for `forget`, on purpose. Same arguments, same instance is what lets a write's
+	// `read().refresh()` reach every holder; evicting an instance a component still holds would leave
+	// that holder on a copy no refresh reaches. The map lives one page life (tokens are in memory, so a
+	// reload starts a new one) and grows by the distinct argument sets a person opens in it, less those
+	// its declarer forgets as no longer readable.
+	const instances = new Map<string, { args: unknown[]; instance: Query<unknown> }>();
 	const [schema, run] = declared.length === 1 ? (['unchecked', declared[0]] as const) : declared;
-	return (...args: unknown[]) =>
+	const read = (...args: unknown[]) =>
 		untrack(() => {
 			const key = keyOf(args);
 			const held = instances.get(key);
 			if (held) {
-				held.touch();
-				return held;
+				held.instance.touch();
+				return held.instance;
 			}
 			const instance = new Query(async () => run(await validated(schema, args[0])));
-			instances.set(key, instance);
+			instances.set(key, { args, instance });
 			return instance;
 		});
+	return Object.assign(read, {
+		forget(stale: (...args: unknown[]) => boolean): void {
+			for (const [key, held] of instances) if (stale(...held.args)) instances.delete(key);
+		},
+	});
 }
 
 /**

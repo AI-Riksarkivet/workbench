@@ -21,6 +21,7 @@ from fastapi import APIRouter
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.schemas.topics import TopicsResponse
 from workbench.lancekit import capability_tables
+from workbench.lancekit.read_at import AtParam
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
 
@@ -47,9 +48,9 @@ def _decode_jsonb(raw: Any) -> Any:
 
 
 @router.get("", dependencies=[READS_DATASET])
-def get_topics(caller: CallerDep, state: StateDep, dataset: DatasetParam = None) -> TopicsResponse:
+def get_topics(caller: CallerDep, state: StateDep, dataset: DatasetParam = None, at: AtParam = None) -> TopicsResponse:
     """The topic hierarchy for the treemap, or ``built: false`` if not generated yet."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     target = handle.declared.capabilities.get("topics")
     if target is None:
         return _NOT_BUILT

@@ -13,6 +13,7 @@ feature's blast radius every corpus.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from workbench.lancekit.descriptor import Declared, TableInfo, validate_descriptor
@@ -31,6 +32,7 @@ def table(name: str, *columns: str) -> TableInfo:
         name=name,
         row_count=1,
         version=1,
+        committed_at=datetime(2026, 12, 21, tzinfo=UTC),
         columns=[ColumnInfo(name=c, arrow_type="string", nullable=True) for c in columns],
         indexes=[],
     )

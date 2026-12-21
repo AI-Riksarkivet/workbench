@@ -6,6 +6,8 @@ that does not parse is a 422 at the save door) is pinned in `test_a_projects_rol
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from annotator.annotations.unit import UnitKeyError, parse_unit
@@ -17,7 +19,7 @@ def _dataset(fields: dict[str, str]) -> tuple[Declared, dict[str, TableInfo]]:
     """A dataset whose rows table carries `fields` (name -> arrow type), its identity in that order."""
     columns = [ColumnInfo(name=name, arrow_type=arrow_type, nullable=False) for name, arrow_type in fields.items()]
     declared = Declared.model_validate({"identity": {"key_fields": list(fields)}, "search": {"row_table": "rows"}})
-    return declared, {"rows": TableInfo(name="rows", row_count=1, version=1, columns=columns, indexes=[])}
+    return declared, {"rows": TableInfo(name="rows", row_count=1, version=1, committed_at=datetime(2026, 12, 21, tzinfo=UTC), columns=columns, indexes=[])}
 
 
 @pytest.mark.parametrize(

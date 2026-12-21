@@ -574,9 +574,71 @@ versions the page reads, `#lib/api/reading.ts`, the older versions' links let go
 lands), and a plain table keeps the page, sort, search or ranking, the
 row open and the set-ups the reader had. That an open is a Refresh's is said by the Refresh itself, never inferred
 from the versions: a dataset opened again from its link, at newer versions or not, opens as a dataset opens. A plain table's reads of its rows and views (rows, a row, a set-up and a
-node's rows) each name the version of the page's facts, so they read it until Refresh; a described dataset's doors,
-and a plain table's description suggestion, name no version and read each table at its latest as they are asked, so a
-panel read after a write may be newer than the facts the page opened at.
+node's rows) each name the version of the page's facts (`version=`), so they read it until Refresh.
+
+**A described dataset's reads name the versions its page opened at** (WB-234). Every door of the viewer and of search
+that reads a dataset takes the versions of its tables, one `at=<table>@<version>@<commit time>` each
+(`workbench.lancekit.read_at`):
+search, documents and a document, chunks, rows, diarization, the atlas's status, manifest, sample, chunks and rows, the
+graph and its console, topics, the description and its suggestion, signed media links, and a document's waveform and
+spectrogram, whose cell `derive` reads back through a link signed at that version. The app names them on every read of
+the dataset its page shows (`#lib/api/reading.ts`, applied by `serviceUrl`; the descriptor read names its facts'
+versions), so each panel reads each table at the version the page opened at until the status bar's Refresh, and a
+write in between changes no panel. Absent, a door reads each table as before (the caller's open, moved to the latest):
+outside clients and reads of no page (a project's canvas) are unchanged. The app names them only while the page is
+shown (`reading.leave` as it goes), and what it holds of the dataset is keyed by the versions it was read at: the
+descriptor per (dataset, versions) (`datasetView`, `#lib/api/explore.api.ts`), the graph's, the topics' and the atlas's
+status likewise, each let go of at other versions when the page moves the dataset on (`reading.forgetOtherVersions`), and a signed media link per the versions it was signed at (`#lib/api/media-links.svelte.ts`), so a read
+refused at a removed version is not held for the versions a Refresh reads at, and a project's canvas opened from the page reads at the latest and
+is never handed a descriptor or a link the page pinned. A version's number alone names no version of a TABLE:
+one dropped and made again under its name counts from 1 again, so its commit time goes with it (`introspect.TableAt`,
+`3@2026-12-21T09:00:00.000001Z`, the facts' `version` and `committed_at`), and a version of that number committed at
+another time is another table's. The commit time, because every manifest records it on every source and reading it asks
+nothing (`get_version()`), where only a lakehouse gives a table a uuid; Lance's own versions carry no identity of the
+table beyond its location (below). A plain table's `version=`, an atlas sample's, a cell to sign and a signed link name a
+version the same way. A query parameter, not a header: it is part of
+the address the answer is cached by (`<img>` sends no header), and the strong ETag of a data answer is of the tables
+it read at those versions, so no `Vary` is needed. Rules, each a refusal by name: a malformed value (one naming no commit time too), a version under 1,
+a table named twice, more than 64, a name no catalog takes, or a number longer than the longest version is a 422 (every
+door taking `at=` is held to it by a test that collects them from the app's published routes); search over several
+corpora takes none (422). A read that opens a table its `at=` does not name is a 410 `version-gone` naming the table and
+no version: the page's versions predate it (the dataset's description names it since, stamped again), and only reading
+the dataset again at its latest can answer it (the app names every table of the facts). A version older than the table's latest that it no longer holds (`cleanup_old_versions`
+removed its manifest: "Once old versions are cleaned up, time travel queries to those versions are no longer possible",
+`lance_docs/lance/guide/read_and_write.md:1512-1522`) is a 410 `about:blank#version-gone` naming the table and version
+(extensions `table`, `version`), as is a table dropped or made again while a page reads it, or one the dataset no
+longer lists. A failed open at a version is classified by asking the table's latest version alone
+(`read_at.version_failure`: `versions(limit=1, descending=True)`, one manifest read, by a listing that stops there with
+V2 manifest paths and of every version's file with V1 paths, pylance 15.0.0's docstring; one page of one from `ListTableVersions` under managed versioning,
+`lance_docs/ns_catalog/spec.yaml` § ListTableVersionsRequest), never by reading the history's manifests and never by an error's text: past
+it the table was made again (the version was read once), below it cleanup removed it (a passing store failure told apart
+from a removal would need every version; it costs a Refresh). The checkout and that ask are catalog calls bounded like every other (`catalog.bounded`, a 503 past it). Each panel that met
+the refusal says so in its place with the page's one Refresh (`#lib/dock/VersionGoneNote.svelte`, the status bar's
+action), never a Try again, and the bar says which version is gone. Every problem answer is sent `Cache-Control:
+private, no-store` (`workbench.middleware.ProblemNoStoreMiddleware`), so a browser never answers a later load with it.
+
+How a version is read: `checkout_version` on the caller's held open (`registry.PinnedHandle`, made per request over the
+caller's `DatasetHandle`). The open checked out from is first known to be of the table as it is now
+(`DatasetHandle._held`): a lakehouse's by its uuid; any other source's moved to its latest, since an open held of a table
+made again in its place goes on answering the old manifest and pages from its caches (measured on pylance 15.0.0). A
+version checked out of it is kept, with the table's facts at that version, per (table, version, commit time), at most 64
+(`_checkouts` and `_infos_at`), and served while the held open is of the commit it came from (one met beside another is
+dropped then), so a steady read at a version of a lakehouse's table asks the catalog only to prove the open it holds, one DescribeTable a table,
+as a read at the latest does, and never its version's `DescribeTableVersion` again (held by a test counting the stand-in
+lakehouse's requests: one, where a checkout per read is two); the first read of a version costs its checkout, on a lakehouse a
+`DescribeTableVersion`, for each table whose version differs from the held open's, read when the read is pinned rather
+than when a door opens the table. A table's indexes are those its
+version's manifest lists (`lance_docs/lance/format/index/index.md:274-279`), so a full-text or vector search at an older
+version uses the index that version had. On a lakehouse the version is opened through the catalog's
+`DescribeTableVersion` (`lance_docs/ns_catalog/spec.yaml:2797-2803`, a door `docs/rask/used-doors.json` already
+declares): a removed version is pylance's `ValueError "Not found: …/_versions/<n>.manifest"`, measured on pylance 15.0.0
+against the suite's stand-in lakehouse. The storage bases are checked at the version read
+(`sources.require_bases_declared`), the source gate holds as for any read, and a blob is opened from the row read at
+that version through `blob_reads.open_blob`. A lancedb open (search, the graph) at a version is kept beside the lance
+one with its version, so a read at the version held reuses it. The answers kept (§6) are keyed by the tables a read
+opened at their versions (`answers.keyed_reads`), so an answer read at one version is never served for another. A send
+to a project records the version the descriptor of the page names for the row's table, so the item records the version
+the person saw.
 
 **Under managed versioning the namespace is asked.** DescribeTable's `managed_versioning`
 (`lance_docs/ns_catalog/spec.yaml:2920-2925`) tells the caller to use the namespace's version operations

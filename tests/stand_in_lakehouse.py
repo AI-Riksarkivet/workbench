@@ -12,6 +12,7 @@ stock ``RestNamespace`` speaks), so every row is written and read by real pylanc
   with ``Retry-After``, and one after the lease is answered from what the first committed, or runs where it committed
   nothing; a record older than the key's lifetime is gone, and a resend under it runs as a new request;
 - the version a write committed, in its answer (the adapter answers none);
+- ``rask.uuid`` on a table's describe, which a table dropped and made again under its name does not share;
 - ``managed_versioning`` on a table's describe, as rask answers it (`catalog/api/v1/endpoints/tables.py` at `dfbcf625e`),
   so a stock client commits what it writes itself (an index, a ``write_dataset``) through ``version/create``, which the
   adapter serves;
@@ -42,11 +43,14 @@ credential: that is read back on the development estate's live run.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
+import os
 import re
 import threading
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -65,6 +69,7 @@ from tests.identity import LAKEHOUSE_SA_AUDIENCE, ServiceAccountIssuer, ServiceA
 from tests.rask_doors import DoorLedger
 from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit.catalog import connect_catalog
+from workbench.lancekit.registry import TABLE_UUID_PROPERTY
 
 
 #: The doors a write goes through that take a key, by the last segment of their path.
@@ -151,6 +156,23 @@ def caller_scope(authorization: str | None) -> str:
     return hashlib.blake2s(subject.encode(), digest_size=8).hexdigest()
 
 
+def _identity(location: str | None) -> dict[str, str]:
+    """The table at ``location`` by its uuid, kept in its own directory, so it goes with the table when it is dropped;
+    nothing for a table declared and never written."""
+    root = Path((location or "").removeprefix("file://"))
+    if not location or not root.is_dir():
+        return {}
+    kept = root / "_stand_in_uuid"
+    if not kept.exists():
+        made = root / f"_stand_in_uuid.{uuid.uuid4().hex}"
+        made.write_text(str(uuid.uuid4()))
+        # The first of two describes at once names it; the other reads that.
+        with contextlib.suppress(FileExistsError):
+            os.link(made, kept)
+        made.unlink()
+    return {TABLE_UUID_PROPERTY: kept.read_text()}
+
+
 class StandInLakehouse:
     """The stand-in's state and its fault switches; :func:`stand_in_lakehouse` serves it."""
 
@@ -207,6 +229,8 @@ class StandInLakehouse:
         self.held_paths: re.Pattern[str] | None = None
         #: While set, every DescribeTable waits for it to be set before it is answered, as a held listing does.
         self.hold_describes: threading.Event | None = None
+        #: How many of the next DescribeTables are answered 503, as by a catalog away for a moment.
+        self.describes_unavailable = 0
         #: How many requests are held now, and the most that ever were at once, told through :attr:`held_changed`.
         self.held_now = 0
         self.held_most = 0
@@ -269,6 +293,9 @@ class StandInLakehouse:
                 await lakehouse._held(hold)
             if (describes := lakehouse.hold_describes) is not None and DESCRIBE.fullmatch(path):
                 await lakehouse._held(describes)
+            if lakehouse.describes_unavailable > 0 and DESCRIBE.fullmatch(path):
+                lakehouse.describes_unavailable -= 1
+                return JSONResponse({"error": "the catalog is not answering", "code": 17}, status_code=503)
             return await call_next(request)
 
         @app.post("/management/v1/table/{table_id}/access/my-permissions")
@@ -348,7 +375,9 @@ class StandInLakehouse:
                 headers={k: v for k, v in request.headers.items() if k.lower() == "content-type"},
             )
         if re.fullmatch(r"/v1/table/[^/]+/describe", request.url.path) and answer.status_code == 200:
-            return JSONResponse({**answer.json(), "managed_versioning": True})
+            described = answer.json()
+            properties = {**(described.get("properties") or {}), **_identity(described.get("location"))}
+            return JSONResponse({**described, "properties": properties, "managed_versioning": True})
         return Response(answer.content, status_code=answer.status_code, media_type=answer.headers.get("content-type"))
 
     def _now(self) -> float:

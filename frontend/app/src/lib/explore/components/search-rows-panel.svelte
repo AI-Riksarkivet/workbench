@@ -8,7 +8,7 @@
 	import HitList from '#lib/explore/components/hit-list.svelte';
 	import PlayerPane from '#lib/explore/components/player-pane.svelte';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 
 	let {
 		title,
@@ -64,9 +64,9 @@
 			<PlayerPane hit={active} />
 		{:else if explore.error && !explore.loadingHits}
 			<div class="flex justify-center">
-				<LoadFailure
+				<ReadFailure
 					what="The rows could not be loaded."
-					detail={explore.error}
+					error={explore.failure}
 					onretry={() => void explore.refresh()}
 				/>
 			</div>

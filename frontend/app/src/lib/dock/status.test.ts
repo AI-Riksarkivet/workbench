@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describedAs, newerTables, newerText, tablesText } from './status.ts';
+import { describedAs, goneText, newerTables, newerText, tablesText } from './status.ts';
 
 // The wordings the browser suite reads on one dataset of each kind; the branches it does not reach are held here.
 describe('what the status bar says of a dataset', () => {
@@ -35,31 +35,56 @@ describe('what the status bar says of a dataset', () => {
 		});
 	});
 
-	it('says a plain table’s versions are pinned, and counts a described dataset’s tables alone', () => {
+	it('says the versions are pinned, one table or several, described or plain', () => {
 		const one = { t: { version: 1 } };
 		const two = { a: { version: 1 }, b: { version: 2 } };
-		expect(tablesText({ stamped: false, tables: one } as never)).toBe('1 table, version pinned');
-		expect(tablesText({ stamped: false, tables: two } as never)).toBe('2 tables, versions pinned');
-		expect(tablesText({ stamped: true, tables: two } as never)).toBe('2 tables');
+		expect(tablesText({ tables: one })).toBe('1 table, version pinned');
+		expect(tablesText({ tables: two })).toBe('2 tables, versions pinned');
 	});
 });
 
 describe('which tables have a newer version than the page reads', () => {
-	it('lists each table the dataset now holds a newer version of, by name, and no other', () => {
-		const read = { chunks: { version: 3 }, documents: { version: 2 }, topics: { version: 5 } };
-		const latest = { documents: { version: 4 }, chunks: { version: 3 }, topics: { version: 5 } };
-		expect(newerTables(read, latest)).toEqual([{ table: 'documents', read: 2, latest: 4 }]);
+	const at = (version: number, minute = version) => ({
+		version,
+		committed_at: `2026-12-21T09:${String(minute).padStart(2, '0')}:00.000001Z`,
 	});
 
-	it('says nothing of a table the check did not reach', () => {
-		expect(newerTables({ chunks: { version: 3 } }, {})).toEqual([]);
+	it('lists each table the dataset now holds a newer version of, by name, and no other', () => {
+		const read = { chunks: at(3), documents: at(2), topics: at(5) };
+		const latest = { documents: at(4), chunks: at(3), topics: at(5) };
+		expect(newerTables(read, latest)).toEqual([
+			{ table: 'documents', read: 2, latest: 4, remade: false },
+		]);
+	});
+
+	it('lists a table made again under its name, though it counts no more versions than the one read', () => {
+		const read = { chunks: at(3), documents: at(2), topics: at(5) };
+		const latest = { chunks: at(1, 30), documents: at(2, 30), topics: at(9, 30) };
+		expect(newerTables(read, latest)).toEqual([
+			{ table: 'chunks', read: 3, latest: 1, remade: true },
+			{ table: 'documents', read: 2, latest: 2, remade: true },
+			{ table: 'topics', read: 5, latest: 9, remade: false },
+		]);
+	});
+
+	it('says nothing of a table the check did not reach, nor of an answer older than the page', () => {
+		expect(newerTables({ chunks: at(3) }, {})).toEqual([]);
+		expect(newerTables({ chunks: at(3) }, { chunks: at(2) })).toEqual([]);
 	});
 
 	it('names one newer table, and counts several', () => {
-		const one = [{ table: 'chunks', read: 3, latest: 4 }];
+		const one = [{ table: 'chunks', read: 3, latest: 4, remade: false }];
 		expect(newerText(one)).toBe('A newer version of chunks exists');
-		expect(newerText([...one, { table: 'pages', read: 1, latest: 2 }])).toBe(
+		expect(newerText([{ table: 'chunks', read: 3, latest: 1, remade: true }])).toBe(
+			'chunks was made again',
+		);
+		expect(newerText([...one, { table: 'pages', read: 1, latest: 2, remade: false }])).toBe(
 			'Newer versions of 2 tables exist',
 		);
+	});
+
+	it('names what is gone: the version, or the table the page predates', () => {
+		expect(goneText({ table: 'chunks', version: 3 })).toBe('Version 3 of chunks is gone');
+		expect(goneText({ table: 'chunks', version: null })).toBe('chunks is newer than this page');
 	});
 });

@@ -23,13 +23,22 @@ import {
 } from '@workbench/explorer-api';
 import { query, stored } from '#lib/reads.svelte.ts';
 import { readsAtLatest } from './datasets.api.ts';
+import { forgetOtherVersions, reading } from './reading.ts';
 
-/** The dataset's descriptor as the renderers read it, its tables at the versions the reader's open holds, or at their
- *  latest for a dataset this page life has read so (`readsAtLatest`: a Refresh's, whose descriptor is read after its
- *  facts); a dataset the reader may not see is the viewer's refusal, as the read's error. */
-export const datasetView = query(v.string(), (id) =>
-	getDatasetView(id, false, { latest: readsAtLatest(id) }),
+const descriptorAt = query(v.object({ id: v.string(), at: v.array(v.string()) }), ({ id, at }) =>
+	getDatasetView(id, false, { latest: readsAtLatest(id), at }),
 );
+forgetOtherVersions(descriptorAt, ({ id, at }) => ({ dataset: id, at: at.join(',') }));
+
+/** The dataset's descriptor as the renderers read it, held per (dataset, versions): its tables at `at`, the versions its
+ *  page reads it at (`./reading.ts`; the page's load names those of the facts it opened with, before the page is shown),
+ *  so the descriptor and every panel read one moment of the dataset. Off the page (a project's canvas, its grid) `at` is
+ *  none: the tables at the versions the reader's open holds, or at their latest for a dataset this page life has read so
+ *  (`readsAtLatest`), never a version a page pinned. A dataset the reader may not see is the viewer's refusal, as the
+ *  read's error. */
+export function datasetView(id: string, at: readonly string[] = reading.versions(id)) {
+	return descriptorAt({ id, at: [...at] });
+}
 
 /** A search with no file attached. `dataset` keys the read: the client reads the active view's. */
 export const searchHits = stored(

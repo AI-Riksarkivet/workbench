@@ -11,11 +11,13 @@ by. A table's unenforced primary key is its fields' ``lance-schema:unenforced-pr
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+import re
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Final, Self
 
 import lance
 import pyarrow as pa
-from pydantic import BaseModel, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from workbench.lancekit.blobs import is_blob_field
 
@@ -29,6 +31,60 @@ def is_text_type(data_type: pa.DataType) -> bool:
     one, whose values are its names (a published label's class is one); a reader reads each as text."""
     values = data_type.value_type if pa.types.is_dictionary(data_type) else data_type
     return pa.types.is_string(values) or pa.types.is_large_string(values) or pa.types.is_string_view(values)
+
+
+def committed_at(ds: lance.LanceDataset) -> datetime:
+    """When the version ``ds`` is at was committed, in UTC, to the microsecond: a fact of the manifest already loaded
+    (``get_version()``), so it asks the store nothing."""
+    committed = ds.get_version()["timestamp"]
+    if not isinstance(committed, datetime):
+        raise TypeError(f"Lance answered a version's timestamp as {type(committed).__name__}, not a datetime")
+    # Lance answers a naive datetime in the process's local time (pylance 15.0.0).
+    return committed.astimezone(UTC)
+
+
+#: A version of a table as it is written: its number, ``@`` and its commit time in UTC. The number's digits are no more
+#: than int64's, so no longer number is ever converted (Python refuses one past 4300 digits with an error of its own).
+VERSION_WRITTEN: Final = re.compile(r"([1-9][0-9]{0,18})@([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?Z)")
+#: The largest version a read may name: Lance's versions are unsigned 64-bit, and the catalog's door takes int64.
+MOST_VERSION: Final = 2**63 - 1
+
+
+class TableAt(BaseModel):
+    """One version of one table: its number and its commit time.
+
+    The number alone names no version of a TABLE: one dropped and made again under its name counts from 1 again, so its
+    version 3 is another table's. Two manifests of the same number at one place differ in their commit time (measured on
+    pylance 15.0.0, `workbench.lancekit.answers.TableRead`), which every manifest records, on every source; a lakehouse's
+    uuid would tell its tables apart as well, but no other source gives one (`workbench.lancekit.registry.table_identity`).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    version: int
+    committed_at: AwareDatetime
+
+    @classmethod
+    def of(cls, ds: lance.LanceDataset) -> Self:
+        """The version ``ds`` is at."""
+        return cls(version=int(ds.version), committed_at=committed_at(ds))
+
+    @classmethod
+    def parse(cls, written: str) -> Self:
+        """The version ``written`` names (:attr:`written`).
+
+        Raises:
+            ValueError: It is not ``<version>@<commit time>``, the version from 1 to 2^63-1.
+        """
+        found = VERSION_WRITTEN.fullmatch(written)
+        if found is None or int(found[1]) > MOST_VERSION:
+            raise ValueError("a version is written <version>@<its commit time in UTC>, as the dataset's facts name it")
+        return cls(version=int(found[1]), committed_at=datetime.fromisoformat(found[2]))
+
+    @property
+    def written(self) -> str:
+        """As a read names it, and as its own JSON writes its commit time."""
+        return f"{self.version}@{self.committed_at.isoformat().removesuffix('+00:00')}Z"
 
 
 class ColumnInfo(BaseModel):
@@ -55,6 +111,8 @@ class TableInfo(BaseModel):
     name: str
     row_count: int
     version: int
+    #: When that version was committed (:func:`committed_at`), which with its number names it (:class:`TableAt`).
+    committed_at: AwareDatetime
     columns: list[ColumnInfo]
     indexes: list[IndexInfo]
     #: The columns of the table's unenforced primary key, in key order; empty for a table created with none.
@@ -62,6 +120,11 @@ class TableInfo(BaseModel):
     #: A vector column's source column, as LanceDB's ``embedding_functions`` schema key names it: a hint a writer may
     #: have left, never a fact Lance states.
     embedding_sources: dict[str, str] = {}
+
+    @property
+    def at(self) -> TableAt:
+        """The version these facts are of."""
+        return TableAt(version=self.version, committed_at=self.committed_at)
 
     def column(self, name: str) -> ColumnInfo | None:
         return next((c for c in self.columns if c.name == name), None)
@@ -147,6 +210,7 @@ def dataset_info(ds: lance.LanceDataset, name: str) -> TableInfo:
         name=name,
         row_count=ds.count_rows(),
         version=ds.version,
+        committed_at=committed_at(ds),
         columns=[_column_info(f) for f in schema],
         indexes=[_index_info(ix) for ix in ds.describe_indices()],
         primary_key=_primary_key(schema),

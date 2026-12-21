@@ -24,7 +24,6 @@
 	import { Button } from '@ui-kit/core/button';
 	import { derivedTree, tableProfile } from '#lib/api/derived.api.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
-	import { failureText } from '#lib/failure.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
@@ -45,9 +44,10 @@
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import type { TreeSetup } from '#lib/api/setups.ts';
 	import { missingColumns } from '#lib/plain/setup.ts';
-	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import TopicTreemap from '#lib/topics/topic-treemap.svelte';
 	import RowsPanel from './RowsPanel.svelte';
+	import { writtenVersion } from '#lib/api/reading.ts';
 
 	const facts = $derived(plain.facts);
 	const table = $derived(plain.table);
@@ -62,7 +62,7 @@
 			: [],
 	);
 	const args = $derived(
-		facts && table && info ? { dataset: facts.id, table, version: info.version } : null,
+		facts && table && info ? { dataset: facts.id, table, version: writtenVersion(info) } : null,
 	);
 	const editing = $derived(plain.editing.tree || setup === undefined);
 	const profile = $derived(args && editing ? tableProfile(args) : null);
@@ -193,9 +193,9 @@
 			<div class="min-h-0 flex-1 overflow-auto">
 				{#if profile?.error && !profile.current}
 					<div class="grid h-full place-items-center">
-						<LoadFailure
+						<ReadFailure
 							what="The table's columns could not be read."
-							detail={failureText(profile.error)}
+							error={profile.error}
 							onretry={() => void profile.refresh()}
 						/>
 					</div>
@@ -225,9 +225,9 @@
 			</div>
 		{:else if read?.error && !tree}
 			<div class="grid h-full place-items-center">
-				<LoadFailure
+				<ReadFailure
 					what="The tree could not be drawn."
-					detail={failureText(read.error)}
+					error={read.error}
 					onretry={() => void read.refresh()}
 				/>
 			</div>

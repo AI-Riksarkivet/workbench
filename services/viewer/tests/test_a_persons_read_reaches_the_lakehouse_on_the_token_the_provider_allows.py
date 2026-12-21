@@ -50,6 +50,7 @@ from tests.vending_catalog import VendingCatalog
 from viewer import main as main_mod
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from workbench.governed.fga import user_object
+from workbench.lancekit.introspect import TableAt
 
 
 _DESCRIPTOR = {"identity": {"key_fields": ["doc_id"], "doc_key": "doc_id"}, "search": {"row_table": "chunks"}}
@@ -351,7 +352,7 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
     def bearer(sub: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {dex.mint(sub, audience=[WORKBENCH_AUDIENCE, LAKEHOUSE_AUDIENCE, 'workbench-app'], azp='workbench-app')}"}
 
-    item = {"role": "cell", "table": "src~wh$ns$chunks", "column": "payload", "row": 0, "version": int(table.version)}
+    item = {"role": "cell", "table": "src~wh$ns$chunks", "column": "payload", "row": 0, "version": TableAt.of(table).written}
     try:
         with _viewer(settings, monkeypatch) as client:
             listed = {sub: [s["name"] for s in client.get("/api/datasets", headers=bearer(sub)).json()["sources"]] for sub in ("reader", "stranger")}
@@ -370,7 +371,13 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
                 for sub in ("reader", "stranger")
             }
             documents = {
-                sub: [client.get(f"/api/datasets/src~wh%24ns/documents/a/{read}", headers=bearer(sub)).status_code for read in DOCUMENT_READS]
+                # At the versions a page names (`workbench.lancekit.read_at`): the gate is asked first all the same.
+                sub: [
+                    client.get(
+                        f"/api/datasets/src~wh%24ns/documents/a/{read}", params={"at": f"chunks@{TableAt.of(table).written}"}, headers=bearer(sub)
+                    ).status_code
+                    for read in DOCUMENT_READS
+                ]
                 for sub in ("reader", "stranger")
             }
             unsigned = [client.get(f"/api/datasets/src~wh%24ns/documents/a/{read}").status_code for read in DOCUMENT_READS]

@@ -22,8 +22,7 @@
 	import { topicTree } from '#lib/api/topics.api.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import { failureText } from '#lib/failure.ts';
-	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import SearchRowsPanel from '#lib/explore/components/search-rows-panel.svelte';
 	import TopicTreemap from '#lib/topics/topic-treemap.svelte';
 	import TreeCrumbs from '#lib/topics/TreeCrumbs.svelte';
@@ -139,9 +138,9 @@
 	<div class="relative h-full min-h-0" {@attach observeSize((w) => (width = w))}>
 		{#if read.error && !read.current}
 			<div class="grid h-full place-items-center">
-				<LoadFailure
+				<ReadFailure
 					what="The topics could not be loaded."
-					detail={failureText(read.error)}
+					error={read.error}
 					onretry={() => void read.refresh()}
 				/>
 			</div>

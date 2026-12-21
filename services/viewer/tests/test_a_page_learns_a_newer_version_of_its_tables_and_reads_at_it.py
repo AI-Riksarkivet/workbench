@@ -63,6 +63,11 @@ class Clock:
         return self.now
 
 
+def _written(table: Mapping[str, object]) -> str:
+    """A table's version as a read names it, from its facts or the versions door."""
+    return f"{table['version']}@{table['committed_at']}"
+
+
 def _viewer(settings: Mapping[str, object], clock: Clock) -> TestClient:
     validated = ViewerSettings.model_validate(settings)
     state = create_viewer_state(validated)
@@ -163,8 +168,8 @@ def test_a_table_written_again_is_answered_at_its_newer_version_when_asked_for_t
         held = client.get(DATASET).json()["tables"]["chunks"]
         refreshed = client.get(DATASET, params={"latest": "true"}).json()["tables"]["chunks"]
         after = client.get(f"{DATASET}/versions")
-        at_opened = client.get(ROWS, params={"version": opened})
-        at_newer = client.get(ROWS, params={"version": opened + 1})
+        at_opened = client.get(ROWS, params={"version": _written(held)})
+        at_newer = client.get(ROWS, params={"version": _written(refreshed)})
 
     assert before.status_code == 200, before.text
     assert before.headers["cache-control"] == "no-store"
@@ -178,15 +183,10 @@ def test_a_table_written_again_is_answered_at_its_newer_version_when_asked_for_t
 
 
 @pytest.mark.parametrize(
-    ("gone", "why"),
-    [
-        ("dropped through the catalog", "it is not there any more"),
-        # A local store's "Not found: <path>/_versions" is wording a missing bucket shares, so it proves no absence
-        # (`workbench.lancekit.absence`).
-        ("its directory removed", registry.COULD_NOT_READ),
-    ],
+    "gone",
+    ["dropped through the catalog", "its directory removed"],
 )
-def test_a_table_that_cannot_be_read_is_named_and_fails_neither_the_facts_nor_the_other_tables(two_tables: TwoTables, gone: str, why: str) -> None:
+def test_a_table_that_cannot_be_read_is_named_and_fails_neither_the_facts_nor_the_other_tables(two_tables: TwoTables, gone: str) -> None:
     client = two_tables.client
     opened = client.get(DATASET)
     # The page's first check after it opens, which holds an open of each table.
@@ -203,7 +203,7 @@ def test_a_table_that_cannot_be_read_is_named_and_fails_neither_the_facts_nor_th
     assert opened.status_code == 200, opened.text
     assert facts.status_code == 200, facts.text
     assert versions.status_code == 200, versions.text
-    assert (sorted(versions.json()["tables"]), versions.json()["unchecked"]) == (["chunks"], {"documents": why})
+    assert (sorted(versions.json()["tables"]), versions.json()["unchecked"]) == (["chunks"], {"documents": "it is not there any more"})
 
 
 def test_a_check_past_its_deadline_answers_the_tables_it_asked_about_and_names_the_rest(two_tables: TwoTables, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -303,13 +303,37 @@ def test_a_read_pinned_at_an_older_version_searches_only_where_that_version_hold
     table = write_table(tmp_path, ["wh", "ns", "chunks"], pa.table({"doc_id": ["salt in the harbour", "iron"]}))
     clock = Clock()
     with _viewer(lakehouse_dir(str(tmp_path)), clock) as client:
-        opened = client.get(DATASET).json()["tables"]["chunks"]["version"]
+        opened = client.get(DATASET).json()["tables"]["chunks"]
         lance.dataset(table.uri).create_scalar_index("doc_id", "INVERTED")
-        client.get(f"{DATASET}/versions")
+        indexed = client.get(f"{DATASET}/versions").json()["tables"]["chunks"]
         search = {"q": "salt", "column": "doc_id"}
-        at_opened = client.get(ROWS, params={**search, "version": opened})
-        at_indexed = client.get(ROWS, params={**search, "version": opened + 1})
+        at_opened = client.get(ROWS, params={**search, "version": _written(opened)})
+        at_indexed = client.get(ROWS, params={**search, "version": _written(indexed)})
 
     assert at_opened.status_code == 400
     assert at_opened.json()["detail"] == "text search needs a full-text index, and this table has none on that column"
     assert read_table(at_indexed).column("doc_id").to_pylist() == ["salt in the harbour"]
+
+
+@pytest.mark.parametrize("versions", [pytest.param(1, id="as many versions"), pytest.param(3, id="more versions")])
+def test_a_plain_table_made_again_in_place_is_never_read_for_the_one_a_page_opened(tmp_path: Path, versions: int) -> None:
+    location = tmp_path / "scans.lance"
+    lance.write_dataset(pa.table({"doc_id": ["old"]}), str(location))
+    settings = {"WORKBENCH_SOURCES": [{"kind": "tables", "name": "scans", "uri": str(tmp_path)}]}
+    clock, dataset = Clock(), "/api/datasets/scans~"
+    rows = f"{dataset}/tables/scans/rows"
+    with _viewer(settings, clock) as client:
+        opened = client.get(dataset).json()["tables"]["scans"]
+        page = client.get(rows, params={"version": _written(opened)})
+        shutil.rmtree(location)
+        for at in range(versions):
+            lance.write_dataset(pa.table({"doc_id": [f"new{at}"]}), str(location), mode="append" if at else "create")
+        gone = [client.get(f"{rows}{row}", params={"version": _written(opened)}) for row in ("", "/0")]
+        clock.now += registry.VERSIONS_FRESH_S + 1
+        latest = client.get(dataset, params={"latest": "true"}).json()["tables"]["scans"]
+        again = client.get(rows, params={"version": _written(latest)})
+
+    assert read_table(page).column("doc_id").to_pylist() == ["old"]
+    assert [(answer.status_code, answer.json().get("type")) for answer in gone] == [(410, "about:blank#version-gone")] * 2, gone[0].text
+    assert (latest["version"], latest["row_count"]) == (versions, versions)
+    assert sorted(read_table(again).column("doc_id").to_pylist()) == [f"new{at}" for at in range(versions)]

@@ -12,8 +12,10 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import DatasetScope from '#lib/dock/DatasetScope.svelte';
 	import DatasetStatus from '#lib/dock/DatasetStatus.svelte';
+	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 	import { datasetFacts, refreshFactsAtLatest } from '#lib/api/datasets.api.ts';
-	import { reading as versionsRead, readingOf } from '#lib/api/reading.ts';
+	import { reading as versionsRead, readingOf, versionsOf } from '#lib/api/reading.ts';
+	import { versionGone } from '#lib/api/version-gone.svelte.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { projectOf } from '#lib/project.ts';
 
@@ -32,6 +34,9 @@
 	 *  of the older ones. */
 	const reading = $derived(readingOf(data.facts));
 
+	/** The descriptor read the load makes: at the versions of the facts it read (`./+layout.ts`). */
+	const descriptorRead = () => datasetView(id, versionsOf(datasetFacts(id).current ?? null));
+
 	/** Read the dataset again at its tables' latest versions, asked for explicitly (`?latest=true`, so the replica that
 	 *  answers asks the catalog first, and so does every later read of the dataset in this page life,
 	 *  `refreshFactsAtLatest`): its facts and, where it has one, its descriptor here, so a failure is the status
@@ -39,7 +44,8 @@
 	 *  reuses a read settled within a second): each is read once. */
 	async function refresh(): Promise<void> {
 		await refreshFactsAtLatest(id);
-		if (datasetFacts(id).current?.stamped) await datasetView(id).refresh();
+		// Read at the versions the load names, the facts just read: the load reuses it.
+		if (datasetFacts(id).current?.stamped) await descriptorRead().refresh();
 		// The open this brings is the Refresh's: it keeps what the reader had (`#lib/api/reading.ts`).
 		versionsRead.refreshing(id);
 		try {
@@ -58,7 +64,7 @@
 			hint="Try again. If it keeps failing, the viewer may be down."
 			detail={data.failure}
 			onretry={() =>
-				void datasetView(id)
+				void descriptorRead()
 					.refresh()
 					.finally(() => invalidateAll())}
 		/>
@@ -78,6 +84,13 @@
 				: resolve(`/datasets?${new URLSearchParams({ project })}`)}>All datasets</a
 		>
 	</div>
+{:else if data.gone && data.facts}
+	<!-- The versions the facts name are gone: the page offers the bar's Refresh, which reads the latest. -->
+	<h1 class="sr-only">{id}</h1>
+	<VersionGoneNote gone={versionGone.of(data.id, reading)} />
+	{#key data.id}
+		<DatasetStatus dataset={data.id} facts={data.facts} onrefresh={refresh} />
+	{/key}
 {:else if data.view !== null || isPlain}
 	<!-- Another dataset mounts its dock afresh: no panel's state or late answer outlives the dataset it was
 	     read for, and the dataset's own layout is restored for it. So does one described, described anew or cleared on

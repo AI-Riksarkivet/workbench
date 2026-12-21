@@ -229,7 +229,7 @@ def _atlas(stack: Stack, dataset: str, client: httpx.Client) -> dict[str, Any]:
     # A space past what a page reads whole is drawn from its sample first: its first read, as the page asks it next.
     if out["points"] is not None and out["whole"] is not None and out["points"] > out["whole"]:
         # Read at the table version the chunk list was planned at, as the page asks it.
-        at = f"{stack.viewer}/atlas/sample?dataset={_quote(dataset)}&version={int(metadata[b'version'])}"
+        at = f"{stack.viewer}/atlas/sample?dataset={_quote(dataset)}&version={_quote(metadata[b'version'].decode())}"
         sampled, ms = _timed(client, at)
         drawn = _table(sampled.content).num_rows if sampled.status_code == 200 else None
         out["sample_first"] = {"ms": ms, "status": sampled.status_code, "bytes": len(sampled.content), "points": drawn}

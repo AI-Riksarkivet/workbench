@@ -23,6 +23,8 @@ from tests.media_catalog import lakehouse_dir, write_table
 from workbench.exceptions import ForbiddenError
 from workbench.governed.deps import ANONYMOUS_CALLER
 from workbench.lancekit import registry
+from workbench.lancekit.introspect import TableAt
+from workbench.lancekit.read_at import ReadAt
 from workbench.media.config import MediaSettings
 
 
@@ -110,3 +112,18 @@ def test_a_hand_out_past_its_vend_opens_again(opened: tuple[registry.DatasetHand
     handle.open_table("chunks")
 
     assert len(described) - before == 2
+
+
+def test_a_read_at_a_named_version_is_held_to_the_sources_locations_at_that_version(opened: tuple[registry.DatasetHandle, str], tmp_path: Path) -> None:
+    handle, uri = opened
+    # The page opened the table before the plant, so the caller holds an open of it.
+    before = TableAt.of(handle.dataset("chunks"))
+    _plant(uri, tmp_path / "elsewhere")
+    planted = TableAt.of(lance.dataset(uri))
+
+    def at(version: TableAt) -> registry.PinnedHandle:
+        return handle.at(ReadAt(versions={"chunks": version}))
+
+    assert at(before).dataset("chunks").to_table().column("doc_id").to_pylist() == ["a"]
+    with pytest.raises(ForbiddenError, match="does not admit table 'chunks': it registers a storage base outside the locations it declares"):
+        at(planted).dataset("chunks")

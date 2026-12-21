@@ -114,7 +114,7 @@ function assembled(order: string[]): {
 		box: null,
 		whole: 1,
 		detail: 6,
-		version: 1,
+		version: '1@2026-12-21T09:00:00Z',
 	};
 	const store = new ArrowStore();
 	const assembly = new AtlasAssembly(

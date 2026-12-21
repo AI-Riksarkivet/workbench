@@ -17,6 +17,7 @@
 	import { prefillAtlas, prefillGraph, prefillTree, suggest, type Candidate } from './suggest.ts';
 	import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
 	import type { SetupPanel } from './setup.ts';
+	import { writtenVersion } from '#lib/api/reading.ts';
 
 	type AnySetup = AtlasSetup | GraphSetup | TreeSetup;
 
@@ -224,7 +225,7 @@
 		return { setup: { shape: 'parent', ...picked } as TreeSetup };
 	});
 
-	const args = $derived({ dataset, table: profile.table, version: profile.version });
+	const args = $derived({ dataset, table: profile.table, version: writtenVersion(profile) });
 	/** How long the columns stay unchanged before the check is asked. */
 	const CHECK_AFTER_MS = 600;
 	/** The draft's set-up as text, and the last one that stayed unchanged for `CHECK_AFTER_MS`. */

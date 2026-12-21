@@ -63,7 +63,7 @@ test('a recording whose media and transcript both fail says so, and one Try agai
 	);
 	await signIn(context, person('Ada'));
 	// The stand-in's dataset as a timed recording with a transcript.
-	await page.route('**/api/viewer/api/datasets/*/descriptor', async (route) => {
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, async (route) => {
 		const answer = await route.fetch();
 		const body = await answer.json();
 		body.declared.document.kind = 'audio';
@@ -71,10 +71,10 @@ test('a recording whose media and transcript both fail says so, and one Try agai
 		body.declared.capabilities = { ...body.declared.capabilities, alignments: 'chunks.alignments' };
 		await route.fulfill({ response: answer, json: body });
 	});
-	const failing = ['**/api/viewer/api/signed-media', '**/api/viewer/api/doc-chunks/**'];
+	const failing = [/\/api\/viewer\/api\/signed-media(\?.*)?$/, '**/api/viewer/api/doc-chunks/**'];
 	for (const pattern of failing)
 		await page.route(pattern, (route) =>
-			route.request().method() === 'POST' || pattern.includes('doc-chunks')
+			route.request().method() === 'POST' || typeof pattern === 'string'
 				? route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
 				: route.continue(),
 		);
@@ -108,7 +108,7 @@ test("a diarized recording's Speakers tab names it a recording", async ({
 	);
 	await signIn(context, person('Ada'));
 	// The stand-in's letters as a diarized recording.
-	await page.route('**/api/viewer/api/datasets/*/descriptor', async (route) => {
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, async (route) => {
 		const answer = await route.fetch();
 		const body = await answer.json();
 		body.declared.document.kind = 'audio';
@@ -137,7 +137,7 @@ for (const { kind, shows } of [
 	}) => {
 		await signIn(context, person('Ada'));
 		// The stand-in's dataset as one that declares no thumbnail (and, for the second case, holds audio).
-		await page.route('**/api/viewer/api/datasets/*/descriptor', async (route) => {
+		await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, async (route) => {
 			const answer = await route.fetch();
 			const body = await answer.json();
 			delete body.declared.document.thumbnail;
@@ -336,7 +336,10 @@ test('a thumbnail whose signed link expired is signed again and shown, not hidde
 	// Every link signed, as the viewer answered it.
 	const signedLinks: string[] = [];
 	page.on('response', async (response) => {
-		if (response.request().method() !== 'POST' || !response.url().endsWith('/api/signed-media'))
+		if (
+			response.request().method() !== 'POST' ||
+			!new URL(response.url()).pathname.endsWith('/api/signed-media')
+		)
 			return;
 		const answer = (await response.json().catch(() => null)) as {
 			urls?: { url: string | null }[];
@@ -363,7 +366,7 @@ test('a thumbnail whose signed link expired is signed again and shown, not hidde
 			{ message: 'the last link signed is refused as expired' },
 		)
 		.toBe(403);
-	await page.route('**/api/viewer/api/signed-media', async (route) => {
+	await page.route(/\/api\/viewer\/api\/signed-media(\?.*)?$/, async (route) => {
 		await new Promise((done) => setTimeout(done, 1000));
 		await route.continue();
 	});
@@ -414,27 +417,30 @@ test('a dataset opened while another one is still loading is the one the page re
 	// The notes' descriptor answers late: by then the reader has gone on to the letters.
 	let released: () => void = () => {};
 	const late = new Promise<void>((done) => (released = done));
-	await page.route('**/api/viewer/api/datasets/lake~acme%24notes/descriptor', async (route) => {
-		await late;
-		await route.continue();
-	});
+	await page.route(
+		/\/api\/viewer\/api\/datasets\/lake~acme%24notes\/descriptor(\?|$)/,
+		async (route) => {
+			await late;
+			await route.continue();
+		},
+	);
 	await page.goto('/datasets');
 	const datasets = page.getByRole('list', { name: 'Datasets in The lakehouse' });
 	await datasets.getByRole('link', { name: /acme\$notes/ }).click();
 	await datasets.getByRole('link', { name: /acme\$letters/ }).click();
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 
-	const landed = page.waitForResponse('**/lake~acme%24notes/descriptor');
+	const landed = page.waitForResponse(/\/lake~acme%24notes\/descriptor(\?|$)/);
 	const notesRead = page.waitForEvent('requestfinished', (request) =>
-		request.url().endsWith('/lake~acme%24notes/descriptor'),
+		new URL(request.url()).pathname.endsWith('/lake~acme%24notes/descriptor'),
 	);
 	released();
 	await landed;
 	// The late answer read and handled, a frame later, before the page is asked to read again.
 	await notesRead;
 	await animationFrames(page, 2);
-	const browse = page.waitForRequest((req) => req.url().includes('/api/documents'));
-	await openMore(page, 'Results');
-	await page.getByRole('button', { name: 'Refresh' }).click();
-	expect(new URL((await browse).url()).searchParams.get('dataset')).toBe('lake~acme$letters');
+	const asked = page.waitForRequest((req) => new URL(req.url()).pathname.endsWith('/api/search'));
+	await page.getByRole('searchbox').fill('harbour');
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	expect(new URL((await asked).url()).searchParams.get('dataset')).toBe('lake~acme$letters');
 });

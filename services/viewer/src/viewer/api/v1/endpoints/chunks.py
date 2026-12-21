@@ -40,6 +40,7 @@ from workbench.lancekit.answers import AnswerKey, IfNoneMatch, answer_bytes, dat
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.keys import chunk_key_filter, validate_doc_key
 from workbench.lancekit.predicate import eq
+from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
@@ -135,7 +136,9 @@ def _parts_chunk(state: AppState, table: TableIdentity, chunk: str, build: Calla
 
 
 @router.get("/doc-chunks/{doc_id}", dependencies=[READS_DATASET])
-def doc_chunks(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
+def doc_chunks(
+    caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, at: AtParam = None, if_none_match: IfNoneMatch = None
+) -> Response:
     """Find a document's rows: the manifest, one Arrow row per chunk (`docs/design/data-path.md` §8.3), each a run of the
     row table's rows that are all this document's, fetched by id from ``/doc-chunks/{doc}/{chunk}``.
 
@@ -144,7 +147,7 @@ def doc_chunks(caller: CallerDep, doc_id: str, state: StateDep, dataset: Dataset
     time declared); the rows are in order of ``t_start``, and ``doc_id`` rides in the metadata. Versioned like every
     answer (`workbench.lancekit.answers`), after the caller's own open of the row table; each chunk is built once and kept
     by its id. A document's rows lie where its writer put them, so one written in one go is one chunk per fragment."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     doc_id = validate_doc_key(handle.declared, doc_id)
     parts = _parts(handle)
     opened, key = keyed_reads(handle, [parts.table], "doc-chunks-manifest", doc_id, CHUNK_REVISION, find_fetch.CHUNK_ROWS)
@@ -188,12 +191,13 @@ def doc_chunk(
     start: Annotated[int, Query(ge=0, lt=2**32)],
     end: Annotated[int, Query(ge=1, le=2**32)],
     dataset: DatasetParam = None,
+    at: AtParam = None,
 ) -> Response:
     """Fetch one chunk of a document's rows by its id: one Arrow IPC stream of the row table's own types (the keys beside
     the doc key, the declared time, the body and ``alignments``), ordered by the declared start. Sent ``private, max-age``
     of a year and ``immutable``: the id fixes the bytes. Read as the caller on every fetch, and the id derived again from
     the fragment their open holds (404 where the table no longer holds it: the page finds again)."""
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     validate_doc_key(handle.declared, doc_id)
     parts = _parts(handle)
     ds = handle.dataset(parts.table)
@@ -212,6 +216,7 @@ def chunk_alignments(
     chunk_id: int,
     state: StateDep,
     dataset: DatasetParam = None,
+    at: AtParam = None,
 ) -> ChunkAlignments:
     """Per-token alignments for one chunk — lazy-fetched by the player when a hit is
     opened. Search results omit the multi-KB alignments blob (it was ~93% of the
@@ -219,7 +224,7 @@ def chunk_alignments(
     array here on demand. The path params map positionally onto the descriptor's
     identity key fields (doc key first); no alignments capability → always ``[]``.
     """
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     doc_id = validate_doc_key(declared, doc_id)
     binding = alignments_binding(declared)

@@ -78,9 +78,11 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import AnswerKey, TableRead, dataset_of, declared_digest, not_modified, request_digest, tagged
 from workbench.lancekit.blob_reads import open_blob
 from workbench.lancekit.blobs import is_blob_field
-from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.introspect import TableAt, TableInfo
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
+from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.registry import PinnedHandle
 from workbench.media.deps import StateDep
 from workbench.media.state import AppState, dataset_handle
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
@@ -110,7 +112,7 @@ class _Opened(BaseModel):
     declared: str
 
 
-async def _open(state: AppState, caller: LakehouseCaller, dataset_id: str, table: str, version: int | None) -> _Opened:
+async def _open(state: AppState, caller: LakehouseCaller, dataset_id: str, table: str, version: str | None) -> _Opened:
     def opened() -> _Opened:
         handle = dataset_handle(state, dataset_id, caller)
         ds, info = table_at(handle, table, version)
@@ -355,11 +357,13 @@ class _Cell(BaseModel):
     doc_key: str
     doc: str
     source: RaskSource | NamespaceSource | TablesSource
+    #: The version of the documents table the read names (`workbench.lancekit.read_at`); none, its latest.
+    version: str | None = None
 
 
-async def _document_cell(state: AppState, caller: LakehouseCaller, dataset_id: str, doc_id: str) -> _Cell:
+async def _document_cell(state: AppState, caller: LakehouseCaller, dataset_id: str, doc_id: str, at: list[str] | None) -> _Cell:
     def located() -> _Cell:
-        handle = dataset_handle(state, dataset_id, caller)
+        handle = dataset_handle(state, dataset_id, caller, at=at)
         binding = handle.declared.document
         if binding is None:
             raise NotFoundError("the dataset declares no documents table")
@@ -371,6 +375,7 @@ async def _document_cell(state: AppState, caller: LakehouseCaller, dataset_id: s
             doc_key=handle.declared.identity.doc_key,
             doc=doc,
             source=handle.source,
+            version=handle.version_of(binding.table).written if isinstance(handle, PinnedHandle) else None,
         )
 
     return await run_in_threadpool(located)
@@ -397,7 +402,14 @@ def _derive_link(state: AppState, settings: ViewerSettings, subject: str, cell: 
     [link] = links.sign(
         [
             SignedBlob(
-                source=cell.source.name, reader=subject, table=list(cell.table_id), version=int(ds.version), row=row, column=cell.column, mime=None, exp=expires
+                source=cell.source.name,
+                reader=subject,
+                table=list(cell.table_id),
+                version=TableAt.of(ds).written,
+                row=row,
+                column=cell.column,
+                mime=None,
+                exp=expires,
             )
         ]
     )
@@ -413,6 +425,7 @@ async def document_peaks(
     settings: SettingsDep,
     dataset_id: str,
     doc_id: Annotated[str, Path(min_length=1, max_length=256)],
+    at: AtParam = None,
 ) -> Response:
     """The waveform of a document's sound (a recording, or a video's soundtrack): each bucket's peaks and RMS as levels on
     a decibel scale, decoded by `derive` from the document's media blob, which it reads through a link signed for that one
@@ -425,8 +438,8 @@ async def document_peaks(
     and with the media door's reason when the door refused the link `derive` read with, 422 for media in a plain binary column, in no container FFmpeg reads or past the memory a decode may hold (`derive`
     says which), 502 naming the rule when `derive` answers something that is not a waveform (nothing of it kept), 503
     while `derive` is busy (its Retry-After) or where this viewer names none."""
-    cell = await _document_cell(state, caller, dataset_id, doc_id)
-    opened = await _open(state, caller, dataset_id, cell.table, None)
+    cell = await _document_cell(state, caller, dataset_id, doc_id, at)
+    opened = await _open(state, caller, dataset_id, cell.table, cell.version)
     if (unchanged := _unchanged(request, key := _key(opened, "levels-samples", cell.doc))) is not None:
         return unchanged
 
@@ -464,6 +477,7 @@ async def document_spectrogram(
     settings: SettingsDep,
     dataset_id: str,
     doc_id: Annotated[str, Path(min_length=1, max_length=256)],
+    at: AtParam = None,
 ) -> Response:
     """How a document's spectrogram is laid out (`viewer.services.spectrogram.plan_table`): its sample rate, the samples
     a base column spans, its bands and their frequencies, its levels and which of them are coarse, as one Arrow row.
@@ -473,8 +487,8 @@ async def document_spectrogram(
     per document version in its one answer budget, so it is built once. Refused as the waveform's door is: 404, 403,
     422 (`derive` says why), 502 naming the rule `derive`'s answer broke, 503 with Retry-After while every decode slot
     of `derive`'s is taken or where this viewer names none. Media with no sound answers a plan with ``audio`` false."""
-    cell = await _document_cell(state, caller, dataset_id, doc_id)
-    opened = await _open(state, caller, dataset_id, cell.table, None)
+    cell = await _document_cell(state, caller, dataset_id, doc_id, at)
+    opened = await _open(state, caller, dataset_id, cell.table, cell.version)
     if (unchanged := _unchanged(request, key := _key(opened, "spectrogram-plan", cell.doc))) is not None:
         return unchanged
     kept = await _kept_spectrogram(request, state, settings, subject, opened, cell)
@@ -492,13 +506,14 @@ async def document_spectrogram_tile(
     doc_id: Annotated[str, Path(min_length=1, max_length=256)],
     level: Annotated[int, Path(ge=0, lt=MAX_SPECTRUM_LEVELS)],
     tile: Annotated[int, Path(ge=0, le=MAX_TILE)],
+    at: AtParam = None,
 ) -> Response:
     """Tile ``tile`` of level ``level`` of a document's spectrogram (`viewer.services.spectrogram.tile_table`): its
     columns' cells, ``bands`` bytes a column, column after column, as one Arrow row. A coarse level's tile is cut from
     the kept coarse build; a finer level's is `derive`'s build of that tile's stretch alone, kept on its own. 404 for a
     level or tile the plan does not hold, and refused otherwise as the plan's door is."""
-    cell = await _document_cell(state, caller, dataset_id, doc_id)
-    opened = await _open(state, caller, dataset_id, cell.table, None)
+    cell = await _document_cell(state, caller, dataset_id, doc_id, at)
+    opened = await _open(state, caller, dataset_id, cell.table, cell.version)
     picks = f"{cell.doc}\x00{level}\x00{tile}"
     if (unchanged := _unchanged(request, key := _key(opened, "spectrogram-tile", picks))) is not None:
         return unchanged

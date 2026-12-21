@@ -23,11 +23,13 @@
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import FilterChip from '#lib/dock/FilterChip.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
+	import { writtenVersion } from '#lib/api/reading.ts';
 
 	const facts = $derived(plain.facts);
 	const table = $derived(plain.table);
 	const node = $derived(plain.node);
-	const version = $derived(facts && table ? (facts.tables[table]?.version ?? null) : null);
+	const info = $derived(facts && table ? (facts.tables[table] ?? null) : null);
+	const version = $derived(info ? writtenVersion(info) : null);
 	const read = $derived(
 		facts && table && node && version !== null
 			? nodeRows({
@@ -85,7 +87,8 @@
 
 	function open(rowid: number): void {
 		if (!page) return;
-		plain.opened = { table: page.table, rowid, version: page.version, qualified: page.qualified };
+		const { table, version, committed_at, qualified } = page;
+		plain.opened = { table, rowid, version, committed_at, qualified };
 	}
 
 	const first = $derived(page && page.rows.length > 0 ? page.offset + 1 : 0);

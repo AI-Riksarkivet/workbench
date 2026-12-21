@@ -11,7 +11,11 @@ outside all of these; the OpenTelemetry instrumentation, when on, wraps the whol
   1. RequestID    — sets `request.state.request_id` + the context var, echoes `X-Request-ID` on every response
   2. RequestLog   — writes the one line every response leaves
   3. CORS         — closed unless `settings.cors_origins` names an origin
-  4. BodySizeLimit— rejects an over-cap body as the bytes arrive
+  4. ProblemNoStore — marks every problem+json answer as kept by nobody (`problem.PROBLEM_CACHE_CONTROL`)
+  5. BodySizeLimit— rejects an over-cap body as the bytes arrive
+
+The catch-all 500 is answered outside every layer (Starlette's server-error middleware), so its handlers set the same
+header themselves.
 
 THE REQUEST LINE IS OUTSIDE EVERY LAYER THAT ANSWERS: uvicorn's access log is off for every service, since it prints the
 path and query, and a path can carry a credential (a signed media URL's token) and a query a person's search. So a
@@ -40,6 +44,7 @@ from workbench.body_limit import BodySizeLimitMiddleware
 from workbench.config import Settings
 from workbench.context import request_id_ctx
 from workbench.exceptions import scope_route_template
+from workbench.problem import PROBLEM_CACHE_CONTROL, PROBLEM_JSON
 
 
 _REQUEST_ID_HEADER = "X-Request-ID"
@@ -147,9 +152,33 @@ class RequestIDMiddleware:
             request_id_ctx.reset(token)
 
 
+class ProblemNoStoreMiddleware:
+    """Mark every problem+json answer ``Cache-Control: private, no-store`` (`problem.PROBLEM_CACHE_CONTROL`) where the
+    site that answered set no caching of its own. Pure ASGI: it rewrites the response start message alone."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def _send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                raw = list(message.get("headers") or [])
+                names = {name.lower(): value for name, value in raw}
+                problem = names.get(b"content-type", b"").split(b";")[0].strip() == PROBLEM_JSON.encode()
+                if problem and b"cache-control" not in names:
+                    message["headers"] = [*raw, (b"cache-control", PROBLEM_CACHE_CONTROL.encode())]
+            await send(message)
+
+        await self.app(scope, receive, _send)
+
+
 def register_middleware(app: FastAPI, settings: Settings, *, expose_headers: Sequence[str] = ()) -> None:
-    """Register all HTTP middleware on the app: the request id, the request line, CORS and the body ceiling, in that
-    order from the outside in.
+    """Register all HTTP middleware on the app: the request id, the request line, CORS, the problems' caching and the body
+    ceiling, in that order from the outside in.
 
     Called once from `make_service_app` after `register_handlers()`. The call order here is
     INNERMOST-FIRST — see the module docstring for the order a request actually meets. ``expose_headers`` are the
@@ -158,6 +187,8 @@ def register_middleware(app: FastAPI, settings: Settings, *, expose_headers: Seq
     # THE BODY CEILING. Pure-ASGI, so the cap applies as bytes ARRIVE — before the body is buffered (a multipart
     # file part is spooled whole before the handler runs) and independent of how the endpoint reads it.
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_body_bytes)
+    # Outside the body cap, so its 413 is marked too.
+    app.add_middleware(ProblemNoStoreMiddleware)
     # Outside the body cap, so its 413 carries the headers a named origin needs to read it. Installed with no origin
     # named too, so a cross-origin preflight is refused by CORS itself: every app is reached same-origin through the
     # Gateway. No credentials: every caller presents a bearer or DPoP header, never a cookie.

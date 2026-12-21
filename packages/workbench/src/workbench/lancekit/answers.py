@@ -49,6 +49,7 @@ from pydantic import BaseModel, ConfigDict
 
 from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE
 from workbench.exceptions import ServiceUnavailableError
+from workbench.lancekit.introspect import committed_at
 
 
 if TYPE_CHECKING:
@@ -88,7 +89,7 @@ class TableRead(BaseModel):
     @classmethod
     def of(cls, qualified: str, ds: lance.LanceDataset) -> TableRead:
         """``ds`` as read: ``get_version`` reads the manifest already loaded, so this asks the store nothing."""
-        return cls(table=qualified, location=ds.uri, version=int(ds.version), committed=str(ds.get_version()["timestamp"]))
+        return cls(table=qualified, location=ds.uri, version=int(ds.version), committed=committed_at(ds).isoformat())
 
 
 class AnswerKey(BaseModel):

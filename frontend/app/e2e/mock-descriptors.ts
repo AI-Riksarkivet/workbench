@@ -15,6 +15,8 @@
 // chunk_frames, so a save naming chunk_frames is refused naming it alone; a dataset its writer stamped is a 409 whoever
 // asks.
 
+import { tableAt } from './table-at';
+
 export const FILMS_ID = 'lake~acme$films';
 
 const col = (name: string, arrow_type: string, extra: Record<string, unknown> = {}) => ({
@@ -38,7 +40,7 @@ export const FILMS_TABLES = {
 	chunk_frames: {
 		name: 'chunk_frames',
 		row_count: 2,
-		version: 2,
+		...tableAt(2),
 		columns: [
 			col('doc_id', 'string'),
 			col('chunk_id', 'int32'),
@@ -54,7 +56,7 @@ export const FILMS_TABLES = {
 	chunks: {
 		name: 'chunks',
 		row_count: 4,
-		version: 5,
+		...tableAt(5),
 		columns: [
 			col('doc_id', 'string'),
 			col('chunk_id', 'int32'),
@@ -82,7 +84,7 @@ export const FILMS_TABLES = {
 	documents: {
 		name: 'documents',
 		row_count: 2,
-		version: 1,
+		...tableAt(1),
 		columns: [
 			col('doc_id', 'string'),
 			col('namn', 'string'),

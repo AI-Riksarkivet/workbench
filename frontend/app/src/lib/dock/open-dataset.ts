@@ -15,7 +15,7 @@ import {
 	type DatasetView,
 } from '@workbench/explorer-api/descriptor';
 import type { DatasetFacts } from '#lib/api/datasets.api.ts';
-import { reading, readingOf } from '#lib/api/reading.ts';
+import { reading, versionsOf } from '#lib/api/reading.ts';
 import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { plain } from '#lib/plain/plain.svelte.ts';
@@ -32,9 +32,10 @@ export interface OpenedDataset {
 }
 
 /** Make `opened` the dataset the explorer reads, and the plain table's when it has no descriptor, at the versions its
- *  facts name (`#lib/api/reading.ts`). */
-export function openDataset(opened: OpenedDataset): void {
-	const refreshed = reading.set(opened.id, readingOf(opened.facts));
+ *  facts name (`#lib/api/reading.ts`). Answers the page's hold on those versions, which it hands back as it goes. */
+export function openDataset(opened: OpenedDataset): number {
+	const hold = reading.set(opened.id, versionsOf(opened.facts));
+	const refreshed = reading.refreshed(opened.id);
 	explore.open(opened.id);
 	setActiveTable(opened.table);
 	if (opened.view !== null) setActiveView(opened.view);
@@ -47,6 +48,7 @@ export function openDataset(opened: OpenedDataset): void {
 		void explore.refresh();
 		graphExplorer.readAgain(opened.id);
 	}
+	return hold;
 }
 
 /** What a plain table's link says, with what a table with no descriptor cannot use left out and said. Pure. */

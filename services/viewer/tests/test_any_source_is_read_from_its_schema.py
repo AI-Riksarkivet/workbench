@@ -272,9 +272,10 @@ def test_similar_rows_are_ranked_by_the_indexed_vector_without_the_row_itself(cl
 def test_a_rows_image_is_named_by_its_bytes_and_served_through_a_signed_url(client: TestClient) -> None:
     answer = read_table(client.get("/api/datasets/scans~/tables/scans/rows"))
     page = meta(answer, "page")
+    version = f"{page['version']}@{page['committed_at']}"
     rowids = answer.column("_rowid").to_pylist()
-    rows = [read_table(client.get(f"/api/datasets/scans~/tables/scans/rows/{rowid}", params={"version": page["version"]})) for rowid in rowids]
-    item = {"role": "cell", "table": page["qualified"], "column": "image", "row": rowids[0], "version": page["version"]}
+    rows = [read_table(client.get(f"/api/datasets/scans~/tables/scans/rows/{rowid}", params={"version": version})) for rowid in rowids]
+    item = {"role": "cell", "table": page["qualified"], "column": "image", "row": rowids[0], "version": version}
     [signed] = client.post("/api/signed-media", json={"items": [item]}).json()["urls"]
     served = client.get(str(signed["url"]))
 
@@ -292,7 +293,7 @@ def test_a_read_is_bounded_and_what_the_table_does_not_hold_is_not_found(client:
     row = detail.to_pylist()[0]
     misses = [
         client.get(wide, params={"offset": MAX_OFFSET + 1}).status_code,
-        client.get(wide, params={"version": 99}).status_code,
+        client.get(wide, params={"version": f"99@{page['committed_at']}"}).status_code,
         client.get(f"{wide}/99").status_code,
         client.get(ROWS, params={"near": 99}).status_code,
     ]
@@ -304,7 +305,7 @@ def test_a_read_is_bounded_and_what_the_table_does_not_hold_is_not_found(client:
         None,
         ["raw"],
     )
-    assert misses == [422, 404, 404, 404]
+    assert misses == [422, 410, 404, 404]
 
 
 @pytest.mark.parametrize(
@@ -320,7 +321,7 @@ def test_a_read_is_bounded_and_what_the_table_does_not_hold_is_not_found(client:
 def test_no_id_reaches_a_table_outside_the_declared_locations(client: TestClient, method: str, path: str, body: dict[str, object] | None, detail: str) -> None:
     """A sibling ``outside.lance`` lies beside the archive's root: no id a request can send opens it."""
     if method == "post":
-        answer = client.post(path, json={"items": [{"role": "cell", "column": "secret", "row": 0, "version": 1, **(body or {})}]})
+        answer = client.post(path, json={"items": [{"role": "cell", "column": "secret", "row": 0, "version": "1@2026-12-21T09:00:00Z", **(body or {})}]})
         status, said = answer.status_code, answer.json()["urls"][0]["detail"]
     else:
         answer = client.get(path, params=body)

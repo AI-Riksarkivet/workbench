@@ -41,7 +41,7 @@ from collections.abc import Callable, Generator, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -53,7 +53,7 @@ import psycopg
 from lance_namespace import DescribeTableRequest, LanceNamespace, ListNamespacesRequest, ListTablesRequest
 from lancedb.namespace import LanceNamespaceDBConnection
 from opentelemetry import metrics
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
 from workbench.descriptors import DescriptorStore, PersonDescriptor, PostgresDescriptors
 from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError
@@ -62,7 +62,8 @@ from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.catalog import CALL_THREADS, CALL_TIMEOUT_S, bounded, translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, DeclaredBy, validate_descriptor
-from workbench.lancekit.introspect import TableInfo, dataset_info
+from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
+from workbench.lancekit.read_at import MOST_TABLES, ReadAt, VersionGoneError, checkout, require_version, version_failure
 from workbench.lancekit.sessions import CallerSessions, SessionPool
 from workbench.media.config import MediaSettings
 from workbench.media.memory import CALLER_SESSIONS
@@ -242,13 +243,23 @@ def open_once(source: RaskSource | NamespaceSource | TablesSource, caller: Lakeh
 
 
 def open_at(
-    source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], version: int, session: lance.Session
+    source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], at: TableAt, session: lance.Session
 ) -> lance.LanceDataset:
-    """``source``'s table ``table_id`` at ``version``, through the source's namespace as ``caller`` (the tokens they
+    """``source``'s table ``table_id`` at ``at``, through the source's namespace as ``caller`` (the tokens they
     carry, with no source gate: a signed media link is its own permission, `viewer.services.signed_media`) on the storage
     options its DescribeTable answers, on ``session`` (one identity's own)."""
     client = connect_source(source, person=caller.token, service=caller.service)
-    return bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, version=version, session=session))
+    try:
+        ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, version=at.version, session=session))
+    except (OSError, ValueError) as exc:
+        # Why, from the versions the table holds now (`read_at.version_failure`), asked of an open of it at its latest:
+        # a table gone as a whole fails that open, which the catalog says by name.
+        latest = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
+        if (why := version_failure(latest, table_id[-1], at.version)) is not None:
+            raise why from exc
+        raise
+    require_version(ds, table_id[-1], at)
+    return ds
 
 
 def _raise_if_refused(client: LanceNamespace, table_id: list[str], failure: Exception) -> None:
@@ -316,18 +327,10 @@ def latest_of(held: lance.LanceDataset) -> lance.LanceDataset:
     return latest
 
 
-class TableVersion(BaseModel):
-    """One table's latest version, as its store holds it now."""
-
-    version: int
-    #: When that version was committed, from its manifest (``get_version()``, which reads nothing from storage), in UTC.
-    committed_at: AwareDatetime
-
-
 class LatestVersions(BaseModel):
     """A dataset's tables at their latest versions, as one caller may read them now (:meth:`DatasetHandle.latest_versions`)."""
 
-    tables: dict[str, TableVersion]
+    tables: dict[str, TableAt]
     #: The tables the check has no version of, each with why: not asked before its deadline (:data:`NOT_ASKED`), or the
     #: table's own failure, as a person reads it (:func:`reason_for`), which fails no other table's answer.
     unchecked: dict[str, str] = Field(default_factory=dict)
@@ -365,6 +368,12 @@ class DatasetHandle(BaseModel):
     _versions_check: Future[LatestVersions] | None = PrivateAttr(default=None)
     #: The last check answered, and when on :attr:`clock` (:data:`VERSIONS_FRESH_S`).
     _versions_checked: tuple[float, LatestVersions] | None = PrivateAttr(default=None)
+    #: The reads at named versions (:class:`PinnedHandle`): each (table, version) checked out of the held open of the
+    #: table, kept with the open it came from and served while the open held is of the same commit (one met beside
+    #: another is dropped then), and that version's facts; at most :data:`MOST_TABLES` of each, the least recently used
+    #: dropped.
+    _checkouts: OrderedDict[tuple[str, TableAt], tuple[lance.LanceDataset, lance.LanceDataset]] = PrivateAttr(default_factory=OrderedDict)
+    _infos_at: OrderedDict[tuple[str, TableAt], TableInfo] = PrivateAttr(default_factory=OrderedDict)
 
     def connection(self) -> tuple[lancedb.DBConnection, int]:
         """The lancedb connection on the same namespace client (so lancedb's opens carry the same token and trace
@@ -495,9 +504,9 @@ class DatasetHandle(BaseModel):
         it outlives the check."""
         deadline = self.clock() + VERSIONS_DEADLINE_S
         slots = threading.Semaphore(VERSIONS_FAN_OUT)
-        asks: dict[str, Future[TableVersion | str]] = {}
+        asks: dict[str, Future[TableAt | str]] = {}
 
-        def ask(name: str) -> TableVersion | str:
+        def ask(name: str) -> TableAt | str:
             try:
                 if self.clock() >= deadline:
                     return NOT_ASKED
@@ -509,7 +518,7 @@ class DatasetHandle(BaseModel):
             slots.acquire()
             context = contextvars.copy_context()
             asks[name] = _VERSION_ASKS.submit(lambda name=name, context=context: context.run(ask, name))
-        tables: dict[str, TableVersion] = {}
+        tables: dict[str, TableAt] = {}
         unchecked: dict[str, str] = {}
         failed: BaseException | None = None
         for name, future in asks.items():
@@ -519,7 +528,7 @@ class DatasetHandle(BaseModel):
                 # The first failure is raised once every ask has ended: a refusal of the caller's credential, or a fault.
                 failed = failed or exc
                 continue
-            if isinstance(answer, TableVersion):
+            if isinstance(answer, TableAt):
                 tables[name] = answer
             else:
                 unchecked[name] = answer
@@ -527,7 +536,7 @@ class DatasetHandle(BaseModel):
             raise failed
         return LatestVersions(tables=tables, unchecked=unchecked)
 
-    def _table_version(self, name: str) -> TableVersion | str:
+    def _table_version(self, name: str) -> TableAt | str:
         """``name`` at its latest version (:meth:`dataset`), or why it could not be read (:func:`reason_for`), which
         fails no other table's ask.
 
@@ -541,11 +550,7 @@ class DatasetHandle(BaseModel):
         except (DomainError, lance_namespace.LanceNamespaceError, ValueError, OSError) as exc:
             logger.warning("latest version of %s/%s not read", self.id, name, exc_info=True)
             return reason_for(exc)
-        committed = ds.get_version()["timestamp"]
-        if not isinstance(committed, datetime):
-            raise TypeError(f"Lance answered a version's timestamp as {type(committed).__name__}, not a datetime")
-        # Lance answers a naive datetime in the process's local time (pylance 15.0.0); the answer is UTC.
-        return TableVersion(version=int(ds.version), committed_at=committed.astimezone(UTC))
+        return TableAt.of(ds)
 
     def open_table(self, table: str) -> lancedb.table.Table:
         """One table as a lancedb table (:meth:`pinned`)."""
@@ -596,6 +601,94 @@ class DatasetHandle(BaseModel):
         self._keep(key, _Opened(table=opened, until=until, checked=checked, identity=identity, generation=generation))
         return opened, checked
 
+    def at(self, read_at: ReadAt) -> PinnedHandle:
+        """This dataset as one read sees it at the versions ``read_at`` names (:class:`PinnedHandle`).
+
+        Raises:
+            VersionGoneError: ``read_at`` names a table the dataset no longer holds, or a version of one that is gone.
+        """
+        known = self.descriptor.tables.keys() | self.descriptor.unreadable.keys()
+        if unknown := sorted(read_at.versions.keys() - known):
+            # A well-formed name the dataset no longer lists: a table dropped while a page read it at a version, which
+            # the page answers with Refresh.
+            raise VersionGoneError(unknown[0], read_at.versions[unknown[0]].version, "the dataset holds the table no more")
+        pinned = PinnedHandle(
+            base=self,
+            id=self.id,
+            source=self.source,
+            namespace=self.namespace,
+            descriptor=self.descriptor,
+            client=self.client,
+            sessions=self.sessions,
+            clock=self.clock,
+            read_at=read_at,
+        )
+        tables = dict(self.descriptor.tables)
+        for name, at in read_at.versions.items():
+            info = tables.get(name)
+            if info is not None and info.at != at:
+                tables[name] = self._info_at(pinned, name, at)
+        pinned.descriptor = self.descriptor.model_copy(update={"tables": tables})
+        return pinned
+
+    def _info_at(self, pinned: PinnedHandle, table: str, at: TableAt) -> TableInfo:
+        """``table``'s facts at ``at``: those kept, asking nothing (a version's facts never change), else read from the
+        version checked out (:func:`info_at`) and kept."""
+        with self._opened_lock:
+            if (kept := self._infos_at.get((table, at))) is not None:
+                self._infos_at.move_to_end((table, at))
+                return kept
+        info = info_at(pinned.dataset(table), table)
+        with self._opened_lock:
+            _keep_bounded(self._infos_at, (table, at), info)
+        return info
+
+    def _checked_out(self, table: str, at: TableAt, held: lance.LanceDataset) -> lance.LanceDataset | None:
+        """``table`` at ``at`` as checked out before of an open of the same commit as ``held``, if it was."""
+        with self._opened_lock:
+            kept = self._checkouts.get((table, at))
+            if kept is None:
+                return None
+            if not _same_version(kept[0], held):
+                del self._checkouts[(table, at)]
+                return None
+            self._checkouts.move_to_end((table, at))
+            return kept[1]
+
+    def _keep_checkout(self, table: str, at: TableAt, held: lance.LanceDataset, ds: lance.LanceDataset) -> None:
+        with self._opened_lock:
+            _keep_bounded(self._checkouts, (table, at), (held, ds))
+
+    def _held(self, table: str) -> lance.LanceDataset:
+        """An open of ``table`` known to be of the table as it is now, which a read at a named version checks out from:
+        where the source gives the table an identity, this caller's open as it holds it, whatever its version, proved by
+        that identity with no listing of the table's versions; else that open moved to the table's latest, since an open held of a
+        table made again in its place goes on answering the old one's manifest and pages from its caches (measured on
+        pylance 15.0.0). The version read is the caller's to hold to the source's bases, not this one."""
+        key = ("lance", table)
+        with translate_catalog_errors():
+            entry = self._still_the_table(key, table)
+            if entry is not None and isinstance(entry.table, lance.LanceDataset):
+                held = entry.table if entry.identity is not None else self._latest_or_none(key, entry.table)
+                if held is not None:
+                    return held
+        return self._latest(table)
+
+    def _kept_lancedb(self, table: str, generation: int) -> _Opened | None:
+        """The lancedb table this caller holds of ``table`` on the lancedb session of ``generation``, if any."""
+        entry = self._still_the_table(("lancedb", table), table)
+        if entry is not None and isinstance(entry.table, lancedb.table.Table) and entry.checked is not None and entry.generation == generation:
+            return entry
+        return None
+
+    def _keep_lancedb(self, table: str, opened: lancedb.table.Table, checked: lance.LanceDataset, generation: int) -> None:
+        """Keep ``opened``, a lancedb table pinned at ``checked``'s version, for reuse as long as the lance open of the
+        same table it was checked on (its vend and the identity it was opened with)."""
+        with self._opened_lock:
+            held = self._opened.get(("lance", table))
+        if held is not None:
+            self._keep(("lancedb", table), _Opened(table=opened, until=held.until, checked=checked, identity=held.identity, generation=generation))
+
     def table_identity(self, table: str, *, readable: bool = False) -> str | None:
         """The identity the source gives ``table`` (:func:`table_identity`)."""
         return table_identity(self.client, self.source, self.table_id(table), readable=readable)
@@ -611,7 +704,7 @@ class DatasetHandle(BaseModel):
 
     def sync_table_info(self, table: str, ds: lance.LanceDataset) -> None:
         """Fold the facts of ``ds``, an open of ``table`` the caller already holds, into the cached descriptor where it
-        knows another version (a write bumped it, or the table is new).
+        knows another version (a write bumped it, or the table is new or made again).
 
         The facts are read from ``ds`` itself, with no second open and outside any lock, so the tables a check finds
         changed are read together; only the rebind is locked, and it is skipped where another sync of the table landed
@@ -620,7 +713,7 @@ class DatasetHandle(BaseModel):
         stale fact must not fail its request.
         """
         info = self.descriptor.tables.get(table)
-        if info is not None and info.version == int(ds.version):
+        if info is not None and info.at == TableAt.of(ds):
             return
         try:
             fresh = dataset_info(ds, table)
@@ -672,13 +765,14 @@ class DatasetHandle(BaseModel):
         return entry
 
     def _latest_or_none(self, key: tuple[str, str], held: lance.LanceDataset) -> lance.LanceDataset | None:
-        """``held``'s table at its latest version (:func:`latest_of`), or ``None`` (the open forgotten) where nothing is
-        at its location any more: a table dropped there, which the next open asks the catalog about again."""
+        """``held``'s table at its latest version (:func:`latest_of`), or ``None`` (the open forgotten) where the open
+        cannot say: nothing is at its location any more, a table dropped there or made again at another one, which the
+        next open asks the catalog about again and answers for itself. A store that is not answering is raised."""
         try:
             return bounded(lambda: latest_of(held))
         except (ValueError, OSError) as exc:
-            if not reads_as_absent(exc):
-                raise
+            if reads_as_store_outage(exc):
+                raise ServiceUnavailableError(f"the store behind {key[1]!r} is not answering") from exc
         self._forget_open(key)
         return None
 
@@ -704,7 +798,121 @@ class DatasetHandle(BaseModel):
 
 def _same_version(a: lance.LanceDataset, b: lance.LanceDataset) -> bool:
     """Whether two reads of one location are of the same commit: the version and its commit time."""
-    return int(a.version) == int(b.version) and a.get_version()["timestamp"] == b.get_version()["timestamp"]
+    return TableAt.of(a) == TableAt.of(b)
+
+
+class PinnedHandle(DatasetHandle):
+    """A dataset as one read sees it at the versions the read names (`workbench.lancekit.read_at`): each table it opens is
+    the caller's held open checked out at the named version (`lance.LanceDataset.checkout_version`, which a catalog that
+    manages the table's versions answers through its DescribeTableVersion door, `docs/rask/used-doors.json`), its storage
+    bases held to the source at THAT version, and its facts (:attr:`descriptor`'s tables) those of that version, its own
+    indices among them: an index is part of the manifest of each version that has it
+    (`lance_docs/lance/format/index/index.md` § Loading an index: the index section is read from the manifest), so a
+    version before an index has none. Made per request (:meth:`DatasetHandle.at`), on the caller's handle, whose opens,
+    lancedb connection and sessions it reads through: it holds no session of its own, so a read at older versions is
+    charged to the same ceilings (`workbench.lancekit.sessions`), and it folds nothing into the handle's facts.
+
+    What is kept of an answer is keyed by the versions its tables were opened at (`workbench.lancekit.answers.TableRead`),
+    so a read at older versions and one at the latest share a kept answer only where the versions are the same.
+    """
+
+    #: The caller's handle this read is made on.
+    base: DatasetHandle
+    read_at: ReadAt
+    #: The tables this read opened, so a door asking twice opens once.
+    _mine: dict[str, lance.LanceDataset] = PrivateAttr(default_factory=dict)
+
+    def version_of(self, table: str) -> TableAt:
+        """The version this read opens ``table`` at.
+
+        Raises:
+            VersionGoneError: The read names no version of it: the versions it names were read before the dataset's
+                description named the table (described again since), so the page reads it again at the latest.
+        """
+        at = self.read_at.versions.get(table)
+        if at is None:
+            raise VersionGoneError(table, None)
+        return at
+
+    def dataset(self, table: str) -> lance.LanceDataset:
+        """``table`` at the version the read names (:class:`PinnedHandle`).
+
+        Raises:
+            VersionGoneError: The read names no version of it, or that version is gone.
+            ForbiddenError: That version registers a storage base outside the source.
+        """
+        if (mine := self._mine.get(table)) is not None:
+            return mine
+        at = self.version_of(table)
+        base = self.base
+        try:
+            with translate_catalog_errors():
+                # Asked for as a latest read asks it at most (on a lakehouse, only the DescribeTable that proves the table
+                # is the one opened); a version checked out of it before is reused, so a steady read at a version asks
+                # the source no more than a read at the latest.
+                held = base._held(table)
+        except NotFoundError as exc:  # The table as a whole: dropped while the page read it at a version.
+            raise VersionGoneError(table, at.version, "the table was dropped") from exc
+        with translate_catalog_errors():
+            ds = base._checked_out(table, at, held)
+            if ds is None:
+                ds = checkout(held, table, at)
+                require_bases_declared(ds, self.source, table)
+                base._keep_checkout(table, at, held, ds)
+        self._mine[table] = ds
+        return ds
+
+    def pinned(self, table: str) -> tuple[lancedb.table.Table, lance.LanceDataset]:
+        """``table`` as a lancedb table and as a Lance dataset, both at the version the read names: the lancedb table the
+        caller holds where it is at that version, else one opened at it (one DescribeTable) and held in its place."""
+        ds = self.dataset(table)
+        base = self.base
+        connection, generation = base.connection()
+        entry = base._kept_lancedb(table, generation)
+        if entry is not None and entry.checked is not None and _same_version(entry.checked, ds) and isinstance(entry.table, lancedb.table.Table):
+            return entry.table, entry.checked
+        version = int(ds.version)
+        with translate_catalog_errors():
+            opened = bounded(lambda: connection.open_table(table, namespace_path=self.namespace, version=version))
+        base._keep_lancedb(table, opened, ds, generation)
+        return opened, ds
+
+    def sync_table_info(self, table: str, ds: lance.LanceDataset) -> None:
+        """Nothing: this read's facts are those of the versions it names, and the handle's are the latest it read."""
+
+    def latest_versions(self, *, fresh_within: float = 0.0) -> LatestVersions:
+        """The latest versions are the caller's handle's to check (:meth:`DatasetHandle.latest_versions`)."""
+        return self.base.latest_versions(fresh_within=fresh_within)
+
+
+#: Each table version's facts as :func:`info_at` read them, by its location, version and commit time: a version's
+#: manifest never changes, so neither do they. Bounded, the least recently read dropped first.
+_INFO_AT: OrderedDict[tuple[str, TableAt], TableInfo] = OrderedDict()
+_INFO_AT_LOCK = threading.Lock()
+INFO_AT_ENTRIES: Final = 512
+
+
+def _keep_bounded[K, V](kept: OrderedDict[K, V], key: K, value: V) -> None:
+    """Keep ``value`` at ``key`` in ``kept``, at most :data:`MOST_TABLES` entries, the least recently used dropped."""
+    kept[key] = value
+    kept.move_to_end(key)
+    while len(kept) > MOST_TABLES:
+        kept.popitem(last=False)
+
+
+def info_at(ds: lance.LanceDataset, name: str) -> TableInfo:
+    """``ds``'s facts (:func:`dataset_info`), read from its manifest once per version and kept (:data:`_INFO_AT`)."""
+    key = (ds.uri, TableAt.of(ds))
+    with _INFO_AT_LOCK:
+        if (kept := _INFO_AT.get(key)) is not None:
+            _INFO_AT.move_to_end(key)
+            return kept.model_copy(update={"name": name})
+    info = dataset_info(ds, name)
+    with _INFO_AT_LOCK:
+        _INFO_AT[key] = info
+        while len(_INFO_AT) > INFO_AT_ENTRIES:
+            _INFO_AT.popitem(last=False)
+    return info
 
 
 def table_dataset(handle: DatasetHandle, table: str) -> lance.LanceDataset:

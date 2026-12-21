@@ -77,21 +77,30 @@ class AppState(BaseModel):
     media_links: Any | None = None
 
 
-def dataset_handle(state: AppState, dataset_id: str | None, caller: LakehouseCaller, *, known_revision: int | None = None) -> DatasetHandle:
+def dataset_handle(
+    state: AppState, dataset_id: str | None, caller: LakehouseCaller, *, known_revision: int | None = None, at: list[str] | None = None
+) -> DatasetHandle:
     """Resolve a dataset by id, as the caller, through the registry (``None`` is the configured default). A
     ``known_revision`` is the revision of the dataset's person-set descriptor the caller saw a save or a clear answer
-    (`workbench.lancekit.registry.DatasetRegistry.get`).
+    (`workbench.lancekit.registry.DatasetRegistry.get`). ``at`` is the door's ``at=`` values
+    (`workbench.lancekit.read_at`): where it names any, the handle answered reads each table at the version named
+    (`workbench.lancekit.registry.PinnedHandle`): a malformed value is a 422, and versions that are not the dataset's any
+    more (a version cleanup removed, a table made again or no longer listed, one its description names that they predate) a
+    410.
 
     ``caller`` is the person the catalog reads the dataset for, on their own token; the handle is theirs alone.
     The one resolution path every media route shares; an unknown id or an invalid descriptor is a ``NotFoundError``, so
     the RFC 9457 handler renders a clean 404.
     """
     from workbench.exceptions import NotFoundError
+    from workbench.lancekit.read_at import ReadAt
     from workbench.lancekit.registry import UnknownDatasetError
 
+    read_at = ReadAt.parse(at)
     try:
-        return state.registry.get(dataset_id, caller, known_revision=known_revision) if dataset_id else state.registry.default(caller)
+        handle = state.registry.get(dataset_id, caller, known_revision=known_revision) if dataset_id else state.registry.default(caller)
     except UnknownDatasetError as exc:
         raise NotFoundError(str(exc)) from exc
     except ValueError as exc:  # invalid/missing descriptor — a config problem, not a 500
         raise NotFoundError(str(exc)) from exc
+    return handle if read_at is None else handle.at(read_at)

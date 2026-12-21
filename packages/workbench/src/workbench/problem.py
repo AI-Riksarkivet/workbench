@@ -13,6 +13,11 @@ from opentelemetry import trace
 #: The RFC 9457 media type every problem body is served with.
 PROBLEM_JSON = "application/problem+json"
 
+#: How every problem answer may be kept: by nobody. A refusal answers one person's request at one moment (a version a
+#: cleanup removed, a session refused, a service busy); a browser that kept it would answer a later load with it, another
+#: person's in the same browser included, with no request (seen in Chromium for a 410 sent without it).
+PROBLEM_CACHE_CONTROL = "private, no-store"
+
 
 def occurrence() -> dict[str, str]:
     """RFC 9457's optional ``instance`` for the error being answered: the W3C trace id of the request's span.

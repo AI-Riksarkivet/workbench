@@ -10,6 +10,7 @@ import type { MockIdentity } from './mock-oidc';
 import type { Row } from './mock-projects';
 import { pixelAt, pixelsIn } from './canvas-pixels';
 import { png, type Rgb } from './png';
+import { versionAt } from './table-at';
 import {
 	INSIDE,
 	referenceStrokes,
@@ -7017,4 +7018,52 @@ test('compare draws the other version’s shapes under the item’s own, each co
 	// Differs: their mark a unit right of the item's, pink, on the right of its ring.
 	const ring = 4 / view.zoom;
 	expect(near(await pixel(31 + ring, 130), stroke([0xdb, 0x27, 0x77]))).toBe(true);
+});
+
+test("a canvas opened from a dataset's page reads the dataset at its latest, never at the versions the page pinned", async ({
+	page,
+	context,
+}) => {
+	const who = await as(context, 'Annotator');
+	await page.goto('/datasets/lake~acme%24letters');
+	// The page signs the first letter's picture at the versions it opened at.
+	const pinned = page.waitForRequest(
+		(req) => req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/api/signed-media'),
+	);
+	await page
+		.getByRole('list', { name: 'Documents' })
+		.getByRole('button', { name: /A letter from the harbour/ })
+		.click();
+	expect(new URL((await pinned).url()).searchParams.getAll('at')).toEqual([
+		`chunks@${versionAt(3)}`,
+		`documents@${versionAt(3)}`,
+	]);
+	// The letters' documents written again since the page opened.
+	const query = new URLSearchParams({
+		sub: who.sub,
+		dataset: 'lake~acme$letters',
+		table: 'documents',
+		version: '4',
+	});
+	expect((await page.request.post(`${EDGE}/api/viewer/__write?${query}`)).ok()).toBe(true);
+
+	const asked: URL[] = [];
+	page.on('request', (req) => {
+		const url = new URL(req.url());
+		if (url.pathname.endsWith('/descriptor') || url.pathname.endsWith('/api/signed-media'))
+			asked.push(url);
+	});
+	// Followed in the app as any link to the canvas is, so what the page held is still in memory.
+	await page.evaluate(() => {
+		const link = document.createElement('a');
+		link.href = '/projects/pages/tasks/pages-t1?project=pages';
+		document.body.append(link);
+		link.click();
+	});
+	await ready(page);
+
+	expect(asked.map((url) => url.pathname.split('/').at(-1))).toEqual(
+		expect.arrayContaining(['descriptor', 'signed-media']),
+	);
+	expect(asked.filter((url) => url.searchParams.has('at')).map(String)).toEqual([]);
 });

@@ -30,6 +30,7 @@ import { query, stored } from '#lib/reads.svelte.ts';
 import { orFail } from './datasets.api.ts';
 import { datasetView } from './explore.api.ts';
 import { answerEntry, readBytes } from './client.ts';
+import { forgetOtherVersions, reading } from './reading.ts';
 import { serviceUrl } from './services.ts';
 
 const AtlasInput = v.object({ dataset: v.string(), space: v.string() });
@@ -47,7 +48,7 @@ export const atlasManifest = stored(
 		const planned = atlasManifestOf(manifest);
 		if (!isSampled(planned)) return atlasAssemblyOf(manifest, view, space);
 		// The sample of the version the chunks were planned at, so its points fall in those chunks.
-		const at = new URLSearchParams({ dataset, space, version: String(planned.version ?? '') });
+		const at = new URLSearchParams({ dataset, space, version: planned.version ?? '' });
 		const sampleUrl = serviceUrl('viewer', `/api/atlas/sample?${at}`);
 		const sample = answerEntry(
 			'atlas-sample',
@@ -73,8 +74,16 @@ export function atlasChunk(dataset: string, space: string) {
 	};
 }
 
-/** Which declared spaces are built, read for `space`'s row count too. */
-export const atlasStatus = query(AtlasInput, ({ space }) => getAtlasStatus(space));
+const atlasStatusAt = query(
+	v.object({ dataset: v.string(), space: v.string(), at: v.string() }),
+	({ space }) => getAtlasStatus(space),
+);
+forgetOtherVersions(atlasStatusAt, (input) => input);
+
+/** Which declared spaces are built, read for `space`'s row count too, at the versions the page reads `dataset` at
+ *  (`./reading.ts`): a page read again at newer versions reads it again. */
+export const atlasStatus = ({ dataset, space }: { dataset: string; space: string }) =>
+	atlasStatusAt({ dataset, space, at: reading.at(dataset) });
 
 /** The rows of the points whose stable row ids are `rowids` (the viewer answers at most 1000), as columns. */
 export function atlasRows(rowids: number[]): Promise<Rows> {

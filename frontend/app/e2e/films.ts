@@ -110,7 +110,7 @@ export async function serveTestFilm(
 		});
 	});
 	if (lifetime !== undefined)
-		await page.route('**/api/viewer/api/signed-media', async (route) => {
+		await page.route(/\/api\/viewer\/api\/signed-media(\?.*)?$/, async (route) => {
 			const answer = await route.fetch();
 			const signed = (await answer.json()) as { urls: Record<string, unknown>[] };
 			const at = Date.parse(answer.headers()['date'] ?? '') / 1000;

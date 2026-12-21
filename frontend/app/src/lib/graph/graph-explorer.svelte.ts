@@ -25,10 +25,10 @@ import {
 import { activeView } from '@workbench/explorer-api/descriptor';
 import { graphEntity, graphMatches, graphSubgraph, runCypher } from '#lib/api/graph.api.ts';
 import { reading } from '#lib/api/reading.ts';
+import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 import { timed, timedRead } from '#lib/reads.svelte.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
-import { failureText } from '#lib/failure.ts';
 import { fitOf, layoutGraph } from './force-layout.ts';
 
 export type GraphView = 'graph' | 'table' | 'json';
@@ -42,7 +42,7 @@ class GraphExplorer {
 	view = $state<GraphView>('graph');
 	loading = $state(false);
 	/** Why the last subgraph or entity could not be read. */
-	failure = $state<{ what: string; detail: string } | null>(null);
+	failure = $state.raw<{ what: string; error: unknown } | null>(null);
 
 	searchQ = $state('');
 	matches = $state.raw<GraphMatch[]>([]);
@@ -164,7 +164,7 @@ class GraphExplorer {
 			this.#layout(sub.nodes, sub.edges);
 		} catch (err) {
 			if (mine === this.#loadSeq)
-				this.failure = { what: 'The graph could not be loaded.', detail: failureText(err) };
+				this.failure = { what: 'The graph could not be loaded.', error: err };
 		} finally {
 			if (mine === this.#loadSeq) this.loading = false;
 		}
@@ -202,7 +202,7 @@ class GraphExplorer {
 			if (filter && d.entity) this.#searchFor(d.entity.name);
 		} catch (err) {
 			if (mine === this.#loadSeq)
-				this.failure = { what: 'This entity could not be loaded.', detail: failureText(err) };
+				this.failure = { what: 'This entity could not be loaded.', error: err };
 		} finally {
 			if (mine === this.#loadSeq) this.loading = false;
 		}
@@ -297,10 +297,13 @@ class GraphExplorer {
 					this.matches = r.matches;
 					this.dropdownOpen = true;
 				},
-				() => {
+				(err: unknown) => {
 					if (this.searchQ.trim() !== q || this.dataset !== dataset) return;
 					this.matches = [];
 					this.dropdownOpen = false;
+					// A version gone is the page's to read again: the panel says so with its Refresh, where no match would.
+					if (isVersionGone(err))
+						this.failure = { what: 'The entities could not be searched.', error: err };
 				},
 			);
 		}, 250);

@@ -34,11 +34,12 @@ from search.services.similar import SimilarSpec, drop_seed, key_predicate, seed_
 from search.services.spec import PostSearchSpec, SearchMode, SearchSpec
 from search.services.target import resolve_target
 from workbench.arrow_answers import arrow_answer
-from workbench.exceptions import DomainError, ValidationError
+from workbench.exceptions import DomainError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, compacted, keyed_reads, merged, moment_free, not_modified, table_bytes
 from workbench.lancekit.capability_tables import TOPIC_FILTER
 from workbench.lancekit.nearest import vector_search
+from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.registry import DatasetHandle
 from workbench.media.state import AppState, dataset_handle
 
@@ -149,13 +150,14 @@ def search_get(
     get_reranker: RerankerFactoryDep,
     # FAN-OUT: `?corpus=a&corpus=b`. Each corpus is read as the caller, and one the lakehouse refuses is skipped.
     corpus: FanOut = None,
+    at: AtParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """The hits, one Arrow IPC stream of the rows as read, with their tables' own types (`docs/design/data-path.md` §5),
     tagged by the versions of the tables read and the question (`workbench.lancekit.answers`): the same search after no
     commit is answered ``304``."""
     spec = _spec_from_query(request)
-    hits = _search_rows(caller, request, state, get_embedder, get_reranker, corpus, spec, if_none_match)
+    hits = _search_rows(caller, request, state, get_embedder, get_reranker, corpus, at, spec, if_none_match)
     return hits if isinstance(hits, Response) else _answered(hits, if_none_match)
 
 
@@ -166,14 +168,17 @@ def _search_rows(
     get_embedder: Any,
     get_reranker: Any,
     corpus: list[str] | None,
+    at: list[str] | None,
     spec: SearchSpec,
     if_none_match: str | None,
 ) -> _Hits | Response:
     if corpus is not None:
+        if at:
+            raise UnprocessableError("at= names the versions of one dataset's tables, and a fan-out over corpora reads each at its latest")
         # An empty list means the caller asked to fan out and may read NONE of them: an empty result
         # is the same shorter-list answer, not an error.
         return _fused_search(state, corpus, request, spec, get_embedder, get_reranker, caller, if_none_match) if corpus else _Hits(rows=pa.table({}))
-    handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request))
+    handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at)
     filters = extract_filters(request.query_params, _filterable(handle, spec.table))
     # Empty-input short-circuit: only the topic facet triggers filter-only
     # browse (the Tree page contract); other filters without a query stay [].
@@ -295,6 +300,7 @@ async def search_post(
     image: Annotated[UploadFile | None, File()] = None,
     dataset: Annotated[str | None, Query(description="Dataset id (the configured default when omitted)")] = None,
     table: Annotated[str | None, Query(description="Searchable table name (the corpus default when omitted)")] = None,
+    at: AtParam = None,
 ) -> Response:
     """The same hits as the GET for a query that carries an image, one Arrow IPC stream of rows, kept in the pod's answers
     as the GET's are. Untagged: a browser revalidates no POST."""
@@ -306,7 +312,7 @@ async def search_post(
         if len(image_bytes) > _MAX_IMAGE_BYTES:
             raise ValidationError(f"image upload exceeds {_MAX_IMAGE_BYTES // (1024 * 1024)} MB")
     # First resolution opens the Lance DB (blocking IO) — keep the loop free.
-    handle = await run_in_threadpool(lambda: dataset_handle(state, dataset, caller, known_revision=_known_revision(request)))
+    handle = await run_in_threadpool(lambda: dataset_handle(state, dataset, caller, known_revision=_known_revision(request), at=at))
     form = await request.form()  # already parsed by FastAPI; cached by Starlette
     form_values = {k: v for k, v in form.items() if isinstance(v, str)}
     filters = extract_filters(form_values, _filterable(handle, table))
@@ -326,9 +332,8 @@ async def search_post(
     return arrow_answer(await run_in_threadpool(_hits), headers=UNKEPT)
 
 
-def _run_similar(state: AppState, spec: SimilarSpec, dataset: str | None, table: str | None, caller: LakehouseCaller) -> pa.Table:
+def _run_similar(state: AppState, spec: SimilarSpec, handle: DatasetHandle, table: str | None) -> pa.Table:
     """The whole "more like this" path, off the event loop (every call below is blocking Lance IO)."""
-    handle = dataset_handle(state, dataset, caller)
     target = resolve_target(handle, table)
 
     # WHICH vector space. A named one must exist — falling back to the default would answer a
@@ -380,6 +385,7 @@ async def search_similar(
     where: Annotated[str | None, Query(description="Raw SQL filter, ANDed")] = None,
     dataset: Annotated[str | None, Query(description="Dataset id (the configured default when omitted)")] = None,
     table: Annotated[str | None, Query(description="Searchable table name (the corpus default when omitted)")] = None,
+    at: AtParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """ "More like this" — the k nearest rows to one the caller already has, as one Arrow IPC stream of hits (the
@@ -400,7 +406,7 @@ async def search_similar(
     spec = SimilarSpec(key=key, n=n, space=space, where=where)
 
     def _similar() -> _Hits | Response:
-        handle = dataset_handle(state, dataset, caller)
+        handle = dataset_handle(state, dataset, caller, at=at)
         tables = searched_tables(handle, table)
         tagged_key = None
         if tables:
@@ -409,7 +415,7 @@ async def search_similar(
             tagged_key = moment_free(answer_key, spec.where)
         if (unchanged := not_modified(tagged_key, if_none_match)) is not None:
             return unchanged
-        rows = state.answers.get_or_build(tagged_key, lambda: compacted(_run_similar(state, spec, dataset, table, caller)), table_bytes)
+        rows = state.answers.get_or_build(tagged_key, lambda: compacted(_run_similar(state, spec, handle, table)), table_bytes)
         return _Hits(rows=rows, key=tagged_key)
 
     hits = await run_in_threadpool(_similar)

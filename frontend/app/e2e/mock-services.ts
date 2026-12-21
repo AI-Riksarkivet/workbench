@@ -18,8 +18,13 @@
 // can say each call it caused carried a valid proof. `POST /api/viewer/__fault?sub=<sub>&path=<path>&kind=`
 // makes one door fail (`fail`), answer that nothing is built there yet (`unbuilt`) or answer 2.5 s late
 // (`slow`), for that person only;
-// `clear` puts it back. `POST /api/viewer/__write?sub=<sub>&dataset=<id>&table=<table>&version=<n>` writes a table again,
-// for that person's reads alone, on the plain table or a described dataset: its latest version
+// `clear` puts it back. `POST /api/viewer/__cleanup?sub=<sub>&dataset=<id>&table=<table>&below=<n>` removes that
+// person's versions of a table below n: a read naming one (`at=<table>@<version>@<commit time>`) is refused 410 `version-gone`, as the
+// viewer and search refuse it (`workbench.lancekit.read_at`). A read of the letters' documents names the version it reads
+// at, and a person's write of `documents` adds a letter from that version on, so a page reading the older one lists none.
+// `POST /api/viewer/__write?sub=<sub>&dataset=<id>&table=<table>&version=<n>[&made=<m>]` writes a table again,
+// for that person's reads alone, on the plain table or a described dataset: its latest version (with `made`,
+// that of the m-th table made again under its name, so a read naming an earlier one's version is refused 410)
 // (`GET /api/datasets/{id}/versions`) says version n, and so do its facts and descriptor read with `?latest=true`; read
 // without it they answer the versions that person's open of the dataset holds, as the viewer does (a dataset first read
 // is opened at its latest, `heldTables`). `POST /api/viewer/__replica?sub=<sub>` has a second viewer replica answer that
@@ -105,6 +110,7 @@ import {
 	type Fault,
 } from './mock-projects';
 import { MOCK_ANNOTATOR_PORT, MOCK_OIDC_PORT, MOCK_SEARCH_PORT, MOCK_VIEWER_PORT } from './ports';
+import { tableAt, versionAt, type TableAt } from './table-at';
 
 /** One call as a service saw it. */
 export interface Call {
@@ -370,7 +376,7 @@ const DOCS: Doc[] = [
 const table = (name: string, rows: number, version: number, columns: string[]) => ({
 	name,
 	row_count: rows,
-	version,
+	...tableAt(version),
 	columns: columns.map((column) => ({ name: column, arrow_type: 'string', nullable: true })),
 	indexes: [],
 });
@@ -576,7 +582,7 @@ const PLAIN_FACTS = {
 		[PLAIN_TABLE]: {
 			name: PLAIN_TABLE,
 			row_count: PLAIN_ROWS.length,
-			version: 3,
+			...tableAt(3),
 			columns: PLAIN_COLUMNS.map((c) => ({
 				name: c.name,
 				arrow_type: c.arrow_type,
@@ -642,7 +648,7 @@ function plainAnswer(
 	const envelope = {
 		table: PLAIN_TABLE,
 		qualified: `${PLAIN_ID}$${PLAIN_TABLE}`,
-		version: 3,
+		...tableAt(3),
 		columns: PLAIN_COLUMNS,
 		max_offset: 100_000,
 		unread: detail ? [] : ['embedding'],
@@ -728,7 +734,7 @@ function plainProfile(): unknown {
 			refers_to: {},
 		};
 	});
-	return { table: PLAIN_TABLE, version: 3, extent, columns: profiled };
+	return { table: PLAIN_TABLE, ...tableAt(3), extent, columns: profiled };
 }
 
 /** The atlas the plain table's vector draws: four points, coloured and labelled by the picked columns. */
@@ -919,7 +925,12 @@ type Recorded = { json: unknown } | { arrow: string } | { bytes: string };
 
 /** An answer's key: its path and its query's parameters, decoded and sorted, as the recording keys it. */
 const seededKey = (path: string, params: URLSearchParams): string =>
-	`${decodeURIComponent(path)}\u0000${JSON.stringify([...params.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
+	`${decodeURIComponent(path)}\u0000${JSON.stringify(
+		[...params.entries()]
+			// The versions a read names (`at=`) are the page's, which the recording was not read at.
+			.filter(([name]) => name !== 'at')
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+	)}`;
 
 /** The recording, written by `scripts/record_derived_answers.py` and held to the viewer by its own suite. */
 const SEEDED = new Map(
@@ -1101,7 +1112,7 @@ function spanAsked(
 }
 
 /** The table version every stand-in space's manifest is planned at. */
-const MOCK_POINTS_VERSION = 7;
+const MOCK_POINTS_VERSION = versionAt(7);
 
 /** What a sampled space's manifest says a page reads whole and holds in detail: one chunk of the stand-in's each, so
  *  the reels' thirty-two points are past it and the page holds one of their two chunks at a time. */
@@ -1153,7 +1164,7 @@ function pointsManifest(dataset: string, sampled: boolean): Uint8Array {
 			},
 			metadata: {
 				space: 'umap',
-				version: String(MOCK_POINTS_VERSION),
+				version: MOCK_POINTS_VERSION,
 				count: String(points.length),
 				whole: String(sampled ? SAMPLED_WHOLE : 1_048_576),
 				detail: String(sampled ? SAMPLED_WHOLE : 131_072),
@@ -1288,13 +1299,51 @@ const TOPICS = {
  *  a session a service no longer believes is refused at each of its doors, never at one alone. */
 /** The tables a person wrote again (`POST /__write`): the version each is at now, by dataset and table. A person's
  *  writes are theirs alone, so the specs that run beside each other read the tables as the mock declares them. */
-const written = new Map<string, Map<string, number>>();
+const written = new Map<string, Map<string, TableAt>>();
+/** The versions a person's cleanup removed (`POST /__cleanup`): each table's first version still held. */
+const cleaned = new Map<string, Map<string, number>>();
+/** How often a person made a table again under its name (`POST /__write` with `made`). */
+const remade = new Map<string, Map<string, number>>();
+
+/** The versions a read names (`at=<table>@<version>@<commit time>`, each once), by table; none where it names none. */
+function versionsNamed(url: URL): Map<string, TableAt> {
+	return new Map(
+		url.searchParams.getAll('at').map((at) => {
+			const [table = '', version = '', committed_at = ''] = at.split('@');
+			return [table, { version: Number(version), committed_at }] as const;
+		}),
+	);
+}
+
+/** The version of `table` a read of `dataset` by `sub` reads: the one it names, else the latest `sub`'s writes left. */
+function versionRead(
+	sub: string,
+	dataset: string,
+	url: URL,
+	table: string,
+	declared: number,
+): number {
+	return (
+		versionsNamed(url).get(table)?.version ??
+		written.get(sub)?.get(tableKey(dataset, table))?.version ??
+		declared
+	);
+}
+
+/** A letter the letters' documents hold from the version a person's write of them made on. */
+const WRITTEN_LETTER = {
+	doc_id: 'letter-004',
+	title: 'A letter written since',
+	collection: 'Letters',
+	mime: 'image/svg+xml',
+};
+
 /** The people whose datasets the viewer holds open for no check (`POST /__unheld`): each check answers `held` false. */
 const unheld = new Set<string>();
 const tableKey = (dataset: string, table: string): string => `${dataset}\u0000${table}`;
 
 /** `tables` (a dataset's tables as its facts name them) at the versions `sub`'s writes left them. */
-function asWritten<T extends { version: number }>(
+function asWritten<T extends TableAt>(
 	sub: string,
 	dataset: string,
 	tables: Record<string, T>,
@@ -1304,16 +1353,16 @@ function asWritten<T extends { version: number }>(
 	return Object.fromEntries(
 		Object.entries(tables).map(([name, info]) => [
 			name,
-			{ ...info, version: mine.get(tableKey(dataset, name)) ?? info.version },
+			{ ...info, ...mine.get(tableKey(dataset, name)) },
 		]),
 	);
 }
 
 /** The versions a person's open of a dataset holds its tables at, by person (and replica, `replicaOf`) and dataset:
  *  set when they first read it there and when a read asks for the latest (`?latest=true`). */
-const opened = new Map<string, Map<string, Record<string, number>>>();
+const opened = new Map<string, Map<string, Record<string, TableAt>>>();
 /** The versions each person's first read of each dataset opened it at, which a second replica holds (`__replica`). */
-const firstOpened = new Map<string, Map<string, Record<string, number>>>();
+const firstOpened = new Map<string, Map<string, Record<string, TableAt>>>();
 /** The people whose reads a second viewer replica answers (`POST /__replica`): one that holds their opens at the versions
  *  their first read of each dataset opened it at, as a replica that served them earlier and never since. */
 const onSecondReplica = new Set<string>();
@@ -1322,31 +1371,31 @@ const replicaOf = (sub: string): string => `${sub}\u0000${onSecondReplica.has(su
 /** `tables` as `sub`'s read of `dataset` answers them: at the versions the answering replica's open holds, as the
  *  viewer answers a read that does not ask for the latest; a dataset it holds no open of (none read yet, or under
  *  `__unheld`), and any read with `latest`, opens it at the versions `sub`'s writes left. */
-function heldTables<T extends { version: number }>(
+function heldTables<T extends TableAt>(
 	sub: string,
 	dataset: string,
 	tables: Record<string, T>,
 	latest: boolean,
 ): Record<string, T> {
-	const mine = opened.get(replicaOf(sub)) ?? new Map<string, Record<string, number>>();
+	const mine = opened.get(replicaOf(sub)) ?? new Map<string, Record<string, TableAt>>();
 	opened.set(replicaOf(sub), mine);
 	const held = mine.get(dataset);
 	if (held === undefined || latest || unheld.has(sub)) {
 		const now = asWritten(sub, dataset, tables);
 		const versions = Object.fromEntries(
-			Object.entries(now).map(([name, info]) => [name, info.version]),
+			Object.entries(now).map(([name, { version, committed_at }]) => [
+				name,
+				{ version, committed_at },
+			]),
 		);
 		mine.set(dataset, versions);
-		const first = firstOpened.get(sub) ?? new Map<string, Record<string, number>>();
+		const first = firstOpened.get(sub) ?? new Map<string, Record<string, TableAt>>();
 		if (!first.has(dataset)) first.set(dataset, versions);
 		firstOpened.set(sub, first);
 		return now;
 	}
 	return Object.fromEntries(
-		Object.entries(tables).map(([name, info]) => [
-			name,
-			{ ...info, version: held[name] ?? info.version },
-		]),
+		Object.entries(tables).map(([name, info]) => [name, { ...info, ...held[name] }]),
 	);
 }
 
@@ -1410,6 +1459,37 @@ const listingPage = (total: number, page: number, size: number) => {
 	return { total, page, page_size: size, pages, has_next: page < pages, has_prev: page > 1 };
 };
 
+/** The refusal of a read of `dataset` by `sub` naming a version that person's cleanup removed (`__cleanup`), as the
+ *  viewer and search answer it; none where it names none. */
+function goneOf(sub: string, dataset: string, url: URL): Response | null {
+	for (const [table, { version, committed_at }] of versionsNamed(url)) {
+		const below = cleaned.get(sub)?.get(tableKey(dataset, table));
+		const made = remade.get(sub)?.get(tableKey(dataset, table)) ?? 0;
+		const another = made > 0 && committed_at !== tableAt(version, made).committed_at;
+		if (another || (below !== undefined && version < below)) {
+			return new Response(
+				JSON.stringify({
+					type: 'about:blank#version-gone',
+					title: 'Gone',
+					status: 410,
+					detail: `table '${table}' holds no version ${version} any more: ${another ? 'the table was made again' : 'cleanup removed it'}. Refresh reads the dataset at its latest versions`,
+					table,
+					version,
+				}),
+				// As the viewer's: no problem answer is kept by a browser (`workbench.middleware.ProblemNoStoreMiddleware`).
+				{
+					status: 410,
+					headers: {
+						'content-type': 'application/problem+json',
+						'cache-control': 'private, no-store',
+					},
+				},
+			);
+		}
+	}
+	return null;
+}
+
 // ── the viewer ─────────────────────────────────────────────────────────────────────────────────
 
 Bun.serve({
@@ -1425,9 +1505,21 @@ Bun.serve({
 				url.searchParams.get('dataset') ?? '',
 				url.searchParams.get('table') ?? '',
 			);
-			const mine = written.get(sub) ?? new Map<string, number>();
-			mine.set(key, Number(url.searchParams.get('version')));
+			const mine = written.get(sub) ?? new Map<string, TableAt>();
+			const made = Number(url.searchParams.get('made') ?? 0);
+			mine.set(key, tableAt(Number(url.searchParams.get('version')), made));
 			written.set(sub, mine);
+			remade.set(sub, (remade.get(sub) ?? new Map<string, number>()).set(key, made));
+			return json({ ok: true });
+		}
+		if (url.pathname === '/__cleanup' && req.method === 'POST') {
+			const sub = url.searchParams.get('sub') ?? '';
+			const mine = cleaned.get(sub) ?? new Map<string, number>();
+			mine.set(
+				tableKey(url.searchParams.get('dataset') ?? '', url.searchParams.get('table') ?? ''),
+				Number(url.searchParams.get('below')),
+			);
+			cleaned.set(sub, mine);
 			return json({ ok: true });
 		}
 		if (url.pathname === '/__replica' && req.method === 'POST') {
@@ -1672,7 +1764,7 @@ Bun.serve({
 			const recorded = SEEDED.get(
 				seededKey(`/api/datasets/${encodeURIComponent(id)}`, new URLSearchParams()),
 			);
-			const tables: Record<string, { version: number }> | null =
+			const tables: Record<string, TableAt> | null =
 				id === PLAIN_ID
 					? asWritten(who.sub, id, PLAIN_FACTS.tables)
 					: id === FILMS_ID
@@ -1680,7 +1772,7 @@ Bun.serve({
 						: isDataset(id)
 							? asWritten(who.sub, id, DATASETS[id].tables)
 							: recorded && 'json' in recorded
-								? (recorded.json as { tables: Record<string, { version: number }> }).tables
+								? (recorded.json as { tables: Record<string, TableAt> }).tables
 								: null;
 			if (tables === null) {
 				ok(404);
@@ -1691,10 +1783,14 @@ Bun.serve({
 				return json({ tables: {}, unchecked: {}, held: false }, 200, {
 					'cache-control': 'no-store',
 				});
-			const at = (version: number) => ({ version, committed_at: '2026-12-20T09:00:00Z' });
 			return json(
 				{
-					tables: Object.fromEntries(Object.entries(tables).map(([n, t]) => [n, at(t.version)])),
+					tables: Object.fromEntries(
+						Object.entries(tables).map(([n, { version, committed_at }]) => [
+							n,
+							{ version, committed_at },
+						]),
+					),
 					unchecked: {},
 					held: true,
 				},
@@ -1751,7 +1847,7 @@ Bun.serve({
 				return json({ detail: `unknown dataset ${id}` }, 404);
 			}
 			ok(200);
-			const tables = Object.entries(DATASETS[id].tables).map(
+			const tables = Object.entries(asWritten(who.sub, id, DATASETS[id].tables)).map(
 				([name, t]) =>
 					[
 						name,
@@ -1761,7 +1857,7 @@ Bun.serve({
 			return json({
 				facts: {
 					stamped: true,
-					tables: asWritten(who.sub, id, Object.fromEntries(tables)),
+					tables: Object.fromEntries(tables),
 					capabilities: DATASETS[id].capabilities,
 					problem: null,
 					unreadable: {},
@@ -1859,6 +1955,7 @@ Bun.serve({
 								table: info.name,
 								qualified: `${FILMS_ID}$${info.name}`,
 								version: info.version,
+								committed_at: info.committed_at,
 								columns,
 								total: 0,
 								offset: 0,
@@ -1942,13 +2039,25 @@ Bun.serve({
 				ok(404);
 				return json({ detail: `unknown dataset ${id}` }, 404);
 			}
+			const gone = goneOf(who.sub, id, url);
+			if (gone) {
+				ok(410);
+				return gone;
+			}
 			ok(200);
 			const latest = url.searchParams.get('latest') === 'true';
-			return json({
-				id,
-				tables: heldTables(who.sub, id, DATASETS[id].tables, latest),
-				declared: DATASETS[id].declared,
-			});
+			const named = versionsNamed(url);
+			// At the versions the read names (its page's), else at those the reader's open holds.
+			const tables =
+				named.size > 0
+					? Object.fromEntries(
+							Object.entries(DATASETS[id].tables).map(([name, info]) => [
+								name,
+								{ ...info, ...named.get(name) },
+							]),
+						)
+					: heldTables(who.sub, id, DATASETS[id].tables, latest);
+			return json({ id, tables, declared: DATASETS[id].declared });
 		}
 		if (url.pathname === '/api/signed-media' && req.method === 'POST') {
 			if (faultOf(who.sub, url.pathname) === 'fail') {
@@ -2016,6 +2125,13 @@ Bun.serve({
 			);
 		}
 		const dataset = url.searchParams.get('dataset');
+		if (dataset !== null) {
+			const gone = goneOf(who.sub, dataset, url);
+			if (gone) {
+				ok(410);
+				return gone;
+			}
+		}
 		if (url.pathname === '/api/health' && req.method === 'GET') {
 			ok(200);
 			return json({
@@ -2042,10 +2158,21 @@ Bun.serve({
 			}
 			const page = Number(url.searchParams.get('page') ?? 1);
 			const perPage = Number(url.searchParams.get('per_page') ?? 24);
+			const letters = DOCS.map(({ doc_id, title, collection, mime }) => ({
+				doc_id,
+				title,
+				collection,
+				mime,
+			}));
+			// A person's write of the documents adds a letter from its version on.
+			const since = written.get(who.sub)?.get(tableKey('lake~acme$letters', 'documents'));
 			const docs =
-				dataset === 'lake~acme$letters'
-					? DOCS.map(({ doc_id, title, collection, mime }) => ({ doc_id, title, collection, mime }))
-					: [];
+				dataset !== 'lake~acme$letters'
+					? []
+					: since !== undefined &&
+						  versionRead(who.sub, dataset, url, 'documents', 3) >= since.version
+						? [...letters, WRITTEN_LETTER]
+						: letters;
 			ok(200);
 			// A dataset with no document answers no column and no row, with its page.
 			return arrow(
@@ -2486,7 +2613,7 @@ Bun.serve({
 			}
 			const sample = url.pathname === '/api/atlas/sample';
 			// A sample is read at the version the manifest was planned at, which the page names.
-			if (sample && url.searchParams.get('version') !== String(MOCK_POINTS_VERSION)) {
+			if (sample && url.searchParams.get('version') !== MOCK_POINTS_VERSION) {
 				ok(422);
 				return json({ detail: 'the sample is read at the version its manifest names' }, 422);
 			}
@@ -2515,6 +2642,11 @@ Bun.serve({
 		const ok = (status: number): void =>
 			record(who.sub, { service: 'search', method: req.method, path: url.pathname, status });
 		if (url.pathname === '/api/search' && req.method === 'GET') {
+			const gone = goneOf(who.sub, url.searchParams.get('dataset') ?? '', url);
+			if (gone) {
+				ok(410);
+				return gone;
+			}
 			if (!isDataset(url.searchParams.get('dataset'))) {
 				ok(404);
 				return json({ detail: 'unknown dataset' }, 404);

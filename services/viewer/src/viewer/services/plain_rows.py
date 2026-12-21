@@ -27,7 +27,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from lance import FieldStatistics
 from lance.dataset import ColumnOrdering
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from viewer.api.v1.endpoints.pages import sniff_media_type
 from workbench.arrow_answers import compute, take_matching, with_metadata
@@ -36,7 +36,8 @@ from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.blob_reads import MediaFileMissing, MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.confined import OutsideDeclaredMedia
-from workbench.lancekit.introspect import TableInfo, is_text_type
+from workbench.lancekit.introspect import TableAt, TableInfo, committed_at, is_text_type
+from workbench.lancekit.read_at import VersionAt, checkout
 from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
@@ -92,7 +93,7 @@ SORT_IO_BUFFER_BYTES: Final = 32 * 1024 * 1024
 SORT_BATCH_BYTES: Final = 4 * 1024 * 1024
 #: How many (table, version, column) decoded widths one process keeps.
 WIDTHS_KEPT: Final = 1024
-_widths: OrderedDict[tuple[str, int, str], int] = OrderedDict()
+_widths: OrderedDict[tuple[str, TableAt, str], int] = OrderedDict()
 _widths_lock = threading.Lock()
 #: How many leading bytes name a binary cell's media type (`pages.sniff_media_type`).
 SNIFF_BYTES: Final = 12
@@ -151,6 +152,8 @@ class RowsPage(BaseModel):
     #: The table's qualified name (``<source>~<namespace>$<table>``), which a signed media item names a cell's table by.
     qualified: str
     version: int
+    #: When that version was committed, which with its number names it (`workbench.lancekit.introspect.TableAt`).
+    committed_at: AwareDatetime
     columns: list[ColumnView]
     #: How many rows the page is cut from: the table's (or a search's hits, at most :data:`MAX_HITS`).
     total: int
@@ -172,7 +175,7 @@ class RowsQuery(BaseModel):
     near: int | None = Field(default=None, ge=0)
     vector: str | None = None
     #: The version the page reads; unset, the latest.
-    version: int | None = Field(default=None, ge=1)
+    version: VersionAt | None = None
 
 
 def column_kind(field: pa.Field) -> ColumnKind:
@@ -337,21 +340,15 @@ def _answer(table: pa.Table, page: RowsPage, projection: dict[str, str], **more:
     return with_metadata(table, page={**page.model_dump(mode="json"), "unread": unread, **more})
 
 
-def at_version(ds: lance.LanceDataset, version: int | None) -> lance.LanceDataset:
-    """``ds`` at ``version`` (its own when none is named).
+def at_version(ds: lance.LanceDataset, table: str, version: str | None) -> lance.LanceDataset:
+    """``ds``, an open of the table as it is now, at ``version`` (`workbench.lancekit.read_at.VersionAt`; its own when
+    none is named).
 
     Raises:
-        NotFoundError: The table holds no such version: pylance 13.0.0 raises an ``OSError`` saying the version's
-            manifest "was not found" (measured 2026-11-16), which is the caller's miss, not the server's fault.
+        VersionGoneError: The table holds that version no more, cleaned up or made again
+            (`workbench.lancekit.read_at.checkout`): a 410, which a page answers with the status bar's Refresh.
     """
-    if version is None or version == int(ds.version):
-        return ds
-    try:
-        return ds.checkout_version(version)
-    except OSError as exc:
-        if "not found" not in str(exc).lower():
-            raise
-        raise NotFoundError(f"the table holds no version {version}") from exc
+    return ds if version is None else checkout(ds, table, TableAt.parse(version))
 
 
 def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: RowsQuery, sort_slots: BuildSlots) -> pa.Table:
@@ -373,7 +370,16 @@ def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: Ro
     """
     columns = columns_of(ds.schema, info)
     projection = _projection(columns, chars=PAGE_CHARS, vectors=False)
-    page = RowsPage(table=info.name, qualified=qualified, version=int(ds.version), columns=columns, total=0, offset=query.offset, limit=query.limit)
+    page = RowsPage(
+        table=info.name,
+        qualified=qualified,
+        version=int(ds.version),
+        committed_at=committed_at(ds),
+        columns=columns,
+        total=0,
+        offset=query.offset,
+        limit=query.limit,
+    )
     if query.q is not None:
         searchable = [c for c in columns if c.text_search]
         target = _named(columns, query.column, "search") if query.column else (searchable[0] if searchable else None)
@@ -461,7 +467,7 @@ def _require_sort_within(ds: lance.LanceDataset, name: str, rows: int, query: Ro
 def decoded_width(ds: lance.LanceDataset, name: str, rows: int) -> int:
     """The bytes Arrow holds per value of column ``name`` once decoded, from :data:`SORT_SAMPLE_ROWS` evenly spaced rows
     (one take), kept per table version and column for the process (a version's values never change)."""
-    key = (ds.uri, int(ds.version), name)
+    key = (ds.uri, TableAt.of(ds), name)
     with _widths_lock:
         if (kept := _widths.get(key)) is not None:
             _widths.move_to_end(key)
@@ -482,7 +488,16 @@ def page_of_rowids(ds: lance.LanceDataset, info: TableInfo, qualified: str, rowi
     """One page of the rows ``rowids`` name, in that order: what a view's node lists, read through the plain rows' own
     projection; ``more`` joins the metadata's ``page``."""
     columns = columns_of(ds.schema, info)
-    page = RowsPage(table=info.name, qualified=qualified, version=int(ds.version), columns=columns, total=len(rowids), offset=offset, limit=limit)
+    page = RowsPage(
+        table=info.name,
+        qualified=qualified,
+        version=int(ds.version),
+        committed_at=committed_at(ds),
+        columns=columns,
+        total=len(rowids),
+        offset=offset,
+        limit=limit,
+    )
     projection = _projection(columns, chars=PAGE_CHARS, vectors=False)
     return _answer(_by_rowid(ds, columns, projection, rowids.slice(offset, limit)), page, projection, **more)
 
@@ -531,7 +546,7 @@ def read_row(ds: lance.LanceDataset, info: TableInfo, qualified: str, rowid: int
             blob.close()
         if sniffed != "application/octet-stream":
             media[column.name] = sniffed
-    page = RowsPage(table=info.name, qualified=qualified, version=int(ds.version), columns=columns, total=1, offset=0, limit=1)
+    page = RowsPage(table=info.name, qualified=qualified, version=int(ds.version), committed_at=committed_at(ds), columns=columns, total=1, offset=0, limit=1)
     return with_metadata(_answer(found, page, projection), media=media)
 
 

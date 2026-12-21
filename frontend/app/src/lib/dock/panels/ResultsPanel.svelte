@@ -24,7 +24,6 @@
 		Loader2,
 		Minus,
 		Plus,
-		RefreshCw,
 		SearchX,
 		Table as TableIcon,
 	} from '@lucide/svelte';
@@ -56,6 +55,8 @@
 		persistTablePrefs,
 	} from '#lib/explore/table-columns.ts';
 	import { hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
+	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
+	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 
 	const ds = activeView();
 	/** A dataset that declares no search is browsed only: no search bar is offered for it. */
@@ -392,15 +393,6 @@
 	{#if explore.layout === 'grid' && fit.stage('results-per-row') > 0}
 		<div class="px-2 py-1">{@render perRow()}</div>
 	{/if}
-	<Button
-		variant="ghost"
-		size="xs"
-		title="Read the results again: rows written since appear"
-		disabled={explore.loadingHits}
-		onclick={() => void explore.refresh()}
-	>
-		<RefreshCw /> Refresh
-	</Button>
 	{#if searchable}
 		<SavedViews spec={explore.spec} onapply={(next) => explore.apply(next)} />
 		<SearchSettings
@@ -496,7 +488,9 @@
 			</p>
 		{/if}
 		{#if browsingDocuments}
-			{#if documents?.error && !documents.current}
+			{#if documents?.error && !documents.current && isVersionGone(documents.error)}
+				<VersionGoneNote />
+			{:else if documents?.error && !documents.current}
 				<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
 					<p class="text-destructive" role="alert">
 						The documents could not be read: {message(documents.error)}
@@ -605,6 +599,8 @@
 					{/each}
 				</ul>
 			{/if}
+		{:else if browseRows && browseRows.error && !browseRows.current && isVersionGone(browseRows.error)}
+			<VersionGoneNote />
 		{:else if browseRows && browseRows.error && !browseRows.current}
 			<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
 				<p class="text-destructive" role="alert">
@@ -627,6 +623,8 @@
 				<Loader2 class="mr-2 size-4 animate-spin" />
 				{explore.mapSelection ? 'Reading the selection…' : 'Searching…'}
 			</div>
+		{:else if explore.error && hits.length === 0 && isVersionGone(explore.failure)}
+			<VersionGoneNote />
 		{:else if explore.error && hits.length === 0}
 			<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
 				<p class="text-destructive" role="alert">Search failed: {explore.error}</p>

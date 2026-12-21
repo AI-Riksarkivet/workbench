@@ -20,6 +20,7 @@ from lance_namespace import ServiceUnavailableError as NsServiceUnavailableError
 from workbench.app import make_service_app
 from workbench.context import DiagnosticFormatter
 from workbench.exceptions import ServiceUnavailableError, register_handlers
+from workbench.lancekit.read_at import VersionGoneError
 
 
 def _client(app: FastAPI) -> TestClient:
@@ -131,3 +132,21 @@ def test_a_refusal_the_code_chose_is_one_line_and_a_fault_keeps_its_traceback(
     one_line = [DiagnosticFormatter("%(levelname)s %(name)s — %(message)s").format(record) for record in records if record.exc_info is None]
     assert [("\n" in line, FORGING_DETAIL in line) for line in one_line] == ([] if logged[2] else [(False, False)])
     assert response.status_code >= 500
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(VersionGoneError("documents", 3), id="a refusal the code chose"),
+        pytest.param(NsServiceUnavailableError("authorization service unavailable"), id="a source's own refusal"),
+        pytest.param(RuntimeError("a fault"), id="a fault"),
+        pytest.param(OSError("LanceError(IO): error sending request for url"), id="a store outage"),
+    ],
+)
+def test_no_problem_answer_is_kept_by_a_browser_or_a_cache(exc: Exception) -> None:
+    """A refusal is the answer to one person's request at one moment: a browser that kept it would serve it for a later
+    load, another person's included, with no request."""
+    response = _client(_factory_app(exc)).get("/raise")
+
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.headers["cache-control"] == "private, no-store"

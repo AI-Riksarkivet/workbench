@@ -836,7 +836,7 @@ test('a read the link cannot be signed again for says so on the stage, and the e
 	await signIn(context, person('Annotator'));
 	const served = await open(page, 'jump.mp4', '1/30', 256 * 1024);
 	served.expire();
-	await page.route('**/api/viewer/api/signed-media', (route) =>
+	await page.route(/\/api\/viewer\/api\/signed-media(\?.*)?$/, (route) =>
 		route.fulfill({ status: 503, json: { detail: 'the viewer could not sign the media' } }),
 	);
 	for (let i = 0; i < 30; i += 1) await page.keyboard.press('Shift+ArrowRight');

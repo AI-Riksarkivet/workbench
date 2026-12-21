@@ -18,6 +18,7 @@
 	import { plainPanes } from '#lib/explore/pane-capabilities.ts';
 	import { cellText, DETAIL_CHARS } from '#lib/plain/cells.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
+	import { writtenVersion } from '#lib/api/reading.ts';
 
 	const facts = $derived(plain.facts);
 	const opened = $derived(plain.opened);
@@ -27,22 +28,20 @@
 					dataset: facts.id,
 					table: opened.table,
 					rowid: opened.rowid,
-					version: opened.version,
+					version: writtenVersion(opened),
 				})
 			: null,
 	);
 	const row = $derived(read?.current ?? null);
 	// The columns' kinds come from the page the row was opened from, which is held by the same read.
-	const tableVersion = $derived(
-		facts && plain.table ? (facts.tables[plain.table]?.version ?? null) : null,
-	);
+	const info = $derived(facts && plain.table ? (facts.tables[plain.table] ?? null) : null);
 	const columns = $derived(
-		facts && plain.table && tableVersion !== null
+		facts && plain.table && info
 			? (tableRows({
 					dataset: facts.id,
 					table: plain.table,
 					rows: $state.snapshot(plain.rows),
-					version: tableVersion,
+					version: writtenVersion(info),
 				}).current?.columns ?? [])
 			: [],
 	);
@@ -65,7 +64,7 @@
 			table: opened.qualified,
 			column,
 			row: opened.rowid,
-			version: opened.version,
+			version: writtenVersion(opened),
 		});
 		return link?.url ?? null;
 	}

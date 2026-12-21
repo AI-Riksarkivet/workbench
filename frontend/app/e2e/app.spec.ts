@@ -318,7 +318,7 @@ test('a viewer that cannot be reached is told apart from a dataset that does not
 	);
 	await signIn(context, person('Barbara'));
 	// The edge's answer for a service it cannot reach.
-	await page.route('**/api/viewer/api/datasets/*/descriptor', (route) =>
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, (route) =>
 		route.fulfill({
 			status: 502,
 			contentType: 'application/problem+json',
@@ -336,7 +336,7 @@ test('a viewer that cannot be reached is told apart from a dataset that does not
 	);
 	await expect(page.getByText('that you can see')).toHaveCount(0);
 
-	await page.unroute('**/api/viewer/api/datasets/*/descriptor');
+	await page.unroute(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/);
 	await page.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByRole('region', { name: 'Player' })).toBeVisible();
 });

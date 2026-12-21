@@ -83,6 +83,8 @@ const TableInfo = v.object({
 	name: v.string(),
 	row_count: v.number(),
 	version: v.number(),
+	/** When that version was committed, which with its number names it (`TableAt`, `./reading.ts`). */
+	committed_at: v.string(),
 	columns: v.array(ColumnInfo),
 	indexes: v.array(
 		v.object({ name: v.string(), index_type: v.string(), columns: v.array(v.string()) }),
@@ -140,6 +142,7 @@ const PageMeta = v.looseObject({
 	table: v.string(),
 	qualified: v.string(),
 	version: v.number(),
+	committed_at: v.string(),
 	columns: v.array(ColumnView),
 	total: v.number(),
 	offset: v.number(),
@@ -155,6 +158,7 @@ export interface PlainPage {
 	table: string;
 	qualified: string;
 	version: number;
+	committed_at: string;
 	columns: ColumnView[];
 	total: number;
 	offset: number;
@@ -185,6 +189,7 @@ function plainPage(rows: Rows): PlainPage {
 		table: meta.table,
 		qualified: meta.qualified,
 		version: meta.version,
+		committed_at: meta.committed_at,
 		columns: meta.columns,
 		total: meta.total,
 		offset: meta.offset,
@@ -323,10 +328,11 @@ export const tableRows = stored(
 		dataset: string;
 		table: string;
 		rows: RowsQuery;
-		version: number;
+		/** The version as a read names it (`writtenVersion`). */
+		version: string;
 	}) => {
 		const params = rowsParams(rows);
-		params.set('version', String(version));
+		params.set('version', version);
 		const url = serviceUrl(
 			'viewer',
 			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows?${params}`,
@@ -347,11 +353,11 @@ export const tableRow = stored(
 		dataset: string;
 		table: string;
 		rowid: number;
-		version: number;
+		version: string;
 	}) => {
 		const url = serviceUrl(
 			'viewer',
-			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows/${rowid}?version=${version}`,
+			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows/${rowid}?version=${encodeURIComponent(version)}`,
 		);
 		const entry = answerEntry('table-row', url, orFail(await readBytes(url, 'the viewer')));
 		return entry.derive('table-row', () => {

@@ -45,7 +45,7 @@ import lance
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from viewer.core.config import DERIVED_BUILD_BYTES
 from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnKind, ColumnView, cut_text, quote_column
@@ -53,6 +53,8 @@ from workbench.arrow_answers import arrow_body, dictionary_encoded, part
 from workbench.arrow_ipc import decode_arrow_body, encode_arrow_stream
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.answers import compacted
+from workbench.lancekit.introspect import committed_at
+from workbench.lancekit.read_at import VersionAt
 from workbench.media.memory import MiB
 
 
@@ -406,7 +408,7 @@ def bounded(body: bytes) -> bytes:
 class Picks(BaseModel):
     """What every set-up's read names besides its columns: the table version it reads (unset, the latest)."""
 
-    version: int | None = Field(default=None, ge=1)
+    version: VersionAt | None = None
 
     def cache_key(self) -> str:
         """The columns picked, as the answer is kept by: the version is the cache key's own part."""
@@ -1770,6 +1772,8 @@ class ColumnProfile(BaseModel):
 class TableProfile(BaseModel):
     table: str
     version: int
+    #: When that version was committed, which with its number names it (`workbench.lancekit.introspect.TableAt`).
+    committed_at: AwareDatetime
     extent: ReadExtent
     columns: list[ColumnProfile]
 
@@ -1822,7 +1826,7 @@ def profile_table(ds: lance.LanceDataset, columns: list[ColumnView], table_name:
             found = len(mine & theirs) / len(mine)
             if found > 0:
                 profile.refers_to[other] = round(found, 3)
-    return TableProfile(table=table_name, version=int(ds.version), extent=extent, columns=profiles)
+    return TableProfile(table=table_name, version=int(ds.version), committed_at=committed_at(ds), extent=extent, columns=profiles)
 
 
 __all__ = [

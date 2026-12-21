@@ -50,6 +50,7 @@ from workbench.arrow_answers import CLOSED_TEXT, arrow_answer, compute, constant
 from workbench.exceptions import ServiceUnavailableError
 from workbench.lancekit import capability_tables
 from workbench.lancekit.answers import UNKEPT, AnswerKey, Answers, IfNoneMatch, held_bytes, keyed_reads, not_modified, request_digest
+from workbench.lancekit.read_at import AtParam
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
 
@@ -392,9 +393,9 @@ def _not_built(*parts: str) -> Response:
 
 
 @router.get("/status", dependencies=[READS_DATASET])
-def get_status(caller: CallerDep, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None) -> GraphStatusResponse:
+def get_status(caller: CallerDep, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, at: AtParam = None) -> GraphStatusResponse:
     """Row counts for the explorer header, or ``built: false`` if the KG is absent."""
-    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
+    engine = _resources(state, dataset_handle(state, dataset, caller, at=at), slots)
     if engine is None:
         return GraphStatusResponse(built=False)
     res = engine.res
@@ -416,11 +417,11 @@ class CypherRequest(BaseModel):
 
 
 @router.post("/cypher", dependencies=[READS_DATASET])
-def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None) -> Response:
+def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, at: AtParam = None) -> Response:
     """Run arbitrary read Cypher: one Arrow IPC stream, the engine's answer as it is, ``built`` and ``error`` in the
     metadata; an invalid query, a write and a query past :data:`QUERY_SECONDS` answer no columns with their ``error``
     (HTTP 200)."""
-    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
+    engine = _resources(state, dataset_handle(state, dataset, caller, at=at), slots)
     if engine is None:
         return _not_built()
     res = engine.res
@@ -447,11 +448,11 @@ def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, slots: D
 
 @router.get("/search", dependencies=[READS_DATASET])
 def search_entities(
-    caller: CallerDep, q: str, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None
+    caller: CallerDep, q: str, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, at: AtParam = None, if_none_match: IfNoneMatch = None
 ) -> Response:
     """Entity-name substring matches (top 10 by mention count): one Arrow IPC stream of the entities' rows with their
     ``videos``, ``built`` in the metadata, tagged by the tables the engine was built over. ``q`` never hits Cypher."""
-    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
+    engine = _resources(state, dataset_handle(state, dataset, caller, at=at), slots)
     if engine is None:
         return _not_built()
     needle = q.strip().lower()
@@ -575,7 +576,13 @@ _ENTITY_PARTS: Final = (("clips", _clips), ("neighbors", _neighbors), ("cooccur"
 
 @router.get("/entity/{entity_id}", dependencies=[READS_DATASET])
 def get_entity(
-    caller: CallerDep, entity_id: str, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None
+    caller: CallerDep,
+    entity_id: str,
+    state: StateDep,
+    slots: DerivedSlotsDep,
+    dataset: DatasetParam = None,
+    at: AtParam = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
     """An entity's row, its clips, its relationship neighbours and its co-occurrences: four Arrow parts, ``entity`` (no
     row for an unknown or malformed id, and then no others), ``clips``, ``neighbors`` and ``cooccur``, ``built`` on the
@@ -587,7 +594,7 @@ def get_entity(
     browser asks again rather than keep it. The Cypher preset strings are corpus content pending descriptor-ization
     (they name the KG writer contract's columns, no corpus schema).
     """
-    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
+    engine = _resources(state, dataset_handle(state, dataset, caller, at=at), slots)
     if engine is None:
         return _not_built("entity", "clips", "neighbors", "cooccur")
     key, unchanged = engine.door(if_none_match, "entity", entity_id)
@@ -623,6 +630,7 @@ def get_subgraph(
     # schema never said so.
     limit: Annotated[int, Query(ge=1, le=_MAX_LIMIT)] = 150,
     dataset: DatasetParam = None,
+    at: AtParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """Nodes and edges for the force-layout view: two Arrow parts, ``nodes`` (``id``, ``name``, ``type``, ``mentions``,
@@ -633,7 +641,7 @@ def get_subgraph(
     relationship among them). With one → that entity plus its 1-hop relationship
     neighbourhood.
     """
-    engine = _resources(state, dataset_handle(state, dataset, caller), slots)
+    engine = _resources(state, dataset_handle(state, dataset, caller, at=at), slots)
     if engine is None:
         return _not_built("nodes", "edges")
     limit = max(1, min(limit, _MAX_LIMIT))

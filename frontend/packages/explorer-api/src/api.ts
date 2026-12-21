@@ -509,15 +509,22 @@ export async function listDatasets(fetcher: Fetcher = apiFetch) {
 	return asJson(r, DatasetsResponseSchema).then((d) => d.sources.flatMap((s) => s.datasets));
 }
 
-/** One dataset's descriptor, parsed and wrapped in a DatasetView: its tables at the versions the reader's open of it holds, or with `latest` at each
- *  table's latest version (`?latest=true`, a Refresh's). */
+/** One dataset's descriptor, parsed and wrapped in a DatasetView: its tables at `at` (each `<table>@<version>@<commit time>`, the
+ *  versions its page reads at), else at the versions the reader's open of it holds, or with `latest` at each table's
+ *  latest version (`?latest=true`, a Refresh's). */
 export async function getDatasetView(
 	datasetId: string,
 	isDefault: boolean,
-	{ latest = false, fetcher = apiFetch }: { latest?: boolean; fetcher?: Fetcher } = {},
+	{
+		latest = false,
+		at = [],
+		fetcher = apiFetch,
+	}: { latest?: boolean; at?: readonly string[]; fetcher?: Fetcher } = {},
 ): Promise<DatasetView> {
+	const query = new URLSearchParams(at.map((version) => ['at', version]));
+	if (latest && at.length === 0) query.set('latest', 'true');
 	const path = `/api/datasets/${encodeURIComponent(datasetId)}/descriptor`;
-	const r = await fetcher(apiUrl(latest ? `${path}?latest=true` : path));
+	const r = await fetcher(apiUrl(query.size === 0 ? path : `${path}?${query}`));
 	if (!r.ok) throw await apiErrorFrom(r);
 	// Parse directly (not via asJson) so the value keeps the schema's OUTPUT type,
 	// where `.default()`-ed fields are required — the DatasetView ctor's shape.
@@ -722,8 +729,8 @@ export interface AtlasManifest {
 	space?: string;
 	/** The rows in all: the most points the space holds (a row with no position is no point). */
 	count: number;
-	/** The table version the chunks were planned at, which its sample is read at; null where the answer names none. */
-	version: number | null;
+	/** The table version the chunks were planned at, as its sample's read names it; null where the answer names none. */
+	version: string | null;
 	chunks: ChunkRef[];
 	/** The box every chunk the manifest bounds lies in; null where it bounds none. */
 	box: Box | null;
@@ -764,7 +771,7 @@ export function atlasManifestOf(entry: Entry): AtlasManifest {
 		return {
 			...(space ? { space } : {}),
 			count: countMeta(rows, 'count', 0),
-			version: rows.meta('version') ? countMeta(rows, 'version', 0) : null,
+			version: rows.meta('version') ?? null,
 			chunks,
 			box: unionOf(chunks.map((c) => c.box)),
 			whole: countMeta(rows, 'whole', Number.MAX_SAFE_INTEGER),

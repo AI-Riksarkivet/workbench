@@ -41,6 +41,8 @@ from workbench.exceptions import ForbiddenError, ServiceUnavailableError
 from workbench.governed.secret_store import SecretStore, SecretStoreError, SecretStoreUnanswered
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.catalog import translate_catalog_errors
+from workbench.lancekit.introspect import TableAt
+from workbench.lancekit.read_at import VersionAt
 from workbench.lancekit.registry import open_at, reusable_until
 from workbench.media.memory import MemoryBudget
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
@@ -66,7 +68,9 @@ class SignedBlob(BaseModel):
     #: while they still may.
     reader: str
     table: list[str]
-    version: int
+    #: The version the cell was read at (`workbench.lancekit.introspect.TableAt.written`): the row and the column are of
+    #: that commit, so a table made again under the name serves nothing through the link.
+    version: VersionAt
     row: int
     column: str
     mime: str | None
@@ -75,7 +79,7 @@ class SignedBlob(BaseModel):
     @property
     def etag(self) -> str:
         """The strong ETag of these bytes: a table version is immutable, so (table, version, row, column) names them."""
-        digest = hashlib.sha256("\x00".join((self.source, *self.table, str(self.version), str(self.row), self.column)).encode()).hexdigest()
+        digest = hashlib.sha256("\x00".join((self.source, *self.table, self.version, str(self.row), self.column)).encode()).hexdigest()
         return f'"{digest[:32]}"'
 
 
@@ -250,11 +254,11 @@ class ServiceReads:
 
     def __init__(self, budget: MemoryBudget) -> None:
         self._lock = threading.Lock()
-        self._opens: OrderedDict[tuple[str, tuple[str, ...], int], _Open] = OrderedDict()
+        self._opens: OrderedDict[tuple[str, tuple[str, ...], str], _Open] = OrderedDict()
         #: One of the sessions the pod's memory budget counts (`ViewerSettings.own_session_count`).
         self._session = budget.own_session()
 
-    def dataset(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: int) -> lance.LanceDataset:
+    def dataset(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: str) -> lance.LanceDataset:
         """``source``'s ``table`` at ``version``, opened as ``caller`` (the viewer's own identity) on the storage options
         the catalog vends it (`workbench.lancekit.registry.open_at`)."""
         key = (source.name, tuple(table), version)
@@ -264,7 +268,7 @@ class ServiceReads:
                 self._opens.move_to_end(key)
                 return cached.ds
         with translate_catalog_errors():
-            ds = open_at(source, caller, table, version, self._session)
+            ds = open_at(source, caller, table, TableAt.parse(version), self._session)
         with self._lock:
             self._opens[key] = _Open(ds=ds, until=reusable_until(ds.initial_storage_options))
             self._opens.move_to_end(key)

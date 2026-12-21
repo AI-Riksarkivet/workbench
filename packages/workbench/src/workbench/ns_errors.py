@@ -19,7 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from workbench.exceptions import route_template
 from workbench.outage import reads_as_store_outage
-from workbench.problem import PROBLEM_JSON, problem_body
+from workbench.problem import PROBLEM_CACHE_CONTROL, PROBLEM_JSON, problem_body
 
 
 __all__ = ["install_problem_handlers", "problem_detail", "status_for"]
@@ -109,6 +109,8 @@ def _store_unavailable(log: logging.Logger, request: Request, exc: Exception) ->
         status_code=503,
         content=problem_body(ErrorCode.SERVICE_UNAVAILABLE, status=503, title="ServiceUnavailable", detail="Service Unavailable"),
         media_type=PROBLEM_JSON,
+        # Answered from the catch-all, outside the middleware that marks every other problem (`workbench.middleware`).
+        headers={"Cache-Control": PROBLEM_CACHE_CONTROL},
     )
 
 
@@ -167,4 +169,6 @@ async def _handle_unexpected_error(log: logging.Logger, request: Request, exc: E
         status_code=500,
         content=problem_body(ErrorCode.INTERNAL, status=500, title="InternalError", detail="Internal Server Error"),
         media_type=PROBLEM_JSON,
+        # Answered from the catch-all, outside the middleware that marks every other problem (`workbench.middleware`).
+        headers={"Cache-Control": PROBLEM_CACHE_CONTROL},
     )

@@ -17,6 +17,7 @@ describe('query', () => {
 	it('keeps the newest read when an older one lands after it', async () => {
 		const { read, answer } = heldRead();
 		const held = read();
+		await settle();
 		void held.refresh();
 		await settle();
 
@@ -32,6 +33,7 @@ describe('query', () => {
 	it('stays loading while the newest read is out, though an older one landed', async () => {
 		const { read, answer } = heldRead();
 		const held = read();
+		await settle();
 		void held.refresh();
 		await settle();
 
@@ -40,6 +42,37 @@ describe('query', () => {
 
 		expect(held.loading).toBe(true);
 		expect(held.current).toBeUndefined();
+	});
+});
+
+describe('a refresh of a read', () => {
+	afterEach(() => vi.useRealTimers());
+
+	it('is the one read its call started: a read asked long after it settled, or never before, is not read twice', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		let runs = 0;
+		const read = query(async () => ++runs);
+		await read().refresh();
+		expect([runs, read().current]).toEqual([1, 1]);
+
+		vi.setSystemTime(Date.now() + 60_000);
+		await read().refresh();
+		expect([runs, read().current]).toEqual([2, 2]);
+		vi.setSystemTime(Date.now() + 60_000);
+		await read().reread();
+		expect([runs, read().current]).toEqual([3, 3]);
+	});
+
+	it('is a read of its own where the one under way was already asked: a write may have landed since', async () => {
+		const { read, answer } = heldRead();
+		const held = read();
+		await settle();
+		const again = held.refresh();
+		await settle();
+		answer[0]!('before the write');
+		answer[1]!('after it');
+		await again;
+		expect(held.current).toBe('after it');
 	});
 });
 
@@ -120,6 +153,30 @@ describe('a read made behind the page’s back', () => {
 			[{ ok: true, data: 'the item, changed' }, null],
 			[{ ok: false, status: 404, detail: 'no such item' }, null],
 		]);
+	});
+	it('reads again that no one awaits fail into `.error` alone, never an unhandled rejection; one awaited still rejects', async () => {
+		const unhandled: unknown[] = [];
+		const listen = (reason: unknown): void => void unhandled.push(reason);
+		process.on('unhandledRejection', listen);
+		try {
+			let runs = 0;
+			const held = query(async () => {
+				runs += 1;
+				if (runs > 1) throw new Error('api 410');
+				return 'the page';
+			})();
+			await held;
+			void held.refresh();
+			void held.reread();
+			await settle();
+			await settle();
+
+			expect(unhandled).toEqual([]);
+			expect(held.error).toBeInstanceOf(Error);
+			await expect(held.refresh()).rejects.toThrow('api 410');
+		} finally {
+			process.off('unhandledRejection', listen);
+		}
 	});
 });
 

@@ -10,6 +10,7 @@ for is a wrong answer, and it would be invisible in the results.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -29,6 +30,9 @@ from workbench.lancekit.descriptor import DatasetDescriptor
 from workbench.lancekit.registry import DatasetHandle, DatasetRegistry
 
 
+COMMITTED = datetime(2026, 12, 5, tzinfo=UTC)
+
+
 def _descriptor(searches: list[dict[str, Any]]) -> DatasetDescriptor:
     return DatasetDescriptor.model_validate(
         {
@@ -40,6 +44,7 @@ def _descriptor(searches: list[dict[str, Any]]) -> DatasetDescriptor:
                     "name": name,
                     "row_count": 1,
                     "version": 1,
+                    "committed_at": COMMITTED.isoformat(),
                     "columns": [
                         {"name": "doc_id", "arrow_type": "string", "nullable": False},
                         {"name": "text", "arrow_type": "string", "nullable": True},
@@ -65,7 +70,7 @@ class _Table:
         self.uri = f"/tables/{name}.lance"
 
     def get_version(self) -> dict[str, Any]:
-        return {"version": 1, "timestamp": "2026-12-05 00:00:00"}
+        return {"version": 1, "timestamp": COMMITTED}
 
 
 PAGES_AND_LINES = [

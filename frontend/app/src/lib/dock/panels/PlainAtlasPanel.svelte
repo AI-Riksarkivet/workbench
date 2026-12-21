@@ -42,7 +42,6 @@
 	import { buildCategoryLegend } from '#lib/atlas/atlas-legend.ts';
 	import { LEGEND_BESIDE_PX } from '#lib/atlas/atlas-tools.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
-	import { failureText } from '#lib/failure.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
@@ -64,8 +63,9 @@
 	import type { AtlasSetup } from '#lib/api/setups.ts';
 	import { missingColumns } from '#lib/plain/setup.ts';
 	import { qualifiedTable } from '#lib/plain/tables.ts';
-	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import RowPanel from './RowPanel.svelte';
+	import { writtenVersion } from '#lib/api/reading.ts';
 
 	const MAX_DISTINCT = 512;
 	const ST_NORMAL = 0;
@@ -86,7 +86,7 @@
 			: [],
 	);
 	const args = $derived(
-		facts && table && info ? { dataset: facts.id, table, version: info.version } : null,
+		facts && table && info ? { dataset: facts.id, table, version: writtenVersion(info) } : null,
 	);
 	const editing = $derived(plain.editing.atlas || setup === undefined);
 	const profile = $derived(args && editing ? tableProfile(args) : null);
@@ -227,13 +227,14 @@
 	}
 
 	function onPick(dataX: number, dataY: number): void {
-		if (!grid || !pts || !facts || !table) return;
+		if (!grid || !pts || !facts || !table || !info) return;
 		const i = nearestIndex(grid, pts.x, pts.y, dataX, dataY);
 		if (i === null) return;
 		plain.opened = {
 			table,
 			rowid: pts.rowid[i]!,
-			version: info?.version ?? 1,
+			version: info.version,
+			committed_at: info.committed_at,
 			qualified: qualifiedTable(facts.id, table),
 		};
 		if (dockControl.maximized !== 'atlas') dockControl.reveal('player');
@@ -383,9 +384,9 @@
 			<div class="min-h-0 flex-1 overflow-auto">
 				{#if profile?.error && !profile.current}
 					<div class="grid h-full place-items-center">
-						<LoadFailure
+						<ReadFailure
 							what="The table's columns could not be read."
-							detail={failureText(profile.error)}
+							error={profile.error}
 							onretry={() => void profile.refresh()}
 						/>
 					</div>
@@ -422,9 +423,9 @@
 			</div>
 		{:else if read?.error && !pts}
 			<div class="grid h-full place-items-center">
-				<LoadFailure
+				<ReadFailure
 					what="The atlas could not be drawn."
-					detail={failureText(read.error)}
+					error={read.error}
 					onretry={() => void read.refresh()}
 				/>
 			</div>

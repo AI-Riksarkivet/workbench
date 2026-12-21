@@ -6,8 +6,10 @@
  * batched by `MediaLinks`; this module is the one batch door it calls.
  */
 import * as v from 'valibot';
+import { ApiError } from '@workbench/explorer-api';
 import { readJSONDated } from './client.ts';
 import { lifetimeOf, MediaLinks, type MediaItem, type MediaLink } from './media-links.svelte.ts';
+import { withVersions } from './reading.ts';
 import { serviceUrl } from './services.ts';
 
 const MediaUrls = v.object({
@@ -20,9 +22,11 @@ const MediaUrls = v.object({
 	),
 });
 
-async function signBatch(dataset: string, items: MediaItem[]): Promise<MediaLink[]> {
+async function signBatch(dataset: string, at: string, items: MediaItem[]): Promise<MediaLink[]> {
 	const answer = await readJSONDated(
-		serviceUrl('viewer', '/api/signed-media'),
+		// The dataset is the body's, so the versions the links are held for are named here (`./reading.ts`): those its
+		// page reads it at, or none for a read at the latest.
+		serviceUrl('viewer', withVersions('/api/signed-media', at === '' ? [] : at.split(','))),
 		MediaUrls,
 		'the viewer',
 		{
@@ -31,7 +35,8 @@ async function signBatch(dataset: string, items: MediaItem[]): Promise<MediaLink
 			body: JSON.stringify({ dataset, items }),
 		},
 	);
-	if (!answer.ok) throw new Error(answer.detail);
+	// With its status, so a version gone (410) is told apart from any other refusal (`isVersionGone`).
+	if (!answer.ok) throw new ApiError(answer.status, answer.detail);
 	return items.map((_, index): MediaLink => {
 		const item = answer.data.body.urls[index];
 		return item?.url

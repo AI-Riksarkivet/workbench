@@ -29,6 +29,7 @@ from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.blob_reads import MediaFile, open_blob
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
+from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.registry import table_dataset
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.frames import frame_row
@@ -253,8 +254,8 @@ def _cell_value(ds: lance.LanceDataset, doc_key: str, doc_id: str, column: str |
 
 
 @router.get("/thumbnail/{doc_id}", dependencies=[READS_DATASET])
-def thumbnail(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None) -> Response:
-    handle = dataset_handle(state, dataset, caller)
+def thumbnail(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, at: AtParam = None) -> Response:
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     doc_id = validate_doc_key(declared, doc_id)
     binding = declared.document
@@ -281,6 +282,7 @@ def chunk_frame(
     state: StateDep,
     frame_idx: Annotated[int, Query(ge=0)] = 0,
     dataset: DatasetParam = None,
+    at: AtParam = None,
 ) -> Response:
     """A chunk's frame from the frames table; 404 until frames are extracted.
     ``frame_idx`` selects which frame when a chunk was sampled multiple times
@@ -289,7 +291,7 @@ def chunk_frame(
     segments = keys.split("/")
     if not all(re.fullmatch(r"-?\d{1,19}", segment) for segment in segments):
         raise ValidationError(f"a frame's key fields after the doc key are integers, not {keys!r}")
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     frame = frame_row(handle, doc_id, tuple(int(segment) for segment in segments), frame_idx)
     blob = open_blob(frame.ds, frame.column, frame.row, handle.source)
     if blob is None:
@@ -298,8 +300,8 @@ def chunk_frame(
 
 
 @router.get("/media/{doc_id}", dependencies=[READS_DATASET])
-def media(caller: CallerDep, doc_id: str, request: Request, state: StateDep, dataset: DatasetParam = None) -> Response:
-    handle = dataset_handle(state, dataset, caller)
+def media(caller: CallerDep, doc_id: str, request: Request, state: StateDep, dataset: DatasetParam = None, at: AtParam = None) -> Response:
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     doc_id = validate_doc_key(declared, doc_id)
     binding = declared.document

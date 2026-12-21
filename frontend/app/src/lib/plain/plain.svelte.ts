@@ -15,6 +15,7 @@ import type { NodePick } from '#lib/api/derived.api.ts';
 import type { LinkedNode } from '#lib/dock/link.ts';
 import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
 import type { SetupPanel, Setups } from './setup.ts';
+import type { TableAt } from '#lib/api/reading.ts';
 
 const PAGE_ROWS = 50;
 
@@ -57,9 +58,7 @@ class PlainTable {
 	table = $state<string | null>(null);
 	rows = $state<RowsQuery>({ ...FIRST_PAGE });
 	/** The row open in the Row panel, with the table version its page was read at. */
-	opened = $state.raw<{ table: string; rowid: number; version: number; qualified: string } | null>(
-		null,
-	);
+	opened = $state.raw<({ table: string; rowid: number; qualified: string } & TableAt) | null>(null);
 	/** The person's set-ups of the table in view. */
 	setups = $state.raw<Setups>({});
 	/** The panels whose set-up form is open over what they draw. */
@@ -93,8 +92,9 @@ class PlainTable {
 		if (names(held) !== names(facts) || (table !== null && table !== this.table)) return false;
 		this.facts = facts;
 		const opened = this.opened;
-		const at = opened === null ? undefined : facts.tables[opened.table]?.version;
-		if (opened !== null && at !== undefined) this.opened = { ...opened, version: at };
+		const at = opened === null ? undefined : facts.tables[opened.table];
+		if (opened !== null && at !== undefined)
+			this.opened = { ...opened, version: at.version, committed_at: at.committed_at };
 		return true;
 	}
 

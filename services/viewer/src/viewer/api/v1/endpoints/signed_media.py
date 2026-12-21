@@ -48,8 +48,10 @@ from workbench.lancekit.blob_reads import MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredLocations, OutsideDeclaredMedia
+from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
+from workbench.lancekit.read_at import AtParam, VersionAt, VersionGoneError
 from workbench.lancekit.registry import DatasetHandle, reason_for, table_dataset
 from workbench.media.deps import StateDep
 from workbench.media.frames import frame_row
@@ -108,7 +110,7 @@ class CellItem(BaseModel):
     table: str = Field(min_length=1)
     column: str = Field(min_length=1)
     row: int = Field(ge=0)
-    version: int = Field(ge=1)
+    version: VersionAt
 
 
 type MediaItem = Annotated[DocumentItem | FrameItem | PageItem | CellItem, Field(discriminator="role")]
@@ -139,7 +141,7 @@ class _Cell(BaseModel):
     table: list[str]
     column: str
     row: int
-    version: int
+    version: str
     mime: str | None
 
 
@@ -167,7 +169,7 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
         table=handle.table_id(binding.table),
         column=column,
         row=row,
-        version=int(ds.version),
+        version=TableAt.of(ds).written,
         mime=mime or default_mime,
     )
 
@@ -176,7 +178,7 @@ def _frame_cell(handle: DatasetHandle, item: FrameItem) -> _Cell:
     frame = frame_row(handle, item.doc_id, tuple(item.keys), item.frame_idx)
     _require_payload(frame.ds, frame.column, frame.row, "this frame", handle.source)
     return _Cell(
-        source=handle.source.name, table=handle.table_id(frame.table), column=frame.column, row=frame.row, version=int(frame.ds.version), mime=frame.mime
+        source=handle.source.name, table=handle.table_id(frame.table), column=frame.column, row=frame.row, version=TableAt.of(frame.ds).written, mime=frame.mime
     )
 
 
@@ -188,7 +190,7 @@ def _page_cell(state: AppState, caller: LakehouseCaller, item: PageItem) -> _Cel
     row = int(found.column("_rowid")[0].as_py())
     located = state.settings.sources.table_named(item.table)
     _require_payload(ds, "payload", row, f"row {item.page_id} in {item.table!r}", located.source)
-    return _Cell(source=located.source.name, table=located.identifier, column="payload", row=row, version=int(ds.version), mime=None)
+    return _Cell(source=located.source.name, table=located.identifier, column="payload", row=row, version=TableAt.of(ds).written, mime=None)
 
 
 def _require_payload(ds: lance.LanceDataset, column: str, row: int, what: str, source: RaskSource | NamespaceSource | TablesSource) -> None:
@@ -209,7 +211,7 @@ def _require_payload(ds: lance.LanceDataset, column: str, row: int, what: str, s
 def _any_cell(state: AppState, caller: LakehouseCaller, item: CellItem) -> _Cell:
     """The cell, read as the person at the version named: its column must hold bytes and its row must be there
     (`_require_payload`)."""
-    ds = at_version(open_page_table(state, item.table, caller), item.version)
+    ds = at_version(open_page_table(state, item.table, caller), item.table, item.version)
     located = state.settings.sources.table_named(item.table)
     require_bases_declared(ds, located.source, item.table)
     if item.column not in ds.schema.names:
@@ -218,12 +220,14 @@ def _any_cell(state: AppState, caller: LakehouseCaller, item: CellItem) -> _Cell
     if not is_blob_field(field) and not (pa.types.is_binary(field.type) or pa.types.is_large_binary(field.type)):
         raise NotFoundError(f"column {item.column!r} of {item.table!r} holds no bytes to serve")
     _require_payload(ds, item.column, item.row, f"row {item.row} of {item.table!r}", located.source)
-    return _Cell(source=located.source.name, table=located.identifier, column=item.column, row=item.row, version=int(ds.version), mime=None)
+    return _Cell(source=located.source.name, table=located.identifier, column=item.column, row=item.row, version=TableAt.of(ds).written, mime=None)
 
 
-def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: MediaUrlRequest, links: MediaLinks, ttl: int) -> MediaUrls:
+def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: MediaUrlRequest, links: MediaLinks, ttl: int, at: list[str] | None) -> MediaUrls:
     """One answer per item: a URL, or why there is none. One item that cannot be signed (absent, refused, unreadable right
-    now) is that item's answer, never the batch's; the cells found are signed together, in one call to the store."""
+    now) is that item's answer, never the batch's; the cells found are signed together, in one call to the store. A
+    dataset's item is read at the versions ``at`` names (`workbench.lancekit.read_at`), and its link names the version
+    read; versions the read cannot use refuse the batch, as they refuse any read of the dataset."""
     handle: DatasetHandle | None = None
     expires_at = math.floor(signed_media.now()) + ttl
     urls: list[MediaUrl] = []
@@ -235,8 +239,10 @@ def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: Media
             elif isinstance(item, CellItem):
                 cell = _any_cell(state, caller, item)
             else:
-                handle = handle or dataset_handle(state, body.dataset, caller)
+                handle = handle or dataset_handle(state, body.dataset, caller, at=at)
                 cell = _document_cell(handle, item) if isinstance(item, DocumentItem) else _frame_cell(handle, item)
+        except VersionGoneError:
+            raise
         except NotFoundError as exc:
             urls.append(MediaUrl(detail=exc.detail))
             continue
@@ -249,20 +255,26 @@ def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: Media
             continue
         blobs.append((len(urls), SignedBlob(exp=expires_at, reader=reader, **cell.model_dump())))
         urls.append(MediaUrl(url=None, expires_at=expires_at))
-    for (at, _blob), token in zip(blobs, links.sign([blob for _at, blob in blobs]), strict=True):
-        urls[at] = MediaUrl(url=f"{router.prefix}/{token}", expires_at=expires_at)
+    for (place, _blob), token in zip(blobs, links.sign([blob for _place, blob in blobs]), strict=True):
+        urls[place] = MediaUrl(url=f"{router.prefix}/{token}", expires_at=expires_at)
     return MediaUrls(urls=urls)
 
 
 @router.post("")
 async def sign_media_urls(
-    body: MediaUrlRequest, caller: CallerDep, subject: CurrentSubject, check: CheckerDep, state: StateDep, settings: SettingsDep
+    body: MediaUrlRequest,
+    caller: CallerDep,
+    subject: CurrentSubject,
+    check: CheckerDep,
+    state: StateDep,
+    settings: SettingsDep,
+    at: AtParam = None,
 ) -> MediaUrls:
     """Short signed URLs for the cells a page shows, each resolved by the person's own read; an item naming none says why.
     A source the workbench decides for is signed only for one of its readers (403 otherwise)."""
     named = [body.dataset or state.settings.default_dataset or "", *(item.table for item in body.items if isinstance(item, PageItem | CellItem))]
     await require_read(state.settings.sources, check, subject, [name for name in named if name])
-    return await run_in_threadpool(_sign_all, state, caller, subject, body, media_links(state), settings.media_url_ttl_seconds)
+    return await run_in_threadpool(_sign_all, state, caller, subject, body, media_links(state), settings.media_url_ttl_seconds, at)
 
 
 def media_links(state: AppState) -> MediaLinks:

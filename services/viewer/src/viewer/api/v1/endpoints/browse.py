@@ -17,6 +17,7 @@ from viewer.api.v1.pagination import PaginationDep, page_of
 from workbench.arrow_answers import arrow_body, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
+from workbench.lancekit.read_at import AtParam
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
 
@@ -28,7 +29,9 @@ LISTED_TEXT_CHARS: Final = 8192
 
 
 @router.get("/rows", dependencies=[READS_DATASET])
-def rows(caller: CallerDep, state: StateDep, pagination: PaginationDep, dataset: DatasetParam = None, if_none_match: IfNoneMatch = None) -> Response:
+def rows(
+    caller: CallerDep, state: StateDep, pagination: PaginationDep, dataset: DatasetParam = None, at: AtParam = None, if_none_match: IfNoneMatch = None
+) -> Response:
     """The declared row table's rows as hits, paged (the shared offset bounds, `viewer.api.v1.pagination`): one Arrow IPC
     stream with the row table's own types, each text cell cut at the read to `LISTED_TEXT_CHARS` and a binary cell never
     read (`atlas.read_hits`), the page's envelope in the metadata's ``page``. A person's own read, tagged by the tables
@@ -36,7 +39,7 @@ def rows(caller: CallerDep, state: StateDep, pagination: PaginationDep, dataset:
 
     404 for a dataset that declares no row table: there is nothing to list, and the app offers no browse of rows on it.
     """
-    handle = dataset_handle(state, dataset, caller)
+    handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     if declared.search is None:
         raise NotFoundError(f"dataset {handle.id!r} declares no row table to list")

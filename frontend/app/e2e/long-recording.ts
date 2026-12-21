@@ -109,8 +109,9 @@ export async function serveLongRecording(
 ): Promise<void> {
 	await serveRecording(page, LONG_RECORDING.seconds);
 	const peaks = Buffer.from(longPeaks(short));
-	await page.route('**/api/viewer/api/datasets/*/documents/*/peaks', (route) =>
-		route.fulfill({ body: peaks, contentType: ARROW }),
+	await page.route(
+		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/peaks(\?.*)?$/,
+		(route) => route.fulfill({ body: peaks, contentType: ARROW }),
 	);
 	// Its spectrogram, every cell at the floor (a spec reading the lane's own pixels serves its own over it).
 	await serveSpectrogram(

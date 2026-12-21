@@ -213,7 +213,7 @@ test('media the viewer cannot sign is said plainly in the player, with no image,
 		'the test fails the signing with a 500',
 	);
 	await signIn(context, person('Ada'));
-	await page.route('**/api/viewer/api/signed-media', (route) =>
+	await page.route(/\/api\/viewer\/api\/signed-media(\?.*)?$/, (route) =>
 		route.request().method() === 'POST'
 			? route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
 			: route.continue(),
@@ -225,7 +225,7 @@ test('media the viewer cannot sign is said plainly in the player, with no image,
 	await expect(viewer.getByRole('alert')).toHaveText("This item's media could not be loaded.");
 	await expect(viewer.getByRole('img')).toHaveCount(0);
 
-	await page.unroute('**/api/viewer/api/signed-media');
+	await page.unroute(/\/api\/viewer\/api\/signed-media(\?.*)?$/);
 	await viewer.getByRole('button', { name: 'Try again' }).click();
 	await expect(viewer.getByRole('img', { name: 'A map of the harbour' })).toBeVisible();
 	await expect(viewer.getByRole('alert')).toHaveCount(0);
@@ -1530,8 +1530,10 @@ test('a recording with no sound shows the spectrogram lane’s empty state, and 
 		() => 0,
 		'',
 		() =>
-			page.route('**/api/viewer/api/datasets/*/documents/*/peaks', (route) =>
-				route.fulfill({ body: silent, contentType: 'application/vnd.apache.arrow.stream' }),
+			page.route(
+				/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/peaks(\?.*)?$/,
+				(route) =>
+					route.fulfill({ body: silent, contentType: 'application/vnd.apache.arrow.stream' }),
 			),
 	);
 	await expect(strip.getByTestId('wave-note')).toHaveText('This recording has no sound.');
@@ -1594,14 +1596,17 @@ test('a zoom into a long recording says the finer detail is being read until it 
 		() => 40,
 		'',
 		() =>
-			page.route('**/api/viewer/api/datasets/*/documents/*/spectrogram/*/*', async (route) => {
-				// Once the whole recording is drawn, a tile finer than the coarse levels (a decode of its stretch) is answered
-				// only when the test lets it go: a decode that takes long. The coarse levels' are cut from what the viewer
-				// keeps, answered at once.
-				const level = Number(new URL(route.request().url()).pathname.split('/').at(-2));
-				if (hold && level < coarseLevel(plan)) await new Promise<void>((done) => held.push(done));
-				return route.fallback();
-			}),
+			page.route(
+				/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/spectrogram\/[^/?]*\/[^/?]*(\?.*)?$/,
+				async (route) => {
+					// Once the whole recording is drawn, a tile finer than the coarse levels (a decode of its stretch) is answered
+					// only when the test lets it go: a decode that takes long. The coarse levels' are cut from what the viewer
+					// keeps, answered at once.
+					const level = Number(new URL(route.request().url()).pathname.split('/').at(-2));
+					if (hold && level < coarseLevel(plan)) await new Promise<void>((done) => held.push(done));
+					return route.fallback();
+				},
+			),
 	);
 	const reading = player(page).getByTestId('spectrogram-reading');
 	await expect(strip.getByTestId('spectrogram-pitch')).not.toHaveCount(0);
@@ -1819,26 +1824,29 @@ test('a tile that met a busy service is said under the strip, asked again after 
 }) => {
 	consoleGuard.allowRefusal(
 		503,
-		/\/spectrogram\/0\/0$/,
+		/\/spectrogram\/0\/0(\?|$)/,
 		'the test answers the first read of the tile 503',
 	);
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await signIn(context, person('Ada'));
 	let refused = 0;
 	const { strip } = await openSpectrogram(page, TONE, toneCell, '', () =>
-		page.route('**/api/viewer/api/datasets/*/documents/*/spectrogram/0/0', async (route) => {
-			if (refused > 0) return route.fallback();
-			refused += 1;
-			return route.fulfill({
-				status: 503,
-				contentType: 'application/problem+json',
-				body: JSON.stringify({
-					title: 'Service Unavailable',
+		page.route(
+			/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/spectrogram\/0\/0(\?.*)?$/,
+			async (route) => {
+				if (refused > 0) return route.fallback();
+				refused += 1;
+				return route.fulfill({
 					status: 503,
-					detail: 'derive is busy',
-				}),
-			});
-		}),
+					contentType: 'application/problem+json',
+					body: JSON.stringify({
+						title: 'Service Unavailable',
+						status: 503,
+						detail: 'derive is busy',
+					}),
+				});
+			},
+		),
 	);
 	const note = player(page).getByTestId('spectrogram-tiles-note');
 	await expect(note).toHaveText('Part of the spectrogram could not be read: derive is busy');

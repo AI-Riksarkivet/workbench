@@ -103,6 +103,14 @@ class ConflictError(DomainError):
     title = "Conflict"
 
 
+class UnprocessableError(DomainError):
+    """A request well formed as HTTP whose values name nothing the door can read, as a malformed query is answered 422
+    by FastAPI's own validation."""
+
+    status_code = HTTPStatus.UNPROCESSABLE_ENTITY
+    title = "Unprocessable Content"
+
+
 class ServiceUnavailableError(DomainError):
     status_code = HTTPStatus.SERVICE_UNAVAILABLE
     title = "Service Unavailable"

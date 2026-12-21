@@ -21,6 +21,7 @@ from workbench.lancekit.capability_tables import topic_layer_columns
 from workbench.lancekit.descriptor import Declared, FtsBinding, VectorBinding
 from workbench.lancekit.document_fields import document_only_fields
 from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.read_at import VersionGoneError
 from workbench.lancekit.registry import DatasetHandle
 
 
@@ -156,6 +157,11 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
             continue
         try:
             tables[binding.table], datasets[binding.table] = handle.pinned(binding.table)
+        except VersionGoneError:
+            # The versions the read names are no leg's to drop: the whole read is at them, or refused. Met here only
+            # where the answer's key could not be made (`answer_keys.search_key`: the catalog did not answer then), since
+            # the key opens every table first.
+            raise
         except Exception:
             logger.warning("vector-binding table %s failed to open", binding.table, exc_info=True)
 
@@ -176,6 +182,8 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
     if document_fields and declared.document is not None:
         try:
             documents = handle.pinned(declared.document.table)[1]
+        except VersionGoneError:
+            raise
         except Exception:
             # Decoration: the hits are whole without it, so a document table that fails to open costs these fields only.
             logger.warning("document table %s failed to open", declared.document.table, exc_info=True)

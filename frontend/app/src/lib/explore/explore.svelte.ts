@@ -65,6 +65,9 @@ class Explore {
 	loadingHits = $state(false);
 	loadingMore = $state(false);
 	error = $state<string | null>(null);
+	/** What the last failed read threw, beside its words in `error`: a panel tells a version gone by it
+	 *  (`isVersionGone`, `#lib/api/version-gone.svelte.ts`). */
+	failure = $state.raw<unknown>(null);
 	/** A page answered fewer hits than asked for: nothing more to page. */
 	allLoaded = $state(false);
 	/** How long the read that answered `hits` took; null while none has. */
@@ -134,6 +137,7 @@ class Explore {
 		this.loadingHits = false;
 		this.loadingMore = false;
 		this.error = null;
+		this.failure = null;
 		this.allLoaded = false;
 		this.hitsMs = null;
 		this.docsPage = 1;
@@ -225,6 +229,7 @@ class Explore {
 		}
 		this.loadingHits = true;
 		this.error = null;
+		this.failure = null;
 		try {
 			const requested = this.spec.n ?? PAGE_STEP;
 			const { value: result, ms } = await this.#search(this.spec);
@@ -238,6 +243,7 @@ class Explore {
 			this.hits = Rows.empty();
 			this.active = this.#takeLinked(Rows.empty());
 			this.error = failureOf(e);
+			this.failure = e;
 		} finally {
 			if (seq === this.#seq) this.loadingHits = false;
 		}
@@ -259,7 +265,10 @@ class Explore {
 			}
 		} catch (e) {
 			// The hits already shown stay; the header says the page could not be read.
-			if (seq === this.#seq) this.error = `More results could not be read: ${failureOf(e)}`;
+			if (seq === this.#seq) {
+				this.error = `More results could not be read: ${failureOf(e)}`;
+				this.failure = e;
+			}
 		} finally {
 			this.loadingMore = false;
 		}
@@ -277,6 +286,7 @@ class Explore {
 		this.active = null;
 		this.loadingHits = true;
 		this.error = null;
+		this.failure = null;
 		try {
 			const { value: rows, ms } = await timed(() => atlasRows(rowids.slice(0, MAP_ROWS_MAX)));
 			if (seq !== this.#seq) return;
@@ -288,6 +298,7 @@ class Explore {
 			if (seq !== this.#seq) return;
 			this.hits = Rows.empty();
 			this.error = failureOf(e);
+			this.failure = e;
 		} finally {
 			if (seq === this.#seq) this.loadingHits = false;
 		}
@@ -298,14 +309,15 @@ class Explore {
 		void this.runSearch(this.spec);
 	}
 
-	/** Search again for what is shown, the reader's own refresh: newer rows appear. */
+	/** Read again what is shown, the panel's Try again, at the versions the page reads (`#lib/api/reading.ts`). It
+	 *  never rejects: a failure is the panel's to say, from the search's `error` or the browse read's own. */
 	async refresh(): Promise<void> {
 		if (this.mapSelection !== null) {
 			await this.showMapSelection(this.#mapRowids, this.mapSelection.points);
 			return;
 		}
 		if (this.browsing) {
-			await (activeView().itemsAreRows ? this.rows() : this.documents())?.refresh();
+			await (activeView().itemsAreRows ? this.rows() : this.documents())?.refresh().catch(() => {});
 			return;
 		}
 		await this.runSearch(this.spec);

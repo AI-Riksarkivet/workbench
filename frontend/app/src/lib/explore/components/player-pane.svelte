@@ -44,6 +44,8 @@
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
+	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 	import ImageStage, {
 		type ImageStageContext,
 		type ImageStageFailure,
@@ -173,6 +175,12 @@
 
 	const shownLink = $derived(mediaKind === 'image' ? frame : media);
 	const linkFailure = $derived(shownLink?.url === null ? shownLink.detail : null);
+	/** A read of the item met a version cleanup removed: the pane says so once, in place of the item, with the page's
+	 *  Refresh (`VersionGoneNote`), and shows nothing read at that version. */
+	const gone = $derived(
+		[chunksRead?.error, turnsRead?.error, docRead?.error].some(isVersionGone) ||
+			(shownLink?.url === null && shownLink.gone === true),
+	);
 
 	// A picture that did not load is that picture's, so a new one clears it. No WebGPU is said by the stage itself,
 	// which stays in the page beside its Try again, so a device that comes draws it.
@@ -199,6 +207,7 @@
 	// What the synced views could not read, in the reader's words: the parts feed the scrubber's segments and the
 	// transcript, the turns the Speakers tab. A read the dataset does not use is no failure of this item.
 	const viewsFailure = $derived.by((): { what: string; detail: string } | null => {
+		if (gone) return null;
 		const chunksFailed = (panes.timeline || panes.transcript) && chunksRead?.error !== undefined;
 		const turnsFailed = panes.speakers && turnsRead?.error !== undefined;
 		if (chunksFailed && turnsFailed)
@@ -678,7 +687,11 @@
 		     comes from the dataset's OWN declaration (a page-image dataset never gets a <video>), and it fills the height
 		     the header, the transport and the synced views leave. -->
 		<div class={['body', synced && 'beside', synced && folded && 'folded']}>
-			{#if linkFailure !== null}
+			{#if gone}
+				<div class="media min-h-40 flex-1">
+					<VersionGoneNote />
+				</div>
+			{:else if linkFailure !== null}
 				<div class="media min-h-40 flex-1">
 					{@render failure("This item's media could not be loaded.", linkFailure)}
 				</div>
@@ -784,7 +797,7 @@
 				{/if}
 			{/if}
 
-			{#if plays && linkFailure === null}
+			{#if plays && linkFailure === null && !gone}
 				{#if mediaError}
 					<div class="media-error border-border shrink-0 border-t">
 						{@render failure("This item's media could not be played.", mediaError)}
@@ -841,7 +854,7 @@
 				</div>
 			{/if}
 
-			{#if synced}
+			{#if synced && !gone}
 				<section
 					class={[
 						'views border-border flex flex-col border-t',

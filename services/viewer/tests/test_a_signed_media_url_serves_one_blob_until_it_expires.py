@@ -10,8 +10,11 @@ signed and verified by a real OpenBao's transit key (``tests.openbao``), which t
 
 from __future__ import annotations
 
+import shutil
+from datetime import timedelta
 from pathlib import Path
 
+import lance
 import pyarrow as pa
 import pytest
 from fastapi import FastAPI
@@ -20,6 +23,7 @@ from lance import blob_array, blob_field
 
 from tests.media_catalog import lakehouse_dir, lakehouse_rest, write_table
 from tests.openbao import WorkbenchStore
+from tests.stand_in_lakehouse import stand_in_lakehouse
 from tests.vending_catalog import VendingCatalog
 from viewer.api import security
 from viewer.core.config import ViewerSettings, get_viewer_settings
@@ -221,3 +225,54 @@ def test_a_link_signed_with_the_previous_key_version_serves_until_that_version_i
     assert (rotated.status_code, rotated.content) == (200, _PAYLOADS["d1"]), rotated.text
     assert retired.status_code == 403, retired.text
     assert (current.status_code, current.content) == (200, _PAYLOADS["d1"]), current.text
+
+
+def test_a_link_signed_at_the_versions_its_page_reads_serves_the_cell_of_that_version(tmp_path: Path, secret_store: WorkbenchStore) -> None:
+    location = write_table(tmp_path, ["wh", "corpus", "docs"], _docs(), descriptor=_DOCUMENTS).uri
+    with TestClient(_app(tmp_path, secret_store)) as client:
+        docs = client.get("/api/datasets/lake~wh$corpus").json()["tables"]["docs"]
+        rewritten = pa.table({"doc_id": ["d1"], "media": blob_array([b"\x07" * 70_000]), "mime": ["video/mp4"]}, schema=_docs().schema)
+        lance.write_dataset(rewritten, location, mode="overwrite")
+        at_open = client.post(
+            "/api/signed-media",
+            params={"at": f"docs@{docs['version']}@{docs['committed_at']}"},
+            json={"dataset": "lake~wh$corpus", "items": [{"role": "media", "doc_id": "d1"}]},
+        )
+        latest = _sign(client, [{"role": "media", "doc_id": "d1"}])
+
+        assert at_open.status_code == 200, at_open.text
+        assert client.get(str(at_open.json()["urls"][0]["url"])).content == _PAYLOADS["d1"]
+        assert client.get(str(latest[0]["url"])).content == b"\x07" * 70_000
+
+
+def test_a_link_to_a_version_cleanup_removed_on_a_lakehouse_that_manages_versions_is_refused_410_by_name(tmp_path: Path, secret_store: WorkbenchStore) -> None:
+    written = write_table(tmp_path, ["wh", "corpus", "docs"], _docs(), descriptor=_DOCUMENTS)
+    location, signed_at = written.uri, int(written.version)
+    own_token = tmp_path / "identity" / "token"
+    own_token.parent.mkdir()
+    own_token.write_text("service-token\n")
+    with stand_in_lakehouse(tmp_path) as lakehouse:
+        app = _app(tmp_path, secret_store, lakehouse_rest(lakehouse.url))
+        app.state.service_token = ServiceToken(path=own_token)
+        with TestClient(app) as client:
+            url = str(_sign(client, [{"role": "media", "doc_id": "d1"}])[0]["url"])
+            lance.write_dataset(_docs(), location, mode="append")
+            lance.dataset(location).cleanup_old_versions(older_than=timedelta(0), delete_unverified=True)
+            gone = client.get(url)
+
+    assert gone.status_code == 410, gone.text
+    problem = gone.json()
+    assert (problem["type"], problem["table"], problem["version"]) == ("about:blank#version-gone", "docs", signed_at)
+
+
+def test_a_link_to_a_table_made_again_since_serves_nothing_of_the_new_one(tmp_path: Path, secret_store: WorkbenchStore) -> None:
+    location = write_table(tmp_path, ["wh", "corpus", "docs"], _docs(), descriptor=_DOCUMENTS).uri
+    with TestClient(_app(tmp_path, secret_store)) as client:
+        url = str(_sign(client, [{"role": "media", "doc_id": "d1"}])[0]["url"])
+        shutil.rmtree(location.removeprefix("file://"))
+        remade = pa.table({"doc_id": ["d1"], "media": blob_array([b"\x07" * 70_000]), "mime": ["video/mp4"]}, schema=_docs().schema)
+        lance.write_dataset(remade, location, data_storage_version="2.2", enable_stable_row_ids=True)
+        gone = client.get(url)
+
+    assert gone.status_code == 410, gone.text
+    assert (gone.json()["type"], gone.json()["table"]) == ("about:blank#version-gone", "docs")

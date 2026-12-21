@@ -3,6 +3,7 @@ import { expect, test, callsOf, person, signIn } from './session';
 import { storeReading } from './readings';
 import { EDGE } from './ports';
 import { footer, shown } from './panel';
+import { versionAt } from './table-at';
 
 // A dataset with no workbench descriptor, in a source that is not a lakehouse: listed under its source as a
 // plain table with what could not be opened, and shown in the dock as rows and one row, from its schema. What
@@ -93,11 +94,12 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 	await expect(shown(page, 'Rows')).toHaveText('1–3 of 3 nearest rows');
 
 	const calls = (await callsOf(page, who)).filter((c) => c.path.includes('/rows'));
+	const at = `version=${encodeURIComponent(versionAt(3))}`;
 	expect(calls.map((c) => new URLSearchParams(c.query ?? '').toString())).toEqual(
 		expect.arrayContaining([
-			'offset=0&limit=50&sort=n&order=desc&version=3',
-			'offset=0&limit=50&q=salt&version=3',
-			'offset=0&limit=50&near=0&version=3',
+			`offset=0&limit=50&sort=n&order=desc&${at}`,
+			`offset=0&limit=50&q=salt&${at}`,
+			`offset=0&limit=50&near=0&${at}`,
 		]),
 	);
 });
@@ -279,6 +281,37 @@ test('a description naming a table that no longer exists is offered to be descri
 		statusBar(page).getByRole('button', { name: 'Describe', exact: true }),
 	).toBeVisible();
 	await expect(bar).not.toContainText('no longer exists');
+});
+
+test('a dataset described on its page goes on reading the versions its page opened at', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/search\/api\/search/,
+		'the stand-in search holds no films: what the test reads is the versions the search names',
+	);
+	const who = person('Olga');
+	await signIn(context, who);
+	await page.goto(FILMS);
+	const menu = await datasetMenu(page);
+	await menu.getByRole('menuitem', { name: 'Describe this dataset' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+	await answerFilms(dialog);
+	await dialog.getByRole('button', { name: 'Save description' }).click();
+	await expect(dialog).toBeHidden();
+	await expect(statusBar(page)).toContainText('Described by a person');
+	await write(page, who, 'lake~acme$films', 'chunks', 9);
+
+	// The page mounted again on its description names the versions it opened at, not the one written since.
+	const asked = page.waitForRequest((req) => new URL(req.url()).pathname.endsWith('/api/search'));
+	await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	const at = new URL((await asked).url()).searchParams.getAll('at');
+	expect(at.length).toBeGreaterThan(0);
+	expect(at).not.toContain(`chunks@${versionAt(9)}`);
 });
 
 /** A problem body as the annotator's door answers it (`workbench.exceptions._problem`). */
@@ -538,11 +571,10 @@ test('the status bar says whether a dataset is described and what it holds, and 
 	await signIn(context, person('Barbara'));
 	const bar = statusBar(page);
 
-	// Described: by its pipeline, its tables counted; its panels read each table at its latest version, so no pin is said.
+	// Described: by its pipeline; its panels read each table at the version the page opened at, as a plain table's do.
 	await page.goto('/datasets/lake~acme%24letters');
 	await expect(bar).toContainText('Described by its pipeline');
-	await expect(bar).toContainText('2 tables');
-	await expect(bar).not.toContainText('pinned');
+	await expect(bar).toContainText('2 tables, versions pinned');
 
 	// Plain, in a read-only source: nothing describes it, and every read names the version the page opened at.
 	await page.goto('/datasets/archive~field%24survey');
@@ -577,11 +609,27 @@ async function write(
 	dataset: string,
 	table: string,
 	version: number,
+	/** How often the table was made again under its name by then. */
+	made = 0,
 ): Promise<void> {
 	const written = await page.request.post(
-		`${EDGE}/api/viewer/__write?${new URLSearchParams({ sub: who.sub, dataset, table, version: String(version) })}`,
+		`${EDGE}/api/viewer/__write?${new URLSearchParams({ sub: who.sub, dataset, table, version: String(version), made: String(made) })}`,
 	);
 	expect(written.ok()).toBe(true);
+}
+
+/** Remove `who`'s versions of `table` below `below`, as a cleanup does. */
+async function cleanUp(
+	page: Page,
+	who: { sub: string },
+	dataset: string,
+	table: string,
+	below: number,
+): Promise<void> {
+	const cleaned = await page.request.post(
+		`${EDGE}/api/viewer/__cleanup?${new URLSearchParams({ sub: who.sub, dataset, table, below: String(below) })}`,
+	);
+	expect(cleaned.ok()).toBe(true);
 }
 
 /** How long after a dataset's page opens it asks for its tables' latest versions the first time
@@ -597,12 +645,24 @@ async function wait(page: Page, ms: number): Promise<void> {
 	}
 }
 
+/** Hold every check of newer versions the page makes until the returned function is called: one made in between,
+ *  whenever the page's own clock, running at the spec's speed, made it, answers what the spec did before the call. */
+async function holdChecks(page: Page): Promise<() => void> {
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/versions(\?|$)/, async (route) => {
+		await held;
+		await route.fallback();
+	});
+	return release;
+}
+
 /** A read of the plain table's rows (or, with `row`, of one row) at `version`. */
 const rowsAt = (page: Page, version: number, row?: number) =>
 	page.waitForRequest((req) => {
 		const url = new URL(req.url());
 		const path = `/tables/observations/rows${row === undefined ? '' : `/${row}`}`;
-		return url.pathname.endsWith(path) && url.searchParams.get('version') === String(version);
+		return url.pathname.endsWith(path) && url.searchParams.get('version') === versionAt(version);
 	});
 
 test('a table written again while the page is open is said to have a newer version, and Refresh reads the page at it as the reader left it', async ({
@@ -660,7 +720,7 @@ test('a table written again while the page is open is said to have a newer versi
 	await expect(bar).toContainText('A newer version of observations exists');
 	const searched = page.waitForRequest((req) => {
 		const url = new URL(req.url());
-		return url.searchParams.get('q') === 'salt' && url.searchParams.get('version') === '5';
+		return url.searchParams.get('q') === 'salt' && url.searchParams.get('version') === versionAt(5);
 	});
 	await bar.getByRole('button', { name: 'Refresh' }).click();
 	await searched;
@@ -670,6 +730,50 @@ test('a table written again while the page is open is said to have a newer versi
 	await expect(page.getByRole('list', { name: 'Tables and versions' })).toHaveText(
 		/observations\s*version 5/,
 	);
+});
+
+test('a check for newer versions asked for says so while it asks, keeps the focus, and moves no panel', async ({
+	page,
+	context,
+}) => {
+	const who = person('Mira');
+	await signIn(context, who);
+	await page.goto('/datasets/archive~field%24survey');
+	const table = page.getByRole('region', { name: 'Rows' }).getByRole('table');
+	await expect(table).toBeVisible();
+	const bar = statusBar(page);
+	await expect(bar).toContainText('1 table, version pinned');
+	await write(page, who, 'archive~field$survey', 'observations', 4);
+	// The check is held until the test lets it answer, so what the button says while it asks is seen.
+	const answer = await holdChecks(page);
+
+	await bar.getByRole('button', { name: 'Tables and versions: 1 table, version pinned' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Tables and versions' });
+	const check = dialog.getByRole('button', { name: 'Check for newer versions' });
+	await check.focus();
+	await page.keyboard.press('Enter');
+	const checking = dialog.getByRole('button', { name: 'Checking for newer versions…' });
+	await expect(checking).toHaveAttribute('aria-disabled', 'true');
+	// Unavailable, it keeps the focus, so Escape closes the popover the reader is in; pressed again it asks nothing more.
+	await expect(checking).toBeFocused();
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await bar.getByRole('button', { name: 'Tables and versions: 1 table, version pinned' }).click();
+	await expect(checking).toBeVisible();
+	answer();
+	await expect(dialog.getByRole('list', { name: 'Tables and versions' })).toHaveText(
+		/observations\s*version 3, newer 4\s+written \d/,
+	);
+	await expect(check).not.toHaveAttribute('aria-disabled', 'true');
+	await expect(bar).toContainText('A newer version of observations exists');
+	// Nothing read again: the page still reads version 3 until its Refresh.
+	await expect(table.getByRole('row')).not.toHaveCount(0);
+	expect(
+		(await callsOf(page, who)).filter(
+			(c) => c.path.includes('/rows') && c.query?.includes(encodeURIComponent(versionAt(4))),
+		),
+	).toEqual([]);
 });
 
 test('a reader coming back to the page is told of a newer version at once', async ({
@@ -768,11 +872,13 @@ test('a page whose first check finds the viewer holds the dataset no more reads 
 	await expect(page.getByRole('region', { name: 'Rows' }).getByRole('table')).toBeVisible();
 	const bar = statusBar(page);
 	await expect(bar).toContainText('1 table, version pinned');
+	const release = await holdChecks(page);
 	const unheld = await page.request.post(
 		`${EDGE}/api/viewer/__unheld?${new URLSearchParams({ sub: who.sub })}`,
 	);
 	expect(unheld.ok()).toBe(true);
 	await write(page, who, 'archive~field$survey', 'observations', 4);
+	release();
 	await wait(page, FIRST_CHECK_MS);
 	await expect(bar).toContainText('A newer version of observations exists');
 });
@@ -793,12 +899,288 @@ test('Refresh on a described dataset brings the graph to the newer versions', as
 	await expect(page.getByRole('region', { name: 'Graph' })).toBeVisible();
 	await expect.poll(subgraphs).toBe(1);
 	const bar = statusBar(page);
+	const release = await holdChecks(page);
 	await write(page, who, 'lake~acme$letters', 'chunks', 99);
-	await wait(page, 120_000);
+	release();
+	await wait(page, FIRST_CHECK_MS);
 	await expect(bar).toContainText('A newer version of chunks exists');
 	await bar.getByRole('button', { name: 'Refresh' }).click();
 	await expect(bar).not.toContainText('newer version');
 	await expect.poll(subgraphs).toBe(2);
+});
+
+test('a described dataset written again changes no panel until Refresh, and every read names the versions the page opened at', async ({
+	page,
+	context,
+}) => {
+	const who = person('Petra');
+	await signIn(context, who);
+	await page.clock.install();
+	await page.goto('/datasets/lake~acme%24letters');
+	const bar = statusBar(page);
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	const release = await holdChecks(page);
+	await write(page, who, 'lake~acme$letters', 'documents', 4);
+	release();
+
+	// A search made since names the versions the page opened at, and the list is still the one read then.
+	const asked = page.waitForRequest((req) => new URL(req.url()).pathname.endsWith('/api/search'));
+	await page.getByRole('searchbox').fill('harbour');
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	expect(new URL((await asked).url()).searchParams.getAll('at')).toEqual([
+		`chunks@${versionAt(3)}`,
+		`documents@${versionAt(3)}`,
+	]);
+	await page.getByRole('searchbox').fill('');
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+
+	// The bar's Refresh moves the page to the newer versions together.
+	await wait(page, FIRST_CHECK_MS);
+	await expect(bar).toContainText('A newer version of documents exists');
+	const moved = page.waitForRequest((req) =>
+		new URL(req.url()).pathname.endsWith('/api/documents'),
+	);
+	/** The pictures asked a link for since, as each request named them. */
+	const signed: string[] = [];
+	page.on('request', (req) => {
+		if (!new URL(req.url()).pathname.endsWith('/api/signed-media')) return;
+		const { items } = req.postDataJSON() as { items: unknown[] };
+		signed.push(...items.map((item) => JSON.stringify(item)));
+	});
+	// Past the second in which a settled read is reused, on the page's wall clock too: the Refresh's own reads are what
+	// is counted.
+	await page.clock.fastForward(2_000);
+	const before = (await callsOf(page, who)).length;
+	await bar.getByRole('button', { name: 'Refresh' }).click();
+	expect(new URL((await moved).url()).searchParams.getAll('at')).toEqual([
+		`chunks@${versionAt(3)}`,
+		`documents@${versionAt(4)}`,
+	]);
+	await expect(shown(page, 'Results')).toHaveText('1–4 of 4 documents');
+	await expect(bar).not.toContainText('newer version');
+	// The Refresh reads the facts, the descriptor and the documents once each, and signs each picture listed once.
+	const refreshed = (await callsOf(page, who)).slice(before).map((c) => c.path);
+	expect(
+		[
+			'/api/datasets/lake~acme$letters',
+			'/api/datasets/lake~acme$letters/descriptor',
+			'/api/documents',
+		].map((path) => refreshed.filter((p) => decodeURIComponent(p) === path).length),
+	).toEqual([1, 1, 1]);
+	expect(signed.length).toBeGreaterThan(0);
+	expect(signed).toEqual([...new Set(signed)]);
+});
+
+test('a read of a version cleanup removed is said once in each panel that met it, and one Refresh brings them all to the latest', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		410,
+		/\/api\/(search\/api\/search|viewer\/api\/(doc-chunks|graph)\/)/,
+		'the test removes the version of the chunks the page reads at, which the viewer and search refuse 410',
+	);
+	const who = person('Quinn');
+	await signIn(context, who);
+	await page.clock.install();
+	await page.goto('/datasets/lake~acme%24letters');
+	const bar = statusBar(page);
+	const results = page.getByRole('region', { name: 'Results' });
+	const player = page.getByRole('region', { name: 'Player' });
+	const graph = page.getByRole('region', { name: 'Graph' });
+	const documents = page.getByRole('list', { name: 'Documents' });
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	await documents.getByRole('button', { name: /A map of the harbour/ }).click();
+	await expect(player.getByRole('heading', { name: 'A map of the harbour' })).toBeVisible();
+	// The page's first check of newer versions has run and found none: the bar says what a later read meets by itself.
+	const checks = (): Promise<number> =>
+		callsOf(page, who).then((calls) => calls.filter((c) => c.path.endsWith('/versions')).length);
+	await wait(page, FIRST_CHECK_MS);
+	await expect.poll(checks).toBe(1);
+	await write(page, who, 'lake~acme$letters', 'chunks', 4);
+	await cleanUp(page, who, 'lake~acme$letters', 'chunks', 4);
+
+	// The Player opens another letter, the Graph is first shown, and a search is made: each read meets the gone version,
+	// and each panel says so once, with no Try again (the search, failing, leaves the Player nothing open).
+	const note = 'This version is gone. Refresh reads the latest.';
+	const saysItOnce = async (panel: Locator): Promise<void> => {
+		await expect(panel.getByRole('alert')).toHaveText(note);
+		await expect(panel.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+	};
+	await documents.getByRole('button', { name: /A letter about the harvest/ }).click();
+	await saysItOnce(player);
+	await page.getByRole('tab', { name: /^Graph/ }).click();
+	await saysItOnce(graph);
+	await page.getByRole('searchbox').fill('harbour');
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	await saysItOnce(results);
+	await expect(bar).toContainText('Version 3 of chunks is gone');
+
+	await graph.getByRole('button', { name: 'Refresh' }).click();
+	await expect(bar).not.toContainText('is gone');
+	await expect(page.getByText(note)).toHaveCount(0);
+	for (const panel of [results, player, graph])
+		await expect(panel.getByRole('alert')).toHaveCount(0);
+	await expect(results.getByRole('listitem').first()).toBeVisible();
+});
+
+test('a version gone met on one dataset is said of that dataset alone, not of another read at the same versions', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		410,
+		/(\/api\/search\/api\/search|dataset=lake%7Eacme%24maps)/,
+		'the test removes the version of the maps’ chunks the page reads at, which the viewer and search refuse 410',
+	);
+	const who = person('Rhea');
+	await signIn(context, who);
+	await page.goto('/datasets/lake~acme%24maps');
+	const bar = statusBar(page);
+	await expect(bar).toContainText('2 tables, versions pinned');
+	await write(page, who, 'lake~acme$maps', 'chunks', 3);
+	await cleanUp(page, who, 'lake~acme$maps', 'chunks', 3);
+	await page.getByRole('searchbox').fill('harbour');
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	await expect(bar).toContainText('Version 2 of chunks is gone');
+
+	// The reels are read at the same versions as the maps were (chunks@2, documents@2): opened in the same page life,
+	// their page says nothing is gone.
+	await page.evaluate((href) => {
+		const link = document.createElement('a');
+		link.href = href;
+		document.body.append(link);
+		link.click();
+	}, '/datasets/lake~acme%24reels');
+	await expect(page).toHaveURL(/\/datasets\/lake~acme%24reels/);
+	await expect(bar).toContainText('2 tables, versions pinned');
+	await expect(bar).not.toContainText('is gone');
+});
+
+test('a page opened on versions its open holds that cleanup removed says so and offers Refresh, not that the dataset is missing', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		410,
+		/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor/,
+		'the test removes the version of the chunks the reader’s open holds, which the descriptor door refuses 410',
+	);
+	const who = person('Sami');
+	await signIn(context, who);
+	await page.goto('/datasets/lake~acme%24letters');
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	await write(page, who, 'lake~acme$letters', 'chunks', 4);
+	await cleanUp(page, who, 'lake~acme$letters', 'chunks', 4);
+
+	// A new page life: its facts are the versions the reader's open holds, chunks@3, which the descriptor is refused at.
+	await page.reload();
+	await expect(
+		page.getByText('Version 3 of chunks is gone. Refresh reads the latest.'),
+	).toBeVisible();
+	await expect(page.getByText(/No dataset .* that you can see/)).toHaveCount(0);
+	await expect(statusBar(page)).toContainText('Version 3 of chunks is gone');
+
+	await page.getByRole('button', { name: 'Refresh' }).first().click();
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	await expect(statusBar(page)).not.toContainText('is gone');
+	await expect(
+		page.getByText('Version 3 of chunks is gone. Refresh reads the latest.'),
+	).toHaveCount(0);
+});
+
+test('an entity searched for at a gone version says so in the Graph, with no count of what it drew before', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		410,
+		/\/api\/viewer\/api\/graph\/search/,
+		'the test removes the version of the chunks the page reads at, which the graph’s search refuses 410',
+	);
+	const who = person('Tove');
+	await signIn(context, who);
+	await page.goto('/datasets/lake~acme%24letters?panel=graph');
+	const graph = page.getByRole('region', { name: 'Graph' });
+	await expect(shown(page, 'Graph')).toHaveText(/entit/);
+	await write(page, who, 'lake~acme$letters', 'chunks', 4);
+	await cleanUp(page, who, 'lake~acme$letters', 'chunks', 4);
+
+	await graph.getByRole('combobox', { name: 'Search entities' }).fill('harbour');
+	await expect(graph.getByRole('alert')).toHaveText(
+		'This version is gone. Refresh reads the latest.',
+	);
+	await expect(graph.getByText(/\d+ entit/)).toHaveCount(0);
+	await graph.getByRole('button', { name: 'Refresh' }).click();
+	await expect(graph.getByRole('alert')).toHaveCount(0);
+	await expect(shown(page, 'Graph')).toHaveText(/entit/);
+});
+
+test('a table made again under its name is said so, though it counts fewer versions, and Refresh reads the new one', async ({
+	page,
+	context,
+}) => {
+	const who = person('Ulla');
+	await signIn(context, who);
+	await page.goto('/datasets/lake~acme%24letters');
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	// Every panel in front has read: one still reading when the table is made again would rightly meet its version gone.
+	await expect(shown(page, 'Atlas')).toHaveText(/^60 points/);
+	const bar = statusBar(page);
+	await write(page, who, 'lake~acme$letters', 'chunks', 1, 1);
+	await bar.getByRole('button', { name: /^Tables and versions/ }).click();
+	const dialog = page.getByRole('dialog', { name: 'Tables and versions' });
+	await dialog.getByRole('button', { name: 'Check for newer versions' }).click();
+	await expect(dialog.getByRole('list', { name: 'Tables and versions' })).toHaveText(
+		/chunks\s*version 3, made again, now version 1\s+written \d/,
+	);
+	await page.keyboard.press('Escape');
+	await expect(bar).toContainText('chunks was made again');
+
+	const moved = page.waitForRequest((req) =>
+		new URL(req.url()).pathname.endsWith('/api/documents'),
+	);
+	await bar.getByRole('button', { name: 'Refresh' }).click();
+	expect(new URL((await moved).url()).searchParams.getAll('at')).toEqual([
+		`chunks@${versionAt(1, 1)}`,
+		`documents@${versionAt(3)}`,
+	]);
+	await expect(bar).not.toContainText('made again');
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+});
+
+test('a table the description names since the page opened is said in the bar to be newer than the page', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		410,
+		/\/api\/viewer\/api\/doc-chunks\//,
+		'the test answers the document’s parts as the viewer refuses versions that predate a table',
+	);
+	await signIn(context, person('Vera'));
+	await page.goto('/datasets/lake~acme%24letters');
+	await page.route(/\/api\/viewer\/api\/doc-chunks\//, (route) =>
+		route.fulfill({
+			status: 410,
+			contentType: 'application/problem+json',
+			body: problemBody(410, 'Gone', 'version-gone', 'the versions this read names predate table', {
+				table: 'chunks',
+			}),
+		}),
+	);
+	await page
+		.getByRole('list', { name: 'Documents' })
+		.getByRole('button', { name: /A map of the harbour/ })
+		.click();
+	await expect(statusBar(page)).toContainText('chunks is newer than this page');
+	await expect(statusBar(page).getByRole('button', { name: 'Refresh' })).toBeVisible();
 });
 
 test('a plain dataset opened again from its link starts afresh: the sort and the row open are not carried', async ({

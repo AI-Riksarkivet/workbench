@@ -10,6 +10,7 @@ import { invalidateAll } from '$app/navigation';
 import { datasetFacts } from '#lib/api/datasets.api.ts';
 import { descriptorStanding, descriptorSuggestion } from '#lib/api/descriptors.api.ts';
 import { datasetView } from '#lib/api/explore.api.ts';
+import { versionsOf } from '#lib/api/reading.ts';
 
 /** Whether a person's description applies here at all: one its pipeline or the deployment describes never takes one. */
 export const personal = (declaredBy: string | null): boolean =>
@@ -36,7 +37,8 @@ class Describing {
 				descriptorStanding(dataset).refresh(),
 			]);
 			// The descriptor is read only for a dataset that carries one: a plain table's would be refused.
-			if (datasetFacts(dataset).current?.stamped) await datasetView(dataset).refresh();
+			const facts = datasetFacts(dataset).current;
+			if (facts?.stamped) await datasetView(dataset, versionsOf(facts)).refresh();
 		} catch (err) {
 			const why = err instanceof Error ? err.message : String(err);
 			this.#problem = {
