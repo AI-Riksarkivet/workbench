@@ -65,9 +65,8 @@ router = APIRouter(prefix="/descriptors", tags=["descriptors"], dependencies=REC
 MAX_ANSWERS_BYTES: Final = 64 * 1024
 #: What the lakehouse names the permission to write a table's data (`docs/rask/catalog-openapi.json`, MyPermissionsResponse).
 CAN_WRITE_DATA: Final = "can_write_data"
-#: How many tables one check asks the lakehouse about at once, as a check of their versions does
-#: (`workbench.lancekit.registry.VERSIONS_FAN_OUT`): one at a time, seven tables took 2.3 to 5.7 s on the development
-#: estate, of the 8 s the app waits for an answer.
+#: How many tables one check asks the lakehouse about at once, as a check of their versions and an open of them do
+#: (`workbench.lancekit.registry.VERSIONS_FAN_OUT`): one at a time, a round trip to the catalog a table.
 PERMISSIONS_FAN_OUT: Final = 4
 
 DatasetPath = Annotated[str, Path(min_length=1, max_length=512)]

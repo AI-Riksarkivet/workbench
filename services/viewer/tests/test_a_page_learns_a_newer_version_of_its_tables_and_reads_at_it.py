@@ -11,7 +11,7 @@ catalog counts and holds its calls (the stand-in lakehouse over pylance's own RE
   its newer version at once, with no wait on any interval the viewer holds a caller's open for, and so does the
   versions door, its commit time in UTC; a read naming the version the page opened at still reads that version, and one
   naming the newer version reads the new rows;
-- the versions door asks the tables together, :data:`registry.VERSIONS_FAN_OUT` at once;
+- a dataset's first open and the versions door each ask the tables together, :data:`registry.VERSIONS_FAN_OUT` at once;
 - a table that cannot be read any more (dropped through the catalog, or its directory removed) is named, with why, by
   the check, and fails neither the facts nor the other tables' versions;
 - a read pinned at the version a page opened at answers what that version holds: an index made since is no search there;
@@ -138,12 +138,14 @@ def test_a_held_datasets_facts_ask_the_catalog_nothing(lakehouse: Lakehouse) -> 
     assert len(catalog.bearers) - asked_before == 0
 
 
-def test_the_versions_door_asks_the_tables_together(lakehouse: Lakehouse) -> None:
+@pytest.mark.parametrize("door", [pytest.param(DATASET, id="a-first-open"), pytest.param(f"{DATASET}/versions", id="the-versions-door")])
+def test_a_datasets_tables_are_asked_together(lakehouse: Lakehouse, door: str) -> None:
     client, catalog = lakehouse.client, lakehouse.lakehouse
-    client.get(DATASET)
+    if door != DATASET:
+        client.get(DATASET)
     catalog.hold_describes = release = threading.Event()
     with ThreadPoolExecutor(max_workers=1) as asking:
-        checked = asking.submit(client.get, f"{DATASET}/versions")
+        checked = asking.submit(client.get, door)
         try:
             with catalog.held_changed:
                 together = catalog.held_changed.wait_for(lambda: catalog.held_now == registry.VERSIONS_FAN_OUT, timeout=30)
@@ -153,7 +155,8 @@ def test_the_versions_door_asks_the_tables_together(lakehouse: Lakehouse) -> Non
 
     assert together, f"{catalog.held_most} of {registry.VERSIONS_FAN_OUT} tables were asked at once"
     assert answer.status_code == 200, answer.text
-    assert (sorted(answer.json()["tables"]), answer.json()["unchecked"]) == ([f"table_{at}" for at in range(registry.VERSIONS_FAN_OUT)], {})
+    assert sorted(answer.json()["tables"]) == [f"table_{at}" for at in range(registry.VERSIONS_FAN_OUT)]
+    assert not answer.json().get("unchecked")
 
 
 def test_a_table_written_again_is_answered_at_its_newer_version_when_asked_for_the_latest_and_read_at_either(tmp_path: Path) -> None:

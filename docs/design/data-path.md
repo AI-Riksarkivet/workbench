@@ -590,6 +590,12 @@ before. A Refresh of the seven tables at 60 ms a call, all seven written since: 
 changed table was opened a second time for its facts, under the handle's lock, one after another; 368 ms and 14 calls
 with its facts read from the open the check moved (none changed: 341 ms; one: 356 ms; medians of 10). So two catalog
 calls a table per check, the tables of one check asked four at once, and none on a page's open.
+
+A dataset's first open by a caller opens its tables the same way, four at once on the same threads (`_opened_tables`):
+each is a DescribeTable with its vend, the manifest's read and, under managed versioning, a ListTableVersions. Opened one
+after another, a seven-table lakehouse dataset took 2.3 to 5.0 s on the development estate whenever a service held no open
+of it (2026-12-22, helm revision 103: the facts, the schema and the annotator's standing alike), which with a page's
+other reads could pass the app's 8 s.
 The app asks the versions door five seconds after the page opens, then every two minutes while the page is visible and
 on the reader's return to it (`#lib/dock/newer-versions.svelte.ts`, which says why five and two), and compares them with the versions of the facts the page
 opened at.

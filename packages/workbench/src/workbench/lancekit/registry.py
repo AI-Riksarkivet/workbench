@@ -37,7 +37,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Generator, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -183,7 +183,8 @@ VERSIONS_WAIT_S: Final = VERSIONS_DEADLINE_S + 4 * CALL_TIMEOUT_S
 VERSIONS_FRESH_S: Final = 2.0
 #: The reason a check names a table it did not ask about because its deadline passed.
 NOT_ASKED: Final = "not asked: the check ran out of time"
-#: The threads every check's table asks run on, each at most :data:`VERSIONS_FAN_OUT` of one check at once: as many as
+#: The threads every check's table asks, and every dataset open's tables (:func:`_opened_tables`), run on, each at most
+#: :data:`VERSIONS_FAN_OUT` of one check or open at once: as many as
 #: the catalog-call threads, since an ask holds one catalog call at a time and more would only wait there. An ask holds
 #: its thread only while its calls are waited for (each bounded by ``CALL_TIMEOUT_S``, `workbench.lancekit.catalog.bounded`),
 #: so a catalog that never answers holds none of these for good.
@@ -1267,6 +1268,33 @@ def _judged(
     return declared, None, False
 
 
+def _opened_tables(
+    source: RaskSource | NamespaceSource | TablesSource, client: LanceNamespace, namespace: list[str], names: Sequence[str], session: lance.Session
+) -> dict[str, tuple[lance.LanceDataset, TableInfo] | Exception]:
+    """Each of ``names`` opened with its facts, or why it could not be, on :data:`_VERSION_ASKS`, at most
+    :data:`VERSIONS_FAN_OUT` at once, in the caller's context (its trace and token): one after another, a lakehouse's
+    seven tables are seven rounds of catalog calls and of a vend each. Every open is waited for (each bounded by its
+    catalog calls' own), so nothing of it outlives the read."""
+    slots = threading.Semaphore(VERSIONS_FAN_OUT)
+
+    def opened(name: str) -> tuple[lance.LanceDataset, TableInfo] | Exception:
+        try:
+            check_segments([name], source.delimiter)
+            ds = _open(source, client, [*namespace, name], session)
+            return ds, dataset_info(ds, name)
+        except Exception as exc:
+            return exc
+        finally:
+            slots.release()
+
+    opens: dict[str, Future[tuple[lance.LanceDataset, TableInfo] | Exception]] = {}
+    for name in names:
+        slots.acquire()
+        context = contextvars.copy_context()
+        opens[name] = _VERSION_ASKS.submit(lambda name=name, context=context: context.run(opened, name))
+    return {name: future.result() for name, future in opens.items()}
+
+
 def load_dataset_descriptor(
     client: LanceNamespace,
     source: RaskSource | NamespaceSource | TablesSource,
@@ -1298,11 +1326,11 @@ def load_dataset_descriptor(
     stamp_found = False
     problem: str | None = None
     listed = _list_tables(client, namespace)
-    for name in _tables_of(source, listed.names):
+    for name, opened in _opened_tables(source, client, namespace, _tables_of(source, listed.names), session).items():
         try:
-            check_segments([name], source.delimiter)
-            ds = _open(source, client, [*namespace, name], session)
-            info = dataset_info(ds, name)
+            if isinstance(opened, Exception):
+                raise opened
+            ds, info = opened
         except OutsideDeclaredBase as exc:
             # One table's manifest reaching outside the source: that table is not read, the others are.
             unreadable[name] = outside[name] = str(exc)
@@ -1669,8 +1697,8 @@ class DatasetRegistry:
             if handle is not None and self._recheck.get(key, now + 1) > now and not due:
                 self._handles.move_to_end(key)
                 return handle
-            if due and known_revision is not None:
-                self._known[key] = max(known_revision, self._known.get(key, 0))
+            if due and known_revision is not None and known_revision > self._known.get(key, 0):
+                self._known[key] = known_revision
                 self._forced_at[key] = [*self._forced_at.get(key, []), now][-FORCED_CHECKS:]
         if handle is not None and due and self._records is not None:
             with self._check_lock(key):
@@ -1779,7 +1807,8 @@ class DatasetRegistry:
         """Whether the person-set descriptor ``handle`` was opened with is to be asked again before it is served, for a
         dataset git's file does not declare (one its writer stamped may be overridden since): once every :data:`RECORD_RECHECK_S`, and at once when
         the caller states a revision newer than any they held or stated before (they saw a save or a clear land), at most
-        :data:`FORCED_CHECKS` times in :data:`FORCED_WINDOW_S` for that caller and dataset. The caller reaches this only for a dataset they
+        :data:`FORCED_CHECKS` times in :data:`FORCED_WINDOW_S` for that caller and dataset, each other read stating it waiting
+        on the one check while it is under way (a page's reads after a save go out together). The caller reaches this only for a dataset they
         hold open, so a stated revision asks nothing of a dataset they may not read."""
         if self._records is None or handle.descriptor.declared_by is DeclaredBy.FILE:
             return False
@@ -1788,9 +1817,14 @@ class DatasetRegistry:
         if handle.descriptor.record_revision is not None and handle.descriptor.declared_by is not DeclaredBy.PERSON:
             # A record this caller is shown nothing of: a revision they name does nothing for them.
             return False
-        held = max(handle.descriptor.record_revision or 0, self._known.get(key, 0))
-        recent = [at for at in self._forced_at.get(key, []) if now - at < FORCED_WINDOW_S]
-        return known_revision is not None and known_revision > held and len(recent) < FORCED_CHECKS
+        if known_revision is None or known_revision <= (handle.descriptor.record_revision or 0):
+            return False
+        forced = self._forced_at.get(key, [])
+        if known_revision <= self._known.get(key, 0):
+            # Stated before: while the check that statement asked for has not ended, this read waits on it (one check at a
+            # time, `get`) rather than being served what it may replace. Once it has, the handle held is its answer.
+            return bool(forced) and self._record_checked.get(key, 0) < forced[-1]
+        return len([at for at in forced if now - at < FORCED_WINDOW_S]) < FORCED_CHECKS
 
     def _check_lock(self, key: tuple[str, str]) -> threading.Lock:
         with self._lock:

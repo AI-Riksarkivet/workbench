@@ -12,7 +12,9 @@ belongs nowhere.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import AsyncGenerator, Iterator
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -52,6 +54,7 @@ from tests.openfga import OpenFgaStore
 from tests.postgres import StateDatabase
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
+from workbench.descriptors import PostgresDescriptors
 from workbench.exceptions import register_handlers
 from workbench.governed import fga
 from workbench.governed.identity import Caller
@@ -530,6 +533,33 @@ def test_a_persons_description_overrides_a_stamp_for_every_reader_until_it_is_cl
     assert described["overrides"] == {"differs": ["search.title"], "changed": False}
     assert (cleared.status_code, _declared(people), _described(people)["declared_by"]) == (200, stamped, "stamp")
     assert {table: TableAt.of(_reel(tmp_path, table)) for table in versions} == versions
+
+
+def test_every_read_that_names_a_saved_revision_waits_for_the_check_the_first_one_started(people: _People, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A page reads its facts, its schema and its suggestion together after a save, each naming the revision.
+    assert _described(people)["declared_by"] == "stamp"
+    saved = people.as_("olga").put(f"/descriptors/{REELS}", json={"answers": {"search.title": ["namn"]}})
+    assert saved.status_code == 200, saved.text
+    known = {"descriptor_revision": saved.json()["revision"]}
+    asked, answer = threading.Event(), threading.Event()
+    revision = PostgresDescriptors.revision
+
+    def held(store: PostgresDescriptors, dataset: str) -> int | None:
+        asked.set()
+        assert answer.wait(timeout=30)
+        return revision(store, dataset)
+
+    monkeypatch.setattr(PostgresDescriptors, "revision", held)
+    read = lambda: people.viewer.get(f"/api/datasets/{REELS}", params=known).json()["declared_by"]  # noqa: E731 - one read, sent twice
+    with ThreadPoolExecutor(max_workers=2) as page:
+        first = page.submit(read)
+        assert asked.wait(timeout=30)
+        second = page.submit(read)
+        # The second has nothing right to answer yet; a wrong answer comes at once, so half a second is long enough.
+        wait([second], timeout=0.5)
+        answer.set()
+
+        assert (first.result(), second.result()) == ("person", "person")
 
 
 def test_search_and_a_send_read_by_the_override_as_the_viewer_does(people: _People) -> None:
