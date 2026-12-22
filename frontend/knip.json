@@ -6,6 +6,7 @@
 	},
 	"ignoreBinaries": [
 		"make",
+		"nvidia-smi",
 		"uv"
 	],
 	"workspaces": {

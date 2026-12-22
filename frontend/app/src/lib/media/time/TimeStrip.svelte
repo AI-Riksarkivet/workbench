@@ -602,6 +602,11 @@
 			meter?.rebuilt();
 			drawnRows = packed;
 		}
+		// Asked before the draw, which submits the frame: asked after it, the moment would be the next frame's.
+		if (meter && unmarked !== null && unmarked.audio) {
+			unmarked = null;
+			meter.atSubmit((at) => performance.mark('workbench.waveform drawn', { startTime: at }));
+		}
 		const drew = r.draw({
 			width,
 			height,
@@ -615,10 +620,6 @@
 			spectrogram: specFrame,
 		});
 		if (!drew) meter?.withdraw();
-		else if (meter && unmarked !== null && unmarked.audio) {
-			unmarked = null;
-			meter.atSubmit((at) => performance.mark('workbench.waveform drawn', { startTime: at }));
-		}
 	}
 
 	// Drawn again whenever what it shows changes: its instances, the axis, the playhead, the size. Several

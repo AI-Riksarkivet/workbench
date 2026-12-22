@@ -20,8 +20,9 @@ is off: no timer, no allocation and no timestamp query, and the GPU device is re
 
 For many annotations on the labeling canvas, the local stack has stress items:
 `uv run python scripts/stress_items.py --base http://127.0.0.1:8700` makes the project `perf-stress` with pictures
-carrying 50, 500 and 5,000 boxes, polygons and brush masks and a video with 20 tracks of 30 keyframes, and prints each
-canvas's address with `perf=1`. It runs only against the loopback with sign-in off, through the annotator's own doors.
+carrying 50, 500 and 5,000 boxes, polygons and brush masks, a video with 20 tracks of 30 keyframes and the demo's
+20000 × 14000 sheet with 10,000 labels, a draft's cap (`--sheet`), and prints each canvas's address with `perf=1`. It
+runs only against the loopback with sign-in off, through the annotator's own doors.
 Run again, it finds that project and adds only the items or annotations it lacks. The annotator has no door that deletes
 a project, so to start afresh, freeze and archive the project on its Settings tab; the next run makes a new one.
 
@@ -35,30 +36,44 @@ tracked), each holding what "Copy readings" copies:
 
 | Case | What it does |
 |---|---|
-| `open-p500`, `open-p5000` | opens the item `PERF_RUNS` times (5), each from a new page, and keeps each run's reading |
-| `edit-drag-end-p5000` | chooses and drags `PERF_EDITS` shapes (10); each drag's end is one edit span |
-| `drag-moves-p5000` | chooses a shape and drags it `PERF_PAN_STEPS` pointer moves (300), 40 ms apart, before letting it go: its distributions hold the drag's move frames alone (the case fails when the drag drew fewer than a window, or moved the view instead of a shape, and writes `moveFrames`) |
-| `new-shape-p5000` | draws and classes `PERF_EDITS` boxes on the item of 5,000 shapes, 748 of them masks |
-| `pan-p5000` | pans the item of 5,000 shapes in `PERF_PAN_STEPS` steps (300), 40 ms apart, with the Pan tool: more frames than a reading's window of 240, so its distributions hold the pan's frames alone and none of the opening's (the case fails when the pan drew fewer, and writes how many it drew, `panFrames`) |
-| `picks-p5000` | moves the pointer to `PERF_PICKS` points (1,000) across the item of 5,000 shapes with the select tool, each move one pick, twice; `sweeps` gives each sweep's picks and their time |
-| `pick-benchmark-p5000` | the canvas's column reader and index (`frontend/app/perf/pick-bench.entry.ts`, bundled from git by the case) over that item's label table in a page of their own: `PERF_PICKS` picks back to back, five times, the tolerance taken at `PERF_PICK_SCALE` (0.75) CSS pixels to an image unit; the first round is the page's first |
-| `video-playing` | plays the video with 20 tracks from its start to its end, and adds the element's own dropped-frame count and length |
-| `recording-3h` | on the demo recordings (`PERF_RECORDINGS`), three hours of sound routed over the first one (its waveform the viewer's most buckets, 50,001 speaker turns): opened, zoomed in and out and scrolled on the time strip, then played five seconds with the whole recording shown. `waveform.drawnAfterBytesMs` is the time from the waveform answer's last byte to the submit of the first frame that drew it (the strip's `workbench.waveform drawn` mark): parsing, the levels, their upload and one frame. `readyAfterBytesMs` is to the strip calling itself ready; `played.animationFrames` against the strip's `frames` over the five seconds says whether it drew on every frame the display showed |
-| `atlas-pan-zoom`, `graph-pan-zoom` | on the demo corpus `make local` seeds (`PERF_CORPUS`), the panel maximized: `PERF_PANS` drag steps out and back, then `PERF_ZOOMS` wheel steps (20) in and out, each 100 ms apart |
+| `open-<item>` | opens the item `PERF_RUNS` times (5), each from a new page, and keeps each run's reading, when its picture and its labels arrived and were drawn (`moments`), and what the page held after the last (`memoryMB`: its heap, its process and the most that ever held, the GPU process) |
+| `edit-drag-end-<item>` | chooses and drags `PERF_EDITS` shapes (10); each drag's end is one edit span |
+| `drag-moves-<item>` | chooses a shape and drags it `PERF_PAN_STEPS` pointer moves (300), 40 ms apart, before letting it go: its distributions hold the drag's move frames alone (the case fails when the drag drew fewer than a window, or moved the view instead of a shape, and writes `moveFrames`) |
+| `new-shape-<item>` | draws and classes `PERF_EDITS` boxes, on an item at the draft's cap after deleting as many shapes |
+| `pan-<item>` | pans the item in `PERF_PAN_STEPS` steps (300), 40 ms apart, with the Pan tool: more frames than a reading's window of 240, so its distributions hold the pan's frames alone and none of the opening's (the case fails when the pan drew fewer, and writes how many it drew, `panFrames`); then held (`held`) |
+| `zoom-<item>` | held: the wheel from the whole picture in view to its full size and back, twice, then a pan at full size (`atFullSize`) |
+| `picks-<item>` | moves the pointer to `PERF_PICKS` points (1,000) across the item with the select tool, each move one pick, twice; `sweeps` gives each sweep's picks and their time |
+| `pick-benchmark-<item>` | the canvas's column reader and index (`frontend/app/perf/pick-bench.entry.ts`, bundled from git by the case) over that item's label table in a page of their own: `PERF_PICKS` picks back to back, five times, the tolerance taken at `PERF_PICK_SCALE` CSS pixels to an image unit (0.75, the sheet's 0.05); the first round is the page's first |
+| `video-playing` | plays the video with 20 tracks from its start to its end; `pace` is of the film's own frames, shown and missed |
+| `recording-3h` | on the demo recordings (`PERF_RECORDINGS`), three hours of sound routed over the first one (its waveform the viewer's most buckets, 50,001 speaker turns): opened, zoomed in and out and scrolled on the time strip, then played five seconds with the whole recording shown; then its spectrogram's finest level scrolled, held, over a stretch not seen yet (`spectrogram.arriving`) and back over it (`spectrogram.held`), with what each wrote to the GPU and the tile textures held. `waveform.drawnAfterBytesMs` is the time from the waveform answer's last byte to the submit of the first frame that drew it (the strip's `workbench.waveform drawn` mark): parsing, the levels, their upload and one frame. `readyAfterBytesMs` is to the strip calling itself ready; `played.animationFrames` against the strip's `frames` over the five seconds says whether it drew on every frame the display showed |
+| `atlas-pan-zoom`, `graph-pan-zoom` | on the demo corpus `make local` seeds (`PERF_CORPUS`; its atlas is 11 points, its graph's overview 120 nodes), the panel maximized: `PERF_PANS` drag steps out and back, then `PERF_ZOOMS` wheel steps (20) in and out, each 100 ms apart; then a pan and a zoom held |
+
+The items are `p500`, `p5000`, `sheet` (the sheet with 10,000 labels), `sheet-bare` (the same with its labels left out of
+the answer the canvas reads) and `sheet-claimed` (the sheet as whoever labels it has it: claimed, so that the strip of
+their claimed items shows its picture beside the canvas); `PERF_OPEN`, `PERF_EDIT`, `PERF_PAN` and `PERF_ZOOM` name
+others. A gesture is **held** by one input a refresh for `PERF_HELD_MS` (5,000), and its `pace` is the frames the canvas
+showed a second, the refreshes it missed and the longest time between two frames. Headless Chromium has no display and
+paces itself at 60 a second, so 60 is the most a pace can say. The cases that edit give, beside the edit spans, how long
+the page took to answer each release of the pointer (`answersMs`: the browser's own Event Timing, to the frame that shows
+what the release did, in steps of 8 ms, none under 16 told): what the page around the canvas costs is in it and not in a
+span. Each reading holds the one-minute load and the GPU's clock as it began and ended.
 
 Then, on the browser suite's mock services and films rather than the stack (`frontend/app/perf/films.ts`, the app built
 with `vite build --mode e2e`), the cases of a video on the app's own decoder under `perf-readings/<commit>/films/`:
-`playing`, `starts`, `lead` and `steps` (how near the clock the picture is, how a start and a step are paced), `long
-film` and `large film` (with `PERF_FILMS`), `refill` (with `PERF_FILM`), and **`tracks`**: `hd.mp4` played once from its
-start to its end with 20 tracks of 30 keyframes, then with 1,000 tracks of 100 keyframes (100,000 rows, built in the
-case and served as the annotator would: past a draft's cap of 10,000 shapes, so no stack item can hold it), giving the
-video canvas's CPU a frame, its uploads a frame and the writes into storage buffers while it played.
+`playing`, `starts`, `lead` and `steps` (how near the clock the picture is, how a start and a step are paced; `playing`
+and `large film` give the film's frames drawn a second and skipped at 0.5, 1 and 2×), `long film` and `large film` (with
+`PERF_FILMS`), `refill` (with `PERF_FILM`), and **`tracks`**: `hd.mp4` played once from its start to its end with 20
+tracks of 30 keyframes, then with 1,000 tracks of 100 keyframes (100,000 rows, built in the case and served as the
+annotator would: past a draft's cap of 10,000 shapes, so no stack item can hold it), giving the video canvas's CPU a
+frame, its uploads a frame and the writes into storage buffers while it played.
 
-`PERF_BASE` names the stack's edge (`http://127.0.0.1:8700`). `PERF_TRACE=1` also keeps a DevTools trace of the first
-opening of each item and of the second (`open-<item>-cold.trace.json`, `open-<item>-warm.trace.json`, for the Performance panel, where the spans are on the Timings track).
-`PERF_HEADED=1` runs in a window on the machine's display. A case that edits claims its item while it runs and releases
-it after, and its page's saves are refused before they leave the browser, so the stress items stay as they were made.
-The numbers depend on the hardware: they are recorded for a commit and compared by a person, and no gate reads them.
+`PERF_BASE` names the stack's edge (`http://127.0.0.1:8700`), and `PERF_COMMIT` the commit of the app it serves where
+that is not this checkout's. `PERF_TRACE=1` also keeps a DevTools trace of the first opening of each item and of the
+second (`open-<item>-cold.trace.json`, `open-<item>-warm.trace.json`, for the Performance panel, where the spans are on
+the Timings track). `PERF_HEADED=1` runs in a window on the machine's display. A case that edits claims its item while
+it runs and releases it after, and its page's saves are refused before they leave the browser, so the stress items stay
+as they were made. The numbers depend on the hardware: they are recorded for a commit and compared by a person, and no
+gate reads them.
 
 ## What each number means
 
@@ -353,7 +368,80 @@ uniform and one pass, so what is left is the encoder and the submit (encode 99th
 come in tenths of a millisecond (the page's `performance.now()`), so 0.5 and 0.6 are one tick apart; an earlier walk
 on a more loaded machine read 0.7. The playback budget, 1 ms at the 99th percentile, holds at
 1,000 tracks of 100 keyframes: a frame writes the playhead's uniform, and no storage buffer (`storageWrites` 0). `recording-3h` gave no reading
-this time (its NOTE says why).
+this time (its NOTE says why); the next section has it.
+
+## Every case again, and the 20000 × 14000 sheet (#156, #73)
+
+Taken 2026-12-22 on the app of `6a8a8594`: its production build on the local stack, headless
+Chromium 160 over ANGLE and Vulkan on the machine's NVIDIA GB10, 1600 × 1000, device pixel ratio 1, each case alone and
+three times, under a one-minute load of 6. The build right after pixi left (`2d2c86f4`) was read again in the same hours
+by the same gestures: the fairest comparison. The readings are in `docs/perf-baselines/2026-12-22-current/`.
+Milliseconds, the median with the range in brackets; both baselines rest on one run; CPU is a frame's median ·
+99th percentile · most. **Shown a second** is what the canvas drew over a gesture held without a stop, and the refreshes
+it missed. Headless Chromium paces itself at 60 a second, so 60 is the most it can say; a film's are its own frames, of
+30 a second: 15, 30 and 60 are all of them (the video with 20 tracks has 25).
+
+| Case | On pixi, 5 Dec | Right after pixi, 13 Dec | That build, read today | Now | Shown a second; missed | Now against right after pixi |
+|---|---|---|---|---|---|---|
+| Open, 500 labels: first frame / settled | 14.1 (12–42) / 215 (204–252) | 5.3 (2.9–32) / 25.2 (14.7–49) | 5 (2.6–26.4) / 26.7 (14.7–46) | 5.4 (2.4–24.5) / 26.9 (15.3–48) | – | the same |
+| Open, 5,000 labels: first frame / settled | 84 (76–118) / 651 (598–702) | 16.4 (10.6–52) / 59 (42–141) | 12 (10.3–24.2) / 45 (40–94) | 14.3 (10.1–17.5) / 64 (43–79) | – | the same |
+| A drag's end at 5,000, to the frame submitted | 17.4 (14.9–31) | 14.5 (13.7–15.2) | 14.1 (12.7–15.8) | 14.4 (13.5–15.4) | – | the same |
+| A new shape at 5,000, to the frame submitted | 58 (52–97) | 14.8 (14.3–15.6) | 14.5 (13.5–27.2) | 14.9 (14–28.2) | – | the same |
+| Drag moves at 5,000: CPU | – | 0.2 · 0.3 · 0.4 | 0.2 · 0.3 (0.3–0.4) · 0.4 (0.3–0.4) | 0.2 · 0.3 · 0.4 | – | the same |
+| Pan at 5,000: CPU | 1.0 · 142 · 142, its opening's frames too | 0.3 · 0.5 · 0.6 | 0.3 · 0.5 (0.4–0.5) · 0.5 (0.4–0.7) | 0.3 · 0.5 (0.5–0.6) · 0.5 (0.5–0.6) | 60.0 (58.6–60.0); 0 (0–7) of 300 | the same |
+| 1,000 picks at 5,000, twice | – | 14.4 and 11.9 | 11.4 (9.8–11.5) and 8.6 (7.3–8.7) | 9.5 (9.3–11.7) and 7.4 (5.9–11.5) | – | the same |
+| The video with 20 tracks played: CPU of the picture | 1.3 · 9.2 · 11.7 | 0.3 · 1.2 · 3.7 | 0.3 (0.2–0.3) · 2.0 (0.8–2.3) · 2.7 (2.3–4.0) | 0.3 · 1.5 (1.1–2.0) · 3.5 (2.5–4.8) | 24.8; 0 of 149 | the same |
+| A film of 320 × 180 at 0.5, 1 and 2×: drawn / skipped in 3 s | – | 43 / 0 · 86 / 0 · 171 / 2 | 43 / 0 · 86 (86–87) / 0 · 171 (169–171) / 3 (1–3) | 43 / 0 · 86 / 0 · 171 (168–171) / 2 (1–6) | 14.9 (14.9–15.0) · 29.6 (29.5–29.6) · 58.5 (57.4–58.8) | the same |
+| A film of 1920 × 1080 at 0.5, 1 and 2×: drawn / skipped in 3 s | – | – | 43 / 0 · 87 / 0 · 162 (156–168) / 7 (1–13) | 43 / 0 · 87 / 0 · 169 (167–169) / 0 (0–2) | 14.9 (14.9–15.0) · 29.6 (29.6–29.7) · 59.7 (59.3–60.0) | the same |
+| A film of 3840 × 2160 at 0.5, 1 and 2×: drawn / skipped in 3 s | – | – | 43 / 0 · 86 (86–87) / 0 · 149 (148–152) / 15 (13–16) | 43 / 0 · 86 (86–87) / 0 · 149 (146–150) / 15 (12–18) | 14.9 (14.8–14.9) · 29.6 (29.5–29.7) · 52.9 (52.1–53.6) | the same |
+| `hd.mp4` with 20 tracks of 30 keyframes: CPU | – | 0.2 · 0.9 · 1.0 | 0.2 (0.2–0.3) · 0.9 (0.8–1.0) · 1.0 (0.9–1.0) | 0.2 (0.2–0.3) · 0.9 (0.8–0.9) · 2.1 (0.9–2.7) | – | the same |
+| `hd.mp4` with 1,000 tracks of 100: CPU | – | 0.2 · 0.7 · 0.8 | 0.2 · 0.8 (0.8–0.9) · 0.9 (0.8–1.0) | 0.2 · 0.9 (0.8–0.9) · 0.9 (0.8–1.0) | – | the same |
+| A step of a frame, inside the ring / cold, 95th | – | 0.3 / 12 | 0.4 / 8.3 (7.4–12.2) | 0.4 / 9.2 (9–11.2) | – | the same |
+| Atlas, 11 points: CPU | – | 0.2 · 1.2 · 1.2 | `7c05fd63`: 0.2 · 1.2 (1.1–1.5) · 1.2 (1.1–1.5) | 0.5 · 3.9 (3.9–4.0) · 3.9 (3.9–4.0) | 59.7; 3 of 600 | **slower** since `9c4528e1` |
+| Atlas, 1,000,000 points: CPU | – | – | `7c05fd63`: 0.2 · 7.9 (7.2–11.4) · 7.9 (7.2–11.4) | 0.7 · 11.7 (11.6–12.2) · 11.7 (11.6–12.2) | 59.6 (59.1–59.7); 4 (3–9) of 600 | **slower** since `9c4528e1` |
+| Graph, 120 nodes: CPU | – | 0.2 · 1.4 · 1.4 | 0.2 · 1.2 (1.1–1.3) · 1.2 (1.1–1.3) | 1.1 (1.1–1.2) · 11.5 (11.4–13.2) · 11.5 (11.4–13.2) | 59.7 (59.6–59.7); 3 (3–4) of 600 | **slower** since `9c4528e1` |
+| Spectrogram of three hours scrolled, every tile held: CPU | – | – | – | 0.2 (0.2–0.3) · 0.5 (0.4–0.5) · 0.5 (0.4–0.9) | 59.8 (57.4–59.8); 1 (1–13) of 300 | – |
+| Spectrogram of three hours scrolled, tiles arriving: CPU | – | – | – | 0.3 (0.2–0.3) · 0.5 · 0.6 | 59.8 (58.2–59.8); 1 (1–9) of 300 | – |
+| The sheet without labels: picture drawn / settled, seconds | – | – | – | 5.4 (5.3–5.5) / 5.6 (5.5–5.8) | – | not read then |
+| The sheet without labels panned: CPU | – | – | – | 0.3 · 0.5 (0.4–0.5) · 0.5 (0.5–0.7) | 60.0; 0 of 300 | not read then |
+| The sheet without labels zoomed to its full size and back: CPU | – | – | – | 0.2 (0.2–0.3) · 0.4 · 0.5 (0.5–0.6) | 59.9 (59.2–60.0); 2 (0–8) of 600 | not read then |
+| The sheet without labels panned at full size: CPU | – | – | – | 0.2 · 0.3 (0.3–0.4) · 0.4 (0.3–0.4) | 60.0; 0 of 300 | not read then |
+| The sheet with 10,000 labels: picture drawn / settled, seconds | – | – | 5.3 (5.2–5.6) / 5.7 (5.6–6.0) | 5.4 (5.3–5.6) / 5.8 (5.6–6.0) | – | the same |
+| The sheet with 10,000 labels panned: CPU | – | – | 0.3 (0.2–0.3) · 0.4 (0.4–0.5) · 0.5 (0.4–0.6) | 0.3 · 0.5 · 0.6 (0.5–0.8) | 60.0; 0 of 300 | the same |
+| The sheet with 10,000 labels zoomed to its full size and back: CPU | – | – | 0.2 · 0.3 (0.3–0.4) · 0.4 | 0.2 (0.2–0.3) · 0.4 · 0.5 | 59.6 (59.0–59.9); 4 (1–10) of 600 | the same |
+| The sheet with 10,000 labels panned at full size: CPU | – | – | 0.2 · 0.4 (0.3–0.4) · 0.5 (0.3–0.5) | 0.2 (0.2–0.3) · 0.4 (0.3–0.4) · 0.4 (0.3–0.5) | 60.0 (55.0–60.0); 0 (0–25) of 300 | the same |
+| The sheet: a drag's end, to the frame submitted | – | – | 13.7 (2.8–15.2) | 14.2 (1.6–15.1) | – | the same |
+| The sheet: a new shape, to the frame submitted | – | – | – | 15.3 (13–799) | – | not read then |
+| The sheet: 1,000 picks, twice | – | – | – | 13.6 (13.6–15.5) and 11 (9.9–13.4) | – | not read then |
+
+**Labels, pictures, edits and films cost what they did right after pixi left**, a fraction of what they cost on it. At 2×
+a 4K film skips one frame in eleven: the browser decodes it in software here, at about the 60 a second it needs.
+
+**The graph and the atlas cost more, since `9c4528e1`**, which writes their names on the GPU: a frame that moves the view
+lays out every name again (`LabelPlacer`) and uploads the list anew, 9,696 bytes on the graph where it wrote 48. The most
+a frame costs is the one that first shows a name, which it rasterises. Both still show about 60 a second.
+
+**On the sheet the picture gives way first, not its labels.** Its bytes arrive after 0.6 s and it is drawn after 5.4: 3.8
+of them its decode in a worker, the rest its way to the GPU in bands of 32 MiB, each a task of its own. The labels are
+asked for only then, and all 10,000 stand with their fills and masks 0.2 s after their bytes; their one long task is the
+frame that sends every mask at once (97 MB, 70 to 94 ms, once 279). With them a frame costs the GPU 0.5 ms in place of
+0.04. The tab holds 1.0 GB, 3.3 while the picture is decoded, and the GPU 1.3 by its driver's count. A server's tile
+pyramid would buy the opening, that memory and the picture's own full size (it is drawn at 16384 × 11468), and no frame.
+
+**Whoever labels the sheet waits for the page beside the canvas**: the strip of claimed items shows its whole picture in a
+tile of 81 × 81 (#98), which the browser decodes again each time the page repaints there. A box let go of is answered,
+its class picker on screen, after 784 (752–1,624) ms, where a page of 5,000 labels answers after 24 (16–48). A pan at
+full size shows 39 (35–48) frames a second, halting for 0.75 s at a time, and the tab holds 1.3 GB, 4.8 at its most.
+
+**The spectrogram of three hours (#73)** keeps its bounds (`docs/design/renderer.md` § 6.2). With its tiles held a frame
+uploads no tile and no other texture: it writes two uniforms, 553 bytes. The tile textures hold 25.2 MB. While tiles
+arrive, five of 393,216 bytes in five seconds, each is written in at most 0.3 ms. The case serves them itself, so this is
+the browser's lane and not the viewer's build of a tile.
+
+To take them again: `make perf-readings`, on a stack with the stress items. `PERF_COMMIT` and `PERF_BASE` name another
+build and where it is served over the same stack; `PERF_CORPUS=scale~m1` is the atlas of a million points, on a stack
+that declares the catalog of `scripts/seed_scale_corpus.py`; `PERF_FILMS` is the folder `scripts/test_films.py --sized`
+writes the 1080p and the 4K film into.
 
 ## The page's store (#78)
 

@@ -1,0 +1,60 @@
+{
+	"case": "steps",
+	"what": "20 steps on, then 100 on and 100 back: each step’s time inside the ring and decoded, against the budgets of docs/design/renderer.md §6.2 (≤ 50 ms p95 inside the ring, ≤ 250 ms p95 cold)",
+	"commit": "082be1f3",
+	"uncommittedChanges": false,
+	"base": "http://localhost:8930",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"host": {
+		"began": {
+			"oneMinuteLoad": 1.21,
+			"gpu": "P8, 208 MHz, 0 %"
+		},
+		"ended": {
+			"oneMinuteLoad": 2,
+			"gpu": "P0, 2457 MHz, 4 %"
+		}
+	},
+	"films": {
+		"bframes.mp4": {
+			"insideTheRingMs": {
+				"count": 215,
+				"p5": 0,
+				"median": 0.19999980926513672,
+				"p95": 0.39999961853027344,
+				"max": 0.5,
+				"budgetP95": 50
+			},
+			"coldMs": {
+				"count": 5,
+				"p5": 3.1000003814697266,
+				"median": 7.199999809265137,
+				"p95": 9.199999809265137,
+				"max": 15.699999809265137,
+				"budgetP95": 250
+			}
+		},
+		"uneven.webm": {
+			"insideTheRingMs": {
+				"count": 213,
+				"p5": 0,
+				"median": 0.19999980926513672,
+				"p95": 0.39999961853027344,
+				"max": 0.5,
+				"budgetP95": 50
+			},
+			"coldMs": {
+				"count": 7,
+				"p5": 0.8000001907348633,
+				"median": 5.800000190734863,
+				"p95": 12.59999942779541,
+				"max": 13.90000057220459,
+				"budgetP95": 250
+			}
+		}
+	}
+}

@@ -1,0 +1,36 @@
+{
+	"case": "pick-benchmark-sheet",
+	"what": "1000 picks back to back, five times, over the label table of the stress item sheet, at a scale of 0.05 CSS pixels to an image unit",
+	"commit": "082be1f3",
+	"uncommittedChanges": false,
+	"base": "http://127.0.0.1:8920",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"host": {
+		"began": {
+			"oneMinuteLoad": 1.22,
+			"gpu": "P0, 208 MHz, 0 %"
+		},
+		"ended": {
+			"oneMinuteLoad": 1.28,
+			"gpu": "P0, 2567 MHz, 0 %"
+		}
+	},
+	"benchmark": {
+		"numRows": 10000,
+		"columnsMs": 4.300000190734863,
+		"indexMs": 5,
+		"tolerance": 100,
+		"rounds": [
+			3.8999996185302734,
+			1.9000005722045898,
+			1.5999994277954102,
+			1.6000003814697266,
+			1.5
+		],
+		"found": 21645
+	}
+}

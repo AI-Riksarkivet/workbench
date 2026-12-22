@@ -1,0 +1,59 @@
+Every case on current main, and the demo's 20000 x 14000 sheet with 10,000 labels (#156) and a three-hour recording's
+spectrogram (#73), beside the pixi baseline (../2026-12-05-pixi/) and the reading taken right after pixi left
+(../2026-12-13-typegpu-labels/). docs/PERFORMANCE.md § Every case again, and the 20000 × 14000 sheet (#156, #73) gives
+the figures as a table.
+
+LAYOUT
+
+  main/run-<n>/               today's app: every case of frontend/app/perf/gestures.ts as the script wrote it, nothing
+                              edited, and films/, the cases of frontend/app/perf/films.ts.
+  control-2d2c86f4/run-<n>/   the same cases on the app as pixi left it, its build beside today's: the same stack, the
+                              same hours, today's gestures.
+  7c05fd63/, 9c4528e1/        the graph's and the atlas's case on the app right before and at the commit that writes
+                              their names on the GPU.
+  *-atlas-1m/run-<n>/         the atlas's case on a million points (PERF_CORPUS=scale~m1, the dataset
+                              scripts/seed_scale_corpus.py writes, on a stack that declares its catalog as a source).
+  7ae277de/run-<n>/           the label cases on main's newest change to the renderer while these were taken (how an
+                              outline that crosses itself is filled and picked).
+
+RUNS
+
+  main/  three each.
+  main-atlas-1m/  three: atlas-pan-zoom.
+  control-2d2c86f4/  three each.
+  7c05fd63/  three each.
+  9c4528e1/  three each.
+  7c05fd63-atlas-1m/  three: atlas-pan-zoom.
+  9c4528e1-atlas-1m/  three: atlas-pan-zoom.
+  7ae277de/  three each.
+
+PROVENANCE
+
+  Taken 2026-12-22 on the app of 6a8a8594, by the gestures of the commit that adds this folder; the readings call that
+  app by 082be1f3, the commit on a branch that held both. The production build on the local stack (ports 8910 to
+  8924), films/ on the `vite build --mode e2e` build of the same commit. Headless Chromium 160.0.8195.19 over ANGLE
+  and Vulkan on the machine's NVIDIA GB10 (driver 580.178.04), 1600 x 1000, device pixel ratio 1. The machine was
+  shared: a case counts only when the one-minute load was under 6 as it began and as it ended (and, from 16:27 on, at
+  every second between) and no other process had a fifth of the GPU. Seventeen readings did not: they were thrown away
+  and taken again. Each JSON's `host` gives the load and the GPU's clock as it began and ended.
+
+READ WITH CARE
+
+  1. recording-3h.json's `waveform.drawnAfterBytesMs` is of no use: the app these were taken on made the strip's mark
+     one frame late (repaired since). `readyAfterBytesMs` is right.
+  2. recording-3h.json's spectrogram tiles are served by the case: what is read is the browser's lane, not how long
+     the viewer and `derive` take to build a tile.
+  3. In three runs the GPU answers late (`phases.done` 18 to 72 ms at the 95th percentile, about 4 in the same cases'
+     other runs) with no long frame and no script of the page behind it, and refreshes are missed:
+     main/run-1/pan-p5000.json (held), main/run-1/recording-3h.json and main/run-3/zoom-sheet.json (atFullSize). So
+     does a page beside another program on the GPU, which the load does not tell. They are kept: the ranges of the
+     table hold them.
+  4. control-2d2c86f4/ holds no atlas (that build cannot read today's atlas door, so 7c05fd63/ stands in for it) and
+     no new shape on the sheet (the case counts what it deletes to make room, which that build does not show).
+
+NOT MEASURED
+
+  - A panel popped out into a window of its own: no case opens one.
+  - refill.json and far-jumps.json: they need a film of the owner's (PERF_FILM), which is kept out of git.
+  - A display's own refresh: headless Chromium has none and paces itself at 60 a second.
+  - The integrated GPU docs/design/renderer.md § 6.2 also names: this machine has the one.

@@ -1,24 +1,25 @@
 """Stress items for the performance readout (#51): a project on the LOCAL stack whose items carry many annotations.
 
-    uv run python scripts/stress_items.py [--base http://127.0.0.1:8700] [--sizes 50,500,5000]
+    uv run python scripts/stress_items.py [--base http://127.0.0.1:8700] [--sizes 50,500,5000] [--sheet 10000]
 
 What it makes, through the annotator's own doors as any client would (sign-in off, as `make local` runs it), never by
 writing to a database and never on a cluster or a lakehouse:
 
 - one project in the local organisation, `perf-stress`, opened for labeling. A later run finds it and adds only what it
-  lacks: each item has a task id of its own (`<project>-p<size>`, `<project>-video`), which a send of it again leaves as
-  it is, and an item whose work already holds its annotations is not imported into again. Nothing here deletes: the
-  annotator has no door that removes a project, so a stress project is put away by freezing and archiving it on its
-  Settings tab, after which the next run makes a new one;
+  lacks: each item has a task id of its own (`<project>-p<size>`, `<project>-video`, `<project>-sheet`), which a send of
+  it again leaves as it is, and an item whose work already holds its annotations is not imported into again. Nothing
+  here deletes: the annotator has no door that removes a project, so a stress project is put away by freezing and
+  archiving it on its Settings tab, after which the next run makes a new one;
 - one picture item per size, pages of the demo corpus (`lake~demo$corpus`), each claimed and given that many annotations
   by the import door (`POST /tasks/{id}/import`, Arrow IPC in the canonical annotations schema): a mix of boxes,
   polygons (one in twenty with hundreds of vertices) and brush masks (run lengths over their box, label format 4);
-- one video item, a film of the demo (`lake~demo$films`), with tracks of keyframed boxes over its whole length.
+- one video item, a film of the demo (`lake~demo$films`), with tracks of keyframed boxes over its whole length;
+- one large sheet, the demo corpus's 20000 x 14000 chart, with the same mix over all of it (`--sheet`, 0 leaves it out).
 
-Every count stays under the draft's caps (10,000 shapes and 8 MiB per item, `annotator.state.store`): the script measures
-what it would send and refuses a size past them before sending anything. It prints what it made and the address of each
-item's labeling canvas with `perf=1`. An item whose work holds a different number of annotations than asked (another
-`--seed` or `--sizes` on an earlier run) is refused by name, never added to.
+Every item stays within the draft's caps (10,000 shapes and 8 MiB, `annotator.state.store`): the script builds the draft
+the annotator would store, by the annotator's own import, and refuses a size past them before sending anything. It prints
+what it made and the address of each item's labeling canvas with `perf=1`. An item whose work holds a different number of
+annotations than asked (another `--seed`, `--sizes` or `--sheet` on an earlier run) is refused by name, never added to.
 
 The picture's and the film's sizes are read from the media itself (a signed link from the viewer), so the shapes fall on
 the picture whatever the demo seeds.
@@ -28,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import io
-import json
 import math
 import random
 import sys
@@ -44,15 +44,18 @@ import pycocotools.mask as coco
 from PIL import Image, ImageDraw
 from pydantic import BaseModel
 
+from annotator.projects.imports import shapes_from_ipc
+from annotator.projects.label_format import LABEL_FORMAT_VERSION
+from annotator.projects.models import Draft
+from annotator.state.store import MAX_DRAFT_BYTES, MAX_DRAFT_SHAPES
+from annotator.text import storable_json
+from workbench.media_time import TimeBase
 
-#: The draft's caps (`annotator.state.store.MAX_DRAFT_SHAPES`, `MAX_DRAFT_BYTES`), kept clear of by a margin, since the
-#: stored document carries fields the import stamps (ids, times, the author) beside what is sent.
-MAX_SHAPES = 10_000
-MAX_BYTES = 8 * 1024 * 1024
-MARGIN = 0.75
 
 PAGES = "lake~demo$corpus"
 FILMS = "lake~demo$films"
+#: The demo corpus's large sheet, a document of one page (`scripts/seed_demo_corpus.py`'s `LARGE_SHEET`).
+SHEET = "c5d17e0a3f9b2864"
 ORG = "local"
 
 #: The import's columns, declared: `pa.Table.from_pylist` would infer them from the first row and drop the rest.
@@ -81,6 +84,9 @@ LABELS = ("text", "figure", "stamp", "signature", "margin note")
 
 #: The one stress project's slug: a run finds the project by it.
 SLUG = "perf-stress"
+
+# A picture is opened for its size alone, never decoded here, and the large sheet's is past Pillow's bound on one it would.
+Image.MAX_IMAGE_PIXELS = None
 
 
 class StressItem(BaseModel):
@@ -134,14 +140,15 @@ def picture_size(viewer: httpx.Client, doc_id: str, keys: list[int]) -> tuple[in
         return image.size
 
 
-def mask_counts(rng: random.Random, size: int) -> str:
-    """A brushed blob, a few overlapping discs over a `size` x `size` picture, as its run lengths: COCO's compressed
+def mask_counts(rng: random.Random, width: int, height: int) -> str:
+    """A brushed blob, a few overlapping discs over a `width` x `height` picture, as its run lengths: COCO's compressed
     counts, as pycocotools writes them (`docs/PUBLISHED-LABELS.md` § Masks)."""
-    image = Image.new("L", (size, size), 0)
+    image = Image.new("L", (width, height), 0)
     draw = ImageDraw.Draw(image)
+    size = min(width, height)
     for _ in range(rng.randint(3, 7)):
         r = rng.uniform(size * 0.12, size * 0.3)
-        cx, cy = rng.uniform(r, size - r), rng.uniform(r, size - r)
+        cx, cy = rng.uniform(r, width - r), rng.uniform(r, height - r)
         draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
     covered = np.asfortranarray((np.asarray(image) > 0).astype(np.uint8))
     return coco.encode(covered)["counts"].decode()
@@ -157,8 +164,10 @@ def polygon(rng: random.Random, cx: float, cy: float, radius: float, vertices: i
     return points
 
 
-def picture_rows(rng: random.Random, n: int, width: int, height: int) -> tuple[list[dict], dict[str, int]]:
-    """`n` annotations over a `width` x `height` picture: 55 % boxes, 30 % polygons, 15 % masks."""
+def picture_rows(rng: random.Random, n: int, width: int, height: int, *, whole: bool = False) -> tuple[list[dict], dict[str, int]]:
+    """`n` annotations over a `width` x `height` picture: 55 % boxes, 30 % polygons, 15 % masks of 48 x 48. `whole` puts
+    every coordinate on a whole pixel and gives a mask its box's own pixels, as the brush draws one. The large sheet's are
+    whole: with fractions, stored to seventeen digits each, 10,000 labels weigh 1.8 KB past the draft's 8 MiB."""
     rows: list[dict] = []
     made = {"boxes": 0, "polygons": 0, "polygon vertices": 0, "masks": 0}
     side = max(8.0, min(width, height) / max(4.0, math.sqrt(n)) * 1.6)
@@ -167,6 +176,8 @@ def picture_rows(rng: random.Random, n: int, width: int, height: int) -> tuple[l
         h = rng.uniform(side * 0.3, side)
         x = rng.uniform(0, max(1.0, width - w))
         y = rng.uniform(0, max(1.0, height - h))
+        if whole:
+            x, y, w, h = (float(round(v)) for v in (x, y, w, h))
         row = {"label": LABELS[i % len(LABELS)], "x": x, "y": y, "width": w, "height": h}
         kind = rng.random()
         if kind < 0.55:
@@ -175,12 +186,14 @@ def picture_rows(rng: random.Random, n: int, width: int, height: int) -> tuple[l
         elif kind < 0.85:
             vertices = rng.randint(150, 400) if rng.random() < 0.05 else rng.randint(5, 16)
             row["shape_type"] = "polygon"
-            row["polygon"] = polygon(rng, x + w / 2, y + h / 2, min(w, h) / 2, vertices)
+            points = polygon(rng, x + w / 2, y + h / 2, min(w, h) / 2, vertices)
+            row["polygon"] = [float(round(v)) for v in points] if whole else points
             made["polygons"] += 1
             made["polygon vertices"] += vertices
         else:
             row["shape_type"] = "mask"
-            row["mask"], row["mask_height"], row["mask_width"] = mask_counts(rng, 48), 48, 48
+            across, down = (int(w), int(h)) if whole else (48, 48)
+            row["mask"], row["mask_height"], row["mask_width"] = mask_counts(rng, across, down), down, across
             made["masks"] += 1
         rows.append(row)
     return rows, made
@@ -228,10 +241,16 @@ def ipc(rows: list[dict]) -> bytes:
     return sink.getvalue().to_pybytes()
 
 
-def within_caps(rows: list[dict], what: str) -> None:
-    size = len(json.dumps(rows))
-    if len(rows) > MAX_SHAPES * MARGIN or size > MAX_BYTES * MARGIN:
-        fail(f"{what}: {len(rows)} shapes, {size} bytes is past the draft's caps less a margin ({MAX_SHAPES} shapes, {MAX_BYTES} bytes)")
+def within_caps(rows: list[dict], what: str, time_base: TimeBase | None = None) -> None:
+    """Refuse `rows` when the draft the annotator would store of them is past its caps: the document its import builds
+    (`shapes_from_ipc`, at the item's `time_base`), weighed as it is written (`annotator.state.store`), about twice what is
+    sent. The ids stand in for the item's own, of their length."""
+    shapes, links = shapes_from_ipc(ipc(rows), max_bytes=4 * MAX_DRAFT_BYTES, time_base=time_base)
+    ids = "0" * 32
+    draft = Draft(task_id=ids, project_id=ids, author=ids, shapes=shapes, links=links, revision=1, origin="import", format_version=LABEL_FORMAT_VERSION)
+    size = len(storable_json(what, draft.model_dump(mode="json")).encode())
+    if len(shapes) > MAX_DRAFT_SHAPES or size > MAX_DRAFT_BYTES:
+        fail(f"{what}: {len(shapes):,} shapes in {size:,} bytes is past the draft's caps ({MAX_DRAFT_SHAPES:,} shapes, {MAX_DRAFT_BYTES:,} bytes)")
 
 
 def main() -> None:
@@ -240,6 +259,7 @@ def main() -> None:
     parser.add_argument("--sizes", default="50,500,5000", help="annotations per picture item (default %(default)s)")
     parser.add_argument("--tracks", type=int, default=20, help="tracks on the video item (default %(default)s)")
     parser.add_argument("--keyframes", type=int, default=30, help="keyframes per track (default %(default)s)")
+    parser.add_argument("--sheet", type=int, default=MAX_DRAFT_SHAPES, help="annotations on the large sheet, 0 to leave it out (default %(default)s)")
     parser.add_argument("--seed", type=int, default=51)
     args = parser.parse_args()
 
@@ -304,7 +324,7 @@ def main() -> None:
         max(1, math.floor(seconds * rate.numerator / rate.denominator)),
         Fraction(rate.numerator, rate.denominator),
     )
-    within_caps(track_rows, "the video's tracks")
+    within_caps(track_rows, "the video's tracks", TimeBase(num=rate.denominator, den=rate.numerator))
     tracks = f"{args.tracks} tracks of {args.keyframes} keyframes ({len(track_rows):,} boxes)"
     stress.append(
         StressItem(
@@ -318,6 +338,9 @@ def main() -> None:
             what=f"video, {tracks} over {seconds:.1f} s at {film_size[0]}x{film_size[1]}",
         )
     )
+
+    if args.sheet > 0:
+        stress.append(sheet_item(viewer, args.seed, args.sheet))
 
     project, made = stress_project(annotator)
     project_id = project["project_id"]
@@ -339,6 +362,25 @@ def main() -> None:
         done = fill(annotator, project_id, task_id, item)
         sent = "sent now" if task_id in receipt["task_ids"] else "already in the project"
         print(f"  {item.what}: {sent}, {done}\n    {args.base}/projects/{quote(project_id)}/tasks/{quote(task_id)}?perf=1")
+
+
+def sheet_item(viewer: httpx.Client, seed: int, n: int) -> StressItem:
+    """The large sheet with `n` annotations over all of it, made from the seed on its own, so the other items are the same
+    whether it is made or not."""
+    width, height = picture_size(viewer, SHEET, [0, 0])
+    rows, made = picture_rows(random.Random(seed), n, width, height, whole=True)  # noqa: S311
+    within_caps(rows, f"the large sheet with {n:,} annotations")
+    held = ", ".join(f"{v:,} {k}" for k, v in made.items())
+    return StressItem(
+        name="sheet",
+        key=key({"doc_id": SHEET, "speech_id": 0, "chunk_id": 0}),
+        dataset=PAGES,
+        kind="image",
+        width=width,
+        height=height,
+        rows=rows,
+        what=f"the large sheet, {n:,} annotations: {held} over {width}x{height}",
+    )
 
 
 def stress_project(annotator: httpx.Client) -> tuple[dict, bool]:

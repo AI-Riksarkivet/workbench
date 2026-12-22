@@ -1,0 +1,40 @@
+{
+	"case": "long-long-webm",
+	"what": "long.webm: the time and the JS heap to its first frame and to the exact frame ten seconds before its end",
+	"commit": "082be1f3",
+	"uncommittedChanges": false,
+	"base": "http://localhost:8930",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"host": {
+		"began": {
+			"oneMinuteLoad": 4.13,
+			"gpu": "P0, 208 MHz, 0 %"
+		},
+		"ended": {
+			"oneMinuteLoad": 4.13,
+			"gpu": "P0, 2424 MHz, 1 %"
+		}
+	},
+	"lengthS": 600.008,
+	"firstFrame": {
+		"ms": 1371,
+		"heapMiB": 16
+	},
+	"frameNearTheEnd": {
+		"atS": 590,
+		"ms": 122,
+		"heapMiB": 18
+	},
+	"ring": {
+		"slots": 32,
+		"made": 20,
+		"held": 20,
+		"bytes": 165888000,
+		"budget": 268435456
+	},
+	"decoder": "coded 1984×1080, visible 1920×1080, display 1920×1080, I420"
+}

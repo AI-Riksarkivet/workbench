@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { CopiedCanvas } from '../src/lib/gpu/perf.ts';
@@ -23,28 +22,19 @@ import {
 import { ipc } from '../e2e/mock-annotations';
 import { copyReadings } from '../e2e/readings';
 import { person, signIn } from '../e2e/session';
+import { caseBegan, OUT, write as writeReading } from './reading.ts';
 
 // The readings of a video on the app's own decoder (ADR 0045; `films.config.ts`, `make perf-readings`): what the browser
 // suite's films cost on this machine's GPU, and what a film outside git costs, each case written as one JSON under
 // `PERF_OUT/<commit>/films/`. How near the clock the picture is, how long a step takes and how a refill is spread depend
 // on the hardware and the host's load: recorded, never gated on (`e2e/film.spec.ts` holds what they guarantee).
 //
-// - `PERF_FILMS`: a folder of the long and the large films `scripts/test_films.py --long <seconds> <dir>` writes
-//   (`long.mp4`, `long.webm`, `1080p.mp4`, `2160p.mp4`); their cases are skipped without it.
+// - `PERF_FILMS`: a folder of the long films `scripts/test_films.py --long <seconds> <dir>` writes (`long.mp4`,
+//   `long.webm`) and the large ones of `--sized <dir>` (`1080p.mp4`, `2160p.mp4`); their cases are skipped without it.
 // - `PERF_FILM`: a film's path outside git, and `PERF_FILM_BASE` its time base (1/25 by default), for the refill and the
 //   far-jump cases; skipped without it. `PERF_LATENCIES` (`0,20,50` by default) are the delays in ms the far-jump case
 //   gives each of the app's reads in turn, as a store across a network takes to its first byte.
 
-const ROOT = join(import.meta.dirname, '..', '..', '..');
-const git = (...args: string[]): string =>
-	execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
-const COMMIT = git('rev-parse', '--short=8', 'HEAD');
-const DIRTY = git('status', '--porcelain', '--', 'frontend') !== '';
-const OUT = join(
-	process.env.PERF_OUT ?? join(ROOT, 'perf-readings'),
-	COMMIT + (DIRTY ? '-dirty' : ''),
-	'films',
-);
 const FILMS = process.env.PERF_FILMS;
 const FILM = process.env.PERF_FILM;
 const FILM_BASE = process.env.PERF_FILM_BASE ?? '1/25';
@@ -52,11 +42,8 @@ const LATENCIES = (process.env.PERF_LATENCIES ?? '0,20,50').split(',').map(Numbe
 /** The canvas the films task draws its film on, by the name its readout carries. */
 const VIDEO_CANVAS = 'labeling canvas (video)';
 
-function write(name: string, what: string, body: Record<string, unknown>): void {
-	mkdirSync(OUT, { recursive: true });
-	const reading = { case: name, what, commit: COMMIT, uncommittedChanges: DIRTY, ...body };
-	writeFileSync(join(OUT, `${name}.json`), `${JSON.stringify(reading, null, '\t')}\n`);
-}
+const write = (name: string, what: string, body: Record<string, unknown>): void =>
+	writeReading(name, what, body, join(OUT, 'films'));
 
 const sorted = (values: number[]): number[] => [...values].sort((a, b) => a - b);
 const quantile = (values: number[], q: number): number | null =>
@@ -124,11 +111,13 @@ function stepTimes(state: FilmState) {
 }
 
 test.beforeEach(async ({ context }) => {
+	caseBegan();
 	await signIn(context, person('Annotator'));
 });
 
-test('playing', async ({ page }) => {
-	await openFilm(page, 'bframes.mp4', '1/30');
+/** The film the page has open, of `fps` frames a second, played 3 s at 0.5, 1 and 2×. Its frame rate is over the time its
+ *  clock moved, not the moment from the press to the first of its sound. */
+async function playedAtEachSpeed(page: Page, fps: number): Promise<Record<string, unknown>> {
 	const rates: Record<string, unknown> = {};
 	for (const rate of [0.5, 1, 2]) {
 		await setSpeed(page, rate);
@@ -137,9 +126,13 @@ test('playing', async ({ page }) => {
 		const seen = await watchPlaying(page, 3000);
 		await page.keyboard.press(' ');
 		const end = await filmState(page);
+		const drawn = end.drawnPlaying - start.drawnPlaying;
+		const moved = ((seen.at(-1)?.element ?? 0) - (seen[0]?.from ?? 0)) / rate;
 		rates[`${rate}×`] = {
+			filmFramesPerSecond: fps * rate,
+			framesPerSecond: drawn / moved,
 			animationFrames: seen.length,
-			framesDrawn: end.drawnPlaying - start.drawnPlaying,
+			framesDrawn: drawn,
 			framesSkipped: end.skipped - start.skipped,
 			namedBeforeDecoded: end.missed - start.missed,
 			steadyOnTheClock: onTheClock(seen),
@@ -149,10 +142,15 @@ test('playing', async ({ page }) => {
 		};
 		await settled(page);
 	}
+	return rates;
+}
+
+test('playing', async ({ page }) => {
+	await openFilm(page, 'bframes.mp4', '1/30');
 	write(
 		'playing',
-		'bframes.mp4 played 3 s at 0.5, 1 and 2×: the frames drawn, skipped and named before they were decoded; the share of the animation frames from half a second on whose frame drawn is the one heard; the share as the sound started within a frame of it; and the clock less the moment heard',
-		{ rates },
+		'bframes.mp4 played 3 s at 0.5, 1 and 2×: the frames drawn a second, drawn, skipped and named before they were decoded; the share of the animation frames from half a second on whose frame drawn is the one heard; the share as the sound started within a frame of it; and the clock less the moment heard',
+		{ rates: await playedAtEachSpeed(page, 30) },
 	);
 });
 
@@ -242,14 +240,13 @@ for (const name of ['long.mp4', 'long.webm']) {
 		const length = await page
 			.getByTestId('film-clock')
 			.evaluate((el: HTMLMediaElement) => el.duration);
-		// Ten seconds before the end: the frame there, reached from the first frame. The element's clock put there; a
-		// second on and back by the keys makes the app seek its frame.
+		// Ten seconds before the end: the frame there, reached from the first frame. The element's clock is put a second
+		// past it, and one key a second back makes the app seek its frame.
 		const target = Math.floor((length - 10) * 25) / 25;
 		const before = Date.now();
 		await page.getByTestId('film-clock').evaluate((el: HTMLMediaElement, at) => {
 			el.currentTime = at;
-		}, target);
-		await page.keyboard.press('Shift+ArrowRight');
+		}, target + 1);
 		await page.keyboard.press('Shift+ArrowLeft');
 		await expect
 			.poll(async () => (await filmState(page)).shown?.seconds ?? -1, { timeout: 300_000 })
@@ -281,14 +278,16 @@ for (const name of ['1080p.mp4', '2160p.mp4']) {
 		await step(page, 100, 30_000);
 		await step(page, -100, 30_000);
 		const state = await filmState(page);
+		await settled(page);
 		write(
 			`large-${name.replace('.', '-')}`,
-			`${name}: 100 steps on and 100 back: the ring, the decoder's queue and each step's time`,
+			`${name}: 100 steps on and 100 back: the ring, the decoder's queue and each step's time; then played 3 s at 0.5, 1 and 2× (rates)`,
 			{
 				size: `${state.width}×${state.height}`,
 				ring: state.ring,
 				queueMax: state.stats.maxQueue,
 				...stepTimes(state),
+				rates: await playedAtEachSpeed(page, 30),
 			},
 		);
 	});

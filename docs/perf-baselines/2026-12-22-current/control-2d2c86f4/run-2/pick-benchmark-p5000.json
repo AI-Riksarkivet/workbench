@@ -1,0 +1,36 @@
+{
+	"case": "pick-benchmark-p5000",
+	"what": "1000 picks back to back, five times, over the label table of the stress item p5000, at a scale of 0.75 CSS pixels to an image unit",
+	"commit": "2d2c86f4",
+	"uncommittedChanges": false,
+	"base": "http://127.0.0.1:8921",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"host": {
+		"began": {
+			"oneMinuteLoad": 1.29,
+			"gpu": "P8, 208 MHz, 0 %"
+		},
+		"ended": {
+			"oneMinuteLoad": 1.29,
+			"gpu": "P0, 2567 MHz, 0 %"
+		}
+	},
+	"benchmark": {
+		"numRows": 5000,
+		"columnsMs": 3.5,
+		"indexMs": 3.8999996185302734,
+		"tolerance": 6.666666666666667,
+		"rounds": [
+			3.5,
+			2.6999998092651367,
+			1.6999998092651367,
+			1.5,
+			1.3000001907348633
+		],
+		"found": 16090
+	}
+}

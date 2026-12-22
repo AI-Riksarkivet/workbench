@@ -1,0 +1,188 @@
+{
+	"case": "tracks",
+	"what": "hd.mp4 (1920 × 1080, 150 frames at 30 a second) played once from its start to its end, after frames that copy nothing emptied the readout’s window, with 20 tracks of 30 keyframes, then 1,000 of 100, the rows built in the test: the video canvas’s CPU a frame (prepare + upload + encode) over its window, its uploads a frame, the writes into storage buffers while it played (records and style tables; the playhead is a uniform), what it drew, and the long animation frames with their scripts",
+	"commit": "2d2c86f4",
+	"uncommittedChanges": false,
+	"base": "http://localhost:4310",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"host": {
+		"began": {
+			"oneMinuteLoad": 2.33,
+			"gpu": "P0, 208 MHz, 0 %"
+		},
+		"ended": {
+			"oneMinuteLoad": 1.8,
+			"gpu": "P0, 695 MHz, 4 %"
+		}
+	},
+	"cases": {
+		"20 tracks of 30 keyframes": {
+			"rows": 600,
+			"framesDrawn": 149,
+			"framesSkipped": 0,
+			"cpuMs": {
+				"count": 240,
+				"median": 0.3000001907348633,
+				"p95": 0.8000001907348633,
+				"p99": 0.9000005722045898,
+				"max": 1,
+				"over16": 0,
+				"over33": 0
+			},
+			"budgetCpuP99Ms": 1,
+			"prepareMs": {
+				"count": 240,
+				"median": 0.09999942779541016,
+				"p95": 0.19999980926513672,
+				"p99": 0.20000076293945312,
+				"max": 0.20000076293945312,
+				"over16": 0,
+				"over33": 0
+			},
+			"uploadMs": {
+				"count": 240,
+				"median": 0,
+				"p95": 0.5000009536743164,
+				"p99": 0.6000003814697266,
+				"max": 0.7000007629394531,
+				"over16": 0,
+				"over33": 0
+			},
+			"encodeMs": {
+				"count": 240,
+				"median": 0.10000038146972656,
+				"p95": 0.3000001907348633,
+				"p99": 0.3000001907348633,
+				"max": 0.3000001907348633,
+				"over16": 0,
+				"over33": 0
+			},
+			"uploadCallsPerFrame": {
+				"count": 240,
+				"total": 528,
+				"median": 2,
+				"p95": 4,
+				"max": 5
+			},
+			"uploadBytesPerFrame": {
+				"count": 240,
+				"total": 1152930472,
+				"median": 40,
+				"p95": 16588840,
+				"max": 24883240
+			},
+			"storageWrites": {
+				"calls": 0,
+				"bytes": 0
+			},
+			"drawn": {
+				"picture": 1,
+				"shapes: boxes": 600,
+				"shapes: polygons": 0,
+				"shapes: polygon vertices": 0,
+				"shapes: points and lines": 0,
+				"shapes: masks drawn": 0,
+				"shapes: masks waiting": 0,
+				"shapes: masks being painted": 0,
+				"shapes: mask pages": 0,
+				"shapes: mask budget MiB": 256,
+				"shapes: masks painted": 0,
+				"shapes: masks painted again": 0,
+				"shapes: base records": 600,
+				"shapes: delta records": 0,
+				"shapes: fill triangles": 0,
+				"shapes: links": 0,
+				"shapes: track stretches": 600,
+				"shapes: mask atlas MiB": 0,
+				"shapes: draw calls": 2
+			},
+			"longAnimationFrames": []
+		},
+		"1000 tracks of 100 keyframes": {
+			"rows": 100000,
+			"framesDrawn": 149,
+			"framesSkipped": 0,
+			"cpuMs": {
+				"count": 240,
+				"median": 0.19999980926513672,
+				"p95": 0.7000007629394531,
+				"p99": 0.8000001907348633,
+				"max": 0.8000011444091797,
+				"over16": 0,
+				"over33": 0
+			},
+			"budgetCpuP99Ms": 1,
+			"prepareMs": {
+				"count": 240,
+				"median": 0.09999942779541016,
+				"p95": 0.19999980926513672,
+				"p99": 0.20000076293945312,
+				"max": 0.20000076293945312,
+				"over16": 0,
+				"over33": 0
+			},
+			"uploadMs": {
+				"count": 240,
+				"median": 0,
+				"p95": 0.5,
+				"p99": 0.6000003814697266,
+				"max": 0.600001335144043,
+				"over16": 0,
+				"over33": 0
+			},
+			"encodeMs": {
+				"count": 240,
+				"median": 0.10000038146972656,
+				"p95": 0.20000076293945312,
+				"p99": 0.20000076293945312,
+				"max": 0.3000001907348633,
+				"over16": 0,
+				"over33": 0
+			},
+			"uploadCallsPerFrame": {
+				"count": 240,
+				"total": 529,
+				"median": 2,
+				"p95": 4,
+				"max": 4
+			},
+			"uploadBytesPerFrame": {
+				"count": 240,
+				"total": 1161224872,
+				"median": 40,
+				"p95": 16588840,
+				"max": 16588840
+			},
+			"storageWrites": {
+				"calls": 0,
+				"bytes": 0
+			},
+			"drawn": {
+				"picture": 1,
+				"shapes: masks drawn": 0,
+				"shapes: masks waiting": 0,
+				"shapes: masks being painted": 0,
+				"shapes: mask pages": 0,
+				"shapes: mask budget MiB": 256,
+				"shapes: masks painted": 0,
+				"shapes: masks painted again": 0,
+				"shapes: base records": 100000,
+				"shapes: delta records": 0,
+				"shapes: fill triangles": 0,
+				"shapes: links": 0,
+				"shapes: track stretches": 100000,
+				"shapes: mask atlas MiB": 0,
+				"shapes: draw calls": 2,
+				"shapes: boxes": 100000,
+				"shapes: polygons": 0,
+				"shapes: polygon vertices": 0,
+				"shapes: points and lines": 0
+			},
+			"longAnimationFrames": []
+		}
+	}
+}

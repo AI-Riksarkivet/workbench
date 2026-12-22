@@ -1,0 +1,78 @@
+{
+	"case": "playing",
+	"what": "bframes.mp4 played 3 s at 0.5, 1 and 2×: the frames drawn a second, drawn, skipped and named before they were decoded; the share of the animation frames from half a second on whose frame drawn is the one heard; the share as the sound started within a frame of it; and the clock less the moment heard",
+	"commit": "082be1f3",
+	"uncommittedChanges": false,
+	"base": "http://localhost:8930",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"host": {
+		"began": {
+			"oneMinuteLoad": 3.73,
+			"gpu": "P0, 208 MHz, 0 %"
+		},
+		"ended": {
+			"oneMinuteLoad": 3.81,
+			"gpu": "P0, 838 MHz, 4 %"
+		}
+	},
+	"rates": {
+		"0.5×": {
+			"filmFramesPerSecond": 15,
+			"framesPerSecond": 14.984228228613324,
+			"animationFrames": 181,
+			"framesDrawn": 43,
+			"framesSkipped": 0,
+			"namedBeforeDecoded": 0,
+			"steadyOnTheClock": 0.9867549668874173,
+			"startingWithinAFrame": 1,
+			"clockLessHeardMs": {
+				"count": 151,
+				"p5": -14.710785204118004,
+				"median": -9.308276764516288,
+				"p95": -6.364662426487255,
+				"max": -5.687524850592096
+			},
+			"elementStepMs": 7.646000000000042
+		},
+		"1×": {
+			"filmFramesPerSecond": 30,
+			"framesPerSecond": 29.474180617778828,
+			"animationFrames": 181,
+			"framesDrawn": 86,
+			"framesSkipped": 0,
+			"namedBeforeDecoded": 0,
+			"steadyOnTheClock": 1,
+			"startingWithinAFrame": 1,
+			"clockLessHeardMs": {
+				"count": 151,
+				"p5": -26.685991973971035,
+				"median": -17.034480421362908,
+				"p95": -13.57245067775903,
+				"max": -13.256231305146748
+			},
+			"elementStepMs": 16.528000000000098
+		},
+		"2×": {
+			"filmFramesPerSecond": 60,
+			"framesPerSecond": 57.38166440640974,
+			"animationFrames": 181,
+			"framesDrawn": 168,
+			"framesSkipped": 6,
+			"namedBeforeDecoded": 0,
+			"steadyOnTheClock": 0.7748344370860927,
+			"startingWithinAFrame": 1,
+			"clockLessHeardMs": {
+				"count": 151,
+				"p5": -55.66949368869345,
+				"median": -35.79689726114932,
+				"p95": -22.943976082348883,
+				"max": -15.689434120465862
+			},
+			"elementStepMs": 32.9429999999995
+		}
+	}
+}

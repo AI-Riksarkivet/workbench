@@ -1,0 +1,37 @@
+{
+	"case": "lead",
+	"what": "bframes.mp4 played 3 s at 1×: how far after the element’s time less the sound’s latency the frame drawn starts, and the clock less the element’s time less the latency, in ms",
+	"commit": "082be1f3",
+	"uncommittedChanges": false,
+	"base": "http://localhost:8930",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"host": {
+		"began": {
+			"oneMinuteLoad": 1.75,
+			"gpu": "P0, 208 MHz, 0 %"
+		},
+		"ended": {
+			"oneMinuteLoad": 1.61,
+			"gpu": "P0, 2444 MHz, 2 %"
+		}
+	},
+	"outputLatencyS": 0,
+	"pictureLeadMs": {
+		"count": 181,
+		"p5": -55.12266666666665,
+		"median": -34.81233333333344,
+		"p95": -16.94899999999988,
+		"max": 10.348333333333334
+	},
+	"clockLessHeardMs": {
+		"count": 179,
+		"p5": -28.28177040587598,
+		"median": -17.254976894387042,
+		"p95": -12.013049769734192,
+		"max": 27.300999999999952
+	}
+}

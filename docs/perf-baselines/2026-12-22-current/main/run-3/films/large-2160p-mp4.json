@@ -1,0 +1,103 @@
+{
+	"case": "large-2160p-mp4",
+	"what": "2160p.mp4: 100 steps on and 100 back: the ring, the decoder's queue and each step's time; then played 3 s at 0.5, 1 and 2× (rates)",
+	"commit": "082be1f3",
+	"uncommittedChanges": false,
+	"base": "http://localhost:8930",
+	"headed": false,
+	"viewport": {
+		"width": 1600,
+		"height": 1000
+	},
+	"host": {
+		"began": {
+			"oneMinuteLoad": 2.03,
+			"gpu": "P0, 312 MHz, 0 %"
+		},
+		"ended": {
+			"oneMinuteLoad": 4.38,
+			"gpu": "P0, 1053 MHz, 20 %"
+		}
+	},
+	"size": "3840×2160",
+	"ring": {
+		"slots": 8,
+		"made": 8,
+		"held": 8,
+		"bytes": 265420800,
+		"budget": 268435456
+	},
+	"queueMax": 4,
+	"insideTheRingMs": {
+		"count": 145,
+		"p5": 0.19999980926513672,
+		"median": 0.3000001907348633,
+		"p95": 0.5,
+		"max": 10.5,
+		"budgetP95": 50
+	},
+	"coldMs": {
+		"count": 55,
+		"p5": 4,
+		"median": 130.89999961853027,
+		"p95": 970,
+		"max": 1083.1999998092651,
+		"budgetP95": 250
+	},
+	"rates": {
+		"0.5×": {
+			"filmFramesPerSecond": 15,
+			"framesPerSecond": 14.870999268900174,
+			"animationFrames": 181,
+			"framesDrawn": 43,
+			"framesSkipped": 0,
+			"namedBeforeDecoded": 0,
+			"steadyOnTheClock": 0.9867549668874173,
+			"startingWithinAFrame": 1,
+			"clockLessHeardMs": {
+				"count": 151,
+				"p5": -14.097510121453604,
+				"median": -9.328248028704799,
+				"p95": -6.619465483751141,
+				"max": -6.031279647613852
+			},
+			"elementStepMs": 7.648000000000002
+		},
+		"1×": {
+			"filmFramesPerSecond": 30,
+			"framesPerSecond": 29.572013871337663,
+			"animationFrames": 181,
+			"framesDrawn": 86,
+			"framesSkipped": 0,
+			"namedBeforeDecoded": 0,
+			"steadyOnTheClock": 1,
+			"startingWithinAFrame": 1,
+			"clockLessHeardMs": {
+				"count": 151,
+				"p5": -11.128663575048936,
+				"median": 0.023591124735933278,
+				"p95": 3.6162980297751446,
+				"max": 4.300406832907555
+			},
+			"elementStepMs": 16.526000000000263
+		},
+		"2×": {
+			"filmFramesPerSecond": 60,
+			"framesPerSecond": 53.57142857142857,
+			"animationFrames": 166,
+			"framesDrawn": 150,
+			"framesSkipped": 12,
+			"namedBeforeDecoded": 106,
+			"steadyOnTheClock": 0.08088235294117647,
+			"startingWithinAFrame": 1,
+			"clockLessHeardMs": {
+				"count": 136,
+				"p5": -70.3144522154764,
+				"median": -41.59550505528564,
+				"p95": -16.344162423392206,
+				"max": 199.85944597723915
+			},
+			"elementStepMs": 35.774999999999224
+		}
+	}
+}
