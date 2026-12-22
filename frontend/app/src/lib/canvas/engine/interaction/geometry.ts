@@ -57,14 +57,6 @@ export function boundsFromPolygon(points: ArrayLike<number>): Rect {
 	return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
-/** Check if polygon is an axis-aligned rectangle (exactly 4 points, 2 unique x, 2 unique y) */
-export function isAxisAlignedRect(points: number[]): boolean {
-	if (points.length !== 8) return false;
-	const xs = new Set([points[0], points[2], points[4], points[6]]);
-	const ys = new Set([points[1], points[3], points[5], points[7]]);
-	return xs.size === 2 && ys.size === 2;
-}
-
 /** Distance between two points */
 export function distance(x1: number, y1: number, x2: number, y2: number): number {
 	const dx = x2 - x1;
@@ -81,22 +73,6 @@ export function snapToPoint(
 	threshold: number,
 ): boolean {
 	return distance(cx, cy, tx, ty) < threshold;
-}
-
-/** Point-in-polygon test (ray casting algorithm) for flat [x0,y0,x1,y1,...] */
-export function pointInPolygon(px: number, py: number, polygon: ArrayLike<number>): boolean {
-	const n = polygon.length / 2;
-	let inside = false;
-	for (let i = 0, j = n - 1; i < n; j = i++) {
-		const xi = polygon[i * 2],
-			yi = polygon[i * 2 + 1];
-		const xj = polygon[j * 2],
-			yj = polygon[j * 2 + 1];
-		if (yi! > py !== yj! > py && px < ((xj! - xi!) * (py - yi!)) / (yj! - yi!) + xi!) {
-			inside = !inside;
-		}
-	}
-	return inside;
 }
 
 /** Perpendicular distance from point p to the line through a→b. */

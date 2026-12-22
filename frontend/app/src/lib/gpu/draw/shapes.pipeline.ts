@@ -10,7 +10,7 @@
  * outline is drawn once, by the segment nearest to it (`shapes-own.wgsl`), so a join is not darker than its
  * segments. Nothing is discarded: a fragment outside the shape is drawn with no coverage.
  *
- * `fills` draws a batch's polygon fills as triangles indexed into the same records (`scene.ts` `fillIndices`), the
+ * `fills` draws a batch's polygon fills as triangles indexed into the same records (`scene.ts` `cutInsides`), the
  * vertex shader reading `records[index].p0`. A fill's edge is not antialiased: it lies under its outline.
  *
  * `masks` draws every brush mask in one draw, six vertices a mask record (`#lib/gpu/labels/masks.ts`), each its box

@@ -1,4 +1,5 @@
 import Flatbush from 'flatbush';
+import { isInside } from './even-odd.ts';
 
 /**
  * Picking with a CPU spatial index (`docs/design/renderer.md` §2.7): flatbush over the rows' boxes answers which shapes
@@ -180,29 +181,10 @@ function squaredDistanceTo(px: number, py: number, shape: PickShape, limit: numb
 	if (toBox > limit) return toBox;
 	if (kind === 'line') return squaredDistanceToPath(px, py, points, start, end, false);
 	if (kind === 'polygon') {
-		if (toBox === 0 && insidePolygon(px, py, points, start, end)) return 0;
+		if (toBox === 0 && isInside(px, py, points, start, end)) return 0;
 		return squaredDistanceToPath(px, py, points, start, end, true);
 	}
 	return toBox;
-}
-
-/** Whether `(px, py)` is inside the closed outline `points[start..end]` (even-odd). */
-function insidePolygon(
-	px: number,
-	py: number,
-	points: ArrayLike<number>,
-	start: number,
-	end: number,
-): boolean {
-	let inside = false;
-	for (let i = start, j = end - 2; i < end; j = i, i += 2) {
-		const xi = points[i]!;
-		const yi = points[i + 1]!;
-		const xj = points[j]!;
-		const yj = points[j + 1]!;
-		if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
-	}
-	return inside;
 }
 
 /** The square of the distance from `(px, py)` to the path `points[start..end]`, closed back to its first point when

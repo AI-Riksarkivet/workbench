@@ -1,5 +1,6 @@
 import type { Draft } from '#lib/gpu/draw/draft.ts';
-import { boundsFromPolygon, distance, pointInPolygon } from '../interaction/geometry.js';
+import { isInside } from '#lib/gpu/labels/even-odd.ts';
+import { boundsFromPolygon, distance } from '../interaction/geometry.js';
 import {
 	CURSOR_MIDPOINT,
 	CURSOR_VERTEX,
@@ -107,7 +108,7 @@ export class PolygonEditor implements Editor {
 		}
 
 		// Test body
-		if (pointInPolygon(x, y, this.points)) {
+		if (isInside(x, y, this.points)) {
 			this.ctx.setCursor('move');
 			if (prevHover !== -1) {
 				this._hoveredVertex = -1;

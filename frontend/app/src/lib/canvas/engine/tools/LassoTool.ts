@@ -1,5 +1,5 @@
 import type { Draft } from '#lib/gpu/draw/draft.ts';
-import { pointInPolygon } from '../interaction/geometry.js';
+import { isInside } from '#lib/gpu/labels/even-odd.ts';
 import {
 	type CommitShape,
 	CURSOR_DRAW,
@@ -94,7 +94,7 @@ export class LassoTool implements Tool {
 			const geo = this.shapes.getGeometry(i);
 			const cx = geo.x + geo.w / 2;
 			const cy = geo.y + geo.h / 2;
-			if (pointInPolygon(cx, cy, lasso)) {
+			if (isInside(cx, cy, lasso)) {
 				results.push(i);
 			}
 		}

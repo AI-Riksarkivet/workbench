@@ -35,8 +35,8 @@ against the frames' table (§4.3).
    writes into the style table (8 B a row). A geometry edit goes into a small **delta batch** that holds only dirty
    rows; the base batch is rebuilt only when a saved table comes back. A confidence threshold is one uniform.
 4. **Polygon fill: earcut on the CPU, in bulk.** Measured 8 ms for the stress item's 1,525 polygons (39,391
-   triangles). Stencil-then-cover is rejected as the main path because one batch cannot blend overlapping translucent
-   polygons separately; it is kept only as an optional fallback for self-intersecting polygons.
+   triangles). Stencil-then-cover is rejected because one batch cannot blend overlapping translucent polygons
+   separately; an outline that crosses itself is cut on the CPU too, by the even-odd rule (§2.4).
 5. **Picking: a CPU spatial index (flatbush, already a dependency), not a GPU ID buffer.** Measured 0.6 µs a pick at
    5,000 rows against 10 µs for today's scan. The tools need every hit under the cursor ordered by area, a lasso, and
    an answer in the same event; a GPU ID pass gives the top hit one or more frames later (Rerun's own comments say so).
@@ -326,7 +326,7 @@ alpha (a flag in the style table, no geometry). Dashes belong to R12, which is n
 **Fills** (`fills.ts`): an indexed draw over the same points buffer bound as a vertex buffer (stride 16), with a u32
 index buffer from earcut. Fill costs only the indices: 39,391 triangles are 473 KB. The colour and fill alpha come from
 the style table. *As built (#84)*: the indices are into the batch's segment records (segment `k` of a polygon starts at
-its point `k`), read as a storage buffer by `vertex_index` like every other draw (`scene.ts` `fillIndices`). The delta's
+its point `k`), read as a storage buffer by `vertex_index` like every other draw (`scene.ts` `cutInsides`). The delta's
 are cut whenever it is packed; the base's in a task of their own after a table's first frame (`Scene.cutFills`, asked by
 the layer with the pick index), so the first frame draws the outlines without waiting for them: on the stress item they
 are about 9 ms of earcut (9.1 ms in the 2026-12-13 trace, `docs/PERFORMANCE.md`), and the opening's task stays under 25 ms (#67, measured 2026-12-12: first frame 10 to 18 ms,
@@ -339,12 +339,21 @@ through the style table alone.
   per polygon is two draw calls each (3,050 at the stress item). earcut gives real triangles that blend per polygon in
   one draw, is what pixi itself uses (pixi 8 depends on earcut), costs 8 ms for the whole stress item, and makes an
   edit a single-polygon re-triangulation (microseconds). The `polygon` column is a flat ring, so there are no holes.
-- *Self-intersecting polygons*: earcut can mis-fill them. Same as today. An optional later row adds a small
-  stencil-then-cover pipeline for polygons whose `earcut.deviation` is non-zero; I would not build it until someone
-  shows a bad fill.
+- *An outline that crosses itself* is filled by the **even-odd rule** (#114, `labels/even-odd.ts`): a point is inside
+  when a line from it to far away crosses the outline an odd number of times. Both lobes of a figure eight are inside,
+  and a loop the outline makes within itself is not. The pick and compare's overlap read an outline by the same module,
+  and the tools a published polygon is read with fill it so (measured 2026-12-22: pycocotools 2.0.11 and Pillow 13.0.0),
+  so what is drawn, clicked, compared and trained on is one area; by the non-zero rule, or with the shape refused or
+  corrected as it is drawn, it would not be. earcut promises nothing for such an outline, so one that meets itself is cut
+  into trapezoids with level sides instead, at the heights of its corners and its crossings. Their corners are no point
+  of the outline: each is a record of its own past the ones drawn. Any other outline is earcut's, as before. The edges
+  that meet a band stay in the order of the band below, put right where a few change places, so a shape shaded to and
+  fro costs about what earcut costs: 4.2 ms against 3.1 after 20 s of it (1,188 points), 11.2 against 5.6 after 30 s
+  (GB10, headless Chromium 154, measured 2026-12-22). Past 50,000 crossings, which only points in no order or a minute
+  of shading make, the cut is earcut's again and covers the inside only roughly.
 - *GPU tessellation*: WebGPU has no tessellation stage; a compute-shader triangulator is research, not a row.
-- Above about 100,000 vertices the triangulation runs in a worker (`worker-src 'self'` allows it) and fills arrive a
-  frame or two after outlines, which need no triangulation.
+- The triangulation runs on the page's own thread. A worker (`worker-src 'self'` allows it) is the next step for an item
+  of far more than 100,000 vertices: outlines need no triangulation, so fills could arrive a frame or two after them.
 
 **Masks** (`masks.ts`): R8 pages of 2048² in a `texture_2d_array`, shelf-packed with a 1-texel gutter; a mask instance
 is its image-space box, its atlas rect and its row; one draw for every mask, tinted from the style table. Masks, track
@@ -1279,7 +1288,7 @@ its numbers cannot be compared across canvases. R1 fixes each flaw the review na
    Timing marks also appear in a DevTools trace, which is how the 430 ms gets attributed.
 3. **Main-thread stalls are attributed**: a `PerformanceObserver` for `long-animation-frame` records the scripts behind
    each frame over 16.7 ms, so the 18–28 ms frames during playback stop being a guess.
-4. **Async work is listed**: image decodes, worker triangulation, tile fetches, each with a count and a duration.
+4. **Async work is listed**: image decodes, triangulation, tile fetches, each with a count and a duration.
 5. **A headed run** reports frame-to-frame intervals from `requestAnimationFrame`, so "missed a refresh" is told
    apart from "a stall".
 6. **The gesture scripts go into git** (they are in the session scratchpad today, `gpu-readings/js/`) with a
@@ -1337,7 +1346,7 @@ boxes drawn within the GPU budget (the confidence byte is not written as built, 
 Design target: **10,000 proposals on an item comfortably, 100,000 as the ceiling that is tested**.
 
 - **Memory at 100,000**: boxes 3.2 MB + 0.8 MB of style. As polygons of 25 vertices: 40 MB of points, 30 MB of
-  indices, about half a second of triangulation in a worker, outlines first.
+  indices, about half a second of triangulation, which would want a worker (§2.4), outlines first.
 - **Confidence is a shader input**: colour by confidence through a palette texture, and a threshold as a uniform
   (§2.4). Dragging the threshold redraws with no upload.
 - **Proposals look different**: a thinner, lighter outline (a flag, §2.4), accepted solid,
@@ -1668,7 +1677,7 @@ Depends on: R9.
 - **R15. An agent can read and steer the canvas through declared operations** (M14, §7.2). Not chosen.
 
 Not rows, by intent: a windowed fine-peaks door (wait for R9 in use), a GPU FFT for a zoomed window (wait for
-R13), MSDF text, a stencil fallback for self-intersecting polygons, a server tile pyramid for gigapixel images.
+R13), MSDF text, a server tile pyramid for gigapixel images.
 
 Proposed to the owner and not admitted (found by the media study; each is labeling behaviour, not drawing): the
 strip snapping regions, keyframes and the playhead to frame boundaries on video; a region move keeping an unsnapped

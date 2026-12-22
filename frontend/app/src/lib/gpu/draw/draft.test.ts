@@ -119,6 +119,35 @@ describe('Draft', () => {
 		expect(new Set(draft.fills)).toEqual(new Set([0, 2, 4, 5]));
 	});
 
+	it('fills a path that crosses itself from the ends of segments with no outline, written after its own', () => {
+		const draft = new Draft();
+		draft.polyline([0, 0, 4, 4, 4, 0, 0, 4], true, {
+			stroke: BLUE,
+			width: 1,
+			fill: BLUE,
+			fillAlpha: 0.06,
+		});
+		let filled = 0;
+		for (let k = 0; k < draft.fills.length; k += 3) {
+			const [a, b, c] = [...draft.fills.subarray(k, k + 3)].map((corner) => {
+				const { p0, p1, ...rest } = record(draft, corner >> 1);
+				expect(rest).toEqual({
+					extra: 1,
+					stroke: 0,
+					kind: DRAFT_SEGMENT,
+					flags: 0,
+					first: corner >> 1,
+					width: 0,
+					fill: word(BLUE, 15),
+				});
+				return (corner & 1 ? p1 : p0) as [number, number];
+			});
+			filled += Math.abs((b![0] - a![0]) * (c![1] - a![1]) - (c![0] - a![0]) * (b![1] - a![1])) / 2;
+		}
+		// The figure eight's two lobes of 4 each.
+		expect(filled).toBe(8);
+	});
+
 	it('draws nothing after clear, and counts every change', () => {
 		const draft = new Draft();
 		draft.polyline([0, 0, 10, 0, 10, 10], true, { stroke: BLUE, width: 1, fill: BLUE });

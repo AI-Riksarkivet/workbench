@@ -17,11 +17,12 @@
  *   nearest to it, as the labels' outlines are (`shapes-own.wgsl`).
  *
  * An outline's width is in CSS pixels, at every zoom, unless the style says image units (the brush, whose stroke is
- * its own width on the picture). A path's fill is triangles cut by earcut whenever it is drawn (one polygon: a few
- * microseconds), each corner an index of the point it is, twice its record plus one for a segment's far end, so the
- * last point of an open path is reached.
+ * its own width on the picture). A path's inside is cut into triangles whenever it is drawn (`insideOf`), each corner an
+ * index of the point it is, twice its record plus one for a segment's far end, so the last point of an open path is
+ * reached. The corners a path that crosses itself is cut at are no point of it: they are the ends of segments with no
+ * outline, after its own.
  */
-import earcut from 'earcut';
+import { insideOf } from '#lib/gpu/labels/even-odd.ts';
 import { colourWord } from '#lib/gpu/labels/style.ts';
 
 /** Words a record takes. */
@@ -112,20 +113,34 @@ export class Draft {
 				flags,
 				style,
 			);
-			const at = (first + k) * DRAFT_WORDS;
-			this.words[at + 4] = segments;
-			this.words[at + 7] = first;
+			this.#ofPath(segments, first);
 		}
-		if (style.fill === undefined || n < 3) return;
-		const triangles = earcut(Array.from(points));
+		const { fill, fillAlpha } = style;
+		if (fill === undefined || n < 3) return;
+		const { triangles, added } = insideOf(Array.from(points));
 		if (triangles.length === 0) return;
-		const corner = (k: number): number =>
-			k < segments ? 2 * (first + k) : 2 * (first + segments - 1) + 1;
+		const past = 2 * this.count;
+		const inside = { fill, fillAlpha };
+		for (let k = 0; k < added.length; k += 4) {
+			this.#put(added[k]!, added[k + 1]!, added[k + 2]!, added[k + 3]!, DRAFT_SEGMENT, 0, inside);
+			this.#ofPath(1, this.count - 1);
+		}
+		const corner = (k: number): number => {
+			if (k >= n) return past + (k - n);
+			return k < segments ? 2 * (first + k) : 2 * (first + segments - 1) + 1;
+		};
 		const fills = new Uint32Array(this.fills.length + triangles.length);
 		fills.set(this.fills);
 		for (let t = 0; t < triangles.length; t += 1)
 			fills[this.fills.length + t] = corner(triangles[t]!);
 		this.fills = fills;
+	}
+
+	/** The record written last is of a path of `segments`, whose first is the record `first`. */
+	#ofPath(segments: number, first: number): void {
+		const at = (this.count - 1) * DRAFT_WORDS;
+		this.words[at + 4] = segments;
+		this.words[at + 7] = first;
 	}
 
 	#put(

@@ -11,7 +11,7 @@ import { PencilTool } from '../tools/PencilTool.js';
 import { PointTool } from '../tools/PointTool.js';
 import { LineTool } from '../tools/LineTool.js';
 import { BrushTool } from '../tools/BrushTool.js';
-import { isAxisAlignedRect, type Frame } from './geometry.js';
+import type { Frame } from './geometry.js';
 import {
 	type CommitShape,
 	CURSOR_DRAW,
@@ -295,9 +295,10 @@ export class InteractionManager {
 	 *  controller. */
 	canEdit: ((index: number) => boolean) | null = null;
 
-	/** The editor for the shape at `index`, at its geometry now: none for a point, for a shape not drawn here (a track
-	 *  outside the picture at the playhead), for a row with no place on the picture (a time region, a whole-item tag), or
-	 *  for one that takes no edits. */
+	/** The editor for the shape at `index`, at its geometry now, of what a press finds of it (`kindAt`): its box's or its
+	 *  corners'. None for a point, which has no size to change, for a shape not drawn here (a track outside the picture at
+	 *  the playhead), for a row with no place on the picture (a time region, a whole-item tag), or for one that takes no
+	 *  edits. */
 	private attachEditor(index: number): void {
 		if (
 			this.shapes.isHidden(index) ||
@@ -305,29 +306,11 @@ export class InteractionManager {
 			this.canEdit?.(index) === false
 		)
 			return;
+		const kind = this.shapes.kindAt(index);
+		if (kind === 'point') return;
 		const { x, y, w, h, polygon } = this.shapes.getGeometry(index);
-		const st = this.shapes.getShapeType(index);
-
-		if (st === 'point') {
-			// Points have no resizable geometry — no editor box.
-		} else if (st === 'mask') {
-			// Raster masks: a bounding-box editor lets you move/resize (and Delete)
-			// the mask. The sprite follows the geometry override (see syncMasks).
-			this.rectEditor.attach(index, x, y, w, h, null);
-			this.activeEditor = this.rectEditor;
-		} else if (
-			st === 'line' ||
-			st === 'baseline' ||
-			(polygon && polygon.length >= 6 && !isAxisAlignedRect(polygon))
-		) {
-			// Open polylines + free-form polygons → vertex editor (NOT a rect resize box).
-			this.polygonEditor.attach(index, x, y, w, h, polygon);
-			this.activeEditor = this.polygonEditor;
-		} else {
-			// Axis-aligned rectangles + oriented boxes → rect resize editor.
-			this.rectEditor.attach(index, x, y, w, h, null);
-			this.activeEditor = this.rectEditor;
-		}
+		this.activeEditor = kind === 'box' ? this.rectEditor : this.polygonEditor;
+		this.activeEditor.attach(index, x, y, w, h, polygon);
 	}
 
 	/**

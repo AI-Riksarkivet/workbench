@@ -25,7 +25,7 @@ import { d, type RenderPipeline, type Uniform } from '#lib/gpu/core/shaders.ts';
 import type { FrameMeter } from '#lib/gpu/frame.ts';
 import { MASK_WORDS, type MaskFrame } from '#lib/gpu/labels/masks.ts';
 import { PAGE_TEXELS } from '#lib/gpu/labels/mask-pages.ts';
-import type { Packed } from '#lib/gpu/labels/scene.ts';
+import { PRIM_WORDS, type Packed } from '#lib/gpu/labels/scene.ts';
 import { words } from '#lib/gpu/core/words.ts';
 import { changedRuns, STYLE_WORDS } from '#lib/gpu/labels/style.ts';
 import type { StageGpu, StageLayer } from '#lib/gpu/core/stage.ts';
@@ -391,9 +391,10 @@ export class ShapeLayer implements StageLayer {
 		const before = batch.buffer ? batch.from : null;
 		batch.from = packed;
 		let made = false;
-		if (!batch.buffer || packed.count > batch.capacity) {
+		const records = packed.words.length / PRIM_WORDS;
+		if (!batch.buffer || records > batch.capacity) {
 			batch.buffer?.destroy();
-			batch.capacity = roomFor(packed.count);
+			batch.capacity = roomFor(records);
 			batch.buffer = recordBuffer(on.gpu, batch.capacity, batch.name);
 			made = true;
 		}

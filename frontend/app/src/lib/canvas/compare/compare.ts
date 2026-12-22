@@ -9,6 +9,7 @@
  * choices by their class. Each shape is matched at most once, best overlap first, and only at an overlap
  * of at least {@link MATCH}: below it they are two shapes, one in each version.
  */
+import { Bands, crossingLevels, edgesOf, levelsOf, type Edge } from '#lib/gpu/labels/even-odd.ts';
 
 /** A mask's pixels: `covered[row * cols + col]` is 1 where the mask covers. */
 export interface MaskBits {
@@ -93,111 +94,48 @@ function boxes(a: Box, b: Box): number {
 	return union > 0 ? inter / union : 0;
 }
 
-/** An outline's edges as `[x0, y0, x1, y1]` with `y0 < y1`; a level edge bounds no area and is left out. */
-function edgesOf(outline: readonly number[]): Edge[] {
-	const edges: Edge[] = [];
-	const n = outline.length >> 1;
-	for (let i = 0; i < n; i += 1) {
-		const j = (i + 1) % n;
-		const x0 = outline[2 * i]!;
-		const y0 = outline[2 * i + 1]!;
-		const x1 = outline[2 * j]!;
-		const y1 = outline[2 * j + 1]!;
-		if (y0 < y1) edges.push([x0, y0, x1, y1]);
-		else if (y1 < y0) edges.push([x1, y1, x0, y0]);
-	}
-	return edges;
-}
-
-/** Where a level line at `y` enters and leaves the outline (even-odd, as it is drawn), in order. */
-function crossings(edges: readonly Edge[], y: number): number[] {
-	const xs: number[] = [];
-	for (const [x0, y0, x1, y1] of edges)
-		if (y0 < y && y < y1) xs.push(x0 + ((y - y0) / (y1 - y0)) * (x1 - x0));
-	return xs.sort((p, q) => p - q);
-}
-
-/** The length two sets of stretches (`[in, out, in, out, ...]`) share. */
-function shared(a: readonly number[], b: readonly number[]): number {
+/** The length of the outline's inside across a band, at the band's middle: from its first edge to its second, from its
+ *  third to its fourth, and so on. */
+function lengthOf({ at, count }: Bands): number {
 	let total = 0;
-	for (let i = 0; i + 1 < a.length; i += 2)
-		for (let j = 0; j + 1 < b.length; j += 2)
-			total += Math.max(0, Math.min(a[i + 1]!, b[j + 1]!) - Math.max(a[i]!, b[j]!));
+	for (let i = 0; i < count; i += 2) total += at[i + 1]! - at[i]!;
 	return total;
 }
 
-const lengthOf = (xs: readonly number[]): number => {
+/** The length the insides of two outlines share across a band. */
+function shared(a: Bands, b: Bands): number {
 	let total = 0;
-	for (let i = 0; i + 1 < xs.length; i += 2) total += xs[i + 1]! - xs[i]!;
-	return total;
-};
-
-type Edge = [number, number, number, number];
-
-/** The heights at which an edge of `p` crosses an edge of `q` (each pair once where the two are one outline). */
-function crossingLevels(p: readonly Edge[], q: readonly Edge[]): number[] {
-	const levels: number[] = [];
-	const own = p === q;
-	for (let i = 0; i < p.length; i += 1) {
-		const e = p[i]!;
-		const ax = e[0];
-		const ay = e[1];
-		const bx = e[2];
-		const by = e[3];
-		for (let j = own ? i + 1 : 0; j < q.length; j += 1) {
-			const f = q[j]!;
-			const cx = f[0];
-			const cy = f[1];
-			const dx = f[2];
-			const dy = f[3];
-			// Edges run upward (`edgesOf`), so two that share no height, or no width, cannot cross.
-			if (by <= cy || dy <= ay) continue;
-			if (Math.max(ax, bx) <= Math.min(cx, dx) || Math.max(cx, dx) <= Math.min(ax, bx)) continue;
-			const den = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
-			if (den === 0) continue;
-			const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / den;
-			const u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / den;
-			if (t > 0 && t < 1 && u > 0 && u < 1) levels.push(ay + t * (by - ay));
-		}
+	for (let i = 0, j = 0; i < a.count && j < b.count;) {
+		const endA = a.at[i + 1]!;
+		const endB = b.at[j + 1]!;
+		total += Math.max(0, Math.min(endA, endB) - Math.max(a.at[i]!, b.at[j]!));
+		if (endA < endB) i += 2;
+		else j += 2;
 	}
-	return levels;
+	return total;
 }
 
 /**
- * The area inside one outline, or shared by two, over level bands: exact for any outline (concave or crossing itself,
- * filled even-odd) when `levels` holds every corner and every height at which two edges cross, since within a band no
- * edge then crosses another and each area is a sum of trapezoids, the band's height times the width at its middle. No
- * clipping library: the comparison needs the areas, never the intersection's outline.
+ * The area inside one outline, or shared by two, over level bands: exact for any outline (concave or crossing itself)
+ * when `levels` holds every corner and every height at which two edges cross, since within a band no edge then crosses
+ * another and each area is a sum of trapezoids, the band's height times the width at its middle. No clipping library:
+ * the comparison needs the areas, never the intersection's outline.
  */
 function bandArea(
 	a: readonly Edge[],
 	b: readonly Edge[] | null,
-	levels: readonly number[],
+	levels: ArrayLike<number>,
 ): number {
-	// The bands are walked upward with the edges each one meets: an edge joins at its lower end and leaves at its upper.
-	const walk = (edges: readonly Edge[]) => {
-		const waiting = edges.toSorted((p, q) => p[1] - q[1]);
-		let next = 0;
-		let meeting: Edge[] = [];
-		return (from: number): Edge[] => {
-			meeting = meeting.filter((e) => e[3] > from);
-			while (next < waiting.length && waiting[next]![1] <= from) {
-				if (waiting[next]![3] > from) meeting.push(waiting[next]!);
-				next += 1;
-			}
-			return meeting;
-		};
-	};
-	const walkA = walk(a);
-	const walkB = b === null ? null : walk(b);
+	const bandsA = new Bands(a);
+	const bandsB = b === null ? null : new Bands(b);
 	let area = 0;
 	for (let k = 0; k + 1 < levels.length; k += 1) {
 		const from = levels[k]!;
-		const height = levels[k + 1]! - from;
-		if (height <= 0) continue;
-		const middle = from + height / 2;
-		const xa = crossings(walkA(from), middle);
-		area += height * (walkB === null ? lengthOf(xa) : shared(xa, crossings(walkB(from), middle)));
+		const to = levels[k + 1]!;
+		if (to <= from) continue;
+		bandsA.enter(from, to);
+		bandsB?.enter(from, to);
+		area += (to - from) * (bandsB === null ? lengthOf(bandsA) : shared(bandsA, bandsB));
 	}
 	return area;
 }
@@ -206,7 +144,7 @@ function bandArea(
  *  points it crosses itself, in order, and its own area. */
 interface Outline {
 	edges: Edge[];
-	levels: number[];
+	levels: Float64Array;
 	area: number;
 }
 
@@ -216,9 +154,7 @@ function outlineOf(outline: readonly number[]): Outline {
 	let known = outlines.get(outline);
 	if (!known) {
 		const edges = edgesOf(outline);
-		const levels = [...edges.flatMap((e) => [e[1], e[3]]), ...crossingLevels(edges, edges)].sort(
-			(p, q) => p - q,
-		);
+		const levels = levelsOf(edges);
 		outlines.set(outline, (known = { edges, levels, area: bandArea(edges, null, levels) }));
 	}
 	return known;

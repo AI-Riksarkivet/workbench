@@ -5988,6 +5988,90 @@ test('each tool draws its preview on the stage while its gesture runs and leaves
 	expect(near(await colourAt(150, 40), HOVER, 12)).toBe(false);
 });
 
+test('a shape that crosses itself is filled in each of its lobes, whether the item holds it, the pencil is drawing it or has drawn it, and a press in either lobe selects it', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	// A figure eight lying on its side, 40 across, on the right; the pencil draws the same one on the left.
+	const eight = (left: number): [number, number][] => [
+		[left, 20],
+		[left + 40, 60],
+		[left + 40, 20],
+		[left, 60],
+	];
+	await openHolding(page, () => [
+		shape({
+			id: 'held',
+			shape_type: 'polygon',
+			x: 100,
+			y: 20,
+			width: 40,
+			height: 40,
+			polygon: eight(100).flat(),
+			label: 'figure',
+		}),
+	]);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0.3, panY: 0.2 };
+	const at = await stageView(page, view);
+	await stageAlone(page);
+	await page.addStyleTag({ content: '[data-testid="canvas-cursor"] { visibility: hidden; }' });
+	/** The page point an image point is drawn at. */
+	const point = (x: number, y: number) => ({
+		x: Math.round(at.x) + Math.floor(view.panX + x * view.zoom),
+		y: Math.round(at.y) + Math.floor(view.panY + y * view.zoom),
+	});
+	/** Whether each lobe of the figure eight from `left` is filled, then the gaps above and below where it crosses. */
+	const filled = (left: number) =>
+		Promise.all(
+			[
+				[6, 20],
+				[34, 20],
+				[20, 6],
+				[20, 34],
+			].map(async ([x, y]) => {
+				const p = point(left + x!, 20 + y!);
+				return tint(await pixelAt(page, p.x, p.y)) > 4;
+			}),
+		);
+	const LOBES = [true, true, false, false];
+	await expect.poll(() => filled(100), { message: 'held' }).toEqual(LOBES);
+
+	await page.keyboard.press('f');
+	const [start, ...path] = eight(20).map(([x, y]) => point(x, y));
+	await page.mouse.move(start!.x, start!.y);
+	await page.mouse.down();
+	for (const p of path) await page.mouse.move(p.x, p.y, { steps: 3 });
+	await expect.poll(() => filled(20), { message: 'being drawn' }).toEqual(LOBES);
+	await page.mouse.up();
+	await page.getByTestId('class-picker').getByRole('option').first().click();
+	await page.keyboard.press('v');
+	await page.keyboard.press('Escape');
+	await page.mouse.move(0, 0);
+	const detail = page.getByTestId('annotation-detail');
+	await expect(detail).toHaveCount(0);
+	await expect.poll(() => filled(20), { message: 'drawn' }).toEqual(LOBES);
+	await runIdle(page);
+	await expect.poll(() => filled(20), { message: 'folded into the rest' }).toEqual(LOBES);
+
+	for (const [x, y, selects] of [
+		[26, 40, 1],
+		[54, 40, 1],
+		[40, 26, 0],
+	] as const) {
+		const p = point(x, y);
+		await page.mouse.click(p.x, p.y);
+		await expect(detail, `${x}, ${y}`).toHaveCount(selects);
+		await page.keyboard.press('Escape');
+		await expect(detail).toHaveCount(0);
+	}
+});
+
 test('a handle is the same size on screen at zoom 0.2, 1 and 8', async ({ page, context }) => {
 	await as(context, 'Annotator');
 	await servePicture(
@@ -7005,6 +7089,34 @@ test('a selected box’s handle where another shape’s name chip would sit is c
 	expect(
 		geometry.map(({ id, width, height }) => [id, Math.round(width), Math.round(height)]),
 	).toEqual([['a', 50, 35]]);
+});
+
+test('a box is resized by its edges whatever outline its row carries', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// The box's corners row by row, as a tool that writes no outline in order gives them: joined up, a figure eight.
+	const A = { x: 40, y: 40, width: 40, height: 30, polygon: [40, 40, 80, 40, 40, 70, 80, 70] };
+	await openHolding(page, () => [shape({ id: 'a', shape_type: 'bbox', ...A, label: 'figure' })]);
+	await fitted(page);
+	const view = { zoom: 2, panX: 0, panY: 0 };
+	const at = await stageView(page, view);
+	const point = (x: number, y: number) => ({ x: at.x + x * view.zoom, y: at.y + y * view.zoom });
+	const middle = point(A.x + A.width / 2, A.y + 5);
+	await page.mouse.click(middle.x, middle.y);
+	await expect(page.getByTestId('annotation-detail')).toContainText('figure');
+	const edge = point(A.x + A.width, A.y + A.height / 2);
+	await page.mouse.move(edge.x, edge.y);
+	await page.mouse.down();
+	await page.mouse.move(edge.x + 10 * view.zoom, edge.y, { steps: 4 });
+	await page.mouse.up();
+	const sent = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const { geometry } = (await sent).postDataJSON() as { geometry: Record<string, unknown>[] };
+	expect(geometry).toEqual([
+		{ id: 'a', x: 40, y: 40, width: 50, height: 30, polygon: [40, 40, 90, 40, 90, 70, 40, 70] },
+	]);
 });
 
 test('a relabelled shape’s name chip says its new class whatever the layers are grouped by', async ({

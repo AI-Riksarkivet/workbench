@@ -26,10 +26,10 @@
  * A path's segments are consecutive records, and each one names its path where a box keeps its turn and its pad: how
  * many segments the path has (word 4) and the index of its first record in the batch (word 7). Its outline is drawn
  * translucent, each pixel by the one segment nearest to it (`shapes.fragment.wgsl`), which finds its neighbours by
- * them. A polygon's fill is triangles over the same records (`fillIndices`): segment `k` starts at point `k`.
+ * them. A polygon's fill is triangles over the same records (`cutInsides`): segment `k` starts at point `k`.
  */
-import earcut from 'earcut';
 import { words as words64 } from '#lib/gpu/core/words.ts';
+import { insideOf } from './even-odd.ts';
 
 /** How a row is drawn: not at all by this renderer (a mask, a row with no geometry), a box, a keypoint, an open path
  *  (a line, a baseline) or a closed one (a polygon's outline). */
@@ -86,6 +86,7 @@ export interface ShapeRows {
 export interface Packed {
 	readonly words: Uint32Array;
 	readonly floats: Float32Array;
+	/** How many are drawn. Any past them each hold one corner of a fill (`cutInsides`). */
 	readonly count: number;
 	/** The rows packed, in the order drawn. */
 	readonly rows: Uint32Array;
@@ -239,7 +240,7 @@ export class Scene {
 	cutFills(): void {
 		if (!this.#fillsDue) return;
 		this.#fillsDue = false;
-		this.baseFill = fillIndices(this.base);
+		({ packed: this.base, fill: this.baseFill } = cutInsides(this.base));
 	}
 
 	/** The delta as `overrides` (edits) leave it, packed again: the rows whose geometry the base does not hold. */
@@ -251,8 +252,8 @@ export class Scene {
 			if (i < rows.numRows && !overrides.has(i) && i < this.#baseRows) next.add(i);
 		for (let i = this.#baseRows; i < rows.numRows; i += 1) next.add(i);
 		this.#deltaRows = next;
-		this.delta = pack(rows, largestFirst(rows, next), PRIM_DELTA);
-		this.deltaFill = fillIndices(this.delta);
+		const packed = pack(rows, largestFirst(rows, next), PRIM_DELTA);
+		({ packed: this.delta, fill: this.deltaFill } = cutInsides(packed));
 	}
 
 	/** The rows the delta draws: each one's base copy is superseded. */
@@ -294,7 +295,8 @@ export function stageBase(rows: ShapeRows, overrides: ReadonlyMap<number, unknow
 
 /** Cut a staged base's polygon fills. */
 export function cutStagedFills(staged: StagedBase): void {
-	staged.fill ??= fillIndices(staged.base);
+	if (staged.fill !== null) return;
+	({ packed: staged.base, fill: staged.fill } = cutInsides(staged.base));
 }
 
 /** A box as a track stretch holds it: its top left and size, in image units. */
@@ -360,17 +362,20 @@ function* rowsUpTo(n: number): Generator<number> {
 }
 
 /**
- * The triangles of every polygon in `packed`, in its order, as indices of its records (`docs/design/renderer.md` §2.4):
- * each closed path's inside cut on the CPU by earcut, its segment `k` starting at its point `k`. The fill pipeline draws
- * them as one indexed draw over the records the outlines are drawn from, so a fill costs its indices alone; its colour,
- * and whether it is drawn, are its row's style. A self-intersecting polygon may be filled wrongly, as earcut fills it;
- * the `polygon` column is one ring, so there are no holes.
+ * `packed` with the insides of its polygons cut into triangles (`insideOf`, `docs/design/renderer.md` §2.4), in its
+ * order, as indices of its records: segment `k` of a polygon starts at its point `k`. The fill pipeline draws them as one
+ * indexed draw over the records the outlines are drawn from, so a fill costs its indices alone; its colour, and whether
+ * it is drawn, are its row's style. The corners an outline that crosses itself is cut at are no point of it: each is a
+ * record of its own past the drawn ones.
  */
-export function fillIndices(packed: Packed): Uint32Array {
-	const { words, floats, count } = packed;
+export function cutInsides(packed: Packed): { packed: Packed; fill: Uint32Array } {
+	const { words, floats, count, rows } = packed;
 	const parts: number[][] = [];
 	let total = 0;
 	const points: number[] = [];
+	/** The corners that are no outline's point, and the first record of the polygon each is of. */
+	const corners: number[] = [];
+	const polygons: number[] = [];
 	for (let r = 0; r < count; r += 1) {
 		const at = r * PRIM_WORDS;
 		const packedWord = words[at + 6]!;
@@ -383,18 +388,37 @@ export function fillIndices(packed: Packed): Uint32Array {
 			points[2 * k] = floats[at + k * PRIM_WORDS]!;
 			points[2 * k + 1] = floats[at + k * PRIM_WORDS + 1]!;
 		}
-		const triangles = earcut(points);
-		for (let k = 0; k < triangles.length; k += 1) triangles[k] = triangles[k]! + r;
+		const { triangles, added } = insideOf(points);
+		const past = count + polygons.length - n;
+		for (let k = 0; k < triangles.length; k += 1)
+			triangles[k] = triangles[k]! + (triangles[k]! < n ? r : past);
+		for (let k = 0; k < added.length; k += 2) {
+			corners.push(added[k]!, added[k + 1]!);
+			polygons.push(r);
+		}
 		parts.push(triangles);
 		total += triangles.length;
 		r += n - 1;
 	}
-	if (total === 0) return NO_FILLS;
-	const indices = new Uint32Array(total);
+	if (total === 0) return { packed, fill: NO_FILLS };
+	const fill = new Uint32Array(total);
 	let at = 0;
 	for (const part of parts) {
-		indices.set(part, at);
+		fill.set(part, at);
 		at += part.length;
 	}
-	return indices;
+	if (polygons.length === 0) return { packed, fill };
+	const longer = new Uint32Array((count + polygons.length) * PRIM_WORDS);
+	const longerFloats = new Float32Array(longer.buffer);
+	longer.set(words);
+	for (let k = 0; k < polygons.length; k += 1) {
+		const record = (count + k) * PRIM_WORDS;
+		const of = polygons[k]! * PRIM_WORDS;
+		longerFloats[record] = corners[2 * k]!;
+		longerFloats[record + 1] = corners[2 * k + 1]!;
+		// Whose fill it is, and which batch's.
+		longer[record + 5] = words[of + 5]!;
+		longer[record + 6] = words[of + 6]!;
+	}
+	return { packed: { words: longer, floats: longerFloats, count, rows }, fill };
 }

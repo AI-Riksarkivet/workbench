@@ -139,7 +139,9 @@ pixels, the origin its top-left corner:
 
 - `bbox`: `x`, `y` (top-left), `width`, `height`, and `rotation`, the oriented box's angle in radians (as the canvas draws it; 0 for none);
 - `polygon`, `polyline`, `keypoint`: `polygon` is the points flattened, `[x0, y0, x1, y1, ...]`, and `x`, `y`, `width`,
-  `height` their bounding box;
+  `height` their bounding box. A `polygon` whose outline crosses itself is read by the even-odd rule, as pycocotools and
+  Pillow fill one: a point is inside when a line from it to far away crosses the outline an odd number of times, so both
+  halves of a figure eight are inside and a loop within a shape is not;
 - `mask`: `mask` is the mask's run lengths and `mask_height`, `mask_width` the rows and columns of the picture they
   cover, laid over the row's box (§ Masks). A semantic or instance mask is one row per class or instance.
 

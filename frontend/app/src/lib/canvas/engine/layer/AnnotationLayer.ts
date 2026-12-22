@@ -56,11 +56,11 @@ import {
 	PICK_TOLERANCE_PX,
 	pickAt,
 	ShapeIndex,
+	type PickKind,
 	type PickShape,
 	type PickSource,
 } from '#lib/gpu/labels/shape-index.ts';
 import type { ViewportBounds } from '../types.js';
-import { isAxisAlignedRect } from '../interaction/geometry.js';
 import { HIT_THRESHOLD_PX } from '../interaction/types.js';
 import { boxAt, keyframeShown, segmentsOf, type Box, type Track } from '../../temporal/tracks.ts';
 
@@ -113,6 +113,14 @@ function kindOf(engineName: string): number {
 	if (engineName === 'rect') return KIND_BOX;
 	return KIND_OTHER;
 }
+
+/** What a press finds of a row drawn as each form. */
+const PICKED: Readonly<Record<number, PickKind>> = {
+	[FORM_BOX]: 'box',
+	[FORM_POINT]: 'point',
+	[FORM_LINE]: 'line',
+	[FORM_POLYGON]: 'polygon',
+};
 
 /** The columns a layer can be grouped by that are read with the rest, each with no text for a null row as the group
  *  wants (status is not among them: its null row reads as a proposal). */
@@ -1297,10 +1305,9 @@ export class AnnotationLayer {
 		this.stage.requestDraw();
 	}
 
-	/** Shape kind for a row ("rectangle"|"polygon"|"point"|"line"|"baseline"|"mask"|...). */
-	getShapeType(index: number): string {
-		if (this.columns === null || index >= this.numRows) return '';
-		return this.shapeNames[this.columns.shapeType.codes[index]!] ?? '';
+	/** What a press finds of row `i`, and whose handles it takes: what is drawn of it, and of a mask its box. */
+	kindAt(i: number): PickKind {
+		return PICKED[this.formOf(i)] ?? 'box';
 	}
 
 	/** Whether a row is left undrawn: a hidden layer or track, a local delete, a shape pinned to another frame, or a
@@ -1609,23 +1616,11 @@ export class AnnotationLayer {
 			out.start = columns.polygon.offsets[i]!;
 			out.end = columns.polygon.offsets[i + 1]!;
 		}
-		const length = out.end - out.start;
-		const kind = this.kinds[i];
+		out.kind = this.kindAt(i);
 		// What is drawn of it reaches half the stroke past its geometry, in screen pixels at every zoom, and a keypoint's
-		// marker past its point: a pick is judged against that. A box is drawn from its box whatever polygon it carries.
+		// marker past its point: a pick is judged against that.
 		out.reach = this.style.strokeWidth / 2 / this.pickScale;
-		if (kind === KIND_POINT) {
-			out.kind = 'point';
-			out.reach += POINT_MARKER_PX / this.pickScale;
-		} else if (kind === KIND_LINE && length >= 4) {
-			out.kind = 'line';
-		} else if (
-			kind !== KIND_BOX &&
-			length >= 6 &&
-			!(length === 8 && axisAlignedAt(out.points, out.start))
-		)
-			out.kind = 'polygon';
-		else out.kind = 'box';
+		if (out.kind === 'point') out.reach += POINT_MARKER_PX / this.pickScale;
 		return true;
 	}
 
@@ -1677,13 +1672,6 @@ export class AnnotationLayer {
 		if (polygon === undefined || i >= this.numRows) return 0;
 		return polygon.offsets[i + 1]! - polygon.offsets[i]!;
 	}
-}
-
-/** Whether the four corners at `points[start..start + 8]` are an axis-aligned rectangle (`isAxisAlignedRect`). */
-function axisAlignedAt(points: ArrayLike<number>, start: number): boolean {
-	const corners = new Array<number>(8);
-	for (let k = 0; k < 8; k++) corners[k] = points[start + k]!;
-	return isAxisAlignedRect(corners);
 }
 
 /** What a row's style is read from, by code (`AnnotationLayer.styleLookups`), and what it was made from. */
