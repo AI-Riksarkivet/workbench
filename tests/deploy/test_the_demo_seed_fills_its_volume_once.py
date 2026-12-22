@@ -10,7 +10,6 @@ over one directory, every file under it read before and after the run.
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -59,54 +58,26 @@ def test_a_second_seed_over_a_filled_volume_writes_nothing_and_exits_zero(tmp_pa
 
 
 def test_a_volume_an_earlier_seeder_filled_gets_the_datasets_it_lacks_and_keeps_the_rest(tmp_path: Path) -> None:
-    """A volume an earlier seeder filled at some commit: one `.seeded` file, and only the datasets that seeder knew. Here
-    it wrote neither the letters nor the films (whatever it knew, the run reads what the volume holds, never a list). A
-    first conversion is cut short part way through marking and leaves the old file; the next writes those two, keeps
-    every other file byte for byte, leaves a marker per dataset and removes the old file last."""
+    """A volume filled before the seeder knew the letters and the films: the next run writes those two and marks them, and
+    keeps every other file byte for byte."""
     volume = tmp_path / "demo"
     assert _seed_once(volume).returncode == 0
-    shutil.rmtree(volume / ".seeded.d")
-    (volume / ".seeded").write_text("seeded by scripts/seed_demo_corpus.py\n", encoding="utf-8")
     lakehouse = lance_namespace.connect("dir", {"root": str(volume / "lakehouse")})
     for namespace, tables in (("letters", ["paragraphs"]), ("films", ["films", "shots"])):
         for table in tables:
             lakehouse.drop_table(DropTableRequest(id=["demo", namespace, table]))
         lakehouse.drop_namespace(DropNamespaceRequest(id=["demo", namespace]))
+        (volume / ".seeded.d" / f"lakehouse-{namespace}").unlink()
     # The directory catalog's own manifest records the tables the run adds: every other file is a dataset's, and is kept.
-    kept = {name: stat for name, stat in _files(volume).items() if not name.startswith((".seeded", "lakehouse/__manifest/", ".seeding"))}
-
-    # A conversion cut short: the corpus's new marker cannot be written (a directory stands in its place), so the run
-    # stops part way through marking; the earlier seeder's file must still be there for the next run to convert from.
-    (volume / ".seeded.d" / "lakehouse-corpus").mkdir(parents=True)
-    cut_short = _seed_once(volume)
-    still_marked = (volume / ".seeded").is_file()
-    (volume / ".seeded.d" / "lakehouse-corpus").rmdir()
+    kept = {name: stat for name, stat in _files(volume).items() if not name.startswith(("lakehouse/__manifest/", ".seeding"))}
 
     run = _seed_once(volume)
 
     after = _files(volume)
-    assert (cut_short.returncode != 0, still_marked) == (True, True), cut_short.stdout
     assert run.returncode == 0, run.stderr
-    assert [line for line in run.stdout.splitlines() if line.startswith("seeded")] == [
-        "seeded lakehouse demo$films",
-        "seeded lakehouse demo$letters",
-        "seeded lakehouse time bases (already there)",
-    ]
+    assert [line for line in run.stdout.splitlines() if line.startswith("seeded")] == ["seeded lakehouse demo$films", "seeded lakehouse demo$letters"]
     assert {name: stat for name, stat in after.items() if name in kept} == kept
-    assert not (volume / ".seeded").exists(), "the earlier seeder's file outlived the conversion"
-    assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
-        "archive",
-        "lakehouse-corpus",
-        "lakehouse-corpus-graph-v1",
-        "lakehouse-corpus-large-sheet",
-        "lakehouse-corpus-sampling",
-        "lakehouse-corpus-vectors",
-        "lakehouse-films",
-        "lakehouse-letters",
-        "lakehouse-recordings",
-        "lakehouse-time-bases",
-        "loose",
-    ]
+    assert {".seeded.d/lakehouse-films", ".seeded.d/lakehouse-letters"} <= set(after)
 
 
 def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:

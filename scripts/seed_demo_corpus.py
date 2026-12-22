@@ -1455,8 +1455,6 @@ def seed_loose(root: str) -> str:
 #: Its presence is what ``--once`` reads, so a dataset this seeder learns later is written into a volume an earlier run
 #: filled, and the datasets already there are left as they are.
 SEEDED_MARKERS = ".seeded.d"
-#: The single marker an earlier seeder left over a whole volume (`_adopt_whole_volume_marker`).
-WHOLE_VOLUME_MARKER = ".seeded"
 
 
 def mark_seeded(root: str, dataset: str) -> None:
@@ -1482,55 +1480,6 @@ def mark_seeded(root: str, dataset: str) -> None:
 
 def is_seeded(root: str, dataset: str) -> bool:
     return os.path.isfile(os.path.join(root, SEEDED_MARKERS, dataset))
-
-
-def _adopt_whole_volume_marker(root: str, present: Mapping[str, Callable[[], bool]]) -> None:
-    """TEMPORARY, until the development cluster's demo volume has been converted (one run of the Job): an earlier seeder
-    left ONE file, ``.seeded``, over every dataset it wrote, at whatever commit it ran. Each dataset the volume actually
-    holds (``present``, what a completed write of it leaves true) is given its own marker under ``.seeded.d`` and kept;
-    every other is written. The old file goes only after every new marker is on the disk, so a run cut short at any point
-    leaves it, and the next run converts again from the same evidence and writes nothing the volume holds. Delete this
-    function and its call once that volume holds no ``.seeded`` file."""
-    legacy = os.path.join(root, WHOLE_VOLUME_MARKER)
-    if not os.path.isfile(legacy):
-        return
-    for name, holds in present.items():
-        if not is_seeded(root, name) and holds():
-            mark_seeded(root, name)
-    os.remove(legacy)
-    directory = os.open(root, os.O_RDONLY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
-
-
-def _stamped_present(client: LanceNamespace, namespace: list[str]) -> bool:
-    """Whether the catalog holds ``namespace`` as a completed seed leaves it: every table it lists opens, and one carries
-    the descriptor, which each stamped seeder writes last (`index_and_stamp`)."""
-    try:
-        names = client.list_tables(ListTablesRequest(id=namespace)).tables or []
-        metadata = [lance.dataset(namespace_client=client, table_id=[*namespace, name]).schema.metadata or {} for name in names]
-    except (LanceNamespaceError, OSError, ValueError):
-        return False
-    return any(DESCRIPTOR_METADATA_KEY in m for m in metadata)
-
-
-def _table_present(uri: str) -> bool:
-    """Whether a bare table opens at ``uri`` with rows (its seeder writes it in one write)."""
-    try:
-        return lance.dataset(uri).count_rows() > 0
-    except (OSError, ValueError):
-        return False
-
-
-def _archive_present(root: str) -> bool:
-    """Whether the archive catalog at ``root`` holds its table with the vector index its seeder builds last."""
-    try:
-        ds = lance.dataset(namespace_client=lance_namespace.connect("dir", {"root": root}), table_id=[*ARCHIVE_NAMESPACE, OBSERVATIONS])
-        return ds.count_rows() > 0 and any(index.field_names == ["embedding"] for index in ds.describe_indices())
-    except (LanceNamespaceError, OSError, ValueError):
-        return False
 
 
 @contextlib.contextmanager
@@ -1589,17 +1538,6 @@ def main() -> None:
     }
     if once:
         with seeding(root):
-            present: dict[str, Callable[[], bool]] = {
-                **{f"lakehouse-{name}": partial(_stamped_present, client, namespace) for name, (_build, namespace) in stamped.items()},
-                "archive": partial(_archive_present, os.path.join(root, "archive")),
-                "loose": lambda: _table_present(os.path.join(root, "loose", f"{SCANS}.lance")),
-                PAGE_SAMPLING_MARKER: partial(_page_sampling_present, client, [DEFAULT_WAREHOUSE, PAGES]),
-                PAGE_VECTORS_MARKER: partial(_page_query_vectors_present, client, [DEFAULT_WAREHOUSE, PAGES]),
-                TIME_BASES_MARKER: partial(_time_bases_present, client, DEFAULT_WAREHOUSE),
-                LARGE_SHEET_MARKER: partial(_large_sheet_present, client, [DEFAULT_WAREHOUSE, PAGES]),
-                GRAPH_MARKER: partial(_synthetic_graph_present, client, [DEFAULT_WAREHOUSE, PAGES]),
-            }
-            _adopt_whole_volume_marker(root, present)
             _write(root, writers, once=True)
     else:
         _write(root, writers, once=False)
@@ -1701,13 +1639,6 @@ def _seed_large_sheet(client: LanceNamespace, namespace: list[str]) -> str:
     return f"lakehouse {CATALOG_DELIMITER.join(namespace)} large sheet ({'added to ' + ', '.join(wrote) if wrote else 'already there'})"
 
 
-def _large_sheet_present(client: LanceNamespace, namespace: list[str]) -> bool:
-    try:
-        return not _large_sheet_missing(client, namespace)
-    except (LanceNamespaceError, OSError, ValueError, KeyError):
-        return False
-
-
 #: The marker of the page corpus's synthetic graph, a step of its own after the corpus's; its version names it, so a new
 #: version of the graph is written into a volume holding an earlier one.
 GRAPH_MARKER = f"lakehouse-{PAGES}-graph-v{GRAPH_VERSION}"
@@ -1772,36 +1703,6 @@ def add_time_bases(client: LanceNamespace, warehouse: str) -> list[str]:
 def _seed_time_bases(client: LanceNamespace, warehouse: str) -> str:
     wrote = add_time_bases(client, warehouse)
     return f"lakehouse time bases ({'added to ' + ', '.join(wrote) if wrote else 'already there'})"
-
-
-def _time_bases_present(client: LanceNamespace, warehouse: str) -> bool:
-    """Whether every timed dataset under ``warehouse`` holds its time base's columns and its stamp names them."""
-    try:
-        for name, base in TIME_BASES.items():
-            names = lance.dataset(namespace_client=client, table_id=[warehouse, name, base.table]).schema.names
-            metadata = lance.dataset(namespace_client=client, table_id=[warehouse, name, base.stamped]).schema.metadata or {}
-            declared = Declared.model_validate(json.loads(metadata[DESCRIPTOR_METADATA_KEY]))
-            if base.columns.num not in names or base.columns.den not in names or declared.document is None or declared.document.time_base is None:
-                return False
-    except (LanceNamespaceError, OSError, ValueError, KeyError):
-        return False
-    return True
-
-
-def _page_query_vectors_present(client: LanceNamespace, namespace: list[str]) -> bool:
-    try:
-        names = lance.dataset(namespace_client=client, table_id=[*namespace, "chunks"]).schema.names
-    except (LanceNamespaceError, OSError, ValueError):
-        return False
-    return QUERY_VECTOR_COLUMN in names
-
-
-def _page_sampling_present(client: LanceNamespace, namespace: list[str]) -> bool:
-    try:
-        names = lance.dataset(namespace_client=client, table_id=[*namespace, "chunks"]).schema.names
-    except (LanceNamespaceError, OSError, ValueError):
-        return False
-    return {"model_score", "embedding"} <= set(names)
 
 
 def _write(root: str, writers: Mapping[str, Callable[[], str]], *, once: bool) -> None:
