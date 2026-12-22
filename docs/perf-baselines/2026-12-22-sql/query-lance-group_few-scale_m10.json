@@ -1,0 +1,248 @@
+{
+	"case": "query-lance-group_few-scale_m10",
+	"what": "a GROUP BY of 20 groups",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T00:57:28+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 4.94,
+	"load_after": 4.86,
+	"reading": {
+		"sql": "SELECT topic_l0, count(*) AS n, avg(atlas_x) AS x FROM chunks GROUP BY topic_l0",
+		"cpus": 20,
+		"processes": [
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.008,
+						"rss_ready_mb": 164.1,
+						"peak_ready_mb": 164.1
+					},
+					"runs": [
+						{
+							"seconds": 0.0926,
+							"first_batch_seconds": 0.0922,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 224.2,
+							"rss_before_mb": 164.1,
+							"rss_after_mb": 187.8,
+							"peak_over_before_mb": 60.1,
+							"cpu_s": 0.3,
+							"read_calls_mb": 38.5,
+							"virtual_peak_mb": 1766.0,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 38.5
+						},
+						{
+							"seconds": 0.0681,
+							"first_batch_seconds": 0.0675,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 229.4,
+							"rss_before_mb": 187.9,
+							"rss_after_mb": 189.0,
+							"peak_over_before_mb": 41.4,
+							"cpu_s": 0.27,
+							"read_calls_mb": 38.4,
+							"virtual_peak_mb": 1766.0,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 38.4
+						},
+						{
+							"seconds": 0.0596,
+							"first_batch_seconds": 0.0591,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 230.4,
+							"rss_before_mb": 189.0,
+							"rss_after_mb": 190.3,
+							"peak_over_before_mb": 41.4,
+							"cpu_s": 0.28,
+							"read_calls_mb": 38.4,
+							"virtual_peak_mb": 1766.0,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 38.4
+						}
+					],
+					"plan": "logical_plan:\nProjection: chunks.topic_l0, count(Int64(1)) AS count(*) AS n, avg(chunks.atlas_x) AS x\n  Aggregate: groupBy=[[chunks.topic_l0]], aggr=[[count(Int64(1)), avg(CAST(chunks.atlas_x AS Float64))]]\n    TableScan: chunks projection=[atlas_x, topic_l0]\nphysical_plan:\nProjectionExec: expr=[topic_l0@0 as topic_l0, count(Int64(1))@1 as n, avg(chunks.atlas_x)@2 as x]\n  AggregateExec: mode=FinalPartitioned, gby=[topic_l0@0 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n    RepartitionExec: partitioning=Hash([topic_l0@0], 20), input_partitions=20\n      AggregateExec: mode=Partial, gby=[topic_l0@1 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n        RepartitionExec: partitioning=RoundRobinBatch(20), input_partitions=1\n          LanceRead: uri=tmp/workbench-scale-catalog/sql/m10/chunks.lance/data, projection=[atlas_x, topic_l0], num_fragments=10, range_before=None, range_after=None, row_id=false, row_addr=false, full_filter=--, refine_filter=--\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 0.792
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.008,
+						"rss_ready_mb": 164.2,
+						"peak_ready_mb": 164.2
+					},
+					"runs": [
+						{
+							"seconds": 0.0749,
+							"first_batch_seconds": 0.0745,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 224.4,
+							"rss_before_mb": 164.2,
+							"rss_after_mb": 187.8,
+							"peak_over_before_mb": 60.2,
+							"cpu_s": 0.31,
+							"read_calls_mb": 38.5,
+							"virtual_peak_mb": 1771.7,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 38.5
+						},
+						{
+							"seconds": 0.0561,
+							"first_batch_seconds": 0.0556,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 228.9,
+							"rss_before_mb": 188.0,
+							"rss_after_mb": 190.5,
+							"peak_over_before_mb": 40.9,
+							"cpu_s": 0.29,
+							"read_calls_mb": 38.4,
+							"virtual_peak_mb": 1771.7,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 38.4
+						},
+						{
+							"seconds": 0.0675,
+							"first_batch_seconds": 0.0671,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 229.7,
+							"rss_before_mb": 190.5,
+							"rss_after_mb": 190.5,
+							"peak_over_before_mb": 39.3,
+							"cpu_s": 0.29,
+							"read_calls_mb": 38.4,
+							"virtual_peak_mb": 1771.7,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 38.4
+						}
+					],
+					"plan": "logical_plan:\nProjection: chunks.topic_l0, count(Int64(1)) AS count(*) AS n, avg(chunks.atlas_x) AS x\n  Aggregate: groupBy=[[chunks.topic_l0]], aggr=[[count(Int64(1)), avg(CAST(chunks.atlas_x AS Float64))]]\n    TableScan: chunks projection=[atlas_x, topic_l0]\nphysical_plan:\nProjectionExec: expr=[topic_l0@0 as topic_l0, count(Int64(1))@1 as n, avg(chunks.atlas_x)@2 as x]\n  AggregateExec: mode=FinalPartitioned, gby=[topic_l0@0 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n    RepartitionExec: partitioning=Hash([topic_l0@0], 20), input_partitions=20\n      AggregateExec: mode=Partial, gby=[topic_l0@1 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n        RepartitionExec: partitioning=RoundRobinBatch(20), input_partitions=1\n          LanceRead: uri=tmp/workbench-scale-catalog/sql/m10/chunks.lance/data, projection=[atlas_x, topic_l0], num_fragments=10, range_before=None, range_after=None, row_id=false, row_addr=false, full_filter=--, refine_filter=--\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 0.761
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.007,
+						"rss_ready_mb": 164.2,
+						"peak_ready_mb": 164.2
+					},
+					"runs": [
+						{
+							"seconds": 0.065,
+							"first_batch_seconds": 0.0647,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 224.6,
+							"rss_before_mb": 164.2,
+							"rss_after_mb": 187.1,
+							"peak_over_before_mb": 60.4,
+							"cpu_s": 0.32,
+							"read_calls_mb": 38.5,
+							"virtual_peak_mb": 1769.7,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 38.5
+						},
+						{
+							"seconds": 0.0594,
+							"first_batch_seconds": 0.0589,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 228.2,
+							"rss_before_mb": 187.2,
+							"rss_after_mb": 188.5,
+							"peak_over_before_mb": 41.0,
+							"cpu_s": 0.3,
+							"read_calls_mb": 38.4,
+							"virtual_peak_mb": 1770.3,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 38.4
+						},
+						{
+							"seconds": 0.0669,
+							"first_batch_seconds": 0.0661,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 229.1,
+							"rss_before_mb": 188.5,
+							"rss_after_mb": 190.9,
+							"peak_over_before_mb": 40.7,
+							"cpu_s": 0.29,
+							"read_calls_mb": 38.4,
+							"virtual_peak_mb": 1770.3,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 38.4
+						}
+					],
+					"plan": "logical_plan:\nProjection: chunks.topic_l0, count(Int64(1)) AS count(*) AS n, avg(chunks.atlas_x) AS x\n  Aggregate: groupBy=[[chunks.topic_l0]], aggr=[[count(Int64(1)), avg(CAST(chunks.atlas_x AS Float64))]]\n    TableScan: chunks projection=[atlas_x, topic_l0]\nphysical_plan:\nProjectionExec: expr=[topic_l0@0 as topic_l0, count(Int64(1))@1 as n, avg(chunks.atlas_x)@2 as x]\n  AggregateExec: mode=FinalPartitioned, gby=[topic_l0@0 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n    RepartitionExec: partitioning=Hash([topic_l0@0], 20), input_partitions=20\n      AggregateExec: mode=Partial, gby=[topic_l0@1 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n        RepartitionExec: partitioning=RoundRobinBatch(20), input_partitions=1\n          LanceRead: uri=tmp/workbench-scale-catalog/sql/m10/chunks.lance/data, projection=[atlas_x, topic_l0], num_fragments=10, range_before=None, range_after=None, row_id=false, row_addr=false, full_filter=--, refine_filter=--\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 0.801
+			}
+		]
+	}
+}

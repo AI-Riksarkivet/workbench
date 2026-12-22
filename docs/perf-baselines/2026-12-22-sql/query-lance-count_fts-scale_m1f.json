@@ -1,0 +1,248 @@
+{
+	"case": "query-lance-count_fts-scale_m1f",
+	"what": "a filtered count on text, the full-text-indexed column",
+	"dataset": "scale~m1f",
+	"rows": 1000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T04:38:32+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 4.42,
+	"load_after": 4.22,
+	"reading": {
+		"sql": "SELECT count(*) AS n FROM chunks WHERE contains_tokens(text, 'rimfcmght')",
+		"cpus": 20,
+		"processes": [
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.007,
+						"rss_ready_mb": 163.9,
+						"peak_ready_mb": 163.9
+					},
+					"runs": [
+						{
+							"seconds": 0.3501,
+							"first_batch_seconds": 0.35,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 192.9,
+							"rss_before_mb": 164.0,
+							"rss_after_mb": 191.2,
+							"peak_over_before_mb": 28.9,
+							"cpu_s": 0.72,
+							"read_calls_mb": 58.2,
+							"virtual_peak_mb": 1803.8,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 58.2
+						},
+						{
+							"seconds": 0.4035,
+							"first_batch_seconds": 0.4035,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 195.6,
+							"rss_before_mb": 191.4,
+							"rss_after_mb": 193.2,
+							"peak_over_before_mb": 4.3,
+							"cpu_s": 0.62,
+							"read_calls_mb": 56.1,
+							"virtual_peak_mb": 1803.8,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 56.1
+						},
+						{
+							"seconds": 0.3774,
+							"first_batch_seconds": 0.3774,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 196.9,
+							"rss_before_mb": 193.2,
+							"rss_after_mb": 193.3,
+							"peak_over_before_mb": 3.7,
+							"cpu_s": 0.61,
+							"read_calls_mb": 56.1,
+							"virtual_peak_mb": 1803.8,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 56.1
+						}
+					],
+					"plan": "logical_plan:\nProjection: count(Int64(1)) AS count(*) AS n\n  Aggregate: groupBy=[[]], aggr=[[count(Int64(1))]]\n    TableScan: chunks projection=[], full_filters=[contains_tokens(chunks.text, Utf8(\"rimfcmght\"))]\nphysical_plan:\nProjectionExec: expr=[count(Int64(1))@0 as n]\n  AggregateExec: mode=Final, gby=[], aggr=[count(Int64(1))]\n    CoalescePartitionsExec\n      AggregateExec: mode=Partial, gby=[], aggr=[count(Int64(1))]\n        RepartitionExec: partitioning=RoundRobinBatch(20), input_partitions=1\n          ProjectionExec: expr=[]\n            LanceRead: uri=tmp/workbench-scale-catalog/sql/m1f/chunks.lance/data, projection=[text], num_fragments=500, range_before=None, range_after=None, row_id=true, row_addr=false, full_filter=contains_tokens(text, Utf8(\"rimfcmght\")), refine_filter=contains_tokens(text, Utf8(\"rimfcmght\"))\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 1.728
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.008,
+						"rss_ready_mb": 164.0,
+						"peak_ready_mb": 164.0
+					},
+					"runs": [
+						{
+							"seconds": 0.3595,
+							"first_batch_seconds": 0.3594,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 192.3,
+							"rss_before_mb": 164.0,
+							"rss_after_mb": 191.2,
+							"peak_over_before_mb": 28.2,
+							"cpu_s": 0.68,
+							"read_calls_mb": 58.2,
+							"virtual_peak_mb": 1741.8,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 58.2
+						},
+						{
+							"seconds": 0.3335,
+							"first_batch_seconds": 0.3335,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 196.4,
+							"rss_before_mb": 191.3,
+							"rss_after_mb": 194.3,
+							"peak_over_before_mb": 5.1,
+							"cpu_s": 0.59,
+							"read_calls_mb": 56.1,
+							"virtual_peak_mb": 1742.4,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 56.1
+						},
+						{
+							"seconds": 0.3656,
+							"first_batch_seconds": 0.3655,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 197.2,
+							"rss_before_mb": 194.3,
+							"rss_after_mb": 194.6,
+							"peak_over_before_mb": 2.9,
+							"cpu_s": 0.61,
+							"read_calls_mb": 56.1,
+							"virtual_peak_mb": 1742.5,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 56.1
+						}
+					],
+					"plan": "logical_plan:\nProjection: count(Int64(1)) AS count(*) AS n\n  Aggregate: groupBy=[[]], aggr=[[count(Int64(1))]]\n    TableScan: chunks projection=[], full_filters=[contains_tokens(chunks.text, Utf8(\"rimfcmght\"))]\nphysical_plan:\nProjectionExec: expr=[count(Int64(1))@0 as n]\n  AggregateExec: mode=Final, gby=[], aggr=[count(Int64(1))]\n    CoalescePartitionsExec\n      AggregateExec: mode=Partial, gby=[], aggr=[count(Int64(1))]\n        RepartitionExec: partitioning=RoundRobinBatch(20), input_partitions=1\n          ProjectionExec: expr=[]\n            LanceRead: uri=tmp/workbench-scale-catalog/sql/m1f/chunks.lance/data, projection=[text], num_fragments=500, range_before=None, range_after=None, row_id=true, row_addr=false, full_filter=contains_tokens(text, Utf8(\"rimfcmght\")), refine_filter=contains_tokens(text, Utf8(\"rimfcmght\"))\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 1.649
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.009,
+						"rss_ready_mb": 164.0,
+						"peak_ready_mb": 164.0
+					},
+					"runs": [
+						{
+							"seconds": 0.3559,
+							"first_batch_seconds": 0.3559,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 193.1,
+							"rss_before_mb": 164.0,
+							"rss_after_mb": 191.9,
+							"peak_over_before_mb": 29.1,
+							"cpu_s": 0.7,
+							"read_calls_mb": 58.2,
+							"virtual_peak_mb": 1747.7,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 58.2
+						},
+						{
+							"seconds": 0.3863,
+							"first_batch_seconds": 0.3863,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 195.8,
+							"rss_before_mb": 192.0,
+							"rss_after_mb": 193.6,
+							"peak_over_before_mb": 3.7,
+							"cpu_s": 0.63,
+							"read_calls_mb": 56.1,
+							"virtual_peak_mb": 1747.7,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 56.1
+						},
+						{
+							"seconds": 0.349,
+							"first_batch_seconds": 0.3489,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 195.9,
+							"rss_before_mb": 193.6,
+							"rss_after_mb": 194.0,
+							"peak_over_before_mb": 2.4,
+							"cpu_s": 0.57,
+							"read_calls_mb": 56.1,
+							"virtual_peak_mb": 1747.7,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 56.1
+						}
+					],
+					"plan": "logical_plan:\nProjection: count(Int64(1)) AS count(*) AS n\n  Aggregate: groupBy=[[]], aggr=[[count(Int64(1))]]\n    TableScan: chunks projection=[], full_filters=[contains_tokens(chunks.text, Utf8(\"rimfcmght\"))]\nphysical_plan:\nProjectionExec: expr=[count(Int64(1))@0 as n]\n  AggregateExec: mode=Final, gby=[], aggr=[count(Int64(1))]\n    CoalescePartitionsExec\n      AggregateExec: mode=Partial, gby=[], aggr=[count(Int64(1))]\n        RepartitionExec: partitioning=RoundRobinBatch(20), input_partitions=1\n          ProjectionExec: expr=[]\n            LanceRead: uri=tmp/workbench-scale-catalog/sql/m1f/chunks.lance/data, projection=[text], num_fragments=500, range_before=None, range_after=None, row_id=true, row_addr=false, full_filter=contains_tokens(text, Utf8(\"rimfcmght\")), refine_filter=contains_tokens(text, Utf8(\"rimfcmght\"))\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 1.677
+			}
+		]
+	}
+}

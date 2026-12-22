@@ -1,0 +1,41 @@
+Read-only SQL over a dataset's tables (#151). docs/PERFORMANCE.md § Read-only SQL over a dataset's tables gives the
+figures as tables, the engine chosen and the bounds a Query door runs under, and says how the reading is taken
+(`make sql-readings`, scripts/sql_readings.py, scripts/sql_case.py).
+
+WHAT IT HOLDS
+
+  160 JSON as the script wrote them, nothing edited, each naming the working tree it was read at, `07b113ef-dirty`
+  (main at 07b113ef with the row's scripts uncommitted), the machine, the engines' versions and the load before and
+  after.
+
+  query-<engine>-<query>-scale_<d>.json        13 queries; m1 and m10 on lance, csr-lance and csr; m1f on lance.
+                                               3 processes of 3 runs each (the first cold).
+  query-lance-<query>-scale_m10-cpus1.json     the same on one CPU (taskset -c 0), lance only.
+  stop-<engine>-<stop>-<query>-scale_<d>.json  m10: group_many, order_all and select_all, every stop each engine
+                                               offers, 3 processes each; m1: group_many only.
+  writes-<engine>.json                          19 statements on a scratch shallow clone of scale~m1's chunks.
+  ffi-datafusion-count_unindexed-scale_m1.json  the datafusion package over FFILanceTableProvider: 3 panics.
+
+HOW IT WAS TAKEN
+
+  Not by one command: the host was shared with a project that has priority and the one-minute load stayed between 6
+  and 40 for hours, so the reading was taken in parts, each part a `python -m scripts.sql_readings` with the same
+  catalog and output and narrowed by --datasets, --phases, --queries, --engines and --cpus:
+
+    1. m1, queries (all engines), then stops of group_many; stopped by hand there, as every m1 query ends before the
+       0.25 s deadline and its stops say nothing.
+    2. m10, queries and stops (all engines).
+    3. m1, writes and ffi.
+    4. m1 and m10, queries group_many, order_all and select_all again (all engines): the first pass counted the answer's
+       bytes by `RecordBatch.get_total_buffer_size`, which counts a sliced batch's whole buffers (25 GB "answered" for a
+       group a row at m10); these files are the second pass, by `RecordBatch.nbytes`. The other queries' answers are
+       under 0.2 MB either way, and their files are the first pass's.
+    5. m10, queries, lance, --cpus 1.
+    6. m1f, queries, lance.
+
+  Each case began only while the one-minute load was under 6; a case's own run raised it (DataFusion uses every core),
+  and other work ran beside it, so a range here is wider than a quiet machine's.
+
+NOT MEASURED
+
+  docs/PERFORMANCE.md § Read-only SQL over a dataset's tables, What was not measured.

@@ -1,0 +1,247 @@
+{
+	"case": "query-lance-count_indexed-scale_m1",
+	"what": "a filtered count on doc_id, a BTREE-indexed column",
+	"dataset": "scale~m1",
+	"rows": 1000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T00:12:13+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 5.66,
+	"load_after": 9.21,
+	"reading": {
+		"sql": "SELECT count(*) AS n FROM chunks WHERE doc_id = 'doc-4242'",
+		"processes": [
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.008,
+						"rss_ready_mb": 166.5,
+						"peak_ready_mb": 166.5
+					},
+					"runs": [
+						{
+							"seconds": 0.0049,
+							"first_batch_seconds": 0.0049,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 182.7,
+							"rss_before_mb": 166.5,
+							"rss_after_mb": 182.7,
+							"peak_over_before_mb": 16.3,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 1743.9,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.0
+						},
+						{
+							"seconds": 0.0016,
+							"first_batch_seconds": 0.0016,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 183.0,
+							"rss_before_mb": 182.9,
+							"rss_after_mb": 183.0,
+							"peak_over_before_mb": 0.2,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 1743.9,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.0
+						},
+						{
+							"seconds": 0.0011,
+							"first_batch_seconds": 0.0011,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 183.1,
+							"rss_before_mb": 183.0,
+							"rss_after_mb": 183.1,
+							"peak_over_before_mb": 0.0,
+							"cpu_s": 0.01,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 1743.9,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.0
+						}
+					],
+					"plan": "logical_plan:\nProjection: count(Int64(1)) AS count(*) AS n\n  Aggregate: groupBy=[[]], aggr=[[count(Int64(1))]]\n    TableScan: chunks projection=[], full_filters=[chunks.doc_id = Utf8(\"doc-4242\")]\nphysical_plan:\nProjectionExec: expr=[count(Int64(1))@0 as n]\n  AggregateExec: mode=Final, gby=[], aggr=[count(Int64(1))]\n    CoalescePartitionsExec\n      AggregateExec: mode=Partial, gby=[], aggr=[count(Int64(1))]\n        RepartitionExec: partitioning=RoundRobinBatch(20), input_partitions=1\n          ProjectionExec: expr=[]\n            LanceRead: uri=tmp/workbench-scale-catalog/sql/m1/chunks.lance/data, projection=[], num_fragments=1, range_before=None, range_after=None, row_id=false, row_addr=true, full_filter=doc_id = Utf8(\"doc-4242\"), refine_filter=--\n              ScalarIndexQuery: query=[doc_id = doc-4242]@doc_id_idx(BTree)\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 0.627
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.007,
+						"rss_ready_mb": 166.5,
+						"peak_ready_mb": 166.5
+					},
+					"runs": [
+						{
+							"seconds": 0.0038,
+							"first_batch_seconds": 0.0038,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 182.8,
+							"rss_before_mb": 166.5,
+							"rss_after_mb": 182.8,
+							"peak_over_before_mb": 16.4,
+							"cpu_s": 0.01,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 1737.8,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.0
+						},
+						{
+							"seconds": 0.0013,
+							"first_batch_seconds": 0.0013,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 183.2,
+							"rss_before_mb": 183.0,
+							"rss_after_mb": 183.2,
+							"peak_over_before_mb": 0.2,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 1737.8,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.0
+						},
+						{
+							"seconds": 0.0012,
+							"first_batch_seconds": 0.0012,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 183.2,
+							"rss_before_mb": 183.2,
+							"rss_after_mb": 183.2,
+							"peak_over_before_mb": 0.1,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 1737.8,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.0
+						}
+					],
+					"plan": "logical_plan:\nProjection: count(Int64(1)) AS count(*) AS n\n  Aggregate: groupBy=[[]], aggr=[[count(Int64(1))]]\n    TableScan: chunks projection=[], full_filters=[chunks.doc_id = Utf8(\"doc-4242\")]\nphysical_plan:\nProjectionExec: expr=[count(Int64(1))@0 as n]\n  AggregateExec: mode=Final, gby=[], aggr=[count(Int64(1))]\n    CoalescePartitionsExec\n      AggregateExec: mode=Partial, gby=[], aggr=[count(Int64(1))]\n        RepartitionExec: partitioning=RoundRobinBatch(20), input_partitions=1\n          ProjectionExec: expr=[]\n            LanceRead: uri=tmp/workbench-scale-catalog/sql/m1/chunks.lance/data, projection=[], num_fragments=1, range_before=None, range_after=None, row_id=false, row_addr=true, full_filter=doc_id = Utf8(\"doc-4242\"), refine_filter=--\n              ScalarIndexQuery: query=[doc_id = doc-4242]@doc_id_idx(BTree)\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 0.55
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.009,
+						"rss_ready_mb": 166.5,
+						"peak_ready_mb": 166.5
+					},
+					"runs": [
+						{
+							"seconds": 0.0061,
+							"first_batch_seconds": 0.0061,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 182.7,
+							"rss_before_mb": 166.5,
+							"rss_after_mb": 182.7,
+							"peak_over_before_mb": 16.2,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 1709.6,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.0
+						},
+						{
+							"seconds": 0.0016,
+							"first_batch_seconds": 0.0016,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 182.9,
+							"rss_before_mb": 182.9,
+							"rss_after_mb": 182.9,
+							"peak_over_before_mb": 0.1,
+							"cpu_s": 0.01,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 1709.6,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.0
+						},
+						{
+							"seconds": 0.0016,
+							"first_batch_seconds": 0.0016,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 183.2,
+							"rss_before_mb": 182.9,
+							"rss_after_mb": 183.2,
+							"peak_over_before_mb": 0.3,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 1709.6,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.0
+						}
+					],
+					"plan": "logical_plan:\nProjection: count(Int64(1)) AS count(*) AS n\n  Aggregate: groupBy=[[]], aggr=[[count(Int64(1))]]\n    TableScan: chunks projection=[], full_filters=[chunks.doc_id = Utf8(\"doc-4242\")]\nphysical_plan:\nProjectionExec: expr=[count(Int64(1))@0 as n]\n  AggregateExec: mode=Final, gby=[], aggr=[count(Int64(1))]\n    CoalescePartitionsExec\n      AggregateExec: mode=Partial, gby=[], aggr=[count(Int64(1))]\n        RepartitionExec: partitioning=RoundRobinBatch(20), input_partitions=1\n          ProjectionExec: expr=[]\n            LanceRead: uri=tmp/workbench-scale-catalog/sql/m1/chunks.lance/data, projection=[], num_fragments=1, range_before=None, range_after=None, row_id=false, row_addr=true, full_filter=doc_id = Utf8(\"doc-4242\"), refine_filter=--\n              ScalarIndexQuery: query=[doc_id = doc-4242]@doc_id_idx(BTree)\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 0.59
+			}
+		]
+	}
+}

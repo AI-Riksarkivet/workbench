@@ -1,0 +1,90 @@
+{
+	"case": "stop-lance-watchdog-select_all-scale_m10",
+	"what": "SELECT * with no LIMIT (the whole table), stopped by watchdog",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T02:52:48+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 4.45,
+	"load_after": 4.45,
+	"reading": {
+		"sql": "SELECT * FROM chunks",
+		"stop": "watchdog",
+		"deadline_seconds": 0.25,
+		"processes": [
+			{
+				"said": null,
+				"exit": null,
+				"signal": "SIGKILL",
+				"stderr_tail": "",
+				"killed_by_reading": "watchdog",
+				"kill_to_reaped_seconds": 0.0542,
+				"watchdog": {
+					"baseline_mb": 207.4,
+					"cap_mb": 559.4,
+					"rss_at_kill_mb": 576.2,
+					"over_cap_mb": 16.9,
+					"after_ready_s": 0.084,
+					"peak_seen_mb": 576.2
+				},
+				"seconds": 0.657
+			},
+			{
+				"said": null,
+				"exit": null,
+				"signal": "SIGKILL",
+				"stderr_tail": "",
+				"killed_by_reading": "watchdog",
+				"kill_to_reaped_seconds": 0.0363,
+				"watchdog": {
+					"baseline_mb": 171.2,
+					"cap_mb": 523.2,
+					"rss_at_kill_mb": 558.1,
+					"over_cap_mb": 34.8,
+					"after_ready_s": 0.092,
+					"peak_seen_mb": 558.1
+				},
+				"seconds": 0.627
+			},
+			{
+				"said": null,
+				"exit": null,
+				"signal": "SIGKILL",
+				"stderr_tail": "",
+				"killed_by_reading": "watchdog",
+				"kill_to_reaped_seconds": 0.0443,
+				"watchdog": {
+					"baseline_mb": 174.9,
+					"cap_mb": 526.9,
+					"rss_at_kill_mb": 560.6,
+					"over_cap_mb": 33.8,
+					"after_ready_s": 0.106,
+					"peak_seen_mb": 560.6
+				},
+				"seconds": 0.626
+			}
+		]
+	}
+}

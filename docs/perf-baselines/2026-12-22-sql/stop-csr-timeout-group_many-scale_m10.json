@@ -1,0 +1,219 @@
+{
+	"case": "stop-csr-timeout-group_many-scale_m10",
+	"what": "a GROUP BY of one group a row (the text), stopped by timeout",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T02:16:14+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 5.96,
+	"load_after": 11.24,
+	"reading": {
+		"sql": "SELECT text, count(*) AS n FROM chunks GROUP BY text",
+		"stop": "timeout",
+		"deadline_seconds": 0.25,
+		"processes": [
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.25,
+						"rss_ready_mb": 3096.6,
+						"peak_ready_mb": 3107.8
+					},
+					"runs": [
+						{
+							"seconds": 0.251,
+							"first_batch_seconds": null,
+							"rows": 0,
+							"answered_mb": 0.0,
+							"batches": 0,
+							"peak_mb": 4036.6,
+							"rss_before_mb": 3096.6,
+							"rss_after_mb": 4031.9,
+							"peak_over_before_mb": 940.0,
+							"cpu_s": 1.67,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 6219.5,
+							"stopped_by": "timeout",
+							"error": "ArrowInvalid('External error: Query timeout exceeded')",
+							"after_stop": [
+								{
+									"s": 0.1,
+									"rss_mb": 3151.1,
+									"cpu_s_since_stop": 0.32,
+									"threads": 74
+								},
+								{
+									"s": 0.5,
+									"rss_mb": 3116.5,
+									"cpu_s_since_stop": 0.36,
+									"threads": 74
+								},
+								{
+									"s": 1.0,
+									"rss_mb": 3116.5,
+									"cpu_s_since_stop": 0.36,
+									"threads": 74
+								},
+								{
+									"s": 2.0,
+									"rss_mb": 3116.5,
+									"cpu_s_since_stop": 0.36,
+									"threads": 74
+								}
+							]
+						}
+					]
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 4.3
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.807,
+						"rss_ready_mb": 3096.3,
+						"peak_ready_mb": 3113.6
+					},
+					"runs": [
+						{
+							"seconds": 0.2512,
+							"first_batch_seconds": null,
+							"rows": 0,
+							"answered_mb": 0.0,
+							"batches": 0,
+							"peak_mb": 3652.1,
+							"rss_before_mb": 3096.3,
+							"rss_after_mb": 3646.1,
+							"peak_over_before_mb": 555.7,
+							"cpu_s": 1.19,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5556.6,
+							"stopped_by": "timeout",
+							"error": "ArrowInvalid('External error: Query timeout exceeded')",
+							"after_stop": [
+								{
+									"s": 0.1,
+									"rss_mb": 3275.4,
+									"cpu_s_since_stop": 0.12,
+									"threads": 72
+								},
+								{
+									"s": 0.5,
+									"rss_mb": 3117.3,
+									"cpu_s_since_stop": 0.38,
+									"threads": 72
+								},
+								{
+									"s": 1.0,
+									"rss_mb": 3117.3,
+									"cpu_s_since_stop": 0.38,
+									"threads": 72
+								},
+								{
+									"s": 2.0,
+									"rss_mb": 3117.3,
+									"cpu_s_since_stop": 0.38,
+									"threads": 72
+								}
+							]
+						}
+					]
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 5.054
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 3.623,
+						"rss_ready_mb": 3089.1,
+						"peak_ready_mb": 3104.9
+					},
+					"runs": [
+						{
+							"seconds": 0.5384,
+							"first_batch_seconds": null,
+							"rows": 0,
+							"answered_mb": 0.0,
+							"batches": 0,
+							"peak_mb": 3580.2,
+							"rss_before_mb": 3089.1,
+							"rss_after_mb": 3580.2,
+							"peak_over_before_mb": 491.1,
+							"cpu_s": 0.77,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5562.7,
+							"stopped_by": "timeout",
+							"error": "ArrowInvalid('External error: Query timeout exceeded')",
+							"after_stop": [
+								{
+									"s": 0.1,
+									"rss_mb": 3173.6,
+									"cpu_s_since_stop": 0.12,
+									"threads": 73
+								},
+								{
+									"s": 0.5,
+									"rss_mb": 3113.2,
+									"cpu_s_since_stop": 0.31,
+									"threads": 73
+								},
+								{
+									"s": 1.0,
+									"rss_mb": 3113.2,
+									"cpu_s_since_stop": 0.31,
+									"threads": 73
+								},
+								{
+									"s": 2.0,
+									"rss_mb": 3113.2,
+									"cpu_s_since_stop": 0.31,
+									"threads": 73
+								}
+							]
+						}
+					]
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 7.054
+			}
+		]
+	}
+}

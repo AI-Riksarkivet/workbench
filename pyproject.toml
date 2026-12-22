@@ -42,6 +42,11 @@ dev = [
     # Property and state-machine tests; the gate runs them derandomized (the root conftest's `gate` profile).
     "hypothesis>=6.177",
 ]
+# What `make sql-readings` (`scripts/sql_readings.py`) reads DataFusion over pylance's `FFILanceTableProvider` with, alone:
+# the package's own DataFusion must share the FFI's major version with pylance's (55 for pylance 15.0.0). No image carries it.
+sql-readings = [
+    "datafusion>=55,<56",
+]
 
 [tool.ruff]
 line-length = 160

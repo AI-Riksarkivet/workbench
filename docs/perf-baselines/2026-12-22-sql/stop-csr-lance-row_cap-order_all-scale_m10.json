@@ -1,0 +1,219 @@
+{
+	"case": "stop-csr-lance-row_cap-order_all-scale_m10",
+	"what": "an ORDER BY with no LIMIT, stopped by row_cap",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T02:50:37+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 5.99,
+	"load_after": 5.91,
+	"reading": {
+		"sql": "SELECT doc_id, chunk_id, atlas_x FROM chunks ORDER BY atlas_x DESC",
+		"stop": "row_cap",
+		"deadline_seconds": 0.25,
+		"processes": [
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.018,
+						"rss_ready_mb": 192.2,
+						"peak_ready_mb": 192.2
+					},
+					"runs": [
+						{
+							"seconds": 0.1949,
+							"first_batch_seconds": 0.179,
+							"rows": 16384,
+							"answered_mb": 0.4,
+							"batches": 2,
+							"peak_mb": 654.9,
+							"rss_before_mb": 192.2,
+							"rss_after_mb": 306.7,
+							"peak_over_before_mb": 462.7,
+							"cpu_s": 0.73,
+							"read_calls_mb": 50.8,
+							"virtual_peak_mb": 2170.3,
+							"stopped_by": "row cap",
+							"error": null,
+							"after_stop": [
+								{
+									"s": 0.1,
+									"rss_mb": 306.7,
+									"cpu_s_since_stop": 0.0,
+									"threads": 71
+								},
+								{
+									"s": 0.5,
+									"rss_mb": 306.7,
+									"cpu_s_since_stop": 0.0,
+									"threads": 71
+								},
+								{
+									"s": 1.0,
+									"rss_mb": 306.7,
+									"cpu_s_since_stop": 0.0,
+									"threads": 71
+								},
+								{
+									"s": 2.0,
+									"rss_mb": 306.7,
+									"cpu_s_since_stop": 0.0,
+									"threads": 71
+								}
+							]
+						}
+					]
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.754
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.014,
+						"rss_ready_mb": 192.2,
+						"peak_ready_mb": 192.2
+					},
+					"runs": [
+						{
+							"seconds": 0.1803,
+							"first_batch_seconds": 0.1633,
+							"rows": 16384,
+							"answered_mb": 0.4,
+							"batches": 2,
+							"peak_mb": 640.6,
+							"rss_before_mb": 192.2,
+							"rss_after_mb": 370.6,
+							"peak_over_before_mb": 448.4,
+							"cpu_s": 0.74,
+							"read_calls_mb": 50.8,
+							"virtual_peak_mb": 2175.0,
+							"stopped_by": "row cap",
+							"error": null,
+							"after_stop": [
+								{
+									"s": 0.1,
+									"rss_mb": 370.6,
+									"cpu_s_since_stop": 0.0,
+									"threads": 73
+								},
+								{
+									"s": 0.5,
+									"rss_mb": 370.6,
+									"cpu_s_since_stop": 0.0,
+									"threads": 73
+								},
+								{
+									"s": 1.0,
+									"rss_mb": 370.6,
+									"cpu_s_since_stop": 0.0,
+									"threads": 73
+								},
+								{
+									"s": 2.0,
+									"rss_mb": 370.6,
+									"cpu_s_since_stop": 0.0,
+									"threads": 73
+								}
+							]
+						}
+					]
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.812
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.013,
+						"rss_ready_mb": 192.2,
+						"peak_ready_mb": 192.2
+					},
+					"runs": [
+						{
+							"seconds": 0.2136,
+							"first_batch_seconds": 0.1759,
+							"rows": 16384,
+							"answered_mb": 0.4,
+							"batches": 2,
+							"peak_mb": 641.1,
+							"rss_before_mb": 192.2,
+							"rss_after_mb": 377.9,
+							"peak_over_before_mb": 448.9,
+							"cpu_s": 0.77,
+							"read_calls_mb": 50.8,
+							"virtual_peak_mb": 2173.6,
+							"stopped_by": "row cap",
+							"error": null,
+							"after_stop": [
+								{
+									"s": 0.1,
+									"rss_mb": 377.9,
+									"cpu_s_since_stop": 0.0,
+									"threads": 72
+								},
+								{
+									"s": 0.5,
+									"rss_mb": 377.7,
+									"cpu_s_since_stop": 0.0,
+									"threads": 72
+								},
+								{
+									"s": 1.0,
+									"rss_mb": 377.7,
+									"cpu_s_since_stop": 0.0,
+									"threads": 72
+								},
+								{
+									"s": 2.0,
+									"rss_mb": 377.6,
+									"cpu_s_since_stop": 0.0,
+									"threads": 72
+								}
+							]
+						}
+					]
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.806
+			}
+		]
+	}
+}

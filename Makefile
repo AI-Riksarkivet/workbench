@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -205,6 +205,21 @@ scale-readings:
 	uv run --no-sync python -m scripts.scale_readings --catalog $(SCALE_CATALOG) --datasets $(SCALE_DATASETS) --phases $(SCALE_PHASES) \
 		--store $(SCALE_STORE) $(if $(findstring s3,$(SCALE_STORE)),--latency-ms $(SCALE_LATENCY_MS)) --runs $(SCALE_RUNS) \
 		$(if $(SCALE_OUT),--out $(abspath $(SCALE_OUT)))
+
+# What read-only SQL over a dataset's tables costs (docs/PERFORMANCE.md § Read-only SQL over a dataset's tables, #151):
+# on the scale datasets (written first where SCALE_CATALOG lacks them), each query of a fixed set on Lance's own SQL
+# (`LanceDataset.sql`) and lance-csr's `SqlEngine`, each case in a process of its own under a 16 GiB address-space limit,
+# then the same heavy queries stopped every way a door could stop them, and the statements that write or read outside
+# the dataset (`scripts/sql_readings.py`, `scripts/sql_case.py`), one JSON per case under SQL_OUT
+# (`perf-readings/<commit>/sql/`). Starts no stack and listens on no port. SQL_DATASETS, SQL_PHASES (queries, stops,
+# writes, ffi) and SQL_ENGINES narrow it. A recording on this machine, never a gate.
+SQL_DATASETS ?= m1,m1f,m10
+SQL_PHASES ?= queries,stops,writes,ffi
+SQL_ENGINES ?= lance,csr-lance,csr
+SQL_OUT ?=
+sql-readings:
+	uv run --group sql-readings python -m scripts.sql_readings --catalog $(SCALE_CATALOG) --datasets $(SQL_DATASETS) --phases $(SQL_PHASES) \
+		--engines $(SQL_ENGINES) $(if $(SQL_OUT),--out $(abspath $(SQL_OUT)))
 
 # make image NAME=media    → .docker/media.dockerfile, built by Dagger (never docker); NAME=frontend is the app
 image:

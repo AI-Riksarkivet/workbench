@@ -1,0 +1,239 @@
+{
+	"case": "query-csr-join-scale_m10",
+	"what": "a join of chunks and documents on doc_id, grouped",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T01:10:23+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 4.12,
+	"load_after": 3.87,
+	"reading": {
+		"sql": "SELECT d.title, count(*) AS n FROM chunks c JOIN documents d ON c.doc_id = d.doc_id WHERE c.atlas_cluster = 7 GROUP BY d.title ORDER BY n DESC LIMIT 20",
+		"cpus": 20,
+		"processes": [
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.179,
+						"rss_ready_mb": 3105.3,
+						"peak_ready_mb": 3113.0
+					},
+					"runs": [
+						{
+							"seconds": 0.0117,
+							"first_batch_seconds": 0.0116,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3125.4,
+							"rss_before_mb": 3105.3,
+							"rss_after_mb": 3124.1,
+							"peak_over_before_mb": 20.1,
+							"cpu_s": 0.04,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5043.6,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0079,
+							"first_batch_seconds": 0.0078,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3127.9,
+							"rss_before_mb": 3124.1,
+							"rss_after_mb": 3125.6,
+							"peak_over_before_mb": 3.8,
+							"cpu_s": 0.02,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5043.6,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0075,
+							"first_batch_seconds": 0.0075,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3127.5,
+							"rss_before_mb": 3125.6,
+							"rss_after_mb": 3126.2,
+							"peak_over_before_mb": 1.9,
+							"cpu_s": 0.03,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5043.6,
+							"stopped_by": null,
+							"error": null
+						}
+					],
+					"plan": "== Logical Plan ==\nSort: n DESC NULLS FIRST, fetch=20\n  Projection: d.title, count(Int64(1)) AS count(*) AS n\n    Aggregate: groupBy=[[d.title]], aggr=[[count(Int64(1))]]\n      Projection: d.title\n        Inner Join: c.doc_id = d.doc_id\n          SubqueryAlias: c\n            Projection: chunks.doc_id\n              Filter: chunks.atlas_cluster = Int32(7)\n                TableScan: chunks projection=[doc_id, atlas_cluster]\n          SubqueryAlias: d\n            TableScan: documents projection=[doc_id, title]\n\n== Physical Plan ==\nSortPreservingMergeExec: [n@1 DESC], fetch=20\n  ProjectionExec: expr=[title@0 as title, count(Int64(1))@1 as n]\n    SortExec: TopK(fetch=20), expr=[count(Int64(1))@1 DESC], preserve_partitioning=[true]\n      AggregateExec: mode=FinalPartitioned, gby=[title@0 as title], aggr=[count(Int64(1))]\n        RepartitionExec: partitioning=Hash([title@0], 20), input_partitions=20\n          AggregateExec: mode=Partial, gby=[title@0 as title], aggr=[count(Int64(1))]\n            HashJoinExec: mode=CollectLeft, join_type=Inner, on=[(doc_id@0, doc_id@0)], projection=[title@1]\n              CoalescePartitionsExec\n                DataSourceExec: partitions=2, partition_sizes=[1, 1]\n              FilterExec: atlas_cluster@1 = 7, projection=[doc_id@0]\n                DataSourceExec: partitions=20, partition_sizes=[62, 62, 62, 62, 62, 62, 62, 62, 62, 62, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61]\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.002
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.306,
+						"rss_ready_mb": 3101.4,
+						"peak_ready_mb": 3112.2
+					},
+					"runs": [
+						{
+							"seconds": 0.0118,
+							"first_batch_seconds": 0.0117,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3121.9,
+							"rss_before_mb": 3101.4,
+							"rss_after_mb": 3120.4,
+							"peak_over_before_mb": 20.5,
+							"cpu_s": 0.04,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5008.8,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0088,
+							"first_batch_seconds": 0.0087,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3123.3,
+							"rss_before_mb": 3120.4,
+							"rss_after_mb": 3121.6,
+							"peak_over_before_mb": 2.9,
+							"cpu_s": 0.03,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5009.1,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.009,
+							"first_batch_seconds": 0.0089,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3123.6,
+							"rss_before_mb": 3121.6,
+							"rss_after_mb": 3121.7,
+							"peak_over_before_mb": 2.0,
+							"cpu_s": 0.03,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5009.1,
+							"stopped_by": null,
+							"error": null
+						}
+					],
+					"plan": "== Logical Plan ==\nSort: n DESC NULLS FIRST, fetch=20\n  Projection: d.title, count(Int64(1)) AS count(*) AS n\n    Aggregate: groupBy=[[d.title]], aggr=[[count(Int64(1))]]\n      Projection: d.title\n        Inner Join: c.doc_id = d.doc_id\n          SubqueryAlias: c\n            Projection: chunks.doc_id\n              Filter: chunks.atlas_cluster = Int32(7)\n                TableScan: chunks projection=[doc_id, atlas_cluster]\n          SubqueryAlias: d\n            TableScan: documents projection=[doc_id, title]\n\n== Physical Plan ==\nSortPreservingMergeExec: [n@1 DESC], fetch=20\n  ProjectionExec: expr=[title@0 as title, count(Int64(1))@1 as n]\n    SortExec: TopK(fetch=20), expr=[count(Int64(1))@1 DESC], preserve_partitioning=[true]\n      AggregateExec: mode=FinalPartitioned, gby=[title@0 as title], aggr=[count(Int64(1))]\n        RepartitionExec: partitioning=Hash([title@0], 20), input_partitions=20\n          AggregateExec: mode=Partial, gby=[title@0 as title], aggr=[count(Int64(1))]\n            HashJoinExec: mode=CollectLeft, join_type=Inner, on=[(doc_id@0, doc_id@0)], projection=[title@1]\n              CoalescePartitionsExec\n                DataSourceExec: partitions=2, partition_sizes=[1, 1]\n              FilterExec: atlas_cluster@1 = 7, projection=[doc_id@0]\n                DataSourceExec: partitions=20, partition_sizes=[62, 62, 62, 62, 62, 62, 62, 62, 62, 62, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61]\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.112
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.32,
+						"rss_ready_mb": 3102.2,
+						"peak_ready_mb": 3105.3
+					},
+					"runs": [
+						{
+							"seconds": 0.0122,
+							"first_batch_seconds": 0.0121,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3121.8,
+							"rss_before_mb": 3102.2,
+							"rss_after_mb": 3120.9,
+							"peak_over_before_mb": 19.7,
+							"cpu_s": 0.03,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5052.1,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0065,
+							"first_batch_seconds": 0.0064,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3123.8,
+							"rss_before_mb": 3120.9,
+							"rss_after_mb": 3122.4,
+							"peak_over_before_mb": 2.8,
+							"cpu_s": 0.02,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5052.1,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0089,
+							"first_batch_seconds": 0.0088,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3125.2,
+							"rss_before_mb": 3122.4,
+							"rss_after_mb": 3122.6,
+							"peak_over_before_mb": 2.9,
+							"cpu_s": 0.04,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5052.6,
+							"stopped_by": null,
+							"error": null
+						}
+					],
+					"plan": "== Logical Plan ==\nSort: n DESC NULLS FIRST, fetch=20\n  Projection: d.title, count(Int64(1)) AS count(*) AS n\n    Aggregate: groupBy=[[d.title]], aggr=[[count(Int64(1))]]\n      Projection: d.title\n        Inner Join: c.doc_id = d.doc_id\n          SubqueryAlias: c\n            Projection: chunks.doc_id\n              Filter: chunks.atlas_cluster = Int32(7)\n                TableScan: chunks projection=[doc_id, atlas_cluster]\n          SubqueryAlias: d\n            TableScan: documents projection=[doc_id, title]\n\n== Physical Plan ==\nSortPreservingMergeExec: [n@1 DESC], fetch=20\n  ProjectionExec: expr=[title@0 as title, count(Int64(1))@1 as n]\n    SortExec: TopK(fetch=20), expr=[count(Int64(1))@1 DESC], preserve_partitioning=[true]\n      AggregateExec: mode=FinalPartitioned, gby=[title@0 as title], aggr=[count(Int64(1))]\n        RepartitionExec: partitioning=Hash([title@0], 20), input_partitions=20\n          AggregateExec: mode=Partial, gby=[title@0 as title], aggr=[count(Int64(1))]\n            HashJoinExec: mode=CollectLeft, join_type=Inner, on=[(doc_id@0, doc_id@0)], projection=[title@1]\n              CoalescePartitionsExec\n                DataSourceExec: partitions=2, partition_sizes=[1, 1]\n              FilterExec: atlas_cluster@1 = 7, projection=[doc_id@0]\n                DataSourceExec: partitions=20, partition_sizes=[62, 62, 62, 62, 62, 62, 62, 62, 62, 62, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61]\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.152
+			}
+		]
+	}
+}

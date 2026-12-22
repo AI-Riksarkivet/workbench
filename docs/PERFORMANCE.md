@@ -763,3 +763,387 @@ What it shows:
 At `a9cff98a`, with the regression, the store was read for m1 and m10 only (the server phase at both, memory and
 browser at m1): `a9cff98a-with-90s-regression/run-3/` and `run-4/`. Its figures other than full text are within the
 spread of these.
+
+## Read-only SQL over a dataset's tables (#151)
+
+What a Query panel's door (#152) must run under, measured before it is built: read-only SQL over a dataset's tables on
+the scale datasets (`scale~m1`, 1,000,000 rows in one fragment; `scale~m1f`, 1,000,000 in 500; `scale~m10`, 10,000,000
+in 10; § The data path at scale), through each candidate engine, each case in a process of its own so its resident
+memory is that query's. A recording, never a gate.
+
+    make sql-readings            # SQL_DATASETS=m1,m1f,m10 SQL_PHASES=queries,stops,writes,ffi SQL_ENGINES=lance,csr-lance,csr
+
+The reading below is `docs/perf-baselines/2026-12-22-sql/` (`NOTE.txt` says what it holds and how it was taken).
+
+`scripts/sql_readings.py` writes the scale datasets the catalog lacks (`SCALE_CATALOG`), then makes, once per source
+version, a shallow clone of each dataset's `chunks` (`<catalog>/sql/<name>/chunks.lance`, its data files the dataset's
+own) with a BTREE index on `doc_id`, so a filter on an indexed scalar is read beside one on an unindexed column; the
+scale datasets themselves are never written. Each case runs `scripts/sql_case.py` in a new process under a 16 GiB
+address-space limit (`RLIMIT_AS`, no case reached it), with the media image's allocator settings, and starts only
+while the one-minute load is under 6. One JSON per case under `perf-readings/<commit>/sql/`; `--queries`, `--cpus`
+and `--runs` narrow or vary it. It starts no stack and listens on no port.
+
+How each number is read, in the case's own process: the time from the query's call to its last batch, the answer read
+as a stream and dropped batch by batch; the peak resident set over the run (`VmHWM`, reset before each run by writing
+`5` to `/proc/self/clear_refs`), given over what the process held when it started the run; the bytes its read calls
+returned (`rchar`, `/proc/self/io`: what was read from the table's files, page cache answers included); the rows and
+Arrow bytes answered (`RecordBatch.nbytes`); and the engine's plan (`EXPLAIN`). An MB here is 2^20 bytes. The answer bytes of `group_many`, `order_all` and
+`select_all` on m1 and m10 were read again after the first pass, which counted a sliced batch's whole buffers
+(`get_total_buffer_size`); the other queries' answers are under 0.2 MB either way. **Cold** is a process's first run
+(the engine's caches empty; the OS page cache is not dropped, which needs root, so cold is not a cold disk), **warm**
+its second and third. 3 processes a case, 3 runs each: a cell gives the median and the range of the 3 cold or 6 warm
+runs. The machine: NVIDIA GB10, 20 aarch64 cores, 119.6 GiB, kernel 7.0; pylance 15.0.0, lance-csr 0.20.0, pyarrow
+25.0.0, datafusion 55.0.0, Python 3.13.15. The host was shared: the load rule held each case's start, not its whole run.
+
+### The engines
+
+| Engine | What it is | How it reads |
+|---|---|---|
+| `lance` | pylance's `LanceDataset.sql` (`lance/_dataset/sql.py`): DataFusion planning over Lance's own scan, on the one dataset it is called on | streamed (`to_stream_reader`), the projection and the filter pushed into `LanceRead` (`full_filter=`, a `ScalarIndexQuery` where an index serves it). A second table is joined only as an in-memory Arrow relation (`register_arrow`, "fully materialized in memory when this method is called"): read here as `documents` without its blobs |
+| `csr-lance` | lance-csr 0.20.0's `SqlEngine` given the tables as Lance datasets **opened by their URIs** | in place: the same `LanceRead` with the projection, the filter and the BTREE index pushed down, nothing read when the engine is built (7 ms, 24 MB); both sides of a join scanned |
+| `csr` | the same `SqlEngine` given each table whole as Arrow (`to_table()`), the comparison #151 asks for | everything read at the engine's build: a memory scan (`DataSourceExec: partitions=20, partition_sizes=[…]`) |
+| `datafusion` | the `datafusion` package 55.0.0 over pylance's `FFILanceTableProvider` (`lance_docs` `lance/integrations/datafusion.md` § Python) | **does not run** (below) |
+
+**A table opened through a lance-namespace client, as every workbench source is, reaches lance-csr as `csr`, not as
+`csr-lance`**: measured on `scale~m1`'s `chunks`, `SqlEngine` read 189 MB at its build and planned a memory scan for the
+namespace-opened dataset, and read nothing and planned a `LanceRead` for the same table opened by `lance.dataset(uri)`.
+At `scale~m10` that is 3.1 GB resident before the first query (the `csr` process's start, below), past the viewer pod's
+2,048 MiB: **a whole-table read into memory is past the pod's bounds, and a Query door must open the tables so that
+nothing is read until a query runs.**
+
+**DataFusion over `FFILanceTableProvider` does not run on pylance 15.0.0.** pylance's FFI is built against DataFusion
+55.2 (`datafusion-ffi-55.2.0` in `lance.abi3.so`). Probed by hand (`uv run --with datafusion==<v>`), the `datafusion` package 56.0.0 refuses the provider ("Incompatible
+DataFusion table provider major version 55; expected 56"); 55.0.0 registers it and panics in Lance's I/O scheduler at
+the first plan ("there is no reactor running, must be called from the context of a Tokio 1.x runtime", then "FFI
+future panicked", `pyo3_runtime.PanicException`), the physical plan of a `LIMIT 3` included; 54.1.0 segfaults at the
+register; 55.0.0 is the case the reading keeps. The FFI path is out until pylance and the package agree; `make sql-readings` keeps the case
+(`ffi-datafusion-…`), in the dependency group `sql-readings` (`datafusion>=55,<56`, 36 MB, and `cloudpickle`), which no
+image carries and none would need: the engine recommended below is in the viewer's image already.
+
+### What each query costs
+
+The queries, over `chunks` (a row a page) and `documents` (a row a thousand pages); `{word}` is a word of the first
+row's text, which the full-text index holds:
+
+| Query | SQL |
+|---|---|
+| count | `SELECT count(*) AS n FROM chunks` |
+| count_indexed | `… WHERE doc_id = 'doc-4242'` (BTREE) |
+| count_fts | `… WHERE contains_tokens(text, '{word}')` (the full-text-indexed column) |
+| count_unindexed | `… WHERE atlas_x > 10` |
+| filter_limit | `SELECT doc_id, chunk_id, title, atlas_x FROM chunks WHERE atlas_cluster = 7 LIMIT 100` |
+| group_few | `SELECT topic_l0, count(*) AS n, avg(atlas_x) AS x FROM chunks GROUP BY topic_l0` (20 groups) |
+| group_many | `SELECT text, count(*) AS n FROM chunks GROUP BY text` (a group a row) |
+| order_limit | `SELECT doc_id, chunk_id, atlas_x FROM chunks ORDER BY atlas_x DESC LIMIT 100` |
+| order_all | the same with no LIMIT |
+| join | `SELECT d.title, count(*) AS n FROM chunks c JOIN documents d ON c.doc_id = d.doc_id WHERE c.atlas_cluster = 7 GROUP BY d.title ORDER BY n DESC LIMIT 20` |
+| select_all | `SELECT * FROM chunks` |
+| vector | `SELECT doc_id, chunk_id, embedding FROM chunks WHERE atlas_cluster = 7 LIMIT 1000` |
+| blob | `SELECT doc_id, image FROM documents LIMIT 100` |
+
+**`scale~m10`** (`query-<engine>-<query>-scale_m10.json`). Cold and warm: median (range). Peak: the median of the cold
+runs and of the warm runs, and the largest of any. Read: the bytes the cold run's read calls returned. Plan: "pushed
+down" where the plan's `LanceRead` names the query's projection and its filter; "index" where a `ScalarIndexQuery`
+serves the filter; "memory scan" where the engine scans tables it holds. The process held 161 to 167 MB at its start
+on `lance`, 192 to 200 MB on `csr-lance` and 3,089 to 3,107 MB on `csr` (its tables read whole, in 1.0 to 3.6 s).
+
+| Query | Engine | Cold ms | Warm ms | Peak MB over start, cold / warm (max) | Rows | Answer MB | Read MB | Plan |
+|---|---|---|---|---|---|---|---|---|
+| count | lance | 2 (1–2) | 1 (0–1) | 10 / 0 (10) | 1 | 0.0 | 0 |  |
+| count | csr-lance | 2 (2–2) | 0 (0–0) | 22 / 0 (22) | 1 | 0.0 | 0 |  |
+| count | csr | 4 (2–4) | 1 (1–2) | 16 / 0 (16) | 1 | 0.0 | 0 |  |
+| count_indexed | lance | 4 (4–6) | 2 (1–2) | 17 / 0 (17) | 1 | 0.0 | 0 | index, pushed down |
+| count_indexed | csr-lance | 5 (5–6) | 1 (1–1) | 34 / 0 (34) | 1 | 0.0 | 0 | index, pushed down |
+| count_indexed | csr | 8 (7–8) | 6 (4–8) | 16 / 0 (16) | 1 | 0.0 | 0 | memory scan |
+| count_fts | lance | 3,038 (2,825–3,087) | 2,945 (2,787–3,098) | 394 / 375 (405) | 1 | 0.0 | 563 | pushed down |
+| count_fts | csr-lance | refused at planning: "Invalid function 'contains_tokens'" |||||||
+| count_fts | csr | refused at planning: "Invalid function 'contains_tokens'" |||||||
+| count_unindexed | lance | 94 (79–100) | 86 (79–108) | 55 / 40 (56) | 1 | 0.0 | 38 | pushed down |
+| count_unindexed | csr-lance | 96 (95–119) | 87 (71–101) | 73 / 39 (73) | 1 | 0.0 | 38 | pushed down |
+| count_unindexed | csr | 6 (5–6) | 4 (3–5) | 17 / 0 (17) | 1 | 0.0 | 0 | memory scan |
+| filter_limit | lance | 22 (17–29) | 15 (13–17) | 63 / 49 (68) | 100 | 0.0 | 51 | pushed down |
+| filter_limit | csr-lance | 32 (19–42) | 18 (12–22) | 84 / 48 (85) | 100 | 0.0 | 51 | pushed down |
+| filter_limit | csr | 4 (4–4) | 3 (2–3) | 13 / 0 (13) | 100 | 0.0 | 0 | memory scan |
+| group_few | lance | 75 (65–93) | 63 (56–68) | 60 / 41 (60) | 20 | 0.0 | 38 | pushed down |
+| group_few | csr-lance | 116 (60–129) | 76 (50–122) | 75 / 43 (76) | 20 | 0.0 | 39 | pushed down |
+| group_few | csr | 33 (30–37) | 31 (22–41) | 17 / 1 (18) | 20 | 0.0 | 0 | memory scan |
+| group_many | lance | 947 (791–1,001) | 864 (832–996) | 1,804 / 1,721 (1,813) | 10,000,000 | 909.7 | 563 | pushed down |
+| group_many | csr-lance | 955 (834–1,020) | 863 (774–1,121) | 1,770 / 1,688 (1,814) | 10,000,000 | 909.7 | 563 | pushed down |
+| group_many | csr | 631 (508–647) | 610 (537–1,678) | 1,627 / 1,617 (1,664) | 10,000,000 | 909.7 | 0 | memory scan |
+| order_limit | lance | 80 (75–88) | 68 (62–73) | 67 / 52 (68) | 100 | 0.0 | 51 | pushed down |
+| order_limit | csr-lance | 52 (49–57) | 44 (40–49) | 83 / 52 (83) | 100 | 0.0 | 51 | pushed down |
+| order_limit | csr | 5 (4–5) | 4 (3–4) | 13 / 0 (13) | 100 | 0.0 | 0 | memory scan |
+| order_all | lance | 1,132 (919–1,159) | 886 (869–1,038) | 443 / 279 (449) | 10,000,000 | 227.8 | 51 | pushed down |
+| order_all | csr-lance | 945 (917–1,130) | 971 (869–1,157) | 456 / 344 (473) | 10,000,000 | 227.8 | 51 | pushed down |
+| order_all | csr | 456 (456–490) | 407 (394–457) | 276 / 112 (277) | 10,000,000 | 227.8 | 0 | memory scan |
+| join | lance | 65 (59–69) | 63 (55–65) | 28 / 6 (28) | 20 | 0.0 | 1 | pushed down, memory scan |
+| join | csr-lance | 66 (60–73) | 60 (54–69) | 40 / 6 (40) | 20 | 0.0 | 1 | pushed down |
+| join | csr | 12 (12–12) | 8 (6–9) | 20 / 3 (20) | 20 | 0.0 | 0 | memory scan |
+| select_all | lance | 801 (786–814) | 676 (627–763) | 632 / 582 (638) | 10,000,000 | 2,833.0 | 1,890 | pushed down |
+| select_all | csr-lance | 719 (705–744) | 705 (636–738) | 684 / 621 (692) | 10,000,000 | 2,833.0 | 1,890 | pushed down |
+| select_all | csr | 71 (48–76) | 48 (44–52) | 11 / 0 (11) | 10,000,000 | 2,833.0 | 0 | memory scan |
+| vector | lance | 12 (10–17) | 8 (7–10) | 27 / 13 (27) | 1,000 | 0.1 | 13 | pushed down |
+| vector | csr-lance | 13 (10–18) | 8 (6–12) | 44 / 12 (44) | 1,000 | 0.1 | 13 | pushed down |
+| vector | csr | 5 (3–12) | 2 (1–3) | 14 / 0 (15) | 1,000 | 0.1 | 0 | memory scan |
+| blob | lance | 2 (2–2) | 1 (1–2) | 8 / 0 (8) | 100 | 0.0 | 0 | pushed down |
+| blob | csr-lance | 4 (4–4) | 1 (1–2) | 24 / 0 (24) | 100 | 0.0 | 0 | pushed down |
+| blob | csr | 3 (2–3) | 0 (0–1) | 12 / 0 (12) | 100 | 0.0 | 0 | memory scan |
+
+**`scale~m1`**:
+
+| Query | Engine | Cold ms | Warm ms | Peak MB over start, cold / warm (max) | Rows | Answer MB | Read MB | Plan |
+|---|---|---|---|---|---|---|---|---|
+| count | lance | 2 (2–8) | 1 (0–1) | 10 / 0 (10) | 1 | 0.0 | 0 |  |
+| count | csr-lance | 2 (2–32) | 0 (0–1) | 21 / 0 (21) | 1 | 0.0 | 0 |  |
+| count | csr | 2 (2–2) | 0 (0–0) | 15 / 0 (15) | 1 | 0.0 | 0 |  |
+| count_indexed | lance | 5 (4–6) | 1 (1–2) | 16 / 0 (16) | 1 | 0.0 | 0 | index, pushed down |
+| count_indexed | csr-lance | 5 (4–39) | 1 (1–2) | 32 / 0 (32) | 1 | 0.0 | 0 | index, pushed down |
+| count_indexed | csr | 3 (2–4) | 1 (1–1) | 15 / 0 (15) | 1 | 0.0 | 0 | memory scan |
+| count_fts | lance | 307 (288–320) | 303 (258–329) | 85 / 71 (85) | 1 | 0.0 | 56 | pushed down |
+| count_fts | csr-lance | refused at planning: "Invalid function 'contains_tokens'" |||||||
+| count_fts | csr | refused at planning: "Invalid function 'contains_tokens'" |||||||
+| count_unindexed | lance | 12 (11–13) | 12 (10–14) | 19 / 6 (19) | 1 | 0.0 | 4 | pushed down |
+| count_unindexed | csr-lance | 15 (12–18) | 9 (9–11) | 36 / 5 (36) | 1 | 0.0 | 4 | pushed down |
+| count_unindexed | csr | 4 (3–4) | 1 (1–2) | 16 / 0 (16) | 1 | 0.0 | 0 | memory scan |
+| filter_limit | lance | 8 (8–11) | 7 (6–8) | 18 / 6 (18) | 100 | 0.0 | 5 | pushed down |
+| filter_limit | csr-lance | 9 (8–12) | 5 (5–7) | 36 / 6 (37) | 100 | 0.0 | 5 | pushed down |
+| filter_limit | csr | 3 (2–4) | 1 (1–2) | 15 / 0 (15) | 100 | 0.0 | 0 | memory scan |
+| group_few | lance | 14 (11–15) | 10 (10–15) | 24 / 8 (26) | 20 | 0.0 | 4 | pushed down |
+| group_few | csr-lance | 11 (11–18) | 9 (8–10) | 41 / 7 (41) | 20 | 0.0 | 4 | pushed down |
+| group_few | csr | 7 (6–8) | 4 (3–6) | 21 / 0 (22) | 20 | 0.0 | 0 | memory scan |
+| group_many | lance | 139 (120–211) | 133 (114–182) | 188 / 175 (189) | 1,000,000 | 91.0 | 56 | pushed down |
+| group_many | csr-lance | 120 (118–342) | 125 (112–156) | 202 / 170 (205) | 1,000,000 | 91.0 | 56 | pushed down |
+| group_many | csr | 118 (97–220) | 97 (82–164) | 203 / 173 (209) | 1,000,000 | 91.0 | 0 | memory scan |
+| order_limit | lance | 18 (12–19) | 13 (11–16) | 18 / 6 (18) | 100 | 0.0 | 5 | pushed down |
+| order_limit | csr-lance | 11 (10–14) | 8 (8–10) | 34 / 6 (35) | 100 | 0.0 | 5 | pushed down |
+| order_limit | csr | 3 (3–4) | 2 (2–2) | 15 / 0 (15) | 100 | 0.0 | 0 | memory scan |
+| order_all | lance | 91 (86–91) | 87 (83–92) | 44 / 32 (47) | 1,000,000 | 21.8 | 5 | pushed down |
+| order_all | csr-lance | 88 (68–98) | 71 (63–105) | 62 / 30 (64) | 1,000,000 | 21.8 | 5 | pushed down |
+| order_all | csr | 71 (52–77) | 45 (44–72) | 49 / 23 (49) | 1,000,000 | 21.8 | 0 | memory scan |
+| join | lance | 14 (14–16) | 12 (11–12) | 20 / 2 (20) | 16 | 0.0 | 0 | pushed down, memory scan |
+| join | csr-lance | 15 (12–16) | 12 (10–13) | 36 / 2 (36) | 16 | 0.0 | 0 | pushed down |
+| join | csr | 6 (5–6) | 5 (3–5) | 20 / 0 (20) | 16 | 0.0 | 0 | memory scan |
+| select_all | lance | 105 (98–126) | 112 (80–123) | 248 / 223 (249) | 1,000,000 | 280.4 | 189 | pushed down |
+| select_all | csr-lance | 92 (90–182) | 86 (72–118) | 262 / 222 (268) | 1,000,000 | 280.4 | 189 | pushed down |
+| select_all | csr | 7 (6–10) | 6 (5–9) | 12 / 0 (12) | 1,000,000 | 280.4 | 0 | memory scan |
+| vector | lance | 6 (6–7) | 5 (4–5) | 14 / 3 (14) | 1,000 | 0.1 | 2 | pushed down |
+| vector | csr-lance | 7 (7–8) | 3 (3–4) | 32 / 2 (32) | 1,000 | 0.1 | 2 | pushed down |
+| vector | csr | 2 (2–2) | 1 (0–1) | 16 / 0 (17) | 1,000 | 0.1 | 0 | memory scan |
+| blob | lance | 2 (2–3) | 1 (1–1) | 9 / 0 (9) | 100 | 0.0 | 0 | pushed down |
+| blob | csr-lance | 3 (3–4) | 1 (1–1) | 25 / 0 (25) | 100 | 0.0 | 0 | pushed down |
+| blob | csr | 1 (1–4) | 0 (0–0) | 12 / 0 (12) | 100 | 0.0 | 0 | memory scan |
+
+**`scale~m1f`**, `lance` only (500 fragments of 2,000 rows):
+
+| Query | Engine | Cold ms | Warm ms | Peak MB over start, cold / warm (max) | Rows | Answer MB | Read MB | Plan |
+|---|---|---|---|---|---|---|---|---|
+| count | lance | 1 (1–2) | 1 (0–1) | 9 / 0 (9) | 1 | 0.0 | 0 |  |
+| count_indexed | lance | 5 (4–7) | 2 (2–2) | 16 / 0 (16) | 1 | 0.0 | 0 | index, pushed down |
+| count_fts | lance | 356 (350–360) | 372 (334–404) | 29 / 4 (29) | 1 | 0.0 | 58 | pushed down |
+| count_unindexed | lance | 48 (43–49) | 42 (41–45) | 21 / 0 (21) | 1 | 0.0 | 6 | pushed down |
+| filter_limit | lance | 14 (12–14) | 9 (8–10) | 15 / 1 (16) | 100 | 0.0 | 1 | pushed down |
+| group_few | lance | 55 (49–58) | 42 (40–45) | 27 / 4 (28) | 20 | 0.0 | 6 | pushed down |
+| group_many | lance | 194 (192–201) | 175 (153–200) | 210 / 182 (222) | 1,000,000 | 91.0 | 58 | pushed down |
+| order_limit | lance | 66 (60–71) | 48 (45–87) | 25 / 1 (25) | 100 | 0.0 | 10 | pushed down |
+| order_all | lance | 160 (141–196) | 118 (102–126) | 64 / 22 (64) | 1,000,000 | 21.8 | 10 | pushed down |
+| join | lance | 47 (46–52) | 42 (35–46) | 26 / 2 (26) | 16 | 0.0 | 2 | pushed down, memory scan |
+| select_all | lance | 174 (174–180) | 190 (166–223) | 42 / 17 (42) | 1,000,000 | 280.4 | 195 | pushed down |
+| vector | lance | 11 (11–13) | 9 (8–10) | 15 / 1 (15) | 1,000 | 0.1 | 0 | pushed down |
+| blob | lance | 3 (2–3) | 2 (1–2) | 8 / 0 (8) | 100 | 0.0 | 0 | pushed down |
+
+
+### What a deadline, a cancel and a cap do
+
+The three queries that hold memory before they answer or as they stream, on `scale~m10`, each stopped 0.25 s after it
+started, every way a door could stop it (`stop-<engine>-<stop>-<query>-scale_m10.json`, 3 processes each): **between
+batches**, the reading thread stops at the first batch past the deadline and closes the reader; **row cap**, the same
+at 16,384 rows or 16 MiB; **timeout**, lance-csr's own `timeout=` (pylance's `LanceDataset.sql` has none); **close from
+another thread**, `RecordBatchReader.close()` called at the deadline while the reading thread waits in a read; **kill**,
+the process killed at the deadline; **watchdog**, the process killed once its resident set passes 352 MiB (a build slot)
+over what it held when the query started, read every 10 ms by the reading. "After" is the process's resident set 2 s
+after the stop, against 161 to 200 MB when it started.
+
+| Query | Engine | Stop | Stopped at (s) | First batch (s) | Peak MB over start | After 2 s, MB | How it ended |
+|---|---|---|---|---|---|---|---|
+| group_many | lance | between batches | 0.73–0.76 | 0.73–0.76 | 1,763–1,764 | 249–252 | stopped at the deadline ×3 |
+| group_many | lance | row cap | 0.83–0.96 | 0.83–0.96 | 1,741–1,765 | 250–255 | row cap ×3 |
+| group_many | lance | close other thread | — | — | — | — | SIGSEGV ×3 |
+| group_many | lance | kill | — | — | — | — | killed, reaped in 49–61 ms |
+| group_many | lance | watchdog | 0.07–0.15 | — | — | — | killed 0–13 MB past the cap, reaped in 36–52 ms |
+| group_many | csr-lance | between batches | 0.69–0.91 | 0.69–0.91 | 1,722–1,816 | 296–299 | stopped at the deadline ×3 |
+| group_many | csr-lance | row cap | 0.69–0.82 | 0.69–0.82 | 1,722–1,791 | 294–300 | row cap ×3 |
+| group_many | csr-lance | timeout | 0.25–0.35 | — | 785–813 | 245–250 | timeout raised ×3 |
+| group_many | csr-lance | close other thread | — | — | — | — | hung (killed at the 30 s guard) ×3 |
+| group_many | csr-lance | kill | — | — | — | — | killed, reaped in 49–68 ms |
+| group_many | csr | row cap | 0.39–0.67 | 0.39–0.67 | 1,626–1,688 | 3,161–3,166 | row cap ×3 |
+| group_many | csr | timeout | 0.25–0.54 | — | 491–940 | 3,113–3,117 | timeout raised ×3 |
+| group_many | csr | close other thread | — | — | — | — | hung (killed at the 30 s guard) ×3 |
+| order_all | lance | between batches | 0.32–0.32 | 0.32–0.32 | 377–448 | 358–372 | stopped at the deadline ×3 |
+| order_all | lance | row cap | 0.17–0.25 | 0.17–0.25 | 411–457 | 319–336 | row cap ×3 |
+| order_all | lance | close other thread | — | — | — | — | SIGABRT ×2; SIGSEGV |
+| order_all | lance | kill | — | — | — | — | killed, reaped in 25–27 ms |
+| order_all | lance | watchdog | 0.10–0.13 | — | — | — | killed 6–25 MB past the cap, reaped in 34–36 ms |
+| order_all | csr-lance | between batches | 0.27–0.37 | 0.17–0.35 | 432–454 | 318–417 | stopped at the deadline ×3 |
+| order_all | csr-lance | row cap | 0.18–0.21 | 0.16–0.18 | 448–463 | 307–378 | row cap ×3 |
+| order_all | csr-lance | timeout | 0.27–0.27 | 0.18–0.18 | 448–456 | 373–408 | timeout raised ×3 |
+| order_all | csr-lance | close other thread | — | — | — | — | SIGABRT ×3 |
+| order_all | csr-lance | kill | — | — | — | — | killed, reaped in 48–80 ms |
+| order_all | csr | row cap | 0.11–0.17 | 0.11–0.17 | 264–267 | 3,197–3,248 | row cap ×3 |
+| order_all | csr | timeout | 0.25–0.25 | 0.10–0.12 | 271–274 | 3,242–3,317 | timeout raised ×3 |
+| order_all | csr | close other thread | — | — | — | — | SIGSEGV ×3 |
+| select_all | lance | between batches | 0.25–0.25 | 0.11–0.15 | 636–716 | 230–238 | stopped at the deadline ×3 |
+| select_all | lance | row cap | 0.08–0.16 | 0.08–0.15 | 522–609 | 220–222 | row cap ×3 |
+| select_all | lance | close other thread | — | — | — | — | SIGSEGV ×3 |
+| select_all | lance | kill | — | — | — | — | killed, reaped in 46–62 ms |
+| select_all | lance | watchdog | 0.08–0.11 | — | — | — | killed 17–35 MB past the cap, reaped in 36–54 ms |
+| select_all | csr-lance | between batches | 0.31–0.35 | 0.11–0.15 | 682–696 | 271–273 | stopped at the deadline ×3 |
+| select_all | csr-lance | row cap | 0.17–0.33 | 0.08–0.23 | 594–655 | 262–266 | row cap ×3 |
+| select_all | csr-lance | timeout | 0.34–0.35 | 0.08–0.13 | 675–734 | 264–278 | timeout raised ×3 |
+| select_all | csr-lance | close other thread | — | — | — | — | SIGSEGV ×3 |
+| select_all | csr-lance | kill | — | — | — | — | killed, reaped in 50–66 ms |
+| select_all | csr | row cap | 0.00–0.00 | 0.00–0.00 | 10 | 3,109–3,115 | row cap ×3 |
+| select_all | csr | timeout | 0.05–0.07 | 0.00–0.00 | 11 | 3,108–3,117 | answered whole before the deadline ×3 |
+| select_all | csr | close other thread | 0.05–0.08 | 0.00–0.00 | 10 | 3,109–3,111 | answered whole before the deadline ×3 |
+
+- **Nothing an engine offers stops a blocking operator before its first batch except lance-csr's `timeout`.** Between
+  batches and at a row cap, `GROUP BY text` ran to its first batch (0.69 to 0.96 s) and peaked 1.7 to 1.8 GB over its
+  start, whatever the deadline; lance-csr's `timeout` stopped it at 0.25 to 0.35 s (cooperative, as the viewer's
+  Cypher door already relies on: 0.29 s late at the worst, on the whole-table engine 0.54 s), its memory back to its
+  start plus 45 to 55 MB within 0.5 s and its CPU stopped.
+- **A row cap does not bound a scan's memory.** `SELECT *` stopped at 16,384 rows peaked 520 to 610 MB over its start on
+  `lance` and 590 to 660 MB on `csr-lance`, having read 360 to 890 MB of the table's files in 0.08 to 0.33 s: the scan
+  reads ahead on every core (20 here) before the first batch is taken. The readahead knobs (Lance's scanner's
+  `batch_readahead`, `fragment_readahead`, `io_buffer_size`) are not exposed by `LanceDataset.sql` (only `batch_size`
+  and `batch_size_bytes`) nor by lance-csr's `SqlEngine`; neither engine exposes DataFusion's memory pool, so neither
+  can be told a memory bound.
+- **Closing a reader from another thread is never safe.** `lance` crashed in every run on m10 (SIGSEGV 7 times, SIGABRT
+  twice, 9 runs); `csr-lance` hung for good on the aggregation (the reading killed it at its 30 s guard), aborted on the sort and
+  segfaulted on the stream; the whole-table engine hung on the aggregation and segfaulted on the sort. A door must never cancel that
+  way.
+- **A process is killed in 25 to 80 ms**, measured from the kill to the process reaped, and every byte it held goes with
+  it. The watchdog at 10 ms killed every query that passed the slot 70 to 154 ms after it started, 0 to 35 MB past the
+  cap; `GROUP BY text`, the fastest to grow, gains about 3 GB a second.
+- **An address-space limit cannot be the bound.** A process that has run one trivial query maps 1.7 GB with the media
+  image's allocator settings (3.8 GB without them) against 165 to 200 MB resident, so `RLIMIT_AS` at a slot would refuse
+  every query; at 16 GiB it bounded the host and no case reached it.
+- On m1 the aggregation ends in 0.10 to 0.18 s, before the deadline (`stop-…-group_many-scale_m1.json`, the one
+  query stopped there): the stops say nothing at a million rows, and the watchdog never fired (peak 183 to 194 MB over
+  the start).
+
+### What refuses a write
+
+Each statement run once on each engine against a scratch shallow clone of `scale~m1`'s `chunks` (`writes-<engine>.json`;
+the clone's version and the file the statement names read afterwards, and `scale~m1`'s own version, 3 before and after):
+
+| Statement | `lance` (`LanceDataset.sql`) | `csr-lance`, `csr` (lance-csr `SqlEngine`) |
+|---|---|---|
+| `INSERT`, `UPDATE`, `DELETE`, `WITH … INSERT` | refused at planning ("not implemented … for this table" / "for Base table") | refused at planning ("DML not supported") |
+| `CREATE TABLE … AS`, `CREATE VIEW`, `DROP TABLE`, `CREATE EXTERNAL TABLE … LOCATION '/etc/hostname'` | **run**: answer no rows, change no table (the session is the call's) | refused ("DDL not supported") |
+| `COPY (…) TO '<path>' STORED AS CSV` or `JSON`, after a `/* comment */`, or under `EXPLAIN ANALYZE` | **run: the file is written**, its directory made if missing | refused ("DML not supported: COPY"), `EXPLAIN COPY` too |
+| `EXPLAIN COPY …` | run (plans only, writes nothing) | refused |
+| `SET datafusion.execution.batch_size = 1` | run | refused ("Statement not supported: SetVariable") |
+| two statements (`CREATE EXTERNAL TABLE …; SELECT * FROM host`) | refused ("only supports a single SQL statement") | refused |
+| `SELECT * FROM '/etc/hostname'`, `FROM 'http://…'` | refused (no such table: DataFusion's file and URL tables are off) | refused |
+| `read_csv('/etc/hostname')` | refused (no such table function) | refused |
+| `EXPLAIN ANALYZE SELECT …` | **runs the query** | **runs the query** |
+
+**`LanceDataset.sql` is not read-only**: it writes a file anywhere the process may write, by a statement no prefix
+check catches (a comment, `EXPLAIN ANALYZE`), and so a door over it would need a parser of its own in front. lance-csr's
+planner refuses every statement that is not a query, by its kind, before anything runs. Neither reads a path or a URL a
+query names. `EXPLAIN ANALYZE` is a query that runs to its end and answers its plan, so it is held to the same deadline
+and slot or refused. The hybrid search table function `hybrid(…)` that `lance_docs` documents for `Dataset.sql` is not in
+pylance 15.0.0 ("table function 'hybrid' not found"); `contains_tokens` is registered by `LanceDataset.sql` only (lance-csr:
+"Invalid function"), and does not use the full-text index there: its plan is a `LanceRead` of the whole `text` column
+with the function as a refine filter, 563 MB read and 3.0 s at 10M.
+
+### The engine, and the bounds a Query door runs under
+
+**lance-csr's `SqlEngine` over the dataset's tables as Lance datasets opened by URI, scanned in place**, each query in a
+process of its own that the viewer kills at its memory slot, its deadline or the person's cancel.
+
+Against the four facts:
+
+- **Lance-idiomatic.** It is DataFusion over Lance's own scanner, the engine #151 names: the plan is Lance's `LanceRead`
+  with the projection and the filter pushed down and a BTREE index used (`ScalarIndexQuery`), its time and memory within
+  the spread of `LanceDataset.sql`'s on every query (table above), and a join scans both tables in place where
+  `LanceDataset.sql` reads the other side whole into memory. `LanceDataset.sql` is Lance's own API but not a read-only
+  one (it writes files), has no deadline and crashes on a cross-thread close; the FFI provider does not run.
+- **Zero trust.** The planner refuses writes, definitions, settings, `COPY` and a second statement by their kind,
+  before a byte is read, and no query reaches a path or a URL; the door still admits only what it asked the planner for
+  (a query plan) and the tables of the one dataset the person may read. The tables are opened as the caller, on the
+  credentials their source gives, and the child process would be handed those on its stdin, never in its environment.
+- **Cloud native.** No new workload and no new dependency: lance-csr is in the viewer's image for the Cypher door. The
+  child process is a viewer's own, as `derive`'s decodes are `derive`'s (`services/derive/src/derive/decodes.py`), and
+  its memory is counted in the pod's limit like a derived build's.
+- **GitOps.** Its bounds are the chart's values, rendered into settings the budget checks at start.
+
+The bounds, from the pod's budget (`workbench.media.memory`, the chart's 2,048 MiB viewer):
+
+- **Memory: a query takes one of the viewer's derived build slots (352 MiB, `workbench.build_slots`), or is refused with
+  503 and Retry-After, and its process is killed when its resident set passes 352 MiB.** A query's process starts at
+  192 to 200 MB with lance-csr imported and its tables opened (the start the m10 table names); every query that holds no
+  sort, no group per row and no unbounded stream peaked at most 85 MB over that at 10M rows (count, filtered counts
+  with and without an index, a filter with LIMIT, 20 groups, ORDER BY with LIMIT, the join, the vector column, the blob
+  descriptions), so 352 MiB in all holds it with about 65 MiB to spare (the watchdog here was read at 352 MiB over the start,
+  so its overshoot holds for a cap on the whole process). The rest (a sort with no LIMIT, 450 MB; a group a
+  row, 1.8 GB; `SELECT *`, 0.6 to 0.7 GB even under a row cap; `contains_tokens` over every row, 400 MB) cannot be bounded inside the engine, and are stopped at
+  the slot by the kill (measured: within 35 MB of it, reaped in 34 to 54 ms), the person told the query passed its memory
+  bound of 352 MiB. Sharing the slot with the derived builds costs no memory; a slot of its own costs what a second
+  build does (`chart/values.yaml`: two sources' pairs then get 2.0 MiB of cache each).
+- **Time: 15 s, the derived views' deadline (`viewer.services.derived_views.DEADLINE_SECONDS`)**, as lance-csr's
+  `timeout`, which stops even a blocking operator within 0.1 to 0.3 s and frees its memory; the process is killed at
+  the deadline and 2 s more if it has not answered. On 20 cores every query here but the full-text count (3.0 s) answers
+  within 1.2 s at 10M rows; on one core, as the pod runs, within 5 s (below).
+- **Rows and bytes: at most 10,000 rows and 16 MiB of Arrow answered**, read from the engine's stream and the stream
+  dropped at the first that is reached, the answer saying which stopped it. These bound the answer, not the engine's
+  memory (above).
+- **Cancel: the viewer kills the query's process** when the person cancels or leaves (a closed request), never closing
+  the reader from another thread.
+- **Refused before the engine runs**: anything lance-csr's planner does not plan as a query (it names the statement's
+  kind), `EXPLAIN ANALYZE` unless it is held to the same bounds, and a table name the dataset does not hold. A table
+  must reach the engine opened by its URI, or the engine reads it whole (3.1 GB at 10M): a door that hands it a
+  namespace-opened dataset is refused by the slot at its first table.
+
+### On one core
+
+The viewer's pod is given one CPU (`chart/values.yaml`, `limits: { cpu: "1" }`). The same queries on `scale~m10`,
+`lance`, each process pinned to one CPU (`--cpus 1`, `taskset -c 0`; `query-lance-<query>-scale_m10-cpus1.json`):
+
+| Query | Engine | Cold ms | Warm ms | Peak MB over start, cold / warm (max) | Rows | Answer MB | Read MB | Plan |
+|---|---|---|---|---|---|---|---|---|
+| count | lance | 2 (2–3) | 1 (1–1) | 10 / 0 (10) | 1 | 0.0 | 0 |  |
+| count_indexed | lance | 5 (4–9) | 2 (2–2) | 15 / 0 (15) | 1 | 0.0 | 0 | index, pushed down |
+| count_fts | lance | 4,631 (4,606–4,653) | 4,593 (4,467–4,764) | 380 / 356 (380) | 1 | 0.0 | 563 | pushed down |
+| count_unindexed | lance | 121 (118–142) | 116 (114–122) | 53 / 39 (53) | 1 | 0.0 | 38 | pushed down |
+| filter_limit | lance | 44 (35–51) | 38 (36–40) | 64 / 41 (66) | 100 | 0.0 | 51 | pushed down |
+| group_few | lance | 261 (259–263) | 256 (255–264) | 51 / 38 (51) | 20 | 0.0 | 38 | pushed down |
+| group_many | lance | 3,064 (2,938–3,351) | 2,755 (2,734–3,144) | 1,641 / 1,624 (1,642) | 10,000,000 | 909.7 | 563 | pushed down |
+| order_limit | lance | 131 (131–138) | 126 (124–132) | 64 / 51 (64) | 100 | 0.0 | 51 | pushed down |
+| order_all | lance | 1,967 (1,949–2,086) | 1,905 (1,840–1,996) | 243 / 50 (243) | 10,000,000 | 227.8 | 51 | pushed down |
+| join | lance | 89 (89–97) | 84 (78–86) | 18 / 2 (18) | 20 | 0.0 | 1 | pushed down, memory scan |
+| select_all | lance | 2,864 (2,742–2,868) | 2,556 (2,438–2,951) | 625 / 620 (639) | 10,000,000 | 2,833.0 | 1,890 | pushed down |
+| vector | lance | 19 (19–20) | 14 (13–15) | 26 / 13 (26) | 1,000 | 0.1 | 13 | pushed down |
+| blob | lance | 3 (2–4) | 2 (2–2) | 8 / 0 (8) | 100 | 0.0 | 0 | pushed down |
+
+On one core every query here answers within 5 s at 10M rows (the full-text count 4.6 s, the group a row 3.1 s, the
+whole table 2.9 s); the 15 s deadline is three times the slowest. Memory barely moves with the cores: the bounded
+queries peak 8 to 66 MB, the whole-table stream still 625 MB and the group a row 1.6 GB; only the sort with no LIMIT
+drops, to 243 MB, which with the process's start still passes 352 MiB. `scale~m1f`'s 500 small fragments stream the
+whole table at 42 MB over the start against `scale~m10`'s 630 MB in ten fragments of a million rows: what a stream
+holds follows how much of the table Lance reads ahead, not the rows answered.
+
+### What was not measured
+
+- **A lakehouse or an object store.** Every case read the local disk. lance-csr opening the URI with the storage
+  options a catalog vends (and their refresh), a cold read's requests on a store, and its memory there are not read.
+- **A process forked from the viewer or a pooled one.** The child here is a new Python (165 to 200 MB before its query);
+  a door's own child may differ, and the slot holds what is measured.
+- **Readers at once.** One query at a time; the slots make a second wait or be refused.
+- **The OS page cache dropped.** Cold is the engine's cold, not the disk's.
+- **The pod's CPU limit as a cgroup quota.** The one-core reading pins the process to one CPU (`taskset`), which the
+  engines' thread pools size themselves by; a quota of one CPU over 20 visible is not the same and is not read.
+- **The readahead knobs and DataFusion's memory pool**, which neither engine exposes in Python.
+- **Stops on m1 beyond the aggregation, and on `m1f`**; `csr-lance` and `csr` on `m1f`; `csr` (whole tables) was not stopped by kill or watchdog,
+  having held 3.1 GB before its query.
+- **`csr-lance` on one core**: the one-core reading is `lance`'s; on 20 cores the two are within each other's spread.
+- **Vector distance in SQL** (`array_distance` and similar): the vector query projects the column, filtered and limited.

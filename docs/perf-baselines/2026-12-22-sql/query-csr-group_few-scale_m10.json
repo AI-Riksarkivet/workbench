@@ -1,0 +1,239 @@
+{
+	"case": "query-csr-group_few-scale_m10",
+	"what": "a GROUP BY of 20 groups",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T00:57:33+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 4.86,
+	"load_after": 7.75,
+	"reading": {
+		"sql": "SELECT topic_l0, count(*) AS n, avg(atlas_x) AS x FROM chunks GROUP BY topic_l0",
+		"cpus": 20,
+		"processes": [
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.307,
+						"rss_ready_mb": 3104.5,
+						"peak_ready_mb": 3120.6
+					},
+					"runs": [
+						{
+							"seconds": 0.0334,
+							"first_batch_seconds": 0.0325,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 3121.5,
+							"rss_before_mb": 3104.5,
+							"rss_after_mb": 3121.1,
+							"peak_over_before_mb": 17.0,
+							"cpu_s": 0.14,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5068.8,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0336,
+							"first_batch_seconds": 0.0328,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 3123.6,
+							"rss_before_mb": 3121.1,
+							"rss_after_mb": 3121.1,
+							"peak_over_before_mb": 2.4,
+							"cpu_s": 0.13,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5068.8,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0229,
+							"first_batch_seconds": 0.022,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 3123.1,
+							"rss_before_mb": 3121.1,
+							"rss_after_mb": 3121.2,
+							"peak_over_before_mb": 1.9,
+							"cpu_s": 0.14,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5068.8,
+							"stopped_by": null,
+							"error": null
+						}
+					],
+					"plan": "== Logical Plan ==\nProjection: chunks.topic_l0, count(Int64(1)) AS count(*) AS n, avg(chunks.atlas_x) AS x\n  Aggregate: groupBy=[[chunks.topic_l0]], aggr=[[count(Int64(1)), avg(CAST(chunks.atlas_x AS Float64))]]\n    TableScan: chunks projection=[atlas_x, topic_l0]\n\n== Physical Plan ==\nProjectionExec: expr=[topic_l0@0 as topic_l0, count(Int64(1))@1 as n, avg(chunks.atlas_x)@2 as x]\n  AggregateExec: mode=FinalPartitioned, gby=[topic_l0@0 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n    RepartitionExec: partitioning=Hash([topic_l0@0], 20), input_partitions=20\n      AggregateExec: mode=Partial, gby=[topic_l0@1 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n        DataSourceExec: partitions=20, partition_sizes=[62, 62, 62, 62, 62, 62, 62, 62, 62, 62, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61]\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.219
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.661,
+						"rss_ready_mb": 3106.3,
+						"peak_ready_mb": 3111.8
+					},
+					"runs": [
+						{
+							"seconds": 0.03,
+							"first_batch_seconds": 0.029,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 3123.8,
+							"rss_before_mb": 3106.3,
+							"rss_after_mb": 3123.4,
+							"peak_over_before_mb": 17.5,
+							"cpu_s": 0.17,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5060.6,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0282,
+							"first_batch_seconds": 0.0251,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 3124.1,
+							"rss_before_mb": 3123.4,
+							"rss_after_mb": 3123.3,
+							"peak_over_before_mb": 0.7,
+							"cpu_s": 0.17,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5062.9,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0414,
+							"first_batch_seconds": 0.0412,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 3124.5,
+							"rss_before_mb": 3123.3,
+							"rss_after_mb": 3123.3,
+							"peak_over_before_mb": 1.2,
+							"cpu_s": 0.14,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5062.9,
+							"stopped_by": null,
+							"error": null
+						}
+					],
+					"plan": "== Logical Plan ==\nProjection: chunks.topic_l0, count(Int64(1)) AS count(*) AS n, avg(chunks.atlas_x) AS x\n  Aggregate: groupBy=[[chunks.topic_l0]], aggr=[[count(Int64(1)), avg(CAST(chunks.atlas_x AS Float64))]]\n    TableScan: chunks projection=[atlas_x, topic_l0]\n\n== Physical Plan ==\nProjectionExec: expr=[topic_l0@0 as topic_l0, count(Int64(1))@1 as n, avg(chunks.atlas_x)@2 as x]\n  AggregateExec: mode=FinalPartitioned, gby=[topic_l0@0 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n    RepartitionExec: partitioning=Hash([topic_l0@0], 20), input_partitions=20\n      AggregateExec: mode=Partial, gby=[topic_l0@1 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n        DataSourceExec: partitions=20, partition_sizes=[62, 62, 62, 62, 62, 62, 62, 62, 62, 62, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61]\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.592
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.567,
+						"rss_ready_mb": 3098.7,
+						"peak_ready_mb": 3105.7
+					},
+					"runs": [
+						{
+							"seconds": 0.0371,
+							"first_batch_seconds": 0.0366,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 3116.0,
+							"rss_before_mb": 3098.7,
+							"rss_after_mb": 3115.9,
+							"peak_over_before_mb": 17.3,
+							"cpu_s": 0.13,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5019.4,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.04,
+							"first_batch_seconds": 0.0388,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 3117.3,
+							"rss_before_mb": 3115.9,
+							"rss_after_mb": 3117.3,
+							"peak_over_before_mb": 1.4,
+							"cpu_s": 0.15,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5019.4,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0224,
+							"first_batch_seconds": 0.0219,
+							"rows": 20,
+							"answered_mb": 0.0,
+							"batches": 12,
+							"peak_mb": 3117.7,
+							"rss_before_mb": 3117.3,
+							"rss_after_mb": 3117.1,
+							"peak_over_before_mb": 0.4,
+							"cpu_s": 0.14,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5019.6,
+							"stopped_by": null,
+							"error": null
+						}
+					],
+					"plan": "== Logical Plan ==\nProjection: chunks.topic_l0, count(Int64(1)) AS count(*) AS n, avg(chunks.atlas_x) AS x\n  Aggregate: groupBy=[[chunks.topic_l0]], aggr=[[count(Int64(1)), avg(CAST(chunks.atlas_x AS Float64))]]\n    TableScan: chunks projection=[atlas_x, topic_l0]\n\n== Physical Plan ==\nProjectionExec: expr=[topic_l0@0 as topic_l0, count(Int64(1))@1 as n, avg(chunks.atlas_x)@2 as x]\n  AggregateExec: mode=FinalPartitioned, gby=[topic_l0@0 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n    RepartitionExec: partitioning=Hash([topic_l0@0], 20), input_partitions=20\n      AggregateExec: mode=Partial, gby=[topic_l0@1 as topic_l0], aggr=[count(Int64(1)), avg(chunks.atlas_x)]\n        DataSourceExec: partitions=20, partition_sizes=[62, 62, 62, 62, 62, 62, 62, 62, 62, 62, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61]\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.496
+			}
+		]
+	}
+}

@@ -1,0 +1,248 @@
+{
+	"case": "query-lance-filter_limit-scale_m1f",
+	"what": "a projection with a filter and LIMIT",
+	"dataset": "scale~m1f",
+	"rows": 1000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T04:38:39+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 4.04,
+	"load_after": 4.04,
+	"reading": {
+		"sql": "SELECT doc_id, chunk_id, title, atlas_x FROM chunks WHERE atlas_cluster = 7 LIMIT 100",
+		"cpus": 20,
+		"processes": [
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.008,
+						"rss_ready_mb": 164.0,
+						"peak_ready_mb": 164.0
+					},
+					"runs": [
+						{
+							"seconds": 0.014,
+							"first_batch_seconds": 0.0135,
+							"rows": 100,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 179.6,
+							"rss_before_mb": 164.0,
+							"rss_after_mb": 179.6,
+							"peak_over_before_mb": 15.6,
+							"cpu_s": 0.05,
+							"read_calls_mb": 0.9,
+							"virtual_peak_mb": 1742.1,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.9
+						},
+						{
+							"seconds": 0.0086,
+							"first_batch_seconds": 0.0077,
+							"rows": 100,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 180.2,
+							"rss_before_mb": 179.7,
+							"rss_after_mb": 180.2,
+							"peak_over_before_mb": 0.5,
+							"cpu_s": 0.03,
+							"read_calls_mb": 0.6,
+							"virtual_peak_mb": 1742.2,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.6
+						},
+						{
+							"seconds": 0.0085,
+							"first_batch_seconds": 0.0082,
+							"rows": 100,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 180.8,
+							"rss_before_mb": 180.2,
+							"rss_after_mb": 180.8,
+							"peak_over_before_mb": 0.5,
+							"cpu_s": 0.03,
+							"read_calls_mb": 0.6,
+							"virtual_peak_mb": 1742.4,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.6
+						}
+					],
+					"plan": "logical_plan:\nLimit: skip=0, fetch=100\n  TableScan: chunks projection=[doc_id, chunk_id, title, atlas_x], full_filters=[chunks.atlas_cluster = Int32(7)], fetch=100\nphysical_plan:\nProjectionExec: expr=[doc_id@4 as doc_id, chunk_id@0 as chunk_id, title@5 as title, atlas_x@1 as atlas_x]\n  LanceRead: uri=tmp/workbench-scale-catalog/sql/m1f/chunks.lance/data, projection=[doc_id, title], source=stream(_rowid)\n    GlobalLimitExec: skip=0, fetch=100\n      CooperativeExec\n        LanceRead: uri=tmp/workbench-scale-catalog/sql/m1f/chunks.lance/data, projection=[chunk_id, atlas_x, atlas_cluster], num_fragments=500, range_before=None, range_after=None, row_id=true, row_addr=false, full_filter=atlas_cluster = Int32(7), refine_filter=atlas_cluster = Int32(7)\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 0.588
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.008,
+						"rss_ready_mb": 164.0,
+						"peak_ready_mb": 164.0
+					},
+					"runs": [
+						{
+							"seconds": 0.014,
+							"first_batch_seconds": 0.0134,
+							"rows": 100,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 179.2,
+							"rss_before_mb": 164.0,
+							"rss_after_mb": 179.2,
+							"peak_over_before_mb": 15.3,
+							"cpu_s": 0.06,
+							"read_calls_mb": 0.8,
+							"virtual_peak_mb": 1731.4,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.8
+						},
+						{
+							"seconds": 0.0098,
+							"first_batch_seconds": 0.0088,
+							"rows": 100,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 180.5,
+							"rss_before_mb": 179.4,
+							"rss_after_mb": 180.5,
+							"peak_over_before_mb": 1.1,
+							"cpu_s": 0.03,
+							"read_calls_mb": 0.6,
+							"virtual_peak_mb": 1731.7,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.6
+						},
+						{
+							"seconds": 0.0092,
+							"first_batch_seconds": 0.0084,
+							"rows": 100,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 181.0,
+							"rss_before_mb": 180.5,
+							"rss_after_mb": 181.0,
+							"peak_over_before_mb": 0.5,
+							"cpu_s": 0.02,
+							"read_calls_mb": 0.6,
+							"virtual_peak_mb": 1732.0,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.6
+						}
+					],
+					"plan": "logical_plan:\nLimit: skip=0, fetch=100\n  TableScan: chunks projection=[doc_id, chunk_id, title, atlas_x], full_filters=[chunks.atlas_cluster = Int32(7)], fetch=100\nphysical_plan:\nProjectionExec: expr=[doc_id@4 as doc_id, chunk_id@0 as chunk_id, title@5 as title, atlas_x@1 as atlas_x]\n  LanceRead: uri=tmp/workbench-scale-catalog/sql/m1f/chunks.lance/data, projection=[doc_id, title], source=stream(_rowid)\n    GlobalLimitExec: skip=0, fetch=100\n      CooperativeExec\n        LanceRead: uri=tmp/workbench-scale-catalog/sql/m1f/chunks.lance/data, projection=[chunk_id, atlas_x, atlas_cluster], num_fragments=500, range_before=None, range_after=None, row_id=true, row_addr=false, full_filter=atlas_cluster = Int32(7), refine_filter=atlas_cluster = Int32(7)\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 0.569
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 0.009,
+						"rss_ready_mb": 164.0,
+						"peak_ready_mb": 164.0
+					},
+					"runs": [
+						{
+							"seconds": 0.0119,
+							"first_batch_seconds": 0.0115,
+							"rows": 100,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 178.8,
+							"rss_before_mb": 164.0,
+							"rss_after_mb": 178.8,
+							"peak_over_before_mb": 14.7,
+							"cpu_s": 0.05,
+							"read_calls_mb": 0.7,
+							"virtual_peak_mb": 1764.5,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.7
+						},
+						{
+							"seconds": 0.0093,
+							"first_batch_seconds": 0.0086,
+							"rows": 100,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 180.5,
+							"rss_before_mb": 178.9,
+							"rss_after_mb": 180.5,
+							"peak_over_before_mb": 1.7,
+							"cpu_s": 0.02,
+							"read_calls_mb": 0.6,
+							"virtual_peak_mb": 1764.5,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.6
+						},
+						{
+							"seconds": 0.0101,
+							"first_batch_seconds": 0.0092,
+							"rows": 100,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 181.4,
+							"rss_before_mb": 180.5,
+							"rss_after_mb": 181.4,
+							"peak_over_before_mb": 0.9,
+							"cpu_s": 0.04,
+							"read_calls_mb": 0.6,
+							"virtual_peak_mb": 1764.5,
+							"stopped_by": null,
+							"error": null,
+							"lance_bytes_read_mb": 0.6
+						}
+					],
+					"plan": "logical_plan:\nLimit: skip=0, fetch=100\n  TableScan: chunks projection=[doc_id, chunk_id, title, atlas_x], full_filters=[chunks.atlas_cluster = Int32(7)], fetch=100\nphysical_plan:\nProjectionExec: expr=[doc_id@4 as doc_id, chunk_id@0 as chunk_id, title@5 as title, atlas_x@1 as atlas_x]\n  LanceRead: uri=tmp/workbench-scale-catalog/sql/m1f/chunks.lance/data, projection=[doc_id, title], source=stream(_rowid)\n    GlobalLimitExec: skip=0, fetch=100\n      CooperativeExec\n        LanceRead: uri=tmp/workbench-scale-catalog/sql/m1f/chunks.lance/data, projection=[chunk_id, atlas_x, atlas_cluster], num_fragments=500, range_before=None, range_after=None, row_id=true, row_addr=false, full_filter=atlas_cluster = Int32(7), refine_filter=atlas_cluster = Int32(7)\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 0.577
+			}
+		]
+	}
+}

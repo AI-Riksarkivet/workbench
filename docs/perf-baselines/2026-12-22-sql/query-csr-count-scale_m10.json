@@ -1,0 +1,239 @@
+{
+	"case": "query-csr-count-scale_m10",
+	"what": "a count",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T00:35:14+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 5.09,
+	"load_after": 7.35,
+	"reading": {
+		"sql": "SELECT count(*) AS n FROM chunks",
+		"cpus": 20,
+		"processes": [
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.138,
+						"rss_ready_mb": 3106.1,
+						"peak_ready_mb": 3117.6
+					},
+					"runs": [
+						{
+							"seconds": 0.0035,
+							"first_batch_seconds": 0.0034,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3122.2,
+							"rss_before_mb": 3106.1,
+							"rss_after_mb": 3122.2,
+							"peak_over_before_mb": 16.1,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5107.6,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0011,
+							"first_batch_seconds": 0.0011,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3122.2,
+							"rss_before_mb": 3122.2,
+							"rss_after_mb": 3122.2,
+							"peak_over_before_mb": 0.0,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5107.6,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0009,
+							"first_batch_seconds": 0.0009,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3122.2,
+							"rss_before_mb": 3122.2,
+							"rss_after_mb": 3122.2,
+							"peak_over_before_mb": 0.0,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5107.6,
+							"stopped_by": null,
+							"error": null
+						}
+					],
+					"plan": "== Logical Plan ==\nProjection: count(Int64(1)) AS count(*) AS n\n  Aggregate: groupBy=[[]], aggr=[[count(Int64(1))]]\n    TableScan: chunks projection=[]\n\n== Physical Plan ==\nProjectionExec: expr=[10000000 as n]\n  PlaceholderRowExec\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 1.85
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.037,
+						"rss_ready_mb": 3102.0,
+						"peak_ready_mb": 3120.1
+					},
+					"runs": [
+						{
+							"seconds": 0.0025,
+							"first_batch_seconds": 0.0025,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3118.0,
+							"rss_before_mb": 3102.0,
+							"rss_after_mb": 3118.0,
+							"peak_over_before_mb": 16.1,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 4912.6,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0008,
+							"first_batch_seconds": 0.0008,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3118.0,
+							"rss_before_mb": 3118.0,
+							"rss_after_mb": 3118.0,
+							"peak_over_before_mb": 0.0,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 4912.6,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0006,
+							"first_batch_seconds": 0.0006,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3118.0,
+							"rss_before_mb": 3118.0,
+							"rss_after_mb": 3118.0,
+							"peak_over_before_mb": 0.0,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 4912.6,
+							"stopped_by": null,
+							"error": null
+						}
+					],
+					"plan": "== Logical Plan ==\nProjection: count(Int64(1)) AS count(*) AS n\n  Aggregate: groupBy=[[]], aggr=[[count(Int64(1))]]\n    TableScan: chunks projection=[]\n\n== Physical Plan ==\nProjectionExec: expr=[10000000 as n]\n  PlaceholderRowExec\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 1.772
+			},
+			{
+				"said": {
+					"ready": {
+						"engine_ready_seconds": 1.827,
+						"rss_ready_mb": 3106.3,
+						"peak_ready_mb": 3109.8
+					},
+					"runs": [
+						{
+							"seconds": 0.0039,
+							"first_batch_seconds": 0.0039,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3122.4,
+							"rss_before_mb": 3106.3,
+							"rss_after_mb": 3122.4,
+							"peak_over_before_mb": 16.1,
+							"cpu_s": 0.01,
+							"read_calls_mb": 0.1,
+							"virtual_peak_mb": 5016.8,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0016,
+							"first_batch_seconds": 0.0016,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3122.4,
+							"rss_before_mb": 3122.4,
+							"rss_after_mb": 3122.4,
+							"peak_over_before_mb": 0.0,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5016.8,
+							"stopped_by": null,
+							"error": null
+						},
+						{
+							"seconds": 0.0015,
+							"first_batch_seconds": 0.0015,
+							"rows": 1,
+							"answered_mb": 0.0,
+							"batches": 1,
+							"peak_mb": 3122.4,
+							"rss_before_mb": 3122.4,
+							"rss_after_mb": 3122.4,
+							"peak_over_before_mb": 0.0,
+							"cpu_s": 0.0,
+							"read_calls_mb": 0.0,
+							"virtual_peak_mb": 5016.8,
+							"stopped_by": null,
+							"error": null
+						}
+					],
+					"plan": "== Logical Plan ==\nProjection: count(Int64(1)) AS count(*) AS n\n  Aggregate: groupBy=[[]], aggr=[[count(Int64(1))]]\n    TableScan: chunks projection=[]\n\n== Physical Plan ==\nProjectionExec: expr=[10000000 as n]\n  PlaceholderRowExec\n"
+				},
+				"exit": 0,
+				"signal": null,
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 2.719
+			}
+		]
+	}
+}

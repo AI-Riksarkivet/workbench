@@ -1,0 +1,69 @@
+{
+	"case": "stop-csr-close_other_thread-order_all-scale_m10",
+	"what": "an ORDER BY with no LIMIT, stopped by close_other_thread",
+	"dataset": "scale~m10",
+	"rows": 10000000,
+	"commit": "07b113ef-dirty",
+	"taken": "2026-12-22T02:51:31+0100",
+	"machine": {
+		"node": "thinkstationpgx-8aee",
+		"arch": "aarch64",
+		"cpu": "0xd87",
+		"cpus": 20,
+		"memory_gib": 119.6,
+		"kernel": "7.0.0-1019-nvidia",
+		"python": "3.13.15"
+	},
+	"allocator": {
+		"MALLOC_ARENA_MAX": "8",
+		"MALLOC_TRIM_THRESHOLD_": "131072",
+		"MALLOC_MMAP_THRESHOLD_": "131072",
+		"ARROW_DEFAULT_MEMORY_POOL": "system"
+	},
+	"versions": {
+		"pylance": "15.0.0",
+		"lance-csr": "0.20.0",
+		"datafusion": "55.0.0",
+		"pyarrow": "25.0.0"
+	},
+	"address_limit_gib": 16.0,
+	"load_before": 5.33,
+	"load_after": 5.22,
+	"reading": {
+		"sql": "SELECT doc_id, chunk_id, atlas_x FROM chunks ORDER BY atlas_x DESC",
+		"stop": "close_other_thread",
+		"deadline_seconds": 0.25,
+		"processes": [
+			{
+				"said": null,
+				"exit": null,
+				"signal": "SIGSEGV",
+				"stderr_tail": "\nthread '<unnamed>' (1690918) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrow-array-59.3.3/src/record_batch.rs:626:22:\nindex out of bounds: the len is 0 but the index is 0\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 3.154
+			},
+			{
+				"said": null,
+				"exit": null,
+				"signal": "SIGSEGV",
+				"stderr_tail": "\nthread '<unnamed>' (1691206) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrow-array-59.3.3/src/record_batch.rs:626:22:\nindex out of bounds: the len is 0 but the index is 0\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 3.115
+			},
+			{
+				"said": null,
+				"exit": null,
+				"signal": "SIGSEGV",
+				"stderr_tail": "",
+				"killed_by_reading": null,
+				"kill_to_reaped_seconds": null,
+				"watchdog": null,
+				"seconds": 3.083
+			}
+		]
+	}
+}
