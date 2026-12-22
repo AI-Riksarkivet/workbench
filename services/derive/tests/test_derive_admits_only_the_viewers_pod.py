@@ -1,13 +1,6 @@
-"""`derive` answers only the viewer's pod: a projected ServiceAccount token for `derive`'s own audience, of the viewer's
-ServiceAccount, verified on every request against the key set the cluster's issuer publishes.
+"""`derive` answers only the viewer's pod, which asks with a ServiceAccount token for `derive`'s own audience.
 
-Driven through the real viewer and `derive` on their sockets (`tests.derive_service`), the keys read through the
-development cluster's issuer mirror: a link the viewer signed for one recording is handed to `derive` by each caller in
-turn. No token, the viewer's own token for another audience (the lakehouse's), another of the release's pods with a token
-for `derive`'s audience, and a token another issuer signed are each refused before the cell is read; the viewer's token,
-as its projection holds it, has the waveform answered. Who a caller is is decided before any door reads its request,
-so each caller is held to it at the waveform's door; the spectrogram's (one route for its coarse levels and a tile) is
-held to it by a caller with no token, and answers the viewer both its coarse levels and a tile.
+Both doors depend on `derive.callers.require_caller`, so the spectrogram's is asked by two of the callers alone.
 """
 
 from __future__ import annotations
@@ -50,7 +43,7 @@ CALLERS: dict[str, tuple[Callable[[Pair], str | None], int, str]] = {
 }
 
 
-#: Each door of `derive`'s, what it is asked beside the link, and what its answer says of the one second recorded.
+#: A door's path, what it is asked beside the link, and a field of its answer with what that says of one second of sound.
 DOORS: dict[str, tuple[str, dict[str, int], str, float]] = {
     "waveform": ("peaks", {}, "decoded", 1.0),
     "spectrogram": ("spectrogram", {}, "decoded", 1.0),

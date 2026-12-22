@@ -1,9 +1,7 @@
-"""The one cell a signed media link names, read in ranges through the viewer's media door, as FFmpeg reads a file.
+"""The one cell a signed media link names, read through the viewer's media door as a seekable file.
 
-The link is the read's only permission: the door verifies its signature, its expiry and that the person it was signed
-for may still read its source, on every range (`viewer.api.v1.endpoints.signed_media`). So this reader carries no
-credential, and a link that has expired, or was altered to name another cell, is refused by the door on the first
-range, which :class:`MediaRefused` reports as the door said it.
+The door checks the link again for every range: its signature, its expiry, and that the person it was signed for may
+still read the source. The link is all this reader sends.
 """
 
 from __future__ import annotations
@@ -17,9 +15,9 @@ import httpx
 from pydantic import BaseModel
 
 
-#: The door's ``Content-Range`` on a 206: ``bytes <first>-<last>/<size>``.
+#: ``bytes <first>-<last>/<size>``.
 _CONTENT_RANGE: Final = re.compile(r"^bytes (\d+)-(\d+)/(\d+)$")
-#: How long one range may take to arrive.
+#: The longest wait for the door to connect or to send its next bytes. A range that keeps arriving may take longer.
 RANGE_TIMEOUT_SECONDS: Final = 30.0
 
 
@@ -31,7 +29,7 @@ class Refusal(BaseModel):
 
 
 class MediaRefused(Exception):
-    """The media door refused the link (expired, altered, or its reader may no longer read the source) or holds no bytes."""
+    """The media door answered a range with something other than its bytes."""
 
     def __init__(self, refusal: Refusal) -> None:
         super().__init__(refusal.detail)
@@ -47,7 +45,7 @@ def _refusal(answer: httpx.Response) -> Refusal:
 
 
 class RemoteCell(io.RawIOBase):
-    """The cell at ``url`` (the media door and a link's token), seekable, each read one ``Range`` request."""
+    """The cell at ``url`` as a seekable file, each read of it one range request."""
 
     def __init__(self, client: httpx.Client, url: str) -> None:
         self._client = client
@@ -85,10 +83,10 @@ class RemoteCell(io.RawIOBase):
         size: int
 
     def _range(self, first: int, last: int) -> RemoteCell._Range:
-        """Bytes ``first`` to ``last`` inclusive, and the cell's size the door states.
+        """Bytes ``first`` to ``last``, both included, and the size the door states for the whole cell.
 
         Raises:
-            MediaRefused: the door answered anything but those bytes.
+            MediaRefused: The door answered anything but those bytes.
         """
         answer = self._client.get(self._url, headers={"Range": f"bytes={first}-{last}"}, timeout=RANGE_TIMEOUT_SECONDS)
         if answer.status_code != httpx.codes.PARTIAL_CONTENT:

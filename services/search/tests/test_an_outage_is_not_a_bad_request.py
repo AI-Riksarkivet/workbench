@@ -1,21 +1,4 @@
-"""A store outage must not be reported to the caller as "you sent a bad request".
-
-Six retrieval sites caught bare ``Exception`` and re-raised
-:class:`ValidationError`, which ``workbench.exceptions`` maps to HTTP 400. An unreachable S3
-endpoint, an expired credential, a corrupt Lance manifest and a genuinely malformed ``where`` all
-came out as the same 400 — which tells the caller to fix their input, tells the operator nothing is
-wrong on the server, and excludes the failure from every 5xx-based SLO and alert.
-
-THE SPLIT IS EMPIRICAL, not a guess. Measured against the pinned lancedb/pylance in this venv
-(``tbl.search().where("nosuch = 1")``, ``"n = = 1"``, ``"n = 'x'"``, a wrong-dim query vector, a
-missing ``select`` column, and the same three through ``LanceDataset.to_table``): EVERY caller-input
-failure arrives as ``RuntimeError``/``ValueError`` whose message contains **"Invalid user input"**,
-and nothing else does. So that phrase — and only that phrase — may become a 400; every other
-exception propagates and the global handler renders the 500 the operator needs to see.
-
-Both halves are pinned per site on purpose: narrowing the catch is only correct if the genuine
-client error still gets its 400, and keeping the 400 is only correct if the outage no longer does.
-"""
+"""Every read a search makes answers 400 for the caller's mistake, and lets an outage through as it is."""
 
 from __future__ import annotations
 
@@ -38,15 +21,16 @@ if TYPE_CHECKING:
     from workbench.lancekit.registry import DatasetHandle
 
 
-#: What Lance raises for a malformed caller predicate, verbatim in shape (see the module docstring).
+#: How pylance (15.0.0) words a filter on a column the table lacks. lancedb (0.42.1) words it otherwise, and without the
+#: phrase `workbench.lancekit.query_errors` looks for.
 CALLER_ERROR = RuntimeError("lance error: Invalid user input: Schema error: No field named nosuch. Valid fields are doc_id, n, v")
 
-#: What an outage looks like: the object store went away mid-scan. Nothing about the request is wrong.
+#: The object store went away in the middle of a read.
 OUTAGE = OSError("connection reset by peer while reading s3://warehouse/corpus.lance")
 
 
 class _Raises:
-    """A lancedb query builder, or a Lance scanner, whose terminal call raises — every chained method returns self."""
+    """A lancedb query or a Lance scanner that raises ``exc`` when it is run."""
 
     def __init__(self, exc: Exception) -> None:
         self._exc = exc
@@ -69,7 +53,7 @@ class _Schema:
 
 
 class _Table:
-    """A lancedb table / Lance dataset whose reads raise ``exc``."""
+    """A lancedb table or a Lance dataset whose reads raise ``exc``."""
 
     def __init__(self, exc: Exception, names: list[str]) -> None:
         self._exc = exc
@@ -83,7 +67,7 @@ class _Table:
 
 
 class _Vec:
-    """A query vector as an embedder answers it: iterable, and listed by `tolist` like a numpy array."""
+    """A query vector with the two parts of a numpy array that a search uses."""
 
     def tolist(self) -> list[float]:
         return [0.1, 0.2]
@@ -129,13 +113,11 @@ def _ctx(target: SearchTarget) -> service.SearchContext:
 
 
 class _StubHandle:
-    """`run_search` only passes the handle to `resolve_target`, which the browse test stubs."""
+    """Handed only to `resolve_target`, which the test replaces."""
 
 
 def _browse_args() -> dict[str, Any]:
-    """`run_search`'s collaborators, cast at the seam: this test never reaches the embedder or the
-    reranker (the browse leg has no query text), and the handle is consumed only by the stubbed
-    `resolve_target`."""
+    """The model clients of `run_search`, which a search with no query text never asks for."""
     return {
         "get_embedder": cast("Any", lambda: None),
         "get_reranker": cast("Any", lambda: None),
@@ -144,7 +126,6 @@ def _browse_args() -> dict[str, Any]:
 
 
 def _outage_propagates(call: Any) -> None:  # noqa: ANN401 — any zero-arg callable under test
-    """The outage must arrive at the global handler AS ITSELF (→ 500), not wearing a 400."""
     try:
         call()
     except ValidationError as exc:
@@ -153,9 +134,6 @@ def _outage_propagates(call: Any) -> None:  # noqa: ANN401 — any zero-arg call
         assert "connection reset" in str(exc)
         return
     pytest.fail("the outage was swallowed entirely — the call returned normally")
-
-
-# ── the six sites, each with both halves ──────────────────────────────────────────────────────────
 
 
 class TestVectorSearch:
@@ -200,7 +178,7 @@ class TestHybridSearch:
 
 
 class TestBrowseScan:
-    """`run_search`'s filter-only browse leg — a topic facet clicked with no query text."""
+    """The rows `run_search` lists for a filter with no query."""
 
     def _run(self, monkeypatch: pytest.MonkeyPatch, exc: Exception) -> pa.Table:
         monkeypatch.setattr(service, "resolve_target", lambda _handle, _table=None: _target(exc))

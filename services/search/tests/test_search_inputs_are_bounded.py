@@ -1,26 +1,4 @@
-"""The search spec accepted an unbounded query string, and its cache missed on every variation.
-
-The two halves of the `/search` finding that the rate limiter does not address.
-A limiter bounds how OFTEN the work happens; these bound how EXPENSIVE one unit of it is, and whether
-the second identical request pays again.
-
-UNBOUNDED INPUT. `q` and `q_vec` were bare `str = ""`. Both reach a GPU embedding forward pass, and
-`q` also reaches the FTS engine — so a multi-megabyte query string is one request that costs orders
-of magnitude more than a normal one, under whatever the rate limit permits. `n`, `rerank_n`,
-`fuzziness` and `weight` are all bounded already; the two free-text fields, which are the ones that
-drive the model, were not.
-
-REJECT rather than clamp, and that is a deliberate departure from the neighbours. `_clamp_n` exists
-because the frontend's "load more" legitimately raises `n` past 100 and should not error. There is no
-equivalent story for a 10 MB query: truncating it silently would return results for a query the
-caller did not ask, which is worse than a 422 naming the limit.
-
-UNBOUNDED CACHE CARDINALITY. `cache.md`: cache "only for keys with bounded cardinality and high
-hit-rate". A raw free-text `q` has neither — `q="cat"`, `q="cat "` and `q="Cat"` are three keys for
-one question, so a caller varying whitespace or case never hits and every request is a fresh GPU
-pass. Normalizing the key is what makes the cache a cache; it does NOT change what the search reads,
-only which requests share an entry.
-"""
+"""The query text has a longest length, and an answer's key overlooks only its spacing."""
 
 from __future__ import annotations
 
@@ -41,8 +19,6 @@ class TestTheQueryStringIsBounded:
 
 
 class TestTheCacheKeyIsNormalized:
-    """A cache whose key varies with noise the search does not care about is a free miss generator."""
-
     def _hash(self, q: str) -> str:
         return normalized_query(SearchSpec(q=q).q)
 
@@ -50,21 +26,13 @@ class TestTheCacheKeyIsNormalized:
         assert self._hash("harbour") == self._hash("  harbour  ")
 
     def test_GENUINELY_different_queries_do_not_collide(self) -> None:
-        """The bound in the other direction, and the more important one: normalizing must not serve
-        one query's results for another."""
         assert self._hash("harbour") != self._hash("harbor")
         assert self._hash("the harbour") != self._hash("harbour the")
-        # An embedder, a reranker and a case-sensitive full-text index answer these apart.
+        # An embedder, a reranker and a case-sensitive index tell these apart.
         assert self._hash("Apple") != self._hash("apple")
 
     def test_normalization_does_not_change_what_is_SEARCHED(self) -> None:
-        """Only the cache KEY collapses internal spacing. The spec still carries it.
-
-        Surrounding whitespace is a separate, PRE-EXISTING concern: `_strip` on the model has always
-        trimmed it, so the handlers' empty-input short-circuit and `q_vec`'s fall-back-to-`q`
-        contract hold. What the key adds is internal runs — and those must NOT be folded
-        into `spec.q`, because that text reaches the FTS engine where the analyzer can care.
-        """
+        """The model trims the text's ends, and only the key collapses the spacing inside it."""
         spec = SearchSpec(q="  The   Harbour  ")
 
         assert spec.q == "The   Harbour", "the model stopped stripping, or started over-normalizing"

@@ -1,10 +1,7 @@
-"""What a search's hits are keyed by in the pod's kept answers (`workbench.lancekit.answers`).
+"""The key a search's hits are kept under: the tables it reads at their versions, and the question.
 
-A search's hits are a function of the tables it reads at their versions (the selected search's row table, its full-text
-table and its vector tables, and the document and caption tables its hits are completed from) and of the question: the
-search's knobs, its filters, an uploaded image, and the model endpoints its query is embedded and reranked by. Each table
-is opened as the caller to read its version, which is the request's own authorization: a caller the catalog refuses gets
-that refusal before any kept answer is reached (`workbench.lancekit.answers.keyed_reads`).
+Each table is opened as the caller to read its version, so a caller the catalog refuses is refused before any kept
+answer is reached.
 """
 
 from __future__ import annotations
@@ -28,10 +25,10 @@ if TYPE_CHECKING:
 
 
 def searched_tables(handle: DatasetHandle, table: str | None) -> list[str] | None:
-    """Every table the selected search reads or completes its hits from (`search.services.target.resolve_target`): a
-    commit to any of them changes what it answers. ``None`` where they cannot all be named: an unknown search
-    (`resolve_target` refuses it), or a table the declaration names that the dataset was not found to hold when it was
-    opened. An answer whose tables are not all identified is not kept: its key could not tell what it read."""
+    """Every table whose next commit may change what this search answers, or ``None`` where they cannot all be named.
+
+    ``None`` stands for a search the dataset does not declare, and for a declared table the dataset was not found to hold.
+    """
     declared = handle.declared
     search = declared.search_named(table)
     if search is None:
@@ -47,16 +44,17 @@ def searched_tables(handle: DatasetHandle, table: str | None) -> list[str] | Non
 
 
 def normalized_query(text: str) -> str:
-    """The question with runs of whitespace collapsed: ``"cat"`` and ``" cat "`` are one key. Case is kept: an
-    embedder, a reranker and a case-sensitive full-text index each answer ``"Apple"`` and ``"apple"`` apart. Only the key
-    is collapsed; the engine is asked the caller's own text."""
+    """``text`` with its runs of whitespace collapsed, for the key alone: the search is asked the caller's own text.
+
+    Case is kept, since an embedder, a reranker and a case-sensitive index answer "Apple" and "apple" apart.
+    """
     return " ".join(text.split())
 
 
 def search_request(
     settings: MediaSettings, handle: DatasetHandle, spec: SearchSpec, filters: Mapping[str, str] | None, image_bytes: bytes | None
 ) -> dict[str, object]:
-    """Every part of a search's question its hits depend on."""
+    """Every part of the question the hits depend on."""
     search = handle.declared.search_named(spec.table)
     return {
         "search": search.name if search is not None else None,
@@ -73,8 +71,7 @@ def search_request(
         "prefilter": spec.prefilter,
         "filters": dict(sorted((filters or {}).items())),
         "image": hashlib.sha256(image_bytes).hexdigest() if image_bytes else None,
-        # The model each endpoint serves, as the clients name it: a model configured otherwise is another key. A model
-        # swapped behind the same endpoint under the same name is not seen here.
+        # A model replaced behind the same endpoint under the same name gives the same key, so older answers are still served.
         "models": [settings.embed_url, EMBED_MODEL, settings.rerank_url, RERANK_MODEL],
     }
 
@@ -82,9 +79,10 @@ def search_request(
 def search_key(
     settings: MediaSettings, handle: DatasetHandle, spec: SearchSpec, filters: Mapping[str, str] | None, image_bytes: bytes | None
 ) -> AnswerKey | None:
-    """The key the hits of this search are kept and tagged under, read as the caller; ``None`` where a filter depends on
-    the moment it runs, where its tables cannot all be named (:func:`searched_tables`), or where the catalog could not be
-    asked about a table: each is run, and kept nowhere.
+    """The key of this search's hits, read as the caller, or ``None`` where they must not be kept.
+
+    They are not kept where a filter depends on the moment it runs, where a table cannot be named
+    (:func:`searched_tables`), and where the catalog could not be asked about one.
 
     Raises:
         DomainError: The catalog or the source refuses the caller a table the search reads.

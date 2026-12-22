@@ -1,13 +1,4 @@
-"""Search-group dependency wrappers — the seam between the app and the router.
-
-The search group owns its own client deps (per §4.4 each router group carries
-its own state deps); only :data:`~workbench.media.deps.StateDep` is shared, since the
-per-app :class:`~workbench.media.state.AppState` is the one composition-level resource.
-The embedder/reranker deps hand back *zero-arg getters* (bound to that state)
-so the search service keeps its ``Callable[[], Client]`` signature and connects
-lazily on first use. Tests can override any of these via
-``app.dependency_overrides``.
-"""
+"""The model clients a search route is given."""
 
 from __future__ import annotations
 
@@ -28,12 +19,12 @@ __all__ = ["EmbedderFactoryDep", "RerankerFactoryDep", "StateDep", "get_embedder
 
 
 def get_embedder(state: StateDep) -> Callable[[], EmbeddingClient]:
-    """A zero-arg getter that lazily connects (then caches) the embedding client."""
+    """A getter that makes the embedding client on its first call and answers the same one after."""
     return lambda: ensure_embedder(state)
 
 
 def get_reranker(state: StateDep) -> Callable[[], VLLMReranker]:
-    """A zero-arg getter that lazily connects (then caches) the reranker client."""
+    """A getter that makes the reranker client on its first call and answers the same one after."""
     return lambda: ensure_reranker(state)
 
 

@@ -1,11 +1,4 @@
-"""An `all` search (`GET /api/search?mode=all`) ranks what its legs found by the one reciprocal-rank fusion a search across
-several datasets uses (`search.services.fuse`), and says so with each row's fused score.
-
-Driven through the real search app over a real table on the ``dir`` catalog, with a full-text index on its text and a
-vector column its descriptor declares; the query's embedding comes from a stand-in encoder, since no model runs here.
-Two rows tie: each is first in one leg and second in the other. The tie goes to the one the keyword leg put first, the
-better leg-order answer for a person, and not to whichever id sorts first.
-"""
+"""An ``all`` search fuses its legs by rank, and gives a tie to the hit that the keyword leg put first."""
 
 from __future__ import annotations
 
@@ -36,7 +29,7 @@ _DESCRIPTOR = {
 
 
 class _Encoder:
-    """Embeds every query as the same unit vector, so the vector leg ranks by each row's own vector."""
+    """Embeds every query as one unit vector, so the vector leg ranks by the rows' own vectors."""
 
     def embed_text(self, texts: list[str], *, dim: int, deadline: Deadline) -> np.ndarray:
         return np.array([[1.0, 0.0] for _ in texts], dtype=np.float32)
@@ -48,8 +41,8 @@ class _Encoder:
 def test_an_all_search_fuses_its_legs_and_a_tie_goes_to_the_keyword_legs_first(tmp_path: Path) -> None:
     rows = pa.table(
         {
-            # The keyword leg ranks `zeta` first (the word twice), then `alpha`; the vector leg ranks `alpha` first (its
-            # vector is the query's), then `zeta`; `other` matches no keyword and is last of the vector leg.
+            # By keyword ``zeta`` is first, with the word twice, and ``alpha`` second. By vector ``alpha`` is first and
+            # ``zeta`` second. ``other`` is found by vector alone.
             "doc_id": ["zeta", "alpha", "other"],
             "text": ["harbour harbour", "harbour and the long road to the sea", "a cart"],
             "vec": pa.array([[0.6, 0.8], [1.0, 0.0], [-1.0, 0.0]], pa.list_(pa.float32(), 2)),

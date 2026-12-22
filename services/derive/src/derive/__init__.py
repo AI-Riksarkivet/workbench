@@ -1,2 +1,1 @@
-"""`derive`: what a stored media cell shows, derived from bytes read through the viewer's signed media door by a
-workload that holds no grant (ADR 0043)."""
+"""Derive the waveform and the spectrogram of one stored recording at a time."""

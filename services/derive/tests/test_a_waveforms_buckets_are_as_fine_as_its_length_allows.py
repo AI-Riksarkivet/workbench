@@ -1,23 +1,7 @@
-"""A waveform's buckets are as fine as its length allows, and each lies at the time the media plays its samples at.
+"""A waveform's buckets are as fine as its length allows, and each lies where a media element plays its samples.
 
-Driven through the real viewer and `derive` on their own sockets (`tests.derive_service`) over a documents table on the
-``dir`` catalog, each recording generated here and asked for at the viewer's ``/peaks`` door.
-
-THE BUCKET SIZE. The buckets are all a person can see of the sound however far they zoom in. `derive` gives each
-recording the fewest whole samples a bucket that keep it, and a second more than its header says, within 360,000
-buckets, and never under a millisecond's: six seconds get a thousand buckets a second (980 at 44.1 kHz, whose
-millisecond is 45 whole samples, never 44), an hour just under the hundred, and a longer recording fewer, under the
-same cap. The second is room for a header that understates: made buckets fold only in pairs, so a recording half a
-second longer than a header exact to the bucket would otherwise get half the buckets.
-
-THE TIME. Bucket 0 is 0 on the media's own clock, the time a media element's ``currentTime`` counts. Measured
-2026-12-11 in the browser suite's Chromium (159) with files generated as here: sound whose every stream starts 2 s in
-is heard from ``currentTime`` 2 in MP4, WebM and Ogg alike, and a film's soundtrack that starts 2 s in is heard from 2;
-sound stamped after a hole is heard straight after what preceded it. So the answer is silent up to the sound's first
-frame and reads no later stamp: a frame stamped ten hours after a second of sound follows that second, and a
-recording whose first frame is stamped ten hours in is silence up to the four hours a decode covers, cut by length.
-
-A stream that names no sample rate has no bucket edges to state, and is refused as unreadable.
+Chromium 159 plays such files so (2026-12-11): a stream that starts late is heard from its first frame's stamp, and
+sound stamped after a hole is heard straight after what came before it.
 """
 
 from __future__ import annotations
@@ -45,12 +29,12 @@ from tests.media_catalog import lakehouse_dir, write_table
 from tests.openbao import WorkbenchStore
 
 
-#: The most buckets an answer carries (`workbench.derived_media.MAX_BUCKETS`), as the door's contract states it.
+#: The most buckets an answer carries, `workbench.derived_media.MAX_BUCKETS`.
 _CAP = 360_000
 
 
 def _wav(seconds: int, rate: int) -> bytes:
-    """``seconds`` of a steady level at ``rate``, mono 8-bit: its length is all a bucket size is chosen from."""
+    """``seconds`` of a steady level at ``rate``, as a mono 8-bit WAV."""
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as out:
         out.setnchannels(1)
@@ -61,8 +45,7 @@ def _wav(seconds: int, rate: int) -> bytes:
 
 
 def _film_whose_sound_starts_late() -> bytes:
-    """Six seconds of picture from 0 in Matroska, and 8 kHz sound of a steady level stamped 2 s to 3 s and 4 s to 5 s:
-    nothing before the first stretch, and no packet between the two."""
+    """Six seconds of picture whose sound is stamped from 2 s to 3 s and from 4 s to 5 s, with no packet between."""
     out = io.BytesIO()
     with av.open(out, mode="w", format="matroska") as container:
         video = container.add_stream("ffv1", rate=25)
@@ -85,8 +68,7 @@ def _film_whose_sound_starts_late() -> bytes:
 
 
 def _sound(container_format: str, codec: str, rate: int, stretches: list[tuple[float, float]]) -> bytes:
-    """Sound alone in ``container_format``: a 1 kHz tone over each ``(stamped at, lasting)`` stretch of seconds, and
-    no packet between them."""
+    """A 1 kHz tone over each ``(stamped at, lasting)`` stretch, in seconds, with no packet between the stretches."""
     out = io.BytesIO()
     with av.open(out, mode="w", format=container_format) as container:
         stream = container.add_stream(codec, rate=rate, layout="mono")
@@ -109,24 +91,24 @@ def _sound(container_format: str, codec: str, rate: int, stretches: list[tuple[f
 
 
 def _rewritten(data: bytes, element: bytes, value: float) -> bytes:
-    """A Matroska file with the 8-byte float after ``element``'s id and size set to ``value``."""
+    """``data``, a Matroska file, with the 8-byte float that follows ``element`` set to ``value``."""
     at = data.index(element)
     return data[: at + len(element)] + struct.pack(">d", value) + data[at + len(element) + 8 :]
 
 
-#: Matroska's Segment Info Duration (in milliseconds) and a track's SamplingFrequency, each an 8-byte float.
+#: The id and size of Matroska's Duration, a float in milliseconds, and of a track's SamplingFrequency.
 _DURATION, _SAMPLING_FREQUENCY = b"\x44\x89\x88", b"\xb5\x88"
 _TEN_HOURS = 36_000.0
 
 
 @pytest.fixture(scope="module")
 def recordings() -> dict[str, bytes]:
-    # 2 kHz keeps an hour to 7 MB; the rule reads the length and the rate, whatever they are.
+    # At 2 kHz an hour is 7 MB.
     return {
         "clip": _wav(6, 8_000),
         "cd": _wav(6, 44_100),
         "hour": _wav(3_600, 2_000),
-        # 720.5 s at 1 kHz under a header saying 720 s, which is exactly two samples a bucket.
+        # 720.5 s at 1 kHz, whose header says 720 s.
         "understated": _rewritten(_sound("matroska", "pcm_s16le", 1_000, [(0.0, 720.5)]), _DURATION, 720_000.0),
         "late": _film_whose_sound_starts_late(),
         "late-mp4": _sound("mp4", "aac", 48_000, [(2.0, 1.0)]),
@@ -155,7 +137,7 @@ def _waveform(client: httpx.Client, doc: str) -> dict[str, Any]:
 
 
 def _heard(answer: dict[str, Any]) -> list[tuple[float, float]]:
-    """The stretches of the answer whose positive peak is above its floor, in seconds, each rounded to a hundredth."""
+    """The stretches whose positive peak is above the answer's floor, in seconds to a hundredth."""
     levels = np.frombuffer(answer["levels"], dtype=np.uint8).reshape(-1, 3)[:, 1] > 0
     edges = np.flatnonzero(np.diff(np.concatenate(([False], levels, [False])).astype(np.int8)))
     seconds = answer["samples_per_bucket"] / answer["sample_rate"]
@@ -165,14 +147,13 @@ def _heard(answer: dict[str, Any]) -> list[tuple[float, float]]:
 @pytest.mark.parametrize(
     ("doc", "sample_rate", "samples_per_bucket", "buckets"),
     [
-        # A millisecond of whole samples, the finest there is: 1,000 buckets a second.
+        # A millisecond of samples, the finest a bucket gets.
         pytest.param("clip", 8_000, 8, 6_000, id="six-seconds"),
-        # 44.1 samples a millisecond: 45 a bucket, so no bucket is under a millisecond (44 would be).
+        # 44.1 samples a millisecond, and 44 would be under one.
         pytest.param("cd", 44_100, 45, 5_880, id="six-seconds-at-44.1-kHz"),
-        # 7,200,000 samples and a second's 2,000 more in 360,000 buckets: 21 samples each, 95 buckets a second.
+        # 7,200,000 samples, and room for a second's 2,000 more.
         pytest.param("hour", 2_000, 21, 342_858, id="an-hour"),
-        # The header's 720,000 samples are 2 a bucket exactly; with the second's room 3, which hold the 720,500 there
-        # are, where buckets of 2 would be folded to 4.
+        # Two a bucket would hold the header's 720,000 samples exactly, and be folded to four by the 720,500 there are.
         pytest.param("understated", 1_000, 3, 240_167, id="half-a-second-more-than-its-header-says"),
     ],
 )
@@ -188,7 +169,7 @@ def test_a_recording_gets_the_finest_buckets_that_keep_it_within_the_cap(
 def test_a_films_soundtrack_is_silent_until_its_first_frame_and_then_heard_without_a_hole(client: httpx.Client) -> None:
     answer = _waveform(client, "late")
 
-    # The second stretch is stamped 4 s to 5 s and heard from 3 s, straight after the first, as a player plays it.
+    # The stretch stamped from 4 s is heard from 3 s.
     assert (answer["duration"], answer["decoded"], _heard(answer)) == (6.0, 4.0, [(2.0, 4.0)])
 
 
@@ -197,7 +178,7 @@ def test_sound_alone_whose_stream_starts_late_is_heard_at_the_time_its_player_co
     answer = _waveform(client, doc)
 
     [(begins, ends)] = _heard(answer)
-    # An encoder's own lead-in and tail are a few hundredths: AAC's first frame is stamped 21 ms before the tone.
+    # An encoder adds a few hundredths of its own: AAC's first frame is stamped 21 ms before the tone.
     assert (begins, ends, answer["duration"], answer["decoded"], answer["cut"]) == (
         pytest.approx(2.0, abs=0.03),
         pytest.approx(3.0, abs=0.03),
@@ -210,8 +191,7 @@ def test_sound_alone_whose_stream_starts_late_is_heard_at_the_time_its_player_co
 def test_a_frame_stamped_hours_after_the_sound_before_it_follows_that_sound(client: httpx.Client) -> None:
     answer = _waveform(client, "stamped-far")
 
-    # The header's length is the stamp's, as a player's time line is; the sound is the 1.125 s there is, in the 29
-    # buckets of 321 samples a header of that length gets.
+    # The length is the last stamp's. The 1.125 s of sound fill 29 buckets of 321 samples, hence 1.16.
     assert (answer["duration"], answer["decoded"], _heard(answer), answer["cut"]) == (_TEN_HOURS + 0.125, 1.125, [(0.0, 1.16)], None)
 
 

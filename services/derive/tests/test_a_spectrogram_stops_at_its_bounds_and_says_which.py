@@ -1,13 +1,4 @@
-"""A spectrogram's build is bounded as the waveform's is, and an answer cut short says which bound stopped it.
-
-`derive.spectrogram` reads a cell as FFmpeg streams it; what a build may read (bytes), decode (seconds) and spend (time)
-is bounded, and the coarse build and a finer tile each name the bound that cut them, so the strip can say the picture is
-partial. Each case lowers the bytes or the seconds below a three-second WAV (the deadline is lowered under a finer tile and
-the long recording); and each lowers one below a recording long enough that its header names a
-coarse level past the base (700 s at 8 kHz, 70,000 base columns, past the 16,384 a coarse level holds), whose build cut
-early decodes fewer columns than that level needs and still answers what it read. A recording longer than its header
-says keeps its coarse level within its bound all the same: its columns are joined in pairs as they pass it.
-"""
+"""A spectrogram is built within bounds on bytes, seconds and time, and names the one that cut it short."""
 
 from __future__ import annotations
 
@@ -74,14 +65,15 @@ def test_a_long_recording_cut_early_answers_its_coarse_level_and_the_levels_abov
 
     answer = spectrogram.coarse_of(_wav(700.0, 8_000))
 
-    # The coarse level the header asked for is kept, and the levels run on past it however few columns were read; the
-    # answer is a valid spectrogram (`workbench.derived_media.Spectrogram` validates it as it is made).
+    # The header's 700 s put the coarse level at 3, where it stays however few columns were read.
     assert (answer.cut, answer.coarse_level, answer.levels > answer.coarse_level, answer.decoded < 700.0) == (cut, 3, True, True)
 
 
 def _recorded(seconds: int, said: float | None, click: float, rate: int) -> bytes:
-    """``seconds`` of a 1 kHz tone with a click at ``click`` s as PCM in Matroska, under a header saying ``said`` s
-    (``None``: as written)."""
+    """``seconds`` of a 1 kHz tone with a click at ``click`` s, in Matroska whose header says it lasts ``said`` s.
+
+    ``None`` leaves the header as it was written.
+    """
     sound = 0.3 * np.sin(2 * np.pi * 1_000 * np.arange(seconds * rate) / rate)
     sound[round(click * rate)] = 0.99
     out = io.BytesIO()
@@ -101,21 +93,18 @@ def _recorded(seconds: int, said: float | None, click: float, rate: int) -> byte
     data = out.getvalue()
     if said is None:
         return data
-    # Matroska's Segment Info Duration, in milliseconds, an 8-byte float.
+    # Matroska's Duration, an 8-byte float in milliseconds.
     at = data.index(b"\x44\x89\x88") + 3
     return data[:at] + struct.pack(">d", said * 1_000) + data[at + 8 :]
 
 
-#: The click's time: base column 16,646's middle sample at 11,025 Hz.
+#: The middle of base column 16,646 at 11,025 Hz, in seconds.
 _CLICK = 1_847_761 / 11_025
 
 
 def test_a_recording_longer_than_its_header_says_is_joined_into_the_next_level_as_its_true_length_would_be() -> None:
-    # 200 s at 11,025 Hz (111 samples a base column) under a header saying 100: the header's 9,933 base columns are
-    # coarse at the base level, the 19,865 read are not, so once 16,384 are made they are joined in pairs (an odd one
-    # left waiting for its pair) and every later column is two base columns long: the same columns as a build that knew
-    # the length from the start, which builds level 1 directly. The click is in base column 16,646 (1,847,761 / 111),
-    # the one left waiting for its pair when they are joined.
+    # The header's 100 s are 9,933 base columns, which the base level has room for, and the 200 s there are 19,865, past the
+    # 16,384 it holds. So they are joined in pairs on the way, into the columns that a build told the length makes directly.
     honest = spectrogram.coarse_of(io.BytesIO(_recorded(200, None, click=_CLICK, rate=11_025)))
     understated = spectrogram.coarse_of(io.BytesIO(_recorded(200, 100.0, click=_CLICK, rate=11_025)))
 

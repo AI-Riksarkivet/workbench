@@ -1,1 +1,1 @@
-"""Import from the specific module — this package has no barrel."""
+"""What a search does, apart from HTTP."""

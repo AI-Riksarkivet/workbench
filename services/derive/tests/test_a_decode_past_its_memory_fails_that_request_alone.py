@@ -1,11 +1,4 @@
-"""A decode that needs more memory than `derive` gives one decode fails that one request, saying so, and nothing else stops.
-
-Each decode runs in a process of its own under an address-space limit (`derive.decode`), so the allocation past it fails
-inside that process and `derive` answers that request 422 with the reason, while the kernel kills nothing: the next
-decode answers, and so does the viewer. Driven through the real viewer and `derive` on their sockets
-(`tests.derive_service`), `derive` giving each decode 400 MiB (`conftest.DECODE_CAP`): the heavy recording's waveform fails with the limit named,
-then the light one's is answered, and the viewer goes on listing its datasets.
-"""
+"""A decode that needs more memory than one may map fails its own request, and nothing else."""
 
 from __future__ import annotations
 
@@ -35,5 +28,5 @@ def test_a_decode_past_its_memory_fails_with_the_reason_and_the_next_request_is_
     )
     assert (light.status_code, read_table(light).to_pylist()[0]["decoded"]) == (200, 1.0)
     assert listed.status_code == 200
-    # Each decode's process was spawned, not forked from the serving process, so no at-fork hook ran in a copy of it.
+    # A child forked by the serving process would have written this file, so each decode's process was spawned.
     assert not pair.forked.exists(), pair.forked.read_text()

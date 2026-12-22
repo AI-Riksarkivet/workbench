@@ -1,11 +1,4 @@
-"""Descriptor → runtime search target: the one place table/column names resolve.
-
-``resolve_target`` turns a :class:`~workbench.lancekit.registry.DatasetHandle`
-into a :class:`SearchTarget` holding the opened Lance handles plus every name
-the retrieval modules need (key fields, hit projection, bindings). Nothing
-downstream of this module reads the descriptor, so the "all corpus knowledge
-flows from the descriptor" rule (§4.4) is enforced structurally.
-"""
+"""What one search reads: the tables, columns and bindings its dataset's descriptor names, opened and resolved."""
 
 from __future__ import annotations
 
@@ -27,17 +20,14 @@ from workbench.lancekit.registry import DatasetHandle
 
 logger = logging.getLogger(__name__)
 
-# Capability key naming the per-hit word-timing column ("table.column" target).
+# The capability that names a table's word timings, as ``table.column``.
 _ALIGNMENTS_CAPABILITY = "alignments"
 
 
 def hit_columns(declared: Declared, row_info: TableInfo) -> list[str]:
-    """Derive the hit projection for a row table from its declared roles.
+    """The columns a hit is read with: its key, its time bounds and duration, and the declared body, title and metadata.
 
-    Identity keys + time bounds (+ the legacy ``duration`` convenience column)
-    + display body/title/metadata fields — deduped, and intersected with the
-    table's live columns so a declared-but-absent display field can never break
-    a ``select``.
+    Only columns the table holds are named, so a declared one it lacks does not fail the read.
     """
     display = declared.display
     wanted: list[str] = list(declared.identity.key_fields)
@@ -58,21 +48,13 @@ def hit_columns(declared: Declared, row_info: TableInfo) -> list[str]:
 
 
 class SearchTarget(BaseModel):
-    """Everything the retrieval modules need, resolved once per request.
-
-    The lancedb/lance handles aren't Pydantic-validatable, hence
-    ``arbitrary_types_allowed`` and the ``Any`` slots.
-    """
+    """The opened tables of one search, with the names and bindings its legs read them by."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
-    #: WHERE this hit set came from, stamped onto every row. A hit that does not name its own origin
-    #: cannot be rendered once results from two corpora share a list: display fields, media kind and
-    #: capabilities are all per-(dataset, table), so the reader would have to assume one — and the
-    #: assumption is invisible in the rows.
+    #: Stamped on every hit, since hits of several datasets may share one list.
     dataset_id: str
-    #: The DECLARED search name (`Declared.searches[].name`), not the Lance table. It is what
-    #: `?table=` carries, so it is what a link back to this hit must say.
+    #: The search's declared name, as ``?table=`` takes it; ``row_table_name`` is the Lance table's.
     table_name: str
     row_table_name: str
     key_fields: list[str]
@@ -81,39 +63,32 @@ class SearchTarget(BaseModel):
     topic_columns: list[str]
     fts: FtsBinding | None
     vectors: dict[str, VectorBinding]
-    # Column popped into each hit's ``alignments`` (None when the capability is
-    # absent or points off the row table — hits then carry ``alignments: []``).
+    #: The row table's word timings, answered as ``alignments`` where a hit carries them.
     alignments_column: str | None
-    # Text column standing in for the scene vector's space (the frame caption);
-    # attached to every hit for the list/table views.
+    #: The frame caption attached to every hit.
     caption_column: str | None
-    # The display body column — what the cross-encoder reranker scores.
+    #: The text the cross-encoder scores a hit by.
     body_column: str | None
-    #: The declared titles and details only the document table holds (`workbench.lancekit.document_fields`), joined onto
-    #: every hit from ``documents``, the document table's dataset; none, and no dataset, where there are none.
+    #: The declared titles and details that only the document table, ``documents``, holds.
     document_fields: list[str] = []
-    #: The key a hit names its document by (`Identity.doc_key`).
     doc_key: str = ""
     documents: Any = None  # lance.LanceDataset
     row_tbl: Any  # lancedb sync Table
-    #: The row table as a Lance dataset at the version ``row_tbl`` is pinned at, on the caller's lance session
-    #: (`workbench.lancekit.registry.DatasetHandle.pinned`).
+    #: ``row_tbl`` as a Lance dataset, at the same version.
     row_ds: Any
-    tables: dict[str, Any]  # opened lancedb Tables for every vector-binding table
-    #: Each of ``tables`` as a Lance dataset at the version its table is pinned at, on the caller's lance session.
+    tables: dict[str, Any]  # lancedb tables, the row table's and each vector binding's that opened
+    #: ``tables`` as Lance datasets, at the same versions.
     datasets: dict[str, Any] = {}
 
     def table_for(self, name: str) -> Any | None:
         return self.tables.get(name)
 
     def binding(self, mode: str) -> VectorBinding | None:
-        """The vector binding declared under ``mode`` (a vector-space key), or
-        None. ``str`` so any declared embedding key resolves, not just the named
-        roles — ``SearchMode`` members are strings, so they still work."""
+        """The vector space declared under the key ``mode``, or ``None``."""
         return self.vectors.get(str(mode))
 
     def caption_dataset(self) -> Any | None:
-        """The frame table carrying ``caption_column``, as its pinned Lance dataset, or None."""
+        """The table that holds ``caption_column``, or ``None`` where it did not open."""
         scene = self.vectors.get(SearchMode.SCENE.value)
         if scene is None or not scene.caption_source:
             return None
@@ -121,16 +96,14 @@ class SearchTarget(BaseModel):
 
 
 def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTarget:
-    """Open the search tables named by ``handle``'s descriptor.
+    """Open the tables that one of the dataset's declared searches reads.
 
-    ``table`` selects one of the corpus's DECLARED searchable tables by name; ``None`` takes the
-    default (the first declared). A corpus may declare several — see ``Declared.searches``.
+    ``table`` names the search; ``None`` takes the first declared. A vector table that fails to open is logged and left out,
+    so its modes find nothing. A document table that fails to open is logged too, and costs the hits its fields.
 
-    Raises :class:`ValidationError` (HTTP 400) when the dataset declares no search block, or when
-    ``table`` names one it does not declare. Both are client addressing errors, not server faults —
-    and the second must NOT fall back to the default: answering from a different table than the one
-    asked for is a wrong answer, not a lenient one, and it would be invisible in the results.
-    A vector-binding table that fails to open degrades that leg to empty instead of failing every mode.
+    Raises:
+        ValidationError: The dataset declares no search, or none of that name, or its row table is not in the catalog.
+        VersionGoneError: The read names a version that a table does not hold any more.
     """
     declared = handle.declared
     search = declared.search_named(table)
@@ -140,10 +113,7 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
             raise ValidationError(f"dataset declares no searchable table {table!r} — declared: {known}")
         raise ValidationError("dataset has no search bindings")
 
-    # Open FIRST, then consult the cached descriptor: the open is ground truth,
-    # and syncing it into the cache heals the stale-handle race (a row table
-    # rebuilt or created after the dataset was first opened). Only a table the
-    # catalog does not hold maps to 400 — a catalog or store outage keeps its own status.
+    # Opened first, since the cached descriptor may describe an earlier version: the open's own facts replace it.
     try:
         row_tbl, row_ds = handle.pinned(search.row_table)
     except NotFoundError as e:
@@ -158,9 +128,7 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
         try:
             tables[binding.table], datasets[binding.table] = handle.pinned(binding.table)
         except VersionGoneError:
-            # The versions the read names are no leg's to drop: the whole read is at them, or refused. Met here only
-            # where the answer's key could not be made (`answer_keys.search_key`: the catalog did not answer then), since
-            # the key opens every table first.
+            # A version that is gone is the caller's to know of, never a leg to leave out.
             raise
         except Exception:
             logger.warning("vector-binding table %s failed to open", binding.table, exc_info=True)
@@ -168,11 +136,8 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
     alignments_column: str | None = None
     alignments_ref = declared.capabilities.get(_ALIGNMENTS_CAPABILITY)
     if alignments_ref:
-        # NOT `table`: that parameter is the searchable table the CALLER selected, and rebinding it
-        # here left one name meaning two different things in one function.
         alignments_table, _, column = alignments_ref.partition(".")
-        # Only a row-table column can ride on hits; a foreign-table target would
-        # make the pop strip an unrelated same-named hit field.
+        # A hit carries only the row table's columns.
         if column and alignments_table == search.row_table:
             alignments_column = column
 
@@ -185,7 +150,6 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
         except VersionGoneError:
             raise
         except Exception:
-            # Decoration: the hits are whole without it, so a document table that fails to open costs these fields only.
             logger.warning("document table %s failed to open", declared.document.table, exc_info=True)
             document_fields = []
 

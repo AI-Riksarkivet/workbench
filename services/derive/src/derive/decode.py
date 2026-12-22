@@ -1,16 +1,10 @@
-"""One decode, in a process of its own under an address-space limit: ``python -m derive.decode <address bytes>``.
+"""One decode in a process of its own, under an address-space limit: ``python -m derive.decode <address bytes>``.
 
-THE LIMIT IS THE PROCESS'S, SO A DECODE THAT NEEDS MORE FAILS ITSELF. The serving process starts one of these per
-request (`derive.decodes`) with its limit as its one argument and hands it a :class:`DecodeJob` on stdin. The first thing
-it does is cap its own address space (``RLIMIT_AS``) at that limit, before it reads the job or loads FFmpeg, so every
-mapping after it (FFmpeg's buffers, numpy's arrays, a decoder thread's stack) is counted. An allocation past the cap fails inside this process: FFmpeg answers
-``ENOMEM``, which PyAV raises as a ``MemoryError``, as numpy does, and this process says so in its
-:class:`DecodeOutcome` and ends. The container's memory limit is never reached (`derive.config`: every decode at its
-whole cap beside the serving process fits under it), so the kernel kills nothing, and the serving process, and every
-other decode, go on.
+The process reads a :class:`DecodeJob` as JSON from stdin and writes one :class:`DecodeOutcome` as JSON to stdout.
 
-It writes exactly one :class:`DecodeOutcome` as JSON to stdout. Anything else (a crash in a decoder, a signal) is read
-by the serving process as the decode having ended without an answer.
+It caps its own address space (``RLIMIT_AS``) before it reads the job or loads FFmpeg, so everything the decode maps
+counts, and a decode that needs more fails here and says so. That is why FFmpeg, and the modules that load it, are
+imported inside functions.
 """
 
 from __future__ import annotations
@@ -30,17 +24,16 @@ class DecodeJob(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: The media door and the link's token: the one cell this decode reads.
+    #: The cell's address: the media door, and the link's token.
     url: str
-    #: The waveform, the spectrogram's coarse levels, or one tile of a finer level (``level`` and ``tile``).
+    #: ``level`` and ``tile`` are read only where this is ``tile``.
     make: Derived = "peaks"
     level: int = Field(default=0, ge=0, lt=MAX_SPECTRUM_LEVELS)
     tile: int = Field(default=0, ge=0, le=MAX_TILE)
 
 
 class DecodeOutcome(BaseModel):
-    """Exactly one of: what was made, the door's refusal, why the media could not be decoded, or that it needed more
-    memory than the decode may map."""
+    """What came of a decode, in exactly one field: what it made, or why it made nothing."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -64,7 +57,7 @@ def _made(job: DecodeJob, cell: RemoteCell) -> DecodeOutcome:
 
 
 def decode(job: DecodeJob) -> DecodeOutcome:
-    """What ``job`` asks of the cell, or why there is none; FFmpeg is loaded here, under the limit already set."""
+    """What ``job`` asks of its cell, or why it cannot be made."""
     import av
 
     try:
@@ -79,8 +72,7 @@ def decode(job: DecodeJob) -> DecodeOutcome:
     except av.FFmpegError as exc:
         return DecodeOutcome(unreadable=str(exc)[:500])
     except ValueError as exc:
-        # PyAV's own refusal of a stream it cannot hand over: measured 2026-12-08 on av 19.0.2, a planar frame of eight
-        # channels raises "plane index 8 out of range for 8 planes" from `AudioFrame.planes`.
+        # PyAV's own refusal of a stream it cannot hand over, such as planar sound of eight channels (19.0.2).
         return DecodeOutcome(unreadable=str(exc)[:500])
 
 

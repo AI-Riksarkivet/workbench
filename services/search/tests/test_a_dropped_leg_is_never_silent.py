@@ -1,30 +1,4 @@
-"""A leg of a search that did not run must say so — no `except Exception: pass`.
-
-Two wholly silent swallows remained, both in the search
-plane, both turning a genuine failure into a normal-looking 200:
-
-  * ``service._search_all``'s FTS leg — ``rankings.append(qb.to_list())`` under a bare
-    ``except Exception: pass``. A store outage, a timeout or a malformed FTS query removed text
-    ranking from a fused ``all`` search and NOTHING recorded it: the caller got vector-only hits
-    presented as the fused answer, and the operator got no line to correlate. The vector legs
-    fifteen lines below logged the identical failure class, so one function disagreed with itself.
-  * ``postprocess.attach_captions`` — ``except Exception: return``, which drops the ``caption`` key
-    off every hit. ABSENCE is already answered by the guard above it
-    (``not hits or frames is None or caption_column not in frames.schema.names``), so the
-    only thing this ``except`` can catch is a genuine fault, rendered as "this corpus has no
-    captions".
-
-The split applied here is the one `frames.py` and `vector.py` already carry
-(:mod:`workbench.lancekit.query_errors`): a failure the REQUEST caused — the marker phrase
-``Invalid user input``, or a domain :class:`ValidationError` a leg's own classifier already
-raised — drops that leg from the fusion and is LOGGED; anything else is the workbench's fault and
-propagates, so an outage is answered as an outage. Dropping every attempted leg is not "no hits"
-either: with nothing left to fuse, ``all`` answers 400 rather than an empty 200.
-
-Captions are the one deliberate difference and it is not a silent one: the hits are already
-complete and correct when the caption scan runs, so a failure there is logged and the search still
-answers — it degrades an enrichment, not the result set.
-"""
+"""A ranking left out of an ``all`` search is logged, and so is a caption read that fails."""
 
 from __future__ import annotations
 
@@ -47,15 +21,16 @@ from workbench.exceptions import ValidationError
 from workbench.lancekit.descriptor import FtsBinding, VectorBinding
 
 
-#: What Lance raises for a malformed caller predicate, verbatim in shape (see `query_errors`).
+#: How pylance (15.0.0) words a filter on a column the table lacks. lancedb (0.42.1) words it otherwise, and without the
+#: phrase `workbench.lancekit.query_errors` looks for.
 CALLER_ERROR = RuntimeError("lance error: Invalid user input: Schema error: No field named nosuch. Valid fields are doc_id, v, body")
 
-#: What an outage looks like: the object store went away mid-scan. Nothing about the request is wrong.
+#: The object store went away in the middle of a read.
 OUTAGE = OSError("connection reset by peer while reading s3://warehouse/corpus.lance")
 
 
 class _Builder:
-    """A lancedb query builder: every chained method returns self, the terminal call answers."""
+    """A lancedb query that answers ``rows``, or raises ``exc``, when it is run."""
 
     def __init__(self, exc: Exception | None, rows: list[dict[str, Any]]) -> None:
         self._exc = exc
@@ -79,11 +54,9 @@ class _Schema:
 
 
 class _Table:
-    """A row table whose FTS and vector legs fail independently.
+    """A row table whose keyword leg and vector leg fail apart from each other.
 
-    ``vector_search`` passes the query vector as a plain list positionally, the FTS legs pass a
-    ``MatchQuery`` — that is the only discriminator either leg gives us, and it is enough to make
-    one leg fail while the other answers.
+    The vector leg passes its query as a list, and the keyword leg passes a ``MatchQuery``.
     """
 
     def __init__(self, *, fts_exc: Exception | None = None, vec_exc: Exception | None = None, rows: list[dict[str, Any]] | None = None) -> None:
@@ -98,7 +71,7 @@ class _Table:
 
 
 class _Vec:
-    """A query vector as an embedder answers it: iterable, and listed by `tolist` like a numpy array."""
+    """A query vector with the two parts of a numpy array that a search uses."""
 
     def tolist(self) -> list[float]:
         return [0.1, 0.2]
@@ -145,22 +118,14 @@ def _ctx(target: SearchTarget) -> service.SearchContext:
 _FTS = FtsBinding(table="chunks", column="body")
 
 
-# ── SITE 1: the fused 'all' search ────────────────────────────────────────────────────────────────
-
-
 class TestTheFtsLegOfAll:
     def test_an_outage_is_not_swallowed(self) -> None:
-        """The finding. A store outage removed text ranking from the fused answer and said nothing;
-        it must reach the global handler as the 500 it is."""
         ctx = _ctx(_target(_Table(fts_exc=OUTAGE), fts=_FTS, vectors={"semantic": _SEMANTIC}))
 
         with pytest.raises(OSError, match="connection reset"):
             service._search_all(ctx)
 
     def test_a_malformed_query_drops_the_leg_and_LOGS_it(self, caplog: pytest.LogCaptureFixture) -> None:
-        """The half that must keep degrading: one unusable leg cannot 400 a fused search. But the
-        drop is recorded, because a caller reading vector-only hits cannot tell that half the search
-        did not run."""
         ctx = _ctx(_target(_Table(fts_exc=CALLER_ERROR), fts=_FTS, vectors={"semantic": _SEMANTIC}))
 
         with caplog.at_level(logging.WARNING, logger="search.services.service"):
@@ -173,16 +138,13 @@ class TestTheFtsLegOfAll:
 
 class TestTheVectorLegsOfAll:
     def test_an_outage_is_not_swallowed(self) -> None:
-        """The same rule, so the two legs of one function agree: `vector_search` re-raises an outage
-        untouched and `_search_all` must not re-swallow it."""
         ctx = _ctx(_target(_Table(vec_exc=OUTAGE), fts=None, vectors={"semantic": _SEMANTIC}))
 
         with pytest.raises(OSError, match="connection reset"):
             service._search_all(ctx)
 
     def test_a_malformed_query_drops_the_leg_and_LOGS_it(self, caplog: pytest.LogCaptureFixture) -> None:
-        """A space the request cannot drive contributes nothing rather than 400ing the fusion —
-        `vector_search` has already classified it as the caller's, so it arrives as ValidationError."""
+        """`vector_search` has made a `ValidationError` of the mistake before the leg is judged."""
         ctx = _ctx(_target(_Table(vec_exc=CALLER_ERROR), fts=_FTS, vectors={"semantic": _SEMANTIC}))
 
         with caplog.at_level(logging.WARNING, logger="search.services.service"):
@@ -194,19 +156,14 @@ class TestTheVectorLegsOfAll:
 
 class TestEveryLegDropped:
     def test_a_fusion_with_nothing_left_to_fuse_is_not_an_empty_200(self, caplog: pytest.LogCaptureFixture) -> None:
-        """`[]` claims 'this corpus has nothing to show you'. When every leg was REJECTED, the true
-        answer is that the query could not be run at all."""
         ctx = _ctx(_target(_Table(fts_exc=CALLER_ERROR, vec_exc=CALLER_ERROR), fts=_FTS, vectors={"semantic": _SEMANTIC}))
 
         with caplog.at_level(logging.WARNING, logger="search.services.service"), pytest.raises(ValidationError):
             service._search_all(ctx)
 
 
-# ── SITE 2: the caption enrichment ────────────────────────────────────────────────────────────────
-
-
 def _frames(root: Path, columns: dict[str, pa.Array] | None = None) -> lance.LanceDataset:
-    """A frame table on a real directory catalog: by default frame 0 of document ``a``, captioned "a cat"."""
+    """A frame table in a directory catalog, by default with a caption for frame 0 of document ``a``."""
     data = pa.table(columns or {"doc_id": ["a", "a"], "frame_idx": pa.array([0, 1], pa.int64()), "caption": ["a cat", "a tail"]})
     return write_table(root, ["acme", "corpus", "frames"], data)
 
@@ -217,9 +174,7 @@ def _hits() -> pa.Table:
 
 class TestAttachCaptions:
     def test_a_failed_scan_is_LOGGED_not_rendered_as_no_captions(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-        """The finding. Absence is answered by the guard above, so this can only be a real fault —
-        and it left no trace at all. Here the frame table carries captions but no ``frame_idx``, so Lance refuses the
-        scan's filter."""
+        """The frame table has captions but no ``frame_idx``, so Lance refuses the scan's filter."""
         frames = _frames(tmp_path, {"doc_id": ["a"], "caption": ["a cat"]})
 
         with caplog.at_level(logging.WARNING, logger="search.services.postprocess"):
@@ -240,8 +195,6 @@ class TestAttachCaptions:
     def test_genuine_ABSENCE_stays_a_silent_no_op(
         self, tmp_path: Path, frame_columns: dict[str, Any] | None, hits: pa.Table, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """The case the docstring sanctions, and the only one that may be silent: a corpus that
-        declares no captions is not a fault, so it must not page anyone."""
         frames = None if frame_columns is None else _frames(tmp_path, frame_columns or None)
         with caplog.at_level(logging.WARNING, logger="search.services.postprocess"):
             hits = attach_captions(frames, hits, caption_column="caption", key_fields=["doc_id"])
@@ -250,7 +203,6 @@ class TestAttachCaptions:
         assert "caption" not in hits.column_names
 
     def test_a_working_scan_still_attaches(self, tmp_path: Path) -> None:
-        """The failure mode that would hide the fix: never attaching also passes the tests above."""
         hits = attach_captions(_frames(tmp_path), _hits(), caption_column="caption", key_fields=["doc_id"])
 
         assert hits.to_pylist()[0]["caption"] == "a cat"

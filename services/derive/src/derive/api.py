@@ -1,9 +1,6 @@
-"""`derive`'s doors: ``POST /api/v1/peaks``, the waveform of the one cell a signed media link names, and
-``POST /api/v1/spectrogram``, that cell's spectrogram (its coarse levels, or one tile of a finer one).
+"""`derive`'s two doors: the waveform of one stored cell, and its spectrogram.
 
-One request, one cell, one decode: no batch, nothing kept. The caller is verified first (`derive.callers`), then the
-cell is read through the viewer's media door on the link alone (`derive.remote`) and decoded in a process of its own
-under its memory limit (`derive.decodes`).
+A request names its cell by a signed media link. Each request decodes its cell anew, and nothing is kept.
 """
 
 from __future__ import annotations
@@ -15,16 +12,18 @@ from derive.decodes import CallerLeft, Decodes
 from workbench.derived_media import PeaksAsked, SpectrogramAsked
 
 
-#: Mounted at the root, at the path it names: the viewer asks this one path whatever prefix the process is started with.
+#: Mounted at the root under its own prefix, so that no ``WORKBENCH_API_PREFIX`` moves the doors.
 router = APIRouter(prefix="/api/v1", tags=["derive"])
 
 
 @router.post("/peaks")
 async def peaks(asked: PeaksAsked, request: Request, caller: Caller) -> Response:
-    """The cell's waveform as :class:`workbench.derived_media.Peaks` JSON; 401 without a token for `derive`'s audience,
-    403 for a subject not admitted or a link the media door refuses (expired, altered, its reader no longer a reader),
-    404 for a cell that holds nothing, 422 for bytes FFmpeg does not decode or a decode past its memory limit (each with
-    its reason), 503 with Retry-After while every decode slot is taken."""
+    """Answer the cell's waveform, as :class:`workbench.derived_media.Peaks`.
+
+    Refused with 401 without a token for `derive`'s audience, with 403 for a caller or a link that is not admitted, with 404
+    for a cell that holds nothing, with 422 for media that does not decode within the memory limit, and with 503 while every
+    decode slot is taken or the media door cannot be read.
+    """
     del caller
     decodes: Decodes = request.app.state.decodes
     try:
@@ -36,8 +35,11 @@ async def peaks(asked: PeaksAsked, request: Request, caller: Caller) -> Response
 
 @router.post("/spectrogram")
 async def spectrogram(asked: SpectrogramAsked, request: Request, caller: Caller) -> Response:
-    """The cell's spectrogram as :class:`workbench.derived_media.Spectrogram` JSON (its coarse levels), or with ``level``
-    and ``tile`` that one tile as :class:`workbench.derived_media.SpectrogramTile`; refused as :func:`peaks` is."""
+    """Answer the cell's spectrogram, as :class:`workbench.derived_media.Spectrogram`: its coarse levels.
+
+    With ``level`` and ``tile`` the answer is that one :class:`workbench.derived_media.SpectrogramTile`. It is refused as
+    :func:`peaks` is.
+    """
     del caller
     decodes: Decodes = request.app.state.decodes
     try:

@@ -1,5 +1,4 @@
-"""Recordings on a ``dir`` catalog, for `derive`'s suites: a light one any decode reads, and a heavy one whose decode needs
-more memory than a light one's (`HEAVY`)."""
+"""Two recordings in a directory catalog, a light one and one whose decode needs more memory than the light one's."""
 
 from __future__ import annotations
 
@@ -16,18 +15,13 @@ from lance import blob_array, blob_field
 from tests.media_catalog import lakehouse_dir, write_table
 
 
-#: The dataset the recordings are in.
 DATASET: Final = "lake~wh$sound"
 #: One second of a 220 Hz tone, mono at 8 kHz.
 LIGHT: Final = (1.0, 8_000, 1)
-#: Five seconds of six channels at 768 kHz: a decode holds four seconds of its planes at once
-#: (`derive.peaks._REDUCE_SECONDS`), and more while it reduces them. Measured 2026-12-09 on aarch64 (the venv's PyAV
-#: 19.0.2, numpy, httpx and `derive.decode` imported first, with `derive.decodes.DECODE_ENVIRONMENT`), the least address
-#: space each decodes under, to 4 MiB: :data:`LIGHT` 228 MiB, this 575 MiB. :data:`DECODE_CAP` sits between them with
-#: more than 170 MiB on each side. Not measured on x86_64: an address-space limit under emulation counts the emulator's
-#: own mappings, so no reading there was taken.
+#: Five seconds of six channels at 768 kHz. The least address space its decode runs in is 572 MiB, and :data:`LIGHT`'s
+#: 228 MiB (PyAV 19.0.2, aarch64, 2026-12-22), with :data:`DECODE_CAP` between them.
 HEAVY: Final = (5.0, 768_000, 6)
-#: The address space `derive`'s memory test gives each decode.
+#: The address space the memory test gives each decode.
 DECODE_CAP: Final = 400 * 1024 * 1024
 
 

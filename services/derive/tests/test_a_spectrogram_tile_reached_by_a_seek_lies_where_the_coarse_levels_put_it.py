@@ -1,15 +1,8 @@
-"""A finer tile, decoded from a seek into the middle of a recording, holds the columns the whole recording's read puts
-there, in every container a recording comes in.
+"""A tile decoded from a seek holds the columns that a read of the whole recording puts there, in each container.
 
-`derive.spectrogram.tile_of` reads only the stretch a tile covers: it seeks to just before it, and places the first
-frame it decodes by that frame's own time. The containers differ in what a seek lands on and how a frame is stamped
-(FLAC and PCM in Matroska stamp each block in milliseconds, Opus in WebM carries a pre-skip, MP3 its encoder's delay),
-so each is written here by PyAV: two minutes of a 1 kHz tone with a click in the middle of base column 10,000 (100.005
-s), which lies in tile 2 of the base level (columns 8,192 to 12,287), past a seek. The tile's columns are the coarse
-build's own (two minutes are coarse at the base level), and the click is in the same column of each. Matroska and WebM
-stamp a frame to the millisecond, so a frame placed by its stamp after a seek may lie up to half a millisecond from where
-the whole read put it, a twentieth of a column: a cell may round a few steps apart, and the tile may hold one column more
-at the recording's end.
+After a seek a frame is placed by its stamp. Matroska and WebM stamp to the millisecond, so a frame may lie half a
+millisecond off, a twentieth of a column: a cell may round a few steps apart, and the tile may hold one column more at
+the recording's end.
 """
 
 from __future__ import annotations
@@ -27,13 +20,12 @@ from workbench.derived_media import SPECTRUM_BANDS, TILE_COLUMNS
 
 
 _SECONDS = 120
-#: The click's base column: its sample lies in that column's middle, so no rounding of a frame's place moves it.
+#: The base column whose middle the click is in, so that rounding a frame's place never moves it out.
 _CLICK_COLUMN = 10_000
 
 
 def _recording(container: str, codec: str, rate: int) -> bytes:
-    """Two minutes of a 1 kHz tone at −10 dBFS and a click of one sample in base column 10,000's middle, as ``codec``
-    in ``container``."""
+    """Two minutes of a 1 kHz tone with a click in base column `_CLICK_COLUMN`, as ``codec`` in ``container``."""
     sound = 0.3 * np.sin(2 * np.pi * 1_000 * np.arange(_SECONDS * rate) / rate)
     sound[_CLICK_COLUMN * rate // 100 + rate // 200] = 0.99
     out = io.BytesIO()
@@ -78,8 +70,7 @@ def test_a_tile_past_a_seek_holds_the_columns_the_whole_read_puts_there(containe
     whole = np.frombuffer(coarse.cells, dtype=np.uint8)[: coarse.columns * SPECTRUM_BANDS].reshape(-1, SPECTRUM_BANDS)
     stretch = whole[2 * TILE_COLUMNS : 3 * TILE_COLUMNS].astype(int)
     cells = np.frombuffer(tile.cells, dtype=np.uint8).reshape(-1, SPECTRUM_BANDS).astype(int)
-    # The click in the same column of both (column 10,000; an MP3 encoder's delay moves it in both alike, by 7), and
-    # nearly every cell a few steps apart at most.
+    # An MP3 encoder's delay moves the click by 7 columns, in both alike.
     clicked = _clicked(cells) + 2 * TILE_COLUMNS
     assert (abs(tile.columns - len(stretch)) <= 1, clicked, clicked - _CLICK_COLUMN in range(8)) == (True, _clicked(stretch) + 2 * TILE_COLUMNS, True)
     shared = min(len(cells), len(stretch))

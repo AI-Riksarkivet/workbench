@@ -1,10 +1,6 @@
-"""Search's semantic path against the development estate's model stand-in, both real.
+"""A semantic search and its rerank, against the model stand-in served in a process of its own.
 
-The demo seeder's page corpus (`scripts/seed_demo_corpus.py`, its query vectors written by
-`workbench.stand_in_vectors`) in a directory catalog, read by the search app, whose model servers are the stand-in
-(`python -m annotator.model_endpoint.stand_in`) served in a process of its own: a semantic search whose text repeats a
-page's finds that page first, and its rerank orders the hits by the share of the query's words each holds. Exact text
-only, as the stand-in says: no meaning is measured here.
+The stand-in matches words and knows no meaning, so only a page's exact text is searched for.
 """
 
 from __future__ import annotations
@@ -38,11 +34,11 @@ PAGE = DOCUMENTS[0]["pages"][1]
 
 @pytest.fixture
 def stand_in(tmp_path: Path) -> Iterator[str]:
-    """The model stand-in, served on a loopback port by its own entry point, as the dev estate runs it.
+    """The model stand-in, on a loopback port.
 
-    The entry point takes its port as a number, so it is started on a free one and counted as started once that very
-    process listens on it (`tests.loopback`); one that found the port taken by another process ends, and is started
-    again on another port, at most three times."""
+    It is given its port as a number, which another process may take before it does. It is then started again on another
+    port, at most three times in all.
+    """
     failures: list[str] = []
     for attempt in range(3):
         port = free_port()
@@ -59,8 +55,7 @@ def stand_in(tmp_path: Path) -> Iterator[str]:
             deadline = time.monotonic() + 30
             while process.poll() is None and time.monotonic() < deadline:
                 try:
-                    # Any answer (a call with no token is a 401), but an answer alone may be another worker's server
-                    # on the port this one could not bind.
+                    # Any answer says that a server is there, and `listens` that it is this one.
                     httpx.get(f"{address}/v1/models", timeout=1)
                     if listens(process.pid, port):
                         yield address

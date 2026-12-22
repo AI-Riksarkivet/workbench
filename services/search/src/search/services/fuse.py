@@ -1,22 +1,6 @@
-"""Reciprocal-rank fusion across corpora.
+"""Fuse ranked lists of hits by reciprocal rank: a hit scores the sum of ``1 / (k + rank)`` over the lists it is in.
 
-Searching several corpora at once is easy; RANKING the result is not. BM25 is normalised per index
-and vector distances depend on the space, so `_score` from corpus A and `_score` from corpus B are
-not comparable — sorting a merged list by them produces an ordering that looks authoritative and
-means nothing.
-
-RRF is the standard answer and the one chosen here: it throws the scores away and fuses by RANK.
-
-    rrf(d) = Σ  1 / (k + rank_i(d))
-             i
-
-Only the ORDER within each list is used, which is the only thing that survives the comparison. A
-document that no corpus ranked contributes nothing; one that several rank highly compounds.
-
-`k` damps the top of each list so a single first place cannot dominate a document that several
-sources agree on. 60 is the value from the original Cormack et al. paper and the one Lance, Elastic
-and Weaviate all default to — worth keeping unless there is a measured reason to move it, because a
-tuned constant nobody remembers tuning is worse than a published one.
+Scores of different indexes and vector spaces cannot be compared, so only the order within each list counts.
 """
 
 from __future__ import annotations
@@ -29,59 +13,46 @@ import pyarrow.compute as pc
 from workbench.arrow_answers import compute
 
 
-#: The rank-damping constant. See the module docstring for why 60 and why it is not tuned here.
+#: The value lancedb's own ``RRFReranker`` takes (0.42.1).
 DEFAULT_K = 60
 
-#: Where the fused score lands on each hit. Named distinctly from `_score` on purpose: a consumer
-#: must be able to tell a fused ordering from a single-corpus one, because only the former is
-#: comparable across corpora and only the latter carries the engine's own relevance number.
+#: The column of the fused score, beside the ``_score`` or ``_distance`` a hit was ranked by.
 RRF_SCORE = "_rrf"
 
-#: The provenance column a hit names its dataset by (`postprocess.postprocess_hits`).
+#: The column a hit names its dataset by (`search.services.postprocess`).
 DATASET = "_dataset"
 
-#: What separates an identity's fields, and what stands for a null one and for one a list lacks, in its one text value (ASCII control
-#: characters, which no key segment the services name holds).
+#: An identity's values are joined into one text: what stands between two of them, for a null, and for a column a list
+#: lacks. They are control characters, so that no ordinary key reads as another's.
 _SEPARATOR = "\x1f"
 _NULL = "\x00"
 _MISSING = "\x00\x01"
 
 
 def _identity_fields(tables: Sequence[pa.Table], key_fields: Sequence[str]) -> list[str]:
-    """What makes two hits the SAME document.
+    """The fields that make two hits the same document: the key, and the dataset where every list names one.
 
-    `_dataset` YES, `_table` NO, and the asymmetry is the whole design:
-
-    - Across CORPORA a shared key is coincidence. `doc_id` is namespaced per corpus, so two rows with
-      the same id are different things; merging them would drop one and attribute the other to the
-      wrong corpus.
-    - Across TABLES of ONE corpus it is the same document seen twice. `pages` and `lines` index the
-      same material at different granularities, so a document both rank highly is genuine agreement —
-      and that agreement is exactly what fusion exists to reward.
-
-    Including `_table` here would make nothing ever compound, which quietly degenerates RRF into
-    rank-interleaving — the option that was explicitly NOT chosen. A leg of one corpus names no dataset yet (it is
-    stamped after fusion), so `_dataset` is part of the identity where every list carries it.
+    One key in two datasets is two documents. In two tables of one dataset it is one document, whose ranks add up, so the
+    table is no part of it.
     """
     named = bool(tables) and all(DATASET in t.column_names for t in tables)
     return [*([DATASET] if named else []), *key_fields]
 
 
 def _identity(table: pa.Table, fields: Sequence[str]) -> pa.Array | pa.ChunkedArray:
-    """One text value per hit naming its identity ``fields`` together, a null field and a field its list does not have
-    each a value of its own: two hits alike but for a field one of them leaves null are different documents, and two that
-    both leave it null are one. Corpora fused together may each be keyed by fields the others lack, and ``_dataset`` in
-    the identity keeps their hits apart."""
+    """One text for each hit, naming its identity ``fields`` together.
+
+    A null and a column the list lacks are each a value of their own, so hits that differ only there stay apart.
+    """
     parts = [table.column(field).cast(pa.string()) if field in table.column_names else pa.array([_MISSING] * table.num_rows, pa.string()) for field in fields]
     return compute("binary_join_element_wise", *parts, _SEPARATOR, options=pc.JoinOptions(null_handling="replace", null_replacement=_NULL))
 
 
 def _typed_apart(tables: Sequence[pa.Table]) -> list[pa.Table]:
-    """``tables`` with each column that two of them type differently answered as a dense union of its types, one child
-    per type (named by it), each table's cells in its own type's child: corpora are written by different pipelines, so a
-    shared column name promises nothing about its type (a year as ``int64`` in one corpus and as text in another), and
-    neither a cast nor a promotion may change what a corpus holds. A column of nulls alone (``null``-typed) agrees with
-    any type, as does a column a table lacks; both are nulls of the fused type.
+    """``tables`` with each column that they type differently as a dense union, one child for each type.
+
+    Different pipelines write different datasets, so one column name may hold integers in one and text in another, and no
+    cast may change what a dataset holds. A column of nulls alone agrees with any type.
     """
     held: dict[str, list[pa.DataType]] = {}
     for table in tables:
@@ -107,8 +78,7 @@ def _union_of(types: Sequence[pa.DataType]) -> pa.DenseUnionType:
 
 
 def _as_union(column: pa.Array, types: Sequence[pa.DataType]) -> pa.UnionArray:
-    """``column`` as a dense union of ``types``: every cell in its own type's child (a ``null``-typed column's in the
-    first child, as nulls of that type)."""
+    """``column`` as a dense union of ``types``: its cells in its own type's child, or in the first where it is all nulls."""
     rows = len(column)
     own = 0 if pa.types.is_null(column.type) else types.index(column.type)
     children = [pa.array([], t) for t in types]
@@ -125,17 +95,13 @@ def reciprocal_rank_fusion(
     k: int = DEFAULT_K,
     limit: int | None = None,
 ) -> pa.Table:
-    """Fuse ranked tables (each one leg's or one corpus's hits) into ONE ordering, as Arrow operations over them.
+    """Fuse tables of hits, each ordered best first, into one table of the best ``limit``.
 
-    Each input must already be ordered best-first — that ordering is the entire signal. Equal scores
-    are ordered by what a person would rank them by: the better best rank in any one list, then the
-    earlier list (the order the caller gave them: the keyword leg before the vector legs, the corpora
-    as requested), then the identity, so the result is deterministic: an unstable order across
-    identical requests makes pagination lie, and it is the kind of bug that only shows up under load.
+    Equal scores go first to the hit with the best single rank, then to the one in the earlier list, then by identity, so
+    the same lists always fuse to the same order.
 
-    A document's row is its first occurrence (within one corpus a document appears once, and across corpora the
-    identity separates them); its columns are every list's, null where its list had none, each with its own type where
-    the lists type it alike and as a union of their types where they do not (:func:`_typed_apart`).
+    A hit's row is the one from the earliest list that holds it. It has every list's columns, null where its own list had
+    none (:func:`_typed_apart` says what a column typed two ways becomes).
     """
     tables = [t for t in ranked_lists if t.num_rows > 0]
     if not tables:

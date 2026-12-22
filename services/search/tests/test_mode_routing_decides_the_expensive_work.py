@@ -1,15 +1,4 @@
-"""Whether a search mode computes a query embedding, the expensive half of a search.
-
-Embedding loads a model and runs inference before any Lance read happens, so a mode that wrongly
-reports it needs one pays that cost on every keyword search, and a mode that wrongly reports it does
-not gets a vector leg with no vector. `_mode_needs_query_vector` decides it from the declared target
-and the mode string alone, so it is tested on its own. Which leg a mode then runs is held at the
-search door, by `packages/workbench/tests/test_every_data_answer_is_arrow_in_its_tables_own_types.py`.
-
-Boundaries per `writing-python` references/testing.md § "Test boundary conditions (T5)": the empty
-mode, a declared key vs an undeclared one, the `_fts` suffix against a key that merely CONTAINS it,
-and the composite modes that always embed regardless of what is declared.
-"""
+"""Which modes need the query embedded, which costs a call to a model server."""
 
 from __future__ import annotations
 
@@ -23,7 +12,7 @@ from search.services.target import SearchTarget
 
 
 class _Fake:
-    """Structural double — `_mode_needs_query_vector` calls exactly one method on its target."""
+    """The one method of a target that is asked."""
 
     def __init__(self, declared: set[str]) -> None:
         self._declared = declared
@@ -33,15 +22,10 @@ class _Fake:
 
 
 def _Target(declared: set[str]) -> SearchTarget:
-    """The double, cast to the real type — the workbench's fake-by-shape idiom (`testing-python`:
-    `cast(JobSubmissionClient, fake)`), which keeps the signature honest without a suppression."""
     return cast("SearchTarget", _Fake(declared))
 
 
 class TestCompositeModesAlwaysEmbed:
-    """hybrid and all fuse a vector leg with BM25, so they need the embedding no matter what the
-    dataset declares — and asking the target would give the wrong answer for exactly these two."""
-
     @pytest.mark.parametrize("mode", [SearchMode.HYBRID.value])
     def test_it_needs_a_vector_even_when_nothing_is_declared(self, mode: str) -> None:
         assert _mode_needs_query_vector(_Target(set()), mode) is True
@@ -49,16 +33,13 @@ class TestCompositeModesAlwaysEmbed:
 
 class TestKeywordModesNeverEmbed:
     def test_plain_fts_does_not(self) -> None:
-        """BM25 over text. Embedding here would load a model to rank lexically."""
         assert _mode_needs_query_vector(_Target(set()), SearchMode.FTS.value) is False
 
     def test_a_key_fts_leg_does_not(self) -> None:
-        """`<key>_fts` is BM25 over that binding's caption SOURCE, not its embedding."""
+        """``scene_fts`` ranks the captions of ``scene`` by keyword."""
         assert _mode_needs_query_vector(_Target({"scene"}), SearchMode.SCENE_FTS.value) is False
 
     def test_the_suffix_is_matched_at_the_END_not_anywhere(self) -> None:
-        """A declared key that merely CONTAINS 'fts' is a vector space, not a BM25 leg. Matching the
-        substring would silently stop embedding for it and return an empty vector leg."""
         assert _mode_needs_query_vector(_Target({"fts_caption"}), "fts_caption") is True
 
 
@@ -67,6 +48,4 @@ class TestDeclaredVectorSpaces:
         assert _mode_needs_query_vector(_Target({"semantic"}), SearchMode.SEMANTIC.value) is True
 
     def test_an_UNDECLARED_key_does_not(self) -> None:
-        """Every embedding space is optional. An absent one is empty, not an error — so there is
-        nothing to embed FOR, and computing one would be pure waste before an empty read."""
         assert _mode_needs_query_vector(_Target(set()), SearchMode.SEMANTIC.value) is False

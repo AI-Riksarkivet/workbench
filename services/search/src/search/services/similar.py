@@ -1,17 +1,4 @@
-""" "More like this" — k-NN seeded by a row the caller already has.
-
-Search answers a QUERY. The query for "another four hundred pages that look like this one" is the
-page itself, and its embedding is already in the table — there was simply no way to reach it. This
-is the missing step: a row key in, that row's own vector out, its neighbours back.
-
-`open_browse.md` §3 calls it the highest value-per-unit-work selector, and the reason is that it
-costs no new machinery: the vectors are declared (`Search.vectors`), the retrieval already exists
-(`workbench.lancekit.nearest.vector_search`), and the atlas lasso becomes a second CALLER of this rather than a second
-mechanism.
-
-Pure by construction — key parsing, seed lookup and self-exclusion are the parts worth pinning, and
-none of them need FastAPI or a live Lance DB to be exercised.
-"""
+"""Find the rows most like one the caller already has, by that row's own stored vector."""
 
 from __future__ import annotations
 
@@ -34,59 +21,39 @@ from workbench.lancekit.read_summary import unmeasured
 
 logger = logging.getLogger(__name__)
 
-#: The separator a key path uses. Matches the frontend's `view.keyPath(...).join('/')`, which is
-#: what every surface already passes around as "the id of this row".
+#: What joins a row's identity fields into its key.
 KEY_SEP = "/"
 
-#: How many neighbours one call may ask for. A cap, not a page size: the answer is rendered as a
-#: grid a person scans, and an uncapped `n` turns one click into a full-corpus scan.
+#: The most neighbours one request may ask for.
 MAX_N = 200
 
 
 class SimilarSpec(BaseModel):
-    """One "more like this" request."""
+    """One request for the rows most like another."""
 
-    #: The seed row, as its identity fields joined by `/`.
+    #: The row to compare with, as its identity fields joined by `KEY_SEP`.
     key: str = Field(min_length=1, max_length=512)
     n: int = Field(default=24, ge=1, le=MAX_N)
-    #: Which declared vector space to search — `semantic`, `visual`, `scene`, or any future key.
-    #: None means the corpus's first declared binding.
+    #: The vector space to compare in, by its declared key; ``None`` takes the first declared.
     space: str | None = None
-    #: A raw SQL filter, ANDed by the caller's own rules. Narrowing the neighbourhood is most of
-    #: what makes this useful for building a labelling batch ("like this one, but only in 1897").
+    #: SQL the neighbours must match, as the caller wrote it.
     where: str | None = None
 
     @property
     def fetch_n(self) -> int:
-        """How many rows to ask Lance for.
-
-        ONE MORE than requested, because the seed is always its own nearest neighbour (distance 0)
-        and is dropped afterwards. Asking for exactly `n` quietly returns `n - 1`, which is
-        invisible — the grid just looks one short.
-        """
+        """One row more than asked for, since the seed is its own nearest neighbour and is dropped."""
         return self.n + 1
 
 
 def key_predicate(declared: Declared, key: str) -> str:
-    """Compile a key path into an equality over EVERY identity field.
+    """The SQL filter for the one row that ``key`` names.
 
-    The RENDERING is `workbench.lancekit.keys.chunk_key_filter`, the one key→predicate
-    boundary the viewer and the annotator run every identity filter through. A rendering of its own,
-    quoting every segment as SQL text, would be a second rule: identity
-    is mixed-type by contract (a text doc key beside integer sub-keys), so `speech_id = '0'` against
-    an int64 column is not a narrower filter but an expression Lance refuses outright. Every seed
-    lookup on an integer-keyed corpus — the only kind `scripts/seed_demo_corpus.py` produces — came
-    back 400 "seed lookup failed".
+    A key must give every identity field: a shorter one matches several rows, and the seed would be whichever Lance read
+    first. The document's key is escaped and every other field is read as an integer.
 
-    The arity check stays HERE, because the shared helper deliberately pairs positionally with
-    `strict=False` for the viewer's fixed-arity routes and cannot make it. `d1/2` against three key
-    fields is a PREFIX, and a prefix matches every chunk of that speech — the seed would then be
-    "whichever row Lance returned first", which is a different answer after every compaction and
-    identical-looking every time.
-
-    The key is user input reaching a SQL string; `chunk_key_filter` escapes the doc key through `eq`
-    (the shared escaping boundary) and casts the rest to int, so neither segment can inject. Field
-    names come from the descriptor and are trusted.
+    Raises:
+        ValidationError: The key gives another number of fields, or text for an integer, or the dataset's identity leaves
+            out its own document key.
     """
     identity = declared.identity
     key_fields = identity.key_fields
@@ -96,8 +63,6 @@ def key_predicate(declared: Declared, key: str) -> str:
 
     values = dict(zip(key_fields, parts, strict=True))
     if identity.doc_key not in values:
-        # A descriptor whose identity omits its own doc key would make `chunk_key_filter` AND in a
-        # clause over a column outside identity — a predicate that matches rows nobody asked for.
         raise ValidationError(f"this corpus's identity ({KEY_SEP.join(key_fields)}) does not include its doc key {identity.doc_key!r}")
     try:
         rest = [int(values[field]) for field in key_fields if field != identity.doc_key]
@@ -107,18 +72,11 @@ def key_predicate(declared: Declared, key: str) -> str:
 
 
 def seed_vector(table: Any, *, where: str, column: str) -> np.ndarray:
-    """The seed row's own embedding, read from the declared column.
+    """The vector that ``column`` holds for the one row ``where`` matches.
 
-    Three refusals, each of which would otherwise be a plausible-looking wrong answer:
-
-    * The column is absent (a stale descriptor, or a stage the pipeline has not run).
-      `vector_search` degrades to `[]` in that case on purpose — for FUSION, where the other legs
-      still rank. Here there is no other leg, so `[]` would be an empty answer to a question nobody
-      asked.
-    * No row matches. Searching from `None` returns the corpus's nearest to the ORIGIN: a list of
-      unrelated rows with nothing about it that looks wrong.
-    * The row exists but is not embedded. A row can land before its vectors do; that is not the same
-      as the row being absent, and it is not a reason to search from nothing.
+    Raises:
+        ValidationError: The table has no such column, or Lance refuses the filter as the caller's mistake.
+        NotFoundError: No row matches, or the row has no vector yet.
     """
     if column not in table.schema.names:
         raise ValidationError(f"this corpus declares a vector column {column!r} its table does not carry")
@@ -142,15 +100,7 @@ def seed_vector(table: Any, *, where: str, column: str) -> np.ndarray:
 
 
 def drop_seed(hits: pa.Table, key: str, key_fields: Sequence[str]) -> pa.Table:
-    """Every neighbour except the seed itself.
-
-    The seed's distance is 0, so it always ranks first — a "more like this" whose best answer is the
-    thing you clicked wastes a row of the grid and reads as broken.
-
-    Compared as TEXT on purpose. Key fields are mixed types (a string doc id beside integer
-    speech/chunk ids), and the key path is text — so each hit's key is its fields cast to text and joined as the path
-    joins them, and an integer `3` reads as `"3"`.
-    """
+    """``hits`` without the row ``key`` names, each hit's key compared as the text a key is."""
     if hits.num_rows == 0:
         return hits
     path = compute("binary_join_element_wise", *(hits.column(f).cast(pa.string()) for f in key_fields), KEY_SEP)

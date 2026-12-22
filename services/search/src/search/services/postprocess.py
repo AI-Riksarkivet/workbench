@@ -1,9 +1,4 @@
-"""Finalize the Arrow a search read into the uniform hit answer.
-
-Renames the hit's alignments column to ``alignments`` (its own type), stamps each hit's provenance, joins the titles and
-details only the document table holds, and attaches the representative-frame caption: Arrow operations over the table
-read, all keyed on the descriptor's identity fields, every column keeping its table's type.
-"""
+"""Complete a search's hits with where each came from, its document's fields and its caption."""
 
 from __future__ import annotations
 
@@ -28,32 +23,26 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: How a hit names its dataset and its declared search (`SearchTarget.dataset_id`, `SearchTarget.table_name`).
+#: The columns that name a hit's dataset and the declared search that found it.
 DATASET = "_dataset"
 TABLE = "_table"
 
 
 def postprocess_hits(raw: pa.Table, target: SearchTarget) -> pa.Table:
-    """Finalize hits for the API: the alignments column as ``alignments``, each hit's dataset and search stamped as closed
-    text, the titles and details only the document table holds joined on, and each frame's caption attached.
+    """``raw`` with the columns every hit is answered with: its dataset, its search, its document's fields and its caption.
 
-    Every hit carries ``caption`` whenever the dataset declares a caption source. A search that found nothing answers no
-    columns.
+    Document fields or captions that cannot be read are logged and left out, and the hits are answered without them. A table
+    with no columns, from a search that had nothing to run, is returned as it is.
     """
     if raw.num_rows == 0 and not raw.column_names:
         return raw
     if target.alignments_column and target.alignments_column in raw.column_names and target.alignments_column != "alignments":
         raw = raw.rename_columns(["alignments" if name == target.alignments_column else name for name in raw.column_names])
-    # PROVENANCE, stamped in the one funnel every search path returns through. Doing it per
-    # search path instead is how one of them (the filter-only browse, say) would quietly ship
-    # rows that cannot say where they came from — and nothing would fail until two corpora
-    # shared a result list.
     raw = constant(constant(raw, DATASET, target.dataset_id), TABLE, target.table_name)
     if target.documents is not None:
         try:
             raw = attach_document_fields(target.documents, target.doc_key, target.document_fields, raw)
         except Exception:
-            # As the captions: the hits are complete without them, and a broken enrichment must not take them down.
             logger.warning("document fields scan failed; %d hits answer without them", raw.num_rows, exc_info=True)
     if target.caption_column:
         raw = attach_captions(
@@ -72,25 +61,14 @@ def attach_captions(
     caption_column: str,
     key_fields: Sequence[str],
 ) -> pa.Table:
-    """``hits`` with ``caption`` from each row's representative frame (frame_idx=0), with the frame table's type.
+    """``hits`` with the ``caption`` of each row's representative frame, or unchanged where there are none to read.
 
-    Captions live on the frame table, not the row table, so this one filtered
-    scan is how the list/table views learn the scene description for every
-    mode.
-
-    ABSENCE — no hits, no frame table, no caption column — is answered by the guard below, and it
-    is the only thing entitled to answer SILENTLY: a corpus that declares no captions is not a
-    fault. A scan that gets past that guard and still fails is a genuine one, so it is logged as
-    one. It does not fail the search: the hits are already complete and correct when this runs, and
-    a broken enrichment must not take a correct result set down with it (the fused legs in
-    ``service._search_all`` raise instead, because THEIR failure changes which rows come back).
+    A read that fails is logged, and the hits are answered without captions.
     """
     if hits.num_rows == 0 or frames is None or caption_column not in frames.schema.names or any(k not in hits.column_names for k in key_fields):
         return hits
-    # One `<doc> IN (...)` scan over the coarse first key field, not a per-hit OR-of-ANDs: DataFusion evaluates a
-    # ~100-branch OR predicate row-by-row over every frame (~180ms for a diverse search), whereas IN is a hash-membership
-    # scan (~75ms, 2.4x faster, verified identical output). The matched docs' frame-0 rows are over-fetched and the
-    # exact keys matched in Arrow below.
+    # The document key alone is asked for and the whole keys are matched below. For 100 hits over 150,000 frames that took
+    # 10 ms, where an OR of the whole keys took 42 (pylance 15.0.0, 2026-12-22).
     doc_field = key_fields[0]
     try:
         docs = compute("unique", hits.column(doc_field).drop_null()).cast(frames.schema.field(doc_field).type)

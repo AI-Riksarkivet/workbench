@@ -1,12 +1,11 @@
-"""Who is asking search, as whom it reads a source, and who decides each read.
+"""Who is asking search, as whom it reads, and who decides each read.
 
-Every route needs a person the workbench verified, and every read is made as that person. A rask lakehouse read as the
-person decides it on their own token (`CallerDep`), and its refusal is final; a fan-out across corpora leaves out a
-corpus the lakehouse refuses (`_fused_search` skips it). Every other source (a lance-namespace catalog, a bare table, a
-lakehouse read as the workbench) knows nobody, so the workbench's own OpenFGA decides: the caller every read is made as
-carries the sources it admits them to (`workbench.media.source_gate.admit`), and a read of any other is refused (403) as
-it resolves its source, the default dataset included (`workbench.sources.require_admitted`); a fan-out is refused
-outright when it names a corpus of such a source (`READS_DATASET`), rather than skipping it.
+Every route reads as the person the request's token proves, or as ``anon`` with sign-in off. A lakehouse read as the
+person decides on their own token. The workbench's own OpenFGA decides for every other source, and a read of one it does
+not admit the person to is refused (403) as the source is resolved, the default dataset included.
+
+A fan-out leaves out a corpus the lakehouse refuses, and is refused whole when it names a corpus of a source OpenFGA
+refuses.
 """
 
 from __future__ import annotations
@@ -27,10 +26,10 @@ SettingsDep = Annotated[SearchSettings, Depends(get_search_settings)]
 _deps = make_auth_deps(SettingsDep)
 
 CurrentSubject = Annotated[str, Depends(_deps.current_subject)]
-#: The workbench's own OpenFGA, asked about sources no catalog decides for. It allows everything with authorization off,
-#: which a service declaring such a source has only with sign-in off (`GovernedMediaSettings`).
+#: Allows everything with authorization off, which `GovernedMediaSettings` accepts beside a source OpenFGA decides for
+#: only when sign-in is off too.
 CheckerDep = Annotated[FgaChecker, Depends(_deps.get_checker)]
-#: The corpora a fan-out names (`?corpus=a&corpus=b`), or ``None`` for a single-corpus search.
+#: The datasets a fan-out searches (``?corpus=a&corpus=b``), or ``None`` for a search of one.
 FanOut = Annotated[list[str] | None, Query(description="Fan out across these corpora, fused by RRF")]
 
 
@@ -38,15 +37,14 @@ async def _admitted_caller(caller: Annotated[LakehouseCaller, Depends(_deps.lake
     return await admit(caller, state.settings.sources, check)
 
 
-#: The person every read is made as, carrying the sources the workbench's store admits them to.
+#: The person a read is made as, carrying the sources OpenFGA admits them to.
 CallerDep = Annotated[LakehouseCaller, Depends(_admitted_caller)]
 
 
 async def _reads_dataset(caller: CallerDep, check: CheckerDep, state: StateDep, corpus: FanOut = None) -> None:
-    # The corpora are exactly the datasets a fan-out resolves; it skips one whose read is refused, so they are asked here.
+    # The fan-out would skip a corpus whose read is refused, so its sources are asked about here.
     await require_read(state.settings.sources, check, caller.subject, corpus or [])
 
 
-#: Every search route carries it: a verified person, admitted to the sources they may read (the read refuses the rest),
-#: and refused a fan-out naming a corpus they may not read.
+#: The gate every search route carries.
 READS_DATASET = Depends(_reads_dataset)

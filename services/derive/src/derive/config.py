@@ -1,8 +1,6 @@
-"""`derive`'s settings: the app factory's (``WORKBENCH_*``), who may call it, where it reads media, and its decode bounds.
+"""`derive`'s settings: who may ask it, where it reads media, and how much a decode may hold.
 
-None names a credential, because `derive` holds none (ADR 0043): it verifies its callers' tokens against the key set
-their issuer publishes, which is public material, and it reads a cell through the link it is handed, which is the
-cell's only permission.
+None of them names a credential, because `derive` holds none (ADR 0043). It reads a cell by the link it is handed.
 """
 
 from functools import lru_cache
@@ -14,42 +12,34 @@ from workbench.config import Settings, StringList
 
 
 MiB: Final = 1024 * 1024
-#: What the serving process holds beside its decodes: the interpreter, the app factory and its telemetry, the verifier
-#: and each running decode's answer. Measured 2026-12-08 on the workspace's venv (aarch64): 98 MiB resident after start
-#: and one request. An answer is held as the decode's outcome, the model it validates to and the JSON it is sent as:
-#: measured 2026-12-14 on the largest spectrogram (3.7 MB of JSON, `workbench.derived_media.ANSWER_JSON_BYTES`), 19 MB of
-#: Python objects at the peak, so the two decodes `DERIVE_DECODES` allows by default fit with room beside the 98 MiB.
+#: What the serving process may hold beside its decodes. It held 98 MiB after its first request, and 19 MB more for each
+#: answer of the largest spectrogram, so there is room for three of those at once (aarch64, December 2026).
 SERVING_BYTES: Final = 160 * MiB
 
 
 class DeriveSettings(Settings):
-    """Where `derive` reads, who may ask it, and how much one decode may hold."""
+    """What `derive` reads from its environment."""
 
-    #: The viewer's signed media door (``.../api/signed-media``): a link `derive` is handed is appended to it, so it
-    #: fetches nothing a caller names but a token for this one door.
+    #: The viewer's signed media door (``.../api/signed-media``). A link is appended to it, so no caller can name another
+    #: address to read.
     media_url: HttpUrl = Field(alias="DERIVE_MEDIA_URL")
-    #: The issuer of the tokens `derive` admits, as their ``iss`` names it: the cluster's ServiceAccount issuer. Unset
-    #: only with sign-in off (`insecure_allow_unauthenticated`), a local stack.
+    #: The cluster's ServiceAccount issuer, as a token's ``iss`` names it. Unset only with sign-in off.
     caller_issuer: str | None = Field(default=None, alias="DERIVE_CALLER_ISSUER")
-    #: Where that issuer's discovery document and key set are read, when not at the issuer itself (the development
-    #: cluster's issuer mirror): public material, read with no credential.
+    #: Where the issuer's discovery document and keys are read, when not at the issuer itself.
     caller_keys_url: str | None = Field(default=None, alias="DERIVE_CALLER_KEYS_URL")
-    #: Whether that address may be plain HTTP: the development mirror, an in-cluster Service.
+    #: Whether that address may be plain HTTP, as a mirror's inside the cluster is.
     caller_keys_allow_http: bool = Field(default=False, alias="DERIVE_CALLER_KEYS_ALLOW_HTTP")
-    #: The audience a caller's token must name: `derive`'s own, which no other door accepts.
     audience: str = Field(default="workbench-derive", min_length=1, alias="DERIVE_AUDIENCE")
-    #: The subjects admitted (``system:serviceaccount:<namespace>:<account>``): the viewer's pods.
+    #: The subjects admitted, each ``system:serviceaccount:<namespace>:<account>``.
     callers: StringList = Field(default_factory=list, alias="DERIVE_CALLERS")
-    #: The only way to run with no caller verified, refused beside an issuer; a local stack on the loopback.
+    #: Admits every caller. For a local stack, and refused beside an issuer.
     insecure_allow_unauthenticated: bool = Field(default=False, alias="WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED")
-    #: How many decodes run at once; one past it is refused with 503 and Retry-After.
+    #: How many decodes run at once. One more is refused with 503 and Retry-After.
     decodes: int = Field(default=2, ge=1, le=16, alias="DERIVE_DECODES")
-    #: The address space one decode's process may map (``RLIMIT_AS``): a decode that needs more fails that request with
-    #: the reason, and its process ends with it. 512 MiB is about twice what an hour of 48 kHz stereo needs
-    #: (`derive.decodes.DECODE_ENVIRONMENT`: 267 MiB mapped at its peak, 224 MiB of it the interpreter, PyAV, numpy and
-    #: httpx once loaded, measured 2026-12-08).
+    #: The address space one decode may map (``RLIMIT_AS``). A decode that needs more fails, and only its own request with it.
+    #: An hour of 48 kHz stereo mapped 267 MiB at its peak, 224 MiB of that the interpreter and its libraries (2026-12-08).
     decode_memory_bytes: int = Field(default=512 * MiB, ge=192 * MiB, alias="DERIVE_DECODE_MEMORY_BYTES")
-    #: The container's memory limit (the chart's downward API); unset where nothing renders one.
+    #: The container's memory limit, which the chart passes on. Without it the decodes are not checked against any.
     memory_limit_bytes: int | None = Field(default=None, gt=0, alias="WORKBENCH_MEMORY_LIMIT_BYTES")
 
     @model_validator(mode="after")
@@ -66,8 +56,7 @@ class DeriveSettings(Settings):
 
     @model_validator(mode="after")
     def _the_decodes_fit_under_the_limit(self) -> Self:
-        """Every decode at its whole address space, beside the serving process, within the container's limit: so a decode
-        that needs more is refused by its own limit, inside its own request, and the kernel never kills the pod."""
+        """Refuse decodes that together could pass the container's limit, where the kernel would kill the whole pod."""
         if self.memory_limit_bytes is None:
             return self
         needed = SERVING_BYTES + self.decodes * self.decode_memory_bytes

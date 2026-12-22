@@ -1,10 +1,4 @@
-"""Descriptor-driven WHERE composition + value escaping — pure string logic.
-
-The filterable field names come from the descriptor's ``search.filterable`` list and compile to equality clauses. The values are
-user-supplied query params, so the quote escaping is the injection boundary; the
-field names are trusted config (the descriptor), never user input. ``raw`` is
-the deliberate exception — user SQL ANDed in verbatim.
-"""
+"""A search's filters, as SQL and in words."""
 
 from __future__ import annotations
 
@@ -17,11 +11,7 @@ from workbench.lancekit.predicate import eq
 
 
 def extract_filters(params: Mapping[str, str], filterable: Sequence[str]) -> dict[str, str]:
-    """Pick the descriptor-declared filter params out of a query-string/form mapping.
-
-    Only names in ``filterable`` are honored (everything else in the request is
-    someone else's parameter), and empty values read as "filter not set".
-    """
+    """The non-empty values ``params`` gives for the fields the search declares ``filterable``."""
     out: dict[str, str] = {}
     for field in filterable:
         value = params.get(field)
@@ -30,7 +20,7 @@ def extract_filters(params: Mapping[str, str], filterable: Sequence[str]) -> dic
     return out
 
 
-#: How each composite and usual mode finds its hits, in words; any other is a vector space by the name it is declared under.
+#: How each named mode ranks, in words; any other is called by its key.
 _BY: Final = {
     SearchMode.FTS.value: "by keyword",
     SearchMode.SEMANTIC.value: "by meaning",
@@ -40,7 +30,7 @@ _BY: Final = {
 
 
 def search_in_words(spec: SearchSpec, filters: Mapping[str, str]) -> list[str]:
-    """What a search asks, a phrase each (`workbench.lancekit.read_summary.asked`)."""
+    """What a search asks, as phrases for `workbench.lancekit.read_summary.asked`, which drops the empty ones."""
     words = [f"“{spec.q or spec.q_vec}” {_BY.get(spec.mode, f'by {spec.mode}')}"] if spec.q or spec.q_vec else []
     words += [f"{field} is {value}" for field, value in filters.items()]
     if spec.where and spec.where.strip():
@@ -55,13 +45,10 @@ def build_where_clause(
     topic_columns: Sequence[str] = (),
     raw: str | None = None,
 ) -> str | None:
-    """Compose the SQL WHERE clause for the descriptor-declared metadata filters.
+    """The search's SQL filter: an equality for each field in ``filters`` and the caller's own ``raw``, ANDed together.
 
-    Each filterable field compiles to an equality clause; the ``topic`` field
-    expands over the topic layers (OR-equality over ``topic_columns``,
-    dropped when the table has no layers). ``raw`` is a user-typed SQL
-    expression ANDed in verbatim (wrapped in parens) — intentionally *not*
-    quoted, since it is meant to be SQL, not a value.
+    ``topic`` is no column's name: it matches any of ``topic_columns``, and filters nothing where the table has none. Values
+    are escaped. ``raw`` is SQL by design and goes in as it is.
     """
     clauses: list[str] = []
     for field in filterable:

@@ -1,12 +1,4 @@
-"""The search service's door has to be connected to something: its real lifespan verifies the person, and asks the
-workbench's own OpenFGA who reads a source no catalog decides for.
-
-`api/security.py` builds the dependencies and every route declares them, but they find their verifier and their store on
-`app.state`, which only the lifespan puts there; enabled and unwired, every route answers 503. So this runs the real app
-with its real lifespan against the loopback provider, and requires the DPoP challenge a person without a token is owed,
-not a 503; and against a real OpenFGA, where a source's declared reader searches it and a signed-in stranger is refused,
-and a store that appears only after the service started is taken up without a restart.
-"""
+"""The app the pod serves, with its own lifespan, verifies the person and asks OpenFGA about a source."""
 
 from __future__ import annotations
 
@@ -37,7 +29,7 @@ _DESCRIPTOR = {
 
 
 def _search(settings: SearchSettings, monkeypatch: pytest.MonkeyPatch, *requests: tuple[dict[str, str], dict[str, str]]) -> list[httpx.Response]:
-    """Each ``(params, headers)`` asked of the module-level app the pod serves, with its lifespan, on ``settings``."""
+    """The answers to each ``(params, headers)``, from the app the pod serves with its lifespan, on ``settings``."""
     monkeypatch.setattr(main_mod, "get_search_settings", lambda: settings)
     main_mod.app.dependency_overrides[get_search_settings] = lambda: settings
     try:
@@ -74,9 +66,7 @@ def test_a_request_without_a_token_is_challenged_not_503(
 def test_a_source_no_catalog_decides_for_is_searched_by_its_declared_readers_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, openfga_store: OpenFgaStore
 ) -> None:
-    """A lance-namespace source knows nobody, so the workbench's own OpenFGA decides who searches it (`reader` on
-    `source:<name>`, from git): its declared reader is answered the hit, a signed-in stranger is refused, whether the
-    search names the dataset, reads the deployment's default beside a ``table`` that names no dataset, or fans out."""
+    """The queries name the dataset, leave it to the default, name a table beside the default, and fan out."""
     dex = Provider("dex")
     root = tmp_path / "catalog"
     write_table(root, ["wh", "corpus", "chunks"], pa.table({"doc_id": ["d1"], "text": ["a ship sails"]}), descriptor=_DESCRIPTOR).create_scalar_index(
@@ -120,8 +110,7 @@ def test_a_source_no_catalog_decides_for_is_searched_by_its_declared_readers_alo
 
 
 def test_a_store_that_appears_after_start_is_taken_up_without_a_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, openfga: OpenFgaServer) -> None:
-    """The service starts before its store holds the model (a model writer that ran late): every gated read answers 503,
-    never allowed, and once the store is there the same running process answers the declared reader, with no restart."""
+    """A service may start before the model writer has made the store, and answers 503 until then."""
     monkeypatch.setattr(fga, "RESOLVE_DEADLINE_SECONDS", 0.2)
     monkeypatch.setattr(fga, "RESOLVE_POLL_SECONDS", 0.1)
     dex = Provider("dex")

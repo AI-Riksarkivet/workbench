@@ -1,19 +1,4 @@
-""" "More like this" must work on an INTEGER-keyed corpus — the only kind this repo can seed.
-
-`scripts/seed_demo_corpus.py` declares `key_fields = [doc_id, speech_id, chunk_id]` with `doc_id`
-utf8 and both sub-keys int64, and it says why in its own comment: "speech_id/chunk_id are INTEGERS:
-the viewer builds its frame filter as `speech_id = 0 AND chunk_id = 19` with unquoted numeric
-literals, so string columns" would not match. Every other service renders identity predicates
-through `workbench.lancekit.keys.chunk_key_filter`, which casts the sub-keys to int for exactly
-that reason.
-
-`search.services.similar` grew its OWN renderer and quoted every segment as SQL text, so
-`/api/explorer/search/similar` compiled `speech_id = '0'` against an int64 column. Lance refuses the
-expression outright ("Received literal Utf8(\"0\") and could not convert"), `seed_vector` catches it
-and the wire answers 400 "seed lookup failed" — for every seed row, on the only corpus this repo can
-produce. The duplication IS the defect, so these pin both halves: what the predicate renders, and
-that a real Lance table actually returns the seed row for it.
-"""
+"""A row with integer key fields is found in a real table, where Lance refuses to compare them with text."""
 
 from __future__ import annotations
 
@@ -26,7 +11,6 @@ from search.services.similar import key_predicate, seed_vector
 from workbench.lancekit.descriptor import Declared
 
 
-#: The seeded corpus's identity, verbatim: a text doc key plus two int64 sub-keys.
 KEY_FIELDS = ["doc_id", "speech_id", "chunk_id"]
 DECLARED = Declared.model_validate({"identity": {"key_fields": KEY_FIELDS, "doc_key": "doc_id"}})
 
@@ -34,7 +18,6 @@ _DIM = 4
 
 
 def _seeded_table(path: Any) -> Any:
-    """A table shaped like the seeded corpus's `chunks`: utf8 doc key, int64 sub-keys, a vector."""
     schema = pa.schema(
         [
             pa.field("doc_id", pa.utf8()),
@@ -56,9 +39,6 @@ def _seeded_table(path: Any) -> Any:
 
 
 def test_the_seed_row_is_actually_FOUND_in_a_real_lance_table(tmp_path: Any) -> None:
-    """The end of the wire, against real Lance rather than a stand-in: the predicate this module
-    renders must select the seed the caller named. A double cannot see this — only the engine
-    refuses `Utf8` against `Int64`."""
     table = _seeded_table(tmp_path / "db")
 
     where = key_predicate(DECLARED, "fe00cd746463ad2c/0/19")

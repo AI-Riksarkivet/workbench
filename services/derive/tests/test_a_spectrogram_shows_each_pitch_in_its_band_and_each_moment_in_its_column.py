@@ -1,15 +1,4 @@
-"""A recording's spectrogram shows a tone in its band and a click in its column, a sound in one channel at full strength,
-and a finer tile is the same picture as the coarse level above it.
-
-Driven through the real viewer and `derive` on their own sockets (`tests.derive_service`) over a real documents table on
-the ``dir`` catalog, at the viewer's doors: ``.../spectrogram`` answers the plan and ``.../spectrogram/{level}/{tile}``
-a tile, built by `derive` from a link signed for the one cell (ADR 0043). The recordings are generated tones: twenty
-seconds of a 1 kHz tone at 16 kHz with a click at 10.0 s; the same tone in the left channel of two; a film with no sound;
-eleven and a half minutes of a tone changing pitch each second, long enough that its base level is built a tile at a
-time; and five seconds of the tone in stereo at 192 kHz, whose transform holds more than a decode may map unless it is
-taken a few columns at a time. `derive` reads through a gate in front of the viewer's media door (`tests.media_door_gate`), so a test sees when a
-build reads and can hold it reading.
-"""
+"""A spectrogram shows each pitch in its band and each moment in its column, at the loudest channel's level."""
 
 from __future__ import annotations
 
@@ -40,10 +29,9 @@ from workbench.arrow_answers import CLOSED_TEXT
 
 _DOCS = "/api/datasets/lake~wh$sound/documents"
 _RATE = 16_000
-#: The long recording: 690 s at 8 kHz is 69,000 base columns, past the 16,384 a coarse level holds, so its coarse level
-#: is the third and its levels 0 to 2 are built a tile at a time.
+#: 69,000 base columns, past the 16,384 a coarse level holds, so levels 0 to 2 are built a tile at a time.
 _LONG_SECONDS, _LONG_RATE = 690, 8_000
-#: A studio master's rate: 1,920 samples a base column, an FFT of 8,192.
+#: At this rate five seconds of stereo fit a decode's memory only when they are transformed in batches.
 _HIGH_RATE = 192_000
 
 
@@ -52,7 +40,7 @@ def _mel(hz: float) -> float:
 
 
 def _band_of(hz: float, high: float) -> int:
-    """The band whose centre is nearest ``hz``: band ``b`` is centred at mel point ``b + 1`` of 98 from 0 to ``high``."""
+    """The band whose centre is nearest ``hz``, where band ``b`` is centred ``b + 1`` of 97 equal steps in mels up to ``high``."""
     return round(_mel(hz) / _mel(high) * 97) - 1
 
 
@@ -72,7 +60,7 @@ def _tone(seconds: float, rate: int, hz: float = 1_000.0) -> np.ndarray:
 
 
 def _tone_and_click() -> bytes:
-    """Twenty seconds of a 1 kHz tone at −6 dBFS, and a click of one sample at 10.0 s."""
+    """Twenty seconds of a 1 kHz tone at -6 dBFS, with a click of one sample at 10 s."""
     sound = _tone(20, _RATE)
     sound[10 * _RATE] = 0.99
     return _wav([sound], _RATE)
@@ -145,7 +133,7 @@ def test_a_tone_is_bright_in_its_band_and_a_click_in_its_column(served_pair: _Se
     [plan] = answered.to_pylist()
     [tile] = read_table(viewer.get(f"{_DOCS}/click/spectrogram/0/0")).to_pylist()
 
-    # A base column is 160 samples at 16 kHz, a hundredth of a second: twenty seconds are 2,000, one level, coarse.
+    # A base column is a hundredth of a second.
     assert {k: plan[k] for k in ("sample_rate", "samples_per_column", "bands", "high_hz", "columns", "levels", "coarse_level", "audio", "cut")} == {
         "sample_rate": 16_000,
         "samples_per_column": 160,
@@ -160,12 +148,11 @@ def test_a_tone_is_bright_in_its_band_and_a_click_in_its_column(served_pair: _Se
     assert answered.schema.field("cut").type == CLOSED_TEXT
     cells = _cells(tile)
     assert (tile["level"], tile["tile"], tile["columns"], cells.shape) == (0, 0, 2_000, (2_000, 96))
-    # The tone, at −6 dBFS, is its band's: 1 kHz lies in band 33, whose cells read about −6 dB on the scale from −100
-    # to 0 (a cell of 240), where eight bands (some 350 Hz) away the window's leakage is more than 40 dB down.
+    # A cell is 0.39 dB on a scale up from -100 dB. The tone's band reads about -6 dB (240), and eight bands away the
+    # window's leakage is more than 40 dB (102) below it.
     middle = cells[500].astype(int)
     assert (int(middle.argmax()), _band_of(1_000, 8_000), middle[33] >= 235, middle[33] - max(middle[25], middle[41]) > 102) == (33, 33, True, True)
-    # The click at 10.0 s, sample 160,000, is the edge between columns 999 and 1,000: brightest there in a band the tone
-    # does not reach, and nothing past a column beyond them.
+    # The click is at the edge of columns 999 and 1,000, and is looked for in a band the tone does not reach.
     high = cells[:, 90].astype(int)
     brightest = np.flatnonzero(high == high.max()).tolist()
     assert (brightest, high[996], high[1003]) == ([999, 1_000], 0, 0)
@@ -177,7 +164,7 @@ def test_a_tone_in_one_of_two_channels_is_as_bright_as_the_same_tone_alone(serve
     left = _cells(read_table(viewer.get(f"{_DOCS}/left/spectrogram/0/0")).to_pylist()[0])
     mono = _cells(read_table(viewer.get(f"{_DOCS}/mono/spectrogram/0/0")).to_pylist()[0])
 
-    # The loudest channel's power, never a mean over the two, which would put the tone 3 dB down (eight cells).
+    # A mean over the two channels would put the tone 3 dB down, which is eight cells.
     assert (int(left[100, 33]), np.array_equal(left, mono)) == (int(mono[100, 33]), True)
 
 
@@ -202,11 +189,10 @@ def test_a_finer_tile_is_built_for_its_stretch_alone_and_joins_into_the_coarse_l
     fine_read = gate.reads - after_coarse
 
     assert (plan["columns"], plan["levels"], plan["coarse_level"]) == (69_000, 6, 3)
-    # A coarse tile is cut from the kept build: no read of the media. A finer one reads its own stretch: a few ranges,
-    # fewer than half what the whole recording took.
+    # A coarse tile is cut from the build that is kept, and a finer one reads the media for its own stretch.
     assert (after_coarse == whole_read, 0 < fine_read < whole_read / 2) == (True, True), (whole_read, fine_read)
-    # Level 2's tile 1 is its columns 4,096 to 8,191, which level 3's tile 0 joins in pairs as its columns 2,048 to
-    # 4,095: the mean power of each pair is the coarse column, to within the rounding of the bytes (a cell is 0.39 dB).
+    # Tile 1 of level 2 is columns 4,096 to 8,191, which level 3 joins in pairs as its columns 2,048 to 4,095. Each has its
+    # pair's mean power, to within the rounding of the bytes.
     power = 10 ** (fine.astype(float) * 100 / 255 / 10)
     joined = 255 * np.log10(power.reshape(-1, 2, 96).mean(axis=1)) * 10 / 100
     assert np.abs(joined - coarse[2_048:].astype(float)).max() <= 1.5

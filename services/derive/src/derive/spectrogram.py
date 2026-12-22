@@ -1,34 +1,11 @@
-"""A recording's spectrogram: how loud each pitch band is in each short stretch of time, decoded from its blob.
+"""A recording's spectrogram: how loud each band of pitch is in each short stretch of time, decoded from its blob.
 
-A person labeling speech or sounds reads a spectrogram to find where a word or an event starts and ends, which a
-waveform alone often does not show (`docs/design/renderer.md` §5.2). It cannot be built in the browser: that would need
-the whole decoded sound there (three hours at 16 kHz is 346 MB). So `derive` builds it here, as the waveform's levels
-are built (`derive.peaks`), from the same cell read through the viewer's signed media door, and answers only bytes:
-:data:`workbench.derived_media.SPECTRUM_BANDS` mel bands a column, each the band's power in dB of full scale over
-``floor_db`` .. 0 as one unsigned byte.
+:func:`coarse_of` reads the whole recording once, and makes the finest level that fits `COARSE_COLUMNS` and every level
+above it. :func:`tile_of` makes one tile of a finer level, and reads only the stretch it covers.
+:class:`workbench.derived_media.Spectrogram` describes the columns, the levels and the cells.
 
-THE COLUMNS ARE THE RECORDING'S OWN, AS THE WAVEFORM'S BUCKETS ARE. A base column is the fewest whole samples that last
-1/:data:`workbench.derived_media.COLUMN_RATE` s, counted from 0 on the media's own clock (sound stamped later is silence
-until it begins, as in `derive.peaks`), and its spectrum is read through a Hann window four columns long centred on
-it. Level ``k`` joins ``2 ** k`` base columns, anchored at the recording's start. A column of the level a build reads the
-sound for (the coarse level in :func:`coarse_of`, the tile's in :func:`tile_of`) is each channel's mean power over its
-base columns in each band, then in each band the loudest channel's, as the waveform's RMS is the loudest channel's
-(`derive.peaks._reduce`); a column of a level above the coarse one, and of a coarse level folded once a recording
-outran its header, is the mean of the two columns under it, each already the loudest channel's. No column is a mean
-over channels, so a sound on one of two channels is drawn at full strength at every level.
-
-TWO BUILDS. :func:`coarse_of` reads the whole recording once and answers its coarse level (the finest whose columns fit
-:data:`workbench.derived_media.COARSE_COLUMNS`) and every level above it, which the viewer keeps; :func:`tile_of` reads
-only the stretch one tile of a finer level covers, seeking to it, so a zoomed-in view decodes that stretch, never the
-recording: 41 s of sound for a base tile, twice that each level up (a level-6 tile of a three-hour recording is 44
-minutes of sound, 7.5 s of decode, measured 2026-12-20, `docs/design/renderer.md` §5.2).
-
-WHAT IS LIBRARY. Demuxing and decoding is FFmpeg's through PyAV, at the stream's own rate with no resampling, as
-`derive.peaks` does; the transform is numpy's FFT over windows of the decoded samples, a few seconds at a time, and the
-mel bands a fixed matrix of triangles (HTK's scale) applied to each spectrum's power.
-
-BOUNDS, each named in the answer's ``cut`` when it stopped a build, as the waveform's are: the bytes read from the blob
-(:data:`MAX_READ_BYTES`), the length decoded (:data:`MAX_SECONDS`) and the time spent (:data:`DEADLINE_SECONDS`).
+A build that reaches `MAX_READ_BYTES`, `MAX_SECONDS` or `DEADLINE_SECONDS` answers what it has, and names the bound in
+``cut``.
 """
 
 from __future__ import annotations
@@ -62,32 +39,29 @@ from workbench.derived_media import (
 
 #: The most seconds of sound decoded.
 MAX_SECONDS: Final = 4 * 3600
-#: The most bytes read from the blob, re-reads after a seek counted.
+#: The most bytes read from the blob, those read again after a seek included.
 MAX_READ_BYTES: Final = 2 * 1024**3
-#: The longest a build may take: a coarse build of three hours of 48 kHz stereo Opus took 29 s on one core (measured
-#: 2026-12-14, `docs/design/renderer.md` §5.2), so this leaves the decode of a slow codec room; `derive.decodes.KILL_AFTER_SECONDS` is past it.
+#: The longest a build may take. Three hours of 48 kHz stereo Opus took 29 s on one core (2026-12-14).
 DEADLINE_SECONDS: Final = 120.0
-#: How many packets are decoded between two checks of the deadline and of whether anyone still waits.
+#: How many packets are read between two looks at the deadline.
 _CHECK_EVERY: Final = 64
-#: The most spectrum values (columns by FFT length by channels) transformed at once: what 4 s of 48 kHz stereo is (400
-#: columns of 2,048), so a higher sample rate transforms fewer columns at a time rather than holding more. At 192 kHz
-#: stereo, 4 s at once mapped past the 512 MiB a decode may (measured 2026-12-14); at this bound one batch holds about
-#: 40 MB (the windowed samples, their spectra and their power) at any rate.
+#: The most values (columns by FFT length by channels) transformed at once: 4 s of 48 kHz stereo, which hold about 40 MB.
+#: A higher rate takes fewer columns at a time, since 4 s of 192 kHz stereo passed the 512 MiB a decode may map
+#: (2026-12-14).
 _TRANSFORM_VALUES: Final = 400 * 2_048 * 2
-#: How much longer than its header says a recording may be and keep the coarse level chosen from the header (as
-#: `derive.peaks._SLACK_SECONDS`).
+#: Added to the length the header states when the coarse level is chosen, as `derive.peaks` does for its buckets.
 _SLACK_SECONDS: Final = 1
-#: How far before a tile's first sample a seek lands, for the decoder to settle (an AAC frame is 1,024 samples, an Opus
-#: pre-roll 80 ms): the samples before the tile's first window are decoded and dropped.
+#: How far before a tile's first sample a seek aims, for the decoder to settle: Opus asks for 80 ms, and an AAC frame is
+#: 1,024 samples.
 _PREROLL_SECONDS: Final = 0.5
-#: A column number past any recording's: a whole read is not stopped by it.
+#: A column past any recording's last.
 _NO_END: Final = 2**62
-#: Windows a column: the Hann window is this many columns long, centred on its column.
+#: The length of the Hann window, in columns.
 _WINDOW_COLUMNS: Final = 4
 
 
 def samples_per_column(sample_rate: int) -> int:
-    """The samples one base column spans: the fewest that last at least 1/:data:`COLUMN_RATE` s."""
+    """The samples one base column spans: the fewest that last at least 1/`COLUMN_RATE` s."""
     return math.ceil(sample_rate / COLUMN_RATE)
 
 
@@ -100,14 +74,14 @@ def _hz(mel: np.ndarray) -> np.ndarray:
 
 
 class _Transform(BaseModel, arbitrary_types_allowed=True):
-    """What turns a stream's windows into band powers: its window, its FFT length and its bands."""
+    """What turns windows of a stream's samples into band powers."""
 
     spc: int
     window: np.ndarray
     n_fft: int
-    #: Bins by bands: each band's triangle over the spectrum's bins.
+    #: Each band's triangle over the spectrum's bins, as bins by bands.
     bands: np.ndarray
-    #: What a full-scale sine's power in its band would read without it: the window's gain, squared.
+    #: The power of a full-scale sine, which :meth:`powers` divides by.
     norm: float
     high_hz: float
 
@@ -122,31 +96,29 @@ class _Transform(BaseModel, arbitrary_types_allowed=True):
         bins = np.arange(n_fft // 2 + 1) * sample_rate / n_fft
         lower, centre, upper = centres[:-2, None], centres[1:-1, None], centres[2:, None]
         weights = np.maximum(0.0, np.minimum((bins - lower) / (centre - lower), (upper - bins) / (upper - centre)))
-        # A low band can be narrower than the spacing of the spectrum's bins: it reads the bin nearest its centre, so no
-        # band is always empty.
+        # A low band may be narrower than the spacing of the bins. It reads the bin nearest its centre, so none is always empty.
         empty = weights.sum(axis=1) == 0
         weights[empty, np.abs(bins[None, :] - centres[1:-1][empty, None]).argmin(axis=1)] = 1.0
         return cls(spc=spc, window=window, n_fft=n_fft, bands=weights.T.astype(np.float32), norm=float(window.sum() / 2) ** 2, high_hz=high)
 
     def batch(self, channels: int) -> int:
-        """How many columns are transformed at once (:data:`_TRANSFORM_VALUES`)."""
+        """How many columns are transformed at once, within `_TRANSFORM_VALUES`."""
         return max(1, _TRANSFORM_VALUES // (self.n_fft * channels))
 
     def chunk(self, channels: int) -> int:
-        """How many samples a batch of columns reads: its columns and the rest of its last one's window."""
+        """How many samples a batch reads: its columns' own, and the rest of the last one's window."""
         return self.batch(channels) * self.spc + len(self.window)
 
     def start(self, column: int) -> int:
-        """The first sample of base column ``column``'s window: centred on the column, so it begins half a window
-        before the column's middle."""
+        """The first sample of a base column's window, which is centred on the column and so starts before 0 for the first two."""
         return column * self.spc + self.spc // 2 - len(self.window) // 2
 
     def powers(self, samples: np.ndarray, count: int) -> np.ndarray:
-        """Channels by ``count`` columns by the spectrum's bins: the power of the next ``count`` base columns, whose
-        windows lie in ``samples`` (channels by samples, its sample 0 the first of the first column's window), on the
-        scale a full-scale sine reads 1 on. The bands are taken once columns are joined (:class:`_Columns`): a band is a
-        sum of bins, so the mean of its power over a column is the band of the mean spectrum, at a 2 ** level-th of
-        the cost."""
+        """The power of the next ``count`` base columns, as channels by columns by the spectrum's bins; a full-scale sine reads 1.
+
+        ``samples`` is channels by samples, from the first sample of the first column's window on. The bins are summed into
+        bands once columns are joined (:class:`_Columns`), which costs less and gives the same means.
+        """
         length = len(self.window)
         frames = np.lib.stride_tricks.sliding_window_view(samples, length, axis=1)[:, : (count - 1) * self.spc + 1 : self.spc]
         spectra = np.fft.rfft(frames * self.window, n=self.n_fft, axis=2)
@@ -156,13 +128,11 @@ class _Transform(BaseModel, arbitrary_types_allowed=True):
 
 
 class _Columns:
-    """Base columns' spectra joined into columns of ``2 ** level``: each channel's mean power in each band, then in each
-    band the loudest channel's.
+    """Base columns joined ``2 ** level`` at a time: each channel's mean power in each band, then the loudest channel's.
 
-    With a ``limit``, the columns never pass it: once they do, those made so far are joined in pairs (the mean of two
-    columns, each already the loudest channel's) and every later column is twice as long, so a recording longer than
-    its header said keeps its coarse level within its bound. A column left without its pair waits for the next one made,
-    which completes it."""
+    Past ``limit`` columns, those made are joined in pairs and each later one is twice as long, so a recording longer than
+    its header states stays within the limit. Such a pair is the mean of two columns, each already its loudest channel's.
+    """
 
     def __init__(self, level: int, first: int, bands: np.ndarray, limit: int | None = None) -> None:
         self.level = level
@@ -174,11 +144,11 @@ class _Columns:
         self.count = 0
         self._sum: np.ndarray | None = None
         self._held = 0
-        #: A column of the level before a fold, waiting for the half made after it.
+        #: The odd column a fold left over, until the next one made completes its pair.
         self._half: np.ndarray | None = None
 
     def add(self, powers: np.ndarray) -> None:
-        """``powers`` (channels by base columns by the spectrum's bins) of the base columns from :attr:`at` on."""
+        """Take in the ``powers`` of the base columns from :attr:`at` on, as :meth:`_Transform.powers` answers them."""
         taken = 0
         total = powers.shape[1]
         while taken < total:
@@ -223,7 +193,7 @@ class _Columns:
             self.level += 1
 
     def finish(self) -> np.ndarray:
-        """Every column made, the one in hand as far as it goes (and one still waiting for its pair) included."""
+        """Every column made, the one in hand as far as it goes included."""
         self._flush()
         if self._half is not None:
             self.done.append(self._half[None, :])
@@ -236,7 +206,7 @@ class _Columns:
 
 
 def _halved(columns: np.ndarray) -> np.ndarray:
-    """Columns joined in pairs by their mean power, each already the loudest channel's; an odd last one stays as it is."""
+    """Columns joined in pairs by their mean power; an odd last one stays as it is."""
     even = columns.shape[0] - columns.shape[0] % 2
     pairs = columns[:even].reshape(-1, 2, columns.shape[1]).mean(axis=1)
     return np.concatenate([pairs, columns[even:]]) if even < columns.shape[0] else pairs
@@ -251,20 +221,22 @@ def _cells(columns: np.ndarray, floor_db: float) -> bytes:
 
 
 class _Window:
-    """The decoded samples the transform has yet to read: from the first sample of the next column's window on."""
+    """The decoded samples that the next columns' windows need."""
 
     def __init__(self, transform: _Transform, channels: int, column: int) -> None:
         self._transform = transform
         self._channels = channels
         self.column = column
         self.at = transform.start(column)
-        #: Samples held, as they came, joined only when the transform reads them.
+        #: As they came, joined only when the transform reads them.
         self._parts: list[np.ndarray] = []
         self.held = 0
 
     def put(self, planes: np.ndarray, at: int) -> None:
-        """``planes`` (channels by samples) whose first sample is sample ``at``: what lies before the window is dropped,
-        and a hole before them is silence (the caller hands a long one over a few seconds at a time)."""
+        """Hold ``planes`` (channels by samples), whose first sample is sample ``at``, with silence for a gap before them.
+
+        What lies before the next column's window is dropped. A gap is held whole, so the caller hands a long one over in parts.
+        """
         end = self.at + self.held
         if at > end:
             self._add(np.zeros((self._channels, at - end), dtype=np.float32))
@@ -283,8 +255,11 @@ class _Window:
         return self._parts[0]
 
     def ready(self, *, until: int, ending: int | None = None) -> int:
-        """How many columns, from :attr:`column` up to ``until``, have their whole window held; with ``ending`` (the
-        sound's last sample, exclusive) every column that begins before it, its window filled with silence."""
+        """How many columns, from :attr:`column` up to ``until``, have their whole window held.
+
+        With ``ending``, the sample after the sound's last, every column that begins before it counts, its window filled with
+        silence.
+        """
         t = self._transform
         held_to = self.at + self.held
         if ending is None:
@@ -297,14 +272,14 @@ class _Window:
         return max(0, min(whole, until - self.column))
 
     def taken(self, count: int) -> Iterator[np.ndarray]:
-        """The spectra of the next ``count`` columns, a batch at a time (:meth:`_Transform.batch`)."""
+        """The spectra of the next ``count`` columns, a batch at a time."""
         batch = self._transform.batch(self._channels)
         while count > 0:
             yield self.take(min(count, batch))
             count -= batch
 
     def take(self, count: int) -> np.ndarray:
-        """The spectra of the next ``count`` columns, and the samples no later window needs dropped."""
+        """The spectra of the next ``count`` columns; samples that no later window needs are dropped."""
         t = self._transform
         powers = t.powers(self._samples(), count)
         self.column += count
@@ -316,14 +291,14 @@ class _Window:
 
 
 class _Decoded(BaseModel):
-    """What a decode read: the sound's samples up to ``ending`` (exclusive), and the bound that stopped it, if one did."""
+    """Where a decode ended, as the sample after the last one read, and the bound that stopped it, if one did."""
 
     ending: int
     cut: Cut | None
 
 
 class _Sound:
-    """The audio stream of a cell, decoded at its own rate as planar float, from a sample on, within the bounds."""
+    """A cell's sound decoded as planar float at its own rate, within the bounds."""
 
     def __init__(
         self, container: InputContainer, stream: AudioStream, sample_rate: int, transform: _Transform, reader: BoundedReader, check: Callable[[], None]
@@ -335,7 +310,7 @@ class _Sound:
         self._check = check
         self._started = time.monotonic()
         self.channels = stream.codec_context.layout.nb_channels or 1
-        #: How many samples are handed over at once where the sound is silence: a batch's.
+        #: The samples one batch of the transform reads, and the most silence handed over at once.
         self.chunk = transform.chunk(self.channels)
         self.decoded: _Decoded | None = None
 
@@ -344,7 +319,7 @@ class _Sound:
         return time.monotonic() - self._started > DEADLINE_SECONDS
 
     def _placed(self, frame: av.AudioFrame, start: int) -> int:
-        """The sample the first decoded ``frame`` begins at: its own time, as the waveform places it."""
+        """The sample the first decoded ``frame`` begins at, by its own time."""
         stream = self._stream
         if frame.pts is None or stream.time_base is None:
             if start > 0:
@@ -353,8 +328,7 @@ class _Sound:
         return min(max(0, round(float(frame.pts * stream.time_base) * self.sample_rate)), MAX_SECONDS * self.sample_rate)
 
     def _silence(self, start: int, until: int) -> Iterator[tuple[np.ndarray, int]]:
-        """Silence from sample ``start`` to ``until``, a batch at a time, while the deadline allows: sound stamped hours in
-        is silence up to it, never held at once."""
+        """Silence from sample ``start`` to ``until``, in parts, since sound may be stamped hours in."""
         step = self.chunk
         for at in range(start, until, step):
             if self._expired():
@@ -362,17 +336,13 @@ class _Sound:
             yield np.zeros((self.channels, min(step, until - at)), dtype=np.float32), at
 
     def frames(self, start: int, end: int | None) -> Iterator[tuple[np.ndarray, int]]:
-        """Each frame's planes and its first sample's number, from about sample ``start`` (a seek where it is past 0)
-        until sample ``end`` is held or the sound ends; :attr:`decoded` says where it ended and why.
+        """Each frame's planes and the number of its first sample, until sample ``end`` is held or the sound ends.
 
-        The first frame decoded is placed by its own time (its ``pts`` in the stream's time base, read before the
-        resampler, which stamps what it hands back anew) and each later one straight after it, the rule the waveform
-        places its first frame by (`derive.peaks.peaks_of`'s ``lead_in``). A whole read starts at the stream's first
-        frame, so the coarse levels are the waveform's samples; a tile's read starts at the frame its seek lands on,
-        placed by that frame's own time by the same rule, so for sound stamped without a hole (every recording the
-        browser plays as one) a tile's columns are the coarse levels' own. Sound stamped after a hole is heard straight
-        after what came before it in a whole read, but placed at its stamp in a tile that seeks past the hole: the
-        seek cannot know how much was skipped before it.
+        With ``start`` past 0 the read begins at the frame a seek lands on. Only the first frame read is placed by its own time,
+        and each later one follows the one before it (`derive.peaks` says why). So after a gap in the sound's times a whole read
+        and a tile differ: the whole read closes the gap, and a tile that seeks past it does not.
+
+        :attr:`decoded` is set when the frames are read.
         """
         stream, rate = self._stream, self.sample_rate
         max_samples = MAX_SECONDS * rate
@@ -404,8 +374,7 @@ class _Sound:
                 for frame in packet.decode():
                     if isinstance(frame, av.AudioFrame):
                         if at is None:
-                            # Placed by the decoded frame's own time, in the stream's time base: what the resampler
-                            # hands back is stamped again in samples of its own.
+                            # Placed before resampling, which may answer in another time base.
                             at = self._placed(frame, start)
                             yield from self._silence(start, at)
                         yield from planes(planar.resample(frame))
@@ -433,7 +402,7 @@ def _opened(source: io.RawIOBase | io.BufferedIOBase) -> tuple[BoundedReader, io
 def _rate_of(stream: AudioStream) -> int:
     rate = stream.codec_context.sample_rate or stream.rate
     if not rate:
-        # A column's edges are sample numbers at this rate: a guessed one would place every column at a wrong time.
+        # A guessed rate would place every column at a wrong time.
         raise ValueError("the sound stream names no sample rate")
     return int(rate)
 
@@ -454,13 +423,13 @@ def _coarse_level(duration: float, spc: int, sample_rate: int) -> int:
 
 
 def coarse_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], None] = lambda: None) -> Spectrogram:
-    """The spectrogram's coarse levels of the media ``source`` holds, in one pass over the whole of it.
+    """The spectrogram's coarse levels, from one pass over the media ``source`` holds.
 
-    ``check`` is called between packets and raises to stop the build (nobody waits for it any more).
+    ``check`` is called between packets, and may raise to end the build.
 
     Raises:
-        av.error.FFmpegError: ``source`` is no container FFmpeg can open.
-        ValueError: the sound names no sample rate.
+        av.FFmpegError: ``source`` is no media that FFmpeg opens or decodes.
+        ValueError: The sound names no sample rate.
     """
     reader, buffered = _opened(source)
     with av.open(buffered, mode="r") as container:
@@ -507,12 +476,14 @@ def coarse_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], N
 
 
 def tile_of(source: io.RawIOBase | io.BufferedIOBase, level: int, tile: int, *, check: Callable[[], None] = lambda: None) -> SpectrogramTile:
-    """Tile ``tile`` of level ``level`` of the media ``source`` holds: only the stretch its columns cover is decoded,
-    from a seek to just before it.
+    """Tile ``tile`` of level ``level``, decoded from a seek to just before the stretch it covers.
+
+    A tile of the base level covers 41 s of sound, and a tile of each level above it twice as much. The largest of a
+    three-hour recording covers 44 minutes, and took 7.5 s (2026-12-20).
 
     Raises:
-        av.error.FFmpegError: ``source`` is no container FFmpeg can open.
-        ValueError: the sound names no sample rate, or its frames no time to seek by; the media has no sound.
+        av.FFmpegError: ``source`` is no media that FFmpeg opens or decodes.
+        ValueError: The media has no sound, or the sound names no sample rate or no time to seek by.
     """
     reader, buffered = _opened(source)
     with av.open(buffered, mode="r") as container:

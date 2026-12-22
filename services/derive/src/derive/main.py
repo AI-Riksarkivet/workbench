@@ -1,9 +1,4 @@
-"""`derive`'s entry: ``uvicorn derive.main:app``.
-
-Built by the app factory every workbench service is built by (`workbench.app.make_service_app`): its probes, drain,
-body cap, request log, problem bodies and telemetry. Its lifespan starts the caller verifier's key-set refresher and
-stops it; there is nothing else to open, because `derive` holds no session, no pool and no credential (ADR 0043).
-"""
+"""The app that ``uvicorn derive.main:app`` serves."""
 
 from __future__ import annotations
 
@@ -25,7 +20,7 @@ configure_app_logging(packages=("derive", "workbench"))
 
 
 def build_app(settings: DeriveSettings | None = None, *, telemetry: TelemetrySinks | None = None) -> FastAPI:
-    """`derive` as the pod serves it; ``telemetry`` names other sinks than the OTLP exporters."""
+    """`derive` as its pod serves it; ``telemetry`` names other sinks than the OTLP exporters."""
     resolved = settings or get_derive_settings()
 
     @asynccontextmanager
@@ -44,7 +39,7 @@ def build_app(settings: DeriveSettings | None = None, *, telemetry: TelemetrySin
 
 
 def __getattr__(name: str) -> FastAPI:
-    """``app``, built on first access from the environment, so importing this module reads no setting."""
+    """Build ``app`` when it is first asked for, so that importing this module reads no setting."""
     if name == "app":
         return build_app()
     raise AttributeError(name)

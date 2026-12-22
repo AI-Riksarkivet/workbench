@@ -1,18 +1,8 @@
-"""Search's per-route limiter: the instance, its rate, its key and its 429.
+"""Search's rate limit: how many searches, whose bucket they count in, and the 429 past it.
 
-`/search`, `POST /search` and `/search/similar` all drive the same expensive resource, an embedding forward pass and a
-cross-encoder rerank on top when it is asked for. They share one `scope`, so slowapi counts all three into one bucket
-and they cannot be used in rotation for three times the budget. 30/minute is above interactive use and far below a
-script's: a person refining a query does not reach it, a loop does at once.
-
-PER ROUTE, NEVER A GLOBAL MIDDLEWARE: one number cannot be right for both `/search` and `/livez`, and a limited probe
-fails the kubelet's checks under load, so pods cycle and the limiter becomes an outage. Probe routes carry no decorator.
-
-THE LIMITER IS MODULE-LEVEL because `@limiter.limit(...)` is evaluated when the router is imported, so a limiter built
-in the lifespan could not back it. Its storage is slowapi's in-memory backend, which is per process: each replica (the
-chart's `media.search.replicas`, 2 by default) counts its own bucket, so N replicas allow a person up to N times the rate
-as the Service spreads their searches over them (`docs/design/data-path.md` §9). An exact bound across replicas needs
-storage they share.
+The search routes share one bucket, so asking them in turn buys no more searches. The bucket is kept in this process's
+memory, so N replicas allow up to N times the rate. The limiter is a module global because its decorator is evaluated as
+the router is imported.
 """
 
 from __future__ import annotations
@@ -31,11 +21,7 @@ if TYPE_CHECKING:
 
 
 def by_subject(request: Request) -> str:
-    """Key on the authenticated subject, falling back to the client IP.
-
-    Keying by IP alone on an authenticated route puts everyone behind one address (a corporate NAT) in one bucket, and
-    without the `ip:` fallback an anonymous caller would bypass the limit by presenting no credential.
-    """
+    """The bucket a request counts in: the person ``request.state.subject`` names, else the client's address."""
     subject = getattr(request.state, "subject", None)
     if subject:
         return f"user:{subject}"
@@ -44,22 +30,22 @@ def by_subject(request: Request) -> str:
 
 
 def make_limiter() -> Limiter:
-    """A limiter keyed by :func:`by_subject`, on slowapi's in-memory backend (`storage_uri` unset)."""
+    """A limiter that counts by :func:`by_subject`, in this process's memory."""
     return Limiter(key_func=by_subject)
 
 
 limiter = make_limiter()
 
-#: One bucket for every search entry point; see the module docstring.
+#: More than a person refining a query sends, and far less than a script does.
 SEARCH_LIMIT = "30/minute"
 SEARCH_SCOPE = "search"
 
-#: The `Retry-After` a 429 carries when slowapi's own exception names none: the length of `SEARCH_LIMIT`'s window.
+#: The ``Retry-After`` of a refusal that names none: the length of `SEARCH_LIMIT`'s window.
 DEFAULT_RETRY_AFTER_SECONDS: Final = "60"
 
 
 class RateLimited(DomainError):
-    """The caller sent more than the route's limit allows in its window."""
+    """The caller sent more requests than the limit allows."""
 
     status_code = 429
     title = "Too Many Requests"
@@ -67,13 +53,7 @@ class RateLimited(DomainError):
 
 
 def register_rate_limiting(app: FastAPI, limiter: Limiter) -> None:
-    """Attach the limiter and a problem+json 429 that keeps `Retry-After`.
-
-    `app.state.limiter` is the attribute slowapi's own header injection reads. A 429 without `Retry-After` gives a
-    client nothing to pace itself by, so retries hammer the route back into 429; slowapi also sends `X-RateLimit-*` on
-    an allowed response, so a client can slow down before it is refused. The body is a domain error's
-    (`workbench.exceptions.problem_response`), whose `type` the app reads a refusal's kind from.
-    """
+    """Answer ``limiter``'s refusals on ``app`` as problem+json with a ``Retry-After``."""
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limited)
 

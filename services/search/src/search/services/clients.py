@@ -1,15 +1,4 @@
-"""Lazy vLLM query-encoder accessors bound to :class:`~workbench.media.state.AppState`.
-
-Each accessor returns the cached client if present, else constructs it on first use and
-writes it back onto the same ``AppState`` (so subsequent requests reuse it),
-mapping any failure to a ``ServiceUnavailableError`` (HTTP 503). The URLs come
-from ``state.settings``; the dimension a query vector is checked against is the
-searched table's binding's, given at each query (`search.services.service.run_search`), so one client
-serves every dataset.
-The encoder imports are deferred *inside* each function: it keeps FTS-only
-startup free of the multimodal deps (numpy/Pillow), and it's the seam tests
-monkeypatch (the symbol must resolve at call time, not import time).
-"""
+"""The model clients an app holds, each made by its first use and kept on the app's state."""
 
 from __future__ import annotations
 
@@ -28,15 +17,17 @@ logger = logging.getLogger(__name__)
 
 
 def ensure_embedder(state: AppState) -> EmbeddingClient:
-    """Return the app's embedding client, connecting on first use (503 on failure)."""
+    """The app's embedding client, made on the first call without asking its server anything.
+
+    Raises:
+        ServiceUnavailableError: The client could not be made.
+    """
     if state.embedder is not None:
-        # Only this accessor fills the slot, with an `EmbeddingClient`; the shared state types it by what it closes.
+        # Only this function fills the slot, which the shared state types by its ``close`` alone.
         return cast("EmbeddingClient", state.embedder)
     try:
         from search.services.encoders.embedding import VLLMEmbeddingClient
 
-        # Constructed with the real kwargs, unconditionally, so a drifted signature fails here rather than dropping a
-        # kwarg silently; a double that cannot take these fails loudly.
         embedder = VLLMEmbeddingClient(state.settings.embed_url)
         state.embedder = embedder
         return embedder
@@ -46,9 +37,13 @@ def ensure_embedder(state: AppState) -> EmbeddingClient:
 
 
 def ensure_reranker(state: AppState) -> VLLMReranker:
-    """Return the app's reranker client, connecting on first use (503 on failure)."""
+    """The app's reranker client, made on the first call without asking its server anything.
+
+    Raises:
+        ServiceUnavailableError: The client could not be made.
+    """
     if state.reranker is not None:
-        # Only this accessor fills the slot, with a `VLLMReranker`; the shared state types it by what it closes.
+        # Only this function fills the slot, which the shared state types by its ``close`` alone.
         return cast("VLLMReranker", state.reranker)
     try:
         from search.services.encoders.reranker import VLLMReranker

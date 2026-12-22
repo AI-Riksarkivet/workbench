@@ -1,11 +1,4 @@
-"""A cached search result is served only to a caller whose own read of the searched tables the catalog admits.
-
-The result cache is per app, shared by every caller, and keyed on the versions of the tables a search reads. Those
-versions are read by opening each table as the caller, which is also what entitles the caller to the entry: a caller the
-catalog refuses gets the refusal, never another caller's cached rows, and a catalog that cannot be asked leaves the
-request uncached rather than keyed on versions nobody read. Driven against a REST catalog on a real socket that answers
-per bearer (``tests.vending_catalog``), over a real local table.
-"""
+"""Kept hits are served only to a caller whom the catalog admits to the tables they were read from."""
 
 from __future__ import annotations
 
@@ -32,7 +25,7 @@ _ROWS = pa.table({"doc_id": ["a"]}, schema=pa.schema([("doc_id", pa.string())], 
 
 
 def test_a_refused_caller_is_not_served_what_another_caller_cached(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    # A vend that has already expired, so no open is reused and every request asks the catalog again.
+    # Already expired, so no open is reused and every request asks the catalog again.
     expired = {"expires_at_millis": str(int(time.time() * 1000))}
     catalog = VendingCatalog(write_table(tmp_path, ["wh", "ns", "chunks"], _ROWS).uri, {"caller-a": expired, "caller-b": expired})
     settings = MediaSettings.model_validate({**lakehouse_rest(catalog.url)})

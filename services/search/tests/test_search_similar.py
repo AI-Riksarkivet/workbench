@@ -1,22 +1,4 @@
-""" "More like this" — k-NN from a row the caller already has (#42 step 3).
-
-The bulk surface can label a selection; what it could not do is BUILD one from an example. Search
-answers a query, and the query for "another four hundred pages that look like this one" is the page
-itself — the embedding is already there, and nothing could reach it.
-
-This is the pure half: turning a row key into the seed's own vector, and turning that into
-neighbours. Five properties carry it, and a wrong implementation looks right for every one:
-
-* The SEED is excluded from its own neighbours. Its distance is 0, so it always ranks first —
-  "more like this" whose best answer is the thing you clicked is a surface nobody uses twice.
-* A key must have the same ARITY as the identity. A two-part key against three key fields is a
-  prefix, and a prefix matches several rows — silently seeding from whichever came back first.
-* A corpus with no vector binding REFUSES. Returning `[]` reads as "nothing here is similar",
-  which is a claim about the corpus rather than about the corpus's configuration.
-* A key that matches no row REFUSES, rather than searching from a null vector — which returns the
-  corpus's nearest to the origin, a plausible-looking list of entirely unrelated rows.
-* The seed's own vector is read from the binding's COLUMN, not guessed.
-"""
+"""A row's key names one row, whose own vector is searched with and which is no neighbour of itself."""
 
 from __future__ import annotations
 
@@ -36,14 +18,7 @@ from workbench.lancekit.descriptor import Declared
 
 
 KEY_FIELDS = ["doc_id", "speech_id", "chunk_id"]
-#: `key_predicate` renders through `lancekit.keys`, which needs the whole identity (which field
-#: is the doc key, and therefore which segments are integer sub-keys) — not just the field names.
 DECLARED = Declared.model_validate({"identity": {"key_fields": KEY_FIELDS, "doc_key": "doc_id"}})
-
-
-# --------------------------------------------------------------------------------------------------
-# The key is an identity, not a prefix
-# --------------------------------------------------------------------------------------------------
 
 
 def test_a_key_compiles_to_an_equality_over_every_key_field() -> None:
@@ -56,8 +31,7 @@ def test_a_key_compiles_to_an_equality_over_every_key_field() -> None:
 
 
 def test_a_short_key_is_REFUSED_not_treated_as_a_prefix() -> None:
-    """`d1/2` against three key fields matches every chunk of that speech. Seeding from "whichever
-    row came back first" is a different answer every time the table compacts."""
+    """``d1/2`` would match every chunk of that speech."""
     with pytest.raises(ValidationError) as exc:
         key_predicate(DECLARED, "d1/2")
 
@@ -70,20 +44,13 @@ def test_a_long_key_is_refused_too() -> None:
 
 
 def test_a_quote_in_a_key_cannot_break_out_of_the_predicate() -> None:
-    """The key is user input reaching a SQL string. `eq` is the injection boundary; this pins that
-    it is actually the thing being used."""
     where = key_predicate(DECLARED, "d'1/2/3")
 
     assert "''" in where or "\\'" in where, f"the quote was not escaped: {where}"
 
 
-# --------------------------------------------------------------------------------------------------
-# The seed's own vector
-# --------------------------------------------------------------------------------------------------
-
-
 class _Table:
-    """A LanceDB table stand-in: `search().where().limit().to_arrow()` and a schema."""
+    """A lancedb table that answers ``rows`` to every query."""
 
     def __init__(self, rows: list[dict[str, Any]], columns: list[str]) -> None:
         self.rows = rows
@@ -108,8 +75,6 @@ class _Table:
 
 
 def test_a_key_matching_no_row_is_a_404_not_a_null_vector() -> None:
-    """Searching from `None` returns the corpus's nearest to the origin — a plausible-looking list
-    of entirely unrelated rows, with nothing to say it is wrong."""
     table = _Table([], ["doc_id", "embedding"])
 
     with pytest.raises(NotFoundError):
@@ -117,8 +82,7 @@ def test_a_key_matching_no_row_is_a_404_not_a_null_vector() -> None:
 
 
 def test_a_row_whose_vector_is_null_is_refused() -> None:
-    """A row can exist and not have been embedded yet — the pipeline runs in stages. That is not
-    the same as the row not existing, and it is not a reason to search from nothing."""
+    """A row may be written before it is embedded."""
     table = _Table([{"doc_id": "d1", "embedding": None}], ["doc_id", "embedding"])
 
     with pytest.raises(NotFoundError):
@@ -126,23 +90,14 @@ def test_a_row_whose_vector_is_null_is_refused() -> None:
 
 
 def test_a_missing_embedding_column_is_refused_rather_than_returning_nothing() -> None:
-    """A stale descriptor declares a column the table does not carry. `vector_search` degrades to
-    `[]` there on purpose — for FUSION, where the other legs still rank. Here there is no other
-    leg, so `[]` would be an empty answer to a question that was never asked."""
+    """`vector_search` answers no rows for such a column, which would read as nothing being alike."""
     table = _Table([{"doc_id": "d1"}], ["doc_id"])
 
     with pytest.raises(ValidationError):
         seed_vector(table, where="doc_id = 'd1'", column="embedding")
 
 
-# --------------------------------------------------------------------------------------------------
-# The seed is not its own neighbour
-# --------------------------------------------------------------------------------------------------
-
-
 def test_the_seed_is_dropped_from_its_own_neighbours() -> None:
-    """Distance 0 always ranks first. A "more like this" whose top hit is the thing you clicked
-    wastes a row of the grid and reads as broken."""
     hits = [
         {"doc_id": "d1", "speech_id": 2, "chunk_id": 3, "_distance": 0.0},
         {"doc_id": "d1", "speech_id": 2, "chunk_id": 9, "_distance": 0.11},
@@ -165,19 +120,12 @@ def test_only_the_seed_is_dropped_not_every_row_sharing_a_document() -> None:
     assert len(kept) == 2
 
 
-# --------------------------------------------------------------------------------------------------
-# The request
-# --------------------------------------------------------------------------------------------------
-
-
 def test_n_is_capped_so_one_call_cannot_ask_for_the_corpus() -> None:
     with pytest.raises(Exception):  # noqa: B017, PT011 - pydantic's own error type is not the point
         SimilarSpec(key="d1/2/3", n=100_000)
 
 
 def test_the_spec_asks_for_ONE_MORE_than_requested() -> None:
-    """The seed occupies a slot in the k-NN result and is then dropped, so asking for exactly `n`
-    returns `n-1`. Off-by-one here is invisible: the grid just looks one short."""
     spec = SimilarSpec(key="d1/2/3", n=24)
 
     assert spec.fetch_n == 25

@@ -1,1 +1,1 @@
-"""Search service — FTS/vector/hybrid retrieval over the declared search bindings."""
+"""Search a dataset's tables by keyword, by vector, or by both."""

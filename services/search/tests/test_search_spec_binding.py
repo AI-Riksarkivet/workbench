@@ -1,12 +1,4 @@
-"""GET /api/search binds its spec from the query string EXPLICITLY, never via a FastAPI query-model.
-
-`Annotated[SearchSpec, Query()]` is broken on the deployed FastAPI (0.140.13): under a real uvicorn
-socket the model never flattens — the server demands one required `spec` param and 422s every flat
-call, which killed live search  — while TestClient binds the identical request happily,
-so the in-process suite stayed green through the whole outage. Proven by driving the same app object
-through both paths inside the running pod (2026-08-07). These tests pin the explicit binding and the
-tripwire against the pattern coming back; no TestClient is used, because TestClient is the liar here.
-"""
+"""The flat parameters of a query string make one `SearchSpec`."""
 
 from __future__ import annotations
 
@@ -20,7 +12,7 @@ from workbench.exceptions import ValidationError
 
 
 class _Req:
-    """Just the one attribute the binder reads."""
+    """The one attribute of a request that is read."""
 
     def __init__(self, params: dict[str, str]) -> None:
         self.query_params = params
@@ -32,7 +24,6 @@ def test_flat_params_bind_with_coercion() -> None:
 
 
 def test_filter_and_corpus_params_are_ignored_not_rejected() -> None:
-    """Filters and `corpus` ride the same query string; extra="ignore" must keep dropping them."""
     spec = _spec_from_query(cast("router_module.Request", _Req({"q": "x", "topic": "ships", "corpus": "a"})))
     assert spec.q == "x"
 

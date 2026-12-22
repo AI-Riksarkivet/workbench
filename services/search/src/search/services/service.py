@@ -1,26 +1,7 @@
-"""Decoupled search business logic — the mode-aware retrieval core.
+"""Run one search over one dataset: embed the query, rank by the mode it names, and complete the hits.
 
-Descriptor-driven: ``run_search`` takes
-a :class:`~workbench.lancekit.registry.DatasetHandle`, resolves it to a
-:class:`~search.services.target.SearchTarget` once, and routes a
-:class:`~search.services.spec.SearchSpec` across the seven modes
-(fts / semantic / visual / scene / scene_fts / hybrid / all), returning a
-uniform hit shape. Each mode is one handler in :data:`_MODE_HANDLERS` (dict
-dispatch — adding a mode = adding an entry, not editing a chain); handlers
-share a :class:`SearchContext` and own their rerank policy, while
-``run_search`` owns the WHERE composition, the embedding step, and the uniform
-postprocess tail.
-
-Mode availability follows the descriptor: modes whose vector binding is
-undeclared degrade to no hits (visual/scene/scene_fts — optional enrichments)
-or 400 (semantic/hybrid — the caller asked for a space that doesn't exist).
-Vector legs whose binding lives on the row table search it directly; legs on a
-frame table rank there and join back by the identity key fields.
-
-It takes the two vLLM client getters as plain callables, so this module never
-imports the FastAPI app or app state — only domain exceptions from
-:mod:`workbench.exceptions` for error mapping. The HTTP router wires it to
-the request via dependency injection.
+``fts``, ``hybrid`` and ``all`` are refused where the dataset lacks what they rank by. Any other mode that it does not
+declare finds nothing.
 """
 
 from __future__ import annotations
@@ -60,12 +41,7 @@ __all__ = ["run_search"]
 
 
 class SearchContext(BaseModel):
-    """Everything a mode handler needs, resolved once by ``run_search``.
-
-    The Lance handles (inside ``target``) aren't Pydantic-validatable, hence
-    ``arbitrary_types_allowed``. ``text_vec``/``image_vec`` stay ``None`` for
-    the embedding-free modes (fts / scene_fts).
-    """
+    """What each mode ranks with, resolved once for the search."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -73,21 +49,19 @@ class SearchContext(BaseModel):
     get_reranker: Any  # Callable[[], VLLMReranker]
     spec: SearchSpec
     where: str | None
-    # Text fed to the cross-encoder reranker = the user's full text intent
-    # (keyword + meaning question). The reranker is text-only.
+    #: What the cross-encoder scores hits against: ``q`` and ``q_vec`` together.
     rerank_query: str
-    #: When the search's calls to the model servers must all have answered.
+    #: By when the search's calls to the model servers must all have answered.
     deadline: Deadline
     text_vec: Any | None = None
     image_vec: Any | None = None
 
 
 def _maybe_rerank(ctx: SearchContext, hits: pa.Table) -> pa.Table:
-    """Apply the optional cross-encoder head rerank per the spec toggle.
+    """``hits``, their head reranked where the search asks for it.
 
-    The client getter maps *connection* failures to 503; a failure during the
-    rerank call itself (server restarting, mid-request drop) would otherwise
-    surface as a raw 500, so it gets the same mapping here.
+    Raises:
+        ServiceUnavailableError: The reranker did not answer, or answered an error.
     """
     if not ctx.spec.rerank:
         return hits
@@ -107,14 +81,18 @@ def _maybe_rerank(ctx: SearchContext, hits: pa.Table) -> pa.Table:
 
 
 def _lancedb(query: Any, target: SearchTarget) -> pa.Table:
-    """A lancedb query's hits, which tells nobody the bytes it read (`workbench.lancekit.read_summary`)."""
+    """The hits of a lancedb query, which reports no bytes read (`workbench.lancekit.read_summary`)."""
     unmeasured()
     columns_read(target.payload_columns)
     return query.to_arrow()
 
 
 def _fts_binding(target: SearchTarget) -> FtsBinding:
-    """The FTS binding, required to live on the row table (hits ARE row rows)."""
+    """The full-text column a search by keyword ranks by.
+
+    Raises:
+        ValidationError: The dataset declares none on the row table, whose rows the hits are.
+    """
     fts = target.fts
     if fts is None or fts.table != target.row_table_name:
         raise ValidationError("keyword search is not configured for this dataset")
@@ -122,15 +100,10 @@ def _fts_binding(target: SearchTarget) -> FtsBinding:
 
 
 def _query_vec(ctx: SearchContext, binding: VectorBinding) -> Any | None:
-    """Pick the query vector a binding can be searched with, or ``None`` if the
-    search box can't drive its modality.
+    """The query's vector for one space, or ``None`` where neither text nor a picture can search it.
 
-    The bi-encoder maps text and images into one space, so a text query can rank
-    an image column (and vice versa) when only one vector exists. A space whose
-    query encoder is neither ``text`` nor ``image`` (e.g. an audio voiceprint)
-    has no query vector the search box can produce — it is served by its own
-    capability, not generic search — so return ``None`` and let the caller skip
-    that leg rather than feed it a wrong-modality / wrong-dimension vector.
+    Text and pictures are embedded in one space, so a query with only one of them searches the other's columns too. A space
+    of another encoder, such as one of voices, is out of reach of both.
     """
     if binding.query_encoder == "image":
         return ctx.image_vec if ctx.image_vec is not None else ctx.text_vec
@@ -140,7 +113,7 @@ def _query_vec(ctx: SearchContext, binding: VectorBinding) -> Any | None:
 
 
 def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: Any, *, n: int) -> pa.Table:
-    """One ranked vector leg: direct on the row table, or frame-ranked + joined."""
+    """The hits nearest ``vec`` in one space, ranked on the row table or on the frames that join to it."""
     target = ctx.target
     if binding.table == target.row_table_name:
         return vector_search(
@@ -164,7 +137,7 @@ def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: Any, *, n: int)
 
 
 def _search_fts(ctx: SearchContext) -> pa.Table:
-    """BM25 over the declared FTS column — phrase or fuzzy match per the spec."""
+    """Rank rows by keyword, as a phrase or with the misspellings ``fuzziness`` allows."""
     from lancedb.query import MatchQuery, PhraseQuery
 
     spec = ctx.spec
@@ -187,31 +160,22 @@ def _search_fts(ctx: SearchContext) -> pa.Table:
 
 
 def _search_vector_mode(ctx: SearchContext) -> pa.Table:
-    """Cosine over the DECLARED vector space the mode names — one uniform path for
-    every embedding column (text / pixel / audio / any future modality).
+    """Rank by the vector space the mode names, or find nothing where the query cannot search it.
 
-    Behaviour is derived from the binding, never a role name: a space on the row
-    table is searched directly; one on a frame table is ranked there and joined
-    back by the identity keys (``_vector_leg``). Text-rerank applies only to
-    text-queryable spaces — an image space keeps its own similarity order (the
-    cross-encoder has no query text to score). The dispatcher only routes here
-    when the mode IS a declared vector key, so the binding is present.
+    Hits of a picture space keep the order of their likeness and are never reranked by text.
     """
     binding = ctx.target.binding(ctx.spec.mode)
     if binding is None:
         return pa.table({})
     vec = _query_vec(ctx, binding)
     if vec is None:
-        # The mode names a space the search box can't drive (foreign encoder, or
-        # no query text/image supplied) — nothing to rank, so degrade to empty.
         return pa.table({})
     hits = _vector_leg(ctx, binding, vec, n=ctx.spec.n)
     return _maybe_rerank(ctx, hits) if binding.query_encoder != "image" else hits
 
 
 def _search_vector_fts_mode(ctx: SearchContext) -> pa.Table:
-    """BM25 over a vector space's ``caption_source`` text (mode ``<key>_fts``),
-    joined back to the row table."""
+    """Rank a vector space's captions by keyword, for a mode named ``<key>_fts``."""
     key = ctx.spec.mode[: -len("_fts")]
     binding = ctx.target.binding(key)
     if binding is None or not binding.caption_source:
@@ -229,12 +193,9 @@ def _search_vector_fts_mode(ctx: SearchContext) -> pa.Table:
 
 
 def _row_text_binding(target: SearchTarget) -> VectorBinding | None:
-    """The text-encoder vector space that lives on the row table — the leg Lance
-    fuses with FTS in a hybrid query (both must sit on one table).
+    """The text space a hybrid search ranks by: ``semantic`` where the row table holds it, else the first it holds.
 
-    Prefers a space keyed ``semantic`` (the convention) but falls back to the
-    first text space on the row table, so hybrid works for any text-embedding
-    dataset, not only one that happens to name its space ``semantic``.
+    Both legs of Lance's hybrid query read one table, so a text space on another table cannot take part.
     """
     semantic = target.binding(SearchMode.SEMANTIC)
     if semantic is not None and semantic.table == target.row_table_name:
@@ -246,7 +207,12 @@ def _row_text_binding(target: SearchTarget) -> VectorBinding | None:
 
 
 def _search_hybrid(ctx: SearchContext) -> pa.Table:
-    """Lance-native FTS + text-vector fusion (RRF, or Linear when weighted)."""
+    """Rank rows by keyword and by vector in one Lance query, fused by the request's weight or else by rank.
+
+    Raises:
+        ValidationError: There is no text to search for, the row table lacks a full-text column or a text space, or Lance
+            refuses the query as the caller's mistake.
+    """
     spec = ctx.spec
     target = ctx.target
     if ctx.text_vec is None:
@@ -259,19 +225,12 @@ def _search_hybrid(ctx: SearchContext) -> pa.Table:
         from lancedb.query import MatchQuery, PhraseQuery
         from lancedb.rerankers import LinearCombinationReranker, RRFReranker
 
-        # Fusion: LinearCombination with the user's weight (the Balance slider:
-        # 0 = pure FTS, 1 = pure vector, 0.5 = balanced) when supplied, else
-        # parameter-free RRF. The cross-encoder rerank, if enabled, is applied to
-        # the head afterwards so the rerank window stays independent of the
-        # result count.
         fusion = LinearCombinationReranker(weight=spec.weight) if spec.weight is not None else RRFReranker()
-        # FTS leg honours phrase/fuzziness like the dedicated 'fts' branch.
         if spec.phrase:
             fts_query = PhraseQuery(spec.q, fts.column)
         else:
             fts_query = MatchQuery(spec.q, fts.column, fuzziness=spec.fuzziness)
-        # Name the vector column explicitly: the row table may carry several
-        # vector columns, so Lance's hybrid query can't auto-pick which to search.
+        # Lance refuses to choose where the table has several vector columns.
         qb = (
             target.row_tbl.search(query_type="hybrid", vector_column_name=binding.column)
             .vector(ctx.text_vec.tolist())
@@ -295,22 +254,10 @@ def _search_hybrid(ctx: SearchContext) -> pa.Table:
 
 
 def _drop_or_raise(leg: str, exc: Exception) -> None:
-    """Decide what ONE failed leg of the fused ``all`` search means — and never let it pass silently.
+    """Leave a failed leg out of an ``all`` search where the request caused the failure, and raise any other.
 
-    A leg the REQUEST cannot drive is dropped and the fusion carries on: an unbuilt space, a
-    wrong-dimension query vector, a predicate naming a column that leg's table lacks. Those arrive
-    either as Lance's marker phrase (:func:`~workbench.lancekit.query_errors.is_caller_input_error`) or
-    already classified into a domain :class:`ValidationError` by ``vector_search`` /
-    ``frames_to_row_hits``. One space the caller cannot drive must not 400 a search the other legs
-    can still answer.
-
-    Anything else is the service's fault and PROPAGATES — a store outage, an expired credential, a
-    corrupt manifest, a :class:`ServiceUnavailableError` from a frame ranker that could not run. A
-    fused response is indistinguishable from a complete one, so swallowing those hands the caller
-    vector-only hits presented as the fused answer: a wrong answer, not a degraded one.
-
-    Either way it is LOGGED, because a dropped leg leaves no trace in the response — the log line is
-    the only record that half the search did not run.
+    One space that the query cannot search must not cost the hits of the rest. An outage must be raised, because hits that
+    lack a ranking look complete. The log line is the only sign of a leg left out.
     """
     if not isinstance(exc, ValidationError) and not is_caller_input_error(exc):
         raise exc
@@ -318,12 +265,10 @@ def _drop_or_raise(leg: str, exc: Exception) -> None:
 
 
 def _search_all(ctx: SearchContext) -> pa.Table:
-    """Fuse the FTS + semantic + visual + scene legs via RRF (whatever exists).
+    """Rank by keyword and by every vector space the query can search, and fuse the rankings.
 
-    Every ATTEMPTED leg reports: it contributes a ranking, or ``_drop_or_raise`` records why it did
-    not. With every attempted leg dropped there is nothing left to fuse, and no hits would claim the
-    corpus holds no match for a query that was never actually run — so that is answered as the
-    caller error the drops classify it as, not as an empty 200.
+    Raises:
+        ValidationError: Every leg was left out (:func:`_drop_or_raise`), so nothing was searched.
     """
     spec = ctx.spec
     target = ctx.target
@@ -331,7 +276,6 @@ def _search_all(ctx: SearchContext) -> pa.Table:
     attempted = 0
     from lancedb.query import MatchQuery
 
-    # FTS leg (only if we have text and a row-table FTS binding).
     fts = target.fts
     if spec.q and fts is not None and fts.table == target.row_table_name:
         attempted += 1
@@ -343,13 +287,6 @@ def _search_all(ctx: SearchContext) -> pa.Table:
         except Exception as exc:
             _drop_or_raise("fts", exc)
 
-    # One vector leg per DECLARED embedding space the search box can drive —
-    # uniform across modalities. `_query_vec` picks the right query vector (image
-    # for an image encoder, text otherwise) or None for a space we can't drive
-    # (foreign encoder), which is skipped. Both legs then share ONE policy
-    # (`_drop_or_raise`): a leg the REQUEST cannot drive contributes nothing, so one
-    # wrong-dimension / unbuilt space can't 400 the whole fused search, while a leg the ESTATE
-    # cannot serve raises rather than quietly shrinking the answer.
     for binding in target.vectors.values():
         vec = _query_vec(ctx, binding)
         if vec is None:
@@ -362,17 +299,11 @@ def _search_all(ctx: SearchContext) -> pa.Table:
 
     if attempted and not rankings:
         raise ValidationError("no search leg could run this query")
-    # The one fusion the search ranks by, the same as a search across several datasets (`search.services.fuse`).
     fused = reciprocal_rank_fusion(rankings, key_fields=target.key_fields)
-    # Optional cross-encoder rerank on the fused head (rerank_n), then trim to
-    # spec.n. Without rerank we just take the fused top-n.
     return _maybe_rerank(ctx, fused).slice(0, spec.n)
 
 
-#: Composite / text-only modes with dedicated handlers. Every OTHER mode is a
-#: declared vector-space key (→ _search_vector_mode) or '<key>_fts' (→
-#: _search_vector_fts_mode), so adding an embedding column adds a mode with no
-#: change here — the search is uniform across modalities.
+#: Every mode that is not named after a vector space.
 _COMPOSITE_HANDLERS: dict[str, Callable[[SearchContext], pa.Table]] = {
     SearchMode.FTS.value: _search_fts,
     SearchMode.HYBRID.value: _search_hybrid,
@@ -381,10 +312,7 @@ _COMPOSITE_HANDLERS: dict[str, Callable[[SearchContext], pa.Table]] = {
 
 
 def _dispatch(ctx: SearchContext) -> pa.Table:
-    """Route a mode: a composite (fts/hybrid/all), a ``<key>_fts`` BM25 leg, or a
-    declared vector space. A mode the dataset does not declare yields NO results
-    (graceful) — every embedding space is optional and uniform, so an absent one
-    is simply empty, not an error. (The frontend only offers declared modes.)"""
+    """Rank by one of `_COMPOSITE_HANDLERS`, else by the vector space the mode names, or by its captions with ``_fts``."""
     mode = ctx.spec.mode
     composite = _COMPOSITE_HANDLERS.get(mode)
     if composite is not None:
@@ -395,9 +323,7 @@ def _dispatch(ctx: SearchContext) -> pa.Table:
 
 
 def _mode_needs_query_vector(target: SearchTarget, mode: str) -> bool:
-    """Whether a mode ranks by a query embedding (so run_search must embed it).
-    Any declared vector key does; fts and '<key>_fts' (BM25 on caption text)
-    don't; hybrid/all always do."""
+    """Whether ranking by ``mode`` takes the query's vector."""
     if mode in (SearchMode.HYBRID.value, SearchMode.ALL.value):
         return True
     if mode.endswith("_fts"):
@@ -406,11 +332,12 @@ def _mode_needs_query_vector(target: SearchTarget, mode: str) -> bool:
 
 
 def _query_dim(target: SearchTarget) -> int:
-    """The dimension of the searched table's query vectors: its semantic binding's, else its first vector binding's (every
-    binding a query encoder reaches shares the encoder's space).
+    """The length of the query's vectors: that of the ``semantic`` space, else of the first declared.
+
+    Every space is searched with vectors of this one length.
 
     Raises:
-        ValidationError: the table declares no vector search, so no mode that ranks by a query vector applies to it.
+        ValidationError: The table declares no vector space.
     """
     binding = target.binding(SearchMode.SEMANTIC.value) or next(iter(target.vectors.values()), None)
     if binding is None:
@@ -428,13 +355,15 @@ def run_search(
     image_bytes: bytes | None,
     deadline: Deadline,
 ) -> pa.Table:
-    """Mode-aware search router over one dataset; its calls to the model servers answer within ``deadline``.
+    """Search one dataset, and answer its hits as `postprocess_hits` completes them.
 
-    ``filters`` maps descriptor-declared filterable field names to values (the
-    router extracts them from the request). All paths return the same hit table
-    (`postprocess.postprocess_hits`: provenance stamped, ``caption`` attached when declared). The client
-    getters raise :class:`ServiceUnavailableError` (HTTP 503) when their vLLM
-    server is unreachable.
+    A request with neither text nor a picture lists the rows its filters match, unranked, or nothing where it has none.
+
+    Raises:
+        ValidationError: The dataset cannot answer the search, or Lance refuses the query as the caller's mistake.
+        ServiceUnavailableError: The embedding server or the reranker did not answer within ``deadline``, or the frames
+            could not be ranked.
+        VersionGoneError: The read names a version that a table does not hold any more.
     """
     target = resolve_target(handle, spec.table)
     where = build_where_clause(
@@ -444,9 +373,6 @@ def run_search(
         raw=spec.where,
     )
 
-    # ── Filter-only browse (no query text or image) — list rows matching the
-    # WHERE clause, e.g. a topic facet clicked on the Tree page. Nothing to
-    # rank, so it's a plain Lance scan; no filter means nothing to list. ──
     if not spec.q and not spec.q_vec and image_bytes is None:
         if not where:
             return pa.table({})
@@ -459,16 +385,12 @@ def run_search(
             raise ValidationError("browse failed") from e
         return postprocess_hits(raw, target)
 
-    # Build query vector(s) for the modes that rank by them. Connection /
-    # network errors collapse into a structured 503 so the frontend shows a
-    # meaningful message instead of "Internal Server Error". The vector leg may
-    # use a distinct query string (spec.q_vec); the FTS leg always uses spec.q.
     text_vec = None
     image_vec = None
     if _mode_needs_query_vector(target, spec.mode):
         dim = _query_dim(target)
         client = get_embedder()
-        vec_text = spec.q_vec or spec.q  # empty q_vec falls back to q
+        vec_text = spec.q_vec or spec.q
         try:
             if vec_text:
                 text_vec = client.embed_text([vec_text], dim=dim, deadline=deadline)[0]

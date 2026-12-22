@@ -1,10 +1,4 @@
-"""A recording's waveform is decoded within its bounds, and an answer cut short says which bound stopped it.
-
-`derive.peaks.peaks_of` reads a cell as FFmpeg streams it; what it may read (bytes), decode (seconds) and spend
-(time) is bounded, and the answer names the bound that cut it so the canvas can say the waveform is partial. Each case
-lowers one bound below a three-second WAV and reads what the waveform covers; the deadline's is lowered on a film and
-before sound stamped hours in, below.
-"""
+"""A waveform is decoded within bounds on bytes, seconds and time, and names the one that cut it short."""
 
 from __future__ import annotations
 
@@ -48,7 +42,7 @@ def test_a_waveform_cut_by_a_bound_covers_less_and_names_the_bound(monkeypatch: 
 
 
 def _matroska_claiming(seconds: int, claimed_ms: float) -> io.BytesIO:
-    """`seconds` of 8 kHz sound in Matroska whose header's Duration says `claimed_ms`."""
+    """``seconds`` of 8 kHz sound in Matroska whose header says it lasts ``claimed_ms`` milliseconds."""
     out = io.BytesIO()
     with av.open(out, mode="w", format="matroska") as container:
         stream = container.add_stream("pcm_s16le", rate=8000, layout="mono")
@@ -58,14 +52,14 @@ def _matroska_claiming(seconds: int, claimed_ms: float) -> io.BytesIO:
             for packet in stream.encode(frame):
                 container.mux(packet)
     data = bytearray(out.getvalue())
-    # Segment Info's Duration element (ID 0x4489), an 8-byte float in TimecodeScale units (1 ms).
+    # The Duration element (id 0x4489, 8 bytes), a float in milliseconds.
     at = data.find(b"\x44\x89\x88")
     data[at + 3 : at + 11] = struct.pack(">d", claimed_ms)
     return io.BytesIO(bytes(data))
 
 
 def _film_with_its_sound_last(frames: int) -> io.BytesIO:
-    """A film whose picture comes first and whose one packet of sound comes last, as a sparse sound track lays out."""
+    """A film whose one packet of sound comes after every picture."""
     out = io.BytesIO()
     with av.open(out, mode="w", format="matroska") as container:
         video = container.add_stream("ffv1", rate=25)
@@ -97,21 +91,18 @@ class _Counted(io.BytesIO):
 
 
 def test_a_header_misstating_the_length_neither_passes_the_bucket_bound_nor_shortens_the_length(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The bucket size is chosen from the length the header declares; one that claims 10 ms over 30 s of sound still
-    answers at most `MAX_BUCKETS`, over the length decoded."""
+    """The size of a bucket is first chosen for the length the header states."""
     monkeypatch.setattr(peaks, "MAX_BUCKETS", 100)
 
     answer = peaks.peaks_of(_matroska_claiming(30, 10.0))
 
     buckets = len(answer.levels) // 3
-    # The folded buckets are whole samples each, and together still cover the thirty seconds decoded.
     covered = buckets * answer.samples_per_bucket / answer.sample_rate
     assert (answer.duration, answer.decoded, answer.cut, buckets <= 100, answer.sample_rate, covered >= 30.0) == (30.0, 30.0, None, True, 8000, True)
 
 
 def test_the_deadline_is_asked_between_a_films_pictures_too(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A deadline already passed stops the decode at its first check, which comes before the picture is read through to
-    the sound that follows it: what is read is FFmpeg's probe of the streams (5 MB by default), not the 50 MB film."""
+    """The film is 50 MB, of which FFmpeg reads 5 MB to find its streams before the deadline is first asked."""
     monkeypatch.setattr(peaks, "DEADLINE_SECONDS", -1.0)
     film = _film_with_its_sound_last(120)
     size = len(film.getvalue())
@@ -123,9 +114,7 @@ def test_the_deadline_is_asked_between_a_films_pictures_too(monkeypatch: pytest.
 
 
 def test_the_silence_before_sound_stamped_hours_in_is_held_within_the_deadline_and_while_someone_waits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A recording whose first frame is stamped ten hours in is silence up to it, four hours of which a decode covers.
-    The file is nine packets, so the checks between packets come once: the deadline that passes after that, here at
-    the tenth time the decode asks whether anyone still waits, stops it only when the silence itself asks."""
+    """The decode asks once between packets here, so only what the silence asks can stop it."""
     out = io.BytesIO()
     with av.open(out, mode="w", format="matroska") as container:
         stream = container.add_stream("pcm_s16le", rate=8000, layout="mono")
@@ -143,5 +132,5 @@ def test_the_silence_before_sound_stamped_hours_in_is_held_within_the_deadline_a
 
     answer = peaks.peaks_of(io.BytesIO(out.getvalue()), check=check)
 
-    # The first ask is the one between packets; each of the next eight was followed by four seconds of silence.
+    # The first ask came between packets, each of the next eight before four seconds of silence, and the tenth met the deadline.
     assert (answer.cut, answer.decoded, asked) == ("time", 32.0, 10)

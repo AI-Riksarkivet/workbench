@@ -1,13 +1,4 @@
-"""A link `derive` is handed reads the one cell it was signed for, and only until it expires: the parser's reach is one cell
-for the link's lifetime, and it holds nothing else to read with.
-
-Driven through the real viewer and `derive` on their sockets (`tests.derive_service`): `derive` reads a cell through the
-viewer's signed media door on the link alone, the door every signed read takes (a browser's `<img>` and `<video>` too).
-The same signature over the other recording's payload and a link past its expiry are each refused
-by the door on `derive`'s first read, and `derive` answers the door's reason. A person's waveform whose link the door
-refuses is answered 403 by the viewer with that reason, not as `derive` being unavailable. The link's own cell, read as
-the viewer's pod, is `test_derive_admits_only_the_viewers_pod.py`'s ``the-viewer``.
-"""
+"""A link handed to `derive` reads the one cell it was signed for, until it expires."""
 
 from __future__ import annotations
 
@@ -26,7 +17,7 @@ from viewer.services import signed_media
 
 
 def _links(pair: Pair) -> dict[str, str]:
-    """The viewer's links for both recordings, by document: each a token, ``<payload>.<version>.<signature>``."""
+    """The viewer's link for each recording, by document, as ``<payload>.<version>.<signature>``."""
     items = [{"role": "media", "doc_id": doc} for doc in ("light", "heavy")]
     urls = pair.viewer.post("/api/signed-media", json={"dataset": DATASET, "items": items}).json()["urls"]
     return {doc: str(url["url"]).rsplit("/", 1)[1] for doc, url in zip(("light", "heavy"), urls, strict=True)}
@@ -51,7 +42,7 @@ def _expired(pair: Pair, monkeypatch: pytest.MonkeyPatch) -> httpx.Response:
 
 
 def _expired_through_the_viewer(pair: Pair, monkeypatch: pytest.MonkeyPatch) -> httpx.Response:
-    # The viewer signs `derive`'s link already past its expiry, so the door refuses `derive`'s first read.
+    # The viewer then hands `derive` a link that has already expired.
     monkeypatch.setattr(derived_views, "DERIVE_LINK_SECONDS", -60)
     return pair.viewer.get(f"/api/datasets/{DATASET}/documents/light/peaks")
 
