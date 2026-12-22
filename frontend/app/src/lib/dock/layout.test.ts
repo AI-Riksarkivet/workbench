@@ -29,10 +29,12 @@ import {
 
 const registry: ReadonlyMap<Id, true> = new Map(PANELS.map((p) => [p.id, true] as const));
 
+/** Every panel but Neighbours, which few datasets can feed. */
 const OPEN: PanelGates = {
 	results: null,
 	player: null,
 	row: null,
+	neighbours: 'no',
 	atlas: null,
 	graph: null,
 	tree: null,
@@ -44,14 +46,17 @@ const fits: Record<string, LayoutFit> = {
 	'a page corpus with none': { kind: 'image', gates: NO_VIEWS },
 	'a recording with an atlas': { kind: 'time', gates: { ...NO_VIEWS, atlas: null } },
 	'a recording with none': { kind: 'time', gates: NO_VIEWS },
-	'a plain table': { kind: 'plain', gates: NO_VIEWS },
+	'a plain table': { kind: 'plain', gates: { ...NO_VIEWS, player: 'no' } },
 };
+
+const IMAGE: LayoutFit = { kind: 'image', gates: OPEN };
+const PLAIN: LayoutFit = { kind: 'plain', gates: { ...NO_VIEWS, player: 'no' } };
 
 const docked = (layout: LayoutConfig): Arranged => ({ layout, home: null });
 
 /** The arrangement `fit` opens with once something is selected: the inspector on its right. */
 const inspected = (fit: LayoutFit = fits['a page corpus with every view']!): LayoutConfig =>
-	inspect(docked(defaultLayout(fit)), fit.kind).layout;
+	inspect(docked(defaultLayout(fit)), fit).layout;
 
 /** A row of one-tab-in-front columns, as a layout's root. */
 const columns = (groups: Id[][], splitPoints: number[]): SplitConfig =>
@@ -136,9 +141,19 @@ describe('the inspector', () => {
 		},
 	);
 
+	it('tabs Neighbours behind Player and Row where the items can be compared, and one closed comes back beside them', () => {
+		const fit: LayoutFit = { kind: 'image', gates: { ...OPEN, neighbours: null } };
+		const { layout } = inspect(docked(defaultLayout(fit)), fit);
+		expect(tabsOfGroup(layout, 'player')).toEqual(['player', 'row', 'neighbours']);
+		const without = docked(closePanel(layout, 'neighbours'));
+		const back = bring(without, 'neighbours', fit).layout;
+		expect(tabsOfGroup(back, 'neighbours')).toEqual(['player', 'row', 'neighbours']);
+		expect(shownPanels(back)).toContain('neighbours');
+	});
+
 	it('opens with Row in front on a dataset whose items have no media, Player a tab beside it', () => {
 		const text: LayoutFit = { kind: 'text', gates: NO_VIEWS };
-		const layout = inspect(docked(defaultLayout(text)), 'text').layout;
+		const layout = inspect(docked(defaultLayout(text)), text).layout;
 		expect(layout.root).toEqual({
 			...columns([['results'], ['player', 'row']], [0.6]),
 			views: [
@@ -150,14 +165,14 @@ describe('the inspector', () => {
 
 	it('open, a selection moves nothing: the tab the reader chose stays in front; behind another tab, it comes in front', () => {
 		const onRow = docked(revealPanel(inspected(), 'row'));
-		expect(inspect(onRow, 'image')).toBe(onRow);
+		expect(inspect(onRow, IMAGE)).toBe(onRow);
 		const behind = openPanel(
 			closePanels(docked(inspected()), ['player', 'row']).layout,
 			'row',
 			'atlas',
 		);
 		const covered = revealPanel(behind, 'atlas');
-		expect(shownPanels(inspect(docked(covered), 'image').layout)).toEqual(['results', 'row']);
+		expect(shownPanels(inspect(docked(covered), IMAGE).layout)).toEqual(['results', 'row']);
 	});
 
 	it('closed, opens where it stood with the tab that was in front, the dividers moved meanwhile kept', () => {
@@ -169,15 +184,15 @@ describe('the inspector', () => {
 		};
 		const closed = closePanels(docked(revealPanel(left, 'row')), ['player', 'row']);
 		expect(closed.layout.root).toEqual(columns([['results'], ['atlas']], [0.6]));
-		const again = inspect(docked(closed.layout), 'image', closed.place).layout;
+		const again = inspect(docked(closed.layout), IMAGE, closed.place).layout;
 		expect(again).toEqual(revealPanel(left, 'row'));
 		// Asked for by its Player, there too, on Player.
 		const { place } = closed;
-		expect(bring(docked(closed.layout), 'player', 'image', { place }).layout).toEqual(left);
+		expect(bring(docked(closed.layout), 'player', IMAGE, { place }).layout).toEqual(left);
 
 		const moved = { root: columns([['results'], ['atlas']], [0.5]) };
 		expect(
-			(inspect(docked(moved), 'image', closed.place).layout.root as SplitConfig).splitPoints,
+			(inspect(docked(moved), IMAGE, closed.place).layout.root as SplitConfig).splitPoints,
 		).toEqual([0.25, 0.625]);
 	});
 
@@ -185,7 +200,7 @@ describe('the inspector', () => {
 		const one = closePanels(docked(inspected()), ['player']);
 		expect(one.place).toBeNull();
 		const both = closePanels(docked(one.layout), ['row']);
-		const again = inspect(docked(both.layout), 'image', both.place).layout;
+		const again = inspect(docked(both.layout), IMAGE, both.place).layout;
 		expect(again).toEqual(revealPanel(inspected(), 'row'));
 	});
 
@@ -194,38 +209,38 @@ describe('the inspector', () => {
 		const rows: LayoutConfig = {
 			root: { ...columns([['results'], ['atlas']], [0.5]), direction: 'vertical' },
 		};
-		expect(inspect(docked(rows), 'image', place).layout.root).toEqual({
+		expect(inspect(docked(rows), IMAGE, place).layout.root).toEqual({
 			direction: 'horizontal',
 			views: [rows.root, { tabs: ['player', 'row'], activeTabIndex: 0 }],
 			splitPoints: [0.42],
 		});
-		const empty = inspect(docked({}), 'image').layout;
+		const empty = inspect(docked({}), IMAGE).layout;
 		expect(empty.root).toEqual({ tabs: ['player', 'row'], activeTabIndex: 0 });
 	});
 
 	it('opens under a maximized panel, which stays maximized, and beside panels popped out, which come back to their place', () => {
 		const maximized = maximizePanel(defaultLayout(), 'atlas');
-		const under = inspect(docked(maximized), 'image').layout;
+		const under = inspect(docked(maximized), IMAGE).layout;
 		expect(shownPanels(under)).toEqual(['atlas']);
 		expect({ root: under.root }).toEqual(inspected());
 
 		const out = popOut(defaultLayout(), null, 'graph');
-		const opened = inspect(out, 'image');
+		const opened = inspect(out, IMAGE);
 		expect(shownPanels(opened.layout)).toEqual(['results', 'atlas', 'player', 'graph']);
 		expect(dockBack(opened.layout, opened.home, 'graph')).toEqual(docked(inspected()));
 	});
 
 	it('opens on the panel asked for, and a tab closed alone comes back beside the other, also while that is popped out', () => {
-		expect(bring(docked(defaultLayout()), 'row', 'image').layout).toEqual(
+		expect(bring(docked(defaultLayout()), 'row', IMAGE).layout).toEqual(
 			revealPanel(inspected(), 'row'),
 		);
 		const alone = closePanel(inspected(), 'player');
-		expect(tabsOfGroup(bring(docked(alone), 'player', 'image').layout, 'player')).toEqual([
+		expect(tabsOfGroup(bring(docked(alone), 'player', IMAGE).layout, 'player')).toEqual([
 			'row',
 			'player',
 		]);
 		const out = popOut(alone, null, 'row');
-		const both = bring(out, 'player', 'image');
+		const both = bring(out, 'player', IMAGE);
 		expect(shownPanels(both.layout)).toEqual(['results', 'atlas', 'player', 'row']);
 		expect(tabsOfGroup(dockBack(both.layout, both.home, 'row').layout, 'row')).toEqual([
 			'row',
@@ -245,7 +260,7 @@ describe('bringing a panel in front', () => {
 		expect(shownPanels(revealPanel(maximized, 'results'))).toEqual(['results', 'player', 'atlas']);
 
 		const closed = closePanel(base, 'graph');
-		expect(closedPanels(closed)).toEqual(['row', 'graph', 'schema']);
+		expect(closedPanels(closed)).toEqual(['row', 'neighbours', 'graph', 'schema']);
 		expect(shownPanels(revealPanel(closed, 'graph'))).toContain('graph');
 	});
 });
@@ -255,23 +270,23 @@ describe('opening a closed view', () => {
 
 	it('opens, the first of them, beside the main panel and never over it: a column of its own, the inspector keeping its width', () => {
 		const alone = docked({ root: { tabs: ['results'], activeTabIndex: 0 } });
-		expect(bring(alone, 'graph', 'plain', { beside: 'results' }).layout.root).toEqual(
+		expect(bring(alone, 'graph', PLAIN, { beside: 'results' }).layout.root).toEqual(
 			columns([['results'], ['graph']], [0.5]),
 		);
-		const beside = bring(inspect(alone, 'plain'), 'graph', 'plain').layout;
+		const beside = bring(inspect(alone, PLAIN), 'graph', PLAIN).layout;
 		expect(beside.root).toEqual(columns([['results'], ['graph'], ['row']], [0.3, 0.6]));
 	});
 
 	it('leaves every pane its minimum when the main panel it shares with is narrow', () => {
 		const narrow = docked({ root: columns([['results'], ['row']], [0.12]) });
-		const layout = bring(narrow, 'atlas', 'plain').layout;
+		const layout = bring(narrow, 'atlas', PLAIN).layout;
 		expect(tabs(layout, 'atlas')).toEqual(['atlas']);
 		expect(() => validateConfig(layout, registry)).not.toThrow();
 	});
 
 	it('joins the views already open, or the group whose control asked for it', () => {
 		const without = docked(closePanel(inspected(), 'tree'));
-		const from = (beside?: Id) => tabs(bring(without, 'tree', 'image', { beside }).layout, 'tree');
+		const from = (beside?: Id) => tabs(bring(without, 'tree', IMAGE, { beside }).layout, 'tree');
 		expect(from()).toEqual(['atlas', 'graph', 'tree']);
 		expect(from('row')).toEqual(['player', 'row', 'tree']);
 		expect(from('results')).toEqual(['results', 'tree']);
@@ -312,7 +327,7 @@ describe('closing and opening a panel', () => {
 		});
 		const without = closePanel(closed, 'row');
 		expect(without.root).toEqual(columns([['results'], ['atlas', 'graph', 'tree']], [0.4]));
-		expect(closedPanels(without)).toEqual(['player', 'row', 'schema']);
+		expect(closedPanels(without)).toEqual(['player', 'row', 'neighbours', 'schema']);
 
 		const reopened = openPanel(without, 'player', 'results');
 		expect(reopened.root).toMatchObject({

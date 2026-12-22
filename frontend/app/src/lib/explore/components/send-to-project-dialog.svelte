@@ -43,7 +43,7 @@
 		total: number;
 		from: SendSource;
 		/** Which surface the selection is from, said in the title. */
-		origin: 'search' | 'atlas' | 'rows';
+		origin: 'search' | 'atlas' | 'rows' | 'neighbours';
 		/** The organisations the reader belongs to: whose projects are offered, and where a new one is made. */
 		orgs: string[];
 		/** The project the page works in (`?project=`), offered first. */
@@ -235,7 +235,9 @@
 				? 'the atlas selection'
 				: origin === 'rows'
 					? 'the rows listed'
-					: 'the search results'} on
+					: origin === 'neighbours'
+						? 'the neighbours listed'
+						: 'the search results'} on
 			<span class="font-mono break-all">{from.dataset}</span>. Each becomes an item of the project;
 			where it came from travels with it.
 		</Dialog.Description>

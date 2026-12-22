@@ -487,6 +487,45 @@ export async function listRows(
 	);
 }
 
+/** How an item's neighbours were found (`viewer.services.neighbours.Compared`). */
+const ComparedSchema = v.object({
+	/** `<table>.<column>`, and the model that made the vectors, as the dataset declares them. */
+	vectors: v.nullable(v.string()),
+	model: v.nullable(v.string()),
+	/** What each row's `_distance` is: `cosine`, `l2` or `dot`. */
+	metric: v.nullable(v.string()),
+	/** Whether a vector index ranked them; else every vector was compared. */
+	indexed: v.boolean(),
+	/** Why there is nothing to list, where the dataset or the item has nothing to compare by. */
+	why: v.nullable(v.string()),
+});
+export type Compared = v.InferOutput<typeof ComparedSchema>;
+
+/** The items nearest one, nearest first, each in a search hit's shape with its `_distance`. */
+export interface NeighboursAnswer {
+	rows: Rows;
+	compared: Compared;
+}
+
+/** The at most `n` items of the active dataset nearest the one `key` names, in the descriptor's key-field order
+ *  (`GET /api/neighbours`). */
+export async function listNeighbours(
+	key: readonly string[],
+	n: number,
+	fetcher: Fetcher = apiFetch,
+): Promise<NeighboursAnswer> {
+	const params = new URLSearchParams({ n: String(n) });
+	for (const value of key) params.append('key', value);
+	const dataset = activeView().datasetParam();
+	if (dataset) params.set('dataset', dataset);
+	const url = apiUrl(`/api/neighbours?${params}`);
+	const entry = await answerOf('neighbours', await fetcher(url), url);
+	return entry.derive('neighbours', ({ rows }) => ({
+		rows,
+		compared: metaOf(rows, 'neighbours', ComparedSchema, '/api/neighbours'),
+	}));
+}
+
 // ── Filterable columns ───────────────────────────────────────────────────
 const ColumnSchema = v.object({ name: v.string(), type: v.string() });
 export type ColumnInfo = v.InferOutput<typeof ColumnSchema>;

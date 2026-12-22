@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from enum import StrEnum
 from typing import Any, Final, cast
 
@@ -483,7 +483,7 @@ def read_page(
         raise ValidationError(f"column {sort.name!r} holds {sort.kind} values, which Lance does not order")
     if where:
         read = _judged(ds, info, query)
-        rowids, page.total, page.counted = _in_slot(sort_slots, stop, lambda check: _admitted(ds, where, query, read <= FILTER_COUNT_BYTES, check))
+        rowids, page.total, page.counted = in_scan_slot(sort_slots, stop, lambda check: _admitted(ds, where, query, read <= FILTER_COUNT_BYTES, check))
         return _answer(_by_rowid(ds, columns, projection, rowids), page, projection)
     page.total = ds.count_rows()
     if sort is None:
@@ -570,24 +570,38 @@ def _judged(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery) -> int:
         unread[asked.column] = max(unread.get(asked.column, 0), left)
     if query.sort is not None:
         unread[query.sort] = rows
-    on_disk = _bytes_on_disk(ds)
+    helps = "an index on the column (N-gram for contains, B-tree or bitmap for the rest) would answer it, or filter by another column"
+    read = require_read_within(ds, unread, doing="filtering", may="a filter may read", helps=helps)
     together = max((fragment.metadata.physical_rows for fragment in ds.get_fragments()), default=0)
-    read = held = 0
-    for name, left in unread.items():
-        if left == 0 or (field := ds.lance_schema.field(name)) is None:
-            continue
-        read += on_disk.get(field.id(), 0) * left // max(1, rows)
-        held += _held_width(ds, name, rows) * min(left, together)
+    held = sum(_held_width(ds, name, rows) * min(left, together) for name, left in unread.items() if left)
     if query.sort is not None:
         held += (query.offset + query.limit) * (SORT_ROW_FACTOR * _held_width(ds, query.sort, rows) + SORT_ROW_OVERHEAD)
-    scanned = " and ".join(repr(name) for name, left in unread.items() if left)
-    helps = "an index on the column (N-gram for contains, B-tree or bitmap for the rest) would answer it, or filter by another column"
-    if read > FILTER_READ_BYTES:
-        raise ValidationError(f"filtering reads {scanned} whole, {read:,} bytes on disk, past the {FILTER_READ_BYTES:,}-byte bound a filter may read; {helps}")
     if held > FILTER_HELD_BYTES:
         raise ValidationError(
-            f"filtering holds about {held:,} bytes of {scanned} at once, past the {FILTER_HELD_BYTES:,}-byte bound a filter may hold; {helps}"
+            f"filtering holds about {held:,} bytes of {_scanned(unread)} at once, past the {FILTER_HELD_BYTES:,}-byte bound a filter may hold; {helps}"
         )
+    return read
+
+
+def _scanned(unread: Mapping[str, int]) -> str:
+    return " and ".join(repr(name) for name, left in unread.items() if left)
+
+
+def require_read_within(ds: lance.LanceDataset, unread: Mapping[str, int], *, doing: str, may: str, helps: str) -> int:
+    """How many bytes on disk a scan of ``unread`` reads, each column's name with how many of its rows no index answers,
+    judged from the table's own statistics before it runs: the one bound every read with no index to answer it is held
+    to, a filter's columns and a ranking's vectors alike (:data:`FILTER_READ_BYTES`).
+
+    Raises:
+        ValidationError: It is more; the message names what was ``doing`` it, the bound (``may``), the figure and what
+            ``helps``.
+    """
+    rows, on_disk = ds.count_rows(), _bytes_on_disk(ds)
+    read = sum(
+        on_disk.get(field.id(), 0) * left // max(1, rows) for name, left in unread.items() if left and (field := ds.lance_schema.field(name)) is not None
+    )
+    if read > FILTER_READ_BYTES:
+        raise ValidationError(f"{doing} reads {_scanned(unread)} whole, {read:,} bytes on disk, past the {FILTER_READ_BYTES:,}-byte bound {may}; {helps}")
     return read
 
 
@@ -603,8 +617,15 @@ def _held_width(ds: lance.LanceDataset, name: str, rows: int) -> int:
     return t.list_size * t.value_type.bit_width // 8 if pa.types.is_fixed_size_list(t) else max(1, t.bit_width // 8)
 
 
-def _in_slot[T](slots: BuildSlots, stop: threading.Event | None, read: Callable[[Callable[[], None]], T]) -> T:
-    """``read``, a filtered read, in one of ``slots`` and for at most :data:`FILTER_SECONDS`. It is handed a check that
+def in_scan_slot[T](
+    slots: BuildSlots,
+    stop: threading.Event | None,
+    read: Callable[[Callable[[], None]], T],
+    *,
+    doing: str = "filtering",
+    helps: str = "filter by a column with an index",
+) -> T:
+    """``read``, a read that scans what no index answers, in one of ``slots`` and for at most :data:`FILTER_SECONDS`. It is handed a check that
     ends it between two steps once nobody waits for it. The slot is the read's own: a step past the deadline keeps it
     until Lance answers, so no second read's memory is added to its.
 
@@ -630,7 +651,7 @@ def _in_slot[T](slots: BuildSlots, stop: threading.Event | None, read: Callable[
         return bounded(held, timeout=FILTER_SECONDS)
     except CallTimeoutError as exc:
         late.set()
-        raise ServiceUnavailableError(f"filtering took longer than {FILTER_SECONDS:g} s and was stopped; filter by a column with an index") from exc
+        raise ServiceUnavailableError(f"{doing} took longer than {FILTER_SECONDS:g} s and was stopped; {helps}") from exc
 
 
 def _hits(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery, where: str, slots: BuildSlots, stop: threading.Event | None, **search: Any) -> pa.Table:
@@ -639,7 +660,7 @@ def _hits(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery, where: str,
     if not where:
         return ds.to_table(**search)
     _judged(ds, info, query.model_copy(update={"sort": None}))
-    return _in_slot(slots, stop, lambda _: ds.to_table(filter=where, prefilter=True, **search, **SCAN_OPTIONS))
+    return in_scan_slot(slots, stop, lambda _: ds.to_table(filter=where, prefilter=True, **search, **SCAN_OPTIONS))
 
 
 def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool, check: Callable[[], None]) -> tuple[pa.Array, int, bool]:
@@ -788,8 +809,10 @@ __all__ = [
     "column_kind",
     "columns_of",
     "cut_text",
+    "in_scan_slot",
     "page_of_rowids",
     "quote_column",
     "read_page",
     "read_row",
+    "require_read_within",
 ]

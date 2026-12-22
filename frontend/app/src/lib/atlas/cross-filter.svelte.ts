@@ -10,6 +10,8 @@
  *   • `selectedIds` — what the user picked ON THE MAP (lasso / box / cluster /
  *     legend / click).
  *
+ * Over both, while an item's neighbours are listed (`near`), they and it alone are lit.
+ *
  * The map recolour reads BOTH Sets per point: a search miss (`filteredIds`)
  * ghosts a point hardest, a selection miss (`selectedIds`) dims it less — so a
  * lasso AFTER a search shows the hits inside the lasso, and a search AFTER a
@@ -155,6 +157,10 @@ class CrossFilter {
 	selectedIds = $state.raw<Set<number>>(new Set());
 	/** Point indices of the current search+facet results; null ⇒ no active filter. */
 	filteredIds = $state.raw<Set<number> | null>(null);
+	/** The item whose neighbours are listed and theirs, nearest first, by descriptor identity ({@link hitKey}): the map
+	 *  joins them to it and dims every other point, over whatever the filter and the selection leave lit. Null while no
+	 *  list of neighbours is in front. */
+	near = $state.raw<{ of: string; keys: readonly string[] } | null>(null);
 	/** Which projection the map is showing; the page may read it to fetch per space. */
 	space = $state<AtlasSpace>('text');
 	/** Colour channel for the scatter. */

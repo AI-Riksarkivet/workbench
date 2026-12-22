@@ -265,8 +265,11 @@ export async function shownSeq(page: Page): Promise<number | null> {
 	});
 }
 
-/** Wait until the app's decoder has drawn a frame. */
+/** Wait until the app's decoder has drawn a frame. The stage first: a page just gone to signs in by a redirect of its own,
+ *  and one asked something while it is on its way out ends the ask with its context; a locator waits across it, and the
+ *  stage is drawn only once the person is signed in. */
 export async function frameDrawn(page: Page, timeout?: number): Promise<void> {
+	await expect(filmFrame(page)).toBeVisible({ timeout });
 	await expect.poll(() => shownSeq(page), { timeout }).not.toBeNull();
 }
 

@@ -16,7 +16,7 @@
 	 * index. With no row open it has neither.
 	 */
 	import { Sparkles, TableProperties } from '@lucide/svelte';
-	import { activeTable, viewForHit } from '@workbench/explorer-api/descriptor';
+	import { activeTable } from '@workbench/explorer-api/descriptor';
 	import { Button } from '@ui-kit/core/button';
 	import { CopyButton } from '@ui-kit/core/copy-button';
 	import * as Empty from '@ui-kit/core/empty';
@@ -27,14 +27,12 @@
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { mediaLinks } from '#lib/api/media.api.ts';
 	import { rowByKey, tableRow } from '#lib/api/datasets.api.ts';
-	import { documentChunks } from '#lib/api/explore.api.ts';
-	import { openedKey, pageShown } from '#lib/explore/doc-parts.ts';
-	import type { Hit } from '@workbench/explorer-api';
 	import { reading, writtenVersion } from '#lib/api/reading.ts';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
 	import { plainPanes } from '#lib/explore/pane-capabilities.ts';
 	import { namesByKey, selectionKeys } from '#lib/explore/send.ts';
+	import { shownItem } from '#lib/explore/shown-item.svelte.ts';
 	import { failureText } from '#lib/failure.ts';
 	import { itemName } from '#lib/item-name.ts';
 	import { cellDetail } from '#lib/plain/cells.ts';
@@ -43,27 +41,18 @@
 	let { plain }: { plain: boolean } = $props();
 
 	const opened = $derived(plain ? plainTable.opened : null);
-	const hit = $derived(plain ? null : explore.active);
-	const view = $derived(hit ? viewForHit(hit) : null);
+	const selected = shownItem(() => (plain ? null : explore.active));
+	const view = $derived(selected.view);
 	const dataset = $derived(plain ? (plainTable.facts?.id ?? null) : (view?.id ?? null));
-
-	// A still-image document's pages are rows of its row table (`/api/doc-chunks` reads them there): the row shown is the
-	// page the Player shows (`pageShown`), so a page turned there is the row read here. Any other item is the row
-	// selected.
-	const partsRead = $derived(
-		hit && view && view.mediaKind === 'image'
-			? documentChunks({ dataset: view.id, docId: view.docId(hit) })
-			: null,
-	);
-	const parts = $derived<Hit[]>(partsRead?.current?.rows.objects() ?? []);
-	const page = $derived(hit && view ? pageShown(view, parts, hit, openedKey(view, hit)) : -1);
-	/** The row shown: the page's own keys over the selected row, or the selected row. */
-	const shownHit = $derived<Hit | null>(
-		hit && page >= 0 && parts[page] ? { ...hit, ...parts[page] } : hit,
-	);
+	/** The row shown: the page the Player shows of a still-image document, or the selected row. */
+	const shownHit = $derived(selected.hit);
 	/** Which row Row shows, in the footer's words. */
 	const source = $derived(
-		plain ? null : page >= 0 ? `Page ${page + 1} of ${parts.length} in Player` : 'Selected row',
+		plain
+			? null
+			: selected.page >= 0
+				? `Page ${selected.page + 1} of ${selected.pages} in Player`
+				: 'Selected row',
 	);
 
 	const read = $derived.by(() => {

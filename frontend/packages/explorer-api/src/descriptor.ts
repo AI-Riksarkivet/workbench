@@ -122,6 +122,11 @@ const DeclaredSchema = v.looseObject({
 	searches: v.optional(v.array(SearchSchema), []),
 	atlas: v.optional(v.array(AtlasSpaceSchema), []),
 	capabilities: v.optional(v.record(v.string(), v.string()), {}),
+	/** The embeddings its rows are told apart in, read as what an item is compared by where no search declares any. */
+	sampling: v.optional(
+		v.nullable(v.looseObject({ embeddings: v.optional(v.nullable(v.looseObject({})), null) })),
+		null,
+	),
 });
 
 export const DatasetDescriptorSchema = v.object({
@@ -399,6 +404,12 @@ export class DatasetView {
 			captionSource: b.caption_source,
 			onRowTable: b.table === search.row_table,
 		}));
+	}
+
+	/** Whether the dataset declares vectors its items can be compared by, as the viewer picks them for an item's
+	 *  neighbours (`workbench.lancekit.nearest.similarity_binding`): its default search's, else its sampling's. */
+	get comparesItems(): boolean {
+		return this.vectorSpaces.length > 0 || this.declared.sampling?.embeddings != null;
 	}
 
 	/** The modes the search bar should offer, derived GENERICALLY from the

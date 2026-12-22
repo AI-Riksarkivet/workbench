@@ -4,7 +4,8 @@
 	 * Results panel through `explore`. The search's hits light up on the map and the rest dims; a point
 	 * clicked opens in the inspector; a lasso or a legend pick can be shown as the results.
 	 *
-	 * Maximized, the map fills the panel (`#lib/atlas/MapPanes.svelte`): a point opened plays in a pane beside it, and
+	 * Maximized, the map fills the panel (`#lib/atlas/MapPanes.svelte`): a point opened plays in a pane beside it, which lists its neighbours
+	 * in the Player's place when asked (`#lib/dock/NeighboursList.svelte`), and
 	 * a selection (a lasso, or a legend's cluster or category) lists its rows in one under it, each with a close. Docked
 	 * or maximized, what the map has selected is sent to a project whole from the panel's footer, which says how many it
 	 * sends. A row a link opened (`row=`, `explore.openLinked`) is centred on once, when its point arrives
@@ -14,7 +15,9 @@
 	import type { Hit } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { Button } from '@ui-kit/core/button';
-	import { Rows3 } from '@lucide/svelte';
+	import { Radar, Rows3 } from '@lucide/svelte';
+	import { GatedAction } from '@ui-kit/core/gated-action';
+	import NeighboursList from '#lib/dock/NeighboursList.svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
 	import AtlasMap from '#lib/atlas/AtlasMap.svelte';
@@ -92,6 +95,8 @@
 	// it and lets go of neither; the next point or selection opens it again.
 	let closedPlayer = $state.raw<Hit | null>(null);
 	let closedRows = $state(false);
+	/** Whether the pane beside the maximized map lists the open item's neighbours in place of playing it. */
+	let listsNear = $state(false);
 	const playing = $derived(explore.active !== null && explore.active !== closedPlayer);
 	const holds = $derived((mapState?.selectionCount ?? 0) > 0);
 </script>
@@ -154,6 +159,25 @@
 	<PlayerPane hit={explore.active} />
 {/snippet}
 
+{#snippet near()}
+	<NeighboursList />
+{/snippet}
+
+{#snippet besideTools()}
+	<GatedAction
+		allowed={view.comparesItems}
+		action="Neighbours"
+		reason="This dataset declares no vectors to compare its items by"
+	>
+		<Button
+			variant={listsNear ? 'secondary' : 'ghost'}
+			size="xs"
+			aria-pressed={listsNear}
+			onclick={() => (listsNear = !listsNear)}><Radar /> Neighbours</Button
+		>
+	</GatedAction>
+{/snippet}
+
 {#snippet columns()}
 	<ColumnsMenu columns={offered} {shown} ontoggle={toggleColumn} />
 {/snippet}
@@ -202,7 +226,12 @@
 			{map}
 			storageKey="workbench-atlas-pane"
 			beside={playing
-				? { title: 'Player', content: player, onclose: () => (closedPlayer = explore.active) }
+				? {
+						title: listsNear ? 'Nearest items' : 'Player',
+						content: listsNear ? near : player,
+						tools: besideTools,
+						onclose: () => (closedPlayer = explore.active),
+					}
 				: null}
 			under={holds && !closedRows
 				? {

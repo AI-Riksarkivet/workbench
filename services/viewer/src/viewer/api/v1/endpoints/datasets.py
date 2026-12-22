@@ -27,12 +27,12 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from viewer.api.dependencies import ScanSlotsDep
 from viewer.api.security import AUTHENTICATED, READS_DATASET, CallerDep
 from viewer.services.derived_views import VECTOR_MAX_DIM
 from viewer.services.plain_rows import (
     MAX_OFFSET,
     MAX_PAGE,
-    SORT_SLOTS,
     RowsQuery,
     SortOrder,
     at_version,
@@ -43,7 +43,6 @@ from viewer.services.row_filters import FiltersParam, RowFilter
 from viewer.services.schema import DatasetSchema
 from viewer.services.schema import dataset_schema as schema_of
 from workbench.arrow_answers import arrow_body
-from workbench.build_slots import BuildSlots
 from workbench.exceptions import NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import (
@@ -412,6 +411,7 @@ async def table_rows(
     request: Request,
     caller: CallerDep,
     state: StateDep,
+    sorts: ScanSlotsDep,
     dataset_id: str,
     table: TableParam,
     offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
@@ -457,9 +457,6 @@ async def table_rows(
         )
         return key, lambda stop: arrow_body(read_page(ds, info, qualified, query, sorts, stop))
 
-    if not isinstance(state.sort_slots, BuildSlots):
-        state.sort_slots = BuildSlots("sort or filter", SORT_SLOTS)
-    sorts = state.sort_slots
     key, build = await run_in_threadpool(_open)
     if not query.filters:
         return await run_in_threadpool(lambda: answer_bytes(state.answers, key, if_none_match, lambda: build(None)))

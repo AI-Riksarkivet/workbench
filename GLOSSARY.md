@@ -77,10 +77,17 @@ _Lives in_: `#lib/dock/panels`; `panelGates` in `#lib/explore/pane-capabilities.
 _Avoid_: pane, widget, tab (a tab is a panel's handle)
 
 **Inspector**:
-The Player and Row panels as two tabs of one group, which opens on the right when something is selected and closes by its
-own button: the item's media, and its row's values with their types. A plain table's is Row alone.
+The Player, Row and Neighbours panels as the tabs of one group, which opens on the right when something is selected and
+closes by its own button: the item's media, its row's values with their types, and the items nearest it (where the dataset
+declares vectors to compare by). A plain table's is Row alone.
 _Lives in_: `INSPECTOR` and `inspect` in `#lib/dock/layout.ts`.
 _Avoid_: details, preview, sidebar
+
+**Neighbours**:
+The items of a dataset nearest one of its items, nearest first, by the item's own stored vector; each with the distance
+Lance answers, said with what it measures. The list stays on the item it was asked of when one of them is opened.
+_Lives in_: `viewer.services.neighbours`, `#lib/dock/NeighboursList.svelte`.
+_Avoid_: similar items, recommendations
 
 **Schema**:
 The panel that shows what a dataset is made of: each table with its columns and their types, its row count and

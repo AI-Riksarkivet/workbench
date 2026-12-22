@@ -17,6 +17,7 @@ import {
 	getHealth,
 	listColumns,
 	listDocuments,
+	listNeighbours,
 	listRows,
 	search,
 	type SearchSpec,
@@ -60,6 +61,13 @@ export const documentsPage = stored(
 export const rowsPage = stored(
 	v.object({ dataset: v.string(), page: v.number(), perPage: v.number() }),
 	({ page, perPage }) => listRows(page, perPage),
+);
+
+/** The items nearest one, by its key, at the versions the page reads (`at`, which the address names). */
+export const neighboursOf = stored(
+	'unchecked',
+	({ key, n }: { dataset: string; key: readonly string[]; n: number; at: string }) =>
+		listNeighbours(key, n),
 );
 
 /** One document's chunks, in order: the player's transcript and timeline. */

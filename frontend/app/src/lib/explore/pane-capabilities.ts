@@ -143,7 +143,15 @@ export function itemsHaveMedia(view: MediaCapabilities): boolean {
  * the names the viewer itself reads: `graph` is the capability its graph door looks up, `topics` the one its
  * topics door looks up, and the atlas gates on the declared spaces its atlas door draws.
  */
-export type DockPanel = 'results' | 'player' | 'row' | 'atlas' | 'graph' | 'tree' | 'schema';
+export type DockPanel =
+	| 'results'
+	| 'player'
+	| 'row'
+	| 'neighbours'
+	| 'atlas'
+	| 'graph'
+	| 'tree'
+	| 'schema';
 
 /** A panel's gate: null when the dataset can feed it, else why not. */
 export type PanelGates = Readonly<Record<DockPanel, string | null>>;
@@ -152,6 +160,7 @@ export type PanelGates = Readonly<Record<DockPanel, string | null>>;
 export interface PanelCapabilities {
 	hasCapability(name: string): boolean;
 	atlasSpaces: readonly { table: string }[];
+	comparesItems: boolean;
 }
 
 /** One column of a plain table as its schema names it (the viewer's `ColumnInfo`). */
@@ -254,7 +263,16 @@ export function panelGates(
 	if (plain) {
 		const player =
 			'nothing describes this table’s media to a player, and Row shows a row’s own pictures and sound';
-		return { results: null, player, row: null, schema: null, ...plainGates(columns, limits) };
+		const neighbours =
+			'nothing names an item of this table, and Row’s Similar rows lists the rows nearest one';
+		return {
+			results: null,
+			player,
+			row: null,
+			neighbours,
+			schema: null,
+			...plainGates(columns, limits),
+		};
 	}
 	if (view === null) {
 		const reading = 'the dataset is still being read';
@@ -262,6 +280,7 @@ export function panelGates(
 			results: null,
 			player: null,
 			row: null,
+			neighbours: reading,
 			atlas: reading,
 			graph: reading,
 			tree: reading,
@@ -276,6 +295,9 @@ export function panelGates(
 		results: null,
 		player: null,
 		row: null,
+		neighbours: view.comparesItems
+			? null
+			: 'this dataset declares no vectors to compare its items by',
 		atlas: atlas
 			? null
 			: view.atlasSpaces.length === 0

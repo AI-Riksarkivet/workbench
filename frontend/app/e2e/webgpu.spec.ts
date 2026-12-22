@@ -834,6 +834,9 @@ type AtlasStats = {
 	pointSize: number;
 	marker: [number, number] | null;
 	hovered: [number, number] | null;
+	/** Where the listed neighbours are ringed, nearest first, and how many spokes join them to their item. */
+	near: [number, number][];
+	spokes: number;
 };
 /** How many times a canvas's view came to rest and its rest's work was done (`#lib/gpu/core/test-hooks.ts`). */
 const rests = (page: Page): Promise<number> =>
@@ -1296,6 +1299,35 @@ test('a maximized atlas fills its panel until a point or a selection opens a pan
 	await player.getByRole('button', { name: 'Close Player' }).click();
 	await expect.poll(size).toEqual(full);
 	expect((await atlasStats(page))!.camera.scale).toBeCloseTo(scale, 6);
+});
+
+test('while an item’s neighbours are listed the atlas rings them, joins them to it and dims every other point, and is as it was once the tab is left', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/lake~acme%24letters?row=letter-001&row=0&panel=atlas&panel=row');
+	const canvas = page.getByTestId('atlas-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(60);
+	expect((await atlasStats(page))!.near).toEqual([]);
+	/** The map as drawn, once its frames have settled. */
+	const picture = async (): Promise<string> => {
+		await animationFrames(page, 3);
+		return (await canvas.screenshot()).toString('base64');
+	};
+	const before = await picture();
+
+	await page.getByRole('tab', { name: /^Neighbours/ }).click();
+	await expect.poll(async () => (await atlasStats(page))!.near.length).toBe(2);
+	expect((await atlasStats(page))!.spokes).toBe(2);
+	await expect(shown(page, 'Atlas')).toHaveText('60 points · 2 of 2 neighbours lit');
+	expect(await picture()).not.toBe(before);
+
+	await page.getByRole('tab', { name: /^Row/ }).click();
+	await expect.poll(async () => (await atlasStats(page))!.near.length).toBe(0);
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	await expect.poll(picture).toBe(before);
 });
 
 test('a map of a few points draws them large with no density, and says why it offers none', async ({

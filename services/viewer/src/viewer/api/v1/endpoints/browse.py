@@ -101,7 +101,7 @@ def row(
 
     def build() -> bytes:
         for name, where in wanted:
-            rowid = _rowid(opened[name], where)
+            rowid = rowid_of(opened[name], where)
             if rowid is not None:
                 ds, info = table_at(handle, name, None)
                 return arrow_body(read_row(ds, info, handle.qualified_table(name), rowid, handle.source))
@@ -110,7 +110,7 @@ def row(
     return answer_bytes(state.answers, answer, if_none_match, build)
 
 
-def _rowid(ds: lance.LanceDataset, where: str) -> int | None:
+def rowid_of(ds: lance.LanceDataset, where: str) -> int | None:
     """The Lance row id of the first row ``where`` admits, or None.
 
     The scan reads the key columns alone and stops at the first batch holding a match: ``to_table(limit=1)`` does not

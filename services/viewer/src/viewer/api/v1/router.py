@@ -14,6 +14,7 @@ from viewer.api.v1.endpoints.derived_views import router as derived_views_router
 from viewer.api.v1.endpoints.diarization import router as diarization_router
 from viewer.api.v1.endpoints.graph import router as graph_router
 from viewer.api.v1.endpoints.media import router as media_router
+from viewer.api.v1.endpoints.neighbours import router as neighbours_router
 from viewer.api.v1.endpoints.pages import router as pages_router
 from viewer.api.v1.endpoints.signed_media import router as signed_media_router
 from viewer.api.v1.endpoints.system import router as system_router
@@ -30,6 +31,7 @@ for r in (
     chunks_router,
     system_router,
     browse_router,
+    neighbours_router,
     atlas_router,
     diarization_router,
     topics_router,

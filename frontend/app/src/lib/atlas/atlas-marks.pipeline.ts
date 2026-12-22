@@ -1,6 +1,6 @@
 /**
- * The points the atlas marks (`gpu-scatter.svelte`): the hovered one and the active one, each drawn whole over the rest
- * with a ring around it, the text's colour and the accent (`atlas-marks.*.wgsl`).
+ * The points the atlas marks (`gpu-scatter.svelte`): the hovered one, the active one and an item's listed neighbours, each
+ * drawn whole over the rest with a ring around it, the text's colour and the accent, a farther neighbour's fainter (`atlas-marks.*.wgsl`).
  */
 import type { Program } from '#lib/gpu/core/pipelines.ts';
 import {
@@ -18,10 +18,10 @@ import {
 import { View } from '#lib/gpu/core/view.ts';
 import { ScatterUniforms } from './scatter-uniforms.ts';
 
-/** A marked point: where it is in data units, its own colour and its ring's. */
+/** A marked point: where it is in data units and how strong its ring is (1, or fainter) and its least radius, its own colour and its ring's. */
 const Mark = d.struct({ at: d.vec4f, fill: d.vec4f, ring: d.vec4f });
 export const marksLayout = vertexLayout(d.arrayOf(Mark), 'instance');
-/** The numbers of one mark: its place (two unused), its colour, its ring's. */
+/** The numbers of one mark: its place, how strong its ring is and the least radius it is drawn at, its colour, its ring's. */
 export const MARK_FLOATS = 12;
 
 export const markLayout = bindGroupLayout({

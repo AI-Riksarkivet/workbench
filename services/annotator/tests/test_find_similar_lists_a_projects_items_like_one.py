@@ -14,9 +14,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from annotator.projects.models import Shape
-from annotator.similar import no_vectors
 from annotator.state.store import AnnotatorStore
 from tests.model_item import DATASET, DOC, EMBEDDER, Build
+from workbench.lancekit.nearest import no_vectors
 
 
 #: The documents of tasks t2 to t5, beside t1's (`DOC`).

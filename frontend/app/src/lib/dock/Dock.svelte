@@ -3,7 +3,7 @@
 	 * The dataset page's dock: `horizon-layout` over the workbench's panels, with the controls the library
 	 * leaves to its host — close a tab, open a closed panel, maximize and restore, pop out.
 	 *
-	 * The inspector (the Player and Row panels, `layout.ts`) opens on the right when something is selected
+	 * The inspector (the Player, Row and Neighbours panels, `layout.ts`) opens on the right when something is selected
 	 * (`dockControl.inspect`) and has a close button of its own in its group's controls; closed, it is opened again where it
 	 * stood. Opening or closing it leaves the reader where they were in every other panel (`panel-place.ts`).
 	 *
@@ -40,6 +40,7 @@
 	import { hiddenUntilStyled } from './popout-styles.ts';
 	import AtlasPanel from './panels/AtlasPanel.svelte';
 	import GraphPanel from './panels/GraphPanel.svelte';
+	import NeighboursPanel from './panels/NeighboursPanel.svelte';
 	import PlainAtlasPanel from './panels/PlainAtlasPanel.svelte';
 	import PlainGraphPanel from './panels/PlainGraphPanel.svelte';
 	import PlainTreePanel from './panels/PlainTreePanel.svelte';
@@ -146,13 +147,13 @@
 
 	/** Something was selected: the inspector shows it, and the focus stays on what was selected. */
 	async function inspectSelected(): Promise<void> {
-		const next = inspect({ layout, home }, kind, place);
+		const next = inspect({ layout, home }, { kind, gates }, place);
 		if (next.layout !== layout) await around(() => arrange(next));
 	}
 
 	/** Bring `id` in front, open or closed, asked for from the group holding `beside` (`bring`). */
 	function reveal(id: PanelId, beside?: Id): void {
-		arrange(bring({ layout, home }, id, kind, { place, beside }));
+		arrange(bring({ layout, home }, id, { kind, gates }, { place, beside }));
 	}
 
 	function maximize(id: Id): void {
@@ -198,6 +199,7 @@
 		['results', { title: titleOf('results'), snippet: results, tabControls: [closeTab] }],
 		['player', { title: titleOf('player'), snippet: player, tabControls: [closeTab] }],
 		['row', { title: titleOf('row'), snippet: row, tabControls: [closeTab] }],
+		['neighbours', { title: titleOf('neighbours'), snippet: near, tabControls: [closeTab] }],
 		['atlas', { title: titleOf('atlas'), snippet: atlas, tabControls: [closeTab] }],
 		['graph', { title: titleOf('graph'), snippet: graph, tabControls: [closeTab] }],
 		['tree', { title: titleOf('tree'), snippet: tree, tabControls: [closeTab] }],
@@ -235,6 +237,20 @@
 {#snippet row()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="row" {@attach hiddenUntilStyled}>
 		<RowPanel {plain} />
+	</div>
+{/snippet}
+{#snippet near()}
+	<div class="dock-panel" tabindex="-1" data-dock-panel="neighbours" {@attach hiddenUntilStyled}>
+		{#if gates.neighbours !== null}
+			<UnavailablePanel
+				title={titleOf('neighbours')}
+				reason={gates.neighbours}
+				{plain}
+				setUp={false}
+			/>
+		{:else}
+			<NeighboursPanel />
+		{/if}
 	</div>
 {/snippet}
 {#snippet atlas()}

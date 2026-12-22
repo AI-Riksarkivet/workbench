@@ -251,10 +251,11 @@ test('a closed popout docks its panel back where it left, in front, and the stor
 /** The columns the dock holds with the inspector's Player alone on its right. */
 const THREE_COLUMNS = [['Results'], ['Atlas', 'Graph', 'Tree'], ['Player']];
 
-/** Open the inspector on nothing, by its Player's row in the sidebar, and close its Row tab. */
+/** Open the inspector on nothing, by its Player's row in the sidebar, and close its other tabs. */
 async function openPlayerAlone(page: Page): Promise<void> {
 	await page.getByRole('link', { name: 'Player', exact: true }).click();
 	await page.getByRole('button', { name: 'Close Row' }).click();
+	await page.getByRole('button', { name: 'Close Neighbours' }).click();
 }
 
 test('a panel alone in its group, popped out and closed, is its own column again where it stood', async ({

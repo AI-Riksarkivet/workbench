@@ -110,6 +110,10 @@ def _pages(client: TestClient, at: list[str] | None) -> object:
     return [row["text"] for row in chunk_rows(read_by_chunks(client, f"/api/doc-chunks/{NEW['doc_id']}", _params(at))[1])]
 
 
+def _neighbours(client: TestClient, at: list[str] | None) -> object:
+    return client.get("/api/neighbours", params={**_params(at), "key": [NEW["doc_id"], "0", "0"]}).status_code
+
+
 def _topic_pages(client: TestClient, at: list[str] | None) -> object:
     return client.get("/api/topics", params=_params(at)).json()["n_chunks"]
 
@@ -143,6 +147,7 @@ OLD_DOCUMENTS = sorted(d["doc_id"] for d in DOCUMENTS)
         pytest.param(_documents, OLD_DOCUMENTS, sorted([*OLD_DOCUMENTS, NEW["doc_id"]]), id="documents"),
         pytest.param(_document, 404, 200, id="document"),
         pytest.param(_row, 404, 200, id="row"),
+        pytest.param(_neighbours, 404, 200, id="neighbours"),
         pytest.param(_pages, [], NEW["pages"], id="doc-chunks"),
         pytest.param(_topic_pages, PAGES, PAGES + 1, id="topics"),
         pytest.param(_entities, [], [ENTITY], id="graph"),

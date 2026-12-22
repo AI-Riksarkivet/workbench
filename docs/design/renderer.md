@@ -599,6 +599,10 @@ is called by the topic at least four fifths of its points carry, where the space
 number: no descriptor names a cluster. Where two carry the same topic, each one's number stands after it, smaller and
 in the muted colour.
 
+While an item's neighbours are listed (`crossFilter.near`) each is ringed and joined to the item by a spoke of a pixel and
+a half (`atlas-spokes.*`, one instance each, at most 100, under the points), the nearer the stronger, and every other
+point is dimmed to about a third of what a filter leaves, so the few joined are read against the map.
+
 **The camera** eases to a fit, a zoom step and a node or point brought into view in 220 ms (`#lib/gpu/camera-ease.ts`),
 at once under reduced motion; any gesture takes it over. A picked node's neighbourhood is laid out with that node under
 the pointer and eases from there. A canvas resized, by a pane opening beside it or a divider dragged, draws every point

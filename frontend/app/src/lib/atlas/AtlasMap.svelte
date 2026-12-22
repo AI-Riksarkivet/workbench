@@ -20,6 +20,7 @@
 	 */
 	import { frameIn, observeSize } from '#lib/element-size.ts';
 	import GpuScatter from './gpu-scatter.svelte';
+	import type { NearMarks } from './atlas-spokes.pipeline.ts';
 	import { program as dotProgram } from './atlas-points.pipeline.ts';
 	import { compileAhead } from '#lib/gpu/core/pipelines.ts';
 	import {
@@ -728,7 +729,7 @@
 	 *  (`cross-filter.svelte.ts`), and its code is this assembly's. */
 	const hiddenCodes = $derived(hiddenCodesOf(crossFilter.hidden, modeLabels));
 
-	const pointState = $derived.by((): Uint8Array | null => {
+	const memberState = $derived.by((): Uint8Array | null => {
 		const p = pts;
 		if (!p) return null;
 		const n = p.count;
@@ -783,6 +784,24 @@
 		return buf;
 	});
 
+	/** The listed neighbours' points and their item's (`crossFilter.near`), nearest first, those that have arrived. */
+	const nearPoints = $derived.by((): { of: number | null; at: number[] } | null => {
+		const near = crossFilter.near;
+		// The positions first, as `activeMark` reads them: they say the index may hold a point now.
+		if (near === null || !x || !y) return null;
+		const at = (key: string): number | null => crossFilter.keyToIndex.get(key) ?? null;
+		return { of: at(near.of), at: near.keys.map(at).filter((i) => i !== null) };
+	});
+	/** What the scatter draws each point as: while an item's neighbours are listed, they and it alone are lit. */
+	const pointState = $derived.by((): Uint8Array | null => {
+		const near = nearPoints;
+		if (memberState === null || near === null) return memberState;
+		const lit = new Set([near.of, ...near.at]);
+		return memberState.map((state, i) =>
+			state === ST_HIDDEN ? ST_HIDDEN : lit.has(i) ? ST_NORMAL : ST_DIMMED,
+		);
+	});
+
 	/** How many of the space's points have arrived (a sum over the drawn runs): all of them once every chunk in view
 	 *  has. */
 	const arrived = $derived(
@@ -819,6 +838,18 @@
 		if (mx === undefined || my === undefined || !baseRgb) return null;
 		return { x: mx, y: my, rgb: [baseRgb[i * 3]!, baseRgb[i * 3 + 1]!, baseRgb[i * 3 + 2]!] };
 	};
+	/** The neighbours' marks, each fainter than the one nearer, and the point they are joined to. */
+	const nearMarks = $derived.by((): NearMarks | null => {
+		const near = nearPoints;
+		const states = pointState;
+		if (near === null || states === null) return null;
+		const last = Math.max(1, near.at.length - 1);
+		const marks = near.at.flatMap((i, rank) => {
+			const mark = states[i] === ST_HIDDEN ? null : markAt(i);
+			return mark === null ? [] : [{ ...mark, strength: 1 - (0.65 * rank) / last }];
+		});
+		return { of: near.of === null ? null : markAt(near.of), marks };
+	});
 	const hoveredMark = $derived(hoverIndex === null ? null : markAt(hoverIndex));
 
 	// ── pictures (#45) ────────────────────────────────────────────────────────
@@ -1151,6 +1182,10 @@
 							selectionCount > 0
 								? ` · ${selectionCount.toLocaleString()} selected${sampledOf !== null ? ' of the points drawn' : ''}`
 								: ''
+						}${
+							nearMarks !== null
+								? ` · ${nearMarks.marks.length} of ${counted(crossFilter.near?.keys.length ?? 0, 'neighbour')} lit`
+								: ''
 						}`,
 						cut: bothCuts(
 							sampledOf !== null
@@ -1247,6 +1282,7 @@
 					{mode}
 					marker={activeMark}
 					hovered={hoveredMark}
+					near={nearMarks}
 					names={mapNames}
 					density={crossFilter.density}
 					focus={focusXY}

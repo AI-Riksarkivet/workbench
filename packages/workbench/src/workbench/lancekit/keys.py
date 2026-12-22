@@ -63,9 +63,10 @@ def doc_of_key(declared: Declared, key: Sequence[str]) -> str:
     return validate_doc_key(declared, key[fields.index(declared.identity.doc_key)])
 
 
-def row_key_filter(declared: Declared, schema: pa.Schema, key: Sequence[str]) -> str:
+def row_key_filter(declared: Declared, schema: pa.Schema, key: Sequence[str], *, held_only: bool = False) -> str:
     """SQL predicate for the one row ``key`` names, each value, text as an address carries it, read as its column's own
-    type in ``schema`` (an integer, else text).
+    type in ``schema`` (an integer, else text). ``held_only`` asks by the fields ``schema`` holds alone, for a table that
+    names its rows without the doc key (`workbench.lancekit.nearest.similarity_binding`).
 
     Raises:
         UnprocessableError: Another number of values than the key has fields, or text for an integer.
@@ -74,6 +75,8 @@ def row_key_filter(declared: Declared, schema: pa.Schema, key: Sequence[str]) ->
     doc_of_key(declared, key)
     clauses: list[str] = []
     for field, value in zip(declared.identity.key_fields, key, strict=True):
+        if held_only and field not in schema.names:
+            continue
         if not pa.types.is_integer(schema.field(field).type):
             clauses.append(eq(field, value))
         elif re.fullmatch(r"-?[0-9]{1,18}", value):

@@ -20,6 +20,13 @@
 		marksLayout,
 		program as marksProgram,
 	} from './atlas-marks.pipeline.ts';
+	import {
+		SPOKE_FLOATS,
+		spokesLayout,
+		program as spokesProgram,
+		type Mark,
+		type NearMarks,
+	} from './atlas-spokes.pipeline.ts';
 	import { nameOpacity, type MapName } from './atlas-names.ts';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';
@@ -75,7 +82,7 @@
 	 *   • filterAlpha/noiseAlpha — uniforms the shader applies per state.
 	 * A slider drag writes the uniforms only, never a vertex buffer.
 	 *
-	 * Drawn in one pass, in this order: the density under the points (`atlas-density.ts`), the points, sized and faded
+	 * Drawn in one pass, in this order: the density under the points (`atlas-density.ts`), the spokes to an item's listed neighbours, the points, sized and faded
 	 * by how many share the view (`atlas-look.ts`), their pictures, the hovered and the active point ringed, and the
 	 * names of the regions (at most MAP_NAMES, the larger group's where two would meet, `atlas-names.ts`). A hovered
 	 * point's own group stays lit and the others dim.
@@ -98,10 +105,14 @@
 	 * again on the new one from the props this holds, with the camera where the reader left it.
 	 */
 
+	/** How much of their opacity the dimmed points keep while an item's neighbours are lit. */
+	const NEAR_DIMS = 0.35;
+	/** The least radius a marked point is drawn at, and a listed neighbour, CSS px: neighbours crowd where they are near. */
+	const MARK_RADIUS = 4;
+	const NEAR_RADIUS = 2.5;
+
 	type Mode = 'lasso' | 'pan';
 	type FitBounds = { minX: number; minY: number; maxX: number; maxY: number };
-	/** A point to mark: where it is, and its colour's bytes. */
-	type Mark = { x: number; y: number; rgb: readonly [number, number, number] };
 	type Insets = { top: number; right: number; bottom: number; left: number };
 	type Box = { left: number; top: number; width: number; height: number };
 	type PictureHit = { index: number; count: number };
@@ -129,6 +140,7 @@
 		mode,
 		marker = null,
 		hovered = null,
+		near = null,
 		names = [],
 		density = true,
 		focus = null,
@@ -170,6 +182,9 @@
 		 *  colour, whose group stays lit while the rest dims. */
 		marker?: (Mark & { name: string }) | null;
 		hovered?: Mark | null;
+		/** The listed neighbours of a point: each ringed in the accent and joined to it by a spoke, the nearer the
+		 *  stronger. */
+		near?: NearMarks | null;
 		/** The regions' names, any order. */
 		names?: readonly MapName[];
 		/** Whether the density is drawn under the points, where there are enough of them. */
@@ -258,6 +273,8 @@
 	let text: TextLayer | null = null;
 	let marksPipeline: RenderPipeline | null = null;
 	let marksBuffer: VertexBuffer<typeof marksLayout> | null = null;
+	let spokesPipeline: RenderPipeline | null = null;
+	let spokesBuffer: VertexBuffer<typeof spokesLayout> | null = null;
 	let densityLayer: DensityLayer | null = null;
 	/** Whether the points, their colours, their states or which are drawn changed since the density was made. */
 	let densityStale = true;
@@ -483,8 +500,8 @@
 			.map(([from, to]) => [from, Math.min(to, count)] as const)
 			.filter(([from, to]) => to > from);
 		const held = runs.reduce((sum, [from, to]) => sum + to - from, 0);
-		const near = scale / fitScale;
-		const drawnAs = pointLook(held, width * height, near);
+		const zoomed = scale / fitScale;
+		const drawnAs = pointLook(held, width * height, zoomed);
 		meter?.begin();
 		s.resize(width, height, dpr);
 
@@ -496,17 +513,19 @@
 			ratio: dpr,
 			pointSize: (pointSize > 0 ? Math.max(1.5, pointSize) : drawnAs.size) * dpr,
 			opacity: drawnAs.opacity,
-			filterAlpha: filterAlpha / 255,
+			// Under a few joined points the rest is the ground they are read against, not points to pick from.
+			filterAlpha: (filterAlpha / 255) * (near ? NEAR_DIMS : 1),
 			noiseAlpha: noiseAlpha / 255,
 			page: d.vec4f(...themeRgba('--background', background)),
 			near: hovered
 				? d.vec4f(hovered.rgb[0] / 255, hovered.rgb[1] / 255, hovered.rgb[2] / 255, 1)
 				: d.vec4f(0, 0, 0, 0),
 		});
-		const shade = density ? densityOpacity(held, near) * (hovered ? 0.5 : 1) : 0;
+		const shade = density ? densityOpacity(held, zoomed) * (hovered ? 0.5 : 1) : 0;
 		if (shade > 0) makeDensity(gpu, runs, held);
 		densityLayer?.fade(shade);
 		const marked = writeMarks(gpu);
+		const spokes = writeSpokes(gpu);
 		const written = text ? writeNames(text) : [];
 
 		// Every picture that landed, and every change to what is drawn, since the last frame: one rebuild.
@@ -521,6 +540,10 @@
 		s.render(clearRgb(background), (pass) => {
 			shaded = densityLayer?.draw(pass, shade) ?? false;
 			if (shaded) calls += 1;
+			if (spokes > 0 && spokesPipeline && spokesBuffer) {
+				spokesPipeline.with(spokesLayout, spokesBuffer).with(pass).draw(6, spokes);
+				calls += 1;
+			}
 			if (count > 0 && posBuffer && colorBuffer && stateBuffer) {
 				const points = pipeline
 					.with(positionLayout, posBuffer)
@@ -571,6 +594,8 @@
 				pointSize: pointSize > 0 ? pointSize : drawnAs.size,
 				marker: marker ? [onCanvasX(marker.x), onCanvasY(marker.y)] : null,
 				hovered: hovered ? [onCanvasX(hovered.x), onCanvasY(hovered.y)] : null,
+				near: (near?.marks ?? []).map((mark) => [onCanvasX(mark.x), onCanvasY(mark.y)]),
+				spokes,
 			};
 		}
 	}
@@ -594,23 +619,55 @@
 		densityStale = false;
 	}
 
-	/** Write the marked points, the active one last, over the other; how many there are. */
+	/** Write the marked points, the farthest neighbour first and the active one last, over the others; how many there
+	 *  are. */
 	function writeMarks({ on }: GpuHandles): number {
+		const accent = themeRgba('--primary', '#6a7fd4');
 		const marks = [
-			hovered ? { at: hovered, ring: themeRgba('--foreground', '#dddddd') } : null,
-			marker ? { at: marker, ring: themeRgba('--primary', '#6a7fd4') } : null,
+			...(near?.marks ?? [])
+				.map((at) => ({ at, ring: accent, strength: at.strength, least: NEAR_RADIUS }))
+				.reverse(),
+			near?.of ? { at: near.of, ring: accent, strength: 1, least: MARK_RADIUS } : null,
+			hovered
+				? {
+						at: hovered,
+						ring: themeRgba('--foreground', '#dddddd'),
+						strength: 1,
+						least: MARK_RADIUS,
+					}
+				: null,
+			marker ? { at: marker, ring: accent, strength: 1, least: MARK_RADIUS } : null,
 		].filter((mark) => mark !== null);
 		if (marks.length === 0) return 0;
 		const packed = new Float32Array(marks.length * MARK_FLOATS);
-		marks.forEach(({ at, ring }, i) => {
+		marks.forEach(({ at, ring, strength, least }, i) => {
 			const [r, g, b] = at.rgb;
-			packed.set([at.x, at.y, 0, 0, r / 255, g / 255, b / 255, 1, ...ring], i * MARK_FLOATS);
+			packed.set(
+				[at.x, at.y, strength, least, r / 255, g / 255, b / 255, 1, ...ring],
+				i * MARK_FLOATS,
+			);
 		});
-		marksBuffer = vertexBufferFor(marksLayout, marksBuffer, 2, (schema) =>
+		marksBuffer = vertexBufferFor(marksLayout, marksBuffer, marks.length, (schema) =>
 			on.root.createBuffer(schema).$usage('vertex'),
 		);
 		writeBytes(on.root, marksBuffer, packed);
 		return marks.length;
+	}
+
+	/** Write the spokes from the item to its neighbours, the farthest first; how many there are. */
+	function writeSpokes({ on }: GpuHandles): number {
+		const from = near?.of;
+		if (!near || !from || near.marks.length === 0) return 0;
+		const [r, g, b] = themeRgba('--primary', '#6a7fd4');
+		const packed = new Float32Array(near.marks.length * SPOKE_FLOATS);
+		near.marks.toReversed().forEach((to, i) => {
+			packed.set([from.x, from.y, to.x, to.y, r, g, b, 0.6 * to.strength], i * SPOKE_FLOATS);
+		});
+		spokesBuffer = vertexBufferFor(spokesLayout, spokesBuffer, near.marks.length, (schema) =>
+			on.root.createBuffer(schema).$usage('vertex'),
+		);
+		writeBytes(on.root, spokesBuffer, packed);
+		return near.marks.length;
 	}
 
 	/** Lay the names out for this camera and hand them to the text layer; what is written. The active point's name is
@@ -736,6 +793,9 @@
 		/** Where the active and the hovered point's rings are drawn, CSS px from the canvas's top left. */
 		marker: [number, number] | null;
 		hovered: [number, number] | null;
+		/** Where the listed neighbours' rings are, nearest first, and how many spokes join them to their item. */
+		near: [number, number][];
+		spokes: number;
 	};
 	/** A quad drawn, with where it is drawn and the centre of the cell whose points it stands for (both data units). */
 	type DrawnPicture = DrawnThumb & {
@@ -1059,11 +1119,14 @@
 			text?.destroy();
 			densityLayer?.destroy();
 			marksBuffer?.destroy();
+			spokesBuffer?.destroy();
 		}
 		text = null;
 		densityLayer = null;
 		marksPipeline = null;
 		marksBuffer = null;
+		spokesPipeline = null;
+		spokesBuffer = null;
 		drawnOnce = false;
 		posBuffer = null;
 		colorBuffer = null;
@@ -1102,6 +1165,9 @@
 			gpu = initGpu(on, dots);
 			text = new TextLayer(on, dpr, requestDraw);
 			marksPipeline = pipelinesOf(on, marksProgram).with(
+				on.root.createBindGroup(markLayout, { u: gpu.uniforms, view: on.view }),
+			);
+			spokesPipeline = pipelinesOf(on, spokesProgram).with(
 				on.root.createBindGroup(markLayout, { u: gpu.uniforms, view: on.view }),
 			);
 			ready = true;
@@ -1252,6 +1318,7 @@
 		void background;
 		void marker;
 		void hovered;
+		void near;
 		void names;
 		void density;
 		void appearance.resolved;

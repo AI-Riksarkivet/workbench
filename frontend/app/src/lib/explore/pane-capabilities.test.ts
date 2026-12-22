@@ -194,8 +194,17 @@ const why = (gates: PanelGates, panel: ViewPanel): string | null => gates[panel]
 describe('the view panels follow what the dataset declares', () => {
 	it('feeds the results and the inspector always, and no view panel on a dataset that declares nothing', () => {
 		const gates = panelGates(stamped());
+		expect(gates.neighbours).toMatch(/declares no vectors/);
 		expect([gates.results, gates.player, gates.row]).toEqual([null, null, null]);
 		expect(openable(gates)).toEqual([]);
+	});
+
+	it('lists neighbours by the vectors a search declares, or by those sampling does', () => {
+		const vectors = { semantic: { table: 'items', column: 'v', dim: 2, query_encoder: 'text' } };
+		const bySearch = stamped({ search: { row_table: 'items', vectors } });
+		const bySampling = stamped({ sampling: { embeddings: { table: 'items', column: 'v' } } });
+		expect(panelGates(bySearch).neighbours).toBeNull();
+		expect(panelGates(bySampling).neighbours).toBeNull();
 	});
 
 	it('opens each view by its own declaration, and a capability for something else opens none', () => {

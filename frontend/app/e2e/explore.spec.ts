@@ -51,7 +51,7 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 
 /** The dock's groups on a dataset never arranged: its results, and its views beside them. */
 const UNARRANGED = [['Results'], ['Atlas', 'Graph', 'Tree']];
-const INSPECTED = [...UNARRANGED, ['Player', 'Row']];
+const INSPECTED = [...UNARRANGED, ['Player', 'Row', 'Neighbours']];
 
 test('a hit opens the inspector on the right with Player in front, the focus left on the hit; the tab the reader chose stays, and closed it opens again on the next selection', async ({
 	page,
@@ -90,6 +90,57 @@ test('a hit opens the inspector on the right with Player in front, the focus lef
 	await soundings.click();
 	await expect.poll(() => dockGroups(page)).toEqual(INSPECTED);
 	await expect(row).toContainText('Soundings along the harbour mouth.');
+});
+
+test('the Neighbours tab asks for the items nearest the one selected only once it is in front, opens one in the inspector and stays on the item it was asked of until the reader asks of the new one', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	const asked: string[][] = [];
+	page.on('request', (req) => {
+		const url = new URL(req.url());
+		if (!url.pathname.endsWith('/api/neighbours')) return;
+		asked.push(url.searchParams.getAll('key'));
+		expect(url.searchParams.getAll('at')).toContain(`chunks@${versionAt(3)}`);
+	});
+	await page.goto('/datasets/lake~acme%24letters');
+	await searchFor(page, 'harbour');
+	const hit = (name: RegExp) => results(page).getByRole('button', { name });
+	await hit(/came into the harbour at dawn/).click();
+	await expect(page.getByTestId('viewer-title')).toHaveText('A letter from the harbour');
+	expect(asked).toEqual([]);
+
+	await page.getByRole('tab', { name: /^Neighbours/ }).click();
+	const panel = page.getByRole('region', { name: 'Neighbours', exact: true });
+	const listed = panel.getByRole('list', { name: 'Nearest items, nearest first' });
+	await expect(listed.getByRole('button')).toHaveText([
+		/A letter from the harbour · page 2.*counted twelve.*Cosine distance 0\.250/s,
+		/A letter about the harvest · page 1.*late this year.*Cosine distance 0\.500/s,
+	]);
+	await expect(shown(page, 'Neighbours')).toHaveText('2 nearest · cosine distance');
+	await expect(
+		footer(page, 'Neighbours').getByRole('button', { name: 'Send 2 items to a project' }),
+	).toBeEnabled();
+	expect(asked).toEqual([['letter-001', '0']]);
+
+	// One of them opened: the inspector and the address are about it, and the list stays.
+	await listed.getByRole('button', { name: /about the harvest/ }).click();
+	await expect(page).toHaveURL(/row=letter-002&row=0/);
+	await expect(listed.getByRole('button', { pressed: true })).toHaveText(/about the harvest/);
+	await expect(listed.getByRole('button')).toHaveCount(2);
+	expect(asked).toHaveLength(1);
+	await panel.getByRole('button', { name: 'Nearest to the open item' }).click();
+	await expect(listed.getByRole('button').first()).toHaveText(/A map of the harbour/);
+	expect(asked).toEqual([
+		['letter-001', '0'],
+		['letter-002', '0'],
+	]);
+
+	// A hit the list does not hold is asked of as it is selected.
+	await hit(/counted twelve/).click();
+	await expect(listed.getByRole('button').first()).toHaveText(/about the harvest/);
+	expect(asked.at(-1)).toEqual(['letter-001', '1']);
 });
 
 test('the Row tab lists each value of a described hit’s row with its type and copies it, read at the versions the page reads', async ({
@@ -223,6 +274,7 @@ test('an arrangement a person stored opens as stored, its empty inspector saying
 		.getByRole('button', { name: /A map of the harbour/ })
 		.click();
 	await page.getByRole('button', { name: 'Close Row' }).click();
+	await page.getByRole('button', { name: 'Close Neighbours' }).click();
 	const arranged = [...UNARRANGED, ['Player']];
 	await expect.poll(() => dockGroups(page)).toEqual(arranged);
 

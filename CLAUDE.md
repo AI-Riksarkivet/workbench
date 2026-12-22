@@ -263,7 +263,7 @@ registry page (the canvas's panel lists the models). Its bulk grid is the Label 
 model-filled recipe columns (a batch deriver, not part of the workbench). The grid's find-similar (F) lists the project's items nearest the
 one in focus, from that item's own stored vector in its dataset's search vector binding, else `sampling.embeddings`
 (`annotator.similar`, `GET /projects/{id}/tasks/{task}/similar`: the 200 nearest rows asked of Lance through the one
-nearest-neighbour query search also asks, `workbench.lancekit.nearest`, narrowed in Postgres to the project's items the
+nearest-neighbour query search and the viewer's neighbours also ask, `workbench.lancekit.nearest`, narrowed in Postgres to the project's items the
 listing's filters keep); its in-cell text edit (F2, `#lib/projects/grid-text.ts`) is the canvas's own text through the
 canvas's save door, on the revision the field was read at, undone by the grid's undo. The release
 runs on the development cluster (`make deploy-dev`, docs/DEPLOY.md), and each landed step's comment on #9 names the
@@ -546,20 +546,28 @@ Two language-pure planes, as in rask; never blur them.
     `#lib/schema/words.ts`, with the thresholds Lance's own compaction uses. A role or a wire of the suggestion's is
     dashed and says so. A plain table's rows open in Rows, a described dataset's items in Results, and any other table of
     it as plain rows in the panel itself; nothing is set there.
-    What is selected is shown in the inspector: Player and Row as the two tabs of one group (a plain table's is Row
+    What is selected is shown in the inspector: Player, Row and Neighbours as the tabs of one group (a plain table's is Row
     alone, since nothing describes its media to a player and Row previews a cell's picture or sound). A panel that opens
     an item asks the dock for it at the selection itself (`dockControl.inspect`, `inspect` in `#lib/dock/layout.ts`):
     closed, it opens on the right, Player in front (Row where the descriptor declares no media for the items, no
     document media and no frames, `itemsHaveMedia`; Player then says so), at the share of the width that suits a page, a film or a row
     (`INSPECTOR_SHARE`), the other panels keeping their proportions; open, no tab moves, so the one the reader chose
-    stays; its own button closes both tabs, and the next selection opens it where it stood, by the rule a popped-out
+    stays; its own button closes them all, and the next selection opens it where it stood, by the rule a popped-out
     panel comes back by. The focus and the scroll stay where they were though the dock mounts a panel again
     (`#lib/dock/panel-place.ts`), and the address names the open row only while something shows it, so a link that names
     one opens the inspector on it. Row (`RowPanel.svelte`, one component for both kinds of dataset) lists every column
     with its Arrow type, its value and the design system's copy button, a cut value saying what was cut; a described
     hit's row is read whole by its key (`GET /api/row`, answered as a plain table's row door answers), and where the
     Player turns a still-image document's pages, each a row of the row table, Row shows the page shown (`pageShown`,
-    `#lib/explore/doc-parts.ts`), its footer saying which row it shows. A stored
+    `#lib/explore/doc-parts.ts`), its footer saying which row it shows. Neighbours
+    (`#lib/dock/NeighboursList.svelte`, in a maximized Atlas's pane too) lists the at most 100 items nearest the one
+    selected (`GET /api/neighbours`, `viewer.services.neighbours`), by the item's own stored vector in the dataset's first
+    search vector binding, else `sampling.embeddings` (`nearest.similarity_binding`, the grid's find-similar's too), in the
+    distance the column's index was built for, or cosine where it has none, the answer naming which; vectors no index
+    covers are judged by the bound a filter is (1 GiB on disk) and read in the one sort or filter slot. It is asked only
+    while the tab is in front; an item the list holds leaves the list as it is, any other is asked of; and meanwhile the
+    Atlas rings the neighbours, joins them to their item and dims the rest (`crossFilter.near`). A dataset declaring no
+    vectors has the tab disabled with that reason. A stored
     arrangement or a view opens as it was stored. A dataset's named views (in the header's view picker beside the dataset's name, `#lib/dock/ViewPicker.svelte`, the
     design system's dropdown menu, handed to the shell through `#lib/shell/header-part.svelte.ts`: its trigger names the view
     applied, or says none is, or that the arrangement has unsaved changes; its menu lists them, the applied one checked,

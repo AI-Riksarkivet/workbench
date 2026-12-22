@@ -2,10 +2,8 @@
 
 The query is the item's OWN stored vector, read from its row, so no query encoder is needed: a Lance nearest-neighbour
 search with that vector (`workbench.lancekit.nearest.vector_search`, the one search's legs and its "more like this" ask
-through). Which vectors: the dataset's search binding (the first vector binding of its default search), else its
-`sampling.embeddings`. A dataset declaring both answers by the search binding, the space it declares for finding rows by
-likeness, so the grid finds the neighbours the dataset's own similar search finds; `sampling.embeddings` is the space
-its rows are told apart in for sampling, used where it declares no search binding (the demo pages).
+through). Which vectors: the dataset's search binding, else its `sampling.embeddings` (`nearest.similarity_binding`), so
+the grid finds the neighbours the dataset's own similar search finds.
 
 Bounded: at most `MAX_NEIGHBOURS` rows are asked of Lance, and those are all the listing narrows to the project's items,
 so a project's item farther out than that is not found. Every function here is blocking (a dataset is resolved and its
@@ -22,8 +20,7 @@ from annotator.annotations.unit import UnitKeyError, unit_fields, unit_of_row
 from annotator.corpus import Corpus, resolve
 from annotator.sampling_reads import embeddings, units_of
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit.descriptor import EmbeddingBinding
-from workbench.lancekit.nearest import vector_search
+from workbench.lancekit.nearest import no_vectors, similarity_binding, vector_search
 from workbench.lancekit.predicate import and_, eq, or_
 from workbench.lancekit.registry import table_dataset
 
@@ -50,27 +47,6 @@ class Neighbours(BaseModel):
     #: `<table>.<column>`.
     vectors: str
     model: str | None
-
-
-def no_vectors(dataset: str) -> str:
-    """Why no item of ``dataset`` can be found like another."""
-    return f"{dataset} declares no embeddings (no vector binding of its search, no sampling.embeddings), so no item of it can be found like another"
-
-
-def similarity_binding(corpus: Corpus) -> EmbeddingBinding | None:
-    """The vectors a dataset's items are compared in to find the ones like another: its search's first vector binding,
-    else its `sampling.embeddings`, where their table holds every key field but the doc key (which another table may
-    name beside them, `_doc_keys`). None where it declares neither."""
-    declared = corpus.declared
-    first = next(iter(declared.search.vectors.values()), None) if declared.search else None
-    binding = (
-        EmbeddingBinding(table=first.table, column=first.column, model=first.model) if first else (declared.sampling.embeddings if declared.sampling else None)
-    )
-    info = corpus.handle.descriptor.tables.get(binding.table) if binding else None
-    identity = declared.identity
-    if binding is None or info is None or any(info.column(f) is None for f in identity.key_fields if f != identity.doc_key):
-        return None
-    return binding
 
 
 def _doc_keys(corpus: Corpus, fields: list[str], hits: list[dict[str, object]]) -> dict[tuple[object, ...], object]:
@@ -103,7 +79,7 @@ def neighbours(state: AppState, caller: LakehouseCaller, dataset: str | None, ke
         UnitKeyError: A key the dataset's identity cannot name.
     """
     corpus = resolve(state, dataset, caller)
-    binding = similarity_binding(corpus)
+    binding = similarity_binding(corpus.declared, corpus.handle.descriptor.tables)
     if binding is None:
         raise NothingToCompare(no_vectors(corpus.id))
     (unit,) = units_of(corpus, [key])
@@ -130,4 +106,4 @@ def neighbours(state: AppState, caller: LakehouseCaller, dataset: str | None, ke
     return Neighbours(dataset=corpus.id, units=list(found)[:MAX_NEIGHBOURS], vectors=vectors, model=binding.model)
 
 
-__all__ = ["MAX_NEIGHBOURS", "Neighbours", "NothingToCompare", "neighbours", "no_vectors", "similarity_binding"]
+__all__ = ["MAX_NEIGHBOURS", "Neighbours", "NothingToCompare", "neighbours"]

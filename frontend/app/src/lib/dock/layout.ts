@@ -26,6 +26,11 @@ export const PANELS = [
 		keywords: ['player', 'media', 'image', 'video', 'audio', 'transcript', 'speakers'],
 	},
 	{ id: 'row', title: 'Row', keywords: ['row', 'values', 'fields', 'columns', 'types', 'copy'] },
+	{
+		id: 'neighbours',
+		title: 'Neighbours',
+		keywords: ['neighbours', 'nearest', 'similar', 'like', 'vectors', 'distance'],
+	},
 	{ id: 'atlas', title: 'Atlas', keywords: ['atlas', 'map', 'projection', 'embedding'] },
 	{ id: 'graph', title: 'Graph', keywords: ['graph', 'knowledge', 'entities', 'cypher'] },
 	{ id: 'tree', title: 'Tree', keywords: ['tree', 'topics', 'treemap', 'hierarchy'] },
@@ -44,8 +49,9 @@ export function isPanelId(id: string): id is PanelId {
 	return PANEL_IDS.has(id);
 }
 
-/** The inspector's panels, in the order its group tabs them: what is selected, played and as its row's values. */
-export const INSPECTOR = ['player', 'row'] as const satisfies readonly PanelId[];
+/** The inspector's panels, in the order its group tabs them: what is selected, played, as its row's values, and the items
+ *  nearest it. */
+export const INSPECTOR = ['player', 'row', 'neighbours'] as const satisfies readonly PanelId[];
 
 const isInspector = (id: Id): boolean => INSPECTOR.some((panel) => panel === id);
 
@@ -74,6 +80,7 @@ const EVERY_VIEW: LayoutFit = {
 		results: null,
 		player: null,
 		row: null,
+		neighbours: null,
 		atlas: null,
 		graph: null,
 		tree: null,
@@ -547,16 +554,18 @@ export function dockBack(layout: LayoutConfig, home: LayoutConfig | null, id: Id
 }
 
 /*
- * The inspector: the Player and Row panels as the two tabs of one group (a plain table's is Row alone: nothing describes
+ * The inspector: the Player, Row and Neighbours panels as the tabs of one group, those the dataset can feed (a described
+ * one with no vectors has no Neighbours; a plain table's is Row alone: nothing describes
  * its media to a player, and Row previews a cell's picture or sound). It opens on the right when something is selected
  * and closes as one; closed, it opens again where it stood, by the rule a popped-out panel comes back by.
  */
 
-const inspectorOf = (kind: DatasetKind): readonly PanelId[] =>
-	kind === 'plain' ? ['row'] : INSPECTOR;
+const inspectorOf = ({ gates }: LayoutFit): readonly PanelId[] =>
+	INSPECTOR.filter((id) => gates[id] === null);
 
 /** The inspector's tab in front when it opens on the right: Row where the items have no media to play, else Player. */
-const frontOf = (kind: DatasetKind): PanelId => (kind === 'text' ? 'row' : inspectorOf(kind)[0]!);
+const frontOf = (fit: LayoutFit): PanelId =>
+	fit.kind === 'text' ? 'row' : (inspectorOf(fit)[0] ?? 'row');
 
 /** `config` with nothing maximized. */
 function unmaximized(config: LayoutConfig): LayoutConfig {
@@ -570,7 +579,7 @@ export function inspecting(config: LayoutConfig): boolean {
 	return config.maximizedView !== undefined || [...openPanels(config)].some(isInspector);
 }
 
-/** Points for a horizontal split of `shares`, no pane under its minimum: the dock's six panels, a column each, all fit. */
+/** Points for a horizontal split of `shares`, no pane under its minimum: the dock's eight panels, a column each, all fit. */
 const columnPoints = (shares: readonly number[]): SplitConfig['splitPoints'] =>
 	pointsOf(atLeast(shares, MIN_SHARE.horizontal) ?? shares);
 
@@ -617,24 +626,24 @@ function wholePlace(place: LayoutConfig, tabs: readonly PanelId[]): LayoutConfig
 }
 
 /** The closed inspector opened: where it stood (`place`, `closeInspector`), the tab that was in front there in front
- *  again unless `front` is asked for; else on the right, `frontOf` its kind in front. A maximized panel stays maximized over
+ *  again unless `front` is asked for; else on the right, `frontOf` the dataset in front. A maximized panel stays maximized over
  *  it. */
 function openInspector(
 	{ layout, home }: Arranged,
-	kind: DatasetKind,
+	fit: LayoutFit,
 	place: LayoutConfig | null,
 	front?: PanelId,
 ): Arranged {
-	const tabs = inspectorOf(kind);
+	const tabs = inspectorOf(fit);
 	const now = homeOf(layout, home);
 	const stood = place === null ? null : wholePlace(place, tabs);
 	const back = stood === null ? null : carriedInto(stood, now, tabs);
 	const max = now.maximizedView;
-	let next = unmaximized(back ?? onTheRight(unmaximized(now), tabs, INSPECTOR_SHARE[kind]));
+	let next = unmaximized(back ?? onTheRight(unmaximized(now), tabs, INSPECTOR_SHARE[fit.kind]));
 	const shows = shownPanels(next);
 	if (front !== undefined) next = revealPanel(next, front);
 	else if (back === null || !tabs.some((id) => shows.includes(id)))
-		next = revealPanel(next, frontOf(kind));
+		next = revealPanel(next, frontOf(fit));
 	return withOut(max === undefined ? next : { ...next, maximizedView: max }, layout.popouts ?? []);
 }
 
@@ -643,19 +652,15 @@ function openInspector(
  * moves, whichever tab the reader chose; open behind other tabs, it is brought in front. Under a maximized panel only a
  * closed one changes, to be there once the panel is restored.
  */
-export function inspect(
-	at: Arranged,
-	kind: DatasetKind,
-	place: LayoutConfig | null = null,
-): Arranged {
+export function inspect(at: Arranged, fit: LayoutFit, place: LayoutConfig | null = null): Arranged {
 	const open = openPanels(at.layout);
-	const tabs = inspectorOf(kind).filter((id) => open.has(id));
-	if (tabs.length === 0) return openInspector(at, kind, place);
+	const tabs = inspectorOf(fit).filter((id) => open.has(id));
+	if (tabs.length === 0) return openInspector(at, fit, place);
 	const shows = shownPanels(at.layout);
 	if (at.layout.maximizedView !== undefined || tabs.some((id) => shows.includes(id))) return at;
 	return {
 		...at,
-		layout: revealPanel(at.layout, tabs.includes(frontOf(kind)) ? frontOf(kind) : tabs[0]!),
+		layout: revealPanel(at.layout, tabs.includes(frontOf(fit)) ? frontOf(fit) : tabs[0]!),
 	};
 }
 
@@ -710,18 +715,19 @@ function openView(
 export function bring(
 	at: Arranged,
 	id: PanelId,
-	kind: DatasetKind,
+	fit: LayoutFit,
 	{ place = null, beside }: { place?: LayoutConfig | null; beside?: Id | undefined } = {},
 ): Arranged {
 	if (openPanels(at.layout).has(id)) return { ...at, layout: revealPanel(at.layout, id) };
 	const layout = unmaximized(at.layout);
 	const now = homeOf(layout, at.home);
 	const out = layout.popouts ?? [];
-	if (VIEW_PANELS.includes(id)) return withOut(openView(now, id, MAIN_SHARE[kind], beside), out);
-	if (!inspectorOf(kind).includes(id)) return withOut(openPanel(now, id, beside), out);
+	if (VIEW_PANELS.includes(id))
+		return withOut(openView(now, id, MAIN_SHARE[fit.kind], beside), out);
+	if (!inspectorOf(fit).includes(id)) return withOut(openPanel(now, id, beside), out);
 	const other = INSPECTOR.find((tab) => tabsOf(now.root).includes(tab));
 	return other === undefined
-		? openInspector({ ...at, layout }, kind, place, id)
+		? openInspector({ ...at, layout }, fit, place, id)
 		: withOut(openPanel(now, id, other), out);
 }
 

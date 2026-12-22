@@ -412,6 +412,7 @@ const DATASETS = {
 			},
 			atlas: [{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', table: 'chunks' }],
 			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
+			sampling: { embeddings: { table: 'chunks', column: 'embedding', model: 'mock-embedder' } },
 			capabilities: { graph: 'kg', topics: 'topics.tree' },
 		},
 	},
@@ -1546,6 +1547,7 @@ const CHUNK_TYPES: Record<string, DataType> = {
 	text: new Utf8(),
 	collection: new Utf8(),
 	_score: new Float32(),
+	_distance: new Float32(),
 };
 
 /** Chunk rows as one Arrow stream, their `chunk_id` a 64-bit integer as the table holds it. */
@@ -2584,6 +2586,28 @@ Bun.serve({
 			ok(200);
 			const version = versionRead(who.sub, dataset ?? '', url, 'chunks', 3);
 			return arrow(chunkInFull(dataset ?? '', found, version));
+		}
+		if (url.pathname === '/api/neighbours' && req.method === 'GET') {
+			const key = url.searchParams.getAll('key');
+			const at = CHUNKS.findIndex((c) => c.doc.doc_id === key[0] && String(c.chunk_id) === key[1]);
+			if (dataset !== 'lake~acme$letters' || at < 0) {
+				ok(404);
+				return json({ detail: `the dataset holds no row by the key ${key.join(', ')}` }, 404);
+			}
+			ok(200);
+			// The two parts after the one asked of, round the end: so a part of the dataset is in no list of theirs.
+			const near = [1, 2].map((step) => ({
+				...chunkRow(CHUNKS[(at + step) % CHUNKS.length]!),
+				_distance: step / 4,
+			}));
+			const compared = {
+				vectors: 'chunks.embedding',
+				model: 'mock-embedder',
+				metric: 'cosine',
+				indexed: false,
+				why: null,
+			};
+			return arrow(answerBytes(chunkTable(near, { neighbours: JSON.stringify(compared) })));
 		}
 		if (url.pathname === '/api/columns' && req.method === 'GET') {
 			ok(200);

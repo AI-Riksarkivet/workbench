@@ -10,6 +10,7 @@ from fastapi import Depends
 
 from viewer.api.security import SettingsDep
 from viewer.core.config import DERIVE_READS
+from viewer.services.plain_rows import SORT_SLOTS
 from workbench.build_slots import BuildSlots
 from workbench.media.deps import DatasetParam, StateDep
 
@@ -30,7 +31,16 @@ async def derive_slots(state: StateDep) -> BuildSlots:
     return state.derive_slots
 
 
+async def scan_slots(state: StateDep) -> BuildSlots:
+    """The pod's slots for a sort and for a read no index answers (`viewer.services.plain_rows.SORT_SLOTS`): a filter's
+    and an item's neighbours' alike. Made on the event loop, as the derived slots are."""
+    if not isinstance(state.sort_slots, BuildSlots):
+        state.sort_slots = BuildSlots("sort or filter", SORT_SLOTS)
+    return state.sort_slots
+
+
+ScanSlotsDep = Annotated[BuildSlots, Depends(scan_slots)]
 DerivedSlotsDep = Annotated[BuildSlots, Depends(derived_slots)]
 
 
-__all__ = ["DatasetParam", "DerivedSlotsDep", "StateDep", "derive_slots", "derived_slots"]
+__all__ = ["DatasetParam", "DerivedSlotsDep", "ScanSlotsDep", "StateDep", "derive_slots", "derived_slots", "scan_slots"]

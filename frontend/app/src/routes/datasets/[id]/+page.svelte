@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * One dataset: a dock of the workbench's panels over it (Results, Player, Row, Atlas, Graph, Tree, Schema), which the
+	 * One dataset: a dock of the workbench's panels over it (Results, Player, Row, Neighbours, Atlas, Graph, Tree, Schema), which the
 	 * sidebar lists (`dockRail`); its saved views are the picker the header shows beside its name (`ViewPicker`, through
 	 * `headerPart`), which says what an act on a view did; what kept one from happening, and what a view or a link
 	 * could not bring back, is said in the page's notice lines. The arrangement is the dataset's: restored once, autosaved after every change,
@@ -123,6 +123,7 @@
 			: view !== null && !itemsHaveMedia(view)
 				? 'text'
 				: 'image';
+	const fit = $derived({ kind, gates });
 	/**
 	 * The link this page opened on, followed as the page mounts (`followDatasetLink`): the load only read it. Back or
 	 * Forward to an entry whose address this page wrote (a shallow entry) loads the page at the address it first opened
@@ -151,8 +152,8 @@
 	 *  panel it maximized maximized. */
 	function withLink(base: Arranged, link: DockLink = opened): Arranged {
 		let next = base;
-		for (const panel of link.panels) next = bring(next, panel, kind, { place });
-		if (!isPlain && (link.row !== null || link.doc !== null)) next = inspect(next, kind, place);
+		for (const panel of link.panels) next = bring(next, panel, fit, { place });
+		if (!isPlain && (link.row !== null || link.doc !== null)) next = inspect(next, fit, place);
 		return link.max === null ? next : { ...next, layout: maximizePanel(next.layout, link.max) };
 	}
 
@@ -267,7 +268,7 @@
 			panelQuery: (panel) => {
 				if (layout === null || !isPanelId(panel))
 					return new URLSearchParams(location.search).toString();
-				const query = addressOf(bring({ layout, home }, panel, kind, { place }).layout);
+				const query = addressOf(bring({ layout, home }, panel, fit, { place }).layout);
 				query.delete('view');
 				return query.toString();
 			},
@@ -442,7 +443,7 @@
 	}
 
 	/** The first visit's arrangement. */
-	const firstLayout = (): LayoutConfig => defaultLayout({ kind, gates });
+	const firstLayout = (): LayoutConfig => defaultLayout(fit);
 
 	// A link to this same dataset (an in-app link, or Back and Forward to such a link's entry) does not remount
 	// the page: the panels it names are brought in front once it has landed. The page's own address writes are
