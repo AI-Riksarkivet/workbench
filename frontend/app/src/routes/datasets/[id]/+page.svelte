@@ -539,7 +539,8 @@
 	}
 
 	/** Whether the reader may set this dataset's description, as the annotator answers it (the status bar's own read). */
-	const standing = $derived(data.facts === null ? null : descriptorStanding(id));
+	const hasFacts = $derived(data.facts !== null);
+	const standing = $derived(hasFacts ? descriptorStanding(id) : null);
 	const undescribable = $derived(
 		describing.isEditing(id)
 			? 'it is being described'

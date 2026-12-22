@@ -21,7 +21,10 @@
 
 	let { facts }: { facts: DatasetFacts } = $props();
 
-	const read = $derived(descriptorStanding(facts.id));
+	/** By its id alone: the bar is handed its facts anew whenever a check for newer versions answers, and the annotator opens
+	 *  the dataset and asks the lakehouse each time it is asked. */
+	const id = $derived(facts.id);
+	const read = $derived(descriptorStanding(id));
 	const standing = $derived(read.current ?? null);
 	const record = $derived(standing?.record ?? null);
 	const said = $derived(describedAs(facts, record?.dead ?? false));

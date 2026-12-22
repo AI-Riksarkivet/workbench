@@ -175,3 +175,23 @@ test('a plain table read as of an older version keeps the reader’s sort and op
 	await expect(sorted).toHaveAttribute('aria-sort', 'ascending');
 	await expect(row).toContainText('salt in the harbour');
 });
+
+test('a check for newer versions asks nothing again about who may describe the dataset', async ({
+	page,
+	context,
+}) => {
+	const who = person('Ada');
+	await signIn(context, who);
+	await page.clock.install();
+	const asked: string[] = [];
+	page.on('request', (req) => {
+		if (/\/descriptors\/[^/]+$/.test(new URL(req.url()).pathname)) asked.push(req.url());
+	});
+	await page.goto(LETTERS);
+	await expect(documents(page)).toHaveCount(3);
+	await expect.poll(() => asked.length).toBe(1);
+	await writeOnce(page, who.sub);
+	await page.clock.runFor(6_000);
+	await expect(bar(page)).toContainText('newer version');
+	expect(asked).toHaveLength(1);
+});
