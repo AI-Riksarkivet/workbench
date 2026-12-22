@@ -31,6 +31,7 @@ from tests.media_catalog import namespace_client, write_table
 from workbench.governed.deps import ANONYMOUS_CALLER
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import registry
+from workbench.lancekit.confined import as_request
 from workbench.media.config import MediaSettings
 from workbench.sources import NamespaceSource
 
@@ -132,6 +133,7 @@ class _Counted(LanceNamespace):
         return self._inner.list_tables(request)
 
     def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
+        request = as_request(DescribeTableRequest, request)
         self._calls.append(("describe_table", tuple(request.id or [])))
         return self._inner.describe_table(request)
 

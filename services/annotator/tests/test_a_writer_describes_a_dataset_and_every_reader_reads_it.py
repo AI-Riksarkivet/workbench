@@ -61,6 +61,7 @@ from workbench.governed.identity import Caller
 from workbench.governed.oidc import IDToken
 from workbench.governed.principal import Principal
 from workbench.lancekit import registry
+from workbench.lancekit.confined import as_request
 from workbench.lancekit.introspect import TableAt
 from workbench.media.lifespan import make_media_state
 from workbench.media.state import AppState
@@ -141,6 +142,7 @@ class _Uuids(RefusingCatalog):
         return listed.model_copy(update={"tables": [t for t in listed.tables if t not in self.hidden]})
 
     def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
+        request = as_request(DescribeTableRequest, request)
         if (request.id or [""])[-1] in self.hidden:
             raise TableNotFoundError("Table not found")
         described = super().describe_table(request)

@@ -82,9 +82,11 @@ def within(location: str, roots: list[str]) -> bool:
     return False
 
 
-def _as[R: (ListNamespacesRequest, ListTablesRequest, DescribeTableRequest)](model: type[R], request: object) -> R:
-    """``request`` as ``model``: pylance's storage-options provider calls a Python namespace with a dict carrying
-    ``model_dump`` in place of the request model (pylance 13.0.0, measured 2026-11-16)."""
+def as_request[R: (ListNamespacesRequest, ListTablesRequest, DescribeTableRequest)](model: type[R], request: object) -> R:
+    """``request`` as ``model``, for a Python namespace Lance calls back. Pylance's storage-options provider and lancedb both
+    call it with a dict carrying ``model_dump`` in place of the request model, and share one class for it, kept in
+    ``builtins`` by whichever called first in the process: lancedb's answers a field as an attribute (``request.id``) and
+    pylance's does not, so no field is read before this (pylance 15.0.0, lancedb 0.42.1, measured 2026-12-22)."""
     if isinstance(request, model):
         return request
     dump = getattr(request, "model_dump", None)
@@ -112,12 +114,12 @@ class ConfinedNamespace(LanceNamespace):
             raise InvalidInputError(str(exc)) from exc
 
     def list_namespaces(self, request: ListNamespacesRequest) -> ListNamespacesResponse:
-        request = _as(ListNamespacesRequest, request)
+        request = as_request(ListNamespacesRequest, request)
         self._check(request.id)
         return self._inner.list_namespaces(request)
 
     def list_tables(self, request: ListTablesRequest) -> ListTablesResponse:
-        request = _as(ListTablesRequest, request)
+        request = as_request(ListTablesRequest, request)
         self._check(request.id)
         answer = self._inner.list_tables(request)
         if self._only is not None:
@@ -139,7 +141,7 @@ class ConfinedNamespace(LanceNamespace):
         return False
 
     def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
-        request = _as(DescribeTableRequest, request)
+        request = as_request(DescribeTableRequest, request)
         identifier = self._check(request.id)
         if not identifier:
             raise InvalidInputError("a table id names at least the table")

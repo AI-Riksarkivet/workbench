@@ -37,6 +37,7 @@ from workbench.governed.oidc import IDToken
 from workbench.governed.principal import Principal
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import registry
+from workbench.lancekit.confined import as_request
 from workbench.media.state import AppState
 from workbench.sources import RaskSource
 
@@ -110,6 +111,7 @@ class _Hiding(lance.namespace.DirectoryNamespace):
         return listed.model_copy(update={"tables": [t for t in listed.tables if t not in self.hidden]})
 
     def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
+        request = as_request(DescribeTableRequest, request)
         if (request.id or [""])[-1] in self.hidden:
             raise TableNotFoundError("Table not found")
         return super().describe_table(request)

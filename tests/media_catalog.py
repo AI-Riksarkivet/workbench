@@ -27,6 +27,8 @@ from lance_namespace import (
     PermissionDeniedError,
 )
 
+from workbench.lancekit.confined import as_request
+
 
 #: The lakehouse source's name in every suite.
 LAKE = "lake"
@@ -102,6 +104,7 @@ class RefusingCatalog(lance.namespace.DirectoryNamespace):
         self.described: list[str] = []
 
     def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
+        request = as_request(DescribeTableRequest, request)
         table = (request.id or [""])[-1]
         self.described.append(table)
         if table in self.refused and request.vend_credentials:

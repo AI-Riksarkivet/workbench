@@ -23,6 +23,7 @@ from tests.media_catalog import lakehouse_dir, write_table
 from workbench.exceptions import ForbiddenError
 from workbench.governed.deps import ANONYMOUS_CALLER
 from workbench.lancekit import registry
+from workbench.lancekit.confined import as_request
 from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.read_at import ReadAt
 from workbench.media.config import MediaSettings
@@ -80,6 +81,7 @@ def described(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     real = DirectoryNamespace.describe_table
 
     def counted(self: DirectoryNamespace, request: DescribeTableRequest) -> DescribeTableResponse:
+        request = as_request(DescribeTableRequest, request)
         if request.vend_credentials is not False:
             calls.append("describe_table")
         return real(self, request)
