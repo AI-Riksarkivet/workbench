@@ -1,6 +1,7 @@
 import type { FrameMeter } from '#lib/gpu/frame.ts';
 import type { OpenSpan } from '#lib/gpu/perf.ts';
 import { Table } from 'apache-arrow';
+import { DEFAULT_ALPHA } from '#lib/gpu/draw/default-alpha.ts';
 import {
 	POINT_MARKER_PX,
 	ShapeLayer,
@@ -65,25 +66,41 @@ import { boxCorners } from '../interaction/geometry.js';
 import { HIT_THRESHOLD_PX } from '../interaction/types.js';
 import { boxAt, keyframeShown, segmentsOf, type Box, type Track } from '../../temporal/tracks.ts';
 
-/** The colour a shape is drawn in when its layer has none of its own (purple), and what the Layers panel's swatch shows
- *  for such a layer (`AnnotatorController.groupColorHex`): one colour, named once. */
+/** The colour a shape is drawn in when neither its class nor its layer has one (purple), and what the Layers panel's
+ *  square shows for it (`AnnotatorController.layers`): one colour, named once. */
 export const DEFAULT_LAYER_COLOUR = 0x8b5cf6;
 
 /** Function that maps a status string to a hex color */
 export type ColorFn = (status: string) => number;
 
-/** How shapes are drawn: the fill's opacity, and the outline's width in CSS pixels at every zoom and its opacity. */
+/** How shapes are drawn: the fill's opacity, the outline's width in CSS pixels at every zoom and its opacity, and a brush
+ *  mask's opacity. A part at 0 is not drawn, but for what is selected or under the pointer (`shapes.pipeline.ts`). */
 export interface AnnotationStyle {
 	fillAlpha: number;
 	strokeWidth: number;
 	strokeAlpha: number;
+	maskAlpha: number;
+	/** The shape types not drawn at all, nor found by a press. */
+	without: readonly string[];
 }
 
-/** Layer configuration passed from the UI store */
+/** How the rows holding one value of a column are drawn, where a person or the ontology says. */
+export interface ValueLook {
+	hidden?: boolean;
+	/** `0xRRGGBB`. */
+	colour?: number;
+	/** 0 to 1: a share of each part's own opacity. */
+	opacity?: number;
+}
+
+/** How the rows are drawn by what they hold. */
 export interface LayerConfig {
-	hiddenGroups: Set<string>;
-	groupByColumn: string;
-	groupColors: Map<string, number>;
+	/** By class: every row's, whatever the layers are grouped by. */
+	classes: ReadonlyMap<string, ValueLook>;
+	/** The column the layers are grouped by, and what is set of its layers over their rows' classes: a colour in place of
+	 *  theirs, an opacity as a share of theirs. */
+	column: string;
+	layers: ReadonlyMap<string, ValueLook>;
 }
 
 /**
@@ -106,13 +123,22 @@ const KIND_POINT = 2;
 const KIND_LINE = 3;
 /** A box, whatever polygon its row carries. */
 const KIND_BOX = 4;
+const KIND_POLYGON = 5;
 
 function kindOf(engineName: string): number {
 	if (engineName === 'mask') return KIND_MASK;
 	if (engineName === 'point') return KIND_POINT;
 	if (engineName === 'line' || engineName === 'baseline') return KIND_LINE;
 	if (engineName === 'rect') return KIND_BOX;
+	if (engineName === 'polygon') return KIND_POLYGON;
 	return KIND_OTHER;
+}
+
+/** Which kinds `shapes` (shape types) are, a byte a kind. */
+function kindsOf(shapes: readonly string[]): Uint8Array {
+	const kinds = new Uint8Array(KIND_POLYGON + 1);
+	for (const shape of shapes) kinds[kindOf(engineShape(shape))] = 1;
+	return kinds;
 }
 
 /** What a press finds of a row drawn as each form. */
@@ -132,9 +158,11 @@ const READ_CODES: Readonly<Record<string, 'label' | 'group' | 'source'>> = {
 };
 
 const DEFAULT_STYLE: AnnotationStyle = {
-	fillAlpha: 0.08,
+	fillAlpha: DEFAULT_ALPHA.fill,
 	strokeWidth: 1.5,
-	strokeAlpha: 0.8,
+	strokeAlpha: DEFAULT_ALPHA.outline,
+	maskAlpha: DEFAULT_ALPHA.masks,
+	without: [],
 };
 
 export type { LinkEdge };
@@ -369,10 +397,9 @@ export class AnnotationLayer {
 	// only replaced on reload, so a delete is this overlay until then: the canvas and the sidebar give one answer at once.
 	private deletedRows: Set<number> = new Set();
 
-	// Layer filtering
-	private hiddenGroups: Set<string> = new Set();
-	private groupByColumn: string = 'label';
-	private groupColors: Map<string, number> = new Map();
+	/** How the rows are drawn by what they hold (`setLayerConfig`), and the kinds not drawn (`AnnotationStyle.without`). */
+	private config: LayerConfig = { classes: new Map(), column: 'label', layers: new Map() };
+	private without: Uint8Array;
 
 	constructor(
 		view: { readonly zoom: number },
@@ -393,6 +420,7 @@ export class AnnotationLayer {
 		this.stage = stage;
 		this.colorFn = colorFn ?? (() => DEFAULT_LAYER_COLOUR);
 		this.style = { ...DEFAULT_STYLE, ...style };
+		this.without = kindsOf(this.style.without);
 		this.masks = new LabelMasks({
 			box: (i, out) => this.boxOf(i, out),
 			changed: () => this.stage.requestDraw(),
@@ -410,11 +438,22 @@ export class AnnotationLayer {
 	}
 
 	private look(): ShapeLook {
-		return {
-			strokePx: this.style.strokeWidth,
-			strokeAlpha: this.style.strokeAlpha,
-			fillAlpha: this.style.fillAlpha,
-		};
+		const { strokeWidth, strokeAlpha, fillAlpha, maskAlpha } = this.style;
+		return { strokePx: strokeWidth, strokeAlpha, fillAlpha, maskAlpha };
+	}
+
+	/** Draw the shapes as `style` says from the next frame on: one uniform written, no row read and nothing packed again,
+	 *  but for another set of shape types left out, which is every row's flag. */
+	setStyle(style: Partial<AnnotationStyle>): void {
+		const { without } = this.style;
+		this.style = { ...this.style, ...style };
+		this.shapes.setLook(this.look());
+		this.stage.requestDraw();
+		if (this.style.without === without) return;
+		this.without = kindsOf(this.style.without);
+		this.touchedAll = true;
+		this.dirty = true;
+		this.sync();
 	}
 
 	load(table: Table): void {
@@ -596,40 +635,20 @@ export class AnnotationLayer {
 		if (field === 'status') coded.add(this.statusCodes);
 		const read = READ_CODES[field];
 		if (read !== undefined) coded.add(columns[read]);
-		if (field === this.groupByColumn) coded.add(this.groupCodes);
+		if (field === this.config.column) coded.add(this.groupCodes);
 		if (coded.size === 0) return;
 		for (const codes of coded) codes.codes[index] = codeOf(codes, value);
 		this.touched.add(index);
 		this.dirty = true;
 	}
 
-	/** Update all layer filtering state: a copy of it is kept, so a configuration equal to the one held (the layers
-	 *  store announces every change of its own, a group's count among them) reads no row. */
+	/** Draw the rows by what they hold as `config` says, kept as given: every row's 8 bytes of style are made again, and the
+	 *  ones that differ uploaded. */
 	setLayerConfig(config: LayerConfig): void {
-		const same =
-			config.groupByColumn === this.groupByColumn &&
-			sameEntries(config.hiddenGroups, this.hiddenGroups) &&
-			sameEntries(config.groupColors, this.groupColors);
-		this.hiddenGroups = new Set(config.hiddenGroups);
-		this.groupByColumn = config.groupByColumn;
-		this.groupColors = new Map(config.groupColors);
-		if (same) return;
+		this.config = config;
 		this.touchedAll = true;
 		this.dirty = true;
-	}
-
-	/** Fast path: toggle a single group's visibility: its rows' hidden flag, 8 bytes of style, and masks. */
-	setGroupVisible(group: string, visible: boolean): boolean {
-		const code = this.groupCodes.names.indexOf(group);
-		if (code < 0) return false;
-		if (visible) this.hiddenGroups.delete(group);
-		else this.hiddenGroups.add(group);
-		const { codes } = this.groupCodes;
-		for (let i = 0; i < this.numRows; i++) if (codes[i] === code) this.touched.add(i);
-		rowsRead(this.numRows);
-		this.dirty = true;
 		this.sync();
-		return true;
 	}
 
 	/**
@@ -712,7 +731,7 @@ export class AnnotationLayer {
 		// A column read with the table is its codes, every field edit written over them; another is read from the table
 		// when it is chosen or another table is read, the edits of it put back, and only for the rows appended when the
 		// table grew.
-		const column = this.groupByColumn;
+		const { column } = this.config;
 		const read = READ_CODES[column];
 		if (read !== undefined && this.columns !== null) this.groupCodes = this.columns[read];
 		else if (column !== groupColumn || newTable) {
@@ -733,35 +752,27 @@ export class AnnotationLayer {
 		if (column !== groupColumn) all = true;
 
 		// ── The rows not drawn ──
-		// A hidden layer, a local delete and a track's keyframe another row stands for ride one mask: drawing (the masks'
-		// too, through the style table) and picking read it.
+		// What the person left out, a local delete and a track's keyframe another row stands for ride one mask: drawing (the
+		// masks' too, through the style table) and picking read it.
 		if (this.hiddenMask.length < numRows) {
 			const grown = new Uint8Array(numRows + (numRows >> 2));
 			grown.set(this.hiddenMask);
 			this.hiddenMask = grown;
 		}
+		const leftOut = this.leftOut();
 		if (all) {
-			this.hiddenMask.fill(0, 0, numRows);
-			const groupCodes = this.groupCodes.codes;
-			if (this.hiddenGroups.size > 0) {
-				const hiddenCode = Uint8Array.from(this.groupCodes.names, (name) =>
-					this.hiddenGroups.has(name) ? 1 : 0,
-				);
-				for (let i = 0; i < numRows; i++) {
-					if (hiddenCode[groupCodes[i]!]) this.hiddenMask[i] = 1;
-				}
-			}
+			for (let i = 0; i < numRows; i++) this.hiddenMask[i] = leftOut(i);
 			for (const i of this.deletedRows) {
 				if (i < numRows) this.hiddenMask[i] = 1;
 			}
-			for (const rows of [this.trackOf.keys(), this.pinned.keys()])
-				for (const i of rows) if (i < numRows) this.hiddenMask[i] = this.hiddenOf(i);
+			for (const rows of [this.selected, this.trackOf.keys(), this.pinned.keys()])
+				for (const i of rows) if (i < numRows) this.hiddenMask[i] = this.hiddenOf(i, leftOut);
 			rowsRead(numRows);
 			this.restyleAll = true;
 		} else {
 			for (const i of touched) {
 				if (i >= numRows) continue;
-				this.hiddenMask[i] = this.hiddenOf(i);
+				this.hiddenMask[i] = this.hiddenOf(i, leftOut);
 				this.restyle.add(i);
 			}
 			rowsRead(touched.size);
@@ -926,17 +937,27 @@ export class AnnotationLayer {
 		return chips;
 	}
 
-	/** Whether row `i` is left undrawn: its layer or its track hidden, deleted here, or pinned to another frame than the
-	 *  playhead's. */
-	private hiddenOf(i: number): number {
+	/** What answers whether the person left a row out (1), its class, its layer or its kind of shape, from the columns and
+	 *  the looks as they are now. */
+	private leftOut(): (i: number) => number {
+		const columns = this.columns;
+		if (columns === null) return () => 0;
+		const { classes, layers } = this.styleLookups(columns);
+		const { without, kinds } = this;
+		const labels = columns.label.codes;
+		const groups = this.groupCodes.codes;
+		return (i) => without[kinds[i]!]! | classes.hidden[labels[i]!]! | layers.hidden[groups[i]!]!;
+	}
+
+	/** Whether row `i` is left undrawn: deleted here, its track hidden, pinned to another frame than the playhead's, or left
+	 *  out by the person, but while it is selected: what a person works on is seen. */
+	private hiddenOf(i: number, leftOut: (i: number) => number): number {
 		if (this.deletedRows.has(i)) return 1;
 		const track = this.trackOf.get(i);
 		if (track && this.hiddenTracks.has(track.group)) return 1;
 		const frame = this.pinned.get(i);
 		if (frame !== undefined && frame !== this.time) return 1;
-		if (this.hiddenGroups.size === 0) return 0;
-		const name = this.groupCodes.names[this.groupCodes.codes[i]!];
-		return name !== undefined && this.hiddenGroups.has(name) ? 1 : 0;
+		return this.selected.has(i) ? 0 : leftOut(i);
 	}
 
 	/**
@@ -1022,9 +1043,9 @@ export class AnnotationLayer {
 		return frame;
 	}
 
-	/** The style table's 8 bytes of each of `rows` (of every row, for null): its colour (its group's, else its status's),
-	 *  hidden, superseded by the delta, selected, hovered, and a model's proposal. Written in place; the layer uploads the rows that differ
-	 *  from what the GPU holds. */
+	/** The style table's 8 bytes of each of `rows` (of every row, for null): its colour (its layer's, else its class's, else
+	 *  its status's) with its class's and its layer's opacity, hidden, superseded by the delta, selected, hovered, and a
+	 *  model's proposal. Written in place; the layer uploads the rows that differ from what the GPU holds. */
 	private writeStyle(rows: Iterable<number> | null): void {
 		const numRows = this.numRows;
 		if (this.styleWords.length < numRows * STYLE_WORDS) {
@@ -1035,14 +1056,18 @@ export class AnnotationLayer {
 		const words = this.styleWords;
 		const columns = this.columns;
 		if (columns === null) return;
-		const { groupWord, statusColour, predicted, modelMade } = this.styleLookups(columns);
+		const { classes, layers, statusColour, predicted, modelMade } = this.styleLookups(columns);
+		const labelCodes = columns.label.codes;
 		const groupCodes = this.groupCodes.codes;
 		const statusCodes = this.statusCodes.codes;
 		const sourceCodes = columns.source.codes;
 		const scene = this.scene;
 		const write = (i: number): void => {
-			const group = groupWord[groupCodes[i]!] ?? -1;
+			const label = labelCodes[i]!;
+			const layer = groupCodes[i]!;
 			const status = statusCodes[i]!;
+			const own = layers.colour[layer] ?? classes.colour[label] ?? statusColour[status]!;
+			const alpha = classes.opacity[label]! * layers.opacity[layer]!;
 			let flags = 0;
 			if (this.hiddenMask[i]) flags |= STYLE_HIDDEN;
 			if (scene.superseded(i)) flags |= STYLE_SUPERSEDED;
@@ -1051,7 +1076,7 @@ export class AnnotationLayer {
 			if (i === this.hovered) flags |= STYLE_HOVERED;
 			if (predicted[status] && modelMade[sourceCodes[i]!]) flags |= STYLE_PROPOSAL;
 			if (this.trackOf.has(i)) flags |= STYLE_TRACKED;
-			words[i * STYLE_WORDS] = group >= 0 ? group : statusColour[status]!;
+			words[i * STYLE_WORDS] = colourWord(own, Math.round(alpha * 255));
 			words[i * STYLE_WORDS + 1] = flags;
 		};
 		if (rows === null) {
@@ -1068,33 +1093,32 @@ export class AnnotationLayer {
 		rowsRead(read);
 	}
 
-	/** What a row's style is read from, by the code of its group, its status and its source: made again only when a
-	 *  name was coded since, another column or table was read, or the colours changed. */
+	/** What a row's style is read from, by the code of its class, its layer, its status and its source: made again only when
+	 *  a name was coded since, another column or table was read, or what is set of the names changed. */
 	private lookups: StyleLookups | null = null;
 
 	private styleLookups(columns: LabelColumns): StyleLookups {
+		const { label, source } = columns;
 		const group = this.groupCodes;
 		const status = this.statusCodes;
-		const source = columns.source;
 		const key = [
+			label,
+			label.names.length,
 			group,
 			group.names.length,
 			status,
 			status.names.length,
 			source,
 			source.names.length,
-			this.groupColors,
-			this.colorFn,
+			this.config,
 		];
 		const held = this.lookups;
 		if (held !== null && held.key.every((part, k) => part === key[k])) return held;
 		const made = {
 			key,
-			groupWord: group.names.map((name) => {
-				const colour = this.groupColors.get(name);
-				return colour === undefined ? -1 : colourWord(colour);
-			}),
-			statusColour: status.names.map((name) => colourWord(this.colorFn(name))),
+			classes: looksByCode(label, this.config.classes),
+			layers: looksByCode(group, this.config.layers),
+			statusColour: status.names.map((name) => this.colorFn(name)),
 			predicted: Uint8Array.from(status.names, (name) => (name === 'prediction' ? 1 : 0)),
 			modelMade: Uint8Array.from(source.names, (name) => (name.startsWith('model:') ? 1 : 0)),
 		};
@@ -1506,21 +1530,23 @@ export class AnnotationLayer {
 		return !this.hiddenMask[index];
 	}
 
-	/** The rows selected: the 8 bytes of style of each row that joins or leaves the selection, and nothing else. */
+	/** The rows selected: the 8 bytes of style of each row that joins or leaves the selection, and nothing else; one the
+	 *  person left out is drawn as it joins and left out again as it leaves (`hiddenOf`). */
 	highlightSet(indices: ReadonlySet<number>): void {
-		let changed = false;
-		for (const i of this.selected)
-			if (!indices.has(i)) {
-				this.restyle.add(i);
-				changed = true;
-			}
-		for (const i of indices)
-			if (!this.selected.has(i)) {
-				this.restyle.add(i);
-				changed = true;
-			}
-		if (!changed) return;
+		const changed = [...new Set([...this.selected, ...indices])].filter(
+			(i) => this.selected.has(i) !== indices.has(i),
+		);
+		if (changed.length === 0) return;
+		const leftOut = this.leftOut();
+		for (const i of changed) {
+			this.restyle.add(i);
+			if (i < this.numRows && leftOut(i)) this.touched.add(i);
+		}
 		this.selected = new Set(indices);
+		if (this.touched.size > 0) {
+			this.dirty = true;
+			this.sync();
+		}
 		// No chip covers the selected shapes or their handles: those over them now are taken away at once, so a press on
 		// a handle is never a chip's, and the chips are chosen again around them when the app is idle.
 		this.dropChipsOverSelection();
@@ -1686,10 +1712,27 @@ export class AnnotationLayer {
 /** What a row's style is read from, by code (`AnnotationLayer.styleLookups`), and what it was made from. */
 interface StyleLookups {
 	key: readonly unknown[];
-	groupWord: number[];
+	classes: CodedLooks;
+	layers: CodedLooks;
+	/** Each status's colour (`0xRRGGBB`). */
 	statusColour: number[];
 	predicted: Uint8Array;
 	modelMade: Uint8Array;
+}
+
+/** What is set of a coded column's names (`ValueLook`), by code: a colour where there is one. */
+interface CodedLooks {
+	hidden: Uint8Array;
+	colour: (number | undefined)[];
+	opacity: number[];
+}
+
+function looksByCode({ names }: Codes, looks: ReadonlyMap<string, ValueLook>): CodedLooks {
+	return {
+		hidden: Uint8Array.from(names, (name) => (looks.get(name)?.hidden ? 1 : 0)),
+		colour: names.map((name) => looks.get(name)?.colour),
+		opacity: names.map((name) => looks.get(name)?.opacity ?? 1),
+	};
 }
 
 /** A rectangle on screen, in CSS pixels. */
@@ -1713,18 +1756,4 @@ function overlaps(box: MaskBox, view: ViewportBounds): boolean {
 		box.y <= view.y + view.height &&
 		box.y + box.h >= view.y
 	);
-}
-
-/** Whether two sets, or two maps, hold the same entries. */
-function sameEntries<K, V>(
-	a: ReadonlySet<K> | ReadonlyMap<K, V>,
-	b: ReadonlySet<K> | ReadonlyMap<K, V>,
-): boolean {
-	if (a.size !== b.size) return false;
-	if (a instanceof Map && b instanceof Map) {
-		for (const [key, value] of a) if (!b.has(key) || b.get(key) !== value) return false;
-		return true;
-	}
-	for (const key of a.keys()) if (!b.has(key)) return false;
-	return true;
 }

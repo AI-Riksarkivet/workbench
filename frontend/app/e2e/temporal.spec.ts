@@ -54,6 +54,10 @@ test('a recording opens on its waveform, offers no tool of a picture, a dragged 
 }) => {
 	await signIn(context, person('Annotator'));
 	const violations = await watchCsp(page);
+	// A class hidden in this tab, over a picture of the project's.
+	await page.addInitScript(() =>
+		sessionStorage.setItem('workbench.hidden-classes', JSON.stringify([['sounds', ['question']]])),
+	);
 	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(
 		'Labeling Intervju om hamnen 1952, 0:02–0:04',
@@ -66,7 +70,7 @@ test('a recording opens on its waveform, offers no tool of a picture, a dragged 
 	// It has no picture to adjust or draw on, so neither the bar nor the palette offers to.
 	const bar = page.getByTestId('annotator-toolbar');
 	await expect(bar.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
-	for (const name of ['Image adjustments', 'Convert to polygon', 'Select', 'Pan'])
+	for (const name of ['Display', 'Convert to polygon', 'Select', 'Pan'])
 		await expect(bar.getByRole('button', { name, exact: true })).toHaveCount(0);
 	await page.keyboard.press('Control+k');
 	const palette = page.getByRole('dialog', { name: 'Go to' });
@@ -121,10 +125,25 @@ test('a recording opens on its waveform, offers no tool of a picture, a dragged 
 	expect(region && region.time_end - region.time_start).toBeGreaterThan(0.3 * 8000);
 	await expect(page.getByTestId('task-panel')).toContainText('Every region has a class');
 
+	// Its layers have a colour, and nothing that would do nothing here: no eye and no opacity, and the class hidden
+	// over a picture is not struck out.
+	const layers = page.getByTestId('layer-panel');
+	await expect(layers.getByRole('button', { name: /^(Hide|Show) / })).toHaveCount(0);
+	await expect(layers.getByText('question')).toHaveCSS('text-decoration-line', 'none');
+	await layers.getByRole('button', { name: 'Colour of layer question' }).click();
+	const picker = page.getByRole('dialog', { name: 'Colour of layer question' });
+	await picker.getByRole('textbox', { name: 'Hex' }).fill('#008000');
+	await expect(picker.getByRole('slider', { name: 'Opacity' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+
 	await page.reload();
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('region-label')).toHaveText('question');
+	await expect(page.getByTestId('annotation-list').getByTitle('question').first()).toHaveCSS(
+		'background-color',
+		'rgb(0, 128, 0)',
+	);
 	expect(await violations()).toEqual([]);
 });
 
@@ -254,7 +273,7 @@ test('M mutes a recording and lets it sound, as its sound button says; a region 
 	await expect(listed).not.toContainText('Move the selected region');
 });
 
-test('a jump past the strip’s view while paused, by a key or the scrubber, moves the view to the playhead at the zoom it has, and one inside it moves nothing; opened again in the tab, the recording stands where it was left, its view on the playhead, and on its part where it no longer reaches that far', async ({
+test('a jump past the strip’s view while paused, by a key or the scrubber, moves the view to the playhead at the zoom it has, and one inside it moves nothing; opened again in the tab, the recording stands where it was left, its view on the playhead, and on its part, or at its start where it is no part, where it no longer reaches that far', async ({
 	page,
 	context,
 }) => {
@@ -343,12 +362,24 @@ test('a jump past the strip’s view while paused, by a key or the scrubber, mov
 	expect(await sounded()).toBeCloseTo(stopped, 4);
 
 	// Kept from a longer recording, whose file a shorter one has replaced since, the place is none in this one.
-	await page.evaluate(() => {
-		for (const key of Object.keys(sessionStorage))
-			if (key.startsWith('workbench.playhead:')) sessionStorage.setItem(key, '60');
-	});
+	const keptPastTheEnd = () =>
+		page.evaluate(() => {
+			for (const key of Object.keys(sessionStorage))
+				if (key.startsWith('workbench.playhead:')) sessionStorage.setItem(key, '60');
+		});
+	await keptPastTheEnd();
 	expect((await reopened()).from).toBeCloseTo(1.5, 1);
 	await expect(clock).toContainText('0:02');
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json();
+		body.declared.time = null;
+		await route.fulfill({ response: answer, json: body });
+	});
+	await keptPastTheEnd();
+	await page.reload();
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	await expect(clock).toContainText('0:00');
 });
 
 test('Space or an arrow pressed before a recording has been read goes on from its part, or from the place it was left at', async ({
@@ -576,6 +607,7 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	// T copies the box to the next frame as a keyframe and steps there.
 	await page.keyboard.press('t');
 	await expect(objects).toHaveAttribute('data-markers', '3');
+	await expect(page.getByTestId('clock-frame')).toHaveText('frame 26');
 
 	// One object, one entry, named by its class and number, with its controls; the time line keeps one objects lane.
 	await page.keyboard.press('Escape');
@@ -593,7 +625,39 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	])
 		await expect(list.getByRole('button', { name: control, exact: true })).toBeVisible();
 	await expect(page.getByTestId('shape-count')).toHaveText('1');
-	await expect(page.getByTestId('layer-panel').getByText('1', { exact: true })).toBeVisible();
+	const layers = page.getByTestId('layer-panel');
+	await expect(layers.getByText('1', { exact: true })).toBeVisible();
+	// The picture says how many of its objects it leaves out.
+	const hidden = page.getByTestId('hidden-count');
+	await expect(hidden).toHaveCount(0);
+	await layers.getByRole('button', { name: 'Hide layer cart' }).click();
+	await expect(hidden).toHaveText('1 hidden');
+	await layers.getByRole('button', { name: 'Show layer cart' }).click();
+	await expect(hidden).toHaveCount(0);
+
+	// Its boxes are drawn over the picture, so their parts are the reader's to fade, and no name is over them. An arrow on
+	// a slider is the slider's: the film steps by the one pressed after it alone.
+	const frameNow = async () =>
+		Number((await page.getByTestId('clock-frame').textContent())?.replace(/\D/g, ''));
+	const before = await frameNow();
+	await page.getByRole('button', { name: 'Display', exact: true }).click();
+	const display = page.getByRole('dialog', { name: 'Display', exact: true });
+	await expect(display.getByRole('button', { name: 'Hide rectangles' })).toBeVisible();
+	await expect(display.getByRole('button', { name: 'Hide names' })).toHaveCount(0);
+	await display.getByRole('slider', { name: 'Outline opacity' }).focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(display.getByText('79%', { exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(display).toHaveCount(0);
+	const volume = page.getByRole('slider', { name: 'Volume' });
+	await volume.focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(volume).not.toHaveAttribute('aria-valuenow', '100');
+	await volume.blur();
+	await page.keyboard.press('ArrowLeft');
+	await expect.poll(frameNow).toBe(before - 1);
+	await page.keyboard.press('ArrowRight');
+	await expect.poll(frameNow).toBe(before);
 
 	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
 	await page.keyboard.press('Control+s');
@@ -1249,6 +1313,9 @@ test('a track’s box is drawn by the GPU where the track’s rules put it, with
 	const next = page.getByRole('button', { name: 'Next frame', exact: true });
 	const hide = page.getByRole('button', { name: 'Hide layer cart' });
 	const show = page.getByRole('button', { name: 'Show layer cart' });
+	/** The picture without the words over it that say how much it leaves out. */
+	const pictured = () =>
+		picture.screenshot({ style: '[data-testid="hidden-count"] { visibility: hidden }' });
 
 	let frame = 0;
 	for (const [at, want] of expected) {
@@ -1258,11 +1325,11 @@ test('a track’s box is drawn by the GPU where the track’s rules put it, with
 			await expect(page.getByTestId('clock-frame')).toHaveText(`frame ${frame}`);
 		}
 		await page.mouse.move(0, 0);
-		const withBox = await picture.screenshot();
+		const withBox = await pictured();
 		await hide.click();
 		await page.mouse.move(0, 0);
 		await expect(show).toBeVisible();
-		const without = await picture.screenshot();
+		const without = await pictured();
 		await show.click();
 		// The middle of each edge of the outline: on the row and the column through the box's middle, the centres of the
 		// first and the last run of pixels the layer changed.

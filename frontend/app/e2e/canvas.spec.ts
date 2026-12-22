@@ -1,6 +1,6 @@
 import type { BrowserContext, Locator, Page, Request } from '@playwright/test';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
-import { expect, test, callsOf, person, signIn, watchCsp } from './session';
+import { animationFrames, expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { openScreen } from './rail';
 import { canvasReading, copyReadings, rebuildsOf, storeReading } from './readings';
 import { EDGE } from './ports';
@@ -18,6 +18,7 @@ import {
 	strokeMismatch,
 	type ReferenceOutline,
 } from '../src/lib/gpu/draw/outline-reference.ts';
+import { PROPOSAL } from '../src/lib/gpu/draw/proposal-look.ts';
 import { encodeMask } from '../src/lib/gpu/labels/mask-rle.ts';
 
 // The labeling canvas on the built app, drawn by the workbench's WebGPU renderer on Chromium's software adapter (the
@@ -2260,7 +2261,9 @@ test('a layer with no colour of its own shows a swatch of the colour its shapes 
 	// At 8 CSS pixels a unit the outline is 1.5 pixels wide: its middle column is its own colour, at its alpha.
 	const view = { zoom: 8, panX: -200, panY: -200 };
 	const at = await stageView(page, view);
-	const swatch = await page.getByLabel('Colour of layer stamp').inputValue();
+	await page.getByRole('button', { name: 'Colour of layer stamp' }).click();
+	const swatch = await page.getByRole('textbox', { name: 'Hex' }).inputValue();
+	await page.keyboard.press('Escape');
 	const want = [1, 3, 5].map((k) => parseInt(swatch.slice(k, k + 2), 16));
 	const x = Math.round(at.x) + Math.floor(view.panX + 40 * view.zoom);
 	const y = Math.round(at.y) + Math.floor(view.panY + 70 * view.zoom);
@@ -2760,6 +2763,14 @@ async function openWith(
 	await page.reload();
 	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(rows.length);
 	return { at: (point) => onScreen(page, point) };
+}
+
+/** The bar's Display popover, opened. */
+async function openDisplay(page: Page): Promise<Locator> {
+	await page.getByRole('button', { name: 'Display', exact: true }).click();
+	const display = page.getByRole('dialog', { name: 'Display', exact: true });
+	await expect(display).toBeVisible();
+	return display;
 }
 
 /** A click `dx`, `dy` CSS pixels off an image point. */
@@ -3416,13 +3427,11 @@ test('the brush paints a mask drawn on the stage, gone at an undo and back at a 
 	await output.click();
 	await expect(output).toHaveText(/poly/i);
 
-	await page.getByRole('button', { name: 'Image adjustments' }).click();
-	const panel = page.getByTestId('image-adjust');
+	const panel = await openDisplay(page);
 	await expect(panel.getByText('1.00')).toHaveCount(3);
-	const reset = page.getByTestId('image-adjust-reset');
+	const reset = panel.getByRole('button', { name: 'Reset picture' });
 	await expect(reset).toBeDisabled();
-	// The first slider is brightness; its thumb takes the arrow keys.
-	await panel.getByRole('slider').first().focus();
+	await panel.getByRole('slider', { name: 'Brightness' }).focus();
 	await page.keyboard.press('ArrowRight');
 	await expect(reset).toBeEnabled();
 	await reset.click();
@@ -4006,7 +4015,8 @@ test('a drawn box opens the class picker at the shape: its keys class it, Escape
 	const panel = page.getByTestId('task-panel');
 	await expect(panel.getByTestId('task-panel-title')).toHaveText('Labeling');
 
-	// Escape on a region just drawn: this task's classes are closed, so the box is not kept unclassed.
+	// Escape on a region just drawn: this task's classes are closed, so the box is not kept unclassed. The picker takes its
+	// keys wherever the focus is.
 	await page.keyboard.press('b');
 	const a = await onScreen(page, { x: 70, y: 60 });
 	const b = await onScreen(page, { x: 100, y: 90 });
@@ -4016,6 +4026,7 @@ test('a drawn box opens the class picker at the shape: its keys class it, Escape
 	await page.mouse.up();
 	const picker = page.getByTestId('class-picker');
 	await expect(picker.getByRole('option')).toHaveText([/figure\s+1/, /caption\s+2/]);
+	await picker.getByRole('combobox').blur();
 	await page.keyboard.press('Escape');
 	await expect(picker).toBeHidden();
 	await expect(page.getByTestId('canvas-notice')).toContainText(
@@ -5265,6 +5276,48 @@ async function runIdle(page: Page): Promise<number> {
 	);
 }
 
+/** Count every buffer and texture write and every render pass begun, on any device of the page from its next load on;
+ *  answers what a gesture made after the page settled costs of them. */
+async function countGpuCalls(
+	page: Page,
+): Promise<(gesture: () => Promise<void>) => Promise<{ writes: number; passes: number }>> {
+	await page.addInitScript(() => {
+		const count = { writes: 0, passes: 0 };
+		(window as unknown as { __gpuCalls: typeof count }).__gpuCalls = count;
+		const wrap = <T extends object>(proto: T, name: keyof T, key: keyof typeof count) => {
+			const original = proto[name] as (...args: unknown[]) => unknown;
+			Object.assign(proto, {
+				[name](this: unknown, ...args: unknown[]) {
+					count[key] += 1;
+					return original.apply(this, args);
+				},
+			});
+		};
+		wrap(GPUQueue.prototype, 'writeBuffer', 'writes');
+		wrap(GPUQueue.prototype, 'writeTexture', 'writes');
+		wrap(GPUQueue.prototype, 'copyExternalImageToTexture', 'writes');
+		wrap(GPUCommandEncoder.prototype, 'beginRenderPass', 'passes');
+	});
+	const calls = () =>
+		page.evaluate(() => ({
+			...(window as unknown as { __gpuCalls: { writes: number; passes: number } }).__gpuCalls,
+		}));
+	return async (gesture) => {
+		let before = await calls();
+		await expect
+			.poll(async () => {
+				const now = await calls();
+				const same = now.writes === before.writes && now.passes === before.passes;
+				before = now;
+				return same;
+			})
+			.toBe(true);
+		await gesture();
+		const after = await calls();
+		return { writes: after.writes - before.writes, passes: after.passes - before.passes };
+	};
+}
+
 /** Each channel of `a` within `by` of `b`'s. */
 const near = (a: Rgb, b: Rgb, by: number): boolean =>
 	a.every((c, i) => Math.abs(c - (b[i] ?? 0)) <= by);
@@ -5463,24 +5516,7 @@ test('the brightness, contrast and saturation sliders draw the picture as their 
 	context,
 }) => {
 	await as(context, 'Annotator');
-	// Every buffer and texture write and every render pass begun, on any device of the page.
-	await page.addInitScript(() => {
-		const count = { writes: 0, passes: 0 };
-		(window as unknown as { __gpuCalls: typeof count }).__gpuCalls = count;
-		const wrap = <T extends object>(proto: T, name: keyof T, key: keyof typeof count) => {
-			const original = proto[name] as (...args: unknown[]) => unknown;
-			Object.assign(proto, {
-				[name](this: unknown, ...args: unknown[]) {
-					count[key] += 1;
-					return original.apply(this, args);
-				},
-			});
-		};
-		wrap(GPUQueue.prototype, 'writeBuffer', 'writes');
-		wrap(GPUQueue.prototype, 'writeTexture', 'writes');
-		wrap(GPUQueue.prototype, 'copyExternalImageToTexture', 'writes');
-		wrap(GPUCommandEncoder.prototype, 'beginRenderPass', 'passes');
-	});
+	const costOf = await countGpuCalls(page);
 	const COLOUR: Rgb = [200, 120, 60];
 	await servePicture(
 		page,
@@ -5492,39 +5528,22 @@ test('the brightness, contrast and saturation sliders draw the picture as their 
 	await page.mouse.move(0, 0);
 	await expect.poll(() => pixelAt(page, at.x, at.y)).toEqual(COLOUR);
 
-	await page.getByRole('button', { name: 'Image adjustments' }).click();
-	const panel = page.getByTestId('image-adjust');
-	const [brightness, contrast, saturation] = await panel.getByRole('slider').all();
-	const calls = () =>
-		page.evaluate(() => ({
-			...(window as unknown as { __gpuCalls: { writes: number; passes: number } }).__gpuCalls,
-		}));
+	const panel = await openDisplay(page);
+	const sliderOf = (name: string) => panel.getByRole('slider', { name });
 
-	// One step, after the page settled.
-	await brightness!.focus();
-	let before = await calls();
-	await expect
-		.poll(async () => {
-			const now = await calls();
-			const same = now.writes === before.writes && now.passes === before.passes;
-			before = now;
-			return same;
-		})
-		.toBe(true);
-	await page.keyboard.press('ArrowRight');
-	await expect(panel.getByText('1.05')).toHaveCount(1);
-	await expect.poll(() => pixelAt(page, at.x, at.y)).not.toEqual(COLOUR);
-	const after = await calls();
-	expect({ writes: after.writes - before.writes, passes: after.passes - before.passes }).toEqual({
-		writes: 1,
-		passes: 1,
+	await sliderOf('Brightness').focus();
+	const step = await costOf(async () => {
+		await page.keyboard.press('ArrowRight');
+		await expect(panel.getByText('1.05')).toHaveCount(1);
+		await expect.poll(() => pixelAt(page, at.x, at.y)).not.toEqual(COLOUR);
 	});
+	expect(step).toEqual({ writes: 1, passes: 1 });
 
 	// Brightness 1.2, contrast 1.4, saturation 0.5.
 	for (let k = 0; k < 3; k++) await page.keyboard.press('ArrowRight');
-	await contrast!.focus();
+	await sliderOf('Contrast').focus();
 	for (let k = 0; k < 8; k++) await page.keyboard.press('ArrowRight');
-	await saturation!.focus();
+	await sliderOf('Saturation').focus();
 	for (let k = 0; k < 10; k++) await page.keyboard.press('ArrowLeft');
 	await expect(panel.getByText('1.20')).toHaveCount(1);
 	await expect(panel.getByText('1.40')).toHaveCount(1);
@@ -5727,6 +5746,551 @@ test('a polygon’s inside is filled under its outline and a concave one’s not
 	await page.getByRole('button', { name: 'Hide layer figure' }).click();
 	await expect.poll(async () => (await read()).arm).toBe(0);
 	expect(await read()).toEqual({ arm: 0, body: 0, notch: 0, outside: 0 });
+});
+
+/** `colour` (`#rrggbb`) over the white picture at `alpha`. */
+const overWhite = (colour: string, alpha: number): Rgb =>
+	[1, 3, 5].map((k) =>
+		Math.round(255 * (1 - alpha) + parseInt(colour.slice(k, k + 2), 16) * alpha),
+	) as Rgb;
+
+test('fills, outlines and masks are drawn as strongly as their sliders say, each switched off alone and none of them where a person works; a step is one uniform written and one pass drawn, and Reset draws the first frame again', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const costOf = await countGpuCalls(page);
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	const covered = encodeMask(new Uint8Array(40 * 40 * 4).fill(255), 40, 40);
+	const at40 = { width: 40, height: 40, label: 'figure' };
+	await openHolding(page, () => [
+		shape({ id: 'b', shape_type: 'bbox', x: 10, y: 10, ...at40 }),
+		shape({
+			id: 'm',
+			shape_type: 'mask',
+			x: 60,
+			y: 10,
+			...at40,
+			mask: covered,
+			mask_height: 40,
+			mask_width: 40,
+		}),
+		shape({
+			id: 'p',
+			shape_type: 'bbox',
+			x: 10,
+			y: 60,
+			...at40,
+			status: 'prediction',
+			source: 'model:stand-in-detector',
+			model_version: '1',
+			confidence: 0.8,
+		}),
+	]);
+	await fitted(page);
+	const panel = page.getByTestId('layer-panel');
+	await panel.getByRole('button', { name: 'Colour of layer figure' }).click();
+	const figure = await page.getByRole('textbox', { name: 'Hex' }).inputValue();
+	await page.keyboard.press('Escape');
+	await stageAlone(page);
+	// Half a pixel off the grid, so an edge runs through the middle of a column of pixels and covers it whole.
+	const view = { zoom: 3, panX: 0.5, panY: 0.5 };
+	const stage = await stageView(page, view);
+	// In from the stage's edge, where the ring of its focus is drawn.
+	const region = {
+		x: Math.round(stage.x) + 10,
+		y: Math.round(stage.y) + 10,
+		width: 300,
+		height: 300,
+	};
+	const frame = () => pixelsIn(page, region);
+	const pixel = ([x, y]: readonly [number, number]) => (y * 3 - 10) * 300 + (x * 3 - 10);
+	const places = {
+		fill: [30, 30],
+		outline: [10, 30],
+		masks: [80, 30],
+		proposal: [10, 80],
+	} as const;
+	/** Wait until each place is the class's colour over white at the alpha `want` names. */
+	const drawnAt = (want: Record<keyof typeof places, number>) =>
+		expect
+			.poll(async () => {
+				const now = await frame();
+				return Object.entries(places)
+					.map(([name, at]) => [name, now[pixel(at)]!] as const)
+					.filter(
+						([name, rgb]) => !near(rgb, overWhite(figure, want[name as keyof typeof places]), 2),
+					)
+					.map(([name, rgb]) => `${name}: ${rgb.join(' ')}`);
+			})
+			.toEqual([]);
+	const bare = () =>
+		expect.poll(async () => (await frame()).filter((rgb) => Math.min(...rgb) < 255).length).toBe(0);
+	const light = 1 - PROPOSAL.light;
+	const asDefault = { fill: 0.08, outline: 0.8, masks: 0.45, proposal: light };
+	await drawnAt(asDefault);
+	const first = await frame();
+	const count = page.getByTestId('annotate-count');
+	await expect(count).toHaveText('3 annotations');
+
+	// Each part off alone, then all of them, which the corner says; what is selected or under the pointer is drawn still.
+	let display = await openDisplay(page);
+	await display.getByRole('button', { name: 'Hide fill' }).click();
+	await drawnAt({ ...asDefault, fill: 0 });
+	await display.getByRole('button', { name: 'Hide outline' }).click();
+	await drawnAt({ fill: 0, outline: 0, masks: 0.45, proposal: 0 });
+	await expect(count).toHaveText('3 annotations · 2 hidden');
+	await display.getByRole('button', { name: 'Hide masks' }).click();
+	await page.keyboard.press('Escape');
+	await bare();
+	await expect(count).toHaveText('3 annotations · 3 hidden');
+	const HIGHLIGHT = '#3b82f6';
+	const drawnIn = async (name: keyof typeof places) => (await frame())[pixel(places[name])]!;
+	await page.mouse.move(region.x + 80, region.y + 80);
+	await expect
+		.poll(async () => near(await drawnIn('outline'), overWhite(HIGHLIGHT, 0.8), 2))
+		.toBe(true);
+	await page.mouse.click(region.x + 230, region.y + 80);
+	await page.mouse.move(0, 0);
+	await expect
+		.poll(async () => near(await drawnIn('masks'), overWhite(HIGHLIGHT, 0.45), 2))
+		.toBe(true);
+	await page.keyboard.press('Escape');
+	await bare();
+	display = await openDisplay(page);
+	for (const part of ['fill', 'outline', 'masks'])
+		await display.getByRole('button', { name: `Show ${part}` }).click();
+	await expect.poll(frame).toEqual(first);
+
+	// One step of a slider, then every part as strong as it goes: the class's colour itself.
+	await display.getByRole('slider', { name: 'Outline opacity' }).focus();
+	const step = await costOf(async () => {
+		await page.keyboard.press('ArrowRight');
+		await expect(display.getByText('81%')).toHaveCount(1);
+		await drawnAt({ ...asDefault, outline: 0.81 });
+	});
+	expect(step).toEqual({ writes: 1, passes: 1 });
+	for (const part of ['Fill', 'Outline', 'Masks']) {
+		await display.getByRole('slider', { name: `${part} opacity` }).focus();
+		await page.keyboard.press('End');
+	}
+	await page.keyboard.press('Escape');
+	await drawnAt({ fill: 1, outline: 1, masks: 1, proposal: light });
+
+	// The class's own opacity is a share of each part's: about half, a press in the middle of its slider.
+	await panel.getByRole('button', { name: 'Colour of layer figure' }).click();
+	const picker = page.getByRole('dialog', { name: 'Colour of layer figure' });
+	await picker.locator('[data-slot="slider"]').last().click();
+	const said = await picker.getByRole('slider', { name: 'Opacity' }).getAttribute('aria-valuetext');
+	const share = Number.parseInt(said ?? '', 10) / 100;
+	expect(share).toBeCloseTo(0.5, 1);
+	await drawnAt({ fill: share, outline: share, masks: share, proposal: light * share });
+	await picker.getByRole('button', { name: 'Reset' }).click();
+	await page.keyboard.press('Escape');
+
+	display = await openDisplay(page);
+	await display.getByRole('button', { name: 'Hide names' }).click();
+	await expect(page.getByTestId('name-chip')).toHaveCount(0);
+	const reset = display.getByRole('button', { name: 'Reset labels' });
+	await reset.click();
+	await expect(reset).toBeDisabled();
+	await expect(page.getByTestId('name-chip')).toHaveCount(3);
+	await expect.poll(frame).toEqual(first);
+});
+
+test('a key pressed in a popover over the canvas is the popover’s: nothing under it is labeled, kept, deleted or let go of', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const at40 = { shape_type: 'bbox', width: 40, height: 40 };
+	await openHolding(page, () => [
+		shape({ id: 'a', x: 10, y: 10, ...at40, label: 'figure' }),
+		shape({ id: 'b', x: 60, y: 10, ...at40, label: 'figure' }),
+	]);
+	const count = page.getByTestId('annotate-count');
+	const back = page.getByRole('button', { name: 'Back to list' });
+	const panel = page.getByTestId('layer-panel');
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.first()
+		.click();
+	await expect(back).toBeVisible();
+	const over = [
+		['Display', 'Fill opacity', () => openDisplay(page)],
+		[
+			'Colour of layer figure',
+			'Saturation and brightness',
+			() => panel.getByRole('button', { name: 'Colour of layer figure' }).click(),
+		],
+	] as const;
+	for (const [name, slider, open] of over) {
+		await open();
+		const popover = page.getByRole('dialog', { name, exact: true });
+		await popover.getByRole('slider', { name: slider }).focus();
+		for (const key of ['2', 'Enter', 'j', 'Backspace', 'Delete', 'Escape'])
+			await page.keyboard.press(key);
+		await expect(popover).toHaveCount(0);
+		await expect(count).toHaveText('2 annotations');
+		await expect(back).toBeVisible();
+	}
+
+	// Nor is one pressed with the focus on the page, where a button that is off once it is pressed leaves it.
+	await panel.getByRole('button', { name: 'Colour of layer figure' }).click();
+	const picker = page.getByRole('dialog', { name: 'Colour of layer figure', exact: true });
+	await picker.getByRole('slider', { name: 'Hue' }).press('ArrowRight');
+	await picker.getByRole('button', { name: 'Reset' }).click();
+	await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('BODY');
+	for (const key of ['2', 'Delete', 'Escape']) await page.keyboard.press(key);
+	await expect(picker).toHaveCount(0);
+	await expect(count).toHaveText('2 annotations');
+	await expect(back).toBeVisible();
+
+	await back.click();
+	await expect(panel.getByRole('listitem').filter({ hasText: 'figure' })).toHaveText(/2\s*$/);
+});
+
+test('a hidden shape is drawn while it is selected, by its row too, takes its edits, and is left out again once it is let go of', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	await openHolding(page, () => [
+		shape({ id: 'a', shape_type: 'bbox', x: 10, y: 10, width: 40, height: 40, label: 'figure' }),
+		shape({ id: 'b', shape_type: 'bbox', x: 100, y: 10, width: 20, height: 20, label: 'caption' }),
+	]);
+	const count = page.getByTestId('annotate-count');
+	const eye = page
+		.getByTestId('layer-panel')
+		.getByRole('button', { name: /^(Hide|Show) layer figure$/ });
+	const row = page.getByTestId('annotation-list').getByRole('button', { name: /^figure/ });
+	/** Whether the box's left edge is drawn with it at image `x`, over the white picture, between two of its handles. */
+	const drawnAt = async (x: number): Promise<boolean> => {
+		await stageAlone(page);
+		const stage = await stageView(page, { zoom: 3, panX: 0.5, panY: 0.5 });
+		const edge = await pixelAt(page, Math.round(stage.x) + x * 3, Math.round(stage.y) + 63);
+		return !near(edge, [255, 255, 255], 2);
+	};
+	await eye.click();
+	await expect(count).toHaveText('2 annotations · 1 hidden');
+	await expect.poll(() => drawnAt(10)).toBe(false);
+
+	await row.click();
+	await expect(count).toHaveText('2 annotations');
+	await expect.poll(() => drawnAt(10)).toBe(true);
+	// Hidden once more while it is selected it stays, and a press on it moves it.
+	await eye.click();
+	await eye.click();
+	await expect(count).toHaveText('2 annotations');
+	const stage = await stageView(page, { zoom: 3, panX: 0.5, panY: 0.5 });
+	await page.mouse.move(stage.x + 90, stage.y + 90);
+	await page.mouse.down();
+	await page.mouse.move(stage.x + 120, stage.y + 90, { steps: 4 });
+	await page.mouse.up();
+	await expect.poll(() => drawnAt(20)).toBe(true);
+	await page.keyboard.press('Escape');
+	await expect(count).toHaveText('2 annotations · 1 hidden');
+	await expect.poll(() => drawnAt(20)).toBe(false);
+});
+
+test('a class that only names the whole item has no eye, and naming the item by one shows no hidden shape again', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openHolding(page, () => [
+		shape({ id: 'a', shape_type: 'bbox', x: 10, y: 10, width: 40, height: 40, label: 'letter' }),
+		shape({ id: 't', shape_type: 'tag', label: 'map' }),
+	]);
+	const count = page.getByTestId('annotate-count');
+	const panel = page.getByTestId('layer-panel');
+	await expect(panel.getByRole('button', { name: 'Colour of layer map' })).toBeVisible();
+	await expect(panel.getByRole('button', { name: 'Hide layer map' })).toHaveCount(0);
+	const nameAt = async (label: string) =>
+		(await panel.getByText(label, { exact: true }).boundingBox())!.x;
+	expect(await nameAt('map'), 'the names stand in one column').toBe(await nameAt('letter'));
+	await panel.getByRole('button', { name: 'Hide layer letter' }).click();
+	await expect(count).toHaveText('2 annotations · 1 hidden');
+	await page.getByTestId('classify-letter').click();
+	await expect(count).toHaveText('3 annotations · 1 hidden');
+});
+
+test('a class has the colour and the opacity a person gave it on the picture, in the list and in the class picker, on the project’s next item after a reload too, until they give it its own back', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	await openItem(page);
+	const square = page.getByRole('button', { name: 'Colour of layer figure' });
+	const picker = page.getByRole('dialog', { name: 'Colour of layer figure' });
+	const hex = picker.getByRole('textbox', { name: 'Hex' });
+	const mark = page.getByTestId('annotation-list').getByTitle('figure').first();
+	/** What the figure's left edge, at image x 10, is drawn in, over the white picture. */
+	const edge = async (): Promise<Rgb> => {
+		await stageAlone(page);
+		const stage = await stageView(page, { zoom: 3, panX: 0.5, panY: 0.5 });
+		return pixelAt(page, Math.round(stage.x) + 30, Math.round(stage.y) + 90);
+	};
+	const drawnIn = (colour: string, alpha: number) =>
+		expect.poll(async () => near(await edge(), overWhite(colour, alpha), 2)).toBe(true);
+
+	await square.click();
+	const own = await hex.inputValue();
+	await page.keyboard.press('Escape');
+	await drawnIn(own, 0.8);
+
+	// A colour typed, and the least opacity a class is drawn at: the eye is what hides one.
+	await square.click();
+	await hex.fill('#008000');
+	await picker.getByRole('slider', { name: 'Opacity' }).focus();
+	await page.keyboard.press('Home');
+	await expect(picker.getByRole('slider', { name: 'Opacity' })).toHaveAttribute(
+		'aria-valuetext',
+		'10%',
+	);
+	await page.keyboard.press('Escape');
+	await drawnIn('#008000', 0.8 * 0.1);
+	await expect(mark).toHaveCSS('background-color', 'rgb(0, 128, 0)');
+
+	// The project's other item, on a page loaded again: it holds nothing yet, and a figure has the same colour there
+	// before one is drawn, and is offered in it.
+	await page.goto('/projects/pages/tasks/pages-t2?project=pages');
+	await ready(page);
+	await expect(page.getByTestId('annotate-count')).toHaveText('0 annotations');
+	await square.click();
+	await expect(hex).toHaveValue('#008000');
+	await page.keyboard.press('Escape');
+	await drawBox(page, { x: 10, y: 10 }, { x: 60, y: 50 });
+	const list = page.getByTestId('annotation-list');
+	await list.getByRole('button', { name: /^figure/ }).click();
+	await page.keyboard.press('c');
+	await expect(
+		page
+			.getByTestId('class-picker')
+			.getByRole('option', { name: /figure/ })
+			.locator('[style*="background-color"]'),
+	).toHaveCSS('background-color', 'rgb(0, 128, 0)');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Control+z');
+	await page.keyboard.press('Control+z');
+	await expect(page.getByTestId('annotate-count')).toHaveText('0 annotations');
+
+	// And the first item, opened again, as it was left.
+	await openItem(page);
+	await drawnIn('#008000', 0.8 * 0.1);
+	await square.click();
+	const back = picker.getByRole('button', { name: 'Reset' });
+	await back.click();
+	await expect(back).toBeDisabled();
+	await expect(hex).toHaveValue(own);
+	// Its own colour chosen, or all of its opacity, leaves nothing to reset either.
+	await hex.fill('#008000');
+	await expect(back).toBeEnabled();
+	await hex.fill(own);
+	await expect(back).toBeDisabled();
+	await picker.getByRole('slider', { name: 'Opacity' }).focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(back).toBeEnabled();
+	await page.keyboard.press('ArrowRight');
+	await expect(back).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await drawnIn(own, 0.8);
+	await expect(mark).not.toHaveCSS('background-color', 'rgb(0, 128, 0)');
+});
+
+test('one eye hides every shape of a kind and the corner counts them; a class hidden stays so in the tab, and is shown again by a person drawing a shape of it, putting one back or giving a shape that class', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const square = (x: number, y: number, row: Row): Row =>
+		shape({ x, y, width: 30, height: 30, ...row });
+	const ring = (x: number, y: number) => [x, y, x + 30, y, x + 30, y + 30, x, y + 30];
+	await openHolding(page, () => [
+		square(10, 10, { id: 'a', shape_type: 'polygon', polygon: ring(10, 10), label: 'figure' }),
+		square(60, 10, { id: 'b', shape_type: 'polygon', polygon: ring(60, 10), label: 'caption' }),
+		square(10, 60, { id: 'c', shape_type: 'bbox', label: 'figure' }),
+	]);
+	const count = page.getByTestId('annotate-count');
+	const panel = page.getByTestId('layer-panel');
+	const eye = (name: string) => panel.getByRole('button', { name, exact: true });
+	const chips = page.getByTestId('name-chip');
+	await expect(chips).toHaveCount(3);
+
+	// Kept for every item of this browser, until they are shown again.
+	await (await openDisplay(page)).getByRole('button', { name: 'Hide polygons' }).click();
+	await expect(count).toHaveText('3 annotations · 2 hidden');
+	await page.reload();
+	await ready(page);
+	await expect(count).toHaveText('3 annotations · 2 hidden');
+	await expect(chips).toHaveText(['figure']);
+	await (await openDisplay(page)).getByRole('button', { name: 'Show polygons' }).click();
+	await page.keyboard.press('Escape');
+	await expect(count).toHaveText('3 annotations');
+	await expect(chips).toHaveCount(3);
+
+	await eye('Hide layer figure').click();
+	await expect(count).toHaveText('3 annotations · 2 hidden');
+	await page.reload();
+	await ready(page);
+	await expect(count).toHaveText('3 annotations · 2 hidden');
+	await expect(chips).toHaveText(['caption']);
+
+	// Drawn, a figure is shown with the rest of its class, and what its class was is no longer said once that is undone.
+	const notice = page.getByTestId('canvas-notice');
+	await drawBox(page, { x: 110, y: 110 }, { x: 140, y: 140 });
+	await expect(count).toHaveText('4 annotations');
+	await expect(notice).toHaveText('Labeled “figure”');
+	await page.keyboard.press('Control+z');
+	await expect(notice).toHaveCount(0);
+	await page.keyboard.press('Control+Shift+z');
+	// Deleted, its class hidden and the deletion undone, it is shown again.
+	await page.keyboard.press('Delete');
+	await expect(count).toHaveText('3 annotations');
+	await eye('Hide layer figure').click();
+	await expect(count).toHaveText('3 annotations · 2 hidden');
+	await page.keyboard.press('Control+z');
+	await expect(count).toHaveText('4 annotations');
+
+	// The caption, given a class that is hidden, shows it.
+	await eye('Hide layer figure').click();
+	await page.getByRole('button', { name: 'Back to list' }).click();
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^caption/ })
+		.click();
+	await page.keyboard.press('1');
+	await expect(count).toHaveText('4 annotations');
+	await expect(eye('Hide layer figure')).toBeVisible();
+
+	// A shape drawn while its kind is hidden and its parts are switched off shows its kind, by the part it is seen by.
+	let display = await openDisplay(page);
+	for (const what of ['rectangles', 'fill', 'outline'])
+		await display.getByRole('button', { name: `Hide ${what}` }).click();
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await expect(count).toHaveText('4 annotations · 4 hidden');
+	await drawBox(page, { x: 60, y: 110 }, { x: 90, y: 140 });
+	await expect(count).toHaveText('5 annotations');
+	display = await openDisplay(page);
+	for (const shown of ['Hide rectangles', 'Hide outline', 'Show fill'])
+		await expect(display.getByRole('button', { name: shown })).toBeVisible();
+});
+
+test('a shape has its class’s colour whatever the layers are grouped by; a layer’s colour goes over it, and is gone with the grouping; a class hidden before stays hidden, and is said and shown from there', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	const at40 = { shape_type: 'bbox', width: 40, height: 40 };
+	await openHolding(page, () => [
+		shape({ id: 'a', x: 10, y: 10, ...at40, label: 'figure', group: 'one' }),
+		shape({ id: 'b', x: 60, y: 10, ...at40, label: 'caption' }),
+		shape({
+			id: 'c',
+			x: 10,
+			y: 60,
+			...at40,
+			label: 'figure',
+			status: 'reviewed',
+			reviewer: 'dex~alma',
+		}),
+	]);
+	await fitted(page);
+	const panel = page.getByTestId('layer-panel');
+	const count = page.getByTestId('annotate-count');
+	const groupBy = async (column: string) => {
+		await page.getByLabel('Group annotations by column').click();
+		await page.getByRole('option', { name: column, exact: true }).click();
+	};
+	const colourOf = async (layer: string) => {
+		await panel.getByRole('button', { name: `Colour of layer ${layer}` }).click();
+		const hex = page.getByRole('textbox', { name: 'Hex' });
+		const value = await hex.inputValue();
+		await page.keyboard.press('Escape');
+		await expect(hex).toHaveCount(0);
+		return value;
+	};
+	const figure = await colourOf('figure');
+	const caption = await colourOf('caption');
+	await stageAlone(page);
+	const stage = await stageView(page, { zoom: 3, panX: 0.5, panY: 0.5 });
+	/** Wait until the left edges of the three boxes are these colours over white. */
+	const drawnIn = (...colours: string[]) =>
+		expect
+			.poll(async () => {
+				const edges = await Promise.all(
+					[
+						[10, 30],
+						[60, 30],
+						[10, 80],
+					].map(([x, y]) =>
+						pixelAt(page, Math.round(stage.x) + x! * 3, Math.round(stage.y) + y! * 3),
+					),
+				);
+				return edges.map((rgb, k) => near(rgb, overWhite(colours[k]!, 0.8), 2));
+			})
+			.toEqual([true, true, true]);
+	await drawnIn(figure, caption, figure);
+
+	// A layer of two classes has no one colour, until it is given one.
+	await groupBy('Status');
+	await drawnIn(figure, caption, figure);
+	expect([await colourOf('kept'), await colourOf('reviewed')]).toEqual(['', figure]);
+	await panel.getByRole('button', { name: 'Colour of layer kept' }).click();
+	await page.getByRole('textbox', { name: 'Hex' }).fill('#008000');
+	await page.keyboard.press('Escape');
+	await drawnIn('#008000', '#008000', figure);
+	await panel.getByRole('button', { name: 'Hide layer reviewed' }).click();
+	await expect(count).toHaveText('3 annotations · 1 hidden');
+
+	// By who last changed each, that one named as a person is.
+	await groupBy('Person');
+	await expect(count).toHaveText('3 annotations');
+	await panel.getByRole('button', { name: 'Colour of layer alma' }).click();
+	await page.getByRole('textbox', { name: 'Hex' }).fill('#008000');
+	await page.keyboard.press('Escape');
+	await drawnIn(figure, caption, '#008000');
+
+	// The list marks the one left out; a shape put into a hidden group shows that group again.
+	await groupBy('Group');
+	await panel.getByRole('button', { name: 'Hide layer one' }).click();
+	await expect(count).toHaveText('3 annotations · 1 hidden');
+	const list = page.getByTestId('annotation-list');
+	await expect(list.getByRole('listitem').filter({ hasText: 'hidden' })).toHaveCount(1);
+	await list.getByRole('button', { name: /^caption/ }).click();
+	await page.getByRole('textbox', { name: 'Group', exact: true }).fill('one');
+	await page.getByRole('button', { name: 'Back to list' }).click();
+	await expect(count).toHaveText('3 annotations');
+	await expect(list.getByRole('listitem').filter({ hasText: 'hidden' })).toHaveCount(0);
+
+	await groupBy('Label');
+	await expect(count).toHaveText('3 annotations');
+	await drawnIn(figure, caption, figure);
+	await panel.getByRole('button', { name: 'Hide layer figure' }).click();
+	await groupBy('Status');
+	await expect(count).toHaveText('3 annotations · 2 hidden');
+	await expect(panel.getByText('Hidden by class: figure')).toBeVisible();
+	await panel.getByRole('button', { name: 'Show the hidden classes' }).click();
+	await expect(panel.getByText('Hidden by class')).toHaveCount(0);
+	await expect(count).toHaveText('3 annotations');
+	await drawnIn(figure, caption, figure);
 });
 
 test('a link is drawn as a line with an arrowhead at the value’s end, and follows the key when it is dragged', async ({
@@ -6611,7 +7175,7 @@ function stressRows(count: number, proposals: number): Row[] {
 	return rows;
 }
 
-test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and draws each batch as one draw of 6 vertices a record, and its 750 masks in at most 2 texture writes to one 4 MiB page and one draw; a pan uploads none; keeping proposals uploads 8 bytes a row, and hovering and selecting a shape 8 bytes each; a drag-end edit and a drawn box upload under 4 KB and no mask again, and read their own rows and not the table, grouped by a column read apart too, the idle choice of the chips in view apart; a save’s reread keeps every mask on its page', async ({
+test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and draws each batch as one draw of 6 vertices a record, and its 750 masks in at most 2 texture writes to one 4 MiB page and one draw; a pan uploads none; keeping proposals uploads 8 bytes a row, and hovering and selecting a shape 8 bytes each; grouping them by a column uploads none, and a colour for a layer 8 bytes a row of it; a drag-end edit and a drawn box upload under 4 KB and no mask again, and read their own rows and not the table, grouped by a column read apart too, the idle choice of the chips in view apart; a save’s reread keeps every mask on its page', async ({
 	page,
 	context,
 }) => {
@@ -6839,15 +7403,20 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 	await expect.poll(async () => (await seen()).storageBytes).toBeGreaterThan(32 * (records - 1));
 	await holdFolds(true);
 
-	// Grouped by a column not read with the table, `status`: read once now, every row's style written for its group's
-	// colour, then only for the rows appended.
+	// Grouped by a column not read with the table, `status`: every shape keeps its class's colour, so none is uploaded.
+	// Every one of them is kept: a colour for that layer writes each row's style, and paints no mask again.
 	await reset();
 	await page.getByLabel('Group annotations by column').click();
 	await page.getByRole('option', { name: 'Status', exact: true }).click();
-	await expect(page.getByLabel('Group annotations by column')).toContainText('Status');
-	await expect
-		.poll(async () => (await seen()).storageBytes)
-		.toBeGreaterThanOrEqual(8 * rows.length);
+	const kept = page.getByRole('button', { name: 'Colour of layer kept' });
+	await expect(kept).toBeVisible();
+	await animationFrames(page, 2);
+	expect((await seen()).storageBytes).toBe(0);
+	await kept.click();
+	await page.getByRole('textbox', { name: 'Hex' }).fill('#008000');
+	await expect.poll(async () => (await seen()).storageBytes).toBe(8 * rows.length);
+	expect((await seen()).maskWrites).toBe(0);
+	await page.keyboard.press('Escape');
 
 	// A box drawn: appended, so the masks read before are kept, and the group column is read for the row appended alone.
 	await reset();

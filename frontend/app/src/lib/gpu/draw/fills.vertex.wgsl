@@ -10,8 +10,8 @@
 	}
 	let at = toDevice(record.p0);
 	let clip = vec4f(at.x / view.resolution.x * 2.0 - 1.0, 1.0 - at.y / view.resolution.y * 2.0, 0.0, 1.0);
-	let rgb = rowColour(style);
+	let own = rowColour(style);
 	// Dimmed: the place a dragged shape left.
-	let alpha = select(sh.fillAlpha, sh.fillAlpha * sh.dimAlpha, (flags & 16u) != 0u);
-	return Out(clip, vec4f(rgb * alpha, alpha));
+	let alpha = own.a * select(sh.fillAlpha, sh.fillAlpha * sh.dimAlpha, (flags & 16u) != 0u);
+	return Out(clip, vec4f(own.rgb * alpha, alpha));
 }

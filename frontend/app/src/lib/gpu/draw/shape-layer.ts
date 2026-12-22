@@ -18,6 +18,7 @@
  * (`masksLost`) and paints them again.
  */
 import { writeBytes } from '#lib/gpu/core/buffers.ts';
+import { DEFAULT_ALPHA } from './default-alpha.ts';
 import { PROPOSAL } from './proposal-look.ts';
 import { compileAhead, pipelinesCompiled } from '#lib/gpu/core/pipelines.ts';
 import type { RenderPass } from '#lib/gpu/core/surface.ts';
@@ -62,14 +63,17 @@ export interface ShapeFrame {
 	masks: MaskFrame;
 }
 
-/** How the layer draws its shapes (`ShapeStyle`). */
+/** How the layer draws its shapes (`ShapeStyle`): an alpha of 0 is a part switched off. */
 export interface ShapeLook {
 	/** An outline's width in CSS pixels, at every zoom. */
 	strokePx: number;
-	/** An outline's alpha. */
+	/** An outline's alpha: a box's, a polygon's, a line's and a keypoint's circle's. A proposal's, opaque at the default,
+	 *  follows it. */
 	strokeAlpha: number;
 	/** A fill's alpha: a box's, a keypoint's and a polygon's. */
 	fillAlpha: number;
+	/** A brush mask's alpha where it covers. */
+	maskAlpha: number;
 }
 
 /** A keypoint's radius in CSS pixels: drawn at it, and picked within it. */
@@ -81,8 +85,6 @@ const LINK_ALPHA = 0.9;
 const LINK_PX = 2;
 const HEAD_LENGTH_PX = 14;
 const HEAD_HALF_PX = 6;
-/** A brush mask's alpha where it covers. */
-const MASK_ALPHA = 0.45;
 /** A selected or hovered row's colour (blue 500), and a selected outline's width as a share of its own. */
 const HIGHLIGHT_RGB = [0x3b / 255, 0x82 / 255, 0xf6 / 255] as const;
 const SELECT_WIDTH = 1.5;
@@ -269,13 +271,15 @@ export class ShapeLayer implements StageLayer {
 	}
 
 	#writeLook(on: OnDevice): void {
+		const { strokePx, strokeAlpha, fillAlpha, maskAlpha } = this.#look;
 		on.look.write({
 			linkColour: d.vec4f(...LINK_RGB, LINK_ALPHA),
 			highlight: d.vec4f(...HIGHLIGHT_RGB, 1),
 			halo: d.vec4f(...PROPOSAL.halo),
-			strokePx: this.#look.strokePx,
-			strokeAlpha: this.#look.strokeAlpha,
-			fillAlpha: this.#look.fillAlpha,
+			strokePx,
+			strokeAlpha,
+			leastStrokeAlpha: DEFAULT_ALPHA.outline,
+			fillAlpha,
 			linkPx: LINK_PX,
 			headLength: HEAD_LENGTH_PX,
 			headHalf: HEAD_HALF_PX,
@@ -285,7 +289,10 @@ export class ShapeLayer implements StageLayer {
 			proposalLight: PROPOSAL.light,
 			haloPx: PROPOSAL.haloPx,
 			haloMinPx: PROPOSAL.haloMinDevicePx,
-			maskAlpha: MASK_ALPHA,
+			// Opaque at the outlines' default, by which it holds its contrast, and as much fainter than that as they are.
+			proposalAlpha: Math.min(1, strokeAlpha / DEFAULT_ALPHA.outline),
+			maskAlpha,
+			leastMaskAlpha: DEFAULT_ALPHA.masks,
 			selectWidth: SELECT_WIDTH,
 			dimAlpha: DIM_ALPHA,
 		});

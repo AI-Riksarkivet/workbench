@@ -110,7 +110,9 @@
 	} from '#lib/media/video/transport.svelte.ts';
 	import { AnnotationLayer, InteractionManager, type EngineContext } from '../engine/index.ts';
 	import ClassPicker from '../ClassPicker.svelte';
+	import CornerCount from '../CornerCount.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
+	import { labelLook, styleOf } from '../label-look.svelte.ts';
 	import {
 		inOrder,
 		laneOf,
@@ -122,6 +124,7 @@
 	} from './regions.ts';
 	import { boxAt, keyframeBeside, presence } from './tracks.ts';
 	import { offersKey, TIME_KEYS } from './time-keys.ts';
+	import { controlTakes } from '#lib/shell/key-owner.ts';
 	import { pressed as isKey } from '#lib/shell/shortcuts.svelte.ts';
 	import { nearestUnit, secondsOf, unitAt, unitsIn } from '#lib/media/time/time-base.ts';
 	import type { Part } from '../media.ts';
@@ -424,9 +427,9 @@
 		}
 	}
 	/** Where the playhead opens on a recording `length` long: where the tab left it, if it reaches that far, else at the
-	 *  part's start. */
-	const opensAt = (length: number): number | null =>
-		place !== null && place <= length ? place : (focus?.start ?? null);
+	 *  start of its part, or of the whole recording where it is no part of one. */
+	const opensAt = (length: number): number =>
+		place !== null && place <= length ? place : (focus?.start ?? 0);
 
 	// The playhead opens for good once the element has read its media, which says how long the recording is. A place past
 	// what the element states may still be in the recording: its waveform says. On path A′ the frame is the app's: one the
@@ -453,7 +456,7 @@
 		if (viewOpened || !(elementDuration > 0) || peaks === undefined) return;
 		viewOpened = true;
 		untrack(() => {
-			if (clip) view = follow(clip, opensAt(duration) ?? clip.start, duration);
+			if (clip) view = follow(clip, opensAt(duration), duration);
 		});
 	});
 
@@ -465,7 +468,7 @@
 		/** What plays the frames this stage draws: the stage is made again when that changes (`playback`). */
 		const playing = transport;
 		const { image, meter, picture } = ready;
-		const shapes = new AnnotationLayer(image, picture);
+		const shapes = new AnnotationLayer(image, picture, { style: styleOf(labelLook.look) });
 		shapes.meter = meter;
 		const opening = meter ? perfOpen(meter.name) : null;
 		shapes.opening = opening;
@@ -520,6 +523,11 @@
 			labelLayer = undefined;
 		};
 	}
+
+	$effect(() => {
+		const style = styleOf(labelLook.look);
+		labelLayer?.setStyle(style);
+	});
 
 	// On a recording the playhead the regions snap to is the element's.
 	$effect(() => {
@@ -893,10 +901,8 @@
 	/** The time keys (`time-keys.ts`), from the strip or, through the page's handler, from anywhere on the item (the
 	 *  frame a box was just drawn on included). True when the key was one of them. */
 	function timeKey(e: KeyboardEvent): boolean {
-		const target = e.target as HTMLElement | null;
-		if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return false;
 		// An open class picker takes the keys (the page's handler hands them to it).
-		if (e.ctrlKey || e.metaKey || controller.picker) return false;
+		if (controller.picker || e.ctrlKey || e.metaKey || controlTakes(e)) return false;
 		const t = media?.currentTime ?? 0;
 		const step = kind === 'video' ? 1 : unitsOf(0.01);
 		const handled = (): void => {
@@ -1297,6 +1303,9 @@
 				>
 					Frames are approximate for this {noun}: {elementPath.approximate.reason}.
 				</p>
+			{/if}
+			{#if controller.hiddenShapes.size > 0}
+				<CornerCount text="{controller.hiddenShapes.size} hidden" data-testid="hidden-count" />
 			{/if}
 		</div>
 	{:else}

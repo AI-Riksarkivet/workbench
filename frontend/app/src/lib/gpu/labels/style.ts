@@ -3,7 +3,8 @@
  * vertex shader reads by the row a record names.
  *
  * ```
- * word 0: rgba8   the row's colour, straight alpha (its group's colour, else its status's)
+ * word 0: rgba8   the row's colour (its layer's, else its class's, else its status's), its alpha its class's opacity
+ *                 times its layer's
  * word 1: flags   the STYLE_* bits below; the rest of the word is zero
  * ```
  *

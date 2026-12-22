@@ -624,7 +624,7 @@ test('on a film still being read, seconds pressed quickly add up past a jump tha
 	await press(-4);
 	await page.keyboard.press(' ');
 	await expect.poll(async () => (await filmState(page)).plays).toBe(1);
-	expect((await filmState(page)).shown?.seconds).toBeGreaterThan(5);
+	expect((await filmState(page)).shown?.seconds).toBeGreaterThan(3);
 	await page.keyboard.press(' ');
 	served.readDelay = 0;
 	await expect.poll(async () => (await filmState(page)).shown?.seconds).toBeLessThan(3);

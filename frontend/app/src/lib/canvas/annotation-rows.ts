@@ -27,6 +27,8 @@ export interface AnnoRow {
 	group: string;
 	text: string;
 	source: string;
+	/** Who last changed the row, by their principal; empty until a change of a person's is saved. */
+	reviewer: string;
 	confidence: number | null;
 	uncertainty: number | null;
 	/** Which version of the model made the row (`model_version`), null for a row a person drew. */
@@ -138,6 +140,7 @@ const CODED = {
 	group: ['group', ''],
 	text: ['text', ''],
 	source: ['source', ''],
+	reviewer: ['reviewer', ''],
 	metadata: ['metadata', '{}'],
 } as const;
 
@@ -360,6 +363,7 @@ export class RowProjection {
 			group: field('group'),
 			text: field('text'),
 			source: field('source'),
+			reviewer: field('reviewer'),
 			confidence: numberAt(numbers.confidence, at),
 			uncertainty: numberAt(numbers.uncertainty, at),
 			modelVersion: textAt(columns.modelVersion, at),

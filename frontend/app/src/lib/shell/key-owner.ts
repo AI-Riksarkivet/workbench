@@ -16,37 +16,57 @@ export interface FocusTarget {
 }
 
 const OWN_KEYS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
-/** What owns its keys, wherever it is: a menu, a listbox, a combobox, a dialog. */
-const KEY_OWNERS =
-	'[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]:not([data-in-page]), [role="combobox"], dialog';
-/** What, on the page, holds every key while it is open. A combobox counts only while its list is out: a closed one is
- *  a select's trigger (bits-ui gives every `Select.Trigger` the role), which a page may carry at all times. A layer
- *  bits-ui is closing (`data-state="closed"`, kept in the page for its exit animation) holds none: a key pressed just
- *  after a popover closed is the page's. */
-const OPEN_OWNERS = [
+/** What stands over the page and owns its keys: a popover, a dialog, a menu, a list. A combobox counts only while its list
+ *  is out: a closed one is a select's trigger (bits-ui gives every `Select.Trigger` the role), which a page may carry at
+ *  all times. */
+const OVERLAYS = [
+	'[data-popover-content]',
 	'[role="dialog"]',
 	'[role="alertdialog"]',
 	'[role="menu"]',
 	'[role="listbox"]:not([data-in-page])',
 	'[role="combobox"][aria-expanded="true"]',
 	'dialog',
-]
-	.map((owner) => `${owner}:not([data-state="closed"])`)
-	.join(', ');
+];
+const IN_OVERLAY = OVERLAYS.join(', ');
+/** What owns its keys, wherever it is: the same, and a select's trigger. */
+const KEY_OWNERS = `${IN_OVERLAY}, [role="combobox"]`;
+/** What, on the page, holds every key while it is open. A layer bits-ui is closing (`data-state="closed"`, kept in the
+ *  page for its exit animation) holds none: a key pressed just after a popover closed is the page's. */
+const OPEN_OWNERS = OVERLAYS.map((owner) => `${owner}:not([data-state="closed"])`).join(', ');
+/** What a closed select, a few choices and a slider take: the keys that move them. */
+const MOVED = '[role="combobox"], [role="radiogroup"], [role="slider"]';
+const MOVES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
+
+/** Whether ``target`` is a field, whose every key is its own. */
+const isField = (target: FocusTarget): boolean =>
+	OWN_KEYS.has(target.tagName) || target.isContentEditable === true;
 
 /** True when the key belongs to ``target`` or to an open dialog or menu (``open``: one is on the page). */
 export function keyBelongsElsewhere(target: FocusTarget | null, open: boolean): boolean {
-	if (open) return true;
-	if (!target) return false;
-	return (
-		OWN_KEYS.has(target.tagName) ||
-		target.isContentEditable === true ||
-		target.closest(KEY_OWNERS) !== null
-	);
+	return open || (target !== null && (isField(target) || target.closest(KEY_OWNERS) !== null));
 }
+
+const targetOf = (e: KeyboardEvent): (Element & FocusTarget) | null =>
+	e.target instanceof Element ? (e.target as Element & FocusTarget) : null;
+
+const someOpen = (): boolean => document.querySelector(OPEN_OWNERS) !== null;
 
 /** The same question for a key event in the page. */
 export function keyIsTaken(e: KeyboardEvent): boolean {
-	const target = e.target instanceof Element ? (e.target as Element & FocusTarget) : null;
-	return keyBelongsElsewhere(target, document.querySelector(OPEN_OWNERS) !== null);
+	return keyBelongsElsewhere(targetOf(e), someOpen());
+}
+
+/** The same question for a key the canvas acts on from anywhere on its page. A closed select, a few choices and a slider
+ *  take only the keys that move them, so a tool's letter works right after one of them was used. ``picking``: the canvas's
+ *  own class picker is open, whose keys the canvas hands it. */
+export function controlTakes(e: KeyboardEvent, picking = false): boolean {
+	if (!picking && someOpen()) return true;
+	const target = targetOf(e);
+	return (
+		target !== null &&
+		(isField(target) ||
+			target.closest(IN_OVERLAY) !== null ||
+			(MOVES.has(e.key) && target.closest(MOVED) !== null))
+	);
 }

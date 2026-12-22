@@ -26,6 +26,8 @@
 	import { EVERYWHERE, ariaKeys, keyText } from '#lib/shell/shortcuts.svelte.ts';
 	import { ANNOTATION_KEYS, WORK_KEYS } from './canvas-keys.ts';
 	import AssistPanel from './AssistPanel.svelte';
+	import DisplayPanel from './DisplayPanel.svelte';
+	import { labelLook } from './label-look.svelte.ts';
 	import { TIME_LETTERS } from './temporal/time-keys.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
@@ -280,54 +282,25 @@
 			</ToolButton>
 			{@render line()}
 		{/if}
-		<!-- Display-only adjustments for the page image: they theme the view, never the data. -->
 		{#if pictured}
+			{@const changed = labelLook.changed || controller.imageAdjusted}
 			<Popover.Root>
 				<Popover.Trigger>
 					{#snippet child({ props })}
 						<ToolButton
 							{...props}
-							label="Image adjustments"
-							hint={controller.imageAdjusted
-								? 'on, for your eyes only: nothing of it is saved'
-								: 'brightness, contrast, saturation'}
-							aria-pressed={controller.imageAdjusted}
-							data-testid="image-adjust-trigger"
+							label="Display"
+							hint={changed
+								? 'changed, for your eyes only: nothing of it is saved with the work'
+								: 'what is drawn of the labels, and the picture under them'}
+							aria-pressed={changed}
 						>
 							<SlidersHorizontal />
 						</ToolButton>
 					{/snippet}
 				</Popover.Trigger>
-				<Popover.Content class="w-72 p-3" data-testid="image-adjust">
-					<div class="flex flex-col gap-3">
-						{#each [['brightness', 'Brightness'], ['contrast', 'Contrast'], ['saturation', 'Saturation']] as const as [key, label] (key)}
-							<div class="flex items-center gap-2">
-								<span class="text-muted-foreground w-20 shrink-0 text-xs">{label}</span>
-								<Slider
-									class="flex-1"
-									min={0.2}
-									max={2}
-									step={0.05}
-									value={controller.imageAdjust[key]}
-									aria-label={label}
-									onValueChange={(value) => controller.setImageAdjust({ [key]: value })}
-								/>
-								<span class="text-muted-foreground w-8 shrink-0 text-right text-xs tabular-nums">
-									{controller.imageAdjust[key].toFixed(2)}
-								</span>
-							</div>
-						{/each}
-						<Button
-							variant="ghost"
-							size="sm"
-							class="self-end"
-							disabled={!controller.imageAdjusted}
-							data-testid="image-adjust-reset"
-							onclick={() => controller.resetImageAdjust()}
-						>
-							Reset
-						</Button>
-					</div>
+				<Popover.Content class="w-72 p-3" role="dialog" aria-label="Display">
+					<DisplayPanel {controller} />
 				</Popover.Content>
 			</Popover.Root>
 		{/if}

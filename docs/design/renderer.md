@@ -251,7 +251,8 @@ this and nothing else.
 **Row style table** (bind group 1, a read-only storage buffer, 8 B a row):
 
 ```
-word 0: rgba8   the row's colour (group colour or status colour), straight alpha
+word 0: rgba8   the row's colour (its layer's, else its class's, else its status's), its alpha its class's opacity
+                times its layer's
 word 1: flags
 flags: hidden, selected, hovered, proposal (thin and light), dimmed, superseded (redrawn in the delta batch), outside
 ```
@@ -262,6 +263,23 @@ Every renderer's vertex shader fetches `style[row]`. A hidden or superseded row 
 
 *As built (#85).* Word 1 is the flags alone: nothing draws by confidence or class yet, so the bytes for them are not
 written; the confidence colouring brings them back with the shader that reads them.
+
+*How a shape is drawn* is a person's to set, at two places. In the bar's Display popover stand the parts every shape is
+drawn in, the shape layer's one uniform (`ShapeLook`): an outline at alpha 0.8, a fill at 0.08 and a brush mask at 0.45
+(`#lib/gpu/draw/default-alpha.ts`) until a slider is moved, and 0 for a part switched off, so a step of a slider is one
+uniform written and the picture's one pass drawn, with no row read and nothing packed again (`canvas.spec.ts`). Beside
+them stand the kinds of shape left out whole (every polygon), which are their rows' hidden flag. In the side panel's
+Layers stand each class's colour and opacity, or each layer's where the shapes are grouped by another column: its rows'
+word 0, so changing one writes the rows' 8 bytes, and each shader draws its part at its own alpha times that byte, a
+byte of 255 being exactly one. A shape has its class's colour whatever it is grouped by, and a layer's colour goes over
+it, so grouping by status or source turns nothing into one colour that a person did not ask for.
+
+What a person works on is never drawn away: a selected shape is drawn though its class, its layer or its kind is left
+out, its outline opaque whatever the look; a hovered outline, and a selected or hovered mask, are drawn at those
+defaults at the least and take no share of their class's or their layer's; a hovered fill stays off with the others,
+since it is what a person takes away to see the picture under it. A proposal's outline is opaque at the default, which
+its contrast rests on, and it and its halo fade below that as an accepted outline does. The layer of a compared version
+keeps a look of its own. The choice is kept by `#lib/canvas/label-look.svelte.ts`.
 
 **Quads** (`quads.ts`), 32 B a quad in a read-only storage buffer, one draw call per layer:
 
@@ -316,7 +334,7 @@ boundary is the bisector; with segments shorter than the stroke it is the neares
 cannot give. A path that comes back over itself further along than that is drawn over itself, as two shapes are. Each
 segment record names its path (its count of segments and its first record, words a box spends on its turn and its pad,
 `scene.ts`), so the neighbours are found in the records buffer and no points buffer is needed. The join test passes at
-zoom 0.2, 1 and 8 (`canvas.spec.ts`), and outlines are drawn at alpha 0.8.
+zoom 0.2, 1 and 8 (`canvas.spec.ts`), and outlines are drawn at alpha 0.8 by default.
 
 *Dashes also have no precedent* (Rerun carries only a TODO for stippling). The design, distance along the strip
 accumulated on the CPU per point when the buffer is packed (a fifth word, 20 B a point), is plain but unproven, and at
@@ -377,9 +395,9 @@ marking its texel. The masks within reach of the view that are not on a page are
 sent, in one message, to a module worker (`mask-paint.ts`) that paints them straight into the R8 texels of at most two
 rectangles a page (the rest of the shelf open before, and the shelves the batch opened, so a batch never writes over a
 mask uploaded before it); the next frame uploads each rectangle with one `writeTexture` and draws every mask from its
-32-byte record (its box, row, page and slot) in one draw, tinted from the style table at alpha 0.45, before the
-batches' fills and outlines. The 748 masks of the stress item are one page and one upload. The texels are not kept on
-the CPU: a lost device has every mask painted again. A pan walks only the masks waiting to be painted, so with every
+32-byte record (its box, row, page and slot) in one draw, tinted from the style table at alpha 0.45 by default, before
+the batches' fills and outlines. The 748 masks of the stress item are one page and one upload. The texels are not kept
+on the CPU: a lost device has every mask painted again. A pan walks only the masks waiting to be painted, so with every
 mask on a page it does nothing for them. Masks are keyed by shape id, not row index: a table read again keeps each mask
 a row holds with the same counts and size, and appending a row keeps every one. Past the budget (256 MiB, 64 pages) a
 new page is made by releasing a whole page holding no mask within the keep band and none being painted, least recently
@@ -465,7 +483,9 @@ Three batches, drawn in order base → delta → preview:
 | Action | Today | New |
 |---|---|---|
 | Hover, select, multi-select | rebuild a highlight `Graphics`, render | 8 B per row changed |
-| Hide a layer, delete, undo a delete | full `sync()` | flags for those rows |
+| Hide a layer or a kind of shape, delete, undo a delete | full `sync()` | flags for those rows |
+| Opacity of the fills, outlines or masks, or one switched off | not offered | one uniform |
+| Colour or opacity of a class or a layer | recompute colours, full `sync()` (no opacity offered) | 8 B a row |
 | Status, accept or reject (1 or 10,000 rows) | `setFieldOverride` + full `sync()` | 8 B a row; 80 KB for 10,000 |
 | Colour by confidence, threshold slider | recompute colours, full `sync()` | one uniform |
 | Drag, per pointer move | editor `Graphics` cleared and redrawn | preview batch, under 2 KB |
@@ -560,10 +580,11 @@ a drag at 5,000 shapes costs a frame 0.3 ms of CPU at the 99th percentile and on
 ### 2.10 Antialiasing without MSAA
 
 Quads and strokes compute coverage analytically. Fill triangles have aliased edges, but every fill's edge lies under
-its own stroke, and fill alpha is 0.04–0.10. Rerun gives no evidence either way (it has no fills); R5's pixel tests
-are the evidence. If a fill-only shape is ever wanted at high alpha, 4x MSAA on the pass is one field (WebGPU allows 1
-or 4 samples) at 4× the colour target memory. Start without it: MSAA combined with coverage alpha is where Rerun's
-worst workaround lives.
+its own stroke, and fill alpha is 0.08 until a person raises it: a polygon drawn by its fill alone, its outline switched
+off, shows that edge, the more the stronger the fill (a box's and a keypoint's fill are their quad's own). Rerun gives
+no evidence either way (it has no fills); R5's pixel tests are the evidence. If a fill-only shape is ever wanted at high
+alpha, 4x MSAA on the pass is one field (WebGPU allows 1 or 4 samples) at 4× the colour target memory. Start without it:
+MSAA combined with coverage alpha is where Rerun's worst workaround lives.
 
 ### 2.11 Names, the graph and the atlas's map
 

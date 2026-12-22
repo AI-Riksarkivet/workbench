@@ -14,6 +14,7 @@
 	import { ClassMark } from '@ui-kit/core/class-mark';
 	import { ListRow } from '@ui-kit/core/list-row';
 	import { StatusMark } from '@ui-kit/core/status-mark';
+	import { EyeOff } from '@lucide/svelte';
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { statusTone, statusWord } from './statusStyle.ts';
 	import { provenanceOf } from './annotation-rows.ts';
@@ -312,6 +313,11 @@
 							{/if}
 						{/snippet}
 						{#snippet trailing()}
+							{#if controller.hiddenShapes.has(r.index)}
+								<span title="Hidden on the picture">
+									<EyeOff class="size-3.5" aria-hidden="true" /><span class="sr-only">hidden</span>
+								</span>
+							{/if}
 							{#if r.status === 'rejected'}
 								<!-- Turned down: said in words, since it is left out of what is published; the mark is then its
 								     colour alone, so the status is read once. -->

@@ -17,7 +17,8 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Table } from 'apache-arrow';
 import type { CommitShape, GeometryUpdate, EngineContext, Tool } from './engine/index.ts';
-import { DEFAULT_LAYER_COLOUR, LayerStore, buildBatchTable } from './engine/index.ts';
+import { DEFAULT_LAYER_COLOUR, buildBatchTable, type ValueLook } from './engine/index.ts';
+import { labelLook, onPicture, unseen, type ClassLook } from './label-look.svelte.ts';
 import type { LabelDelta, LabelOp, LabelOutcome, Selection } from '@workbench/labeling/types';
 import { canonicalShapeType, engineToolsFor } from '@workbench/labeling/shape-types';
 import { PRODUCERS } from '@workbench/labeling/producers';
@@ -186,7 +187,40 @@ export interface ClassPicker {
 	reason: 'drawn' | 'relabel';
 }
 
-const STRING_FIELD_CANDIDATES = ['label', 'status', 'source', 'group', 'reviewer'];
+/** The columns the layers may be grouped by, where the table holds them. */
+const LAYER_COLUMNS = ['label', 'status', 'source', 'group', 'reviewer'];
+
+/** What `row` holds in a column the layers are grouped by: the layer it is in. */
+function layerOf(row: AnnoRow | InsertRow, column: string): string {
+	const value = (row as unknown as Record<string, unknown>)[column];
+	return typeof value === 'string' ? value : '';
+}
+
+/** What a person set of a layer: a class's look (`label-look.svelte.ts`), and whether it is hidden. */
+interface LayerLook extends ClassLook {
+	readonly hidden?: boolean;
+}
+
+/** A layer's look as the drawing layer is told it. */
+const valueLook = ({ colour, ...look }: LayerLook): ValueLook => ({
+	...look,
+	colour: colour === undefined ? undefined : hexToNum(colour),
+});
+
+/** A layer as the side panel lists it: the annotations holding one value of the column they are grouped by. */
+export interface LayerRow extends Required<Omit<LayerLook, 'colour'>> {
+	readonly name: string;
+	readonly count: number;
+	/** Whether the picture draws any of them, or would: only then may it be hidden, or have an opacity. */
+	readonly drawn: boolean;
+	/** The colours its shapes are drawn in (`#rrggbb`): its own, or each of their classes'. */
+	readonly colours: readonly string[];
+	/** Whether the person gave it a colour or an opacity. */
+	readonly changed: boolean;
+}
+
+/** The least opacity a layer is given: the eye is what hides one. */
+const LEAST_OPACITY = 0.1;
 
 /** Names in the reader's order, as `localeCompare` orders them. Made when the module loads: the first comparison of a
  *  page loads the locale's collation, about 5 ms, which would otherwise fall in the task that hands an item's rows to
@@ -351,11 +385,12 @@ export class AnnotatorController implements Zoomable {
 	// contrast lift to trace at all, and that lift must not survive into anyone's annotations.
 	imageAdjust = $state<ImageAdjust>({ ...NEUTRAL_ADJUST });
 
-	// ── layer grouping (mirrored from LayerStore) ──
-	readonly layers = new LayerStore();
+	/** The column the layers are grouped by. */
 	groupByColumn = $state('label');
-	readonly hiddenGroups = new SvelteSet<string>();
-	readonly groupColors = new SvelteMap<string, number>();
+	/** What the person set of the layers of another column than Label, for as long as they are grouped by it. */
+	private readonly _layerLooks = new SvelteMap<string, LayerLook>();
+	/** The project the open item is of, under which the person's looks of its classes are kept (`label-look.svelte.ts`). */
+	private _project = $state('');
 
 	// Local field overlay for sidebar/list display, keyed `${index}:${field}` (the
 	// canvas is updated separately via the layer's setFieldOverride). SvelteMap ⇒ edits
@@ -410,11 +445,6 @@ export class AnnotatorController implements Zoomable {
 		return this._layer ? moveLayer(url, this._layer) : readLayer(url);
 	}
 
-	constructor() {
-		this.layers.on(() => this._pullLayers());
-		this._pullLayers();
-	}
-
 	// ── derived views the layout reads ──
 
 	/** String columns available to group by. */
@@ -422,7 +452,7 @@ export class AnnotatorController implements Zoomable {
 		const t = this.table;
 		if (!t) return [];
 		const names = new Set(t.schema.fields.map((f) => f.name));
-		return STRING_FIELD_CANDIDATES.filter((c) => names.has(c));
+		return LAYER_COLUMNS.filter((c) => names.has(c));
 	});
 
 	/** The rows `rows` is projected from, kept across tables that only grew. */
@@ -451,17 +481,92 @@ export class AnnotatorController implements Zoomable {
 		return gone === null ? projected : projected.filter((r) => !gone.has(r.id));
 	});
 
-	/** Distinct groups for the current group-by column, with counts: a track counts once, not once per keyframe. */
-	readonly groups = $derived.by<{ name: string; count: number }[]>(() => {
-		const col = this.groupByColumn;
-		const counts = new Map<string, number>();
+	/** Each layer's annotations, by name: how many (a track counts once, not once per keyframe), of which classes, and of
+	 *  which the ones the picture draws. */
+	private readonly _layerRows = $derived.by(() => {
+		const column = this.groupByColumn;
+		const layers = new Map<string, { count: number; classes: Set<string>; drawn: Set<string> }>();
+		const layerAt = (name: string) => {
+			const layer = layers.get(name) ?? { count: 0, classes: new Set(), drawn: new Set() };
+			layers.set(name, layer);
+			return layer;
+		};
+		// Every class of the project, held by the item or not: its colour is chosen before the first shape of it is drawn.
+		if (column === 'label' && this.table !== null)
+			for (const { name, tools } of this.classDefs) {
+				const layer = layerAt(name);
+				layer.classes.add(name);
+				if (this.ctx !== null && (tools.length === 0 || tools.some(onPicture)))
+					layer.drawn.add(name);
+			}
 		for (const r of this.shapes) {
-			const key = (r as unknown as Record<string, string>)[col] ?? '';
-			counts.set(key, (counts.get(key) ?? 0) + 1);
+			const layer = layerAt(layerOf(r, column));
+			layer.count += 1;
+			layer.classes.add(r.label);
+			if (onPicture(r.shape)) layer.drawn.add(r.label);
 		}
-		return [...counts.entries()]
-			.map(([name, count]) => ({ name, count }))
-			.sort((a, b) => byName(a.name, b.name));
+		return [...layers].sort(([a], [b]) => byName(a, b));
+	});
+
+	/** The layers, as the person sees them. */
+	readonly layers = $derived.by<LayerRow[]>(() => {
+		const byClass = this.groupByColumn === 'label';
+		const looks: ReadonlyMap<string, LayerLook> = byClass
+			? labelLook.classes(this._project)
+			: this._layerLooks;
+		const hiddenClasses = labelLook.hidden(this._project);
+		return this._layerRows.map(([name, { count, classes, drawn }]) => {
+			const { colour, opacity, hidden = false } = looks.get(name) ?? {};
+			const colours = [...classes].map(
+				(label) => this.classColour.get(label) ?? numToHex(DEFAULT_LAYER_COLOUR),
+			);
+			return {
+				name,
+				count,
+				drawn: drawn.size > 0,
+				hidden: drawn.size > 0 && (byClass ? hiddenClasses.has(name) : hidden),
+				colours: colour === undefined ? [...new Set(colours)] : [colour],
+				opacity: opacity ?? 1,
+				changed: colour !== undefined || opacity !== undefined,
+			};
+		});
+	});
+
+	/** The hidden classes of the item's shapes while the layers are grouped by another column, whose list does not name
+	 *  them. */
+	readonly hiddenClasses = $derived.by<string[]>(() => {
+		if (this.groupByColumn === 'label') return [];
+		const hidden = labelLook.hidden(this._project);
+		const held = new Set(this._layerRows.flatMap(([, { drawn }]) => [...drawn]));
+		return [...held].filter((label) => hidden.has(label)).sort(byName);
+	});
+
+	/** The item's shapes the person has left out of the picture, by the rows they are listed as: those of a hidden class,
+	 *  in a hidden layer, or of which the look leaves nothing to see, but the ones selected; and the tracks hidden each by
+	 *  its own eye. */
+	readonly hiddenShapes = $derived.by<ReadonlySet<number>>(() => {
+		const column = this.groupByColumn;
+		const classes = labelLook.hidden(this._project);
+		const layers = new Set(
+			[...this._layerLooks].flatMap(([name, { hidden }]) => (hidden ? name : [])),
+		);
+		const look = labelLook.look;
+		// A track is listed as its first keyframe, and selected as the one that stands for it at the playhead.
+		const selected = new Set(this.selectedSet);
+		for (const { keyframes } of this.tracks) {
+			const [first] = keyframes;
+			if (first && keyframes.some((k) => selected.has(k.index))) selected.add(first.index);
+		}
+		const leftOut = (r: AnnoRow): boolean =>
+			classes.has(r.label) || layers.has(layerOf(r, column)) || unseen(r.shape, look);
+		return new Set(
+			this.shapes.flatMap((r) =>
+				onPicture(r.shape) &&
+				(this.hiddenTracks.has(r.group) || (!selected.has(r.index) && leftOut(r)))
+					? r.index
+					: [],
+			),
+		);
 	});
 
 	/** The currently selected row (single selection), overlay-aware. */
@@ -578,8 +683,9 @@ export class AnnotatorController implements Zoomable {
 	classDefs = $state.raw<ClassDef[]>([]);
 	/** Whether the ontology accepts an item with no annotation (`allow_empty`). */
 	allowEmpty = $state(false);
-	/** Each class's colour, its own or the palette's: the canvas's shapes, the picker and the lists draw with it. */
-	readonly classColour = $derived(classColours(this.classDefs));
+	/** Each class's colour, the one the person chose for it, its own or the palette's: the canvas's shapes, the picker
+	 *  and the lists draw with it. */
+	readonly classColour = $derived(classColours(this.classDefs, labelLook.classes(this._project)));
 	/** A region may stay unlabelled only on a canvas whose ontology names no class; the submit refuses one otherwise
 	 *  (`submitBlockers`, and the annotator's own check). */
 	readonly allowsUnlabelled = $derived(this.classDefs.length === 0);
@@ -1023,7 +1129,7 @@ export class AnnotatorController implements Zoomable {
 			img.onViewportChange = prev;
 		};
 		this.scale = img.scale;
-		this._syncLayerConfig();
+		this._syncLayers();
 		this._syncTracks();
 	}
 
@@ -1429,6 +1535,7 @@ export class AnnotatorController implements Zoomable {
 		});
 		this._remove(id);
 		if (this.selectedIndex === i) this.select(null);
+		this._outcomeOver();
 		return true;
 	}
 
@@ -1620,7 +1727,57 @@ export class AnnotatorController implements Zoomable {
 		if (!this.editing) return rows.map(() => -1);
 		for (const row of rows)
 			this._pushUndo({ kind: 'presence', id: row.id, row, links: [], present: true });
-		return this._appendRows(rows);
+		const indices = this._appendRows(rows);
+		this._reveal(rows, []);
+		return indices;
+	}
+
+	/** Show the shapes just drawn or put back, and those just given another class, group or kind (`edits`), where a hidden
+	 *  class, layer or kind of shape, or a part switched off, would leave them out of the picture: what a person works on
+	 *  does not vanish under their hands. A row whose status or source changed is not: hiding what is kept is a way to work
+	 *  through the rest. */
+	private _reveal(
+		rows: readonly InsertRow[],
+		edits: readonly { id: string; field: string; value: string }[],
+	): void {
+		const drawn = rows.filter((row) => onPicture(row.shape_type));
+		const given = (field: string) =>
+			edits.filter((e) => e.field === field && onPicture(this._shapeOf(e.id))).map((e) => e.value);
+		this.showClasses([...drawn.map((row) => row.label), ...given('label')]);
+		const layers = drawn.map((row) => layerOf(row, this.groupByColumn));
+		if (this.groupByColumn === 'group') layers.push(...given('group'));
+		for (const name of new Set(layers))
+			if (this._layerLooks.get(name)?.hidden) this.toggleLayer(name);
+		for (const shape of new Set([...drawn.map((row) => row.shape_type), ...given('shape_type')]))
+			labelLook.show(shape);
+	}
+
+	/** The kind of shape the row of an id is now; empty where there is none. */
+	private _shapeOf(id: string): string {
+		const index = this._indexOf(id);
+		if (this.table === null || index === undefined) return '';
+		return effectiveField(this.table, this._overrides, 'shape_type', index) ?? '';
+	}
+
+	/** Show what undoing or redoing `op` put on the item, or gave another class or shape. */
+	private _revealFrom(op: UndoOp, direction: 'undo' | 'redo'): void {
+		const steps = leaves(op, direction);
+		this._reveal(
+			steps.flatMap((step) =>
+				step.kind === 'presence' && step.present === (direction === 'redo') ? [step.row] : [],
+			),
+			steps.flatMap((step) =>
+				step.kind === 'field'
+					? [
+							{
+								id: step.id,
+								field: step.field,
+								value: direction === 'undo' ? step.before : step.after,
+							},
+						]
+					: [],
+			),
+		);
 	}
 
 	/** Append a drawn row, off the undo stack: the one append an edit, an undo and a pending edit put back share. */
@@ -1732,6 +1889,7 @@ export class AnnotatorController implements Zoomable {
 			this._setField(index, field, value);
 			if (field === 'text') this._remapChildSpans(id, before, value);
 		});
+		this._reveal([], [{ id, field, value }]);
 		return true;
 	}
 
@@ -2205,6 +2363,8 @@ export class AnnotatorController implements Zoomable {
 		}
 		this._redo = [...this._redo, op];
 		this.edits += 1;
+		this._revealFrom(op, 'undo');
+		this._outcomeOver();
 	}
 
 	/** Re-apply the last undone action, refused as an undo is when the item changed under it since. */
@@ -2232,6 +2392,14 @@ export class AnnotatorController implements Zoomable {
 		}
 		this._undo = [...this._undo, op];
 		this.edits += 1;
+		this._revealFrom(op, 'redo');
+		this._outcomeOver();
+	}
+
+	/** What an edit did ("Labeled “letter”") is no longer said once that edit was undone or its shape removed; a refusal
+	 *  stays said. */
+	private _outcomeOver(): void {
+		if (this.notice?.tone === 'success') this.notice = null;
 	}
 
 	/** Why `op` would put more new shapes in one save than a save takes, judged before it is applied (drawing thousands
@@ -3201,8 +3369,9 @@ export class AnnotatorController implements Zoomable {
 		return lost;
 	}
 
-	/** Take the open task's rules from its captured ontology. */
-	configure(ontology: TaskOntology | undefined): void {
+	/** Take the open task's rules from its captured ontology, and how the person sees its project's classes. */
+	configure(ontology: TaskOntology | undefined, project = ''): void {
+		this._project = project;
 		const classes = ontology?.classes ?? [];
 		this.allowedShapeTypes = ontologyTools(ontology);
 		const [output] = this.brushOutputs;
@@ -3232,8 +3401,8 @@ export class AnnotatorController implements Zoomable {
 			required: c.required,
 		}));
 		this.allowEmpty = ontology?.allow_empty ?? false;
-		// The shapes are coloured by their class (the layers group by `label`), each class its own colour.
-		for (const [name, hex] of this.classColour) this.layers.setColor(name, hexToNum(hex));
+		// The shapes are coloured by their class: the layers group by `label` as the canvas opens.
+		this.setGroupBy('label');
 	}
 
 	/** Drop every pending local edit (after a flush or a conflict reload), the field edits and the rows projected under
@@ -4174,23 +4343,47 @@ export class AnnotatorController implements Zoomable {
 	}
 
 	// ── layers ──
+	/** Group the layers by `column`. What is set of a class is the project's and stays; what is set of a layer of any other
+	 *  column goes with it. */
 	setGroupBy(column: string): void {
-		this.layers.setGroupBy(column);
 		this.groupByColumn = column;
+		this._layerLooks.clear();
+		this._syncLayers();
 	}
-	toggleGroupVisible(group: string): void {
-		this.layers.toggleVisibility(group);
-		this.ctx?.shapes.setGroupVisible(group, !this.layers.isHidden(group));
+	/** Hide layer `name`, or show it again. */
+	toggleLayer(name: string): void {
+		if (this.groupByColumn === 'label')
+			labelLook.setHidden(this._project, name, !labelLook.hidden(this._project).has(name));
+		else {
+			const look = this._layerLooks.get(name);
+			this._layerLooks.set(name, { ...look, hidden: !look?.hidden });
+		}
+		this._syncLayers();
 	}
-	setGroupColor(group: string, hex: string): void {
-		this.layers.setColor(group, hexToNum(hex));
+	/** Show the hidden ones of the classes `names`. */
+	showClasses(names: readonly string[]): void {
+		const hidden = labelLook.hidden(this._project);
+		const shown = new Set(names.filter((name) => hidden.has(name)));
+		if (shown.size === 0) return;
+		for (const name of shown) labelLook.setHidden(this._project, name, false);
+		this._syncLayers();
 	}
-	isHidden(group: string): boolean {
-		return this.hiddenGroups.has(group);
-	}
-	groupColorHex(group: string): string {
-		const n = this.groupColors.get(group);
-		return numToHex(n ?? DEFAULT_LAYER_COLOUR);
+	/** Draw layer `name` in a colour (`#rrggbb`) or at an opacity (0 to 1, a share of what each part of its shapes is drawn
+	 *  at); null: as it is by itself. A class's own colour, or all of the opacity, is nothing of the person's to keep. */
+	setLayerLook(name: string, change: ClassLook | null): void {
+		const byClass = this.groupByColumn === 'label';
+		const layer = this._layerLooks.get(name);
+		const held = byClass ? labelLook.classes(this._project).get(name) : layer;
+		const { colour, opacity = 1 } = change === null ? {} : { ...held, ...change };
+		const own = byClass ? classColours(this.classDefs).get(name) : undefined;
+		const look: ClassLook = {
+			...(colour === undefined || colour === own ? {} : { colour }),
+			...(opacity === 1 ? {} : { opacity: Math.max(LEAST_OPACITY, opacity) }),
+		};
+		if (byClass)
+			labelLook.setClass(this._project, name, Object.keys(look).length > 0 ? look : null);
+		else this._layerLooks.set(name, { ...look, hidden: layer?.hidden ?? false });
+		this._syncLayers();
 	}
 
 	// ── internals ──
@@ -4198,22 +4391,21 @@ export class AnnotatorController implements Zoomable {
 		this.selectedSet.clear();
 		for (const i of set) this.selectedSet.add(i);
 	}
-	private _pullLayers(): void {
-		this.groupByColumn = this.layers.groupByColumn;
-		this.hiddenGroups.clear();
-		for (const g of this.layers.hiddenGroups) this.hiddenGroups.add(g);
-		this.groupColors.clear();
-		for (const [k, v] of this.layers.groupColors) this.groupColors.set(k, v);
-		this._syncLayerConfig();
-	}
-	private _syncLayerConfig(): void {
-		const labels = this.ctx?.shapes;
-		if (!labels) return;
-		labels.setLayerConfig({
-			hiddenGroups: this.layers.hiddenGroups,
-			groupByColumn: this.layers.groupByColumn,
-			groupColors: this.layers.groupColors,
-		});
-		labels.sync();
+	/** Draw the item's rows by what is set of their classes, and of the layers they are grouped by. */
+	private _syncLayers(): void {
+		const chosen = labelLook.classes(this._project);
+		const hidden = labelLook.hidden(this._project);
+		const classes = new Map<string, ValueLook>();
+		for (const name of new Set([...this.classColour.keys(), ...chosen.keys(), ...hidden]))
+			classes.set(
+				name,
+				valueLook({
+					hidden: hidden.has(name),
+					colour: this.classColour.get(name),
+					opacity: chosen.get(name)?.opacity,
+				}),
+			);
+		const layers = new Map([...this._layerLooks].map(([name, look]) => [name, valueLook(look)]));
+		this.ctx?.shapes.setLayerConfig({ classes, column: this.groupByColumn, layers });
 	}
 }

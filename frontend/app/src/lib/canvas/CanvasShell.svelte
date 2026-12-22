@@ -31,6 +31,7 @@
 	import CanvasToolbar from './CanvasToolbar.svelte';
 	import ClassificationBar from './ClassificationBar.svelte';
 	import ClassPicker from './ClassPicker.svelte';
+	import CornerCount from './CornerCount.svelte';
 	import TaskPanel from './TaskPanel.svelte';
 	import {
 		ANNOTATION_KEYS,
@@ -41,6 +42,7 @@
 		WORK_KEYS,
 		canvasShortcuts,
 	} from './canvas-keys.ts';
+	import { controlTakes } from '#lib/shell/key-owner.ts';
 	import { pressed as isKey, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import TemporalCanvas from './temporal/TemporalCanvas.svelte';
 	import TextCanvas from './text/TextCanvas.svelte';
@@ -132,7 +134,7 @@
 	// The task's captured ontology, read once with the task: the rail offers no tool the task will refuse, the inspector
 	// its relations, tag choices, attributes and transcription per class; the submit still enforces it. Read untracked,
 	// once: the page remounts this shell per task.
-	controller.configure(untrack(() => task.ontology));
+	untrack(() => controller.configure(task.ontology, task.project_id));
 	controller.suggested = untrack(() => suggestedTags(task));
 	// Read once: the page remounts this shell per item, and the words belong to the arrival alone.
 	const arrived = untrack(() => arrival);
@@ -353,11 +355,13 @@
 		untrack(() => (reading += 1));
 	});
 	const count = $derived(controller.rows.length);
-	/** How many annotations the picture holds, over its corner: a plain count, never a sentence (the work's state and
-	 *  the canvas's outcomes are the status bar's). */
-	const countText = $derived(
-		controller.opening === 'loading' ? 'Loading…' : `${count} annotation${count === 1 ? '' : 's'}`,
-	);
+	/** How many annotations the picture holds, and how many of them it leaves out (`hiddenShapes`), over its corner: plain
+	 *  counts, never a sentence (the work's state and the canvas's outcomes are the status bar's). */
+	const countText = $derived.by(() => {
+		if (controller.opening === 'loading') return 'Loading…';
+		const hidden = controller.hiddenShapes.size;
+		return `${count} annotation${count === 1 ? '' : 's'}${hidden > 0 ? ` · ${hidden} hidden` : ''}`;
+	});
 
 	$effect(() =>
 		onsaid({
@@ -520,13 +524,12 @@
 				: 'Arrow keys move the cursor; Space presses there. Enter finishes a polygon, Escape cancels.',
 	);
 
+	/** Whether the key pressed is a control's or of what stands open, judged as it comes down: an Escape has closed what was
+	 *  open by the time it is answered here. */
+	let taken = false;
+
 	function onKeydown(e: KeyboardEvent): void {
 		const el = e.target as HTMLElement | null;
-		// Escape lets go of text selected in a line too, so no later class key makes a span of it.
-		if (isKey(e, ANNOTATION_KEYS.letGo)) {
-			controller.textSelection = null;
-			window.getSelection()?.removeAllRanges();
-		}
 		// Ctrl+S saves from anywhere on the page, a transcription being typed included; every other key in a field is
 		// the field's (its own undo, its letters).
 		if (isKey(e, WORK_KEYS.save)) {
@@ -536,11 +539,12 @@
 		}
 		// Nothing under the open sheet of shortcuts acts on a key read there.
 		if (shortcuts.open) return;
-		if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
-		// An open list's keys are its own (its arrows, the letters that pick an option); a closed select's, and a switch's
-		// between a few choices, only the arrows, so B draws a box right after a grouping was picked.
-		if (el?.closest('[role="combobox"][aria-expanded="true"], [role="listbox"]')) return;
-		if (e.key.startsWith('Arrow') && el?.closest('[role="combobox"], [role="radiogroup"]')) return;
+		if (taken) return;
+		// Escape lets go of text selected in a line too, so no later class key makes a span of it.
+		if (isKey(e, ANNOTATION_KEYS.letGo)) {
+			controller.textSelection = null;
+			window.getSelection()?.removeAllRanges();
+		}
 		const k = e.key.toLowerCase();
 		// Shift+A, Shift+F and Shift+R judge the whole item (the side panel's review keys, `REVIEW_KEYS`), not one annotation.
 		if (Object.values(REVIEW_KEYS).some((key) => isKey(e, key))) return;
@@ -664,6 +668,7 @@
 </script>
 
 <svelte:window
+	onkeydowncapture={(e) => (taken = controlTakes(e, controller.picker !== null))}
 	onkeydown={onKeydown}
 	onfocus={() => controller.returned()}
 	onpagehide={pageHidden}
@@ -781,11 +786,9 @@
 			{#if pickerAnchor}
 				<ClassPicker {controller} anchor={pickerAnchor} onclose={refocus} />
 			{/if}
-			<span
-				hidden={media.kind !== 'image' || controller.opening === 'failed'}
-				class="bg-background/80 text-muted-foreground pointer-events-none absolute bottom-2 left-2 z-10 rounded-xs px-1.5 py-0.5 text-xs tabular-nums shadow-sm backdrop-blur"
-				data-testid="annotate-count">{countText}</span
-			>
+			{#if media.kind === 'image' && controller.opening !== 'failed'}
+				<CornerCount text={countText} data-testid="annotate-count" />
+			{/if}
 			<TaskStreamNav {stream} label={walk.label} />
 			{#if media.kind === 'image'}
 				<ZoomControls target={controller} />
@@ -834,7 +837,7 @@
 					{@render viewer()}
 				{/snippet}
 				{#snippet right()}
-					<AnnotationSidebar {controller} head={taskPanel} />
+					<AnnotationSidebar {controller} people={task.people} head={taskPanel} />
 				{/snippet}
 			</ResizableSplit>
 		</div>

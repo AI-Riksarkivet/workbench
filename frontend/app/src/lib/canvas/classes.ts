@@ -56,11 +56,17 @@ export function regionClasses(classes: readonly ClassDef[]): ClassDef[] {
 	);
 }
 
-/** Each class's colour: its own, else the palette's at its place among the classes. */
-export function classColours(classes: readonly ClassDef[]): Map<string, string> {
-	return new Map(
+/** Each class's colour: the one the person chose for it (`label-look.svelte.ts`), else its own, else the palette's at its
+ *  place among the classes. A label the ontology names no class for has a colour once one was chosen for it. */
+export function classColours(
+	classes: readonly ClassDef[],
+	chosen: ReadonlyMap<string, { readonly colour?: string }> = new Map(),
+): Map<string, string> {
+	const colours = new Map(
 		classes.map((c, i) => [c.name, c.colour ?? PALETTE[i % PALETTE.length] ?? '#636363']),
 	);
+	for (const [name, { colour }] of chosen) if (colour !== undefined) colours.set(name, colour);
+	return colours;
 }
 
 /** One row as the submit check reads it. */

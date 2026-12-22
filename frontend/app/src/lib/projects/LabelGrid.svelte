@@ -48,6 +48,7 @@
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
 	import { classColours, SETTLES_PROPOSALS, unsettledProposals } from '#lib/canvas/classes.ts';
+	import { labelLook } from '#lib/canvas/label-look.svelte.ts';
 	import { keyIsTaken } from '#lib/shell/key-owner.ts';
 	import { proposalsOf } from '#lib/canvas/proposal-rows.ts';
 	import {
@@ -227,6 +228,7 @@
 					tools: c.tools ?? [],
 					required: c.required ?? false,
 				})),
+				labelLook.classes(projectId),
 			),
 		),
 	);

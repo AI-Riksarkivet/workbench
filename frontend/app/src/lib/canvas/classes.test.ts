@@ -35,9 +35,19 @@ describe('the classes a region may take', () => {
 		expect(regionClasses(ONTOLOGY).map((x) => x.name)).toEqual(['seal', 'line', 'any']);
 	});
 
-	it('take their own colour, else the palette’s at their place', () => {
-		const colours = classColours([c('a', [], { colour: '#123456' }), c('b')]);
-		expect([colours.get('a'), colours.get('b')]).toEqual(['#123456', '#3182bd']);
+	it('take the colour a person chose for them, else their own, else the palette’s at their place', () => {
+		const classes = [c('a', [], { colour: '#123456' }), c('b'), c('c', [], { colour: '#654321' })];
+		const chosen = new Map([
+			['c', { colour: '#abcdef' }],
+			['b', { opacity: 0.5 }],
+			['unnamed', { colour: '#00ff00' }],
+		]);
+		expect([...classColours(classes, chosen)]).toEqual([
+			['a', '#123456'],
+			['b', '#3182bd'],
+			['c', '#abcdef'],
+			['unnamed', '#00ff00'],
+		]);
 	});
 });
 

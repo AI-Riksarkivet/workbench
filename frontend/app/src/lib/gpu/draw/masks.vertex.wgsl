@@ -14,8 +14,10 @@
 	let clip = vec4f(at.x / view.resolution.x * 2.0 - 1.0, 1.0 - at.y / view.resolution.y * 2.0, 0.0, 1.0);
 	let origin = vec2f(f32(record.at & 0xffffu), f32(record.at >> 16u));
 	let size = vec2f(f32(record.size & 0xffffu), f32(record.size >> 16u));
-	let rgb = rowColour(style);
+	let own = rowColour(style);
+	// Selected or under the pointer it is at least as strong as by default, however faint a mask is.
+	let strength = select(sh.maskAlpha, max(sh.maskAlpha, sh.leastMaskAlpha), (flags & 6u) != 0u);
 	// Dimmed: the place a dragged mask left.
-	let alpha = select(sh.maskAlpha, sh.maskAlpha * sh.dimAlpha, (flags & 16u) != 0u);
-	return Out(clip, origin + corner * size, origin + vec2f(0.5), origin + size - vec2f(0.5), record.page, vec4f(rgb, alpha));
+	let alpha = own.a * select(strength, strength * sh.dimAlpha, (flags & 16u) != 0u);
+	return Out(clip, origin + corner * size, origin + vec2f(0.5), origin + size - vec2f(0.5), record.page, vec4f(own.rgb, alpha));
 }

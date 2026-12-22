@@ -17,6 +17,7 @@
 	import NameChips from './NameChips.svelte';
 	import { chipWidth } from './chip-width.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
+	import { labelLook, styleOf } from './label-look.svelte.ts';
 	import { nextTask } from '#lib/next-task.ts';
 
 	let {
@@ -95,6 +96,12 @@
 		layer.sync();
 	});
 
+	// The item's own shapes follow the person's look; the compared version's keep theirs, by which they are told apart.
+	$effect(() => {
+		const style = styleOf(labelLook.look);
+		labelLayer?.setStyle(style);
+	});
+
 	/** Over the picture: the shapes, then the tools; a drag pans only while the pan tool is chosen. */
 	function onready({ image, meter, picture }: ImageStageContext): () => void {
 		const compared = new AnnotationLayer(image, picture, {
@@ -106,7 +113,7 @@
 		compared.meterName = 'compared';
 		compared.setViewport(image.getViewportBounds());
 		ghost = compared;
-		const shapes = new AnnotationLayer(image, picture);
+		const shapes = new AnnotationLayer(image, picture, { style: styleOf(labelLook.look) });
 		shapes.meter = meter;
 		shapes.opening = meter ? perfOpen(meter.name) : null;
 		const im = new InteractionManager(image, picture, shapes);
@@ -197,7 +204,7 @@
 	}}
 >
 	<NameChips
-		{chips}
+		chips={labelLook.look.names ? chips : []}
 		zoom={view.zoom}
 		panX={view.panX}
 		panY={view.panY}

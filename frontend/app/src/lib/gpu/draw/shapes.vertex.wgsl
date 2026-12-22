@@ -6,13 +6,14 @@
 	let xs = array<f32, 6>(-1.0, 1.0, -1.0, -1.0, 1.0, 1.0);
 	let ys = array<f32, 6>(-1.0, -1.0, 1.0, 1.0, -1.0, 1.0);
 	var kind = record.packed & 0xffu;
-	let none = Out(vec4f(2.0, 2.0, 0.0, 1.0), 0u, 0u, vec2f(0.0), vec2f(0.0), vec2f(1.0, 0.0), vec2f(0.0), vec4f(0.0), vec3f(0.0));
+	let none = Out(vec4f(2.0, 2.0, 0.0, 1.0), 0u, 0u, vec2f(0.0), vec2f(0.0), vec2f(1.0, 0.0), vec2f(0.0), vec4f(0.0), vec4f(0.0));
 	let dpr = view.resolution.x / view.size.x;
 	var colour = sh.linkColour;
 	var halfWidth = sh.linkPx * 0.5 * dpr;
 	var extent = vec2f(sh.headLength, sh.headHalf) * dpr;
 	var fillAlpha = sh.fillAlpha;
 	var halo = 0.0;
+	var haloAlpha = sh.halo.a;
 	// A box's centre and half size, and its turn.
 	var centre = record.p0;
 	var half = record.p1;
@@ -51,16 +52,22 @@
 		if ((flags & 1u) != 0u || (!stretch && (((flags & 32u) != 0u && !fromDelta) || (flags & 64u) != 0u))) {
 			return none;
 		}
-		colour = vec4f(rowColour(style), sh.strokeAlpha);
+		let own = rowColour(style);
+		let worked = (flags & 6u) != 0u;
+		// Under the pointer it is at least as strong as by default, however faint the outlines are.
+		colour = vec4f(own.rgb, own.a * select(sh.strokeAlpha, max(sh.strokeAlpha, sh.leastStrokeAlpha), worked));
+		fillAlpha = fillAlpha * own.a;
 		halfWidth = sh.strokePx * 0.5 * dpr;
 		extent = vec2f(0.0);
 		// A model's proposal: a thinner, lighter, opaque outline, edged each side by a dark halo, so it reads on a light
 		// picture (by its halo) and on a dark one (by its own colour). Each is kept at least a few device pixels wide, so
 		// it holds a contrast of three to one wherever its edge falls on the pixel grid.
 		if ((flags & 8u) != 0u) {
+			let seen = own.a * select(sh.proposalAlpha, 1.0, worked);
 			halfWidth = max(halfWidth * sh.proposalWidth, sh.proposalMinPx * 0.5);
-			colour = vec4f(mix(colour.rgb, vec3f(1.0), sh.proposalLight), 1.0);
+			colour = vec4f(mix(colour.rgb, vec3f(1.0), sh.proposalLight), seen);
 			halo = max(sh.haloPx * dpr, sh.haloMinPx);
+			haloAlpha = haloAlpha * seen;
 		}
 		// Selected: opaque and wider, so it reads above the shapes drawn after it.
 		if ((flags & 2u) != 0u) {
@@ -109,5 +116,5 @@
 		at = a + axis * (xs[corner] * (extent.x + pad)) + normal * (ys[corner] * (extent.y + pad));
 	}
 	let clip = vec4f(at.x / view.resolution.x * 2.0 - 1.0, 1.0 - at.y / view.resolution.y * 2.0, 0.0, 1.0);
-	return Out(clip, kind, index, a, b, axis, extent, colour, vec3f(halfWidth, fillAlpha, halo));
+	return Out(clip, kind, index, a, b, axis, extent, colour, vec4f(halfWidth, fillAlpha, halo, haloAlpha));
 }

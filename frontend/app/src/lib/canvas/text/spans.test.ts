@@ -15,6 +15,7 @@ const row = (over: Partial<AnnoRow>): AnnoRow => ({
 	group: '',
 	text: '',
 	source: 'human',
+	reviewer: '',
 	confidence: null,
 	modelVersion: null,
 	autoAccepted: false,

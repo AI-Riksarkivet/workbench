@@ -273,10 +273,9 @@ export class InteractionManager {
 
 		this.selectedIndex = index;
 
-		// Attach editor only in edit mode
-		if (index !== null && this._editMode) this.attachEditor(index);
-
+		// Before its handles: a shape the person left out is drawn, and takes them, once it is selected.
 		this.shapes.highlightSet(this.selectedSet);
+		if (index !== null && this._editMode) this.attachEditor(index);
 		this.onSelect?.(index);
 	}
 
@@ -321,8 +320,8 @@ export class InteractionManager {
 		if (this.activeEditor?.isDragging()) return;
 		this.activeEditor?.detach();
 		this.activeEditor = null;
-		if (this.selectedIndex !== null && this._editMode) this.attachEditor(this.selectedIndex);
 		this.shapes.highlightSet(this.selectedSet);
+		if (this.selectedIndex !== null && this._editMode) this.attachEditor(this.selectedIndex);
 	}
 
 	getSelectedIndex(): number | null {

@@ -6,6 +6,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import { StatusMark } from '@ui-kit/core/status-mark';
 	import * as ToggleGroup from '@ui-kit/core/toggle-group';
+	import type { People } from '#lib/api/projects.types.ts';
 	import { STATUS_MEANING, statusTone, statusWord } from './statusStyle.ts';
 	import AnnotationDetail from './AnnotationDetail.svelte';
 	import AnnotationList from './AnnotationList.svelte';
@@ -15,7 +16,16 @@
 	import VersionHistoryPanel from './VersionHistoryPanel.svelte';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
-	let { controller, head }: { controller: AnnotatorController; head?: Snippet } = $props();
+	let {
+		controller,
+		head,
+		people,
+	}: {
+		controller: AnnotatorController;
+		head?: Snippet;
+		/** The names of the people the item names. */
+		people?: People;
+	} = $props();
 
 	// browse mode when nothing is selected: compact list vs full sortable table
 	let view = $state<'list' | 'table'>('list');
@@ -116,7 +126,7 @@
 
 	<!-- Never less than its sections' own headings, so the Layers and the History are always there to open. -->
 	<div class="max-h-[40%] min-h-19 shrink-[8] overflow-y-auto">
-		<LayerPanel {controller} />
+		<LayerPanel {controller} {people} />
 		<VersionHistoryPanel {controller} />
 	</div>
 </aside>

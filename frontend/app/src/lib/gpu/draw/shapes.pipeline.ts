@@ -25,6 +25,11 @@
  * A selected or hovered row (`style.ts`) is drawn in the highlight colour by each of the three (`shapes-row.wgsl`), and a
  * selected outline opaque and wider: hovering and selecting write the row's 8 bytes of style and nothing else. A dimmed
  * row (the place a dragged shape left) is drawn by each at a share of its alpha.
+ *
+ * How strongly each part is drawn (the outlines, the fills, the masks) is the look's uniform, 0 for a part switched off,
+ * and a layer's own opacity the alpha byte of its rows' colour, which each of the three takes its share by. Neither
+ * makes what a person works on invisible: a selected outline stays opaque, and a hovered outline and a selected or
+ * hovered mask are drawn at `leastStrokeAlpha` and `leastMaskAlpha` at the least, whatever their layer's opacity.
  */
 import type { Program } from '#lib/gpu/core/pipelines.ts';
 import {
@@ -69,8 +74,9 @@ export const ShapeStyle = d.struct({
 	halo: d.vec4f,
 	/** An outline's width, in CSS pixels at every zoom. */
 	strokePx: d.f32,
-	/** An outline's alpha. */
+	/** An outline's alpha, and the least a hovered row's is drawn at. */
 	strokeAlpha: d.f32,
+	leastStrokeAlpha: d.f32,
 	/** A fill's alpha: a box's, a keypoint's and a polygon's. */
 	fillAlpha: d.f32,
 	/** A link's line's width, and its arrowhead's length and half width, in CSS pixels. */
@@ -87,8 +93,11 @@ export const ShapeStyle = d.struct({
 	proposalLight: d.f32,
 	haloPx: d.f32,
 	haloMinPx: d.f32,
-	/** A brush mask's alpha where it covers. */
+	/** A proposal's outline's alpha, and its halo's share of its own. */
+	proposalAlpha: d.f32,
+	/** A brush mask's alpha where it covers, and the least a selected or hovered row's is drawn at. */
 	maskAlpha: d.f32,
+	leastMaskAlpha: d.f32,
 	/** A selected outline's width, as a share of its own. */
 	selectWidth: d.f32,
 	/** A dimmed row's alpha, as a share of its own: its outline's, its fill's and its mask's. */
@@ -168,7 +177,7 @@ export const program: Program<ShapePipelines> = {
 		const headDistance = wgslFn([d.vec2f, d.vec2f], d.f32)(wgsl('gpu/draw/shapes-head'));
 		const rowColour = wgslFn(
 			[d.vec2u],
-			d.vec3f,
+			d.vec4f,
 		)(wgsl('gpu/draw/shapes-row')).$uses(bound(shapesLayout));
 		const offset = wgslFn([d.vec2u, d.vec2u, d.f32], d.f32)(wgsl('gpu/core/time-offset'));
 		const flat = {
@@ -179,7 +188,7 @@ export const program: Program<ShapePipelines> = {
 			axis: d.interpolate('flat', d.vec2f),
 			extent: d.interpolate('flat', d.vec2f),
 			colour: d.interpolate('flat', d.vec4f),
-			line: d.interpolate('flat', d.vec3f),
+			line: d.interpolate('flat', d.vec4f),
 		};
 		const vertex = vertexFn({
 			in: { vi: d.builtin.vertexIndex },
@@ -218,7 +227,7 @@ export const program: Program<ShapePipelines> = {
 		)(wgsl('gpu/draw/shapes-device')).$uses(bound(masksLayout));
 		const maskColour = wgslFn(
 			[d.vec2u],
-			d.vec3f,
+			d.vec4f,
 		)(wgsl('gpu/draw/shapes-row')).$uses(bound(masksLayout));
 		const maskIn = {
 			texel: d.vec2f,

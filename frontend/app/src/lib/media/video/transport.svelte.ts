@@ -81,8 +81,8 @@ export interface VideoTransport {
 	play(): void;
 	/** A gesture on the frame begins: playing stops on the frame shown. */
 	holdFrame(): void;
-	/** The element has read its media: the playhead opens at `seconds` (where the tab left it, or the part's start). */
-	open(seconds: number | null): void;
+	/** The element has read its media: the playhead opens at `seconds` (where the tab left it, or its part's start). */
+	open(seconds: number): void;
 	/** The element was paused or played: what is undone when it changes again. */
 	paused(paused: boolean): (() => void) | undefined;
 	/** The element's clock was sent somewhere, whoever sent it (its `seeking`). */
@@ -267,7 +267,7 @@ export class DecodedTransport implements VideoTransport {
 		el.pause();
 	}
 
-	open(seconds: number | null): void {
+	open(seconds: number): void {
 		// Playing already, it plays from where it was to open (`paused`).
 		if (this.#host.element()?.paused === false) return;
 		// Where the person stepped or sought to already stays: a jump still being reached puts the element's clock there
@@ -277,7 +277,7 @@ export class DecodedTransport implements VideoTransport {
 			if (this.#goingTo === null) this.#land(reached);
 			return;
 		}
-		this.#goTo(seconds ?? 0, this.player.seek(seconds ?? 0));
+		this.#goTo(seconds, this.player.seek(seconds));
 	}
 
 	paused(paused: boolean): (() => void) | undefined {
@@ -437,11 +437,11 @@ export class ElementTransport implements VideoTransport {
 		return Math.abs((this.#host.element()?.currentTime ?? 0) - held - INTO_FRAME) < INTO_FRAME / 2;
 	}
 
-	open(seconds: number | null): void {
+	open(seconds: number): void {
 		const el = this.#host.element();
 		// One opened after the app's decoder gave up opens on the frame that decoder was on (`metadata`). An element put at
 		// a moment before it read its media goes there by itself, unless it states less than that: it is asked again then.
-		if (this.#resumes || seconds === null || !el || el.currentTime === seconds) return;
+		if (this.#resumes || !el || el.currentTime === seconds) return;
 		seekThrough(el, seconds);
 	}
 

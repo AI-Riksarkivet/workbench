@@ -41,7 +41,7 @@
 	}
 	// The stroke over its halo over the fill, premultiplied: the halo covers what the ring holds past the stroke.
 	let s = stroke * in.colour.a;
-	let h = select(0.0, max(ring - stroke, 0.0) * sh.halo.a, halo > 0.0);
+	let h = select(0.0, max(ring - stroke, 0.0) * in.line.w, halo > 0.0);
 	let edge = s + h;
 	let alpha = edge + fill * (1.0 - edge);
 	let rgb = in.colour.rgb * s + sh.halo.rgb * h + in.colour.rgb * fill * (1.0 - edge);

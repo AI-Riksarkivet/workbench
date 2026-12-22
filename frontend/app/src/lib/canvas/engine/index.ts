@@ -36,7 +36,6 @@ export * from './editors/PolygonEditor.js';
 // ── Framework-agnostic state stores + Arrow batch construction ──
 // The local-first overlay of pending edits is the canvas's controller, not a store here.
 export * from './store/batch.js';
-export * from './store/LayerStore.js';
 
 // The public `Tool` is the tool-id union from ./types; the engine-internal `Tool`
 // *interface* in ./interaction/types is imported directly by tool classes, not re-exported.
