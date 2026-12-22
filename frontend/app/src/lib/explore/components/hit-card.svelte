@@ -2,6 +2,7 @@
 	import Facts from '#lib/explore/components/facts.svelte';
 	import SignedImage from '#lib/explore/components/signed-image.svelte';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
+	import { cardVariants } from '@ui-kit/core/card';
 	import { type Hit, viewForHit } from '@workbench/explorer-api';
 	import { chunkFrameUrl } from '#lib/explore/media.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
@@ -87,7 +88,7 @@
 			audioPreview.toggle({ key: rowKey, docId, start: clipStart, end: clipEnd });
 		}}
 		class={cn(
-			'focus-visible:ring-ring inline-flex size-6 items-center justify-center transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed',
+			'focus-visible:ring-ring inline-flex size-6 items-center justify-center rounded-sm transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed',
 			extra,
 			playing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
 			failed && 'group-hover:opacity-40',
@@ -126,30 +127,30 @@
 			type="button"
 			{onclick}
 			aria-pressed={active}
-			class={cn(
-				'bg-background flex h-full w-full flex-col overflow-hidden text-left transition-colors duration-(--duration-fast)',
-				'focus-visible:ring-ring outline-none focus-visible:ring-2',
-				active ? 'bg-secondary ring-primary ring-2' : 'hover:bg-accent',
-			)}
+			class={cardVariants({
+				interactive: true,
+				selected: active,
+				class: 'flex h-full w-full flex-col text-left',
+			})}
 		>
 			<div class="bg-muted relative aspect-video w-full overflow-hidden">
 				<RowPreview row={hit} class="h-full w-full object-cover object-top" />
 				{#if frame}
 					<SignedImage
 						src={frame}
-						class="border-background absolute right-0 bottom-0 h-10 w-16 border-t-2 border-l-2 object-cover object-top"
+						class="border-background absolute right-0 bottom-0 h-10 w-16 rounded-tl-xs border-t-2 border-l-2 object-cover object-top"
 					/>
 				{/if}
 				{#if time}
 					<span
-						class="absolute bottom-1.5 left-1.5 bg-black/70 px-1.5 py-0.5 text-[0.7rem] text-white tabular-nums"
+						class="absolute bottom-1.5 left-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-[0.7rem] text-white tabular-nums"
 					>
 						{fmtTime(time.start)}
 					</span>
 				{/if}
 			</div>
 			<div class="flex w-full flex-1 flex-col gap-1.5 p-3">
-				<span class="line-clamp-2 text-sm leading-snug">{title}</span>
+				<span class="line-clamp-2 text-sm leading-snug wrap-anywhere">{title}</span>
 				{@render matched('line-clamp-3 text-xs leading-relaxed')}
 				<span class="mt-auto flex min-w-0 flex-col gap-1 pt-1">
 					<Facts {facts} />
@@ -175,12 +176,12 @@
 				active ? 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]' : 'hover:bg-accent',
 			)}
 		>
-			<div class="bg-muted relative flex h-[60px] w-[88px] flex-none overflow-hidden">
+			<div class="bg-muted relative flex h-[60px] w-[88px] flex-none overflow-hidden rounded-sm">
 				<RowPreview row={hit} class="h-full w-full object-cover object-top" />
 				{#if frame}
 					<SignedImage
 						src={frame}
-						class="border-background absolute right-0 bottom-0 h-5 w-9 border-t border-l object-cover object-top"
+						class="border-background absolute right-0 bottom-0 h-5 w-9 rounded-tl-2xs border-t border-l object-cover object-top"
 					/>
 				{/if}
 			</div>

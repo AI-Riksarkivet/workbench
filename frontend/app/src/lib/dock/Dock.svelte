@@ -166,6 +166,24 @@
 
 	const shown = $derived(new Set(shownPanels(layout)));
 
+	/** Scroll each group's strip, where it has more tabs than room, to the one in front. */
+	function showFrontTabs(): void {
+		const tabs = frame?.querySelectorAll<HTMLElement>('.horizon-layout-tabgroup__tab--active');
+		for (const tab of tabs ?? []) {
+			const strip = tab.parentElement;
+			if (strip === null) continue;
+			const [at, room] = [tab.getBoundingClientRect(), strip.getBoundingClientRect()];
+			if (at.left < room.left) strip.scrollLeft -= room.left - at.left;
+			else if (at.right > room.right) strip.scrollLeft += at.right - room.right;
+		}
+	}
+	// The library does so only when the strip itself takes the focus, so a panel asked for from the sidebar would open
+	// under a hidden tab. It draws a changed layout in an effect of its own, after this one: hence the tick.
+	$effect(() => {
+		void shown;
+		void tick().then(showFrontTabs);
+	});
+
 	// The panels ask the dock to bring another in front (`dock-control.svelte.ts`) while it is mounted.
 	/** Bring `id` in front and give it the focus, once it is drawn: what a sidebar row does. */
 	async function focusPanel(id: PanelId): Promise<void> {
@@ -448,7 +466,7 @@
 						action="Open {titleOf(id)}"
 						reason={gates[id] ?? ''}
 					>
-						<Button variant="outline" size="sm" onclick={() => reveal(id)}>
+						<Button variant="secondary" size="sm" onclick={() => reveal(id)}>
 							<Plus />
 							{titleOf(id)}
 						</Button>
@@ -477,8 +495,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem;
-		padding: 0.25rem 0.5rem;
-		border-bottom: 1px solid var(--border);
+		padding: 0.25rem 0.5rem 0;
 		background: var(--background);
 	}
 	/* Over the empty layout, which stays mounted for its popout windows. */
@@ -497,7 +514,7 @@
 		width: 1rem;
 		height: 1rem;
 		border: none;
-		border-radius: calc(var(--radius) - 6px);
+		border-radius: calc(var(--radius) * 0.5);
 		background: transparent;
 		color: inherit;
 		opacity: 0.6;

@@ -606,7 +606,7 @@
 		<p class="note problem" role="status">
 			<span>Your saved views could not be read ({views.detail}). They have not been changed.</span>
 			<Button
-				variant="outline"
+				variant="secondary"
 				size="xs"
 				disabled={views.busy}
 				title="Discard the saved views that could not be read, so views can be saved again"
@@ -648,7 +648,7 @@
 					Your saved layout could not be read ({unreadable}). It has not been changed; the default
 					is shown and changes are not saved.
 				</span>
-				<Button variant="outline" size="xs" onclick={resetLayout}>Reset layout</Button>
+				<Button variant="secondary" size="xs" onclick={resetLayout}>Reset layout</Button>
 			</p>
 		{:else if viewNotice}
 			<p class={['note', { problem: viewNotice.problem }]} role="status">

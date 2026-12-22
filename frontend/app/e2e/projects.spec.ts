@@ -37,6 +37,11 @@ const stateFilter = (page: Page, state: string) =>
 	page.locator(`[data-slot="state-strip-item"][data-value="${state}"]`);
 const row = (page: Page, key: string) =>
 	page.getByRole('row').filter({ has: page.locator(`[title^="${key} ·"]`) });
+/** Choose `option` of a select, whose list opens over the page. */
+const choose = async (select: Locator, option: string): Promise<void> => {
+	await select.click();
+	await select.page().getByRole('option', { name: option, exact: true }).click();
+};
 /** What the last act did, as the toast in front says it. */
 const outcome = (page: Page) => page.locator('[data-sonner-toast][data-front="true"]');
 /** A row's step, from the menu its actions button opens: open, it is the one menu on the page. */
@@ -530,8 +535,8 @@ test('the rows a search answered are sent to a project, labelled, and appear in 
 	// The Results panel's footer sends what the search listed, and counts it.
 	await footer(page, 'Results').getByRole('button', { name: 'Send 3 items to a project' }).click();
 	const dialog = page.getByTestId('send-to-project');
-	await expect(dialog.getByTestId('send-project')).toHaveValue('letters');
-	await dialog.getByLabel('Label every item as').selectOption('letter');
+	await expect(dialog.getByTestId('send-project')).toHaveAccessibleName('Project Letters (acme)');
+	await choose(dialog.getByLabel('Label every item as'), 'letter');
 	const posted = page.waitForRequest((req) =>
 		req.url().endsWith('/api/annotator/projects/letters/items'),
 	);
@@ -921,7 +926,7 @@ test('a viewer is offered no project to send to: the list is the projects the st
 	const dialog = page.getByTestId('send-to-project');
 
 	await expect(dialog.getByText('No project is taking items: create one below.')).toBeVisible();
-	await expect(dialog.getByTestId('send-project').getByRole('option')).toHaveCount(1);
+	await expect(dialog.getByTestId('send-project')).toBeDisabled();
 	await expect(dialog.getByRole('button', { name: /^Send / })).toBeDisabled();
 });
 
@@ -941,12 +946,12 @@ test('a new choice of project starts with no label: a label is never carried int
 	await as(context, 'Annotator');
 	const dialog = await sendDialog(page);
 	const label = dialog.getByLabel('Label every item as');
-	await label.selectOption('letter');
+	await choose(label, 'letter');
 
-	await dialog.getByTestId('send-project').selectOption('panel');
-	await dialog.getByTestId('send-project').selectOption('letters');
+	await choose(dialog.getByTestId('send-project'), 'Panel (acme)');
+	await choose(dialog.getByTestId('send-project'), 'Letters (acme)');
 
-	await expect(label).toHaveValue('');
+	await expect(label).toHaveAccessibleName('Label every item as No label: send them blank');
 	const posted = page.waitForRequest((req) => req.url().endsWith('/projects/letters/items'));
 	await dialog.getByRole('button', { name: /^Send \d+ items$/ }).click();
 	const items = ((await posted).postDataJSON() as { items: { prediction?: unknown }[] }).items;
@@ -994,7 +999,9 @@ test('a project created around a selection is made with its classes, and one who
 	);
 	await page.unroute('**/api/annotator/projects/*/items');
 
-	await expect(dialog.getByTestId('send-project')).toHaveValue(/^harbour-set-/);
+	await expect(dialog.getByTestId('send-project')).toHaveAccessibleName(
+		/^Project harbour-set \(acme\)$/,
+	);
 	await dialog.getByRole('button', { name: /^Send \d+ items$/ }).click();
 
 	await expect(dialog.getByTestId('send-done')).toBeVisible();
@@ -1753,10 +1760,6 @@ test('a manager names the project’s judge from the endpoint’s judges and cle
 	const who = await as(context, 'Manager');
 	await page.goto('/projects/letters?tab=settings');
 	const judge = page.getByLabel('Judge', { exact: true });
-	const choose = async (name: string): Promise<void> => {
-		await judge.click();
-		await page.getByRole('option', { name, exact: true }).click();
-	};
 	// The models that judge labels, and no other.
 	await judge.click();
 	await expect(page.getByRole('option')).toHaveText([
@@ -1772,13 +1775,13 @@ test('a manager names the project’s judge from the endpoint’s judges and cle
 		);
 
 	let sent = patched();
-	await choose('Stand-in judge (stand-in-judge)');
+	await choose(judge, 'Stand-in judge (stand-in-judge)');
 	await page.getByTestId('settings-save').click();
 	expect((await sent).postDataJSON()).toEqual({ judge_model: 'stand-in-judge' });
 	await expect(outcome(page)).toContainText('The settings are saved.');
 
 	sent = patched();
-	await choose('No judge');
+	await choose(judge, 'No judge');
 	await page.getByTestId('settings-save').click();
 	expect((await sent).postDataJSON()).toEqual({ judge_model: '' });
 
@@ -3343,7 +3346,7 @@ test('a model no selected item’s classes can hold is said not to fit and canno
 	const panel = await openAsk(page);
 
 	const outliner = gridModel(panel, 'stand-in-outliner');
-	await expect(outliner.getByTestId('grid-assist-incompatible')).toHaveText('does not fit');
+	await expect(outliner.getByTestId('grid-assist-incompatible')).toHaveText('Does not fit');
 	await expect(outliner.getByRole('button', { name: 'Ask' })).toBeDisabled();
 	const tagger = gridModel(panel, 'stand-in-tagger');
 	await expect(tagger.getByTestId('grid-assist-incompatible')).toHaveCount(0);
@@ -4021,7 +4024,7 @@ test('the send dialog proposes N items by the strategy, the person unticks one, 
 	await as(context, 'Annotator');
 	const dialog = await sendDialog(page);
 	await expect(dialog.getByTestId('send-propose')).toHaveCount(0);
-	await dialog.getByTestId('send-project').selectOption('triage');
+	await choose(dialog.getByTestId('send-project'), 'Triage (acme)');
 	await dialog.getByTestId('send-propose-count').fill('2');
 
 	await dialog.getByRole('button', { name: 'Propose 2 by sampling' }).click();

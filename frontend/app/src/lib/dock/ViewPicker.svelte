@@ -301,7 +301,7 @@
 			<BitsMenu.SubTrigger
 				aria-label="More for {view.name}"
 				title="More for {view.name}"
-				class="text-muted-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[state=open]:bg-accent flex size-8 shrink-0 cursor-default items-center justify-center outline-none select-none"
+				class="text-muted-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[state=open]:bg-accent flex size-8 shrink-0 cursor-default items-center justify-center rounded-sm outline-none select-none"
 			>
 				<ChevronRight class="size-3.5" aria-hidden="true" />
 			</BitsMenu.SubTrigger>
@@ -309,7 +309,7 @@
 				<BitsMenu.SubContent
 					aria-label="More for {view.name}"
 					sideOffset={4}
-					class="bg-popover text-popover-foreground shadow-float data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 z-50 min-w-44 rounded-none p-1"
+					class="bg-popover text-popover-foreground shadow-float data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 z-50 min-w-44 rounded-lg p-1"
 				>
 					{#each actsOn(view) as item (item.label)}
 						{#if item.destructive}<DropdownMenu.Separator />{/if}
@@ -349,7 +349,7 @@
 						<span class="text-muted-foreground hidden shrink-0 text-xs xl:inline">· unsaved</span>
 					{/if}
 					{#if summary.tag !== null}
-						<span class="bg-accent text-muted-foreground shrink-0 px-1 text-[0.625rem]"
+						<span class="bg-accent text-muted-foreground shrink-0 rounded-xs px-1 text-[0.625rem]"
 							>{summary.tag}</span
 						>
 					{/if}

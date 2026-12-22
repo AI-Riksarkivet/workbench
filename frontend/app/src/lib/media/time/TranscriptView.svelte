@@ -86,7 +86,7 @@
 			{@const p = parts(word.text)}
 			{p.lead}<span
 				class={cn(
-					'rounded-[3px]',
+					'rounded-2xs',
 					isCurrent && w === currentWord && 'bg-primary text-primary-foreground',
 					terms.has(normalize(p.core)) &&
 						'decoration-highlight underline decoration-2 underline-offset-2',

@@ -199,10 +199,10 @@
 				bind:value={prefix}
 				placeholder="sub-prefix (optional)"
 				aria-label="Sub-prefix"
-				class="h-8 w-56 font-mono"
+				class="w-56 font-mono"
 				data-testid="export-target-prefix"
 			/>
-			<Button type="submit" size="sm" disabled={!!busy} data-testid="add-export-target">
+			<Button type="submit" disabled={!!busy} data-testid="add-export-target">
 				<Plus class="size-3.5" /> Add target
 			</Button>
 		</form>
@@ -249,7 +249,7 @@
 						{#if resumable(made)}
 							<Button
 								size="sm"
-								variant="outline"
+								variant="secondary"
 								disabled={!!busy || !mayPublish || !exportable}
 								onclick={() => void resume(made.export_id)}
 							>

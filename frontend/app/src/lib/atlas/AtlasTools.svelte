@@ -12,7 +12,6 @@
 		Lasso,
 		List as ListIcon,
 		ListPlus,
-		Loader2,
 		Settings2,
 		Waves,
 	} from '@lucide/svelte';
@@ -20,6 +19,8 @@
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import * as Popover from '@ui-kit/core/popover';
 	import { Select } from '@ui-kit/core/select';
+	import { Slider } from '@ui-kit/core/slider';
+	import { Spinner } from '@ui-kit/core/spinner';
 	import type { AtlasSpace } from '@workbench/explorer-api';
 	import FilterChip from '#lib/dock/FilterChip.svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
@@ -108,6 +109,7 @@
 	<label class="flex items-center gap-1">
 		<span class="text-muted-foreground" data-fit-word>Colour by</span>
 		<Select
+			size="xs"
 			bind:value={
 				() => crossFilter.colorBy,
 				(v) => {
@@ -190,7 +192,7 @@
 		/>
 	</FitItem>
 	{#if mapState.tableLoading}
-		<Loader2 class="text-muted-foreground size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+		<Spinner size="sm" label="Reading the points selected" class="shrink-0" />
 	{/if}
 	<FitItem id="atlas-seed" steps="icon:1,more:5">{@render seed()}</FitItem>
 {:else if part === 'modes'}
@@ -238,35 +240,28 @@
 			<Settings2 /> Display
 		</Popover.Trigger>
 		<Popover.Content class="flex w-60 flex-col gap-3 p-3 text-xs" aria-label="Display settings">
-			<label class="block">
-				<span class="text-muted-foreground mb-1 flex items-center justify-between">
+			<div>
+				<div class="text-muted-foreground mb-2 flex items-center justify-between">
 					Point size <span class="font-mono">{pointSize === 0 ? 'auto' : pointSize}</span>
-				</span>
-				<input
-					type="range"
-					min="0"
-					max="20"
-					step="0.5"
+				</div>
+				<Slider
 					bind:value={pointSize}
-					class="accent-primary w-full"
+					min={0}
+					max={20}
+					step={0.5}
+					aria-label="Point size"
+					aria-valuetext={pointSize === 0 ? 'auto' : undefined}
 				/>
-			</label>
-			<label class="block">
-				<span class="text-muted-foreground mb-1 flex items-center justify-between">
+			</div>
+			<div>
+				<div class="text-muted-foreground mb-2 flex items-center justify-between">
 					Dimmed opacity <span class="font-mono">{filterAlpha}</span>
-				</span>
-				<input
-					type="range"
-					min="0"
-					max="160"
-					step="1"
-					bind:value={filterAlpha}
-					class="accent-primary w-full"
-				/>
-				<span class="text-muted-foreground mt-0.5 block text-[0.7rem]">
+				</div>
+				<Slider bind:value={filterAlpha} min={0} max={160} aria-label="Dimmed opacity" />
+				<p class="text-muted-foreground mt-2">
 					How visible the points a search or a selection leaves out are (left: hidden).
-				</span>
-			</label>
+				</p>
+			</div>
 			{#if mapState.picturesOn}
 				<div role="group" aria-label="Picture placement" class="flex flex-col gap-1">
 					<span class="text-muted-foreground">Pictures drawn</span>

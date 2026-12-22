@@ -98,7 +98,7 @@
 			<p class="text-destructive text-xs">{notice}</p>
 		{/if}
 		{#if (listing?.matched ?? 0) > tasks.length}
-			<p class="text-warning text-xs" role="status">
+			<p class="text-warning-ink text-xs" role="status">
 				The first {tasks.length} of {listing?.matched} replicas, in item order, are shown here.
 			</p>
 		{/if}
@@ -146,7 +146,7 @@
 							{/if}
 						{:else if member.state === 'accepted' && mayManage}
 							<Button
-								variant="outline"
+								variant="secondary"
 								size="sm"
 								class="ml-auto h-6 px-2 text-xs"
 								disabled={busy !== null}

@@ -158,7 +158,7 @@
 				</p>
 				<Button
 					size="sm"
-					variant="outline"
+					variant="secondary"
 					class="w-fit"
 					disabled={firing || !mayPublish}
 					onclick={() => void fire('abandon_publish')}
@@ -239,7 +239,7 @@
 			{/if}
 		</div>
 		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (confirmOpen = false)}>Cancel</Button>
+			<Button variant="secondary" onclick={() => (confirmOpen = false)}>Cancel</Button>
 			<Button disabled={firing} onclick={() => void fire('publish')}>
 				{firing ? 'Publishing…' : 'Publish'}
 			</Button>

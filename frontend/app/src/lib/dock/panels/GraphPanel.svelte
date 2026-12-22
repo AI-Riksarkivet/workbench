@@ -21,6 +21,7 @@
 	import { Button } from '@ui-kit/core';
 	import { Input } from '@ui-kit/core/input';
 	import { Select, type SelectOption } from '@ui-kit/core/select';
+	import { Textarea } from '@ui-kit/core/textarea';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { graphStatus } from '#lib/api/graph.api.ts';
 	import GraphActs from '#lib/graph/GraphActs.svelte';
@@ -297,7 +298,7 @@
 			<!-- A combobox over its listbox (WAI-ARIA APG): the arrows move the option in view, Enter picks
 	     it, Escape closes the list; focus stays in the box throughout. -->
 			<Input
-				class="h-8 rounded-lg"
+				size="xs"
 				type="search"
 				role="combobox"
 				placeholder="Search entities…"
@@ -321,7 +322,7 @@
 					id="graph-matches"
 					role="listbox"
 					aria-label="Matching entities"
-					class="border-border bg-popover text-popover-foreground absolute z-20 mt-1 max-h-72 w-72 overflow-auto rounded-lg border p-1 shadow-md"
+					class="bg-popover text-popover-foreground shadow-float absolute z-20 mt-1 max-h-72 w-72 overflow-auto rounded-lg p-1"
 				>
 					{#each g.matches as m, i (m.entity_id)}
 						<!-- The pointer picks an option without taking focus from the box; the keyboard picks it from
@@ -332,7 +333,7 @@
 							role="option"
 							aria-selected={i === highlighted}
 							class={[
-								'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm',
+								'flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm',
 								i === highlighted ? 'bg-muted' : 'hover:bg-muted',
 							]}
 							onpointerdown={(e) => e.preventDefault()}
@@ -405,6 +406,7 @@
 {#snippet more()}
 	{#if fit.stage('graph-views') >= 2}<div class="px-1 py-1">{@render views()}</div>{/if}
 	<Select
+		size="sm"
 		options={PRESETS}
 		bind:value={presetValue}
 		onValueChange={onPreset}
@@ -443,11 +445,12 @@
 
 							{#if g.cypherOpen}
 								<div class="flex items-start gap-2">
-									<textarea
+									<Textarea
 										aria-label="Cypher query"
-										class="border-input dark:bg-input/30 focus-visible:border-ring focus-visible:ring-ring/50 h-20 min-w-0 flex-1 rounded-lg border bg-transparent p-2 font-mono text-xs transition-colors outline-none focus-visible:ring-3"
+										class="h-20 flex-1 font-mono md:text-xs"
 										placeholder="MATCH (a:Entity)-[:RELATIONSHIP]->(b:Entity) RETURN a.name, b.name LIMIT 25"
-										bind:value={g.cypherText}></textarea>
+										bind:value={g.cypherText}
+									/>
 									<Button size="sm" disabled={g.cypherRunning} onclick={() => void g.runQuery()}>
 										{g.cypherRunning ? 'Running…' : 'Run'}
 									</Button>
@@ -589,7 +592,7 @@
 								class="border-border bg-card/20 max-h-56 w-full shrink-0 space-y-2 overflow-auto border-t p-3 @2xl:max-h-none @2xl:w-80 @2xl:border-t-0 @2xl:border-l"
 							>
 								<div>
-									<p class="text-foreground text-sm font-semibold">Example questions</p>
+									<p class="text-foreground text-sm font-medium">Example questions</p>
 									<p class="text-muted-foreground text-xs">Pick one to run it.</p>
 								</div>
 								{#each HELP_EXAMPLES as ex (ex.label)}
@@ -624,10 +627,7 @@
 						class="border-border bg-card max-h-[45%] w-full shrink-0 overflow-auto border-t p-3 @2xl:max-h-none @2xl:[contain:size] @2xl:w-80 @2xl:border-t-0 @2xl:border-l"
 					>
 						<div class="flex items-start justify-between gap-2">
-							<h2
-								id="graph-entity-heading"
-								class="text-foreground text-sm font-semibold break-words"
-							>
+							<h2 id="graph-entity-heading" class="text-foreground text-sm break-words">
 								{e.name}
 							</h2>
 							<Button
@@ -656,9 +656,7 @@
 						{/if}
 
 						{#if g.detail.clips.length > 0}
-							<h3
-								class="text-muted-foreground mt-4 mb-1 text-xs font-medium tracking-wide uppercase"
-							>
+							<h3 class="text-muted-foreground mt-4 mb-1 text-xs">
 								Clips ({g.detail.clips.length})
 							</h3>
 							<ul class="flex flex-col gap-1">
@@ -687,11 +685,7 @@
 						{/if}
 
 						{#if g.detail.neighbors.length > 0}
-							<h3
-								class="text-muted-foreground mt-4 mb-1 text-xs font-medium tracking-wide uppercase"
-							>
-								Related
-							</h3>
+							<h3 class="text-muted-foreground mt-4 mb-1 text-xs">Related</h3>
 							<div class="flex flex-wrap gap-1">
 								{#each g.detail.neighbors as nb (nb.entity_id + nb.direction)}
 									<button
@@ -709,11 +703,7 @@
 						{/if}
 
 						{#if g.detail.cooccur.length > 0}
-							<h3
-								class="text-muted-foreground mt-4 mb-1 text-xs font-medium tracking-wide uppercase"
-							>
-								Co-occurs with
-							</h3>
+							<h3 class="text-muted-foreground mt-4 mb-1 text-xs">Co-occurs with</h3>
 							<div class="flex flex-wrap gap-1">
 								{#each g.detail.cooccur as co (co.entity_id)}
 									<button

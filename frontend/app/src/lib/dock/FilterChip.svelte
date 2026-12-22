@@ -28,8 +28,7 @@
 	} = $props();
 </script>
 
-<!-- The design system's chip, not a badge: the words are a search's or a selection's, shown as written, never in
-     capitals. -->
+<!-- The design system's chip, not a badge: the words are a search's or a selection's, shown as written. -->
 <span
 	class={[
 		chipVariants({ tone: 'neutral' }),

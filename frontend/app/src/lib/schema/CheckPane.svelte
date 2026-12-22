@@ -83,7 +83,7 @@
 					showLabel
 					class="flex-1 text-xs"
 				/>
-				<Button variant="outline" size="xs" onclick={() => checking.stop()}>Stop</Button>
+				<Button variant="secondary" size="xs" onclick={() => checking.stop()}>Stop</Button>
 			</div>
 		{:else}
 			{#if failure}
@@ -110,7 +110,7 @@
 				</p>
 			{/if}
 			<Button
-				variant="outline"
+				variant="secondary"
 				size="xs"
 				class="self-start"
 				onclick={() => void checking.run(schema)}

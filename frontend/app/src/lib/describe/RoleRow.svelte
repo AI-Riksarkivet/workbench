@@ -213,7 +213,7 @@
 							{#if field.labels && on}
 								<div class="w-32 shrink-0">
 									<Input
-										class="h-6 text-xs md:text-xs"
+										size="xs"
 										value={field.labels[option.value] ?? option.value}
 										oninput={(event: Event) =>
 											onanswer(
@@ -234,7 +234,8 @@
 			{:else if field.kind === 'model'}
 				{#if field.note}<p id="{id}-note" data-testid="model-note">{field.note}</p>{/if}
 				<Input
-					class="h-7 text-xs md:text-xs"
+					size="sm"
+					class="md:text-xs"
 					value={field.value}
 					oninput={(event: Event) => onanswer((event.currentTarget as HTMLInputElement).value)}
 					placeholder="The model’s name and version"

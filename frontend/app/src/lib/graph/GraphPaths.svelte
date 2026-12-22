@@ -28,7 +28,7 @@
 		class="border-border bg-card max-h-[45%] w-full shrink-0 overflow-auto border-t p-3 @2xl:max-h-none @2xl:[contain:size] @2xl:w-80 @2xl:border-t-0 @2xl:border-l"
 	>
 		<div class="flex items-start justify-between gap-2">
-			<h2 id="{id}-heading" class="text-foreground text-sm font-semibold break-words">
+			<h2 id="{id}-heading" class="text-foreground text-sm break-words">
 				{steps.nameOf(paths.from)} to {steps.nameOf(paths.to)}
 			</h2>
 			<Button
@@ -63,10 +63,8 @@
 							aria-label="Path {i + 1}: {sentence}"
 							onclick={() => onfollow(i)}
 							class={[
-								'focus-visible:ring-ring w-full px-2 py-1.5 text-left text-xs leading-relaxed outline-none focus-visible:ring-2',
-								followed
-									? 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]'
-									: 'hover:bg-accent',
+								'focus-visible:ring-ring w-full rounded-md px-2.5 py-1.5 text-left text-xs leading-relaxed outline-none focus-visible:ring-2',
+								followed ? 'bg-secondary active-mark' : 'hover:bg-accent',
 							]}
 						>
 							<span class="text-foreground">{taken[0]?.from}</span>

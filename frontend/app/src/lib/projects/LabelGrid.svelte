@@ -28,6 +28,7 @@
 	import * as Empty from '@ui-kit/core/empty';
 	import * as ToggleGroup from '@ui-kit/core/toggle-group';
 	import { Button } from '@ui-kit/core/button';
+	import { cardVariants } from '@ui-kit/core/card';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { Kbd } from '@ui-kit/core/kbd';
 	import { Select } from '@ui-kit/core/select';
@@ -1356,7 +1357,7 @@
 		<!-- The panel is for the eyes; the grid's own description says the same to a screen reader. -->
 		<section
 			id="label-help"
-			class="bg-muted animate-in fade-in-0 relative flex flex-col gap-3 px-4 py-3 text-sm shadow-[inset_2px_0_0_0_var(--primary)] duration-(--duration-base)"
+			class="bg-muted animate-in fade-in-0 relative flex flex-col gap-3 rounded-lg px-4 py-3 text-sm duration-(--duration-base)"
 			aria-label="How the grid works"
 			data-testid="label-help"
 		>
@@ -1426,14 +1427,14 @@
 		<div class="flex flex-col gap-1 text-xs" data-testid="grid-sampling">
 			<div class="flex flex-wrap items-center gap-2">
 				<p
-					class={samplingSaid.warn ? 'text-warning text-sm' : 'text-sm'}
+					class={samplingSaid.warn ? 'text-warning-ink text-sm' : 'text-sm'}
 					data-testid="grid-sampling-line"
 				>
 					{samplingSaid.text}{topUp.running ? ' Scoring…' : ''}
 				</p>
 				{#if mayAnnotate && !topUp.running && topUp.canContinue(samplingState)}
 					<Button
-						variant="outline"
+						variant="secondary"
 						size="xs"
 						data-testid="grid-sampling-more"
 						onclick={() => void topUp.round()}
@@ -1453,7 +1454,7 @@
 				{/if}
 			</div>
 			{#if topUp.failure !== null}
-				<p class="text-warning" role="alert" data-testid="grid-sampling-failure">
+				<p class="text-warning-ink" role="alert" data-testid="grid-sampling-failure">
 					The sampling model could not answer: {topUp.failure}
 				</p>
 			{/if}
@@ -1481,7 +1482,7 @@
 			>
 				{#each labels as c (c.name)}
 					<Button
-						variant="outline"
+						variant="secondary"
 						size="sm"
 						data-testid="grid-label-{c.name}"
 						aria-keyshortcuts={c.key === null ? undefined : String(c.key)}
@@ -1541,7 +1542,7 @@
 						: 's'}</span
 				>
 				<Button
-					variant="outline"
+					variant="secondary"
 					size="sm"
 					disabled={acting === 0}
 					aria-keyshortcuts={ariaKeys(GRID_KEYS.keep)}
@@ -1554,7 +1555,7 @@
 					Keep proposals {@render keyHint('Alt+A')}
 				</Button>
 				<Button
-					variant="outline"
+					variant="secondary"
 					size="sm"
 					disabled={acting === 0}
 					aria-keyshortcuts={ariaKeys(GRID_KEYS.remove)}
@@ -1610,7 +1611,7 @@
 					</span>
 					{#if run.total > 1}
 						<Button
-							variant="outline"
+							variant="secondary"
 							size="xs"
 							data-testid="grid-stop"
 							disabled={stopAsked}
@@ -1761,11 +1762,12 @@
 							data-testid="grid-cell"
 							data-task={task.task_id}
 							data-selected={picked}
-							class={[
-								'group bg-card hover:bg-accent flex min-w-0 cursor-pointer flex-col overflow-hidden outline-none select-none motion-safe:transition-colors',
-								'focus-visible:ring-ring focus-visible:ring-3',
-								picked && 'ring-primary ring-2',
-							]}
+							class={cardVariants({
+								interactive: true,
+								selected: picked,
+								class:
+									'group flex cursor-pointer flex-col select-none focus-visible:ring-3 focus-visible:ring-offset-0',
+							})}
 							{@attach cell(index)}
 							{@attach onceNear(() => seen.add(task.task_id))}
 							onpointerdown={() => (pointing = true)}
@@ -1844,10 +1846,10 @@
 									>
 										{#each held as c (c.name)}
 											<span
-												class="bg-secondary text-secondary-foreground inline-flex items-center gap-1 px-1.5 text-xs"
+												class="bg-control text-foreground inline-flex h-5 items-center gap-1 rounded-xs px-1.5 text-xs"
 											>
 												<span
-													class="size-2 shrink-0"
+													class="size-2 shrink-0 rounded-2xs"
 													style:background-color={c.colour}
 													aria-hidden="true"
 												></span>
@@ -1858,12 +1860,12 @@
 										{/each}
 										{#each gridLabelsOf(tagsOf(task), labels, true) as c (c.name)}
 											<span
-												class="text-muted-foreground inline-flex items-center gap-1 border border-dashed px-1.5 text-xs"
+												class="text-muted-foreground inline-flex h-5 items-center gap-1 rounded-xs border border-dashed px-1.5 text-xs"
 												title="suggested by a model: kept by nobody yet; its label key keeps it"
 												data-testid="grid-cell-suggested"
 											>
 												<span
-													class="size-2 shrink-0"
+													class="size-2 shrink-0 rounded-2xs"
 													style:background-color={c.colour}
 													aria-hidden="true"
 												></span>
@@ -1895,7 +1897,7 @@
 									{/if}
 									{#if (task.work?.proposals ?? 0) > 0}
 										<span
-											class="bg-warning/15 text-foreground px-1.5 text-xs"
+											class="bg-warning/15 text-foreground rounded-xs px-1.5 py-0.5 text-xs"
 											title="a model's proposals nobody kept or removed: the item is not submitted until each is"
 											data-testid="grid-cell-proposals"
 										>
@@ -2031,13 +2033,14 @@
 		{#if matched > query.size}
 			<nav class="flex items-center justify-end gap-2 text-xs" aria-label="Pages of items">
 				<Select
+					size="sm"
 					value={String(query.size)}
 					ariaLabel="Items a page"
 					onValueChange={(v) => showList({ ...query, size: Number(v), page: 1 })}
 					options={GRID_SIZES.map((s) => ({ value: String(s), label: `${s} a page` }))}
 				/>
 				<Button
-					variant="outline"
+					variant="secondary"
 					size="sm"
 					disabled={query.page <= 1}
 					data-testid="grid-prev"
@@ -2049,7 +2052,7 @@
 					{query.page} / {Math.max(1, Math.ceil(matched / query.size))}
 				</span>
 				<Button
-					variant="outline"
+					variant="secondary"
 					size="sm"
 					disabled={query.page * query.size >= matched}
 					data-testid="grid-next"
@@ -2062,7 +2065,7 @@
 	{/if}
 	{#if selection.size > 0}
 		<div
-			class="bg-popover shadow-float animate-in fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 mx-auto flex max-w-full flex-wrap items-center gap-2 px-3 py-2 text-sm duration-(--duration-base)"
+			class="bg-popover shadow-float animate-in fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 mx-auto flex max-w-full flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm duration-(--duration-base)"
 			data-testid="grid-bulk-bar"
 			role="group"
 			aria-label="The selected items"
@@ -2074,7 +2077,9 @@
 			>
 				{#each available as action (action.event)}
 					<Button
-						variant={action.event === 'submit' || action.event === 'accept' ? 'default' : 'outline'}
+						variant={action.event === 'submit' || action.event === 'accept'
+							? 'default'
+							: 'secondary'}
 						size="sm"
 						data-testid="grid-bulk-{action.event}"
 						onclick={() => fireAll(action.event)}
@@ -2085,7 +2090,7 @@
 				{/each}
 				{#if returnable.length > 0}
 					<Button
-						variant="outline"
+						variant="secondary"
 						size="sm"
 						data-testid="grid-bulk-request_changes"
 						onclick={() => {
@@ -2131,7 +2136,7 @@
 			<Button type="submit" data-testid="grid-ask-skip">Skip those</Button>
 			<Button
 				type="button"
-				variant="outline"
+				variant="secondary"
 				data-testid="grid-ask-replace"
 				onclick={() => answer$?.('replace')}
 			>

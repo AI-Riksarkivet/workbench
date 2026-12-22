@@ -43,7 +43,7 @@
 
 <span class="text-muted-foreground flex h-6 items-center gap-2 tabular-nums">
 	<span
-		class="bg-muted relative inline-flex h-6 w-9 shrink-0 items-center justify-center overflow-hidden"
+		class="bg-muted relative inline-flex h-6 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xs"
 	>
 		{#if !drawn}
 			{#if draw}<Image class="size-3.5" aria-hidden="true" />{:else}<File

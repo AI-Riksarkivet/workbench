@@ -5,8 +5,9 @@
 	import { currentOf, REST_MS, type PageNavLeaf } from './nav-config.ts';
 
 	// One list of the sidebar's rows: the halves of the product, or the open object's panels or screens. Each row is
-	// its icon and its name, and its tooltip what it is for; collapsed to icons, the tooltip leads with the name, which
-	// stays the row's accessible name. `hints` off leaves the tooltip to the icons.
+	// its icon and its name, and its tooltip what it is for, or why it cannot be opened; collapsed to icons, the tooltip
+	// leads with the name, which stays the row's accessible name. `hints` off leaves the tooltip to the icons and to the
+	// rows that cannot be opened.
 	let {
 		pathname = '',
 		items,
@@ -23,9 +24,6 @@
 
 	const sidebar = useSidebar();
 	const icons = $derived(sidebar.state === 'collapsed');
-
-	/** The rows that cannot be opened: each one's reason is said under the list, named with its row. */
-	const refused = $derived(items.filter((i) => i.unavailable !== undefined));
 
 	const uid = $props.id();
 	const noteId = (leaf: PageNavLeaf) => `${uid}-refusal-${leaf.key ?? leaf.title}`;
@@ -75,7 +73,7 @@
 			<Sidebar.MenuButton
 				tooltipContent={tooltip}
 				tooltipContentProps={{
-					hidden: !icons && !(hints && said),
+					hidden: !icons && !(said && (hints || leaf.unavailable)),
 					class: quiet?.key === keyOf(leaf) ? 'hidden' : '',
 				}}
 				tooltipProps={{
@@ -84,17 +82,14 @@
 					...(icons ? {} : { delayDuration: REST_MS }),
 				}}
 				isActive={leaf.mark !== 'quiet' && leaf.match(pathname)}
-				class={leaf.mark === 'quiet' && leaf.match(pathname)
-					? 'shadow-[inset_2px_0_0_0_var(--primary)]'
-					: ''}
+				class={leaf.mark === 'quiet' && leaf.match(pathname) ? 'active-mark' : ''}
 			>
 				{#snippet child({ props })}
 					{#if leaf.unavailable}
 						<!-- SHOWN, not hidden, and not a link: an anchor with an href is reachable by paste however it is
 						     styled, and this must not navigate to a page that cannot render. A button that does nothing,
-						     so Tab still reaches it, its reason its description: the note under the list, which the
-						     icon rail's tooltip carries too. It takes the pointer, which the menu button's own style
-						     refuses a disabled row, so a hover shows that tooltip. -->
+						     so Tab still reaches it, its reason its description and its tooltip. It takes the pointer,
+						     which the menu button's own style refuses a disabled row, so a hover shows that tooltip. -->
 						<button
 							type="button"
 							{...props}
@@ -123,15 +118,7 @@
 					{/if}
 				{/snippet}
 			</Sidebar.MenuButton>
+			{#if leaf.unavailable}<span id={noteId(leaf)} hidden>{leaf.unavailable}</span>{/if}
 		</Sidebar.MenuItem>
 	{/each}
 </Sidebar.Menu>
-{#each refused as leaf (keyOf(leaf))}
-	<!-- The icon rail has no room for it: there the row's tooltip carries the same reason. -->
-	<p
-		data-slot="sidebar-refusal"
-		class="text-sidebar-foreground/70 px-2 pt-1 text-[0.6875rem] group-data-[collapsible=icon]:hidden"
-	>
-		{leaf.title}: <span id={noteId(leaf)}>{leaf.unavailable}</span>
-	</p>
-{/each}

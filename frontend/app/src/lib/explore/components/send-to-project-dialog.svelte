@@ -268,16 +268,14 @@
 			>
 				<label class="flex flex-col gap-1">
 					<span>Project</span>
-					<select
-						class="border-input bg-background focus-visible:ring-ring/50 h-9 rounded-lg border px-2 outline-none focus-visible:ring-3"
+					<Select
 						bind:value={chosen}
+						ariaLabel="Project"
 						data-testid="send-project"
-					>
-						<option value="">{loading ? 'Reading the projects…' : 'Choose a project'}</option>
-						{#each taking as p (p.id)}
-							<option value={p.id}>{p.name} ({p.org})</option>
-						{/each}
-					</select>
+						disabled={!loading && taking.length === 0}
+						placeholder={loading ? 'Reading the projects…' : 'Choose a project'}
+						options={taking.map((p) => ({ value: p.id, label: `${p.name} (${p.org})` }))}
+					/>
 				</label>
 				{#if !loading && taking.length === 0 && failed.length === 0}
 					<p class="text-muted-foreground">No project is taking items: create one below.</p>
@@ -288,15 +286,14 @@
 				{#if labels.length > 0}
 					<label class="flex flex-col gap-1">
 						<span>Label every item as</span>
-						<select
-							class="border-input bg-background focus-visible:ring-ring/50 h-9 rounded-lg border px-2 outline-none focus-visible:ring-3"
+						<Select
 							bind:value={label}
-						>
-							<option value="">No label: send them blank</option>
-							{#each labels as name (name)}
-								<option value={name}>{name}</option>
-							{/each}
-						</select>
+							ariaLabel="Label every item as"
+							options={[
+								{ value: '', label: 'No label: send them blank' },
+								...labels.map((name) => ({ value: name, label: name })),
+							]}
+						/>
 					</label>
 				{/if}
 				{#if samples && proposal === null}
@@ -306,14 +303,13 @@
 							min={1}
 							max={Math.min(keys.length, PROPOSAL_CAP)}
 							bind:value={proposeCount}
-							class="h-8 w-20"
+							class="w-20"
 							aria-label="How many sampling proposes"
 							data-testid="send-propose-count"
 						/>
 						<Button
 							type="button"
-							variant="outline"
-							size="sm"
+							variant="secondary"
 							disabled={proposing}
 							data-testid="send-propose-run"
 							onclick={() => void propose()}
@@ -389,14 +385,11 @@
 				{#if orgs.length > 1}
 					<label class="flex flex-col gap-1">
 						<span>Organisation</span>
-						<select
-							class="border-input bg-background focus-visible:ring-ring/50 h-9 rounded-lg border px-2 outline-none focus-visible:ring-3"
+						<Select
 							bind:value={newOrg}
-						>
-							{#each orgs as org (org)}
-								<option value={org}>{org}</option>
-							{/each}
-						</select>
+							ariaLabel="Organisation"
+							options={orgs.map((org) => ({ value: org, label: org }))}
+						/>
 					</label>
 				{/if}
 				<div class="flex flex-col gap-2 sm:flex-row">
@@ -435,7 +428,7 @@
 				</div>
 				<Button
 					type="submit"
-					variant="outline"
+					variant="secondary"
 					class="w-fit"
 					disabled={sending || !newSlug.trim() || !newOrg || newClassNames.length === 0}
 				>

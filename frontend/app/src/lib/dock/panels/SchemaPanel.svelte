@@ -461,7 +461,7 @@
 				? `Whether you may could not be read: ${failureText(standingRead.error)}`
 				: 'Reading whether you may'}
 	>
-		<Button variant="outline" size="xs" onclick={() => describing.edit(dataset)}>{act}</Button>
+		<Button variant="secondary" size="xs" onclick={() => describing.edit(dataset)}>{act}</Button>
 	</GatedAction>
 {/snippet}
 

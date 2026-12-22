@@ -139,6 +139,22 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	await expect(page.getByRole('dialog')).toBeVisible();
 });
 
+test('a panel opened among more tabs than its group has room for shows its tab', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto(LETTERS);
+	// With an item open the inspector stands beside the group the views share, which leaves it a third of the window.
+	await page.getByRole('list', { name: 'Documents' }).getByRole('button').first().click();
+	await expect(page.getByRole('tab', { name: 'Player', exact: true })).toBeVisible();
+	const panels = rail(page).getByRole('list', { name: 'Panels' });
+	for (const name of ['Query', 'Schema', 'Reads']) {
+		await panels.getByRole('link', { name, exact: true }).click();
+		await expect(page.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 0.95 });
+	}
+});
+
 test('a dataset opened before is chosen from the switcher’s recents, by a click or by its name and Enter, without the Datasets page', async ({
 	page,
 	context,
@@ -393,21 +409,23 @@ test('a project’s sidebar is the switch, the project switcher with its recents
 	await expect(page.getByRole('heading', { level: 2, name: 'Browse' })).toBeVisible();
 	await expect(rows.getByRole('link', { name: 'Browse' })).toHaveAttribute('aria-current', 'page');
 
-	// An annotator reviews nothing: the row is no link, and says why as the Review screen does, under the list and,
-	// as icons, on a hover.
+	// An annotator reviews nothing: the row is no link, and says why as the Review screen does, on a hover and on the
+	// keyboard's focus, named or as icons.
 	await expect(rows.getByRole('link', { name: 'Review' })).toHaveCount(0);
 	const review = rows.locator('[aria-disabled="true"]', { hasText: 'Review' });
 	await expect(review).toHaveAccessibleDescription(
 		"Reviewing is for this project's reviewers and managers.",
 	);
-	await expect(
-		rail(page).getByText("Review: Reviewing is for this project's reviewers and managers."),
-	).toBeVisible();
+	const reviewing = "Not available: Reviewing is for this project's reviewers and managers.";
+	await review.hover();
+	await expect(tooltip(page, reviewing)).toBeVisible();
+	await page.mouse.move(800, 500);
+	await expect(tooltip(page, reviewing)).toHaveCount(0);
+	await review.focus();
+	await expect(tooltip(page, reviewing)).toBeVisible();
 	await toggleRail(page);
 	await review.hover();
-	await expect(tooltip(page, 'Review')).toContainText(
-		"Not available: Reviewing is for this project's reviewers and managers.",
-	);
+	await expect(tooltip(page, 'Review')).toContainText(reviewing);
 	await toggleRail(page);
 
 	// The project opened before is a recent, chosen from the switcher.

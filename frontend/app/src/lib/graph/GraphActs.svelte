@@ -17,7 +17,7 @@
 {#if steps.has(id)}
 	<div class="mt-2 flex flex-wrap gap-1" role="group" aria-label="Acts on {name}">
 		<Button
-			variant="outline"
+			variant="secondary"
 			size="xs"
 			aria-expanded={expanded}
 			disabled={steps.growing.has(id)}
@@ -25,12 +25,12 @@
 			>{#if expanded}<Minimize2 /> Collapse{:else}<Maximize2 /> Expand{/if}</Button
 		>
 		<Button
-			variant="outline"
+			variant="secondary"
 			size="xs"
 			aria-pressed={alone}
 			onclick={() => steps.narrow(alone ? null : id)}><Focus /> Neighbours only</Button
 		>
-		<Button variant="outline" size="xs" onclick={() => steps.startPath(id)}
+		<Button variant="secondary" size="xs" onclick={() => steps.startPath(id)}
 			><Route /> Paths from here…</Button
 		>
 	</div>

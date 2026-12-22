@@ -8,7 +8,7 @@
 export const TABLE = 'w-full border-separate border-spacing-0 text-xs';
 
 export const HEAD_CELL =
-	'group/head bg-card text-muted-foreground border-border-strong sticky top-0 z-10 h-8 border-b px-3 text-left align-middle font-normal whitespace-nowrap';
+	'group/head bg-card text-muted-foreground border-border-strong sticky top-0 z-10 h-8 border-b px-3 text-left align-middle font-medium whitespace-nowrap';
 
 export const CELL = 'border-border h-8 border-b px-3 py-1 align-middle';
 

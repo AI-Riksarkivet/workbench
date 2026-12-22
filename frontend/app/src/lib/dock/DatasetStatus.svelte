@@ -174,7 +174,7 @@
 			<Button
 				class="shrink-0"
 				size="xs"
-				variant="outline"
+				variant="secondary"
 				disabled={said.refreshing}
 				onclick={() => void refresh()}>{said.refreshing ? 'Refreshing…' : 'Refresh'}</Button
 			>
@@ -187,7 +187,7 @@
 			<Button
 				class="shrink-0"
 				size="xs"
-				variant="outline"
+				variant="secondary"
 				disabled={said.refreshing}
 				onclick={() => void refresh()}
 				>{said.refreshing ? 'Opening the latest…' : 'Back to the latest'}</Button
@@ -200,7 +200,7 @@
 			<Button
 				class="shrink-0"
 				size="xs"
-				variant="outline"
+				variant="secondary"
 				disabled={said.refreshing}
 				onclick={() => void refresh()}>{said.refreshing ? 'Refreshing…' : 'Refresh'}</Button
 			>

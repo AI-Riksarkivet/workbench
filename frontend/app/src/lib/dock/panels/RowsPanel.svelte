@@ -30,6 +30,7 @@
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import * as Empty from '@ui-kit/core/empty';
 	import * as Popover from '@ui-kit/core/popover';
+	import { SearchInput } from '@ui-kit/core/search-input';
 	import { Skeleton } from '@ui-kit/core/skeleton';
 	import { Switch } from '@ui-kit/core/switch';
 	import { cellValue } from '@workbench/explorer-api';
@@ -265,10 +266,10 @@
 	{#if tables.length > 1}
 		<div class="w-40">
 			<Combobox.Root bind:open={choosing}>
-				<Combobox.Trigger size="sm" aria-label="Table: {table}">
-					<span class="font-mono text-xs">{table}</span>
+				<Combobox.Trigger size="xs" aria-label="Table: {table}">
+					<span class="font-mono">{table}</span>
 				</Combobox.Trigger>
-				<Combobox.Content size="sm" label="Find a table" noun={{ one: 'table', other: 'tables' }}>
+				<Combobox.Content size="xs" label="Find a table" noun={{ one: 'table', other: 'tables' }}>
 					<Combobox.Input placeholder="Find a table…" />
 					<Combobox.Empty>No table is named so.</Combobox.Empty>
 					<Combobox.List aria-label="Tables">
@@ -295,23 +296,21 @@
 	{/if}
 	<FitItem id="rows-search" steps="truncate:6:96" class="w-56">
 		<form class="flex w-full min-w-0 items-center gap-1" role="search" onsubmit={submit}>
-			<label class="relative flex flex-1 items-center">
-				<span class="sr-only">Search the rows</span>
-				<Search class="text-muted-foreground pointer-events-none absolute left-2 size-3.5" />
-				<input
-					type="search"
-					data-dataset-search
-					bind:value={draft}
-					disabled={!('column' in panes.search)}
-					aria-describedby={'why' in panes.search ? 'no-search' : undefined}
-					placeholder={columns.length === 0
-						? 'Search the rows…'
-						: 'column' in panes.search
-							? `Search ${panes.search.column}…`
-							: 'Text search needs a full-text index'}
-					class="bg-input border-field-line placeholder:text-muted-foreground focus-visible:border-primary h-7 w-full border-0 border-b pr-2 pl-7 text-xs outline-none focus-visible:shadow-[inset_0_-1px_0_0_var(--primary)] disabled:cursor-not-allowed"
-				/>
-			</label>
+			<SearchInput
+				size="xs"
+				class="w-full"
+				label="Search the rows"
+				clearLabel="Empty the search box"
+				data-dataset-search
+				bind:value={draft}
+				disabled={!('column' in panes.search)}
+				aria-describedby={'why' in panes.search ? 'no-search' : undefined}
+				placeholder={columns.length === 0
+					? 'Search the rows…'
+					: 'column' in panes.search
+						? `Search ${panes.search.column}…`
+						: 'No full-text index'}
+			/>
 			{#if 'why' in panes.search && columns.length > 0}
 				<span id="no-search" class="sr-only">Text search is not available: {panes.search.why}.</span
 				>
@@ -634,7 +633,7 @@
 							</Empty.Description>
 						</Empty.Header>
 						<Empty.Content>
-							<Button variant="outline" size="sm" onclick={() => plain.filterBy([])}
+							<Button variant="secondary" size="sm" onclick={() => plain.filterBy([])}
 								>Clear the filters</Button
 							>
 						</Empty.Content>
@@ -725,7 +724,7 @@
 						</Empty.Header>
 						{#if asked.length > 0}
 							<Empty.Content>
-								<Button variant="outline" size="sm" onclick={() => plain.filterBy([])}
+								<Button variant="secondary" size="sm" onclick={() => plain.filterBy([])}
 									>Clear the filters</Button
 								>
 							</Empty.Content>

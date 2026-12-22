@@ -42,6 +42,7 @@
 	import SettingsPanel from '#lib/projects/SettingsPanel.svelte';
 	import ModelOutcomes from '#lib/projects/ModelOutcomes.svelte';
 	import { ANNOTATOR_HINT, eventLabel, PROJECT_EVENT_DONE } from '#lib/projects/presentation.ts';
+	import { templateById } from '#lib/projects/templates.ts';
 	import { told } from '#lib/told.ts';
 	import type { LegalEvent } from '#lib/api/projects.types.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -237,7 +238,7 @@
 					</Empty.Description>
 				</Empty.Header>
 				<Empty.Content
-					><Button size="sm" variant="outline" href={back}>Back to the projects</Button
+					><Button size="sm" variant="secondary" href={back}>Back to the projects</Button
 					></Empty.Content
 				>
 			</Empty.Root>
@@ -353,7 +354,8 @@
 							{#if project.ontology.kind}
 								<div class="flex items-center gap-1.5 text-sm" data-testid="task-kind-chip">
 									<span class="text-muted-foreground text-xs">Task type:</span>
-									<Badge>{project.ontology.kind}</Badge>
+									<Badge>{templateById(project.ontology.kind)?.name ?? project.ontology.kind}</Badge
+									>
 								</div>
 							{/if}
 							{#if project.ontology.classes.length > 0}
@@ -362,10 +364,10 @@
 									data-testid="label-taxonomy"
 								>
 									{#each project.ontology.classes as labelClass (labelClass.name)}
-										<!-- A class's name as its owner wrote it (no badge, which sets capitals), what draws it and whether
-										     it is required beside it, muted. -->
+										<!-- A class's name as its owner wrote it, what draws it and whether it is required beside it,
+										     muted. -->
 										<span
-											class="border-border inline-flex items-baseline gap-1 border px-1.5 py-0.5"
+											class="border-border bg-card inline-flex items-baseline gap-1 rounded-xs border px-1.5 py-0.5"
 										>
 											<span class={labelClass.required ? 'font-medium' : ''}>{labelClass.name}</span
 											>
@@ -396,7 +398,7 @@
 							{#if stillMutable && held.has('can_manage')}
 								<div>
 									<Button
-										variant="outline"
+										variant="secondary"
 										size="sm"
 										data-testid="edit-ontology-trigger"
 										onclick={() => (ontologyOpen = true)}

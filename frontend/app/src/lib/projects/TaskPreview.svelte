@@ -27,9 +27,7 @@
 	class="border-border flex flex-col gap-2 rounded-md border border-dashed p-2 text-xs"
 	data-testid="task-preview"
 >
-	<span class="text-muted-foreground text-xs tracking-wide uppercase">
-		Preview — what annotators get
-	</span>
+	<span class="text-muted-foreground text-xs font-medium">Preview — what annotators get</span>
 	{#if model.empty}
 		<p class="text-muted-foreground" data-testid="preview-empty">
 			No labels yet — the workspace would be unconstrained (every tool, free-text labels).
@@ -41,7 +39,7 @@
 				{#each model.draw as tool (tool)}
 					{@const Icon = TOOL_ICONS[tool] ?? Square}
 					<span
-						class="border-border bg-background inline-flex items-center gap-1 rounded border px-1.5 py-0.5"
+						class="border-border bg-background inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5"
 					>
 						<Icon class="size-3" />
 						{shapeTypeLabel(tool)}
@@ -75,7 +73,7 @@
 				<span class="text-muted-foreground w-16 shrink-0 text-xs">text spans</span>
 				{#each model.spans.slice(0, 9) as span, i (span)}
 					<span
-						class="border-border bg-background inline-flex items-center gap-1 rounded border px-1.5 py-0.5"
+						class="border-border bg-background inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5"
 					>
 						<Kbd class="h-4 min-w-4 px-1">{i + 1}</Kbd>
 						{span}
@@ -91,7 +89,7 @@
 					<Badge variant="outline">Transcription</Badge>
 				{/if}
 				{#each row.fields as field (field.name)}
-					<span class="border-border bg-background rounded border px-1.5 py-0.5">
+					<span class="border-border bg-background rounded-xs border px-1.5 py-0.5">
 						{field.name}
 						<span class="text-muted-foreground">
 							{field.options.length ? field.options.join(' | ') : field.type}{field.required
@@ -107,7 +105,7 @@
 				<span class="text-muted-foreground w-16 shrink-0 text-xs">relations</span>
 				{#each model.relations as rel (rel.name)}
 					<span
-						class="border-border bg-background inline-flex items-center gap-1 rounded border px-1.5 py-0.5"
+						class="border-border bg-background inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5"
 					>
 						<LinkHorizontal class="size-3" />
 						{rel.name}

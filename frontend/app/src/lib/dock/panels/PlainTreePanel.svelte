@@ -20,8 +20,9 @@
 	 * "(itself)" leaf the rows at it alone, read from the node's own door by its key.
 	 */
 	import { observeSize } from '#lib/element-size.ts';
-	import { Loader2, Settings2 } from '@lucide/svelte';
+	import { Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { Spinner } from '@ui-kit/core/spinner';
 	import { derivedTree, tableProfile } from '#lib/api/derived.api.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
@@ -232,9 +233,7 @@
 				/>
 			</div>
 		{:else if !tree}
-			<p class="text-muted-foreground m-auto flex items-center gap-2 text-sm" role="status">
-				<Loader2 class="size-4 animate-spin" /> Nesting the rows…
-			</p>
+			<Spinner showLabel label="Nesting the rows…" class="m-auto" />
 		{:else}
 			<div class="flex min-h-0 flex-1">
 				<div class="relative min-h-0 min-w-0 flex-1" {@attach observeSize((w) => (width = w))}>

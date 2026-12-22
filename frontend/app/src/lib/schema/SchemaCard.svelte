@@ -79,7 +79,7 @@
 	data-schema-table={table.name}
 	data-dimmed={dimmed || undefined}
 	class={[
-		'bg-card @container absolute flex flex-col overflow-hidden border transition-colors duration-(--duration-fast) [&>*]:transition-opacity [&>*]:duration-(--duration-fast)',
+		'bg-card @container absolute flex flex-col overflow-hidden rounded-lg border transition-colors duration-(--duration-fast) [&>*]:transition-opacity [&>*]:duration-(--duration-fast)',
 		suggested && 'border-dashed',
 		on ? 'border-primary' : 'border-border-strong',
 		dimmed && '[&>*]:opacity-35',
@@ -94,7 +94,7 @@
 		style:height="{PART.head}px"
 	>
 		<span
-			class="bg-secondary text-secondary-foreground hidden size-7 shrink-0 place-items-center @[10.5rem]:grid"
+			class="bg-secondary text-secondary-foreground hidden size-7 shrink-0 place-items-center rounded-sm @[10.5rem]:grid"
 			aria-hidden="true"><Icon class="size-3.5" /></span
 		>
 		<div class="min-w-0 flex-1 leading-tight">
@@ -122,7 +122,7 @@
 						{picking}
 						table={table.name}
 						class={[
-							'text-foreground hover:bg-accent focus-visible:ring-ring -ml-1 flex min-w-0 flex-1 items-center gap-1 border px-1 outline-none focus-visible:ring-2',
+							'text-foreground hover:bg-accent focus-visible:ring-ring -ml-1 flex min-w-0 flex-1 items-center gap-1 rounded-xs border px-1 outline-none focus-visible:ring-2',
 							!placed(could, table.name, null)
 								? 'border-transparent'
 								: ['border-primary', !on && 'border-dashed'],

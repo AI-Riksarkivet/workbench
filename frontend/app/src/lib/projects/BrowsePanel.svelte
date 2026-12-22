@@ -111,7 +111,6 @@
 		{/if}
 		{#if tasks[0]}
 			<Button
-				size="sm"
 				class="ml-auto"
 				href={href(tasks[0])}
 				data-testid="browse-start"

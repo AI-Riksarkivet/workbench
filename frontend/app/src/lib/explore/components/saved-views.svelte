@@ -3,10 +3,10 @@
 	// delete a saved one. A thin view over the savedViews store; the query logic lives in
 	// `#lib/explore/saved-views.ts`. Saved searches are kept per dataset.
 	//
-	// A bits-ui Popover, like the search bar's other menus (Settings, Filters, Help), so
+	// The design system's popover, like the search bar's other menus (Settings, Filters, Help), so
 	// the four triggers share one open/close behaviour and one surface treatment.
 	import { Bookmark, Check, X } from '@lucide/svelte';
-	import { Popover } from 'bits-ui';
+	import * as Popover from '@ui-kit/core/popover';
 	import { activeView, type SearchSpec } from '@workbench/explorer-api';
 	import { savedViews } from '#lib/explore/saved-views.svelte.ts';
 	import { Badge, Button, buttonVariants } from '@ui-kit/core';
@@ -45,67 +45,61 @@
 		{/if}
 	</Popover.Trigger>
 
-	<Popover.Portal>
-		<Popover.Content
-			sideOffset={6}
-			align="end"
-			class="border-border bg-popover text-popover-foreground z-50 w-64 rounded-lg border p-2 text-xs shadow-md"
-		>
-			<div class="flex gap-1">
-				<Input
-					bind:value={name}
-					placeholder="Save this search as…"
-					aria-label="Name of the search to save"
-					class="h-7 rounded-lg text-xs"
-					onkeydown={(e) => e.key === 'Enter' && save()}
-				/>
-				<Button
-					size="icon-sm"
-					disabled={!name.trim() || !savedViews.ready}
-					onclick={save}
-					aria-label="Save search"
-					title={savedViews.ready
-						? 'Save search'
-						: 'Saving is disabled until your saved searches load'}
-				>
-					<Check />
-				</Button>
-			</div>
+	<Popover.Content class="w-64 p-2 text-xs">
+		<div class="flex gap-1">
+			<Input
+				bind:value={name}
+				placeholder="Save this search as…"
+				aria-label="Name of the search to save"
+				size="sm"
+				onkeydown={(e) => e.key === 'Enter' && save()}
+			/>
+			<Button
+				size="icon-sm"
+				disabled={!name.trim() || !savedViews.ready}
+				onclick={save}
+				aria-label="Save search"
+				title={savedViews.ready
+					? 'Save search'
+					: 'Saving is disabled until your saved searches load'}
+			>
+				<Check />
+			</Button>
+		</div>
 
-			{#if savedViews.unreadable}
-				<!-- The point of the whole change: an empty list and an unreadable one look identical, and
+		{#if savedViews.unreadable}
+			<!-- The point of the whole change: an empty list and an unreadable one look identical, and
 				     only one of them means the reader's saved searches are still there. Saving stays disabled above, so
 				     nothing can be written over a record we could not read. -->
-				<p class="text-destructive mt-2 text-xs">
-					{savedViews.unreadable}
-				</p>
-			{:else if views.length}
-				<ul class="mt-2 flex flex-col gap-0.5">
-					{#each views as v (v.name)}
-						<li class="hover:bg-muted/60 flex items-center gap-1 rounded-md">
-							<button
-								class="flex-1 truncate px-2 py-1 text-left text-xs"
-								title={v.spec.q || '(browse)'}
-								onclick={() => apply(v.spec)}
-							>
-								{v.name}
-							</button>
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								class="hover:text-destructive"
-								title="Delete saved search"
-								aria-label="Delete saved search {v.name}"
-								onclick={() => void savedViews.remove(v.name, dataset)}
-							>
-								<X />
-							</Button>
-						</li>
-					{/each}
-				</ul>
-			{:else}
-				<p class="text-muted-foreground mt-2 px-1 text-xs">No saved searches yet.</p>
-			{/if}
-		</Popover.Content>
-	</Popover.Portal>
+			<p class="text-destructive mt-2 text-xs">
+				{savedViews.unreadable}
+			</p>
+		{:else if views.length}
+			<ul class="mt-2 flex flex-col gap-0.5">
+				{#each views as v (v.name)}
+					<li class="hover:bg-muted/60 flex items-center gap-1 rounded-md">
+						<button
+							class="flex-1 truncate px-2 py-1 text-left text-xs"
+							title={v.spec.q || '(browse)'}
+							onclick={() => apply(v.spec)}
+						>
+							{v.name}
+						</button>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							class="hover:text-destructive"
+							title="Delete saved search"
+							aria-label="Delete saved search {v.name}"
+							onclick={() => void savedViews.remove(v.name, dataset)}
+						>
+							<X />
+						</Button>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="text-muted-foreground mt-2 px-1 text-xs">No saved searches yet.</p>
+		{/if}
+	</Popover.Content>
 </Popover.Root>

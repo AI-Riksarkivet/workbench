@@ -10,6 +10,7 @@
 	 */
 	import { Eye, EyeOff } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core';
+	import { SearchInput } from '@ui-kit/core/search-input';
 	import { observeSize } from '#lib/element-size.ts';
 	import { ATLAS_PALETTE } from './atlas-colors.ts';
 	import type { ClusterLegendRow, CategoryLegendRow } from './atlas-legend.ts';
@@ -158,12 +159,12 @@
 			{/if}
 		</header>
 		{#if entries.length >= FILTER_FROM}
-			<input
-				type="search"
-				bind:value={wanted}
+			<SearchInput
+				size="xs"
+				class="mx-2 mb-1.5 w-auto shrink-0"
+				label="Find in the legend"
 				placeholder="Find…"
-				aria-label="Find in the legend"
-				class="bg-input border-field-line focus-visible:ring-ring/50 mx-2 mb-1.5 h-6 shrink-0 border-b px-1.5 text-xs outline-none focus-visible:ring-2"
+				bind:value={wanted}
 			/>
 		{/if}
 		<ul
@@ -202,7 +203,7 @@
 						<!-- How many, over a bar of that share of the largest: the eye compares lengths down the column. -->
 						<span class="relative w-18 shrink-0 py-0.5 pr-1 text-right font-mono">
 							<span
-								class="bg-foreground/10 absolute inset-y-0.5 right-0"
+								class="bg-foreground/10 absolute inset-y-0.5 right-0 rounded-2xs"
 								style:width="{(e.frac * 100).toFixed(1)}%"
 							></span>
 							<span class="text-muted-foreground relative">{e.count.toLocaleString()}</span>

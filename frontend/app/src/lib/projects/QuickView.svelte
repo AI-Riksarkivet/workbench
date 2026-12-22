@@ -127,7 +127,7 @@
 			{#each events as event (event)}
 				<Button
 					size="sm"
-					variant={event === 'accept' ? 'default' : 'outline'}
+					variant={event === 'accept' ? 'default' : 'secondary'}
 					disabled={busy}
 					data-testid="quick-{event}"
 					onclick={() => onfire?.(task, event)}
@@ -142,7 +142,7 @@
 			<span class="ml-auto flex items-center gap-1">
 				<Button
 					size="sm"
-					variant="outline"
+					variant="secondary"
 					disabled={!nav.prev}
 					data-testid="quick-prev"
 					aria-label="Previous item"
@@ -152,7 +152,7 @@
 				</Button>
 				<Button
 					size="sm"
-					variant="outline"
+					variant="secondary"
 					disabled={!nav.next}
 					data-testid="quick-next"
 					aria-label="Next item"

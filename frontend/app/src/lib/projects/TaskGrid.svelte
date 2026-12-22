@@ -9,6 +9,7 @@
 	// parent), so every bulk action works identically from either mode. That is what makes this a
 	// second VIEW rather than a second, weaker table.
 	import { Button } from '@ui-kit/core/button';
+	import { cardVariants } from '@ui-kit/core/card';
 	import { Chip } from '@ui-kit/core/chip';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import type { RowSelectionState } from '@ui-kit/core/data-table';
@@ -63,8 +64,8 @@
 		     secondary action and takes the explicit button below. -->
 		<div
 			class={[
-				'bg-card group relative flex flex-col overflow-hidden transition-shadow duration-(--duration-fast)',
-				picked && 'ring-primary ring-2',
+				cardVariants({ selected: picked }),
+				'group relative flex flex-col overflow-hidden transition-shadow duration-(--duration-fast)',
 			]}
 			data-testid="task-tile"
 			data-selected={picked}

@@ -143,9 +143,11 @@
 				data-testid="text-classes"
 			>
 				{#each classes as c, i (c.name)}
-					<span class="bg-card inline-flex items-center gap-1.5 px-2 py-1 text-xs">
+					<span
+						class="bg-card inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 text-xs"
+					>
 						<span
-							class="size-2.5"
+							class="size-2.5 rounded-2xs"
 							style:background-color={controller.classColour.get(c.name) ??
 								'var(--muted-foreground)'}
 						></span>

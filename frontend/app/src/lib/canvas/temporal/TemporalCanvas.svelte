@@ -59,12 +59,12 @@
 		SkipForward,
 		StepBack,
 		StepForward,
-		LoaderCircle,
 		ZoomIn,
 		ZoomOut,
 	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Input } from '@ui-kit/core/input';
+	import { Spinner } from '@ui-kit/core/spinner';
 	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
 	import { perfOpen } from '#lib/gpu/perf.ts';
@@ -1229,16 +1229,16 @@
 				{/key}
 			{/if}
 			{#if playback.path === 'decoded' && playback.transport.waiting}
-				<p
-					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 flex items-center gap-1 rounded px-2 py-1 text-xs"
-					role="status"
+				<Spinner
+					showLabel
+					size="sm"
+					label="Decoding the frame…"
+					class="bg-card/85 absolute top-2 left-2 z-20 gap-1 rounded-sm px-2 py-1 text-xs"
 					data-testid="frame-waiting"
-				>
-					<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" /> Decoding the frame…
-				</p>
+				/>
 			{:else if elementPath?.transport.noPicture}
 				<p
-					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded px-2 py-1 text-xs"
+					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded-sm px-2 py-1 text-xs"
 					role="status"
 					data-testid="no-picture"
 					title={elementPath.approximate?.detail}
@@ -1249,7 +1249,7 @@
 				</p>
 			{:else if elementPath?.approximate}
 				<p
-					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded px-2 py-1 text-xs"
+					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded-sm px-2 py-1 text-xs"
 					role="status"
 					data-testid="frames-approximate"
 					title={elementPath.approximate.detail}
@@ -1304,7 +1304,7 @@
 				{:else}{countLine}{/if}
 			</span>
 			{#if controller.canEditTime && segmentsAllowed && regions.length === 0 && parts.length > 0}
-				<Button variant="outline" size="xs" onclick={importParts} data-testid="import-parts">
+				<Button variant="secondary" size="xs" onclick={importParts} data-testid="import-parts">
 					<Rows3 class="size-3.5" /> Start from the {parts.length}
 					{kind === 'video' ? 'shots' : 'segments'}
 				</Button>
@@ -1412,7 +1412,7 @@
 			<label class="flex items-center gap-2 px-3 py-1 text-xs" data-testid="region-transcription">
 				<span class="text-muted-foreground shrink-0">Transcription</span>
 				<Input
-					class="h-7"
+					size="sm"
 					disabled={controller.readOnly !== null}
 					value={selectedRow.text}
 					placeholder="What is said in this region"

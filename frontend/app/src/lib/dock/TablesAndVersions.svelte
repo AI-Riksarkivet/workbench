@@ -99,7 +99,7 @@
 			<Button
 				class="self-start aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
 				size="xs"
-				variant="outline"
+				variant="secondary"
 				aria-disabled={checking}
 				onclick={oncheck}
 				>{checking ? 'Checking for newer versions…' : 'Check for newer versions'}</Button

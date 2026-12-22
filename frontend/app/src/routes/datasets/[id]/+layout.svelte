@@ -90,7 +90,7 @@
 			The address names no version this dataset can be read at.
 		</p>
 		<p class="text-muted-foreground text-xs break-words">{data.failure}</p>
-		<Button variant="outline" size="sm" onclick={() => void openAsOf(page.url, id, null)}
+		<Button variant="secondary" size="sm" onclick={() => void openAsOf(page.url, id, null)}
 			>Open the latest</Button
 		>
 	</div>

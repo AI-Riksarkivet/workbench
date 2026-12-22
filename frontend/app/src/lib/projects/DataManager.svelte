@@ -1185,7 +1185,7 @@
 		{/if}
 		{#if selectedIds.length > 0}
 			<div
-				class="bg-popover shadow-float animate-in fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 mx-auto flex max-w-full flex-wrap items-center gap-2 px-3 py-2 text-sm duration-(--duration-base)"
+				class="bg-popover shadow-float animate-in fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 mx-auto flex max-w-full flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm duration-(--duration-base)"
 				data-testid="bulk-bar"
 				role="group"
 				aria-label="The selected items"
@@ -1215,7 +1215,7 @@
 				>
 					{#each available as action (action.event)}
 						<Button
-							variant={action.event === 'accept' ? 'default' : 'outline'}
+							variant={action.event === 'accept' ? 'default' : 'secondary'}
 							size="sm"
 							data-testid="bulk-{action.event}"
 							disabled={bulkBusy}
@@ -1236,7 +1236,7 @@
 					{/each}
 					{#if assignable.length > 0}
 						<Button
-							variant="outline"
+							variant="secondary"
 							size="sm"
 							data-testid="bulk-assign"
 							disabled={bulkBusy}
@@ -1351,7 +1351,7 @@
 					: 'Their principal (idp~subject)'}
 			/>
 			<div class="flex justify-end gap-2">
-				<Button type="button" variant="outline" onclick={() => (assignFor = null)}>Cancel</Button>
+				<Button type="button" variant="secondary" onclick={() => (assignFor = null)}>Cancel</Button>
 				<Button type="submit" disabled={!assignee.trim()}>Assign</Button>
 			</div>
 		</form>

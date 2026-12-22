@@ -80,17 +80,17 @@
 						<DropdownMenu.Trigger
 							{...props}
 							aria-label={named}
-							class="group/switch ring-sidebar-ring relative block w-8 rounded-none pt-1 outline-hidden focus-visible:ring-2"
+							class="group/switch ring-sidebar-ring relative block w-8 rounded-md pt-1 outline-hidden focus-visible:ring-2"
 						>
 							<span
 								aria-hidden="true"
-								class="bg-sidebar-foreground/25 group-hover/switch:bg-sidebar-foreground/50 group-aria-expanded/switch:bg-sidebar-foreground/50 absolute inset-x-1 top-0 h-[3px] transition-colors"
+								class="bg-sidebar-foreground/25 group-hover/switch:bg-sidebar-foreground/50 group-aria-expanded/switch:bg-sidebar-foreground/50 absolute inset-x-1 top-0 h-[3px] rounded-full transition-colors"
 							></span>
 							<span
 								aria-hidden="true"
 								class={[
-									'bg-sidebar-accent text-sidebar-accent-foreground grid size-8 place-items-center',
-									here && 'shadow-[inset_2px_0_0_0_var(--primary)]',
+									'bg-sidebar-accent text-sidebar-accent-foreground grid size-8 place-items-center rounded-md',
+									here && 'active-mark',
 								]}
 							>
 								{#if top}<top.icon class="size-4" />{/if}

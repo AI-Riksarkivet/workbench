@@ -74,8 +74,9 @@
 			{#snippet child({ props })}
 				<Button
 					{...props}
-					variant={armed ? 'secondary' : 'ghost'}
+					variant="ghost"
 					size="sm"
+					class={armed ? 'bg-secondary text-secondary-foreground' : ''}
 					disabled={controller.readOnly !== null}
 					data-testid="assist-open"
 				>
@@ -135,13 +136,13 @@
 										title="What it returns ({m.returns.join(
 											', ',
 										)}) is no shape this task's classes take"
-										data-testid="assist-incompatible">does not fit this task</Badge
+										data-testid="assist-incompatible">Does not fit this task</Badge
 									>
 								{/if}
 								{#if promptless(m)}
 									<Button
 										size="xs"
-										variant="outline"
+										variant="secondary"
 										disabled={controller.assistBusy}
 										onclick={() => find(m)}>Ask</Button
 									>
@@ -149,7 +150,7 @@
 								{#if takes(m, 'text')}
 									<Button
 										size="xs"
-										variant="outline"
+										variant="secondary"
 										disabled={!controller.assistPrompt.trim() || controller.assistBusy}
 										onclick={() => find(m)}>Find</Button
 									>
@@ -157,7 +158,7 @@
 								{#if takes(m, 'box') || takes(m, 'points')}
 									<Button
 										size="xs"
-										variant="outline"
+										variant="secondary"
 										disabled={controller.assistBusy}
 										onclick={() => arm(m)}
 										data-testid="assist-arm">{armWord(m)}</Button
@@ -193,7 +194,7 @@
 	{#if armed}
 		<!-- The armed model, its session's sign and its end, on the bar while the canvas takes its clicks. -->
 		<span
-			class="bg-secondary flex items-center gap-1 px-2 py-0.5 text-xs"
+			class="bg-secondary flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs"
 			data-testid="assist-armed"
 		>
 			<Sparkles class="size-3" />

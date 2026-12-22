@@ -907,6 +907,7 @@
 		<div class="flex items-center gap-2">
 			<span class="text-muted-foreground w-20 shrink-0 text-xs">Colour map</span>
 			<Select
+				size="sm"
 				ariaLabel="Colour map"
 				value={look.map}
 				options={COLOUR_MAPS.map(({ id, label }) => ({ value: id, label }))}
@@ -1065,7 +1066,7 @@
 				<p class="text-muted-foreground text-xs" role="status">
 					{failure}: the time line draws with WebGPU.
 				</p>
-				<Button variant="outline" size="sm" onclick={() => renderer?.retry()}>Try again</Button>
+				<Button variant="secondary" size="sm" onclick={() => renderer?.retry()}>Try again</Button>
 			</div>
 		{/if}
 		<!-- The ruler's times. -->
@@ -1124,7 +1125,7 @@
 		{:else if plan && tileReading}
 			<!-- The view shows a coarser level while the one it draws is decoded, which can take seconds. -->
 			<span
-				class="bg-background/80 text-muted-foreground pointer-events-none absolute right-1 rounded px-1 text-[10px]"
+				class="bg-background/80 text-muted-foreground pointer-events-none absolute right-1 rounded-xs px-1 text-[10px]"
 				style:top={`${RULER + waveLane + 2}px`}
 				data-testid="spectrogram-reading"
 			>
@@ -1161,7 +1162,7 @@
 		{@render overlay?.({ view: shown, width, top: (row) => rowTops.get(row) ?? 0 })}
 		{#if named}
 			<span
-				class="bg-popover text-popover-foreground border-border pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded border px-1.5 py-0.5 text-[11px] whitespace-nowrap tabular-nums shadow-sm"
+				class="bg-popover text-popover-foreground border-border pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-xs border px-1.5 py-0.5 text-[11px] whitespace-nowrap tabular-nums shadow-sm"
 				style:left={`${Math.min(width - 60, Math.max(60, named.x))}px`}
 				style:top={`${named.top}px`}
 				aria-hidden="true"
@@ -1172,7 +1173,7 @@
 		{/if}
 		{#if zoomed}
 			<span
-				class="bg-background/80 text-muted-foreground pointer-events-none absolute top-0 right-1 rounded px-1 text-[10px] tabular-nums"
+				class="bg-background/80 text-muted-foreground pointer-events-none absolute top-0 right-1 rounded-xs px-1 text-[10px] tabular-nums"
 				data-testid="strip-zoom"
 			>
 				{shownClock}

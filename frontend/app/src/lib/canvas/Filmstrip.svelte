@@ -68,7 +68,7 @@
 			<a
 				href={link(hrefOf(task, projectId))}
 				class={cn(
-					'group relative block overflow-hidden border transition-colors',
+					'group relative block overflow-hidden rounded-sm border transition-colors',
 					active
 						? 'border-primary ring-primary/40 ring-2'
 						: 'border-border hover:border-muted-foreground',
@@ -85,7 +85,7 @@
 				     arrows and the stream control both say, and a truncated uuid would agree with
 				     neither. -->
 				<span
-					class="bg-background/80 text-muted-foreground absolute bottom-0.5 left-0.5 px-1 text-xs tabular-nums backdrop-blur"
+					class="bg-background/80 text-muted-foreground absolute bottom-0.5 left-0.5 rounded-xs px-1 text-xs tabular-nums backdrop-blur"
 				>
 					{offset + i + 1}
 				</span>

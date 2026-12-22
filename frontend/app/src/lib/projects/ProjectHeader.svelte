@@ -104,7 +104,7 @@
 				/>
 			</Button>
 			{#if canSend}
-				<Button variant="outline" size="sm" onclick={onsend}>
+				<Button variant="secondary" size="sm" onclick={onsend}>
 					<Inbox class="size-3.5" />
 					{EVENT_LABELS['send']}
 				</Button>
@@ -112,7 +112,7 @@
 			{#each events as { event } (event)}
 				<!-- A project in draft takes no work yet: opening it is what its page is for. -->
 				<Button
-					variant={event === 'open' && project.state === 'draft' ? 'default' : 'outline'}
+					variant={event === 'open' && project.state === 'draft' ? 'default' : 'secondary'}
 					size="sm"
 					disabled={busy}
 					onclick={() => onevent(event)}

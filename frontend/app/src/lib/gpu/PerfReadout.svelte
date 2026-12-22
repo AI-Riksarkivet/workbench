@@ -223,7 +223,7 @@
 				</p>
 			{/if}
 		{/if}
-		<Button variant="outline" size="xs" class="self-start" onclick={copy}>Copy readings</Button>
+		<Button variant="secondary" size="xs" class="self-start" onclick={copy}>Copy readings</Button>
 		{#if told}
 			<p role="status" class="text-muted-foreground">{told}</p>
 		{/if}

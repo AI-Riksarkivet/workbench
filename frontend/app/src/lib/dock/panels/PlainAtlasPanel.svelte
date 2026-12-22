@@ -22,8 +22,9 @@
 	 * the way to set it up again, and nothing is read for it.
 	 */
 	import { observeSize } from '#lib/element-size.ts';
-	import { Hand, Lasso, List as ListIcon, Loader2, Rows3, Settings2, Waves } from '@lucide/svelte';
+	import { Hand, Lasso, List as ListIcon, Rows3, Settings2, Waves } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { Spinner } from '@ui-kit/core/spinner';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { interpolateViridis } from 'd3-scale-chromatic';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
@@ -499,7 +500,7 @@
 					>
 						<span class="text-muted-foreground font-medium">{setup?.color}</span>
 						<span
-							class="block h-2 w-40 rounded"
+							class="block h-2 w-40 rounded-full"
 							style:background="linear-gradient(to right, {interpolateViridis(0)}, {interpolateViridis(
 								0.5,
 							)}, {interpolateViridis(1)})"
@@ -615,9 +616,7 @@
 				/>
 			</div>
 		{:else if !pts || !baseRgb || !pointState}
-			<p class="text-muted-foreground m-auto flex items-center gap-2 text-sm" role="status">
-				<Loader2 class="size-4 animate-spin" /> Placing the points…
-			</p>
+			<Spinner showLabel label="Placing the points…" class="m-auto" />
 		{:else}
 			<div class="min-h-0 flex-1">
 				{#if maximized}

@@ -100,7 +100,7 @@
 					     button's corner, ringed in the page's colour, so the bell stays whole beside it. -->
 					<span
 						data-slot="activity-count"
-						class="bg-primary text-primary-foreground ring-background absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center px-1 text-xs leading-none ring-2"
+						class="bg-primary text-primary-foreground ring-background absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs leading-none ring-2"
 					>
 						<RollingDigits value={unread} format={badge} live={false} />
 					</span>
@@ -119,7 +119,7 @@
 	>
 		<div class="border-border flex items-center gap-2 border-b px-4 py-3">
 			<div class="grid gap-0.5">
-				<p class="text-lg leading-none">Activity</p>
+				<p class="text-lg leading-none font-medium">Activity</p>
 				<span class="text-muted-foreground text-xs">Your writes in this tab</span>
 			</div>
 			<HoldToConfirm
@@ -145,7 +145,7 @@
 			{:else}
 				{#each groups as group (group.key)}
 					<section aria-label={group.heading}>
-						<h3 class="text-muted-foreground bg-muted px-4 py-1.5 text-[0.6875rem] uppercase">
+						<h3 class="text-muted-foreground bg-muted px-4 py-1.5 text-xs">
 							{group.heading}
 						</h3>
 						<ul class="divide-border/60 divide-y">

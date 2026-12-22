@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Popover } from 'bits-ui';
+	import * as Popover from '@ui-kit/core/popover';
 	import { Settings2 } from '@lucide/svelte';
 	import { buttonVariants } from '@ui-kit/core';
 	import { Select } from '@ui-kit/core/select';
@@ -115,77 +115,81 @@
 		<span>Settings</span>
 	</Popover.Trigger>
 
-	<Popover.Portal>
-		<Popover.Content
-			sideOffset={6}
-			align="end"
-			class="border-border bg-popover text-popover-foreground z-50 flex w-[320px] flex-col gap-3 rounded-lg border p-4 text-xs shadow-md"
-		>
-			<Field label="Results to return" inline>
-				<Select bind:value={resultN} options={resultOptions} ariaLabel="Results to return" />
-			</Field>
+	<Popover.Content class="flex w-80 flex-col gap-3 p-4 text-xs">
+		<Field label="Results to return" inline>
+			<Select
+				size="sm"
+				bind:value={resultN}
+				options={resultOptions}
+				ariaLabel="Results to return"
+			/>
+		</Field>
 
-			<Field label="Rerank results" inline>
-				<Switch bind:checked={rerank} aria-label="Rerank results" />
+		<Field label="Rerank results" inline>
+			<Switch bind:checked={rerank} aria-label="Rerank results" />
+		</Field>
+		{#if rerank}
+			<Field
+				label="Rerank top"
+				description="Cross-encoder re-scores this many top results (the rest keep their order). Smaller = faster, more precise head."
+				inline
+			>
+				<Select
+					size="sm"
+					bind:value={rerankN}
+					options={rerankOptions}
+					ariaLabel="Rerank candidates"
+				/>
 			</Field>
-			{#if rerank}
-				<Field
-					label="Rerank top"
-					description="Cross-encoder re-scores this many top results (the rest keep their order). Smaller = faster, more precise head."
-					inline
-				>
-					<Select bind:value={rerankN} options={rerankOptions} ariaLabel="Rerank candidates" />
-				</Field>
-			{/if}
+		{/if}
 
-			{#if kind === 'both'}
-				<div class="border-border flex flex-col gap-1.5 border-t pt-3">
-					<div class="flex items-baseline justify-between">
-						<span class="text-foreground text-xs font-medium">Fusion balance</span>
-						<span class="text-muted-foreground text-xs">{balanceLabel}</span>
-					</div>
-					<label class="flex items-center justify-between">
-						<span class="text-muted-foreground text-xs">Auto-fuse (RRF)</span>
-						<Switch checked={auto} onCheckedChange={setAuto} aria-label="Auto-fuse with RRF" />
-					</label>
-					{#if !auto}
-						<Slider
-							value={weightVal}
-							onValueChange={setWeight}
-							min={0}
-							max={100}
-							step={5}
-							aria-label="Fusion balance"
-						/>
-						<div class="text-muted-foreground flex justify-between text-[0.7rem]">
-							<span>← keyword</span>
-							<span>vector →</span>
-						</div>
-					{/if}
+		{#if kind === 'both'}
+			<div class="border-border flex flex-col gap-1.5 border-t pt-3">
+				<div class="flex items-baseline justify-between">
+					<span class="text-foreground text-xs font-medium">Fusion balance</span>
+					<span class="text-muted-foreground text-xs">{balanceLabel}</span>
 				</div>
-			{/if}
+				<label class="flex items-center justify-between">
+					<span class="text-muted-foreground text-xs">Auto-fuse (RRF)</span>
+					<Switch checked={auto} onCheckedChange={setAuto} aria-label="Auto-fuse with RRF" />
+				</label>
+				{#if !auto}
+					<Slider
+						value={weightVal}
+						onValueChange={setWeight}
+						min={0}
+						max={100}
+						step={5}
+						aria-label="Fusion balance"
+					/>
+					<div class="text-muted-foreground flex justify-between text-[0.7rem]">
+						<span>← keyword</span>
+						<span>vector →</span>
+					</div>
+				{/if}
+			</div>
+		{/if}
 
-			{#if kind === 'scene'}
-				<Field
-					label="Scene search"
-					description="Search the AI caption of each frame by meaning (vector) or exact words (keyword)."
-					class="border-border border-t pt-3"
-				>
-					<RadioGroup bind:value={sceneMethod} options={sceneOptions} />
-				</Field>
-			{/if}
+		{#if kind === 'scene'}
+			<Field
+				label="Scene search"
+				description="Search the AI caption of each frame by meaning (vector) or exact words (keyword)."
+				class="border-border border-t pt-3"
+			>
+				<RadioGroup bind:value={sceneMethod} options={sceneOptions} />
+			</Field>
+		{/if}
 
-			{#if kind !== 'meaning' && kind !== 'scene'}
-				<Field
-					label="Keyword match style"
-					description={phrases
-						? undefined
-						: 'This dataset cannot be searched for a phrase: its text index keeps no word positions.'}
-					class="border-border border-t pt-3"
-				>
-					<RadioGroup bind:value={style} options={matchOptions} />
-				</Field>
-			{/if}
-		</Popover.Content>
-	</Popover.Portal>
+		{#if kind !== 'meaning' && kind !== 'scene'}
+			<Field
+				label="Keyword match style"
+				description={phrases
+					? undefined
+					: 'This dataset cannot be searched for a phrase: its text index keeps no word positions.'}
+				class="border-border border-t pt-3"
+			>
+				<RadioGroup bind:value={style} options={matchOptions} />
+			</Field>
+		{/if}
+	</Popover.Content>
 </Popover.Root>

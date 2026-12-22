@@ -578,7 +578,8 @@
 				{what}: {failureText(error)}
 			</p>
 			{#if !refusesRequest(statusOf(error) ?? 0)}
-				<Button variant="outline" size="sm" onclick={() => void explore.refresh()}>Try again</Button
+				<Button variant="secondary" size="sm" onclick={() => void explore.refresh()}
+					>Try again</Button
 				>
 			{/if}
 		</div>
@@ -655,7 +656,7 @@
 										<td class={[CELL, 'w-px']}>
 											<RowPreview
 												row={doc}
-												class="bg-muted h-8 w-12 max-w-none object-cover object-top"
+												class="bg-muted h-8 w-12 max-w-none rounded-xs object-cover object-top"
 											/>
 										</td>
 									{:else}
@@ -700,7 +701,7 @@
 							>
 								<RowPreview
 									row={doc}
-									class="bg-muted h-12 w-[72px] shrink-0 object-cover object-top"
+									class="bg-muted h-12 w-[72px] shrink-0 rounded-sm object-cover object-top"
 								/>
 								<span class="flex min-w-0 flex-1 flex-col gap-1">
 									<span class="truncate text-sm">{ds.title(doc)}</span>
@@ -733,7 +734,7 @@
 					<Empty.Media variant="icon"><SearchX /></Empty.Media>
 					<Empty.Title>No hits</Empty.Title>
 					<Empty.Description>
-						Try matching by meaning (Semantic), or a fuzzy style in More, Search settings.
+						Try matching by meaning (Semantic), or a fuzzy style under More, Settings.
 					</Empty.Description>
 				</Empty.Header>
 			</Empty.Root>

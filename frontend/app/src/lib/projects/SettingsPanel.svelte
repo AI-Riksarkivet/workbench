@@ -231,7 +231,7 @@
 				min={1}
 				max={10080}
 				bind:value={() => form.leaseMinutes, (leaseMinutes) => edit({ leaseMinutes })}
-				class="h-8 w-24"
+				class="w-24"
 				disabled={!editable || !takesWork}
 			/>
 			minutes
@@ -251,7 +251,7 @@
 				min={1}
 				max={5}
 				bind:value={() => form.consensus, (consensus) => edit({ consensus })}
-				class="h-8 w-20"
+				class="w-20"
 				disabled={!editable || holdsItems}
 				data-testid="settings-consensus"
 			/>
@@ -356,7 +356,7 @@
 					step={0.01}
 					required
 					bind:value={() => form.autoThreshold, (autoThreshold) => edit({ autoThreshold })}
-					class="h-8 w-24"
+					class="w-24"
 					disabled={!editable}
 					data-testid="settings-auto-threshold"
 				/>
@@ -370,7 +370,7 @@
 					step={0.01}
 					required
 					bind:value={() => form.autoSampleRate, (autoSampleRate) => edit({ autoSampleRate })}
-					class="h-8 w-24"
+					class="w-24"
 					disabled={!editable}
 					data-testid="settings-auto-sample-rate"
 				/>

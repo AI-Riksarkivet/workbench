@@ -334,7 +334,7 @@
 					? `Paths from ${steps.nameOf(steps.pathFrom)}: pick where to${onaround ? ', in the graph or by its search' : ' in the graph'}`
 					: `Searching the paths from ${steps.nameOf(steps.pathFrom)}…`,
 			)}
-			<Button variant="outline" size="xs" onclick={() => steps.cancelPath()}>Cancel</Button>
+			<Button variant="secondary" size="xs" onclick={() => steps.cancelPath()}>Cancel</Button>
 		</div>
 	{/if}
 	{#if steps.only !== null}
@@ -344,12 +344,12 @@
 			<Focus class="text-primary size-3.5 shrink-0" aria-hidden="true" />
 			{@render note(`Only ${steps.nameOf(only)} and its ${counted(near, 'neighbour')}`)}
 			<Button
-				variant="outline"
+				variant="secondary"
 				size="xs"
 				onclick={() => onrows(steps.narrowed(), `${steps.nameOf(only)} and its neighbours`)}
 				>List rows</Button
 			>
-			<Button variant="outline" size="xs" onclick={() => steps.narrow(null)}>Show all</Button>
+			<Button variant="secondary" size="xs" onclick={() => steps.narrow(null)}>Show all</Button>
 		</div>
 	{/if}
 	{#if said !== null}
@@ -360,11 +360,11 @@
 					`${counted(added.length, 'neighbour')} added around ${steps.nameOf(node)}${more > 0 ? `, the heaviest; ${more.toLocaleString()} more not shown` : ''}`,
 				)}
 				<Button
-					variant="outline"
+					variant="secondary"
 					size="xs"
 					onclick={() => onrows(added, `added around ${steps.nameOf(node)}`)}>List rows</Button
 				>
-				<Button variant="outline" size="xs" onclick={() => steps.collapse(node)}>Collapse</Button>
+				<Button variant="secondary" size="xs" onclick={() => steps.collapse(node)}>Collapse</Button>
 			{:else if said.kind === 'nothing'}
 				{@render note(`${steps.nameOf(said.id)} has no neighbour that is not shown`)}
 			{:else if said.kind === 'full'}

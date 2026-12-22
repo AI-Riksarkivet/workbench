@@ -16,7 +16,7 @@
 	</div>
 	<div class="flex gap-1">
 		<Button
-			variant="outline"
+			variant="secondary"
 			size="sm"
 			class="flex-1"
 			onclick={() => controller.bulkStatus('accepted')}
@@ -24,7 +24,7 @@
 			<Check class="size-3.5" /> Accept all
 		</Button>
 		<Button
-			variant="outline"
+			variant="secondary"
 			size="sm"
 			class="flex-1"
 			onclick={() => controller.bulkStatus('rejected')}
@@ -36,7 +36,7 @@
 		<!-- Same quick-label buttons as the detail pane, so the two ways to relabel look alike. -->
 		<div class="flex flex-wrap gap-1" title="Apply label to all selected">
 			{#each controller.labelClasses as lc (lc)}
-				<Button variant="outline" size="xs" onclick={() => controller.applyLabel(lc)}>
+				<Button variant="secondary" size="xs" onclick={() => controller.applyLabel(lc)}>
 					{lc}
 				</Button>
 			{/each}

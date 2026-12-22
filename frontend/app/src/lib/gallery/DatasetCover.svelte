@@ -63,9 +63,9 @@
 						<span class="truncate font-mono">{table.name}</span>
 						<span class="shrink-0 tabular-nums">{table.rows.toLocaleString()}</span>
 					</span>
-					<span class="bg-accent block h-1">
+					<span class="bg-accent block h-1 overflow-hidden rounded-full">
 						<span
-							class={['bg-block-2 block h-full', table.rows > 0 && 'min-w-0.5']}
+							class={['bg-block-2 block h-full rounded-full', table.rows > 0 && 'min-w-0.5']}
 							style:width="{length(table.rows)}%"
 						></span>
 					</span>

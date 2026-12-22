@@ -199,10 +199,10 @@
 		>
 			<Sidebar.Trigger class="text-muted-foreground hover:text-foreground -ml-1.5 shrink-0" />
 			<!-- The app's mark: the accent's ramp as a row of blocks, beside the product's name. -->
-			<span class="flex shrink-0 items-end gap-2" data-slot="app-mark">
+			<span class="flex shrink-0 items-center gap-2" data-slot="app-mark">
 				<BlockMark />
-				<span class="text-foreground hidden text-[0.75rem] leading-none uppercase sm:inline"
-					>workbench</span
+				<span class="text-foreground hidden text-sm leading-none font-medium sm:inline"
+					>Workbench</span
 				>
 			</span>
 			<Separator orientation="vertical" class="data-[orientation=vertical]:h-4" />

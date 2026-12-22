@@ -74,7 +74,7 @@
 		data-sveltekit-preload-data="off"
 		onclick={(event) => follow(event, asOfTag(table, name))}
 		title="Open the dataset as of the tag {name}"
-		class="border-border-strong text-foreground hover:bg-accent focus-visible:ring-ring inline-flex max-w-full items-center gap-1 border px-1.5 py-0.5 text-[11px] outline-none focus-visible:ring-2"
+		class="border-border-strong text-foreground hover:bg-accent focus-visible:ring-ring inline-flex max-w-full items-center gap-1 rounded-xs border px-1.5 py-0.5 text-[11px] outline-none focus-visible:ring-2"
 		><Tag class="size-3 shrink-0" aria-hidden="true" /><span class="truncate">{name}</span
 		>{#if version !== null}<span class="text-muted-foreground shrink-0">version {version}</span
 			>{/if}</a
@@ -119,7 +119,7 @@
 						data-sveltekit-preload-data="off"
 						aria-current={now ? 'true' : undefined}
 						onclick={(event) => follow(event, opens(entry))}
-						class="hover:bg-accent focus-visible:ring-ring block px-2 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+						class="hover:bg-accent focus-visible:ring-ring mr-1 block rounded-md px-2 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset"
 					>
 						<span class="flex items-center gap-2">
 							<span class="text-foreground text-sm">{formatMoment(entry.committed_at)}</span>
@@ -178,7 +178,7 @@
 			{#if more !== null}
 				<Button
 					size="xs"
-					variant="outline"
+					variant="secondary"
 					class="shrink-0"
 					disabled={reading}
 					onclick={() => (asked = [...asked, more])}

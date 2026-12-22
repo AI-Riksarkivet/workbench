@@ -29,7 +29,7 @@
 		<h3 id="{id}-listed" class="text-foreground mb-1.5">Not connected</h3>
 		<ul class="flex flex-wrap gap-2">
 			{#each listed as table (table.name)}
-				<li class="border-border-strong flex items-center gap-2 border py-1 pr-1 pl-2">
+				<li class="flex items-center gap-2 rounded-md border py-1 pr-1 pl-2.5">
 					<Table2 class="text-muted-foreground size-3.5" aria-hidden="true" />
 					<span class="text-foreground">{table.name}</span>
 					<span class="text-muted-foreground tabular-nums"

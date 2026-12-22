@@ -1630,7 +1630,7 @@
 	>
 		<div class="flex flex-col items-center gap-2">
 			<p class="text-destructive">{gpuError} — the embedding map needs WebGPU.</p>
-			<Button variant="outline" size="sm" onclick={() => surface?.retry()}>Try again</Button>
+			<Button variant="secondary" size="sm" onclick={() => surface?.retry()}>Try again</Button>
 		</div>
 	</div>
 {/if}

@@ -80,7 +80,7 @@
 	{/if}
 	<Button
 		size="xs"
-		variant="outline"
+		variant="secondary"
 		class="self-start"
 		onclick={() => {
 			close();
@@ -100,7 +100,7 @@
 	{#if describeAct}
 		<Button
 			size="xs"
-			variant="outline"
+			variant="secondary"
 			class="mr-2"
 			onclick={() => {
 				describing.edit(facts.id);

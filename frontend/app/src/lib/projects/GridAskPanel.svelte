@@ -144,10 +144,10 @@
 										'nothing named'}) is no shape the classes of {targets.length -
 										fit} of these items take; those are not asked"
 									data-testid="grid-assist-incompatible"
-									>{fit === 0 ? 'does not fit' : `fits ${fit} of ${targets.length}`}</Badge
+									>{fit === 0 ? 'Does not fit' : `Fits ${fit} of ${targets.length}`}</Badge
 								>
 							{/if}
-							<Button size="xs" variant="outline" disabled={!ready(m)} onclick={() => ask(m)}
+							<Button size="xs" variant="secondary" disabled={!ready(m)} onclick={() => ask(m)}
 								>{gridAsk(m) === 'item' ? 'Ask' : 'Find'}</Button
 							>
 						</div>

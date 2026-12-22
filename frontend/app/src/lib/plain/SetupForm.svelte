@@ -23,6 +23,7 @@
 		Waypoints,
 	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { cardVariants } from '@ui-kit/core/card';
 	import { Input } from '@ui-kit/core/input';
 	import { Skeleton } from '@ui-kit/core/skeleton';
 	import ColumnPicker, { type ColumnOption } from './ColumnPicker.svelte';
@@ -460,7 +461,7 @@
 {/snippet}
 
 {#snippet heading(text: string, headingId?: string)}
-	<h4 id={headingId} class="text-muted-foreground text-[0.6875rem] tracking-[0.07em] uppercase">
+	<h4 id={headingId} class="text-muted-foreground text-xs">
 		{text}
 	</h4>
 {/snippet}
@@ -484,12 +485,11 @@
 							<button
 								type="button"
 								aria-pressed={lead.isPicked}
-								class={[
-									'focus-visible:ring-ring flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors duration-(--duration-fast) outline-none focus-visible:ring-2',
-									lead.isPicked
-										? 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]'
-										: 'bg-background hover:bg-accent',
-								]}
+								class={cardVariants({
+									interactive: true,
+									selected: lead.isPicked,
+									class: 'flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left',
+								})}
 								onclick={lead.apply}
 							>
 								<Sparkles
@@ -519,20 +519,18 @@
 		{/if}
 
 		<fieldset class="flex min-w-0 flex-col gap-2">
-			<legend class="text-muted-foreground mb-2 text-[0.6875rem] tracking-[0.07em] uppercase"
-				>{VERBS[panel]}</legend
-			>
-			<div class="grid grid-cols-2 gap-1">
+			<legend class="text-muted-foreground mb-2 text-xs font-medium">{VERBS[panel]}</legend>
+			<div class="grid grid-cols-2 gap-2">
 				{#each SHAPES[panel] as shape (shape.value)}
 					{@const isOn = draft[shapeKey] === shape.value}
 					{@const Icon = shape.icon}
 					<label
-						class={[
-							'has-focus-visible:ring-ring flex cursor-pointer items-start gap-2.5 p-3 transition-colors duration-(--duration-fast) has-focus-visible:ring-2',
-							isOn
-								? 'bg-secondary shadow-[inset_0_-2px_0_0_var(--primary)]'
-								: 'bg-background hover:bg-accent',
-						]}
+						class={cardVariants({
+							interactive: true,
+							selected: isOn,
+							class:
+								'has-focus-visible:ring-ring flex cursor-pointer items-start gap-2.5 rounded-md p-3 has-focus-visible:ring-2',
+						})}
 					>
 						<input
 							type="radio"
@@ -561,7 +559,8 @@
 						<Input
 							id="{id}-separator"
 							maxlength={8}
-							class="h-7 font-mono"
+							size="sm"
+							class="font-mono"
 							value={draft.separator}
 							oninput={(e) => (draft = { ...draft, separator: e.currentTarget.value })}
 						/>

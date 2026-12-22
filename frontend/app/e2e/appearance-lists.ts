@@ -4,7 +4,7 @@
  * TypeScript from under node_modules (Node refuses to strip its types); `src/lib/appearance-lists.test.ts` holds them
  * equal to the library's, so a pin that changes them fails until they are changed here too.
  */
-export const THEME_IDS = ['ink', 'fjord', 'paper', 'moss', 'contrast'];
+export const THEME_IDS = ['ink', 'fjord', 'paper', 'ember', 'moss', 'contrast'];
 
 export const ACCENT_SURFACES = [
 	'--background',

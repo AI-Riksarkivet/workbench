@@ -86,7 +86,7 @@
 	></button>
 	<div
 		bind:this={box}
-		class="bg-popover text-popover-foreground absolute z-30 flex w-56 flex-col shadow-float overflow-hidden"
+		class="bg-popover text-popover-foreground shadow-float absolute z-30 flex w-56 flex-col overflow-hidden rounded-lg"
 		style:left={`${left}px`}
 		style:top={`${top}px`}
 		role="dialog"
@@ -115,7 +115,7 @@
 					role="option"
 					aria-selected={i === highlight}
 					class={cn(
-						'flex cursor-pointer items-center gap-2 px-2 py-1.5 text-sm',
+						'flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm',
 						i === highlight ? 'bg-accent text-accent-foreground' : 'hover:bg-muted',
 					)}
 					onpointerenter={() => (controller.pickerHighlight = i)}
@@ -125,7 +125,7 @@
 					}}
 				>
 					<span
-						class="size-3 shrink-0"
+						class="size-3 shrink-0 rounded-2xs"
 						style:background-color={controller.classColour.get(c.name) ?? 'var(--muted-foreground)'}
 					></span>
 					<span class="min-w-0 flex-1 truncate">{c.name}</span>

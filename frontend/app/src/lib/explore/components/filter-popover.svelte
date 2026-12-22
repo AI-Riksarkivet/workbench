@@ -4,7 +4,8 @@
 	import { Select } from '@ui-kit/core/select';
 	import { Input } from '@ui-kit/core/input';
 	import { type SelectOption } from '@ui-kit/core/select';
-	import { Popover } from 'bits-ui';
+	import * as Popover from '@ui-kit/core/popover';
+	import { Textarea } from '@ui-kit/core/textarea';
 	import { activeView, type SearchSpec, type ColumnInfo } from '@workbench/explorer-api';
 	import { Filter, X, Eye, EyeOff, Plus } from '@lucide/svelte';
 	import { filterColumns } from '#lib/api/explore.api.ts';
@@ -145,150 +146,148 @@
 		{/if}
 	</Popover.Trigger>
 
-	<Popover.Portal>
-		<Popover.Content
-			sideOffset={6}
-			align="end"
-			class="border-border bg-popover text-popover-foreground z-50 flex max-h-[75vh] w-[340px] flex-col gap-3 overflow-y-auto rounded-lg border p-3 text-xs shadow-md"
-		>
-			<div class="flex items-center">
-				<span class="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
-					Filter results
-				</span>
-				{#if active.length > 1 && onclearall}
-					<Button variant="ghost" size="xs" class="ml-auto" onclick={onclearall}>
-						<X /> Clear all
-					</Button>
-				{/if}
-			</div>
-			{#if active.length > 0}
-				<ul class="flex flex-col gap-1" aria-label="Active filters">
-					{#each active as filter (filter.id)}
-						<li class="flex min-w-0 items-center gap-1">
-							<span class="min-w-0 flex-1 truncate" title={filter.label}>{filter.label}</span>
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								class="hover:text-destructive shrink-0"
-								aria-label={filter.clear}
-								title={filter.clear}
-								onclick={filter.onclear}
-							>
-								<X />
-							</Button>
-						</li>
-					{/each}
-				</ul>
+	<Popover.Content
+		align="start"
+		class="flex max-h-[75vh] w-[340px] flex-col gap-3 overflow-y-auto p-3 text-xs"
+	>
+		<div class="flex items-center">
+			<span class="text-sm font-medium">Filter results</span>
+			{#if active.length > 1 && onclearall}
+				<Button variant="ghost" size="xs" class="ml-auto" onclick={onclearall}>
+					<X /> Clear all
+				</Button>
 			{/if}
+		</div>
+		{#if active.length > 0}
+			<ul class="flex flex-col gap-1" aria-label="Active filters">
+				{#each active as filter (filter.id)}
+					<li class="flex min-w-0 items-center gap-1">
+						<span class="min-w-0 flex-1 truncate" title={filter.label}>{filter.label}</span>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							class="hover:text-destructive shrink-0"
+							aria-label={filter.clear}
+							title={filter.clear}
+							onclick={filter.onclear}
+						>
+							<X />
+						</Button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
 
-			<!-- Builder: column · operator · value → Add -->
-			<div class="flex flex-col gap-1.5">
-				<span class="text-muted-foreground">Add a filter</span>
-				<div class="flex gap-1.5">
-					<Select
-						bind:value={() => colName, pickColumn}
-						options={colOptions}
-						placeholder="Column…"
-						ariaLabel="Column"
-					/>
-					<Select
-						bind:value={() => op, (next) => (picked = next)}
-						options={opOptions}
-						ariaLabel="Operator"
-					/>
-				</div>
-				<div class="flex gap-1.5">
-					<Input
-						type={field.type as 'text'}
-						step={field.step}
-						value={val}
-						oninput={(e) => (val = e.currentTarget.value)}
-						aria-label={kind === 'timestamp' ? 'Value (UTC)' : 'Value'}
-						placeholder={kind === 'number'
-							? 'number…'
-							: kind === 'boolean'
-								? 'true / false'
-								: 'value…'}
-						class="h-8 flex-1 rounded-lg text-xs"
-						onkeydown={(e) => {
-							if (e.key === 'Enter') {
-								e.preventDefault();
-								addFilter();
-							}
-						}}
-					/>
-					<Button type="button" disabled={!clause} onclick={addFilter}>
-						<Plus /> Add
-					</Button>
-				</div>
-				<span class="text-muted-foreground text-[0.7rem]">
-					{kind === 'timestamp'
-						? 'The time is in UTC, as the results show it.'
-						: 'Pick a column, an operator, a value, then Add — the search re-runs immediately.'}
-				</span>
-				{#if columnsState === 'error'}
-					<span class="text-destructive text-[0.7rem]">
-						Couldn't load columns — is the backend running?
-					</span>
-				{/if}
+		<!-- Builder: column · operator · value → Add -->
+		<div class="flex flex-col gap-1.5">
+			<span class="text-muted-foreground">Add a filter</span>
+			<div class="grid grid-cols-2 gap-1.5">
+				<Select
+					bind:value={() => colName, pickColumn}
+					size="sm"
+					options={colOptions}
+					placeholder="Column…"
+					ariaLabel="Column"
+				/>
+				<Select
+					bind:value={() => op, (next) => (picked = next)}
+					size="sm"
+					options={opOptions}
+					ariaLabel="Operator"
+				/>
 			</div>
-
-			<!-- Manage which columns appear in the builder -->
-			<div class="border-border border-t pt-2">
-				<button
-					type="button"
-					onclick={() => (manageOpen = !manageOpen)}
-					class="text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-xs"
-				>
-					<span>Manage columns ({visibleCols.length}/{columns.length} shown)</span>
-					<span class="text-[0.7rem]">{manageOpen ? 'Hide' : 'Show'}</span>
-				</button>
-				{#if manageOpen}
-					<div class="mt-1.5 flex flex-wrap gap-1">
-						{#each columns as c (c.name)}
-							{@const isHidden = hidden.has(c.name)}
-							<Button
-								variant={isHidden ? 'ghost' : 'outline'}
-								size="xs"
-								class="font-mono {isHidden ? 'text-muted-foreground border-dashed' : ''}"
-								onclick={() => toggleHide(c.name)}
-								title={isHidden ? `Show '${c.name}'` : `Hide '${c.name}'`}
-							>
-								{#if isHidden}<EyeOff />{:else}<Eye />{/if}
-								{c.name}
-							</Button>
-						{/each}
-						{#if columnsState === 'loading'}
-							<span class="text-muted-foreground text-xs">Loading columns…</span>
-						{:else if columnsState === 'error'}
-							<span class="text-destructive text-xs">
-								Couldn't load columns — is the backend running?
-							</span>
-						{:else if columns.length === 0}
-							<span class="text-muted-foreground text-xs">No filterable columns.</span>
-						{/if}
-					</div>
-				{/if}
+			<div class="flex gap-1.5">
+				<Input
+					type={field.type as 'text'}
+					step={field.step}
+					value={val}
+					oninput={(e) => (val = e.currentTarget.value)}
+					aria-label={kind === 'timestamp' ? 'Value (UTC)' : 'Value'}
+					placeholder={kind === 'number'
+						? 'number…'
+						: kind === 'boolean'
+							? 'true / false'
+							: 'value…'}
+					size="sm"
+					class="flex-1"
+					onkeydown={(e) => {
+						if (e.key === 'Enter') {
+							e.preventDefault();
+							addFilter();
+						}
+					}}
+				/>
+				<Button type="button" size="sm" disabled={!clause} onclick={addFilter}>
+					<Plus /> Add
+				</Button>
 			</div>
-
-			<!-- Advanced raw SQL escape hatch -->
-			<details class="border-border border-t pt-2">
-				<summary class="text-muted-foreground hover:text-foreground cursor-pointer text-xs">
-					Advanced — raw SQL (WHERE)
-				</summary>
-				<textarea
-					aria-label="The WHERE clause"
-					bind:value={whereSql}
-					onchange={commit}
-					onblur={commit}
-					rows={2}
-					placeholder={wherePlaceholder}
-					class="border-input dark:bg-input/30 text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 mt-1.5 min-h-[2rem] w-full resize-y rounded-lg border bg-transparent px-2.5 py-1.5 font-mono text-xs transition-colors outline-none focus-visible:ring-3"
-				></textarea>
-				<span class="text-muted-foreground text-[0.7rem]">
-					The builder above writes here. Edit directly for OR / parentheses / functions.
+			<span class="text-muted-foreground text-[0.7rem]">
+				{kind === 'timestamp'
+					? 'The time is in UTC, as the results show it.'
+					: 'Pick a column, an operator, a value, then Add — the search re-runs immediately.'}
+			</span>
+			{#if columnsState === 'error'}
+				<span class="text-destructive text-[0.7rem]">
+					Couldn't load columns — is the backend running?
 				</span>
-			</details>
-		</Popover.Content>
-	</Popover.Portal>
+			{/if}
+		</div>
+
+		<!-- Manage which columns appear in the builder -->
+		<div class="border-border border-t pt-2">
+			<button
+				type="button"
+				onclick={() => (manageOpen = !manageOpen)}
+				class="text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-xs"
+			>
+				<span>Manage columns ({visibleCols.length}/{columns.length} shown)</span>
+				<span class="text-[0.7rem]">{manageOpen ? 'Hide' : 'Show'}</span>
+			</button>
+			{#if manageOpen}
+				<div class="mt-1.5 flex flex-wrap gap-1">
+					{#each columns as c (c.name)}
+						{@const isHidden = hidden.has(c.name)}
+						<Button
+							variant={isHidden ? 'ghost' : 'secondary'}
+							size="xs"
+							class="font-mono"
+							onclick={() => toggleHide(c.name)}
+							title={isHidden ? `Show '${c.name}'` : `Hide '${c.name}'`}
+						>
+							{#if isHidden}<EyeOff />{:else}<Eye />{/if}
+							{c.name}
+						</Button>
+					{/each}
+					{#if columnsState === 'loading'}
+						<span class="text-muted-foreground text-xs">Loading columns…</span>
+					{:else if columnsState === 'error'}
+						<span class="text-destructive text-xs">
+							Couldn't load columns — is the backend running?
+						</span>
+					{:else if columns.length === 0}
+						<span class="text-muted-foreground text-xs">No filterable columns.</span>
+					{/if}
+				</div>
+			{/if}
+		</div>
+
+		<!-- Advanced raw SQL escape hatch -->
+		<details class="border-border border-t pt-2">
+			<summary class="text-muted-foreground hover:text-foreground cursor-pointer text-xs">
+				Advanced — raw SQL (WHERE)
+			</summary>
+			<Textarea
+				aria-label="The WHERE clause"
+				bind:value={whereSql}
+				onchange={commit}
+				onblur={commit}
+				rows={2}
+				placeholder={wherePlaceholder}
+				class="mt-1.5 min-h-8 resize-y font-mono md:text-xs"
+			/>
+			<span class="text-muted-foreground text-[0.7rem]">
+				The builder above writes here. Edit directly for OR / parentheses / functions.
+			</span>
+		</details>
+	</Popover.Content>
 </Popover.Root>

@@ -27,10 +27,10 @@
 			: ''}
 	</p>
 	{#if onlatest !== null}
-		<Button variant="outline" size="sm" onclick={onlatest}>Open the latest</Button>
+		<Button variant="secondary" size="sm" onclick={onlatest}>Open the latest</Button>
 	{:else if pageRefresh.offered}
 		<Button
-			variant="outline"
+			variant="secondary"
 			size="sm"
 			disabled={pageRefresh.refreshing}
 			onclick={() => pageRefresh.run()}>{pageRefresh.refreshing ? 'Refreshing…' : 'Refresh'}</Button

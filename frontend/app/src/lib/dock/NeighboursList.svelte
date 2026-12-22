@@ -106,7 +106,7 @@
 					onclick={() => (explore.active = of)}>{@render named(asked, !nameless)}</Button
 				>
 				<Button
-					variant="outline"
+					variant="secondary"
 					size="xs"
 					class="ml-auto shrink-0"
 					title="List the items nearest {itemName(view, other)}"
@@ -156,7 +156,7 @@
 										: 'hover:bg-accent',
 								]}
 							>
-								<span class="bg-muted flex h-10 w-14 flex-none overflow-hidden">
+								<span class="bg-muted flex h-10 w-14 flex-none overflow-hidden rounded-xs">
 									<RowPreview row={hit} class="h-full w-full object-cover object-top" />
 								</span>
 								<span class="flex min-w-0 flex-1 flex-col gap-0.5" title={itemName(view, hit)}>
@@ -165,9 +165,9 @@
 										>{/if}
 								</span>
 								<span class="flex shrink-0 items-center gap-2" title="{scale.name} {distance}">
-									<span class="bg-muted h-1.5 w-16" aria-hidden="true">
+									<span class="bg-muted h-1.5 w-16 overflow-hidden rounded-full" aria-hidden="true">
 										<span
-											class="bg-primary block h-full"
+											class="bg-primary block h-full rounded-full"
 											style:width="{nearness(answer.compared.metric, distance, range) * 100}%"
 										></span>
 									</span>

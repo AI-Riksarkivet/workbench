@@ -64,7 +64,7 @@
 		{#if facts.problem}
 			<p>Shown as a table: {facts.problem}.</p>
 			{#if standing?.current?.may_set}
-				<Button size="sm" variant="outline" class="self-start" onclick={describe}
+				<Button size="sm" variant="secondary" class="self-start" onclick={describe}
 					>Describe it again</Button
 				>
 			{:else if standing?.current}

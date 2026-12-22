@@ -5,6 +5,7 @@
 	 * not be opened; or a table a view or a link named that the dataset does not hold, with the tables it
 	 * does hold to pick from. Never a wait that cannot end.
 	 */
+	import { Select } from '@ui-kit/core/select';
 	import { plain } from './plain.svelte.ts';
 
 	const facts = $derived(plain.facts);
@@ -32,16 +33,13 @@
 		</p>
 		<label class="flex items-center gap-1.5 text-xs">
 			<span class="text-muted-foreground">Pick a table</span>
-			<select
-				class="border-input bg-background focus-visible:ring-ring/50 h-7 rounded-md border px-1.5 text-xs outline-none focus-visible:ring-3"
-				value=""
-				onchange={(e) => plain.choose(e.currentTarget.value)}
-			>
-				<option value="" disabled>Choose…</option>
-				{#each tables as name (name)}
-					<option value={name}>{name}</option>
-				{/each}
-			</select>
+			<Select
+				size="sm"
+				ariaLabel="Pick a table"
+				placeholder="Choose…"
+				options={tables.map((name) => ({ value: name, label: name }))}
+				onValueChange={(name) => plain.choose(name)}
+			/>
 		</label>
 	</div>
 {/if}

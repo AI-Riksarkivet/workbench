@@ -7,6 +7,7 @@
 	import type { Hit } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { ArrowDown, ArrowUp, Pause, Play } from '@lucide/svelte';
+	import { Input } from '@ui-kit/core/input';
 	import ColumnResizer from '#lib/dock/ColumnResizer.svelte';
 	import { CELL, HEAD_CELL, rowLook, TABLE } from '#lib/dock/table-look.ts';
 	import { fieldColumnKey, hitColumns } from '#lib/explore/columns.ts';
@@ -128,16 +129,14 @@
 				{#each cols as c (c.key)}
 					<th class="bg-card border-border sticky top-8 z-10 border-b px-1.5 py-1 font-normal">
 						{#if holdsValue(c)}
-							<input
+							<Input
 								type="text"
+								size="xs"
 								inputmode={c.numeric ? 'decimal' : 'text'}
 								bind:value={table.filters[c.key]}
 								placeholder={c.numeric ? 'at least' : 'contains'}
 								aria-label={c.numeric ? `Minimum ${c.label}` : `Filter ${c.label}`}
-								class={[
-									'bg-input border-field-line text-foreground placeholder:text-muted-foreground focus-visible:border-primary h-6 w-full min-w-16 border-0 border-b px-1.5 text-xs outline-none focus-visible:shadow-[inset_0_-1px_0_0_var(--primary)]',
-									c.numeric && 'text-right',
-								]}
+								class={c.numeric ? 'min-w-16 text-right' : 'min-w-16'}
 							/>
 						{/if}
 					</th>
@@ -184,7 +183,7 @@
 									audioPreview.toggle({ key, docId: view.docId(hit), start, end });
 								}}
 								class={[
-									'enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:ring-ring inline-flex size-6 items-center justify-center transition-colors outline-none focus-visible:ring-2 disabled:cursor-not-allowed',
+									'enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:ring-ring inline-flex size-6 items-center justify-center rounded-sm transition-colors outline-none focus-visible:ring-2 disabled:cursor-not-allowed',
 									playing ? 'text-primary' : 'text-muted-foreground',
 								]}
 							>
@@ -193,7 +192,10 @@
 						</td>
 					{:else if c.key === 'thumbnail'}
 						<td class={[CELL, 'w-px']}>
-							<RowPreview row={hit} class="bg-muted h-8 w-12 max-w-none object-cover object-top" />
+							<RowPreview
+								row={hit}
+								class="bg-muted h-8 w-12 max-w-none rounded-xs object-cover object-top"
+							/>
 						</td>
 					{:else if c.key === 'text'}
 						{@const body = view.body(hit)}

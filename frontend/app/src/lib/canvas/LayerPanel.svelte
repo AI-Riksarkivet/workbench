@@ -30,6 +30,7 @@
 					bind:value={groupChoice}
 					onValueChange={(column) => controller.setGroupBy(column)}
 					ariaLabel="Group annotations by column"
+					size="sm"
 				/>
 			</div>
 		</div>

@@ -359,13 +359,13 @@
 			<p class="text-muted-foreground text-sm">
 				{refusal}. {refusalNote}
 			</p>
-			<Button variant="outline" size="sm" onclick={retry}>Try again</Button>
+			<Button variant="secondary" size="sm" onclick={retry}>Try again</Button>
 		</div>
 	{/if}
 	{#if smaller && sized}
 		<!-- Top left: what is drawn is smaller than the picture, and by how much. -->
 		<p
-			class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 rounded px-2 py-1 text-xs tabular-nums"
+			class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 rounded-sm px-2 py-1 text-xs tabular-nums"
 			role="status"
 			data-testid="image-stage-smaller"
 		>

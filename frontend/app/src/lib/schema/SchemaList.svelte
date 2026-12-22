@@ -42,7 +42,7 @@
 	const across = $derived(4 + (joined ? 1 : 0) + (faults ? 1 : 0));
 	/** A use offered in the list: the words it is, and a mark that they open. */
 	const PICK =
-		'text-foreground hover:bg-accent focus-visible:ring-ring inline-flex items-center gap-1 border border-transparent px-1.5 py-0.5 text-left outline-none focus-visible:ring-2';
+		'text-foreground hover:bg-accent focus-visible:ring-ring inline-flex items-center gap-1 rounded-xs border border-transparent px-1.5 py-0.5 text-left outline-none focus-visible:ring-2';
 	/** What a field is for, the key first. */
 	const usesText = (table: SchemaTable, field: string): string => {
 		const uses = usesOf(table, field).filter((use) => use !== 'Key');

@@ -120,7 +120,7 @@
 		onsubmit();
 	}}
 >
-	<Select bind:value={dials.kind} options={kindOptions} ariaLabel="Search mode" />
+	<Select size="sm" bind:value={dials.kind} options={kindOptions} ariaLabel="Search mode" />
 	<!-- The query keeps a box wide enough to type in: Search gives up its word before the box shrinks to its floor. -->
 	<FitItem id="search-query" steps="truncate:6:96" class="flex-1">
 		{#if dials.kind === 'both'}
@@ -128,14 +128,16 @@
 				bind:value={dials.q}
 				type="search"
 				data-dataset-search
-				class="h-7 min-w-0 flex-1 rounded-lg"
+				size="sm"
+				class="flex-1"
 				placeholder="Keyword: exact words"
 				aria-label="Keyword (FTS)"
 			/>
 			<Input
 				bind:value={dials.qVec}
 				type="search"
-				class="h-7 min-w-0 flex-1 rounded-lg"
+				size="sm"
+				class="flex-1"
 				placeholder="Vector: by meaning"
 				aria-label="Vector: search by meaning"
 			/>
@@ -144,7 +146,8 @@
 				bind:value={dials.q}
 				type="search"
 				data-dataset-search
-				class="h-7 min-w-0 flex-1 rounded-lg"
+				size="sm"
+				class="flex-1"
 				placeholder={singlePlaceholder}
 			/>
 		{/if}
@@ -152,10 +155,10 @@
 	{#if hasVisual}
 		{#if imagePreview && dials.imageFile}
 			<span
-				class="border-border bg-muted flex shrink-0 items-center gap-1 rounded-md border py-0.5 pr-0.5 pl-0.5"
+				class="border-border bg-muted flex h-7 shrink-0 items-center gap-0.5 rounded-sm border px-0.5"
 				title={dials.imageFile.name}
 			>
-				<img src={imagePreview} alt="" class="h-5 w-auto rounded-sm object-cover" />
+				<img src={imagePreview} alt="" class="h-5.5 w-auto rounded-xs object-cover" />
 				<Button
 					variant="ghost"
 					size="icon-xs"
@@ -174,7 +177,7 @@
 							{...props}
 							type="button"
 							variant="ghost"
-							size="xs"
+							size="sm"
 							aria-label="Image"
 							onclick={() => fileInput?.click()}
 						>
@@ -200,7 +203,7 @@
 	<FitItem id="search-submit" steps="icon:4">
 		<FitTip tip="Search">
 			{#snippet control(props)}
-				<Button {...props} type="submit" size="xs" aria-label="Search">
+				<Button {...props} type="submit" size="sm" aria-label="Search">
 					<Search />
 					<span data-fit-word>Search</span>
 				</Button>

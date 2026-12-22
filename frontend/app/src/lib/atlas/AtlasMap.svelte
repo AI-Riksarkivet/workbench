@@ -91,7 +91,7 @@
 	// The canvas is this component's own WebGPU renderer; only the overlay CONTROLS
 	// use the shared design system, so the map chrome matches the rest of the estate.
 	import type { SelectOption } from '@ui-kit/core/select';
-	import { Loader2 } from '@lucide/svelte';
+	import { Spinner } from '@ui-kit/core/spinner';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { bothCuts, counted, selectionListed } from '#lib/dock/panel-footer.ts';
 	import { MAP_ROWS_MAX } from '#lib/explore/explore.svelte.ts';
@@ -1261,8 +1261,8 @@
 				>
 			</div>
 		{:else if loading || !x || !y || !xBits || !yBits || !pts || !baseRgb || !pointState}
-			<div class="text-muted-foreground flex h-full items-center justify-center gap-2 text-sm">
-				<Loader2 class="size-4 animate-spin" /> Loading embedding map…
+			<div class="grid h-full place-items-center">
+				<Spinner showLabel label="Loading embedding map…" />
 			</div>
 		{:else}
 			{#if mapW > 0 && mapH > 0}

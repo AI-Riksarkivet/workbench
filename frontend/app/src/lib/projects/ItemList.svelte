@@ -3,6 +3,7 @@
 	// state and who worked it: what the Browse and Review tabs list before a person walks them one at a time.
 	import { Badge } from '@ui-kit/core/badge';
 	import { Button } from '@ui-kit/core/button';
+	import { cardVariants } from '@ui-kit/core/card';
 	import * as Empty from '@ui-kit/core/empty';
 	import { ChevronLeft, ChevronRight, SearchX } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
@@ -69,7 +70,10 @@
 		</Empty.Header>
 	</Empty.Root>
 {:else}
-	<ul class="bg-card divide-border flex flex-col divide-y" data-testid={testid}>
+	<ul
+		class={cardVariants({ class: 'divide-border flex flex-col divide-y overflow-hidden' })}
+		data-testid={testid}
+	>
 		{#each tasks as task (task.task_id)}
 			<!-- The whole row is the link's to press; the names on it keep their tooltips above it. -->
 			<li
@@ -112,7 +116,7 @@
 	<div class="flex items-center justify-end gap-2 text-xs">
 		<span class="text-muted-foreground tabular-nums">Page {page} of {pages}</span>
 		<Button
-			variant="outline"
+			variant="secondary"
 			size="icon-sm"
 			aria-label="Previous page"
 			disabled={page <= 1}
@@ -121,7 +125,7 @@
 			<ChevronLeft class="size-4" />
 		</Button>
 		<Button
-			variant="outline"
+			variant="secondary"
 			size="icon-sm"
 			aria-label="Next page"
 			disabled={page >= pages}

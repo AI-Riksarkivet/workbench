@@ -1,9 +1,10 @@
 <script lang="ts">
 	import Facts from '#lib/explore/components/facts.svelte';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
+	import { cardVariants } from '@ui-kit/core/card';
 	import type { Document } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
-	import { fmtTime, cn } from '#lib/explore/utils.ts';
+	import { fmtTime } from '#lib/explore/utils.ts';
 
 	type Props = {
 		doc: Document;
@@ -25,24 +26,24 @@
 	type="button"
 	{onclick}
 	aria-pressed={active}
-	class={cn(
-		'bg-background flex h-full w-full flex-col overflow-hidden text-left transition-colors duration-(--duration-fast)',
-		'focus-visible:ring-ring outline-none focus-visible:ring-2',
-		active ? 'bg-secondary ring-primary ring-2' : 'hover:bg-accent',
-	)}
+	class={cardVariants({
+		interactive: true,
+		selected: active,
+		class: 'flex h-full w-full flex-col text-left',
+	})}
 >
 	<div class="bg-muted relative aspect-video w-full overflow-hidden">
 		<RowPreview row={doc} class="h-full w-full object-cover object-top" />
 		{#if duration != null}
 			<span
-				class="absolute right-1.5 bottom-1.5 bg-black/70 px-1.5 py-0.5 text-[0.7rem] text-white tabular-nums"
+				class="absolute right-1.5 bottom-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-[0.7rem] text-white tabular-nums"
 			>
 				{fmtTime(duration)}
 			</span>
 		{/if}
 	</div>
 	<div class="flex w-full flex-1 flex-col gap-1.5 p-3">
-		<span class="line-clamp-2 text-sm leading-snug">{title}</span>
+		<span class="line-clamp-2 text-sm leading-snug wrap-anywhere">{title}</span>
 		<Facts {facts} />
 	</div>
 </button>

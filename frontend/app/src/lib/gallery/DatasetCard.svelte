@@ -15,6 +15,7 @@
 	} from '@lucide/svelte';
 	import { tick } from 'svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { cardVariants } from '@ui-kit/core/card';
 	import { Skeleton } from '@ui-kit/core/skeleton';
 	import * as Tooltip from '@ui-kit/core/tooltip';
 	import type { DatasetSummary } from '#lib/api/datasets.api.ts';
@@ -101,7 +102,7 @@
 	{#if unread !== null}
 		<div class={['absolute', place]}>
 			<Button
-				variant="outline"
+				variant="secondary"
 				size="xs"
 				aria-label="{unread.asking ? 'Reading' : 'Try again'}: {apart ? `${apart} / ` : ''}{name}"
 				aria-disabled={unread.asking}
@@ -157,7 +158,7 @@
 			bind:this={link}
 			{href}
 			data-sveltekit-preload-data={unopenable !== null ? 'off' : undefined}
-			class="bg-card hover:bg-accent focus-visible:ring-ring flex h-full flex-col transition-colors duration-(--duration-fast) outline-none focus-visible:ring-2"
+			class={cardVariants({ interactive: true, class: 'flex h-full flex-col' })}
 		>
 			{#if facts}
 				<DatasetCover dataset={dataset.id} {facts} />
@@ -168,12 +169,14 @@
 			{:else if unread !== null}
 				<div class="bg-muted h-36"></div>
 			{:else}
-				<Skeleton class="h-36" />
+				<Skeleton class="h-36 rounded-none" />
 			{/if}
 			<span class="flex min-w-0 flex-col gap-0.5 px-3 pt-2.5 pb-3">
 				<!-- Room at the right for the mark of what is wrong, which stands beside the name: over the cover it hid what
 				     the cover says. -->
-				<span class={['truncate text-base', facts && wrong && 'pr-8']}>{@render called()}</span>
+				<span class={['truncate text-base font-medium', facts && wrong && 'pr-8']}
+					>{@render called()}</span
+				>
 				<span class="text-muted-foreground truncate font-mono text-xs" title={dataset.id}
 					>{dataset.id}</span
 				>

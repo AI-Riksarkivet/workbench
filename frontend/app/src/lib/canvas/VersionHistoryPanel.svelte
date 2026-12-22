@@ -95,7 +95,7 @@
 								vs current:
 								<span class="text-success">+{diff.added.length}</span>
 								<span class="text-destructive">−{diff.removed.length}</span>
-								<span class="text-warning">~{diff.changed.length}</span>
+								<span class="text-warning-ink">~{diff.changed.length}</span>
 							{/if}
 						</div>
 					{/if}

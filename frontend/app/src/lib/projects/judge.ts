@@ -28,7 +28,7 @@ export function judgeLine(judge: JudgeState): { tone: keyof typeof TONE_CLASS; t
 export const TONE_CLASS = {
 	quiet: 'text-muted-foreground text-xs',
 	told: 'text-sm',
-	warn: 'text-warning text-sm',
+	warn: 'text-warning-ink text-sm',
 } as const;
 
 /** Whether a refused ask says the judge itself cannot answer, rather than something about the one item asked. */

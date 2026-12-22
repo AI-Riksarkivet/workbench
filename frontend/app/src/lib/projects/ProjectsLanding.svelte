@@ -10,6 +10,7 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { ANNOTATOR_HINT } from './presentation.ts';
 	import { Button } from '@ui-kit/core/button';
+	import { cardVariants } from '@ui-kit/core/card';
 	import * as Empty from '@ui-kit/core/empty';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import { Input } from '@ui-kit/core/input';
@@ -393,7 +394,7 @@
 					<Empty.Title>No project matches</Empty.Title>
 				</Empty.Header>
 				<Empty.Content
-					><Button size="sm" variant="outline" onclick={() => ask({ q: '', stage: null })}
+					><Button size="sm" variant="secondary" onclick={() => ask({ q: '', stage: null })}
 						>Show every project</Button
 					></Empty.Content
 				>
@@ -417,7 +418,7 @@
 						<p class="sr-only" role="status">Reading the projects…</p>
 						<ul class={GRID} aria-hidden="true">
 							{#each { length: 6 }, i (i)}
-								<li class="bg-card flex flex-col gap-3 p-4">
+								<li class={cardVariants({ class: 'flex flex-col gap-3 p-4' })}>
 									<Skeleton class="h-4 w-1/2" />
 									<Skeleton class="h-3 w-3/4" />
 									<Skeleton class="mt-3 h-1.5 w-full" />
@@ -515,11 +516,11 @@
 				<!-- eslint-disable svelte/no-navigation-without-resolve -->
 				<a
 					href={projectHref(project.project_id)}
-					class="bg-card hover:bg-accent focus-visible:ring-ring flex h-full flex-col gap-1 p-4 transition-colors duration-(--duration-fast) outline-none focus-visible:ring-2"
+					class={cardVariants({ interactive: true, class: 'flex h-full flex-col gap-1 p-4' })}
 				>
 					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 					<span class="flex min-w-0 items-baseline justify-between gap-3">
-						<span class="min-w-0 truncate text-base">{name}</span>
+						<span class="min-w-0 truncate text-base font-medium">{name}</span>
 						<span class="inline-flex shrink-0 items-center gap-1.5 text-xs">
 							<StatusMark tone={PROJECT_STATE_STATUS[project.state].tone} />{stateSaid}
 						</span>
@@ -686,12 +687,13 @@
 					{:else}
 						{#each draft.classes as row, i (i)}
 							<div
-								class="border-border/60 flex flex-col gap-1 rounded border-b pb-1.5 last:border-b-0"
+								class="border-border/60 flex flex-col gap-1 border-b pb-1.5 last:border-b-0"
 								data-testid="template-class-row"
 							>
 								<div class="flex flex-wrap items-center gap-1.5">
 									<Input
-										class="h-6 w-36 text-xs"
+										size="xs"
+										class="w-36"
 										bind:value={row.name}
 										aria-label="Class name"
 										placeholder="class name"
@@ -770,7 +772,7 @@
 										{#each row.fields as field (field.name)}
 											{@const detail = `${field.options.length ? field.options.join(' | ') : field.type}${field.required ? ' · required' : ''}`}
 											<span
-												class="border-border bg-background inline-flex items-center gap-1 rounded border px-1 py-0.5 text-xs"
+												class="border-border bg-background inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5 text-xs"
 												title="A typed per-region field — edit in the YAML view"
 											>
 												{field.name}
@@ -783,7 +785,7 @@
 						{/each}
 						<div class="flex items-center justify-between gap-2">
 							<Button
-								variant="outline"
+								variant="secondary"
 								size="xs"
 								data-testid="add-class"
 								onclick={() =>
@@ -813,7 +815,7 @@
 								? liveRelations.map((r) => r.name).join(', ')
 								: 'none'}
 							{#if liveRelations.length < draft.relations.length}
-								<span class="text-warning">
+								<span class="text-warning-ink">
 									— {draft.relations.length - liveRelations.length} dropped (an endpoint class was renamed
 									or removed)</span
 								>
@@ -876,7 +878,7 @@
 			{#if createError}
 				<p class="text-destructive mr-auto text-sm">{createError}</p>
 			{/if}
-			<Button type="button" variant="outline" onclick={() => (createOpen = false)}>Cancel</Button>
+			<Button type="button" variant="secondary" onclick={() => (createOpen = false)}>Cancel</Button>
 			<Button type="submit" disabled={creating || !slug.trim() || yamlErrors.length > 0}>
 				{creating ? 'Creating…' : 'Create project'}
 			</Button>

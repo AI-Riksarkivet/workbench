@@ -199,14 +199,14 @@
 					? 'or their principal (idp~user id)'
 					: 'their principal (idp~user id)'}
 				aria-label="Principal to grant"
-				class="h-8 w-56"
+				class="w-56"
 			/>
 			<Select
 				bind:value={rung}
 				ariaLabel="Role to grant"
 				options={grantable.map((g) => ({ value: g, label: roleLabel(g) }))}
 			/>
-			<Button type="submit" size="sm" disabled={busy || !who.trim()} data-testid="grant-member">
+			<Button type="submit" disabled={busy || !who.trim()} data-testid="grant-member">
 				<UserPlus class="size-3.5" /> Grant
 			</Button>
 		</form>

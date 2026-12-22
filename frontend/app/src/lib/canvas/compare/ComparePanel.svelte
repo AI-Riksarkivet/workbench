@@ -149,11 +149,10 @@
 				<Select
 					value={chosen ?? ''}
 					ariaLabel="Compare with"
-					options={[
-						{ value: '', label: 'Compare with…' },
-						...versions.map((v) => ({ value: v.id, label: v.name })),
-					]}
-					onValueChange={(id) => void show(id || null)}
+					placeholder="Choose a version…"
+					options={versions.map((v) => ({ value: v.id, label: v.name }))}
+					onValueChange={(id) => void show(id)}
+					size="sm"
 				/>
 			</div>
 			{#if chosen !== null}
@@ -201,7 +200,7 @@
 						</button>
 						{#if e.theirs !== null && controller.readOnly === null}
 							<Button
-								variant="outline"
+								variant="secondary"
 								size="xs"
 								onclick={() => controller.takeFromCompare(e)}
 								data-testid="compare-take">Take</Button

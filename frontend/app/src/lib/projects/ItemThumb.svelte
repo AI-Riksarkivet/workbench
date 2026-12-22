@@ -10,7 +10,10 @@
 	let near = $state(false);
 </script>
 
-<span class="block size-10 shrink-0 overflow-hidden" {@attach onceNear(() => (near = true))}>
+<span
+	class="block size-10 shrink-0 overflow-hidden rounded-xs"
+	{@attach onceNear(() => (near = true))}
+>
 	<MediaThumb
 		src={near ? taskImageUrl(task) : null}
 		kind={task.media?.kind ?? 'image'}

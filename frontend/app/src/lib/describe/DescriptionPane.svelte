@@ -272,7 +272,7 @@
 				{/if}
 				{#if standing && record && (standing.may_set || standing.may_clear)}
 					<Button
-						variant="outline"
+						variant="secondary"
 						size="xs"
 						class="self-start"
 						disabled={clearing}

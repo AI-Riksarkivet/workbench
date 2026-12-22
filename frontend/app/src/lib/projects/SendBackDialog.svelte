@@ -94,7 +94,7 @@
 			{/if}
 			{#if confirming}
 				<div
-					class="border-warning bg-warning/10 flex flex-wrap items-center gap-2 border-l-2 px-2 py-1.5 text-sm"
+					class="bg-warning/10 flex flex-wrap items-center gap-2 rounded-md px-3 py-2 text-sm"
 					role="alert"
 					data-testid="send-back-discard"
 				>
@@ -102,7 +102,7 @@
 					<Button
 						type="button"
 						size="sm"
-						variant="outline"
+						variant="secondary"
 						onclick={() => {
 							confirming = false;
 							field?.focus();
@@ -114,7 +114,7 @@
 				</div>
 			{:else}
 				<div class="flex justify-end gap-2">
-					<Button type="button" variant="outline" onclick={() => leave()}>Cancel</Button>
+					<Button type="button" variant="secondary" onclick={() => leave()}>Cancel</Button>
 					<Button type="submit" disabled={!note.trim() || busy}>Send back</Button>
 				</div>
 			{/if}

@@ -281,7 +281,9 @@
 	<div class="flex h-full min-h-0" {@attach observeSize((w) => (width = w))}>
 		<div class="flex min-w-0 flex-1 flex-col">
 			<div class="border-border shrink-0 border-b">
-				<CodeBlock.Root>
+				<CodeBlock.Root
+					class="has-[textarea:focus-visible]:inset-ring-primary rounded-none has-[textarea:focus-visible]:inset-ring-2"
+				>
 					<CodeBlock.Header>
 						<CodeBlock.Title><label for="sql-{id}">SQL</label></CodeBlock.Title>
 						<CodeBlock.Actions>
@@ -292,7 +294,7 @@
 						bind:ref={editor}
 						bind:value={q.text}
 						id="sql-{id}"
-						class="field-sizing-content max-h-64 min-h-28 resize-none border-0 bg-transparent px-3 py-1.5 font-mono text-xs leading-relaxed hover:bg-transparent focus-visible:shadow-none md:text-xs"
+						class="field-sizing-content max-h-64 min-h-28 resize-none rounded-none border-0 bg-transparent px-3 py-1.5 font-mono text-xs leading-relaxed focus-visible:ring-0 md:text-xs"
 						spellcheck={false}
 						autocapitalize="off"
 						autocomplete="off"
@@ -314,7 +316,7 @@
 						</Button>
 						{#if running !== null}
 							<Button
-								variant="outline"
+								variant="secondary"
 								size="xs"
 								onclick={() => q.cancel()}
 								onblur={handFocusToRun}

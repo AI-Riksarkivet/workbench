@@ -70,7 +70,7 @@
 				<p class="text-destructive text-sm">{error}</p>
 			{/if}
 			<div class="flex justify-end gap-2">
-				<Button type="button" variant="outline" onclick={() => (open = false)}>Cancel</Button>
+				<Button type="button" variant="secondary" onclick={() => (open = false)}>Cancel</Button>
 				<Button type="submit" disabled={sending || !keysText.trim()}>
 					{sending ? 'Sending…' : 'Send items'}
 				</Button>

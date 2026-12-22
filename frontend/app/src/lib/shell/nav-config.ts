@@ -52,9 +52,9 @@ export type PageNavLeaf = {
 	/** WHY this row cannot be opened by the current identity — one plain sentence, or absent when it can.
 	 *
 	 *  A leaf carrying this renders DISABLED rather than being dropped: a missing row reads as a product without the
-	 *  feature, while a disabled one says who may open it. The reason is printed once under its list (rows sharing it
-	 *  share the note) and is each row's description; the icon rail's tooltip carries it too. It is not the door: the
-	 *  route's own guard refuses regardless, and a disabled row cannot navigate. */
+	 *  feature, while a disabled one says who may open it. The reason is the row's description and what its tooltip
+	 *  says, on a hover and on the keyboard's focus. It is not the door: the route's own guard refuses regardless, and a
+	 *  disabled row cannot navigate. */
 	unavailable?: string;
 };
 

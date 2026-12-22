@@ -211,10 +211,7 @@
 	</div>
 
 	{#if panel.note}
-		<blockquote
-			class="border-warning bg-warning/10 border-l-2 px-2 py-1.5 text-xs"
-			data-testid="review-note"
-		>
+		<blockquote class="bg-warning/10 rounded-md px-3 py-2 text-xs" data-testid="review-note">
 			{panel.note.by}:
 			{panel.note.message}
 		</blockquote>
@@ -301,7 +298,7 @@
 		<div class="flex flex-wrap gap-1.5" role="group" aria-label="The item's proposals">
 			<Button
 				size="sm"
-				variant="outline"
+				variant="secondary"
 				class="flex-1"
 				aria-keyshortcuts={ariaKeys(ANNOTATION_KEYS.keepAll)}
 				title="Keep every proposal on this item as yours (Alt+A)"
@@ -312,7 +309,7 @@
 			</Button>
 			<Button
 				size="sm"
-				variant="outline"
+				variant="secondary"
 				class="flex-1"
 				aria-keyshortcuts={ariaKeys(ANNOTATION_KEYS.removeAll)}
 				title="Remove every proposal from this item (Alt+R)"
@@ -331,7 +328,7 @@
 					size="sm"
 					variant={event === 'submit' || event === 'accept' || event === 'claim'
 						? 'default'
-						: 'outline'}
+						: 'secondary'}
 					class={cn(event === 'submit' && 'flex-1')}
 					disabled={busy !== null || (event === 'submit' && !ready) || heldBack(event)}
 					title={(event === 'submit' && !ready) || heldBack(event)

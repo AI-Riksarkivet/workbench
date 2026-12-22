@@ -17,6 +17,7 @@
 	import { CircleAlert, LayoutGrid, Lock, Rows3, SearchX } from '@lucide/svelte';
 	import { Alert, AlertDescription, AlertTitle } from '@ui-kit/core/alert';
 	import { Button } from '@ui-kit/core/button';
+	import { cardVariants } from '@ui-kit/core/card';
 	import * as Empty from '@ui-kit/core/empty';
 	import { SearchInput } from '@ui-kit/core/search-input';
 	import { Select } from '@ui-kit/core/select';
@@ -189,13 +190,13 @@
 	<ul
 		class={view === 'gallery'
 			? 'grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-4'
-			: 'flex flex-col gap-px'}
+			: cardVariants({ class: 'divide-border flex flex-col divide-y overflow-hidden' })}
 		aria-hidden="true"
 	>
 		{#each { length: cards }, i (i)}
 			{#if view === 'gallery'}
-				<li class="bg-card flex flex-col">
-					<Skeleton class="h-36" />
+				<li class={cardVariants({ class: 'flex flex-col overflow-hidden' })}>
+					<Skeleton class="h-36 rounded-none" />
 					<div class="flex flex-col gap-2 p-3">
 						<Skeleton class="h-4 w-1/2" />
 						<Skeleton class="h-3 w-3/4" />
@@ -203,7 +204,7 @@
 					</div>
 				</li>
 			{:else}
-				<li class="bg-card flex h-11 items-center gap-4 px-3">
+				<li class="flex h-11 items-center gap-4 px-3">
 					<Skeleton class="size-4" />
 					<Skeleton class="h-3 w-1/5" />
 					<Skeleton class="h-3 w-1/4" />
@@ -258,7 +259,7 @@
 				<AlertDescription>
 					<p>{failureText(datasets.error)}</p>
 					<Button
-						variant="outline"
+						variant="secondary"
 						size="sm"
 						class="mt-2"
 						onclick={() => void datasets.refresh().catch(() => {})}>Try again</Button
@@ -392,7 +393,7 @@
 									>
 								{/if}
 								<Button
-									variant="outline"
+									variant="secondary"
 									size="xs"
 									aria-disabled={datasets.loading}
 									onclick={() => void tryAgain()}>Try again</Button
@@ -404,7 +405,9 @@
 						<ul
 							class={view === 'gallery'
 								? 'grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-4'
-								: 'bg-card divide-border flex flex-col divide-y'}
+								: cardVariants({
+										class: 'divide-border flex flex-col divide-y overflow-hidden',
+									})}
 							aria-label="Datasets in {source.title || source.name}"
 						>
 							{#each held as dataset (dataset.id)}
@@ -449,7 +452,7 @@
 					<Empty.Content
 						><Button
 							size="sm"
-							variant="outline"
+							variant="secondary"
 							onclick={() => ask({ ...EVERYTHING, sort: query.sort })}>Show every dataset</Button
 						></Empty.Content
 					>

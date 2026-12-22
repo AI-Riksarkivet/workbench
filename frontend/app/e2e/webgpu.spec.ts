@@ -1584,7 +1584,7 @@ test('an atlas selection is sent to a project whole, each item from the dataset 
 	await expect(dialog).toBeHidden();
 	expect(new URL(page.url()).searchParams.getAll('row')).toEqual(['letter-001', '0']);
 	await send.click();
-	await expect(dialog.getByTestId('send-project')).toHaveValue('letters');
+	await expect(dialog.getByTestId('send-project')).toHaveAccessibleName('Project Letters (acme)');
 	const posted = page.waitForRequest((req) =>
 		req.url().endsWith('/api/annotator/projects/letters/items'),
 	);

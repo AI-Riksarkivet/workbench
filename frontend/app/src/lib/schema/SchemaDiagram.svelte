@@ -99,7 +99,7 @@
 	>
 		{#if diagram.graph}
 			<div
-				class="bg-muted/60 absolute"
+				class="bg-muted/60 absolute rounded-xl"
 				style:left="{diagram.graph.x}px"
 				style:top="{diagram.graph.y}px"
 				style:width="{diagram.graph.width}px"

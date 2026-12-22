@@ -5,7 +5,7 @@
 	 */
 	import type { Snippet } from 'svelte';
 	import { Columns3 } from '@lucide/svelte';
-	import { Popover } from 'bits-ui';
+	import * as Popover from '@ui-kit/core/popover';
 	import { Button, buttonVariants } from '@ui-kit/core';
 	import FitTip from '#lib/dock/FitTip.svelte';
 
@@ -31,27 +31,21 @@
 			</Popover.Trigger>
 		{/snippet}
 	</FitTip>
-	<Popover.Portal>
-		<Popover.Content
-			sideOffset={6}
-			align="end"
-			class="border-border bg-popover text-popover-foreground z-50 flex w-64 flex-col gap-2 rounded-lg border p-2 text-xs shadow-md"
-		>
-			<div class="flex flex-wrap gap-1" role="group" aria-label="Columns shown">
-				{#each columns as c (c.key)}
-					{@const on = shown.includes(c.key)}
-					<Button
-						variant={on ? 'secondary' : 'ghost'}
-						size="xs"
-						class={on ? '' : 'text-muted-foreground'}
-						aria-pressed={on}
-						onclick={() => ontoggle(c.key)}
-					>
-						{c.label}
-					</Button>
-				{/each}
-			</div>
-			{@render children?.()}
-		</Popover.Content>
-	</Popover.Portal>
+	<Popover.Content class="flex w-64 flex-col gap-2 p-2 text-xs">
+		<div class="flex flex-wrap gap-1" role="group" aria-label="Columns shown">
+			{#each columns as c (c.key)}
+				{@const on = shown.includes(c.key)}
+				<Button
+					variant={on ? 'secondary' : 'ghost'}
+					size="xs"
+					class={on ? '' : 'text-muted-foreground'}
+					aria-pressed={on}
+					onclick={() => ontoggle(c.key)}
+				>
+					{c.label}
+				</Button>
+			{/each}
+		</div>
+		{@render children?.()}
+	</Popover.Content>
 </Popover.Root>

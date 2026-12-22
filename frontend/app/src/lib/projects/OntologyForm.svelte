@@ -161,7 +161,7 @@
 			on keeps the definition it was issued under.
 		</p>
 		{#if replaces}
-			<p class="text-warning text-sm" role="status">
+			<p class="text-warning-ink text-sm" role="status">
 				Someone changed the classes while this was open.
 				{ontology.classes.length > 0
 					? `They are now ${ontology.classes.map((c) => c.name).join(', ')}.`

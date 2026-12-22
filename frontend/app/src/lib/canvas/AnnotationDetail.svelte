@@ -103,9 +103,12 @@
 						{@const here = k.t === controller.timeCursor}
 						<li>
 							<Button
-								variant={here ? 'secondary' : 'outline'}
+								variant="outline"
 								size="xs"
-								class="font-mono tabular-nums"
+								class={[
+									'font-mono tabular-nums',
+									here && 'bg-secondary text-secondary-foreground border-transparent',
+								]}
 								aria-current={here ? 'true' : undefined}
 								title={k.outside ? 'It leaves the picture here' : 'Go to this keyframe'}
 								disabled={controller.seekTime === null}
@@ -128,6 +131,7 @@
 			<label class="flex flex-col gap-1.5 text-xs" data-testid="transcription-field">
 				<span class="text-muted-foreground">Transcription</span>
 				<Input
+					size="sm"
 					disabled={readOnly}
 					value={row.text}
 					placeholder="—"
@@ -168,6 +172,7 @@
 			<label class="flex flex-col gap-1.5 text-xs">
 				<span class="text-muted-foreground">Label</span>
 				<Input
+					size="sm"
 					disabled={readOnly}
 					value={row.label}
 					placeholder="—"
@@ -205,6 +210,7 @@
 			<label class="flex flex-col gap-1.5 text-xs">
 				<span class="text-muted-foreground">Group</span>
 				<Input
+					size="sm"
 					disabled={readOnly}
 					value={row.group}
 					placeholder="—"
@@ -235,6 +241,7 @@
 										...spec.choices.map((c) => ({ value: c, label: c })),
 									]}
 									onValueChange={(value) => controller.setAttribute(row.index, spec.name, value)}
+									size="sm"
 								/>
 							</div>
 						{:else if spec.type === 'bool'}
@@ -248,6 +255,7 @@
 							/>
 						{:else}
 							<Input
+								size="sm"
 								disabled={readOnly}
 								type={spec.type === 'int' ? 'number' : 'text'}
 								class="w-32 text-right"
@@ -351,7 +359,7 @@
 
 		<div class="flex gap-1" hidden={readOnly}>
 			<Button
-				variant="outline"
+				variant="secondary"
 				size="sm"
 				class="flex-1"
 				title={row.status === 'prediction'
@@ -364,7 +372,7 @@
 				{row.status === 'prediction' ? 'Keep' : 'Accept'}
 			</Button>
 			<Button
-				variant="outline"
+				variant="secondary"
 				size="sm"
 				class="flex-1"
 				title="Reject &amp; advance (R)"

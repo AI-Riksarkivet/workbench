@@ -35,6 +35,6 @@
 		{passing ? `Details: ${detail}` : detail}
 	</p>
 	{#if !refusesRequest(status)}
-		<Button variant="outline" size="sm" onclick={onretry}>Try again</Button>
+		<Button variant="secondary" size="sm" onclick={onretry}>Try again</Button>
 	{/if}
 </div>

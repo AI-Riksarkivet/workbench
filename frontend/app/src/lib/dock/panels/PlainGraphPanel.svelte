@@ -13,8 +13,9 @@
 	 */
 	import { untrack } from 'svelte';
 	import { observeSize } from '#lib/element-size.ts';
-	import { Loader2, Settings2, X } from '@lucide/svelte';
+	import { Settings2, X } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { Spinner } from '@ui-kit/core/spinner';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { derivedGraph, tableProfile } from '#lib/api/derived.api.ts';
 	import { buildHuePalette } from '#lib/atlas/atlas-colors.ts';
@@ -297,9 +298,7 @@
 				/>
 			</div>
 		{:else if !graph}
-			<p class="text-muted-foreground m-auto flex items-center gap-2 text-sm" role="status">
-				<Loader2 class="size-4 animate-spin" /> Linking the rows…
-			</p>
+			<Spinner showLabel label="Linking the rows…" class="m-auto" />
 		{:else}
 			<div class="@container flex min-h-0 flex-1">
 				<div class="flex min-h-0 min-w-0 flex-1 flex-col @2xl:flex-row">
@@ -357,7 +356,7 @@
 							class="border-border bg-card max-h-[45%] w-full shrink-0 overflow-auto border-t p-3 @2xl:max-h-none @2xl:w-72 @2xl:border-t-0 @2xl:border-l"
 						>
 							<div class="flex items-start justify-between gap-2">
-								<h3 id="plain-node-heading" class="text-sm font-semibold break-words">
+								<h3 id="plain-node-heading" class="text-sm break-words">
 									{detail.node.name}
 								</h3>
 								<Button
@@ -388,11 +387,7 @@
 								<span class="font-mono">{setup?.target}</span> is this node.
 							</p>
 							{#if detail.neighbours.length > 0}
-								<h4
-									class="text-muted-foreground mt-3 mb-1 text-xs font-medium tracking-wide uppercase"
-								>
-									Linked
-								</h4>
+								<h4 class="text-muted-foreground mt-3 mb-1 text-xs">Linked</h4>
 								<div class="flex flex-wrap gap-1">
 									{#each detail.neighbours as nb (`${nb.id}-${nb.out}`)}
 										<button

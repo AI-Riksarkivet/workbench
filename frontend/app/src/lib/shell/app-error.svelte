@@ -22,7 +22,7 @@
 <GatePage {heading}>
 	<p class="text-muted-foreground text-sm break-words">{message}</p>
 	<div class="flex items-center gap-4">
-		<Button variant="outline" href={home}>Back to the datasets</Button>
+		<Button variant="secondary" href={home}>Back to the datasets</Button>
 		<span class="text-muted-foreground font-mono text-xs">HTTP {status}</span>
 	</div>
 </GatePage>

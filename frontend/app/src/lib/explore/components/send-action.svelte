@@ -57,7 +57,7 @@
 </script>
 
 <GatedAction allowed={why === null} action="Send to a project" reason={why ?? ''}>
-	<Button variant="outline" size="xs" aria-label={label} onclick={() => (open = true)}
+	<Button variant="secondary" size="xs" aria-label={label} onclick={() => (open = true)}
 		><Inbox /><span data-fit-long>{label}</span><span data-fit-short>{sendShort(counts)}</span
 		></Button
 	>

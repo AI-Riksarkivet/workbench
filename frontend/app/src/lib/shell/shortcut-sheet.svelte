@@ -64,7 +64,7 @@
 		>
 			{#each groups as group (group.heading)}
 				<section aria-label={group.heading}>
-					<h3 class="text-muted-foreground mb-1 text-[0.6875rem] uppercase">{group.heading}</h3>
+					<h3 class="text-muted-foreground mb-1 text-xs">{group.heading}</h3>
 					{#if group.note}
 						<p class="text-muted-foreground mb-1.5 text-xs">{group.note}</p>
 					{/if}
