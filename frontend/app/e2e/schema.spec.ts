@@ -382,3 +382,21 @@ test('a check of a plain table lists its empty keys in Rows, says why one could 
 	await expect(page.getByRole('region', { name: 'Rows' }).first()).toContainText('n is null');
 	await expect(page).toHaveURL(/where=n\.is_null/);
 });
+
+test('a pane opened beside the diagram moves no button of the toolbar from under the pointer', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.setViewportSize({ width: 1300, height: 900 });
+	await page.goto(`${LETTERS}?panel=schema`);
+	const tools = toolbar(page, 'Schema');
+	const check = tools.getByRole('button', { name: 'Check', exact: true });
+	const fit = tools.getByRole('button', { name: 'Fit', exact: true });
+	await expect(check).toBeVisible();
+	await expect(fit).toHaveCount(0);
+	const before = await check.boundingBox();
+	await check.click();
+	await expect(fit).toBeVisible();
+	expect((await check.boundingBox())?.x).toBe(before?.x);
+});

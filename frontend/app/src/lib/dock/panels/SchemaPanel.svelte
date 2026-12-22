@@ -383,23 +383,6 @@
 			{/each}
 		</div>
 	</FitItem>
-	{#if kept.mode === 'diagram' && overflows}
-		<FitItem id="schema-fit" steps="icon:2">
-			<FitTip tip="Fit">
-				{#snippet control(props)}
-					<Button
-						{...props}
-						variant={kept.fit ? 'secondary' : 'ghost'}
-						size="xs"
-						aria-pressed={kept.fit}
-						aria-label="Fit"
-						title="Draw the whole diagram in the panel"
-						onclick={() => (kept.fit = !kept.fit)}><Scan /><span data-fit-word>Fit</span></Button
-					>
-				{/snippet}
-			</FitTip>
-		</FitItem>
-	{/if}
 	{#if !editing}
 		<FitItem id="schema-description-toggle" steps="icon:3">
 			<FitTip tip="Description">
@@ -428,6 +411,24 @@
 						aria-label="Check"
 						title="Count the empty keys, the repeated keys and the references to rows that are not there"
 						onclick={check}><ShieldCheck /><span data-fit-word>Check</span></Button
+					>
+				{/snippet}
+			</FitTip>
+		</FitItem>
+	{/if}
+	<!-- Last: it comes and goes as a pane opens beside the diagram, and moves no button under the pointer. -->
+	{#if kept.mode === 'diagram' && overflows}
+		<FitItem id="schema-fit" steps="icon:2">
+			<FitTip tip="Fit">
+				{#snippet control(props)}
+					<Button
+						{...props}
+						variant={kept.fit ? 'secondary' : 'ghost'}
+						size="xs"
+						aria-pressed={kept.fit}
+						aria-label="Fit"
+						title="Draw the whole diagram in the panel"
+						onclick={() => (kept.fit = !kept.fit)}><Scan /><span data-fit-word>Fit</span></Button
 					>
 				{/snippet}
 			</FitTip>
