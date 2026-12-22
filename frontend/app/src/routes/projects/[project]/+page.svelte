@@ -247,6 +247,7 @@
 		<LoadFailure
 			what="The project could not be read."
 			detail={answer.detail}
+			status={answer.status}
 			hint={ANNOTATOR_HINT}
 			onretry={refresh}
 		/>

@@ -24,7 +24,7 @@ import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
 
-from scripts.seed_demo_corpus import ARCHIVE_NAMESPACE, OBSERVATIONS, seed, seed_archive
+from scripts.seed_demo_corpus import ARCHIVE_NAMESPACE, OBSERVATIONS, page_image, seed, seed_archive
 from search.api.dependencies import get_embedder
 from search.core.config import SearchSettings
 from search.main import create_search_app
@@ -93,7 +93,7 @@ class _Encoder:
     def embed_text(self, texts: list[str], *, dim: int, deadline: Deadline) -> np.ndarray:
         return np.array([[1.0, 0.0] for _ in texts], dtype=np.float32)
 
-    def embed_image(self, images: list[bytes], *, dim: int, deadline: Deadline) -> np.ndarray:
+    def embed_image(self, images: list[str], *, dim: int, deadline: Deadline) -> np.ndarray:
         return np.array([[1.0, 0.0] for _ in images], dtype=np.float32)
 
 
@@ -209,7 +209,7 @@ SEARCHES: dict[str, tuple[Ask, tuple[str, ...]]] = {
     "scene": (lambda c: c.get("/api/search", params={"q": "harbour", "mode": "scene", **_CORPUS}), ("chunks", "documents", "frames")),
     "scene_fts": (lambda c: c.get("/api/search", params={"q": "harbour", "mode": "scene_fts", **_CORPUS}), ("chunks", "documents", "frames")),
     "image": (
-        lambda c: c.post("/api/search", params=_CORPUS, data={"mode": "semantic", "n": "3"}, files={"image": ("q.png", b"\x89PNG", "image/png")}),
+        lambda c: c.post("/api/search", params=_CORPUS, data={"mode": "semantic", "n": "3"}, files={"image": ("q.png", page_image("Harbour", 0), "image/png")}),
         ("chunks", "documents"),
     ),
     "similar": (lambda c: c.get("/api/search/similar", params={"key": "d1/0", "space": "semantic", **_CORPUS}), ("chunks", "documents", "frames")),

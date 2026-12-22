@@ -42,14 +42,17 @@ class HealthResponse(BaseModel):
 
 
 class ColumnKind(StrEnum):
-    """How the UI renders a filterable ``chunks`` column (drives the input type).
+    """What a filterable column holds, which decides how a value is typed for it and written in a filter.
 
-    A ``StrEnum`` (not a free string) so the set of filter kinds is closed and the
-    frontend can switch on it exhaustively; the member serializes to its literal.
+    A date, a moment and a time of day are kinds of their own, since Lance compares each with another form of literal
+    (`lance_docs/lance/guide/read_and_write.md` § Filter push-down).
     """
 
     number = "number"
     boolean = "boolean"
+    date = "date"
+    timestamp = "timestamp"
+    #: A time of day.
     time = "time"
     text = "text"
 

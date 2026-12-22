@@ -1,132 +1,119 @@
-"""A search of several datasets (``?corpus=a&corpus=b``) skips those that refuse it, and fuses the rest by rank."""
+"""A search of several datasets (``?corpus=a&corpus=b``) fuses their hits by rank, and refuses or fails where one of them does."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import Any, NoReturn
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Final, cast
 
+import lance
 import pyarrow as pa
 import pytest
-from fastapi import Response
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from httpx import Response
 
-from search.api.v1 import router as router_mod
 from search.services.fuse import RRF_SCORE
-from search.services.spec import SearchSpec
-from workbench.exceptions import ValidationError
-from workbench.governed.deps import ANONYMOUS_CALLER
-from workbench.lancekit.answers import Answers
+from tests.media_catalog import write_table
+from tests.media_services import running
 
 
-class _Declared:
-    def __init__(self, keys: list[str]) -> None:
-        self.identity = type("I", (), {"key_fields": keys})()
-        self.search = type("S", (), {"filterable": []})()
-
-    def search_named(self, _name: str | None) -> Any:
-        return self.search
+_SEARCHED: Final[dict[str, Any]] = {
+    "identity": {"key_fields": ["doc_id"]},
+    "display": {"body": "text"},
+    "search": {"row_table": "chunks", "fts": {"table": "chunks", "column": "text"}},
+}
 
 
-class _Handle:
-    def __init__(self, dataset_id: str, keys: list[str]) -> None:
-        self.descriptor = type("D", (), {"id": dataset_id, "declared": _Declared(keys)})()
-
-    @property
-    def declared(self) -> Any:
-        return self.descriptor.declared
-
-
-def _install(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    results: dict[str, list[dict[str, Any]]],
-    refuse: set[str] | None = None,
-) -> list[str]:
-    """Replace what `_fused_search` reads a dataset through, and answer the list of the datasets it searches."""
-    searched: list[str] = []
-    refuse = refuse or set()
-
-    def dataset_handle(_state: Any, dataset_id: str | None = None, _caller_token: str | None = None) -> _Handle:
-        if dataset_id in refuse:
-            raise ValidationError(f"corpus {dataset_id} has no search bindings")
-        return _Handle(str(dataset_id), ["doc_id"])
-
-    def cached(_state: Any, handle: _Handle, *_a: Any, **_kw: Any) -> pa.Table:
-        searched.append(handle.descriptor.id)
-        rows = results.get(handle.descriptor.id, [])
-        return pa.Table.from_pylist(rows) if rows else pa.table({})
-
-    monkeypatch.setattr(router_mod, "dataset_handle", dataset_handle)
-    monkeypatch.setattr(router_mod, "_cached_search", cached)
-    monkeypatch.setattr(router_mod, "_search_key", lambda *_a: None)
-    return searched
+def _dataset(root: Path, name: str, text: str, column: str, *, positions: bool = True, descriptor: Mapping[str, Any] | None = _SEARCHED) -> lance.LanceDataset:
+    """Five rows of ``text``, which hold ``column`` too, as the dataset ``name`` in the catalog at ``root``."""
+    rows = {"doc_id": [f"{name}{n}" for n in range(5)], "text": [text] * 5, column: [1] * 5}
+    table = write_table(root, ["wh", name, "chunks"], pa.table(rows), descriptor=descriptor)
+    table.create_scalar_index("text", index_type="INVERTED", with_position=positions)
+    return table
 
 
-class _Request:
-    query_params: dict[str, str] = {}
+@pytest.fixture(scope="module")
+def catalog(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Two datasets to search, the second of which matches better by its own scores, and two with nothing to search."""
+    root = tmp_path_factory.mktemp("catalog")
+    _dataset(root, "a", "a ship sails", "only_a")
+    _dataset(root, "b", "ship ship ship", "only_b", positions=False)
+    _dataset(root, "plain", "a ship sails", "only_plain", descriptor=None)
+    _dataset(root, "unsearched", "a ship sails", "only_unsearched", descriptor={"identity": {"key_fields": ["doc_id"]}})
+    return root
 
 
-def _spec(n: int = 10) -> SearchSpec:
-    return SearchSpec(q="vasa", n=n)
+@contextmanager
+def _asking(root: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    source = {"kind": "namespace", "name": "src", "impl": "dir", "properties": {"root": str(root)}}
+    with running("search", {"WORKBENCH_SOURCES": [source], "WORKBENCH_DEFAULT_DATASET": "src~wh$a"}, monkeypatch) as client:
+        yield TestClient(cast("FastAPI", client.app), raise_server_exceptions=False)
 
 
-def hit(dataset: str, doc: str, score: float = 0.0) -> dict[str, Any]:
-    return {"_dataset": dataset, "_table": "default", "doc_id": doc, "_score": score}
+def _search(client: TestClient, *datasets: str, **asked: str) -> Response:
+    return client.get("/api/search", params={"corpus": [f"src~wh${name}" for name in datasets], "q": "ship", "mode": "fts"} | asked)
 
 
-def _no_model() -> NoReturn:
-    pytest.fail("the replaced search asked for a model client")
+def _hits(answer: Response) -> list[dict[str, Any]]:
+    assert answer.status_code == 200, answer.text
+    return pa.ipc.open_stream(answer.content).read_all().to_pylist()
 
 
-def fan(corpora: list[str], **kw: Any) -> list[dict[str, Any]]:
-    # `_install` replaces all that is read from the state but its kept answers.
-    state: Any = SimpleNamespace(answers=Answers(0))
-    request: Any = _Request()
-    fused = router_mod._fused_search(state, corpora, request, _spec(kw.pop("n", 10)), _no_model, _no_model, ANONYMOUS_CALLER, None)
-    assert not isinstance(fused, Response)
-    return fused.rows.to_pylist()
+def test_the_best_of_each_dataset_come_first_whatever_their_scores(catalog: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scores of two indexes cannot be compared: by them, the second dataset's five hits would come first."""
+    with _asking(catalog, monkeypatch) as client:
+        hits = _hits(_search(client, "a", "b", n="4"))
+
+    assert sorted(hit["_dataset"] for hit in hits) == ["src~wh$a", "src~wh$a", "src~wh$b", "src~wh$b"]
+    assert max(hit["_score"] for hit in hits if hit["_dataset"] == "src~wh$a") < min(hit["_score"] for hit in hits if hit["_dataset"] == "src~wh$b")
 
 
-def test_the_result_is_RANK_fused_not_score_sorted(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install(
-        monkeypatch,
-        results={"a": [hit("a", "low", score=0.01)], "b": [hit("b", "high", score=999.0)]},
-    )
+def test_a_dataset_named_twice_counts_once(catalog: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Counted twice, its hits would come before those of a dataset named once."""
+    with _asking(catalog, monkeypatch) as client:
+        hits = _hits(_search(client, "a", "b", "a"))
 
-    fused = fan(["a", "b"])
-
-    assert all(RRF_SCORE in h for h in fused)
-    # Each is first in its own list, so they tie. By score, ``high`` would come first.
-    assert {h[RRF_SCORE] for h in fused} == {fused[0][RRF_SCORE]}
+    best_of_a, best_of_b = (max(hit[RRF_SCORE] for hit in hits if hit["_dataset"] == f"src~wh${name}") for name in ("a", "b"))
+    assert best_of_a == best_of_b
 
 
-def test_a_REFUSING_corpus_is_skipped_not_fatal(monkeypatch: pytest.MonkeyPatch) -> None:
-    searched = _install(monkeypatch, results={"a": [hit("a", "x")], "c": [hit("c", "z")]}, refuse={"b"})
+def test_a_dataset_with_nothing_to_search_is_left_out(catalog: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with _asking(catalog, monkeypatch) as client:
+        beside_another, alone = (_hits(_search(client, *names)) for names in (("plain", "a", "unsearched"), ("plain", "unsearched")))
 
-    fused = fan(["a", "b", "c"])
-
-    assert searched == ["a", "c"]
-    assert {h["_dataset"] for h in fused} == {"a", "c"}
-
-
-def test_a_corpus_is_searched_ONCE_even_if_named_twice(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Searched twice, its hits would count twice in the fusion."""
-    searched = _install(monkeypatch, results={"a": [hit("a", "x")]})
-
-    fan(["a", "a"])
-
-    assert searched == ["a"]
+    assert {hit["_dataset"] for hit in beside_another} == {"src~wh$a"}
+    assert alone == []
 
 
-def test_the_LIMIT_is_the_spec_n(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install(
-        monkeypatch,
-        results={"a": [hit("a", f"x{i}") for i in range(5)], "b": [hit("b", f"y{i}") for i in range(5)]},
-    )
+@pytest.mark.parametrize(
+    ("datasets", "asked", "refused"),
+    [
+        (["a", "b"], {"where": "only_a = 1"}, (400, "src~wh$b: the filter names a column that is not there: only_a")),
+        (["a", "b"], {"phrase": "true"}, (400, "src~wh$b: this dataset's text index keeps no word positions, so it cannot find a phrase")),
+        (["a", "b"], {"table": "pages"}, (400, "src~wh$a: dataset declares no searchable table 'pages' — declared: default")),
+        (["a", "gone"], {}, (404, "src~wh$gone: dataset 'src~wh$gone' holds no table")),
+    ],
+    ids=["a filter", "a phrase", "a table", "a dataset that is not there"],
+)
+def test_what_one_dataset_refuses_the_search_refuses_and_names_it(
+    datasets: list[str], asked: dict[str, str], refused: tuple[int, str], catalog: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hits of the others alone would look like all there are."""
+    with _asking(catalog, monkeypatch) as client:
+        answer = _search(client, *datasets, **asked)
 
-    assert len(fan(["a", "b"], n=3)) == 3
+    assert (answer.status_code, answer.json()["detail"] if answer.is_error else "") == refused
 
 
-def test_all_corpora_refusing_yields_an_empty_list_not_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install(monkeypatch, results={}, refuse={"a", "b"})
+def test_a_dataset_that_fails_fails_the_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _dataset(tmp_path, "a", "a ship sails", "only_a")
+    damaged = _dataset(tmp_path, "b", "a ship sails", "only_b")
+    damaged.delete("doc_id = 'b0'")
+    for deletions in (Path(damaged.uri.removeprefix("file:")) / "_deletions").iterdir():
+        deletions.write_bytes(b"<html>502 Bad Gateway</html>")
+    with _asking(tmp_path, monkeypatch) as client:
+        answers = [_search(client, "a", "b").status_code for _ in range(2)]
 
-    assert fan(["a", "b"]) == []
+    assert answers == [500, 500]

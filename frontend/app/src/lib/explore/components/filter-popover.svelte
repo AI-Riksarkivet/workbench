@@ -8,6 +8,8 @@
 	import { activeView, type SearchSpec, type ColumnInfo } from '@workbench/explorer-api';
 	import { Filter, X, Eye, EyeOff, Plus } from '@lucide/svelte';
 	import { filterColumns } from '#lib/api/explore.api.ts';
+	import { clauseOf, narrowedBy, quoted } from '#lib/explore/column-filter.ts';
+	import { valueInput } from '#lib/plain/filters.ts';
 
 	type Props = {
 		spec: SearchSpec;
@@ -39,7 +41,7 @@
 	// declared, else a generic numeric comparison — never a hardcoded corpus name.
 	const wherePlaceholder = $derived.by(() => {
 		const fields = activeView().filterFields;
-		return fields.length > 0 ? `${fields[0]} LIKE '%…%'` : 'duration > 60';
+		return fields[0] ? `contains(${quoted(fields[0])}, '…')` : 'duration > 60';
 	});
 
 	// ── Filterable columns (from the backend) ──────────────────────────────
@@ -81,7 +83,7 @@
 	);
 
 	// ── Filter builder: column · operator · value → predicate → WHERE ──────
-	const NUMBER_OPS: SelectOption[] = [
+	const COMPARISONS: SelectOption[] = [
 		{ value: '=', label: '=' },
 		{ value: '!=', label: '≠' },
 		{ value: '>', label: '>' },
@@ -100,55 +102,30 @@
 	];
 
 	let colName = $state('');
-	let op = $state('contains');
+	let picked = $state('contains');
 	let val = $state('');
 
-	// `type` is the backend's Lance-derived kind (number | time | boolean | text);
-	// ops follow the KIND, not any column name — comparison ops for number/time, a
-	// true/false toggle for boolean, substring/exact for text.
-	const colType = $derived(columns.find((c) => c.name === colName)?.type ?? 'text');
+	// What a column holds, not its name, decides its operators and the field a value is typed in.
+	const column = $derived(columns.find((c) => c.name === colName));
+	const kind = $derived(column?.type ?? 'text');
 	const opOptions = $derived(
-		colType === 'number' || colType === 'time'
-			? NUMBER_OPS
-			: colType === 'boolean'
-				? BOOL_OPS
-				: TEXT_OPS,
+		kind === 'text' ? TEXT_OPS : kind === 'boolean' ? BOOL_OPS : COMPARISONS,
 	);
-	// Keep the operator valid when the column type changes.
-	$effect(() => {
-		const first = opOptions[0];
-		if (first && !opOptions.some((o) => o.value === op)) op = first.value;
-	});
+	/** The operator picked, or the first where the column takes no such one. */
+	const op = $derived(opOptions.some((o) => o.value === picked) ? picked : opOptions[0]!.value);
+	const field = $derived(valueInput(kind === 'number' ? 'float' : kind));
+	const clause = $derived(column ? clauseOf(column, op, val) : null);
 
-	function buildClause(): string | null {
-		if (!colName || !val.trim()) return null;
-		const v = val.trim();
-		if (colType === 'number') {
-			const num = Number(v);
-			if (Number.isNaN(num)) return null;
-			return `${colName} ${op} ${num}`;
-		}
-		if (colType === 'boolean') {
-			const t = v.toLowerCase();
-			const b = ['true', '1', 'yes', 'y'].includes(t)
-				? 'true'
-				: ['false', '0', 'no', 'n'].includes(t)
-					? 'false'
-					: null;
-			return b === null ? null : `${colName} ${op} ${b}`;
-		}
-		const esc = v.replace(/'/g, "''");
-		// Temporal: comparison ops (NUMBER_OPS) against a quoted date/timestamp literal.
-		if (colType === 'time') return `${colName} ${op} '${esc}'`;
-		if (op === 'equals') return `${colName} = '${esc}'`;
-		if (op === 'starts') return `${colName} LIKE '${esc}%'`;
-		return `${colName} LIKE '%${esc}%'`;
+	function pickColumn(name: string) {
+		const before = kind;
+		colName = name;
+		// A field of another kind shows nothing of what was typed.
+		if (kind !== before) val = '';
 	}
 
 	function addFilter() {
-		const clause = buildClause();
 		if (!clause) return;
-		whereSql = whereSql.trim() ? `${whereSql.trim()} AND ${clause}` : clause;
+		whereSql = narrowedBy(whereSql.trim(), clause);
 		val = '';
 		commit(); // ← runs the search immediately so results visibly update
 	}
@@ -209,23 +186,29 @@
 				<span class="text-muted-foreground">Add a filter</span>
 				<div class="flex gap-1.5">
 					<Select
-						bind:value={colName}
+						bind:value={() => colName, pickColumn}
 						options={colOptions}
 						placeholder="Column…"
 						ariaLabel="Column"
 					/>
-					<Select bind:value={op} options={opOptions} ariaLabel="Operator" />
+					<Select
+						bind:value={() => op, (next) => (picked = next)}
+						options={opOptions}
+						ariaLabel="Operator"
+					/>
 				</div>
 				<div class="flex gap-1.5">
 					<Input
-						bind:value={val}
-						placeholder={colType === 'number'
+						type={field.type as 'text'}
+						step={field.step}
+						value={val}
+						oninput={(e) => (val = e.currentTarget.value)}
+						aria-label={kind === 'timestamp' ? 'Value (UTC)' : 'Value'}
+						placeholder={kind === 'number'
 							? 'number…'
-							: colType === 'time'
-								? 'date/time…'
-								: colType === 'boolean'
-									? 'true / false'
-									: 'value…'}
+							: kind === 'boolean'
+								? 'true / false'
+								: 'value…'}
 						class="h-8 flex-1 rounded-lg text-xs"
 						onkeydown={(e) => {
 							if (e.key === 'Enter') {
@@ -234,12 +217,14 @@
 							}
 						}}
 					/>
-					<Button type="button" disabled={!colName || !val.trim()} onclick={addFilter}>
+					<Button type="button" disabled={!clause} onclick={addFilter}>
 						<Plus /> Add
 					</Button>
 				</div>
 				<span class="text-muted-foreground text-[0.7rem]">
-					Pick a column, an operator, a value, then Add — the search re-runs immediately.
+					{kind === 'timestamp'
+						? 'The time is in UTC, as the results show it.'
+						: 'Pick a column, an operator, a value, then Add — the search re-runs immediately.'}
 				</span>
 				{#if columnsState === 'error'}
 					<span class="text-destructive text-[0.7rem]">

@@ -1699,6 +1699,7 @@
 		<LoadFailure
 			what="The project's items could not be read."
 			detail={answer.detail}
+			status={answer.status}
 			hint={ANNOTATOR_HINT}
 			onretry={() => void read.refresh()}
 		/>

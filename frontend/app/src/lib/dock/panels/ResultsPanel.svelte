@@ -67,6 +67,7 @@
 	} from '#lib/explore/table-columns.ts';
 	import { fmtTime, hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
+	import { failureText, refusesRequest, statusOf } from '#lib/failure.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 
 	const ds = activeView();
@@ -91,6 +92,9 @@
 	// The search's dials, which its row, Settings and Help share; taken again from the search whenever it is replaced
 	// from outside (a saved search applied, a link: `explore.adopt`), never from the search's own echo.
 	const dials = new SearchDials(untrack(() => explore.spec));
+	const examples = Object.fromEntries(
+		Object.entries(EXAMPLES).filter(([key]) => key !== 'phrase' || ds.findsPhrases),
+	);
 	/** How far each item of the panel's lines has given way: the More menu draws the stepper it folded. */
 	const fit = new FitState();
 	/** What narrows the list: the search's pills and the atlas selection shown as the results. */
@@ -360,13 +364,6 @@
 		explore.openDocument(doc);
 		dockControl.inspect();
 	}
-
-	const message = (err: unknown): string =>
-		typeof err === 'object' && err !== null && 'detail' in err
-			? String((err as { detail: unknown }).detail)
-			: err instanceof Error
-				? err.message
-				: String(err);
 </script>
 
 {#snippet scope()}
@@ -507,9 +504,10 @@
 			bind:style={dials.style}
 			bind:sceneMethod={dials.sceneMethod}
 			kind={dials.kind}
+			phrases={ds.findsPhrases}
 		/>
 		<HelpPopover
-			examples={EXAMPLES}
+			{examples}
 			summary={dials.summary}
 			onpick={(key, example) => dials.pick(key, example)}
 		/>
@@ -570,6 +568,23 @@
 	/>
 {/snippet}
 
+<!-- What the panel shows could not be read: said with the way to read it again, unless the request itself was refused. -->
+{#snippet failed(what: string, error: unknown)}
+	{#if isVersionGone(error)}
+		<VersionGoneNote />
+	{:else}
+		<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
+			<p class="text-destructive max-w-full break-words" role="alert">
+				{what}: {failureText(error)}
+			</p>
+			{#if !refusesRequest(statusOf(error) ?? 0)}
+				<Button variant="outline" size="sm" onclick={() => void explore.refresh()}>Try again</Button
+				>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
 <!-- A container: the controls fit the PANEL's width, which the dock changes independently of the
      window's (CSS container queries, `@lg` and up). -->
 <PanelFrame
@@ -592,17 +607,8 @@
 			</p>
 		{/if}
 		{#if browsingDocuments}
-			{#if documents?.error && !documents.current && isVersionGone(documents.error)}
-				<VersionGoneNote />
-			{:else if documents?.error && !documents.current}
-				<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
-					<p class="text-destructive" role="alert">
-						The documents could not be read: {message(documents.error)}
-					</p>
-					<Button variant="outline" size="sm" onclick={() => void documents?.refresh()}>
-						Try again
-					</Button>
-				</div>
+			{#if documents?.error && !documents.current}
+				{@render failed('The documents could not be read', documents.error)}
 			{:else if !documents?.current}
 				<ListSkeleton layout={explore.layout} perRow={gridCols} label="Reading the documents…" />
 			{:else if docs.length === 0}
@@ -705,17 +711,8 @@
 					{/each}
 				</ul>
 			{/if}
-		{:else if browseRows && browseRows.error && !browseRows.current && isVersionGone(browseRows.error)}
-			<VersionGoneNote />
 		{:else if browseRows && browseRows.error && !browseRows.current}
-			<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
-				<p class="text-destructive" role="alert">
-					The rows could not be read: {message(browseRows.error)}
-				</p>
-				<Button variant="outline" size="sm" onclick={() => void browseRows?.refresh()}>
-					Try again
-				</Button>
-			</div>
+			{@render failed('The rows could not be read', browseRows.error)}
 		{:else if browseRows && !browseRows.current}
 			<ListSkeleton layout={explore.layout} perRow={gridCols} label="Reading the rows…" />
 		{:else if browseRows && hits.length === 0}
@@ -728,14 +725,8 @@
 				perRow={gridCols}
 				label={explore.mapSelection ? 'Reading the selection…' : 'Searching…'}
 			/>
-		{:else if explore.error && hits.length === 0 && isVersionGone(explore.failure)}
-			<VersionGoneNote />
 		{:else if explore.error && hits.length === 0}
-			<div class="flex flex-col items-center gap-2 px-6 py-8 text-center text-sm">
-				<p class="text-destructive" role="alert">Search failed: {explore.error}</p>
-				<Button variant="outline" size="sm" onclick={() => void explore.refresh()}>Try again</Button
-				>
-			</div>
+			{@render failed('Search failed', explore.failure)}
 		{:else if hits.length === 0}
 			<Empty.Root size="sm" class="h-full">
 				<Empty.Header>

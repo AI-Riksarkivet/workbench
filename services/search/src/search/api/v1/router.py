@@ -4,7 +4,9 @@ A dataset's filters are parameters named after the fields its searched table dec
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
+from copy import copy
 from typing import Annotated
 
 import pyarrow as pa
@@ -20,18 +22,20 @@ from search.services.answer_keys import search_key, searched_tables
 from search.services.encoders.base import Deadline
 from search.services.encoders.embedding import EmbeddingClient
 from search.services.encoders.reranker import VLLMReranker
-from search.services.filters import extract_filters, search_in_words
+from search.services.filter_mistakes import mistakes_refused
+from search.services.filters import build_where_clause, extract_filters, search_in_words
 from search.services.fuse import reciprocal_rank_fusion
 from search.services.postprocess import postprocess_hits
 from search.services.service import run_search
-from search.services.similar import SimilarSpec, drop_seed, key_predicate, seed_vector
-from search.services.spec import PostSearchSpec, SearchMode, SearchSpec
+from search.services.similar import KEY_SEP, SimilarSpec, drop_seed, seed_vector
+from search.services.spec import MAX_QUERY_CHARS, PostSearchSpec, SearchMode, SearchSpec
 from search.services.target import resolve_target
 from workbench.arrow_answers import arrow_answer
 from workbench.exceptions import DomainError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, compacted, keyed_reads, merged, moment_free, not_modified, table_bytes
 from workbench.lancekit.capability_tables import TOPIC_FILTER
+from workbench.lancekit.keys import row_key_filter
 from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked
@@ -111,19 +115,31 @@ def _known_revision(request: Request) -> int | None:
     return int(named) if named.isdigit() and 0 < int(named) < 2**62 else None
 
 
-def _spec_from_query(request: Request) -> SearchSpec:
-    """The search the query string asks for.
-
-    Read here by hand, since FastAPI (0.140.13) takes a query model apart into its fields only where the model is the
-    route's one query parameter, and this route has two more.
+def _checked[Spec: SearchSpec](model: type[Spec], asked_for: Mapping[str, object]) -> Spec:
+    """``asked_for`` as a search.
 
     Raises:
         ValidationError: A parameter has the wrong type, or a text is too long.
     """
     try:
-        return SearchSpec.model_validate(dict(request.query_params))
+        return model.model_validate(asked_for)
     except PydanticValidationError as exc:
-        raise ValidationError(str(exc)) from exc
+        wrong = [
+            f"the text to search for is longer than {MAX_QUERY_CHARS} characters"
+            if e["type"] == "string_too_long"
+            else f"{'.'.join(str(part) for part in e['loc'])}: {e['msg']}"
+            for e in exc.errors()
+        ]
+        raise ValidationError("; ".join(wrong)) from exc
+
+
+def _spec_from_query(request: Request) -> SearchSpec:
+    """The search the query string asks for.
+
+    Read here by hand, since FastAPI (0.140.13) takes a query model apart into its fields only where the model is the
+    route's one query parameter, and this route has two more.
+    """
+    return _checked(SearchSpec, dict(request.query_params))
 
 
 @router.get("/search", dependencies=[READS_DATASET])
@@ -171,6 +187,18 @@ def _search_rows(
     return _Hits(rows=_cached_search(state, handle, spec, filters, None, get_embedder, get_reranker, key), key=key)
 
 
+@contextmanager
+def _of(dataset_id: str) -> Generator[None]:
+    """Name the dataset in what it refuses or fails with, for an answer that several datasets have a part in."""
+    try:
+        yield
+    except DomainError as exc:
+        # A copy, since every request that waited for one kept search is raised the same exception.
+        named = copy(exc)
+        named.detail = f"{dataset_id}: {exc.detail}"
+        raise named from exc.__cause__
+
+
 def _fused_search(
     state: AppState,
     corpora: list[str],
@@ -183,19 +211,22 @@ def _fused_search(
 ) -> _Hits | Response:
     """Search several datasets one after another, and fuse their hits by rank.
 
-    Each is searched with the filters its own table declares. One that refuses the search is logged and left out. The fused
-    hits are kept and tagged only where the hits of every dataset read may be.
+    Each is searched with the filters its own table declares. One that declares no search is left out. One that refuses the
+    search, or fails, makes the whole answer that refusal or failure, since hits that lack a dataset look complete. The
+    fused hits are kept and tagged only where the hits of every dataset read may be.
     """
     corpora_read: dict[str, tuple[DatasetHandle, dict[str, str], AnswerKey | None]] = {}
     for dataset_id in dict.fromkeys(corpora):
-        try:
+        with _of(dataset_id):
             handle = dataset_handle(state, dataset_id, caller)
+            declared = handle.descriptor.declared
+            if declared is None or declared.search is None:
+                logger.info("fan-out: corpus %s declares no search", dataset_id)
+                continue
             filters = extract_filters(request.query_params, _filterable(handle, spec.table))
             if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
                 continue
             corpora_read[dataset_id] = (handle, filters, _search_key(state, handle, spec, filters, None))
-        except DomainError as exc:
-            logger.warning("fan-out: skipping corpus %s — %s", dataset_id, exc)
     keys = {dataset_id: key for dataset_id, (_, _, key) in corpora_read.items() if key is not None}
     fused_key = merged(keys, "fused", spec.n) if corpora_read and len(keys) == len(corpora_read) else None
     asked(*search_in_words(spec, {field: value for _, filters, _ in corpora_read.values() for field, value in filters.items()}))
@@ -206,11 +237,8 @@ def _fused_search(
         ranked: list[pa.Table] = []
         key_fields: list[str] = []
         for dataset_id, (handle, filters, key) in corpora_read.items():
-            try:
+            with _of(dataset_id):
                 hits = _cached_search(state, handle, spec, filters, None, get_embedder, get_reranker, key)
-            except DomainError as exc:
-                logger.warning("fan-out: skipping corpus %s — %s", dataset_id, exc)
-                continue
             if hits.num_rows:
                 # Each dataset names its own key fields, which the others may lack.
                 key_fields = list(dict.fromkeys([*key_fields, *handle.declared.identity.key_fields]))
@@ -239,18 +267,21 @@ def _post_spec(
 
     They are listed one by one because beside a file FastAPI (0.140.13) expects a form model whole, in one field.
     """
-    return PostSearchSpec(
-        q=q,
-        n=n,
-        mode=mode,
-        rerank=rerank,
-        rerank_n=rerank_n,
-        weight=weight,
-        fuzziness=fuzziness,
-        phrase=phrase,
-        q_vec=q_vec,
-        where=where,
-        prefilter=prefilter,
+    return _checked(
+        PostSearchSpec,
+        {
+            "q": q,
+            "n": n,
+            "mode": mode,
+            "rerank": rerank,
+            "rerank_n": rerank_n,
+            "weight": weight,
+            "fuzziness": fuzziness,
+            "phrase": phrase,
+            "q_vec": q_vec,
+            "where": where,
+            "prefilter": prefilter,
+        },
     )
 
 
@@ -271,9 +302,9 @@ async def search_post(
     """Answer the hits for a form, which may carry a picture, as one Arrow IPC stream with no tag."""
     image_bytes = None
     if image is not None:
-        # One byte past the limit is enough to refuse by.
-        image_bytes = await image.read(_MAX_IMAGE_BYTES + 1)
-        if len(image_bytes) > _MAX_IMAGE_BYTES:
+        # An empty file is no picture. One byte past the limit is enough to refuse by.
+        image_bytes = await image.read(_MAX_IMAGE_BYTES + 1) or None
+        if image_bytes is not None and len(image_bytes) > _MAX_IMAGE_BYTES:
             raise ValidationError(f"image upload exceeds {_MAX_IMAGE_BYTES // (1024 * 1024)} MB")
     handle = await run_in_threadpool(lambda: dataset_handle(state, dataset, caller, known_revision=_known_revision(request), at=at))
     form = await request.form()  # the form FastAPI parsed, held by the request
@@ -304,22 +335,16 @@ def _run_similar(spec: SimilarSpec, handle: DatasetHandle, table: str | None) ->
     space = spec.space or next(iter(target.vectors))
     binding = target.vectors[space]
 
-    vec_tbl = target.table_for(binding.table)
-    if vec_tbl is None:
-        # `resolve_target` leaves out a vector table that does not open, and here no other is left to search.
-        raise ValidationError(f"vector table {binding.table!r} could not be opened")
+    vec_tbl = target.tables[binding.table]
+    lacking = [column for column in target.payload_columns if column not in vec_tbl.schema.names]
+    if lacking:
+        raise ValidationError(f"the rows nearest in {space!r} cannot be listed: its table {binding.table!r} holds no column {lacking[0]!r}")
 
-    where = key_predicate(handle.declared, spec.key)
-    vec = seed_vector(vec_tbl, where=where, column=binding.column)
-
-    hits = vector_search(
-        vec_tbl,
-        vec,
-        binding.column,
-        payload_columns=target.payload_columns,
-        n=spec.fetch_n,
-        where=spec.where,
-    )
+    seed = row_key_filter(handle.declared, vec_tbl.schema, spec.key.split(KEY_SEP))
+    vec = seed_vector(vec_tbl, where=seed, column=binding.column)
+    where = build_where_clause(filters={}, filterable=(), raw=spec.where)
+    with mistakes_refused(target.datasets[binding.table], where, written=spec.where):
+        hits = vector_search(vec_tbl, vec, binding.column, payload_columns=target.payload_columns, n=spec.fetch_n, where=where)
     return postprocess_hits(drop_seed(hits, spec.key, target.key_fields).slice(0, spec.n), target)
 
 

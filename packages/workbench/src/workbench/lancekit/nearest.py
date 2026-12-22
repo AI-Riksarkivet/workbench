@@ -2,15 +2,11 @@
 like this", the annotator's "find similar" and the viewer's neighbours of an item all ask through; and which vectors a
 dataset's items are compared in to find the ones like another (:func:`similarity_binding`).
 
-A search that fails on the CALLER'S query raises a domain :class:`ValidationError` (HTTP 400, stable message) with the
-real Lance error logged, never interpolated; anything else (an unreachable store, an expired credential, a corrupt
-manifest) propagates untouched, so an outage is answered as a 500 rather than as the caller's fault
-(:mod:`workbench.lancekit.query_errors`).
+A query that fails raises what Lance raised.
 """
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -18,14 +14,9 @@ import lance
 import numpy as np
 import pyarrow as pa
 
-from workbench.exceptions import ValidationError
 from workbench.lancekit import read_summary
 from workbench.lancekit.descriptor import Declared, EmbeddingBinding
 from workbench.lancekit.introspect import TableInfo
-from workbench.lancekit.query_errors import is_caller_input_error
-
-
-logger = logging.getLogger(__name__)
 
 
 # IVF_PQ recall knobs. Lance's default probes too few partitions for good recall;
@@ -70,46 +61,38 @@ def vector_search(
     """
     if vec is None or column not in table.schema.names:
         return pa.table({})
-    try:
-        if isinstance(table, lance.LanceDataset):
-            return read_summary.scan(
-                table,
-                columns=[*payload_columns, "_distance"],
-                nearest={
-                    "column": column,
-                    "q": np.asarray(list(vec), dtype=np.float32),
-                    "k": n,
-                    "metric": metric,
-                    "minimum_nprobes": VECTOR_NPROBES,
-                    "maximum_nprobes": VECTOR_MAX_NPROBES or None,
-                    "refine_factor": VECTOR_REFINE_FACTOR,
-                },
-                filter=where or None,
-                prefilter=prefilter,
-                **(scan or {}),
-            )
-        qb = (
-            table.search([float(x) for x in vec], vector_column_name=column)
-            .distance_type(metric)
-            .minimum_nprobes(VECTOR_NPROBES)
-            .maximum_nprobes(VECTOR_MAX_NPROBES)
-            .refine_factor(VECTOR_REFINE_FACTOR)
-            .select([*payload_columns, "_distance"])
-            .limit(n)
+    if isinstance(table, lance.LanceDataset):
+        return read_summary.scan(
+            table,
+            columns=[*payload_columns, "_distance"],
+            nearest={
+                "column": column,
+                "q": np.asarray(list(vec), dtype=np.float32),
+                "k": n,
+                "metric": metric,
+                "minimum_nprobes": VECTOR_NPROBES,
+                "maximum_nprobes": VECTOR_MAX_NPROBES or None,
+                "refine_factor": VECTOR_REFINE_FACTOR,
+            },
+            filter=where or None,
+            prefilter=prefilter,
+            **(scan or {}),
         )
-        if where:
-            qb = qb.where(where, prefilter=prefilter)
-        # A lancedb query tells nobody what it read (`workbench.lancekit.read_summary`).
-        read_summary.unmeasured()
-        read_summary.columns_read(payload_columns)
-        return qb.to_arrow()
-    except Exception as e:
-        if not is_caller_input_error(e):
-            # An outage, an expired credential, a corrupt manifest: NOT the caller's doing, so it
-            # must reach the global handler as the 500 it is.
-            raise
-        logger.warning("vector search failed", exc_info=True)
-        raise ValidationError("vector search failed") from e
+    qb = (
+        table.search([float(x) for x in vec], vector_column_name=column)
+        .distance_type(metric)
+        .minimum_nprobes(VECTOR_NPROBES)
+        .maximum_nprobes(VECTOR_MAX_NPROBES)
+        .refine_factor(VECTOR_REFINE_FACTOR)
+        .select([*payload_columns, "_distance"])
+        .limit(n)
+    )
+    if where:
+        qb = qb.where(where, prefilter=prefilter)
+    # A lancedb query tells nobody what it read (`workbench.lancekit.read_summary`).
+    read_summary.unmeasured()
+    read_summary.columns_read(payload_columns)
+    return qb.to_arrow()
 
 
 def similarity_binding(declared: Declared, tables: Mapping[str, TableInfo]) -> EmbeddingBinding | None:

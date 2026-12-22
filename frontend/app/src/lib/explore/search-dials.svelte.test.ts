@@ -20,3 +20,16 @@ it('a new search keeps every filter the spec carries: its fields, its SQL, its p
 		topic: 'Letters',
 	});
 });
+
+it('Help says what a search with a picture runs, whichever mode is chosen', () => {
+	const image = new File([], 'ship.png', { type: 'image/png' });
+	const dials = new SearchDials({ q: '', mode: 'fts', image });
+	const runs = () => [dials.build({ q: '' }, null).mode, dials.summary.split(':')[0]];
+	const alone = runs();
+	dials.q = 'ships';
+
+	expect([alone, runs()]).toEqual([
+		['visual', 'Your picture alone'],
+		['all', 'Your picture and your words together'],
+	]);
+});

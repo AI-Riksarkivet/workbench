@@ -19,6 +19,7 @@
 	 */
 	let {
 		kind,
+		phrases,
 		resultN = $bindable('100'),
 		rerank = $bindable(false),
 		rerankN = $bindable('20'),
@@ -27,6 +28,8 @@
 		sceneMethod = $bindable('vector'),
 	}: {
 		kind: string;
+		/** Whether the dataset's text index can find a phrase. */
+		phrases: boolean;
 		resultN?: string;
 		rerank?: boolean;
 		rerankN?: string;
@@ -43,11 +46,13 @@
 		value: String(n),
 		label: String(n),
 	}));
-	const matchOptions: RadioOption[] = [
+	const matchOptions: RadioOption[] = $derived([
 		{ value: 'loose', label: 'Loose', description: 'Words anywhere in the chunk; stem-aware.' },
-		{ value: 'phrase', label: 'Phrase', description: 'Exact words, consecutive order.' },
+		...(phrases
+			? [{ value: 'phrase', label: 'Phrase', description: 'Exact words, consecutive order.' }]
+			: []),
 		{ value: 'fuzzy', label: 'Fuzzy', description: 'Allow up to 2 typos per word.' },
-	];
+	]);
 	// How the Scene kind searches the frame caption: by meaning (vector) or words (BM25).
 	const sceneOptions: RadioOption[] = [
 		{
@@ -171,7 +176,13 @@
 			{/if}
 
 			{#if kind !== 'meaning' && kind !== 'scene'}
-				<Field label="Keyword match style" class="border-border border-t pt-3">
+				<Field
+					label="Keyword match style"
+					description={phrases
+						? undefined
+						: 'This dataset cannot be searched for a phrase: its text index keeps no word positions.'}
+					class="border-border border-t pt-3"
+				>
 					<RadioGroup bind:value={style} options={matchOptions} />
 				</Field>
 			{/if}

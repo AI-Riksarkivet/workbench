@@ -35,7 +35,12 @@ const TableInfoSchema = v.object({
 	version: int(),
 	columns: v.array(ColumnInfoSchema),
 	indexes: v.array(
-		v.object({ name: v.string(), index_type: v.string(), columns: v.array(v.string()) }),
+		v.object({
+			name: v.string(),
+			index_type: v.string(),
+			columns: v.array(v.string()),
+			positions: v.optional(v.nullable(v.boolean()), null),
+		}),
 	),
 });
 export type TableInfo = v.InferOutput<typeof TableInfoSchema>;
@@ -386,6 +391,14 @@ export class DatasetView {
 		return this.declared.search?.fts != null;
 	}
 
+	/** Whether a phrase can be searched for: a text index that keeps no word positions cannot find one. */
+	get findsPhrases(): boolean {
+		const fts = this.declared.search?.fts;
+		if (fts == null) return false;
+		const indexes = this.descriptor.tables[fts.table]?.indexes ?? [];
+		return !indexes.some((i) => i.columns.includes(fts.column) && i.positions === false);
+	}
+
 	get rerankable(): boolean {
 		return this.declared.search?.rerank ?? false;
 	}
@@ -634,23 +647,6 @@ export function setActiveTable(name: string | null): void {
 
 export function activeTable(): string | null {
 	return _activeTable;
-}
-
-/**
- * Corpora searched ALONGSIDE the active one, fused by reciprocal rank.
- *
- * Same module-level shape as `_activeTable`, and for the same reason: `dataset` already reaches the
- * request layer this way, so a third selection travelling by a different route is the one that gets
- * forgotten. Set from the URL by the app's descriptor store.
- */
-let _fanout: string[] = [];
-
-export function setFanoutCorpora(ids: string[]): void {
-	_fanout = [...ids];
-}
-
-export function fanoutCorpora(): string[] {
-	return _fanout;
 }
 
 /** The active dataset view. Throws if the descriptor hasn't loaded yet — call

@@ -14,27 +14,27 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 
 from workbench.exceptions import DomainError, problem_response
+from workbench.governed.deps import ANONYMOUS_SUBJECT
 
 
 if TYPE_CHECKING:
     from fastapi import FastAPI, Request
 
 
-def by_subject(request: Request) -> str:
-    """The bucket a request counts in: the person ``request.state.subject`` names, else the client's address."""
-    subject = getattr(request.state, "subject", None)
-    if subject:
-        return f"user:{subject}"
+def _by_person(request: Request) -> str:
+    """The bucket a request counts in: the person who sent it, or the client's address where nobody signs in.
+
+    Everyone arrives from the gateway's address, so a limited route that resolves no person fails here rather than count
+    everyone as one.
+    """
+    subject: str = request.state.subject
+    if subject != ANONYMOUS_SUBJECT:
+        return f"person:{subject}"
     client = request.client
-    return f"ip:{client.host}" if client else "ip:unknown"
+    return f"address:{client.host}" if client else "address:unknown"
 
 
-def make_limiter() -> Limiter:
-    """A limiter that counts by :func:`by_subject`, in this process's memory."""
-    return Limiter(key_func=by_subject)
-
-
-limiter = make_limiter()
+limiter = Limiter(key_func=_by_person)
 
 #: More than a person refining a query sends, and far less than a script does.
 SEARCH_LIMIT = "30/minute"

@@ -36,7 +36,9 @@ def rerank_by_text(
         ValueError: The reranker answered another number of scores than it was given texts.
         httpx.HTTPError: The reranker did not answer within ``deadline``, or answered an error.
     """
-    if not query or hits.num_rows == 0 or not body_column or body_column not in hits.column_names:
+    if hits.num_rows == 0:
+        return hits
+    if not query or not body_column or body_column not in hits.column_names:
         return hits.slice(0, n)
     head = hits.slice(0, rerank_n)
     # A hit may have no body, and the reranker takes only text.

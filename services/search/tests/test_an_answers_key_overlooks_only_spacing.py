@@ -1,21 +1,9 @@
-"""The query text has a longest length, and an answer's key overlooks only its spacing."""
+"""An answer's key overlooks only its query's spacing."""
 
 from __future__ import annotations
 
-import pytest
-from pydantic import ValidationError
-
 from search.services.answer_keys import normalized_query
-from search.services.spec import MAX_QUERY_CHARS, SearchSpec
-
-
-class TestTheQueryStringIsBounded:
-    def test_an_oversized_q_is_refused(self) -> None:
-        with pytest.raises(ValidationError):
-            SearchSpec(q="x" * (MAX_QUERY_CHARS + 1))
-
-    def test_a_query_AT_the_limit_is_accepted(self) -> None:
-        assert len(SearchSpec(q="x" * MAX_QUERY_CHARS).q) == MAX_QUERY_CHARS
+from search.services.spec import SearchSpec
 
 
 class TestTheCacheKeyIsNormalized:

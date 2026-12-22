@@ -1,0 +1,68 @@
+[
+	{
+		"column": { "name": "note", "type": "text" },
+		"op": "equals",
+		"value": "it's 50%",
+		"clause": "`note` = 'it''s 50%'"
+	},
+	{
+		"column": { "name": "note", "type": "text" },
+		"op": "starts",
+		"value": "it's",
+		"clause": "starts_with(`note`, 'it''s')"
+	},
+	{
+		"column": { "name": "note", "type": "text" },
+		"op": "contains",
+		"value": "'s 50%",
+		"clause": "contains(`note`, '''s 50%')"
+	},
+	{
+		"column": { "name": "order", "type": "number" },
+		"op": ">=",
+		"value": "9007199254740993",
+		"clause": "`order` >= 9007199254740993"
+	},
+	{
+		"column": { "name": "share of all", "type": "number" },
+		"op": "<",
+		"value": "5e-1",
+		"clause": "`share of all` < 5e-1"
+	},
+	{
+		"column": { "name": "Open", "type": "boolean" },
+		"op": "!=",
+		"value": "Yes",
+		"clause": "`Open` != true"
+	},
+	{
+		"column": { "name": "day", "type": "date" },
+		"op": "=",
+		"value": "2026-01-31",
+		"clause": "`day` = date '2026-01-31'"
+	},
+	{
+		"column": { "name": "seen at", "type": "timestamp" },
+		"op": "=",
+		"value": "2026-01-31T12:00",
+		"clause": "`seen at` = timestamp '2026-01-31 12:00:00Z'"
+	},
+	{
+		"column": { "name": "seen at", "type": "timestamp" },
+		"op": ">",
+		"value": "2026-01-31T12:00:00.5",
+		"clause": "`seen at` > timestamp '2026-01-31 12:00:00.500Z'"
+	},
+	{
+		"column": { "name": "opens", "type": "time" },
+		"op": "=",
+		"value": "12:00",
+		"clause": "CAST(`opens` AS STRING) = '12:00:00'"
+	},
+	{
+		"column": { "name": "opens", "type": "time" },
+		"op": ">",
+		"value": "12:00:00.5",
+		"clause": "CAST(`opens` AS STRING) > '12:00:00.500'"
+	}
+]

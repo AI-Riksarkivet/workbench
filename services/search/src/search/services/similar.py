@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -13,13 +12,8 @@ from pydantic import BaseModel, Field
 
 from workbench.arrow_answers import compute
 from workbench.exceptions import NotFoundError, ValidationError
-from workbench.lancekit.descriptor import Declared
-from workbench.lancekit.keys import chunk_key_filter
-from workbench.lancekit.query_errors import is_caller_input_error
 from workbench.lancekit.read_summary import unmeasured
 
-
-logger = logging.getLogger(__name__)
 
 #: What joins a row's identity fields into its key.
 KEY_SEP = "/"
@@ -45,50 +39,18 @@ class SimilarSpec(BaseModel):
         return self.n + 1
 
 
-def key_predicate(declared: Declared, key: str) -> str:
-    """The SQL filter for the one row that ``key`` names.
-
-    A key must give every identity field: a shorter one matches several rows, and the seed would be whichever Lance read
-    first. The document's key is escaped and every other field is read as an integer.
-
-    Raises:
-        ValidationError: The key gives another number of fields, or text for an integer, or the dataset's identity leaves
-            out its own document key.
-    """
-    identity = declared.identity
-    key_fields = identity.key_fields
-    parts = key.split(KEY_SEP) if key else []
-    if len(parts) != len(key_fields) or not all(parts):
-        raise ValidationError(f"key {key!r} has {len(parts)} part(s); this corpus is identified by {len(key_fields)} ({KEY_SEP.join(key_fields)})")
-
-    values = dict(zip(key_fields, parts, strict=True))
-    if identity.doc_key not in values:
-        raise ValidationError(f"this corpus's identity ({KEY_SEP.join(key_fields)}) does not include its doc key {identity.doc_key!r}")
-    try:
-        rest = [int(values[field]) for field in key_fields if field != identity.doc_key]
-    except ValueError as e:
-        raise ValidationError(f"key {key!r}: every identity field after {identity.doc_key!r} is an integer sub-key") from e
-    return chunk_key_filter(declared, values[identity.doc_key], rest)
-
-
 def seed_vector(table: Any, *, where: str, column: str) -> np.ndarray:
     """The vector that ``column`` holds for the one row ``where`` matches.
 
     Raises:
-        ValidationError: The table has no such column, or Lance refuses the filter as the caller's mistake.
+        ValidationError: The table has no such column.
         NotFoundError: No row matches, or the row has no vector yet.
     """
     if column not in table.schema.names:
         raise ValidationError(f"this corpus declares a vector column {column!r} its table does not carry")
 
-    try:
-        unmeasured()  # A lancedb query tells nobody what it read.
-        rows = table.search().where(where).select([column]).limit(1).to_arrow()
-    except Exception as e:
-        if not is_caller_input_error(e):
-            raise
-        logger.warning("seed lookup failed", exc_info=True)
-        raise ValidationError("seed lookup failed") from e
+    unmeasured()  # A lancedb query tells nobody what it read.
+    rows = table.search().where(where).select([column]).limit(1).to_arrow()
 
     if rows.num_rows == 0:
         raise NotFoundError("no row with that key")

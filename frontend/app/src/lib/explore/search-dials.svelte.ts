@@ -89,13 +89,16 @@ export class SearchDials {
 		this.imageFile = s.image ?? null;
 	}
 
+	get #hasText(): boolean {
+		return this.q.trim() !== '' || this.qVec.trim() !== '';
+	}
+
 	/** The search the dials make, keeping the filters `spec` carries; `imageSpace` is the mode an image alone runs. */
 	build(spec: SearchSpec, imageSpace: string | null): SearchSpec {
 		let mode: SearchMode;
 		const keywordInvolved = this.kind === 'keyword' || this.kind === 'both';
-		const hasText = this.q.trim() !== '' || this.qVec.trim() !== '';
 		// Image and any text: the three-way "all" (FTS, text vector, frame vector). Image alone: visual. Else the dial.
-		if (this.imageFile && hasText) mode = 'all';
+		if (this.imageFile && this.#hasText) mode = 'all';
 		else if (this.imageFile) mode = imageSpace ?? 'visual';
 		else if (this.kind === 'meaning') mode = 'semantic';
 		else if (this.kind === 'scene') mode = this.sceneMethod === 'fts' ? 'scene_fts' : 'scene';
@@ -139,13 +142,12 @@ export class SearchDials {
 		this.q = example;
 	}
 
-	/** What the chosen mode does, in a sentence. */
+	/** What the search set up here does, in a sentence. */
 	get summary(): string {
-		if (this.imageFile) {
-			if (this.kind === 'meaning' || this.kind === 'both')
-				return 'Image and your text: fused over transcript meaning and visually similar frames.';
-			return 'Image only: finds visually similar frames. Switch to Vector or Hybrid to also use your text.';
-		}
+		if (this.imageFile)
+			return this.#hasText
+				? 'Your picture and your words together: rows that hold the words, rows about them, and frames that look like the picture.'
+				: 'Your picture alone: frames that look like it. Type words too, and both are searched for.';
 		if (this.kind === 'scene') return EXAMPLES.scene.explain;
 		if (this.kind === 'meaning') return EXAMPLES.meaning.explain;
 		if (this.kind === 'both')

@@ -11,43 +11,12 @@ from pydantic import ValidationError as PydanticValidationError
 from search.services.similar import (
     SimilarSpec,
     drop_seed,
-    key_predicate,
     seed_vector,
 )
 from workbench.exceptions import NotFoundError, ValidationError
-from workbench.lancekit.descriptor import Declared
 
 
 KEY_FIELDS = ["doc_id", "speech_id", "chunk_id"]
-DECLARED = Declared.model_validate({"identity": {"key_fields": KEY_FIELDS, "doc_key": "doc_id"}})
-
-
-def test_a_key_compiles_to_an_equality_over_every_key_field() -> None:
-    where = key_predicate(DECLARED, "d1/2/3")
-
-    assert "doc_id" in where
-    assert "speech_id" in where
-    assert "chunk_id" in where
-    assert where.count(" AND ") == 2, "the parts must be ANDed, not ORed or concatenated"
-
-
-def test_a_short_key_is_REFUSED_not_treated_as_a_prefix() -> None:
-    """``d1/2`` would match every chunk of that speech."""
-    with pytest.raises(ValidationError) as exc:
-        key_predicate(DECLARED, "d1/2")
-
-    assert "3" in str(exc.value), "the refusal must say how many parts were expected"
-
-
-def test_a_long_key_is_refused_too() -> None:
-    with pytest.raises(ValidationError):
-        key_predicate(DECLARED, "d1/2/3/4")
-
-
-def test_a_quote_in_a_key_cannot_break_out_of_the_predicate() -> None:
-    where = key_predicate(DECLARED, "d'1/2/3")
-
-    assert "''" in where or "\\'" in where, f"the quote was not escaped: {where}"
 
 
 class _Table:

@@ -121,7 +121,7 @@ def test_a_first_load_writes_the_four_datasets_unstamped_and_a_second_writes_not
             written = {key.decode() for key in ds.schema.metadata or {}} | {key.decode() for field in ds.schema for key in field.metadata or {}}
             assert [key for key in written if key.startswith(NEVER_WRITTEN)] == [], f"{name}${table}"
             assert (ds.schema.metadata or {})[LOADED_BY.encode()] == f"{name}/{table}".encode()
-        assert [index.field_names for index in _table(client, name, dataset.text_table).describe_indices()] == [["text"]]
+        assert [(ix.field_names, ix.details["with_position"]) for ix in _table(client, name, dataset.text_table).describe_indices()] == [(["text"], True)]
     # The model loop's inputs, as the demo source carries them: a score by its model on most pages, an embedding on each.
     chunks = _table(client, "corpus", "chunks").to_table(columns=["model_score", "embedding"])
     assert (chunks.column("model_score").null_count, chunks.num_rows) == (1, 10)
@@ -134,19 +134,24 @@ def test_a_first_load_writes_the_four_datasets_unstamped_and_a_second_writes_not
 def test_a_load_cut_short_is_finished_and_nothing_it_wrote_is_written_again(
     load: Callable[[], subprocess.CompletedProcess[str]], client: LanceNamespace, definitions: dict[str, DemoDataset]
 ) -> None:
-    """A run stopped part way leaves whole tables (one create is one commit) and may leave a table without its index:
-    the next run writes what is missing and nothing else."""
+    """A run stopped part way leaves whole tables (one create is one commit) and may leave a table without its index, and
+    an earlier loader's index finds no phrase: the next run writes what is missing and nothing else."""
     assert load().returncode == 0
     client.drop_table(DropTableRequest(id=[*NAMESPACE, "films", "films"]))
     segments = _table(client, "recordings", "segments")
     segments.drop_index(segments.describe_indices()[0].name)
+    _table(client, "corpus", "chunks").create_scalar_index("text", "INVERTED")
     kept = _versions(client, {name: dataset for name, dataset in definitions.items() if name != "films"})
-    del kept["recordings$segments"]
+    del kept["recordings$segments"], kept["corpus$chunks"]
 
     run = load()
 
     assert (run.returncode, run.stderr) == (0, "")
-    assert run.stdout.splitlines() == ["indexed workbench-demo$demo$recordings$segments on text", "created workbench-demo$demo$films$films (2 rows)"]
+    assert run.stdout.splitlines() == [
+        "indexed workbench-demo$demo$corpus$chunks on text",
+        "indexed workbench-demo$demo$recordings$segments on text",
+        "created workbench-demo$demo$films$films (2 rows)",
+    ]
     assert {table: version for table, version in _versions(client, definitions).items() if table in kept} == kept
 
 

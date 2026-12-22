@@ -12,11 +12,12 @@
 
 <svelte:head><title>{titleOf('Projects')}</title></svelte:head>
 
-{#if data.meError !== null}
+{#if data.meFailure !== null}
 	<h1 class="sr-only">Projects</h1>
 	<LoadFailure
 		what="Which organisations you belong to could not be read."
-		detail={data.meError}
+		detail={data.meFailure.detail}
+		status={data.meFailure.status}
 		hint={ANNOTATOR_HINT}
 		onretry={() => void invalidateAll()}
 	/>

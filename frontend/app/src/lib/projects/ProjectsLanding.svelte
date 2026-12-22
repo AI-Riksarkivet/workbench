@@ -438,6 +438,7 @@
 							<LoadFailure
 								what="The projects of {org} could not be read."
 								detail={read.current.detail}
+								status={read.current.status}
 								hint={ANNOTATOR_HINT}
 								onretry={() => void read.refresh()}
 							/>
@@ -467,6 +468,7 @@
 			<LoadFailure
 				what="The projects you label in could not be read."
 				detail={labelled.current.detail}
+				status={labelled.current.status}
 				hint={ANNOTATOR_HINT}
 				onretry={() => void labelled.refresh()}
 			/>

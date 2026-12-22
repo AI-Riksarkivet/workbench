@@ -107,8 +107,8 @@ def test_each_table_brings_its_OWN_filterable_fields(tmp_path: Path) -> None:
     assert lines.filterable == ["hand"]
 
 
-def test_the_rows_a_search_reads_are_the_pinned_tables_on_the_callers_own_session(tmp_path: Path) -> None:
-    """The caller's session is told by its cache ceilings, which the pod's memory budget sets and Lance's defaults do not match."""
+def _lines_with_frames(root: Path) -> DatasetHandle:
+    """A dataset whose search ``lines`` ranks a table of ``frames`` too, and whose hits take their title from ``documents``."""
     declared = {
         "identity": {"key_fields": ["doc_id"], "doc_key": "doc_id"},
         "document": {"table": "documents", "media_blob": "media"},
@@ -130,9 +130,26 @@ def test_the_rows_a_search_reads_are_the_pinned_tables_on_the_callers_own_sessio
         "frames": pa.table({"doc_id": ["d1"], "vec": pa.array([[0.0, 1.0]], pa.list_(pa.float32(), 2)), "caption": ["a frame"]}),
     }
     for name, rows in tables.items():
-        write_table(tmp_path, ["acme", "corpus", name], rows, descriptor=declared)
-    settings = SearchSettings.model_validate({**lakehouse_dir(tmp_path), "WORKBENCH_OIDC_ENABLED": "false", "WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED": "true"})
-    handle = DatasetRegistry(settings).get(lake("acme$corpus"), LakehouseCaller(subject="dex~reader"))
+        write_table(root, ["acme", "corpus", name], rows, descriptor=declared)
+    settings = SearchSettings.model_validate({**lakehouse_dir(root), "WORKBENCH_OIDC_ENABLED": "false", "WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED": "true"})
+    return DatasetRegistry(settings).get(lake("acme$corpus"), LakehouseCaller(subject="dex~reader"))
+
+
+@pytest.mark.parametrize("table", ["frames", "documents"])
+def test_a_search_fails_where_a_table_it_reads_does_not_open(table: str, tmp_path: Path) -> None:
+    """Hits found without its ranking, or answered without its titles, would look like all there are."""
+    handle = _lines_with_frames(tmp_path)
+    folder = Path(handle.dataset(table).uri.removeprefix("file:"))
+    for manifest in (folder / "_versions").iterdir():
+        manifest.write_bytes(b"<html>502 Bad Gateway</html>")
+
+    with pytest.raises(RuntimeError, match="corrupt file"):
+        resolve_target(handle, "lines")
+
+
+def test_the_rows_a_search_reads_are_the_pinned_tables_on_the_callers_own_session(tmp_path: Path) -> None:
+    """The caller's session is told by its cache ceilings, which the pod's memory budget sets and Lance's defaults do not match."""
+    handle = _lines_with_frames(tmp_path)
 
     target = resolve_target(handle, "lines")
 

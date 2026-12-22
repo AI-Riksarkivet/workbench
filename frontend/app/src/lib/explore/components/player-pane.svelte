@@ -49,6 +49,7 @@
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
+	import { mayPass, statusOf } from '#lib/failure.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 	import ImageStage, {
 		type ImageStageContext,
@@ -206,26 +207,25 @@
 	const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 	// What the synced views could not read, in the reader's words: the parts feed the scrubber's segments and the
 	// transcript, the turns the Speakers tab. A read the dataset does not use is no failure of this item.
-	const viewsFailure = $derived.by((): { what: string; detail: string } | null => {
+	const viewsFailure = $derived.by((): { what: string; detail: string; status: number } | null => {
 		if (gone) return null;
-		const chunksFailed = (panes.timeline || panes.transcript) && chunksRead?.error !== undefined;
-		const turnsFailed = panes.speakers && turnsRead?.error !== undefined;
-		if (chunksFailed && turnsFailed)
-			return {
-				what: "This item's transcript, segments and speakers could not be loaded.",
-				detail: `${reason(chunksRead?.error)}; ${reason(turnsRead?.error)}`,
-			};
-		if (chunksFailed)
-			return {
-				what: "This item's transcript and segments could not be loaded.",
-				detail: reason(chunksRead?.error),
-			};
-		if (turnsFailed)
-			return {
-				what: "This item's speakers could not be loaded.",
-				detail: reason(turnsRead?.error),
-			};
-		return null;
+		const chunks = panes.timeline || panes.transcript ? chunksRead?.error : undefined;
+		const turns = panes.speakers ? turnsRead?.error : undefined;
+		const failed = [chunks, turns].filter((err) => err !== undefined);
+		if (failed.length === 0) return null;
+		const views =
+			chunks === undefined
+				? 'speakers'
+				: turns === undefined
+					? 'transcript and segments'
+					: 'transcript, segments and speakers';
+		const statuses = failed.map((err) => statusOf(err) ?? 0);
+		return {
+			what: `This item's ${views} could not be loaded.`,
+			detail: failed.map(reason).join('; '),
+			// They are read again together, which is worth offering while either may pass.
+			status: statuses.find(mayPass) ?? statuses[0]!,
+		};
 	});
 
 	// ── time: the element's own state, bound, and handed to the transport and the synced views ──
@@ -618,9 +618,9 @@
 	</Button>
 {/snippet}
 
-{#snippet failure(what: string, detail: string)}
+{#snippet failure(what: string, detail: string, status = 0)}
 	<div class="flex h-full min-h-0 items-center justify-center overflow-auto">
-		<LoadFailure {what} {detail} onretry={retryAll} />
+		<LoadFailure {what} {detail} {status} onretry={retryAll} />
 	</div>
 {/snippet}
 
@@ -937,7 +937,7 @@
 					{#if folded}
 						<!-- Folded: the views keep their place in the layout, and only their control shows. -->
 					{:else if viewsFailure !== null && linkFailure === null}
-						{@render failure(viewsFailure.what, viewsFailure.detail)}
+						{@render failure(viewsFailure.what, viewsFailure.detail, viewsFailure.status)}
 					{:else if shown === 'speakers'}
 						<div class="flex min-h-0 flex-1 flex-col" data-testid="viewer-sync-body">
 							{#if diarTurns.length > 0}

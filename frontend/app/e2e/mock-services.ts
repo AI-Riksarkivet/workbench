@@ -432,7 +432,13 @@ const DATASETS = {
 	'lake~acme$maps': {
 		tables: {
 			documents: table('documents', 1, 2, ['doc_id', 'title', 'collection', 'mime']),
-			chunks: table('chunks', 1, 2, ['doc_id', 'chunk_id', 'title', 'text']),
+			// Its text index keeps no word positions, so it finds no phrase.
+			chunks: {
+				...table('chunks', 1, 2, ['doc_id', 'chunk_id', 'title', 'text']),
+				indexes: [
+					{ name: 'text_idx', index_type: 'Inverted', columns: ['text'], positions: false },
+				],
+			},
 		},
 		capabilities: ['search', 'atlas'],
 		declared: {
@@ -2745,7 +2751,7 @@ serving({
 		}
 		if (url.pathname === '/api/columns' && req.method === 'GET') {
 			ok(200);
-			return json([{ name: 'collection', type: 'string' }]);
+			return json([{ name: 'collection', type: 'text' }]);
 		}
 		const docChunks = /^\/api\/doc-chunks\/([^/]+)(?:\/([0-9a-f]{32}))?$/.exec(url.pathname);
 		if (docChunks && req.method === 'GET') {
@@ -3182,7 +3188,13 @@ serving({
 		if (who instanceof Response) return who;
 		const ok = (status: number): void =>
 			record(who.sub, { service: 'search', method: req.method, path: url.pathname, status });
-		if (url.pathname === '/api/search' && req.method === 'GET') {
+		if (url.pathname === '/api/search' && (req.method === 'GET' || req.method === 'POST')) {
+			// The address names the dataset and its versions in both shapes. A search with a picture says the rest in its form.
+			const form = req.method === 'POST' ? await req.formData() : null;
+			const said = (name: string): string | null => {
+				const value = (form ?? url.searchParams).get(name);
+				return typeof value === 'string' ? value : null;
+			};
 			const gone = goneOf(who.sub, url.searchParams.get('dataset') ?? '', url);
 			if (gone) {
 				ok(410);
@@ -3192,34 +3204,40 @@ serving({
 				ok(404);
 				return json({ detail: 'unknown dataset' }, 404);
 			}
-			const q = (url.searchParams.get('q') ?? '').toLowerCase();
+			const q = (said('q') ?? '').toLowerCase();
 			// `fail` meets a search that fails; `repeated` answers several rows of one document, as a search over
-			// a document's chunks does.
+			// a document's chunks does; a filter naming `nosuch` names a column that is not there.
 			if (q === 'fail') {
 				ok(500);
 				return json({ detail: 'the search index could not be read' }, 500);
+			}
+			const asked = said('where') ?? '';
+			if (/\bnosuch\b/.test(asked)) {
+				ok(400);
+				return json({ detail: 'the filter names a column that is not there: nosuch' }, 400);
 			}
 			ok(200);
 			// Several rows of one document: its chunks.
 			const found = { dataset: url.searchParams.get('dataset') ?? '' };
 			if (q === 'repeated') return arrow(searchStream(CHUNKS.slice(0, 3), found));
-			const n = Number(url.searchParams.get('n') ?? 30);
-			const topic = url.searchParams.get('topic');
-			// The one predicate shape the filter builder writes over the one filterable column.
-			const where = /^collection (=|LIKE) '%?([^%']*)%?'$/.exec(
-				url.searchParams.get('where') ?? '',
-			);
-			const kept = (c: Chunk): boolean =>
-				!where ||
-				(where[1] === '='
-					? c.doc.collection === where[2]
-					: c.doc.collection.toLowerCase().includes((where[2] ?? '').toLowerCase()));
+			const n = Number(said('n') ?? 30);
+			const topic = said('topic');
+			// Any of the words, or, for a phrase, the words side by side.
+			const sought = said('phrase') === 'true' ? [q] : q.split(/\s+/);
+			// The filters read here are on the filterable column, which the Filters form names in backticks and a person may
+			// type bare.
+			const is = /^`?collection`? = '([^']*)'$/.exec(asked)?.[1];
+			const holds = /^contains\(`collection`, '([^']*)'\)$/.exec(asked)?.[1];
+			const kept = ({ doc }: Chunk): boolean =>
+				is === undefined ? doc.collection.includes(holds ?? '') : doc.collection === is;
 			return arrow(
 				searchStream(
 					CHUNKS.filter(({ doc, chunk_id }) =>
 						topic
 							? doc.collection.toLowerCase() === topic.toLowerCase()
-							: `${doc.title} ${doc.chunks[chunk_id]}`.toLowerCase().includes(q),
+							: sought.some((words) =>
+									`${doc.title} ${doc.chunks[chunk_id]}`.toLowerCase().includes(words),
+								),
 					)
 						.filter(kept)
 						.slice(0, n),

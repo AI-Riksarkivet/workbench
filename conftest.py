@@ -150,6 +150,15 @@ def no_refresher_outlives_its_test() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def no_search_counts_against_a_later_test() -> None:
+    """Search keeps what each address asked in the last minute in this process's memory (`search.core.rate_limit`), and
+    every test's client asks from one address, so a test would be refused for the searches of the tests before it."""
+    from search.core.rate_limit import limiter
+
+    limiter.reset()
+
+
+@pytest.fixture(autouse=True)
 def no_telemetry_outlives_its_test() -> Iterator[None]:
     """An app that exported telemetry took it down at its shutdown (`workbench.otel.Telemetry.close`): no OTel log
     handler is left on the root logger. The SDK's process-wide providers are set once per process, so they are put back

@@ -11,13 +11,16 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 import httpx
+import numpy as np
 import pyarrow as pa
 from lancedb.query import LanceQueryBuilder, MatchQuery, PhraseQuery
 from lancedb.rerankers import LinearCombinationReranker, RRFReranker
 from pydantic import BaseModel, ConfigDict
 
 from search.services.encoders.base import Deadline
+from search.services.encoders.image import image_to_data_url
 from search.services.encoders.reranker import VLLMReranker
+from search.services.filter_mistakes import mistakes_refused
 from search.services.filters import build_where_clause
 from search.services.frames import frame_fts_search, frame_search
 from search.services.fuse import reciprocal_rank_fusion
@@ -27,13 +30,10 @@ from search.services.spec import SearchMode, SearchSpec
 from search.services.target import SearchTarget, resolve_target
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR, vector_search
-from workbench.lancekit.query_errors import is_caller_input_error
 from workbench.lancekit.read_summary import columns_read, scan, unmeasured
 
 
 if TYPE_CHECKING:
-    import numpy as np
-
     from search.services.encoders.embedding import EmbeddingClient
     from workbench.lancekit.descriptor import FtsBinding, VectorBinding
     from workbench.lancekit.registry import DatasetHandle
@@ -129,7 +129,7 @@ def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: np.ndarray, *, 
             prefilter=ctx.spec.prefilter,
         )
     return frame_search(
-        target.table_for(binding.table),
+        target.tables[binding.table],
         target,
         vec,
         column=binding.column,
@@ -139,25 +139,32 @@ def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: np.ndarray, *, 
     )
 
 
-def _search_fts(ctx: SearchContext) -> pa.Table:
-    """Rank rows by keyword, as a phrase or with the misspellings ``fuzziness`` allows."""
+def _keyword_query(ctx: SearchContext, column: str) -> MatchQuery | PhraseQuery:
+    """The search's words as a phrase, or with the misspellings ``fuzziness`` allows.
+
+    Raises:
+        ValidationError: A phrase is asked of a text index that keeps no word positions to find one by.
+    """
     spec = ctx.spec
-    fts = _fts_binding(ctx.target)
-    if spec.phrase:
-        fts_query = PhraseQuery(spec.q, fts.column)
-    else:
-        fts_query = MatchQuery(spec.q, fts.column, fuzziness=spec.fuzziness)
-    try:
-        qb = ctx.target.row_tbl.search(fts_query).select(["_score", *ctx.target.payload_columns]).limit(spec.n)
-        if ctx.where:
-            qb = qb.where(ctx.where, prefilter=spec.prefilter)
-        raw = _lancedb(qb, ctx.target)
-    except Exception as e:
-        if not is_caller_input_error(e):
-            raise
-        logger.warning("fts search failed", exc_info=True)
-        raise ValidationError("search failed") from e
-    return _maybe_rerank(ctx, raw)
+    if not spec.phrase:
+        return MatchQuery(spec.q, column, fuzziness=spec.fuzziness)
+    if not ctx.target.finds_phrases:
+        raise ValidationError("this dataset's text index keeps no word positions, so it cannot find a phrase")
+    return PhraseQuery(spec.q, column)
+
+
+def _keyword_leg(ctx: SearchContext, fts: FtsBinding, *, n: int) -> pa.Table:
+    """The best ``n`` rows by keyword."""
+    target = ctx.target
+    qb = target.row_tbl.search(_keyword_query(ctx, fts.column)).select(["_score", *target.payload_columns]).limit(n)
+    if ctx.where:
+        qb = qb.where(ctx.where, prefilter=ctx.spec.prefilter)
+    return _lancedb(qb, target)
+
+
+def _search_fts(ctx: SearchContext) -> pa.Table:
+    """Rank rows by keyword."""
+    return _maybe_rerank(ctx, _keyword_leg(ctx, _fts_binding(ctx.target), n=ctx.spec.n))
 
 
 def _search_vector_mode(ctx: SearchContext) -> pa.Table:
@@ -182,7 +189,7 @@ def _search_vector_fts_mode(ctx: SearchContext) -> pa.Table:
     if binding is None or not binding.caption_source:
         return pa.table({})
     hits = frame_fts_search(
-        ctx.target.table_for(binding.table),
+        ctx.target.tables[binding.table],
         ctx.target,
         ctx.spec.q,
         column=binding.caption_source,
@@ -211,8 +218,8 @@ def _search_hybrid(ctx: SearchContext) -> pa.Table:
     """Rank rows by keyword and by vector in one Lance query, fused by the request's weight or else by rank.
 
     Raises:
-        ValidationError: There is no text to search for, the row table lacks a full-text column or a text space, or Lance
-            refuses the query as the caller's mistake.
+        ValidationError: There is no text to search for, the row table lacks a full-text column or a text space, or its text
+            index cannot find the phrase asked for.
     """
     spec = ctx.spec
     target = ctx.target
@@ -222,81 +229,41 @@ def _search_hybrid(ctx: SearchContext) -> pa.Table:
     binding = _row_text_binding(target)
     if binding is None:
         raise ValidationError("text embeddings are not built for this dataset")
-    try:
-        fusion = LinearCombinationReranker(weight=spec.weight) if spec.weight is not None else RRFReranker()
-        if spec.phrase:
-            fts_query = PhraseQuery(spec.q, fts.column)
-        else:
-            fts_query = MatchQuery(spec.q, fts.column, fuzziness=spec.fuzziness)
-        # Lance refuses to choose where the table has several vector columns.
-        qb = (
-            target.row_tbl.search(query_type="hybrid", vector_column_name=binding.column)
-            .vector(ctx.text_vec.tolist())
-            .text(fts_query)
-            .rerank(fusion)
-            .minimum_nprobes(VECTOR_NPROBES)
-            .maximum_nprobes(VECTOR_MAX_NPROBES)
-            .refine_factor(VECTOR_REFINE_FACTOR)
-            .select(target.payload_columns)
-            .limit(spec.n)
-        )
-        if ctx.where:
-            qb = qb.where(ctx.where, prefilter=spec.prefilter)
-        raw = _lancedb(qb, ctx.target)
-    except Exception as e:
-        if not is_caller_input_error(e):
-            raise
-        logger.warning("hybrid search failed", exc_info=True)
-        raise ValidationError("hybrid search failed") from e
-    return _maybe_rerank(ctx, raw)
-
-
-def _drop_or_raise(leg: str, exc: Exception) -> None:
-    """Leave a failed leg out of an ``all`` search where the request caused the failure, and raise any other.
-
-    One space that the query cannot search must not cost the hits of the rest. An outage must be raised, because hits that
-    lack a ranking look complete. The log line is the only sign of a leg left out.
-    """
-    if not isinstance(exc, ValidationError) and not is_caller_input_error(exc):
-        raise exc
-    logger.warning("%s leg dropped from 'all' search", leg, exc_info=True)
+    fusion = LinearCombinationReranker(weight=spec.weight) if spec.weight is not None else RRFReranker()
+    # Lance refuses to choose where the table has several vector columns.
+    qb = (
+        target.row_tbl.search(query_type="hybrid", vector_column_name=binding.column)
+        .vector(ctx.text_vec.tolist())
+        .text(_keyword_query(ctx, fts.column))
+        .rerank(fusion)
+        .minimum_nprobes(VECTOR_NPROBES)
+        .maximum_nprobes(VECTOR_MAX_NPROBES)
+        .refine_factor(VECTOR_REFINE_FACTOR)
+        .select(target.payload_columns)
+        .limit(spec.n)
+    )
+    if ctx.where:
+        qb = qb.where(ctx.where, prefilter=spec.prefilter)
+    return _maybe_rerank(ctx, _lancedb(qb, target))
 
 
 def _search_all(ctx: SearchContext) -> pa.Table:
     """Rank by keyword and by every vector space the query can search, and fuse the rankings.
 
-    Raises:
-        ValidationError: Every leg was left out (:func:`_drop_or_raise`), so nothing was searched.
+    One ranking that fails fails the search, because hits that lack a ranking look complete.
     """
-    spec = ctx.spec
-    target = ctx.target
+    spec, target = ctx.spec, ctx.target
     rankings: list[pa.Table] = []
-    attempted = 0
     fts = target.fts
     if spec.q and fts is not None and fts.table == target.row_table_name:
-        attempted += 1
-        try:
-            qb = target.row_tbl.search(MatchQuery(spec.q, fts.column, fuzziness=spec.fuzziness)).select(["_score", *target.payload_columns]).limit(spec.n * 3)
-            if ctx.where:
-                qb = qb.where(ctx.where, prefilter=spec.prefilter)
-            rankings.append(_lancedb(qb, target))
-        except Exception as exc:
-            _drop_or_raise("fts", exc)
-
+        rankings.append(_keyword_leg(ctx, fts, n=spec.n * 3))
     for binding in target.vectors.values():
         vec = _query_vec(ctx, binding)
-        if vec is None:
-            continue
-        attempted += 1
-        try:
+        if vec is not None:
             rankings.append(_vector_leg(ctx, binding, vec, n=spec.n * 3))
-        except Exception as exc:
-            _drop_or_raise(f"vector {binding.column!r}", exc)
-
-    if attempted and not rankings:
-        raise ValidationError("no search leg could run this query")
-    fused = reciprocal_rank_fusion(rankings, key_fields=target.key_fields)
-    return _maybe_rerank(ctx, fused).slice(0, spec.n)
+    fused = _maybe_rerank(ctx, reciprocal_rank_fusion(rankings, key_fields=target.key_fields))
+    # A table with no columns has as many rows as it is sliced to (pyarrow 25.0.0), and no ranking may find a hit.
+    return fused.slice(0, spec.n) if fused.num_rows else fused
 
 
 #: Every mode that is not named after a vector space.
@@ -341,6 +308,45 @@ def _query_dim(target: SearchTarget) -> int:
     return binding.dim
 
 
+def _embedded(
+    target: SearchTarget, spec: SearchSpec, image_bytes: bytes | None, get_embedder: Callable[[], EmbeddingClient], deadline: Deadline
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """The vectors of the search's text and of its picture, each ``None`` where there is none or the mode ranks by none.
+
+    Raises:
+        ValidationError: The file sent as a picture is not one that can be read.
+        ServiceUnavailableError: The embedding server did not answer within ``deadline``.
+    """
+    if not _mode_needs_query_vector(target, spec.mode):
+        return None, None
+    dim = _query_dim(target)
+    text = spec.q_vec or spec.q
+    # Read before the server is asked, so that a file that is no picture is told from a server that is away.
+    picture = image_to_data_url(image_bytes) if image_bytes else None
+    client = get_embedder()
+    try:
+        text_vec = client.embed_text([text], dim=dim, deadline=deadline)[0] if text else None
+        image_vec = client.embed_image([picture], dim=dim, deadline=deadline)[0] if picture else None
+    except Exception as e:
+        logger.warning("embedding request failed", exc_info=True)
+        raise ServiceUnavailableError("embedding service unavailable") from e
+    return text_vec, image_vec
+
+
+def _ranking_filtered(target: SearchTarget, spec: SearchSpec) -> dict[str, Any]:
+    """The one ranking of the row table whose hits the filter is applied to, as a scan takes it, or nothing where the filter
+    comes first or the search ranks in several ways."""
+    if spec.prefilter:
+        return {}
+    if spec.mode == SearchMode.FTS.value:
+        fts = target.fts
+        return {"full_text_query": {"columns": [fts.column], "query": spec.q}} if fts is not None and fts.table == target.row_table_name else {}
+    binding = target.binding(spec.mode)
+    if binding is None or binding.table != target.row_table_name or binding.column not in target.row_ds.schema.names:
+        return {}
+    return {"nearest": {"column": binding.column, "q": np.zeros(binding.dim, np.float32), "k": 1}}
+
+
 def run_search(
     handle: DatasetHandle,
     *,
@@ -356,7 +362,7 @@ def run_search(
     A request with neither text nor a picture lists the rows its filters match, unranked, or nothing where it has none.
 
     Raises:
-        ValidationError: The dataset cannot answer the search, or Lance refuses the query as the caller's mistake.
+        ValidationError: The dataset cannot answer the search, or the person's filter or picture is wrong.
         ServiceUnavailableError: The embedding server or the reranker did not answer within ``deadline``, or the frames
             could not be ranked.
         VersionGoneError: The read names a version that a table does not hold any more.
@@ -368,42 +374,23 @@ def run_search(
         topic_columns=target.topic_columns,
         raw=spec.where,
     )
-
-    if not spec.q and not spec.q_vec and image_bytes is None:
-        if not where:
-            return pa.table({})
-        try:
-            raw = scan(target.row_ds, columns=target.payload_columns, filter=where, limit=spec.n)
-        except Exception as e:
-            if not is_caller_input_error(e):
-                raise
-            logger.warning("browse scan failed", exc_info=True)
-            raise ValidationError("browse failed") from e
-        return postprocess_hits(raw, target)
-
-    text_vec = None
-    image_vec = None
-    if _mode_needs_query_vector(target, spec.mode):
-        dim = _query_dim(target)
-        client = get_embedder()
-        vec_text = spec.q_vec or spec.q
-        try:
-            if vec_text:
-                text_vec = client.embed_text([vec_text], dim=dim, deadline=deadline)[0]
-            if image_bytes:
-                image_vec = client.embed_image([image_bytes], dim=dim, deadline=deadline)[0]
-        except Exception as e:
-            logger.warning("embedding request failed", exc_info=True)
-            raise ServiceUnavailableError("embedding service unavailable") from e
-
-    ctx = SearchContext(
-        target=target,
-        get_reranker=get_reranker,
-        spec=spec,
-        where=where,
-        rerank_query=" ".join(p for p in (spec.q, spec.q_vec) if p),
-        deadline=deadline,
-        text_vec=text_vec,
-        image_vec=image_vec,
-    )
-    return postprocess_hits(_dispatch(ctx), target)
+    browses = not spec.q and not spec.q_vec and image_bytes is None
+    ranking = {} if browses else _ranking_filtered(target, spec)
+    with mistakes_refused(target.row_ds, where, written=spec.where, prefilter=spec.prefilter, ranking=ranking):
+        if browses:
+            hits = scan(target.row_ds, columns=target.payload_columns, filter=where, limit=spec.n) if where else pa.table({})
+        else:
+            text_vec, image_vec = _embedded(target, spec, image_bytes, get_embedder, deadline)
+            hits = _dispatch(
+                SearchContext(
+                    target=target,
+                    get_reranker=get_reranker,
+                    spec=spec,
+                    where=where,
+                    rerank_query=" ".join(p for p in (spec.q, spec.q_vec) if p),
+                    deadline=deadline,
+                    text_vec=text_vec,
+                    image_vec=image_vec,
+                )
+            )
+    return postprocess_hits(hits, target)

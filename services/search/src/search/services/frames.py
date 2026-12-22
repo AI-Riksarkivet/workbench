@@ -10,10 +10,9 @@ import pyarrow.compute as pc
 from lancedb.query import MatchQuery
 
 from workbench.arrow_answers import compute, key_of
-from workbench.exceptions import ServiceUnavailableError, ValidationError
+from workbench.exceptions import ServiceUnavailableError
 from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR
 from workbench.lancekit.predicate import eq
-from workbench.lancekit.query_errors import is_caller_input_error
 from workbench.lancekit.read_summary import scan, unmeasured
 
 
@@ -47,13 +46,14 @@ def _ranked_or_fallback(rank: Callable[..., pa.Table], *, scoped: bool) -> pa.Ta
     try:
         return rank(scoped=False)
     except Exception as exc:
-        raise ServiceUnavailableError(f"the frame ranker is unavailable, so no ranking could be produced: {exc}") from exc
+        logger.warning("ranking frames failed", exc_info=True)
+        raise ServiceUnavailableError("the frames could not be ranked") from exc
 
 
 def frame_search(
     frame_tbl: Any,
     target: SearchTarget,
-    vec: np.ndarray | None,
+    vec: np.ndarray,
     *,
     column: str,
     n: int,
@@ -62,11 +62,8 @@ def frame_search(
 ) -> pa.Table:
     """The rows whose frames are nearest ``vec`` in ``column``, best first, each with its best frame's ``_distance``.
 
-    ``scope_where`` narrows the frames that are ranked, and ``where`` the rows they are joined to. A dataset may have no
-    frames, so there are no hits where the table or its column is missing, as where there is no vector.
+    ``scope_where`` narrows the frames that are ranked, and ``where`` the rows they are joined to.
     """
-    if vec is None or frame_tbl is None or column not in frame_tbl.schema.names:
-        return pa.table({})
 
     def rank(*, scoped: bool) -> pa.Table:
         qb = (
@@ -99,9 +96,9 @@ def frame_fts_search(
 ) -> pa.Table:
     """The rows whose frames match ``query`` by keyword in ``column``, best first, each with its best frame's ``_score``.
 
-    Its filters and its empty answers are those of :func:`frame_search`.
+    Its filters are those of :func:`frame_search`. A search for no words finds nothing.
     """
-    if not query or frame_tbl is None or column not in frame_tbl.schema.names:
+    if not query:
         return pa.table({})
 
     def rank(*, scoped: bool) -> pa.Table:
@@ -119,9 +116,6 @@ def frames_to_row_hits(target: SearchTarget, ranked: pa.Table, where: str | None
     """The row each of the ``ranked`` frames belongs to, once, in the order and with the score of its best frame.
 
     A row that ``where`` leaves out is dropped, and so are the rows past the best `_MAX_JOIN_KEYS`.
-
-    Raises:
-        ValidationError: Lance refuses the filter as the caller's mistake.
     """
     if ranked.num_rows == 0:
         return pa.table({})
@@ -132,13 +126,7 @@ def frames_to_row_hits(target: SearchTarget, ranked: pa.Table, where: str | None
     key_rows = best.select(list(target.key_fields)).to_pylist()
     key_filter = " OR ".join("(" + " AND ".join(eq(field, row[field]) for field in target.key_fields) + ")" for row in key_rows)
     full_filter = f"({key_filter})" + (f" AND ({where})" if where else "")
-    try:
-        rows = scan(target.row_ds, columns=target.payload_columns, filter=full_filter)
-    except Exception as e:
-        if not is_caller_input_error(e):
-            raise
-        logger.warning("frame search join failed", exc_info=True)
-        raise ValidationError("frame search join failed") from e
+    rows = scan(target.row_ds, columns=target.payload_columns, filter=full_filter)
     # The row of each best frame, in the frames' order, without those the filter left out.
     at = compute("index_in", key_of(best, target.key_fields), options=pc.SetLookupOptions(value_set=key_of(rows, target.key_fields).combine_chunks()))
     present = compute("is_valid", at)

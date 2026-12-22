@@ -12,6 +12,7 @@ import type { DatasetSchema } from '../src/lib/api/datasets.api.ts';
 const LETTERS = '/datasets/lake~acme%24letters';
 const SURVEY = '/datasets/archive~field%24survey';
 const SCHEMA_READ = /\/api\/viewer\/api\/datasets\/[^/]+\/schema(\?|$)/;
+const ROWS_READ = /\/api\/viewer\/api\/datasets\/[^/]+\/tables\/[^/]+\/rows(\?|$)/;
 
 /** The panel's own element: maximized, the dock's frame is a region of the panel's name too. */
 const panel = (page: Page) => page.locator('[data-dock-panel="schema"]');
@@ -191,13 +192,14 @@ test('the tables nothing connects are listed under the diagram, those past the b
 	await expect(fields.getByRole('listitem')).toHaveCount(16);
 });
 
-test('a schema that is refused, fails, is of a version gone or holds no table says so in its place', async ({
+test('a schema that is refused, is of a version gone or holds no table, and rows the viewer will not read, each say so in their place', async ({
 	consoleGuard,
 	page,
 	context,
 }) => {
 	consoleGuard.allowRefusal(403, SCHEMA_READ, 'the test has the viewer refuse the schema');
 	consoleGuard.allowRefusal(410, SCHEMA_READ, 'the test has the versions the page names gone');
+	consoleGuard.allowRefusal(400, ROWS_READ, 'the test has the viewer refuse a read past its bound');
 	await signIn(context, person('Quinn'));
 	const refuse = (status: number, type: string, detail: string, extra = {}) =>
 		page.route(SCHEMA_READ, (route) =>
@@ -213,9 +215,19 @@ test('a schema that is refused, fails, is of a version gone or holds no table sa
 	await page.goto(open);
 	await expect(panel(page)).toContainText('The schema could not be read.');
 	await expect(panel(page)).toContainText('the lakehouse refused the read');
+	await expect(panel(page)).not.toContainText('If it keeps failing');
 	await page.unroute(SCHEMA_READ);
 	await panel(page).getByRole('button', { name: 'Try again' }).click();
 	await expect(card(page, 'chunks')).toBeVisible();
+
+	// Rows past a bound are past it however often they are asked for.
+	const past =
+		"filtering reads 'title' whole, 1,500,000,000 bytes on disk, past the 1,073,741,824-byte bound a filter may read";
+	await page.route(ROWS_READ, (route) => route.fulfill({ status: 400, json: { detail: past } }));
+	await card(page, 'documents').getByRole('button', { name: 'Open rows of documents' }).click();
+	await expect(panel(page).getByRole('alert')).toHaveText('The rows could not be read.');
+	await expect(panel(page)).toContainText(past);
+	await expect(panel(page)).not.toContainText(/try again/i);
 
 	await refuse(410, 'about:blank#version-gone', 'gone', { table: 'chunks', version: 3 });
 	await page.reload();

@@ -121,27 +121,31 @@ def _health(caller: LakehouseCaller, state: AppState, dataset: str | None) -> He
     )
 
 
-def _column_kind(column: ColumnInfo) -> ColumnKind | None:
-    """Friendly filter kind for a discovered column (None = not filterable).
+_NUMBERS = ("int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "halffloat", "float", "double")
 
-    Text is the column's own reading of its type (a dictionary of names is text, which a filter's equality reads as its
-    names); otherwise works on the stringified type carried by :class:`ColumnInfo`; list/struct/binary/json fall
-    through to None because they can't appear in a SQL filter anyway.
+#: The Arrow types that a filter compares, by their name without its parameters. A duration is not one of them.
+_KINDS = dict.fromkeys(_NUMBERS, ColumnKind.number) | {
+    "bool": ColumnKind.boolean,
+    "date32": ColumnKind.date,
+    "date64": ColumnKind.date,
+    "timestamp": ColumnKind.timestamp,
+    "time32": ColumnKind.time,
+    "time64": ColumnKind.time,
+}
+
+
+def _column_kind(column: ColumnInfo) -> ColumnKind | None:
+    """The kind of ``column``, or None where no filter compares its type.
+
+    Text is the column's own reading of its type: a dictionary of names is text, which a filter's equality reads as its
+    names.
     """
-    arrow_type = column.arrow_type
-    if column.text:
-        return ColumnKind.text
-    if arrow_type == "bool":
-        return ColumnKind.boolean
-    if arrow_type.startswith(("int", "uint")) or arrow_type in {"float", "double", "halffloat"}:
-        return ColumnKind.number
-    if arrow_type.startswith(("timestamp", "date32", "date64", "time32", "time64", "duration")):
-        return ColumnKind.time
-    return None
+    return ColumnKind.text if column.text else _KINDS.get(column.arrow_type.partition("[")[0])
 
 
 def _filterable(column: ColumnInfo, exclude: set[str]) -> ColumnKind | None:
-    if column.name in exclude or column.vector_dim is not None or column.is_blob:
+    # A filter writes a column's name between backticks, and Lance reads none that holds one.
+    if column.name in exclude or column.vector_dim is not None or column.is_blob or "`" in column.name:
         return None
     return _column_kind(column)
 

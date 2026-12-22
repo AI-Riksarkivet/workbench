@@ -16,6 +16,7 @@ from pathlib import Path
 
 import lance
 import lance_namespace
+from lance.query import PhraseQuery
 from lance_namespace import DropNamespaceRequest, DropTableRequest
 
 from scripts.seed_demo_corpus import fresh_table, pages_dataset
@@ -90,7 +91,7 @@ def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:
 
     assert [r.returncode for r in runs] == [0, 0], [r.stderr for r in runs]
     written = sorted(line for r in runs for line in r.stdout.splitlines() if line.startswith("seeded"))
-    assert len(written) == 11 and len(set(written)) == 11, written
+    assert len(written) == 12 and len(set(written)) == 12, written
     assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
         "archive",
         "lakehouse-corpus",
@@ -100,6 +101,7 @@ def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:
         "lakehouse-corpus-vectors",
         "lakehouse-films",
         "lakehouse-letters",
+        "lakehouse-phrases",
         "lakehouse-recordings",
         "lakehouse-time-bases",
         "loose",
@@ -129,6 +131,24 @@ def test_a_corpus_an_earlier_seeder_wrote_gains_its_sampling_columns_in_place(tm
     # Every fourth page of a volume is one a pipeline has not scored.
     assert [r["model_score"] is None for r in rows] == [r["chunk_id"] % 4 == 3 for r in rows]
     assert after.version > before
+    assert {name: stat for name, stat in _files(volume).items() if name in kept} == kept
+
+
+def test_a_volume_whose_text_index_finds_no_phrase_has_it_built_again_over_the_rows_that_are_there(tmp_path: Path) -> None:
+    volume = tmp_path / "demo"
+    assert _seed_once(volume).returncode == 0
+    lakehouse = lance_namespace.connect("dir", {"root": str(volume / "lakehouse")})
+    lance.dataset(namespace_client=lakehouse, table_id=["demo", "corpus", "chunks"]).create_scalar_index("text", "INVERTED")
+    (volume / ".seeded.d" / "lakehouse-phrases").unlink()
+    kept = {name: stat for name, stat in _files(volume).items() if not name.startswith(".seed") and not name.endswith("latest_version_hint.json")}
+
+    run = _seed_once(volume)
+
+    pages = lance.dataset(namespace_client=lakehouse, table_id=["demo", "corpus", "chunks"])
+    # The large sheet's page, which was appended after the corpus was first indexed.
+    found = pages.to_table(columns=["title"], full_text_query=PhraseQuery("hamnen och farleden", "text")).column("title").to_pylist()
+    assert (run.returncode, run.stdout.strip()) == (0, "seeded lakehouse text indexes that find phrases (built again on demo$corpus$chunks)"), run.stderr
+    assert found == ["Karta af Hamnen och Farleden 1705"]
     assert {name: stat for name, stat in _files(volume).items() if name in kept} == kept
 
 

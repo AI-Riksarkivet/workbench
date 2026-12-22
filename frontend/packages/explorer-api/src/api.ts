@@ -19,7 +19,6 @@ import { apiFetch, apiUrl, type Fetcher } from './base';
 import {
 	activeTable,
 	activeView,
-	fanoutCorpora,
 	AlignmentSchema,
 	type Alignment,
 	type DatasetView,
@@ -28,14 +27,7 @@ import {
 } from './descriptor';
 
 export type { Alignment, Row, SearchMode } from './descriptor';
-export {
-	activeView,
-	alignmentsOf,
-	registerView,
-	relevanceOf,
-	setFanoutCorpora,
-	viewForHit,
-} from './descriptor';
+export { activeView, alignmentsOf, registerView, relevanceOf, viewForHit } from './descriptor';
 export { cellValue, Rows } from './arrow';
 export { ChunkReader, overlaps, type Box, type ChunkRef } from './chunks';
 export { apiUrl, setTransport, type Fetcher, type Transport } from './base';
@@ -175,65 +167,57 @@ function metaOf<T>(rows: Rows, key: string, schema: v.GenericSchema<T>, door: st
 	return parsed.output;
 }
 
-/** Append the `dataset` selector to a params bag when a non-default dataset is
- *  active or the spec names one. */
-function datasetParam(spec?: SearchSpec): string | null {
-	if (spec?.dataset) return spec.dataset;
-	return activeView().datasetParam();
+/** Where a search looks: the dataset and its searchable table, the spec's own or else the ones the page has open. Always
+ *  the address's, whichever shape carries the rest: the door reads it there, and the app's transport names the versions
+ *  the page reads at beside the dataset it finds there, as it does for every read. */
+function placeOf(spec: SearchSpec): URLSearchParams {
+	const place = new URLSearchParams();
+	const dataset = spec.dataset || activeView().datasetParam();
+	if (dataset) place.append('dataset', dataset);
+	const table = spec.table ?? activeTable();
+	if (table) place.append('table', table);
+	return place;
 }
 
-function appendCommonSearchParams(
-	out: { append(name: string, value: string): void },
-	spec: SearchSpec,
-): void {
-	if (spec.rerank) out.append('rerank', 'true');
-	if (spec.rerank && spec.rerankN !== undefined) out.append('rerank_n', String(spec.rerankN));
-	if (spec.weight !== undefined) out.append('weight', String(spec.weight));
-	if (spec.qVec) out.append('q_vec', spec.qVec);
-	if (spec.where) out.append('where', spec.where);
-	if (spec.prefilter === false) out.append('prefilter', 'false');
+/** What a search asks for there, for the address or for the form that carries a picture. */
+function askOf(spec: SearchSpec): [name: string, value: string][] {
+	const ask: [string, string][] = [
+		['q', spec.q],
+		['n', String(spec.n ?? 30)],
+		['mode', spec.mode ?? 'fts'],
+	];
+	if (spec.fuzziness) ask.push(['fuzziness', String(spec.fuzziness)]);
+	if (spec.phrase) ask.push(['phrase', 'true']);
+	if (spec.rerank) ask.push(['rerank', 'true']);
+	if (spec.rerank && spec.rerankN !== undefined) ask.push(['rerank_n', String(spec.rerankN)]);
+	if (spec.weight !== undefined) ask.push(['weight', String(spec.weight)]);
+	if (spec.qVec) ask.push(['q_vec', spec.qVec]);
+	if (spec.where) ask.push(['where', spec.where]);
+	if (spec.prefilter === false) ask.push(['prefilter', 'false']);
 	// Descriptor-declared filterable fields, marshalled by their own names.
 	for (const [field, value] of Object.entries(spec.filters ?? {})) {
-		if (value) out.append(field, value);
+		if (value) ask.push([field, value]);
 	}
-	if (spec.topic) out.append('topic', spec.topic);
-	const ds = datasetParam(spec);
-	if (ds) out.append('dataset', ds);
-	// Beside `dataset`, on the ONE seam both the GET and the multipart POST go through — adding it to
-	// only one of them is how an image search would quietly query a different table than a text one.
-	// Mirrors `datasetParam`: an explicit spec value wins, else the module-level selection the app
-	// set from the URL. Both halves of one selection therefore travel by the same route.
-	const tbl = spec.table ?? activeTable();
-	if (tbl) out.append('table', tbl);
-	// REPEATED, one per corpus — the service reads `?corpus=a&corpus=b` and fuses by rank. Appending
-	// them here rather than at a call site keeps all three parts of one selection (dataset, table,
-	// fan-out) travelling together; the one that travels alone is the one that gets forgotten.
-	for (const id of fanoutCorpora()) out.append('corpus', id);
+	if (spec.topic) ask.push(['topic', spec.topic]);
+	return ask;
 }
 
 /** Run a search. POST + multipart when an image is attached; GET otherwise. The answer is one Arrow IPC
  *  stream of hits in both shapes, with the row table's own column types. */
 export async function search(spec: SearchSpec, fetcher: Fetcher = apiFetch): Promise<Rows> {
-	const n = String(spec.n ?? 30);
-	const mode = spec.mode ?? 'fts';
+	const params = placeOf(spec);
 
 	if (spec.image) {
-		const fd = new FormData();
-		fd.append('image', spec.image);
-		if (spec.q) fd.append('q', spec.q);
-		fd.append('n', n);
-		fd.append('mode', mode);
-		appendCommonSearchParams(fd, spec);
-		const url = apiUrl('/api/search');
+		const form = new FormData();
+		form.append('image', spec.image);
+		for (const [name, value] of askOf(spec)) form.append(name, value);
+		const url = apiUrl(`/api/search?${params}`);
 		// A file is no address: each image search is an answer of its own.
-		const r = await fetcher(url, { method: 'POST', body: fd });
+		const r = await fetcher(url, { method: 'POST', body: form });
 		return (await answerOf('search', r, url, `image#${Date.now()}`)).rows;
 	}
 
-	const params = new URLSearchParams({ q: spec.q, n, mode });
-	if (spec.fuzziness) params.append('fuzziness', String(spec.fuzziness));
-	if (spec.phrase) params.append('phrase', 'true');
-	appendCommonSearchParams(params, spec);
+	for (const [name, value] of askOf(spec)) params.append(name, value);
 	const url = apiUrl(`/api/search?${params}`);
 	return (await answerOf('search', await fetcher(url), url)).rows;
 }
@@ -527,7 +511,11 @@ export async function listNeighbours(
 }
 
 // ── Filterable columns ───────────────────────────────────────────────────
-const ColumnSchema = v.object({ name: v.string(), type: v.string() });
+const ColumnSchema = v.object({
+	name: v.string(),
+	/** What the column holds, `time` a time of day: a value it is compared with is typed and written by it. */
+	type: v.picklist(['text', 'number', 'boolean', 'date', 'timestamp', 'time']),
+});
 export type ColumnInfo = v.InferOutput<typeof ColumnSchema>;
 
 export async function listColumns(fetcher: Fetcher = apiFetch): Promise<ColumnInfo[]> {

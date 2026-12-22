@@ -31,8 +31,8 @@ else's; it rides the IPC body's schema, so a table holds it from its first versi
 declared table holding no version is filled: `CreateTable` writes its first version into the declaration, as rask's
 create door does for every declared table (its own create declares and then writes, so a catalog stopped between the two
 leaves one, as does a stock writer stopped between its declare and its commit). Filling it overwrites nothing, since it
-holds no data, and every demo table lives in the namespace the loader itself creates. A table of the loader's that lacks
-its full-text index gets it. A table that holds versions and is not as the loader writes it (no mark, other columns,
+holds no data, and every demo table lives in the namespace the loader itself creates. A table of the loader's with no
+full-text index that finds phrases gets one. A table that holds versions and is not as the loader writes it (no mark, other columns,
 another row count; :func:`columns` says what columns must agree on) is never overwritten, dropped, appended to or
 indexed. Every table is judged on its own: one that is left, or whose handling fails, is named on stderr and the run goes
 on with the rest, then exits 1, so the Job says the lakehouse did not converge. A second run over a loaded lakehouse
@@ -87,7 +87,7 @@ from lance_namespace import (
 )
 from pydantic import BaseModel, Field
 
-from scripts.seed_demo_corpus import DATASETS
+from scripts.seed_demo_corpus import DATASETS, finds_phrases
 from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit.catalog import connect_catalog
 from workbench.naming import CATALOG_DELIMITER
@@ -169,17 +169,17 @@ def _converge(client: LanceNamespace, table_id: list[str], mark: str, data: pa.T
     if (why := _not_as_defined(ds, mark, data)) is not None:
         report.leave(f"left as it is: {named}: {why}")
         return
-    if indexed and not _text_indexed(ds):
+    if indexed and not finds_phrases(ds):
         try:
-            ds.create_scalar_index(TEXT, "INVERTED")
+            ds.create_scalar_index(TEXT, "INVERTED", with_position=True)
         except CommitConflictError:
             # Another run's index committed first: it is there now, or this raises.
-            if not _text_indexed(lance.dataset(namespace_client=client, table_id=table_id)):
+            if not finds_phrases(lance.dataset(namespace_client=client, table_id=table_id)):
                 raise
         except RuntimeError as exc:
             if not is_commit_outcome_unknown(exc):
                 raise
-            if not _text_indexed(lance.dataset(namespace_client=client, table_id=table_id)):
+            if not finds_phrases(lance.dataset(namespace_client=client, table_id=table_id)):
                 raise IndexNotCommittedError(
                     f"the catalog did not commit its index on {TEXT}: pylance could not tell whether the commit applied, and the table holds no "
                     "such index (a refusal's reason is in Lance's warning in this log)"
@@ -201,10 +201,6 @@ class IndexNotCommittedError(RuntimeError):
 def is_commit_outcome_unknown(exc: RuntimeError) -> bool:
     """Whether ``exc`` is pylance saying a commit's outcome is unknown, which only reading the table settles."""
     return COMMIT_OUTCOME_UNKNOWN.search(str(exc)) is not None
-
-
-def _text_indexed(ds: lance.LanceDataset) -> bool:
-    return any(index.field_names == [TEXT] for index in ds.describe_indices())
 
 
 def table_state(client: LanceNamespace, table_id: list[str]) -> TableState:

@@ -167,10 +167,10 @@ def test_each_table_answers_its_version_rows_fields_key_and_indexes(viewer: Test
         ["doc_id", "chunk_id", "text", "vec"],
         4,
     )
-    assert sorted((ix["name"], ix["index_type"], ix["columns"]) for ix in chunks["indexes"]) == [
-        ("chunk_id_idx", "BTree", ["chunk_id"]),
-        ("text_idx", "Inverted", ["text"]),
-        ("vec_idx", "Vector", ["vec"]),
+    assert sorted((ix["name"], ix["index_type"], ix["columns"], ix["positions"]) for ix in chunks["indexes"]) == [
+        ("chunk_id_idx", "BTree", ["chunk_id"], None),
+        ("text_idx", "Inverted", ["text"], False),
+        ("vec_idx", "Vector", ["vec"], None),
     ]
 
 

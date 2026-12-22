@@ -109,6 +109,9 @@ class IndexInfo(BaseModel):
     columns: list[str]
     #: The language a full-text index tokenizes in, as the index states it.
     language: str | None = None
+    #: Whether a full-text index keeps the place of each word, as the index states it. A phrase is found only by one that
+    #: does (`lance_docs/lance/guide/full_text_search.md`), or in a table with no index, whose rows are read.
+    positions: bool | None = None
     #: The distance a vector index ranks by (``cosine``, ``l2``, ``dot``), as the index states it.
     metric: str | None = None
     #: The table's live rows in the fragments the index covers, and in those it does not: rows appended since the index
@@ -198,13 +201,14 @@ def _embedding_sources(schema: pa.Schema) -> dict[str, str]:
 
 def _index_info(ix: IndexDescription, live: dict[int, int]) -> IndexInfo:
     details = ix.details if isinstance(ix.details, dict) else {}
-    language, metric = details.get("language"), details.get("metric_type")
+    language, positions, metric = (details.get(key) for key in ("language", "with_position", "metric_type"))
     indexed, unindexed = _coverage(ix, live)
     return IndexInfo(
         name=ix.name,
         index_type=_index_type(ix.type_url),
         columns=list(ix.field_names),
         language=language if isinstance(language, str) else None,
+        positions=positions if isinstance(positions, bool) else None,
         metric=metric.lower() if isinstance(metric, str) else None,
         indexed_rows=indexed,
         unindexed_rows=unindexed,

@@ -312,8 +312,9 @@ each carries the loader's own mark (`workbench.demo_loader` in its schema metada
 anyone else's. A person who may write a dataset's tables describes it in the app.
 
 Every run converges: a table's state is read from `DescribeTable` with `check_declared` (absent, declared and holding
-no version, or holding versions), a namespace or table the lakehouse holds is kept, a missing one is created, a missing
-index is built, and a second run writes nothing. A table declared and holding no version (a create stopped between its
+no version, or holding versions), a namespace or table the lakehouse holds is kept, a missing one is created, a
+full-text index that is missing or keeps no word positions (which finding a phrase needs) is built, and a second run
+writes nothing. A table declared and holding no version (a create stopped between its
 declare and its write, which rask's own create door can leave, as a stock writer can) is filled: `CreateTable` writes its
 first version into the declaration, as rask's create door does for any declared table. It holds no data, so nothing is
 overwritten, and every demo table lives in the namespace the loader creates. A table that holds versions and that the

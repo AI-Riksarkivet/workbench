@@ -126,8 +126,8 @@
 			const name = me.name ?? me.email ?? me.sub;
 			return { name, initials: initialsOf(name), ...(me.email ? { email: me.email } : {}) };
 		}
-		if (data.meError !== null && auth.session) {
-			return { name: 'Identity unavailable', email: data.meError, initials: '!' };
+		if (data.meFailure !== null && auth.session) {
+			return { name: 'Identity unavailable', email: data.meFailure.detail, initials: '!' };
 		}
 		return null;
 	});

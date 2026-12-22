@@ -18,7 +18,7 @@ export const prerender = false;
  * comes back to the page it asked for; the `/auth/*` pages are the round trip itself. A `/config.json`
  * the app cannot use is a 503 that says why, and no service is called.
  *
- * `me` is null when the annotator could not answer, and `meError` says why: the navbar then says the
+ * `me` is null when the annotator could not answer, and `meFailure` says why: the navbar then says the
  * identity is unavailable rather than inventing one.
  */
 export const load: LayoutLoad = async ({ fetch, url, untrack }) => {
@@ -29,7 +29,7 @@ export const load: LayoutLoad = async ({ fetch, url, untrack }) => {
 	setUserStateOwner(auth.enabled ? (auth.session?.sub ?? null) : 'local');
 	const path = untrack(() => url.pathname + url.search);
 	if (path.startsWith('/auth/'))
-		return { authEnabled: auth.enabled, me: null, meError: null, railKey: null };
+		return { authEnabled: auth.enabled, me: null, meFailure: null, railKey: null };
 	if (auth.enabled && !auth.session) {
 		// A load never sees the fragment; the address the browser opened does, and the sign-in round trip
 		// returns to all of it.
@@ -48,6 +48,6 @@ export const load: LayoutLoad = async ({ fetch, url, untrack }) => {
 		railKey: rail,
 		authEnabled: auth.enabled,
 		me: me.ok ? me.data : (null satisfies Me | null),
-		meError: me.ok ? null : me.detail,
+		meFailure: me.ok ? null : me,
 	};
 };

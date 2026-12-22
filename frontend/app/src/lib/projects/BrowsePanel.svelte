@@ -127,6 +127,7 @@
 		<LoadFailure
 			what="The items could not be read."
 			detail={read.current.detail}
+			status={read.current.status}
 			hint={ANNOTATOR_HINT}
 			onretry={() => void read.refresh()}
 		/>

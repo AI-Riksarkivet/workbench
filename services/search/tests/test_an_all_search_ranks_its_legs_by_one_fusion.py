@@ -34,9 +34,6 @@ class _Encoder:
     def embed_text(self, texts: list[str], *, dim: int, deadline: Deadline) -> np.ndarray:
         return np.array([[1.0, 0.0] for _ in texts], dtype=np.float32)
 
-    def embed_image(self, images: list[bytes], *, dim: int, deadline: Deadline) -> np.ndarray:
-        return np.array([[1.0, 0.0] for _ in images], dtype=np.float32)
-
 
 def test_an_all_search_fuses_its_legs_and_a_tie_goes_to_the_keyword_legs_first(tmp_path: Path) -> None:
     rows = pa.table(

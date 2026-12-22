@@ -66,7 +66,7 @@ export function withoutPills(spec: SearchSpec): SearchSpec {
  *  atlas selection). */
 export interface ActiveFilter {
 	id: string;
-	/** Its words: "SQL: collection LIKE '%Maps%'". */
+	/** Its words: "SQL: contains(`collection`, 'Maps')". */
 	label: string;
 	/** The remove button's name. */
 	clear: string;

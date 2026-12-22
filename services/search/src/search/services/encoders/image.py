@@ -9,6 +9,8 @@ import numpy as np
 from numpy.typing import ArrayLike
 from PIL import Image
 
+from workbench.exceptions import ValidationError
+
 
 #: The side, in pixels, of the centred square an image is cut to. A dataset's image vectors must be made from the same cut
 #: (`docs/DEPLOY.md`): the whole picture gives another vector (its cosine to its own cut was 0.93 for a 1000 by 700 picture
@@ -34,17 +36,20 @@ def l2_normalize(vectors: ArrayLike, *, expected_dim: int) -> np.ndarray:
     return (arr / norms).astype(np.float32)
 
 
-def image_to_data_url(image: Image.Image | bytes | bytearray) -> str:
-    """Return the image's centred square, `_IMAGE_SIDE` pixels a side, as a JPEG ``data:`` URL."""
-    if isinstance(image, bytes | bytearray):
-        image = Image.open(io.BytesIO(bytes(image)))
-    if not isinstance(image, Image.Image):
-        raise TypeError(f"expected PIL.Image or bytes, got {type(image).__name__}")
-    if image.mode not in ("RGB", "L"):
-        image = image.convert("RGB")
-    image = _square_crop(image)
+def image_to_data_url(encoded: bytes) -> str:
+    """Return the centred square of an image file, `_IMAGE_SIDE` pixels a side, as a JPEG ``data:`` URL.
+
+    Raises:
+        ValidationError: The file is no image that can be read, or a damaged one.
+    """
     buf = io.BytesIO()
-    image.save(buf, format="JPEG", quality=_EMBED_JPEG_QUALITY)
+    try:
+        image = Image.open(io.BytesIO(encoded))
+        if image.mode not in ("RGB", "L"):
+            image = image.convert("RGB")
+        _square_crop(image).save(buf, format="JPEG", quality=_EMBED_JPEG_QUALITY)
+    except Exception as exc:  # Pillow raises whatever the decoder of the file's own kind meets.
+        raise ValidationError("the file is not a picture that can be read") from exc
     return f"data:image/jpeg;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
 
 

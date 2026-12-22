@@ -42,6 +42,7 @@ import { store, type Entry } from '@workbench/explorer-api/store';
 import { untrack } from 'svelte';
 import { createSubscriber } from 'svelte/reactivity';
 import { activity, type ActivityOutcome } from './activity.svelte.ts';
+import { mayPass } from './failure.ts';
 
 /** A read settled this recently is reused by the next call instead of read again. */
 const FRESH_MS = 1000;
@@ -84,8 +85,7 @@ function sessionRefused(value: unknown): boolean {
 function unreached(value: unknown): value is { ok: false; status: number; detail: string } {
 	if (typeof value !== 'object' || value === null || !('ok' in value) || value.ok !== false)
 		return false;
-	const status = 'status' in value && typeof value.status === 'number' ? value.status : -1;
-	return status === 0 || status === 429 || status >= 500;
+	return 'status' in value && typeof value.status === 'number' && mayPass(value.status);
 }
 
 /** Whether a read's value is an answer worth keeping: anything but a failed `ApiResult`. */

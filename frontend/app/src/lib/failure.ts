@@ -14,9 +14,13 @@ export function failureText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
 
-/** Whether a failed read says nothing of what was asked, so asking again may answer it: no answer came, the service
- *  failed or was busy. A refusal (any other 4xx) is an answer. */
-export function isPassing(err: unknown): boolean {
-	const status = isHttpError(err) || err instanceof ApiError ? err.status : 0;
-	return status === 0 || status === 429 || status >= 500;
-}
+/** Whether an answer of `status` says nothing of what was asked, so asking again may answer it: none came (0), or the
+ *  service failed or was busy. Any other refusal is an answer. */
+export const mayPass = (status: number): boolean => status === 0 || status === 429 || status >= 500;
+
+/** Whether an answer of `status` refuses the request itself, so the same request is refused however often it is made.
+ *  Other refusals may be lifted: a right given, a file put back. */
+export const refusesRequest = (status: number): boolean => [400, 413, 422].includes(status);
+
+/** Whether asking a failed read again may answer it (`mayPass`). */
+export const isPassing = (err: unknown): boolean => mayPass(statusOf(err) ?? 0);

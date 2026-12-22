@@ -404,18 +404,24 @@ def index_and_stamp(
     row_table: str,
     declared: Declared,
     storage_options: dict[str, str] | None = None,
+    *,
+    positions: bool = False,
 ) -> None:
     """Index ``row_table.text`` for FTS and stamp ``declared`` on it (on ``storage_options``, as :func:`fresh_table`).
 
-    The search service opens the row table with `lancedb` and runs `tbl.search(MatchQuery(...), query_type="fts")`,
-    which needs a full-text index on the column: an unindexed column answers zero hits for every query,
-    indistinguishable from an empty corpus. Built here through lancedb; Lance's own ``INVERTED`` index, which the
-    lakehouse loader builds with pylance, serves the same query (measured 2026-11-30, pylance 13.0.0, lancedb 0.40.0).
+    ``positions`` keeps the place of each word, which makes the index larger (`lance_docs/lance/guide/full_text_search.md`)
+    and which finding a phrase needs: an index that keeps none refuses one.
+
+    The search service opens the row table with `lancedb` and runs `tbl.search(MatchQuery(...), query_type="fts")`, which
+    without an index finds the same rows by scanning the column at every query (measured 2026-12-22, lancedb 0.42.1).
+    Built here through lancedb; Lance's own ``INVERTED`` index, which the lakehouse loader builds with pylance, serves
+    the same query (measured 2026-11-30, pylance 13.0.0, lancedb 0.40.0).
     The registry reads a dataset's declared
     roles off the `lance_media.descriptor` schema-metadata stamp of its first table (by name) that carries one, so the
     descriptor rides the data rather than a file beside it; it is stamped on the latest version, which the index made.
     """
-    connection.open_table(row_table, namespace_path=namespace, storage_options=storage_options).create_index("text", config=lancedb.index.FTS(), replace=True)
+    table = connection.open_table(row_table, namespace_path=namespace, storage_options=storage_options)
+    table.create_index("text", config=lancedb.index.FTS(with_position=positions), replace=True)
     lance.dataset(namespace_client=client, table_id=[*namespace, row_table], storage_options=storage_options).update_schema_metadata(
         {DESCRIPTOR_METADATA_KEY.decode(): declared.model_dump_json()}
     )
@@ -1321,7 +1327,12 @@ def seed_dataset(client: LanceNamespace, connection: lancedb.DBConnection, names
     ensure_namespace(client, namespace)
     for name, table in dataset.tables.items():
         fresh_table(client, [*namespace, name], table)
-    index_and_stamp(client, connection, namespace, dataset.text_table, dataset.declared)
+    index_and_stamp(client, connection, namespace, dataset.text_table, dataset.declared, positions=True)
+
+
+def finds_phrases(ds: lance.LanceDataset) -> bool:
+    """Whether ``ds`` holds a full-text index on ``text`` that keeps the place of each word."""
+    return any(index.field_names == ["text"] and index.details.get("with_position") is True for index in ds.describe_indices())
 
 
 def seed(client: LanceNamespace, connection: lancedb.DBConnection, warehouse: str) -> list[str]:
@@ -1535,6 +1546,8 @@ def main() -> None:
         # After the corpus's columns, so the sheet's page carries every column the table holds.
         LARGE_SHEET_MARKER: partial(_seed_large_sheet, client, [DEFAULT_WAREHOUSE, PAGES]),
         GRAPH_MARKER: partial(_seed_synthetic_graph, client, [DEFAULT_WAREHOUSE, PAGES]),
+        # After the large sheet, so an index built again covers its page.
+        PHRASES_MARKER: partial(_seed_phrases, client, connection, DEFAULT_WAREHOUSE),
     }
     if once:
         with seeding(root):
@@ -1703,6 +1716,23 @@ def add_time_bases(client: LanceNamespace, warehouse: str) -> list[str]:
 def _seed_time_bases(client: LanceNamespace, warehouse: str) -> str:
     wrote = add_time_bases(client, warehouse)
     return f"lakehouse time bases ({'added to ' + ', '.join(wrote) if wrote else 'already there'})"
+
+
+#: The marker of the text indexes that find phrases, a step of its own after their datasets'.
+PHRASES_MARKER = "lakehouse-phrases"
+
+
+def _seed_phrases(client: LanceNamespace, connection: lancedb.DBConnection, warehouse: str) -> str:
+    """Build each demo text index under ``warehouse`` again where it cannot find a phrase."""
+    wrote: list[str] = []
+    for name in DATASETS:
+        namespace = [warehouse, name]
+        for table in sorted(client.list_tables(ListTablesRequest(id=namespace)).tables or []):
+            ds = lance.dataset(namespace_client=client, table_id=[*namespace, table])
+            if any(index.field_names == ["text"] for index in ds.describe_indices()) and not finds_phrases(ds):
+                connection.open_table(table, namespace_path=namespace).create_index("text", config=lancedb.index.FTS(with_position=True), replace=True)
+                wrote.append(CATALOG_DELIMITER.join([*namespace, table]))
+    return f"lakehouse text indexes that find phrases ({'built again on ' + ', '.join(wrote) if wrote else 'already there'})"
 
 
 def _write(root: str, writers: Mapping[str, Callable[[], str]], *, once: bool) -> None:

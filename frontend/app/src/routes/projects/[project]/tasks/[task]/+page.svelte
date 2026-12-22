@@ -512,6 +512,7 @@
 	<LoadFailure
 		what="The item could not be read."
 		detail={answer.detail}
+		status={answer.status}
 		hint={ANNOTATOR_HINT}
 		onretry={() => void taskRead.refresh()}
 	/>
@@ -546,6 +547,7 @@
 				<LoadFailure
 					what={`The ${temporal ? kind : 'picture'} could not be signed.`}
 					detail={signed.detail}
+					status={0}
 					hint="The viewer signs the media: check that it is running and that you may read this dataset."
 					onretry={() => (signing += 1)}
 				/>

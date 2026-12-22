@@ -7,12 +7,17 @@ import { EDGE } from './ports';
 import { READ_TIME, dockGroups, footer, openMore, shown } from './panel';
 import { versionAt } from './table-at';
 import { popOut } from './popout';
+import { png } from './png';
 
 // The explorer's features on the dataset page, on the built app: browsing before a search, the three
 // layouts, saved views, a topic link, the keyboard, and the states a reader meets
 // when a read fails or a dataset is not there.
 
 const results = (page: Page) => page.getByRole('list', { name: 'Search results' });
+
+/** The letters' Results filling the page. With no map beside it, nothing waits for the first one to be drawn, which the
+ *  suite's software adapter took over 5 s for on a loaded host (measured 2026-12-22), the page standing still meanwhile. */
+const RESULTS_ALONE = '/datasets/lake~acme%24letters?max=results';
 
 async function searchFor(page: Page, q: string): Promise<void> {
 	await page.getByRole('searchbox').fill(q);
@@ -479,6 +484,26 @@ test('a saved search is kept for the person and applied again on another visit',
 	await expect(page.getByRole('searchbox')).toHaveValue('harvest');
 });
 
+test('a phrase is offered where the text index can find one, and elsewhere the settings say why it is not', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	const settings = async (dataset: string) => {
+		await page.goto(`/datasets/${dataset}`);
+		await openMore(page, 'Results');
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await expect(page.getByRole('radio', { name: /^Fuzzy/ })).toBeVisible();
+	};
+
+	await settings('lake~acme%24letters');
+	await expect(page.getByRole('radio', { name: /^Phrase/ })).toBeVisible();
+
+	await settings('lake~acme%24maps');
+	await expect(page.getByRole('radio', { name: /^Phrase/ })).toHaveCount(0);
+	await expect(page.getByText(/its text index keeps no word positions/)).toBeVisible();
+});
+
 test('a topic link opens the page filtered to it, and the keyboard reaches the search and the player', async ({
 	page,
 	context,
@@ -507,7 +532,7 @@ test('a topic link opens the page filtered to it, and the keyboard reaches the s
 	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toBeFocused();
 });
 
-test('a failed search, a failed browse, a dataset with nothing and a missing dataset each say so', async ({
+test('a failed search, a refused one, a dataset with nothing and a missing dataset each say so, and only the failed one offers to try again', async ({
 	consoleGuard,
 	page,
 	context,
@@ -522,13 +547,31 @@ test('a failed search, a failed browse, a dataset with nothing and a missing dat
 		/\/api\/search\/api\/search/,
 		'the test fails the search with a 500',
 	);
+	consoleGuard.allowRefusal(
+		400,
+		/\/api\/search\/api\/search/,
+		'the test filters by a column that is not there',
+	);
 	await signIn(context, person('Ada'));
-	await page.goto('/datasets/lake~acme%24letters');
+	await page.goto(RESULTS_ALONE);
 	await searchFor(page, 'fail');
 	await expect(page.getByRole('alert')).toHaveText(
 		'Search failed: the search index could not be read',
 	);
 	await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+
+	// A filter with a mistake in it is refused however often it is asked.
+	await searchFor(page, 'harbour');
+	await page.getByRole('button', { name: 'Filters' }).click();
+	await page.getByText('Advanced — raw SQL (WHERE)').click();
+	const clause = page.getByRole('textbox', { name: 'The WHERE clause' });
+	await clause.fill('nosuch = 1');
+	await clause.press('Tab');
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('alert')).toHaveText(
+		'Search failed: the filter names a column that is not there: nosuch',
+	);
+	await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
 
 	await page.goto('/datasets/lake~acme%24notes');
 	await expect(page.getByText('This dataset declares no search')).toBeVisible();
@@ -583,6 +626,79 @@ test('a filter narrows the results, shows as a pill, and clearing it brings them
 		.getByRole('button', { name: /^Remove .* filter$/ })
 		.click();
 	await expect(results(page).getByRole('listitem')).toHaveCount(3);
+});
+
+test('a filter on a column of moments is typed as one, and asked in UTC of the column by its quoted name', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.route(/\/api\/viewer\/api\/columns(\?|$)/, (route) =>
+		route.fulfill({ json: [{ name: 'seen at', type: 'timestamp' }] }),
+	);
+	await page.goto(RESULTS_ALONE);
+	await searchFor(page, 'harbour');
+	await expect(results(page).getByRole('listitem')).toHaveCount(3);
+
+	await page.getByRole('button', { name: 'Filters' }).click();
+	await page.getByRole('combobox', { name: /^Column\b/ }).click();
+	await page.getByRole('option', { name: /seen at/ }).click();
+	await page.getByRole('combobox', { name: /^Operator\b/ }).click();
+	await page.getByRole('option', { name: '≥' }).click();
+	const add = page.getByRole('button', { name: 'Add', exact: true });
+	await expect(add).toBeDisabled();
+	await page.getByLabel('Value (UTC)').fill('2026-01-31T12:00');
+	const asked = page.waitForRequest(/\/api\/search\/api\/search\?.*where=/);
+	await add.click();
+
+	expect(new URL((await asked).url()).searchParams.get('where')).toBe(
+		"`seen at` >= timestamp '2026-01-31 12:00:00Z'",
+	);
+});
+
+test('a search with a picture asks the dataset on the page, at the versions the page reads, for the phrase its settings ask for', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Hopper'));
+	// The stand-in's letters, as a dataset whose pages a picture can be compared with.
+	await page.route(
+		/\/api\/viewer\/api\/datasets\/lake~acme%24letters\/descriptor(\?|$)/,
+		async (route) => {
+			const answer = await route.fetch();
+			const body = (await answer.json()) as { declared: { search: Record<string, unknown> } };
+			body.declared.search.vectors = {
+				visual: { table: 'chunks', column: 'embedding', dim: 8, query_encoder: 'image' },
+			};
+			await route.fulfill({ response: answer, json: body });
+		},
+	);
+	await page.goto(RESULTS_ALONE);
+	await openMore(page, 'Results');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('radio', { name: /^Phrase/ }).click();
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	const chosen = page.waitForEvent('filechooser');
+	await page.getByRole('button', { name: 'Image', exact: true }).click();
+	await (
+		await chosen
+	).setFiles({
+		name: 'ship.png',
+		mimeType: 'image/png',
+		buffer: Buffer.from(png(8, 8, () => [20, 60, 120])),
+	});
+
+	const asked = page.waitForRequest(/\/api\/search\/api\/search(\?|$)/);
+	await searchFor(page, 'harbour master');
+
+	// The dataset with the words side by side holds one such line, and three with either word.
+	await expect(results(page).getByRole('listitem')).toHaveText([
+		/The harbour master counted twelve\./,
+	]);
+	const address = new URL((await asked).url()).searchParams;
+	expect(address.get('dataset')).toBe('lake~acme$letters');
+	expect(address.getAll('at')).toContain(`chunks@${versionAt(3)}`);
 });
 
 test('a thumbnail whose signed link expired is signed again and shown, not hidden', async ({

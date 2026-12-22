@@ -16,7 +16,7 @@ from search.services.encoders.base import (
     TextPart,
     VLLMTransport,
 )
-from search.services.encoders.image import image_to_data_url, l2_normalize
+from search.services.encoders.image import l2_normalize
 
 
 EMBED_MODEL = "Qwen/Qwen3-VL-Embedding-2B"
@@ -33,7 +33,7 @@ class EmbeddingClient(Protocol):
     """What a search needs of an embedding model."""
 
     def embed_text(self, texts: list[str], *, dim: int, deadline: Deadline) -> np.ndarray: ...
-    def embed_image(self, images: list[bytes], *, dim: int, deadline: Deadline) -> np.ndarray: ...
+    def embed_image(self, images: list[str], *, dim: int, deadline: Deadline) -> np.ndarray: ...
 
 
 class VLLMEmbeddingClient:
@@ -73,8 +73,8 @@ class VLLMEmbeddingClient:
             expected_dim=dim,
         )
 
-    def embed_image(self, images: list[bytes], *, dim: int, deadline: Deadline) -> np.ndarray:
-        """Return one unit vector per encoded image, as an ``(N, dim)`` float32 array."""
+    def embed_image(self, images: list[str], *, dim: int, deadline: Deadline) -> np.ndarray:
+        """Return one unit vector per image, each a ``data:`` URL, as an ``(N, dim)`` float32 array."""
         if not images:
             return np.zeros((0, dim), dtype=np.float32)
         messages = [self._image_message(img) for img in images]
@@ -100,13 +100,13 @@ class VLLMEmbeddingClient:
             ChatMessage(role="assistant", content=[TextPart(text="")]),
         ]
 
-    def _image_message(self, image: bytes) -> list[ChatMessage]:
+    def _image_message(self, image: str) -> list[ChatMessage]:
         return [
             ChatMessage(role="system", content=[TextPart(text=self.instruction)]),
             ChatMessage(
                 role="user",
                 content=[
-                    ImagePart(image_url=ImageUrl(url=image_to_data_url(image))),
+                    ImagePart(image_url=ImageUrl(url=image)),
                     # vLLM's own request for this model ends an image with an empty text.
                     TextPart(text=""),
                 ],

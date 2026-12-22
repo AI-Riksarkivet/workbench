@@ -36,13 +36,17 @@ export function saying(req: Request, res: Response): Response {
 		}),
 	);
 	const search = url.pathname === '/api/search';
+	// A search with a picture has its words in its form.
+	const q = url.searchParams.get('q');
 	const summary: Partial<ReadSummary> = {
 		door: url.pathname,
 		tables: about.map((name) => ({
 			table: `${dataset}$${name}`,
 			version: Number(versions.get(name) ?? 1),
 		})),
-		asked: search ? `“${url.searchParams.get('q')}” by keyword, the best 100` : 'rows 1 to 24',
+		asked: search
+			? `${q === null ? 'with a picture' : `“${q}” by keyword`}, the best 100`
+			: 'rows 1 to 24',
 		columns: ['doc_id', 'title'],
 		rows: 3,
 		...(search ? {} : { bytes: 14_272 }),

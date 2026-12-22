@@ -75,6 +75,7 @@
 			what="The viewer could not be reached, so this dataset cannot be shown right now."
 			hint="Try again. If it keeps failing, the viewer may be down."
 			detail={data.failure}
+			status={0}
 			onretry={() =>
 				void descriptorRead()
 					.refresh()
