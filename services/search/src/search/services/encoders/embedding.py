@@ -1,13 +1,4 @@
-"""Bi-encoder embedding client: text + image queries → vectors via vLLM.
-
-Vendored from ``packages/ratch/clients/embedding.py`` (backend split, §4.4: no
-``ratch`` imports in ``backend/``) with the pipeline's schema constant
-inverted: the expected vector dimension is a constructor argument — callers
-pass the dataset descriptor's vector-binding ``dim`` — so this client carries
-zero corpus knowledge. The model is Qwen3-VL-Embedding-2B served by a
-long-running vLLM HTTP server (`make embed-server`); its cross-encoder
-counterpart lives in :mod:`search.services.encoders.reranker`.
-"""
+"""Turn query text and images into vectors by asking a vLLM server (``POST /v1/embeddings``)."""
 
 from __future__ import annotations
 
@@ -30,36 +21,26 @@ from search.services.encoders.image import image_to_data_url, l2_normalize
 
 EMBED_MODEL = "Qwen/Qwen3-VL-Embedding-2B"
 
-# Per the model card, an English instruction works best even for Swedish input.
+#: The model's own default. A query compares only with vectors made with the same instruction.
 EMBED_INSTRUCTION = "Represent the user's input."
 
-# In-flight HTTP requests per call: vLLM's continuous batching fuses them into
-# one GPU pass, so push as high as the GPU saturates (--max-num-seqs defaults to
-# 256). Tune against nvidia-smi. Images cost more vision tokens, hence lower.
+#: The most requests one call sends at once; the server batches them.
 TEXT_CONCURRENCY = 32
 IMAGE_CONCURRENCY = 8
 
 
 class EmbeddingClient(Protocol):
-    """Text/image → vectors. The contract the search service depends on.
-
-    :class:`VLLMEmbeddingClient` satisfies it in production; tests inject a
-    deterministic offline fake. Declaring it structurally (not as the concrete
-    class) keeps the search paths unit-testable with no GPU or HTTP server.
-    """
+    """What a search needs of an embedding model."""
 
     def embed_text(self, texts: list[str], *, dim: int, deadline: Deadline) -> np.ndarray: ...
     def embed_image(self, images: list[bytes], *, dim: int, deadline: Deadline) -> np.ndarray: ...
 
 
 class VLLMEmbeddingClient:
-    """HTTP client for the vLLM Qwen3-VL-Embedding-2B server.
+    """A client of one vLLM embedding server.
 
-    ``POST {embed_url}/v1/embeddings`` with the Qwen-VL chat shape (system
-    instruction + user text/image + empty assistant turn). The vLLM pooler
-    returns raw vectors, which we L2-normalize (validating against the
-    ``dim`` of the binding the query is for) for cosine search. Errors surface as
-    :class:`httpx.HTTPError`; callers wrap them into 503s.
+    Every method raises ``httpx.HTTPError`` when the server does not answer within the deadline or answers an error, and
+    ``ValueError`` when its vectors are not ``dim`` long.
     """
 
     def __init__(
@@ -79,11 +60,11 @@ class VLLMEmbeddingClient:
         self._t = VLLMTransport(embed_url, timeout_s=timeout_s, pool_size=max(text_concurrency, image_concurrency))
 
     def close(self) -> None:
-        """Release the transport's HTTP connection pool."""
+        """Release the pooled HTTP connections."""
         self._t.close()
 
     def embed_text(self, texts: list[str], *, dim: int, deadline: Deadline) -> np.ndarray:
-        """Return an ``(N, dim) float32`` L2-normalized array, within ``deadline``; ``dim`` is the searched binding's."""
+        """Return one unit vector per text, as an ``(N, dim)`` float32 array; ``dim`` is the searched column's."""
         if not texts:
             return np.zeros((0, dim), dtype=np.float32)
         messages = [self._text_message(t) for t in texts]
@@ -93,7 +74,7 @@ class VLLMEmbeddingClient:
         )
 
     def embed_image(self, images: list[bytes], *, dim: int, deadline: Deadline) -> np.ndarray:
-        """Return an ``(N, dim) float32`` L2-normalized array (JPEG bytes in), within ``deadline``."""
+        """Return one unit vector per encoded image, as an ``(N, dim)`` float32 array."""
         if not images:
             return np.zeros((0, dim), dtype=np.float32)
         messages = [self._image_message(img) for img in images]
@@ -126,7 +107,7 @@ class VLLMEmbeddingClient:
                 role="user",
                 content=[
                     ImagePart(image_url=ImageUrl(url=image_to_data_url(image))),
-                    # Qwen3-VL's pure-image examples include an empty trailing text block.
+                    # vLLM's own request for this model ends an image with an empty text.
                     TextPart(text=""),
                 ],
             ),

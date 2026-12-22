@@ -1,12 +1,4 @@
-"""Shared HTTP transport + wire shapes for the vLLM OpenAI-style model servers.
-
-Vendored from ``packages/ratch/clients/base.py`` and the request/response models of
-``packages/ratch/clients/schemas.py`` (backend split, §4.4: no ``ratch`` imports in
-``backend/``). Every model client POSTs JSON to a long-running vLLM server and
-fans concurrent calls out over a thread pool — vLLM's continuous batching fuses
-them into one GPU pass. This transport owns the httpx connection pool and the
-fan-out so the clients only shape requests + parse replies.
-"""
+"""The HTTP transport to a vLLM server, a search's deadline, and the parts of vLLM's requests and replies search uses."""
 
 from __future__ import annotations
 
@@ -51,7 +43,7 @@ class Deadline:
 
 
 class VLLMTransport:
-    """POST JSON to a vLLM server, with a pooled client and concurrent fan-out."""
+    """JSON requests to one vLLM server over pooled connections."""
 
     def __init__(self, base_url: str, *, timeout_s: float = DEFAULT_TIMEOUT_S, pool_size: int = 32) -> None:
         self.base_url = base_url.rstrip("/")
@@ -66,11 +58,8 @@ class VLLMTransport:
         self._http.close()
 
     def post[Resp: BaseModel](self, path: str, body: dict[str, Any], *, into: type[Resp], deadline: Deadline) -> Resp:
-        """POST ``body`` to ``{base_url}{path}`` and validate the JSON reply into ``into``, waiting no longer than what is
-        left of ``deadline`` (the transport's own timeout where that is shorter).
-
-        Parsing the reply at the transport boundary into a Pydantic model means
-        every client gets a typed response instead of indexing ``dict[str, Any]``.
+        """Send ``body`` to ``path`` and return the reply as ``into``, waiting no longer than what is left of ``deadline``, or
+        the transport's own timeout where that is shorter.
 
         Raises:
             httpx.HTTPError: the server did not answer in time (`DeadlinePassed` among them), or answered an error.
@@ -80,51 +69,39 @@ class VLLMTransport:
         return into.model_validate(r.json())
 
     def map[In, Out](self, fn: Callable[[In], Out], items: Iterable[In], *, concurrency: int) -> list[Out]:
-        """Run ``fn`` over ``items`` across a thread pool, preserving input order."""
+        """Return ``fn`` of each item, in the items' order, run on at most ``concurrency`` threads."""
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             return list(pool.map(fn, items))
 
 
-# ── Request: OpenAI-style chat messages ──────────────────────────────────────
-
-
 class ImageUrl(BaseModel):
-    """The ``image_url`` payload of an image content part (a ``data:`` / http URL)."""
+    """Where an image part's picture is: a ``data:`` or an HTTP URL."""
 
     url: str
 
 
 class TextPart(BaseModel):
-    """A text block in a multimodal message's ``content`` list."""
+    """A piece of text in a message."""
 
     type: Literal["text"] = "text"
     text: str
 
 
 class ImagePart(BaseModel):
-    """An image block in a multimodal message's ``content`` list."""
+    """A picture in a message."""
 
     type: Literal["image_url"] = "image_url"
     image_url: ImageUrl
 
 
-#: One content block — text or image — of a multimodal chat message.
 ContentPart = TextPart | ImagePart
 
 
 class ChatMessage(BaseModel):
-    """One OpenAI-style chat turn.
-
-    ``content`` is either a plain string (text-only LLMs) or a list of typed parts
-    (vision models); ``model_dump()`` reproduces the exact wire shape the servers
-    expect, so callers build ``ChatMessage`` objects and dump them into the body.
-    """
+    """One turn of an OpenAI-style conversation; its ``model_dump()`` is what the server is sent."""
 
     role: Literal["system", "user", "assistant"]
     content: str | list[ContentPart]
-
-
-# ── Response: only the fields the clients read (extras ignored) ───────────────
 
 
 class _EmbeddingItem(BaseModel):
@@ -132,19 +109,19 @@ class _EmbeddingItem(BaseModel):
 
 
 class EmbeddingResponse(BaseModel):
-    """``POST /v1/embeddings`` reply — the embedding client reads ``data``."""
+    """What search reads of an answer to ``POST /v1/embeddings``."""
 
     data: list[_EmbeddingItem]
 
 
 class RerankResult(BaseModel):
-    """One scored candidate from ``POST /v1/rerank`` (may arrive unordered)."""
+    """One document's score, by its place in the request; results come in any order."""
 
     index: int
     relevance_score: float
 
 
 class RerankResponse(BaseModel):
-    """``POST /v1/rerank`` reply — the reranker reads ``results``."""
+    """What search reads of an answer to ``POST /v1/rerank``."""
 
     results: list[RerankResult]

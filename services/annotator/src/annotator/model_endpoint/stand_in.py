@@ -17,8 +17,8 @@ same answer. Each way an endpoint can behave is a model of its own, so a person 
 
 The slow and the failing model assess as they propose: never, and with a 500.
 
-It also stands in for search's model servers, on the wire search's clients speak to vLLM (`search.services.encoders`),
-outside the protocol and its OpenAPI document, and with no token asked, as such a server asks none:
+It also stands in for search's model servers, at the vLLM doors search's clients ask (`search.services.encoders`),
+outside the protocol and its OpenAPI document, and with no token asked, as vLLM asks none unless it is started with a key:
 
 - ``POST /v1/embeddings``: a text's vector is its hash (`workbench.stand_in_vectors`, model ``demo-hash-vectors``, the
   one the demo seeder writes the page corpus's query vectors with), so a query that repeats a page's text finds that
@@ -307,11 +307,8 @@ def create_stand_in() -> FastAPI:
     @app.post("/v1/rerank", include_in_schema=False)
     async def rerank(ask: _RerankAsk) -> _Reranked:
         """Each document's share of the query's words."""
-        asked = _words(ask.query.rsplit(_QUERY_MARK, 1)[-1])
-        return _Reranked(
-            model=RERANKER,
-            results=[_Score(index=i, relevance_score=_overlap(asked, document.rsplit(_DOCUMENT_MARK, 1)[-1])) for i, document in enumerate(ask.documents)],
-        )
+        asked = _words(ask.query)
+        return _Reranked(model=RERANKER, results=[_Score(index=i, relevance_score=_overlap(asked, document)) for i, document in enumerate(ask.documents)])
 
     @app.get("/health", include_in_schema=False)
     async def health() -> Response:
@@ -323,10 +320,6 @@ def create_stand_in() -> FastAPI:
 
 #: The model the stand-in's rerank answers as.
 RERANKER: Final = "stand-in-word-overlap"
-#: Where a reranker's prompt template puts the query and a document (`search.services.encoders.reranker`): the words
-#: after the last mark are the text; a query or document with no mark is all text.
-_QUERY_MARK: Final = "<Query>:"
-_DOCUMENT_MARK: Final = "<Document>:"
 _WORD: Final = re.compile(r"\w+")
 
 

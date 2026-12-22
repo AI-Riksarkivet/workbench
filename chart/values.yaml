@@ -496,8 +496,9 @@ media:
     repository: media
     tag: dev
     pullPolicy: IfNotPresent
-  # The model servers search's semantic and reranked queries ask (vLLM's `/v1/embeddings` and `/v1/rerank`), which the
-  # viewer's health report reaches too. Required while search is enabled: the workbench deploys no model.
+  # The vLLM servers search's semantic and reranked queries ask (`/v1/embeddings` and `/v1/rerank`), which the viewer's
+  # health report reaches too. Required while search is enabled: the workbench deploys no model. docs/DEPLOY.md
+  # (Search's model servers) gives the commands that start them.
   models:
     embedUrl: ""
     rerankUrl: ""

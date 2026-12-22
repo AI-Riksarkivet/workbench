@@ -513,13 +513,35 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   never ends them: then restart the viewer's pods.
 - **Search's model servers:** `media.models.embedUrl` and `rerankUrl`, the vLLM servers search's semantic and reranked
   queries ask (`/v1/embeddings`, `/v1/rerank`) and the viewer's health report reaches, are required while search is
-  enabled; the workbench deploys no model, and a platform supplies real ones in production. The development overlay names
-  the model stand-in (`deploy/fixtures/model-stand-in`) for both, and it is **exact text only, not meaning search**: its
-  `/v1/embeddings` answers a text's hash (`workbench.stand_in_vectors`, model `demo-hash-vectors`, 8 dimensions), the
-  one the demo seeder writes the page corpus's query vectors with (`text_embedding`, declared as its `semantic` search),
-  so a semantic search finds a page whose text it repeats and relates nothing else; its `/v1/rerank` scores the share of
-  the query's words each hit holds; its `/health` answers. One search waits on them at most
-  `media.search.modelsDeadlineSeconds` in all.
+  enabled. One search waits on them at most `media.search.modelsDeadlineSeconds` in all. The workbench deploys no model; a
+  platform supplies them in production. Search was run against vLLM 0.35.0 (2026-12-22), started with:
+
+  ```bash
+  vllm serve Qwen/Qwen3-VL-Embedding-2B --runner pooling --max-model-len 8192 \
+    --limit-mm-per-prompt '{"image": 1, "video": 0}'
+  vllm serve Qwen/Qwen3-VL-Reranker-2B --runner pooling --max-model-len 4096 \
+    --limit-mm-per-prompt '{"image": 0, "video": 0}' \
+    --hf-overrides '{"architectures": ["Qwen3VLForSequenceClassification"], "classifier_from_token": ["no", "yes"], "is_original_qwen3_reranker": true}' \
+    --chat-template qwen3_vl_reranker.jinja
+  ```
+
+  - **The reranker needs its chat template**, vLLM's own `examples/pooling/score/template/qwen3_vl_reranker.jinja`: search
+    sends the query and the documents as they are, and the server writes the model's prompt around them. Started without it,
+    the server answers with wrong scores and no error (the right document first for one of eight test queries, against four
+    with it).
+  - **The reranker's context must be at least 4,096 tokens.** Search has it read at most 1,024 tokens of the query and 2,048
+    of each document; what is longer is cut.
+  - **On an NVIDIA GB10**, vLLM 0.35.0's default attention kernels do not load (`the provided PTX was compiled with an
+    unsupported toolchain`): add `--attention-backend TRITON_ATTN` to both servers, and `--mm-encoder-attn-backend
+    TORCH_SDPA` to the embedding server.
+  - **A picture a person searches with is cut to its centred square**, 392 pixels a side, before it is embedded. A dataset's
+    image vectors must be made from the same cut.
+
+  The development overlay names the model stand-in (`deploy/fixtures/model-stand-in`) for both, and it is **exact text only,
+  not meaning search**: its `/v1/embeddings` answers a text's hash (`workbench.stand_in_vectors`, model `demo-hash-vectors`,
+  8 dimensions), the one the demo seeder writes the page corpus's query vectors with (`text_embedding`, declared as its
+  `semantic` search), so a semantic search finds a page whose text it repeats and relates nothing else; its `/v1/rerank`
+  scores the share of the query's words each hit holds; its `/health` answers.
 - **DPoP proofs, once across every replica:** each service that checks DPoP proofs (the annotator, the viewer, search)
   records each proof's first use in the annotator's database (table `dpop_proofs`), as a base role of its own,
   `state.proofRecorders.<service>` (the development fixture's `proofs_annotator`, `proofs_viewer`, `proofs_search`), on
