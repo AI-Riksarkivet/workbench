@@ -31,6 +31,7 @@ async function signBatch(dataset: string, at: string, items: MediaItem[]): Promi
 		'the viewer',
 		{
 			method: 'POST',
+			repeatable: true,
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ dataset, items }),
 		},

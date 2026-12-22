@@ -11,9 +11,12 @@
 		LinkHorizontalOff,
 	} from '@lucide/svelte';
 	import { Badge } from '@ui-kit/core/badge';
+	import { Checkbox } from '@ui-kit/core/checkbox';
 	import { Chip } from '@ui-kit/core/chip';
 	import { Button } from '@ui-kit/core/button';
 	import { Input } from '@ui-kit/core/input';
+	import { Kbd } from '@ui-kit/core/kbd';
+	import { Select } from '@ui-kit/core/select';
 	import { STATUS_MEANING, statusVariant, statusWord } from './statusStyle.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { provenanceOf } from './annotation-rows.ts';
@@ -49,32 +52,30 @@
 
 {#if row}
 	<div class="flex flex-col gap-3 p-3" data-testid="annotation-detail">
-		<div class="flex items-center justify-between gap-2">
-			<span class="text-muted-foreground text-xs" data-testid="detail-name"
+		<div class="flex items-center gap-2">
+			<span class="min-w-0 truncate text-sm first-letter:uppercase" data-testid="detail-name"
 				>{#if track}{controller.trackName(track.group)} · track · {track.keyframes.length} keyframe{track
 						.keyframes.length === 1
 						? ''
 						: 's'}{:else}{row.shape || 'Annotation'}
 					{controller.queuePos.at > 0 ? `#${controller.queuePos.at}` : ''}{/if}</span
 			>
-			<span class="flex items-center gap-1.5">
-				<Badge variant={statusVariant(row.status)} title={STATUS_MEANING}
-					>{statusWord(row.status)}</Badge
+			<Badge variant={statusVariant(row.status)} title={STATUS_MEANING}
+				>{statusWord(row.status)}</Badge
+			>
+			{#if row.status === 'rejected'}
+				<span class="text-muted-foreground text-xs" data-testid="not-published">not published</span>
+			{/if}
+			<div class="text-muted-foreground ml-auto flex shrink-0 items-center gap-0.5 text-xs">
+				<span class="mr-1 tabular-nums" title="Its place in the review queue"
+					>{controller.queuePos.at} / {controller.queuePos.of}<span class="sr-only">
+						in queue</span
+					></span
 				>
-				{#if row.status === 'rejected'}
-					<span class="text-muted-foreground text-xs" data-testid="not-published"
-						>not published</span
-					>
-				{/if}
-			</span>
-		</div>
-
-		<div class="text-muted-foreground flex items-center justify-between text-xs">
-			<span class="tabular-nums">{controller.queuePos.at} / {controller.queuePos.of} in queue</span>
-			<div class="flex gap-0.5">
 				<Button
 					variant="ghost"
 					size="icon-xs"
+					aria-label="Previous annotation"
 					title="Previous (K / ↑)"
 					onclick={() => controller.prev()}
 				>
@@ -83,6 +84,7 @@
 				<Button
 					variant="ghost"
 					size="icon-xs"
+					aria-label="Next annotation"
 					title="Next (J / ↓)"
 					onclick={() => controller.next()}
 				>
@@ -149,12 +151,12 @@
 							onclick={() => controller.pickClass(c.name)}
 						>
 							<span
-								class="size-2.5 rounded-sm"
+								class="size-2.5"
 								style:background-color={controller.classColour.get(c.name)}
 								aria-hidden="true"
 							></span>
 							{c.name}
-							{#if i < 9}<kbd class="text-muted-foreground font-mono">{i + 1}</kbd>{/if}
+							{#if i < 9}<Kbd class="h-4 min-w-4 px-1">{i + 1}</Kbd>{/if}
 						</Button>
 					{/each}
 				</div>
@@ -223,36 +225,32 @@
 								>{/if}
 						</span>
 						{#if spec.type === 'enum'}
-							<select
-								disabled={readOnly}
-								class="border-input bg-background h-7 rounded-md border px-2 text-xs"
-								value={attrValues[spec.name] ?? ''}
-								data-testid={`attr-${spec.name}`}
-								onchange={(e) =>
-									controller.setAttribute(row.index, spec.name, e.currentTarget.value)}
-							>
-								<option value="">—</option>
-								{#each spec.choices as c (c)}<option value={c}>{c}</option>{/each}
-							</select>
+							<div data-testid={`attr-${spec.name}`}>
+								<Select
+									disabled={readOnly}
+									value={attrValues[spec.name] ?? ''}
+									ariaLabel={spec.name}
+									options={[
+										{ value: '', label: '—' },
+										...spec.choices.map((c) => ({ value: c, label: c })),
+									]}
+									onValueChange={(value) => controller.setAttribute(row.index, spec.name, value)}
+								/>
+							</div>
 						{:else if spec.type === 'bool'}
-							<input
+							<Checkbox
 								disabled={readOnly}
-								type="checkbox"
-								class="accent-primary size-4"
 								checked={attrValues[spec.name] === 'true'}
+								aria-label={spec.name}
 								data-testid={`attr-${spec.name}`}
-								onchange={(e) =>
-									controller.setAttribute(
-										row.index,
-										spec.name,
-										e.currentTarget.checked ? 'true' : 'false',
-									)}
+								onCheckedChange={(on) =>
+									controller.setAttribute(row.index, spec.name, on ? 'true' : 'false')}
 							/>
 						{:else}
-							<input
+							<Input
 								disabled={readOnly}
 								type={spec.type === 'int' ? 'number' : 'text'}
-								class="border-input bg-background h-7 w-24 rounded-md border px-2 text-right text-xs"
+								class="w-32 text-right"
 								value={attrValues[spec.name] ?? ''}
 								placeholder="—"
 								data-testid={`attr-${spec.name}`}

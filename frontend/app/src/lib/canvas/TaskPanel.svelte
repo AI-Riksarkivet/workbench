@@ -6,9 +6,20 @@
 	// each one action on the canvas's undo stack; while one is left the item is not offered for submitting. An item in
 	// review that the project's judge has read shows what it flagged, each flagged label a button that selects it, and
 	// sending a flagged item back asks whether the flag was right (ADR 0026).
-	import { Check, CheckCheck, CornerUpLeft, Hand, Send, Trash, Undo } from '@lucide/svelte';
+	import {
+		Check,
+		CheckCheck,
+		CircleAlert,
+		CircleCheck,
+		CornerUpLeft,
+		Hand,
+		Send,
+		Trash,
+		Undo,
+	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { cn } from '@ui-kit/core/utils';
+	import { readableName } from '#lib/dataset-label.ts';
 	import { askJudgeAfterSubmit } from '#lib/projects/judge.ts';
 	import { fireTaskEvent } from '#lib/api/projects.api.ts';
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
@@ -171,8 +182,12 @@
 
 <svelte:window onkeydown={onKeydown} />
 
+{#snippet blocks()}
+	<CircleAlert class="text-warning mt-px size-3.5 shrink-0" aria-hidden="true" />
+{/snippet}
+
 <section
-	class="border-border flex flex-col gap-2 border-b px-3 py-2.5"
+	class="border-border flex flex-col gap-2.5 border-b px-3 py-3"
 	aria-labelledby="task-panel-title"
 	data-testid="task-panel"
 	data-mode={panel.mode}
@@ -184,7 +199,7 @@
 		<p class="text-muted-foreground text-xs">{panel.detail}</p>
 		{#if explore}
 			<p class="text-muted-foreground mt-1 text-xs" data-testid="task-dataset">
-				From <span class="font-mono break-all">{explore.dataset}</span> ·
+				From <span title={explore.dataset}>{readableName(explore.dataset)}</span> ·
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by `#lib/item-link.ts` -->
 				<a class="text-primary underline-offset-2 hover:underline" href={explore.href}
 					>Open in Explore</a
@@ -195,7 +210,7 @@
 
 	{#if panel.note}
 		<blockquote
-			class="border-warning bg-warning/10 rounded-md border-l-2 px-2 py-1.5 text-xs"
+			class="border-warning bg-warning/10 border-l-2 px-2 py-1.5 text-xs"
 			data-testid="review-note"
 		>
 			{panel.note.by}:
@@ -218,42 +233,51 @@
 
 	{#if panel.mode === 'annotating' && (controller.classDefs.length > 0 || blockers.proposals > 0)}
 		<ul
-			class="flex flex-col gap-0.5 text-xs"
+			class="flex flex-col gap-1.5 text-xs"
 			data-testid="submit-check"
 			aria-label="Before submitting"
 		>
 			{#if blockers.proposals > 0}
-				<li class="text-destructive" data-testid="submit-check-proposals">
-					{unsettledProposals(blockers.proposals, 'submit')}
+				<li class="flex gap-2">
+					{@render blocks()}
+					<span data-testid="submit-check-proposals"
+						>{unsettledProposals(blockers.proposals, 'submit')}</span
+					>
 				</li>
 			{/if}
 			{#if blockers.empty}
-				<li class="text-destructive">
+				<li class="flex gap-2">
+					{@render blocks()}
 					{task.media.kind === 'text'
 						? "Nothing is marked yet: mark the item's spans first."
 						: "Nothing is labeled yet: draw the item's regions first."}
 				</li>
 			{/if}
 			{#if blockers.unlabelled.length > 0}
-				<li class="text-destructive">
-					{blockers.unlabelled.length}
-					{unlabelledNoun}{blockers.unlabelled.length === 1 ? '' : 's'} without a class:
-					{#each blockers.unlabelled.slice(0, 8) as index, i (index)}
-						{i > 0 ? ', ' : ''}<button
-							type="button"
-							class="underline underline-offset-2"
-							onclick={() => controller.select(index)}>{rowNumber(index)}</button
-						>
-					{/each}{blockers.unlabelled.length > 8 ? ' …' : ''}
+				<li class="flex gap-2">
+					{@render blocks()}
+					<span
+						>{blockers.unlabelled.length}
+						{unlabelledNoun}{blockers.unlabelled.length === 1 ? '' : 's'} without a class:
+						{#each blockers.unlabelled.slice(0, 8) as index, i (index)}
+							{i > 0 ? ', ' : ''}<button
+								type="button"
+								class="underline underline-offset-2"
+								onclick={() => controller.select(index)}>{rowNumber(index)}</button
+							>
+						{/each}{blockers.unlabelled.length > 8 ? ' …' : ''}</span
+					>
 				</li>
 			{/if}
 			{#if blockers.missing.length > 0}
-				<li class="text-destructive">
+				<li class="flex gap-2">
+					{@render blocks()}
 					Required, not on the item yet: {blockers.missing.join(', ')}
 				</li>
 			{/if}
 			{#if ready && controller.classDefs.length > 0}
-				<li class="text-success">
+				<li class="text-muted-foreground flex gap-2">
+					<CircleCheck class="text-success mt-px size-3.5 shrink-0" aria-hidden="true" />
 					Every region has a class{controller.classDefs.some((c) => c.required)
 						? ' and every required class is here'
 						: ''}.
@@ -263,8 +287,11 @@
 	{/if}
 
 	{#if panel.mode === 'reviewing' && blockers.proposals > 0}
-		<p class="text-destructive text-xs" data-testid="review-check-proposals">
-			{unsettledProposals(blockers.proposals, 'accept')}
+		<p class="flex gap-2 text-xs">
+			{@render blocks()}
+			<span data-testid="review-check-proposals"
+				>{unsettledProposals(blockers.proposals, 'accept')}</span
+			>
 		</p>
 	{/if}
 

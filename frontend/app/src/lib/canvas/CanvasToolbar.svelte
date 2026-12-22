@@ -21,6 +21,7 @@
 	import { cn } from '@ui-kit/core/utils';
 	import { COMMITS_SHAPE } from '@workbench/labeling/shape-types';
 	import { bandsOf, offeredTools } from './tool-defs.ts';
+	import ToolButton from './ToolButton.svelte';
 	import AssistPanel from './AssistPanel.svelte';
 	import { TIME_LETTERS } from './temporal/time-keys.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
@@ -62,79 +63,60 @@
 </script>
 
 <!-- `overflow-x-auto` because a wide ontology can outrun a narrow canvas, and a bar that WRAPS moves the canvas down
-     a row as tools appear. -->
+     a row as tools appear. What marks the item is at the left (the tools, then the models), what is done to the marks
+     and to the view at the right. -->
 <div
 	class="border-sidebar-border bg-sidebar flex h-11 w-full shrink-0 items-center gap-1 overflow-x-auto border-b px-2"
 	role="toolbar"
 	aria-label="Labeling tools"
 	data-testid="annotator-toolbar"
 >
-	<Button variant="ghost" size="icon-sm" href={exitHref} aria-label="Back to the project's queue">
-		<ArrowLeft class="size-4" />
-	</Button>
-	<div class="bg-sidebar-border mx-1 h-6 w-px shrink-0"></div>
-
-	<Button
-		variant="ghost"
-		size="icon-sm"
-		aria-label="Canvas keys"
-		aria-keyshortcuts="?"
-		title="Canvas keys (?)"
-		onclick={onhelp}
-	>
-		<Keyboard class="size-4" />
-	</Button>
+	<ToolButton label="Back to the project's queue" href={exitHref}><ArrowLeft /></ToolButton>
+	{@render line()}
 	{#if editing}
-		<Button
-			variant={controller.mode === 'edit' ? 'default' : 'ghost'}
-			size="icon-sm"
-			aria-label="Edit mode"
-			title={controller.mode === 'edit' ? 'Edit mode (click to view)' : 'View mode (click to edit)'}
+		<ToolButton
+			label="Edit mode"
+			hint={controller.mode === 'edit' ? 'on: press to only look' : 'off: press to edit'}
 			aria-pressed={controller.mode === 'edit'}
 			onclick={() => controller.toggleMode()}
 		>
-			{#if controller.mode === 'edit'}<Pencil class="size-4" />{:else}<Eye class="size-4" />{/if}
-		</Button>
+			{#if controller.mode === 'edit'}<Pencil />{:else}<Eye />{/if}
+		</ToolButton>
+		{@render line()}
 	{/if}
 
-	<div class="bg-sidebar-border mx-1 h-6 w-px shrink-0"></div>
-
 	{#each pictured ? bands : [] as band, i (band.group)}
-		{#if i > 0}
-			<div class="bg-sidebar-border mx-1 h-6 w-px shrink-0" data-testid="tool-band-sep"></div>
-		{/if}
+		{#if i > 0}{@render line()}{/if}
 		{#each band.tools as t (t.tool)}
 			{@const Icon = t.icon}
 			{@const cvLoading =
 				t.cv === true && controller.activeTool === t.tool && !controller.cvReady.has(t.tool)}
-			<Button
-				variant={controller.activeTool === t.tool ? 'default' : 'ghost'}
-				size="icon-sm"
-				aria-label={t.label}
+			<ToolButton
+				label={t.label}
+				key={keyOf(t.key)}
+				hint={cvLoading ? 'detecting corners…' : null}
+				chosen={controller.activeTool === t.tool}
 				aria-keyshortcuts={keyOf(t.key) ?? undefined}
-				title={`${t.label}${keyOf(t.key) ? ` (${t.key})` : ''}${cvLoading ? ' — detecting corners…' : ''}`}
 				aria-pressed={controller.activeTool === t.tool}
 				disabled={!controller.canDraw && COMMITS_SHAPE.has(t.tool)}
 				data-cvready={t.cv ? controller.cvReady.has(t.tool) : undefined}
 				data-snapped={t.tool === 'magnetic' ? controller.magneticSnapped : undefined}
 				onclick={() => controller.setTool(t.tool)}
 			>
-				<Icon class={cn('size-4', cvLoading && 'animate-pulse')} />
-			</Button>
+				<Icon class={cvLoading ? 'animate-pulse' : ''} />
+			</ToolButton>
 		{/each}
 	{/each}
 
 	{#if controller.activeTool === 'brush'}
-		<Button
-			variant={controller.brushOptions.erasing ? 'default' : 'ghost'}
-			size="icon-sm"
-			aria-label="Erase"
-			title="Erase (brush)"
+		<ToolButton
+			label="Erase"
+			hint="the brush takes away"
 			aria-pressed={controller.brushOptions.erasing}
 			onclick={() => controller.setBrushOptions({ erasing: !controller.brushOptions.erasing })}
 		>
-			<Eraser class="size-4" />
-		</Button>
+			<Eraser />
+		</ToolButton>
 		<div class="flex shrink-0 items-center gap-1.5 px-1" data-testid="brush-controls">
 			<Slider
 				class="w-24"
@@ -171,60 +153,6 @@
 		</Button>
 	{/if}
 
-	<div class="bg-sidebar-border mx-1 h-6 w-px shrink-0"></div>
-	<!-- Display-only adjustments for the page image: they theme the view, never the data. -->
-	{#if pictured}
-		<Popover.Root>
-			<Popover.Trigger>
-				{#snippet child({ props })}
-					<Button
-						{...props}
-						variant={controller.imageAdjusted ? 'default' : 'ghost'}
-						size="icon-sm"
-						aria-label="Image adjustments"
-						title={controller.imageAdjusted
-							? 'Image adjustments (active — not saved with annotations)'
-							: 'Image adjustments (brightness · contrast · saturation)'}
-						data-testid="image-adjust-trigger"
-					>
-						<SlidersHorizontal class="size-4" />
-					</Button>
-				{/snippet}
-			</Popover.Trigger>
-			<Popover.Content class="w-64 p-3" data-testid="image-adjust">
-				<div class="flex flex-col gap-3">
-					{#each [['brightness', 'Brightness'], ['contrast', 'Contrast'], ['saturation', 'Saturation']] as const as [key, label] (key)}
-						<div class="flex items-center gap-2">
-							<span class="text-muted-foreground w-20 shrink-0 text-xs">{label}</span>
-							<Slider
-								class="flex-1"
-								min={0.2}
-								max={2}
-								step={0.05}
-								value={controller.imageAdjust[key]}
-								aria-label={label}
-								onValueChange={(value) => controller.setImageAdjust({ [key]: value })}
-							/>
-							<span class="text-muted-foreground w-8 shrink-0 text-right text-xs tabular-nums">
-								{controller.imageAdjust[key].toFixed(2)}
-							</span>
-						</div>
-					{/each}
-					<Button
-						variant="ghost"
-						size="sm"
-						class="self-end"
-						disabled={!controller.imageAdjusted}
-						data-testid="image-adjust-reset"
-						onclick={() => controller.resetImageAdjust()}
-					>
-						Reset
-					</Button>
-				</div>
-			</Popover.Content>
-		</Popover.Root>
-	{/if}
-
 	{#if unreadable}
 		<!-- Said where the tools are: the annotations could not be read, so nothing drawn here could be saved. -->
 		<span
@@ -237,90 +165,127 @@
 	{/if}
 
 	{#if editing && kind !== null}
-		<div class="bg-sidebar-border mx-1 h-6 w-px shrink-0"></div>
+		{#if pictured}{@render line()}{/if}
 		<AssistPanel {controller} {kind} />
 	{/if}
 
-	{#if editing}
-		<div class="bg-sidebar-border mx-1 h-6 w-px shrink-0"></div>
-
-		<Button
-			variant="ghost"
-			size="icon-sm"
-			aria-label="Undo"
-			aria-keyshortcuts="Control+Z"
-			title="Undo (Ctrl+Z)"
-			disabled={!controller.canUndo}
-			onclick={() => controller.undo()}
-		>
-			<Undo2 class="size-4" />
-		</Button>
-		<Button
-			variant="ghost"
-			size="icon-sm"
-			aria-label="Redo"
-			aria-keyshortcuts="Control+Shift+Z Control+Y"
-			title="Redo (Ctrl+Shift+Z or Ctrl+Y)"
-			disabled={!controller.canRedo}
-			onclick={() => controller.redo()}
-		>
-			<Redo2 class="size-4" />
-		</Button>
-		<Button
-			variant={controller.canSave ? 'default' : 'ghost'}
-			size="icon-sm"
-			aria-label="Save"
-			aria-keyshortcuts="Control+S"
-			title={controller.saveError ?? (controller.dirty ? 'Save (Ctrl+S)' : 'No unsaved edits')}
-			disabled={!controller.canSave}
-			onclick={() => controller.save()}
-		>
-			<Save
-				class={cn(
-					'size-4',
-					controller.saving && 'animate-pulse',
-					controller.saveError && 'text-destructive',
-				)}
-			/>
-		</Button>
-
-		<div class="bg-sidebar-border mx-1 h-6 w-px shrink-0"></div>
-
-		{#if pictured}
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				aria-label="Convert to polygon"
-				aria-keyshortcuts={timed ? undefined : 'P'}
-				title={controller.convertible
-					? `Convert to polygon${timed ? '' : ' (P)'}`
-					: `Convert to polygon${timed ? '' : ' (P)'}: select a box first`}
-				disabled={!controller.convertible}
-				onclick={() => controller.convertToPolygon()}
+	<div class="ml-auto flex items-center gap-1 pl-2">
+		{#if editing}
+			{#if pictured}
+				<ToolButton
+					label="Convert to polygon"
+					key={timed ? null : 'P'}
+					aria-keyshortcuts={timed ? undefined : 'P'}
+					disabled={!controller.convertible}
+					onclick={() => controller.convertToPolygon()}
+				>
+					<Spline />
+				</ToolButton>
+			{/if}
+			<ToolButton
+				label="Delete"
+				hint="the selected annotation"
+				key="Del"
+				aria-keyshortcuts="Delete"
+				disabled={controller.selectedIndex == null}
+				onclick={() => controller.deleteSelected()}
 			>
-				<Spline class="size-4" />
-			</Button>
+				<Trash />
+			</ToolButton>
+			{@render line()}
+			<ToolButton
+				label="Undo"
+				key="Ctrl+Z"
+				aria-keyshortcuts="Control+Z"
+				disabled={!controller.canUndo}
+				onclick={() => controller.undo()}
+			>
+				<Undo2 />
+			</ToolButton>
+			<ToolButton
+				label="Redo"
+				key="Ctrl+Shift+Z"
+				aria-keyshortcuts="Control+Shift+Z Control+Y"
+				disabled={!controller.canRedo}
+				onclick={() => controller.redo()}
+			>
+				<Redo2 />
+			</ToolButton>
+			<ToolButton
+				label="Save"
+				hint={controller.saveError}
+				key="Ctrl+S"
+				aria-keyshortcuts="Control+S"
+				disabled={!controller.canSave}
+				onclick={() => controller.save()}
+			>
+				<Save
+					class={cn(
+						controller.canSave && 'text-foreground',
+						controller.saving && 'animate-pulse',
+						controller.saveError && 'text-destructive',
+					)}
+				/>
+			</ToolButton>
+			{@render line()}
 		{/if}
-		<Button
-			variant="ghost"
-			size="icon-sm"
-			aria-label="Delete"
-			aria-keyshortcuts="Delete"
-			title="Delete the selection (Del)"
-			disabled={controller.selectedIndex == null}
-			onclick={() => controller.deleteSelected()}
-		>
-			<Trash class="size-4" />
-		</Button>
-	{/if}
-
-	<div class="ml-auto flex items-center gap-1.5 pl-2">
-		<span
-			class={cn('size-2 rounded-full', controller.dirty ? 'bg-warning' : 'bg-transparent')}
-			title={controller.dirty ? 'Unsaved edits' : 'No pending edits'}
-		></span>
-		<span class="text-muted-foreground text-xs tabular-nums" title="Shapes on this item">
-			{controller.shapes.length}
-		</span>
+		<!-- Display-only adjustments for the page image: they theme the view, never the data. -->
+		{#if pictured}
+			<Popover.Root>
+				<Popover.Trigger>
+					{#snippet child({ props })}
+						<ToolButton
+							{...props}
+							label="Image adjustments"
+							hint={controller.imageAdjusted
+								? 'on, for your eyes only: nothing of it is saved'
+								: 'brightness, contrast, saturation'}
+							aria-pressed={controller.imageAdjusted}
+							data-testid="image-adjust-trigger"
+						>
+							<SlidersHorizontal />
+						</ToolButton>
+					{/snippet}
+				</Popover.Trigger>
+				<Popover.Content class="w-72 p-3" data-testid="image-adjust">
+					<div class="flex flex-col gap-3">
+						{#each [['brightness', 'Brightness'], ['contrast', 'Contrast'], ['saturation', 'Saturation']] as const as [key, label] (key)}
+							<div class="flex items-center gap-2">
+								<span class="text-muted-foreground w-20 shrink-0 text-xs">{label}</span>
+								<Slider
+									class="flex-1"
+									min={0.2}
+									max={2}
+									step={0.05}
+									value={controller.imageAdjust[key]}
+									aria-label={label}
+									onValueChange={(value) => controller.setImageAdjust({ [key]: value })}
+								/>
+								<span class="text-muted-foreground w-8 shrink-0 text-right text-xs tabular-nums">
+									{controller.imageAdjust[key].toFixed(2)}
+								</span>
+							</div>
+						{/each}
+						<Button
+							variant="ghost"
+							size="sm"
+							class="self-end"
+							disabled={!controller.imageAdjusted}
+							data-testid="image-adjust-reset"
+							onclick={() => controller.resetImageAdjust()}
+						>
+							Reset
+						</Button>
+					</div>
+				</Popover.Content>
+			</Popover.Root>
+		{/if}
+		<ToolButton label="Canvas keys" key="?" aria-keyshortcuts="?" onclick={onhelp}>
+			<Keyboard />
+		</ToolButton>
 	</div>
 </div>
+
+{#snippet line()}
+	<span class="bg-sidebar-border mx-1 h-5 w-px shrink-0" aria-hidden="true"></span>
+{/snippet}

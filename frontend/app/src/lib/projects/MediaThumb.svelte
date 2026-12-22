@@ -6,8 +6,9 @@
 	// (the words "no preview" at tile size read as an error message).
 	//
 	// A BROKEN image is treated as an absent one: hiding the `<img>` would leave a blank rectangle, the
-	// failure the glyph exists to avoid.
+	// failure the glyph exists to avoid. It is loaded again a few times behind the glyph (`PictureTries`).
 	import { FileAudio, FileVideo, Image as ImageIcon, FileText } from '@lucide/svelte';
+	import { PictureTries } from '#lib/picture-tries.svelte.ts';
 
 	let {
 		src = null,
@@ -33,10 +34,9 @@
 		glyph?: string;
 	} = $props();
 
-	// `failed` is state, not derived: it is set by the image's own error event, which is a fact about
-	// the network rather than about `src`. It resets when `src` changes because the component is
-	// keyed on the item that owns it.
-	let failed = $state(false);
+	const tries = new PictureTries();
+
+	const said = $derived(src ? 'the preview did not load' : 'no preview available');
 
 	const Glyph = $derived(
 		kind === 'audio'
@@ -49,7 +49,7 @@
 	);
 </script>
 
-{#if src && !failed}
+{#if src && tries.shows(src)}
 	<img
 		{src}
 		{alt}
@@ -58,7 +58,7 @@
 		class="bg-muted {ratio} w-full {fit === 'contain'
 			? 'object-contain'
 			: 'object-cover object-top'}"
-		onerror={() => (failed = true)}
+		onerror={() => tries.failed(src)}
 		data-testid="media-thumb-img"
 	/>
 {:else}
@@ -66,9 +66,9 @@
 	     tell the glyphs apart at 24px still gets the answer. -->
 	<div
 		class="bg-muted text-muted-foreground flex {ratio} w-full items-center justify-center"
-		title={`${kind} — no preview available`}
+		title={`${kind}: ${said}`}
 		role="img"
-		aria-label={`${kind}, no preview available`}
+		aria-label={`${kind}, ${said}`}
 		data-testid="media-thumb-fallback"
 		data-kind={kind}
 	>

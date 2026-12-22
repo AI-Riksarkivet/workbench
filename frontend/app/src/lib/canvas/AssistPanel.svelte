@@ -107,7 +107,7 @@
 				</p>
 			{:else}
 				{#if anyWords}
-					<label class="flex flex-col gap-1 text-xs">
+					<label class="flex flex-col gap-1.5 text-xs">
 						<span class="text-muted-foreground">What to find</span>
 						<Input
 							bind:value={controller.assistPrompt}
@@ -117,11 +117,17 @@
 						/>
 					</label>
 				{/if}
-				<ul class="flex flex-col gap-2">
+				<ul class="divide-border border-border flex flex-col divide-y border-y">
 					{#each offered as m (m.name)}
-						<li class="flex flex-col gap-1 text-xs" data-testid="assist-model" data-model={m.name}>
+						<li
+							class="flex flex-col gap-0.5 py-2 text-xs"
+							data-testid="assist-model"
+							data-model={m.name}
+						>
 							<div class="flex items-center gap-2">
-								<span class="min-w-0 flex-1 truncate" title={m.name}>{m.title || m.name}</span>
+								<span class="min-w-0 flex-1 truncate text-sm" title={m.name}
+									>{m.title || m.name}</span
+								>
 								{#if m.compatible === false}
 									<Badge
 										variant="destructive"
@@ -167,8 +173,10 @@
 					{/each}
 				</ul>
 				<label class="flex flex-col gap-1 text-xs">
-					<span class="text-muted-foreground"
-						>Keep proposals scored at least {controller.assistMinConfidence.toFixed(2)}</span
+					<span class="text-muted-foreground flex justify-between"
+						>Keep proposals scored at least <span class="text-foreground tabular-nums"
+							>{controller.assistMinConfidence.toFixed(2)}</span
+						></span
 					>
 					<Slider
 						min={0}
@@ -185,7 +193,7 @@
 	{#if armed}
 		<!-- The armed model, its session's sign and its end, on the bar while the canvas takes its clicks. -->
 		<span
-			class="bg-secondary flex items-center gap-1 rounded-md px-2 py-0.5 text-xs"
+			class="bg-secondary flex items-center gap-1 px-2 py-0.5 text-xs"
 			data-testid="assist-armed"
 		>
 			<Sparkles class="size-3" />

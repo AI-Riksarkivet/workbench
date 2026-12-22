@@ -71,27 +71,48 @@ export function showUnsupported(reason: string): void {
 	body.setAttribute(
 		'style',
 		'margin:0;min-height:100vh;background:var(--color-background, Canvas);color:var(--color-foreground, CanvasText);' +
-			'font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif',
+			'font:16px/1.5 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif)',
 	);
-	const main = element('main', 'max-width:40rem;margin:0 auto;padding:4rem 1.5rem');
+	const muted = 'color:var(--color-muted-foreground, GrayText)';
+	const main = element(
+		'main',
+		'box-sizing:border-box;min-height:100vh;max-width:36rem;margin:0 auto;padding:2rem 1.5rem 6rem;' +
+			'display:flex;flex-direction:column;justify-content:center;gap:1.25rem',
+	);
+	// The app's mark, in the reader's own ramp where the theme has loaded and in the page's colour where it has not.
+	const mark = element('div', 'display:flex;gap:1px');
+	mark.setAttribute('aria-hidden', 'true');
+	for (const step of [1, 2, 3, 4, 5])
+		mark.append(
+			element('span', `width:.75rem;height:.75rem;background:var(--block-${step}, currentColor)`),
+		);
+	const address = element(
+		'code',
+		'display:block;padding:.625rem .75rem;overflow-wrap:anywhere;user-select:all;' +
+			'background:var(--color-muted, transparent);border:1px solid var(--color-border, GrayText);' +
+			'font:13px/1.5 var(--font-mono, ui-monospace, "Cascadia Mono", Menlo, monospace)',
+		location.href,
+	);
+	const elsewhere = element('div', 'display:flex;flex-direction:column;gap:.5rem;margin-top:.5rem');
+	elsewhere.append(
+		element('p', `margin:0;font-size:.875rem;${muted}`, 'Open this address in Chrome or Edge:'),
+		address,
+	);
 	main.append(
+		mark,
 		element(
 			'h1',
-			'font-size:1.5rem;line-height:1.3;margin:0 0 1rem;font-weight:600',
+			'font-size:1.5rem;line-height:1.3;margin:0;font-weight:400',
 			'This browser cannot run the workbench',
 		),
-		element('p', 'margin:0 0 1rem', reason),
+		element('p', 'margin:0', reason),
 		element(
 			'p',
-			'margin:0 0 1rem',
+			`margin:0;font-size:.875rem;${muted}`,
 			`The workbench runs in ${SUPPORTED}. It draws with WebGPU and has no other way to draw, so there is ` +
 				'no setting to change here.',
 		),
-		element(
-			'p',
-			'margin:0;color:var(--color-muted-foreground, GrayText)',
-			`Open this address in Chrome or Edge: ${location.href}`,
-		),
+		elsewhere,
 	);
 	body.textContent = '';
 	body.appendChild(main);

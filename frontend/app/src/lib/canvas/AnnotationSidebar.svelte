@@ -3,9 +3,9 @@
 	// list or the one selected, the layers and the history. Controlled by the controller.
 	import type { Snippet } from 'svelte';
 	import { ChevronLeft, List, Table } from '@lucide/svelte';
-	import { Badge } from '@ui-kit/core/badge';
 	import { Button } from '@ui-kit/core/button';
 	import { StatusMark } from '@ui-kit/core/status-mark';
+	import * as ToggleGroup from '@ui-kit/core/toggle-group';
 	import { STATUS_MEANING, statusTone, statusWord } from './statusStyle.ts';
 	import AnnotationDetail from './AnnotationDetail.svelte';
 	import AnnotationList from './AnnotationList.svelte';
@@ -42,49 +42,35 @@
 			{@render head()}
 		</div>
 	{/if}
-	<header class="border-border flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+	<header class="flex shrink-0 items-center gap-2 px-3 pt-2.5">
 		<h2 class="text-base">Annotations</h2>
-		<div class="flex items-center gap-2">
-			<!-- A segmented list/table switch: one bordered group, ghost buttons inside, so it reads
-			     like the estate's other view toggles rather than two loose icon buttons. -->
-			<div class="border-border flex overflow-hidden rounded-lg border p-0.5">
-				<Button
-					variant={view === 'list' ? 'secondary' : 'ghost'}
-					size="icon-xs"
-					title="List"
-					aria-pressed={view === 'list'}
-					onclick={() => (view = 'list')}
-				>
-					<List class="size-3.5" />
-				</Button>
-				<Button
-					variant={view === 'table' ? 'secondary' : 'ghost'}
-					size="icon-xs"
-					title="Table"
-					aria-pressed={view === 'table'}
-					onclick={() => (view = 'table')}
-				>
-					<Table class="size-3.5" />
-				</Button>
-			</div>
-			<Badge
-				variant="outline"
-				class="tabular-nums"
-				title="Shapes on this item (a track counts once)"
-				data-testid="shape-count"
-			>
-				{controller.shapes.length}
-			</Badge>
-		</div>
+		<span
+			class="text-muted-foreground text-sm tabular-nums"
+			title="Shapes on this item (a track counts once)"
+			data-testid="shape-count">{controller.shapes.length}</span
+		>
+		<ToggleGroup.Root
+			label="Show as"
+			size="sm"
+			class="ml-auto"
+			value={view}
+			onValueChange={(next) => (view = next === 'table' ? 'table' : 'list')}
+		>
+			<ToggleGroup.Item value="list" aria-label="List" title="List"><List /></ToggleGroup.Item>
+			<ToggleGroup.Item value="table" aria-label="Table" title="Table"><Table /></ToggleGroup.Item>
+		</ToggleGroup.Root>
 	</header>
 
 	<!-- Each shape's own status, worded so it is not read as the item's review (the panel above says that). -->
 	<div
-		class="border-border flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-2"
+		class={[
+			'flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3',
+			summary.length > 0 ? 'pt-1 pb-2' : 'pb-1',
+		]}
 		title={STATUS_MEANING}
 		data-testid="shape-status"
 	>
-		{#if summary.length > 0}<span class="text-muted-foreground text-xs">Shapes</span>{/if}
+		{#if summary.length > 0}<span class="sr-only">Shapes</span>{/if}
 		{#each summary as [status, n] (status)}
 			<span class="text-muted-foreground flex items-center gap-1.5 text-xs">
 				<StatusMark tone={statusTone(status)} />
@@ -120,7 +106,7 @@
 	</div>
 
 	<!-- Never less than its sections' own headings, so the Layers and the History are always there to open. -->
-	<div class="max-h-[40%] min-h-16 shrink-[8] overflow-y-auto">
+	<div class="max-h-[40%] min-h-19 shrink-[8] overflow-y-auto">
 		<LayerPanel {controller} />
 		<VersionHistoryPanel {controller} />
 	</div>

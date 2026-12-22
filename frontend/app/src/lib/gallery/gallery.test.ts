@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DatasetSummary, OpenedSummary, SourceListing } from '#lib/api/datasets.api.ts';
-import { readableName } from '#lib/dataset-label.ts';
+import { readableName, toldApart } from '#lib/dataset-label.ts';
 import { EVERYTHING, kindCounts, readGalleryQuery, shelves, writeGalleryQuery } from './gallery.ts';
 
 type Facts = NonNullable<OpenedSummary['facts']>;
@@ -70,6 +70,34 @@ describe('a dataset named for a person', () => {
 		['scans~', [], 'The root'],
 	])('%s holding %j reads %s', (id, tables, name) => {
 		expect(readableName(id, tables)).toBe(name);
+	});
+});
+
+describe('datasets of one name', () => {
+	const apart = (...ids: string[]) =>
+		Object.fromEntries(toldApart(ids.map((id) => ({ id, tables: [] }))));
+
+	it('are told apart by the namespace above, and one of a name of its own says nothing more', () => {
+		expect(
+			apart(
+				'lake~acme$workbench_demo$corpus',
+				'lake~workbench-demo$demo$corpus',
+				'lake~acme$films',
+			),
+		).toEqual({
+			'lake~acme$workbench_demo$corpus': 'Workbench demo',
+			'lake~workbench-demo$demo$corpus': 'Demo',
+		});
+	});
+
+	it('are told apart by as much of the way above as differs, up to the source', () => {
+		expect(apart('lake~workbench-demo$demo$corpus', 'demo~corpus', 'lake~old$demo$corpus')).toEqual(
+			{
+				'lake~workbench-demo$demo$corpus': 'Workbench demo / Demo',
+				'lake~old$demo$corpus': 'Old / Demo',
+				'demo~corpus': 'Demo',
+			},
+		);
 	});
 });
 

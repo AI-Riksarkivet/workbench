@@ -4,6 +4,7 @@
 	import { onMount } from 'svelte';
 	import { activity } from '#lib/activity.svelte.ts';
 	import { logout } from '#lib/auth.svelte.ts';
+	import GatePage from '#lib/shell/gate-page.svelte';
 	import { forgetPendingEdits } from '#lib/canvas/pending.ts';
 
 	onMount(() => {
@@ -15,4 +16,4 @@
 
 <svelte:head><title>Signing out · workbench</title></svelte:head>
 
-<main class="text-muted-foreground p-8 text-sm">Signing out…</main>
+<GatePage heading="Signing out" passing />

@@ -259,6 +259,7 @@ export const corpusRows = stored(
 		const body = JSON.stringify({ keys });
 		const result = await readBytes(url, 'the viewer', {
 			method: 'POST',
+			repeatable: true,
 			headers: { 'content-type': 'application/json' },
 			body,
 		});

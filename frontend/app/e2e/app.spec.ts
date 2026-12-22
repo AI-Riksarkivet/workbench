@@ -252,6 +252,85 @@ test('a description that no longer applies is one mark on the card, whose words 
 	await expect(page.getByRole('region', { name: 'Rows', exact: true })).toHaveCount(0);
 });
 
+test('a dataset whose read was not answered is said to be not read yet, never that it cannot be opened, and is read again on the reader’s word', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	const summary = /\/api\/viewer\/api\/datasets\/lake~acme%24films\/summary$/;
+	consoleGuard.allowRefusal('ERR_FAILED', summary, 'the test drops every read of one summary');
+	await signIn(context, person('Edsger'));
+	await page.route(summary, (route) => route.abort());
+	await page.goto('/datasets');
+
+	const films = page.getByRole('link', { name: /acme\$films/ });
+	// Said once the read has been asked four times, over some 5 s (`#lib/api/client.ts`).
+	await expect(films).toHaveAccessibleName(/not read yet/, { timeout: 15_000 });
+	await expect(films).not.toHaveAccessibleName(/could not be opened/);
+	// The kinds known stand, and say how many they leave out.
+	const find = page.getByRole('search', { name: 'Find a dataset' });
+	await expect(find.getByRole('radio', { name: /^Pictures/ })).toBeVisible();
+	await expect(find.getByRole('button', { name: '1 not read yet' })).toBeVisible();
+
+	await page.unroute(summary);
+	await page.getByRole('button', { name: 'Try again: Films' }).click();
+
+	await expect(films).toHaveAccessibleName(/rows/);
+	await expect(films).toBeFocused();
+	await expect(find.getByRole('button', { name: /not read yet/ })).toHaveCount(0);
+	await expect(page).toHaveURL(/\/datasets$/);
+});
+
+test('a dataset’s read that failed in the viewer is asked again by its card, and shown', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	const summary = /\/api\/viewer\/api\/datasets\/lake~acme%24films\/summary$/;
+	consoleGuard.allowRefusal(500, summary, 'the test fails the first read of one summary');
+	await signIn(context, person('Edsger'));
+	await page.route(
+		summary,
+		(route) => route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } }),
+		{ times: 1 },
+	);
+	await page.goto('/datasets');
+
+	const films = page.getByRole('link', { name: /acme\$films/ });
+	await expect(films).toHaveAccessibleName(/not read yet\s*: Internal Server Error/);
+	await expect(films).toHaveAccessibleName(/rows/);
+});
+
+test('a cover’s picture whose bytes were dropped is loaded again', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	const bytes = /\/api\/viewer\/api\/signed-media\/[^/]+$/;
+	consoleGuard.allowRefusal('ERR_FAILED', bytes, 'the test drops the first load of each picture');
+	await signIn(context, person('Edsger'));
+	const dropped = new Set<string>();
+	await page.route(bytes, (route) => {
+		const url = route.request().url();
+		if (dropped.has(url)) return route.continue();
+		dropped.add(url);
+		return route.abort();
+	});
+	await page.goto('/datasets');
+
+	const cover = page.getByRole('link', { name: /acme\$letters/ }).getByTestId('cover');
+	await expect.poll(() => dropped.size).toBeGreaterThan(0);
+	await expect(cover.locator('img').first()).toHaveJSProperty('complete', true);
+	await expect
+		.poll(() =>
+			cover
+				.locator('img')
+				.first()
+				.evaluate((img: HTMLImageElement) => img.naturalWidth),
+		)
+		.toBeGreaterThan(0);
+});
+
 test('a source that did not answer in time says why on its own shelf, the others are listed, and the list is read again', async ({
 	consoleGuard,
 	page,
@@ -409,18 +488,15 @@ test('a viewer that cannot be reached is told apart from a dataset that does not
 	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, (route) =>
 		route.fulfill({
 			status: 502,
-			contentType: 'application/problem+json',
-			json: {
-				type: 'about:blank',
-				title: 'Bad Gateway',
-				status: 502,
-				detail: 'the viewer service could not be reached',
-			},
+			contentType: 'text/plain',
+			body: 'Bad Gateway: the viewer service could not be reached',
 		}),
 	);
 	await page.goto('/datasets/lake~acme%24letters');
+	// Asked four times over some 5 s before it is said (`#lib/api/client.ts`).
 	await expect(page.getByRole('alert')).toHaveText(
 		'The viewer could not be reached, so this dataset cannot be shown right now.',
+		{ timeout: 15_000 },
 	);
 	await expect(page.getByText('that you can see')).toHaveCount(0);
 

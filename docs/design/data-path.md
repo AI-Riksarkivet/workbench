@@ -142,6 +142,9 @@ a new table version refetches only the chunks of the fragments it changed (§8).
 2. Viewer: resolves each cell by the person's own read (`viewer/api/v1/endpoints/signed_media.py`), builds
    `{source, reader, table, version, row, column, mime, exp}` and has OpenBao's transit key sign it, ed25519, the private
    key never leaving the store (`viewer/services/signed_media.py`); 300 s by default.
+   A batch the viewer did not answer is asked again by the app (`app/api/client.ts`: a dropped connection or a gateway's
+   answer, 3 times over 5.5 s), then by the loader while an item of it has no link (after 10, 20 and 40 s); a refusal
+   stands.
 3. Browser holds only `{url, expiresAt, renewAt}` per key; it never holds bytes or a store address.
 4. `<img>`/`<video>`/`fetch` → viewer `GET /api/signed-media/{token}`: no bearer; the signature verified against the
    key's public versions, OpenFGA asked again for the reader the link names, and the cell read as the viewer's own
@@ -153,7 +156,8 @@ other's a drawing of its kind, both from the summary. For one that declares thum
 `viewer/api/v1/endpoints/datasets.py`), once its card comes within 300 px of the window, at most four datasets at a time
 (`coverDocuments`, `app/api/datasets.api.ts`): one `GET /api/documents` of three rows (the display columns, the count
 answered from the manifest, kept in the answer budget by version like any page of documents), one `POST
-/api/signed-media` of three items (one lookup by key each, on the caller's open), and three thumbnails the browser loads.
+/api/signed-media` of three items (one lookup by key each, on the caller's open), and three thumbnails the browser loads,
+one whose bytes did not come at most three times more (after 1, 4 and 12 s, `app/picture-tries.svelte.ts`).
 On a lakehouse the first thumbnail of a table is the viewer's own first open of it at that version (§1.6 step 4), reused
 by every one after. In the list mode no cover is drawn and none of this is asked. A project's lists ask the same way for
 the pictures of their page of items alone, each once its row nears the window, batched into one signing a dataset.

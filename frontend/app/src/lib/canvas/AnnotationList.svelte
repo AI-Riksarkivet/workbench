@@ -195,9 +195,15 @@
 </script>
 
 <div class="flex flex-1 flex-col" data-testid="annotation-list">
-	<div class="px-3 py-2">
-		<DataTableTextFilter bind:value={filter} placeholder="Filter annotations…" class="max-w-none" />
-	</div>
+	{#if controller.listEntries.length > 0 || filter !== ''}
+		<div class="px-3 py-2">
+			<DataTableTextFilter
+				bind:value={filter}
+				placeholder="Filter annotations…"
+				class="max-w-none"
+			/>
+		</div>
+	{/if}
 
 	<!-- The entries not drawn are the list's padding, inside the box that scrolls: padding on the scrolling box itself
 	     would be its least height, and a flex box cannot shrink below it. -->
@@ -206,7 +212,7 @@
 	     entry (a least height alone would leave the boxes holding it as tall as their content). It takes the focus when
 	     the entry holding it scrolls out of the drawn window. -->
 	<div
-		class="focus-visible:ring-ring h-60 flex-[1_0_auto] overflow-y-auto rounded-sm outline-none focus-visible:ring-2"
+		class="focus-visible:ring-ring h-60 flex-[1_0_auto] overflow-y-auto outline-none focus-visible:ring-2"
 		tabindex="-1"
 		role="region"
 		aria-label="The item's annotations"
@@ -321,7 +327,9 @@
 								/>
 							{/if}
 							{#if r.uncertainty != null}
-								<span class="tabular-nums" title="uncertainty">{r.uncertainty.toFixed(2)}</span>
+								<span class="tabular-nums" title="How unsure the model is of it, 0 to 1"
+									><span class="sr-only">uncertainty </span>{r.uncertainty.toFixed(2)}</span
+								>
 							{/if}
 						{/snippet}
 					</ListRow>
@@ -330,7 +338,13 @@
 					{/if}
 				</li>
 			{:else}
-				<li class="text-muted-foreground px-3 py-6 text-center text-sm">No annotations</li>
+				<li class="text-muted-foreground px-1.5 py-2 text-sm">
+					{filter.trim() !== ''
+						? 'No annotation matches.'
+						: controller.readOnly === null
+							? 'Nothing is marked yet. What you mark is listed here.'
+							: 'Nothing is marked on this item.'}
+				</li>
 			{/each}
 		</ul>
 	</div>

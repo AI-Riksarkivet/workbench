@@ -7,8 +7,9 @@
 	// that show them, so a page never pays for a palette nobody opened. What a source or an organisation does not answer
 	// is missing here and said on its own page.
 	import { Database, FolderKanban } from '@lucide/svelte';
+	import { Kbd } from '@ui-kit/core/kbd';
 	import * as Command from '@ui-kit/core/command';
-	import { datasetName, datasetParts, readableName } from '#lib/dataset-label.ts';
+	import { datasetName, datasetParts, readableName, toldApart } from '#lib/dataset-label.ts';
 	import { fetchDatasets } from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
 	import type { IconComponent, PageNav, PageNavLeaf } from './nav-config.ts';
@@ -34,7 +35,9 @@
 	interface Place {
 		key: string;
 		name: string;
-		/** What tells two of one name apart: a dataset's id, a project's organisation and slug. */
+		/** What tells it apart from another dataset of its name, in words, said before it. */
+		apart?: string;
+		/** What it is for certain: a dataset's id, a project's organisation and slug. */
 		detail?: string;
 		href: string;
 		icon: IconComponent;
@@ -43,9 +46,10 @@
 	let term = $state('');
 	const asked = $derived(term.trim() !== '');
 
-	const datasetPlace = (id: string, name: string): Place => ({
+	const datasetPlace = (id: string, name: string, apart?: string): Place => ({
 		key: `dataset ${id}`,
 		name,
+		...(apart === undefined ? {} : { apart }),
 		detail: id,
 		href: link(`/datasets/${encodeURIComponent(id)}`),
 		icon: Database,
@@ -58,19 +62,30 @@
 		icon: FolderKanban,
 	});
 
+	const latelyApart = $derived(
+		toldApart(
+			recents.datasets
+				.filter(({ id }) => datasetParts(id).namespace !== null)
+				.map(({ id }) => ({ id, tables: [] })),
+		),
+	);
 	const lately = $derived([
 		...recents.datasets.map(({ id }) =>
-			datasetPlace(id, datasetParts(id).namespace === null ? datasetName(id) : readableName(id)),
+			datasetPlace(
+				id,
+				datasetParts(id).namespace === null ? datasetName(id) : readableName(id),
+				latelyApart.get(id),
+			),
 		),
 		...recents.projects.map(({ id, name }) => projectPlace(id, name)),
 	]);
 
 	const datasetsRead = $derived(open ? fetchDatasets() : null);
 	const projectReads = $derived(open ? orgs.map((tenant) => listProjects({ tenant })) : []);
+	const listed = $derived((datasetsRead?.current?.sources ?? []).flatMap((s) => s.datasets));
+	const listedApart = $derived(toldApart(listed));
 	const datasets = $derived(
-		(datasetsRead?.current?.sources ?? [])
-			.flatMap((s) => s.datasets)
-			.map((d) => datasetPlace(d.id, readableName(d.id, d.tables))),
+		listed.map((d) => datasetPlace(d.id, readableName(d.id, d.tables), listedApart.get(d.id))),
 	);
 	const projects = $derived(
 		projectReads.flatMap((read) =>
@@ -112,6 +127,14 @@
 			projectReads.some((read) => read.current === undefined),
 	);
 
+	/** What could not be read, so a word that finds nothing is not taken for a word on what there is. */
+	const missed = $derived(
+		[
+			datasetsRead?.error && !datasetsRead.current ? 'the datasets' : null,
+			projectReads.some((read) => read.current?.ok === false) ? 'some projects' : null,
+		].filter((what) => what !== null),
+	);
+
 	/** Closed, it forgets what was typed: it opens on the recent places. */
 	function close(): void {
 		open = false;
@@ -142,10 +165,12 @@
 
 <svelte:window onkeydowncapture={onkeydown} />
 
-{#snippet place({ key, name, detail, href, icon: Icon }: Place)}
+{#snippet place({ key, name, apart, detail, href, icon: Icon }: Place)}
 	<Command.LinkItem value={key} {href} onSelect={close}>
 		<Icon class="text-muted-foreground size-4" aria-hidden="true" />
-		<span class="truncate">{name}</span>
+		<span class="truncate"
+			>{#if apart}<span class="text-muted-foreground">{`${apart} / `}</span>{/if}{name}</span
+		>
 		{#if detail}
 			<span class="text-muted-foreground ms-auto max-w-[60%] truncate font-mono text-xs"
 				>{detail}</span
@@ -206,14 +231,18 @@
 	{#if reading && asked}
 		<Command.Loading>Reading the datasets and projects…</Command.Loading>
 	{:else}
-		<Command.Empty>No dataset, project or screen is called that.</Command.Empty>
+		<Command.Empty
+			>{missed.length > 0
+				? `Nothing read so far is called that; ${missed.join(' and ')} could not be read just now.`
+				: 'No dataset, project or screen is called that.'}</Command.Empty
+		>
 	{/if}
 	<!-- What the keys do. The sheet of every shortcut (#148) is reached from this line. -->
 	<div
 		class="border-border text-muted-foreground flex items-center gap-4 border-t px-3 py-2 text-xs"
 		aria-hidden="true"
 	>
-		<span><kbd class="font-mono">↑ ↓</kbd> move</span>
-		<span><kbd class="font-mono">Enter</kbd> go there</span>
+		<span><Kbd>↑ ↓</Kbd> move</span>
+		<span><Kbd>Enter</Kbd> go there</span>
 	</div>
 </Command.Dialog>

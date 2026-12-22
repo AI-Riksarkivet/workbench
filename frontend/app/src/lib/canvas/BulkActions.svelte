@@ -3,7 +3,6 @@
 	// Accept/reject/label the whole selection at once (Label Studio "apply to selection"),
 	// all through the controller's picked LabelOp seam.
 	import { Check, X } from '@lucide/svelte';
-	import { Badge } from '@ui-kit/core/badge';
 	import { Button } from '@ui-kit/core/button';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
@@ -12,7 +11,7 @@
 
 <div class="border-border bg-muted/40 flex flex-col gap-2 border-b p-3" data-testid="bulk-actions">
 	<div class="flex items-center justify-between gap-2">
-		<Badge variant="secondary" class="tabular-nums">{controller.selectedSet.size} selected</Badge>
+		<span class="text-sm tabular-nums">{controller.selectedSet.size} selected</span>
 		<Button variant="ghost" size="xs" onclick={() => controller.clearSelection()}>Clear</Button>
 	</div>
 	<div class="flex gap-1">

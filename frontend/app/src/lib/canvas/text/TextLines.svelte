@@ -255,7 +255,7 @@
 		{@const ends = new Map(marks.map((m) => [m.end, marks.filter((x) => x.end === m.end)]))}
 		<div
 			class={cn(
-				'group flex items-start gap-2 rounded-md px-1',
+				'group flex items-start gap-2 px-1',
 				line.index >= 0 && controller.selectedIndex === line.index && 'bg-accent/40',
 			)}
 			data-testid="text-line"
@@ -343,7 +343,7 @@
 									m,
 									'end',
 								)}{/each}{#each ends.get(seg.end) ?? [] as m (m.index)}<span
-									class="ml-0.5 rounded px-1 align-super text-xs select-none"
+									class="ml-0.5 px-1 align-super text-xs select-none"
 									style:color={colour(m.label)}
 									style:outline={`1px solid ${colour(m.label)}`}
 									data-span-end={m.index}

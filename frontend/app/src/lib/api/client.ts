@@ -172,14 +172,33 @@ function timeoutSignal(ms: number = FETCH_TIMEOUT_MS): AbortSignal {
 	return controller.signal;
 }
 
-/** How many times a read is sent again after a 503 that says when to come back, and how long it waits for that in all.
+/** How many times a read is sent again, and how long it waits for that in all: after a 503 that says when to come back,
+ *  and after a GET that no service answered (`GATEWAY_WAITS_MS`).
  *  A service answers so while it cannot yet judge the session's token (`workbench.governed.oidc`: its issuer's key
  *  set is being read, or is read again within its pace, at most 30 s away), never to say the session is refused; so a
  *  read right after the person signed in again at a restarted issuer finds the new key by itself rather than failing.
- *  A 503 without `Retry-After`, or one asking for longer than is left, is the read's answer. Reads alone: a write goes
- *  once (`writeJSON`). */
+ *  A service's 503 without `Retry-After`, or one asking for longer than is left, is the read's answer. Reads alone: a
+ *  write goes once (`writeJSON`). */
 const READ_RETRIES = 3;
 const READ_RETRY_BUDGET_MS = 30_000;
+
+/** The waits before a GET is sent again when nothing of the service answered it: its connection was dropped, or the
+ *  gateway in front answered in the service's place ({@link gatewayAnswered}), as while a pod is replaced. A second or
+ *  two later another pod answers, so the page is never told of it; past these the read fails with what it met. A
+ *  GET, which reads and changes nothing (RFC 9110 § 9.2.1), and a POST its caller says is as `repeatable` (a batch of
+ *  links to sign, rows named in the body); any other POST goes once. A read given up on after its timeout is not sent again: the service has it and is slow, and
+ *  the reader has waited that long already. */
+const GATEWAY_WAITS_MS = [500, 1500, 3500] as const;
+
+/** Whether an answer is the gateway's own, no service behind it having answered: a 502, 503 or 504 whose body is not
+ *  JSON, since every service answers its failures as `application/problem+json` (`workbench.exceptions`), its own 502 for what
+ *  it asked of another included, which stands as the answer. */
+function gatewayAnswered(res: Response): boolean {
+	return (
+		(res.status === 502 || res.status === 503 || res.status === 504) &&
+		!/\bjson\b/.test(res.headers.get('content-type') ?? '')
+	);
+}
 
 /** The wait a 503 asks for (`Retry-After` in seconds, RFC 9110 § 10.2.3), or null for any other answer. */
 function retryAfterMs(res: Response): number | null {
@@ -211,16 +230,28 @@ async function readFetch(
 	input: string,
 	init: RequestInit,
 	signal: () => AbortSignal,
+	repeatable = false,
 ): Promise<Response> {
+	const asks = repeatable || (init.method ?? 'GET').toUpperCase() === 'GET';
 	let waited = 0;
 	for (let attempt = 0; ; attempt++) {
-		const res = await authorizedFetch(input, { ...init, signal: signal() });
-		const wait = retryAfterMs(res);
-		if (wait === null || attempt >= READ_RETRIES || waited + wait > READ_RETRY_BUDGET_MS)
-			return res;
-		await res.body?.cancel().catch(() => {});
-		await pause(wait, init.signal);
-		waited += wait;
+		let res: Response | null = null;
+		let wait: number | null = asks ? (GATEWAY_WAITS_MS[attempt] ?? null) : null;
+		const spent = (): boolean =>
+			wait === null || attempt >= READ_RETRIES || waited + wait > READ_RETRY_BUDGET_MS;
+		try {
+			res = await authorizedFetch(input, { ...init, signal: signal() });
+		} catch (err) {
+			// A dropped connection is a TypeError; a read given up on (its timeout, its caller) is not.
+			if (!(err instanceof TypeError) || init.signal?.aborted || spent()) throw err;
+		}
+		if (res !== null) {
+			wait = retryAfterMs(res) ?? (gatewayAnswered(res) ? wait : null);
+			if (spent()) return res;
+			await res.body?.cancel().catch(() => {});
+		}
+		await pause(wait ?? 0, init.signal);
+		waited += wait ?? 0;
 	}
 }
 
@@ -293,8 +324,9 @@ async function failure(res: Response, upstream: string): Promise<ApiResult<never
 }
 
 /** What a read is sent with, and how long it is waited for: {@link FETCH_TIMEOUT_MS} unless the read names its own, as
- *  one the service builds for longer does (a waveform, decoded within the viewer's own 120 s deadline). */
-export type ReadInit = RequestInit & { timeoutMs?: number };
+ *  one the service builds for longer does (a waveform, decoded within the viewer's own 120 s deadline). `repeatable`: a
+ *  POST that changes nothing, sent again as a GET is when no service answered it (`GATEWAY_WAITS_MS`). */
+export type ReadInit = RequestInit & { timeoutMs?: number; repeatable?: boolean };
 
 /** A read of JSON, given up after its timeout, parsed against `schema`. Never throws. */
 export async function readJSON<T>(
@@ -304,10 +336,10 @@ export async function readJSON<T>(
 	init: ReadInit = {},
 	onResponse?: (res: Response) => void,
 ): Promise<ApiResult<T>> {
-	const { timeoutMs, ...request } = init;
+	const { timeoutMs, repeatable, ...request } = init;
 	let res: Response;
 	try {
-		res = await readFetch(url, request, () => timeoutSignal(timeoutMs));
+		res = await readFetch(url, request, () => timeoutSignal(timeoutMs), repeatable);
 	} catch (err) {
 		return { ok: false, status: 0, detail: `${upstream} is unreachable (${String(err)})` };
 	}
@@ -335,7 +367,7 @@ export async function readJSONDated<T>(
 	url: string,
 	schema: v.GenericSchema<unknown, T>,
 	upstream: string,
-	init: RequestInit = {},
+	init: ReadInit = {},
 ): Promise<ApiResult<{ body: T; date: string | null }>> {
 	let date: string | null = null;
 	const result = await readJSON(url, schema, upstream, init, (res) => {
@@ -353,11 +385,14 @@ export async function readBytes(
 	init: ReadInit = {},
 ): Promise<ApiResult<{ bytes: Uint8Array; etag: string | null; headers: Headers }>> {
 	let res: Response;
-	const { timeoutMs, ...request } = init;
+	const { timeoutMs, repeatable, ...request } = init;
 	const given = request.signal;
 	try {
-		res = await readFetch(url, request, () =>
-			given ? AbortSignal.any([timeoutSignal(timeoutMs), given]) : timeoutSignal(timeoutMs),
+		res = await readFetch(
+			url,
+			request,
+			() => (given ? AbortSignal.any([timeoutSignal(timeoutMs), given]) : timeoutSignal(timeoutMs)),
+			repeatable,
 		);
 	} catch (err) {
 		return { ok: false, status: 0, detail: `${upstream} is unreachable (${String(err)})` };

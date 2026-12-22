@@ -4,6 +4,8 @@
 	// move through it and Enter picks; it opens on the class picked last. Escape closes it, which for a region just drawn
 	// on a task with closed classes undoes the drawing (`controller.dismissPicker`). A press outside picks nothing and
 	// closes it the same way.
+	import { Input } from '@ui-kit/core/input';
+	import { Kbd } from '@ui-kit/core/kbd';
 	import { cn } from '@ui-kit/core/utils';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
@@ -84,7 +86,7 @@
 	></button>
 	<div
 		bind:this={box}
-		class="bg-popover text-popover-foreground absolute z-30 flex w-56 flex-col overflow-hidden rounded-lg border shadow-lg"
+		class="bg-popover text-popover-foreground absolute z-30 flex w-56 flex-col shadow-float overflow-hidden"
 		style:left={`${left}px`}
 		style:top={`${top}px`}
 		role="dialog"
@@ -92,10 +94,9 @@
 		data-testid="class-picker"
 	>
 		<div class="border-b p-1.5">
-			<input
-				bind:this={input}
+			<Input
+				bind:ref={input}
 				bind:value={controller.pickerQuery}
-				class="bg-background focus-visible:ring-ring h-7 w-full rounded-md border px-2 text-sm outline-none focus-visible:ring-2"
 				placeholder="Class: type, or press 1–9"
 				aria-label="Filter the classes"
 				aria-controls="class-picker-list"
@@ -114,7 +115,7 @@
 					role="option"
 					aria-selected={i === highlight}
 					class={cn(
-						'flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm',
+						'flex cursor-pointer items-center gap-2 px-2 py-1.5 text-sm',
 						i === highlight ? 'bg-accent text-accent-foreground' : 'hover:bg-muted',
 					)}
 					onpointerenter={() => (controller.pickerHighlight = i)}
@@ -124,13 +125,12 @@
 					}}
 				>
 					<span
-						class="size-3 shrink-0 rounded-sm"
+						class="size-3 shrink-0"
 						style:background-color={controller.classColour.get(c.name) ?? 'var(--muted-foreground)'}
 					></span>
 					<span class="min-w-0 flex-1 truncate">{c.name}</span>
 					{#if c.name === current}<span class="text-muted-foreground text-xs">current</span>{/if}
-					{#if key >= 1 && key <= 9}<kbd class="text-muted-foreground font-mono text-xs">{key}</kbd
-						>{/if}
+					{#if key >= 1 && key <= 9}<Kbd>{key}</Kbd>{/if}
 				</li>
 			{:else}
 				<li class="text-muted-foreground px-2 py-1.5 text-sm">

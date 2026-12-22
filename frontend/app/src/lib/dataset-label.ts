@@ -24,6 +24,39 @@ export function datasetName(id: string): string {
 export function readableName(id: string, tables: readonly string[] = []): string {
 	const last = datasetParts(id).namespace?.split('$').at(-1);
 	if (!last) return tables.length > 0 ? [...tables].sort().join(', ') : 'The root';
-	const words = last.replaceAll(/[_-]+/g, ' ').trim();
-	return words === '' ? last : words.charAt(0).toUpperCase() + words.slice(1);
+	return inWords(last);
+}
+
+function inWords(part: string): string {
+	const words = part.replaceAll(/[_-]+/g, ' ').trim();
+	return words === '' ? part : words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** What tells apart the datasets of `listed` that share a {@link readableName}, in words, by id: the namespace above,
+ *  or as much of the way above it as no other of that name has ("Workbench demo / Demo"), the source's name last. One
+ *  whose name is its own is not in it. */
+export function toldApart(
+	listed: readonly { id: string; tables: readonly string[] }[],
+): Map<string, string> {
+	const byName = Map.groupBy(listed, ({ id, tables }) => readableName(id, tables));
+	const out = new Map<string, string>();
+	for (const same of byName.values()) {
+		if (same.length < 2) continue;
+		const ways = same.map(({ id }) => {
+			const { source, namespace } = datasetParts(id);
+			const above = namespace?.split('$').slice(0, -1) ?? [];
+			return { id, way: [...(source === null ? [] : [source]), ...above].map(inWords) };
+		});
+		for (const { id, way } of ways) {
+			const upTo = (steps: number, of: string[]): string => of.slice(-steps).join(' / ');
+			let steps = 1;
+			while (
+				steps < way.length &&
+				ways.some((other) => other.id !== id && upTo(steps, other.way) === upTo(steps, way))
+			)
+				steps++;
+			if (way.length > 0) out.set(id, upTo(steps, way));
+		}
+	}
+	return out;
 }

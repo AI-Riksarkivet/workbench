@@ -3,8 +3,7 @@
 	// time · who · count), and any past save's rows diffed against the current ones. Opt-in (an extra fetch),
 	// lazy-loaded. The reads are `#lib/api/annotations.api.ts`'s and the diff `@workbench/labeling/history`'s; this is
 	// the view.
-	import { ChevronDown, ChevronRight, History } from '@lucide/svelte';
-	import { cn } from '@ui-kit/core/utils';
+	import { ListRow } from '@ui-kit/core/list-row';
 	import {
 		diffSignatures,
 		type AnnotationVersion,
@@ -12,17 +11,19 @@
 	} from '@workbench/labeling/history';
 	import { fetchVersions, fetchVersionSignatures } from '#lib/api/annotations.api.ts';
 	import { shortPrincipal } from '#lib/projects/people.ts';
+	import { formatDateTime } from '#lib/dates.ts';
+	import SidebarSection from './SidebarSection.svelte';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
-	let collapsed = $state(true);
+	let open = $state(false);
 	/** The kept saves, read while the panel is open and again after each save that lands: a list read once would keep
 	 *  naming an older save "current". */
 	const history = $derived.by((): Promise<AnnotationVersion[]> | null => {
 		void controller.lastSavedAt;
 		const url = controller.annotationsUrl;
-		return collapsed || !url ? null : fetchVersions(url);
+		return !open || !url ? null : fetchVersions(url);
 	});
 	let selected = $state<number | null>(null);
 	let diff = $state<RowDiff | null>(null);
@@ -53,76 +54,57 @@
 			if (selected === v) diffing = false;
 		}
 	}
-
-	// "2026-07-20T23:50:10.926427" → "23:50:10"
-	const timeOf = (ts: string): string => ts.split('T')[1]?.slice(0, 8) ?? ts;
 </script>
 
-<section class="border-border border-t" data-testid="version-history">
-	<button
-		class="text-muted-foreground hover:text-foreground flex w-full items-center gap-1.5 px-3 py-2 text-xs transition-colors"
-		aria-expanded={!collapsed}
-		onclick={() => (collapsed = !collapsed)}
-	>
-		{#if collapsed}<ChevronRight class="size-3.5" />{:else}<ChevronDown class="size-3.5" />{/if}
-		<History class="size-3.5" />
-		History
-	</button>
-
-	{#if !collapsed}
-		<div class="flex flex-col gap-0.5 px-3 pb-3">
-			{#await history}
-				<p class="text-muted-foreground text-xs">Loading history…</p>
-			{:then versions}
-				{#if !versions || versions.length === 0}
-					<p class="text-muted-foreground text-xs">No saves of this item yet.</p>
-				{:else}
-					{#each versions as v, i (v.version)}
-						<button
-							class={cn(
-								'hover:bg-muted/50 flex items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors',
-								selected === v.version && 'bg-primary/10 ring-primary/40 ring-1',
-							)}
-							title="Compare this save against the current rows"
-							onclick={() => compare(v.version)}
-						>
-							<span class="w-8 shrink-0 font-mono text-xs tabular-nums">v{v.version}</span>
-							<span class="text-muted-foreground flex-1 truncate font-mono text-xs">
-								{timeOf(v.timestamp)}{i === 0 ? ' · current' : ''}
-							</span>
-							<span class="text-muted-foreground max-w-24 truncate text-xs" title={v.author}>
-								{v.authorName ?? shortPrincipal(v.author)}
-							</span>
-							<span
-								class="text-muted-foreground text-xs tabular-nums"
-								title="annotations at this version"
+<SidebarSection title="History" bind:open data-testid="version-history">
+	<div class="flex flex-col pb-2 *:[p]:px-3">
+		{#await history}
+			<p class="text-muted-foreground text-xs">Loading history…</p>
+		{:then versions}
+			{#if !versions || versions.length === 0}
+				<p class="text-muted-foreground text-xs">No saves of this item yet.</p>
+			{:else}
+				{#each versions as v, i (v.version)}
+					<ListRow
+						label={v.authorName ?? shortPrincipal(v.author)}
+						description="{formatDateTime(v.timestamp)}{i === 0 ? ' · current' : ''}"
+						selection="pressed"
+						selected={selected === v.version}
+						class="py-1.5"
+						title="Saved by {v.author}: compare it with the work as it is"
+						onclick={() => compare(v.version)}
+					>
+						{#snippet leading()}
+							<span class="text-muted-foreground w-7 font-mono text-xs tabular-nums"
+								>v{v.version}</span
 							>
-								{v.count}
-							</span>
-						</button>
-						{#if selected === v.version}
-							<!-- Diff counters speak the same semantic tokens as the status dots:
+						{/snippet}
+						{#snippet trailing()}
+							<span class="tabular-nums" title="annotations at this version"> {v.count}</span>
+						{/snippet}
+					</ListRow>
+					{#if selected === v.version}
+						<!-- Diff counters speak the same semantic tokens as the status dots:
 						     success/destructive/warning, not a bespoke emerald-rose-amber trio. -->
-							<div class="text-muted-foreground px-2 pb-1 text-xs">
-								{#if diffing}
-									comparing…
-								{:else if diffError}
-									<span class="text-destructive">compare failed: {diffError}</span>
-								{:else if diff}
-									vs current:
-									<span class="text-success">+{diff.added.length}</span>
-									<span class="text-destructive">−{diff.removed.length}</span>
-									<span class="text-warning">~{diff.changed.length}</span>
-								{/if}
-							</div>
-						{/if}
-					{/each}
-				{/if}
-			{:catch e}
-				<p class="text-destructive text-xs">
-					{e instanceof Error ? e.message : 'failed to load history'}
-				</p>
-			{/await}
-		</div>
-	{/if}
-</section>
+						<div class="text-muted-foreground pr-3 pb-1.5 pl-13 text-xs">
+							{#if diffing}
+								comparing…
+							{:else if diffError}
+								<span class="text-destructive">compare failed: {diffError}</span>
+							{:else if diff}
+								vs current:
+								<span class="text-success">+{diff.added.length}</span>
+								<span class="text-destructive">−{diff.removed.length}</span>
+								<span class="text-warning">~{diff.changed.length}</span>
+							{/if}
+						</div>
+					{/if}
+				{/each}
+			{/if}
+		{:catch e}
+			<p class="text-destructive text-xs">
+				{e instanceof Error ? e.message : 'failed to load history'}
+			</p>
+		{/await}
+	</div>
+</SidebarSection>

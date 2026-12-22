@@ -24,8 +24,8 @@
 	import * as ToggleGroup from '@ui-kit/core/toggle-group';
 	import { datasetSummary, fetchDatasets, type SourceListing } from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
-	import { datasetParts } from '#lib/dataset-label.ts';
-	import { failureText } from '#lib/failure.ts';
+	import { datasetParts, toldApart } from '#lib/dataset-label.ts';
+	import { failureText, isPassing } from '#lib/failure.ts';
 	import DatasetCard from '#lib/gallery/DatasetCard.svelte';
 	import {
 		EVERYTHING,
@@ -84,14 +84,23 @@
 	);
 	const byId = $derived(new Map(listed.map((d) => [d.id, d])));
 	const factsOf = (id: string) => byId.get(id)?.facts ?? reads.get(id)?.current?.facts ?? null;
-	function unopenableOf(id: string): string | null {
+	const unopenableOf = (id: string): string | null =>
+		byId.get(id)?.unopenable ?? reads.get(id)?.current?.unopenable ?? null;
+	/** A read that was not answered, which is the viewer's word on nothing: said as it is, with the way to ask again. */
+	function unreadOf(id: string) {
 		const read = reads.get(id);
-		return (
-			byId.get(id)?.unopenable ??
-			read?.current?.unopenable ??
-			(read?.error && !read.current ? failureText(read.error) : null)
-		);
+		if (!read?.error || read.current) return null;
+		return {
+			why: failureText(read.error),
+			passing: isPassing(read.error),
+			asking: read.loading,
+			again: () => read.refresh().catch(() => {}),
+		};
 	}
+	const unread = $derived(listed.filter((d) => unreadOf(d.id) !== null));
+	const readAgain = (): void => {
+		for (const { id } of unread) void unreadOf(id)?.again();
+	};
 
 	// WHAT IS ASKED is the address's (`?q=`, `kind=`, `source=`, `sort=`), so a link, a reload and Back show the same
 	// shelves; it is written in place as it changes, so a word typed is no step of the history.
@@ -284,7 +293,7 @@
 					value={query.q}
 					onValueChange={(q) => ask({ q })}
 				/>
-				{#if kinds.length > 1}
+				{#if kinds.length > 1 || (kinds.length > 0 && unread.length > 0)}
 					<ToggleGroup.Root
 						label="Kind"
 						value={query.kind ?? 'all'}
@@ -300,6 +309,12 @@
 							>
 						{/each}
 					</ToggleGroup.Root>
+				{/if}
+				{#if unread.length > 0}
+					<!-- What the kinds beside it leave out: nobody knows yet what these are. -->
+					<Button variant="ghost" size="sm" title="Read them again" onclick={readAgain}
+						>{unread.length} not read yet</Button
+					>
 				{/if}
 				{#if sources.length > 1}
 					<Select
@@ -347,6 +362,7 @@
 
 			{#each shown as { source, datasets: held } (source.name)}
 				{@const why = cutOf(source)}
+				{@const apart = toldApart(source.datasets)}
 				<section class="flex flex-col gap-3" aria-labelledby="source-{source.name}">
 					<header class="flex items-baseline gap-2.5">
 						<h2 id="source-{source.name}" class="text-base">{source.title || source.name}</h2>
@@ -396,8 +412,10 @@
 									{dataset}
 									{view}
 									href={pageOf(dataset.id)}
+									apart={apart.get(dataset.id)}
 									facts={factsOf(dataset.id)}
 									unopenable={unopenableOf(dataset.id)}
+									unread={unreadOf(dataset.id)}
 								/>
 							{/each}
 						</ul>

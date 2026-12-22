@@ -18,6 +18,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { Kbd } from '@ui-kit/core/kbd';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { ResizableSplit } from '@ui-kit/core/resizable-split';
 	import { cn } from '@ui-kit/core/utils';
@@ -515,6 +516,10 @@
 			return;
 		}
 		if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+		// An open list's keys are its own (its arrows, the letters that pick an option); a closed select's, and a switch's
+		// between a few choices, only the arrows, so B draws a box right after a grouping was picked.
+		if (el?.closest('[role="combobox"][aria-expanded="true"], [role="listbox"]')) return;
+		if (e.key.startsWith('Arrow') && el?.closest('[role="combobox"], [role="radiogroup"]')) return;
 		const k = e.key.toLowerCase();
 		// Shift+A, Shift+F and Shift+R judge the whole item (the side panel's review keys, `REVIEW_KEYS`), not one annotation.
 		if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && REVIEW_KEYS[k]) return;
@@ -782,6 +787,15 @@
 	</div>
 {/snippet}
 
+<!-- The keys of one line of the list, each way to press it a cap of its own. -->
+{#snippet keys(said: string)}
+	<span class="flex flex-wrap gap-1">
+		{#each said.split(' · ') as one (one)}
+			<Kbd class="text-foreground">{one}</Kbd>
+		{/each}
+	</span>
+{/snippet}
+
 {#snippet taskPanel()}
 	<TaskPanel
 		{controller}
@@ -833,7 +847,7 @@
 </div>
 
 <Dialog.Root bind:open={helpOpen}>
-	<Dialog.Content class="sm:max-w-lg" data-testid="canvas-keys-help">
+	<Dialog.Content class="sm:max-w-2xl" data-testid="canvas-keys-help">
 		<Dialog.Title>Canvas keys</Dialog.Title>
 		{#if media.kind === 'audio' || media.kind === 'video'}
 			<p class="text-muted-foreground text-sm" data-testid="keys-rule">
@@ -843,65 +857,67 @@
 					: ''}
 			</p>
 		{/if}
-		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+		<dl
+			class="grid max-h-[70vh] grid-cols-[auto_1fr] items-baseline gap-x-5 gap-y-2 overflow-y-auto pr-2 text-sm [&>dd]:text-muted-foreground"
+		>
 			{#if media.kind === 'image' || media.kind === 'text'}
-				<dt class="font-mono">←↑↓→</dt>
+				<dt>{@render keys('←↑↓→')}</dt>
 				<dd>Move the cursor on the canvas (Shift: ten steps); with Pan, move the view</dd>
-				<dt class="font-mono">Space</dt>
+				<dt>{@render keys('Space')}</dt>
 				<dd>Press at the cursor: a click tool's click; a drag tool's stroke starts and ends</dd>
 			{/if}
-			<dt class="font-mono">Enter · Esc · ⌫</dt>
+			<dt>{@render keys('Enter · Esc · ⌫')}</dt>
 			<dd>Finish a polygon · cancel the stroke · undo its last vertex</dd>
 			{#if media.kind === 'image' || media.kind === 'text'}
-				<dt class="font-mono">+ · − · 0</dt>
+				<dt>{@render keys('+ · − · 0')}</dt>
 				<dd>Zoom in · zoom out · fit the picture</dd>
 			{/if}
 			{#each TOOL_DEFS as t (t.tool)}
 				{#if !(media.kind !== 'image' && TIME_LETTERS.has(t.key.toLowerCase()))}
-					<dt class="font-mono">{t.key}</dt>
+					<dt>{@render keys(t.key)}</dt>
 					<dd>{t.label}</dd>
 				{/if}
 			{/each}
 			{#if media.kind === 'audio' || media.kind === 'video'}
 				{@const timeKind = media.kind}
 				{#each TIME_KEYS.filter((k) => timeKind === 'video' || !k.video) as k (k.keys)}
-					<dt class="font-mono">{k.keys}</dt>
+					<dt>{@render keys(k.keys)}</dt>
 					<dd>{timeKeyDoes(k, timeKind)}</dd>
 				{/each}
 			{/if}
-			<dt class="font-mono">1 – 9</dt>
+			<dt>{@render keys('1 – 9')}</dt>
 			<dd>
 				Give the selected region the task's first nine classes (nothing selected: the next region's)
 			</dd>
 			{#if media.kind === 'text' || lane.length > 0}
-				<dt class="font-mono">Select text · Enter</dt>
+				<dt>{@render keys('Select text · Enter')}</dt>
 				<dd>
 					Mark the selected text as a span and pick its class; a digit gives it that class at once
 				</dd>
-				<dt class="font-mono">Alt+← → · Alt+Shift+← →</dt>
+				<dt>{@render keys('Alt+← → · Alt+Shift+← →')}</dt>
 				<dd>Move the selected span's end · its start</dd>
-				<dt class="font-mono">✎ · Enter · Shift+Enter</dt>
+				<dt>{@render keys('✎ · Enter · Shift+Enter')}</dt>
 				<dd>Correct a line's text · apply it · a new line in it</dd>
 			{/if}
-			<dt class="font-mono">C</dt>
+			<dt>{@render keys('C')}</dt>
 			<dd>Open the class picker on the selected region</dd>
-			<dt class="font-mono">Del</dt>
+			<dt>{@render keys('Del')}</dt>
 			<dd>Delete the selected annotation</dd>
-			<dt class="font-mono">A · R</dt>
+			<dt>{@render keys('A · R')}</dt>
 			<dd>Accept · reject the selected annotation, and go to the next</dd>
-			<dt class="font-mono">Alt+A · Alt+R</dt>
+			<dt>{@render keys('Alt+A · Alt+R')}</dt>
 			<dd>Keep · remove every proposal on the item, as one action</dd>
-			<dt class="font-mono">Shift+A · Shift+F · Shift+R</dt>
+			<dt>{@render keys('Shift+A · Shift+F · Shift+R')}</dt>
 			<dd>Reviewing: accept the item · accept it with your fixes · send it back with a note</dd>
-			<dt class="font-mono">Page Up · Page Down</dt>
+			<dt>{@render keys('Page Up · Page Down')}</dt>
 			<dd>The previous · next item of the walk you are on</dd>
-			<dt class="font-mono">J · K · ↓ ↑</dt>
+			<dt>{@render keys('J · K · ↓ ↑')}</dt>
 			<dd>Next · previous annotation</dd>
-			<dt class="font-mono">Ctrl+Z · Ctrl+Shift+Z or Ctrl+Y</dt>
+			<dt>{@render keys('Ctrl+Z · Ctrl+Shift+Z or Ctrl+Y')}</dt>
 			<dd>Undo · redo</dd>
-			<dt class="font-mono">Ctrl+S</dt>
+			<dt>{@render keys('Ctrl+S')}</dt>
 			<dd>Save</dd>
-			<dt class="font-mono">?</dt>
+			<dt>{@render keys('?')}</dt>
 			<dd>This list</dd>
 		</dl>
 	</Dialog.Content>

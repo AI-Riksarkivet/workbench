@@ -217,13 +217,13 @@ test('the queue offers the canvas’s events, claim, submit and fix & accept, an
 		await expect(await step(row(page, key), name)).toBeVisible();
 		await page.keyboard.press('Escape');
 	}
-	// The item the reader holds opens to annotate; one nobody holds opens to view.
+	// The item the reader holds opens to annotate, by a link; one nobody holds is claimed first.
 	await expect(
 		row(page, 'letter-001/1').getByRole('link', { name: `Annotate ${NAMES['letter-001/1']}` }),
 	).toHaveAttribute('href', '/projects/letters/tasks/letters-t2?project=letters');
 	await expect(
-		row(page, 'letter-001/0').getByRole('link', { name: `View ${NAMES['letter-001/0']}` }),
-	).toHaveAttribute('href', '/projects/letters/tasks/letters-t1?project=letters');
+		row(page, 'letter-001/0').getByRole('button', { name: `Annotate ${NAMES['letter-001/0']}` }),
+	).toBeVisible();
 	// An action on one item says what was done, naming it.
 	await (await step(row(page, 'letter-001/1'), /^Submit/)).click();
 	await expect(outcome(page)).toContainText(`Submitted for review: ${NAMES['letter-001/1']}.`);
@@ -250,9 +250,9 @@ test('the items table shows each item’s picture, and leaves out a column and a
 		'Sent',
 		'Actions',
 	]);
-	const states = page.getByRole('group', { name: 'Filter by state' }).getByRole('button');
-	await expect(states).toHaveCount(1);
-	await expect(states).toHaveAccessibleName('Unassigned 1050');
+	// One state leaves nothing to filter by: it is said in words.
+	await expect(page.getByTestId('queue-filter')).toContainText('1,050 items, all unassigned');
+	await expect(page.getByRole('group', { name: 'Filter by state' })).toHaveCount(0);
 });
 
 test('an annotator is offered no review of others’ work', async ({ page, context }) => {
@@ -1113,6 +1113,7 @@ test('select all matching reads the filter a page at a time up to its cap and sa
 	);
 	expect(offsets).toEqual(['0', '200', '400', '600', '800']);
 	await page.getByTestId('select-clear').click();
+	await page.getByRole('button', { name: 'Filter by date: any date' }).click();
 	await page.getByLabel('Which date the range reads').click();
 	await expect(page.getByRole('option', { name: 'Sent' })).toBeVisible();
 	// The date field and both ends of the range are changed in one task, each before the navigation the one before it
@@ -1141,6 +1142,22 @@ test('select all matching reads the filter a page at a time up to its cap and sa
 	});
 	await expect(page).toHaveURL(/date=sent&since=2026-11-01&until=2026-11-01/);
 	await expect(page.getByTestId('filter-count')).toHaveText(/^50 of 1,050\s+items match\./);
+});
+
+test('Annotate on an item nobody holds claims it and opens it on the canvas, ready to edit', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.goto('/projects/letters');
+
+	await row(page, 'letter-001/0')
+		.getByRole('button', { name: `Annotate ${NAMES['letter-001/0']}` })
+		.click();
+
+	await expect(page).toHaveURL(/\/projects\/letters\/tasks\/letters-t1/);
+	await expect(page.getByTestId('task-panel-title')).toHaveText('Labeling');
+	await expect(page.getByTestId('canvas-read-only')).toHaveCount(0);
 });
 
 test('a bulk assign over the items a filter matches assigns each one to the person named', async ({
@@ -4102,6 +4119,10 @@ for (const trigger of ['a request', 'the tab coming back'] as const)
 		await page.goto(trigger === 'a request' ? '/projects/sorting?tab=label' : '/datasets');
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 		await expect(page.getByTestId('session-prompt')).toHaveCount(0);
+
+		// The project is read before the session ends, or the page would have no screens to go to.
+		if (trigger === 'a request')
+			await expect(page.getByRole('list', { name: 'Screens' })).toBeVisible();
 
 		// A tab the browser held in the background: its clock moved on, its expiry timer did not run.
 		await page.clock.setSystemTime(Date.now() + 2 * 3600_000);

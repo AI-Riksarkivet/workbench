@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { User, UserManager, WebStorageStateStore, InMemoryWebStorage } from 'oidc-client-ts';
 import { MemoryDPoPStore, sessionSigner } from '../auth.svelte.ts';
-import { authorizedFetch, htuOf, readJSON, setSigner, writeJSON } from './client.ts';
+import { authorizedFetch, htuOf, readJSON, setSigner, writeJSON, type ReadInit } from './client.ts';
 import { WriteKey } from '../write-key.svelte.ts';
 import * as v from 'valibot';
 
@@ -206,5 +206,80 @@ describe('a read', () => {
 		await vi.advanceTimersByTimeAsync(9_000);
 
 		expect((await read).ok).toBe(ok);
+	});
+
+	/** A door whose sends meet each of `outcomes` in turn, a dropped connection or an answer, the last one again. */
+	function meeting(...outcomes: ('dropped' | (() => Response))[]): ReturnType<typeof vi.fn> {
+		let n = 0;
+		const door = vi.fn(async () => {
+			const met = outcomes[Math.min(n++, outcomes.length - 1)]!;
+			if (met === 'dropped') throw new TypeError('Failed to fetch');
+			return met();
+		});
+		vi.stubGlobal('fetch', door);
+		return door;
+	}
+	const built = () => Response.json({ built: true });
+	const gateway = (status: number) => () => new Response('upstream connect error', { status });
+	const own = (status: number) => () =>
+		new Response(JSON.stringify({ detail: 'the catalog refused' }), {
+			status,
+			headers: { 'content-type': 'application/problem+json' },
+		});
+	const ask = (init: ReadInit = {}) =>
+		readJSON(`${ORIGIN}/api/viewer/x`, v.object({ built: v.boolean() }), 'the viewer', init);
+
+	it.each([
+		{ name: 'a dropped connection', met: 'dropped' as const },
+		{
+			name: 'a dropped connection on a POST that changes nothing',
+			met: 'dropped' as const,
+			init: { method: 'POST', body: '{}', repeatable: true },
+		},
+		{ name: "a gateway's 502", met: gateway(502) },
+		{ name: "a gateway's 503", met: gateway(503) },
+		{ name: "a gateway's 504", met: gateway(504) },
+	])(
+		'that met $name is asked again, and answers',
+		async ({ met, init }: { met: 'dropped' | (() => Response); init?: ReadInit }) => {
+			const door = meeting(met, met, built);
+
+			const read = ask(init);
+			await vi.advanceTimersByTimeAsync(10_000);
+
+			expect(await read).toEqual({ ok: true, data: { built: true } });
+			expect(door).toHaveBeenCalledTimes(3);
+		},
+	);
+
+	it('that no one answers is given up after its fourth ask, each wait longer than the last', async () => {
+		const at: number[] = [];
+		const door = meeting('dropped');
+		door.mockImplementation(async () => {
+			at.push(Date.now());
+			throw new TypeError('Failed to fetch');
+		});
+
+		const read = ask();
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		expect(await read).toMatchObject({ ok: false, status: 0 });
+		const waits = at.slice(1).map((t, i) => t - at[i]!);
+		expect(waits).toHaveLength(3);
+		expect(waits).toEqual([...waits].sort((a, b) => a - b));
+	});
+
+	it.each([
+		{ name: "a service's own 502", met: own(502), init: {} },
+		{ name: "a service's own 503 naming no time", met: own(503), init: {} },
+		{ name: 'a dropped POST', met: 'dropped' as const, init: { method: 'POST', body: '{}' } },
+	])('is asked once for $name', async ({ met, init }) => {
+		const door = meeting(met);
+
+		const read = ask(init);
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		expect((await read).ok).toBe(false);
+		expect(door).toHaveBeenCalledTimes(1);
 	});
 });

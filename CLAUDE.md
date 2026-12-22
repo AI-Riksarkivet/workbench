@@ -149,7 +149,10 @@ lakehouse only through what rask publishes, the way any outside tool would:
   key, it is a 503 with Retry-After (the
   sooner of the pace, the periodic read and the retry of a failed forced read, at most 30 s), so a forged `kid` ends
   nobody's session. The app sends a read that met such a 503 again after its Retry-After (`#lib/api/client.ts`, at
-  most 3 times and 30 s in all; never a write), and answers any 401 that challenges the session (`WWW-Authenticate`:
+  most 3 times and 30 s in all; never a write), as it does a GET, or a POST that only reads (`repeatable`), whose
+  connection was dropped or that a gateway answered in the service's place (a 502, 503 or 504 that is no JSON, since
+  every service answers its failures as problem+json), after 0.5, 1.5 and 3.5 s; a service's own failure and a timeout
+  stand at once. It answers any 401 that challenges the session (`WWW-Authenticate`:
   the door's own, and the delegation's "the session must be renewed") with ONE prompt to sign in again that comes back
   to the same address (`#lib/reauth.svelte.ts`, the shell's session prompt), the page behind it keeping what its reads
   had answered (`#lib/reads.svelte.ts`: a read the session was refused for leaves an answer it held), never a 403, a
@@ -622,9 +625,14 @@ Two language-pure planes, as in rask; never blur them.
     The datasets page (`/datasets`, `#lib/gallery`) is a gallery: under each
     source a card per dataset with a cover (three of its documents' thumbnails where its descriptor declares them, a plain
     table's tables as bars as long as their rows, else its kind drawn; what a cover costs is `docs/design/data-path.md`
-    §1.6), its name in words (`readableName`, `#lib/dataset-label.ts`) over its full id, its amounts, and an icon for each
+    §1.6), its name in words (`readableName`, `#lib/dataset-label.ts`; two of one name are told apart by the namespace above each, `toldApart`, here
+    and in the Ctrl+K palette) over its full id, its amounts, and an icon for each
     thing it can show; or lines, kept in the browser. It is searched and narrowed by kind and source in the address
-    (`?q=`, `kind=`, `source=`, `sort=`), the kind being the list's own fact (`ListedFacts.shown`). A source not shown in
+    (`?q=`, `kind=`, `source=`, `sort=`), the kind being the list's own fact (`ListedFacts.shown`). Only the viewer's own `unopenable` says a dataset cannot be
+    opened: one whose summary was not answered is "not read yet", asked again by its card a few times and on Try again,
+    and counted beside the kinds, which stand on what is known. A picture whose bytes did not come is loaded again a few
+    times behind what stands in for it (`#lib/picture-tries.svelte.ts`), as its link is asked for again
+    (`#lib/api/media-links.svelte.ts`). A source not shown in
     full says why on its own shelf with Try again; what is wrong with a dataset is one mark on its card, whose words offer
     who may describe it to do so again (asked of the annotator only once they are open). The annotator's project plane
     is `/projects` and `/projects/[project]` (`#lib/projects`, its calls `#lib/api/projects.api.ts`). A project's page is
@@ -632,7 +640,7 @@ Two language-pure planes, as in rask; never blur them.
     manager, `DataManager.svelte`: the annotator filters by state, holder, submitter, reviewer, class, dataset and date,
     sorts and pages a project's items in Postgres, `GET /projects/{id}/tasks` with `annotator.state.task_query` over
     columns `schema.sql` generates from each task's document, answering the page, how many match, each state's count and
-    each person's part; a column no item of the page fills, and a state no item is in, is left out; a row opens the item beside the table when pressed, its one visible act opens the canvas and the rest are in its menu, Remove last and after a yes; who does the work is the People sheet; the bulk actions fire one gated event per item), Label (the bulk-labeling grid, `LabelGrid.svelte`,
+    each person's part; a column no item of the page fills, and a state no item is in, is left out, a project whose items all stand in one state saying so in words; a row opens the item beside the table when pressed, its one visible act is the reader's work on it (Annotate, which claims an item nobody holds and opens it; Review; else View), and the rest are in its menu, Remove last and after a yes; who does the work is the People sheet; the bulk actions fire one gated event per item), Label (the bulk-labeling grid, `LabelGrid.svelte`,
     `label-grid.ts`, `label-run.ts`: the items open to the reader's labeling, `open_to`, or for a reviewer the work
     waiting for them, each with its work, `include=work`, its draft's revision and whole-item tags, each saying whether it
     carries more than its class or is a model's proposal (and then which model, version and score made it, `proposed_by`), from a generated `drafts.work_tags` column; the classes drawn

@@ -37,11 +37,21 @@
 	import { DateRangePicker } from '@ui-kit/core/date-range-picker';
 	import { HoldToConfirm } from '@ui-kit/core/hold-to-confirm';
 	import { Input } from '@ui-kit/core/input';
+	import * as Popover from '@ui-kit/core/popover';
 	import { ResizableSplit } from '@ui-kit/core/resizable-split';
 	import { Select } from '@ui-kit/core/select';
 	import { Skeleton } from '@ui-kit/core/skeleton';
 	import { StateStrip } from '@ui-kit/core/state-strip';
-	import { CircleAlert, Ellipsis, Inbox, LayoutGrid, Rows3, SearchX, Users } from '@lucide/svelte';
+	import {
+		CalendarDays,
+		CircleAlert,
+		Ellipsis,
+		Inbox,
+		LayoutGrid,
+		Rows3,
+		SearchX,
+		Users,
+	} from '@lucide/svelte';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import * as Empty from '@ui-kit/core/empty';
 	import * as Sheet from '@ui-kit/core/sheet';
@@ -208,8 +218,32 @@
 	function canvasHref(task: TaskDetail): string {
 		return link(taskCanvasHref(task, projectId));
 	}
-	function canvasVerb(task: TaskDetail): 'Annotate' | 'View' {
-		return readOnlyReason(task, permissions, me) === null ? 'Annotate' : 'View';
+	/** What opening the item is, to this reader now: the work they may do on it, or a look at it. */
+	function canvasVerb(task: TaskDetail): 'Annotate' | 'Review' | 'View' {
+		if (readOnlyReason(task, permissions, me) !== null) return 'View';
+		return task.state === 'in_review' ? 'Review' : 'Annotate';
+	}
+	/** An item nobody holds that this reader may take: annotating it is claiming it, then opening it. */
+	const claimable = (task: TaskDetail): boolean =>
+		task.legal_events.some((e) => e.event === 'claim');
+	function look(task: TaskDetail): void {
+		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- `link` resolves the path
+		void goto(canvasHref(task));
+	}
+	async function annotate(task: TaskDetail): Promise<void> {
+		if (busy) return;
+		busy = `${task.task_id}:claim`;
+		refusal = null;
+		const result = await fireTaskEvent({ taskId: task.task_id, event: 'claim' });
+		busy = null;
+		if (result.ok) {
+			// oxlint-disable-next-line svelte/no-navigation-without-resolve -- `link` resolves the path
+			await goto(canvasHref(task));
+			return;
+		}
+		// Someone else took it first, most likely: the table is read again behind the reason.
+		refusal = result.detail;
+		refresh();
 	}
 
 	const tasks = $derived(listing?.details ?? []);
@@ -658,6 +692,18 @@
 			tone: STATE_TONES[state],
 		})).filter((item) => item.count > 0 || query.states.includes(item.value)),
 	);
+	/** Whether the project's items were seen to stand in more than one state, or in one: the filters may leave one state
+	 *  of several, which says nothing of the project. */
+	let mixed: boolean | null = null;
+	/** Every item in one state, in words; null while they stand in several, or a state is asked for. */
+	const alike = $derived.by((): string | null => {
+		if (stateItems.length > 1) mixed = true;
+		else if (listing && !filtering(query)) mixed = false;
+		const only = stateItems[0];
+		if (mixed !== false || !only || !listing || query.states.length > 0) return null;
+		const n = listing.total;
+		return `${n.toLocaleString()} ${n === 1 ? rows.slice(0, -1) + ',' : rows + ', all'} ${only.label.toLowerCase()}`;
+	});
 	let peopleOpen = $state(false);
 	const DATE_LABELS: Record<(typeof DATE_FIELDS)[number], string> = {
 		updated: 'Last moved',
@@ -665,6 +711,20 @@
 		submitted: 'Submitted',
 		reviewed: 'Reviewed',
 	};
+	/** The dates asked for, in words; null for any. */
+	const dated = $derived.by((): string | null => {
+		const { since, until } = query;
+		if (since === null && until === null) return null;
+		const between =
+			since === null
+				? `until ${day(until)}`
+				: until === null
+					? `from ${day(since)}`
+					: since === until
+						? day(since)
+						: `${day(since)} – ${day(until)}`;
+		return `${DATE_LABELS[query.date]} ${between}`;
+	});
 </script>
 
 {#snippet itemCell(task: TaskDetail)}
@@ -745,7 +805,7 @@
 		{@const latest = notes.at(-1)}
 		<span class="flex flex-col text-xs">
 			<span class="whitespace-nowrap"
-				>{VERDICTS[task.review_action ?? ''] ?? task.review_action} by</span
+				>{VERDICTS[task.review_action ?? ''] ?? task.review_action ?? 'Reviewed'} by</span
 			>
 			<span class="whitespace-nowrap"><PersonName principal={task.reviewed_by} {people} /></span>
 		</span>
@@ -803,15 +863,30 @@
 	{@const events = rowEvents(task)}
 	<!-- The row's one main act is to open the item; everything else is in its menu, what takes it away last and set apart. -->
 	<div class="ml-auto flex items-center justify-end gap-1 whitespace-nowrap">
-		<Button
-			variant="ghost"
-			size="sm"
-			href={canvasHref(task)}
-			aria-label="{canvasVerb(task)} {called(task)}"
-			title="{canvasVerb(task)}: open this item on the labeling canvas"
-		>
-			{canvasVerb(task)}
-		</Button>
+		{#if claimable(task)}
+			<Button
+				variant="ghost"
+				size="sm"
+				class="text-foreground"
+				disabled={busy !== null}
+				aria-label="Annotate {called(task)}"
+				title="Claim this item and open it on the labeling canvas"
+				onclick={() => void annotate(task)}
+			>
+				Annotate
+			</Button>
+		{:else}
+			<Button
+				variant="ghost"
+				size="sm"
+				class={canvasVerb(task) === 'View' ? undefined : 'text-foreground'}
+				href={canvasHref(task)}
+				aria-label="{canvasVerb(task)} {called(task)}"
+				title="{canvasVerb(task)}: open this item on the labeling canvas"
+			>
+				{canvasVerb(task)}
+			</Button>
+		{/if}
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger>
 				{#snippet child({ props })}
@@ -830,6 +905,9 @@
 			<DropdownMenu.Content align="end" class="min-w-48">
 				<DropdownMenu.Item onSelect={() => openQuick(task)}>Look beside the table</DropdownMenu.Item
 				>
+				{#if claimable(task)}
+					<DropdownMenu.Item onSelect={() => look(task)}>View on the canvas</DropdownMenu.Item>
+				{/if}
 				{#if assignable || events.length > 0 || task.state === 'claimed'}
 					<DropdownMenu.Separator />
 				{/if}
@@ -896,37 +974,47 @@
 	</div>
 {/snippet}
 
+{#snippet shownAs()}
+	<div class="ml-auto flex shrink-0 items-center gap-2">
+		{#if contributors.length > 0}
+			<Button variant="ghost" size="sm" onclick={() => (peopleOpen = true)}>
+				<Users class="size-3.5" /> People
+				<span class="text-xs tabular-nums">{contributors.length}</span>
+			</Button>
+		{/if}
+		<ToggleGroup.Root label="Show as" value={view} onValueChange={setView}>
+			<ToggleGroup.Item value="list" aria-label="List" title="List"><Rows3 /></ToggleGroup.Item>
+			<ToggleGroup.Item value="grid" aria-label="Pictures" title="Pictures"
+				><LayoutGrid /></ToggleGroup.Item
+			>
+		</ToggleGroup.Root>
+	</div>
+{/snippet}
+
 {#snippet filters()}
 	<div class="flex flex-col gap-3" data-testid="queue-filter">
-		<div class="flex items-center gap-2">
-			<!-- Each state with how many items it holds under the other filters: where the work sits, and the filter by state.
-		     The pressed states are the address's (`?state=`), so a link, a reload and Back press the same ones. -->
-			{#if !listing}<Skeleton class="h-8 w-64" />{/if}
-			<StateStrip
-				label="Filter by state"
-				size="sm"
-				class="-ml-2.5"
-				items={stateItems}
-				pressed={[...query.states]}
-				onPressedChange={(states) => show({ ...query, states: states as TaskState[] })}
-			/>
-			<div class="ml-auto flex shrink-0 items-center gap-2">
-				{#if contributors.length > 0}
-					<Button variant="ghost" size="sm" onclick={() => (peopleOpen = true)}>
-						<Users class="size-3.5" /> People
-						<span class="text-xs tabular-nums">{contributors.length}</span>
-					</Button>
-				{/if}
-				<ToggleGroup.Root label="Show as" value={view} onValueChange={setView}>
-					<ToggleGroup.Item value="list" aria-label="List" title="List"><Rows3 /></ToggleGroup.Item>
-					<ToggleGroup.Item value="grid" aria-label="Pictures" title="Pictures"
-						><LayoutGrid /></ToggleGroup.Item
-					>
-				</ToggleGroup.Root>
+		<!-- Each state with how many items it holds under the other filters: where the work sits, and the filter by state.
+		     The pressed states are the address's (`?state=`), so a link, a reload and Back press the same ones. While every
+		     item stands in one state there is nothing to choose between: that is said in words before the other filters. -->
+		{#if alike === null}
+			<div class="flex items-center gap-2">
+				{#if !listing}<Skeleton class="h-8 w-64" />{/if}
+				<StateStrip
+					label="Filter by state"
+					size="sm"
+					class="-ml-2.5"
+					items={stateItems}
+					pressed={[...query.states]}
+					onPressedChange={(states) => show({ ...query, states: states as TaskState[] })}
+				/>
+				{@render shownAs()}
 			</div>
-		</div>
+		{/if}
 		<!-- A filter by person is offered once there is someone to choose. -->
 		<div class="flex flex-wrap items-center gap-2">
+			{#if alike !== null}
+				<p class="mr-2 text-sm">{alike}</p>
+			{/if}
 			{#if classes.length > 0}
 				<Select
 					value={query.label ?? ''}
@@ -973,22 +1061,46 @@
 					]}
 				/>
 			{/if}
-			<span class="flex flex-wrap items-center gap-1" data-testid="filter-dates">
-				<Select
-					value={query.date}
-					ariaLabel="Which date the range reads"
-					onValueChange={(v) => show({ ...query, date: v as ItemQuery['date'] })}
-					options={DATE_FIELDS.map((d) => ({ value: d, label: DATE_LABELS[d] }))}
-				/>
-				<DateRangePicker
-					label="{DATE_LABELS[query.date]} between"
-					hideLabel
-					locale={DATE_LOCALE}
-					start={query.since}
-					end={query.until}
-					onValueChange={({ start, end }) => show({ ...query, since: start, until: end })}
-				/>
-			</span>
+			<Popover.Root>
+				<Popover.Trigger>
+					{#snippet child({ props })}
+						<Button
+							{...props}
+							variant={dated === null ? 'ghost' : 'secondary'}
+							aria-label="Filter by date: {dated ?? 'any date'}"
+							><CalendarDays class="size-3.5" />{dated ?? 'Any date'}</Button
+						>
+					{/snippet}
+				</Popover.Trigger>
+				<!-- One question in one place: which of an item's dates, and between which days. -->
+				<Popover.Content
+					align="start"
+					class="flex w-auto flex-col gap-2 p-3"
+					data-testid="filter-dates"
+				>
+					<Select
+						value={query.date}
+						ariaLabel="Which date the range reads"
+						onValueChange={(v) => show({ ...query, date: v as ItemQuery['date'] })}
+						options={DATE_FIELDS.map((d) => ({ value: d, label: DATE_LABELS[d] }))}
+					/>
+					<DateRangePicker
+						label="{DATE_LABELS[query.date]} between"
+						hideLabel
+						locale={DATE_LOCALE}
+						start={query.since}
+						end={query.until}
+						onValueChange={({ start, end }) => show({ ...query, since: start, until: end })}
+					/>
+					<Button
+						variant="ghost"
+						size="sm"
+						class="self-end"
+						disabled={dated === null}
+						onclick={() => show({ ...query, since: null, until: null })}>Clear the dates</Button
+					>
+				</Popover.Content>
+			</Popover.Root>
 			{#if filtering(query)}
 				<p class="text-muted-foreground flex items-center gap-2 text-xs" data-testid="filter-count">
 					{matched.toLocaleString()} of {(listing?.total ?? 0).toLocaleString()}
@@ -1004,6 +1116,7 @@
 					</Button>
 				</p>
 			{/if}
+			{#if alike !== null}{@render shownAs()}{/if}
 		</div>
 	</div>
 {/snippet}

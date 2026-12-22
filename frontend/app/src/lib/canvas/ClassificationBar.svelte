@@ -17,25 +17,24 @@
 
 {#if classes.length > 0}
 	<div
-		class="border-sidebar-border bg-sidebar flex w-full shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-1.5"
+		class="border-sidebar-border bg-sidebar flex w-full shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-1"
+		role="group"
+		aria-labelledby="classify-item"
 		data-testid="classification-bar"
 	>
-		<span class="text-muted-foreground text-xs tracking-wide uppercase">Classify</span>
+		<span id="classify-item" class="text-muted-foreground mr-1 text-sm">Classify the item</span>
 		{#each classes as c (c)}
 			<Button
 				variant={active.has(c) ? 'secondary' : 'outline'}
-				size="xs"
+				size="sm"
 				aria-pressed={active.has(c)}
 				disabled={controller.readOnly !== null}
 				data-testid={`classify-${c}`}
 				onclick={() => controller.toggleTag(c)}
 			>
-				{#if active.has(c)}<Check class="size-3" />{/if}
+				{#if active.has(c)}<Check />{/if}
 				{c}
 			</Button>
 		{/each}
-		<span class="text-muted-foreground ml-auto text-xs">
-			{active.size ? `${active.size} applied` : 'pick one or more'}
-		</span>
 	</div>
 {/if}

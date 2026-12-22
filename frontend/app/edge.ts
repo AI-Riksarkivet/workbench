@@ -91,20 +91,16 @@ Bun.serve({
 				signal: req.signal,
 			});
 		} catch (err) {
-			// The runtime's own words stay in this log: a browser is told which service, in the problem shape the
-			// services answer in, and nothing about this machine.
+			// The runtime's own words stay in this log: a browser is told which service, as a Gateway says it, in plain
+			// words rather than the problem the services answer in (`#lib/api/client.ts` tells the two apart so), and
+			// nothing about this machine.
 			if (req.signal.aborted) return new Response(null, { status: 499 });
 			console.error(`edge: ${match?.prefix ?? 'the app'} unreachable: ${String(err)}`);
 			const service = match ? match.prefix.slice('/api/'.length) : 'app';
-			return Response.json(
-				{
-					type: 'about:blank',
-					title: 'Bad Gateway',
-					status: 502,
-					detail: `the ${service} service could not be reached`,
-				},
-				{ status: 502, headers: { 'content-type': 'application/problem+json' } },
-			);
+			return new Response(`Bad Gateway: the ${service} service could not be reached`, {
+				status: 502,
+				headers: { 'content-type': 'text/plain' },
+			});
 		}
 		const out = new Headers(upstream.headers);
 		for (const name of DROPPED) out.delete(name);

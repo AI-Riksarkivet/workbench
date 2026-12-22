@@ -5,6 +5,7 @@
 	// a span is labelled in it or it is corrected: then a row of the item's own holds it (`source: dataset`), and the
 	// spans range into that row. Other rows with text (a transcribed region, a line an
 	// import brought) read as further lines. The task's text classes stand above it as the keys that label a selection.
+	import { Kbd } from '@ui-kit/core/kbd';
 	import { onDestroy, onMount } from 'svelte';
 	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
@@ -142,13 +143,13 @@
 				data-testid="text-classes"
 			>
 				{#each classes as c, i (c.name)}
-					<span class="bg-card inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs">
+					<span class="bg-card inline-flex items-center gap-1.5 px-2 py-1 text-xs">
 						<span
-							class="size-2.5 rounded-sm"
+							class="size-2.5"
 							style:background-color={controller.classColour.get(c.name) ??
 								'var(--muted-foreground)'}
 						></span>
-						{#if i < 9}<kbd class="text-muted-foreground font-mono text-xs">{i + 1}</kbd>{/if}
+						{#if i < 9}<Kbd class="h-4 min-w-4 px-1">{i + 1}</Kbd>{/if}
 						{c.name}
 					</span>
 				{/each}

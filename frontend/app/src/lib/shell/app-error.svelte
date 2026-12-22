@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { TriangleAlert } from '@lucide/svelte';
+	import { Button } from '@ui-kit/core/button';
+	import GatePage from './gate-page.svelte';
 
 	// Shared error state for every app's +error.svelte, so a failed route in any
 	// page degrades to the SAME branded page (resilient-page principle) instead of a blank
@@ -18,16 +19,10 @@
 	} = $props();
 </script>
 
-<div class="flex flex-1 items-center justify-center p-6">
-	<div class="flex max-w-md flex-col items-center gap-3 text-center">
-		<div
-			class="bg-destructive/10 text-destructive flex size-12 items-center justify-center rounded-xl"
-		>
-			<TriangleAlert class="size-6" />
-		</div>
-		<h1 class="text-2xl font-semibold">{heading}</h1>
-		<p class="text-muted-foreground text-sm">{message}</p>
-		<p class="text-muted-foreground font-mono text-xs tabular-nums">HTTP {status}</p>
-		<a href={home} class="text-primary text-sm hover:underline">← Back to the datasets</a>
+<GatePage {heading}>
+	<p class="text-muted-foreground text-sm break-words">{message}</p>
+	<div class="flex items-center gap-4">
+		<Button variant="outline" href={home}>Back to the datasets</Button>
+		<span class="text-muted-foreground font-mono text-xs">HTTP {status}</span>
 	</div>
-</div>
+</GatePage>

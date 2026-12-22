@@ -13,3 +13,10 @@ export function failureText(err: unknown): string {
 	if (err instanceof ApiError) return err.detail;
 	return err instanceof Error ? err.message : String(err);
 }
+
+/** Whether a failed read says nothing of what was asked, so asking again may answer it: no answer came, the service
+ *  failed or was busy. A refusal (any other 4xx) is an answer. */
+export function isPassing(err: unknown): boolean {
+	const status = isHttpError(err) || err instanceof ApiError ? err.status : 0;
+	return status === 0 || status === 429 || status >= 500;
+}

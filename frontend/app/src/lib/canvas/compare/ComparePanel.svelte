@@ -8,6 +8,7 @@
 	// the item, in place of the reader's where the two are one shape differing; one undo takes it back.
 	import { GitCompareArrows, X } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { Select } from '@ui-kit/core/select';
 	import { cn } from '@ui-kit/core/utils';
 	import { onDestroy } from 'svelte';
 	import { store, type Entry } from '@workbench/explorer-api/store';
@@ -114,9 +115,9 @@
 		same: 'alike',
 	};
 	const DOT: Record<DiffKind, string> = {
-		theirs: 'bg-amber-500',
-		changed: 'bg-pink-600',
-		mine: 'bg-sky-600',
+		theirs: 'bg-warning',
+		changed: 'bg-destructive',
+		mine: 'bg-primary',
 		same: 'bg-muted-foreground/50',
 	};
 
@@ -144,19 +145,17 @@
 	>
 		<div class="flex items-center gap-2">
 			<GitCompareArrows class="text-muted-foreground size-3.5 shrink-0" />
-			<label class="text-muted-foreground text-xs" for="compare-version">Compare with</label>
-			<select
-				id="compare-version"
-				class="bg-background h-7 min-w-0 flex-1 rounded-md border px-1 text-xs"
-				value={chosen ?? ''}
-				onchange={(e) => void show(e.currentTarget.value || null)}
-				data-testid="compare-version"
-			>
-				<option value="">nothing</option>
-				{#each versions as v (v.id)}
-					<option value={v.id}>{v.name}</option>
-				{/each}
-			</select>
+			<div class="min-w-0 flex-1" data-testid="compare-version">
+				<Select
+					value={chosen ?? ''}
+					ariaLabel="Compare with"
+					options={[
+						{ value: '', label: 'Compare with…' },
+						...versions.map((v) => ({ value: v.id, label: v.name })),
+					]}
+					onValueChange={(id) => void show(id || null)}
+				/>
+			</div>
 			{#if chosen !== null}
 				<Button
 					variant="ghost"
@@ -189,10 +188,10 @@
 			>
 				{#each differences as e, i (`${e.kind}:${e.mine?.index ?? ''}:${e.theirs?.index ?? ''}:${i}`)}
 					<li class="flex items-center gap-2 text-xs" data-kind={e.kind}>
-						<span class={cn('size-2 shrink-0 rounded-full', DOT[e.kind])} aria-hidden="true"></span>
+						<span class={cn('size-2 shrink-0', DOT[e.kind])} aria-hidden="true"></span>
 						<button
 							type="button"
-							class="hover:bg-muted min-w-0 flex-1 truncate rounded px-1 text-left"
+							class="hover:bg-muted min-w-0 flex-1 truncate px-1 text-left"
 							disabled={e.mine === null}
 							title={e.mine === null ? 'Only the other version has this' : 'Select yours'}
 							onclick={() => e.mine && controller.select(e.mine.index)}

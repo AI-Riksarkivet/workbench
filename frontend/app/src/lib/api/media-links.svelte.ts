@@ -14,7 +14,8 @@
  *
  * A link is reused until shortly before it expires ({@link RENEW_BEFORE_S}), then signed again on the
  * next ask; past its expiry it is never handed out. A renewal that fails keeps the link it would have
- * replaced while that link still serves, and is asked again after {@link RETRY_AFTER_S}. What the
+ * replaced while that link still serves, and is asked again after {@link RETRY_AFTER_S}; an item whose batch got no
+ * answer and that has no link is asked for again by the loader itself ({@link RETRIES}). What the
  * viewer answers for an item it cannot sign ("no payload for doc_id") holds for the page's life: a cell
  * that has no thumbnail does not grow one.
  *
@@ -23,6 +24,7 @@
  * `SvelteMap`, which re-renders whoever asked.
  */
 import { SvelteMap } from 'svelte/reactivity';
+import { isPassing } from '../failure.ts';
 import { reading } from './reading.ts';
 import { isVersionGone } from './version-gone.svelte.ts';
 
@@ -32,6 +34,9 @@ export const MAX_BATCH = 200;
 export const RENEW_BEFORE_S = 30;
 /** A batch that failed whole (the viewer unreachable, or refusing) is asked again after this long. */
 export const RETRY_AFTER_S = 10;
+/** How many times such a batch is asked again by itself, each wait twice the one before: a picture nobody could sign
+ *  while a pod was replaced comes by itself, and a viewer that stays away is left alone after a minute or so. */
+const RETRIES = 3;
 /** The shortest lifetime the viewer signs for (`VIEWER_MEDIA_URL_TTL_SECONDS` is at least 10). */
 export const MIN_LIFETIME_S = 10;
 
@@ -81,6 +86,8 @@ interface Waiting {
 	item: MediaItem;
 	/** Who waits for this ask's answer; `fresh` for one that asked for a link signed now. */
 	settle: Array<{ answer: (link: MediaLink) => void; fresh: boolean }>;
+	/** How many times the loader has asked for it again by itself. */
+	retries: number;
 }
 
 /** What a held link is keyed by: its dataset, the versions the page reads the dataset at, and its cell. */
@@ -175,14 +182,20 @@ export class MediaLinks {
 		}
 	}
 
-	#ask(key: string, dataset: string, item: MediaItem, settle?: Waiting['settle'][number]): void {
+	#ask(
+		key: string,
+		dataset: string,
+		item: MediaItem,
+		settle?: Waiting['settle'][number],
+		retries = 0,
+	): void {
 		const waiting = this.#queue.get(key) ?? this.#inFlight.get(key);
 		if (waiting) {
 			if (settle) waiting.settle.push(settle);
 			return;
 		}
 		const [, at] = JSON.parse(key) as Keyed;
-		this.#queue.set(key, { dataset, at, item, settle: settle ? [settle] : [] });
+		this.#queue.set(key, { dataset, at, item, settle: settle ? [settle] : [], retries });
 		if (this.#scheduled) return;
 		this.#scheduled = true;
 		queueMicrotask(() => this.#flush());
@@ -224,6 +237,7 @@ export class MediaLinks {
 			answers = [];
 			failed = err instanceof Error ? err.message : String(err);
 			gone = isVersionGone(err);
+			if (!gone && isPassing(err)) this.#later(batch);
 		}
 		const now = this.#now();
 		// Out of any render (a batch's answer): the versions this batch was asked at are the ones the page reads now.
@@ -241,6 +255,22 @@ export class MediaLinks {
 			for (const settle of waiting.settle)
 				settle.answer(refused !== null && settle.fresh ? failedLink(refused, gone) : held.link);
 		});
+	}
+
+	/** Ask again, later, for what of `batch` still has no link then. */
+	#later(batch: [string, Waiting][]): void {
+		const retries = batch[0]![1].retries;
+		if (retries >= RETRIES) return;
+		setTimeout(
+			() => {
+				for (const [key, { dataset, item }] of batch) {
+					const held = this.#held.get(key);
+					if (held?.link.url === null && held.renewAt !== null)
+						this.#ask(key, dataset, item, undefined, retries + 1);
+				}
+			},
+			RETRY_AFTER_S * 1000 * 2 ** retries,
+		);
 	}
 
 	/** A renewal that failed keeps the link it would have replaced while that link serves, and is asked

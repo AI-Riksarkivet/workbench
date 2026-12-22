@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@workbench/explorer-api';
 import {
 	lifetimeOf,
 	MAX_BATCH,
@@ -205,6 +206,45 @@ describe('the signed-media loader', () => {
 		});
 		await links.settled();
 		expect(door.batches.flatMap((b) => b.items)).toEqual([thumb('a'), thumb('missing')]);
+	});
+});
+
+describe('a batch that did not reach the viewer', () => {
+	afterEach(() => void vi.useRealTimers());
+
+	it('is asked again by itself, each wait longer than the last, until it is answered', async () => {
+		vi.useFakeTimers();
+		const door = viewer();
+		let asked = 0;
+		const links = new MediaLinks(async (dataset, at, items) => {
+			if (++asked <= 2) throw new ApiError(502, 'the viewer answered 502');
+			return door.sign(dataset, at, items);
+		});
+
+		links.link('acme$letters', thumb('a'));
+		await vi.advanceTimersByTimeAsync(RETRY_AFTER_S * 1000);
+		expect(asked).toBe(2);
+		await vi.advanceTimersByTimeAsync(RETRY_AFTER_S * 1000);
+		expect(asked).toBe(2);
+		await vi.advanceTimersByTimeAsync(RETRY_AFTER_S * 1000);
+
+		expect(links.link('acme$letters', thumb('a'))?.url).toBe('/signed/thumbnail/a/1');
+	});
+
+	it.each([
+		{ name: 'four times in all while no one answers', status: 502, times: 4 },
+		{ name: 'once when the viewer refuses the reader', status: 403, times: 1 },
+	])('is asked $name', async ({ status, times }) => {
+		vi.useFakeTimers();
+		const sign = vi.fn(async () => {
+			throw new ApiError(status, 'no');
+		});
+		const links = new MediaLinks(sign);
+
+		links.link('acme$letters', thumb('a'));
+		await vi.advanceTimersByTimeAsync(600_000);
+
+		expect(sign).toHaveBeenCalledTimes(times);
 	});
 });
 

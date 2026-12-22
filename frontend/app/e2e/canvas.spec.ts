@@ -448,6 +448,32 @@ test('a point and a line read back from the service are drawn as a point and a l
 	).toBe(0);
 });
 
+test('a letter pressed in an open list of the side panel is the list’s, not a tool’s, and an arrow on the list’s switch leaves the selection alone', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const tools = page.getByRole('toolbar', { name: 'Labeling tools' });
+	const chosen = tools.getByRole('button', { name: 'Select', exact: true });
+	await expect(chosen).toHaveAttribute('aria-pressed', 'true');
+
+	await page.getByLabel('Group annotations by column').focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('listbox')).toBeVisible();
+	await page.keyboard.press('b');
+	await expect(chosen).toHaveAttribute('aria-pressed', 'true');
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('listbox')).toHaveCount(0);
+
+	await page.getByRole('radio', { name: 'List' }).focus();
+	await page.keyboard.press('ArrowRight');
+	await expect(page.getByRole('radio', { name: 'Table' })).toBeFocused();
+	await expect(page.getByTestId('annotation-detail')).toHaveCount(0);
+	await page.keyboard.press('Enter');
+	await expect(page.getByTestId('annotation-table')).toBeVisible();
+});
+
 test('a box drawn with the mouse is saved and read back after a reload, and the history lists the save and travels to the one before', async ({
 	page,
 	context,
@@ -4006,6 +4032,12 @@ test('a reviewer walks the judge’s order: reads what it flagged, finds the fla
 	expect((await fired).postDataJSON()).toEqual({ event: 'accept' });
 });
 
+/** Set the version named `name` beside the item's own work. */
+async function compareWith(page: Page, name: RegExp): Promise<void> {
+	await page.getByTestId('compare-version').getByRole('combobox').click();
+	await page.getByRole('option', { name }).click();
+}
+
 /** Where `word` (its `nth` occurrence) is drawn in `line`, as a page point at its middle. */
 async function wordAt(
 	line: Locator,
@@ -4218,7 +4250,7 @@ test('a reviewer compares a consensus item with its other replica’s draft on t
 			url.searchParams.get('task') === 'pagesg-r2'
 		);
 	});
-	await page.getByTestId('compare-version').selectOption('pagesg-r2');
+	await compareWith(page, /^r2 · /);
 	await draft;
 	const summary = page.getByTestId('compare-summary');
 	await expect(summary).toHaveText('6 differences · 2 alike');
@@ -4268,8 +4300,8 @@ test('a reviewer compares a consensus item with its other replica’s draft on t
 
 	// The other replica is named by its annotator's name, and the comparison names them as a person is named, their
 	// principal its tooltip.
-	await expect(page.getByTestId('compare-version').locator('option[value="pagesg-r2"]')).toHaveText(
-		'r2 · Bert Beta',
+	await expect(page.getByTestId('compare-version').getByRole('combobox')).toHaveAccessibleName(
+		'Compare with r2 · Bert Beta',
 	);
 	const comparedWith = page.getByTestId('compare-with').getByTestId('person');
 	await expect(comparedWith).toHaveText('Bert Beta');
@@ -4305,7 +4337,7 @@ test('another replica’s work that cannot be read is said in the compare panel,
 	});
 	await page.goto('/projects/pages/tasks/pagesg-r1?project=pages');
 	await ready(page);
-	await page.getByTestId('compare-version').selectOption('pagesg-r2');
+	await compareWith(page, /^r2 · /);
 	await expect(page.getByTestId('compare-panel').getByRole('alert')).toContainText(
 		'The version could not be read:',
 	);
@@ -7007,7 +7039,7 @@ test('compare draws the other version’s shapes under the item’s own, each co
 	await page.goto('/projects/pages/tasks/pagesg-r1?project=pages');
 	await ready(page);
 	await fitted(page);
-	await page.getByTestId('compare-version').selectOption('pagesg-r2');
+	await compareWith(page, /^r2 · /);
 	await expect(page.getByTestId('compare-summary')).toHaveText('6 differences · 2 alike');
 	await stageAlone(page);
 	const view = { zoom: 4, panX: 4, panY: 4 };

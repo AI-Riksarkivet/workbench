@@ -8,6 +8,7 @@
 	import { coverDocuments } from '#lib/api/datasets.api.ts';
 	import { mediaLinks } from '#lib/api/media.api.ts';
 	import { onceNear } from '#lib/in-view.ts';
+	import CoverPicture from './CoverPicture.svelte';
 	import KindMark from './KindMark.svelte';
 	import { kindOf, type Facts } from './gallery.ts';
 
@@ -51,18 +52,7 @@
 	{:else if pictures.length > 0}
 		<div class="flex size-full gap-0.5">
 			{#each pictures as { doc_id, link } (doc_id)}
-				<div class="bg-accent h-full min-w-0 flex-1 overflow-hidden">
-					{#if link?.url}
-						<img
-							src={link.url}
-							alt=""
-							loading="lazy"
-							decoding="async"
-							class="animate-in fade-in-0 size-full object-cover object-top transition-transform duration-(--duration-slow) ease-(--ease-ui-out) group-hover:scale-[1.03] motion-reduce:transform-none"
-							onerror={() => broken.add(doc_id)}
-						/>
-					{/if}
-				</div>
+				<CoverPicture src={link?.url ?? null} onbroken={() => broken.add(doc_id)} />
 			{/each}
 		</div>
 	{:else if kind === 'table'}

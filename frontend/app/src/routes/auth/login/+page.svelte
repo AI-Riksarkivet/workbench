@@ -8,6 +8,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { auth, initAuth, login, REAUTHENTICATE } from '#lib/auth.svelte.ts';
+	import GatePage from '#lib/shell/gate-page.svelte';
 	import { sameOriginPath } from '#lib/return-path.ts';
 
 	onMount(async () => {
@@ -24,10 +25,11 @@
 
 <svelte:head><title>Sign in · workbench</title></svelte:head>
 
-<main class="p-8 text-sm">
-	{#if auth.configError}
-		<p class="text-destructive">Sign-in is not configured: {auth.configError}</p>
-	{:else}
-		<p class="text-muted-foreground">Redirecting to sign in…</p>
-	{/if}
-</main>
+{#if auth.configError}
+	<GatePage heading="Sign-in is not configured">
+		<p class="text-destructive text-sm break-words" role="alert">{auth.configError}</p>
+		<p class="text-muted-foreground text-sm">Whoever runs this deployment has to set it right.</p>
+	</GatePage>
+{:else}
+	<GatePage heading="Taking you to sign in" passing />
+{/if}

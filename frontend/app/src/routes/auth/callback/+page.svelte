@@ -4,6 +4,8 @@
 	// here, with the PKCE verifier this browser kept, and the person lands on the page they asked for.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { Button } from '@ui-kit/core/button';
+	import GatePage from '#lib/shell/gate-page.svelte';
 	import { completeLogin } from '#lib/auth.svelte.ts';
 
 	let failure = $state<string | null>(null);
@@ -29,11 +31,15 @@
 
 <svelte:head><title>Signing in · workbench</title></svelte:head>
 
-<main class="p-8 text-sm">
-	{#if failure}
-		<p class="text-destructive">Sign-in did not complete: {failure}</p>
-		<p class="mt-2"><a class="underline" href={resolve('/auth/login')}>Try again</a></p>
-	{:else}
-		<p class="text-muted-foreground">Signing in…</p>
-	{/if}
-</main>
+{#if failure}
+	<GatePage heading="Sign-in did not complete">
+		<p class="text-sm" role="alert">
+			You are not signed in. A sign-in begun in another tab, or a page opened from its history, can
+			end like this.
+		</p>
+		<p class="text-muted-foreground text-xs break-words">Details: {failure}</p>
+		<Button href={resolve('/auth/login')}>Try again</Button>
+	</GatePage>
+{:else}
+	<GatePage heading="Signing in" passing />
+{/if}
