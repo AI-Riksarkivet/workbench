@@ -28,6 +28,7 @@
 				size="sm"
 				aria-pressed={active.has(c)}
 				disabled={!controller.editing}
+				title={controller.heldHint}
 				data-testid={`classify-${c}`}
 				onclick={() => controller.toggleTag(c)}
 			>

@@ -151,6 +151,7 @@
 							variant={row.label === c.name ? 'secondary' : 'outline'}
 							size="xs"
 							disabled={readOnly}
+							title={controller.heldHint}
 							aria-pressed={row.label === c.name}
 							aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
 							onclick={() => controller.pickClass(c.name)}

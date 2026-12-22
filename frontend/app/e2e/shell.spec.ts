@@ -153,6 +153,21 @@ test('a panel opened among more tabs than its group has room for shows its tab',
 		await panels.getByRole('link', { name, exact: true }).click();
 		await expect(page.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 0.95 });
 	}
+	// A dock made narrower, by the sidebar slid open beside it, goes on showing it.
+	await toggleRail(page);
+	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
+	// Slid open means its transitions are over: run to their end, or ended by the page changing under them.
+	await page.evaluate(() =>
+		Promise.allSettled(
+			document
+				.getAnimations()
+				.filter((a) => a instanceof CSSTransition)
+				.map((a) => a.finished),
+		),
+	);
+	await expect(page.getByRole('tab', { name: 'Reads', exact: true })).toBeInViewport({
+		ratio: 0.95,
+	});
 });
 
 test('a dataset opened before is chosen from the switcher’s recents, by a click or by its name and Enter, without the Datasets page', async ({

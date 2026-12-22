@@ -13,6 +13,7 @@ import {
 	serveTestFilm,
 	setSpeed,
 	settled,
+	steady,
 	step,
 	toldOtherThanSaid,
 	truthOf,
@@ -440,6 +441,8 @@ for (const [name, base] of [
 			// clock's, held by its unit tests on the readings Chromium gives (`clock.test.ts`).
 			expect(drawnOffTheClock(seen), `${name} place ${place} at ${rate}×`).toEqual([]);
 			expect(toldOtherThanSaid(seen), `${name} place ${place} at ${rate}×`).toEqual([]);
+			// A play is judged from the clock's first word on, which half a second is long enough for.
+			if (place < 3) expect(steady(seen).filter((s) => s.said === null)).toEqual([]);
 			// Paused: once the pause has landed (on the frame heard), the frame drawn is FFmpeg's frame at its own time.
 			await settled(page);
 			const state = await filmState(page);
@@ -740,9 +743,9 @@ test('a film opened where the tab left it, far from its start, shows that frame 
 	expect(drawnOffTheClock(seen)).toEqual([]);
 	expect(toldOtherThanSaid(seen)).toEqual([]);
 	// Opened far from its start, it plays on there: from half a second on, every frame named is past where it began.
-	const steady = seen.filter((s) => s.wall >= 500);
-	expect(steady.length).toBeGreaterThan(10);
-	expect(steady.every((s) => (s.told ?? 0) > s.from)).toBe(true);
+	const later = steady(seen);
+	expect(later.length).toBeGreaterThan(10);
+	expect(later.every((s) => (s.told ?? 0) > s.from)).toBe(true);
 });
 
 test('paused, stepped back and played again at once, it plays on from the frame stepped to', async ({

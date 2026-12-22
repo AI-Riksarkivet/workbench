@@ -3255,8 +3255,10 @@ test('with edit mode off no key, button or model’s answer changes the item, wh
 	answer();
 	await expect(notice).toHaveText('The answer was not added: the canvas is in view mode');
 
-	await expect(letter).toBeDisabled();
-	await expect(page.getByTestId('assist-open')).toBeDisabled();
+	for (const off of [letter, page.getByTestId('assist-open')]) {
+		await expect(off).toBeDisabled();
+		await expect(off).toHaveAttribute('title', 'The canvas is in view mode');
+	}
 	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
 	await expect(page.getByTestId('keep-all-proposals')).toHaveCount(0);
 	await expect(save).toBeEnabled();
@@ -3681,9 +3683,27 @@ test('annotations that cannot be read leave the canvas read-only, and say why', 
 	await expect(page.getByRole('button', { name: 'Edit mode' })).toHaveCount(0);
 	await expect(page.getByTestId('assist-open')).toHaveCount(0);
 	await expect(page.getByTestId('submit-check')).toHaveCount(0);
+	// Its project takes an item with nothing on it, and still not one whose work nobody could read.
+	await expect(page.getByTestId('task-submit')).toBeDisabled();
+	await expect(page.getByTestId('task-submit')).toHaveAttribute(
+		'title',
+		'This item could not be opened',
+	);
 	await expect(page.getByTestId('annotations-unread')).toHaveText(
 		'The item could not be opened, so its annotations are not listed.',
 	);
+	// Nor are a recording's regions or a text's spans counted.
+	await fault(page, who, '/api/annotations/c41f0e2a9b7d3e15/0/1', 'fail');
+	for (const [address, count] of [
+		['/projects/sounds/tasks/sounds-t1?project=sounds', 'temporal-status'],
+		['/projects/notes/tasks/notes-t1?project=notes', 'text-span-count'],
+	] as const) {
+		await page.goto(address);
+		await expect(page.getByTestId('canvas-readonly')).toHaveText(
+			'Read only: this item could not be opened',
+		);
+		await expect(page.getByTestId(count).filter({ hasText: /\d/ })).toHaveCount(0);
+	}
 });
 
 test('a task’s work in a label format this page does not read is refused on the canvas, naming both', async ({
@@ -4301,7 +4321,15 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 	const editor = page.getByRole('textbox', { name: 'Correct line 1' });
 	await correct.click();
 	await editor.fill('𝔄t dawn the ships came into the harbour.');
+	// One typed before edit mode went off waits in its editor, applied by no key or button until it is on again.
+	const apply = page.getByRole('button', { name: 'Apply' });
+	await editMode.click();
+	await expect(apply).toBeDisabled();
+	await expect(apply).toHaveAttribute('title', 'The canvas is in view mode');
 	await editor.press('Enter');
+	await expect(editor).toHaveValue('𝔄t dawn the ships came into the harbour.');
+	await editMode.click();
+	await apply.click();
 	await expect(line).toHaveText(/^𝔄t dawn the ships/);
 	await expect(stretch('ships')).toHaveAttribute('title', 'person · place');
 	// Ctrl+S with a correction open applies it before it saves.
@@ -4736,10 +4764,21 @@ test('a reviewer judges three items in one pass by key: accepts one, fixes and a
 	context,
 }) => {
 	await as(context, 'Reviewer');
+	let read = (): void => {};
+	const unread = new Promise<void>((resolve) => (read = resolve));
+	await page.route(/\/api\/annotator\/api\/annotations\//, async (route) => {
+		await unread;
+		await route.continue();
+	});
 	await page.goto('/projects/judging?tab=review');
 	await page.getByTestId('review-start').click();
 	const panel = page.getByTestId('task-panel');
 	const walk = page.getByRole('navigation', { name: 'Reviewing' });
+	// Work not read yet is not accepted unseen.
+	await expect(panel.getByTestId('task-accept')).toBeDisabled();
+	await page.keyboard.press('Shift+A');
+	await expect(panel.getByTestId('task-failure')).toHaveText('The item is still being opened');
+	read();
 	await ready(page);
 	await expect(panel.getByTestId('task-panel-title')).toHaveText('Reviewing Alma Alpha’s work');
 	// The page's heading says what the reader is doing, as the panel does.

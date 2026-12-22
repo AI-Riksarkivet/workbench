@@ -26,7 +26,7 @@
 		"@internationalized/date": "^3.12.4",
 		"@lucide/svelte": "^1.91.0",
 		"@tailwindcss/vite": "^4.3.5",
-		"@ui-kit/core": "github:AI-Riksarkivet/ui#be5debc66b4caa42e173d4dd5f5e1146c180b6a1",
+		"@ui-kit/core": "github:AI-Riksarkivet/ui#44614d563fcf805ddc9424d598abdb8f05bb44ae",
 		"@workbench/explorer-api": "workspace:*",
 		"@workbench/labeling": "workspace:*",
 		"apache-arrow": "^21.2.0",

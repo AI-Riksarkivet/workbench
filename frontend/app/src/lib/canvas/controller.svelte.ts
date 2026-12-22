@@ -66,6 +66,7 @@ import {
 export type { AnnoLink, EditableField } from './undo-ops.ts';
 import { ProjectedRows } from './projected-rows.svelte.ts';
 import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
+import { sentence } from '#lib/projects/presentation.ts';
 import {
 	type ClassDef,
 	classColours,
@@ -889,6 +890,8 @@ export class AnnotatorController implements Zoomable {
 		if (this.mode === 'view') return 'the canvas is in view mode';
 		return this.table === null ? 'the item is still being opened' : null;
 	});
+	/** `held` as the tooltip of a control that is off for it. */
+	readonly heldHint = $derived(this.held === null ? undefined : sentence(this.held));
 	/** Whether the canvas takes an edit now. Every act that changes the item asks it, whichever key, button or gesture it
 	 *  came from, and every control for one is offered by it. */
 	readonly editing = $derived(this.held === null);

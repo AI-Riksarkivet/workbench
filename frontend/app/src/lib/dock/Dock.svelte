@@ -35,6 +35,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import { GatedAction } from '@ui-kit/core/gated-action';
+	import { observeSize } from '#lib/element-size.ts';
 	import type { PanelGates } from '#lib/explore/pane-capabilities.ts';
 	import { dockControl } from './dock-control.svelte.ts';
 	import { hiddenUntilStyled } from './popout-styles.ts';
@@ -178,7 +179,8 @@
 		}
 	}
 	// The library does so only when the strip itself takes the focus, so a panel asked for from the sidebar would open
-	// under a hidden tab. It draws a changed layout in an effect of its own, after this one: hence the tick.
+	// under a hidden tab. It draws a changed layout in an effect of its own, after this one: hence the tick. A dock made
+	// narrower, by its window or by the sidebar, hides the tab as well (`dock-frame`).
 	$effect(() => {
 		void shown;
 		void tick().then(showFrontTabs);
@@ -444,7 +446,7 @@
 	</div>
 {/if}
 
-<div class="dock-frame" bind:this={frame}>
+<div class="dock-frame" bind:this={frame} {@attach observeSize(showFrontTabs)}>
 	<!-- Mounted whenever the dock is: the library owns the popout windows and closes every one of them
 	     when it unmounts, so an empty dock with panels in their own windows must keep it. -->
 	<HorizonLayout

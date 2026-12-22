@@ -415,12 +415,13 @@ export type Seen = Awaited<ReturnType<typeof watchPlaying>>;
 /** The animation frames from half a second after the press on: the clock has met the element by then. */
 export const steady = (seen: Seen): Seen => seen.filter((s) => s.wall >= 500);
 
-/** The animation frames the page's own tick of this play has answered: before it (an animation frame can come between
- *  the press and the page's effect that starts playing, and its first tick), what the page says is the last play's, and
- *  the clock, stopped, says no moment. */
+/** The animation frames from the first the clock spoke for in this play: before it (an animation frame can come between
+ *  the press and the page's effect that starts playing, and its first tick) what the page says is the last play's, and
+ *  the clock, stopped, says no moment. From then on it says one at every frame. */
 function ticked(seen: Seen): Seen {
 	const play = Math.max(...seen.map((s) => s.plays));
-	return seen.filter((s) => s.plays === play && s.told !== null && s.said !== null);
+	const first = seen.findIndex((s) => s.plays === play && s.told !== null && s.said !== null);
+	return first === -1 ? [] : seen.slice(first);
 }
 
 /** The animation frames at which the frame the clock named was decoded by then and the frame drawn is not it, or starts

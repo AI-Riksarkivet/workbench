@@ -65,9 +65,14 @@
 	const panel = $derived(panelState(task, permissions, me, { browsing }));
 	const blockers = $derived(controller.blockers);
 	const ready = $derived(submittable(blockers));
-	/** Whether ``event`` is held back by a proposal nobody kept or removed: the annotator refuses it then (ADR 0019). */
-	const heldBack = (event: string): boolean =>
-		blockers.proposals > 0 && SETTLES_PROPOSALS.has(event) && event !== 'submit';
+	/** Why ``event`` cannot be fired now, or null when it can: work is handed on only once it is read here, and with every
+	 *  proposal on it kept or removed, as the annotator demands (ADR 0019). */
+	function stopped(event: string): string | null {
+		if (!SETTLES_PROPOSALS.has(event)) return null;
+		if (controller.table === null) return controller.heldHint ?? null;
+		if (blockers.proposals > 0) return unsettledProposals(blockers.proposals, event);
+		return event === 'submit' && !ready ? 'Fix what the list above names first' : null;
+	}
 	/** The labels the item was sent with that it does not have, offered to who labels it once its own labels are read. */
 	const suggested = $derived(
 		panel.mode === 'annotating' && controller.editing
@@ -174,11 +179,9 @@
 		const event = Object.entries(REVIEW_KEYS).find(([, key]) => pressed(e, key))?.[0];
 		if (!event || !panel.actions.includes(event) || noteOpen) return;
 		e.preventDefault();
-		if (heldBack(event)) {
-			refuse(unsettledProposals(blockers.proposals, event));
-			return;
-		}
-		if (event === 'request_changes') openNote();
+		const why = stopped(event);
+		if (why !== null) refuse(why);
+		else if (event === 'request_changes') openNote();
 		else void fire(event);
 	}
 	const unlabelledNoun = $derived.by(() => {
@@ -357,10 +360,8 @@
 						? 'default'
 						: 'secondary'}
 					class={cn(event === 'submit' && 'flex-1')}
-					disabled={busy !== null || (event === 'submit' && !ready) || heldBack(event)}
-					title={(event === 'submit' && !ready) || heldBack(event)
-						? 'Fix what the list above names first'
-						: REVIEW_HINTS[event]}
+					disabled={busy !== null || stopped(event) !== null}
+					title={stopped(event) ?? REVIEW_HINTS[event]}
 					data-testid={`task-${event}`}
 					onclick={() => (event === 'request_changes' ? openNote() : void fire(event))}
 				>

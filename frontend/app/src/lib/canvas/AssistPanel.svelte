@@ -78,6 +78,7 @@
 					size="sm"
 					class={armed ? 'bg-secondary text-secondary-foreground' : ''}
 					disabled={!controller.editing}
+					title={controller.heldHint}
 					data-testid="assist-open"
 				>
 					<Sparkles class="size-4" /> Assist

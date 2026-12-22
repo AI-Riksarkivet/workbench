@@ -31,7 +31,7 @@
 		variant="ghost"
 		size="icon-xs"
 		aria-label={`Keyframe ${name} here`}
-		title="Pin its box at this frame, as a keyframe"
+		title={controller.heldHint ?? 'Pin its box at this frame, as a keyframe'}
 		disabled={!editable || out}
 		onclick={() => controller.keyframeHere(track.group)}><Diamond class="size-3.5" /></Button
 	>
@@ -40,7 +40,8 @@
 		size="icon-xs"
 		aria-label={out ? `${name} back in the picture here` : `${name} outside the picture here`}
 		aria-pressed={out}
-		title={out ? 'Outside the picture here: bring it back in' : 'It leaves the picture here'}
+		title={controller.heldHint ??
+			(out ? 'Outside the picture here: bring it back in' : 'It leaves the picture here')}
 		disabled={!editable}
 		onclick={() => controller.toggleOutside(track.group)}
 		>{#if out}<LogIn class="size-3.5" />{:else}<LogOut class="size-3.5" />{/if}</Button
@@ -59,7 +60,8 @@
 		size="icon-xs"
 		aria-label={locked ? `Unlock ${name}` : `Lock ${name}`}
 		aria-pressed={locked}
-		title={locked ? 'Locked against edits: unlock it' : 'Lock it against edits'}
+		title={controller.heldHint ??
+			(locked ? 'Locked against edits: unlock it' : 'Lock it against edits')}
 		disabled={!controller.editing}
 		onclick={() => controller.toggleTrackLocked(track.group)}
 		>{#if locked}<Lock class="size-3.5" />{:else}<LockOpen class="size-3.5" />{/if}</Button

@@ -155,11 +155,13 @@
 						{c.name}
 					</span>
 				{/each}
-				<span class="text-muted-foreground ml-auto text-xs" data-testid="text-span-count"
-					>{spanCount} span{spanCount === 1 ? '' : 's'}{controller.editing
-						? ' · select text, then a digit or Enter'
-						: ''}</span
-				>
+				{#if controller.table !== null}
+					<span class="text-muted-foreground ml-auto text-xs" data-testid="text-span-count"
+						>{spanCount} span{spanCount === 1 ? '' : 's'}{controller.editing
+							? ' · select text, then a digit or Enter'
+							: ''}</span
+					>
+				{/if}
 			</div>
 		{/if}
 		{#if lines.length === 0}

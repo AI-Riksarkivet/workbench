@@ -1112,7 +1112,7 @@
 		variant="ghost"
 		size="icon-xs"
 		aria-label="Keyframe here"
-		title="Pin the selected track's box at this frame, as a keyframe"
+		title={controller.heldHint ?? "Pin the selected track's box at this frame, as a keyframe"}
 		disabled={!editable}
 		onclick={() => controller.keyframeHere()}><Diamond class="size-3.5" /></Button
 	>
@@ -1120,7 +1120,8 @@
 		variant="ghost"
 		size="icon-xs"
 		aria-label="Copy to the next frame"
-		title="Copy the selected track's box to the next frame, as a keyframe (T)"
+		title={controller.heldHint ??
+			"Copy the selected track's box to the next frame, as a keyframe (T)"}
 		disabled={!editable || out}
 		onclick={() => {
 			controller.copyToNextFrame();
@@ -1132,9 +1133,10 @@
 		size="icon-xs"
 		aria-label={out ? 'Back in the picture here' : 'Outside the picture here'}
 		aria-pressed={out}
-		title={out
-			? 'The selected track is outside the picture here: bring it back in (O)'
-			: 'The selected track leaves the picture here (O)'}
+		title={controller.heldHint ??
+			(out
+				? 'The selected track is outside the picture here: bring it back in (O)'
+				: 'The selected track leaves the picture here (O)')}
 		disabled={!editable}
 		onclick={() => controller.toggleOutside()}
 		>{#if out}<LogIn class="size-3.5" />{:else}<LogOut class="size-3.5" />{/if}</Button
@@ -1308,7 +1310,7 @@
 						: 'Draw a box on the frame: it follows its object through the keyframes you set.'}
 				{:else if controller.canEditTime && segmentsAllowed}Drag on the waveform to mark a region.
 				{:else if controller.canEditTime}None of this project's classes marks a region of time.
-				{:else}{countLine}{/if}
+				{:else if controller.table !== null}{countLine}{/if}
 			</span>
 			{#if controller.canEditTime && segmentsAllowed && regions.length === 0 && parts.length > 0}
 				<Button variant="secondary" size="xs" onclick={importParts} data-testid="import-parts">

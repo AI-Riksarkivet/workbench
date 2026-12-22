@@ -218,7 +218,9 @@
 	/** The line being corrected, and its text as typed so far. */
 	let fixing = $state<{ key: string; text: string } | null>(null);
 
+	/** Apply the correction typed for `line`; one typed before the canvas stopped taking edits stays in its editor. */
 	function correct(line: TextLine, text: string): void {
+		if (!editing) return;
 		fixing = null;
 		if (text === line.text) return;
 		if (line.index >= 0) controller.updateField(line.index, 'text', text);
@@ -277,6 +279,7 @@
 							class={large ? 'text-base' : 'text-sm'}
 							aria-label={`Correct line ${n + 1}`}
 							value={draft.text}
+							readonly={!editing}
 							oninput={(e) => (fixing = { key: draft.key, text: e.currentTarget.value })}
 							onkeydown={(e) => {
 								e.stopPropagation();
@@ -293,7 +296,12 @@
 							}}
 						/>
 						<div class="flex gap-1">
-							<Button size="xs" onclick={() => correct(line, draft.text)}>
+							<Button
+								size="xs"
+								disabled={!editing}
+								title={controller.heldHint}
+								onclick={() => correct(line, draft.text)}
+							>
 								<Check class="size-3.5" /> Apply
 							</Button>
 							<Button size="xs" variant="ghost" onclick={() => (fixing = null)}>

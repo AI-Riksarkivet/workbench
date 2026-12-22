@@ -1078,6 +1078,8 @@ test('a project created around a selection is made with its classes, and one who
 		}),
 	);
 	await dialog.getByLabel('Slug').fill('harbour-set');
+	const title = 'Letters from the harbour office to the county governor, 1840 to 1861';
+	await dialog.getByLabel('Title').fill(title);
 	// A project with no classes would leave every item it is sent unclassable: the dialog asks for them first.
 	const create = dialog.getByRole('button', { name: /^Create and send/ });
 	await expect(create).toBeDisabled();
@@ -1099,9 +1101,9 @@ test('a project created around a selection is made with its classes, and one who
 	);
 	await page.unroute('**/api/annotator/projects/*/items');
 
-	await expect(dialog.getByTestId('send-project')).toHaveAccessibleName(
-		/^Project harbour-set \(acme\)$/,
-	);
+	await expect(dialog.getByTestId('send-project')).toHaveAccessibleName(`Project ${title} (acme)`);
+	// A name longer than the dialog is cut inside its field, and nothing of the dialog runs out of it.
+	expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 	await dialog.getByRole('button', { name: /^Send \d+ items$/ }).click();
 
 	await expect(dialog.getByTestId('send-done')).toBeVisible();

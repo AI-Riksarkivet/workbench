@@ -24,6 +24,7 @@
 	import { beforeSigningInAgain } from '#lib/reauth.svelte.ts';
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
 	import { suggestedTags } from '#lib/projects/item-columns.ts';
+	import { sentence } from '#lib/projects/presentation.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { AnnotatorController, UNSAVABLE, type CanvasSaid } from './controller.svelte.ts';
 	import AnnotationSidebar from './AnnotationSidebar.svelte';
@@ -126,8 +127,6 @@
 	} = $props();
 
 	const controller = new AnnotatorController();
-	/** A reason the server worded as a clause, begun with a capital where it begins a notice. */
-	const sentence = (reason: string): string => reason.charAt(0).toUpperCase() + reason.slice(1);
 	$effect(() => () => onsaid(null));
 	controller.autosaveIdleMs = canvasSettings().autosaveIdleSeconds * 1000;
 	// The task's captured ontology, read once with the task: the rail offers no tool the task will refuse, the inspector
